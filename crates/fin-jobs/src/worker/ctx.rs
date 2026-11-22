@@ -12,6 +12,7 @@ use crate::codec::CodecError;
 use crate::error::JobError;
 use crate::msg_host::{CancelReason, Dirs, FileGrant, HelperGrant, Limits, Start};
 use crate::msg_worker::{Progress, WorkerMsg};
+use crate::plugin_wire::PluginFile;
 use crate::worker::io::Shared;
 
 /// Set by the host's `cancel` (or, for a helper, `shutdown`). `Clone + Send`.
@@ -135,15 +136,22 @@ impl Reporter {
 /// The context of one job's `run`.
 pub struct JobCtx<'a> {
     start: &'a Start,
+    plugin_files: &'a [PluginFile],
     reporter: Reporter,
     token: CancelToken,
     budget: Option<ReadBudget>,
 }
 
 impl<'a> JobCtx<'a> {
-    pub(crate) fn new(start: &'a Start, shared: &Arc<Shared>, token: CancelToken) -> JobCtx<'a> {
+    pub(crate) fn new(
+        start: &'a Start,
+        plugin_files: &'a [PluginFile],
+        shared: &Arc<Shared>,
+        token: CancelToken,
+    ) -> JobCtx<'a> {
         JobCtx {
             start,
+            plugin_files,
             reporter: Reporter {
                 shared: Arc::clone(shared),
                 job: start.job.id.clone(),
@@ -161,10 +169,18 @@ impl<'a> JobCtx<'a> {
         &self.start.files
     }
 
+    /// A plugin job's files by handle (`PluginStart.files`); none for an envelope worker,
+    /// whose [`JobCtx::files`] these are instead.
+    pub fn plugin_files(&self) -> &[PluginFile] {
+        self.plugin_files
+    }
+
     pub fn helpers(&self) -> &[HelperGrant] {
         &self.start.helpers
     }
 
+    /// The job directory and private temp; both empty for a plugin job (its roots are
+    /// handles).
     pub fn dirs(&self) -> &Dirs {
         &self.start.dirs
     }

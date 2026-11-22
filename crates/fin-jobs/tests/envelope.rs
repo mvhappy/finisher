@@ -23,6 +23,7 @@ fn hello() -> Hello {
         pid: 7,
         kind: None,
         id: None,
+        plugin: None,
     }
 }
 
@@ -197,7 +198,7 @@ fn envelope_round_trips_every_message() {
 
 /// The envelope id of this tree. Changing the envelope changes it: update the golden in the
 /// same commit (a bundled process built from another tree is then refused, Decision 3).
-const ENVELOPE_GOLDEN: &str = "21a2bc69d2620ce6";
+const ENVELOPE_GOLDEN: &str = "625fae1fa8ae0e0a";
 
 #[test]
 fn envelope_id_is_stable_and_changes_with_the_schema() {

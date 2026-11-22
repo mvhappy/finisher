@@ -27,8 +27,12 @@ pub fn overwrite(
     body: ItemBody,
     id: &str,
 ) -> Result<Composed, CoreError> {
-    let right = if id == SPLIT { "$split_" } else { SPLIT };
-    overwrite_named(project, track, at, duration, body, id, right)
+    // A literal naming nothing gets `didYouMean` (spec 4 §4.9.1).
+    let run = || -> Result<Composed, CoreError> {
+        let right = if id == SPLIT { "$split_" } else { SPLIT };
+        overwrite_named(project, track, at, duration, body, id, right)
+    };
+    run().map_err(|e| crate::apply::hint_not_found(e, project))
 }
 
 /// [`overwrite`] with the split's right part named `right` (builders that overwrite on

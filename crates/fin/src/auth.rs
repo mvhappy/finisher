@@ -448,6 +448,11 @@ pub fn handshake(conn: &mut Client, cred: &Credential, expect: &Expect) -> Resul
     let proved = conn
         .call("auth.prove", json!({ "mac": B64.encode(mac) }))
         .map_err(Failure::Other)?;
+    // Believed only now that the server proved itself.
+    let capabilities = (answer.get("capabilities").and_then(Value::as_array))
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string))
+        .map_or_else(Vec::new, Iterator::collect);
+    conn.set_capabilities(capabilities);
     Ok(proved.get("principal").cloned().unwrap_or(Value::Null))
 }
 

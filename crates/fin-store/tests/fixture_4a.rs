@@ -1,8 +1,9 @@
-//! The scrubbed 4A fixture opens and holds the state it was generated with.
+//! The scrubbed 4A fixture opens read-only `OLD_LAYOUT` (spec §4.9.5) and holds the state it
+//! was generated with.
 
 mod integration_support;
 
-use fin_store::{MAIN, OpenOptions, Store};
+use fin_store::{MAIN, OpenOptions, ReadOnlyReason, Store};
 use integration_support::fixture_4a;
 
 #[test]
@@ -13,7 +14,14 @@ fn fixture_4a_opens_with_relocate() {
         relocate: true,
         ..OpenOptions::default()
     };
+    let file = std::fs::read(folder.join("finisher.project.json")).unwrap();
     let store = Store::open_with(&data, &folder, opts).unwrap();
+    assert_eq!(store.read_only(), Some(ReadOnlyReason::OldLayout));
+    assert_eq!(
+        std::fs::read(folder.join("finisher.project.json")).unwrap(),
+        file,
+        "never rewritten"
+    );
     let expected: serde_json::Value = serde_json::from_slice(
         &std::fs::read(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

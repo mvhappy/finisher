@@ -1,5 +1,5 @@
 // Helpers of the "render" e2e scenario (6E Task 18): the goldens (`render-golden/`: the plan
-// samples exactly, the export report's deterministic fields with tolerances for what an encoder
+// samples exactly (render.mjs pins their plans with device tags as `<tag>`), the export report's deterministic fields with tolerances for what an encoder
 // that is not bit-exact run to run decides, Decision 14), T5's floors, the flash/beep sync
 // detectors and the platform-template rule.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";

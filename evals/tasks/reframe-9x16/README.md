@@ -5,7 +5,7 @@
 **Catches:** creating a timeline in another format without disturbing the original.
 
 **Setup** (generated media): the main timeline `tl1` set to 1920x1080, holding three clips cut from
-one 20 s clip `a1` (2.5 s, 3 s and 1.7 s: 7.2 s in all) on `t1`, with linked audio on `t2`.
+one 20 s clip `a1_<tag>` (2.5 s, 3 s and 1.7 s: 7.2 s in all) on `t1`, with linked audio on `t2`.
 
 **Checks** (all required). `@added` is the one timeline added since setup, whatever its id or name.
 - `vertical` (`timelineFormat @added 1080x1920`): the new timeline has the asked format.

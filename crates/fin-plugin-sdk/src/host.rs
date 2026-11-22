@@ -2,8 +2,11 @@
 //! `call`/`reply`. Calls are cancel-aware: after the job's `cancel` a call is not sent, and one
 //! in flight fails `JOB_CANCELLED` at once (`Reporter::call_until`).
 
+use std::sync::Arc;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
+use fin_jobs::PluginFile;
 use fin_jobs::worker::{CancelToken, Reporter};
 use fin_plugin_api::protocol::calls::{
     Header, HostMethod, HttpMethod, HttpRequest, Log, LogLevel, NetFetch, NetFetchReply, NetRead,
@@ -14,6 +17,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::command::{cancelled, error_from_job, protocol};
+use crate::roots::Roots;
 
 /// The largest response body the host holds (Decision 10).
 pub const MAX_BODY_BYTES: u64 = 64 << 20;
@@ -25,8 +29,11 @@ pub struct Host {
     context: PluginContext,
     /// A command's pinned rev; none for a hook job (whose snapshot pages need only agree).
     rev: Option<u64>,
-    #[cfg(feature = "files")]
-    pub(crate) files: Vec<fin_jobs::FileGrant>,
+    /// The process's roots ([`crate::roots`]).
+    pub(crate) roots: Arc<Roots>,
+    /// The job's files by handle (`PluginStart.files`; a cold job's `in`/`out`).
+    #[cfg_attr(not(feature = "files"), allow(dead_code))]
+    pub(crate) files: Vec<PluginFile>,
 }
 
 /// A response read through `net.fetch` and `net.read`.
@@ -70,20 +77,29 @@ impl Host {
         token: CancelToken,
         context: PluginContext,
         rev: Option<u64>,
+        roots: Arc<Roots>,
+        files: Vec<PluginFile>,
     ) -> Host {
         Host {
             reporter,
             token,
             context,
             rev,
-            #[cfg(feature = "files")]
-            files: Vec::new(),
+            roots,
+            files,
         }
     }
 
-    /// The job's context (`start.extra`): host API, plugin, grants, directories, locale, limits.
+    /// The job's context (`start.extra`): host API, plugin, grants, handles, locale, limits.
     pub fn context(&self) -> &PluginContext {
         &self.context
+    }
+
+    /// Whether the host announced the host-API feature `id` (`call:media.pcm`,
+    /// `kind:analyzers`; arch D39): a plugin that can do without a feature asks before relying
+    /// on it. A host built before feature ids announces none.
+    pub fn has_feature(&self, id: &str) -> bool {
+        self.context.has_feature(id)
     }
 
     /// Whether the host cancelled the job. A command checks it between steps and returns

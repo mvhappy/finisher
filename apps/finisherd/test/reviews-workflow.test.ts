@@ -16,7 +16,7 @@ import { mergeReview } from "../src/reviews/merge.ts";
 import { Planner, type ReviewEngine } from "../src/reviews/plan.ts";
 import { ReviewStore } from "../src/reviews/store.ts";
 import { callerOf, ReviewWorkflow } from "../src/reviews/workflow.ts";
-import { addAsset, commit, confirmed, connectProved, type Exit, hello, NdjsonClient, ok, type ServerInfo, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, confirmed, connectProved, type Exit, hello, minted, NdjsonClient, ok, type ServerInfo, tx } from "./support/ndjson-client.ts";
 
 let tmp: string;
 let serverData: string;
@@ -59,11 +59,14 @@ const call = async <A>(tag: string, payload: object, c: NdjsonClient = local): P
 /** An edit that depends on nothing: a new asset. */
 const edit = (txId: string) => ({ ...addAsset(`$${txId}`), path: `/media/${txId}.mov`, fingerprint: txId });
 
-/** A project whose `main` holds asset `a1` and clip `c1`. */
+/** The clip `project()` inserted, as minted (ids carry the device tag). */
+let clip = "";
+
+/** A project whose `main` holds an asset and the clip `clip`. */
 async function project(): Promise<string> {
   const { projectId } = await call<{ projectId: string }>("project.create", { dir: join(tmp, "p"), name: "Demo", rate: "30" });
-  ok(await commit(local, projectId, tx("m-asset", 0, [addAsset()])));
-  ok(await commit(local, projectId, tx("m-clip", 1, [{ op: "clip.insert", id: "$c", track: "t1", at: "0", asset: "a1", sourceIn: "0", duration: "5" }])));
+  const asset = minted(await commit(local, projectId, tx("m-asset", 0, [addAsset()])));
+  clip = minted(await commit(local, projectId, tx("m-clip", 1, [{ op: "clip.insert", id: "$c", track: "t1", at: "0", asset, sourceIn: "0", duration: "5" }])), "$c");
   return projectId;
 }
 
@@ -285,8 +288,8 @@ describe("merge", () => {
   test("conflicts_refuse_merge_and_write_nothing", async () => {
     const projectId = await project();
     const feature = await branch(projectId, "feature", "ann", []);
-    await commitOn(projectId, feature, "f1", [{ op: "clip.delete", clip: "c1" }]);
-    await commitOn(projectId, "main", "m2", [{ op: "clip.delete", clip: "c1" }]);
+    await commitOn(projectId, feature, "f1", [{ op: "clip.delete", clip }]);
+    await commitOn(projectId, "main", "m2", [{ op: "clip.delete", clip }]);
     const item = await request(projectId, "feature");
     const decided = ok<ReviewView>(await decide(item, [["f1", "accept"]]));
     const before = await head(projectId, "main");

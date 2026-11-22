@@ -187,6 +187,7 @@ impl RepoBuilder {
         let unpacked = unpack_bytes(&bytes, &dest, |m| m.executables(), &Limits::default())?;
         let ctx = ValidateCtx {
             host_api: host_api(),
+            features: fin_plugin_api::host_features(),
             platform: None,
             source: SourceClass::Registry,
             node: None,

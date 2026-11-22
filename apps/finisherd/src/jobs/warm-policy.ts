@@ -15,7 +15,11 @@ type Profile = "worker" | "plugin";
  * counts for every family.
  */
 export function warmSandboxed(caps: JobHostCaps, selfSandboxed: boolean, profile: Profile): boolean {
-  // Per-job grants cover the `worker` profile only (plan 7C Task 12): warm plugins stay cold.
+  // A plugin's grants are its authority key's and never a job's (calls carry the data, sp8b
+  // Decision 5), so its warm process needs no per-job grant: plugins stay warm under the
+  // profile on every OS (sp8b Task 16, decision J).
+  if (profile === "plugin") return false;
+  // Per-job grants cover the `worker` profile only (plan 7C Task 12).
   const perJob = caps.perJobGrants && profile === "worker";
   if (selfSandboxed && !perJob) return true;
   return !perJob && caps.profiles[profile] === "enforced";

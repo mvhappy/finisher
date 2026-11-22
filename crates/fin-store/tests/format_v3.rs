@@ -45,6 +45,7 @@ fn feature(s: &mut Store, key: &str, name: &str, from: &str) -> String {
 
 fn on(s: &mut Store, id: &str, branch: &str) {
     let base = s.head(branch);
+    let a1 = tg(s, "a1");
     s.commit(Tx {
         tx_id: id.into(),
         author: "test".into(),
@@ -53,7 +54,7 @@ fn on(s: &mut Store, id: &str, branch: &str) {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
-        ops: vec![insert(0, "a1")],
+        ops: vec![insert(0, &a1)],
     })
     .unwrap();
 }
@@ -347,15 +348,21 @@ fn fixture_4c_opens_identically() {
         relocate: true,
         ..e.opts()
     };
+    let file = fs::read(folder.join("finisher.project.json")).unwrap();
     let mut store = Store::open_with(&data, &folder, opts).unwrap();
+    // An old layout (spec §4.9.5): read-only, its project file never rewritten.
+    assert_eq!(
+        store.read_only(),
+        Some(fin_store::ReadOnlyReason::OldLayout)
+    );
     assert_matches_4c(&store, &expected, "migrated");
     let conn = read_only(store.db_path());
     let v: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!((v, DB_VERSION), (10, 10));
-    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("10"));
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("10"));
+    assert_eq!((v, DB_VERSION), (11, 11));
+    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("11"));
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("11"));
     let rows: i64 = conn
         .query_row("SELECT COUNT(*) FROM drops", [], |r| r.get(0))
         .unwrap();
@@ -363,24 +370,30 @@ fn fixture_4c_opens_identically() {
     drop(conn);
     assert_eq!(bytes_of(&files), before, "no segment rewritten");
 
-    // A rebuild from the folder alone gives the same state.
-    store.rebuild().unwrap();
-    assert_matches_4c(&store, &expected, "rebuilt");
+    // A manual rebuild is refused (U2 stage 1: an old layout's folder may not hold its
+    // history, so `Store::rebuild` refuses every `OLD_LAYOUT` project); nothing changed.
+    let err = fin_core::CoreError::from(store.rebuild().unwrap_err());
+    assert_eq!(err.details["reason"], "OLD_LAYOUT", "{err:?}");
+    assert_matches_4c(&store, &expected, "after the refused rebuild");
     assert_eq!(bytes_of(&files), before);
 
-    // The upgraded project takes drops; only their segment is format 3.
+    // It takes no drop (U2 stage 1 re-bless: an old layout is never written; drops on a
+    // current project are `segment_with_drop_is_v3`'s), and nothing is exported.
     store.set_test_lease(2, true);
-    on(&mut store, "z1", "br1");
-    store.drop(drop_req("dz", "br1", MAIN, "z1")).unwrap();
-    assert_eq!(
-        store.dropped(MAIN).unwrap().into_iter().collect::<Vec<_>>(),
-        ["z1"]
+    let err = fin_core::CoreError::from(
+        store
+            .drop(drop_req("dz", "br1", MAIN, "01JC0000000000000000000013"))
+            .unwrap_err(),
     );
+    assert_eq!(err.code, "PROJECT_READ_ONLY", "{err:?}");
+    assert_eq!(err.details["reason"], "OLD_LAYOUT");
     e.flush(&mut store);
     assert_eq!(bytes_of(&files), before);
-    let mut got: Vec<(u32, u32)> = all_versions(&folder).into_iter().map(|v| v.1).collect();
-    got.sort();
-    assert_eq!(got, [(2, 2), (2, 2), (2, 2), (3, 3)]);
+    assert_eq!(all_segments(&folder).len(), files.len(), "no segment added");
+    assert_eq!(
+        fs::read(folder.join("finisher.project.json")).unwrap(),
+        file
+    );
     let v = store.verify();
     assert!(v.ok, "{v:#?}");
 }

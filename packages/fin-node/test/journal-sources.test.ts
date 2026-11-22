@@ -9,6 +9,7 @@ import type { Envelope, ExportPage } from "@finisher/core-types";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { Engine, type FinNodeError, FontManager, Journal, kindVersion, testHooks } from "../index.js";
 import { type CatalogFile, catalogJson, catalogPin, FontServer, waitFor } from "./fontserver.ts";
+import { Tag } from "./tagged.ts";
 
 let tmp: string;
 let serverData: string;
@@ -62,12 +63,16 @@ const addAsset = {
   fingerprint: "fp",
 };
 
+/** The asset `project()` minted (`a1_<tag>`) and the project's device tag (spec 4 §4.9.1). */
+let asset: string;
+let tag: Tag;
+
 const insert = (at: number, duration = 5): object => ({
   op: "clip.insert",
   id: "$c",
   track: "t1",
   at: String(at),
-  asset: "a1",
+  asset,
   sourceIn: "0",
   duration: String(duration),
 });
@@ -121,7 +126,8 @@ function rows<N extends number>(list: Commit[], n: N): Rows<N> {
 /** A project with the asset (rev 1) and one clip (rev 2) on main, by ULID txIds 1 and 2. */
 async function project(): Promise<Engine> {
   const e = await create();
-  await e.commit(tx(U(1), 0, [addAsset]));
+  asset = JSON.parse(await e.commit(tx(U(1), 0, [addAsset]))).bindings.$a;
+  tag = Tag.of(asset);
   await e.commit(tx(U(2), 1, [insert(0)]));
   return e;
 }
@@ -132,8 +138,8 @@ describe("log.commit from edits", () => {
     const e = await project();
     await e.commit(tx(U(3), 1, [insert(20, 1)])); // stale by one rev: rebased
     await e.commit(tx(U(1), 0, [addAsset])); // a retry: deduped
-    await e.commit(tx(U(4), 3, [{ op: "clip.delete", clip: "c1" }]));
-    expect((await rejection(e.commit(tx(U(5), 3, [{ op: "clip.delete", clip: "c1" }])))).code).toBe("CONFLICT");
+    await e.commit(tx(U(4), 3, [{ op: "clip.delete", clip: tag.id("c1") }]));
+    expect((await rejection(e.commit(tx(U(5), 3, [{ op: "clip.delete", clip: tag.id("c1") }])))).code).toBe("CONFLICT");
     expect((await rejection(e.commit(tx(U(6), 99, [addAsset])))).code).toBe("BASE_REV_AHEAD");
     const all = await commits(j);
     expect(all.map((c) => c.payload.record)).toEqual(Array(all.length).fill("edit"));
@@ -169,7 +175,7 @@ describe("log.commit from edits", () => {
     const j = open();
     const e = await create();
     const meta = JSON.stringify({ actor: { kind: "agent", session: "my-agent-session", call: U(90) } });
-    await e.commit(tx(U(1), 0, [addAsset]), undefined, meta);
+    asset = JSON.parse(await e.commit(tx(U(1), 0, [addAsset]), undefined, meta)).bindings.$a;
     await e.commit(tx(U(2), 1, [insert(0)]));
     await e.checkpoint(req({ txId: U(3), branch: "main", name: "v1" }), meta);
     const [withMeta, without, cp] = rows(await commits(j), 3);
@@ -197,7 +203,7 @@ describe("log.commit from edits", () => {
   test("non_ulid_txid_is_hashed", async () => {
     const j = open();
     const e = await create();
-    await e.commit(tx("idem-key-1", 0, [addAsset]));
+    asset = JSON.parse(await e.commit(tx("idem-key-1", 0, [addAsset]))).bindings.$a;
     await e.commit(tx(U(2), 1, [insert(0)]));
     const [keyed, raw] = rows(await commits(j), 2);
     expect(keyed.ctx?.txId).toMatch(KEYED);
@@ -229,8 +235,8 @@ describe("log.commit from history calls", () => {
     const j = open();
     const e = await project();
     await e.branchCreate(req({ txId: U(10), name: "feature", from: "main" }));
-    await e.commit(tx(U(11), 2, [insert(10)], "br1"));
-    await e.commit(tx(U(16), 3, [insert(20)], "br1"));
+    await e.commit(tx(U(11), 2, [insert(10)], tag.id("br1")));
+    await e.commit(tx(U(16), 3, [insert(20)], tag.id("br1")));
     await e.cherryPick(req({ txId: U(12), origin: U(11), into: "main" }));
     await e.cherryPick(req({ txId: U(13), origin: U(11), into: "main" }));
     await e.merge(req({ txId: U(20), from: "feature", into: "main" }));
@@ -246,7 +252,7 @@ describe("log.commit from history calls", () => {
     const j = open();
     const e = await project();
     await e.branchCreate(req({ txId: U(10), name: "feature", from: "main" }));
-    await e.commit(tx(U(11), 2, [insert(10)], "br1"));
+    await e.commit(tx(U(11), 2, [insert(10)], tag.id("br1")));
     await e.drop(req({ txId: U(12), into: "main", from: "feature", drops: [U(11)] }));
     const c = at(byTx(await commits(j), U(12)), 0);
     expect(c.kv).toBe(2);
@@ -274,14 +280,14 @@ describe("log.commit from history calls", () => {
     await twice(() => e.commit(tx("c-retry", 2, [insert(30)])));
     await twice(() => e.branchCreate(req({ txId: "b1", name: "feature", from: "main" })));
     await twice(() => e.branchCreate(req({ txId: "b2", name: "other", from: "main" })));
-    await e.commit(tx("t-b1", 3, [insert(10)], "br1"));
-    await twice(() => e.branchSet(req({ txId: "bs1", branch: "br1", name: "feature-2" })));
+    await e.commit(tx("t-b1", 3, [insert(10)], tag.id("br1")));
+    await twice(() => e.branchSet(req({ txId: "bs1", branch: tag.id("br1"), name: "feature-2" })));
     await twice(() => e.checkpoint(req({ txId: "cp1", branch: "main", name: "v1" })));
-    await twice(() => e.merge(req({ txId: "m1", from: "br1", into: "main" })));
+    await twice(() => e.merge(req({ txId: "m1", from: tag.id("br1"), into: "main" })));
     await twice(() => e.undo(req({ txId: "u1", branch: "main" })));
     await twice(() => e.redo(req({ txId: "r1", branch: "main" })));
     await twice(() => e.revert(req({ txId: "v1", mergeId: "m1", branch: "main" })));
-    await twice(() => e.cherryPick(req({ txId: "p1", origin: "t-b1", into: "br2" })));
+    await twice(() => e.cherryPick(req({ txId: "p1", origin: "t-b1", into: tag.id("br2") })));
     const all = (await commits(j)).slice(2).filter((c) => c.payload.record !== "edit" || c.payload.ops?.["clip.insert"] !== undefined);
     const pairs = new Map<string, string[]>();
     for (const c of all) pairs.set(c.payload.record, [...(pairs.get(c.payload.record) ?? []), c.payload.outcome]);
@@ -316,7 +322,7 @@ describe("log.commit from history calls", () => {
     await e.undo(req({ txId: U(3), branch: "main" }));
     await e.redo(req({ txId: U(4), branch: "main" }));
     await e.branchCreate(req({ txId: U(5), name: "feature", from: "main" }));
-    await e.commit(tx(U(6), 4, [insert(10)], "br1"));
+    await e.commit(tx(U(6), 4, [insert(10)], tag.id("br1")));
     await e.merge(req({ txId: U(7), from: "feature", into: "main" }));
     await e.revert(req({ txId: U(8), mergeId: U(7), branch: "main" }));
     const all = await commits(j);
@@ -328,8 +334,8 @@ describe("log.commit from history calls", () => {
     const j = open();
     const e = await project();
     await e.branchCreate(req({ txId: U(5), name: "feature", from: "main" }));
-    await e.commit(tx(U(6), 2, [insert(10)], "br1"));
-    await e.commit(tx(U(7), 3, [insert(20)], "br1"));
+    await e.commit(tx(U(6), 2, [insert(10)], tag.id("br1")));
+    await e.commit(tx(U(7), 3, [insert(20)], tag.id("br1")));
     await e.merge(req({ txId: U(8), from: "feature", into: "main" }));
     const merge = (await commits(j)).at(-1)!;
     expect(merge.payload).toMatchObject({ record: "merge", outcome: "accepted", links: [U(6), U(7)], ops: { "item.insert": 2 } });
@@ -343,7 +349,7 @@ describe("log.commit from history calls", () => {
     const j = open();
     const e = await project();
     await e.branchCreate(req({ txId: U(5), name: "feature", from: "main" }));
-    await e.commit(tx(U(6), 2, [insert(10)], "br1"));
+    await e.commit(tx(U(6), 2, [insert(10)], tag.id("br1")));
     await e.cherryPick(req({ txId: U(7), origin: U(6), into: "main" }));
     const pick = (await commits(j)).at(-1)!;
     expect(pick.payload).toMatchObject({ record: "pick", outcome: "accepted", links: [U(6)] });
@@ -355,13 +361,13 @@ describe("log.commit from history calls", () => {
     const first = (id: string) => j.idRefForTest(`${id}-1`);
     expect(j.idRefForTest(U(1))).toBe(U(1));
     await e.branchCreate(req({ txId: U(5), name: "feature", from: "main" }));
-    await e.commit(tx(U(6), 2, [{ op: "clip.delete", clip: "c1" }], "br1"));
-    await e.commit(tx(U(7), 3, [{ op: "clip.delete", clip: "c1" }]));
+    await e.commit(tx(U(6), 2, [{ op: "clip.delete", clip: tag.id("c1") }], tag.id("br1")));
+    await e.commit(tx(U(7), 3, [{ op: "clip.delete", clip: tag.id("c1") }]));
     // Refused (CONFLICT), then planned, then nothing merged (skipped), then a merge that copies.
     expect((await rejection(e.merge(req({ txId: "m-a", from: "feature", into: "main" })))).code).toBe("CONFLICT");
     await e.merge(req({ txId: "m-a", from: "feature", into: "main", skipConflicting: true, dryRun: true }));
     await e.merge(req({ txId: "m-a", from: "feature", into: "main", skipConflicting: true }));
-    await e.commit(tx(U(8), 3, [insert(30)], "br1"));
+    await e.commit(tx(U(8), 3, [insert(30)], tag.id("br1")));
     await e.merge(req({ txId: "m-b", from: "feature", into: "main", skipConflicting: true }));
     await e.merge(req({ txId: "m-b", from: "feature", into: "main", skipConflicting: true }));
     await e.recover(req({ txId: "r-a", create: "all" }));
@@ -458,11 +464,11 @@ describe("intents (training)", () => {
   test("failed_commit_intent_is_the_request", async () => {
     const j = open(training);
     const e = await project();
-    await e.commit(tx(U(3), 2, [{ op: "clip.delete", clip: "c1" }]));
-    await rejection(e.commit(tx(U(4), 2, [{ op: "clip.delete", clip: "c1" }])));
+    await e.commit(tx(U(3), 2, [{ op: "clip.delete", clip: tag.id("c1") }]));
+    await rejection(e.commit(tx(U(4), 2, [{ op: "clip.delete", clip: tag.id("c1") }])));
     const c = (await commits(j)).at(-1)!;
     expect(c.payload.outcome).toBe("conflict");
-    expect(c.payload.intent).toEqual([expect.objectContaining({ txId: U(4), baseRev: 2, ops: [{ op: "item.delete", item: "c1", mode: "ripple" }] })]);
+    expect(c.payload.intent).toEqual([expect.objectContaining({ txId: U(4), baseRev: 2, ops: [{ op: "item.delete", item: tag.id("c1"), mode: "ripple" }] })]);
   });
 
   test("oversized_intent_is_omitted", async () => {
@@ -582,7 +588,7 @@ describe("other sources", () => {
       const ms: number[] = [];
       for (let i = 0; i < n; i++) {
         const t = performance.now();
-        await e.commit(tx(`stall-${rev}`, rev, [{ op: "clip.trim", clip: "c1", edge: "end", delta: "1/30" }]));
+        await e.commit(tx(`stall-${rev}`, rev, [{ op: "clip.trim", clip: tag.id("c1"), edge: "end", delta: "1/30" }]));
         ms.push(performance.now() - t);
         rev++;
       }

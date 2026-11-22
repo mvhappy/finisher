@@ -2451,7 +2451,7 @@
       "type": "object"
     },
     "BranchId": {
-      "pattern": "^(main|br[0-9]+)$",
+      "pattern": "^(main|br[0-9]+(_[0-9a-hjkmnp-tv-z]{4})?)$",
       "type": "string",
       "x-fin-class": "meta"
     },
@@ -5059,6 +5059,9 @@
         "codec": {
           "$ref": "#/$defs/VideoCodec"
         },
+        "exportQuality": {
+          "$ref": "#/$defs/ExportQuality"
+        },
         "hw": {
           "description": "Runs on hardware (VideoToolbox, a hardware MFT, Microsoft's own hardware MFT); the\n`hwenc` pool and the proxy kind's resources key on it (Tasks 9, 14).",
           "type": "boolean"
@@ -5088,6 +5091,83 @@
         "intraOnly"
       ],
       "type": "object"
+    },
+    "EncoderCheck": {
+      "description": "One encoder's check.",
+      "properties": {
+        "adapter": {
+          "$ref": "#/$defs/AdapterId"
+        },
+        "backend": {
+          "type": "string"
+        },
+        "bytes": {
+          "description": "Stream bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "class": {
+          "$ref": "#/$defs/VendorClass"
+        },
+        "code": {
+          "description": "The error code of an `encode` or `decode` failure.",
+          "type": "string"
+        },
+        "codec": {
+          "$ref": "#/$defs/VideoCodec"
+        },
+        "failure": {
+          "$ref": "#/$defs/QualifyFailure"
+        },
+        "fps": {
+          "description": "Frames encoded a second (encode only).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "frame": {
+          "description": "The first frame at fault, when one is.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "frames": {
+          "description": "Frames that came back.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pass": {
+          "type": "boolean"
+        },
+        "worst": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/QualityWorst"
+            }
+          ],
+          "description": "Absent when no frame came back to measure."
+        }
+      },
+      "required": [
+        "backend",
+        "class",
+        "codec",
+        "pass",
+        "fps",
+        "frames",
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "EncoderChoice": {
+      "description": "`auto`: a hardware encoder that passed this machine's quality check, else software;\n`software`: software encoders only, for when the same encoder on every machine matters more\nthan speed. A class of capability, never a backend (Decision 2); output is still not\nbyte-identical across machines (Decision 14). A pack template that sets it needs host API 1.6.",
+      "enum": [
+        "auto",
+        "software"
+      ],
+      "type": "string"
     },
     "EncoderEntry": {
       "description": "An encoder that encoded the capability probe's test clip (6B-1 plan Decision 19).",
@@ -5129,6 +5209,40 @@
         "codec",
         "hw",
         "intraOnly"
+      ],
+      "type": "object"
+    },
+    "EncoderQualityParams": {
+      "additionalProperties": false,
+      "description": "`media.encoderQuality` params: the encoders to check (`backend`, `codec`); empty checks every\nhardware video encoder the worker's own probe lists.",
+      "properties": {
+        "encoders": {
+          "items": {
+            "$ref": "#/$defs/BackendRef"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "EncoderQualityResult": {
+      "description": "What `media.encoderQuality` answers: one check per encoder, made by `checkVersion`.",
+      "properties": {
+        "checkVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/EncoderCheck"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "checkVersion",
+        "checks"
       ],
       "type": "object"
     },
@@ -6525,6 +6639,35 @@
       ],
       "type": "object"
     },
+    "ExportQuality": {
+      "description": "An encoder row's export quality in the capability answer `finisherd` serves (filled from its\nserver data, never by the worker): whether it passed this machine's current check, its worst\nframe and when it ran (RFC 3339). A failure carries `gpuDriver` guidance.",
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "guidance": {
+          "$ref": "#/$defs/Guidance"
+        },
+        "pass": {
+          "type": "boolean"
+        },
+        "psnr": {
+          "format": "double",
+          "type": "number"
+        },
+        "ssim": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "pass",
+        "psnr",
+        "ssim",
+        "at"
+      ],
+      "type": "object"
+    },
     "ExportReport": {
       "description": "The export report (spec §9.3, Decision 20): the job's result, printed by `fin render`.",
       "properties": {
@@ -6657,6 +6800,10 @@
         "branch"
       ],
       "type": "object"
+    },
+    "FeatureId": {
+      "description": "A host-API feature id, `<area>:<name>` (`kind:commands`, `call:media.pcm`). It decodes from\nany string so a manifest's `requires` reports a bad entry at its index\n(`PLUGIN_MANIFEST_INVALID {path: /requires/<i>, reason: featureId}`); `FeatureId::parse` and\n`is_valid` check the grammar.",
+      "type": "string"
     },
     "FeedColour": {
       "additionalProperties": false,
@@ -6908,6 +7055,22 @@
         "readWrite"
       ],
       "type": "string"
+    },
+    "FileRef": {
+      "description": "A file under a handle: `path` relative to its root (the relative-path rule,\n[`relative_path_ok`]).",
+      "properties": {
+        "handle": {
+          "$ref": "#/$defs/Handle"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "handle",
+        "path"
+      ],
+      "type": "object"
     },
     "FileState": {
       "description": "A catalog file's state in this server (Decision 34).",
@@ -8566,6 +8729,42 @@
       ],
       "type": "object"
     },
+    "Handle": {
+      "pattern": "^(pkg|data|tmp|in|out|(model|runtime):[a-z0-9._-]{1,128})$",
+      "type": "string"
+    },
+    "HandleAccess": {
+      "description": "What a job may do under a handle.",
+      "enum": [
+        "read",
+        "readWrite"
+      ],
+      "type": "string"
+    },
+    "HandleInfo": {
+      "description": "One handle a job may use (`PluginContext.handles`).",
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/HandleAccess"
+        },
+        "kind": {
+          "$ref": "#/$defs/HandleKind"
+        }
+      },
+      "required": [
+        "kind",
+        "access"
+      ],
+      "type": "object"
+    },
+    "HandleKind": {
+      "description": "What a handle is: a directory or a single file.",
+      "enum": [
+        "dir",
+        "file"
+      ],
+      "type": "string"
+    },
     "Harness": {
       "description": "What runs the agent.",
       "enum": [
@@ -8696,6 +8895,14 @@
           "minimum": 0,
           "type": "integer"
         },
+        "plugin": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/HelloPlugin"
+            }
+          ],
+          "description": "The plugin protocol a plugin process speaks (arch D46; plugin processes only, which\nthe host refuses without it)."
+        },
         "role": {
           "$ref": "#/$defs/HelloRole"
         },
@@ -8717,6 +8924,19 @@
         "minor",
         "role",
         "pid"
+      ],
+      "type": "object"
+    },
+    "HelloPlugin": {
+      "description": "`hello.plugin`: the plugin protocol a plugin process speaks.",
+      "properties": {
+        "protocol": {
+          "description": "`major.minor` ([`PLUGIN_PROTOCOL`]).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "protocol"
       ],
       "type": "object"
     },
@@ -9364,7 +9584,7 @@
       "description": "An HTTPS request to one of the plugin's approved `net` origins.",
       "properties": {
         "bodyB64": {
-          "description": "At most 756 KiB (`PAGE_BYTES`) before base64.",
+          "description": "Before base64, at most the host's request-body cap (768,000 bytes on finisherd; a larger\nbody is `EGRESS_TOO_LARGE`).",
           "type": "string"
         },
         "headers": {
@@ -10800,6 +11020,26 @@
             "reason",
             "expected",
             "got"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "plugin": {
+              "type": "string"
+            },
+            "reason": {
+              "const": "pluginProtocol",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "host",
+            "plugin"
           ],
           "type": "object"
         },
@@ -13705,6 +13945,13 @@
         "publisher": {
           "$ref": "#/$defs/Publisher"
         },
+        "requires": {
+          "description": "The host-API feature ids this plugin requires (arch D39, #300): every contribution kind it\ncontributes and every later field it sets (`kind:captionStyles`,\n`field:hooks[].onTimeout`), plus any host method, model or wire feature it relies on\n(`call:media.pcm`). Absent: a legacy 1.x manifest, checked by `hostApi` alone; present,\neven empty: checked by ids, and refused by a host that lacks one (`PLUGIN_HOST_API\n{missing}`). Hosts built before this key refuse it as an unknown field.\nAn explicit `null` is refused (a schema error), never read as absent: that would pick\nlegacy validation silently.",
+          "items": {
+            "$ref": "#/$defs/FeatureId"
+          },
+          "type": "array"
+        },
         "runtime": {
           "allOf": [
             {
@@ -14687,14 +14934,10 @@
     },
     "ModelPath": {
       "additionalProperties": false,
-      "description": "One model the job may read: one directory per model, the graph and its external data side\nby side under their manifest names (Decision 10), granted read-only.",
+      "description": "One model the job may read: one directory per model, the graph and its external data side\nby side under their manifest names (Decision 10), granted read-only as the handle\n`model:<id>` (arch D46).",
       "properties": {
-        "dir": {
-          "description": "The verified model directory (absolute).",
-          "type": "string"
-        },
         "files": {
-          "description": "The file names in `dir`.",
+          "description": "The file names under the handle `model:<id>`.",
           "items": {
             "type": "string"
           },
@@ -14712,7 +14955,6 @@
       "required": [
         "id",
         "sha256",
-        "dir",
         "files"
       ],
       "type": "object"
@@ -14913,7 +15155,7 @@
           "type": "string"
         },
         "length": {
-          "description": "At most 756 KiB (`PAGE_BYTES`).",
+          "description": "At most the context's `pageBytes` (768,000 from finisherd; never above `PAGE_BYTES`).",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -14944,24 +15186,6 @@
       "required": [
         "bytesB64",
         "eof"
-      ],
-      "type": "object"
-    },
-    "OnnxRuntime": {
-      "description": "The host's ONNX Runtime (plan 8C Decision 12): one pinned shared library, granted read-only\nto any job of a plugin whose manifest declares `models`, loaded by absolute path.",
-      "properties": {
-        "lib": {
-          "description": "The library's absolute path.",
-          "type": "string"
-        },
-        "version": {
-          "description": "Its version (part of every recipe's runtime class).",
-          "type": "string"
-        }
-      },
-      "required": [
-        "lib",
-        "version"
       ],
       "type": "object"
     },
@@ -17984,8 +18208,12 @@
     },
     "PluginContext": {
       "properties": {
-        "dirs": {
-          "$ref": "#/$defs/PluginDirs"
+        "features": {
+          "description": "The host-API feature ids this host has (arch D39, #300), sorted; none from a host built\nbefore them. A plugin asks with the SDKs' `has_feature` / `hasFeature`.",
+          "items": {
+            "$ref": "#/$defs/FeatureId"
+          },
+          "type": "array"
         },
         "grants": {
           "description": "The permissions granted to this plugin (the job's rights are the invoker's\nintersected with these, checked by the host on every call).",
@@ -17993,6 +18221,13 @@
             "$ref": "#/$defs/Permission"
           },
           "type": "array"
+        },
+        "handles": {
+          "additionalProperties": {
+            "$ref": "#/$defs/HandleInfo"
+          },
+          "description": "The handles this job may use (a subset of the process's roots), by their text\n(`pkg`, `tmp`, `data` with `fs pluginData`, `model:<id>`, …): arch D46, #312. A file is\n`{handle, path}`; no host path reaches a plugin.",
+          "type": "object"
         },
         "hostApi": {
           "description": "The host API the running host implements.",
@@ -18005,23 +18240,22 @@
           "description": "The invoker's locale (a BCP 47 tag) for plugin-facing text.",
           "type": "string"
         },
-        "onnx": {
-          "allOf": [
-            {
-              "$ref": "#/$defs/OnnxRuntime"
-            }
-          ],
-          "description": "The host's ONNX Runtime, for a plugin that declares `models` (8C)."
-        },
         "plugin": {
           "$ref": "#/$defs/PluginRefFull"
+        },
+        "runtimes": {
+          "additionalProperties": {
+            "$ref": "#/$defs/RuntimeInfo"
+          },
+          "description": "The host runtimes this job may load, by name (`onnxruntime`); none until 8C serves\nanalyzers.",
+          "type": "object"
         }
       },
       "required": [
         "hostApi",
         "plugin",
         "grants",
-        "dirs",
+        "handles",
         "locale",
         "limits"
       ],
@@ -18041,36 +18275,6 @@
       "required": [
         "dir",
         "write"
-      ],
-      "type": "object"
-    },
-    "PluginDirs": {
-      "description": "Directories the plugin may use, as absolute paths on the host.",
-      "properties": {
-        "data": {
-          "description": "The caller's `pluginData` directory, only when `fs pluginData` is granted (spec §5.1):\n`plugins/pdata/@pub/name/<projectId|_>/<holder>/`, the holder being the server's owner\n(people and host work), the caller's agent session tree, or its credential (arch D53).",
-          "type": "string"
-        },
-        "input": {
-          "description": "A cold job's `in/` (read-only): host-written inputs such as `media.pcm` copies (8C).",
-          "type": "string"
-        },
-        "output": {
-          "description": "A cold job's `out/`: the files its result names, copied and validated by the host after\nthe process exits (8C).",
-          "type": "string"
-        },
-        "plugin": {
-          "description": "The installed package (read-only).",
-          "type": "string"
-        },
-        "tmp": {
-          "description": "The process's private temporary directory.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "plugin",
-        "tmp"
       ],
       "type": "object"
     },
@@ -18242,6 +18446,36 @@
       ],
       "type": "string"
     },
+    "PluginFile": {
+      "description": "One file of a plugin job: its envelope `name`, the handle it lives under (`in` or `out`)\nand its path relative to that handle's root (empty for a directory grant of the whole\nroot).",
+      "properties": {
+        "bytes": {
+          "description": "The size the host created it at; absent for a file written by `prepare` and for\ndirectories.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "handle": {
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "#/$defs/FileMode"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "handle",
+        "path",
+        "mode"
+      ],
+      "type": "object"
+    },
     "PluginId": {
       "description": "`@<publisher>/<name>` (8A Decision 2).",
       "pattern": "^@[a-z0-9][a-z0-9-]{1,38}/[a-z0-9][a-z0-9-]{1,63}$",
@@ -18336,7 +18570,7 @@
           "type": "string"
         },
         "storeDir": {
-          "description": "The plugin's package directory inside `<serverData>/plugins/store/` (read-only).",
+          "description": "The plugin's package directory (read-only): inside `<serverData>/plugins/store/`, or a\n`@dev` row's own folder outside server data (sp8b Task 16).",
           "type": "string"
         },
         "system": {
@@ -18594,6 +18828,29 @@
         "dev"
       ],
       "type": "string"
+    },
+    "PluginStart": {
+      "description": "The plugin-facing `start`: the job (its `extra` the plugin context, opaque here), its\nlimits and its files by handle. Decodes leniently (a newer host's field is ignored).",
+      "properties": {
+        "files": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/PluginFile"
+          },
+          "type": "array"
+        },
+        "job": {
+          "$ref": "#/$defs/StartJob"
+        },
+        "limits": {
+          "$ref": "#/$defs/Limits"
+        }
+      },
+      "required": [
+        "job",
+        "limits"
+      ],
+      "type": "object"
     },
     "PluginStats": {
       "description": "`plugin.stats`: one plugin's host traffic over one window (a minute), sent when the\nplugin did anything in it.",
@@ -19530,7 +19787,7 @@
       "description": "One page of a snapshot; every page of one job has the same `rev`.",
       "properties": {
         "bytesB64": {
-          "description": "At most 756 KiB (`PAGE_BYTES`) before base64.",
+          "description": "At most the context's `pageBytes` before base64 (768,000 from finisherd; never above\n`PAGE_BYTES`).",
           "type": "string"
         },
         "page": {
@@ -19850,7 +20107,7 @@
     },
     "ProjectView": {
       "additionalProperties": false,
-      "description": "`project.view`: the `fin view` text of the call's branch, capped at 756 KiB (`PAGE_BYTES`).",
+      "description": "`project.view`: the `fin view` text of the call's branch, cut by the host to fit one envelope\nline (786,432 JSON-encoded bytes on finisherd); not paged.",
       "properties": {
         "budget": {
           "description": "`fin view --budget`.",
@@ -20366,6 +20623,125 @@
       "type": "array",
       "uniqueItems": true
     },
+    "QualifiedAdapter": {
+      "description": "The GPU a qualified encoder's check ran on, by PCI ids.",
+      "properties": {
+        "deviceId": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "vendorId": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "vendorId",
+        "deviceId"
+      ],
+      "type": "object"
+    },
+    "QualifiedEncoder": {
+      "additionalProperties": false,
+      "description": "A hardware encoder the export chooser took because it passed this machine's check (6E\nTask 31): what the host planned with, which the worker holds against its own probe before it\nopens the encoder (the check's version and the adapter; the driver and the OS build stay in\nthe host's data), and the measures the report names.",
+      "properties": {
+        "adapter": {
+          "$ref": "#/$defs/QualifiedAdapter"
+        },
+        "backend": {
+          "type": "string"
+        },
+        "checkVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "codec": {
+          "$ref": "#/$defs/VideoCodec"
+        },
+        "psnr": {
+          "format": "double",
+          "type": "number"
+        },
+        "ssim": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "backend",
+        "codec",
+        "checkVersion",
+        "psnr",
+        "ssim"
+      ],
+      "type": "object"
+    },
+    "QualifyFailure": {
+      "description": "Why a check failed.",
+      "oneOf": [
+        {
+          "const": "psnr",
+          "description": "A frame's PSNR is below [`PSNR_FLOOR`].",
+          "type": "string"
+        },
+        {
+          "const": "ssim",
+          "description": "A frame's SSIM is below [`SSIM_FLOOR`].",
+          "type": "string"
+        },
+        {
+          "const": "frameCount",
+          "description": "More or fewer frames came back than went in.",
+          "type": "string"
+        },
+        {
+          "const": "frameId",
+          "description": "A frame came back with another id, none, or another size.",
+          "type": "string"
+        },
+        {
+          "const": "keyframes",
+          "description": "A keyframe missing where asked, or one where not asked.",
+          "type": "string"
+        },
+        {
+          "const": "size",
+          "description": "The stream is over [`size_cap`].",
+          "type": "string"
+        },
+        {
+          "const": "encode",
+          "description": "The encoder did not open, failed or hung (`code` says which). Not a verdict.",
+          "type": "string"
+        },
+        {
+          "const": "decode",
+          "description": "This machine's decoder could not read the stream back (`code`). Not a verdict.",
+          "type": "string"
+        }
+      ]
+    },
+    "QualityWorst": {
+      "description": "The worst frame's measures (PSNR in dB, capped at [`PSNR_CAP`]; SSIM of luma).",
+      "properties": {
+        "psnr": {
+          "format": "double",
+          "type": "number"
+        },
+        "ssim": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "psnr",
+        "ssim"
+      ],
+      "type": "object"
+    },
     "QuarantineSummary": {
       "description": "Records set aside now (`current` quarantine rows).",
       "properties": {
@@ -20650,13 +21026,14 @@
       "type": "object"
     },
     "ReadOnlyReason": {
-      "description": "Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,\n`NewerFormat` and `ImportError`; the lease sets `LeaseHeld`, `LeaseLost` and\n`CatchingUp` (`Store::read_only` combines them).\n\nNot in the spec's table (Task 20 adds them):\n- `ImportError`: a record on the resolved chain cannot be applied\n  ([`ImportReport::error`]). Writing past it would build a line that servers able to\n  replay it see as a fork, so commits and export wait until a later pass no longer\n  reports it.\n- `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet\n  resolved every branch with nothing waiting (after waiting out the directory-cache\n  window when another server wrote before). Until then a commit or an export could extend\n  a line the folder has already moved past (plan Task 11, ordering rule).\n\nPrecedence, highest first: `ChainFork`, `ConflictCopy`, `NewerFormat`, `ImportError`\n(the folder's content: a person or an update must act, whoever holds the lease), then\n`LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).",
+      "description": "Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,\n`NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`\n(spec §4.9.5: a folder below this code's format, never converted); the lease sets\n`LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).\n\nNot in the spec's table (Task 20 adds them):\n- `ImportError`: a record on the resolved chain cannot be applied\n  ([`ImportReport::error`]). Writing past it would build a line that servers able to\n  replay it see as a fork, so commits and export wait until a later pass no longer\n  reports it.\n- `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet\n  resolved every branch with nothing waiting (after waiting out the directory-cache\n  window when another server wrote before). Until then a commit or an export could extend\n  a line the folder has already moved past (plan Task 11, ordering rule).\n\nPrecedence, highest first: `ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`,\n`ImportError` (the folder's content: a person or an update must act, whoever holds the\nlease; neither `NewerFormat` nor `OldLayout` ever takes the lease), then\n`LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).",
       "enum": [
         "LEASE_HELD",
         "LEASE_LOST",
         "CHAIN_FORK",
         "CONFLICT_COPY",
         "NEWER_FORMAT",
+        "OLD_LAYOUT",
         "IMPORT_ERROR",
         "CATCHING_UP"
       ],
@@ -21441,6 +21818,13 @@
         "purpose": {
           "$ref": "#/$defs/RenderPurpose"
         },
+        "qualified": {
+          "description": "The hardware video encoders the export chooser took as qualified on this machine (6E\nTask 31, OD4), each with its check; filled as `plan_samples` is (`start.job.extra.qualified`).\nThe worker opens no other hardware encoder (`render_encode::qualified_only`).",
+          "items": {
+            "$ref": "#/$defs/QualifiedEncoder"
+          },
+          "type": "array"
+        },
         "rate": {
           "allOf": [
             {
@@ -21462,6 +21846,13 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "software": {
+          "description": "The video encoders the export chooser took as software (6E Task 31): the probe row's `hw`\nwas false (VideoToolbox gives a software session on a VM), so the worker opens them\nwithout a check; filled as `qualified` is (`start.job.extra.software`). Absent (an older\nhost): the worker goes by each backend's own `hw()`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "template": {
           "allOf": [
@@ -21774,6 +22165,9 @@
         },
         "profile": {
           "$ref": "#/$defs/Profile"
+        },
+        "qualified": {
+          "$ref": "#/$defs/QualityWorst"
         }
       },
       "required": [
@@ -22337,6 +22731,19 @@
       "required": [
         "ort",
         "provider"
+      ],
+      "type": "object"
+    },
+    "RuntimeInfo": {
+      "description": "A host runtime a job may load (`PluginContext.runtimes`; its root is the handle\n`runtime:<name>`).",
+      "properties": {
+        "version": {
+          "description": "Its version (part of every recipe's runtime class for ONNX Runtime).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "version"
       ],
       "type": "object"
     },
@@ -26495,6 +26902,14 @@
           ],
           "description": "Parsed: H.264, AV1, HEVC; produced: H.264 and AV1 (HEVC only with the codec plugin)."
         },
+        "encoder": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/EncoderChoice"
+            }
+          ],
+          "description": "Which class of encoder may take the export (6E Task 32, OD4); absent is `auto`, and\n`auto` is left out when written so a template without it keeps its bytes."
+        },
         "gop": {
           "$ref": "#/$defs/GopRule"
         },
@@ -27046,6 +27461,12 @@
     "WorkerInfo": {
       "description": "The worker binary's versions and confinement (v2).",
       "properties": {
+        "qualityCheck": {
+          "description": "The worker's [`QUALITY_CHECK_VERSION`](super::QUALITY_CHECK_VERSION) (6E Task 30): a kept\nresult of another version is stale. An answer from before it has none.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "renderVersion": {
           "description": "[`RENDER_VERSION`](crate::RENDER_VERSION): part of every cache key (spec §2.5).",
           "format": "uint32",

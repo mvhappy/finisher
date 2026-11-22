@@ -147,7 +147,7 @@ pub fn context() -> PluginContext {
         "hostApi": "1.1.0",
         "plugin": { "id": "@example/rust-tools", "version": "0.1.0" },
         "grants": [{ "perm": "project:read" }, { "perm": "project:write" }, { "perm": "net", "origins": ["https://api.example.org"] }],
-        "dirs": { "plugin": "/plugins/rust-tools", "tmp": "/plugins/tmp/k" },
+        "handles": { "pkg": { "kind": "dir", "access": "read" }, "tmp": { "kind": "dir", "access": "readWrite" } },
         "locale": "en",
         "limits": { "timeoutS": 10, "messageBytes": 1_048_576, "pageBytes": 774_144 }
     }))
