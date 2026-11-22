@@ -110,15 +110,16 @@ so since #324 the built-in loop never showed them frames, even vision models.
    types stay hand-written in `catalogue.ts`.
 2. Precedence: the owner's entry, then OpenRouter's listing, then the family, else `false`. An
    `agents.models` entry without the field keeps the listing's or family's value (before, it
-   forced `false`). An unlisted local model is `false`.
+   forced `false`). A local model with no owner entry and no bundled vision name is `false`.
 3. The bundle marks only local families that are vision models throughout, ahead of the broader
    prefixes (the first match wins): `llama3.2-vision`, `llava`, `bakllava`, `moondream`,
    `minicpm-v`, `qwen2.5vl`, `qwen3-vl`; not `gemma`, `mistral`, `llama`, `qwen`. No Ollama
    `/api/show` probe.
 4. A non-boolean `images` is `CATALOGUE_INVALID`.
 5. Review (2026-11-22, Codex): a family's `images` applies to the model of exactly its name
-   (before a `:tag`), not to a model whose name only starts with it; `llava-phi3` and
-   `llava-llama3` are listed; `moondream` and `llava-phi3` keep their smaller windows. Without an
+   (with at most one `:tag`, no `/` or `:` in it), not to a model whose name only starts with it; `llava-phi3` and
+   `llava-llama3` are listed; `moondream` and `llava-phi3` keep their smaller windows, and a
+   family's output limit stays within its window. Without an
    owner entry, a listing or a known vision name, `images` is `false` (other spellings need an
    owner entry).
 

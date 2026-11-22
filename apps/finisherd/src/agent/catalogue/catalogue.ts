@@ -230,7 +230,9 @@ export class Catalogue {
       weights: (family?.weights ?? (builtin ? "unknown" : "closed")) as WeightsClass,
     };
     const caps = (tools: boolean, thinking = false, images = false) => ({ tools, thinking, images, caching: family?.caching ?? ("none" as Caching) });
-    const familyImages = family?.images === true && id.split(":")[0] === family.prefix;
+    // The vision model's own name, with at most one `:tag` (no `/` or `:` in it): not a
+    // registry path or another model whose name only starts with it (#330 review).
+    const familyImages = family?.images === true && (id === family.prefix || /^:[^:/]+$/.test(id.slice(family.prefix.length)));
     // Codex's `openai` models are priced by OpenRouter's `openai/<id>`; the owner prices one the
     // same way (`agents.models` id `openai/<id>`, 7E Task 9).
     const x = builtin ? this.extra.get(`${provider}/${id}`) : provider === "openai" ? this.extra.get(`openrouter/openai/${id}`) : undefined;
@@ -262,7 +264,7 @@ export class Catalogue {
     return {
       ...base,
       window: family?.window ?? this.defaults.window,
-      maxOutput: this.defaults.maxOutput,
+      maxOutput: Math.min(this.defaults.maxOutput, family?.window ?? this.defaults.window),
       capabilities: caps(true, false, familyImages),
       ...(provider === "local" ? { price: ZERO_PRICE } : {}),
       source: family ? "family" : "default",
