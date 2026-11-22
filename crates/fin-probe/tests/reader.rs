@@ -7,6 +7,7 @@ use std::fs::File;
 use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+use fin_core::Rational;
 use fin_probe::fixtures::{
     FixtureOpts, sample_lottie, write_cube, write_dotlottie, write_fixture_mov, write_fixture_mp4,
     write_jpeg, write_m4a, write_png, write_svg, write_wav, write_webp,
@@ -164,4 +165,28 @@ fn fp_survives_probe_failure() {
 #[test]
 fn probe_version_is_exported() {
     assert_eq!(PROBE_VERSION, 9);
+}
+
+/// A file that grew after its metadata was captured reads as it was: the audio scan stops at the
+/// captured length, so the duration, size and fingerprint all describe the same bytes (an
+/// untagged MP3 is counted to its end; the appended frames are not).
+#[test]
+fn probe_reader_ends_at_the_captured_length() {
+    use fin_probe::fixtures::audio::mp3;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("growing.mp3");
+    let before = mp3::mp3(1, 321, false);
+    std::fs::write(&path, &before).unwrap();
+    let meta = FileMeta::of(&std::fs::metadata(&path).unwrap());
+    let want = probe(&path).unwrap();
+    let mut grown = before.clone();
+    grown.extend(mp3::mp3(1, 500, false));
+    let out = probe_reader(Cursor::new(grown), meta, &path);
+    let got = out.probe.unwrap();
+    assert_eq!(got, want);
+    assert_eq!(got.size, before.len() as u64);
+    assert_eq!(
+        got.duration,
+        Some(Rational::new(321 * 1152, 48_000).unwrap())
+    );
 }
