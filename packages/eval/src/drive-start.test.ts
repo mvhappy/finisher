@@ -14,8 +14,8 @@ import { readLedger } from "./ledger.ts";
 import { readResults } from "./results.ts";
 import { runDirOf } from "./server.ts";
 
-/** What `agent.session.start` answers: the refusal's code, or a session. */
-const server = vi.hoisted(() => ({ refuse: undefined as string | undefined, starts: 0 }));
+/** What `agent.session.start` answers: the refusal's code, or a session; and how `agent.providers` reports the CLI's sign-in (`null`: the call fails). */
+const server = vi.hoisted(() => ({ refuse: undefined as string | undefined, starts: 0, authMethod: "claude.ai" as string | null }));
 
 vi.mock("./server.ts", async (actual) => {
   const real = await actual<typeof import("./server.ts")>();
@@ -27,6 +27,10 @@ vi.mock("./server.ts", async (actual) => {
     stopServer: vi.fn(async () => {}),
     consoleCall: vi.fn(async (_s: unknown, tag: string) => {
       if (tag === "agent.session.list") return { sessions: [] };
+      if (tag === "agent.providers") {
+        if (server.authMethod === null) throw new Error(`agent.providers failed: ${JSON.stringify({ _tag: "Failure", cause: { _tag: "Fail", failure: { code: "INTERNAL", message: "x" } } })}`);
+        return { providers: [{ harness: "claudeCode", detected: true, signedIn: true, authMethod: server.authMethod }] };
+      }
       if (tag === "agent.session.start") {
         server.starts++;
         // As `consoleRpc` throws a refused call: the call's exit, as JSON, in the message.
@@ -75,6 +79,7 @@ beforeEach(() => {
   mkdirSync(join(root, "archive"));
   server.refuse = undefined;
   server.starts = 0;
+  server.authMethod = "claude.ai";
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -87,6 +92,22 @@ async function runOf(tasks: readonly EvalTask[], guard?: (runDir: string) => Run
 }
 
 const subscriptionGuard = (runDir: string) => new SubscriptionGuard({ ledgerDir: join(root, "archive", "evals"), runId: "r", runDir, caps: capsOf({}) }).open();
+
+describe("the sign-in right before the start", () => {
+  it.each([
+    ["console", /^notSubscription \(claudeCode is signed in with console, not a plan/],
+    [null, /^notSubscription \(agent\.providers failed \(INTERNAL\)\)$/],
+  ])("a CLI whose sign-in reads %s on the run's server starts nothing and counts nothing", async (authMethod, reason) => {
+    server.authMethod = authMethod;
+    let guard: SubscriptionGuard | undefined;
+    const r = await runOf([A, B], (d) => (guard = subscriptionGuard(d)));
+    guard!.close();
+    expect(server.starts).toBe(0);
+    expect(r.results).toEqual([]);
+    expect(guard!.stopped.get("claude")).toMatch(reason);
+    expect(readLedger(join(root, "archive", "evals")).sessions).toEqual([]);
+  });
+});
 
 describe("a start the server refuses", () => {
   it("start_refused_is_infra: PROVIDER_AUTH at start is infra with that code, and the CLI stops as a signed-out session does", async () => {

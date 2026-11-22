@@ -15,6 +15,9 @@
 //   `--allow-more-sessions`, recorded in `guard.json`), `--max-day-sessions` per CLI per
 //   Europe/Berlin day across runs (default and ceiling 40; more needs `--allow-more-sessions`
 //   too). Each task's budget is clamped to `SESSION_LIMITS`, which the server enforces.
+// - **Before each session**: a CLI's sign-in, read on the run's own server right before the start
+//   (`drive.ts`), must still be a plan's (a sign-in can change after preflight); otherwise that
+//   CLI stops before anything starts or is counted.
 // - **After each session**: a cost basis other than a plan's (`subscription`) or free (the fake,
 //   the local preset, no model use) stops the run; a plan limit stops that CLI (`planLimit`); its
 //   first session ending infra, or two infra results in a row, stop that CLI. A resume applies
@@ -269,12 +272,19 @@ export class SubscriptionGuard implements RunGuard {
     return { stop: "cli", reason: why };
   }
 
-  /** Counts the session before it starts, or stops the CLI at a cap. */
+  /**
+   * Counts the session before it starts, or stops the CLI: at a cap, or when a CLI's sign-in,
+   * read on the run's server right before this start (`s.signIn`), is not a plan's. Fail closed:
+   * no sign-in read, or one not classified a plan's, is refused and not counted.
+   */
   beforeSession(s: SessionContext): GuardVerdict {
     if (this.#lock === undefined) throw new Error("the guard is not open: it must hold the ledger lock");
     if (this.runStopped !== undefined) return { stop: "run", reason: this.runStopped };
     const stopped = this.stopped.get(s.cli);
     if (stopped !== undefined) return { stop: "cli", reason: stopped };
+    if (needsSignIn(s.harness) && (s.signIn?.ok !== true || s.signIn.harness !== s.harness)) {
+      return this.stop(s.cli, `notSubscription (${s.signIn?.reason ?? `${s.harness}'s sign-in was not read before the start`})`);
+    }
     const l = readLedger(this.o.ledgerDir);
     const day = berlinDate(this.now());
     if (counted(l, this.o.runId, s.key, day)) return { go: true }; // counted today before a crash: once a day only

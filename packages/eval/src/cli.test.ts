@@ -130,6 +130,15 @@ describe("pnpm eval report", () => {
       expect(main(["report", "run-b", "--root"], bare, { root: elsewhere })).toBe(1);
       expect(bare.errs.join("\n")).toContain("--root needs a checkout");
       expect(bare.errs.join("\n")).toContain("[--root <checkout>]");
+      // An option is not a value: `--root --bogus` (and `--against --bogus`) is refused, not a path.
+      for (const [args, msg] of [
+        [["report", "run-b", "--root", "--bogus"], "--root needs a checkout"],
+        [["report", "--root", root, "run-b", "--against", "--bogus"], "--against needs a run id"],
+      ] as const) {
+        const o2 = out();
+        expect(main([...args], o2, { root: elsewhere }), args.join(" ")).toBe(1);
+        expect(o2.errs.join("\n")).toContain(msg);
+      }
     } finally {
       rmSync(elsewhere, { recursive: true, force: true });
     }

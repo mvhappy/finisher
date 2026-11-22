@@ -9,18 +9,22 @@
 //   4. the guard refuses an `openrouter` variant (`EVAL_PAID_PROVIDER`), starts no run and counts no
 //      session; the preflight names the API-key variables it removed, never their values;
 //   5. a runner killed with SIGKILL while its first session runs (a run folder too deep for a socket,
-//      so the server data is kept outside `archive/`): its server survives, `resume` starts no key
-//      twice, the ledger counts each key once, every key is scored once and no server is left;
+//      so the server data is kept outside `archive/`; Windows has no such limit and keeps it in the
+//      run folder): its server survives, `resume` starts no key twice, the ledger counts each key
+//      once, every key is scored once and no server is left;
 //   6. a second killed deep run is removed with `pnpm eval clean`: its server is stopped and its data
-//      and the link to it are gone;
+//      and the link to it are gone (Windows: nothing is outside `archive/`, so clean has nothing to
+//      remove and the scenario stops that server itself);
 //   7. the leak grep over each run folder (its `server/` content store aside, but its `server.log`
 //      read) and the runner's output: no secret of the environment and no marker of a brief appears
-//      in `runs.jsonl`, `summary.md`, `attempts.jsonl`, `run.json`, the records or the logs.
+//      in `runs.jsonl`, `summary.md`, `attempts.jsonl`, `run.json`, the records or the logs. A
+//      key's `task.json` is the task itself (resolved to the key's tag, spec 4 §4.9.7 question 11):
+//      it holds the brief, as the tracked task does, so only the secrets are looked for there.
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { ROOT, assertEqual, live, log, removeTmp, scenarioTmp } from "./lib.mjs";
+import { ROOT, WIN, assertEqual, live, log, removeTmp, scenarioTmp } from "./lib.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 const CLI = join(ROOT, "packages", "eval", "src", "cli.ts");
@@ -60,13 +64,15 @@ function makeRoot(base, name) {
 
 export async function run() {
   const started = Date.now();
-  const tmp = scenarioTmp("fin-e2e-eval-");
+  // The deepest socket of a run whose server data stays in its run folder (`server.ts` measures
+  // the same path): the baseline's content store must still be there for step 7.
+  const tmp = scenarioTmp("fin-e2e-eval-", join("r", "archive", "evals", "0000-00-00", "broke", "server", "run", "fin.sock"));
   live.tmp = tmp;
   const cache = join(tmp, "xdg");
   mkdirSync(cache);
   const baseEnv = { ...process.env, ...SECRETS, XDG_CACHE_HOME: cache };
   delete baseEnv.FIN_EVAL_TEST_CRASH;
-  const servers = new Set(); // pids of eval servers the scenario saw
+  const servers = new Set(); // pids of eval servers the scenario saw running and has not yet seen stopped
   const outputs = []; // every run's console output: the leak grep reads it
   /** `pnpm eval <args>` in `root`; its output is kept for the grep. */
   const evalCmd = (root, args, env = {}) => {
@@ -92,6 +98,15 @@ export async function run() {
   const serverPid = (runDir) => {
     try {
       return JSON.parse(read(join(runDir, "server", "server.json"))).pid;
+    } catch {
+      return undefined;
+    }
+  };
+  /** The pid of the run's server while it still runs: `finisherd.json` (which a server removes as it stops) names the pid `server.json` does. */
+  const runningServer = (runDir) => {
+    try {
+      const pid = serverPid(runDir);
+      return pid !== undefined && JSON.parse(read(join(runDir, "server", "finisherd.json"))).pid === pid && alive(pid) ? pid : undefined;
     } catch {
       return undefined;
     }
@@ -215,7 +230,11 @@ export async function run() {
     assertEqual(attempts.filter((l) => l.type === "scored").map((l) => l.key).sort(), TASKS.map((t) => `fake:${t}:1`), "each key scored once");
     assertEqual(ledgerOf(deep, "kill").map((s) => s.key).sort(), TASKS.map((t) => `fake:${t}:1`), "the ledger counts each key once after the resume");
     if (alive(firstPid)) throw new Error("the killed run's server is still running after the resume");
-    assertEqual(lstatOf(join(killDir, "server")), undefined, "the deep run's server data link after its last key");
+    servers.delete(firstPid);
+    if (WIN) {
+      // No socket path limit (a named pipe): the server data stayed in the run folder.
+      if (lstatOf(join(killDir, "server"))?.isDirectory() !== true) throw new Error("the deep run's server data is not a folder in its run folder (Windows)");
+    } else assertEqual(lstatOf(join(killDir, "server")), undefined, "the deep run's server data link after its last key");
     assertEqual(shortFolders(), [], "server data kept outside archive/ after the resume");
 
     step(6, "pnpm eval clean removes a deep run's server data and stops its server");
@@ -226,23 +245,46 @@ export async function run() {
     const gonePid = serverPid(goneDir);
     if (gonePid === undefined || !alive(gonePid)) throw new Error("the second eval server did not outlive its runner");
     servers.add(gonePid);
-    assertEqual(shortFolders().length, 1, "the deep run's server data outside archive/");
+    assertEqual(shortFolders().length, WIN ? 0 : 1, "the deep run's server data outside archive/");
     keepLog(goneDir, "server.log before clean");
     const cleaned = evalCmd(deep, ["clean", "gone"]);
     assertEqual(cleaned.status, 0, `clean: ${cleaned.out}`);
-    if (alive(gonePid)) throw new Error("clean left the server running");
+    if (WIN) {
+      // Nothing of the run is outside archive/: clean removes nothing and stops nothing.
+      if (!cleaned.out.includes("keeps no server data outside archive/")) throw new Error(`clean on Windows: ${cleaned.out}`);
+      if (lstatOf(join(goneDir, "server"))?.isDirectory() !== true) throw new Error("clean removed the run folder's own server data (Windows)");
+      if (!alive(gonePid)) throw new Error("the second eval server is gone before the scenario stopped it (Windows)");
+      process.kill(gonePid, "SIGKILL");
+      const deadline = Date.now() + 10_000;
+      while (alive(gonePid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+    }
+    if (alive(gonePid)) throw new Error(WIN ? "the second eval server outlived its SIGKILL" : "clean left the server running");
+    servers.delete(gonePid);
     assertEqual(shortFolders(), [], "server data after clean");
-    assertEqual(lstatOf(join(goneDir, "server")), undefined, "the run folder's link after clean");
+    if (!WIN) assertEqual(lstatOf(join(goneDir, "server")), undefined, "the run folder's link after clean");
 
     step(7, "the leak grep over the run folders and the logs");
     // The grep is not vacuous: the brief did reach the session, so it is in the content store the grep leaves aside.
+    if (!existsSync(join(baseDir, "server"))) throw new Error("the baseline's server data is gone: its socket path did not fit (scenarioTmp measures it)");
     const store = filesUnder(join(baseDir, "server")).filter((f) => /control\.db/.test(f));
     if (!store.some((f) => readFileSync(f, "latin1").includes(BRIEF_MARK))) throw new Error("the brief is not in the eval server's content store");
     const needles = [...Object.values(SECRETS), BRIEF_MARK];
     let files = 0;
     const sources = [...outputs, ...logs];
+    /** A key's resolved task (`keys/<key>/task.json`): the task itself, brief included. */
+    const taskCopy = (name) => /^[\\/]keys[\\/][^\\/]+[\\/]task\.json$/.test(name);
+    let taskCopies = 0;
     for (const [dir, checkout] of runs) {
-      for (const f of filesUnder(dir, ["server"])) sources.push({ name: f.slice(dir.length), text: readFileSync(f, "latin1"), file: true });
+      for (const f of filesUnder(dir, ["server"])) {
+        const name = f.slice(dir.length);
+        const text = readFileSync(f, "latin1");
+        if (taskCopy(name)) {
+          // Not a report: the brief is there by design, and nothing else of the run is.
+          if (!text.includes(BRIEF_MARK)) throw new Error(`${name} is not the marked task`);
+          taskCopies++;
+          sources.push({ name, text: text.replaceAll(BRIEF_MARK, ""), file: true });
+        } else sources.push({ name, text, file: true });
+      }
       const slog = join(dir, "server", "server.log");
       if (existsSync(slog)) sources.push({ name: "server.log", text: readFileSync(slog, "latin1") });
       const ledger = join(checkout, "archive", "evals", "ledger.json");
@@ -255,16 +297,17 @@ export async function run() {
     for (const name of ["runs.jsonl", "summary.md", "attempts.jsonl", "run.json"]) {
       if (!sources.some((s) => s.name.endsWith(`/${name}`) || s.name === name)) throw new Error(`the leak grep did not read ${name}`);
     }
-    log(`leak grep: ${needles.length} needles over ${sources.length} sources (${files} run files), no hit`);
+    log(`leak grep: ${needles.length} needles over ${sources.length} sources (${files} run files, ${taskCopies} of them a key's task with its brief), no hit`);
 
     step(8, "no eval server is left running");
     for (const dir of [baseDir, brokeDir, fixedDir, killDir, goneDir]) {
-      const pid = serverPid(dir);
+      // A stopped server's pid may belong to another process by now: only one its run folder still names as running counts.
+      const pid = runningServer(dir);
       if (pid !== undefined) servers.add(pid);
     }
     for (const pid of servers) if (alive(pid)) throw new Error(`eval server ${pid} is still running`);
   } finally {
-    // A failed run may leave a server of the scenario's: stop it by its pid.
+    // A failed run may leave a server of the scenario's: stop it by its pid (never one seen stopped).
     for (const pid of servers) if (alive(pid)) process.kill(pid, "SIGKILL");
     removeTmp(tmp);
   }

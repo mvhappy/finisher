@@ -33,7 +33,7 @@ import { type Caps, capsOf, checkSignIn, checkVariant, clampBudget, type GuardRe
 import { ledgerDir, readLedger, readLockHolder, runIdCounted } from "./ledger.ts";
 import { GENERATE_BUILD, generateBuild, generates } from "./media.ts";
 import { findRunDir, readResults } from "./results.ts";
-import { type AgentCli, attachServer, berlinDate, checkRunDir, checkServerLink, consoleCall, portablePath, removeServerData, resolvePortable, runDirOf, scrubEnv, serverDataPlace, shortServerData, shownPath, startServer, stopServer } from "./server.ts";
+import { type AgentCli, attachServer, berlinDate, type EvalServer, checkRunDir, checkServerLink, consoleCall, portablePath, removeServerData, resolvePortable, runDirOf, scrubEnv, serverDataPlace, shortServerData, shownPath, startServer, stopServer } from "./server.ts";
 import { FixtureMissing, taskFixtures } from "./setup.ts";
 
 export interface CliOut {
@@ -147,12 +147,19 @@ async function readProviders(root: string, harnesses: readonly Harness[], fin: s
     Object.assign(env, h.serverEnv?.() ?? {});
     Object.assign(agents, h.agents?.() ?? {});
   }
-  const server = await startServer({ dataDir: join(dir, "server"), settings: { finPath: fin, agents }, env, realClis });
+  let server: EvalServer | undefined;
   try {
+    server = await startServer({ dataDir: join(dir, "server"), settings: { finPath: fin, agents }, env, realClis });
     return (await consoleCall<{ providers: ProviderInfo[] }>(server, "agent.providers", {}, false)).providers;
   } finally {
-    await stopServer(server);
-    rmSync(dir, { recursive: true, force: true });
+    try {
+      if (server !== undefined) await stopServer(server);
+      // A checkout too deep for a socket keeps the server data in a `fin-eval-*` folder outside
+      // `archive/`, linked from `<dir>/server`: that folder goes too, also after a failed start.
+      await removeServerData(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 }
 

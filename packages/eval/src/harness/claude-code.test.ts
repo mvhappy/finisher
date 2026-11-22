@@ -4,7 +4,7 @@
 // a subscription; no test reaches a real `claude` (a real-binary start is refused before any
 // process, and the "real" binary of `real_cli_needs_explicit_run` is a fake without its sidecar).
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { findBinary } from "../attempts.ts";
 import { main } from "../cli.ts";
@@ -14,7 +14,7 @@ import type { EvalTask } from "../generated/eval-types.ts";
 import { capsOf, SubscriptionGuard } from "../guard.ts";
 import { readLedger } from "../ledger.ts";
 import { readResults, type ResultEntry } from "../results.ts";
-import { checkCliSwitches, evalSettings, runDirOf, ServerError, startServer } from "../server.ts";
+import { attachServer, checkCliSwitches, evalSettings, runDirOf, ServerError, startServer, stopServer } from "../server.ts";
 import { claudeCodeHarness } from "./claude-code.ts";
 
 const FAKE_CLAUDE = findBinary("fake-claude", REPO);
@@ -22,14 +22,13 @@ const VERSION = "2.1.321";
 const TWO: EvalTask = { ...FORMAT, id: "tiny-format-two" };
 
 const roots: string[] = [];
-afterAll(() => {
+afterAll(async () => {
   for (const r of roots) {
+    // Only a server still running that a test here started: `attachServer` proves it by the
+    // console's key, so a stopped server's pid, since reused by another process, is never signalled.
     for (const f of readdirSync(r, { recursive: true, encoding: "utf8" }).filter((p) => p.endsWith(`server${sep}server.json`))) {
-      try {
-        process.kill((JSON.parse(readFileSync(join(r, f), "utf8")) as { pid: number }).pid, "SIGKILL");
-      } catch {
-        // gone
-      }
+      const live = await attachServer(dirname(join(r, f))).catch(() => undefined);
+      if (live !== undefined) await stopServer(live);
     }
     rmSync(r, { recursive: true, force: true });
   }
@@ -82,7 +81,8 @@ interface Fake {
 function installFake(root: string, script: unknown, o: { signedIn?: boolean; sidecar?: boolean } = {}): Fake {
   const dir = join(root, o.sidecar === false ? "real-cli" : "cli", "claude", "versions");
   mkdirSync(dir, { recursive: true });
-  const binary = join(dir, VERSION);
+  // Windows detection runs only a native `.exe` (`detect.ts` `checkNative`).
+  const binary = join(dir, process.platform === "win32" ? `${VERSION}.exe` : VERSION);
   copyFileSync(FAKE_CLAUDE, binary);
   const home = join(root, "claude-home");
   mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -175,9 +175,10 @@ describe("the claude variant", () => {
     expect(r.guard?.runStopped).toBeUndefined();
   }, 300_000);
 
-  it("cost_basis_subscription_recorded: a sign-in that turned into an API key after preflight stops the run (belt and braces)", async () => {
-    // No preflight here (the driver alone, as after a sign-in changed mid-run): the session runs
-    // on `console`, its cost basis is not a plan's, and the guard stops the whole run.
+  it("paid_sign_in_after_preflight_never_starts: a sign-in that turned into an API key after preflight starts no session", async () => {
+    // No preflight here (the driver alone, as after a sign-in changed mid-run): the run's own
+    // server reports `console` right before the start, so the guard stops the CLI before anything
+    // is counted or started; no session runs on the API.
     const { root, cache, tasksDir } = rootOf([FORMAT, TWO]);
     const fake = installFake(root, { ...ORACLE, auth: { authMethod: "console" } });
     const runDir = runDirOf(root, "2026-11-21", "k");
@@ -187,10 +188,12 @@ describe("the claude variant", () => {
       const r = await withEnv({ CLAUDE_CONFIG_DIR: fake.home }, () =>
         drive({ root, runId: "k", runDir, tasks: loaded(tasksDir, [FORMAT, TWO]), harnesses: [claudeCodeHarness({ path: fake.binary })], fin: FIN, finEval: FIN_EVAL, env: { FIN_MEDIA_FIXTURES: cache }, guard }),
       );
-      expect(r.results.map((e) => e.key)).toEqual(["claude:tiny-format:1"]);
-      expect(r.results[0]!.record?.session.usage.costBasis).not.toBe("subscription");
-      expect(r.stopped).toMatch(/the guard stopped the run/);
-      expect(guard.runStopped).toMatch(/cost basis .*not a plan's/);
+      expect(r.results).toEqual([]);
+      expect(guard.stopped.get("claude")).toMatch(/^notSubscription \(claudeCode is signed in with console, not a plan/);
+      expect(guard.runStopped).toBeUndefined();
+      expect(readLedger(join(root, "archive", "evals")).sessions).toEqual([]);
+      expect(fake.invocations().length).toBeGreaterThan(0); // detection ran …
+      expect(fake.invocations().filter(sessionProcess)).toEqual([]); // … and no session (nor its probe)
     } finally {
       guard.close();
     }

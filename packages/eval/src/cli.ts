@@ -98,10 +98,10 @@ function report(args: readonly string[], out: Out, defaultRoot: string): number 
     const a = args[i]!;
     if (a === "--against") {
       againstId = args[++i];
-      if (againstId === undefined) return fail("--against needs a run id");
+      if (againstId === undefined || againstId.startsWith("--")) return fail("--against needs a run id");
     } else if (a === "--root") {
       const r = args[++i];
-      if (r === undefined) return fail("--root needs a checkout");
+      if (r === undefined || r.startsWith("--")) return fail("--root needs a checkout");
       root = resolve(r);
     } else if (a.startsWith("--")) return fail(`unknown option ${a}`);
     else if (runId === undefined) runId = a;

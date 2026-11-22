@@ -20,7 +20,8 @@
 // refusal is the task's or the runner's and stops the run.
 //
 // **The guard** (`guard.ts`, Task 8): `RunGuard.beforeSession` runs right before every
-// `agent.session.start` (never for a resumed session), `afterSession` after the result of every
+// `agent.session.start` (never for a resumed session), with a CLI's sign-in read from the run's
+// server just then (`agent.providers`), `afterSession` after the result of every
 // session that started, and after a refused start (the guard counted it: its stop rules apply as
 // to a session that ended infra, so a signed-out CLI stops); either may stop the CLI or the run.
 // Infra before the start (setup, a crash) never reaches `afterSession`. `pnpm eval run|resume`
@@ -30,6 +31,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type AttemptLine, appendAttempt, keyState, readAttempts } from "./attempts.ts";
 import type { EvalTask, RunRecord, Score } from "./generated/eval-types.ts";
+import { checkSignIn, needsSignIn, type ProviderInfo, type SignInCheck } from "./guard.ts";
 import { type FakeScriptJson, scriptsFile } from "./harness/fake.ts";
 import { emptyProcess, infraRecord, REFUSED_SESSION, readHistory, readLayouts, writeJson, writeWords } from "./inputs.ts";
 import { readRecord, type SessionView } from "./record.ts";
@@ -98,8 +100,12 @@ export interface SessionContext {
   readonly key: string;
   readonly cli: string;
   readonly variant: string;
+  /** The session's harness (`Harness.harness`). */
+  readonly harness: string;
   readonly task: string;
   readonly attempt: number;
+  /** `beforeSession` only, for a harness that needs a plan sign-in: `agent.providers` of the run's server, read right before the start. */
+  readonly signIn?: SignInCheck;
 }
 
 export type GuardVerdict = { readonly go: true } | { readonly stop: "cli" | "run"; readonly reason: string };
@@ -298,7 +304,7 @@ class Driver {
   }
 
   ctx(p: KeyPlan, attempt: number): SessionContext {
-    return { key: resultKey(p.h.cli, p.t.task.id, attempt), cli: p.h.cli, variant: p.variant, task: p.t.task.id, attempt };
+    return { key: resultKey(p.h.cli, p.t.task.id, attempt), cli: p.h.cli, variant: p.variant, harness: p.h.harness, task: p.t.task.id, attempt };
   }
 
   append(p: KeyPlan, attempt: number, score: Score, record: RunRecord | null, reason?: string): ResultEntry {
@@ -392,7 +398,8 @@ class Driver {
           resumed = true;
           this.log(`eval: ${key} found its session ${sessionId} (started before the runner stopped)`);
         } else {
-          const v = await this.guard.beforeSession(this.ctx(p, attempt));
+          const signIn = needsSignIn(p.h.harness) ? await this.signIn(server, p.h.harness) : undefined;
+          const v = await this.guard.beforeSession({ ...this.ctx(p, attempt), ...(signIn === undefined ? {} : { signIn }) });
           if ("stop" in v) {
             this.log(`eval: ${key} not started: ${v.reason}`);
             return v.stop === "run" ? "stopRun" : "stopCli";
@@ -414,6 +421,21 @@ class Driver {
     } catch (e) {
       if (this.server?.dead() ?? true) return this.infra(p, attempt, "SERVER_CRASHED", sessionId);
       throw e;
+    }
+  }
+
+  /**
+   * The harness's sign-in as the run's own server reports it now (a sign-in can change after the
+   * preflight's): the guard refuses the start unless it is a plan's. A report that cannot be read
+   * is a refusal too (fail closed); a dead server is the caller's `SERVER_CRASHED`.
+   */
+  async signIn(server: EvalServer, harness: string): Promise<SignInCheck> {
+    try {
+      const { providers } = await consoleCall<{ providers: ProviderInfo[] }>(server, "agent.providers", {}, false);
+      return checkSignIn(harness, providers);
+    } catch (e) {
+      if (server.dead()) throw e;
+      return { harness, ok: false, reason: `agent.providers failed (${errCode(e) ?? "error"})` };
     }
   }
 
