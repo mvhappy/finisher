@@ -815,7 +815,6 @@ fn host(harness: Harness, cli_home: &[&str]) -> AgentInput {
 
 const CLAUDE_DIR: &str = "home/u/.claude";
 const CLAUDE_JSON: &str = "home/u/.claude.json";
-#[cfg(not(windows))]
 const CODEX_DIR: &str = "home/u/.codex";
 
 fn cli(harness: Harness, mode: AgentMode, roots: &[&str]) -> AgentInput {
