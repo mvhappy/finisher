@@ -12,7 +12,7 @@ import { lifetimeSeconds, type WorkerExitEvent } from "./events.ts";
 import { type JobDirs, mappedPath } from "./files.ts";
 import { Helpers } from "./helpers.ts";
 import { ItemGate, type ItemRefusal, outcomeBytes } from "./item-gate.ts";
-import type { ExitVerdict, JobHostExitInfo } from "./host.ts";
+import { type ExitVerdict, type JobHostExitInfo, refusedBySandbox } from "./host.ts";
 import { exitPluginId, familyStderr, type FamilySpec, type ItemOutcome, type KindSpec } from "./kinds.ts";
 import type { RunControl, StopReason } from "./run-control.ts";
 import type { FailureCause, RunnerEnv } from "./runner.ts";
@@ -96,6 +96,7 @@ export function sendWorkerExit(
     ...(info.code === undefined ? {} : { exitCode: info.code }),
     ...(info.signal === undefined ? {} : { signal: info.signal }),
     ...(plugin === undefined ? {} : { pluginId: plugin }),
+    ...(refusedBySandbox(info) ? { cause: "sandbox" as const } : {}),
   };
   try {
     env.sink.workerExit(exit);

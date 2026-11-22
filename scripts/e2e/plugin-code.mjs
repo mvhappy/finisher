@@ -22,8 +22,9 @@
 //   9. `PLUGINS_UNCONFINED` counts what is still enabled and active;
 //  10. the journal holds `plugin.command`, `plugin.exit` and `worker.exit` kv 2 with a keyed
 //      `plugin`, and no plugin id, path or stderr text.
-// Not here: `PLUGIN_TREE_CHANGED` (Decision 16: no store re-hash before 7C) and the enforced
-// profile's denials (Task 16).
+// With `FIN_TEST_SANDBOX_READY=plugin` (Task 16) plugins run confined: the plan, `plugin.list`
+// and `server.status` say so and nothing warns. Not here: `PLUGIN_TREE_CHANGED` (Decision 16:
+// no store re-hash; the store is read-only to confined plugins).
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -37,6 +38,10 @@ import { API, PLATFORM, TITLE, alive, examplesRunHere, filesHolding, stageExampl
 import { withAgentsOff } from "./cli-guard.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
+/** Whether the test hooks put the `plugin` row on (a production row needs no hook). */
+const HOOKED_ON = (process.env.FIN_TEST_SANDBOX_READY ?? "").split(",").includes("plugin") && !["disabled", "unavailable"].includes(process.env.FIN_TEST_SANDBOX_STATUS ?? "");
+/** Whether this run confines plugins: the server's answer (the first plan's warning), set in step 2. */
+let CONFINED = false;
 const SWITCHES = ["FIN_DIAGNOSTICS", "FIN_TRAINING", "DO_NOT_TRACK"];
 const STDERR_TEXT = "probe-stderr-e2e-marker-text";
 const need = (cond, what) => {
@@ -112,15 +117,21 @@ export async function run() {
     for (const p of [ts, rust, probe]) {
       const plan = await console_("plugin.plan", { id: p.id });
       const warning = plan.warnings.find((w) => w.code === "thirdPartyCode");
-      assertEqual([plan.warnings[0]?.code, warning?.details?.confined], ["thirdPartyCode", false], `${p.id}'s plan warning`);
+      if (p === ts) {
+        CONFINED = warning?.details?.confined === true;
+        need(CONFINED || !HOOKED_ON, "the plugin row is on but the server does not confine plugins");
+        log(`plugins ${CONFINED ? "confined" : "unconfined"} on this host`);
+      }
+      assertEqual([plan.warnings[0]?.code, warning?.details?.confined], ["thirdPartyCode", CONFINED], `${p.id}'s plan warning`);
       const done = await asPerson("plugin.install", { planId: plan.planId, digest: plan.digest, accept: { thirdPartyCode: true } });
       assertEqual([done.plugin.kind, done.plugin.enabled], ["code", false], `${p.id} installed switched off`);
       const on = await asPerson("plugin.enable", { id: p.id });
       assertEqual([on.plugin.enabled, on.plugin.state], [true, "active"], `${p.id} enabled`);
-      assertEqual((await row(p.id)).confined, false, `${p.id} unconfined`);
+      assertEqual((await row(p.id)).confined, CONFINED, `${p.id} confined where the profile is enforced`);
     }
+    // Where the profile is enforced every plugin is confined and nothing warns (sp8b Task 16).
     const unconfined = await pluginWarnings();
-    assertEqual(unconfined.map((w) => [w.code, w.details.enabled]), [["PLUGINS_UNCONFINED", 3]], "server.status counts the enabled code plugins");
+    assertEqual(unconfined.map((w) => [w.code, w.details.enabled]), CONFINED ? [] : [["PLUGINS_UNCONFINED", 3]], "server.status counts the enabled code plugins");
 
     step(3, "trim-silence: a dry run, then a commit by the invoker with `via`");
     await writeFixture(join(film, "clip.mp4"), 6);
@@ -183,6 +194,13 @@ export async function run() {
     const agentSaw = marker(asAgent(session.id, [probe.id, "run", "--op", "marker", "--set", "agent-one"]), "the agent's marker");
     assertEqual({ ...agentSaw, pid: undefined }, { ...nothing, pid: undefined }, "the agent sees none of the person's marker");
     need(agentSaw.pid !== first.pid, "the agent ran in the person's process");
+    // The agent's process cannot read the person's temp or pluginData marker by its path: an
+    // observed denial (Node's permission model, and the plugin profile where it is enforced).
+    const personFiles = filesHolding(join(sd, "plugins"), "person-one");
+    assertEqual(personFiles.length, 2, "the person's temp and pluginData markers");
+    const peek = asAgent(session.id, [probe.id, "run", "--op", "peek", ...personFiles.flatMap((f) => ["--read", f])]);
+    need(peek.status === 0, `the agent's peek: ${peek.text} ${peek.stderr}`);
+    for (const f of personFiles) need(/ERR_ACCESS_DENIED|EACCES|EPERM/.test(peek.json.data[f] ?? ""), `the agent read the person's ${f}: ${JSON.stringify(peek.json.data)}`);
     const generation = (cls) => {
       const db = new DatabaseSync(join(sd, "control.db"), { readOnly: true });
       try {
@@ -261,7 +279,7 @@ export async function run() {
     log("no PLUGIN_TREE_CHANGED step: Decision 16 (no store re-hash before 7C)");
 
     step(9, "PLUGINS_UNCONFINED counts what is still enabled and active");
-    assertEqual((await pluginWarnings()).map((w) => [w.code, w.details.enabled]), [["PLUGINS_UNCONFINED", 1]], "server.status after the disable and the crash loop");
+    assertEqual((await pluginWarnings()).map((w) => [w.code, w.details.enabled]), CONFINED ? [] : [["PLUGINS_UNCONFINED", 1]], "server.status after the disable and the crash loop");
 
     step(10, "the journal: plugin.command, plugin.exit, worker.exit kv 2 with a keyed plugin; no free text");
     const entries = await storedEntries(server);

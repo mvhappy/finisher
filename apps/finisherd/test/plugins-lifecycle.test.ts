@@ -24,6 +24,10 @@ import { ReviewStore } from "../src/reviews/store.ts";
 import { MAX_SUGGESTIONS, pluginSuggestions } from "../src/reviews/suggestions.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
 import { SAMPLE_PAYLOADS } from "./support/payloads.ts";
+import { currentSandboxStatus } from "../src/sandbox/status.ts";
+
+/** Whether this host confines plugins (7C's `plugin` profile in `READY` and enforced, sp8b Task 16). */
+const CONFINED = currentSandboxStatus().plugin.kind === "enforced";
 
 const hooks = testHooks!;
 const CONSOLE = { kind: "console", id: "console", human: true } as const;
@@ -335,7 +339,7 @@ describe("approval", () => {
     const s = await setup({ packages: [code("@acme/tool", "1.0.0")] });
     const plan = await run(s.h["plugin.plan"]({ id: "@acme/tool" }, as(CONSOLE)));
     expect(plan.risk).toBe("high");
-    expect(plan.warnings?.[0]).toEqual({ code: "thirdPartyCode", details: { confined: false } });
+    expect(plan.warnings?.[0]).toEqual({ code: "thirdPartyCode", details: { confined: CONFINED } });
     for (const accept of [undefined, {}, { copyleft: true }, { thirdPartyCode: false }]) {
       const e = await failure(s.h["plugin.install"]({ planId: plan.planId, digest: plan.digest, ...(accept === undefined ? {} : { accept }) }, as(CONSOLE)));
       expect(e?.code).toBe("THIRD_PARTY_CODE_NOT_ACCEPTED");
@@ -345,7 +349,7 @@ describe("approval", () => {
     expect(done).toMatchObject({ action: "install", plugin: { id: "@acme/tool", kind: "code" } });
     const installs = s.rows().filter((r) => r.kind === "plugin.install");
     expect(installs.map((r) => [r.outcome, r.code])).toEqual([...Array(4).fill(["denied", "THIRD_PARTY_CODE_NOT_ACCEPTED"]), ["ok", null]]);
-    expect(installs.at(-1)?.details).toEqual({ pluginId: "@acme/tool", version: "1.0.0", registryId: "team", permissionsAdded: 1, risk: "high", thirdPartyCode: { accepted: true, confined: false } });
+    expect(installs.at(-1)?.details).toEqual({ pluginId: "@acme/tool", version: "1.0.0", registryId: "team", permissionsAdded: 1, risk: "high", thirdPartyCode: { accepted: true, confined: CONFINED } });
     expect(s.rows().find((r) => r.kind === "plugin.grant")?.details).toEqual({ pluginId: "@acme/tool", version: "1.0.0", registryId: "team", permissionsAdded: 1 });
   });
 
@@ -477,7 +481,7 @@ describe("updates", () => {
     expect(s.tables.grants("@acme/tool").sort()).toEqual(['{"origins":["https://api.example.org"],"perm":"net"}', '{"perm":"project:read"}']);
     expect(storeDirs("@acme/tool").map((d) => d.split("-")[0])).toEqual(["1.1.0"]);
     const update = s.rows().find((r) => r.kind === "plugin.update");
-    expect(update?.details).toMatchObject({ pluginId: "@acme/tool", version: "1.1.0", permissionsAdded: 1, thirdPartyCode: { accepted: true, confined: false } });
+    expect(update?.details).toMatchObject({ pluginId: "@acme/tool", version: "1.1.0", permissionsAdded: 1, thirdPartyCode: { accepted: true, confined: CONFINED } });
   });
 
   test("third_party_code_update_needs_acceptance_again", async () => {

@@ -14,6 +14,10 @@ import { runConsole } from "../src/console/main.ts";
 import type { Prompt } from "../src/console/prompt.ts";
 import { person } from "./support/person.ts";
 import { type RunningServer, startServer } from "./support/ndjson-client.ts";
+import { currentSandboxStatus } from "../src/sandbox/status.ts";
+
+/** Whether this host confines plugins (7C's `plugin` profile in `READY` and enforced, sp8b Task 16). */
+const CONFINED = currentSandboxStatus().plugin.kind === "enforced";
 
 const hooks = testHooks!;
 const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
@@ -325,7 +329,7 @@ describe("plugin install", () => {
     expect(r.code).toBe(0);
     expect(r.out).toContain(`Installed ${ID} 1.0.0 (switched off`);
     expect(await plugins()).toContainEqual(expect.objectContaining({ id: ID, enabled: false }));
-    expect(await audited("plugin.install")).toMatchObject([{ outcome: "ok", details: { pluginId: ID, thirdPartyCode: { accepted: true, confined: false } } }]);
+    expect(await audited("plugin.install")).toMatchObject([{ outcome: "ok", details: { pluginId: ID, thirdPartyCode: { accepted: true, confined: CONFINED } } }]);
   });
 
   test("copyleft_needs_its_flag", { timeout: 60_000 }, async () => {
