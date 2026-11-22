@@ -10,8 +10,8 @@ use std::fmt::Debug;
 use fin_plugin_api::content_ref::{ContentRef, ContentRefError};
 use fin_plugin_api::features::{host_features, legacy_features};
 use fin_plugin_api::protocol::{
-    CallLimits, CommandOut, CommandRun, HookEvent, HookOnTimeout, HostMethod, JobRights,
-    PluginContext, PluginDirs, PluginError, PluginRefFull, PluginScope, Reach, calls,
+    CallLimits, CommandOut, CommandRun, HandleInfo, HookEvent, HookOnTimeout, HostMethod, JobRights,
+    PluginContext, PluginError, PluginRefFull, PluginScope, Reach, calls,
 };
 use fin_plugin_api::{
     CommandContribution, ContributionKind, HOST_API, HookContribution, IdError, SourceClass,
@@ -54,7 +54,11 @@ fn context_json() -> Value {
         "hostApi": "1.1.0",
         "plugin": { "id": "@acme/tools", "version": "1.2.0" },
         "grants": [{ "perm": "project:read" }, { "perm": "net", "origins": ["https://api.example.org"] }],
-        "dirs": { "plugin": "/store/acme/tools/1.2.0", "data": "/data/acme/tools/p1", "tmp": "/tmp/p" },
+        "handles": {
+            "data": { "kind": "dir", "access": "readWrite" },
+            "pkg": { "kind": "dir", "access": "read" },
+            "tmp": { "kind": "dir", "access": "readWrite" }
+        },
         "locale": "en",
         "limits": { "timeoutS": 10, "messageBytes": 1048576, "pageBytes": 774144 }
     })
@@ -66,16 +70,16 @@ fn plugin_context_round_trips() {
     assert_eq!(c.host_api, Version::new(1, 1, 0));
     assert_eq!(c.plugin.id.to_string(), "@acme/tools");
     assert_eq!(c.grants.len(), 2);
-    assert_eq!(c.dirs.data.as_deref(), Some("/data/acme/tools/p1"));
+    assert!(c.handles.contains_key("data"));
     accepts_extra::<PluginContext>(context_json());
-    accepts_extra::<PluginDirs>(context_json()["dirs"].clone());
+    accepts_extra::<HandleInfo>(context_json()["handles"]["pkg"].clone());
     accepts_extra::<CallLimits>(context_json()["limits"].clone());
     accepts_extra::<PluginRefFull>(context_json()["plugin"].clone());
     // `data` is absent without `fs pluginData`.
     let mut v = context_json();
-    v["dirs"].as_object_mut().unwrap().remove("data");
+    v["handles"].as_object_mut().unwrap().remove("data");
     let c: PluginContext = round(v);
-    assert_eq!(c.dirs.data, None);
+    assert!(!c.handles.contains_key("data"));
     // A bad plugin id is refused.
     let v = set(context_json(), "/plugin/id", json!("acme/tools"));
     assert!(serde_json::from_value::<PluginContext>(v).is_err());

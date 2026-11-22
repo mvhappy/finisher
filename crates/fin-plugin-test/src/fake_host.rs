@@ -5,6 +5,7 @@
 //! calls through [`Calls`], cancels, and records every call and every call that should not have
 //! been made.
 
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use fin_jobs::{
@@ -12,7 +13,8 @@ use fin_jobs::{
 };
 use fin_plugin_api::protocol::{
     COMMAND_KIND, COMMAND_KIND_VERSION, CallLimits, CommandRun, HOOK_KIND, HOOK_KIND_VERSION,
-    HookRequest, HookRun, MAX_MESSAGE_BYTES, PluginContext, PluginDirs, PluginRefFull,
+    HandleAccess, HandleInfo, HandleKind, HookRequest, HookRun, MAX_MESSAGE_BYTES, PluginContext,
+    PluginRefFull,
 };
 use fin_plugin_api::schema_subset::CompiledArgs;
 use serde_json::{Value, json};
@@ -125,27 +127,39 @@ impl<'a> FakeHost<'a> {
                 version: m.version.clone(),
             },
             grants: m.permissions.clone(),
-            dirs: PluginDirs {
-                plugin: self.plugin.dir.display().to_string(),
-                data: self
-                    .dirs
-                    .data
-                    .as_ref()
-                    .map(|(d, _)| d.display().to_string()),
-                tmp: self.dirs.tmp.display().to_string(),
-                // Cold `in/`/`out/` come with the `analyzer` profile (8C Task 26).
-                input: None,
-                output: None,
-            },
+            // Handles, not paths (arch D46); cold `in`/`out` come with the `analyzer` profile
+            // (8C Task 26). The roots reach the process in its environment (plan Task 7 part B).
+            handles: self.handles(),
             locale: "en".into(),
             limits: CallLimits {
                 timeout_s,
                 message_bytes: MAX_MESSAGE_BYTES,
                 page_bytes: PAGE_BYTES as u32,
             },
-            onnx: None,
+            runtimes: Default::default(),
             features: crate::calls::announced_features(),
         }
+    }
+
+    /// The handles a job may use: `pkg` and `tmp`, and `data` with `fs pluginData`.
+    fn handles(&self) -> BTreeMap<String, HandleInfo> {
+        let dir = |access| HandleInfo {
+            kind: HandleKind::Dir,
+            access,
+        };
+        let mut h = BTreeMap::from([
+            ("pkg".to_owned(), dir(HandleAccess::Read)),
+            ("tmp".to_owned(), dir(HandleAccess::ReadWrite)),
+        ]);
+        if let Some((_, writable)) = &self.dirs.data {
+            let access = if *writable {
+                HandleAccess::ReadWrite
+            } else {
+                HandleAccess::Read
+            };
+            h.insert("data".to_owned(), dir(access));
+        }
+        h
     }
 
     pub fn spawn(&self, warm: bool) -> Result<PluginProcess, HarnessError> {

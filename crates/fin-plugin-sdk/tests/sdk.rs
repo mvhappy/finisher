@@ -749,7 +749,7 @@ fn newer_host_fields_are_ignored() {
         let extra = s.job.extra.as_mut().unwrap();
         extra["future"] = json!(1);
         extra["limits"]["future"] = json!(1);
-        extra["dirs"]["future"] = json!(1);
+        extra["handles"]["pkg"]["future"] = json!(1);
         extra["plugin"]["future"] = json!(1);
         s.job.params["future"] = json!(1);
     };

@@ -2,7 +2,9 @@
 //! is a worker of 5C's `plugin` family and speaks the `fin-jobs` envelope and nothing else.
 //! These are the typed payloads inside that envelope:
 //! - [`PluginContext`] ([`context`]): the job's `start.extra` (host API, plugin, grants,
-//!   directories, locale, limits), in place of spec §3.4's `initialize`;
+//!   handles, locale, limits), in place of spec §3.4's `initialize`;
+//! - [`handles`]: the named handles files, model folders and runtimes are reached by
+//!   (plugin protocol 1.0, arch D46): no host path crosses the protocol;
 //! - [`CommandRun`] and [`CommandOut`] ([`command`]): the params and result of a
 //!   `plugin.command` v1 job (spec §3.6's `command.run`);
 //! - [`hook`]: the hook events, [`HookRequest`] and [`HookReply`] (7F), shared by command hooks
@@ -29,6 +31,7 @@ pub mod calls_analysis;
 pub mod command;
 pub mod context;
 pub mod errors;
+pub mod handles;
 pub mod hook;
 pub mod rights;
 pub mod rpc;
@@ -39,7 +42,8 @@ pub use analyze::{
 };
 pub use calls::HostMethod;
 pub use command::{CommandOut, CommandRun};
-pub use context::{CallLimits, OnnxRuntime, PluginContext, PluginDirs, PluginRefFull};
+pub use context::{CallLimits, PluginContext, PluginRefFull, RuntimeInfo};
+pub use handles::{FileRef, Handle, HandleAccess, HandleInfo, HandleKind};
 pub use errors::PluginError;
 pub use hook::{
     DEFAULT_HOOK_TIMEOUT_S, HOOK_KIND, HOOK_KIND_VERSION, HookClass, HookEvent, HookHarness,
