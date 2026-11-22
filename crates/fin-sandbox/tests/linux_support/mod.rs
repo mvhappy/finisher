@@ -260,7 +260,8 @@ pub fn namespaces_or_skip(test: &str) -> bool {
     }
 }
 
-/// Resets the signals a test sends to their defaults in the launcher, whatever the test inherited
+/// Resets the dispositions of the signals a test sends to their defaults in the launcher (the mask
+/// is left alone), whatever the test inherited
 /// (#446): a background job of a non-interactive shell starts with `SIGINT` and `SIGQUIT`
 /// ignored, `exec` keeps that, and a POSIX shell cannot trap a signal ignored on entry.
 pub fn default_signals(cmd: &mut Command) {
