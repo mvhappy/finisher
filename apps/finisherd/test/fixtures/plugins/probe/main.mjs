@@ -22,7 +22,10 @@ if (existsSync(HOOKS)) kinds.push({ kind: "plugin.hook", version: 1 });
 try {
   kinds = JSON.parse(readFileSync(new URL("./kinds.json", import.meta.url), "utf8"));
 } catch {}
-send({ t: "hello", minor: 0, role: "worker", family: "plugin", kinds, warm, pid: process.pid });
+// Plugin protocol 1.0 (arch D46): the host refuses a plugin hello without it.
+send({ t: "hello", minor: 0, role: "worker", family: "plugin", kinds, warm, pid: process.pid, plugin: { protocol: "1.0" } });
+/** The raw `start` line of the job running now (the `startLine` op answers it). */
+let startLine;
 const alive = setInterval(() => send({ t: "alive" }), 500);
 let served = 0;
 /** Open host calls by id (`call` → `reply`). */
@@ -154,14 +157,18 @@ async function run(job) {
       if (v.fail) return { [FAIL]: JSON.parse(v.fail) };
       return JSON.parse((v.out ?? '{"kind":"data","value":null}').replaceAll("$REV", String(rev)));
     }
+    case "startLine":
+      // The `start` line as this process read it (arch D46: it holds no server-data path).
+      return { kind: "data", value: { line: startLine } };
     case "marker": {
       // Authority isolation (Task 18): what this caller's process sees of a marker in memory, in
-      // its temp directory (`TMPDIR`) and in its `pluginData` (`PluginContext.dirs.data`), then,
+      // its temp directory (`TMPDIR`) and in its `pluginData` (the `data` handle, listed in
+      // `PluginContext.handles`, its root `FIN_PLUGIN_ROOT_DATA`), then,
       // with `set`, stores `set` in all three. `say`: stderr lines first. No path is answered.
       const { existsSync, readFileSync, writeFileSync } = await import("node:fs");
       const { join } = await import("node:path");
       for (const l of v.say ?? []) process.stderr.write(`${l}\n`);
-      const data = job.extra?.dirs?.data;
+      const data = job.extra?.handles?.data === undefined ? undefined : process.env.FIN_PLUGIN_ROOT_DATA;
       const files = { tmp: join(process.env.TMPDIR, "marker"), ...(data === undefined ? {} : { data: join(data, "marker") }) };
       const read = (f) => (f !== undefined && existsSync(f) ? readFileSync(f, "utf8") : null);
       const seen = { pid: process.pid, memory: memoryMarker ?? null, tmp: read(files.tmp), data: read(files.data), hasData: data !== undefined };
@@ -205,6 +212,7 @@ rl.on("line", async (line) => {
     return;
   }
   if (m.t !== "start") return;
+  startLine = line;
   const value = await run(m.job);
   if (value?.[FAIL] !== undefined) send({ t: "error", job: m.job.id, error: value[FAIL] });
   else send({ t: "result", job: m.job.id, value });

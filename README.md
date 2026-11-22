@@ -446,10 +446,10 @@ is on:
   plugins have no network on macOS and Windows, and no TCP on Linux from kernel 6.7 (see the
   Linux limits under Agents).
 
-**It is not on by default yet.** Each profile is switched on per OS once its escape suite has
-passed on that OS's validation machine; until then it runs as before, and `finisherd status`
-and every agent session warn `SANDBOX_DISABLED` (`profileNotReady`; `PLUGINS_UNCONFINED` for
-plugins). Once on, it cannot be turned off. On a Linux kernel with Landlock disabled (not built
+**It is switched on per OS and profile** once its escape suite has passed on that OS's
+validation machine. Today that is plugins on Linux and macOS; every other profile and OS runs
+as before, and `finisherd status` and every agent session warn `SANDBOX_DISABLED`
+(`profileNotReady`; `PLUGINS_UNCONFINED` for plugins). Once on, it cannot be turned off. On a Linux kernel with Landlock disabled (not built
 in, or missing from the `lsm=` boot parameter) everything still runs, unconfined, with the
 warning `SANDBOX_DISABLED` (`landlockDisabled`) naming the fix. A sandbox that is present but
 fails to apply stops the start (`SANDBOX_UNAVAILABLE`).

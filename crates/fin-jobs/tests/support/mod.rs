@@ -89,7 +89,8 @@ impl Rig {
         Rig::start(move |c| fin_jobs::helper::run_on(helper, c), None)
     }
 
-    pub fn send(&mut self, msg: &HostMsg) {
+    /// Frames any host message (a `HostMsg`, or a line built for a test) with the next `seq`.
+    pub fn send(&mut self, msg: &impl serde::Serialize) {
         self.seq += 1;
         let line = codec::encode(self.seq, msg).unwrap();
         self.to

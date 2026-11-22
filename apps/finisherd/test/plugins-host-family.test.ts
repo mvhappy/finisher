@@ -23,7 +23,7 @@ import { DENIED_NODE_FLAGS } from "../src/plugins/host/node-runtime.ts";
 import { storeDirOf, unusable } from "../src/plugins/host/program.ts";
 import { type InstalledFull, PluginTables } from "../src/plugins/tables.ts";
 import { closeTestEngines, run, type TestEngine, testEngine } from "./support/jobs.ts";
-import { expectKeyTmp } from "./support/plugin-tmp.ts";
+import { expectKeyTmp, pluginConfined } from "./support/plugin-tmp.ts";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "plugins", "probe");
 const ID = "@test/probe";
@@ -183,18 +183,21 @@ describe("the plugin family's process", () => {
         win32: ["Path", "USERPROFILE", "SYSTEMROOT", "SystemRoot", "LOCALAPPDATA"],
         darwin: ["__CF_USER_TEXT_ENCODING"],
       };
-      const allowed = new Set(["PATH", "HOME", "LANG", "TMPDIR", "TEMP", "TMP", "FIN_PLUGIN_PROTOCOL", ...(platformVars[process.platform] ?? [])]);
+      // Plugin protocol 1.0 (arch D46): the protocol and the roots of the process's handles; no
+      // `data` root without `fs pluginData`.
+      const allowed = new Set(["PATH", "HOME", "LANG", "TMPDIR", "TEMP", "TMP", "FIN_PLUGIN_PROTOCOL", "FIN_PLUGIN_ROOT_PKG", "FIN_PLUGIN_ROOT_TMP", ...(platformVars[process.platform] ?? [])]);
       expect(Object.keys(env).filter((k) => !allowed.has(k) && !k.startsWith("LC_"))).toEqual([]);
       const tmp = keyTmpDir(p.serverData, p.keyOf({ project: "p1" }));
-      expect(env).toMatchObject({ FIN_PLUGIN_PROTOCOL: "1" });
+      expect(env).toMatchObject({ FIN_PLUGIN_PROTOCOL: "1.0", FIN_PLUGIN_ROOT_PKG: dir, FIN_PLUGIN_ROOT_TMP: tmp });
       for (const k of ["TMPDIR", "TEMP", "TMP"]) expectKeyTmp(env[k], tmp);
       expect(realpathSync(r.cwd as string)).toBe(tmp);
       if (process.platform !== "win32") expect(statSync(tmp).mode & 0o777).toBe(0o700);
       // A Windows container carries Node's symlink flags in front (plan 7C Decision 25).
       const SYMLINK_FLAGS = ["--preserve-symlinks", "--preserve-symlinks-main"];
       const all = r.execArgv as string[];
-      const execArgv = process.platform === "win32" && all[0] === SYMLINK_FLAGS[0] ? all.slice(SYMLINK_FLAGS.length) : all;
-      if (execArgv !== all) expect(all.slice(0, SYMLINK_FLAGS.length)).toEqual(SYMLINK_FLAGS);
+      const contained = process.platform === "win32" && pluginConfined();
+      if (contained) expect(all.slice(0, SYMLINK_FLAGS.length)).toEqual(SYMLINK_FLAGS);
+      const execArgv = contained ? all.slice(SYMLINK_FLAGS.length) : all;
       expect(execArgv).toEqual(["--permission", `--allow-fs-read=${dir}`, `--allow-fs-read=${tmp}`, `--allow-fs-write=${tmp}`]);
       for (const f of DENIED_NODE_FLAGS) expect(execArgv.some((a) => a.startsWith(f))).toBe(false);
       expect(r.argv).toEqual([process.execPath, join(dir, "main.mjs"), "--warm"]);
@@ -411,7 +414,7 @@ describe("the plugin family's configuration", () => {
     const tmp = keyTmpDir(sd, pluginWarmKey(job(PERSON, "p1")));
     const store = storeDirOf(sd, row());
     expect(own).toEqual({
-      env: expect.objectContaining({ TMPDIR: tmp, FIN_PLUGIN_PROTOCOL: "1" }),
+      env: expect.objectContaining({ TMPDIR: tmp, FIN_PLUGIN_PROTOCOL: "1.0", FIN_PLUGIN_ROOT_TMP: tmp, FIN_PLUGIN_ROOT_PKG: store }),
       cwd: tmp,
       grants: [
         { path: tmp, mode: "readWrite" },
@@ -420,6 +423,8 @@ describe("the plugin family's configuration", () => {
       ],
       limits: { processes: 8, openFiles: 1024 },
     });
+    // Arch D46: exactly the roots of the handles, each one a grant (no `data` without the grant).
+    expect(Object.keys(own!.env).filter((k) => k.startsWith("FIN_PLUGIN_ROOT_")).sort()).toEqual(["FIN_PLUGIN_ROOT_PKG", "FIN_PLUGIN_ROOT_TMP"]);
     // 7C's rules: `cwd` one directory of server data, not the jobs root; exactly one read
     // grant in `plugins/store/`; reads elsewhere outside server data; no data directory
     // without `fs pluginData` (the next test).

@@ -8,8 +8,9 @@ import { SCHEMA_VERSION } from "@finisher/core-types";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { decodeLine, EXIT_HOST_GONE, Envelope, encodeLine, type Incoming, LineTooLong, MAX_LINE_BYTES } from "../src/envelope.ts";
 import { fromJobError } from "../src/errors.ts";
-import { refuseLink } from "../src/files.ts";
-import { ENVELOPE_VERSION, EXIT_PROTOCOL, InputFile, MODEL_SCHEMA, OutputFile, openGrant, PluginError, toCommandOut, toPluginError } from "../src/index.ts";
+import { InputFile, OutputFile, refuseLink } from "../src/files.ts";
+import { ENVELOPE_VERSION, EXIT_PROTOCOL, MODEL_SCHEMA, PluginError, toCommandOut, toPluginError } from "../src/index.ts";
+import { JobFiles } from "../src/roots.ts";
 import { bundle } from "../tools/bundle.mjs";
 
 let tmp: string;
@@ -37,19 +38,22 @@ describe("the line codec", () => {
   });
 
   test("a known host message of the wrong shape is a protocol error", () => {
-    const start = { v: 1, seq: 1, t: "start", dirs: { job: "/j", tmp: "/j/t" }, limits: { aliveMs: 100 }, job: { id: "j1", kind: "plugin.command", kindVersion: 1, attempt: 1, params: {} } };
+    // The plugin-facing start (`PluginStart`): no `dirs`, files by handle.
+    const start = { v: 1, seq: 1, t: "start", limits: { aliveMs: 100 }, job: { id: "j1", kind: "plugin.command", kindVersion: 1, attempt: 1, params: {} } };
     expect(decodeLine(JSON.stringify(start), 1)).toMatchObject({ t: "start" });
+    expect(decodeLine(JSON.stringify({ ...start, files: [{ name: "in/a", handle: "in", path: "a", mode: "read", bytes: 3 }] }), 1)).toMatchObject({ t: "start" });
+    // `attach` is a helper's: to a plugin it is a type it does not know, never fatal.
+    expect(decodeLine('{"v":1,"seq":1,"t":"attach","job":"j","dirs":{}}', 1)).toEqual({ t: "unknown", type: "attach" });
     const bad: Array<Record<string, unknown>> = [
       { v: 1, seq: 1, t: "start" },
       { ...start, job: { ...start.job, id: 1 } },
       { ...start, job: { ...start.job, kindVersion: "1" } },
       { ...start, limits: {} },
-      { ...start, dirs: null },
       { ...start, files: {} },
+      { ...start, files: [{ name: "in/a", path: "/abs/a", mode: "read" }] },
       { v: 1, seq: 1, t: "cancel" },
       { v: 1, seq: 1, t: "reply", id: "1", value: 1 },
       { v: 1, seq: 1, t: "reply", id: 1, error: { code: 1, message: "m" } },
-      { v: 1, seq: 1, t: "attach", helper: "h" },
     ];
     for (const m of bad) expect([m, decodeLine(JSON.stringify(m), 1)]).toEqual([m, expect.stringMatching(new RegExp(`${m["t"]}`))]);
     expect(decodeLine('{"v":1,"seq":1,"t":"cancel","job":"j1","reason":"user"}', 1)).toMatchObject({ t: "cancel", job: "j1" });
@@ -157,7 +161,7 @@ describe("job files", () => {
 
   test("an input is read by position", () => {
     const path = file("in.bin", Buffer.from("0123456789"));
-    const f = openGrant([{ name: "in/pcm", path, mode: "read", bytes: 10 }], "in/pcm", "input");
+    const f = new InputFile({ name: "in/pcm", path, mode: "read", bytes: 10 });
     expect([f.name, f.size]).toEqual(["in/pcm", 10]);
     expect(Buffer.from(f.read(3, 4)).toString()).toBe("3456");
     expect(Buffer.from(f.read(8, 10)).toString()).toBe("89");
@@ -177,7 +181,7 @@ describe("job files", () => {
 
   test("an output takes writes inside its declared size only", () => {
     const path = file("out.bin", 8);
-    const f = openGrant([{ name: "out/a", path, mode: "write", bytes: 8 }], "out/a", "output");
+    const f = new OutputFile({ name: "out/a", path, mode: "write", bytes: 8 });
     f.write(2, Buffer.from("abc"));
     expect(() => f.write(6, Buffer.from("xyz"))).toThrow(expect.objectContaining({ code: "PLUGIN_OUTPUT_INVALID", details: expect.objectContaining({ file: "out/a", reason: "size" }) }));
     f.close();
@@ -219,7 +223,7 @@ describe("job files", () => {
     const dir = join(tmp, "a-dir");
     mkdirSync(dir, { recursive: true });
     expect(() => new InputFile({ name: "in/d", path: dir, mode: "read" })).toThrow(expect.objectContaining({ code: "PLUGIN_PROTOCOL", details: { file: "in/d", reason: "notRegular" } }));
-    expect(() => openGrant([], "in/x", "input")).toThrow(expect.objectContaining({ code: "PLUGIN_PROTOCOL", details: { reason: "noFile", file: "in/x" } }));
+    expect(() => new JobFiles(new Map(), {}, []).jobFile("in/x", "input")).toThrow(expect.objectContaining({ code: "PLUGIN_PROTOCOL", details: { reason: "noFile", file: "in/x" } }));
     if (process.platform !== "win32") {
       const link = join(tmp, "link.bin");
       symlinkSync(path, link);
