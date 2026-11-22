@@ -531,7 +531,8 @@ export class CodexInstance implements CliInstance {
         Effect.suspend(() => {
           const gone = this.#gone();
           if (gone !== null) return Effect.fail(gone);
-          const e = this.#port?.respond?.(id, a) ?? finError("INVALID_REQUEST", "no such Codex request", { harness: "codex", id });
+          // `respond` answers null when it took the answer: never read that as no port.
+          const e = this.#port === null ? finError("INVALID_REQUEST", "no such Codex request", { harness: "codex", id }) : this.#port.respond(id, a);
           return e === null ? Effect.void : Effect.fail(e);
         }),
       // TODO(7E Task 13): `thread/revert` by the durable run → turn map (Decision 18).
