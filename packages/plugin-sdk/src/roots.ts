@@ -13,7 +13,9 @@
 // directory `{reason: handleRoot, handle}` (both the host's bug); a path the rule refuses is
 // `PLUGIN_PROTOCOL {reason: path, why, handle}`. Under `in` and `out` (a cold job's halves) a
 // final link is refused and only regular files open (`fin-shm`'s rules); under `pkg`, `data`
-// and `tmp` the path's lexical containment is the rule and the open is plain.
+// and `tmp` the path's lexical containment is the rule and links are followed. Every open is
+// non-blocking: a FIFO, socket or device is `notRegular` (`PLUGIN_PROTOCOL` under `in`/`out`,
+// else `PLUGIN_COMMAND_FAILED`), never waited on.
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname, isAbsolute, join, sep } from "node:path";
 import type { FileMode, HandleInfo, PluginFile } from "@finisher/core-types";
@@ -116,6 +118,13 @@ export interface DirEntry {
 const strict = (handle: string): boolean => handle === "in" || handle === "out";
 /** `O_NOFOLLOW` where the OS has it; Windows has none (an `lstat` check stands in there). */
 const NOFOLLOW: number = constants.O_NOFOLLOW ?? 0;
+/**
+ * `O_NONBLOCK` where the OS has it (Windows has no FIFOs): an open never waits on a FIFO's
+ * peer; the descriptor is then held to a regular file (`fin-shm`'s `open/unix.rs`). Node
+ * cannot clear the flag (no `fcntl`), and it is without effect on a regular file's reads and
+ * writes, so the descriptor is kept: a reopen could meet a file swapped in between.
+ */
+const NONBLOCK: number = constants.O_NONBLOCK ?? 0;
 
 type Where = { readonly handle: string; readonly path: string };
 
@@ -274,15 +283,18 @@ export class JobFiles {
     const full = this.#resolve(handle, path, mode === "read" ? "read" : "readWrite", "file");
     this.#noLink(full, w);
     const flags = mode === "read" ? constants.O_RDONLY : (mode === "write" ? constants.O_WRONLY | constants.O_TRUNC : constants.O_RDWR) | constants.O_CREAT;
+    const notRegular = (): PluginError => new PluginError(strict(handle) ? codes.PLUGIN_PROTOCOL : codes.PLUGIN_COMMAND_FAILED, `${handle}:${path} is not a regular file`, { reason: "notRegular", ...w });
     let fd: number;
     try {
       if (mode !== "read" && full !== this.#roots.get(handle)) mkdirSync(dirname(full), { recursive: true });
-      fd = openSync(full, flags | (strict(handle) ? NOFOLLOW : 0), 0o600);
+      fd = openSync(full, flags | NONBLOCK | (strict(handle) ? NOFOLLOW : 0), 0o600);
     } catch (e) {
+      // A FIFO with no reader opened for writing, a socket, a device with no driver.
+      if ((e as { code?: unknown }).code === "ENXIO") throw notRegular();
       throw fsError(e, w, mode === "read" ? "read" : "written");
     }
     try {
-      if (!fstatSync(fd).isFile()) throw new PluginError(strict(handle) ? codes.PLUGIN_PROTOCOL : codes.PLUGIN_COMMAND_FAILED, `${handle}:${path} is not a regular file`, { reason: "notRegular", ...w });
+      if (!fstatSync(fd).isFile()) throw notRegular();
     } catch (e) {
       closeSync(fd);
       throw fsError(e, w, "read");
@@ -321,7 +333,10 @@ export class JobFiles {
   jobFile(name: string, as: "input" | "output"): InputFile | OutputFile {
     const f = this.#files.find((g) => g.name === name);
     if (f === undefined) throw protocolError(`the job has no file ${JSON.stringify(name)}`, { reason: "noFile", file: name });
-    const grant: Grant = { name, path: this.#resolve(f.handle, f.path, as === "input" ? "read" : "readWrite", "file"), mode: f.mode, ...(f.bytes === undefined ? {} : { bytes: f.bytes }) };
+    const path = this.#resolve(f.handle, f.path, as === "input" ? "read" : "readWrite", "file");
+    const root = this.#roots.get(f.handle);
+    const under = root === undefined || path === root ? {} : { under: { root, path: f.path } };
+    const grant: Grant = { name, path, mode: f.mode, ...under, ...(f.bytes === undefined ? {} : { bytes: f.bytes }) };
     return as === "input" ? new InputFile(grant) : new OutputFile(grant);
   }
 }

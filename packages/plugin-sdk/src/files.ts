@@ -4,9 +4,13 @@
 // `host.output(name)`; `roots.ts` joins the path, never exported). A Node plugin reads inputs only by position
 // (`fs.readSync` at an offset: no mapping, no rings) and writes outputs only inside the size
 // 5C created them at, never growing or truncating them; the host validates a copy of what it
-// reads back. Files are opened without following a final symlink where the OS can refuse one,
-// and must be regular files of their declared size. An output opens write-only, so a Node
-// grant of `--allow-fs-write` alone suffices.
+// reads back. Files are opened as `fin-shm` opens them, as far as Node can: no link at any
+// segment under the handle's root (each directory `lstat`ed from the root down, the final
+// one refused by `O_NOFOLLOW` where the OS has it), non-blocking (a FIFO is never waited on),
+// a regular file of its declared size, and an input with one link only (a hard link is
+// `link`). The segment checks run before the open: a link swapped in between is not seen, and
+// the host's validation of its own copy of an output is the real guard. An output opens
+// write-only, so a Node grant of `--allow-fs-write` alone suffices.
 //
 // Errors (the cross-SDK contract): a grant of the wrong mode is `PLUGIN_PERMISSION_DENIED
 // {perm: "fs", access}`; an output of the wrong size, truncated, a link or not a regular file
@@ -14,6 +18,7 @@
 // `PLUGIN_PROTOCOL {reason}` (the host's); an I/O failure is `PLUGIN_COMMAND_FAILED {reason:
 // io, nodeCode}`. Details name the grant (`file`), never its path.
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, writeSync } from "node:fs";
+import { join } from "node:path";
 import { codes, PluginError, toPluginError } from "./errors.ts";
 
 /** A job file with its joined path: built by `roots.ts`, never public (no path reaches a plugin's code). */
@@ -22,10 +27,14 @@ export interface Grant {
   readonly path: string;
   readonly mode: "read" | "write" | "readWrite";
   readonly bytes?: number;
+  /** The handle's root and the path under it, whose directories are checked for links. */
+  readonly under?: { readonly root: string; readonly path: string };
 }
 
 /** `O_NOFOLLOW` where the OS has it; Windows has none (`refuseLink` stands in there). */
 const NOFOLLOW: number | undefined = constants.O_NOFOLLOW;
+/** `O_NONBLOCK` where the OS has it (`roots.ts`' `NONBLOCK`; Windows has no FIFOs). */
+const NONBLOCK: number = constants.O_NONBLOCK ?? 0;
 
 /** An output's problem is the plugin's (`PLUGIN_OUTPUT_INVALID`); an input's the host's (`PLUGIN_PROTOCOL`). */
 type Side = "input" | "output";
@@ -62,17 +71,33 @@ export function refuseLink(path: string, side: Side, file: string): void {
   if (isLink) throw fileError(side, file, "link", `${file} is a link`);
 }
 
+/** Refuses a link at any directory of `under.path` below `under.root` (from the root down). */
+function refuseLinkedParents(under: NonNullable<Grant["under"]>, side: Side, file: string): void {
+  const segments = under.path.split("/").slice(0, -1);
+  let at = under.root;
+  for (const s of segments) {
+    at = join(at, s);
+    refuseLink(at, side, file);
+  }
+}
+
 function openChecked(grant: Grant, flags: number, side: Side): { readonly fd: number; readonly size: number } {
+  if (grant.under !== undefined) refuseLinkedParents(grant.under, side, grant.name);
   if (NOFOLLOW === undefined) refuseLink(grant.path, side, grant.name);
+  const notRegular = (): PluginError => fileError(side, grant.name, "notRegular", `${grant.name} is not a regular file`);
   let fd: number;
   try {
-    fd = openSync(grant.path, flags | (NOFOLLOW ?? 0));
+    fd = openSync(grant.path, flags | NONBLOCK | (NOFOLLOW ?? 0));
   } catch (e) {
+    // A FIFO with no reader opened for writing, a socket, a device with no driver.
+    if ((e as { code?: unknown }).code === "ENXIO") throw notRegular();
     throw fsError(e, side, grant.name);
   }
   try {
     const st = fstatSync(fd);
-    if (!st.isFile()) throw fileError(side, grant.name, "notRegular", `${grant.name} is not a regular file`);
+    if (!st.isFile()) throw notRegular();
+    // `fin-shm`'s `hardLinked`, which the Rust SDK reports as `link`.
+    if (side === "input" && st.nlink !== 1) throw fileError(side, grant.name, "link", `${grant.name} has more than one link`);
     if (grant.bytes !== undefined && st.size !== grant.bytes) throw fileError(side, grant.name, "size", `${grant.name} is not its declared size`, { declared: grant.bytes, got: st.size });
     return { fd, size: st.size };
   } catch (e) {

@@ -1,9 +1,10 @@
 // Named handles in the TypeScript SDK (plugin protocol 1.0; arch D46, #312): the grammar, the
 // root variables' names and the relative-path rule held to fin-plugin-api's shared vectors, the
 // roots read from the environment, and the file API by handle with its refusals.
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { HandleInfo } from "@finisher/core-types";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import * as sdk from "../src/index.ts";
@@ -175,6 +176,34 @@ describe("files by handle", () => {
     rmSync(join(input, "link.pcm"));
   });
 
+  // The Rust SDK's rules (`fin-shm`): a link at any segment under the root, and an input with
+  // more than one link, are `link`; an output the same of the plugin's side.
+  test.skipIf(process.platform === "win32")("job files: a linked parent directory or a hard-linked input is refused", () => {
+    const out = join(tmp, "out");
+    mkdirSync(join(input, "real"), { recursive: true });
+    mkdirSync(join(out, "real"), { recursive: true });
+    writeFileSync(join(input, "real", "b.pcm"), "0123");
+    writeFileSync(join(out, "real", "o.bin"), "0123");
+    symlinkSync(join(input, "real"), join(input, "via"));
+    symlinkSync(join(out, "real"), join(out, "via"));
+    linkSync(join(input, "a.pcm"), join(tmp, "a-twin.pcm"));
+    const jf = new JobFiles(readRoots({ FIN_PLUGIN_ROOT_IN: input, FIN_PLUGIN_ROOT_OUT: out }), { in: dir, out: rw }, [
+      { name: "in/via/b.pcm", handle: "in", path: "via/b.pcm", mode: "read" },
+      { name: "in/real/b.pcm", handle: "in", path: "real/b.pcm", mode: "read" },
+      { name: "in/a.pcm", handle: "in", path: "a.pcm", mode: "read" },
+      { name: "out/via/o.bin", handle: "out", path: "via/o.bin", mode: "write", bytes: 4 },
+    ]);
+    try {
+      refused(() => jf.jobFile("in/via/b.pcm", "input"), "PLUGIN_PROTOCOL", { file: "in/via/b.pcm", reason: "link" });
+      refused(() => jf.jobFile("in/a.pcm", "input"), "PLUGIN_PROTOCOL", { file: "in/a.pcm", reason: "link" });
+      refused(() => jf.jobFile("out/via/o.bin", "output"), "PLUGIN_OUTPUT_INVALID", { file: "out/via/o.bin", reason: "link" });
+      jf.jobFile("in/real/b.pcm", "input").close();
+    } finally {
+      rmSync(join(tmp, "a-twin.pcm"));
+      for (const l of [join(input, "via"), join(out, "via")]) rmSync(l);
+    }
+  });
+
   test("job files reach the plugin by name and handle and open under the handle's root", () => {
     const jf = new JobFiles(readRoots({ FIN_PLUGIN_ROOT_IN: input }), { in: dir }, [{ name: "in/a.pcm", handle: "in", path: "a.pcm", mode: "read", bytes: 10 }]);
     expect(jf.files).toEqual([{ name: "in/a.pcm", handle: "in", path: "a.pcm", mode: "read", bytes: 10 }]);
@@ -184,6 +213,39 @@ describe("files by handle", () => {
     refused(() => new JobFiles(readRoots({}), { in: dir }, jf.files).jobFile("in/a.pcm", "input"), "PLUGIN_PROTOCOL", { reason: "handleUnknown", handle: "in" });
     refused(() => new JobFiles(readRoots({ FIN_PLUGIN_ROOT_IN: input }), {}, jf.files).jobFile("in/a.pcm", "input"), "PLUGIN_PERMISSION_DENIED", { perm: "fs", handle: "in" });
   });
+});
+
+// A FIFO under a handle (and as a job file) is refused at once, never opened blocking. Run in
+// a child with a timeout: a blocking `openSync` would hang this worker past any vitest timeout.
+test.skipIf(process.platform === "win32")("a FIFO is notRegular, refused without blocking", () => {
+  const root = join(tmp, "fifos");
+  const roots: Record<string, string> = {};
+  for (const h of ["pkg", "in", "tmp"]) {
+    mkdirSync(join(root, h), { recursive: true });
+    expect(spawnSync("mkfifo", [join(root, h, "f")]).status).toBe(0);
+    roots[`FIN_PLUGIN_ROOT_${h.toUpperCase()}`] = join(root, h);
+  }
+  const src = resolve(import.meta.dirname, "..", "src", "roots.ts");
+  const script = `
+    const { JobFiles, readRoots } = await import(${JSON.stringify(src)});
+    const dir = { kind: "dir", access: "read" };
+    const f = new JobFiles(readRoots(${JSON.stringify(roots)}), { pkg: dir, in: dir, tmp: { kind: "dir", access: "readWrite" } }, [{ name: "in/f", handle: "in", path: "f", mode: "read" }]);
+    const out = [];
+    for (const go of [() => f.open("pkg", "f", "read"), () => f.open("in", "f", "read"), () => f.open("tmp", "f", "write"), () => f.open("tmp", "f", "readWrite"), () => f.jobFile("in/f", "input")]) {
+      try { go(); out.push("opened"); } catch (e) { out.push({ code: e.code, details: e.details }); }
+    }
+    process.stdout.write(JSON.stringify(out));`;
+  const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], { timeout: 20_000, encoding: "utf8" });
+  expect(run.error, "opening a FIFO blocked").toBeUndefined();
+  expect(run.stderr).toBe("");
+  const notRegular = (code: string, handle: string): unknown => ({ code, details: { reason: "notRegular", handle, path: "f" } });
+  expect(JSON.parse(run.stdout)).toEqual([
+    notRegular("PLUGIN_COMMAND_FAILED", "pkg"),
+    notRegular("PLUGIN_PROTOCOL", "in"),
+    notRegular("PLUGIN_COMMAND_FAILED", "tmp"),
+    notRegular("PLUGIN_COMMAND_FAILED", "tmp"),
+    { code: "PLUGIN_PROTOCOL", details: { file: "in/f", reason: "notRegular" } },
+  ]);
 });
 
 test("the public surface has no path-taking file type and no joined path", () => {
