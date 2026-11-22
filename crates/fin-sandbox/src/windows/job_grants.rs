@@ -15,10 +15,15 @@
 //!   the revoke, when it moves home (review of the Windows side of Task 12).
 //! - `plugin`: the call's capability on its directory's `in/` ([`READ`]), `out/` and its temp
 //!   ([`MODIFY`]) and on what else it reads outside server data ([`READ_EXECUTE`]: the host's
-//!   `system` roots); the (plugin, project) container on the program and the package
-//!   ([`READ_EXECUTE`]), the models ([`READ`]) and the plugin's data (at its mode), kept; the
-//!   toolchain capability only on the runtime and the ONNX runtime ([`READ_EXECUTE`], kept), so
-//!   nothing a plugin names becomes readable by every holder of the shared capability.
+//!   `system` roots); the (package, holder data) container on the package ([`READ_EXECUTE`]),
+//!   the models ([`READ`]) and the plugin's data (at its mode), kept; the toolchain capability
+//!   only on the runtime and the ONNX runtime ([`READ_EXECUTE`], kept), so nothing a plugin
+//!   names becomes readable by every holder of the shared capability. The program: a `node`
+//!   plugin's is the host's own runtime (finisherd's `node.exe` or the Electron binary), granted
+//!   to the toolchain capability, so its DACL holds one entry however many containers run it
+//!   (#454: a DACL holds about 1,300 container entries); a `native` one inside the package is
+//!   read through the package's grant; any other (the test kinds' `fin-workers`) is the
+//!   container's, kept.
 //!
 //! Each group is enumerated against the profile's policy, as for agents and hooks.
 
@@ -82,15 +87,21 @@ pub fn worker_in(
     expand(&policy, groups, tree)
 }
 
-/// The grants of a `plugin` process running `program`, on the real filesystem.
-pub fn plugin(i: &PluginInput, program: &Path) -> Result<Vec<AclGrant>, String> {
-    plugin_in(i, program, &Fs)
+/// The grants of a `plugin` process running `program`, on the real filesystem; `runtime` is
+/// the host's own runtime binary (the server's executable), when known.
+pub fn plugin(
+    i: &PluginInput,
+    program: &Path,
+    runtime: Option<&Path>,
+) -> Result<Vec<AclGrant>, String> {
+    plugin_in(i, program, runtime, &Fs)
 }
 
 /// [`plugin`] over `tree`.
 pub fn plugin_in(
     i: &PluginInput,
     program: &Path,
+    host_runtime: Option<&Path>,
     tree: &dyn Tree,
 ) -> Result<Vec<AclGrant>, String> {
     let policy = crate::profile::plugin(i).map_err(|e| e.to_string())?;
@@ -102,14 +113,18 @@ pub fn plugin_in(
     let container = Trustee::Container(plan.container.clone());
     let mut runtime = i.runtime.clone();
     runtime.extend(i.onnx_runtime.iter().cloned());
-    let mut groups = vec![
-        toolchains(&runtime),
-        group(
+    let mut groups = vec![toolchains(&runtime)];
+    if host_runtime.is_some_and(|r| same_path(program, r)) {
+        groups.push(toolchains(&[program.to_owned()]));
+    } else if !within(program, &i.store_dir) {
+        groups.push(group(
             vec![program.to_owned()],
             &container,
             READ_EXECUTE,
             Scope::Static,
-        ),
+        ));
+    }
+    groups.extend([
         group(i.system.clone(), &call, READ_EXECUTE, Scope::Owner),
         group(vec![i.call_dir.join("in")], &call, READ, Scope::Owner),
         group(
@@ -125,12 +140,37 @@ pub fn plugin_in(
             Scope::Static,
         ),
         group(i.models.clone(), &container, READ, Scope::Static),
-    ];
+    ]);
     if let Some(d) = &i.plugin_data {
         let mask = if d.write { MODIFY } else { READ };
         groups.push(group(vec![d.dir.clone()], &container, mask, Scope::Static));
     }
     expand(&policy, groups, tree)
+}
+
+/// Whether `a` and `b` name one path, component by component and ignoring ASCII case (Windows'
+/// paths; a miss only falls back to a per-container grant).
+fn same_path(a: &Path, b: &Path) -> bool {
+    let (mut a, mut b) = (a.components(), b.components());
+    loop {
+        match (a.next(), b.next()) {
+            (None, None) => return true,
+            (Some(x), Some(y))
+                if x.as_os_str()
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(&y.as_os_str().to_string_lossy()) => {}
+            _ => return false,
+        }
+    }
+}
+
+/// Whether `p` lies strictly inside `dir`, by [`same_path`]'s comparison.
+fn within(p: &Path, dir: &Path) -> bool {
+    let n = dir.components().count();
+    p.components().count() > n
+        && p.ancestors()
+            .nth(p.components().count() - n)
+            .is_some_and(|a| same_path(a, dir))
 }
 
 /// The grant of a job visiting a warm worker (Decision 19): its directory, moved into the
