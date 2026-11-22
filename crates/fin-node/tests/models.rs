@@ -283,10 +283,7 @@ fn external_data_beside_graph() {
     assert_eq!(fx.store.grants(&[spec.sha256.clone()])[0].path, dir);
     assert_eq!(p.files, ["model.onnx", "model.onnx.data"]);
     for f in &p.files {
-        assert!(
-            dir.join(f).is_file(),
-            "{f} sits beside the graph"
-        );
+        assert!(dir.join(f).is_file(), "{f} sits beside the graph");
     }
 }
 

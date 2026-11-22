@@ -70,7 +70,9 @@ fn constants() {
     assert_eq!((PLUGIN_WIRE_V, PLUGIN_WIRE_MINOR), (1, 0));
     assert_eq!(parse_protocol(PLUGIN_PROTOCOL), Some((1, 0)));
     assert_eq!(parse_protocol("2.13"), Some((2, 13)));
-    for bad in ["", "1", "1.", ".0", "1.0.0", "v1.0", "1.x", "+1.0", "1 .0", "１.0"] {
+    for bad in [
+        "", "1", "1.", ".0", "1.0.0", "v1.0", "1.x", "+1.0", "1 .0", "１.0",
+    ] {
         assert_eq!(parse_protocol(bad), None, "{bad:?}");
     }
 }
@@ -99,7 +101,10 @@ fn projection_maps_in_and_out_files_to_handles() {
         grant("out/", "/srv/fin/jobs/j1/out/", FileMode::ReadWrite, None),
     ]);
     let p = PluginStart::project(&s).unwrap();
-    assert_eq!(p.job, s.job, "the job and its opaque `extra` pass unchanged");
+    assert_eq!(
+        p.job, s.job,
+        "the job and its opaque `extra` pass unchanged"
+    );
     assert_eq!(p.limits, s.limits);
     let file = |name: &str, handle: &str, path: &str, mode, bytes| PluginFile {
         name: name.into(),
@@ -112,8 +117,20 @@ fn projection_maps_in_and_out_files_to_handles() {
         p.files,
         [
             file("in/pcm.raw", "in", "pcm.raw", FileMode::Read, Some(64)),
-            file("in/frames/0001.bin", "in", "frames/0001.bin", FileMode::Read, None),
-            file("out/transcript.json", "out", "transcript.json", FileMode::Write, Some(0)),
+            file(
+                "in/frames/0001.bin",
+                "in",
+                "frames/0001.bin",
+                FileMode::Read,
+                None
+            ),
+            file(
+                "out/transcript.json",
+                "out",
+                "transcript.json",
+                FileMode::Write,
+                Some(0)
+            ),
             file("out/", "out", "", FileMode::ReadWrite, None),
         ]
     );
@@ -125,7 +142,10 @@ fn projection_maps_in_and_out_files_to_handles() {
     // On the wire: `t: start`, no `dirs`, `helpers` or `diagnostics`, and no absolute path.
     let line = encode_start(7, &p).unwrap();
     let v: Value = serde_json::from_slice(&line).unwrap();
-    assert_eq!((v["t"].as_str(), v["seq"].as_u64()), (Some("start"), Some(7)));
+    assert_eq!(
+        (v["t"].as_str(), v["seq"].as_u64()),
+        (Some("start"), Some(7))
+    );
     assert_eq!(v["v"], json!(1));
     for gone in ["dirs", "helpers", "diagnostics"] {
         assert!(v.get(gone).is_none(), "{gone}");
@@ -133,7 +153,8 @@ fn projection_maps_in_and_out_files_to_handles() {
     let mut all = Vec::new();
     strings(&v, &mut all);
     assert!(
-        all.iter().all(|s| !s.starts_with('/') && !s.contains("/srv/")),
+        all.iter()
+            .all(|s| !s.starts_with('/') && !s.contains("/srv/")),
         "{all:?}"
     );
     // It decodes back.

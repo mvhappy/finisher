@@ -7057,7 +7057,7 @@
       "type": "string"
     },
     "FileRef": {
-      "description": "A file under a handle: `path` relative to its root ([`relative_path_ok`]).",
+      "description": "A file under a handle: `path` relative to its root (the relative-path rule,\n[`relative_path_ok`]).",
       "properties": {
         "handle": {
           "$ref": "#/$defs/Handle"

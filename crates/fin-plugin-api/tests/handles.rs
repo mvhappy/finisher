@@ -71,7 +71,13 @@ fn root_names_are_one_to_one() {
             assert!(seen.insert(name.clone(), h.clone()).is_none(), "{name}");
         }
     }
-    for h in [Handle::Pkg, Handle::Data, Handle::Tmp, Handle::In, Handle::Out] {
+    for h in [
+        Handle::Pkg,
+        Handle::Data,
+        Handle::Tmp,
+        Handle::In,
+        Handle::Out,
+    ] {
         assert!(seen.insert(root_env_name(&h), h).is_none());
     }
 }
@@ -96,7 +102,8 @@ fn relative_paths_match_the_vectors() {
 
 #[test]
 fn file_ref_and_handle_info_round_trip() {
-    let f: FileRef = serde_json::from_value(json!({ "handle": "in", "path": "pcm/a.raw" })).unwrap();
+    let f: FileRef =
+        serde_json::from_value(json!({ "handle": "in", "path": "pcm/a.raw" })).unwrap();
     assert_eq!(
         f,
         FileRef {
@@ -117,7 +124,8 @@ fn file_ref_and_handle_info_round_trip() {
         serde_json::to_value(i).unwrap(),
         json!({ "kind": "dir", "access": "readWrite" })
     );
-    let i: HandleInfo = serde_json::from_value(json!({ "kind": "file", "access": "read" })).unwrap();
+    let i: HandleInfo =
+        serde_json::from_value(json!({ "kind": "file", "access": "read" })).unwrap();
     assert_eq!((i.kind, i.access), (HandleKind::File, HandleAccess::Read));
 }
 
@@ -253,7 +261,13 @@ fn protocol_defs() -> serde_json::Map<String, Value> {
 #[test]
 fn no_plugin_facing_type_carries_a_host_path() {
     let defs = protocol_defs();
-    for t in ["PluginContext", "ModelPath", "AnalyzeRun", "HookProject", "FileRef"] {
+    for t in [
+        "PluginContext",
+        "ModelPath",
+        "AnalyzeRun",
+        "HookProject",
+        "FileRef",
+    ] {
         assert!(defs.contains_key(t), "{t} is walked");
     }
     assert_eq!(path_props(&defs), Vec::<(String, String)>::new());

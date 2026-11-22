@@ -10,8 +10,8 @@ use std::fmt::Debug;
 use fin_plugin_api::content_ref::{ContentRef, ContentRefError};
 use fin_plugin_api::features::{host_features, legacy_features};
 use fin_plugin_api::protocol::{
-    CallLimits, CommandOut, CommandRun, HandleInfo, HookEvent, HookOnTimeout, HostMethod, JobRights,
-    PluginContext, PluginError, PluginRefFull, PluginScope, Reach, calls,
+    CallLimits, CommandOut, CommandRun, HandleInfo, HookEvent, HookOnTimeout, HostMethod,
+    JobRights, PluginContext, PluginError, PluginRefFull, PluginScope, Reach, calls,
 };
 use fin_plugin_api::{
     CommandContribution, ContributionKind, HOST_API, HookContribution, IdError, SourceClass,

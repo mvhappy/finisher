@@ -8371,7 +8371,8 @@ export interface FeedMeta {
   width: number;
 }
 /**
- * A file under a handle: `path` relative to its root ([`relative_path_ok`]).
+ * A file under a handle: `path` relative to its root (the relative-path rule,
+ * [`relative_path_ok`]).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "FileRef".

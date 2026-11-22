@@ -425,6 +425,9 @@ mod tests {
         assert!(matches!(f.line(&line(1, &h), None), Frame::Hello(_)));
         // A `plugin` field of another major is not read.
         let mut f = Framing::new(expect(false));
-        assert!(matches!(f.line(&plugin_hello(Some("2.0")), None), Frame::Hello(_)));
+        assert!(matches!(
+            f.line(&plugin_hello(Some("2.0")), None),
+            Frame::Hello(_)
+        ));
     }
 }

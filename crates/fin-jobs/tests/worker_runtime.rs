@@ -260,7 +260,11 @@ fn plugin_mode_hello_and_unknown_host_types() {
     // names its own minor (arch D46).
     assert_eq!(
         (h.v, h.minor, h.warm),
-        (plugin_wire::PLUGIN_WIRE_V, plugin_wire::PLUGIN_WIRE_MINOR, true)
+        (
+            plugin_wire::PLUGIN_WIRE_V,
+            plugin_wire::PLUGIN_WIRE_MINOR,
+            true
+        )
     );
     assert_eq!(h.plugin.map(|p| p.protocol).as_deref(), Some("1.3"));
     assert_eq!(h.envelope, None, "a plugin sends no envelope id");
@@ -294,7 +298,10 @@ fn plugin_mode_decodes_the_plugin_start() {
     let WorkerMsg::Hello(h) = rig.recv_any() else {
         panic!("hello first")
     };
-    assert_eq!(h.plugin.map(|p| p.protocol).as_deref(), Some(plugin_wire::PLUGIN_PROTOCOL));
+    assert_eq!(
+        h.plugin.map(|p| p.protocol).as_deref(),
+        Some(plugin_wire::PLUGIN_PROTOCOL)
+    );
     let line = json!({
         "t": "start",
         "job": { "id": "j1", "kind": "toy.run", "kindVersion": 1, "params": {}, "attempt": 1 },

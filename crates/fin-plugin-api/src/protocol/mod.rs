@@ -43,8 +43,8 @@ pub use analyze::{
 pub use calls::HostMethod;
 pub use command::{CommandOut, CommandRun};
 pub use context::{CallLimits, PluginContext, PluginRefFull, RuntimeInfo};
-pub use handles::{FileRef, Handle, HandleAccess, HandleInfo, HandleKind};
 pub use errors::PluginError;
+pub use handles::{FileRef, Handle, HandleAccess, HandleInfo, HandleKind};
 pub use hook::{
     DEFAULT_HOOK_TIMEOUT_S, HOOK_KIND, HOOK_KIND_VERSION, HookClass, HookEvent, HookHarness,
     HookMode, HookOnTimeout, HookOut, HookProject, HookReply, HookRequest, HookRun, HookSession,

@@ -47,9 +47,9 @@ impl Writer {
     /// one a plugin cannot take (a file outside `in/` and `out/`) is `Encode`, nothing queued.
     pub fn send(&self, msg: &HostMsg) -> Result<(), SendError> {
         let projected = match msg {
-            HostMsg::Start(s) if self.plugin => Some(
-                PluginStart::project(s).map_err(|e| SendError::Encode(e.to_string()))?,
-            ),
+            HostMsg::Start(s) if self.plugin => {
+                Some(PluginStart::project(s).map_err(|e| SendError::Encode(e.to_string()))?)
+            }
             _ => None,
         };
         let (lock, cv) = &*self.q;
@@ -214,7 +214,10 @@ mod tests {
         w.send(&HostMsg::Shutdown {}).unwrap();
         let text = written(&w);
         let first = text.lines().next().unwrap();
-        assert!(!first.contains("dirs") && !first.contains("helpers"), "{first}");
+        assert!(
+            !first.contains("dirs") && !first.contains("helpers"),
+            "{first}"
+        );
         assert!(!first.contains("/srv/"), "no absolute path: {first}");
         let v: serde_json::Value = serde_json::from_str(first).unwrap();
         assert_eq!(v["t"], "start");
