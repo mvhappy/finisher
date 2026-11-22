@@ -182,10 +182,12 @@ describe("the plugin family's process", () => {
         win32: ["Path", "USERPROFILE", "SYSTEMROOT", "SystemRoot", "LOCALAPPDATA"],
         darwin: ["__CF_USER_TEXT_ENCODING"],
       };
-      const allowed = new Set(["PATH", "HOME", "LANG", "TMPDIR", "TEMP", "TMP", "FIN_PLUGIN_PROTOCOL", ...(platformVars[process.platform] ?? [])]);
+      // Plugin protocol 1.0 (arch D46): the protocol and the roots of the process's handles; no
+      // `data` root without `fs pluginData`.
+      const allowed = new Set(["PATH", "HOME", "LANG", "TMPDIR", "TEMP", "TMP", "FIN_PLUGIN_PROTOCOL", "FIN_PLUGIN_ROOT_PKG", "FIN_PLUGIN_ROOT_TMP", ...(platformVars[process.platform] ?? [])]);
       expect(Object.keys(env).filter((k) => !allowed.has(k) && !k.startsWith("LC_"))).toEqual([]);
       const tmp = keyTmpDir(p.serverData, p.keyOf({ project: "p1" }));
-      expect(env).toMatchObject({ FIN_PLUGIN_PROTOCOL: "1", TMPDIR: tmp, TEMP: tmp, TMP: tmp });
+      expect(env).toMatchObject({ FIN_PLUGIN_PROTOCOL: "1.0", FIN_PLUGIN_ROOT_PKG: dir, FIN_PLUGIN_ROOT_TMP: tmp, TMPDIR: tmp, TEMP: tmp, TMP: tmp });
       expect(realpathSync(r.cwd as string)).toBe(tmp);
       if (process.platform !== "win32") expect(statSync(tmp).mode & 0o777).toBe(0o700);
       const execArgv = r.execArgv as string[];
@@ -405,7 +407,7 @@ describe("the plugin family's configuration", () => {
     const tmp = keyTmpDir(sd, pluginWarmKey(job(PERSON, "p1")));
     const store = storeDirOf(sd, row());
     expect(own).toEqual({
-      env: expect.objectContaining({ TMPDIR: tmp, FIN_PLUGIN_PROTOCOL: "1" }),
+      env: expect.objectContaining({ TMPDIR: tmp, FIN_PLUGIN_PROTOCOL: "1.0", FIN_PLUGIN_ROOT_TMP: tmp, FIN_PLUGIN_ROOT_PKG: store }),
       cwd: tmp,
       grants: [
         { path: tmp, mode: "readWrite" },
@@ -414,6 +416,8 @@ describe("the plugin family's configuration", () => {
       ],
       limits: { processes: 8, openFiles: 1024 },
     });
+    // Arch D46: exactly the roots of the handles, each one a grant (no `data` without the grant).
+    expect(Object.keys(own!.env).filter((k) => k.startsWith("FIN_PLUGIN_ROOT_")).sort()).toEqual(["FIN_PLUGIN_ROOT_PKG", "FIN_PLUGIN_ROOT_TMP"]);
     // 7C's rules: `cwd` one directory of server data, not the jobs root; exactly one read
     // grant in `plugins/store/`; reads elsewhere outside server data; no data directory
     // without `fs pluginData` (the next test).
