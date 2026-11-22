@@ -143,11 +143,14 @@ describe("the job host's grants (plan 7C Decision 18)", () => {
   test("a_table_that_cannot_be_granted_starts_nothing_and_leaves_nothing", async () => {
     const { acl, ops, held } = recordingBroker();
     const fake = host({ perJobGrants: false }, ops, () => {
-      throw finError("SANDBOX_UNAVAILABLE", "no grant table for the spawn: x", {});
+      // fin-node's refusal, spelled as the job host spells a spawner's (#443).
+      throw finError("SANDBOX_UNAVAILABLE", "spawner refused: SANDBOX_UNAVAILABLE: the worker profile: x", {});
     });
     const t = await testEngine({ jobHost: fake.factory, acl, testKinds: { overrides: { "test.warm": { maxAttempts: 1 } } } });
     const v = await t.runJob("test.warm", { value: 1 }, { project: "A" });
     expect([v.state, v.error?.code]).toEqual(["failed", "SANDBOX_UNAVAILABLE"]);
+    // Read as the sandbox's refusal: its profile named, as on the warm path.
+    expect(v.error?.details).toMatchObject({ profile: "worker", need: "spawner refused: SANDBOX_UNAVAILABLE: the worker profile: x" });
     expect(fake.spawns).toEqual([]);
     expect(ops).toEqual(["revoke proc:1"]);
     expect(held).toEqual([]);

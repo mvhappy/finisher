@@ -262,3 +262,45 @@ fn a_worker_cannot_start_a_process() {
     let msg = refused["error"]["message"].as_str().unwrap();
     assert!(msg.contains("Operation not permitted"), "{refused}");
 }
+
+/// A spawner whose child-side step fails, as `landlock_restrict_self` or the seccomp install
+/// can after `prepare` succeeded (#443).
+struct FailingStep;
+
+impl Spawner for FailingStep {
+    fn name(&self) -> &'static str {
+        "failing-step"
+    }
+    fn sandboxed(&self) -> bool {
+        false
+    }
+    fn prepare(&self, _: &SpawnRequest, cmd: &mut PlatformCommand) -> Result<(), SpawnError> {
+        cmd.pre_exec.push(Box::new(|| {
+            Err(std::io::Error::from_raw_os_error(libc::EPERM))
+        }));
+        Ok(())
+    }
+}
+
+#[test]
+fn a_profile_step_that_fails_in_the_child_is_a_sandbox_refusal() {
+    let s = Server::new();
+    let h = host_with(|o| o.spawner = Arc::new(FailingStep));
+    let mut req = s.req();
+    req.profile = Profile::Plugin;
+    let g = h.group();
+    let e = h.spawn(g, req).expect_err("refused");
+    assert_eq!(e.code(), "SANDBOX_UNAVAILABLE", "{e:?}");
+    let m = e.to_string();
+    assert!(
+        m.starts_with("spawner refused: SANDBOX_UNAVAILABLE: the plugin profile could not be applied in the child: ")
+            && m.contains("Operation not permitted"),
+        "{m}"
+    );
+    // A program that cannot start stays a spawn failure.
+    let h = host_with(|_| {});
+    let mut req = s.req();
+    req.program = Program::Path(s.sd.join("missing"));
+    let g = h.group();
+    assert_eq!(h.spawn(g, req).unwrap_err().code(), "WORKER_UNAVAILABLE");
+}
