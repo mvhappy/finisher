@@ -533,6 +533,9 @@ fn end_credential_waits_for_writes_in_flight() {
     let (s, _, _) = project(&e);
     let db = s.db_path().to_path_buf();
     let cred = "agent:01GUARDINFLIGHTTEST0000000";
+    // The writer says when its first commit landed: the credential ends while it writes, however
+    // long its start takes (#405: a fixed sleep ended it first under load).
+    let (first, wrote) = std::sync::mpsc::channel();
     let writer = std::thread::spawn(move || {
         let mut s = s;
         let mut n = 0u32;
@@ -544,7 +547,12 @@ fn end_credential_waits_for_writes_in_flight() {
                 vec![insert(20 + i64::from(n), &tg(&s, "a1"))],
             );
             match s.with_guard(as_credential(cred), |s| s.commit(tx)) {
-                Ok(_) => n += 1,
+                Ok(_) => {
+                    n += 1;
+                    if n == 1 {
+                        first.send(()).unwrap();
+                    }
+                }
                 Err(e) => {
                     assert_eq!(CoreError::from(e).code, "CREDENTIAL_REVOKED");
                     return n;
@@ -552,7 +560,9 @@ fn end_credential_waits_for_writes_in_flight() {
             }
         }
     });
-    std::thread::sleep(std::time::Duration::from_millis(50));
+    wrote
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the writer's first commit");
     fin_store::end_credential(cred);
     let count = |p: &std::path::Path| -> i64 {
         Connection::open(p)
