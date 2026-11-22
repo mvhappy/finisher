@@ -245,8 +245,9 @@ pub struct CommitOpts {
     pub expect_rev: Option<u64>,
 }
 
-/// `CONFLICT {reason: headMoved, expected, head, txId, branch}` (exit 4).
-fn head_moved(tx: &Tx, expected: u64, head: u64) -> CoreError {
+/// `CONFLICT {reason: headMoved, expected, head, txId, branch}` (exit 4): the store's refusal
+/// of an `expectRev` that is not the head, and `fin apply`'s when its snapshot shows it moved.
+pub fn head_moved(tx: &Tx, expected: u64, head: u64) -> CoreError {
     CoreError::new(
         "CONFLICT",
         format!("the branch head is rev {head}, not the expected rev {expected}"),

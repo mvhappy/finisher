@@ -173,6 +173,41 @@ fn apply_expect_rev_against_server() {
     assert_eq!(r["rev"], head.as_u64().unwrap() + 1, "{r}");
 }
 
+/// A person's commit deletes the clip the spec trims: the moved head is the answer (exit 4
+/// `headMoved`), not the edit it broke (`APPLY_INVALID … NOT_FOUND`), for a commit and a dry
+/// run alike, which name the same branch (the store's branch id).
+#[test]
+fn moved_head_that_breaks_an_edit_is_head_moved() {
+    let Some(server) = Server::start("moved_head_that_breaks_an_edit_is_head_moved") else {
+        return;
+    };
+    let (dir, t) = project(&server);
+    let sd = &server.sd;
+    let written = rev(sd, &dir);
+    let trim = vec![edit(
+        "clip.trim",
+        json!({ "clip": t.id("c1"), "end": "-1s" }),
+    )];
+    ok(fin(sd, &dir, &["clip", "delete", &t.id("c1")]));
+    let head = rev(sd, &dir);
+    let mut branches = Vec::new();
+    for args in [
+        &["--dry-run"][..],
+        &[][..],
+        &["--idem-key", "apply-broken"][..],
+    ] {
+        let r = apply(sd, &dir, args, &spec(trim.clone(), Some(&written)));
+        assert_error(&r, 4, "CONFLICT");
+        let d = &r.json["error"]["details"];
+        assert_eq!(d["reason"], "headMoved", "{args:?}: {}", r.stdout);
+        assert_eq!(d["expected"], written, "{}", r.stdout);
+        assert_eq!(d["head"], head, "{}", r.stdout);
+        branches.push(d["branch"].clone());
+    }
+    assert_eq!(rev(sd, &dir), head, "nothing committed");
+    assert!(branches.iter().all(|b| *b == branches[0]), "{branches:?}");
+}
+
 /// The same with a key: the refused attempt committed nothing, so the key is free for the spec
 /// with the new head (another `expect` is another command, but nothing holds the key).
 #[test]

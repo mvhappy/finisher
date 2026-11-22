@@ -88,6 +88,8 @@ pub fn rename_json(value: &mut Value, names: &BTreeMap<String, String>) {
     }
 }
 
+#[path = "builder_expect.rs"]
+mod expect;
 #[path = "builder_fonts.rs"]
 mod fonts_echo;
 use fonts_echo::{batch_fonts, needs_fonts, pin_echo, with_fonts};
@@ -416,8 +418,8 @@ impl<'a> Builder<'a> {
         self.finish_with(globals, resolved, CommitOpts::default())
     }
 
-    /// [`Builder::finish`] with `opts`: with `expect_rev`, a dry run whose snapshot head is
-    /// another rev answers `CONFLICT {reason: headMoved}`, as the commit would (Decision 6).
+    /// [`Builder::finish`] with `opts` (`expect_rev`, sent with the commit or the server's
+    /// plan; [`Builder::expect_head`] checks it against the snapshot before planning).
     pub fn finish_with(
         mut self,
         globals: &Globals,
@@ -460,9 +462,6 @@ impl<'a> Builder<'a> {
         let pins = tx.ops.len() - self.ops.len();
         let resolved = with_fonts(resolved, &fonts);
         if dry && earlier.is_none() {
-            if let Some(expected) = opts.expect_rev.filter(|r| *r != self.base.rev) {
-                return Err(super::apply::head_moved(&tx, expected, self.base.rev));
-            }
             return self.dry_answer(&tx, pins, resolved, fonts, &opts);
         }
         let generation = self.base.generation.as_ref();

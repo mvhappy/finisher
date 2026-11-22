@@ -7,14 +7,14 @@
 //!
 //! `expect.rev` is the branch head the spec was written against: the commit is sent with
 //! `expectRev`, and the server refuses another head with `CONFLICT {reason: headMoved,
-//! expected, head}` (exit 4) instead of rebasing; a `--dry-run` compares it with the snapshot's
-//! head and answers the same. It is part of the args hash, so a keyed retry with another
+//! expected, head}` (exit 4) instead of rebasing; a head the snapshot shows moved is refused the
+//! same way before any edit is planned (a `--dry-run` compares the snapshot's head with `!=`). It is part of the args hash, so a keyed retry with another
 //! `expect` is `IDEM_KEY_REUSED`; a keyed retry of a commit that landed answers that commit.
 //! `fin apply` and `fin batch` share the planner: they differ in input, `expect` and (Task 5)
 //! paper edits.
 
 use clap::Args;
-use fin_core::{CoreError, Tx};
+use fin_core::CoreError;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -59,6 +59,8 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &ApplyArgs) -> Result<Va
     }
     // A committed key is answered from its commit, before an edit is planned (Task 3 design).
     b.look_up(globals, &hashed)?;
+    // A moved head is the answer before an edit it may have broken is planned (Decision 6).
+    b.expect_head(globals, spec.expect_rev)?;
     let mut resolved = Vec::with_capacity(parsed.len());
     for (index, cmd, line) in &parsed {
         // An edit's failure names its edit (`line`); one without (the key's verdict) is not
@@ -125,25 +127,6 @@ fn invalid(index: usize, mut e: CoreError) -> CoreError {
     )
     .with_details(json!({ "index": index, "error": error }))
     .with_fix(fix)
-}
-
-/// `CONFLICT {reason: headMoved, expected, head, txId, branch}` (exit 4), as the store answers
-/// a commit whose `expectRev` is not the head: here for a dry run, against the snapshot's head.
-pub(super) fn head_moved(tx: &Tx, expected: u64, head: u64) -> CoreError {
-    CoreError::new(
-        "CONFLICT",
-        format!("the branch head is rev {head}, not the expected rev {expected}"),
-    )
-    .with_details(json!({
-        "reason": "headMoved",
-        "expected": expected,
-        "head": head,
-        "txId": tx.tx_id,
-        "branch": tx.branch,
-    }))
-    .with_fix(format!(
-        "read the branch at rev {head} (fin log), check the edits still hold, and send them with expect rev {head}; or leave expect out to rebase them"
-    ))
 }
 
 /// The spec's schema, for `fin schema apply` (the registry row).

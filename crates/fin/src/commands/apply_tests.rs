@@ -203,16 +203,38 @@ fn apply_one_transaction() {
     assert!(doc["bindings"]["$track0"].is_string(), "{doc}");
 }
 
-/// `expect.rev` goes to the server as `expectRev`, whatever the snapshot's head (the server
-/// decides; Decision 6).
+/// `expect.rev` goes to the server as `expectRev` when the snapshot's head is that rev or
+/// behind it (a lagging snapshot: the server decides; Decision 6).
 #[test]
 fn expect_rev_is_sent() {
-    for rev in [7, 6] {
+    for rev in [7, 8] {
         let backend = counting(7);
-        apply(&backend, &Globals::default(), &spec(five(), Some(rev))).unwrap_err();
+        let e = apply(&backend, &Globals::default(), &spec(five(), Some(rev))).unwrap_err();
+        assert_eq!(e.code, "RECORDED", "{e:?}");
         let sent = backend.sent.borrow();
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].1.expect_rev, Some(rev));
+    }
+}
+
+/// A snapshot head past `expect.rev` has moved: `headMoved` before any edit is planned, so an
+/// edit the moved head broke (`c99` stands for a deleted clip) is not the answer, and nothing
+/// is sent; the same for a dry run and a keyed run.
+#[test]
+fn moved_head_refused_before_planning() {
+    let broken = vec![edit("clip.trim", json!({ "clip": "c99", "end": "-1s" }))];
+    let dry = Globals {
+        dry_run: true,
+        ..Globals::default()
+    };
+    for globals in [Globals::default(), dry, keyed("k-moved")] {
+        let backend = counting(9);
+        let e = apply(&backend, &globals, &spec(broken.clone(), Some(8))).unwrap_err();
+        assert_eq!(e.code, "CONFLICT", "{e:?}");
+        assert_eq!(e.details["reason"], "headMoved");
+        assert_eq!(e.details["expected"], 8);
+        assert_eq!(e.details["head"], 9);
+        assert!(backend.sent.borrow().is_empty());
     }
 }
 

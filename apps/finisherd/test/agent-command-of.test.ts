@@ -100,6 +100,10 @@ describe("commandOf", () => {
     expect(commandsOf("tx.commit", { ...tx({ op: "a.b" }, { op: "c.d" }), expectRev: 3 })).toEqual(["apply", "batch", "rpc:tx.commit"]);
     // One known op is not a batch.
     expect(commandsOf("tx.commit", tx({ op: "item.split" }))).toEqual(["item.split", "rpc:tx.commit"]);
+    // A one-edit `apply` of a known op (pinned): named by its op, with `apply` among its names.
+    const oneEdit = { ...tx({ op: "item.split", item: "c1" }), expectRev: 3 };
+    expect(commandOf("tx.commit", oneEdit)).toBe("item.split");
+    expect(commandsOf("tx.commit", oneEdit)).toEqual(["item.split", "apply", "rpc:tx.commit"]);
     // An update's plan is `plugin.update`; any other plan (and the approval step) `plugin.install`.
     expect(commandOf("plugin.plan", { id: "x", update: true })).toBe("plugin.update");
     expect(commandOf("plugin.plan", { id: "x" })).toBe("plugin.install");
