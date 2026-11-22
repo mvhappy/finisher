@@ -222,10 +222,12 @@ fn a_profile_that_passes_changes_nothing_and_a_refused_one_fails() {
         .prepare(&big, &mut cmd(&big))
         .unwrap_err();
     assert!(e.0.contains("bytes, over"), "{e}");
-    // Nothing is ready on any OS yet (Task 16 fills `READY`): the default spawner passes both.
+    // The default spawner follows `READY`: `plugin` is ready on Linux (2026-11-22, #189), so it
+    // is applied where Landlock is enforced; `worker` is not ready yet (#424) and passes.
     let default = SandboxSpawner::new(Some(t.sd.clone()));
     if std::env::var_os(fin_sandbox::status::TEST_READY_ENV).is_none() {
-        assert_eq!(default.profiles(), fin_jobhost::ProfileCaps::DISABLED);
+        assert_eq!(default.profiles().worker, ProfileState::Disabled);
+        assert_eq!(default.profiles().plugin, ProfileState::Enforced);
     }
 }
 
