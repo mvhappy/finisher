@@ -31,6 +31,7 @@ import { rightsFor, rightsHash } from "../src/plugins/host/rights.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
 import { CONSOLE } from "../src/principal.ts";
 import { run } from "./support/jobs.ts";
+import { expectKeyTmp } from "./support/plugin-tmp.ts";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "plugins", "probe");
 const ID = "@test/probe";
@@ -227,7 +228,7 @@ describe("authority-keyed processes", () => {
     const o: RunOpts = { owner, project: "p1" };
     const key = r.host.warmKeyOf(r.jobOf(o));
     const before = (await r.echo({ op: "env" }, o)) as { pid: number; env: Record<string, string> };
-    expect(before.env.TMPDIR).toBe(keyTmpDir(r.serverData, key));
+    expectKeyTmp(before.env.TMPDIR, keyTmpDir(r.serverData, key));
     const data = r.host.dataDirOf(r.jobOf(o))!;
     expect(data.path).toBe(join(r.serverData, ...PLUGIN_DATA, "@test", "probe", "p1", `cred-mcp-${credential.id}`));
     expect(authorityOfWarmKey(key)).toMatchObject({ slug: `mcp-${credential.id}`, generation: 1 });
@@ -359,7 +360,7 @@ describe("authority drains (review of f25e589e)", () => {
     const key = r.host.warmKeyOf(r.jobOf(o));
     expect(authorityOfWarmKey(key)?.generation).toBe(3);
     const env = (await r.echo({ op: "env" }, o)) as { env: Record<string, string> };
-    expect(env.env.TMPDIR).toBe(keyTmpDir(r.serverData, key));
+    expectKeyTmp(env.env.TMPDIR, keyTmpDir(r.serverData, key));
     const data = r.host.dataDirOf(r.jobOf(o))!.path;
     expect(await Promise.all([first, second])).toEqual([2, 3]);
     await run(r.engine.wait([slow], { timeoutMs: 20_000 }));
@@ -418,7 +419,7 @@ describe("authority drains (review of f25e589e)", () => {
     expect(authorityOfWarmKey(oldKey)?.generation).toBe(1);
     expect(authorityOfWarmKey(newKey)?.generation).toBe(2);
     const env = (await r.echo({ op: "env" }, o, before)) as { env: Record<string, string> };
-    expect(env.env.TMPDIR).toBe(keyTmpDir(r.serverData, newKey));
+    expectKeyTmp(env.env.TMPDIR, keyTmpDir(r.serverData, newKey));
     expect(plugin(r).some((w) => bareKey(w.key) === oldKey)).toBe(false);
     expect(existsSync(keyTmpDir(r.serverData, oldKey))).toBe(false);
   });

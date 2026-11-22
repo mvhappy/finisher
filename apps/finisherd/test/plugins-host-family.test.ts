@@ -23,6 +23,7 @@ import { DENIED_NODE_FLAGS } from "../src/plugins/host/node-runtime.ts";
 import { storeDirOf, unusable } from "../src/plugins/host/program.ts";
 import { type InstalledFull, PluginTables } from "../src/plugins/tables.ts";
 import { closeTestEngines, run, type TestEngine, testEngine } from "./support/jobs.ts";
+import { expectKeyTmp } from "./support/plugin-tmp.ts";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "plugins", "probe");
 const ID = "@test/probe";
@@ -185,7 +186,8 @@ describe("the plugin family's process", () => {
       const allowed = new Set(["PATH", "HOME", "LANG", "TMPDIR", "TEMP", "TMP", "FIN_PLUGIN_PROTOCOL", ...(platformVars[process.platform] ?? [])]);
       expect(Object.keys(env).filter((k) => !allowed.has(k) && !k.startsWith("LC_"))).toEqual([]);
       const tmp = keyTmpDir(p.serverData, p.keyOf({ project: "p1" }));
-      expect(env).toMatchObject({ FIN_PLUGIN_PROTOCOL: "1", TMPDIR: tmp, TEMP: tmp, TMP: tmp });
+      expect(env).toMatchObject({ FIN_PLUGIN_PROTOCOL: "1" });
+      for (const k of ["TMPDIR", "TEMP", "TMP"]) expectKeyTmp(env[k], tmp);
       expect(realpathSync(r.cwd as string)).toBe(tmp);
       if (process.platform !== "win32") expect(statSync(tmp).mode & 0o777).toBe(0o700);
       const execArgv = r.execArgv as string[];
@@ -275,7 +277,7 @@ describe("the plugin family's process", () => {
     const warm = p.t.engine.workers().warm.filter((w) => w.family === "plugin");
     expect(warm.map((w) => bareKey(w.key)).sort()).toEqual(cases.map((c) => p.keyOf(c)).sort());
     // Each process's temp is its own key's, as the engine tagged it.
-    for (const [i, c] of cases.entries()) expect(first[i]!.env.TMPDIR).toBe(keyTmpDir(p.serverData, p.keyOf(c)));
+    for (const [i, c] of cases.entries()) expectKeyTmp(first[i]!.env.TMPDIR, keyTmpDir(p.serverData, p.keyOf(c)));
     // One caller across a generation bump: a new key, process and temp (retiring the old
     // process and removing its temp is the host's, `plugins-authority.test.ts`).
     p.gens.bump(`agent:${tree.root}`);
