@@ -195,7 +195,13 @@ impl Rules {
         }
         // A request finisherd spells inside server data names that place: a link on the way
         // (planted by a process granted a directory above it) would move the grant elsewhere.
-        if let Some(asked) = relative(&self.spelled, &plain(&g.path)) {
+        // Either spelling of server data counts: the configured one and the resolved one (what
+        // finisherd's plugin host builds its requests under). A short (8.3) name below it is
+        // refused too: finisherd never spells one.
+        let asked = plain(&g.path);
+        let asked =
+            relative(&self.spelled, &asked).or_else(|| relative(&plain(&self.data), &asked));
+        if let Some(asked) = asked {
             let lands = relative(&plain(&self.data), &plain(&path));
             if !lands.is_some_and(|l| same_parts(&l, &asked)) {
                 return Err(BrokerError::Protected {

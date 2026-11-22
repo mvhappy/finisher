@@ -280,6 +280,21 @@ describe("the job host's grants (plan 7C Decision 18)", () => {
     await h.shutdown(0);
   });
 
+  test("a_table_refused_midway_leaves_none_of_the_keys_entries", async () => {
+    // The key's entry is granted, the next (static) one refused: the spawn fails and its release
+    // revokes what the key's owner holds.
+    const { acl, ops, held } = recordingBroker({
+      probe: (op, _owner, path) => {
+        if (op === "grant" && path === "/bin/fin-workers") throw finError("PATH_NOT_ALLOWED", "refused", {});
+      },
+    });
+    const { h, group } = await pluginHost(acl, TABLE);
+    await expect(h.spawn(group, pluginReq("/tmp/keys/k1"), () => {})).rejects.toThrow();
+    expect(ops.filter((o) => o.includes("key:")).map((o) => o.split(" ")[0])).toEqual(["grant", "revoke"]);
+    expect(held.filter((g) => g.owner.startsWith("key:"))).toEqual([]);
+    await h.shutdown(0);
+  });
+
   test("a_spawn_that_fails_after_its_grant_keeps_the_key_of_the_process_beside_it", async () => {
     const { acl, ops } = recordingBroker();
     const { h, fake, group } = await pluginHost(acl, TABLE);

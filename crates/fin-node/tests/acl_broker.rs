@@ -657,6 +657,64 @@ fn a_link_inside_server_data_is_refused_wherever_it_lands() {
         .unwrap();
 }
 
+/// The same where the broker was opened through an alias of server data and the request is
+/// spelled under its resolved path (finisherd's plugin host uses `realpath`), and the reverse.
+#[cfg(unix)]
+#[test]
+fn a_link_inside_server_data_is_refused_under_either_spelling_of_it() {
+    let t = Tree::new();
+    let alias = t.root.join("alias");
+    std::os::unix::fs::symlink(&t.data, &alias).unwrap();
+    let elsewhere = t.root.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, t.data.join("plugins/tmp/k1/out")).unwrap();
+    let b = open_retrying(&alias, t.fake(), Options::default(), &|_| false).unwrap();
+    for spelled in [&t.data, &alias] {
+        let e = b
+            .grant(&grant(
+                &spelled.join("plugins/tmp/k1/out"),
+                SID_A,
+                MODIFY,
+                "call:c1",
+            ))
+            .expect_err("a link");
+        assert!(e.to_string().contains("a link inside server data"), "{e}");
+        b.grant(&grant(
+            &spelled.join("plugins/tmp/k1"),
+            SID_A,
+            MODIFY,
+            "call:c1",
+        ))
+        .unwrap_or_else(|e| panic!("{}: {e}", spelled.display()));
+    }
+}
+
+/// Windows: a junction planted under a key's temp moves no grant either.
+#[cfg(windows)]
+#[test]
+fn a_junction_inside_server_data_is_refused() {
+    let t = Tree::new();
+    let elsewhere = t.root.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let link = t.data.join("plugins").join("tmp").join("k1").join("out");
+    let made = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&link)
+        .arg(&elsewhere)
+        .output()
+        .unwrap();
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    let b = t.open(t.fake(), &[]);
+    let e = b
+        .grant(&grant(&link, SID_A, MODIFY, "call:c1"))
+        .expect_err("a junction");
+    assert!(e.to_string().contains("a link inside server data"), "{e}");
+}
+
 #[test]
 fn one_owner_per_pair_and_a_covered_grant_is_skipped() {
     let t = Tree::new();
