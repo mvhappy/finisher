@@ -1334,7 +1334,11 @@ under load; `journal.dropped`. These give 1–2 entries and depend on load.
 - [x] Reproduce under load: 1 failure in 36 runs (6 at once, load ~9), at step 1's `before`
   purge, not step 7: 11 entries, the size of a stats window rolled after the purge (one
   `rpc.stats` per RPC tag, written with later times, which `before` keeps by design). The e2e
-  now checks that purge by entry time and names what it keeps; 36 more runs left nothing.
+  now checks that purge by entry time and names what it keeps; 36 more runs left nothing at
+  step 7. On the fixed build, 2 of 36 failed at step 7, each naming one entry recorded 30-40 ms
+  after the purge: the `media.capabilities` probe's `job.done` or its `media.capabilities` (a
+  job in flight; decision 5 applies). The e2e waits for no job queued or running before the
+  purge: 48/48.
 - [x] Separately, `purge(All)` drops the open stats window and the drop count, and the server does
   not time `diagnostics.purge` (as `fin` does not record it): what §21.1 promises ("leaves
   nothing behind"), with fin-journal tests.
