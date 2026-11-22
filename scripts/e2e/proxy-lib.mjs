@@ -26,10 +26,14 @@ export const TASK8 = true;
  * refusal, `withGuidance` in finisherd).
  */
 export function h264Guidance(row, refusal) {
-  const plugin = (lines) => Array.isArray(lines) && lines.some((g) => g?.code === "codecPlugin" && g?.direction === "decode");
-  if (!plugin(row.guidance)) throw new Error(`the report's H.264 row has no codecPlugin decode guidance: ${JSON.stringify(row.guidance)}`);
+  const decode = Array.isArray(row.guidance) ? row.guidance.filter((g) => g?.code === "codecPlugin" && g?.direction === "decode") : [];
+  if (decode.length === 0) throw new Error(`the report's H.264 row has no codecPlugin decode guidance: ${JSON.stringify(row.guidance)}`);
+  // The refusal names its direction once (`details.direction`); its lines are the row's decode
+  // lines without their own (`codecGuidance` in finisherd), so they are matched by their fix.
   const error = refusal?.error;
-  if (error?.code !== "CODEC_UNAVAILABLE" || !plugin(error.details?.guidance)) throw new Error(`CODEC_UNAVAILABLE without codecPlugin decode guidance: ${JSON.stringify(error ?? {})}`);
+  const lines = error?.details?.guidance;
+  const carried = Array.isArray(lines) && lines.some((g) => g?.code === "codecPlugin" && decode.some((d) => d.fix === g.fix));
+  if (error?.code !== "CODEC_UNAVAILABLE" || error.details?.direction !== "decode" || !carried) throw new Error(`CODEC_UNAVAILABLE without codecPlugin decode guidance: ${JSON.stringify(error ?? {})}`);
 }
 
 const isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);

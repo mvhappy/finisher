@@ -80,13 +80,20 @@ test("the Task 19 assertions hold on the shape the plan names and fail on today'
 test("linux_h264_points_to_plugin: the report's H.264 row and the refusal carry the codec plugin's decode line (6B-2 Task 10)", () => {
   const plugin = { code: "codecPlugin", direction: "decode", fix: "Finisher has no built-in H.264 or HEVC decoder on Linux: the codec plugin decodes them" };
   const exportLine = { code: "codecPlugin", direction: "encode", fix: "Linux has no OS H.264 encoder: the codec plugin exports H.264" };
-  const refusal = { error: { code: "CODEC_UNAVAILABLE", details: { guidance: [plugin] }, fix: plugin.fix } };
+  // As finisherd's `withGuidance` makes it: the refusal names the direction once, its lines are the
+  // row's decode lines without their own `direction`.
+  const line = { code: plugin.code, fix: plugin.fix };
+  const refusal = { error: { code: "CODEC_UNAVAILABLE", details: { codec: "h264", direction: "decode", guidance: [line] }, fix: plugin.fix } };
   h264Guidance({ guidance: [plugin, exportLine] }, refusal);
+  // The export line's words on a decode refusal, or a refusal for the encode side, do not count.
+  const exportOnly = { code: exportLine.code, fix: exportLine.fix };
+  assert.throws(() => h264Guidance({ guidance: [plugin, exportLine] }, { error: { ...refusal.error, details: { ...refusal.error.details, guidance: [exportOnly] } } }), /CODEC_UNAVAILABLE without/);
+  assert.throws(() => h264Guidance({ guidance: [plugin, exportLine] }, { error: { ...refusal.error, details: { ...refusal.error.details, direction: "encode" } } }), /CODEC_UNAVAILABLE without/);
   assert.throws(() => h264Guidance({ guidance: [] }, refusal), /no codecPlugin decode/);
   // The export line alone does not say how to decode.
   assert.throws(() => h264Guidance({ guidance: [exportLine] }, refusal), /no codecPlugin decode/);
   assert.throws(() => h264Guidance({ guidance: [plugin] }, { error: { details: { codec: "h264" } } }), /CODEC_UNAVAILABLE without/);
-  assert.throws(() => h264Guidance({ guidance: [plugin] }, { error: { code: "CODEC_UNAVAILABLE", details: { guidance: [exportLine] } } }), /CODEC_UNAVAILABLE without/);
+  assert.throws(() => h264Guidance({ guidance: [plugin] }, { error: { code: "CODEC_UNAVAILABLE", details: { direction: "decode", guidance: [exportLine] } } }), /CODEC_UNAVAILABLE without/);
   // Guidance must be structured, not words in a message.
   assert.throws(() => h264Guidance({ guidance: [plugin] }, { error: { code: "CODEC_UNAVAILABLE", message: "codecPlugin", details: {} } }), /CODEC_UNAVAILABLE without/);
   // The 6B-1 shape is gone: a laterBatch 6B-2 row fails.
