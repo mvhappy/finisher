@@ -50,7 +50,9 @@ const addAsset = {
   video: { width: 1920, height: 1080, rate: "30" },
   fingerprint: "fp",
 };
-const insert = (at: number) => ({ op: "clip.insert", id: "$c", track: "t1", at: String(at), asset: "a1", sourceIn: "0", duration: "5" });
+const insert = (at: number, asset: string) => ({ op: "clip.insert", id: "$c", track: "t1", at: String(at), asset, sourceIn: "0", duration: "5" });
+/** The id a commit minted for `$a` (minted ids carry the device tag). */
+const mintedAsset = (committed: string) => (JSON.parse(committed) as { bindings: Record<string, string> }).bindings.$a!;
 
 test("status, takeover, verify, rebuild, compact and the status event keep every field", async () => {
   const e = await Engine.create(join(tmp, "sd"), join(tmp, "Project"), "Demo", "30");
@@ -76,12 +78,12 @@ test("status, takeover, verify, rebuild, compact and the status event keep every
 test("branch create, undo, redo, merge, cherry-pick, revert and recover keep every field", async () => {
   const e = await Engine.create(join(tmp, "sd"), join(tmp, "Project"), "Demo", "30");
   engines.push(e);
-  await e.commit(tx("t-asset", "main", 0, [addAsset]));
-  await e.commit(tx("t-c1", "main", 1, [insert(0)]));
+  const asset = mintedAsset(await e.commit(tx("t-asset", "main", 0, [addAsset])));
+  await e.commit(tx("t-c1", "main", 1, [insert(0, asset)]));
 
-  roundTrips("branch.create", await e.branchCreate(req({ txId: "b1", name: "feature", from: "main" })));
-  await e.commit(tx("t-b1", "br1", 2, [insert(10)]));
-  await e.commit(tx("t-b2", "br1", 3, [insert(20)]));
+  const created = roundTrips("branch.create", await e.branchCreate(req({ txId: "b1", name: "feature", from: "main" }))) as { branch: { id: string } };
+  await e.commit(tx("t-b1", created.branch.id, 2, [insert(10, asset)]));
+  await e.commit(tx("t-b2", created.branch.id, 3, [insert(20, asset)]));
   const merged = roundTrips("history.merge", await e.merge(req({ txId: "m1", from: "feature", into: "main", include: ["t-b1"] }))) as {
     notIncluded: string[];
     placements: unknown[];

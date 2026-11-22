@@ -52,10 +52,11 @@ fn key(family: &str, weight: u16) -> String {
     fin_core::font_key(family, weight, false)
 }
 
-fn caption(id: &str, at: i64, text: &str) -> Op {
+/// `item.insert` of a caption on track `t3`, style `st1`, both as minted under `tag`.
+fn caption(tag: &str, id: &str, at: i64, text: &str) -> Op {
     ItemInsert {
         id: id.into(),
-        track: "t3".into(),
+        track: format!("t3_{tag}"),
         at: Rational::from_int(at),
         duration: Rational::from_int(2),
         mode: InsertMode::Overwrite,
@@ -69,7 +70,7 @@ fn caption(id: &str, at: i64, text: &str) -> Op {
                         end: Rational::zero(),
                     })
                     .collect(),
-                style: "st1".into(),
+                style: format!("st1_{tag}"),
                 overrides: BTreeMap::new(),
                 source: None,
             },
@@ -86,9 +87,9 @@ fn set_text(item: &str, text: &str) -> Op {
     .into()
 }
 
-fn size(v: f64) -> Op {
+fn size(tag: &str, v: f64) -> Op {
     StyleSet {
-        style: "st1".into(),
+        style: format!("st1_{tag}"),
         path: "text.size".into(),
         value: Some(ParamValue::Number(v)),
     }
@@ -96,8 +97,8 @@ fn size(v: f64) -> Op {
 }
 
 /// A caption track `t3`, style `st1` in `family`/`weight` (64 px, the generic 9:16 zone:
-/// 972 px wide), that face pinned to `sha256`, and `cap1` "hi there".
-fn setup(family: &str, weight: u16, sha256: &str) -> Vec<Op> {
+/// 972 px wide), that face pinned to `sha256`, and `cap1` "hi there", all minted under `tag`.
+fn setup(tag: &str, family: &str, weight: u16, sha256: &str) -> Vec<Op> {
     vec![
         TrackAdd {
             id: "$t".into(),
@@ -127,17 +128,25 @@ fn setup(family: &str, weight: u16, sha256: &str) -> Vec<Op> {
             fallback: None,
         }
         .into(),
-        caption("$c", 0, "hi there"),
+        caption(tag, "$c", 0, "hi there"),
     ]
 }
 
-fn fake_setup() -> Vec<Op> {
-    setup("Inter", 700, &sha('a'))
+fn fake_setup(tag: &str) -> Vec<Op> {
+    setup(tag, "Inter", 700, &sha('a'))
+}
+
+/// `cap1` as minted under `tag`.
+fn cap1(tag: &str) -> String {
+    format!("cap1_{tag}")
 }
 
 /// Every record of the log (`committedAt` and `parentHash` cleared: they differ between
-/// stores) re-encoded, with its diff; and the snapshots (project id cleared).
+/// stores) re-encoded, with its diff; and the snapshots (project id cleared). The device tag
+/// differs between stores too (spec 4 §4.9.1): each `_<tag>` reads `_TAG`.
 fn log_of(s: &Store) -> (Vec<(Vec<u8>, String)>, Vec<String>) {
+    let suffix = format!("_{}", tag(s));
+    let norm = |t: &str| t.replace(&suffix, "_TAG");
     let db = Connection::open(s.db_path()).unwrap();
     let mut q = db
         .prepare("SELECT record_bytes, diff FROM txs ORDER BY branch, seq")
@@ -152,7 +161,8 @@ fn log_of(s: &Store) -> (Vec<(Vec<u8>, String)>, Vec<String>) {
             let mut rec: Record = serde_json::from_slice(&bytes).unwrap();
             rec.committed_at = 0;
             rec.parent_hash = None;
-            (fin_core::encode_record(&rec), diff)
+            let bytes = String::from_utf8(fin_core::encode_record(&rec)).unwrap();
+            (norm(&bytes).into_bytes(), norm(&diff))
         })
         .collect();
     let mut q = db
@@ -164,7 +174,7 @@ fn log_of(s: &Store) -> (Vec<(Vec<u8>, String)>, Vec<String>) {
         .map(|j| {
             let mut p: Project = serde_json::from_str(&j.unwrap()).unwrap();
             p.id.clear();
-            serde_json::to_string(&p).unwrap()
+            norm(&serde_json::to_string(&p).unwrap())
         })
         .collect();
     (records, snaps)
@@ -179,14 +189,15 @@ fn store_with(e: &Env, m: Option<Arc<dyn TextMeasurer>>) -> Store {
 #[test]
 fn missing_font_never_blocks_and_logs_nothing() {
     let edits = |s: &mut Store| {
-        commit(s, "t1", fake_setup());
+        let t = tag(s);
+        commit(s, "t1", fake_setup(&t));
         // Overflows (1088 px), but its face's bytes are missing on the measuring store.
         commit(
             s,
             "t2",
-            vec![caption("$d", 3, "supercalifragilisticexpialidocious")],
+            vec![caption(&t, "$d", 3, "supercalifragilisticexpialidocious")],
         );
-        commit(s, "t3", vec![set_text("cap1", "hello"), size(80.0)]);
+        commit(s, "t3", vec![set_text(&cap1(&t), "hello"), size(&t, 80.0)]);
     };
     let (e1, e2) = (env(), env());
     let mut lacking = store_with(&e1, Some(Arc::new(FakeMeasurer::lacking(&[&sha('a')]))));
@@ -200,19 +211,22 @@ fn missing_font_never_blocks_and_logs_nothing() {
     // byte-equal too.
     let e3 = env();
     let mut present = store_with(&e3, Some(Arc::new(FakeMeasurer::default())));
-    commit(&mut present, "t1", fake_setup());
+    let tp = tag(&present);
+    commit(&mut present, "t1", fake_setup(&tp));
     let err = try_commit(
         &mut present,
         "t2",
-        vec![caption("$d", 3, "supercalifragilisticexpialidocious")],
+        vec![caption(&tp, "$d", 3, "supercalifragilisticexpialidocious")],
     )
     .unwrap_err();
     assert_eq!(err.code, "CAPTION_OVERFLOW");
     let e4 = env();
     let mut none = store_with(&e4, None);
-    commit(&mut none, "t1", fake_setup());
+    let tn = tag(&none);
+    commit(&mut none, "t1", fake_setup(&tn));
     for s in [&mut present, &mut none] {
-        commit(s, "t3", vec![set_text("cap1", "hello"), size(80.0)]);
+        let t = tag(s);
+        commit(s, "t3", vec![set_text(&cap1(&t), "hello"), size(&t, 80.0)]);
     }
     assert_eq!(log_of(&present), log_of(&none));
 }
@@ -221,8 +235,13 @@ fn missing_font_never_blocks_and_logs_nothing() {
 fn replay_never_calls_the_measurer() {
     let e = env();
     let mut s = store_with(&e, None);
-    commit(&mut s, "t1", fake_setup());
-    commit(&mut s, "t2", vec![set_text("cap1", LONG), size(200.0)]);
+    let t = tag(&s);
+    commit(&mut s, "t1", fake_setup(&t));
+    commit(
+        &mut s,
+        "t2",
+        vec![set_text(&cap1(&t), LONG), size(&t, 200.0)],
+    );
     let want = s.snapshot(MAIN).unwrap();
     e.flush(&mut s);
     drop(s);
@@ -265,15 +284,17 @@ fn conflict(e: fin_store::StoreError) -> String {
 fn commits_and_history_recheck_overflow() {
     let e = env();
     let mut s = store_with(&e, Some(Arc::new(FakeMeasurer::default())));
-    commit(&mut s, "t1", fake_setup());
-    commit(&mut s, "t2", vec![set_text("cap1", LONG)]);
-    commit(&mut s, "t3", vec![set_text("cap1", "ok")]);
+    let t = tag(&s);
+    let c = cap1(&t);
+    commit(&mut s, "t1", fake_setup(&t));
+    commit(&mut s, "t2", vec![set_text(&c, LONG)]);
+    commit(&mut s, "t3", vec![set_text(&c, "ok")]);
     // Another author makes the text 200 px: "ok" still fits, the long word would not.
     let head = s.head(MAIN);
-    s.commit(tx_as(&s, "t4", "b", head, vec![size(200.0)]))
+    s.commit(tx_as(&s, "t4", "b", head, vec![size(&t, 200.0)]))
         .unwrap();
     // A stale commit written before t4: fits at its base, not at the head.
-    let stale = s.commit(tx_as(&s, "t5", "test", head, vec![set_text("cap1", LONG)]));
+    let stale = s.commit(tx_as(&s, "t5", "test", head, vec![set_text(&c, LONG)]));
     assert_eq!(conflict(stale.unwrap_err()), "CAPTION_OVERFLOW");
     // Undoing t3 brings the long word back at 200 px.
     let undo = s.undo(HistoryReq {
@@ -288,7 +309,7 @@ fn commits_and_history_recheck_overflow() {
     assert_eq!(conflict(undo.unwrap_err()), "CAPTION_OVERFLOW");
     // Without a measurer both go through.
     s.set_measurer(None);
-    s.commit(tx_as(&s, "t5", "test", head, vec![set_text("cap1", LONG)]))
+    s.commit(tx_as(&s, "t5", "test", head, vec![set_text(&c, LONG)]))
         .unwrap();
 }
 
@@ -297,10 +318,11 @@ fn recovery_notes_overflow() {
     let e = env();
     // A commits an overflowing caption while it measures nothing; it diverges.
     let Split { mut a, .. } = diverged_with_setup(&e, |a| {
+        let c = cap1(&tag(a));
         commit(
             a,
             "x1",
-            vec![set_text("cap1", "supercalifragilisticexpialidocious")],
+            vec![set_text(&c, "supercalifragilisticexpialidocious")],
         );
     });
     // Recovered on a store that measures: still recoverable, with the overflow as a note.
@@ -345,16 +367,30 @@ fn diverged_with_setup(e: &Env, tail: impl FnOnce(&mut Store)) -> Split {
     let mut s = split(
         e,
         |a| {
-            commit(a, "s1", fake_setup());
+            let t = tag(a);
+            commit(a, "s1", fake_setup(&t));
         },
         |_| {},
-        winner,
+        winner_on_any_asset,
     );
     tail(&mut s.a);
     s.a.set_test_lease(1, false);
     e.poll(&mut s.a);
     s.a.set_test_lease(3, true);
     s
+}
+
+/// As `diverge::winner`, inserting the asset B followed from A (A minted it under its own tag).
+fn winner_on_any_asset(b: &mut Store) {
+    let asset = b
+        .snapshot(MAIN)
+        .unwrap()
+        .1
+        .assets
+        .into_keys()
+        .next()
+        .unwrap();
+    commit(b, "u1", vec![insert(0, &asset)]);
 }
 
 /// Font bytes from a map (a provider holding verified bytes by SHA-256).
@@ -385,7 +421,8 @@ fn plan_json(p: &Project, m: &dyn TextMeasurer) -> String {
 fn sans_project(e: &Env, sha256: &str, bytes: &[u8]) -> (Store, String, u16) {
     let info = fin_text::font_info(bytes).unwrap().remove(0);
     let mut s = store_with(e, None);
-    commit(&mut s, "t1", setup(&info.family, info.weight, sha256));
+    let t = tag(&s);
+    commit(&mut s, "t1", setup(&t, &info.family, info.weight, sha256));
     (s, info.family, info.weight)
 }
 

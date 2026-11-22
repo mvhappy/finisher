@@ -106,7 +106,7 @@ function resultOf(v: JobView): LookResult | undefined {
 
 /** Makes the `1080` proxy of `a1`; the entry's key, or `undefined` without a GPU. */
 async function proxied(s: Awaited<ReturnType<typeof setup>>): Promise<string | undefined> {
-  const made = await Effect.runPromise(Effect.result(s.proxies.request(OWNER, { projectId: s.pid, asset: "a1", tier: "1080" })));
+  const made = await Effect.runPromise(Effect.result(s.proxies.request(OWNER, { projectId: s.pid, asset: s.p.ids.a1, tier: "1080" })));
   if (made._tag === "Failure") {
     if (made.failure.code === "GPU_UNAVAILABLE" && !GPU_REQUIRED) return undefined;
     throw made.failure;
@@ -195,7 +195,7 @@ describe("a look reads the proxy the cache holds", () => {
     // Either the entry was gone before `prepare` (no proxy listed) or after it (listed, missing):
     // in both the look is drawn from the original and the answer names no path.
     expect(res.frames.map((f) => f.source)).toEqual(["original", "original"]);
-    for (const f of res.frames) for (const fb of f.proxyFallbacks ?? []) expect(fb).toEqual({ asset: "a1", reason: "missing" });
+    for (const f of res.frames) for (const fb of f.proxyFallbacks ?? []) expect(fb).toEqual({ asset: s.p.ids.a1, reason: "missing" });
     expect(JSON.stringify(res)).not.toContain(dir);
   }, 180_000);
 
@@ -217,7 +217,7 @@ describe("a look reads the proxy the cache holds", () => {
     expect(res.skipped).toEqual([]);
     expect(res.frames.map((f) => f.source)).toEqual(["proxy", "proxy"]);
     for (const f of res.frames) {
-      expect(f.notices).toEqual([{ asset: "a1", reason: "originalOffline", message: "original offline, using proxy" }]);
+      expect(f.notices).toEqual([{ asset: s.p.ids.a1, reason: "originalOffline", message: "original offline, using proxy" }]);
       expect(f.proxyFallbacks ?? []).toEqual([]);
       expect(basename(f.file)).toMatch(/-proxy\.png$/);
     }

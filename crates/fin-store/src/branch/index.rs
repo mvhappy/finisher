@@ -198,12 +198,17 @@ pub(crate) fn unfit(why: &str) -> String {
 /// The branch reference `r` names (Decision 12): an id, an active display name, or
 /// `<name>#<id>`. A branch with rows but no index row (made by hand in tests, or followed
 /// before its branch record) is a root under its own id, as lineage reads take it.
+/// `BRANCH_AMBIGUOUS` for a name several active branches hold (spec 4 §4.9.1);
 /// `BRANCH_NOT_FOUND` otherwise.
 pub(crate) fn resolve(conn: &Connection, r: &str) -> Result<BranchInfo, StoreError> {
     if let Some(info) = get(conn, r)? {
         return Ok(info);
     }
-    if let Some(info) = load(conn)?.resolve(r) {
+    let ix = load(conn)?;
+    if let Some(e) = ix.ambiguity(r) {
+        return Err(e.into());
+    }
+    if let Some(info) = ix.resolve(r) {
         return Ok(info.clone());
     }
     if db::latest_rev(conn, r)?.is_some() {

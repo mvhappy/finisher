@@ -511,3 +511,33 @@ describe("the look destination, moved", () => {
     for (const out of [".finisher", "assets/frames", ".FINISHER/x"]) expect(await code(out), out).toBe("EXPORT_DESTINATION");
   });
 });
+
+describe("a check that is running (6E Task 31 review)", () => {
+  test("not_qualified_while_its_check_runs_says_so", async () => {
+    // No export waits for a check: while the only H.264 encoder's check runs, the refusal says so.
+    const s = await setup();
+    const vt = { name: "videotoolbox", class: "os", direction: "encode", hw: true };
+    const caps = {
+      codecs: [{ codec: "h264", profile: "high", bitDepth: 8, decode: "hw", encode: "hw", backends: [{ ...vt, direction: "decode" }, vt] }],
+      audio: [{ codec: "aac", decode: "sw", encode: "sw", backends: [{ name: "vo-aacenc", class: "software", direction: "encode", hw: false }] }],
+      encoders: [{ backend: "videotoolbox", class: "os", codec: "h264", hw: true, intraOnly: false }],
+      gpu: null,
+      worker: { version: "0", renderVersion: 2, sandbox: "none", qualityCheck: 1 },
+    } as never;
+    const social = templateFind("social-9x16-1080p") as FormatTemplate;
+    const req = { projectId: s.pid, branch: "main", timeline: "tl1", template: social, purpose: "export" } as const;
+    const deps = { serverData: s.serverData, projects: s.projects, caps: () => caps, freeBytes: async () => 1e12 };
+    const asked: string[] = [];
+    const checking = (codec: string) => (asked.push(codec), codec === "h264" ? ["videotoolbox"] : []);
+    const r = await run(exportPreflightOf({ ...deps, checking }, req));
+    const e = r.report.refusals.find((x) => x.code === "EXPORT_TEMPLATE_UNSUPPORTED");
+    expect((e?.details as { missing: Array<{ reason: string }> }).missing[0]?.reason).toBe("notQualified");
+    expect(e?.details).toMatchObject({ checking: true });
+    expect(e?.fix).toMatch(/^a quality check of videotoolbox is running; retry in a minute, or `fin media caps --requalify`/);
+    expect(asked).toEqual(["h264"]);
+    // No check running: the plain refusal.
+    const plain = await run(exportPreflightOf({ ...deps, checking: () => [] }, req));
+    const p = plain.report.refusals.find((x) => x.code === "EXPORT_TEMPLATE_UNSUPPORTED");
+    expect(p?.details).not.toHaveProperty("checking");
+  });
+});

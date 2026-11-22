@@ -66,11 +66,14 @@ pub fn run(raw: &[String]) -> Result<Value, CliError> {
         "id": id,
         "version": "0.1.0",
         "kind": kind,
-        "hostApi": "^1.0",
+        "hostApi": "^1.6",
+        "requires": [],
         "license": "MIT",
         "publisher": { "name": "Example" },
     });
+    // The features the scaffold uses (arch D39): each kind it contributes is required.
     if kind == "content" {
+        manifest["requires"] = json!(["kind:captionStyles"]);
         manifest["contributes"] =
             json!({ "captionStyles": [{ "name": "default", "file": "styles/default.json" }] });
         write(dir, "styles/default.json", DEFAULT_STYLE.as_bytes())?;

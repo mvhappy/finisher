@@ -1,10 +1,10 @@
 [
   {
     "t": "0",
-    "sha256": "ffab4afbb38ca56f8f19a04d47a5674102a965a9752884aad65534af8baf1aa0",
+    "sha256": "234dcee6912db792996d18c0309602eb73e16f9ffdeb94637a00801d58ee3ec5",
     "captions": [
       {
-        "item": "cap1",
+        "item": "cap1_<tag>",
         "lines": 2,
         "faces": [
           "d0dad936f1e9e7b2e519ed012e39bbecad8e09ca2bc7ce1e99fe4aad172ee4c1"
@@ -16,16 +16,16 @@
       }
     ],
     "layers": [
-      "c1 clip t1 src 0",
-      "cap1 caption t4 2 lines, 1 faces, 44698x11060/64 px"
+      "c1_<tag> clip t1 src 0",
+      "cap1_<tag> caption t4_<tag> 2 lines, 1 faces, 44698x11060/64 px"
     ]
   },
   {
     "t": "0.5s",
-    "sha256": "428e07864d4d7c33eb87431c156b75ef52a86e24c5b2f952af6950cf23feb943",
+    "sha256": "0d085053512e1c28e67802286af49860fc50a01ec4c9b1bc732ff6cd23e4f910",
     "captions": [
       {
-        "item": "cap1",
+        "item": "cap1_<tag>",
         "lines": 2,
         "faces": [
           "d0dad936f1e9e7b2e519ed012e39bbecad8e09ca2bc7ce1e99fe4aad172ee4c1"
@@ -37,16 +37,16 @@
       }
     ],
     "layers": [
-      "c1 clip t1 src 1/2",
-      "cap1 caption t4 2 lines, 1 faces, 44698x11060/64 px"
+      "c1_<tag> clip t1 src 1/2",
+      "cap1_<tag> caption t4_<tag> 2 lines, 1 faces, 44698x11060/64 px"
     ]
   },
   {
     "t": "4.9s",
-    "sha256": "14a4d338936b9e5c1e74d5efb5a142b510f061ded8d98172cd52bce7183ddf13",
+    "sha256": "13ba69345f66ed258cd65f039e396f1e54ff463752a1ff5ddf5fc215b5dcf3d9",
     "captions": [
       {
-        "item": "cap2",
+        "item": "cap2_<tag>",
         "lines": 1,
         "faces": [
           "d0dad936f1e9e7b2e519ed012e39bbecad8e09ca2bc7ce1e99fe4aad172ee4c1",
@@ -59,43 +59,43 @@
       }
     ],
     "layers": [
-      "c1 clip t1 src 49/10",
-      "cap2 caption t4 1 lines, 2 faces, 41012x5530/64 px",
-      "img1 image t5 src 0 opacity 0.9988512587765868"
+      "c1_<tag> clip t1 src 49/10",
+      "cap2_<tag> caption t4_<tag> 1 lines, 2 faces, 41012x5530/64 px",
+      "img1_<tag> image t5_<tag> src 0 opacity 0.9988512587765868"
     ]
   },
   {
     "t": "9.8s",
-    "sha256": "2e323f2065c9465076ddb5d62de19722b35b9e4fa8a2ce95bfc93c185a9b7386",
+    "sha256": "0d1f5cf83d1290696170128a31126b162b247e601ad3a03ced6980bc935ec2eb",
     "captions": [],
     "layers": [
-      "c1 clip t1 src 49/5 tr1 out 0.3",
-      "c3 clip t1 src 17/10 tr1 in 0.3",
-      "g1 graphic t5 src 9/5"
+      "c1_<tag> clip t1 src 49/5 tr1_<tag> out 0.3",
+      "c3_<tag> clip t1 src 17/10 tr1_<tag> in 0.3",
+      "g1_<tag> graphic t5_<tag> src 9/5"
     ]
   },
   {
     "t": "12s",
-    "sha256": "cc3706a6305b1e3ce506de503ea3b4aecac9af774dff5ff8a48ef9578049996e",
+    "sha256": "642b0fbc1b33dd8a67d317d076e23c866b44daf8ace40c90d295b3b8bb9d066e",
     "captions": [],
     "layers": [
-      "c3 clip t1 src 5"
+      "c3_<tag> clip t1 src 5"
     ]
   },
   {
     "t": "20s",
-    "sha256": "ceec48c19541495a2ebf27d876c22471ad4f1a7c724b17aac3c4d9acef6fad30",
+    "sha256": "139cca5ad0aa051b88b216fb2cd3e86c100a274c74bdf097c6693c8773e443df",
     "captions": [],
     "layers": [
-      "c5 clip t1 src 5"
+      "c5_<tag> clip t1 src 5"
     ]
   },
   {
     "t": "29.9s",
-    "sha256": "172880f5b09815d70de4cb469005f8ee3ab7991e2d68da430fc0ccc61ce752b7",
+    "sha256": "14f49344fa190471b8002fba2325b036fc6216474250efc798ab803dee66c2b6",
     "captions": [],
     "layers": [
-      "c5 clip t1 src 149/10"
+      "c5_<tag> clip t1 src 149/10"
     ]
   }
 ]

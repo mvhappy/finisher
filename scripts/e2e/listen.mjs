@@ -9,6 +9,7 @@
 // (`E2E_LISTEN_BLESS=1` rewrites the golden, refused under CI).
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { tagOf, tagged } from "./ids.mjs";
 import { PATH_LIKE, WAV_SEGMENTS, checkGolden, makeAudioMp4, writeWav } from "./listen-lib.mjs";
 import { assertEqual, fin, live, log, removeTmp, scenarioTmp, startServer, stopServer, storedEntries, waitFor } from "./lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
@@ -53,11 +54,16 @@ export async function run() {
     makeAudioMp4(join(project, `voice-${otherCodec}.mp4`), otherCodec);
 
     step(2, "two audio tracks; the WAV on A1 with an EQ, a compressor and a fade; the Opus clip on A2");
-    const track = f(["track", "add", "--kind", "audio"]).bindings.$track;
-    assertEqual(track, "t3", "the second audio track");
-    assertEqual([f(["asset", "add", "tones.wav"]).resolved.kind, f(["asset", "add", "voice.mp4"]).resolved.kind], ["media", "media"], "asset kinds");
-    const wav = f(["clip", "insert", "--track", "t2", "--asset", "a1", "--at", "0", "--dur", `${wavSeconds}s`]).bindings.$clip;
-    const opus = f(["clip", "insert", "--track", "t3", "--asset", "a2", "--at", "3s", "--dur", "3s"]).bindings.$clip;
+    // Ids carry the device tag (spec 4 §4.9.1): learn it from the track add, then name the rest.
+    const trackAdded = f(["track", "add", "--kind", "audio"]);
+    const id = tagged(tagOf(trackAdded));
+    const track = trackAdded.bindings.$track;
+    assertEqual(track, id("t3"), "the second audio track");
+    const assets = [f(["asset", "add", "tones.wav"]), f(["asset", "add", "voice.mp4"])];
+    assertEqual(assets.map((a) => a.resolved.kind), ["media", "media"], "asset kinds");
+    assertEqual(assets.map((a) => a.bindings.$asset), [id("a1"), id("a2")], "asset ids");
+    const wav = f(["clip", "insert", "--track", "t2", "--asset", id("a1"), "--at", "0", "--dur", `${wavSeconds}s`]).bindings.$clip;
+    const opus = f(["clip", "insert", "--track", track, "--asset", id("a2"), "--at", "3s", "--dur", "3s"]).bindings.$clip;
     for (const clip of [wav, opus]) {
       f(["effect", "add", clip, "eq", "--set", "eq.enabled=true", "--set", "eq.band1Type=highPass", "--set", "eq.band1Freq=60", "--set", "eq.band5Type=peak", "--set", "eq.band5Gain=-1.5"]);
       f(["effect", "add", clip, "compressor", "--set", "compressor.enabled=true", "--set", "compressor.threshold=-12", "--set", "compressor.ratio=2"]);
@@ -69,7 +75,7 @@ export async function run() {
 
     step(3, "fin media pcm and fin media wave of both assets; the feeds are in the cache");
     const recipes = () => fin(sd, tmp, ["cache", "status"]).byRecipe ?? {};
-    for (const asset of ["a1", "a2"]) {
+    for (const asset of [id("a1"), id("a2")]) {
       const pcm = f(["media", "pcm", asset]);
       assertEqual([pcm.state, pcm.recipe], ["ready", "pcm48"], `the pcm48 feed of ${asset}`);
       const wave = f(["media", "wave", asset]);
@@ -77,22 +83,22 @@ export async function run() {
     }
     const made = recipes();
     assertEqual([made.pcm48?.entries, made.wave?.entries], [2, 2], "cache entries: a pcm48 feed and a waveform per asset");
-    assertEqual(f(["media", "pcm", "a1"]).cached, true, "the second ask is a cache hit");
+    assertEqual(f(["media", "pcm", id("a1")]).cached, true, "the second ask is a cache hit");
 
     step(4, "fin listen --json against the golden");
     const listen = f(["listen", "--json"]);
     checkGolden(listen, log);
     assertEqual(listen.mix.silences.length >= 1, true, "the WAV's silence is reported");
-    assertEqual(listen.tracks.map((t) => t.track), ["t2", "t3"], "tracks");
+    assertEqual(listen.tracks.map((t) => t.track), ["t2", track], "tracks");
     // The two pcm feeds of a1 and a2, before the cross-codec asset adds a third.
     const pcm = await jobsDone(server, "media.pcm", 2);
     // Cross-codec: the same tone as a clean Opus clip (no effects, no fade) and as `other`, each alone
     // on A2 after the golden's range, read by `fin listen --json` over its own 3 s.
     {
       const otherAsset = f(["asset", "add", `voice-${otherCodec}.mp4`]).bindings.$asset;
-      f(["clip", "insert", "--track", "t3", "--asset", "a2", "--at", "7s", "--dur", "3s"]);
-      f(["clip", "insert", "--track", "t3", "--asset", otherAsset, "--at", "11s", "--dur", "3s"]);
-      const t3 = (from, to) => f(["listen", "--json", "--from", from, "--to", to]).tracks.find((t) => t.track === "t3").stats.integrated;
+      f(["clip", "insert", "--track", track, "--asset", id("a2"), "--at", "7s", "--dur", "3s"]);
+      f(["clip", "insert", "--track", track, "--asset", otherAsset, "--at", "11s", "--dur", "3s"]);
+      const t3 = (from, to) => f(["listen", "--json", "--from", from, "--to", to]).tracks.find((t) => t.track === track).stats.integrated;
       const [o, a] = [t3("7s", "10s"), t3("11s", "14s")];
       if (!Number.isFinite(o) || !Number.isFinite(a) || Math.abs(o - a) > 0.5) throw new Error(`${otherCodec} ${a} LUFS vs Opus ${o} LUFS for the same tone`);
       log(`cross-codec: opus ${o.toFixed(2)} LUFS, ${otherCodec} ${a.toFixed(2)} LUFS`);

@@ -84,8 +84,11 @@ pub fn split(
     Split { a, b, f }
 }
 
+/// B clips its copy of A's asset (A minted it, so it carries A's tag).
 pub fn winner(b: &mut Store) {
-    commit(b, "u1", vec![insert(0, "a1")]);
+    let (_, p) = b.snapshot(fin_store::MAIN).unwrap();
+    let asset = p.assets.keys().next().expect("A added an asset").clone();
+    commit(b, "u1", vec![insert(0, &asset)]);
 }
 
 /// A's unexported `tail` loses to B's `u1`: a diverged tail on A, which then holds a test

@@ -212,13 +212,15 @@ describe("inside the write transaction", () => {
   });
 
   const addAsset = { op: "asset.add", id: "$a", path: "/media/a.mov", duration: "600", video: { width: 1920, height: 1080, rate: "30" }, audio: null, fingerprint: "fp" };
-  const insert = { op: "clip.insert", id: "$c", track: "t1", at: "0", asset: "a1", sourceIn: "0", duration: "5" };
+  /** The asset `project()` added, as minted (ids carry the device tag). */
+  let asset = "";
+  const insert = () => ({ op: "clip.insert", id: "$c", track: "t1", at: "0", asset, sourceIn: "0", duration: "5" });
 
-  /** A project with `feature` (br1) and `release` (br2); the chain resolves through its store. */
+  /** A project with `feature` and `release`; the chain resolves through its store. */
   async function project(): Promise<{ e: Engine; projects: ChainProjects }> {
     const e = await Engine.create(join(tmp, "sd"), join(tmp, "p"), "Demo", "30");
     engine = e;
-    await e.commit(JSON.stringify({ txId: "t0", author: "u", branch: "main", baseRev: 0, schemaVersion: 2, ops: [addAsset] }));
+    asset = (JSON.parse(await e.commit(JSON.stringify({ txId: "t0", author: "u", branch: "main", baseRev: 0, schemaVersion: 2, ops: [addAsset] }))) as { bindings: Record<string, string> }).bindings.$a!;
     for (const [txId, name] of [["b1", "feature"], ["b2", "release"]]) await e.branchCreate(JSON.stringify({ txId, author: "u", name, from: "main" }));
     const projects: ChainProjects = {
       ...fakeProjects,
@@ -237,7 +239,7 @@ describe("inside the write transaction", () => {
         }),
       ),
   });
-  const commitTo = (branch: string, txId: string) => ({ projectId: A, tx: { txId, branch, author: "a", ops: [insert] } });
+  const commitTo = (branch: string, txId: string) => ({ projectId: A, tx: { txId, branch, author: "a", ops: [insert()] } });
   const refusal = async (p: Promise<unknown>) => p.then(() => undefined, (x: { code?: string; details?: unknown }) => x);
 
   test("agent_commit_to_main_refused_at_stage_and_in_txn", async () => {
@@ -255,7 +257,7 @@ describe("inside the write transaction", () => {
     expect(codeOf(await seeing.call(1, "tx.commit", commitTo("feature", "w2")))).toBeUndefined();
     expect(guard).toEqual({ denyBranches: ["main"], credential: `agent:${AGENT_ID}` });
     // ...so with the stage bypassed, the store refuses the write into `main` in its transaction.
-    const tx = { txId: "w3", author: "a", branch: "main", baseRev: before, schemaVersion: 2, ops: [insert] };
+    const tx = { txId: "w3", author: "a", branch: "main", baseRev: before, schemaVersion: 2, ops: [insert()] };
     expect(await refusal(e.commit(JSON.stringify(tx), undefined, JSON.stringify({ guard })))).toMatchObject({ code: "BRANCH_PROTECTED" });
     expect(await e.head("main")).toBe(before);
     // `local` writes it (owner decision 5).

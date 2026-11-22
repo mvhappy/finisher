@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{finish, inside, not_under, path, paths, personal_folders, sensitive_home};
+use super::{finish, inside, not_over, not_under, path, paths, personal_folders, sensitive_home};
 use crate::error::PolicyError;
 use crate::inputs::PluginInput;
 use crate::policy::{Limits, Net, Os, Profile, ReadPolicy, SandboxPolicy, under};
@@ -61,7 +61,25 @@ pub fn plugin_on(os: Os, i: &PluginInput) -> Result<SandboxPolicy, PolicyError> 
     }
 
     let store = under(&i.server_data, "plugins/store");
-    inside("storeDir", &i.store_dir, &store)?;
+    // The package: in the store, or a `@dev` row's own folder (sp8b Task 16, decision G),
+    // which is outside server data, holds neither it nor home, and is no personal or sensitive
+    // folder (it is read-only to the plugin as the store is).
+    if i.store_dir == store {
+        return Err(PolicyError::input(
+            "storeDir",
+            "the whole plugin store is no package",
+        ));
+    }
+    if !i.store_dir.starts_with(&store) {
+        if i.store_dir.starts_with(&i.server_data) {
+            inside("storeDir", &i.store_dir, &store)?;
+        }
+        not_over(
+            "storeDir",
+            [&i.store_dir],
+            &[i.home.clone(), i.server_data.clone()],
+        )?;
+    }
     let mut home_deny = sensitive_home(os, &i.home);
     home_deny.extend(personal_folders(os, &i.home));
     let mut deny = vec![i.server_data.clone()];
@@ -72,7 +90,14 @@ pub fn plugin_on(os: Os, i: &PluginInput) -> Result<SandboxPolicy, PolicyError> 
     not_under("runtime", &i.runtime, &deny)?;
     not_under("system", &i.system, &deny)?;
     not_under("onnxRuntime", &i.onnx_runtime, &deny)?;
+    // Nor does a read root hold home or server data (a grant of `/` would undo the denials
+    // beneath it; plan 7C Task 16, decision A).
+    let guarded = [i.home.clone(), i.server_data.clone()];
+    not_over("runtime", &i.runtime, &guarded)?;
+    not_over("system", &i.system, &guarded)?;
+    not_over("onnxRuntime", &i.onnx_runtime, &guarded)?;
     not_under("models", &i.models, &home_deny)?;
+    not_under("storeDir", [&i.store_dir], &home_deny)?;
     not_under("callDir", [&i.call_dir], &home_deny)?;
     not_under("tmp", [&i.tmp], &home_deny)?;
     not_under(
@@ -121,5 +146,61 @@ pub fn plugin_on(os: Os, i: &PluginInput) -> Result<SandboxPolicy, PolicyError> 
             open_files: Some(OPEN_FILES),
             wall_ms: None,
         },
+    })
+}
+
+/// A `@dev` row's package against the home folders the profile denies, with their links
+/// resolved (the review of sp8b Task 16): `Documents` linked to a folder on another volume
+/// must not let a package there pass the lexical check of [`plugin`]. A package in the store
+/// passes. Reads the file system; `prepare` and finisherd's load check both call it.
+pub fn dev_package_check(
+    os: Os,
+    store_dir: &Path,
+    server_data: &Path,
+    home: &Path,
+) -> Result<(), PolicyError> {
+    if store_dir.starts_with(under(server_data, "plugins/store")) {
+        return Ok(());
+    }
+    let mut denied = sensitive_home(os, home);
+    denied.extend(personal_folders(os, home));
+    // A folder that does not exist is skipped; one that cannot be resolved for another reason
+    // refuses the package (fail closed), as does a package that cannot be resolved.
+    let mut real = Vec::new();
+    for d in &denied {
+        match resolved(d) {
+            Ok(r) => real.push(r),
+            // Absent, not merely unresolvable: a dangling link is an entry that exists.
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    && std::fs::symlink_metadata(d).is_err() => {}
+            Err(e) => {
+                return Err(PolicyError::input(
+                    "storeDir",
+                    format!("{} cannot be resolved: {e}", d.display()),
+                ));
+            }
+        }
+    }
+    let pkg = resolved(store_dir).map_err(|e| {
+        PolicyError::input(
+            "storeDir",
+            format!("{} cannot be resolved: {e}", store_dir.display()),
+        )
+    })?;
+    // Neither inside a resolved denied folder nor holding one (a `Documents` linked into the
+    // package would be granted with it).
+    not_under("storeDir", [&pkg], &real)?;
+    not_over("storeDir", [&pkg], &real)
+}
+
+/// `p` with its links resolved, in the plain spelling the profile's paths use (Windows'
+/// `canonicalize` answers `\\?\C:\…`, which would compare unequal to `C:\…`).
+fn resolved(p: &Path) -> std::io::Result<PathBuf> {
+    let r = std::fs::canonicalize(p)?;
+    let s = r.to_string_lossy();
+    Ok(match s.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => r,
     })
 }

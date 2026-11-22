@@ -6,7 +6,7 @@ import { lockExclusive } from "@finisher/fin-node";
 import { socketPath } from "../src/config.ts";
 import { childEnv } from "../src/env.ts";
 import { until } from "./support/jobs.ts";
-import { commit, generationOf, addAsset, connectProved, insert, NdjsonClient, ok, type RunningServer, startServer, tx } from "./support/ndjson-client.ts";
+import { commit, generationOf, addAsset, connectProved, insert, minted, NdjsonClient, ok, type RunningServer, startServer, tx } from "./support/ndjson-client.ts";
 
 /**
  * Windows has no SIGTERM: `stop()` is TerminateProcess, so there is no graceful shutdown (no
@@ -100,14 +100,16 @@ describe("finisherd", () => {
     const c1 = ok<{ rev: number; bindings: Record<string, string> }>(
       await commit(c, projectId, tx("tx-1", 0, [addAsset()])),
     );
-    expect(c1).toMatchObject({ rev: 1, bindings: { $a: "a1" } });
-    ok(await commit(c, projectId, tx("tx-2", 1, [insert(0, 5)])));
+    // A minted id carries this server's device tag: four lower-case Crockford base-32 characters.
+    expect(c1).toMatchObject({ rev: 1, bindings: { $a: expect.stringMatching(/^a1_[0-9a-hjkmnp-tv-z]{4}$/) } });
+    const clip = minted(await commit(c, projectId, tx("tx-2", 1, [insert(0, 5, c1.bindings.$a)])), "$c");
+    expect(clip).toBe(`c1_${c1.bindings.$a!.slice(3)}`);
 
     const snap = ok<{ rev: number; project: { timelines: Array<{ tracks: Array<{ items: unknown[] }> }> } }>(
       await c.call("snapshot.get", { projectId, branch: "main" }),
     );
     expect(snap.rev).toBe(2);
-    expect(snap.project.timelines[0]!.tracks[0]!.items).toMatchObject([{ id: "c1", start: "0", duration: "5" }]);
+    expect(snap.project.timelines[0]!.tracks[0]!.items).toMatchObject([{ id: clip, start: "0", duration: "5" }]);
 
     const again = ok<{ projectId: string; rev: number }>(await c.call("project.open", { dir: join(tmp, "My Проєкт") }));
     expect(again).toEqual({ projectId, rev: 2 });
@@ -117,11 +119,11 @@ describe("finisherd", () => {
     await start();
     const c = await client();
     const projectId = await createProject(c);
-    ok(await commit(c, projectId, tx("tx-asset", 0, [addAsset()])));
-    ok(await commit(c, projectId, tx("tx-base", 1, [insert(0, 5)])));
-    ok(await commit(c, projectId, tx("tx-del", 2, [{ op: "clip.delete", clip: "c1" }])));
+    const asset = minted(await commit(c, projectId, tx("tx-asset", 0, [addAsset()])));
+    const clip = minted(await commit(c, projectId, tx("tx-base", 1, [insert(0, 5, asset)])), "$c");
+    ok(await commit(c, projectId, tx("tx-del", 2, [{ op: "clip.delete", clip }])));
 
-    const conflict = await commit(c, projectId, tx("tx-late", 2, [{ op: "clip.delete", clip: "c1" }]));
+    const conflict = await commit(c, projectId, tx("tx-late", 2, [{ op: "clip.delete", clip }]));
     expect(conflict.ok).toBe(false);
     if (conflict.ok) return;
     expect(conflict.error).toMatchObject({ _tag: "FinError", code: "CONFLICT", details: { againstTx: "tx-del", txId: "tx-late" } });
@@ -144,9 +146,9 @@ describe("finisherd", () => {
     const writer = await client();
     const reader = await client();
     const projectId = await createProject(writer);
-    ok(await commit(writer, projectId, tx("tx-1", 0, [addAsset()])));
-    ok(await commit(writer, projectId, tx("tx-2", 1, [insert(0, 5)])));
-    ok(await commit(writer, projectId, tx("tx-3", 2, [insert(5, 5)])));
+    const asset = minted(await commit(writer, projectId, tx("tx-1", 0, [addAsset()])));
+    ok(await commit(writer, projectId, tx("tx-2", 1, [insert(0, 5, asset)])));
+    ok(await commit(writer, projectId, tx("tx-3", 2, [insert(5, 5, asset)])));
 
     // 50 concurrent commits, all against base rev 3 (asset.add never conflicts).
     const commits = Array.from({ length: 50 }, (_, i) =>

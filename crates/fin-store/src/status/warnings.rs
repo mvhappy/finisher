@@ -166,6 +166,12 @@ impl Store {
                 ),
             );
         }
+        warnings.extend(crate::devices::warnings(
+            &self.conn,
+            &self.project_id,
+            &self.server_id,
+            crate::devices_now(),
+        ));
         warnings
     }
 }

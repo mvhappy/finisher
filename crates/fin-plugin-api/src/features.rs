@@ -1,0 +1,211 @@
+//! Host-API feature ids (arch D39, #300; plugins spec §3.4, first-class §3.14).
+//!
+//! A feature id names one thing a plugin may rely on: `<area>:<name>`, area `[a-z]+`, name
+//! `[a-z][A-Za-z0-9.\[\]]*`, at most [`MAX_FEATURE_ID_BYTES`] bytes. The areas: `kind:` a
+//! contribution kind by its `contributes` key, `field:` a field a later step added
+//! (`field:<key>[].<path>`), `call:` a host method by its name, `model:` an op or a model
+//! member (`model:<op name | type.member>`, the type lowercased as op names are:
+//! `model:asset.pins`), `wire:` a protocol behaviour no key names. `kind:` and `call:` ids
+//! derive from the key or the method's name, never hand-assigned; an unknown
+//! area parses (a newer pack on an older host). Ids are never reused or renamed: a removal is a
+//! major.
+//!
+//! [`HOST_FEATURES`] is the one table of what this host has: the kinds it consumes, the methods
+//! it serves (typed but unserved ones wait in [`PENDING_FEATURES`]), the fields and the model
+//! step 1.5 was taken for. A batch adds its row's id in the commit that makes it consumable; the
+//! host-API version ([`crate::HOST_API`]) no longer moves for additive steps. A manifest with
+//! `requires` is checked by ids; one without is a legacy 1.x
+//! manifest, checked by [`LEGACY_MINORS`], the frozen minor of each kind and field a 1.x minor
+//! added.
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::contribution::ContributionKind;
+use crate::protocol::HostMethod;
+
+/// The longest feature id, in bytes.
+pub const MAX_FEATURE_ID_BYTES: usize = 96;
+
+/// A host-API feature id, `<area>:<name>` (`kind:commands`, `call:media.pcm`). It decodes from
+/// any string so a manifest's `requires` reports a bad entry at its index
+/// (`PLUGIN_MANIFEST_INVALID {path: /requires/<i>, reason: featureId}`); `FeatureId::parse` and
+/// `is_valid` check the grammar.
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(transparent)]
+pub struct FeatureId(String);
+
+fn grammar(s: &str) -> Result<(), &'static str> {
+    if s.len() > MAX_FEATURE_ID_BYTES {
+        return Err("a feature id is at most 96 bytes");
+    }
+    let Some((area, name)) = s.split_once(':') else {
+        return Err("a feature id is <area>:<name>");
+    };
+    if area.is_empty() || !area.bytes().all(|b| b.is_ascii_lowercase()) {
+        return Err("an area is [a-z]+");
+    }
+    let mut bytes = name.bytes();
+    let first_ok = bytes.next().is_some_and(|b| b.is_ascii_lowercase());
+    if !first_ok || !bytes.all(|b| b.is_ascii_alphanumeric() || b".[]".contains(&b)) {
+        return Err("a name is [a-z][A-Za-z0-9.[]]*");
+    }
+    Ok(())
+}
+
+impl FeatureId {
+    /// `s` when it is in the grammar; the rule it breaks otherwise.
+    pub fn parse(s: &str) -> Result<FeatureId, String> {
+        grammar(s).map_err(|e| format!("{s:?}: {e}"))?;
+        Ok(FeatureId(s.to_owned()))
+    }
+
+    /// Whether the id is in the grammar (one decoded from a manifest may not be).
+    pub fn is_valid(&self) -> bool {
+        grammar(&self.0).is_ok()
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The part before the first `:` (`kind`, `call`, …).
+    pub fn area(&self) -> &str {
+        self.0.split_once(':').map_or("", |(a, _)| a)
+    }
+
+    /// The part after the first `:`.
+    pub fn name(&self) -> &str {
+        self.0.split_once(':').map_or("", |(_, n)| n)
+    }
+
+    /// The id of a host method `name` (served or reserved): `call:<name>`.
+    pub fn call(name: &str) -> FeatureId {
+        FeatureId(format!("call:{name}"))
+    }
+}
+
+impl fmt::Display for FeatureId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl PartialEq<str> for FeatureId {
+    fn eq(&self, other: &str) -> bool {
+        self.0 == other
+    }
+}
+
+/// What a feature id names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Feature {
+    /// A contribution kind: `kind:<key>`.
+    Kind(ContributionKind),
+    /// A field a later step added, `<key>[].<path>`: `field:<it>`.
+    Field(&'static str),
+    /// A host method: `call:<name>`.
+    Call(HostMethod),
+    /// An op or model member, `<op name | type.member>` (type lowercased): `model:<it>`.
+    Model(&'static str),
+}
+
+impl Feature {
+    /// Its id.
+    pub fn id(self) -> FeatureId {
+        FeatureId(match self {
+            Feature::Kind(k) => format!("kind:{}", k.key()),
+            Feature::Field(f) => format!("field:{f}"),
+            Feature::Call(m) => format!("call:{}", m.name()),
+            Feature::Model(m) => format!("model:{m}"),
+        })
+    }
+
+    /// The bare name a legacy `hostApiTooLow` reports (`commands`, `hooks[].onTimeout`).
+    pub fn legacy_name(self) -> &'static str {
+        match self {
+            Feature::Kind(k) => k.key(),
+            Feature::Field(f) | Feature::Model(f) => f,
+            Feature::Call(m) => m.name(),
+        }
+    }
+}
+
+/// A hook's `onTimeout` (6E/7F; host API 1.3).
+pub const HOOK_ON_TIMEOUT: Feature = Feature::Field("hooks[].onTimeout");
+/// A format template's `video.encoder` (6E Task 32; host API 1.6).
+pub const TEMPLATE_ENCODER: Feature = Feature::Field("formatTemplates[].video.encoder");
+
+/// Every feature this host has (first-class §3's Feature column for its built rows): the six
+/// kinds it consumes, the two fields, the five methods it serves and the model step of host API
+/// 1.5 (`asset.update`, model schema 8, 7G Task 9). It is the one availability set: what a
+/// manifest's `requires` is validated against ([`host_features`]) and what the host announces
+/// (`PluginContext.features`, through `fin-node`'s `pluginHostFeatures`). A batch adds its row
+/// here in the commit that makes it consumable or serves it.
+pub const HOST_FEATURES: &[Feature] = &[
+    Feature::Kind(ContributionKind::FontCatalogs),
+    Feature::Kind(ContributionKind::CaptionStyles),
+    Feature::Kind(ContributionKind::Commands),
+    Feature::Kind(ContributionKind::Hooks),
+    Feature::Kind(ContributionKind::FormatTemplates),
+    Feature::Kind(ContributionKind::Analyzers),
+    HOOK_ON_TIMEOUT,
+    TEMPLATE_ENCODER,
+    Feature::Call(HostMethod::ProjectSnapshot),
+    Feature::Call(HostMethod::ProjectView),
+    Feature::Call(HostMethod::NetFetch),
+    Feature::Call(HostMethod::NetRead),
+    Feature::Call(HostMethod::Log),
+    Feature::Model("asset.update"),
+];
+
+/// `(feature, batch)`: features `fin-plugin-api` already types that the host does not serve
+/// yet, with the batch that serves them. They are in neither [`host_features`] nor the
+/// announcement, so a manifest requiring one is `PLUGIN_HOST_API {missing}` and a call answers
+/// `featureMissing`; the batch moves its rows into [`HOST_FEATURES`] in one commit.
+pub const PENDING_FEATURES: &[(Feature, &str)] = &[
+    (Feature::Call(HostMethod::MediaPcm), "8C Task 16"),
+    (Feature::Call(HostMethod::AnalysisGet), "8C Task 16"),
+    (Feature::Call(HostMethod::AnalysisFind), "8C Task 16"),
+    (Feature::Call(HostMethod::JobSubmit), "8C Task 16"),
+];
+
+/// Whether `m` is a typed method the host does not serve yet ([`PENDING_FEATURES`]).
+pub fn pending_method(m: HostMethod) -> bool {
+    PENDING_FEATURES.iter().any(|(f, _)| *f == Feature::Call(m))
+}
+
+/// The ids of [`HOST_FEATURES`]: what this host announces (`PluginContext.features`) and
+/// validates `requires` against.
+pub fn host_features() -> BTreeSet<FeatureId> {
+    HOST_FEATURES.iter().map(|f| f.id()).collect()
+}
+
+/// `(minor, feature)`: host API `1.<minor>` was the first to serve the kind or field (audit
+/// PLUG-4). Frozen at host API 1.6.0 (arch D39): it decides `hostApiTooLow` for manifests
+/// without `requires`, and no row is added again. It has no call or model rows.
+pub const LEGACY_MINORS: &[(u64, Feature)] = &[
+    (0, Feature::Kind(ContributionKind::FontCatalogs)),
+    (0, Feature::Kind(ContributionKind::CaptionStyles)),
+    (1, Feature::Kind(ContributionKind::Commands)),
+    (2, Feature::Kind(ContributionKind::Hooks)),
+    (3, HOOK_ON_TIMEOUT),
+    (3, Feature::Kind(ContributionKind::FormatTemplates)),
+    (4, Feature::Kind(ContributionKind::Analyzers)),
+    (6, TEMPLATE_ENCODER),
+];
+
+/// The kind and field ids a legacy host `1.<minor>` had (its rows of [`LEGACY_MINORS`]): what an
+/// older host is modelled as in tests and tools.
+pub fn legacy_features(minor: u64) -> BTreeSet<FeatureId> {
+    LEGACY_MINORS
+        .iter()
+        .filter(|(m, _)| *m <= minor)
+        .map(|(_, f)| f.id())
+        .collect()
+}

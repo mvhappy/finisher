@@ -29,7 +29,7 @@ import { childEnv } from "../src/env.ts";
 import { finError, toFinError } from "../src/errors.ts";
 import { entries } from "./support/agent-journal.ts";
 import { AgentServer, code, rpcBranchOps } from "./support/agent-server.ts";
-import { addAsset, commit, confirmed, type Exit, insert, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, confirmed, type Exit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 import { debugBin } from "./support/debug-bin.ts";
 
 const FIN = debugBin("fin");
@@ -67,6 +67,9 @@ afterEach(async () => {
 let n = 0;
 const id = () => `01T${String(++n).padStart(23, "0")}`;
 
+/** The asset the setup added, as minted (ids carry the device tag). */
+let asset = "";
+
 /** A server (diagnostics on: the journal records `review.verdict`) and a project with an asset on `main`. */
 async function boot() {
   writeFileSync(settingsPath(serverData), JSON.stringify({ privacy: { diagnostics: "on" } }));
@@ -74,7 +77,7 @@ async function boot() {
   await server.start();
   const local = await server.local();
   const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
-  ok(await commit(local, projectId, tx(id(), 0, [addAsset()])));
+  asset = minted(await commit(local, projectId, tx(id(), 0, [addAsset()])));
   const ready: BranchReady[] = [];
   server.core.reviewLink.onBranchReady((ev) => void ready.push(ev));
   return { local, projectId, ready };
@@ -105,7 +108,7 @@ const branch = async (c: NdjsonClient, projectId: string, idOf: string) => (awai
 /** A commit on `on` as `c`; its txId. */
 async function edit(c: NdjsonClient, projectId: string, on: string, at = 0): Promise<string> {
   const txId = id();
-  ok(await commit(c, projectId, { ...tx(txId, 1, [insert(at)]), branch: on }));
+  ok(await commit(c, projectId, { ...tx(txId, 1, [insert(at, 1, asset)]), branch: on }));
   return txId;
 }
 
@@ -203,7 +206,7 @@ describe("a session's review request", () => {
     const critic = await start(local, projectId, { role: "critic", mode: "draft", base: root });
     const fix = critic.session.rootBranch!;
     await edit(critic.client, projectId, fix, 3);
-    expect(code(await commit(a, projectId, { ...tx(id(), 1, [insert(4)]), branch: fix }))).toBe("BRANCH_NOT_ALLOWED");
+    expect(code(await commit(a, projectId, { ...tx(id(), 1, [insert(4, 1, asset)]), branch: fix }))).toBe("BRANCH_NOT_ALLOWED");
     expect(code(await request(a, projectId, fix))).toBe("BRANCH_NOT_ALLOWED");
     // A parent and its live child's root.
     const child = ok<{ session: Session }>(await a.call("agent.session.start", { projectId, role: "fixer", prompt: "brief" })).session;
@@ -350,11 +353,11 @@ describe("critics on child branches", () => {
     expect(critic.session.base).toMatchObject({ branch: root, seq: reviewed.head });
     expect(critic.session.base.hash).toMatch(/^blake3:/);
     expect(get(critic.session.id).base.seq).toBe(reviewed.head);
-    const refused = await commit(critic.client, projectId, { ...tx(id(), 1, [insert(3)]), branch: root });
+    const refused = await commit(critic.client, projectId, { ...tx(id(), 1, [insert(3, 1, asset)]), branch: root });
     expect(code(refused)).toBe("BRANCH_NOT_ALLOWED");
     await edit(critic.client, projectId, made.id, 3);
     // While the critic lives, its branch is out of the reviewed session's reach.
-    expect(code(await commit(a, projectId, { ...tx(id(), 1, [insert(4)]), branch: made.id }))).toBe("BRANCH_NOT_ALLOWED");
+    expect(code(await commit(a, projectId, { ...tx(id(), 1, [insert(4, 1, asset)]), branch: made.id }))).toBe("BRANCH_NOT_ALLOWED");
   });
 
   test("a critic cannot take a branch under review itself as its root (review N2)", async () => {
@@ -515,9 +518,9 @@ describe("the end's two checks, each on its own (#352)", () => {
 describe("the runtime's archive of a branch (5E residual)", () => {
   test("supersedes the branch's mergeConflict items, as branch.set does", async () => {
     const { local, projectId } = await boot();
-    ok(await commit(local, projectId, tx(id(), 1, [insert(0, 5)])));
+    const clip = minted(await commit(local, projectId, tx(id(), 1, [insert(0, 5, asset)])), "$c");
     const feature = ok<{ branch: BranchView }>(await local.call("branch.create", { projectId, txId: id(), author: "ann", name: "feature", from: "main" })).branch.id;
-    const del = { op: "clip.delete", clip: "c1" };
+    const del = { op: "clip.delete", clip };
     ok(await commit(local, projectId, { ...tx(id(), (await branch(local, projectId, feature)).head, [del]), branch: feature }));
     ok(await commit(local, projectId, tx(id(), (await branch(local, projectId, "main")).head, [del])));
     expect(code(await local.call("history.merge", { projectId, txId: id(), author: "ann", from: feature, into: "main" }))).toBe("CONFLICT");

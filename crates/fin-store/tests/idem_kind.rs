@@ -43,8 +43,18 @@ fn asset(id: &str) -> Op {
     .into()
 }
 
-/// A clip of main's asset (`a1`, the id `$a` was bound to) on track `t1`.
-fn insert() -> Op {
+/// `id` as `s` mints it (spec 4 §4.9.1): `a1` → `a1_<tag>`, the tag of `s`'s namespace or of
+/// the one its first claim takes.
+fn tg(s: &Store, id: &str) -> String {
+    let tag = s.namespace().map_or_else(
+        || fin_core::ids::device_tag(s.project_id(), s.server_id(), 0),
+        |(_, t)| t,
+    );
+    format!("{id}_{tag}")
+}
+
+/// A clip of main's asset `a1` (the id `$a` was bound to, tagged) on track `t1`.
+fn insert(a1: &str) -> Op {
     let r = Rational::from_int;
     fin_core::ItemInsert {
         id: "$c".into(),
@@ -53,7 +63,7 @@ fn insert() -> Op {
         duration: r(1),
         mode: fin_core::InsertMode::Ripple,
         body: fin_core::ItemBody::Clip {
-            asset: "a1".into(),
+            asset: a1.into(),
             source_in: r(0),
             speed: r(1),
         },
@@ -178,9 +188,10 @@ fn a_retry_in_a_shape_normalising_refuses_is_held_to_the_kind_too() {
         args_hash: None,
     })
     .unwrap();
+    let a1 = tg(&p.s, "a1");
     let retry = Tx {
         schema_version: 1,
-        ..tx("c2", "ann", MAIN, 1, vec![insert()])
+        ..tx("c2", "ann", MAIN, 1, vec![insert(&a1)])
     };
     assert!(fin_core::normalize(retry.clone()).is_err());
     other_kind(p.s.commit(retry), "c2", "checkpoint");
