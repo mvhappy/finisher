@@ -157,7 +157,7 @@ describe("JobHost", () => {
     const t = await start({ cgroups: "auto" });
     const caps = t.host.caps();
     // Plan 7C Task 7: the sandbox spawner; a profile applies once its row is in `READY` on this OS.
-    const plugin = sandboxStatus().plugin.kind === "enforced" ? "enforced" : "disabled";
+    const plugin = sandboxStatus().plugin.kind;
     expect(caps).toMatchObject({ sandbox: "fin-sandbox", sandboxed: false, profiles: { worker: "disabled", plugin }, perJobGrants: false });
     if (win) expect(caps).toMatchObject({ killTree: "jobObject", leafLimits: true, cgroupMemory: true, watchdog: false });
     else expect(caps.watchdog).toBe(true);
