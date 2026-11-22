@@ -190,7 +190,11 @@ describe("the plugin family's process", () => {
       for (const k of ["TMPDIR", "TEMP", "TMP"]) expectKeyTmp(env[k], tmp);
       expect(realpathSync(r.cwd as string)).toBe(tmp);
       if (process.platform !== "win32") expect(statSync(tmp).mode & 0o777).toBe(0o700);
-      const execArgv = r.execArgv as string[];
+      // A Windows container carries Node's symlink flags in front (plan 7C Decision 25).
+      const SYMLINK_FLAGS = ["--preserve-symlinks", "--preserve-symlinks-main"];
+      const all = r.execArgv as string[];
+      const execArgv = process.platform === "win32" && all[0] === SYMLINK_FLAGS[0] ? all.slice(SYMLINK_FLAGS.length) : all;
+      if (execArgv !== all) expect(all.slice(0, SYMLINK_FLAGS.length)).toEqual(SYMLINK_FLAGS);
       expect(execArgv).toEqual(["--permission", `--allow-fs-read=${dir}`, `--allow-fs-read=${tmp}`, `--allow-fs-write=${tmp}`]);
       for (const f of DENIED_NODE_FLAGS) expect(execArgv.some((a) => a.startsWith(f))).toBe(false);
       expect(r.argv).toEqual([process.execPath, join(dir, "main.mjs"), "--warm"]);
