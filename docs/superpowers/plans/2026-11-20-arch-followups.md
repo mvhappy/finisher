@@ -95,3 +95,29 @@ Not in this stream: #331 (changes the `fin` contract; owner question), #337 (Win
 - [x] **Step 2.** Implement; secrets tests pass.
    - Review (Codex, 2026-11-20): a request whose signal is already aborted no longer counts as the first use (the transport still asks for its key); `forget` has no production caller, for `granted` since 7A too: follow-up #399.
 - [ ] **Step 3.** Full set, land.
+
+## Task 6: image input for local and owner-listed models (#330) — tier: sonnet
+
+**Why.** The catalogue marked a model as taking images only from OpenRouter's `input_modalities`:
+local-preset models (Ollama, LM Studio) and `agents.models` entries always had `images: false`,
+so since #324 the built-in loop never showed them frames, even vision models.
+
+**Files.** `apps/finisherd/src/agent/catalogue/{catalogue.ts,models.json}`,
+`apps/finisherd/test/agent-catalogue.test.ts` (+ its fixture); agent spec §4.7.
+
+**Decided (stream F design review, 2026-11-20; issue #330):**
+1. `images?: boolean` on `ExtraModel` (`agents.models`) and on a family, as `tools?`; the settings
+   types stay hand-written in `catalogue.ts`.
+2. Precedence: the owner's entry, then OpenRouter's listing, then the family, else `false`. An
+   `agents.models` entry without the field keeps the listing's or family's value (before, it
+   forced `false`). An unlisted local model is `false`.
+3. The bundle marks only local families that are vision models throughout, ahead of the broader
+   prefixes (the first match wins): `llama3.2-vision`, `llava`, `bakllava`, `moondream`,
+   `minicpm-v`, `qwen2.5vl`, `qwen3-vl`; not `gemma`, `mistral`, `llama`, `qwen`. No Ollama
+   `/api/show` probe.
+4. A non-boolean `images` is `CATALOGUE_INVALID`.
+
+**Steps.**
+- [x] Tests first (agent-catalogue.test.ts: 2 fail before the implementation, 13/13 after).
+- [x] Fields, checks, precedence in `describe`, bundled families, spec §4.7 note. The loop's frame
+  gate reads `capabilities.images` only, which agent-builtin-images.test.ts covers.
