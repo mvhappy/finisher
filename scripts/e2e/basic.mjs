@@ -1,6 +1,7 @@
 // The "basic" scenario: fin -> finisherd -> WebSocket subscriber sees every committed rev.
 import { join } from "node:path";
 import { writeFixture } from "./fixture.mjs";
+import { tagOf, tagged } from "./ids.mjs";
 import { assertEqual, connectWs, fin, live, log, removeTmp, scenarioTmp, startServer, stopServer, waitFor } from "./lib.mjs";
 
 /**
@@ -43,14 +44,16 @@ export async function run() {
     sub.done.then((exit) => (subExit = exit));
 
     await writeFixture(join(project, "кліп 1.mp4"));
+    // Ids carry the device tag (spec 4 §4.9.1): learn it from the asset add, then name the rest.
+    const added = fin(serverData, project, ["asset", "add", "кліп 1.mp4"]);
+    const id = tagged(tagOf(added));
     const writes = [
-      ["asset", "add", "кліп 1.mp4"],
-      ["clip", "insert", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "4s"],
-      ["clip", "insert", "--track", "t1", "--at", "end", "--asset", "a1", "--in", "4s", "--dur", "3s"],
-      ["clip", "trim", "c1", "--end", "-1s"],
-      ["clip", "delete", "c1"],
+      ["clip", "insert", "--track", "t1", "--at", "0", "--asset", id("a1"), "--dur", "4s"],
+      ["clip", "insert", "--track", "t1", "--at", "end", "--asset", id("a1"), "--in", "4s", "--dur", "3s"],
+      ["clip", "trim", id("c1"), "--end", "-1s"],
+      ["clip", "delete", id("c1")],
     ];
-    const committed = writes.map((args) => fin(serverData, project, args));
+    const committed = [added, ...writes.map((args) => fin(serverData, project, args))];
     const view = fin(serverData, project, ["view"]);
     assertEqual(
       view.lines,
@@ -58,8 +61,8 @@ export async function run() {
         '== tl1 "Timeline 1" 1080x1920 30fps 00:03.0  V1=t1 A1=t2',
         // Each insert also placed its linked audio clip (plan 4C Decision 21); the trim and the
         // delete of c1 acted on its link group (c1 + c2).
-        "00:00.0–00:03.0  V1  c3 clip a1 [4.0s+3.0s]  ⟷ lk2",
-        "00:00.0–00:03.0  A1  c4 clip a1 [4.0s+3.0s]  ⟷ lk2",
+        `00:00.0–00:03.0  V1  ${id("c3")} clip ${id("a1")} [4.0s+3.0s]  ⟷ ${id("lk2")}`,
+        `00:00.0–00:03.0  A1  ${id("c4")} clip ${id("a1")} [4.0s+3.0s]  ⟷ ${id("lk2")}`,
       ],
       "fin view lines",
     );

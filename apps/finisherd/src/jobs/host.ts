@@ -406,6 +406,8 @@ export function exitVerdict(info: JobHostExitInfo, ended: boolean, kernelMemory?
     case "protocolError":
       return { reason: "protocolError", error: finError("WORKER_CRASHED", `the worker broke the protocol: ${info.what}`, { protocol: info.what, ...tail }) };
     case "spawnFailed":
+      // The spawner refused the request: a profile in `READY` that cannot apply (sp8b Task 16).
+      if (refusedBySandbox(info)) return { reason: "spawnFailed", error: sandboxRefusal(info) };
       // Exit 78 before `hello`: the requested self-sandbox could not be applied (fail closed,
       // plan 7C). Its stderr line names what the host lacks.
       if (info.what === "selfSandbox") {
@@ -425,4 +427,24 @@ export function exitVerdict(info: JobHostExitInfo, ended: boolean, kernelMemory?
         error: finError("WORKER_PROTOCOL_MISMATCH", "the worker speaks another protocol version", { expected: info.expected, got: info.got }),
       };
   }
+}
+
+/**
+ * Whether a spawn failed because the sandbox spawner refused it (`SANDBOX_UNAVAILABLE: the
+ * <profile> profile …`, fin-sandbox's `prepare`): the one place the prefix is recognised.
+ */
+export function refusedBySandbox(info: JobHostExitInfo): boolean {
+  return info.reason === "spawnFailed" && REFUSED.test(info.what);
+}
+
+const REFUSED = /^spawner refused: SANDBOX_UNAVAILABLE: the (worker|plugin) profile\b/;
+
+/** The job's error for a start the sandbox spawner refused: `SANDBOX_UNAVAILABLE {profile, os, need}`, the same on the warm and the cold path. */
+export function sandboxRefusal(info: JobHostExitInfo): FinError {
+  const what = info.reason === "spawnFailed" ? info.what : "";
+  return finError("SANDBOX_UNAVAILABLE", "the process's sandbox could not be applied, so it did not start", {
+    profile: REFUSED.exec(what)?.[1] ?? "plugin",
+    os: currentSandboxStatus().os,
+    need: what,
+  });
 }

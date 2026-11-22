@@ -518,6 +518,7 @@ fn answer(r: &probe::Report) -> fin_media::jobs::MediaCapabilities {
             render_version: fin_media::RENDER_VERSION,
             sandbox: fin_media::jobs::WorkerSandbox::None,
             shader_digest: None,
+            quality_check: None,
         },
     }
 }

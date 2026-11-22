@@ -5,7 +5,7 @@
 // agent or MCP principal. The plugin is the test-only probe (`fixtures/plugins/probe`) under the
 // real plugin host, job engine, project registry and middleware chain.
 import { spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -125,8 +125,9 @@ async function rig(): Promise<Rig> {
     rmSync(serverData, { recursive: true, force: true });
   });
   const { projectId } = await Effect.runPromise(projects.create(join(serverData, "p"), "Dev", "30"));
-  await Effect.runPromise(projects.commit(projectId, tx("t-asset", 0, [addAsset()])));
-  await Effect.runPromise(projects.commit(projectId, tx("t-base", 1, [insert(0, 5)])));
+  const added = (await Effect.runPromise(projects.commit(projectId, tx("t-asset", 0, [addAsset()])))) as { bindings: Record<string, string> };
+  // The asset's whole id: minted ids carry a device tag, so a bare `a1` names nothing.
+  await Effect.runPromise(projects.commit(projectId, tx("t-base", 1, [insert(0, 5, added.bindings["$a"])])));
 
   const connections = new Connections("socket", () => "/sd/run/fin.sock");
   connections.attach(1, { close() {}, closeAfterReply() {}, terminate() {} });
@@ -360,4 +361,46 @@ describe("developer mode", () => {
     expect(r.out).toBe("");
     expect(existsSync(sd)).toBe(false);
   }, 30_000);
+});
+
+describe("developer mode where plugins are confined (sp8b Task 16, decision G)", () => {
+  test("dev_folder_in_a_personal_folder_is_refused_where_enforced: the folder is the package, read-only, never Documents", async () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "fin-dev-home-")));
+    const data = realpathSync(mkdtempSync(join(tmpdir(), "fin-dev-data-")));
+    const saved = process.env.HOME;
+    const savedProfile = process.env.USERPROFILE;
+    cleanups.push(() => {
+      if (saved === undefined) delete process.env.HOME;
+      else process.env.HOME = saved;
+      if (savedProfile === undefined) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = savedProfile;
+      rmSync(home, { recursive: true, force: true });
+      rmSync(data, { recursive: true, force: true });
+    });
+    process.env.HOME = home;
+    process.env.USERPROFILE = home;
+    const inDocuments = join(home, "Documents", "dev-plugin");
+    mkdirSync(dirname(inDocuments), { recursive: true });
+    cpSync(devFolder(), inDocuments, { recursive: true });
+    const real = sandboxStatus();
+    const enforced = { ...real, plugin: { kind: "enforced" as const, detail: "test" } };
+    const disabled = { ...real, plugin: { kind: "disabled" as const, reason: "profileNotReady" as const } };
+    // Enforced: refused with a fix; not enforced: it runs unconfined, as before.
+    await expect(loadDevPlugin(inDocuments, data, enforced)).rejects.toMatchObject({ code: "USAGE", details: { reason: "devDirConfined" } });
+    expect((await loadDevPlugin(inDocuments, data, disabled)).dir).toBe(realpathSync(inDocuments));
+    // A home reached through a link is the same home (the review of sp8b Task 16): the real
+    // `Documents` is refused too.
+    if (process.platform !== "win32") {
+      const link = join(data, "home-link");
+      symlinkSync(home, link);
+      process.env.HOME = link;
+      await expect(loadDevPlugin(inDocuments, data, enforced)).rejects.toMatchObject({ code: "USAGE", details: { reason: "devDirConfined" } });
+      process.env.HOME = home;
+    }
+    // A folder of its own outside the personal folders loads where enforced.
+    const own = join(home, "src", "dev-plugin");
+    mkdirSync(dirname(own), { recursive: true });
+    cpSync(devFolder(), own, { recursive: true });
+    expect((await loadDevPlugin(own, data, enforced)).dir).toBe(realpathSync(own));
+  });
 });

@@ -67,7 +67,7 @@ const RECORD_SHAPE: Readonly<Record<string, readonly string[]>> = {
 const RESULT_SHAPE: Readonly<Record<string, readonly string[]>> = {
   entry: ["key", "cli", "variant", "task", "attempt", "score", "record", "reason"],
   score: ["task", "checks", "success", "wordF1", "process", "status"],
-  process: ["success", "modelCalls", "toolCalls", "finErrors", "retries", "undos", "tokens", "costBasis", "wallMs", "approvalsAsked", "stopReason", "budgetStop"],
+  process: ["success", "modelCalls", "toolCalls", "finErrors", "retries", "undos", "tokens", "costBasis", "wallMs", "approvalsAsked", "stopReason", "budgetStop", "planLimit"],
   check: ["id", "required", "pass", "reason"],
   wordF1: ["precision", "recall", "f1"],
 };

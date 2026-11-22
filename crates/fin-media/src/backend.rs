@@ -60,6 +60,10 @@ pub enum EncodePurpose {
     Matte,
     /// An internal preview proxy (F3): any hardware encoder, `gpu` included.
     Proxy,
+    /// The per-machine quality check of a hardware encoder (6E Task 30, OD4): a frame-id pattern
+    /// encoded and decoded on this machine, never kept or distributed; any class (HEVC's rule
+    /// holds). Opened only by `fin-workers`' `encoder_quality.rs` (`check-encoder-call-sites`).
+    Qualify,
     /// Test clips made at test time (spec §13.3): the only purpose besides the codec plugin
     /// that may encode HEVC. Behind the `testing` feature, never in a shipped build.
     #[cfg(feature = "testing")]
@@ -68,18 +72,20 @@ pub enum EncodePurpose {
 
 impl EncodePurpose {
     #[cfg(not(feature = "testing"))]
-    pub const ALL: [EncodePurpose; 4] = [
-        EncodePurpose::Export,
-        EncodePurpose::QaRender,
-        EncodePurpose::Matte,
-        EncodePurpose::Proxy,
-    ];
-    #[cfg(feature = "testing")]
     pub const ALL: [EncodePurpose; 5] = [
         EncodePurpose::Export,
         EncodePurpose::QaRender,
         EncodePurpose::Matte,
         EncodePurpose::Proxy,
+        EncodePurpose::Qualify,
+    ];
+    #[cfg(feature = "testing")]
+    pub const ALL: [EncodePurpose; 6] = [
+        EncodePurpose::Export,
+        EncodePurpose::QaRender,
+        EncodePurpose::Matte,
+        EncodePurpose::Proxy,
+        EncodePurpose::Qualify,
         EncodePurpose::TestFixture,
     ];
 
@@ -109,7 +115,8 @@ impl EncodePurpose {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum PolicyReason {
-    /// A GPU vendor's encoder for an export, QA render or matte (owner decision 9).
+    /// A GPU vendor's encoder for a matte (owner decision 9; OD4 allowed exports and QA renders
+    /// once the export chooser finds them qualified, 6E Task 31).
     GpuForDistributed,
     /// HEVC from anything but the codec plugin (no built-in HEVC encoding, owner decision 9).
     HevcBuiltIn,
@@ -135,7 +142,7 @@ impl PolicyRefusal {
         );
         let fix = match self.reason {
             PolicyReason::GpuForDistributed => {
-                "exports use the OS's own or a software encoder; the codec plugin adds more"
+                "mattes use the OS's own or a software encoder; the codec plugin adds more"
             }
             PolicyReason::HevcBuiltIn => "HEVC encoding comes only from the codec plugin",
         };
@@ -151,13 +158,17 @@ impl PolicyRefusal {
     }
 }
 
-/// Whether an encoder of `class` may encode `codec` for `purpose` (plan 6B-1 Decision 2):
-/// - `Export`, `QaRender` and `Matte` take `os`, `software` and `plugin` encoders, never `gpu`;
-/// - `Proxy` takes every class;
+/// Whether an encoder of `class` may encode `codec` for `purpose` (plan 6B-1 Decision 2, as OD4
+/// amends it, 6E Task 31):
+/// - `Export` and `QaRender` take every class: a hardware encoder is taken only once it passed
+///   this machine's quality check, which the export chooser (`export/choose.rs`) and the
+///   worker's backstop (`render_encode.rs`) decide, not this table;
+/// - `Matte` takes `os`, `software` and `plugin` encoders, never `gpu` (OD4 names exports);
+/// - `Proxy` and `Qualify` (the quality check, 6E Task 30) take every class;
 /// - HEVC only from the `plugin` class, or for a `TestFixture`;
 /// - `TestFixture` takes everything.
 ///
-/// A `gpu` encoder for a distributed purpose is refused as such whatever the codec.
+/// A `gpu` encoder for a matte is refused as such whatever the codec.
 pub fn encoder_allowed(
     class: VendorClass,
     codec: VideoCodec,
@@ -174,7 +185,7 @@ pub fn encoder_allowed(
     if purpose.test_fixture() {
         return Ok(());
     }
-    if class == VendorClass::Gpu && purpose.distributed() {
+    if class == VendorClass::Gpu && purpose == EncodePurpose::Matte {
         return refuse(PolicyReason::GpuForDistributed);
     }
     if codec == VideoCodec::Hevc && class != VendorClass::Plugin {

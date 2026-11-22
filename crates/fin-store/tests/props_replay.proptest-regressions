@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc f7dfa4472a579681a001d27ceeb7656dc3c73561b008988209c4dd88b1d29e08 # shrinks to mut acts = [Edit { b: 0, what: 0, k: 0, k2: 0, n: 0 }, Edit { b: 0, what: 0, k: 0, k2: 0, n: 0 }, Edit { b: 0, what: 0, k: 0, k2: 0, n: 0 }, Edit { b: 1, what: 13, k: 1, k2: 2, n: -1 }], at = Index(5693898261400541688), cp = 0

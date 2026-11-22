@@ -4,6 +4,7 @@ mod support;
 
 use std::cell::RefCell;
 
+use fin_plugin_api::features::host_features;
 use fin_plugin_api::{ContentChecks, ContributionKind, Platform, SourceClass, ValidateCtx};
 use semver::Version;
 use serde_json::{Value, json};
@@ -199,7 +200,7 @@ fn unconsumable_kind_refused() {
     let host = fin_plugin_api::host_api();
     let mut refused = 0;
     for kind in ContributionKind::ALL {
-        if fin_plugin_api::consumable(&host).contains(&kind) {
+        if fin_plugin_api::consumable(&host_features()).contains(&kind) {
             continue;
         }
         refused += 1;
@@ -221,11 +222,15 @@ fn unconsumable_kind_refused() {
         assert_eq!(errs[0].code, "PLUGIN_CONTRIBUTION_UNSUPPORTED");
         assert_eq!(errs[0].details["kind"], json!(kind.key()));
         assert_eq!(errs[0].details["hostApi"], json!(host.to_string()));
+        assert_eq!(
+            errs[0].details["feature"],
+            json!(format!("kind:{}", kind.key()))
+        );
     }
     // The host consumes exactly the kinds of the table (`consumable.rs` pins its history).
     assert_eq!(
         refused,
-        ContributionKind::ALL.len() - fin_plugin_api::consumable(&host).len()
+        ContributionKind::ALL.len() - fin_plugin_api::consumable(&host_features()).len()
     );
     // A misspelt kind is refused the same way, never ignored.
     let v = set(
@@ -237,6 +242,7 @@ fn unconsumable_kind_refused() {
     // A host API that does not consume them refuses the 8A kinds too.
     let mut c = ctx(SourceClass::Registry);
     c.host_api = Version::new(2, 0, 0);
+    c.features = Default::default();
     let v = set(fixture("content-pack"), "/hostApi", json!(">=1.0"));
     let codes: Vec<String> = check_with(&v, &MemFiles::full(), &c)
         .unwrap_err()

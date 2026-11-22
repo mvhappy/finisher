@@ -270,6 +270,12 @@ pub fn template_lines(answer: &Value) -> Vec<String> {
                 .as_object()
                 .map(|p| format!(", from {} {}", text(&p["id"]), text(&p["version"])))
                 .unwrap_or_default();
+            // 6E Task 32: a template that forces a software encoder says so.
+            let encoder = if t["encoder"] == "software" {
+                ", software encoder"
+            } else {
+                ""
+            };
             let here = if t["supported"] == true {
                 "supported here".to_string()
             } else {
@@ -279,7 +285,7 @@ pub fn template_lines(answer: &Value) -> Vec<String> {
                 )
             };
             format!(
-                "{} v{} ({}): {}/{}{pack}; {here}",
+                "{} v{} ({}): {}/{}{encoder}{pack}; {here}",
                 text(&t["name"]),
                 t["version"],
                 text(&t["title"]),

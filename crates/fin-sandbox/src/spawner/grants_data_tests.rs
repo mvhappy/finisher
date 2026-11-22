@@ -43,7 +43,7 @@ fn input(extra: &[PathGrant]) -> Result<PluginInput, String> {
         label: "t".into(),
         limits: Default::default(),
     };
-    plugin_input(&req, Path::new(SD), Path::new("/home/u"))
+    plugin_input(&req, Path::new(SD), Path::new("/home/u"), &[])
 }
 
 #[test]

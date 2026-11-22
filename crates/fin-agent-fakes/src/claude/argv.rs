@@ -54,7 +54,11 @@ const MODES: &[&str] = &[
 #[derive(Debug, PartialEq)]
 pub enum Command {
     Version,
-    AuthStatus { text: bool },
+    AuthStatus {
+        text: bool,
+    },
+    /// `sandbox status` (2.1.322's hidden command): the Bash sandbox's posture under `--settings`.
+    SandboxStatus,
     Print,
 }
 
@@ -118,6 +122,22 @@ pub fn parse(args: &[String], refuse: &Refusals) -> Result<Args, String> {
         });
     }
     let mut flags = BTreeMap::new();
+    // Positionals: neither a flag nor a value flag's separate value.
+    let positional: Vec<&str> = args
+        .iter()
+        .enumerate()
+        .filter(|(i, a)| {
+            !a.starts_with('-')
+                && !(*i > 0
+                    && VALUES.contains(&canonical(&args[i - 1]))
+                    && !args[i - 1].contains('='))
+        })
+        .map(|(_, a)| a.as_str())
+        .collect();
+    let sandbox = positional.first() == Some(&"sandbox");
+    if sandbox && positional.get(1) != Some(&"status") {
+        return Err("error: fake-claude supports only `sandbox status`".into());
+    }
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
@@ -154,6 +174,12 @@ pub fn parse(args: &[String], refuse: &Refusals) -> Result<Args, String> {
         } else {
             return Err(format!("error: unknown option '{a}'"));
         }
+    }
+    if sandbox {
+        return Ok(Args {
+            command: Command::SandboxStatus,
+            flags,
+        });
     }
     let args = Args {
         command: Command::Print,

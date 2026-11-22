@@ -13,7 +13,7 @@ import { b64u, canonicalEndpoint, proveMac } from "../src/auth/crypto.ts";
 import { PUBLIC_RPCS, STREAM_RPCS } from "@finisher/contracts";
 import { ANONYMOUS } from "../src/principal.ts";
 import { Connections } from "../src/connections.ts";
-import { CAPABILITIES } from "../src/handlers.ts";
+import { RPC_TAGS } from "../src/handlers.ts";
 import { clientHeaders, LineSplitter, makeFinProtocol, salvageId } from "../src/protocol.ts";
 import { controlDbPath } from "../src/control/db.ts";
 import { hello, keyOf, NdjsonClient, ok, prove, type RunningServer, startServer } from "./support/ndjson-client.ts";
@@ -205,13 +205,13 @@ describe("the handshake on a real server", () => {
     expect(existsSync(dir)).toBe(false);
     // Every RPC but the public ones, unary and stream, with a payload its schema accepts.
     const refusedTags: string[] = [];
-    for (const tag of CAPABILITIES.filter((t) => !PUBLIC_RPCS.has(t))) {
+    for (const tag of RPC_TAGS.filter((t) => !PUBLIC_RPCS.has(t))) {
       const payload = SAMPLE_PAYLOADS[tag as FinRpcTag];
       const r = STREAM_RPCS.includes(tag) ? await c.stream(tag, payload, () => undefined).done : await c.call(tag, payload);
       expect(r.ok ? null : r.error, tag).toMatchObject({ code: "UNAUTHENTICATED", details: { reason: "unproved" } });
       refusedTags.push(tag);
     }
-    expect(refusedTags.length).toBe(CAPABILITIES.length - PUBLIC_RPCS.size);
+    expect(refusedTags.length).toBe(RPC_TAGS.length - PUBLIC_RPCS.size);
     expect(existsSync(dir)).toBe(false);
     // The hello still answers, and after a proof the same connection is served.
     ok(await c.call("server.hello", {}));

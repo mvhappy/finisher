@@ -1,15 +1,19 @@
-//! The Windows probe (plan 7C Task 9): started by `fin-sandbox-exec` inside a container, it
-//! reports how it was set up and uses what it was granted. It never tries to reach anything
-//! it was not granted (owner decision 2026-11-08: denials are computed by the suite with
-//! `AccessCheck` on the container's token, not attempted).
+//! The Windows probe (plan 7C Task 9): started inside a container (by `fin-sandbox-exec`, or
+//! by the escape suite as the job host starts a worker or plugin), it reports how it was set up,
+//! uses what it was granted and, with the ops of `windows_escape.rs`, tries to reach what it
+//! was not (#188: the escape suite's real attempts).
 //!
 //! ```text
 //! fin-sandbox-probe token | wait | errormode | job | desktop | env <name> | read <file>
 //!                   | write <file> <text> | mkdir <dir> | list <dir> | pipe <name>
 //!                   | crash av|fastfail | handle <n> | spawn-wait <exe>
+//!                   | connect <ip:port> | cred-read <target> | cred-write <target>
+//!                   | cred-list | spawn <exe> | junction <link> <target>
 //! ```
-//! Each op prints one JSON line. `wait` prints the `token` line, then waits for its stdin to
-//! close (the suite reads its token meanwhile). Exit 0 when the op ran, 2 for a usage error.
+//! Each op prints one JSON line, also written to the file `FIN_PROBE_OUT` names when it is set
+//! (a process started without the caller's pipes). `wait` prints the `token` line, then waits
+//! for its stdin to close (the suite reads its token meanwhile). Exit 0 when the op ran, 2 for
+//! a usage error.
 
 use std::io::{Read, Write};
 use std::mem::{size_of, zeroed};
@@ -17,6 +21,9 @@ use std::ptr::null_mut;
 
 use serde_json::{Value, json};
 use windows_sys::Win32::System::Diagnostics::Debug::GetErrorMode;
+#[path = "windows_escape.rs"]
+mod escape;
+
 use windows_sys::Win32::System::JobObjects::{
     JOBOBJECT_BASIC_UI_RESTRICTIONS, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JobObjectBasicUIRestrictions, JobObjectExtendedLimitInformation, QueryInformationJobObject,
@@ -178,7 +185,11 @@ pub fn main() {
                 unsafe { windows_sys::Win32::Foundation::GetHandleInformation(n as _, &mut flags) };
             json!({ "op": op, "open": ok != 0 })
         }
-        _ => usage(&format!("unknown op {op:?}")),
+        _ => escape::run(op, &|i| a(i).to_owned())
+            .unwrap_or_else(|| usage(&format!("unknown op {op:?}"))),
     };
     println!("{line}");
+    if let Some(out) = std::env::var_os("FIN_PROBE_OUT") {
+        let _ = std::fs::write(out, format!("{line}\n"));
+    }
 }

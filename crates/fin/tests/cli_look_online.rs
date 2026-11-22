@@ -44,10 +44,12 @@ fn look_renders_times_and_reports_what_it_skipped() {
     let dir = root.join("film");
     media(&dir.join("clip.mp4"), 4);
     let run = |args: &[&str]| ok(fin(sd, &dir, args));
-    run(&["asset", "add", "clip.mp4"]);
-    run(&[
-        "clip", "insert", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "2s",
+    let a1 = run(&["asset", "add", "clip.mp4"])["bindings"]["$asset"].clone();
+    let a1 = a1.as_str().unwrap();
+    let inserted = run(&[
+        "clip", "insert", "--track", "t1", "--at", "0", "--asset", a1, "--dur", "2s",
     ]);
+    let c1 = inserted["bindings"]["$clip"].as_str().unwrap();
 
     let looked = fin(sd, &dir, &["look", "--at", "0,0.5s,f30", "--size", "96x54"]);
     if no_gpu(&looked) {
@@ -77,7 +79,7 @@ fn look_renders_times_and_reports_what_it_skipped() {
     assert!(
         skipped
             .iter()
-            .all(|s| s["code"] == "CODEC_UNAVAILABLE" && s["item"] == "c1"),
+            .all(|s| s["code"] == "CODEC_UNAVAILABLE" && s["item"] == c1),
         "{doc}"
     );
     assert!(doc["adapter"]["software"].is_boolean());
@@ -176,14 +178,12 @@ fn media_probe_reports_the_decoder_and_commits_nothing() {
     ));
     let dir = root.join("film");
     media(&dir.join("clip.mp4"), 1);
-    ok(fin(sd, &dir, &["asset", "add", "clip.mp4"]));
+    let a1 = ok(fin(sd, &dir, &["asset", "add", "clip.mp4"]))["bindings"]["$asset"].clone();
+    let a1 = a1.as_str().unwrap();
     let rev = ok(fin(sd, &dir, &["status"]))["rev"].clone();
 
-    let doc = ok(fin(sd, &dir, &["media", "probe", "a1"]));
-    assert_eq!(
-        (&doc["asset"], &doc["codec"]),
-        (&json!("a1"), &json!("h264"))
-    );
+    let doc = ok(fin(sd, &dir, &["media", "probe", a1]));
+    assert_eq!((&doc["asset"], &doc["codec"]), (&json!(a1), &json!("h264")));
     assert!(doc["fingerprint"].is_string(), "{doc}");
     if doc["decodable"] == true {
         // An OS decoder took it (macOS, Windows): it says which and of what class.
@@ -237,11 +237,12 @@ fn asset_reprobe_reports_the_display_geometry() {
         fin_probe::fixtures::FixtureOpts::default(),
         fin_core::Rotation::R90,
     );
-    ok(fin(sd, &dir, &["asset", "add", "portrait.mp4"]));
+    let a1 = ok(fin(sd, &dir, &["asset", "add", "portrait.mp4"]))["bindings"]["$asset"].clone();
+    let a1 = a1.as_str().unwrap();
     let rev = ok(fin(sd, &dir, &["status"]))["rev"].as_u64().unwrap();
 
-    let doc = ok(fin(sd, &dir, &["asset", "reprobe", "a1"]));
-    assert_eq!(doc["asset"], "a1", "{doc}");
+    let doc = ok(fin(sd, &dir, &["asset", "reprobe", a1]));
+    assert_eq!(doc["asset"], a1, "{doc}");
     assert_eq!(
         (&doc["video"]["rotation"], &doc["video"]["display"]),
         (&json!(90), &json!({ "width": 180, "height": 320 })),
@@ -259,19 +260,19 @@ fn asset_reprobe_reports_the_display_geometry() {
     assert_eq!(ok(fin(sd, &dir, &["status"]))["rev"], rev);
 
     // A dry run probes and commits nothing.
-    let dry = ok(fin(sd, &dir, &["asset", "reprobe", "a1", "--dry-run"]));
+    let dry = ok(fin(sd, &dir, &["asset", "reprobe", a1, "--dry-run"]));
     assert_eq!(dry["dryRun"], true, "{dry}");
     assert_eq!(ok(fin(sd, &dir, &["status"]))["rev"], rev);
 
     // The fixture is H.264: decodable here or not, the answer is typed.
-    let deep = fin(sd, &dir, &["asset", "reprobe", "a1", "--deep"]);
+    let deep = fin(sd, &dir, &["asset", "reprobe", a1, "--deep"]);
     if deep.code == 0 {
         assert_eq!(deep.json["deep"]["decodable"], true, "{}", deep.stdout);
         assert_eq!(deep.json["unchanged"], true, "{}", deep.stdout);
     } else {
         assert_error(&deep, 5, "CODEC_UNAVAILABLE");
         assert_eq!(
-            deep.json["error"]["details"]["asset"], "a1",
+            deep.json["error"]["details"]["asset"], a1,
             "{}",
             deep.stdout
         );
@@ -286,7 +287,7 @@ fn asset_reprobe_reports_the_display_geometry() {
     // Another file at the asset's path: a relink, not a reprobe.
     media(&clip, 3);
     assert_error(
-        &fin(sd, &dir, &["asset", "reprobe", "a1"]),
+        &fin(sd, &dir, &["asset", "reprobe", a1]),
         3,
         "ASSET_CHANGED",
     );
@@ -305,14 +306,15 @@ fn media_proxy_and_status_answer_typed() {
     ));
     let dir = root.join("film");
     media(&dir.join("clip.mp4"), 1);
-    ok(fin(sd, &dir, &["asset", "add", "clip.mp4"]));
+    let a1 = ok(fin(sd, &dir, &["asset", "add", "clip.mp4"]))["bindings"]["$asset"].clone();
+    let a1 = a1.as_str().unwrap();
     let rev = ok(fin(sd, &dir, &["status"]))["rev"].clone();
     let made = fin(
         sd,
         &dir,
-        &["media", "proxy", "a1", "--tier", "540", "--no-wait"],
+        &["media", "proxy", a1, "--tier", "540", "--no-wait"],
     );
-    let status = fin(sd, &dir, &["media", "status", "a1"]);
+    let status = fin(sd, &dir, &["media", "status", a1]);
     if made.code == 0 {
         // A decoder for H.264 here (macOS, Windows): a proxy is ready or being made.
         assert!(
@@ -334,7 +336,7 @@ fn media_proxy_and_status_answer_typed() {
         3,
         "ASSET_NOT_FOUND",
     );
-    let bad = fin(sd, &dir, &["media", "proxy", "a1", "--codec", "hevc"]);
+    let bad = fin(sd, &dir, &["media", "proxy", a1, "--codec", "hevc"]);
     assert_eq!(bad.code, 2, "{}", bad.stdout);
 }
 
@@ -351,31 +353,32 @@ fn media_thumbs_answer_typed() {
     ));
     let dir = root.join("film");
     media(&dir.join("clip.mp4"), 1);
-    ok(fin(sd, &dir, &["asset", "add", "clip.mp4"]));
+    let a1 = ok(fin(sd, &dir, &["asset", "add", "clip.mp4"]))["bindings"]["$asset"].clone();
+    let a1 = a1.as_str().unwrap();
     let rev = ok(fin(sd, &dir, &["status"]))["rev"].clone();
     // Exactly one of --at and --strip, each option with its own mode: usage errors (exit 2),
     // before anything reaches the server.
     for args in [
-        &["media", "thumbs", "a1"][..],
-        &["media", "thumbs", "a1", "--at", "0", "--strip"],
-        &["media", "thumbs", "a1", "--strip", "--max-side", "64"],
-        &["media", "thumbs", "a1", "--at", "0", "--tile-height", "64"],
+        &["media", "thumbs", a1][..],
+        &["media", "thumbs", a1, "--at", "0", "--strip"],
+        &["media", "thumbs", a1, "--strip", "--max-side", "64"],
+        &["media", "thumbs", a1, "--at", "0", "--tile-height", "64"],
     ] {
         let r = fin(sd, &dir, args);
         assert_eq!(r.code, 2, "{args:?}: {}", r.stdout);
     }
     // A time that is not one is the time's own error, as for `fin look`.
     assert_error(
-        &fin(sd, &dir, &["media", "thumbs", "a1", "--at", "soon"]),
+        &fin(sd, &dir, &["media", "thumbs", a1, "--at", "soon"]),
         3,
         "INVALID_TIME",
     );
     let made = fin(
         sd,
         &dir,
-        &["media", "thumbs", "a1", "--at", "0,1.5s", "--no-wait"],
+        &["media", "thumbs", a1, "--at", "0,1.5s", "--no-wait"],
     );
-    let strip = fin(sd, &dir, &["media", "thumbs", "a1", "--strip", "--no-wait"]);
+    let strip = fin(sd, &dir, &["media", "thumbs", a1, "--strip", "--no-wait"]);
     if made.code == 0 {
         // A decoder for H.264 here (macOS, Windows): the entry is ready or being made.
         assert!(
@@ -420,9 +423,10 @@ fn media_proxy_waits_past_the_call_timeout() {
     ));
     let dir = root.join("film");
     media(&dir.join("clip.mp4"), 1);
-    ok(fin(sd, &dir, &["asset", "add", "clip.mp4"]));
+    let a1 = ok(fin(sd, &dir, &["asset", "add", "clip.mp4"]))["bindings"]["$asset"].clone();
+    let a1 = a1.as_str().unwrap();
     let short = [("FIN_TEST_CALL_TIMEOUT_MS", std::ffi::OsStr::new("1000"))];
-    let r = fin_env(sd, &dir, &["media", "proxy", "a1"], &short);
+    let r = fin_env(sd, &dir, &["media", "proxy", a1], &short);
     let code = r.json["error"]["code"].as_str().unwrap_or("");
     assert_ne!(code, "SERVER_TIMEOUT", "{}", r.stdout);
     // The server's own answer: a proxy, none to plan (Linux), or the stub refused by the OS

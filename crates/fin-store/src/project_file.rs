@@ -1,13 +1,16 @@
 //! `finisher.project.json` (sub-project 4 spec §3.4): the one file of the project folder that
 //! is replaced rather than written once. It is written temp-then-rename ([`write`]), at
-//! create and when settings change; plan Task 11 adds one more rewrite, the backfill of
-//! [`Genesis`] into a sub-project 2 project file ([`Store::open`](crate::Store::open)).
+//! create and when settings change, and by the lease holder's backfill
+//! ([`Store::open`](crate::Store::open); never into an old layout).
 //!
 //! Fields:
 //! - `id`, `name`, `schemaVersion` (sub-project 2): a file at a newer schema version opens
 //!   read-only (`NEWER_FORMAT`), like a newer `minReaderVersion`;
 //! - `formatVersion`, `minReaderVersion` ([`FORMAT_VERSION`], [`MIN_READER_VERSION`]): a file
-//!   whose `minReaderVersion` is above ours opens read-only (`NEWER_FORMAT`);
+//!   whose `minReaderVersion` is above ours opens read-only (`NEWER_FORMAT`); one whose
+//!   `formatVersion` is below ours (absent counts as 1: a sub-project 2 file) is an old
+//!   layout and opens read-only (`OLD_LAYOUT`, spec §4.9.5; no conversion). `NEWER_FORMAT`
+//!   wins over `OLD_LAYOUT`. Format 2 (U2 stage 1) adds `.finisher/devices/`;
 //! - `storage`: the storage kind detected when the file was written (informational only;
 //!   every open detects again);
 //! - `storageOverride`: the user's choice of storage kind (Task 10);
@@ -44,10 +47,11 @@ use crate::paths::{self, PROJECT_FILE, project_file};
 use crate::storage_kind::StorageKind;
 use crate::{StoreError, unwritable};
 
-/// The project file's format revision written by this code…
-pub const FORMAT_VERSION: u32 = 1;
+/// The project file's format revision written by this code (2: U2 stage 1, device tags and
+/// `.finisher/devices/`; spec §4.9.5). A folder below it opens read-only `OLD_LAYOUT`…
+pub const FORMAT_VERSION: u32 = 2;
 /// …and the oldest reader that understands it.
-pub const MIN_READER_VERSION: u32 = 1;
+pub const MIN_READER_VERSION: u32 = 2;
 /// How long a missing project file is retried once the folder holds `.finisher/`.
 pub const READ_RETRY: Duration = Duration::from_secs(15);
 const RETRY_EVERY: Duration = Duration::from_millis(100);
@@ -167,6 +171,13 @@ impl ProjectFile {
     pub fn is_newer(&self) -> bool {
         self.schema_version > SCHEMA_VERSION
             || self.min_reader_version.is_some_and(|v| v > FORMAT_VERSION)
+    }
+
+    /// Written in a layout older than this code's (`formatVersion` below [`FORMAT_VERSION`];
+    /// absent counts as 1): opens read-only (`OLD_LAYOUT`) unless [`Self::is_newer`], which
+    /// wins. Such a folder is never converted, leased or rewritten (spec §4.9.5).
+    pub fn is_old(&self) -> bool {
+        self.format_version.unwrap_or(1) < FORMAT_VERSION
     }
 }
 
@@ -516,8 +527,11 @@ mod tests {
 
     #[test]
     fn newer_reader_version_is_flagged() {
-        let json = r#"{"id":"x","name":"n","schemaVersion":1,"minReaderVersion":2}"#;
-        let f: ProjectFile = serde_json::from_str(json).unwrap();
+        let json = format!(
+            r#"{{"id":"x","name":"n","schemaVersion":1,"minReaderVersion":{}}}"#,
+            FORMAT_VERSION + 1
+        );
+        let f: ProjectFile = serde_json::from_str(&json).unwrap();
         assert!(f.is_newer());
     }
 }

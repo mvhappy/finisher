@@ -70,12 +70,19 @@ export async function runHook<A>(
 
 /** What a kind's hooks get: the job (params typed), `open` for its mapped files, the attempt. */
 export function hookCtx(row: JobRow, dirs: JobDirs, files: ReadonlyArray<MappedFile>, attempt: number) {
+  const resources = resourcesOf(row);
   return {
     job: (row as JobView) as JobView & { params: never },
     open: (name: string, how?: "r" | "w" | "rw") => openMapped(dirs.job, files, name, how),
     attempt,
     host: row.host,
+    ...(resources === undefined ? {} : { resources }),
   };
+}
+
+/** The pools the dispatcher handed this attempt's row (`runDispatched`), when it did. */
+function resourcesOf(row: JobRow): ReadonlyArray<string> | undefined {
+  return (row as { resources?: ReadonlyArray<string> }).resources;
 }
 
 /** The kind's mapped files and helpers for the job's own params (a failure is the hook's). */

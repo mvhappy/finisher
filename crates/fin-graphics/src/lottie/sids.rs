@@ -10,12 +10,17 @@
 //! serde_json's depth limit cannot be read to its end: then every declared slot counts as
 //! bound, so none is skipped unchecked.
 //!
-//! Not mirrored: which properties thorvg reaches. A property of something it skips unparsed
-//! (an unsupported modifier such as Twist `tw` or Merge Paths `mm`, an unknown shape type)
-//! counts as bound but registers nothing, so a document of only such slots is refused (the
-//! look's `TEMPLATE_INVALID {reason: slots}`), while one beside a registered slot is taken and
-//! the unregistered value dropped. A split position's `sid` (`p` with `x` and `y`, no `k`)
-//! registers but is not counted; thorvg draws the split coordinates, so nothing is lost.
+//! Not mirrored, by decision (#239): which properties thorvg reaches. A property of something it
+//! skips unparsed (an unsupported modifier such as Twist `tw` or Merge Paths `mm`, an unknown
+//! shape type) counts as bound but registers nothing, so a document of only such slots is
+//! refused (the look's `TEMPLATE_INVALID {reason: slots}`), while one beside a registered slot
+//! is taken and the unregistered value dropped. `media.templateCheck` sets each bound slot
+//! alone before it sets them all, so thorvg itself refuses such a template there, at add, and a
+//! look never meets one that passed. Mirroring the parser's reach here instead would be a copy
+//! of thorvg's object, layer and property dispatch that a thorvg update could outgrow without
+//! any test failing; the check asks the thorvg linked. A split position's `sid` (`p` with `x`
+//! and `y`, no `k`) registers but is not counted; thorvg draws the split coordinates, so
+//! nothing is lost.
 
 use std::collections::BTreeSet;
 use std::fmt;

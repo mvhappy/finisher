@@ -23,9 +23,12 @@
 //   per role; `shell_environment_policy.set` equal to the argv's table) **and** every scalar's
 //   origin `sessionFlags`. Other keys may come from the user's files (`forced_login_method` too).
 // - **Decision 6's features**: for each `--disable F` of the plan (the `off` rows of
-//   `FEATURE_POLICY`), the effective `config.features.F` is `false` (`sleep_tool` is
-//   `{enabled: false}`-shaped in its origin: `features.sleep_tool.enabled`) **and** its origin is
-//   `sessionFlags`. A `default` row is the user's. **`experimentalFeature/list` is not read**: on
+//   `FEATURE_POLICY`, and the `role`/`reviewer` rows the role and mode turn off, Task 9S), the
+//   effective `config.features.F` is `false` (`sleep_tool` is `{enabled: false}`-shaped in its
+//   origin: `features.sleep_tool.enabled`) **and** its origin is `sessionFlags`. A `default` row
+//   is the user's; so is a `role` row the role keeps on. A `reviewer` row in auto mode must be on
+//   (AM-10: the guardian the thread's `auto_review` relies on; the user's `config.toml` turning
+//   it off would leave the reviewer's fallback unverified on the pin). **`experimentalFeature/list` is not read**: on
 //   0.167.0 it still reports `unified_exec` (and six removed rows) `enabled` under `--disable`
 //   while `config/read` reports `false` (Task 7), so neither list alone proves a feature off.
 //   Whether the model is still offered `unified_exec` is TODO(7E Task 0 Step 3).
@@ -43,8 +46,9 @@
 //   to stop it (Task 0), and a workspace `.codex/hooks.json` may load under a trusted parent
 //   without showing as a layer (review B1).
 // - **Thread**: `thread/start`'s `approvalPolicy`, `approvalsReviewer`, `sandbox` and `cwd` are the
-//   plan's, and `modelProvider` is `openai` (Decision 11 as amended: the user's `model_provider`
-//   applies, and Codex reports tokens only).
+//   plan's (AM-8 per mode; a reviewer that is not the requested one is AM-11's refusal, with the
+//   fix naming `agents.codex.guardian`), and `modelProvider` is `openai` (Decision 11 as amended:
+//   the user's `model_provider` applies, and Codex reports tokens only).
 import type { FinError } from "@finisher/contracts";
 import { realpathSync } from "node:fs";
 import { posix, win32 } from "node:path";
@@ -52,7 +56,7 @@ import { Effect } from "effect";
 import { finError } from "../../errors.ts";
 import { type EventGate, eventGate } from "../cli/gate.ts";
 import { realCwd, within } from "../cli-paths.ts";
-import { type CodexLaunch, codexPinFacts, FEATURE_POLICY } from "./launch.ts";
+import { type CodexLaunch, codexPinFacts, FEATURE_POLICY, featureOffFor, REVIEWER } from "./launch.ts";
 import { UnknownMember } from "./generated/protocol.ts";
 import type { CodexRpc, ResultOf } from "./rpc.ts";
 
@@ -166,7 +170,7 @@ const featureOff = (v: unknown): boolean => v === false || (plain(v) && v.enable
 const LAYER_TYPES: ReadonlySet<string> = new Set(["packagedDefaults", "mdm", "system", "enterpriseManaged", "user", "project", "sessionFlags", "legacyManagedConfigTomlFromFile", "legacyManagedConfigTomlFromMdm"]);
 
 /** `config/read {includeLayers: true}` (as sent) against the plan. */
-export function checkConfig(raw: unknown, plan: Pick<CodexLaunch, "argv" | "tools" | "disabledFeatures" | "startParams">): FinError | null {
+export function checkConfig(raw: unknown, plan: Pick<CodexLaunch, "argv" | "tools" | "disabledFeatures" | "startParams" | "mode">): FinError | null {
   if (!plain(raw) || !plain(raw.config)) return versionError("config", "Codex's config/read has no config");
   const { config } = raw;
   const origins = raw.origins;
@@ -190,6 +194,14 @@ export function checkConfig(raw: unknown, plan: Pick<CodexLaunch, "argv" | "tool
     if (!Object.hasOwn(features, f) || !featureOff(features[f])) return isolation(`feature:${f}`, `feature ${f} is not off`);
     if (!sessionFlags(origins[`features.${f}`]) && !sessionFlags(origins[`features.${f}.enabled`])) return isolation(`feature:${f}`, `feature ${f} is not off by Finisher's flags`);
   }
+  // AM-10: in auto mode the guardian's rows stay on, whoever would turn them off.
+  if (plan.mode === "auto") {
+    for (const [f, policy] of Object.entries(FEATURE_POLICY)) {
+      if (policy === "reviewer" && Object.hasOwn(features, f) && featureOffFor(policy, { commands: plan.tools.commands, mode: plan.mode }) === false && featureOff(features[f])) {
+        return finError("PROVIDER_VERSION", `the Codex instance is not isolated: feature ${f} is off, which the guardian needs`, { harness: "codex", missing: "isolation", item: `feature:${f}` }, "remove the configuration that turns the guardian off, or set agents.codex.guardian to false to run Codex in manual mode");
+      }
+    }
+  }
   // The user's, the system's and a trusted project's layers apply; nothing the agent wrote does.
   const roots = agentRoots(plan);
   for (const layer of raw.layers as unknown[]) {
@@ -208,8 +220,15 @@ export function checkConfig(raw: unknown, plan: Pick<CodexLaunch, "argv" | "tool
 // ---- configRequirements/read ----
 
 /** Requirement keys that only restrict: accepted while they still admit Finisher's setting. */
-type Rule = (v: unknown, plan: Pick<CodexLaunch, "startParams" | "tools">) => boolean;
-const admits = (want: (plan: Pick<CodexLaunch, "startParams" | "tools">) => unknown): Rule => (v, plan) => Array.isArray(v) && v.some((x) => jsonEqual(x, want(plan)));
+type Planned = Pick<CodexLaunch, "startParams" | "tools" | "mode">;
+type Rule = (v: unknown, plan: Planned) => boolean;
+const admits = (want: (plan: Planned) => unknown): Rule => (v, plan) => Array.isArray(v) && v.some((x) => jsonEqual(x, want(plan)));
+const strings = (v: unknown): boolean => v === null || v === undefined || (Array.isArray(v) && v.every((x) => typeof x === "string"));
+/** A switch on of `f` is the session's own when the row is on for this role and mode. */
+const keptOn = (f: string, plan: Planned): boolean => {
+  const policy = Object.hasOwn(FEATURE_POLICY, f) ? FEATURE_POLICY[f] : undefined;
+  return policy !== undefined && policy !== "off" && !featureOffFor(policy, { commands: plan.tools.commands, mode: plan.mode });
+};
 const offOnly: Rule = (v) => v === false;
 /** `CliAuthCredentialsStoreMode` of the 0.167.0 schema. */
 const CREDENTIAL_STORES: ReadonlySet<string> = new Set(["file", "keyring", "auto", "ephemeral"]);
@@ -221,8 +240,12 @@ const REQUIREMENT_RULES: Readonly<Record<string, Rule>> = {
   allowedLoginMethods: (v) => Array.isArray(v),
   allowedWindowsSandboxImplementations: (v) => Array.isArray(v),
   // Only switching a feature off; a required `true` is allowed only for one Finisher keeps on.
-  // Switching a feature off, or on one the user decides anyway (`default`); never an `off` one.
-  featureRequirements: (v) => plain(v) && Object.entries(v).every(([f, on]) => on === false || (on === true && Object.hasOwn(FEATURE_POLICY, f) && FEATURE_POLICY[f] === "default")),
+  // Switching a feature off, or on one the session keeps on anyway (a `default` row, a `role` or
+  // `reviewer` row its role and mode keep on); never one Finisher turns off.
+  featureRequirements: (v, plan) => plain(v) && Object.entries(v).every(([f, on]) => on === false || (on === true && keptOn(f, plan))),
+  // The guardian's managed rules (§3.1): admitted when they agree with the session's reviewer;
+  // `requiredOnModels` would force `auto_review` onto a manual session.
+  autoReview: (v, plan) => plain(v) && Object.keys(v).every((k) => k === "requiredOnModels" || k === "ignoreRules") && strings(v.requiredOnModels) && strings(v.ignoreRules) && (plan.mode === "auto" || !Array.isArray(v.requiredOnModels) || v.requiredOnModels.length === 0),
   // The sign-in store is the user's (or their admin's) choice: Finisher names none. A store this
   // pin does not know is drift (review 9R #3).
   cliAuthCredentialsStore: (v) => typeof v === "string" && CREDENTIAL_STORES.has(v),
@@ -239,10 +262,10 @@ const REQUIREMENT_RULES: Readonly<Record<string, Rule>> = {
  * `configRequirements/read` (as sent): `null` when no requirement conflicts, else
  * `PROVIDER_VERSION {missing: "managedConfig", item}`. Every key not in `REQUIREMENT_RULES`
  * (`additionalDeveloperInstructions`, `models`, `modelProvider(s)`, `chatgptBaseUrl`,
- * `defaultPermissions`, `computerUse`, `browserUse`, `autoReview`, `otel`, `logDir`,
- * `sqliteHome`, … and any a re-pin adds) is refused when set: it adds or redirects something.
+ * `defaultPermissions`, `computerUse`, `browserUse`, `otel`, `logDir`, `sqliteHome`, … and any a
+ * re-pin adds) is refused when set: it adds or redirects something.
  */
-export function checkRequirements(raw: unknown, plan: Pick<CodexLaunch, "startParams" | "tools">): FinError | null {
+export function checkRequirements(raw: unknown, plan: Planned): FinError | null {
   if (!plain(raw)) return versionError("configRequirements", "Codex's configRequirements/read is not an object");
   const req = raw.requirements;
   if (req === null || req === undefined) return null;
@@ -312,23 +335,39 @@ export function checkAgentRoots(skills: Pick<ResultOf<"skills/list">, "data">, h
 
 // ---- thread/start ----
 
-/** The sandbox policy `thread/start` answers for the plan's sandbox mode (Task 0: camelCase `readOnly`). */
-const sandboxMatches = (got: unknown, mode: unknown): boolean => {
+/**
+ * The sandbox policy `thread/start` answers for the plan's sandbox mode (Task 0: camelCase
+ * `readOnly`): the network off, and for `workspaceWrite` no writable root but the workspace
+ * itself (review B1: never `fin`'s socket folder).
+ */
+const sandboxMatches = (got: unknown, mode: unknown, roots: readonly string[]): boolean => {
   if (!plain(got)) return false;
   if (mode === "read-only") return got.type === "readOnly" && got.networkAccess !== true;
+  if (mode === "workspace-write") {
+    const listed = Array.isArray(got.writableRoots) ? got.writableRoots : [];
+    return got.type === "workspaceWrite" && got.networkAccess !== true && listed.every((r) => typeof r === "string" && roots.includes(r));
+  }
   if (mode === "danger-full-access") return got.type === "dangerFullAccess";
   return false;
 };
 
 /** `thread/start`'s answer against the plan's parameters. */
-export function checkThread(r: ResultOf<"thread/start">, plan: Pick<CodexLaunch, "startParams">): FinError | null {
+export function checkThread(r: ResultOf<"thread/start">, plan: Pick<CodexLaunch, "startParams" | "mode" | "codexSandbox">): FinError | null {
   const s = plan.startParams;
   const fallback = checkSandboxPlan(plan);
   if (fallback !== null) return fallback;
   const wrong = (field: string, got: unknown) => versionError(field, `Codex's thread runs with ${field} ${label(got)}, not Finisher's`, { item: field });
   if (!jsonEqual(r.approvalPolicy, s.approvalPolicy)) return wrong("approvalPolicy", r.approvalPolicy);
-  if (r.approvalsReviewer !== s.approvalsReviewer) return wrong("approvalsReviewer", r.approvalsReviewer);
-  if (!sandboxMatches(r.sandbox, s.sandbox)) return wrong("sandbox", r.sandbox);
+  if (r.approvalsReviewer !== s.approvalsReviewer) {
+    // AM-11 (Q3(a), owner, 2026-11-18): refused, never silently another mode.
+    const fix =
+      s.approvalsReviewer === "auto_review"
+        ? "Codex's automatic review is not available for this sign-in or configuration; set agents.codex.guardian to false to run Codex in manual mode"
+        : "remove the configuration that routes Codex's approvals to its automatic review";
+    return finError("PROVIDER_VERSION", `Codex's thread reviews approvals with ${label(r.approvalsReviewer)}, not ${label(s.approvalsReviewer)}`, { harness: "codex", missing: "isolation", item: "approvalsReviewer" }, fix);
+  }
+  // The workspace itself may be listed among the writable roots (it is one anyway).
+  if (!sandboxMatches(r.sandbox, s.sandbox, typeof s.cwd === "string" ? [s.cwd] : [])) return wrong("sandbox", r.sandbox);
   if (r.cwd !== s.cwd) return wrong("cwd", r.cwd);
   // TODO(owner O1): `instructionSources` is not checked: the user's `~/.codex/AGENTS.md` loads,
   // the project's stays out through `project_doc_max_bytes=0` (checked in `checkConfig`).
@@ -356,25 +395,29 @@ export function effectiveServiceTier(facts: Pick<InstanceFacts, "thread" | "conf
 }
 
 /**
- * Only `read-only` with `on-request` is accepted (Task 7 review): nothing unsigned proves Codex's
- * own exec tool off (`experimentalFeature/list` reports `unified_exec` enabled under `--disable`,
- * `config/read` reports it `false`), and under Decision 7's fallback (`danger-full-access` with a
- * granular policy) a command Codex ran itself would not be confined by Codex's sandbox.
- * TODO(7E Task 0 Step 3): once a signed-in run shows the model is not offered Codex's exec tool
- * (and patches still ask under the fallback), admit the fallback here.
+ * The plan's reviewer, sandbox and approval policy are one of AM-8's (Task 9S, §3.1): the mode's
+ * own (`workspace-write` + `on-request` + `auto_review`; `read-only` + `untrusted` + `user`), or
+ * the fallback (`danger-full-access` + `untrusted`, the mode's reviewer) only where the probe
+ * recorded that Codex's own sandbox does not start or blocks `fin` (`plan.codexSandbox`). Anything
+ * else (`on-request` with full access lets every patch through unasked; `never` asks nobody) is
+ * `PROVIDER_VERSION {missing: "sandboxPlan"}`.
  */
-export function checkSandboxPlan(plan: Pick<CodexLaunch, "startParams">): FinError | null {
+export function checkSandboxPlan(plan: Pick<CodexLaunch, "startParams" | "mode" | "codexSandbox">): FinError | null {
   const s = plan.startParams;
-  if (s.sandbox === "read-only" && s.approvalPolicy === "on-request") return null;
-  return versionError("patchApproval", "Codex's fallback sandbox is not accepted: Finisher cannot yet prove Codex runs no command of its own", { reason: "unverifiedExec", sandbox: label(s.sandbox), approvalPolicy: label(s.approvalPolicy) });
+  const reviewer = REVIEWER[plan.mode];
+  const own = plan.mode === "auto" ? s.sandbox === "workspace-write" && s.approvalPolicy === "on-request" : s.sandbox === "read-only" && s.approvalPolicy === "untrusted";
+  const fallback = s.sandbox === "danger-full-access" && s.approvalPolicy === "untrusted";
+  const proven = plan.codexSandbox === "unavailable" || plan.codexSandbox === "blocksFin";
+  if (s.approvalsReviewer === reviewer && (own || (fallback && proven))) return null;
+  const reason = fallback && !proven ? "unprovenFallback" : "notAm8";
+  return versionError("sandboxPlan", "Codex's thread parameters are not the ones Finisher plans for this mode", { reason, mode: plan.mode, sandbox: label(s.sandbox), approvalPolicy: label(s.approvalPolicy), approvalsReviewer: label(s.approvalsReviewer) });
 }
 
-/** A refused `thread/start`: `dynamicTools` when the pin does not take them (Decision 9). */
+/** A refused `thread/start` (Decision 9 as amended: no dynamic tool is declared since D2b). */
 export function threadStartRefused(e: FinError): FinError {
   const d = e.details as { reason?: unknown; rpcError?: { message?: unknown } } | null;
   if (e.code !== "PROVIDER_PROTOCOL" || d?.reason !== "rpcError") return e;
   const message = String(d.rpcError?.message ?? "");
-  if (/dynamic_?tools/i.test(message)) return versionError("dynamicTools", "this Codex does not take Finisher's shell tool (dynamic tools)", { rpcError: message.slice(0, 200) });
   return versionError("threadStart", "Codex refused Finisher's thread parameters", { rpcError: message.slice(0, 200) });
 }
 

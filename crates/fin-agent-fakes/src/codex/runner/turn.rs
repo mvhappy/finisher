@@ -268,6 +268,11 @@ impl Fake {
         {
             return Some(end);
         }
+        if let Some(c) = &s.command
+            && let Some(end) = self.command(c)
+        {
+            return Some(end);
+        }
         if let Some(p) = &s.patch
             && let Some(end) = self.patch(p)
         {

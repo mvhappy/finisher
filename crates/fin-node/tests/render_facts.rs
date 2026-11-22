@@ -567,14 +567,16 @@ fn insert(id: &str, asset: &str, at: i64) -> Op {
     .into()
 }
 
-/// `a1` and a clip of it (rev 2), an original that exists, in a store.
-fn stored(e: &Env) -> Store {
+/// `a1` and a clip of it (rev 2), an original that exists, in a store, and the asset's id (it
+/// carries the device tag, spec 4 §4.9.1).
+fn stored(e: &Env) -> (Store, String) {
     let mut s = Store::create(&e.data, &e.dir, "Facts", secs(30), None).unwrap();
     let file = e.dir.join("media").join("a.mov");
     let fp = write(&e.dir, "media/a.mov", 1);
-    s.commit(tx("m1", 0, vec![add("$a", &file, &fp)])).unwrap();
-    s.commit(tx("m2", 1, vec![insert("$c", "a1", 0)])).unwrap();
-    s
+    let added = s.commit(tx("m1", 0, vec![add("$a", &file, &fp)])).unwrap();
+    let a1 = added.bindings["$a"].clone();
+    s.commit(tx("m2", 1, vec![insert("$c", &a1, 0)])).unwrap();
+    (s, a1)
 }
 
 /// Every file below `root` with its bytes, except SQLite's shared-memory index (a reader
@@ -598,12 +600,12 @@ fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 #[test]
 fn facts_write_nothing() {
     let e = env();
-    let s = stored(&e);
+    let (s, a1) = stored(&e);
     let before = (tree(&e.data), tree(&e.dir));
     let r = read(&s, MAIN, None).unwrap();
     let f = facts(&r, "tl1", None, None, Some(&FakeMeasurer::default())).unwrap();
     assert_eq!(f.rev, 2);
-    assert_eq!(state(&f, "a1"), OriginalState::Ok);
+    assert_eq!(state(&f, &a1), OriginalState::Ok);
     assert_eq!(f.originals[0].fingerprint_matches, Some(true));
     let at1 = read(&s, MAIN, Some(1)).unwrap();
     assert_eq!(at1.rev, 1);
@@ -618,15 +620,19 @@ fn facts_write_nothing() {
 #[test]
 fn facts_at_rev() {
     let e = env();
-    let mut s = stored(&e);
+    let (mut s, a1) = stored(&e);
     let at2 = facts(&read(&s, MAIN, None).unwrap(), "tl1", None, None, None).unwrap();
     // A commit after rev 2 adds a second original; the facts at 2 ignore it.
     let file = e.dir.join("media").join("b.mov");
     let fp = write(&e.dir, "media/b.mov", 2);
-    s.commit(tx("m3", 2, vec![add("$b", &file, &fp)])).unwrap();
-    s.commit(tx("m4", 3, vec![insert("$d", "a2", 2)])).unwrap();
+    let added = s.commit(tx("m3", 2, vec![add("$b", &file, &fp)])).unwrap();
+    let a2 = &added.bindings["$b"];
+    s.commit(tx("m4", 3, vec![insert("$d", a2, 2)])).unwrap();
     let head = facts(&read(&s, MAIN, None).unwrap(), "tl1", None, None, None).unwrap();
-    assert_eq!((head.rev, assets_of(&head)), (4, vec!["a1", "a2"]));
+    assert_eq!(
+        (head.rev, assets_of(&head)),
+        (4, vec![a1.as_str(), a2.as_str()])
+    );
     let again = facts(&read(&s, MAIN, Some(2)).unwrap(), "tl1", None, None, None).unwrap();
     assert_eq!(again, at2);
     assert_eq!(again.digest(), at2.digest());
@@ -640,7 +646,7 @@ fn digest_pins_the_record_at_rev() {
     // A 4B import rewind deletes the rows at seq >= R and the winning line takes those seqs
     // again: a record that changes nothing the facts list must still change the digest.
     let e = env();
-    let mut s = stored(&e);
+    let (mut s, _) = stored(&e);
     s.commit(tx("m3", 2, vec![marker("first")])).unwrap();
     let before = facts(&read(&s, MAIN, Some(3)).unwrap(), "tl1", None, None, None).unwrap();
     assert!(

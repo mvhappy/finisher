@@ -70,7 +70,7 @@ async function rig(opts: { grants?: ReadonlyArray<object>; commands?: ReadonlyAr
       mkdirSync(join(full, "messages"));
       writeFileSync(join(full, "messages", "en.json"), JSON.stringify({ "cmd.edit": "Edit", "cmd.look": "Look", "cmd.slow": "Slow" }));
     },
-    setup: [() => tx("t-asset", 0, [addAsset()]), () => tx("t-base", 1, [insert(0, 5)])],
+    setup: [() => tx("t-asset", 0, [addAsset()]), (_rev, ids) => tx("t-base", 1, [insert(0, 5, ids["$a"])])],
   });
   return Object.assign(r, { runCommand: (command: string, a: Record<string, unknown>, more: Record<string, unknown> = {}) => r.run(command, { op: "command", ...a }, more) });
 }
@@ -94,7 +94,7 @@ describe("plugin commands", () => {
     expect(value(await r.call<PluginCommandList>("plugin.commands", {})).digest).toBe(list.digest);
 
     const base = await r.head();
-    const done = value(await r.runCommand("edit", { out: txOut([insert(5, 5)]) }));
+    const done = value(await r.runCommand("edit", { out: txOut([insert(5, 5, r.ids["$a"])]) }));
     expect(done).toMatchObject({ outcome: "accepted", rev: base + 1 });
     const got = (await Effect.runPromise(r.projects.txGet(r.projectId, done.txId!))) as CommittedTx;
     expect(got.tx.via).toEqual({ plugin: `${ID}@1.0.0`, command: "edit" });
@@ -109,7 +109,7 @@ describe("plugin commands", () => {
     // is refused there, and nothing is committed.
     r.as(mcp({ branches: ["feature"] }));
     const head = await r.head();
-    expect(errorOf(await r.runCommand("edit", { out: txOut([insert(10, 5)]) }))?.code).toBe("BRANCH_NOT_ALLOWED");
+    expect(errorOf(await r.runCommand("edit", { out: txOut([insert(10, 5, r.ids["$a"])]) }))?.code).toBe("BRANCH_NOT_ALLOWED");
     expect(await r.head()).toBe(head);
     // Without `project.write` the run is refused before any job (the rule's escalation).
     r.as(mcp({ scopes: ["project.read", "plugin.read"] }));
@@ -123,7 +123,7 @@ describe("plugin commands", () => {
     expect(commandsOf("plugin.command.run", { name: "plugin:../x" })).toEqual(["rpc:plugin.command.run"]);
     // A client's own `tx.commit` still cannot name a plugin.
     r.as(LOCAL);
-    const c = value(await r.call<CommittedTx>("tx.commit", { projectId: r.projectId, tx: { ...tx("t-client", await r.head(), [insert(0, 1)]), via: { plugin: `${ID}@1.0.0`, command: "edit" } } }));
+    const c = value(await r.call<CommittedTx>("tx.commit", { projectId: r.projectId, tx: { ...tx("t-client", await r.head(), [insert(0, 1, r.ids["$a"])]), via: { plugin: `${ID}@1.0.0`, command: "edit" } } }));
     expect(c.tx.via).toBeUndefined();
   });
 
@@ -131,13 +131,13 @@ describe("plugin commands", () => {
     const r = await rig({ protectedBranches: ["main"] });
     r.as(mcp());
     const head = await r.head();
-    expect(errorOf(await r.runCommand("edit", { out: txOut([insert(10, 5)]) }))).toMatchObject({ code: "BRANCH_PROTECTED", details: { tag: "tx.commit", branch: "main" } });
+    expect(errorOf(await r.runCommand("edit", { out: txOut([insert(10, 5, r.ids["$a"])]) }))).toMatchObject({ code: "BRANCH_PROTECTED", details: { tag: "tx.commit", branch: "main" } });
     // A transaction with no ops is refused alike (spec 8 §24.4: only the write is skipped).
     expect(errorOf(await r.runCommand("edit", { out: txOut([]) }))).toMatchObject({ code: "BRANCH_PROTECTED", details: { tag: "tx.commit", branch: "main" } });
     expect(await r.head()).toBe(head);
     // A person keeps `branch.protected`: the same command commits.
     r.as(LOCAL);
-    expect(value(await r.runCommand("edit", { out: txOut([insert(10, 5)]) }))).toMatchObject({ outcome: "accepted", rev: head + 1 });
+    expect(value(await r.runCommand("edit", { out: txOut([insert(10, 5, r.ids["$a"])]) }))).toMatchObject({ outcome: "accepted", rev: head + 1 });
   });
 
   test("conflicting_tx_rebases_or_conflicts: the plugin's base is the snapshot held at submit", async () => {
@@ -145,14 +145,14 @@ describe("plugin commands", () => {
     // A commit lands between submit and the plugin's first read: the plugin still reads the
     // submit's rev, its transaction's `baseRev` is that rev, and fin-core rebases it once.
     const base = await r.head();
-    const running = r.runCommand("edit", { waitFor: "go", read: true, out: txOut([insert(5, 5)]) });
+    const running = r.runCommand("edit", { waitFor: "go", read: true, out: txOut([insert(5, 5, r.ids["$a"])]) });
     let job: JobView | undefined;
     for (let i = 0; i < 400 && job === undefined; i++) {
       job = jobsOf(r).find((j) => j.state === "running");
       if (job === undefined) await new Promise((x) => setTimeout(x, 25));
     }
     expect(job).toBeDefined();
-    const between = await r.commit(tx("t-between", base, [insert(0, 3)]));
+    const between = await r.commit(tx("t-between", base, [insert(0, 3, r.ids["$a"])]));
     expect(between.rev).toBe(base + 1);
     writeFileSync(join(keyTmpDir(r.serverData, r.host.warmKeyOf(job!)), "go"), "");
     const done = value(await running);
@@ -173,7 +173,7 @@ describe("plugin commands", () => {
       looking = jobsOf(r).find((j) => j.state === "running" && (j.params as { command: string }).command === "look");
       if (looking === undefined) await new Promise((x) => setTimeout(x, 25));
     }
-    await r.commit(tx("t-between-2", held, [insert(0, 2)]));
+    await r.commit(tx("t-between-2", held, [insert(0, 2, r.ids["$a"])]));
     writeFileSync(join(keyTmpDir(r.serverData, r.host.warmKeyOf(looking!)), "again"), "");
     expect(value(await seen)).toEqual({ outcome: "data", data: { rev: held } });
     expect(await r.head()).toBe(held + 1);
@@ -181,17 +181,17 @@ describe("plugin commands", () => {
 
     // A conflict: the plugin deletes a clip a commit after its base deleted first.
     const now = await r.head();
-    const conflicting = r.runCommand("edit", { sleepMs: 1500, out: txOut([{ op: "clip.delete", clip: "c1" }]) });
+    const conflicting = r.runCommand("edit", { sleepMs: 1500, out: txOut([{ op: "clip.delete", clip: r.ids["$c"] }]) });
     for (let i = 0; i < 400 && !jobsOf(r).some((j) => j.state === "running"); i++) await new Promise((x) => setTimeout(x, 25));
-    await r.commit(tx("t-del", now, [{ op: "clip.delete", clip: "c1" }]));
+    await r.commit(tx("t-del", now, [{ op: "clip.delete", clip: r.ids["$c"] }]));
     const lost = value(await conflicting);
-    expect(lost).toEqual({ outcome: "conflict", rev: now, ops: [{ op: "clip.delete", clip: "c1" }] });
+    expect(lost).toEqual({ outcome: "conflict", rev: now, ops: [{ op: "clip.delete", clip: r.ids["$c"] }] });
     expect(r.runs.at(-1)).toMatchObject({ outcome: "conflict" });
   });
 
   test("ops_carry_the_plugins_model_schema: older identity schemas commit, a newer one is SCHEMA_VERSION (PLUG-1)", async () => {
     const r = await rig();
-    const at = (schemaVersion: number, start: number): string => JSON.stringify({ kind: "tx", ops: [insert(start, 1)], schemaVersion });
+    const at = (schemaVersion: number, start: number): string => JSON.stringify({ kind: "tx", ops: [insert(start, 1, r.ids["$a"])], schemaVersion });
     expect(value(await r.runCommand("edit", { out: at(SCHEMA_VERSION, 5) }))).toMatchObject({ outcome: "accepted" });
     // A plugin built against schema 6 (whose step up is an identity for client ops) is read as such.
     expect(value(await r.runCommand("edit", { out: at(6, 6) }))).toMatchObject({ outcome: "accepted" });
@@ -201,7 +201,7 @@ describe("plugin commands", () => {
     expect((newer?.details as { problems: Array<{ code: string; details: unknown }> }).problems[0]).toMatchObject({ code: "SCHEMA_VERSION", details: { expected: SCHEMA_VERSION, actual: SCHEMA_VERSION + 1 } });
     // A plugin at a newer schema whose ops this host cannot even decode (a new op, or a new
     // value in a known one) gets the same answer, not PLUGIN_PROTOCOL.
-    for (const op of [{ op: "hologram.add", id: "$h" }, { op: "item.delete", item: "c1", mode: "warp" }]) {
+    for (const op of [{ op: "hologram.add", id: "$h" }, { op: "item.delete", item: r.ids["$c"], mode: "warp" }]) {
       const e = errorOf(await r.runCommand("edit", { out: JSON.stringify({ kind: "tx", ops: [op], schemaVersion: SCHEMA_VERSION + 1 }) }));
       expect(e?.code).toBe("PLUGIN_TX_INVALID");
       const problem = (e?.details as { problems: Array<{ code: string; details: unknown; fix?: string }> }).problems[0];
@@ -222,7 +222,7 @@ describe("plugin commands", () => {
     expect(errorOf(await r.runCommand("edit", { out: '{"kind":"tx","ops":[{"op":"no.such"}]}' }))?.code).toBe("PLUGIN_PROTOCOL");
     expect(errorOf(await r.runCommand("edit", { out: '{"nonsense":true}' }))?.code).toBe("PLUGIN_PROTOCOL");
     // A key fin-core would ignore (a typo) is refused, not dropped (CORE-2).
-    const typo = errorOf(await r.runCommand("edit", { out: txOut([{ op: "clip.delete", clip: "c1", clipp: "c2" }]) }));
+    const typo = errorOf(await r.runCommand("edit", { out: txOut([{ op: "clip.delete", clip: r.ids["$c"], clipp: "c2" }]) }));
     expect(typo?.code).toBe("PLUGIN_TX_INVALID");
     expect((typo?.details as { problems: Array<{ code: string; details: { path: string } }> }).problems[0]).toMatchObject({ code: "INVALID_OP", details: { path: "/ops/0/clipp" } });
     expect(await r.head()).toBe(head);
@@ -272,12 +272,12 @@ describe("plugin commands", () => {
   test("dry_run_commits_nothing", async () => {
     const r = await rig();
     const head = await r.head();
-    const dry = value(await r.runCommand("edit", { out: txOut([insert(5, 5)]) }, { dryRun: true }));
-    expect(dry).toEqual({ outcome: "data", dryRun: true, rev: head, ops: [insert(5, 5)] });
+    const dry = value(await r.runCommand("edit", { out: txOut([insert(5, 5, r.ids["$a"])]) }, { dryRun: true }));
+    expect(dry).toEqual({ outcome: "data", dryRun: true, rev: head, ops: [insert(5, 5, r.ids["$a"])] });
     expect(await r.head()).toBe(head);
     // A dry run is still the invoker's commit to check: a branch limit refuses it.
     r.as(mcp({ branches: ["feature"] }));
-    expect(errorOf(await r.runCommand("edit", { out: txOut([insert(5, 5)]) }, { dryRun: true }))?.code).toBe("BRANCH_NOT_ALLOWED");
+    expect(errorOf(await r.runCommand("edit", { out: txOut([insert(5, 5, r.ids["$a"])]) }, { dryRun: true }))?.code).toBe("BRANCH_NOT_ALLOWED");
     // And invalid ops are invalid in a dry run too.
     r.as(LOCAL);
     expect(errorOf(await r.runCommand("edit", { out: txOut([{ op: "clip.delete", clip: "c99" }]) }, { dryRun: true }))?.code).toBe("PLUGIN_TX_INVALID");
@@ -334,7 +334,7 @@ describe("plugin commands", () => {
   test("writes_false_command_returning_tx_refused (and a writing command needs the project:write grant)", async () => {
     const r = await rig();
     const head = await r.head();
-    const e = errorOf(await r.runCommand("look", { out: txOut([insert(5, 5)]) }));
+    const e = errorOf(await r.runCommand("look", { out: txOut([insert(5, 5, r.ids["$a"])]) }));
     expect(e?.code).toBe("PLUGIN_TX_INVALID");
     expect(JSON.stringify(e?.details)).toContain("readOnlyCommand");
     expect(await r.head()).toBe(head);
@@ -363,12 +363,12 @@ describe("plugin commands", () => {
   test("each_run_holds_its_own_snapshot: a rebuild between runs never serves one run the other's history", async () => {
     const r = await rig();
     const base = await r.head();
-    const first = r.runCommand("edit", { waitFor: "go", read: true, out: txOut([insert(5, 5)]) });
+    const first = r.runCommand("edit", { waitFor: "go", read: true, out: txOut([insert(5, 5, r.ids["$a"])]) });
     const running = await until(() => jobsOf(r).find((j) => j.state === "running"));
     // A rebuild: the same rev in a new history generation.
     await Effect.runPromise(r.projects.rebuild(r.projectId));
     expect(await r.head()).toBe(base);
-    const second = r.runCommand("edit", { read: true, out: txOut([insert(10, 5)]) });
+    const second = r.runCommand("edit", { read: true, out: txOut([insert(10, 5, r.ids["$a"])]) });
     const queued = await until(() => jobsOf(r).find((j) => j.id !== running.id));
     // Two runs of the same project, branch and rev hold two snapshots, each named by its own job.
     expect(r.host.calls.heldSnapshots()).toBe(2);

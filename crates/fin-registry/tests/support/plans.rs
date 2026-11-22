@@ -88,6 +88,7 @@ impl PlanHost for TestHost {
 pub fn ctx(source: SourceClass) -> ValidateCtx<'static> {
     ValidateCtx {
         host_api: host_api(),
+        features: fin_plugin_api::host_features(),
         platform: Some(Platform::LinuxX64),
         source,
         node: None,

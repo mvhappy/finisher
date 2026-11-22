@@ -23,6 +23,8 @@ import { type InstalledOf, jobRow, resolveRuntime } from "./program.ts";
 export const PLUGIN_FAMILY = "plugin";
 /** The envelope's plugin protocol a process speaks (`FIN_PLUGIN_PROTOCOL`). */
 export const PLUGIN_PROTOCOL = "1";
+/** fin-sandbox's `spawner::grants::PACKAGE_ENV`: the spawner's, never the plugin's. */
+export const PLUGIN_PACKAGE_ENV = "FIN_PLUGIN_PACKAGE";
 /** Warm processes per key: 5 minutes idle (spec §3.3); up to 16 keys at once (Decision 3a). */
 export const PLUGIN_WARM = { idleS: 300, slots: 16 } as const;
 /** Decision 9 (before 7C's profile supplies them). */
@@ -105,6 +107,9 @@ export function pluginProgram(deps: PluginFamilyDeps, job: Parameters<typeof plu
     TMPDIR: tmp,
     TEMP: tmp,
     TMP: tmp,
+    // Names the package grant to the sandbox's mapping, which removes it before the plugin
+    // starts (sp8b Task 16, decision G).
+    [PLUGIN_PACKAGE_ENV]: rt.storeDir,
     ...(rt.runtime === "node" ? nodeRuntimeEnv(deps.versions) : {}),
   };
   return {
