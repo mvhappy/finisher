@@ -173,6 +173,7 @@ Each row is something a bundled feature can do and no third-party plugin can. No
 | `analyzers` (§3.3; consumable since 8C Task 15a) | `kind:analyzers` | 1.4 |
 | model schema 8, `asset.update` (7G Task 9) | `model:asset.update` | 1.5 |
 | `formatTemplates[].video.encoder` (6E Task 32) | `field:formatTemplates[].video.encoder` | 1.6 |
+| `analyzers[].artifact` naming a pack kind `@pub/name:<kind>` (#313) | `field:analyzers[].artifact.qualified` | — (after the freeze: required in `requires`) |
 | host methods `project.snapshot`, `project.view`, `net.fetch`, `net.read`, `log` (pl §3.6) | `call:<method>` | 1.1 |
 | host methods `media.pcm`, `analysis.get`, `analysis.find`, `job.submit` (typed; `features::PENDING_FEATURES` until 8C Task 16 serves them: neither announced nor accepted in `requires`) | `call:<method>` once served | 1.4 |
 | reserved `media.frames`, `media.file`, `secret.grant` | `—` (`call:<method>` when served) | — |
