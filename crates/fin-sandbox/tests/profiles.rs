@@ -170,13 +170,16 @@ fn agent_claude_denies_claude_md() {
     assert!(claude.readable(&abs("projects/p/sources/a.mov")));
     let codex = agent(&session(Harness::Codex, AgentMode::Draft)).unwrap();
     assert!(codex.readable(&abs("projects/p/CLAUDE.md")));
-    // The CLI process's grant on its home lifts none of the project's denials.
-    let cli = agent(&AgentInput {
-        cli_home: vec![abs(CLAUDE_DIR), abs(CLAUDE_JSON)],
-        ..i
-    })
-    .unwrap();
-    assert!(!cli.readable(&abs("projects/p/.claude/settings.json")));
+    // The CLI process's grant on its home lifts none of the project's denials (Windows grants
+    // no CLI home, owner question O10: `windows_grants_no_cli_home`).
+    if cfg!(not(windows)) {
+        let cli = agent(&AgentInput {
+            cli_home: vec![abs(CLAUDE_DIR), abs(CLAUDE_JSON)],
+            ..i
+        })
+        .unwrap();
+        assert!(!cli.readable(&abs("projects/p/.claude/settings.json")));
+    }
 }
 
 #[test]
@@ -790,6 +793,7 @@ fn inputs_schema_is_generated() {
 }
 
 /// A host sandbox's input (plan 7D Task 3b): `host-<ulid>`, plan mode, no shared folder.
+#[cfg(not(windows))]
 fn host(harness: Harness, cli_home: &[&str]) -> AgentInput {
     let id = "host-01JQ0000000000000000000000";
     AgentInput {
@@ -811,6 +815,7 @@ fn host(harness: Harness, cli_home: &[&str]) -> AgentInput {
 
 const CLAUDE_DIR: &str = "home/u/.claude";
 const CLAUDE_JSON: &str = "home/u/.claude.json";
+#[cfg(not(windows))]
 const CODEX_DIR: &str = "home/u/.codex";
 
 fn cli(harness: Harness, mode: AgentMode, roots: &[&str]) -> AgentInput {
@@ -820,6 +825,8 @@ fn cli(harness: Harness, mode: AgentMode, roots: &[&str]) -> AgentInput {
     }
 }
 
+// Windows grants no CLI home (owner question O10): `windows_grants_no_cli_home`, run everywhere.
+#[cfg(not(windows))]
 #[test]
 fn only_the_cli_process_reaches_the_cli_home() {
     // Spec §8.6.3 (plan 7D Task 19): the CLI process's own input carries its home, read and
@@ -874,6 +881,7 @@ fn only_the_cli_process_reaches_the_cli_home() {
     assert!(d.writable(&abs("home/u/.codex/auth.json")));
 }
 
+#[cfg(not(windows))]
 #[test]
 fn cli_home_inputs_are_checked() {
     // A root may not be or hold the home, server data or a denied path, nor lie in server data,
@@ -924,16 +932,26 @@ fn cli_home_inputs_are_checked() {
         &[CLAUDE_DIR, CLAUDE_JSON],
     ))
     .unwrap();
-    // Windows: no grant until owner question O10 (the broker would rewrite the DACL of every
-    // object in the home, the credential files included).
-    for h in [Harness::ClaudeCode, Harness::Codex] {
-        input_error(
-            fin_sandbox::profile::for_os::agent(
-                fin_sandbox::Os::Windows,
-                &cli(h, AgentMode::Draft, &[CLAUDE_DIR]),
-            ),
-            "cliHome",
-        );
+}
+
+#[test]
+fn windows_grants_no_cli_home() {
+    // No grant until owner question O10 (the broker would rewrite the DACL of every object in
+    // the home, the credential files included); checked on every host (#438).
+    for (h, root) in [
+        (Harness::ClaudeCode, CLAUDE_DIR),
+        (Harness::Codex, CODEX_DIR),
+    ] {
+        match fin_sandbox::profile::for_os::agent(
+            fin_sandbox::Os::Windows,
+            &cli(h, AgentMode::Draft, &[root]),
+        ) {
+            Err(PolicyError::Input { field, reason }) => {
+                assert_eq!(field, "cliHome", "{h:?}");
+                assert!(reason.contains("owner question O10"), "{h:?}: {reason}");
+            }
+            other => panic!("{h:?}: expected the O10 refusal, got {other:?}"),
+        }
     }
 }
 

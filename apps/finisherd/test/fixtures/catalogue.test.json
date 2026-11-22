@@ -8,6 +8,7 @@
   "families": [
     { "provider": "openrouter", "prefix": "acme-closed/", "maker": "acme", "weights": "closed", "caching": "explicit" },
     { "provider": "openrouter", "prefix": "acme-open/", "maker": "acme", "weights": "open", "caching": "automatic" },
+    { "provider": "local", "prefix": "testvision", "maker": "acme", "weights": "open", "images": true },
     { "provider": "local", "prefix": "testllama", "maker": "acme", "weights": "open", "window": 65536 }
   ],
   "models": []

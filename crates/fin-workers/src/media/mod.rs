@@ -96,6 +96,7 @@ mod pairs;
 mod pcm;
 mod pictures;
 mod pixels;
+mod png_out;
 mod preview_frames;
 mod probe_deep;
 mod proxy;

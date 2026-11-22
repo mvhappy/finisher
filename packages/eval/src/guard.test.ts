@@ -37,7 +37,12 @@ const tmp = (): string => {
 };
 
 const CAPS: Caps = { maxSessions: 20, maxDaySessions: 40, allowMoreSessions: false };
-const ctx = (cli: string, task: string, attempt = 1) => ({ key: `${cli}:${task}:${attempt}`, cli, variant: `${cli}:m`, task, attempt });
+const HARNESS_OF: Record<string, string> = { claude: "claudeCode", codex: "codex" };
+/** A session's context; a CLI's comes with the plan sign-in the driver read right before it. */
+const ctx = (cli: string, task: string, attempt = 1) => {
+  const harness = HARNESS_OF[cli] ?? "fake";
+  return { key: `${cli}:${task}:${attempt}`, cli, variant: `${cli}:m`, harness, task, attempt, signIn: { harness, ok: true } };
+};
 
 function guardIn(dir: string, o: Partial<ConstructorParameters<typeof SubscriptionGuard>[0]> = {}): SubscriptionGuard {
   const runDir = join(dir, "run");
@@ -177,6 +182,34 @@ describe("the environment and the limits", () => {
     expect(clampBudget({ tokens: 2_000_000, wallMs: 3_600_000, modelCallsPerRun: 200, toolCallsPerRun: 50, moneyMicros: null })).toEqual({ ...SESSION_LIMITS, toolCallsPerRun: 50, moneyMicros: null });
     expect(clampBudget({ tokens: 1000, wallMs: 60_000, modelCallsPerRun: 5 })).toEqual({ tokens: 1000, wallMs: 60_000, modelCallsPerRun: 5 });
     expect(SESSION_LIMITS).toEqual({ tokens: 600_000, wallMs: 1_200_000, modelCallsPerRun: 60 });
+  });
+});
+
+describe("the sign-in right before each start", () => {
+  it("paid_sign_in_at_start_refused: a CLI no longer on a plan sign-in when its session would start is stopped, not counted", () => {
+    const dir = tmp();
+    const g = guardIn(dir);
+    expect(g.beforeSession(ctx("claude", "a"))).toEqual({ go: true });
+    const paid = checkSignIn("claudeCode", [{ harness: "claudeCode", detected: true, signedIn: true, authMethod: "console" }]);
+    expect(g.beforeSession({ ...ctx("claude", "b"), signIn: paid })).toEqual({ stop: "cli", reason: expect.stringMatching(/^notSubscription \(claudeCode is signed in with console/) });
+    expect(g.beforeSession(ctx("claude", "c"))).toMatchObject({ stop: "cli", reason: expect.stringContaining("notSubscription") }); // stays stopped
+    expect(g.beforeSession(ctx("codex", "a"))).toEqual({ go: true }); // another CLI goes on
+    expect(readLedger(dir).sessions.map((e) => e.key)).toEqual(["claude:a:1", "codex:a:1"]);
+    expect(JSON.parse(readFileSync(join(dir, "run", "guard.json"), "utf8")).stopped).toEqual({ claude: expect.stringContaining("notSubscription") });
+    g.close();
+  });
+
+  it("unchecked_sign_in_fails_closed: a CLI's start with no sign-in read (or an unclassified one) is refused; a free harness needs none", () => {
+    const dir = tmp();
+    const g = guardIn(dir);
+    const { signIn: _, ...bare } = ctx("claude", "a");
+    expect(g.beforeSession(bare)).toMatchObject({ stop: "cli", reason: expect.stringContaining("notSubscription") });
+    const odd = checkSignIn("codex", [{ harness: "codex", detected: true, signedIn: true, authMethod: "somethingNew" }]);
+    expect(g.beforeSession({ ...ctx("codex", "a"), signIn: odd })).toMatchObject({ stop: "cli" });
+    const { signIn: __, ...fake } = ctx("fake", "a");
+    expect(g.beforeSession(fake)).toEqual({ go: true });
+    expect(readLedger(dir).sessions.map((e) => e.key)).toEqual(["fake:a:1"]);
+    g.close();
   });
 });
 
