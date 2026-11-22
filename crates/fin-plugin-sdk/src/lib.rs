@@ -76,7 +76,8 @@ pub use snapshot::{SetAside, Snapshot};
 pub use fin_plugin_api;
 pub use serde_json;
 
-/// The envelope minor this SDK speaks, sent in `hello.minor` (5C Decision 3: a host older than
-/// this answers or drops what it does not know by the minor rule). It is the envelope's own
-/// minor: the SDK knows no message the tree's runtime does not.
-pub const MINOR: u32 = fin_jobs::MINOR;
+/// The plugin protocol minor this SDK speaks (arch D46), sent in `hello.plugin.protocol` as
+/// `1.<minor>` ([`fin_jobs::plugin_wire::PLUGIN_PROTOCOL`]). It is the plugin protocol's own,
+/// never the envelope's (`fin_jobs::MINOR`): an envelope bump leaves a rebuilt plugin at 1.0,
+/// and `hello.v`/`minor` are the frozen `PLUGIN_WIRE_V`/`PLUGIN_WIRE_MINOR`.
+pub const PROTOCOL_MINOR: u32 = fin_jobs::plugin_wire::PLUGIN_PROTOCOL_MINOR;

@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use fin_core::model::new_project;
 use fin_core::{Item, ItemBody, Rational};
+use fin_jobs::plugin_wire;
 use fin_jobs::worker::Channel;
 use fin_jobs::{HostMsg, JobError, KindVersion, Retry, Role, WorkerMsg};
 use fin_plugin_sdk::command::{error_from_job, error_to_job};
@@ -231,7 +232,17 @@ fn sdk_speaks_the_envelope() {
     let h = host.hello();
     assert_eq!(
         (h.v, h.minor, h.role, h.pid),
-        (1, fin_plugin_sdk::MINOR, Role::Worker, 7)
+        (1, plugin_wire::PLUGIN_WIRE_MINOR, Role::Worker, 7)
+    );
+    // The plugin protocol's own version (arch D46), not the envelope's minor: an envelope
+    // bump leaves a rebuilt plugin at "1.0".
+    assert_eq!(
+        h.plugin.as_ref().map(|p| p.protocol.as_str()),
+        Some(plugin_wire::PLUGIN_PROTOCOL)
+    );
+    assert_eq!(
+        fin_plugin_sdk::PROTOCOL_MINOR,
+        plugin_wire::PLUGIN_PROTOCOL_MINOR
     );
     assert_eq!(h.family, "plugin");
     assert_eq!(h.kinds, [KindVersion::new("plugin.command", 1)]);

@@ -46,7 +46,7 @@ pub fn warm_from_args(args: impl IntoIterator<Item = String>) -> bool {
 pub fn run<P: Plugin + Send>() -> ! {
     let warm = warm_from_args(std::env::args().skip(1));
     let family = PluginFamily::<P>::new(warm, Roots::from_process_env());
-    fin_jobs::worker::run_plugin(family, crate::MINOR)
+    fin_jobs::worker::run_plugin(family, crate::PROTOCOL_MINOR)
 }
 
 /// Runs `P` over `chan` and returns the exit code (in-memory tests); the roots are this
@@ -57,7 +57,7 @@ pub fn run_on<P: Plugin + Send>(chan: Channel, warm: bool) -> i32 {
 
 /// [`run_on`] with the handles' roots `roots` (in-memory tests).
 pub fn run_on_with<P: Plugin + Send>(chan: Channel, warm: bool, roots: Roots) -> i32 {
-    fin_jobs::worker::run_plugin_on(PluginFamily::<P>::new(warm, roots), chan, crate::MINOR)
+    fin_jobs::worker::run_plugin_on(PluginFamily::<P>::new(warm, roots), chan, crate::PROTOCOL_MINOR)
 }
 
 struct PluginFamily<P> {
