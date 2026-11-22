@@ -9,7 +9,7 @@ use sha2::Digest;
 use super::types::{PlanAction, PlanLicence, PlanWarning};
 use super::{PlanHost, PlanRequest};
 use crate::error::RegistryError;
-use crate::target::{TargetCustom, permissions_digest};
+use crate::target::{TargetCustom, permissions_digest, signed_requires};
 
 /// Validation's violations as one error: the first one's code and details, with every one
 /// under `details.errors` when there are several.
@@ -67,6 +67,9 @@ pub(super) fn custom_matches(
         ),
         ("manifestSha256", c.manifest_sha256 == sha),
         ("bytesUnpacked", c.bytes_unpacked == bytes),
+        // `None` and `Some([])` differ: a registry cannot sign "legacy" for a package with
+        // `requires`, nor a smaller set (#428).
+        ("requires", c.requires == signed_requires(m)),
     ];
     match fields.iter().find(|(_, ok)| !ok) {
         None => Ok(()),

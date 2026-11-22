@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use fin_plugin_api::{Manifest, Permission, Platform};
+use fin_plugin_api::{FeatureId, Manifest, Permission, Platform};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +29,11 @@ pub struct TargetCustom {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub yanked: bool,
     pub bytes_unpacked: u64,
+    /// The manifest's `requires` (host-API feature ids, arch D39), sorted and once each;
+    /// absent for a legacy manifest, present even when empty (#428). Search says from it what
+    /// this host lacks; the plan checks it against the manifest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires: Option<Vec<FeatureId>>,
 }
 
 impl TargetCustom {
@@ -45,9 +50,16 @@ impl TargetCustom {
         }
     }
 
-    /// The metadata in a target's `custom` map, when it is valid package metadata.
+    /// The metadata in a target's `custom` map, when it is valid package metadata: it parses,
+    /// `hostApi` is a semver range, and `requires`, when present, holds ids in the grammar,
+    /// sorted and once each (#428).
     pub fn from_map(m: &serde_json::Map<String, serde_json::Value>) -> Option<TargetCustom> {
-        serde_json::from_value(serde_json::Value::Object(m.clone())).ok()
+        let c: TargetCustom = serde_json::from_value(serde_json::Value::Object(m.clone())).ok()?;
+        let requires_ok = c
+            .requires
+            .as_deref()
+            .is_none_or(|r| r.iter().all(FeatureId::is_valid) && r.windows(2).all(|w| w[0] < w[1]));
+        (requires_ok && semver::VersionReq::parse(&c.host_api).is_ok()).then_some(c)
     }
 }
 
@@ -96,7 +108,19 @@ pub fn custom_for(manifest: &Manifest, manifest_bytes: &[u8], bytes_unpacked: u6
         manifest_sha256: crate::package::hex(&sha2::Sha256::digest(manifest_bytes)),
         yanked: false,
         bytes_unpacked,
+        requires: signed_requires(manifest),
     }
+}
+
+/// The set of the manifest's `requires` as a publisher signs it: sorted, once each; `None` for a
+/// legacy manifest (#428).
+pub fn signed_requires(manifest: &Manifest) -> Option<Vec<FeatureId>> {
+    manifest.requires.as_ref().map(|r| {
+        let mut v = r.clone();
+        v.sort();
+        v.dedup();
+        v
+    })
 }
 
 /// A package described as a publisher signs it: its length, SHA-256 and custom metadata.

@@ -21,7 +21,7 @@ use serde_json::json;
 
 use crate::advisory::{AdvisoryFile, SignedAdvisory};
 use crate::atomic;
-use crate::search::{self, Listing, PluginInfo, SearchQuery, VersionInfo};
+use crate::search::{self, HostCaps, Listing, PluginInfo, SearchQuery, VersionInfo};
 use crate::transport::{FsTransport, Transport};
 use crate::tuf::trusted::{advisory_file, is_advisories};
 use crate::tuf::{
@@ -434,8 +434,10 @@ impl Registry {
         Ok(out)
     }
 
-    pub fn search(&self, q: &SearchQuery) -> Vec<Listing> {
-        search::search(&self.cfg.id, &self.repo, q)
+    /// What the registry offers that matches `q`, each listing marked when `host` would refuse
+    /// its latest version (#428).
+    pub fn search(&self, q: &SearchQuery, host: &HostCaps) -> Vec<Listing> {
+        search::search(&self.cfg.id, &self.repo, q, host)
     }
 
     pub fn info(&self, id: &PluginId) -> Option<PluginInfo> {

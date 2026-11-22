@@ -79,7 +79,9 @@ fn manifest(v: Value) -> Manifest {
 }
 
 fn by_id<'a>(all: &'a [Listing], id: &str) -> &'a Listing {
-    all.iter().find(|l| l.id == id).unwrap_or_else(|| panic!("{id} is not listed"))
+    all.iter()
+        .find(|l| l.id == id)
+        .unwrap_or_else(|| panic!("{id} is not listed"))
 }
 
 #[test]
@@ -116,8 +118,14 @@ fn a_custom_with_a_malformed_requires_or_range_is_not_a_package() {
         m
     };
     for (what, m) in [
-        ("unsorted", with("requires", json!(["kind:captionStyles", "call:log"]))),
-        ("repeated", with("requires", json!(["call:log", "call:log"]))),
+        (
+            "unsorted",
+            with("requires", json!(["kind:captionStyles", "call:log"])),
+        ),
+        (
+            "repeated",
+            with("requires", json!(["call:log", "call:log"])),
+        ),
         ("grammar", with("requires", json!(["Call:Log"]))),
         ("not a list", with("requires", json!("call:log"))),
         ("range", with("hostApi", json!("not a range"))),
@@ -130,20 +138,67 @@ fn a_custom_with_a_malformed_requires_or_range_is_not_a_package() {
 #[test]
 fn search_marks_what_this_host_would_refuse() {
     let (mut r, acme) = with_legacy();
-    forge(&mut r, &acme, "present", "1.0.0", json!({ "requires": ["call:log", "kind:captionStyles"] }));
-    forge(&mut r, &acme, "absent", "1.0.0", json!({ "requires": ["call:media.pcm", "kind:captionStyles"] }));
-    forge(&mut r, &acme, "future", "1.0.0", json!({ "hostApi": "^2.0" }));
+    forge(
+        &mut r,
+        &acme,
+        "present",
+        "1.0.0",
+        json!({ "requires": ["call:log", "kind:captionStyles"] }),
+    );
+    forge(
+        &mut r,
+        &acme,
+        "absent",
+        "1.0.0",
+        json!({ "requires": ["call:media.pcm", "kind:captionStyles"] }),
+    );
+    forge(
+        &mut r,
+        &acme,
+        "future",
+        "1.0.0",
+        json!({ "hostApi": "^2.0" }),
+    );
     // Malformed: not packages, not listed.
-    forge(&mut r, &acme, "unsorted", "1.0.0", json!({ "requires": ["kind:captionStyles", "call:log"] }));
-    forge(&mut r, &acme, "repeated", "1.0.0", json!({ "requires": ["call:log", "call:log"] }));
-    forge(&mut r, &acme, "badid", "1.0.0", json!({ "requires": ["Call:Log"] }));
-    forge(&mut r, &acme, "badrange", "1.0.0", json!({ "hostApi": "one point oh" }));
+    forge(
+        &mut r,
+        &acme,
+        "unsorted",
+        "1.0.0",
+        json!({ "requires": ["kind:captionStyles", "call:log"] }),
+    );
+    forge(
+        &mut r,
+        &acme,
+        "repeated",
+        "1.0.0",
+        json!({ "requires": ["call:log", "call:log"] }),
+    );
+    forge(
+        &mut r,
+        &acme,
+        "badid",
+        "1.0.0",
+        json!({ "requires": ["Call:Log"] }),
+    );
+    forge(
+        &mut r,
+        &acme,
+        "badrange",
+        "1.0.0",
+        json!({ "hostApi": "one point oh" }),
+    );
     let reg = added(&r);
     let all = reg.search(&SearchQuery::default(), &this_host());
     let listed: Vec<&str> = all.iter().map(|l| l.id.as_str()).collect();
     assert_eq!(
         listed,
-        ["@acme/absent", "@acme/future", "@acme/legacy", "@acme/present"]
+        [
+            "@acme/absent",
+            "@acme/future",
+            "@acme/legacy",
+            "@acme/present"
+        ]
     );
     let host = host_api().to_string();
     let json_of = |id: &str| serde_json::to_value(by_id(&all, id)).unwrap();
@@ -161,7 +216,9 @@ fn search_marks_what_this_host_would_refuse() {
     );
     // An older host, announcing less: `call:log` is missing there.
     let old = HostCaps {
-        features: ids(&["kind:captionStyles"]).into_iter().collect::<BTreeSet<_>>(),
+        features: ids(&["kind:captionStyles"])
+            .into_iter()
+            .collect::<BTreeSet<_>>(),
         host_api: semver::Version::new(1, 2, 0),
     };
     let older = reg.search(&SearchQuery::default(), &old);
@@ -171,25 +228,43 @@ fn search_marks_what_this_host_would_refuse() {
     );
     // `latest`, `versions` and `--kind` are unchanged by the mark.
     let absent = by_id(&all, "@acme/absent");
-    assert_eq!((absent.latest.as_str(), absent.versions.len()), ("1.0.0", 1));
+    assert_eq!(
+        (absent.latest.as_str(), absent.versions.len()),
+        ("1.0.0", 1)
+    );
 
     // `info` lists the signed `requires` (no marks); a legacy version has none.
-    let info = reg.info(&PluginId::parse("@acme/present").unwrap()).unwrap();
+    let info = reg
+        .info(&PluginId::parse("@acme/present").unwrap())
+        .unwrap();
     let v = serde_json::to_value(&info.versions[0]).unwrap();
     assert_eq!(v["requires"], json!(["call:log", "kind:captionStyles"]));
     assert!(v.get("incompatible").is_none());
     let legacy = reg.info(&PluginId::parse("@acme/legacy").unwrap()).unwrap();
-    assert!(serde_json::to_value(&legacy.versions[0]).unwrap().get("requires").is_none());
+    assert!(
+        serde_json::to_value(&legacy.versions[0])
+            .unwrap()
+            .get("requires")
+            .is_none()
+    );
 }
 
 #[test]
 fn a_yank_keeps_the_signed_requires() {
     let (mut r, acme) = with_legacy();
-    forge(&mut r, &acme, "present", "1.0.0", json!({ "requires": ["call:log", "kind:captionStyles"] }));
+    forge(
+        &mut r,
+        &acme,
+        "present",
+        "1.0.0",
+        json!({ "requires": ["call:log", "kind:captionStyles"] }),
+    );
     r.b.yank("@acme/present", &"1.0.0".parse().unwrap(), &acme)
         .unwrap();
     let reg = added(&r);
-    let info = reg.info(&PluginId::parse("@acme/present").unwrap()).unwrap();
+    let info = reg
+        .info(&PluginId::parse("@acme/present").unwrap())
+        .unwrap();
     assert!(info.versions[0].yanked);
     assert_eq!(
         info.versions[0].requires,
@@ -202,9 +277,15 @@ fn search_marks_exactly_what_the_plan_refuses() {
     // Parity: for the same package, the listing's `incompatible` is the plan's
     // `PLUGIN_HOST_API` details.
     let cases = [
-        ("^1.0", Some(json!(["call:media.pcm", "kind:captionStyles"]))),
+        (
+            "^1.0",
+            Some(json!(["call:media.pcm", "kind:captionStyles"])),
+        ),
         ("^2.0", None),
-        ("^2.0", Some(json!(["call:media.pcm", "kind:captionStyles"]))),
+        (
+            "^2.0",
+            Some(json!(["call:media.pcm", "kind:captionStyles"])),
+        ),
         ("^2.0", Some(json!(["kind:captionStyles"]))),
     ];
     for (range, requires) in cases {
@@ -223,8 +304,7 @@ fn search_marks_exactly_what_the_plan_refuses() {
         let reg = added(&r);
         let all = reg.search(&SearchQuery::default(), &this_host());
         assert_eq!(
-            serde_json::to_value(by_id(&all, "@acme/pack").incompatible.as_ref().unwrap())
-                .unwrap(),
+            serde_json::to_value(by_id(&all, "@acme/pack").incompatible.as_ref().unwrap()).unwrap(),
             Value::Object(e.details.clone()),
             "{range} {requires:?}"
         );

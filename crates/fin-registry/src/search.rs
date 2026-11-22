@@ -1,13 +1,15 @@
 //! What a registry offers, read from signed custom metadata only (spec §6.1): no package is
 //! downloaded to search or describe it. A package target is listed only when its custom
 //! metadata parses and agrees with where it is signed: the id's publisher is the role that
-//! signs it, and the target name is `<publisher>/<name>/<version>.finpkg`.
+//! signs it, and the target name is `<publisher>/<name>/<version>.finpkg`. A listing this host
+//! would refuse is marked, not hidden (#428): `incompatible` is the `PLUGIN_HOST_API` details
+//! the plan would give, from the one check the validator makes ([`fin_plugin_api::incompatible`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use fin_plugin_api::{Platform, PluginId, PluginKind};
+use fin_plugin_api::{FeatureId, Incompatible, Platform, PluginId, PluginKind};
 use schemars::JsonSchema;
-use semver::Version;
+use semver::{Version, VersionReq};
 use serde::Serialize;
 
 use crate::advisory::SignedAdvisory;
@@ -19,6 +21,14 @@ pub struct SearchQuery {
     /// Matches the id, case-insensitively, as a substring.
     pub text: Option<String>,
     pub kind: Option<PluginKind>,
+}
+
+/// What the searching host announces: its feature ids and its host API version (`fin-node`
+/// passes `host_features()` and `host_api()`); `fin-registry` itself stays host-agnostic.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostCaps {
+    pub features: BTreeSet<FeatureId>,
+    pub host_api: Version,
 }
 
 /// One published version.
@@ -34,6 +44,9 @@ pub struct VersionInfo {
     pub permissions_digest: String,
     pub manifest_sha256: String,
     pub bytes_unpacked: u64,
+    /// The signed `requires` (sorted), absent for a legacy package (#428).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requires: Option<Vec<FeatureId>>,
     /// The target name, its signed length and SHA-256.
     pub target: String,
     pub length: u64,
@@ -51,6 +64,10 @@ pub struct Listing {
     pub versions: Vec<String>,
     pub kind: PluginKind,
     pub license: String,
+    /// Why this host would refuse `latest` (`PLUGIN_HOST_API`'s details); absent when it
+    /// would not. Nothing is hidden for it (#428).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub incompatible: Option<Incompatible>,
 }
 
 /// Everything a registry signs about one plugin.
@@ -89,6 +106,7 @@ pub(crate) fn packages(repo: &TrustedRepo) -> BTreeMap<String, Vec<(Version, Ver
             permissions_digest: p.permissions_digest,
             manifest_sha256: p.manifest_sha256,
             bytes_unpacked: p.bytes_unpacked,
+            requires: p.requires,
             target: t.name.clone(),
             length: t.length,
             sha256: t.sha256.clone(),
@@ -101,7 +119,12 @@ pub(crate) fn packages(repo: &TrustedRepo) -> BTreeMap<String, Vec<(Version, Ver
     out
 }
 
-pub(crate) fn search(registry_id: &str, repo: &TrustedRepo, q: &SearchQuery) -> Vec<Listing> {
+pub(crate) fn search(
+    registry_id: &str,
+    repo: &TrustedRepo,
+    q: &SearchQuery,
+    host: &HostCaps,
+) -> Vec<Listing> {
     let text = q.text.as_ref().map(|t| t.to_lowercase());
     packages(repo)
         .into_iter()
@@ -116,6 +139,14 @@ pub(crate) fn search(registry_id: &str, repo: &TrustedRepo, q: &SearchQuery) -> 
             if q.kind.is_some_and(|k| k != latest.kind) {
                 return None;
             }
+            // `packages` lists only targets whose range parses.
+            let range = VersionReq::parse(&latest.host_api).ok()?;
+            let incompatible = fin_plugin_api::incompatible(
+                &range,
+                latest.requires.as_deref(),
+                &host.host_api,
+                &host.features,
+            );
             Some(Listing {
                 registry_id: registry_id.to_string(),
                 id,
@@ -123,6 +154,7 @@ pub(crate) fn search(registry_id: &str, repo: &TrustedRepo, q: &SearchQuery) -> 
                 versions: offered.iter().map(|i| i.version.clone()).collect(),
                 kind: latest.kind,
                 license: latest.license.clone(),
+                incompatible,
             })
         })
         .collect()

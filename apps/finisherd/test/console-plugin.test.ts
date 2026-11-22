@@ -8,6 +8,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { Listing } from "@finisher/core-types";
 import { testHooks } from "@finisher/fin-node";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { runConsole } from "../src/console/main.ts";
@@ -164,7 +165,7 @@ describe("plugin search", () => {
   // #428: a listing this host would refuse carries `incompatible` ({range, host, missing?}, the
   // `PLUGIN_HOST_API` details); the console prints a second, indented line; `--json` passes it on.
   test("listing_lines_mark_what_this_host_would_refuse", () => {
-    const base = { registryId: "team", id: "@acme/pack", latest: "1.0.0", versions: ["1.0.0"], kind: "content", license: "MIT" } as const;
+    const base: Listing = { registryId: "team", id: "@acme/pack", latest: "1.0.0", versions: ["1.0.0"], kind: "content", license: "MIT" };
     expect(listingLines(base)).toEqual(["@acme/pack 1.0.0  content  MIT  registry team"]);
     expect(listingLines({ ...base, incompatible: { range: "^2.0", host: "1.6.0" } })).toEqual([
       "@acme/pack 1.0.0  content  MIT  registry team",
