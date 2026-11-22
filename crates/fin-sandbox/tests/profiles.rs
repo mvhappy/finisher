@@ -938,14 +938,20 @@ fn cli_home_inputs_are_checked() {
 fn windows_grants_no_cli_home() {
     // No grant until owner question O10 (the broker would rewrite the DACL of every object in
     // the home, the credential files included); checked on every host (#438).
-    for h in [Harness::ClaudeCode, Harness::Codex] {
-        input_error(
-            fin_sandbox::profile::for_os::agent(
-                fin_sandbox::Os::Windows,
-                &cli(h, AgentMode::Draft, &[CLAUDE_DIR]),
-            ),
-            "cliHome",
-        );
+    for (h, root) in [
+        (Harness::ClaudeCode, CLAUDE_DIR),
+        (Harness::Codex, CODEX_DIR),
+    ] {
+        match fin_sandbox::profile::for_os::agent(
+            fin_sandbox::Os::Windows,
+            &cli(h, AgentMode::Draft, &[root]),
+        ) {
+            Err(PolicyError::Input { field, reason }) => {
+                assert_eq!(field, "cliHome", "{h:?}");
+                assert!(reason.contains("owner question O10"), "{h:?}: {reason}");
+            }
+            other => panic!("{h:?}: expected the O10 refusal, got {other:?}"),
+        }
     }
 }
 
