@@ -2048,6 +2048,11 @@ export type FeatureId = string;
  */
 export type FeedFormat = "rgb8" | "gray8";
 /**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Handle".
+ */
+export type Handle = string;
+/**
  * A catalog file's state in this server (Decision 34).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -2162,6 +2167,20 @@ export type FsAccess = "read" | "readWrite";
  * via the `definition` "FsScope".
  */
 export type FsScope = "pluginData";
+/**
+ * What a job may do under a handle.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HandleAccess".
+ */
+export type HandleAccess = "read" | "readWrite";
+/**
+ * What a handle is: a directory or a single file.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HandleKind".
+ */
+export type HandleKind = "dir" | "file";
 /**
  * Where [`ProbeDeepResult::hdr`] came from.
  *
@@ -2549,6 +2568,11 @@ export type JobHostExitInfo1 =
       expected: string;
       got: string;
       reason: "protocolMismatch";
+    }
+  | {
+      host: string;
+      plugin: string;
+      reason: "pluginProtocol";
     }
   | {
       reason: "noHello";
@@ -3735,18 +3759,15 @@ export interface AnalyzeRun {
 }
 /**
  * One model the job may read: one directory per model, the graph and its external data side
- * by side under their manifest names (Decision 10), granted read-only.
+ * by side under their manifest names (Decision 10), granted read-only as the handle
+ * `model:<id>` (arch D46).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ModelPath".
  */
 export interface ModelPath {
   /**
-   * The verified model directory (absolute).
-   */
-  dir: string;
-  /**
-   * The file names in `dir`.
+   * The file names under the handle `model:<id>`.
    */
   files: string[];
   /**
@@ -8350,6 +8371,17 @@ export interface FeedMeta {
   width: number;
 }
 /**
+ * A file under a handle: `path` relative to its root (the relative-path rule,
+ * [`relative_path_ok`]).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FileRef".
+ */
+export interface FileRef {
+  handle: Handle;
+  path: string;
+}
+/**
  * Which entries to read. Empty fields match everything.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -8978,6 +9010,16 @@ export interface GpuAdapter {
   vendor: number;
 }
 /**
+ * One handle a job may use (`PluginContext.handles`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HandleInfo".
+ */
+export interface HandleInfo {
+  access: HandleAccess;
+  kind: HandleKind;
+}
+/**
  * What the `library.hash` kind reports for one file; `hash` is `blake3:<hex>`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -9022,6 +9064,11 @@ export interface Hello {
    */
   minor: number;
   pid: number;
+  /**
+   * The plugin protocol a plugin process speaks (arch D46; plugin processes only, which
+   * the host refuses without it).
+   */
+  plugin?: HelloPlugin;
   role: HelloRole;
   selfSandbox?: string;
   /**
@@ -9039,6 +9086,18 @@ export interface Hello {
 export interface KindVersion {
   kind: string;
   version: number;
+}
+/**
+ * `hello.plugin`: the plugin protocol a plugin process speaks.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HelloPlugin".
+ */
+export interface HelloPlugin {
+  /**
+   * `major.minor` ([`PLUGIN_PROTOCOL`]).
+   */
+  protocol: string;
 }
 /**
  * A helper started beside the worker: its id, kind and the names of the files it sees.
@@ -11092,23 +11151,6 @@ export interface NetReadPage {
   eof: boolean;
 }
 /**
- * The host's ONNX Runtime (plan 8C Decision 12): one pinned shared library, granted read-only
- * to any job of a plugin whose manifest declares `models`, loaded by absolute path.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "OnnxRuntime".
- */
-export interface OnnxRuntime {
-  /**
-   * The library's absolute path.
-   */
-  lib: string;
-  /**
-   * Its version (part of every recipe's runtime class).
-   */
-  version: string;
-}
-/**
  * One original of the range.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -11427,7 +11469,6 @@ export interface PluginCommandRunResult {
  * via the `definition` "PluginContext".
  */
 export interface PluginContext {
-  dirs: PluginDirs;
   /**
    * The host-API feature ids this host has (arch D39, #300), sorted; none from a host built
    * before them. A plugin asks with the SDKs' `has_feature` / `hasFeature`.
@@ -11439,6 +11480,14 @@ export interface PluginContext {
    */
   grants: Permission[];
   /**
+   * The handles this job may use (a subset of the process's roots), by their text
+   * (`pkg`, `tmp`, `data` with `fs pluginData`, `model:<id>`, …): arch D46, #312. A file is
+   * `{handle, path}`; no host path reaches a plugin.
+   */
+  handles: {
+    [k: string]: HandleInfo;
+  };
+  /**
    * The host API the running host implements.
    */
   hostApi: string;
@@ -11447,42 +11496,14 @@ export interface PluginContext {
    * The invoker's locale (a BCP 47 tag) for plugin-facing text.
    */
   locale: string;
-  /**
-   * The host's ONNX Runtime, for a plugin that declares `models` (8C).
-   */
-  onnx?: OnnxRuntime;
   plugin: PluginRefFull;
-}
-/**
- * Directories the plugin may use, as absolute paths on the host.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "PluginDirs".
- */
-export interface PluginDirs {
   /**
-   * The caller's `pluginData` directory, only when `fs pluginData` is granted (spec §5.1):
-   * `plugins/pdata/@pub/name/<projectId|_>/<holder>/`, the holder being the server's owner
-   * (people and host work), the caller's agent session tree, or its credential (arch D53).
+   * The host runtimes this job may load, by name (`onnxruntime`); none until 8C serves
+   * analyzers.
    */
-  data?: string;
-  /**
-   * A cold job's `in/` (read-only): host-written inputs such as `media.pcm` copies (8C).
-   */
-  input?: string;
-  /**
-   * A cold job's `out/`: the files its result names, copied and validated by the host after
-   * the process exits (8C).
-   */
-  output?: string;
-  /**
-   * The installed package (read-only).
-   */
-  plugin: string;
-  /**
-   * The process's private temporary directory.
-   */
-  tmp: string;
+  runtimes?: {
+    [k: string]: RuntimeInfo;
+  };
 }
 /**
  * A plugin at one version.
@@ -11492,6 +11513,19 @@ export interface PluginDirs {
  */
 export interface PluginRefFull {
   id: PluginId;
+  version: string;
+}
+/**
+ * A host runtime a job may load (`PluginContext.runtimes`; its root is the handle
+ * `runtime:<name>`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RuntimeInfo".
+ */
+export interface RuntimeInfo {
+  /**
+   * Its version (part of every recipe's runtime class for ONNX Runtime).
+   */
   version: string;
 }
 /**
@@ -11516,6 +11550,25 @@ export interface PluginError {
   };
   fix?: string;
   message: string;
+}
+/**
+ * One file of a plugin job: its envelope `name`, the handle it lives under (`in` or `out`)
+ * and its path relative to that handle's root (empty for a directory grant of the whole
+ * root).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginFile".
+ */
+export interface PluginFile {
+  /**
+   * The size the host created it at; absent for a file written by `prepare` and for
+   * directories.
+   */
+  bytes?: number;
+  handle: string;
+  mode: FileMode;
+  name: string;
+  path: string;
 }
 /**
  * Everything a registry signs about one plugin.
@@ -11633,6 +11686,18 @@ export interface PluginInput {
    * A private temporary directory.
    */
   tmp: string;
+}
+/**
+ * The plugin-facing `start`: the job (its `extra` the plugin context, opaque here), its
+ * limits and its files by handle. Decodes leniently (a newer host's field is ignored).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginStart".
+ */
+export interface PluginStart {
+  files?: PluginFile[];
+  job: StartJob;
+  limits: Limits;
 }
 /**
  * What the preflight decides from (Decision 9).

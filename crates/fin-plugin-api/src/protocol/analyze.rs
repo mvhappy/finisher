@@ -32,7 +32,8 @@ pub struct AnalyzeInput {
 }
 
 /// One model the job may read: one directory per model, the graph and its external data side
-/// by side under their manifest names (Decision 10), granted read-only.
+/// by side under their manifest names (Decision 10), granted read-only as the handle
+/// `model:<id>` (arch D46).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModelPath {
@@ -40,9 +41,7 @@ pub struct ModelPath {
     pub id: String,
     /// The model's (or file set's) SHA-256.
     pub sha256: String,
-    /// The verified model directory (absolute).
-    pub dir: String,
-    /// The file names in `dir`.
+    /// The file names under the handle `model:<id>`.
     pub files: Vec<String>,
 }
 

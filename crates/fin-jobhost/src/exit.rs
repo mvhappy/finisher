@@ -42,6 +42,9 @@ pub enum ExitReason {
     ProtocolError(String),
     /// `hello` names another protocol or envelope (Decision 3).
     ProtocolMismatch { expected: String, got: String },
+    /// A `plugin` process's `hello` names another plugin protocol major, or none
+    /// (`plugin: "prerelease"`): arch D46, #312. `host` is the plugin protocol the host speaks.
+    PluginProtocol { host: String, plugin: String },
     /// No `hello` within `hello_ms`.
     NoHello,
     /// The process could not start as asked (`selfSandbox`: exit 78 before `hello`).
