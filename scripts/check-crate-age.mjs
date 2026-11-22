@@ -10,6 +10,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ALLOW_FILE, loadAllow } from "./dep-age-allow.mjs";
 
 export const DEFAULT_MIN_DAYS = 7;
 export const DEFAULT_DELAY_MS = 1000;
@@ -65,13 +66,14 @@ export function isTooYoung(createdAt, now, minDays = DEFAULT_MIN_DAYS) {
 }
 
 /** Violation lines for the crates younger than `minDays`. `dates` maps "name@version" to
- * `created_at`; a crate without a date is itself a violation (it cannot be proven old). */
-export function findViolations(crates, dates, now, minDays = DEFAULT_MIN_DAYS) {
+ * `created_at`; a crate without a date is itself a violation (it cannot be proven old). `allow`
+ * ("name@version" -> advisory, scripts/dep-age-allow.mjs) waives the age, never the date. */
+export function findViolations(crates, dates, now, minDays = DEFAULT_MIN_DAYS, allow = new Map()) {
   const out = [];
   for (const { name, version } of crates) {
     const at = dates[`${name}@${version}`];
     if (!at) out.push(`${name} ${version}: no publication date`);
-    else if (isTooYoung(at, now, minDays)) out.push(`${name} ${version}: published ${at} (${ageDays(at, now)} days ago, need >= ${minDays})`);
+    else if (isTooYoung(at, now, minDays) && !allow.has(`${name}@${version}`)) out.push(`${name} ${version}: published ${at} (${ageDays(at, now)} days ago, need >= ${minDays})`);
   }
   return out;
 }
@@ -90,6 +92,16 @@ export async function resolveDates(crates, cache, fetchCreated, { delayMs = DEFA
     onFetch(key, dates[key]);
   }
   return dates;
+}
+
+/** Notes on each `allow` entry: in use (locked and still too young), or stale and to be removed. */
+export function allowNotes(label, packages, dates, now, minDays, allow) {
+  const locked = new Set(packages.map((p) => `${p.name}@${p.version}`));
+  return [...allow].map(([key, advisory]) =>
+    locked.has(key) && dates[key] && isTooYoung(dates[key], now, minDays)
+      ? `${label}: ${key} allowed early as a security fix (${advisory})`
+      : `${label}: ${key} in ${ALLOW_FILE} is no longer needed (not locked, or old enough); remove it`,
+  );
 }
 
 export const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -179,10 +191,13 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   } finally {
     writeCache(cachePath, cache); // keep what was learned even if a lookup failed midway
   }
-  const violations = findViolations(crates, dates, new Date(), days);
+  const allow = loadAllow(root, "cargo");
+  const now = new Date();
+  const violations = findViolations(crates, dates, now, days, allow);
+  for (const n of allowNotes("crate-age", crates, dates, now, days, allow)) console.error(n);
   for (const v of violations) console.log(v);
   if (violations.length) console.log(`crate-age: ${violations.length} crate(s) younger than ${days} days; downgrade with \`cargo update -p <name> --precise <version>\``);
-  else console.error(`crate-age: all ${crates.length} crates are at least ${days} days old`);
+  else console.error(`crate-age: all ${crates.length} crates are at least ${days} days old${allow.size ? " or allowed security fixes" : ""}`);
   process.exitCode = violations.length ? 1 : 0;
 }
 

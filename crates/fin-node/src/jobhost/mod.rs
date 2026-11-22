@@ -268,10 +268,12 @@ impl JobHost {
                 .join(format!("{name}{}", std::env::consts::EXE_SUFFIX)),
             fin_jobhost::Program::Path(p) => p.clone(),
         };
+        // Spelled as the job host spells a spawner's refusal (`spawner refused: SANDBOX_UNAVAILABLE:
+        // the <profile> profile …`), so finisherd reads it as one on the cold and warm paths (#443).
         let table = r.spawner.acl_grants(&req, &program).map_err(|e| {
             reject(CoreError::new(
                 "SANDBOX_UNAVAILABLE",
-                format!("no grant table for the spawn: {e}"),
+                format!("spawner refused: {e}"),
             ))
         })?;
         crate::encode(&table)

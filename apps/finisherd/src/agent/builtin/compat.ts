@@ -83,7 +83,8 @@ export interface ModelClient {
   readonly preset: Preset;
   /** The URL warnings for the owner (a local server over plain http on the network). */
   readonly warnings: readonly string[];
-  stream(req: ModelRequest, key: KeySource, signal?: AbortSignal): AsyncIterable<ModelStreamEvent>;
+  /** `onSend`: called as each attempt's request is handed to `fetch` (after the SDK's last abort check). */
+  stream(req: ModelRequest, key: KeySource, signal?: AbortSignal, onSend?: () => void): AsyncIterable<ModelStreamEvent>;
   /** The body that is sent for `req`, for capture. */
   readonly wireBody: (req: ModelRequest) => Record<string, unknown>;
 }
@@ -245,7 +246,7 @@ export function openAICompatibleClient(opts: ClientOptions): ModelClient {
   const wireBody = (req: ModelRequest) => chatBody(req, bodyOptions(req.model));
 
   /** One attempt: the SDK built per request, with the key, no retries, no logging, an idle timer. */
-  async function* attempt(body: Record<string, unknown>, key: KeySource, sent: { text?: string }, ctl: AbortController) {
+  async function* attempt(body: Record<string, unknown>, key: KeySource, sent: { text?: string }, ctl: AbortController, onSend?: () => void) {
     const started = clock.now();
     const stream = await key(async (k) => {
       const client = new OpenAI({
@@ -258,6 +259,7 @@ export function openAICompatibleClient(opts: ClientOptions): ModelClient {
           const headers = new Headers(init?.headers);
           for (const h of [...headers.keys()]) if (h.startsWith("x-stainless-")) headers.delete(h);
           if (typeof init?.body === "string") sent.text = init.body;
+          onSend?.();
           return fetch(u, { ...init, headers });
         },
       });
@@ -280,7 +282,7 @@ export function openAICompatibleClient(opts: ClientOptions): ModelClient {
     }
   }
 
-  async function* streamCall(req: ModelRequest, key: KeySource, signal?: AbortSignal): AsyncIterable<ModelStreamEvent> {
+  async function* streamCall(req: ModelRequest, key: KeySource, signal?: AbortSignal, onSend?: () => void): AsyncIterable<ModelStreamEvent> {
     const body = wireBody(req);
     // Images are estimated by their pixels, not by their base64 (arch D52).
     const img = imageWeight(req.messages);
@@ -295,7 +297,7 @@ export function openAICompatibleClient(opts: ClientOptions): ModelClient {
       if (signal?.aborted) ctl.abort(signal.reason);
       let started = clock.now();
       try {
-        for await (const step of attempt(body, key, sent, ctl)) {
+        for await (const step of attempt(body, key, sent, ctl, onSend)) {
           if ("started" in step) {
             started = step.started;
             continue;
