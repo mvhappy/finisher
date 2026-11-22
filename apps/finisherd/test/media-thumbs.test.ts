@@ -174,8 +174,11 @@ function keepingManifests(r: KindRegistry, jobsRoot: string, manifests: Map<stri
   });
 }
 
-/** A real engine with the media kinds, the cache and the proxy and thumbs services over one project (its clip `clip`). */
-async function setup(fp = "fp-a1", clip = media, engineOpts: { diagnostics?: () => boolean } = {}) {
+/**
+ * A real engine with the media kinds, the cache and the proxy and thumbs services over one project
+ * (its clip `clip`). With `keepManifests`, each thumbnails job's manifest is kept in `manifests`.
+ */
+async function setup(fp = "fp-a1", clip = media, { keepManifests = false, ...engineOpts }: { diagnostics?: () => boolean; keepManifests?: boolean } = {}) {
   const serverData = realpathSync(mkdtempSync(join(work, "sd-")));
   const manifests = new Map<string, RenderManifest>();
   const { engine, dir, original, ids } = await project(serverData, fp, clip);
@@ -189,7 +192,7 @@ async function setup(fp = "fp-a1", clip = media, engineOpts: { diagnostics?: () 
   };
   const t = await testEngine({
     serverData,
-    register: (r) => registerMediaKinds(keepingManifests(r, join(serverData, "jobs"), manifests), { serverData, projects, proxy: { cache: () => cache, report: () => caps?.current() } }),
+    register: (r) => registerMediaKinds(keepManifests ? keepingManifests(r, join(serverData, "jobs"), manifests) : r, { serverData, projects, proxy: { cache: () => cache, report: () => caps?.current() } }),
     ...engineOpts,
   });
   caps = mediaCapabilities({ engine: t.engine });
@@ -270,7 +273,7 @@ describe("the job and the RPC", () => {
   }, 240_000);
 
   test("reads_proxy_when_present: the 1080 proxy is listed in the job's manifest and pinned for the job", async () => {
-    const { t, cache, thumbs, proxies, pid, report, manifests, ids } = await setup();
+    const { t, cache, thumbs, proxies, pid, report, manifests, ids } = await setup("fp-a1", media, { keepManifests: true });
     const withoutProxy = await Effect.runPromise(Effect.result(thumbs.request(OWNER, { projectId: pid, asset: ids.a1, at: ["0"], maxSide: 64 })));
     if (withoutProxy._tag === "Failure" && noGpu(withoutProxy.failure)) return;
     if (withoutProxy._tag === "Failure") throw withoutProxy.failure;
