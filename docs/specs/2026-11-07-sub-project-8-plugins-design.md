@@ -1347,7 +1347,33 @@ Each is a `fix(…)` commit with tests that fail without it; the commit messages
 
 ### 24.4 Measured results, residuals and follow-ups
 
-**Verified.** On Linux x64: the unit, integration and e2e suites of the tasks above (the `plugin-code` scenario included) and the repository gates. **Not measured yet (Task 19):** the command round trip (p95 ≤ 20 ms over 5C's warm hand-off), process start cost, memory per warm process, the egress broker's throughput, and every result on macOS arm64 and Windows 11 x64 and on a Landlock-disabled Linux host.
+**Verified.** On Linux x64: the unit, integration and e2e suites of the tasks above (the `plugin-code` scenario included) and the repository gates. **Task 19 (2026-11-22, #194; 8B plan "Task 19 execution").** Every row ran with finisherd's Node (no packaged Electron yet, sub-project 9); none of the hosts is a media §14 reference machine; the macOS host runs macOS 27, so its cells are supplementary until a macOS 26 run (owner, 2026-11-18). `READY` holds no plugin row on any OS: "the profile on" below is the test-hooks row (`FIN_TEST_SANDBOX_READY=plugin`).
+
+*Budgets (§15.4), `apps/finisherd/test/plugins-budgets.test.ts` (`FIN_PLUGIN_BUDGETS=1`), Node 24.22, the native example in a release build, milliseconds.* Cold start is a dry-run `plugin.command.run` on a fresh process (an upper bound of "to `initialize` answered"); the warm round trip is 200 commands on one process, as a dry run and through `tx.commit`'s checks (no write).
+
+| Role | Profile | Cold p50 native / Node | Warm p95 native / Node (dry run) | Warm p95 native / Node (commit path) |
+|---|---|---|---|---|
+| Linux x64 (kernel 7.0, under load) | off | 19.6 / 55.6 | 10.8 / 13.6 | 11.5 / 13.5 |
+| Linux x64 | on | 22.2 / 59.0 | 12.7 / 13.6 | 11.3 / 11.9 |
+| macOS 27 arm64 | off | 55.9 / 36.8 | 11.6 / 5.7 | 3.3 / 14.0 |
+| macOS 27 arm64 | on | 79.9 / 58.9 | 11.2 / 8.3 | 8.0 / 4.3 |
+| Windows 11 x64 | off | 73.0 / 61.3 | 6.7 / 6.8 | 6.7 / 6.6 |
+
+Every figure is inside §15.4 (native ≤ 150 ms, Node ≤ 400 ms, the round trip ≤ 20 ms p95); the profile's launch adds a few milliseconds on Linux and ~20–25 ms on macOS (`sandbox-exec` and the open-files wrapper). Windows with the profile on waits for #444. Not measured: memory per warm process and the broker's throughput.
+
+*Rows by OS role* (passed; failed with its issue; or not run):
+- **1, the full sets:** Linux: passed but #433 (the agent and hook launcher tests and e2e `sandbox` get ENOENT where they expect EACCES on a host that allows user namespaces); macOS 27: not green (#448, #262–#265, #233); Windows: not green (#449). The plugin runtime's own suites pass on all three (fin-registry, the `plugins-*` files but #445 on Windows, e2e `plugins` and `plugin-code`).
+- **2, budgets:** passed on all three (above).
+- **3, Node's permission flags:** passed on all three (`plugins-host-family`: denied flags, reads, writes, spawns).
+- **4, environment and handles:** the environment allow-list passed on all three; descriptors and the open-files limit on Linux only. Not run: descriptors and handles on macOS and Windows, and the plugin family's kill-on-close job and process limit on Windows. Reason: no test covers them yet. Owed to: #450.
+- **5, the broker:** the system resolver's `localhost` is `EGRESS_PRIVATE_ADDRESS` (Linux; macOS and Windows owed, #450); a proxy in the environment is not used (all three). Not run: an IPv6-only public origin. Reason: needs IPv6 internet. Owed to: #450.
+- **6, macOS TCC:** not run (deferred). Reason: no packaged app (sub-project 9), and a person at the Mac. Owed to: sub-project 9's validation.
+- **7, crash loop, disable, update while running, a store tree edited behind the server:** passed on all three (`plugins-runtime-lifecycle`, `plugins-host-family` `no_rehash_before_cold_start`).
+- **8, the plugin escape suite where enforced:** passed on Linux and macOS 27 with the test-hooks row (`pnpm sandbox:suite`, `plugins-confinement`); Windows: the escape attempts pass (`escape_windows`, #188), the finisherd plugin set with the row on does not (#444).
+- **9, CI:** not run (deferred). Reason: no CI this round. Owed to: the first CI round.
+- **A Landlock-disabled host and a kernel 6.2–6.6 host:** not run. Owed to: #189.
+
+No cell is an accepted exception: 8B stays open until the owed cells run or the owner accepts them.
 
 **Decided (owner, 2026-11-18; Gitea #195):** a plugin command that returns an empty transaction (for example `trim-silence` with no silence markers) is a no-op: it succeeds with nothing committed, not `INVALID_OP`. **As built:** `plugin.command.run` answers it like a dry run, `{outcome: data, rev, ops: []}` (`dryRun: true` added for a dry run): `rev` is the revision the plugin saw and there is no `txId`. Only the write is skipped: the transaction goes through the chain's `tx.commit` as the invoker's commit, so every check refuses or asks exactly as for a transaction with ops (branch limits `BRANCH_NOT_ALLOWED`, protected branches `BRANCH_PROTECTED`, the write guard, 7B's rules including an `ask`'s approval card; a dry run of it passes an `ask` as any dry run does). The host marks it on its commit channel (`HostCommit.empty`, beside `dryRun`, which stays as asked so the policy sees a real commit), and `tx.commit` then answers as for a dry run without reaching the store, so no record, event or audit row of a commit is written. As for any dry run, the store's in-transaction re-check of the guard is not reached. Its `plugin.command` journal entry is `data` (`accepted` for a dry run, as any validated dry run), with no `txId` and no op counts. `tx.commit` itself still refuses a transaction with no ops `INVALID_OP {field: ops}` for every other caller.
 

@@ -493,7 +493,7 @@ Each row on **macOS arm64**, **Windows 11 x64** and **Linux x64** (kernel ≥ 6.
 
 **Files:** Modify `docs/specs/2026-11-07-sub-project-8-plugins-design.md` (status line; a new **§24 "Sub-batch 8B as built"** mirroring §23: this plan's decisions As built / Deviation, review fixes, owner decisions and the answers to the questions below, measured results, residuals; §3.4 rewritten to the one wire (Decision 2); "As built" notes in §1.5, §3.1–3.8, §4.2, §5.1, §5.3, §5.5, §7, §9.3, §11, §13, §15.1, §16, §17, §18.1 (no `jsonschema`); §22 gains the 5C/8 wire contradiction and its resolution), `docs/specs/2026-11-07-sub-project-5-control-plane-design.md` (§6.12's residual "`journalSink` leaves the `plugin` field out" marked resolved; the plugin family's warm-slot limit), `docs/specs/2026-11-01-finisher-architecture-design.md` §27 (a pointer item for 8B; arch §16's sandbox wording per spec §22 item 23), `THIRD_PARTY_NOTICES.md` (nothing new is linked; the SDK packages' own MIT notice), the branch's `.work/` handoff file (8B done; residuals and follow-ups for 7C, 7F, 8C, 8G, sub-project 11's publication of the SDKs).
 
-- [ ] **Steps:** write the as-built section from the tasks' commits and Task 19's results, update the tracker → three gates → PASS. **Commit** `docs: 8B as built`.
+- [x] **Steps:** write the as-built section from the tasks' commits and Task 19's results, update the tracker → three gates → PASS. **Commit** `docs: 8B as built`. *Done (2026-11-22, #194): §24.4 holds Task 19's measured budgets and its rows by OS role; Task 19 stays open for the owed cells (#450, #433, #444, #445, #448, #449, #189).*
 
 ---
 
