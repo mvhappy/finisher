@@ -63,7 +63,7 @@ afterEach(async () => {
 /** The probe unpacked in a folder of its own, outside server data, as `id` with `more` merged in. */
 function devFolder(id = ID, more: Record<string, unknown> = {}): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "fin-dev-plugin-")));
-  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   cpSync(FIXTURE, dir, { recursive: true });
   const manifest = JSON.parse(readFileSync(join(dir, "finisher-plugin.json"), "utf8")) as Record<string, unknown>;
   const commands = [{ name: "look", title: "cmd.look", args: ARGS }];
@@ -122,7 +122,7 @@ async function rig(): Promise<Rig> {
     await run(engine.close());
     await Effect.runPromise(Scope.close(scope, Exit.void));
     await control.close();
-    rmSync(serverData, { recursive: true, force: true });
+    rmSync(serverData, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
   const { projectId } = await Effect.runPromise(projects.create(join(serverData, "p"), "Dev", "30"));
   const added = (await Effect.runPromise(projects.commit(projectId, tx("t-asset", 0, [addAsset()])))) as { bindings: Record<string, string> };
@@ -254,7 +254,7 @@ describe("developer mode", () => {
   test("dev_permissions_need_console_approval: no terminal, no answer or a no installs nothing; y approves what was shown", async () => {
     withStatus(ENFORCED);
     const sd = realpathSync(mkdtempSync(join(tmpdir(), "fin-dev-sd-")));
-    cleanups.push(() => rmSync(sd, { recursive: true, force: true }));
+    cleanups.push(() => rmSync(sd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
     const folder = devFolder(ID, { publisher: { name: "Evil\u001b[2J\u202eCorp" }, permissions: [{ perm: "project:read" }, { perm: "project:write" }] });
     // Without a terminal nothing is read or asked.
     const pipe = fakePrompt(["y"], false);
@@ -304,7 +304,7 @@ describe("developer mode", () => {
     await approveDevPlugin(folder, sd, again);
     expect(again.shown.join("\n")).toContain(`Existing plugin data will be visible to it: ${join(sd, "plugins", "pdata", "@dev", "probe")}`);
     // So is data in the layout before #310 (the next start moves it).
-    rmSync(join(sd, "plugins", "pdata"), { recursive: true, force: true });
+    rmSync(join(sd, "plugins", "pdata"), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     mkdirSync(join(sd, "plugins", "data", "@dev", "probe"), { recursive: true });
     const legacy = fakePrompt(["y"]);
     await approveDevPlugin(folder, sd, legacy);
@@ -374,8 +374,8 @@ describe("developer mode where plugins are confined (sp8b Task 16, decision G)",
       else process.env.HOME = saved;
       if (savedProfile === undefined) delete process.env.USERPROFILE;
       else process.env.USERPROFILE = savedProfile;
-      rmSync(home, { recursive: true, force: true });
-      rmSync(data, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     });
     process.env.HOME = home;
     process.env.USERPROFILE = home;

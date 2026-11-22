@@ -231,13 +231,12 @@ export type Align = "left" | "center" | "right";
  */
 export type ArtifactRef = string;
 /**
- * What an artifact is. A closed enum: `transcript` is made in 8C; the others are reserved by
- * name for 8D–8F (they parse, and the host refuses them `ANALYZER_NOT_FOUND` until their batch).
+ * An artifact kind: a built-in's bare name (`BuiltinArtifactKind`) or a pack's `@<publisher>/<name>:<kind>`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ArtifactKind".
  */
-export type ArtifactKind = "transcript" | "scenes" | "loudness" | "audioClasses" | "beats" | "tracks" | "cropPath";
+export type ArtifactKind = string;
 /**
  * The runtime's provider class: part of the recipe, since GPU results differ (pl §8.1).
  *
@@ -1386,6 +1385,15 @@ export type Link =
       recovers?: string;
       undrops?: string[];
     };
+/**
+ * A built-in artifact kind. `transcript` is made in 8C; the others are reserved by name for
+ * 8D–8F (they parse, and the host refuses them `ANALYZER_NOT_FOUND` until their batch).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "BuiltinArtifactKind".
+ */
+export type BuiltinArtifactKind =
+  "transcript" | "scenes" | "loudness" | "audioClasses" | "beats" | "tracks" | "cropPath";
 /**
  * Why a `cancel` was sent.
  *

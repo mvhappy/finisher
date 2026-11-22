@@ -54,7 +54,12 @@ impl Backend for Planning {
             generation: None,
         })
     }
-    fn commit(&self, tx: &Tx, _generation: Option<&Value>) -> Result<CommittedTx, CoreError> {
+    fn commit(
+        &self,
+        tx: &Tx,
+        _generation: Option<&Value>,
+        _opts: &crate::backend::CommitOpts,
+    ) -> Result<CommittedTx, CoreError> {
         self.sent.borrow_mut().push(tx.clone());
         Ok(serde_json::from_value(json!({
             "rev": 2, "tx": tx, "bindings": {}, "diff": { "changes": [], "shifts": [] },
@@ -228,7 +233,12 @@ impl Backend for Canonical {
             generation: None,
         })
     }
-    fn commit(&self, tx: &Tx, _generation: Option<&Value>) -> Result<CommittedTx, CoreError> {
+    fn commit(
+        &self,
+        tx: &Tx,
+        _generation: Option<&Value>,
+        _opts: &crate::backend::CommitOpts,
+    ) -> Result<CommittedTx, CoreError> {
         let stored = fin_core::canonicalize(&Canonical::base(), tx)?;
         assert_ne!(
             stored.ops, tx.ops,
@@ -300,7 +310,12 @@ impl Backend for Racing {
             generation: None,
         })
     }
-    fn commit(&self, _tx: &Tx, _generation: Option<&Value>) -> Result<CommittedTx, CoreError> {
+    fn commit(
+        &self,
+        _tx: &Tx,
+        _generation: Option<&Value>,
+        _opts: &crate::backend::CommitOpts,
+    ) -> Result<CommittedTx, CoreError> {
         unreachable!("a committed key is never sent again")
     }
     fn tx_get(&self, _tx_id: &str) -> Result<TxLookup, CoreError> {

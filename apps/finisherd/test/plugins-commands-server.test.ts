@@ -43,7 +43,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await server.stop();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 /** Installs the probe as `id` (`source`) in the running server's store and control.db, enabled with read and write grants. */

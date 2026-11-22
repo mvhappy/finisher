@@ -21,7 +21,7 @@ import type { Audit } from "../control/audit.ts";
 import type { ControlStore } from "../control/db.ts";
 import type { RenderHooks } from "../media/render-hooks.ts";
 import type { SecretBox } from "../secrets/box.ts";
-import { LocalModelGateway, type RunningSessions } from "../secrets/gateway.ts";
+import { grantAuditRow, LocalModelGateway, type RunningSessions } from "../secrets/gateway.ts";
 import { localFrameReader } from "./builtin/tool-images.ts";
 import { FileSecretStore, type SecretStore } from "../secrets/store.ts";
 import type { ProviderAdapter } from "./adapter.ts";
@@ -324,16 +324,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const gateway = new LocalModelGateway(
       secrets,
       gatewaySessions(core.store),
-      {
-        record: (g) =>
-          d.audit.append({
-            kind: "grant",
-            principal: { kind: "agent", id: g.sessionId },
-            outcome: g.outcome === "granted" ? "ok" : "denied",
-            // The key's scope (`project` or `server`), never the key.
-            details: { projectId: g.projectId, credentialId: g.sessionId, ...(g.reason === undefined ? {} : { reason: g.reason }), ...(g.scope === undefined ? {} : { value: g.scope }) },
-          }),
-      },
+      // The key's scope (`project` or `server`) or `local`, never the key or an address.
+      { record: (g) => d.audit.append(grantAuditRow(g)) },
       core.clock,
       client,
     );
