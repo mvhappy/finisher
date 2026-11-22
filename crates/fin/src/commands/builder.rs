@@ -463,7 +463,7 @@ impl<'a> Builder<'a> {
             if let Some(expected) = opts.expect_rev.filter(|r| *r != self.base.rev) {
                 return Err(super::apply::head_moved(&tx, expected, self.base.rev));
             }
-            return self.dry_answer(&tx, pins, resolved, fonts);
+            return self.dry_answer(&tx, pins, resolved, fonts, &opts);
         }
         let generation = self.base.generation.as_ref();
         // Whether the answer is the commit this attempt just sent (so on its branch).

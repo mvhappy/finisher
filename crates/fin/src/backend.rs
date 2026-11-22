@@ -18,18 +18,13 @@ use crate::{endpoint, paths};
 
 pub const SNAPSHOT_ENV: &str = "FIN_OFFLINE_SNAPSHOT";
 
-/// A test hook's value (`FIN_OFFLINE_SNAPSHOT`, `FIN_TEST_COMMIT_GATE`): read only in builds
-/// with the `test-hooks` feature (fin's own tests), never in a release build (5A Decision 37).
-pub fn test_hook(name: &str) -> Option<std::ffi::OsString> {
-    read_hook(cfg!(feature = "test-hooks"), name)
-}
+#[path = "backend_hooks.rs"]
+mod hooks;
+use hooks::commit_gate;
+#[cfg(test)]
+use hooks::read_hook;
+pub use hooks::test_hook;
 
-fn read_hook(enabled: bool, name: &str) -> Option<std::ffi::OsString> {
-    if !enabled {
-        return None;
-    }
-    std::env::var_os(name).filter(|v| !v.is_empty())
-}
 const PROJECT_FILE: &str = "finisher.project.json";
 
 /// A project at a revision. `generation` (`{incarnation, n}`, read together with `rev`) is
@@ -93,10 +88,12 @@ pub trait Backend {
     /// The server's plan of `tx` (`tx.commit {dryRun: true}`, spec 4 §4.9.7 question 10): the
     /// commit it would make, with the ids it would mint. `None` when no server plans (offline,
     /// or one that does not announce `tx.commit.dryRun`): the caller plans locally.
+    /// `opts` as [`Backend::commit`]'s: with `expect_rev`, the plan refuses a moved head too.
     fn plan_commit(
         &self,
         _tx: &Tx,
         _generation: Option<&Value>,
+        _opts: &CommitOpts,
     ) -> Result<Option<CommittedTx>, CoreError> {
         Ok(None)
     }
@@ -266,27 +263,6 @@ fn unexpected(tag: &str, e: impl std::fmt::Display, value: &Value) -> CoreError 
     crate::error_bounds::undecodable(tag, e, value)
 }
 
-/// Test hook: `FIN_TEST_COMMIT_GATE=<file>` makes `commit` create `<file>.ready.<pid>` and wait
-/// until `<file>` exists, so a test can line up concurrent writers on the same snapshot.
-pub const COMMIT_GATE_ENV: &str = "FIN_TEST_COMMIT_GATE";
-
-fn commit_gate(gate: &Path) -> Result<(), CoreError> {
-    let ready = format!("{}.ready.{}", gate.display(), std::process::id());
-    std::fs::write(&ready, b"")
-        .map_err(|e| internal(format!("{COMMIT_GATE_ENV}: {e}"), json!({ "path": ready })))?;
-    let deadline = std::time::Instant::now() + crate::client::TIMEOUT;
-    while !gate.exists() {
-        if std::time::Instant::now() > deadline {
-            return Err(internal(
-                format!("{COMMIT_GATE_ENV} never opened"),
-                json!({ "path": gate.display().to_string() }),
-            ));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    Ok(())
-}
-
 /// The running `finisherd`, reached over its local socket. Connects on first use (so local-only
 /// paths such as `project create --dry-run` never need a server) and registers the project
 /// folder with `project.open` to learn its id.
@@ -422,9 +398,7 @@ impl Backend for Online {
         opts: &CommitOpts,
     ) -> Result<CommittedTx, CoreError> {
         let project_id = self.project_ref()?;
-        if let Some(gate) = test_hook(COMMIT_GATE_ENV) {
-            commit_gate(Path::new(&gate))?;
-        }
+        commit_gate()?;
         crate::diag::note_tx(&tx.tx_id);
         let mut payload = json!({ "projectId": project_id, "tx": tx });
         if let Some(g) = generation {
@@ -441,11 +415,16 @@ impl Backend for Online {
         &self,
         tx: &Tx,
         generation: Option<&Value>,
+        opts: &CommitOpts,
     ) -> Result<Option<CommittedTx>, CoreError> {
+        commit_gate()?;
         let project_id = self.project_ref()?;
         let mut payload = json!({ "projectId": project_id, "tx": tx, "dryRun": true });
         if let Some(g) = generation {
             payload["generation"] = g.clone();
+        }
+        if let Some(rev) = opts.expect_rev {
+            payload["expectRev"] = json!(rev);
         }
         // Sent only to a server that announces it: an older one would commit for real.
         let value = self.with_client(|c| {
