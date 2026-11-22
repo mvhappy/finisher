@@ -7,7 +7,7 @@ import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Envelope, ExportPage, InstallPlan, InstalledPlugin, Listing, PluginInfo, RefreshReport, RegistryList, RegistryStatus, ValidationReport } from "@finisher/core-types";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { type FinNodeError, Journal, Registry, testHooks, validateManifest } from "../index.js";
+import { type FinNodeError, Journal, Registry, sandboxStatus, testHooks, validateManifest } from "../index.js";
 import { waitFor } from "./fontserver.ts";
 
 const hooks = testHooks!;
@@ -122,7 +122,8 @@ describe("Registry", () => {
       await r.plan(planReq(pkg("p2", code, { "dist/plugin.mjs": "export {}" }), { update: true, installed: got })),
     ) as InstallPlan;
     expect([upd.action, upd.from, upd.risk]).toEqual(["update", "1.0.0", "high"]);
-    expect(upd.warnings?.[0]).toEqual({ code: "thirdPartyCode", details: { confined: false } });
+    // Confined where the plugin profile is enforced on this OS (its `READY` row).
+    expect(upd.warnings?.[0]).toEqual({ code: "thirdPartyCode", details: { confined: sandboxStatus().plugin.kind === "enforced" } });
     expect(upd.diff.added).toEqual([{ perm: "net", origins: ["https://api.example.org"] }]);
     expect((await rejection(r.commit(upd.planId, upd.digest))).code).toBe("THIRD_PARTY_CODE_NOT_ACCEPTED");
     await r.commit(upd.planId, upd.digest, JSON.stringify({ thirdPartyCode: true }));
