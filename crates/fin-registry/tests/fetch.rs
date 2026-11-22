@@ -193,6 +193,7 @@ fn plan_from_a_registry_target_and_staging_leftovers() {
         .unwrap();
     let ctx = ValidateCtx {
         host_api: host_api(),
+        features: fin_plugin_api::host_features(),
         platform: None,
         source: SourceClass::Registry,
         node: None,

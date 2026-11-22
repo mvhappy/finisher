@@ -246,6 +246,8 @@ pub struct EncoderSession {
     deadline: Duration,
     entry: &'static BackendEntry,
     hw: bool,
+    /// What the open encoder itself said of its hardware (`None`: nothing).
+    reported: Option<bool>,
     runner: Runner,
     rest: VecDeque<Arc<dyn EncoderBackend>>,
     notes: Vec<FallbackNote>,
@@ -273,7 +275,7 @@ impl EncoderSession {
         let deadline = cfg.hang_deadline();
         let mut notes = Vec::new();
         let mut hangs = 0;
-        let (entry, hw, runner) = open_next(
+        let (entry, (hw, reported), runner) = open_next(
             &cfg,
             deadline,
             &mut candidates,
@@ -286,6 +288,7 @@ impl EncoderSession {
             cfg,
             entry,
             hw,
+            reported,
             runner,
             rest: candidates,
             notes,
@@ -327,6 +330,12 @@ impl EncoderSession {
     /// its backend's [`EncoderBackend::hw`]. What a job records (`JobMedia.encoder.hw`).
     pub fn hw(&self) -> bool {
         self.hw
+    }
+
+    /// What the encoder now in use itself reported ([`VideoEncoder::hardware`]); `None` when it
+    /// said nothing. Qualifying a hardware encoder needs `Some(true)` (6E Task 30).
+    pub fn hw_reported(&self) -> Option<bool> {
+        self.reported
     }
 
     /// Every move from one encoder to another, in order (empty when none was needed).
@@ -494,7 +503,7 @@ impl EncoderSession {
             return Err(err);
         }
         let from = self.entry.name;
-        let (entry, hw, runner) = open_next(
+        let (entry, (hw, reported), runner) = open_next(
             &self.cfg,
             self.deadline,
             &mut self.rest,
@@ -509,7 +518,7 @@ impl EncoderSession {
         // Replacing the runner drops the hung one's channels; its thread is never joined.
         self.runner = runner;
         self.entry = entry;
-        self.hw = hw;
+        (self.hw, self.reported) = (hw, reported);
         self.frames = 0;
         self.packets = 0;
         self.finished = false;
@@ -530,6 +539,10 @@ fn hung(backend: &str, hw: bool, cfg: &EncoderConfig) -> CoreError {
     .with_fix("the job can be retried; a GPU driver update may help")
 }
 
+/// What [`open_next`] opened: its entry, its hardware (as reported, else the backend's
+/// preference) and its own report, and its runner.
+type OpenedNext = (&'static BackendEntry, (bool, Option<bool>), Runner);
+
 /// Opens the first of `candidates` that opens in time, noting each move (`after` is the
 /// encoder replaced after a hang). An open that passes the deadline counts as a hang; one
 /// the session's `cancel` interrupts is `JOB_CANCELLED`.
@@ -540,7 +553,7 @@ fn open_next(
     notes: &mut Vec<FallbackNote>,
     hangs: &mut u32,
     (after, cancel): (Option<&'static str>, Option<&AtomicBool>),
-) -> Result<(&'static BackendEntry, bool, Runner), CoreError> {
+) -> Result<OpenedNext, CoreError> {
     let mut passed: Vec<(&'static str, FallbackReason)> = after
         .map(|a| (a, FallbackReason::Hung))
         .into_iter()
@@ -557,7 +570,7 @@ fn open_next(
                         reason,
                     });
                 }
-                return Ok((c.entry(), hw.unwrap_or(c.hw()), runner));
+                return Ok((c.entry(), (hw.unwrap_or(c.hw()), hw), runner));
             }
             Start::Failed(e) => {
                 passed.push((name, FallbackReason::OpenFailed));

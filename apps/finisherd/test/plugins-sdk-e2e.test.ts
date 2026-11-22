@@ -82,12 +82,12 @@ const SETUP = [
     tx("t-assets", rev, [
       { op: "asset.add", id: "$a", path: "/media/a.mov", duration: "600", video: { width: 1920, height: 1080, rate: "30" }, audio: { sampleRate: 48000, channels: 2 }, fingerprint: "fp" },
     ]),
-  (rev: number) =>
+  (rev: number, ids: Readonly<Record<string, string>>) =>
     tx("t-clips", rev, [
-      { op: "clip.insert", id: "$v0", track: "t1", at: "0", asset: "a1", sourceIn: "0", duration: "1" },
-      { op: "clip.insert", id: "$v1", track: "t1", at: "1", asset: "a1", sourceIn: "0", duration: "1" },
-      { op: "clip.insert", id: "$v2", track: "t1", at: "2", asset: "a1", sourceIn: "0", duration: "1" },
-      { op: "clip.insert", id: "$s1", track: "t2", at: "1", asset: "a1", sourceIn: "0", duration: "1" },
+      { op: "clip.insert", id: "$v0", track: "t1", at: "0", asset: ids["$a"], sourceIn: "0", duration: "1" },
+      { op: "clip.insert", id: "$v1", track: "t1", at: "1", asset: ids["$a"], sourceIn: "0", duration: "1" },
+      { op: "clip.insert", id: "$v2", track: "t1", at: "2", asset: ids["$a"], sourceIn: "0", duration: "1" },
+      { op: "clip.insert", id: "$s1", track: "t2", at: "1", asset: ids["$a"], sourceIn: "0", duration: "1" },
       { op: "track.set", track: "t2", path: "mute", value: true },
       { op: "marker.add", id: "$m", timeline: "tl1", at: "1", duration: "2", label: "silence" },
     ]),

@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::error::{ItemError, JobError};
 use crate::msg_host::HelperKind;
+use crate::plugin_wire::HelloPlugin;
 
 /// A message from a worker or a helper to its host. Any message counts as alive.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -179,6 +180,11 @@ pub struct Hello {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub id: Option<String>,
+    /// The plugin protocol a plugin process speaks (arch D46; plugin processes only, which
+    /// the host refuses without it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "HelloPlugin")]
+    pub plugin: Option<HelloPlugin>,
 }
 
 /// `progress`. The runtime fills `job` ([`crate::worker::JobCtx::progress`]).

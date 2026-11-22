@@ -4,6 +4,7 @@
 //! fin-node (`testHooks.buildRegistry`), add it and install from it as the console, and run
 //! `fin` (a `local` principal, not a person) against it.
 
+mod minted;
 mod support;
 
 use std::ffi::OsString;
@@ -52,7 +53,8 @@ fn style_from_pack_copies_into_project() {
         "--set",
         "maxLines=3",
     ]));
-    assert_eq!(added["bindings"]["$style"], "st1", "{added}");
+    let st1 = minted::Tag::find(&added, "st").id("st1");
+    assert_eq!(added["bindings"]["$style"], st1, "{added}");
     let step = &added["resolved"];
     // `name` is the pack's name for the style (its contribution), not the style's own `name`.
     assert_eq!(

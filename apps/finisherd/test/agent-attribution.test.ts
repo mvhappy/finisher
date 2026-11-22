@@ -410,7 +410,8 @@ async function claudeServer(script: Record<string, unknown>, status: () => Sandb
   copyFileSync(FAKE, binary);
   writeFileSync(join(dir, "script.json"), JSON.stringify(script));
   writeFileSync(join(dir, "fake-claude.json"), JSON.stringify({ script: "script.json", observed: "@config/observed.json", version: VERSION }));
-  writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: true, path: binary }, finPath: FIN } }));
+  // Manual mode (7D Task 20): each Bash call is a card a person allows, which these cases answer.
+  writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: true, path: binary, autoMode: false }, finPath: FIN } }));
   signInClaude(serverData);
   server = new AgentServer(serverData, { timers: false });
   await server.start();
@@ -488,20 +489,28 @@ describe("over fake-claude", () => {
   withFake("the CLI's run_in_background is refused before any prompt: no card, no window, nothing runs", async () => {
     const r = await claudeServer(bashTurn({ command: `${q(FIN)} bin add --name never`, run_in_background: true }));
     const s = await start(r);
-    expect((await settle(s.id)).status).toBe("idle");
+    await settle(s.id);
+    // The rejection carries no `non_execution_kind`, and the flag is the model's: in manual mode
+    // the backstop takes the call as run without an allow and stops the instance (review of 7D
+    // Task 20; agent-claude-auto).
+    const killed = nodes(s.id).filter((n) => n.kind === "notice" && Object.hasOwn(n.payload as object, "unapprovedTool"));
+    expect(killed).toHaveLength(1);
     expect(store().approvals(s.id)).toEqual([]);
     expect(results(s.id)).toEqual([expect.objectContaining({ ok: false })]);
     await new Promise((res) => setTimeout(res, 500));
     expect(store().txsOfSession(s.id)).toEqual([]);
   }, 60_000);
 
-  withFake("enforced (launcher): a policy allow opens the window too", async () => {
+  withFake("enforced (launcher): an allowed call opens the window too", async () => {
+    // 7D Task 20 (AM-2): no policy allow is left for Claude Code; under the launcher a person's
+    // card (`harness.ask`, not the unconfined shell's) is what allows the call.
     if (!enforced()) return;
     const real = sandboxStatus();
     const r = await claudeServer(bashTurn({ command: `${q(FIN)} bin add --name policy` }), () => real);
     const s = await start(r);
+    await allowCards(r, s.id, 1);
     expect((await settle(s.id)).status).toBe("idle");
-    expect(store().approvals(s.id)).toEqual([]);
+    expect(store().approvals(s.id).map((a) => (a.subject as { rule?: string }).rule)).toEqual(["harness.ask"]);
     const [call] = callIds(s.id);
     expect(store().txsOfSession(s.id)).toEqual([expect.objectContaining({ callId: call, attribution: "inferred" })]);
   }, 60_000);

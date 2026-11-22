@@ -60,7 +60,7 @@ fn asset() -> Op {
     .into()
 }
 
-fn insert(id: &str, at: i64) -> Op {
+fn insert(id: &str, at: i64, asset: &str) -> Op {
     fin_core::ItemInsert {
         id: id.into(),
         track: "t1".into(),
@@ -68,7 +68,7 @@ fn insert(id: &str, at: i64) -> Op {
         duration: secs(2),
         mode: fin_core::InsertMode::Ripple,
         body: fin_core::ItemBody::Clip {
-            asset: "a1".into(),
+            asset: asset.into(),
             source_in: secs(0),
             speed: fin_core::Rational::from_int(1),
         },
@@ -91,12 +91,13 @@ fn rows(conn: &Connection) -> Vec<(i64, Vec<u8>, String, Option<String>)> {
         .collect()
 }
 
-fn store_with_three(e: &Env) -> Store {
+/// The store and the id its asset was bound to.
+fn store_with_three(e: &Env) -> (Store, String) {
     let mut s = Store::create(&e.data, &e.dir, "Demo", secs(30), None).unwrap();
-    s.commit(tx("tx-1", 0, vec![asset()])).unwrap();
-    s.commit(tx("tx-2", 1, vec![insert("$c", 0)])).unwrap();
-    s.commit(tx("tx-3", 2, vec![insert("$d", 2)])).unwrap();
-    s
+    let a = s.commit(tx("tx-1", 0, vec![asset()])).unwrap().bindings["$a"].clone();
+    s.commit(tx("tx-2", 1, vec![insert("$c", 0, &a)])).unwrap();
+    s.commit(tx("tx-3", 2, vec![insert("$d", 2, &a)])).unwrap();
+    (s, a)
 }
 
 /// Rewrites row `seq`'s record with `edit`, keeping `tx_hash` consistent with the new bytes.
@@ -119,7 +120,7 @@ fn rewrite(conn: &Connection, seq: i64, edit: impl FnOnce(&mut Record)) {
 #[test]
 fn commit_chains_hashes() {
     let e = env();
-    let s = store_with_three(&e);
+    let (s, _) = store_with_three(&e);
     let conn = Connection::open(s.db_path()).unwrap();
     let rows = rows(&conn);
     assert_eq!(rows.len(), 3);
@@ -140,15 +141,15 @@ fn commit_chains_hashes() {
 #[test]
 fn idempotent_commit_returns_same_record() {
     let e = env();
-    let mut s = store_with_three(&e);
-    let again = s.commit(tx("tx-2", 0, vec![insert("$c", 0)])).unwrap();
+    let (mut s, a) = store_with_three(&e);
+    let again = s.commit(tx("tx-2", 0, vec![insert("$c", 0, &a)])).unwrap();
     assert_eq!(again.rev, 2);
     assert_eq!(s.head(MAIN), 3);
     let conn = Connection::open(s.db_path()).unwrap();
     let rows = rows(&conn);
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[1].0, 2);
-    let again2 = s.commit(tx("tx-2", 0, vec![insert("$c", 0)])).unwrap();
+    let again2 = s.commit(tx("tx-2", 0, vec![insert("$c", 0, &a)])).unwrap();
     assert_eq!(again2, again);
     assert_eq!(hash_of(&rows[1].1), rows[1].2);
 }
@@ -156,7 +157,7 @@ fn idempotent_commit_returns_same_record() {
 #[test]
 fn reopen_survives_policy_tightening() {
     let e = env();
-    let s = store_with_three(&e);
+    let (s, _) = store_with_three(&e);
     let db = s.db_path().to_path_buf();
     drop(s);
     let conn = Connection::open(&db).unwrap();
@@ -186,7 +187,7 @@ fn reopen_survives_policy_tightening() {
 #[test]
 fn reopen_reports_structural_damage() {
     let e = env();
-    let s = store_with_three(&e);
+    let (s, _) = store_with_three(&e);
     let db = s.db_path().to_path_buf();
     drop(s);
     let conn = Connection::open(&db).unwrap();
@@ -211,7 +212,7 @@ fn reopen_reports_structural_damage() {
 #[test]
 fn reopen_rejects_a_record_copied_into_another_row() {
     let e = env();
-    let s = store_with_three(&e);
+    let (s, _) = store_with_three(&e);
     let db = s.db_path().to_path_buf();
     drop(s);
     let conn = Connection::open(&db).unwrap();
@@ -239,8 +240,8 @@ fn reopen_rejects_a_record_copied_into_another_row() {
 #[test]
 fn retry_refused_by_normalize_is_answered_from_the_log() {
     let e = env();
-    let mut s = store_with_three(&e);
-    let mut retry = tx("tx-2", 0, vec![insert("$c", 0)]);
+    let (mut s, a) = store_with_three(&e);
+    let mut retry = tx("tx-2", 0, vec![insert("$c", 0, &a)]);
     retry.schema_version = 1;
     let again = s.commit(retry.clone()).unwrap();
     assert_eq!((again.rev, s.head(MAIN)), (2, 3));

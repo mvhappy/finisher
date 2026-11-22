@@ -53,7 +53,7 @@ function registry(spec: object = { packages: ["@acme/pack@1.0.0"] }): Built {
 function service() {
   const native = Registry.open(serverData);
   const tables = new PluginTables(control);
-  return { native, tables, plugins: makePlugins(native, tables, () => now) };
+  return { native, tables, plugins: makePlugins(serverData, native, tables, () => now) };
 }
 
 const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);

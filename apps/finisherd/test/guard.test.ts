@@ -35,7 +35,7 @@ const author = "agent:a1";
 
 test("rename_between_resolve_and_write_is_caught", async () => {
   const projectId = (await run(r.create(join(tmp, "p"), "Demo", "30"))).projectId;
-  await run(r.commit(projectId, tx("t-asset", 0, [addAsset()])));
+  const asset = (await run(r.commit(projectId, tx("t-asset", 0, [addAsset()])))).bindings.$a!;
   const make = async (txId: string, name: string) =>
     ((await run(r.history(projectId, "branchCreate", { projectId, txId, author, name, from: "main" }))) as BranchCreated).branch.id;
   const x = await make("b-x", "x");
@@ -47,13 +47,13 @@ test("rename_between_resolve_and_write_is_caught", async () => {
   await run(r.history(projectId, "branchSet", { projectId, txId: "s-1", author, branch: y, name: "old-y" }));
   await run(r.history(projectId, "branchSet", { projectId, txId: "s-2", author, branch: x, name: "y" }));
   const before = await run(r.snapshot(projectId, x));
-  const commit = { ...tx("t-sneak", before.rev, [insert(0, 5)]), branch: "y" };
+  const commit = { ...tx("t-sneak", before.rev, [insert(0, 5, asset)]), branch: "y" };
   const refused = await failure(r.commit(projectId, commit, undefined, meta(guard)));
   expect(refused).toMatchObject({ code: "BRANCH_NOT_ALLOWED", details: { branch: x } });
   expect((await run(r.snapshot(projectId, x))).rev).toBe(before.rev);
   expect(await run(r.txGet(projectId, "t-sneak"))).toBeNull();
   // The branch the guard is about still takes the write, by its new name.
-  const ok = await run(r.commit(projectId, { ...tx("t-ok", (await run(r.snapshot(projectId, y))).rev, [insert(0, 5)]), branch: "old-y" }, undefined, meta(guard)));
+  const ok = await run(r.commit(projectId, { ...tx("t-ok", (await run(r.snapshot(projectId, y))).rev, [insert(0, 5, asset)]), branch: "old-y" }, undefined, meta(guard)));
   expect(JSON.stringify(ok)).toContain('"t-ok"');
   expect(await run(r.txGet(projectId, "t-ok"))).not.toBeNull();
 });

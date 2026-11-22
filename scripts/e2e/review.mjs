@@ -8,6 +8,7 @@ import { entriesIn, filesIn } from "./agent-lib.mjs";
 import { writeCredentialFile } from "./auth-lib.mjs";
 import { writeFixture } from "./fixture.mjs";
 import { clipsOf } from "./history-lib.mjs";
+import { addedIds } from "./ids.mjs";
 import { assertEqual, connectWs, consoleRpc, errorCode, fin, finRaw, live, log, removeTmp, scenarioTmp, socketCall, startServer, stopServer, waitFor } from "./lib.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
@@ -65,7 +66,8 @@ export async function run() {
     const created = fin(sd, tmp, ["project", "create", project, "--name", "Review"]);
     const projectId = created.project.projectId;
     await writeFixture(join(project, "clip.mp4"));
-    local(["asset", "add", "clip.mp4"]);
+    // Ids carry the device tag (spec 4 §4.9.1): the asset's id is read from its add.
+    const [asset] = addedIds(local(["asset", "add", "clip.mp4"]), "asset");
     const mint = async (label, opts) => {
       const minted = await consoleRpc(server, "auth.credential.mint", { kind: "agent", label, ...opts });
       return { id: minted.credential.id, file: minted.file, path: writeCredentialFile(join(tmp, `${label}.cred`), minted.file) };
@@ -73,13 +75,13 @@ export async function run() {
     const agent = await mint("rev-agent", { branches: ["own"] });
     const wide = await mint("rev-wide", {});
     const insert = (cred, branch, dur = "1s") =>
-      agentOk(cred, ["--branch", branch, "clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", "a1", "--dur", dur]);
+      agentOk(cred, ["--branch", branch, "clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", asset, "--dur", dur]);
 
     step(2, "the agent makes a branch with four edits; main is protected; it asks for a review");
     const work = agentOk(agent, ["branch", "new", "work"]).branch;
     const edits = [1, 2, 3, 4].map((n) => insert(agent, "work", `${n}s`).txId);
-    refused(as(agent, ["--branch", "main", "clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", "a1", "--dur", "1s"]), 7, "BRANCH_NOT_ALLOWED", "an own-branch credential on main");
-    refused(as(wide, ["--branch", "main", "clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", "a1", "--dur", "1s"]), 7, "BRANCH_PROTECTED", "a wide credential on protected main");
+    refused(as(agent, ["--branch", "main", "clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", asset, "--dur", "1s"]), 7, "BRANCH_NOT_ALLOWED", "an own-branch credential on main");
+    refused(as(wide, ["--branch", "main", "clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", asset, "--dur", "1s"]), 7, "BRANCH_PROTECTED", "a wide credential on protected main");
     const summary1 = "SECRET-SUMMARY-1";
     const requested = agentOk(agent, ["review", "request", "--branch", "work", "--title", "Four edits", "--summary", summary1]);
     const itemId = requested.item.id;

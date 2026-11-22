@@ -15,9 +15,12 @@
 //! without unprivileged user namespaces. `FIN_REQUIRE_LANDLOCK=1` turns a missing Landlock
 //! into a failure, `FIN_REQUIRE_NAMESPACES=1` a missing namespace.
 //!
-//! On Windows every case is skipped (plan 7C Decision 27: the suites prove the configuration,
-//! `container_windows.rs`; escape attempts are left to a person). The hooks for a Windows
-//! backend are [`Backend::Windows`] and the `windows` names in the case files' `os` lists.
+//! On Windows every case is skipped (plan 7C Decision 27): the case files are the `agent`
+//! profile's, whose Windows cases were dropped (the owner's decision Q-W of 2026-11-18: the
+//! agent CLIs run outside Finisher's AppContainer there); `container_windows.rs` proves the
+//! containers' configuration and `escape_windows.rs` makes the plugin, worker and hook escape
+//! attempts. The hooks for a Windows backend are [`Backend::Windows`] and the `windows` names
+//! in the case files' `os` lists.
 //!
 //! `FIN_ESCAPE_REPORT=<dir>` writes `<dir>/<case file>.json`, one record per case and profile,
 //! which `scripts/sandbox-suite.mjs` turns into its table.
@@ -134,8 +137,8 @@ fn backend() -> Backend {
     #[cfg(windows)]
     {
         Backend::Skip(
-            "Windows escape attempts are left to a person (plan 7C Decision 27); \
-             tests/container_windows.rs proves the configuration"
+            "the agent profile's Windows cases were dropped (plan 7C Decision 27, Q-W); \
+             tests/escape_windows.rs makes the plugin, worker and hook escape attempts"
                 .into(),
         )
     }
@@ -285,6 +288,12 @@ mod unix {
         v
     }
 
+    fn plugin_system() -> Vec<PathBuf> {
+        let mut v = fin_sandbox::data::plugin_system_resolved(os());
+        v.push(std::fs::canonicalize(PROBE).unwrap());
+        v
+    }
+
     fn agent(t: &Tree, harness: Harness, cli: bool) -> LaunchRequest {
         let home: &[&str] = match (cli, harness) {
             (false, _) => &[],
@@ -340,7 +349,8 @@ mod unix {
             runtime: vec![],
             // The system roots, as `escape_macos.rs` gives them (Seatbelt reads them for the
             // already running probe; Landlock does not need them).
-            system: toolchains(),
+            // The profile's own list (plan 7C Task 16: controls use the production shape).
+            system: plugin_system(),
             onnx_runtime: None,
             models: vec![],
             call_dir: t.p("data/jobs/p1"),

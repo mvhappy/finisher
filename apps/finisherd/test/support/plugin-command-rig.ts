@@ -39,7 +39,8 @@ export interface CommandRigOptions {
   /** The granted permissions (as the console would record them). */
   readonly grants: ReadonlyArray<object>;
   /** Transactions committed to the new project before the test (`tx(...)` shapes). */
-  readonly setup: ReadonlyArray<(rev: number) => Record<string, unknown>>;
+  /** Each gets the bindings of the earlier ones (`$a` → `a1_<tag>`: minted ids carry a device tag). */
+  readonly setup: ReadonlyArray<(rev: number, ids: Readonly<Record<string, string>>) => Record<string, unknown>>;
   readonly egressHooks?: EgressTestHooks;
   /**
    * The branch ids the project's review policy protects (5E). Default none, so a credential's
@@ -57,6 +58,8 @@ export interface CommandRig {
   readonly tables: PluginTables;
   readonly projects: ProjectRegistryShape;
   readonly projectId: string;
+  /** The setup commits' bindings by placeholder (`$a` → the asset's whole id). */
+  readonly ids: Readonly<Record<string, string>>;
   readonly runs: CommandRunEvent[];
   /** Binds `p` to the rig's connection (the live invoker the chain reads). */
   as(p: Principal): void;
@@ -108,7 +111,8 @@ export async function commandRig(opts: CommandRigOptions): Promise<CommandRig> {
   tables.setGrants(opts.id, version, opts.grants.map((g) => JSON.stringify(g)), "console:console", 0);
 
   const { projectId } = await Effect.runPromise(projects.create(join(serverData, "p"), "Commands", "30"));
-  for (const [rev, make] of opts.setup.entries()) await Effect.runPromise(projects.commit(projectId, make(rev)));
+  const ids: Record<string, string> = {};
+  for (const [rev, make] of opts.setup.entries()) Object.assign(ids, ((await Effect.runPromise(projects.commit(projectId, make(rev, ids)))) as CommittedTx).bindings);
 
   // The chain over the real `tx.commit` (as `handlers.ts` serves it) and the command handlers.
   const connections = new Connections("socket", () => "/sd/run/fin.sock");
@@ -149,6 +153,7 @@ export async function commandRig(opts: CommandRigOptions): Promise<CommandRig> {
     tables,
     projects,
     projectId,
+    ids,
     runs,
     as(p) {
       liveInvoker = p;

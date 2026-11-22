@@ -250,7 +250,7 @@ fn broken_plugin_fails_with_its_findings() {
                 x.check,
                 x.code.as_str(),
                 x.details
-                    .get("availableFrom")
+                    .get("feature")
                     .or(x.details.get("reason"))
                     .cloned(),
             )
@@ -259,7 +259,7 @@ fn broken_plugin_fails_with_its_findings() {
     assert_eq!(
         odd,
         [
-            ("protocol", "INVALID_REQUEST", Some(json!("8C"))),
+            ("protocol", "INVALID_REQUEST", Some(json!("call:media.pcm"))),
             ("protocol", "INVALID_REQUEST", Some(json!("unknownMethod"))),
             ("protocol", "PLUGIN_PROTOCOL", None),
         ],
@@ -337,6 +337,45 @@ fn hooked(profile: Profile) -> Report {
         ..Options::new(dir)
     };
     fin_plugin_test::run(&opts).unwrap_or_else(|e| panic!("{e}: {}", json!(e.details)))
+}
+
+/// A plugin whose `hello` names no plugin protocol (a pre-release build) is refused, as the
+/// job host refuses it (arch D46, #312): the `hooked` fixture with its `plugin` field cut.
+#[test]
+fn prerelease_hello_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hooked");
+    for e in std::fs::read_dir(&src).unwrap() {
+        let e = e.unwrap();
+        if e.file_type().unwrap().is_file() {
+            std::fs::copy(e.path(), tmp.path().join(e.file_name())).unwrap();
+        }
+    }
+    let main = tmp.path().join("main.mjs");
+    let text = std::fs::read_to_string(&main).unwrap();
+    let cut = text.replace(r#"plugin: { protocol: "1.0" }, "#, "");
+    assert_ne!(cut, text, "the fixture's hello names its protocol");
+    std::fs::write(&main, cut).unwrap();
+    for e in std::fs::read_dir(src.join("messages"))
+        .into_iter()
+        .flatten()
+    {
+        let e = e.unwrap();
+        std::fs::create_dir_all(tmp.path().join("messages")).unwrap();
+        std::fs::copy(e.path(), tmp.path().join("messages").join(e.file_name())).unwrap();
+    }
+    let opts = Options {
+        profile: Profile::Command,
+        node: node(),
+        ..Options::new(tmp.path().to_path_buf())
+    };
+    let r = fin_plugin_test::run(&opts).unwrap_or_else(|e| panic!("{e}: {}", json!(e.details)));
+    assert!(!r.ok);
+    let shown = serde_json::to_string(&r.findings).unwrap();
+    assert!(
+        shown.contains("PLUGIN_PROTOCOL") && shown.contains("prerelease"),
+        "{shown}"
+    );
 }
 
 #[test]
@@ -447,4 +486,29 @@ fn hook_profile_runs_each_declared_handler() {
             ("audit", "reply")
         ]
     );
+}
+
+#[test]
+fn the_fake_host_announces_what_it_serves() {
+    // Arch D39 (#300): the host table less the 8C methods this harness does not serve yet, as
+    // the real host's `contextOf` does.
+    let f: Vec<String> = fin_plugin_test::calls::announced_features()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let mut sorted = f.clone();
+    sorted.sort();
+    assert_eq!(f, sorted);
+    for id in [
+        "kind:commands",
+        "kind:hooks",
+        "call:log",
+        "call:project.snapshot",
+        "model:asset.update",
+    ] {
+        assert!(f.iter().any(|x| x == id), "{id}: {f:?}");
+    }
+    for id in ["call:media.pcm", "call:job.submit", "call:media.frames"] {
+        assert!(!f.iter().any(|x| x == id), "{id}: {f:?}");
+    }
 }

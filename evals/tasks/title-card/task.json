@@ -35,7 +35,7 @@
       "--at",
       "0",
       "--asset",
-      "a1",
+      "a1_<tag>",
       "--dur",
       "10s"
     ]
@@ -82,11 +82,11 @@
       "graphic",
       "insert",
       "--track",
-      "t3",
+      "t3_<tag>",
       "--at",
       "0",
       "--template",
-      "a2",
+      "a2_<tag>",
       "--dur",
       "3s",
       "--slot",

@@ -23,8 +23,10 @@ mod support;
 
 use fin_media::export::choose::{self, CapsView, Os};
 use fin_media::export::template::find;
+#[cfg(windows)]
 use fin_media::jobs::{MediaCapabilities, WorkerInfo, WorkerSandbox};
 
+#[cfg(windows)]
 fn answer(r: &fin_codecs::probe::Report) -> MediaCapabilities {
     MediaCapabilities {
         codecs: r.codecs.clone(),
@@ -39,6 +41,7 @@ fn answer(r: &fin_codecs::probe::Report) -> MediaCapabilities {
             render_version: fin_media::RENDER_VERSION,
             sandbox: WorkerSandbox::None,
             shader_digest: None,
+            quality_check: None,
         },
     }
 }
@@ -91,14 +94,15 @@ fn n_edition_refused_with_feature_pack_fix() {
     );
 }
 
-/// The machine's own answer exports the social template through VideoToolbox (class `os`,
-/// hardware: the job takes the `hwenc` pool) and AudioToolbox, and lists no second H.264
+/// The machine's own answer, once VideoToolbox's hardware encoder passed this machine's
+/// export check (OD4, 6E Task 31), exports the social template through VideoToolbox (class
+/// `os`, hardware: the job takes the `hwenc` pool) and AudioToolbox, and lists no second H.264
 /// candidate (so a VideoToolbox hang has none to fall back to: `vt_hang_falls_back_none_left`).
 #[cfg(target_os = "macos")]
 #[test]
 fn social_chooses_videotoolbox_and_audiotoolbox() {
     use fin_media::backend::VendorClass;
-    let caps = answer(&fin_codecs::probe::capabilities());
+    let caps = render_support::answer(fin_media::VideoCodec::H264, true);
     let social = find("social-9x16-1080p").unwrap();
     let e = match choose::encoders(social, &CapsView::V2(&caps), Os::MacOs) {
         Ok(e) => e,
@@ -118,7 +122,44 @@ fn social_chooses_videotoolbox_and_audiotoolbox() {
         .map(|c| (c.backend.as_str(), c.class, c.hw))
         .collect();
     assert_eq!(video, [("videotoolbox", VendorClass::Os, true)]);
+    assert!(
+        e.video.candidates[0].qualified.is_some(),
+        "the passed check"
+    );
     assert_eq!(e.audio.candidates[0].backend, "audiotoolbox");
+}
+
+/// Before VideoToolbox's hardware encoder passed this machine's check (OD4), the social
+/// template is refused with `notQualified` and the requalify fix; the worker plan would hold
+/// nothing for it. A machine whose VideoToolbox session is software (`hw: false`, a VM) needs no
+/// check, so the row does not apply there.
+#[cfg(target_os = "macos")]
+#[test]
+fn unqualified_videotoolbox_refused_not_qualified() {
+    let caps = render_support::answer(fin_media::VideoCodec::H264, false);
+    let vt = (caps.encoders.iter())
+        .find(|e| e.backend == "videotoolbox" && e.codec == fin_media::VideoCodec::H264);
+    let Some(vt) = vt.filter(|e| e.hw) else {
+        assert!(
+            std::env::var("FIN_REQUIRE_PLATFORM_CODECS").as_deref() != Ok("1"),
+            "FIN_REQUIRE_PLATFORM_CODECS=1 but VideoToolbox encodes no H.264 on hardware here"
+        );
+        eprintln!("notice: no hardware VideoToolbox H.264 encoder here; skipped");
+        return;
+    };
+    assert!(vt.export_quality.is_none());
+    let social = find("social-9x16-1080p").unwrap();
+    let e = choose::encoders(social, &CapsView::V2(&caps), Os::MacOs).unwrap_err();
+    assert_eq!(e.code, "EXPORT_TEMPLATE_UNSUPPORTED", "{e:?}");
+    let missing = e.details["missing"].as_array().unwrap();
+    let h264 = (missing.iter())
+        .find(|m| m["codec"] == "h264")
+        .expect("H.264");
+    assert_eq!(h264["reason"], "notQualified", "{e:?}");
+    assert!(
+        (e.fix.as_deref().unwrap_or("")).contains("fin media caps --requalify"),
+        "{e:?}"
+    );
 }
 
 /// An iPhone's portrait HEVC HLG clip (Dolby Vision 8.4, rotation 90; spec §13.3's real-footage
@@ -133,7 +174,7 @@ fn social_export_from_portrait_iphone_fixture() {
     use fin_container::{Demuxer, Limits};
     use fin_media::jobs::ToneMapped;
     use fin_media::{ColourTags, Size, Transfer, VideoCodec};
-    use render_support::{Media, clip, each_frame, params, project, q, range, render};
+    use render_support::{Media, clip, each_frame, params, project, q, qualified, range, render};
 
     let Some(dir) = std::env::var_os("FIN_MEDIA_FIXTURES") else {
         assert!(
@@ -181,7 +222,8 @@ fn social_export_from_portrait_iphone_fixture() {
             clip("$c", "t1", q("0"), secs, "$v", q("0")),
         ],
     );
-    let params = params(&p, "social-9x16-1080p", q("0"), secs);
+    // VideoToolbox's hardware encoder exports once it passed this machine's check (OD4).
+    let params = qualified(params(&p, "social-9x16-1080p", q("0"), secs));
     let (job, report) = render(&p, &params);
     assert_eq!(
         (report.video.codec, report.video.encoder.as_str()),

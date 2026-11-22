@@ -17,7 +17,7 @@ import { sessionAuthor } from "../src/agent/reach.ts";
 import type { ToolCall, ToolOutcome } from "../src/agent/runtime-deps.ts";
 import { controlDbPath } from "../src/control/db.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
-import { addAsset, commit, confirmed, type Exit, insert, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, confirmed, type Exit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
 let tmp: string;
 let serverData: string;
@@ -74,13 +74,15 @@ afterEach(async () => {
 let n = 0;
 const id = () => `01T${String(++n).padStart(23, "0")}`;
 
+/** The asset the test project got, as minted (ids carry the device tag). */
+let asset = "";
 /** A server whose fake opens `scripts` in order (the last repeats), and a project with an asset on `main`. */
 async function boot(scripts: readonly FakeScript[], more: { afterChildOpened?: (childId: string) => Promise<void> } = {}) {
   server = new AgentServer(serverData, { timers: false, fakeScripts: scripts, fakeTools, ...more });
   await server.start();
   const local = await server.local();
   const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
-  ok(await commit(local, projectId, tx(id(), 0, [addAsset()])));
+  asset = minted(await commit(local, projectId, tx(id(), 0, [addAsset()])));
   return { local, projectId };
 }
 
@@ -123,10 +125,10 @@ const branchOf = async (c: NdjsonClient, projectId: string, branch: string) => (
 /** A commit on `branch` as `c`; its txId. */
 async function edit(c: NdjsonClient, projectId: string, branch: string, at = 0): Promise<string> {
   const txId = id();
-  ok(await commit(c, projectId, { ...tx(txId, 1, [insert(at)]), branch }));
+  ok(await commit(c, projectId, { ...tx(txId, 1, [insert(at, 1, asset)]), branch }));
   return txId;
 }
-const write = (c: NdjsonClient, projectId: string, branch: string, at = 0) => commit(c, projectId, { ...tx(id(), 1, [insert(at)]), branch });
+const write = (c: NdjsonClient, projectId: string, branch: string, at = 0) => commit(c, projectId, { ...tx(id(), 1, [insert(at, 1, asset)]), branch });
 const details = (e: Exit) => (e.ok ? undefined : (e.error.details as Record<string, unknown>));
 const authorOf = async (c: NdjsonClient, projectId: string, txId: string) => ok<{ tx: { author: string } }>(await c.call("tx.get", { projectId, txId })).tx.author;
 

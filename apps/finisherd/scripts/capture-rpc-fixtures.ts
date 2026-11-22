@@ -5,7 +5,10 @@
 // byte-for-byte the server's output except for two normalizations that keep the fixtures
 // stable across runs: the temp directory becomes `/fixture`, the project id
 // `01fixtureproject0000000000` and the database's incarnation `01fixtureincarnation000000`
-// (same 26-char shape). Since protocol 2 every write and subscription carries a generation.
+// (same 26-char shape), and the project's device tag (spec 4 §4.9.1: every minted id is
+// `<prefix><n>_<tag>`, the tag random per project and server) `fxtg`, which `rpc_contract.rs`
+// replaces with its own project's tag. Since protocol 2 every write and subscription carries a
+// generation.
 // The console's confirmed scenarios (5A Decision 30) record only the confirmed call, after a
 // `console.challenge` that is left out; its code becomes `0FIXTURECHALLENGE0`, which
 // `rpc_contract.rs` replaces with a code of its own connection.
@@ -17,7 +20,6 @@ import {
   addAsset,
   connectProved,
   generationOf,
-  insert,
   NdjsonClient,
   ok,
   type RunningServer,
@@ -32,18 +34,40 @@ const OUT = fileURLToPath(new URL("../../../crates/fin/tests/fixtures/rpc/", imp
 const FIXTURE_PROJECT_ID = "01fixtureproject0000000000";
 const FIXTURE_INCARNATION = "01fixtureincarnation000000";
 const FIXTURE_CHALLENGE = "0FIXTURECHALLENGE0";
+const FIXTURE_TAG = "fxtg";
 
 const tmp = mkdtempSync(join(tmpdir(), "finisherd-fixtures-"));
 let server: RunningServer | undefined;
 let projectId = "";
 let incarnation = "";
 let challenge = "";
+/** The project's device tag, learned from the first id the server mints. */
+let tag = "";
+
+/** `base` (`c1`, `br1`) under the project's device tag. */
+const id = (base: string): string => {
+  if (!tag) throw new Error(`no device tag yet for ${base}`);
+  return `${base}_${tag}`;
+};
+
+/** A clip of asset a1 on t1: `ndjson-client`'s `insert`, with a1's tagged id. */
+const insert = (at: number, duration = 1): Record<string, unknown> => ({
+  op: "clip.insert",
+  id: "$c",
+  track: "t1",
+  at: String(at),
+  asset: id("a1"),
+  sourceIn: "0",
+  duration: String(duration),
+});
 
 function normalize(line: string): string {
   let out = line.split(JSON.stringify(tmp).slice(1, -1)).join("/fixture");
   if (projectId) out = out.split(projectId).join(FIXTURE_PROJECT_ID);
   if (incarnation) out = out.split(incarnation).join(FIXTURE_INCARNATION);
   if (challenge) out = out.split(`"challenge":"${challenge}"`).join(`"challenge":"${FIXTURE_CHALLENGE}"`);
+  // A minted id (`c1_<tag>`) and the tag as a whole string; never inside other words.
+  if (tag) out = out.split(`_${tag}`).join(`_${FIXTURE_TAG}`).split(`"${tag}"`).join(`"${FIXTURE_TAG}"`);
   return out;
 }
 
@@ -112,16 +136,23 @@ try {
   await reader.close();
 
   await scenario("tx-commit", async (c) => {
-    ok(await c.call("tx.commit", { projectId, tx: tx("tx-1", 0, [addAsset()]), generation }));
+    const committed = ok<{ bindings: Record<string, string> }>(
+      await c.call("tx.commit", { projectId, tx: tx("tx-1", 0, [addAsset()]), generation }),
+    );
+    const a1 = committed.bindings.$a ?? "";
+    const m = /^a1_([0-9a-hjkmnp-tv-z]{4})$/.exec(a1);
+    if (!m) throw new Error(`expected a tagged a1, got ${JSON.stringify(committed)}`);
+    tag = m[1]!;
+    // The transcript is written after this returns, so its answer is normalized too.
   });
 
   const setup = await connectProved(server);
   ok(await setup.call("tx.commit", { projectId, tx: tx("tx-2", 1, [insert(0, 5)]), generation }));
-  ok(await setup.call("tx.commit", { projectId, tx: tx("tx-3", 2, [{ op: "clip.delete", clip: "c1" }]), generation }));
+  ok(await setup.call("tx.commit", { projectId, tx: tx("tx-3", 2, [{ op: "clip.delete", clip: id("c1") }]), generation }));
   await setup.close();
 
   await scenario("conflict", async (c) => {
-    const exit = await c.call("tx.commit", { projectId, tx: tx("tx-late", 2, [{ op: "clip.delete", clip: "c1" }]), generation });
+    const exit = await c.call("tx.commit", { projectId, tx: tx("tx-late", 2, [{ op: "clip.delete", clip: id("c1") }]), generation });
     if (exit.ok || exit.error.code !== "CONFLICT") throw new Error(`expected CONFLICT, got ${JSON.stringify(exit)}`);
   });
 
@@ -232,16 +263,16 @@ try {
   await rpc("tx.commit", { tx: tx("fx-m0", 4, [clip(0)]) }); // c2, main rev 5
   await unary("branch-create", "branch.create", { txId: "fx-b1", ...who, name: "feature", from: "main" }); // br1 forks at 5; main rev 6
   await unary("branch-list", "branch.list", { all: true });
-  await rpc("tx.commit", onBranch("fx-e1", "br1", 5, [{ op: "clip.delete", clip: "c2" }])); // br1 rev 6
-  await rpc("tx.commit", onBranch("fx-e2", "br1", 6, [clip(20)])); // br1 rev 7
-  await rpc("tx.commit", { tx: tx("fx-m1", 6, [{ op: "clip.delete", clip: "c2" }]) }); // main rev 7
+  await rpc("tx.commit", onBranch("fx-e1", id("br1"), 5, [{ op: "clip.delete", clip: id("c2") }])); // br1 rev 6
+  await rpc("tx.commit", onBranch("fx-e2", id("br1"), 6, [clip(20)])); // br1 rev 7
+  await rpc("tx.commit", { tx: tx("fx-m1", 6, [{ op: "clip.delete", clip: id("c2") }]) }); // main rev 7
   await unary("history-merge-conflict", "history.merge", { txId: "fx-mg0", ...who, from: "feature", into: "main" }, "CONFLICT");
   await unary("history-merge", "history.merge", { txId: "fx-mg1", ...who, from: "feature", into: "main", skipConflicting: true }); // main rev 8
   await unary("history-undo", "history.undo", { txId: "fx-u1", ...who, branch: "main" }); // rev 9
   await unary("history-redo", "history.redo", { txId: "fx-r1", ...who, branch: "main" }); // rev 10
   await unary("history-checkpoint", "history.checkpoint", { txId: "fx-c1", ...who, branch: "main", name: "v1" }); // rev 11
   await rpc("branch.create", { txId: "fx-b2", ...who, name: "other", from: "main" }); // br2 forks at 11; main rev 12
-  await rpc("tx.commit", onBranch("fx-p1", "br2", 11, [clip(40)])); // br2 rev 12
+  await rpc("tx.commit", onBranch("fx-p1", id("br2"), 11, [clip(40)])); // br2 rev 12
   await unary("history-cherry-pick", "history.cherryPick", { txId: "fx-pk1", ...who, origin: "fx-p1", into: "main" }); // main rev 13
   await unary("history-revert", "history.revert", { txId: "fx-rv1", ...who, mergeId: "fx-mg1", branch: "main" }); // main rev 14
   await unary("branch-set", "branch.set", { txId: "fx-s1", ...who, branch: "feature", name: "polish" }); // main rev 15

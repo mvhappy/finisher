@@ -39,6 +39,8 @@ function time(n: number, f: (i: number) => void): number[] {
 
 /** Fills `dir`'s control store with `rows` audit rows and times the per-request statements. */
 export async function measureControlBudget(dir: string, rows = 100_000): Promise<BudgetResult> {
+  // The `since` cases read rows 10 000 deep.
+  if (rows < 20_000) throw new Error(`measureControlBudget needs at least 20000 rows, not ${rows}`);
   const store = openControlStore(dir, { serverId: "budget", checkpoint: false });
   try {
     const kinds = ["auth.denied", "auth.ticket", "credential.mint", "consent.change"];
@@ -62,7 +64,26 @@ export async function measureControlBudget(dir: string, rows = 100_000): Promise
     });
     const page = time(500, () => audit.list({ limit: 50 }));
     const byKind = time(500, () => audit.list({ kind: "credential.mint", limit: 50 }));
-    const since = time(500, () => audit.list({ since: Date.now() - 1000, limit: 50 }));
+    // `since` in its worst cases (#407), taken from the table, never from the clock: fewer rows
+    // newer than one page, all of them, the last page of a long listing, and a kind none matches.
+    const nth = store.db.prepare("SELECT at, id FROM audit ORDER BY id DESC LIMIT 1 OFFSET ?");
+    const row = (n: number) => nth.get(n) as { at: number; id: number };
+    const few = row(10).at;
+    const many = row(10_000);
+    const lastPage = String(row(9_980).id);
+    const sinceFew = time(500, () => audit.list({ since: few, limit: 50 }));
+    const sinceMany = time(500, () => audit.list({ since: 0, limit: 50 }));
+    const sinceLastPage = time(500, () => audit.list({ since: many.at, cursor: lastPage, limit: 50 }));
+    const sinceKind = time(500, () => audit.list({ since: few, kind: "credential.mint", limit: 50 }));
+    // The first page of a long listing with a kind only ~20 rows have, and its oldest page.
+    const sinceRareKind = time(500, () => audit.list({ since: 0, kind: "auth.fail", limit: 50 }));
+    const oldest = String(row(Number((store.db.prepare("SELECT COUNT(*) AS n FROM audit").get() as { n: number }).n) - 51).id);
+    const sinceOldestPage = time(500, () => audit.list({ since: 0, cursor: oldest, limit: 50 }));
+    // A clock that stepped back: 300 of the oldest rows by id are as new by time as the newest,
+    // so the rows after `since` sit at both ends of the log (more than a window, fewer than
+    // `AUDIT_FEW_ROWS`).
+    store.db.prepare("UPDATE audit SET at = ? WHERE id <= 299 OR id = (SELECT MAX(id) FROM audit)").run(now + 86_400_000);
+    const sinceRollback = time(500, () => audit.list({ since: now + 86_400_000, limit: 50 }));
     const envId = store.db.prepare("SELECT value FROM meta WHERE key = 'envId'");
     const meta = time(2000, () => envId.get());
     // The hourly sweep over 100k+ rows: its statements (the budget is per statement), and
@@ -87,8 +108,8 @@ export async function measureControlBudget(dir: string, rows = 100_000): Promise
     }
     return {
       rows,
-      p99Ms: { append: p99(append), authFail: p99(fail), list: p99(page), listByKind: p99(byKind), listSince: p99(since), meta: p99(meta), sweepAge: p99(sweepAge), sweepMax: p99(sweepMax), sweepRows: p99(sweepRows) },
-      p50Ms: { append: p50(append), authFail: p50(fail), list: p50(page), listByKind: p50(byKind), listSince: p50(since), meta: p50(meta), sweepAge: p50(sweepAge), sweepMax: p50(sweepMax), sweepRows: p50(sweepRows) },
+      p99Ms: { append: p99(append), authFail: p99(fail), list: p99(page), listByKind: p99(byKind), listSinceFew: p99(sinceFew), listSinceMany: p99(sinceMany), listSinceLastPage: p99(sinceLastPage), listSinceKind: p99(sinceKind), listSinceRollback: p99(sinceRollback), listSinceRareKind: p99(sinceRareKind), listSinceOldestPage: p99(sinceOldestPage), meta: p99(meta), sweepAge: p99(sweepAge), sweepMax: p99(sweepMax), sweepRows: p99(sweepRows) },
+      p50Ms: { append: p50(append), authFail: p50(fail), list: p50(page), listByKind: p50(byKind), listSinceFew: p50(sinceFew), listSinceMany: p50(sinceMany), listSinceLastPage: p50(sinceLastPage), listSinceKind: p50(sinceKind), listSinceRollback: p50(sinceRollback), listSinceRareKind: p50(sinceRareKind), listSinceOldestPage: p50(sinceOldestPage), meta: p50(meta), sweepAge: p50(sweepAge), sweepMax: p50(sweepMax), sweepRows: p50(sweepRows) },
       sweepMs: p99(sweeps),
     };
   } finally {

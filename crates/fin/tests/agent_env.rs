@@ -154,8 +154,8 @@ fn a_malformed_fin_call_is_refused_for_a_write() {
     assert_error(&offline(None, &["clip", "delete", "c1"], ""), 2, "USAGE");
 }
 
-/// A server and a project `film` holding asset a1.
-fn project(test: &str) -> Option<(Server, PathBuf)> {
+/// A server, a project `film` and the id of the asset it holds (`a1_<tag>`).
+fn project(test: &str) -> Option<(Server, PathBuf, String)> {
     let server = Server::start(test)?;
     let dir = server.root.join("film");
     ok(support::fin(
@@ -164,13 +164,14 @@ fn project(test: &str) -> Option<(Server, PathBuf)> {
         &["project", "create", "film", "--name", "Film"],
     ));
     media(&dir.join("clip.mp4"), 10);
-    ok(fin_env(
+    let added = ok(fin_env(
         &server.sd,
         &dir,
         &["asset", "add", "clip.mp4"],
         &[("FIN_AUTHOR", OsStr::new("setup"))],
     ));
-    Some((server, dir))
+    let asset = added["bindings"]["$asset"].as_str().unwrap().to_string();
+    Some((server, dir, asset))
 }
 
 /// The built-in `fin` tool's environment: one `fin` per call.
@@ -193,13 +194,13 @@ fn in_shell(server: &Server, dir: &Path, call: &str, args: &[&str]) -> Run {
 
 #[test]
 fn a_shell_running_several_fins_under_one_call_runs_every_command() {
-    let Some((server, dir)) =
+    let Some((server, dir, a1)) =
         project("a_shell_running_several_fins_under_one_call_runs_every_command")
     else {
         return;
     };
     let insert = [
-        "clip", "insert", "--track", "t1", "--at", "end", "--asset", "a1", "--dur", "1s",
+        "clip", "insert", "--track", "t1", "--at", "end", "--asset", &a1, "--dur", "1s",
     ];
     // `fin clip insert …; fin clip insert …; fin clip insert --dur 2s …` in one shell call.
     let a = ok(in_shell(&server, &dir, CALL, &insert));
@@ -223,11 +224,11 @@ fn a_shell_running_several_fins_under_one_call_runs_every_command() {
 
 #[test]
 fn retried_write_with_same_fin_call_is_a_dedupe() {
-    let Some((server, dir)) = project("retried_write_with_same_fin_call_is_a_dedupe") else {
+    let Some((server, dir, a1)) = project("retried_write_with_same_fin_call_is_a_dedupe") else {
         return;
     };
     let insert = [
-        "clip", "insert", "--track", "t1", "--at", "end", "--asset", "a1", "--dur", "1s",
+        "clip", "insert", "--track", "t1", "--at", "end", "--asset", &a1, "--dur", "1s",
     ];
     let first = ok(with_call(&server, &dir, CALL, &insert));
     let again = ok(with_call(&server, &dir, CALL, &insert));
@@ -262,7 +263,7 @@ fn retried_write_with_same_fin_call_is_a_dedupe() {
         &dir,
         CALL,
         &[
-            "clip", "insert", "--track", "t1", "--at", "end", "--asset", "a1", "--dur", "2s",
+            "clip", "insert", "--track", "t1", "--at", "end", "--asset", &a1, "--dur", "2s",
         ],
     );
     assert_eq!(

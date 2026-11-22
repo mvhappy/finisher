@@ -154,7 +154,16 @@ impl SandboxSpawner {
             }
             _ => {
                 let home = self.home.as_deref().ok_or_else(|| fail("no HOME".into()))?;
-                let input = grants::plugin_input(req, server_data, home).map_err(fail)?;
+                let input =
+                    grants::plugin_input(req, server_data, home, &plugin_system()).map_err(fail)?;
+                // Before any grant is computed, as `prepare` checks before the spawn.
+                crate::profile::dev_package_check(
+                    crate::policy::Os::current(),
+                    &input.store_dir,
+                    server_data,
+                    home,
+                )
+                .map_err(|e| fail(e.to_string()))?;
                 crate::windows::job_grants::plugin(&input, program).map_err(fail)
             }
         }
@@ -198,6 +207,11 @@ impl Spawner for SandboxSpawner {
             HostProfile::Worker => (Profile::Worker, &self.worker),
             HostProfile::Plugin => (Profile::Plugin, &self.plugin),
         };
+        // The package marker is the spawner's, never the plugin's, whatever the decision
+        // (sp8b Task 16, decision G).
+        if req.profile == HostProfile::Plugin {
+            cmd.env.retain(|(k, _)| k != grants::PACKAGE_ENV);
+        }
         match decision {
             Decision::Pass => return Ok(()),
             Decision::Refuse(need) => {
@@ -244,8 +258,16 @@ impl Spawner for SandboxSpawner {
             }
             _ => {
                 let home = self.home.as_deref().ok_or_else(|| fail("no HOME".into()))?;
-                let input = grants::plugin_input(req, server_data, home).map_err(fail)?;
+                let input =
+                    grants::plugin_input(req, server_data, home, &plugin_system()).map_err(fail)?;
                 let policy = crate::profile::plugin(&input).map_err(|e| fail(e.to_string()))?;
+                crate::profile::dev_package_check(
+                    crate::policy::Os::current(),
+                    &input.store_dir,
+                    server_data,
+                    home,
+                )
+                .map_err(|e| fail(e.to_string()))?;
                 // Processes: the leaf's limit where it is enforced (`caps().leafLimits`);
                 // memory stays the group's limit of 5C (Decision 4a).
                 cmd.job_limits.active_processes = policy.limits.processes;
@@ -259,6 +281,11 @@ impl Spawner for SandboxSpawner {
             }
         }
     }
+}
+
+/// The `plugin` profile's system read roots on this host (plan 7C Task 16, decision A).
+fn plugin_system() -> Vec<PathBuf> {
+    crate::data::plugin_system_resolved(crate::policy::Os::current())
 }
 
 fn profile_name(p: Profile) -> &'static str {
@@ -315,10 +342,15 @@ fn plugin_steps(policy: &crate::SandboxPolicy, cmd: &mut PlatformCommand) -> Res
     Ok(())
 }
 
-/// The host process's home directory (`HOME`; on Windows `USERPROFILE`).
-fn home_dir() -> Option<PathBuf> {
+/// The host process's home directory (`HOME`; on Windows `USERPROFILE`), with its links
+/// resolved on Unix: the grants are canonical, so the profile's home denials must be too (a
+/// `HOME` reached through a link would otherwise let a `@dev` folder in its `Documents` pass).
+pub fn home_dir() -> Option<PathBuf> {
     let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    std::env::var_os(var).map(PathBuf::from)
+    let home = PathBuf::from(std::env::var_os(var)?);
+    #[cfg(unix)]
+    let home = std::fs::canonicalize(&home).unwrap_or(home);
+    Some(home)
 }
 
 /// macOS: the program is rewritten to `sandbox-exec -p <profile> -D… -- <program> <args…>`
@@ -326,8 +358,10 @@ fn home_dir() -> Option<PathBuf> {
 /// carries a fresh Seatbelt mark, which the host's group kill sweeps (Decision 3, macOS
 /// amendment). `posix_spawn` has no resource-limit attribute either, so where the policy has
 /// an open-files limit `/bin/sh` sets it (soft and hard, never above the host's own hard
-/// limit) and `exec`s `sandbox-exec`: `/bin/sh -c 'ulimit -n "$0" && exec "$@"' <n>
-/// /usr/bin/sandbox-exec …` (invoked as `sh`, it reads no startup file).
+/// limit) and `exec`s `sandbox-exec` through `/usr/bin/env`, which removes what the shell adds
+/// to the environment (or restores the request's value): `/bin/sh -c 'ulimit -n "$0" && exec
+/// "$@"' <n> /usr/bin/env -u PWD … /usr/bin/sandbox-exec …` (invoked as `sh`, it reads no
+/// startup file).
 #[cfg(target_os = "macos")]
 fn plugin_steps(policy: &crate::SandboxPolicy, cmd: &mut PlatformCommand) -> Result<(), String> {
     let mark = fin_jobhost::seatbelt_mark::new_mark().map_err(|e| format!("getentropy: {e}"))?;
@@ -376,6 +410,20 @@ fn plugin_steps(policy: &crate::SandboxPolicy, cmd: &mut PlatformCommand) -> Res
         limit.map_or("-".into(), |n| n.to_string()).into(),
     ];
     wrapped.extend(guard.map(PathBuf::into_os_string));
+    // The shell exports `PWD`, `OLDPWD`, `SHLVL` and `_` to what it `exec`s: `env` takes them
+    // out again, or sets them back to the request's own value where it names one, so the
+    // plugin's environment stays the request's (plan 7C Task 16, macOS run and its review).
+    wrapped.push(ENV.into());
+    let given = |name: &str| cmd.env.iter().find(|(k, _)| k == name);
+    for name in SHELL_ADDS.iter().filter(|n| given(n).is_none()) {
+        wrapped.extend(["-u".into(), (*name).into()]);
+    }
+    for (k, v) in SHELL_ADDS.iter().filter_map(|n| given(n)) {
+        let mut kv = k.clone();
+        kv.push("=");
+        kv.push(v);
+        wrapped.push(kv);
+    }
     wrapped.push(program.into_os_string());
     wrapped.extend(args);
     cmd.program = PathBuf::from(SHELL);
@@ -386,6 +434,12 @@ fn plugin_steps(policy: &crate::SandboxPolicy, cmd: &mut PlatformCommand) -> Res
 /// The shell that sets a macOS plugin's open-files limit.
 #[cfg(target_os = "macos")]
 const SHELL: &str = "/bin/sh";
+/// What [`SHELL`] adds to the environment of what it `exec`s.
+#[cfg(target_os = "macos")]
+const SHELL_ADDS: &[&str] = &["PWD", "OLDPWD", "SHLVL", "_"];
+/// Puts the request's environment back after [`SHELL`] (a system binary, outside the sandbox).
+#[cfg(target_os = "macos")]
+const ENV: &str = "/usr/bin/env";
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn plugin_steps(_policy: &crate::SandboxPolicy, _cmd: &mut PlatformCommand) -> Result<(), String> {

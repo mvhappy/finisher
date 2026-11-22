@@ -1540,6 +1540,7 @@ dependencies = [
  "fin-plugin-api",
  "fin-plugin-sdk",
  "fin-shm",
+ "libc",
  "quote",
  "serde",
  "serde_json",

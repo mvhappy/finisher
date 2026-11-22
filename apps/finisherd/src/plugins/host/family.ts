@@ -2,7 +2,9 @@
 // is a 5C worker of this family (`Program::Path`, profile `plugin`), whatever plugin it runs.
 // `program(job)` resolves the job's plugin (`program.ts`); `warmKey` keeps one process per
 // (plugin@version, project, authority key) (`keys.ts`, `authority.ts`); the process gets
-// `childEnv()`, the protocol version and its key's private temp and nothing else (no
+// `childEnv()`, the plugin protocol version (`FIN_PLUGIN_PROTOCOL=1.0`), the roots of its
+// handles (`FIN_PLUGIN_ROOT_PKG|TMP|DATA`, arch D46: each one a sandbox grant in the mode
+// `contextOf` lists the handle with) and its key's private temp and nothing else (no
 // `FamilySpec.env`, no credential, no socket to finisherd: 5C passes only stdio), its caller's
 // holder's `pluginData` directory when `fs pluginData` is granted (`plugin-data.ts`), 2 GiB of memory, 8 processes and
 // 1,024 open files. 5C's worker codes become the plugin codes of spec §13 when a job fails.
@@ -21,8 +23,10 @@ import { nodeRuntimeEnv } from "./node-runtime.ts";
 import { type InstalledOf, jobRow, resolveRuntime } from "./program.ts";
 
 export const PLUGIN_FAMILY = "plugin";
-/** The envelope's plugin protocol a process speaks (`FIN_PLUGIN_PROTOCOL`). */
-export const PLUGIN_PROTOCOL = "1";
+/** The plugin protocol a process speaks (`FIN_PLUGIN_PROTOCOL`, informational; `fin_jobs::plugin_wire::PLUGIN_PROTOCOL`). */
+export const PLUGIN_PROTOCOL = "1.0";
+/** fin-sandbox's `spawner::grants::PACKAGE_ENV`: the spawner's, never the plugin's. */
+export const PLUGIN_PACKAGE_ENV = "FIN_PLUGIN_PACKAGE";
 /** Warm processes per key: 5 minutes idle (spec §3.3); up to 16 keys at once (Decision 3a). */
 export const PLUGIN_WARM = { idleS: 300, slots: 16 } as const;
 /** Decision 9 (before 7C's profile supplies them). */
@@ -102,9 +106,16 @@ export function pluginProgram(deps: PluginFamilyDeps, job: Parameters<typeof plu
   const env: Record<string, string> = {
     ...childEnv(),
     FIN_PLUGIN_PROTOCOL: PLUGIN_PROTOCOL,
+    // The handles' roots (arch D46, owner option B), read only by the SDK: equal to the grants below.
+    FIN_PLUGIN_ROOT_PKG: rt.storeDir,
+    FIN_PLUGIN_ROOT_TMP: tmp,
+    ...(data === undefined ? {} : { FIN_PLUGIN_ROOT_DATA: data.path }),
     TMPDIR: tmp,
     TEMP: tmp,
     TMP: tmp,
+    // Names the package grant to the sandbox's mapping, which removes it before the plugin
+    // starts (sp8b Task 16, decision G).
+    [PLUGIN_PACKAGE_ENV]: rt.storeDir,
     ...(rt.runtime === "node" ? nodeRuntimeEnv(deps.versions) : {}),
   };
   return {
@@ -129,7 +140,8 @@ export function pluginProgram(deps: PluginFamilyDeps, job: Parameters<typeof plu
 }
 
 /**
- * `PluginContext.dirs.data` of `job` (spec §5.1; Task 7 names it in the context): its holder's
+ * The root of `job`'s `data` handle (spec §5.1; `FIN_PLUGIN_ROOT_DATA`, listed in
+ * `PluginContext.handles` by `contextOf` from this same function): its holder's
  * `pluginData` directory (the holder of the job's class, arch D53), created on this first use;
  * `undefined` without an `fs pluginData` grant or when `refuseData` refuses it.
  */

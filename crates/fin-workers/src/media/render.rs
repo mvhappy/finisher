@@ -35,16 +35,18 @@
 use std::time::Instant;
 
 use fin_codecs::RateControl;
-use fin_core::eval::eval_audio;
+use fin_core::eval::{AudioPlan, eval_audio};
 use fin_core::{CoreError, Project};
 use fin_jobs::worker::JobCtx;
 use fin_jobs::{JobError, Progress, ProgressUnit, StartJob};
 use fin_media::export::fit;
+use fin_media::export::template::EncoderChoice;
 use fin_media::jobs::render::{
     ExportFile, ExportReport, RenderResult, ReportDigests, ReportRange, ReportVideo,
 };
 use fin_media::jobs::{
-    JobSnapshot, MANIFEST_VERSION, PlanSample, RenderManifest, RenderParams, audio_plan_hash,
+    JobSnapshot, MANIFEST_VERSION, PlanSample, QualityWorst, RenderManifest, RenderParams,
+    audio_plan_hash,
 };
 use fin_media::{AUDIO_VERSION, RENDER_VERSION, VideoCodec};
 use fin_shm::JobDir;
@@ -122,6 +124,14 @@ fn params(job: &StartJob) -> Result<RenderParams, JobError> {
         if let Some(v) = extra.get("planSamples") {
             p.plan_samples = serde_json::from_value::<Vec<PlanSample>>(v.clone())
                 .map_err(|e| params_invalid("extra.planSamples", e))?;
+        }
+        if let Some(v) = extra.get("qualified") {
+            p.qualified = serde_json::from_value(v.clone())
+                .map_err(|e| params_invalid("extra.qualified", e))?;
+        }
+        if let Some(v) = extra.get("software") {
+            p.software = serde_json::from_value(v.clone())
+                .map_err(|e| params_invalid("extra.software", e))?;
         }
         if let Some(v) = extra.get("audioPlan") {
             p.audio_plan = Some(
@@ -239,7 +249,12 @@ fn render(
     let diagnostics = ctx.diagnostics();
     let mut frames = RenderFrames::new(p, &p.plan_samples, project, manifest)?;
     frames.diagnostics = diagnostics;
-    let audio = mix(p, project, manifest, &frames, dir, ctx, warm)?;
+    let plan = audio_plan(p, project)?;
+    // The GPU before anything is decoded or an encoder chosen (6E Batch J review, Windows dual
+    // GPU): the audio's decoders and the encoders an export may open are the compositor's
+    // adapter's. The plan refusals above need none.
+    let allowed = export_backends(p, warm)?;
+    let audio = mix(p, &plan, manifest, &frames, dir, ctx, warm)?;
     let path = dir.output().join(&p.out_name);
     let cfg = export_config(
         &p.template,
@@ -248,9 +263,16 @@ fn render(
         p.purpose,
     )
     .map_err(job_error)?;
-    // The encoder and every decoder open from what the capability report kept (`extra.avoid`,
-    // `warm.backends`), never from the whole machine (`warm.probe`).
-    let session = render_encode::open(&cfg, &warm.backends).map_err(job_error)?;
+    let session = render_encode::open(&cfg, &allowed).map_err(job_error)?;
+    // A session on hardware the host did not qualify fails the export (a software-held one
+    // VideoToolbox still ran on hardware); every encode pass, a restart's too, is checked again.
+    render_encode::vouch(
+        session.entry(),
+        render_encode::modes(&session),
+        &p.qualified,
+        cfg.codec,
+    )
+    .map_err(job_error)?;
     let (timescale, tick) = timing(frames.range.rate).map_err(job_error)?;
     let mux = ExportMux {
         path: path.clone(),
@@ -262,6 +284,7 @@ fn render(
         },
         reserve: ExportMux::reserve_for(frames.frames, Some(&audio.packets)),
         audio: Some(&audio.packets),
+        qualified: &p.qualified,
     };
     // The encode thread's timings, added to the worker's book whatever the outcome.
     let mut encode_book = RenderBook::default();
@@ -357,6 +380,12 @@ fn render(
             class: e.entry.class,
             hw: e.hw,
             bitrate: bps,
+            qualified: (p.qualified.iter())
+                .find(|q| e.hw && q.backend == e.entry.name)
+                .map(|q| QualityWorst {
+                    psnr: q.psnr,
+                    ssim: q.ssim,
+                }),
         },
         audio: audio_report,
         av_offset_samples: frames.range.av_offset_samples(),
@@ -378,16 +407,29 @@ fn render(
     Ok((report, facts))
 }
 
-/// Step 2: the audio plan checked against the host's, then mixed and encoded.
-fn mix(
+/// The backends an export may encode with: the worker's GPU opened first (`look::gpu`, so the
+/// job's backends are bound to the compositor's adapter, and on Windows remade on it), then
+/// narrowed by [`render_encode::qualified_only`]. The encoder and every decoder open from what
+/// the capability report kept (`extra.avoid`, `warm.backends`), never from the whole machine
+/// (`warm.probe`); OD4 (Task 31): only the hardware encoders the host listed as qualified, with
+/// this worker's check, and none for a `software` template.
+pub(crate) fn export_backends(
     p: &RenderParams,
-    project: &Project,
-    manifest: &RenderManifest,
-    frames: &RenderFrames<'_>,
-    dir: &JobDir,
-    ctx: &mut JobCtx<'_>,
     warm: &mut Warm,
-) -> Result<AudioOut, JobError> {
+) -> Result<fin_codecs::ProbeResult, JobError> {
+    super::look::gpu(warm)?;
+    render_encode::qualified_only(
+        &warm.backends,
+        p.template.video.codec,
+        &p.qualified,
+        p.software.as_deref(),
+        p.template.video.encoder == EncoderChoice::Software,
+    )
+    .map_err(job_error)
+}
+
+/// Step 2: the audio plan checked against the host's.
+fn audio_plan(p: &RenderParams, project: &Project) -> Result<AudioPlan, JobError> {
     let plan = eval_audio(project, &p.timeline, p.from, p.to).map_err(job_error)?;
     let got = audio_plan_hash(&plan);
     if p.audio_plan.as_deref() != Some(got.as_str()) {
@@ -410,10 +452,23 @@ fn mix(
             "got": got,
         })));
     }
+    Ok(plan)
+}
+
+/// Step 2, then: the checked plan mixed and encoded.
+fn mix(
+    p: &RenderParams,
+    plan: &AudioPlan,
+    manifest: &RenderManifest,
+    frames: &RenderFrames<'_>,
+    dir: &JobDir,
+    ctx: &mut JobCtx<'_>,
+    warm: &mut Warm,
+) -> Result<AudioOut, JobError> {
     let diagnostics = ctx.diagnostics();
     let mut sources = Opener::new(manifest, warm.sources.confined(), Mode::Render);
     let a = ExportAudio {
-        plan: &plan,
+        plan,
         range: &frames.range,
         template: &p.template,
         purpose: p.purpose,

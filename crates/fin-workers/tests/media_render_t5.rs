@@ -827,6 +827,7 @@ mod macos_h264 {
     use fin_container::{CodecConfig, Demuxer};
 
     use super::*;
+    use crate::render_support::qualified;
 
     fn h264_or_skip(name: &str) -> bool {
         if !media_support::platform_gpu_or_skip(name) {
@@ -878,7 +879,8 @@ mod macos_h264 {
             return;
         }
         let fx = two_cuts();
-        let params = params(&fx.p, "social-9x16-1080p", q("0"), q("4"));
+        // VideoToolbox's hardware encoder exports once it passed this machine's check (OD4).
+        let params = qualified(params(&fx.p, "social-9x16-1080p", q("0"), q("4")));
         let (job, report) = render(&fx.p, &params);
         assert_videotoolbox("social", &report);
         let out = job.out().join("export.mp4");
@@ -898,7 +900,7 @@ mod macos_h264 {
         }
         let fx = two_cuts();
         for (template, idc) in [("social-9x16-1080p", 40), ("master-16x9-2160p", 51)] {
-            let params = params(&fx.p, template, q("0"), q("1"));
+            let params = qualified(params(&fx.p, template, q("0"), q("1")));
             let (job, report) = render(&fx.p, &params);
             assert_videotoolbox(template, &report);
             assert_eq!(report.video.level.map(|l| l.idc), Some(idc), "{template}");

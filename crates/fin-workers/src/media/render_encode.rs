@@ -6,9 +6,25 @@
 //!   its preset (SVT-AV1 at [`EXPORT_PRESET`] when it names none), every core, BT.709 limited,
 //!   **no B-frames** (Decision 3), and the policy purpose `Export` or `QaRender`.
 //! - **The encoder** ([`open`]) comes from `fin_codecs::open_encoder`, which lists only the
-//!   candidates `encoder_allowed` lets through for that purpose (never a `gpu` encoder for an
-//!   export: `CODEC_UNAVAILABLE {reason: gpuForDistributed}` when nothing else encodes the
-//!   codec). Its `ENCODER_HUNG` deadline is at least `EXPORT_HANG_FLOOR` (Task 4).
+//!   candidates `encoder_allowed` lets through for that purpose. Its `ENCODER_HUNG` deadline is
+//!   at least `EXPORT_HANG_FLOOR` (Task 4).
+//! - **Hardware encoders** (OD4, 6E Task 31): the backends are first narrowed by
+//!   [`qualified_only`] to the software encoders (those the host's chooser took as software,
+//!   `RenderParams::software`: the probe row's `hw`, as the preflight read it) and the hardware
+//!   ones it listed as qualified (`RenderParams::qualified`), whose check this worker can vouch
+//!   for: its own [`QUALITY_CHECK_VERSION`] and the encoder's GPU (the plan's adapter must be
+//!   the encoder's own: both absent, or the same ids). A listed one whose check does not match
+//!   is `PLAN_MISMATCH {reason: encoderQuality}`; an unlisted one is never opened; a
+//!   `software` template keeps none. Qualified hardware is tried first, so a hung one falls
+//!   back to software (Decision 5).
+//! - **Software held** (6E Batch J review): a backend the plan takes as software that prefers
+//!   hardware (VideoToolbox, whose row said `hw: false`) is opened through its software-held
+//!   variant (`EncoderBackend::software`: VideoToolbox with hardware disabled, the session
+//!   confirmed software after its primer, on every open and restart), and left out when it has
+//!   none. [`vouch`] then fails a session that runs on hardware on a backend the host did not
+//!   qualify, or that does not say on an OS's or GPU vendor's backend (`ENCODE_FAILED
+//!   {reason: unqualifiedHardware}`): after the open and before every encode pass (a
+//!   restart's too), so such a fallback never encodes; the output is removed.
 //! - **The mux** ([`encode`]): frame `i` is sent with pts `i`, a keyframe forced every GOP; each
 //!   packet must come out in order with `pts = dts = i` (anything else is `ENCODE_FAILED`) and
 //!   is written at `i × tick`; the audio packets (`out/audio.pkt`, Task 9) are interleaved by
@@ -37,7 +53,9 @@ use fin_media::backend::{BackendEntry, EncodePurpose};
 use fin_media::export::fit;
 use fin_media::export::template::FormatTemplate;
 use fin_media::jobs::render::{FellBack, RenderPurpose};
+use fin_media::jobs::{QUALITY_CHECK_VERSION, QualifiedEncoder};
 use fin_media::{ColourTags, Rotation, Size};
+use fin_media::{VideoCodec, backend::VendorClass};
 use serde_json::json;
 
 use super::encode_pipeline::{Track, moov_reserve};
@@ -106,6 +124,97 @@ pub fn export_config(
     })
 }
 
+/// `caps` with the encoders an export of `codec` may open (module docs): every software one,
+/// and each hardware one that `qualified` lists with this worker's check version and the
+/// encoder's own GPU; none when `software_only`. Hardware is the plan's: a `gpu`-class encoder,
+/// or one the host's chooser did not take as software (`software`, from the same probe row's
+/// `hw` the preflight read); without the plan's list, the backend's own `hw()`. One the plan
+/// takes as software whose own `hw()` is true is replaced by its software-held variant
+/// (`EncoderBackend::software`), and dropped without one.
+/// `PLAN_MISMATCH {reason: encoderQuality, backend}` for a listed one whose check does not match.
+pub fn qualified_only(
+    caps: &ProbeResult,
+    codec: VideoCodec,
+    qualified: &[QualifiedEncoder],
+    software: Option<&[String]>,
+    software_only: bool,
+) -> Result<ProbeResult, CoreError> {
+    let hardware = |e: &dyn fin_codecs::EncoderBackend| {
+        e.entry().class == VendorClass::Gpu
+            || software.map_or(e.hw(), |s| !s.iter().any(|n| n == e.entry().name))
+    };
+    for e in caps.encoders().iter().filter(|e| hardware(e.as_ref())) {
+        let name = e.entry().name;
+        let Some(q) = qualified
+            .iter()
+            .find(|q| q.backend == name && q.codec == codec)
+        else {
+            continue;
+        };
+        let gpu = e.adapter().map(|a| (a.id.vendor_id, a.id.device_id));
+        let checked = q.adapter.map(|a| (a.vendor_id, a.device_id));
+        if q.check_version != QUALITY_CHECK_VERSION || checked != gpu {
+            return Err(CoreError::new(
+                "PLAN_MISMATCH",
+                format!(
+                    "the export planned {name}'s quality check, which this worker cannot vouch for"
+                ),
+            )
+            .with_details(json!({
+                "reason": "encoderQuality",
+                "backend": name,
+                "checkVersion": q.check_version,
+                "workerCheckVersion": QUALITY_CHECK_VERSION,
+            }))
+            .with_fix("run `fin media caps --requalify`, then `fin render` again"));
+        }
+    }
+    Ok(caps.mapping_encoders(|e| {
+        if hardware(e.as_ref()) {
+            let listed =
+                (qualified.iter()).any(|q| q.backend == e.entry().name && q.codec == codec);
+            return (!software_only && listed).then(|| e.clone());
+        }
+        if e.hw() {
+            e.software()
+        } else {
+            Some(e.clone())
+        }
+    }))
+}
+
+/// `ENCODE_FAILED {reason: unqualifiedHardware, backend}` for a session of `entry` that runs on
+/// hardware when `qualified` does not list it for `codec`: a software-held backend the OS still
+/// ran on hardware never makes an export (OD4). Hardware is the session's own report
+/// (`reported`); one that says nothing is taken as hardware for an OS's or a GPU vendor's
+/// backend, else as `hw` (the session's word, its backend's preference).
+pub fn vouch(
+    entry: &BackendEntry,
+    (hw, reported): (bool, Option<bool>),
+    qualified: &[QualifiedEncoder],
+    codec: VideoCodec,
+) -> Result<(), CoreError> {
+    let platform = matches!(entry.class, VendorClass::Os | VendorClass::Gpu);
+    let hardware = reported.unwrap_or(hw || platform);
+    if !hardware || (qualified.iter()).any(|q| q.backend == entry.name && q.codec == codec) {
+        return Ok(());
+    }
+    Err(CoreError::new(
+        "ENCODE_FAILED",
+        format!(
+            "{} encoded on hardware this machine has not qualified for export",
+            entry.name
+        ),
+    )
+    .with_details(json!({ "backend": entry.name, "reason": "unqualifiedHardware" }))
+    .with_fix("run `fin media caps --requalify`, or export with a `software` template"))
+}
+
+/// A session's hardware as [`vouch`] reads it: its word and its own report.
+pub fn modes(s: &EncoderSession) -> (bool, Option<bool>) {
+    (s.hw(), s.hw_reported())
+}
+
 /// The export's encoder session: `cfg` must be an export's (`Export` or `QaRender`, no
 /// B-frames; `INTERNAL` otherwise), and `open_encoder` applies the policy to `caps`.
 pub fn open(cfg: &EncoderConfig, caps: &ProbeResult) -> Result<EncoderSession, CoreError> {
@@ -127,6 +236,8 @@ pub struct ExportMux<'a> {
     /// Bytes reserved after `ftyp` for the `moov` ([`ExportMux::reserve_for`]).
     pub reserve: u64,
     pub audio: Option<&'a AudioPackets>,
+    /// The plan's qualified hardware encoders ([`vouch`]: the session that made the file).
+    pub qualified: &'a [QualifiedEncoder],
 }
 
 impl ExportMux<'_> {
@@ -282,6 +393,9 @@ fn pass(
     frames: u64,
     feed: &mut dyn Feed,
 ) -> Result<Pass, CoreError> {
+    // Every pass (a restart's too) is vouched for before a frame is sent: a fallback that runs
+    // on hardware the host did not qualify never encodes.
+    vouch(session.entry(), modes(session), mux.qualified, cfg.codec)?;
     let (w, track, audio) = start(session, cfg, mux)?;
     let mut out = Out {
         w,
