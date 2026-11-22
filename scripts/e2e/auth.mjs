@@ -402,6 +402,12 @@ export async function run() {
     log(`leak grep: ${needles.size} needles over ${sources.length} sources, no hit`);
     // A job still in flight (the media capability probe, slow under load) records its end after
     // the purge, which covers only what was recorded before it (#358): wait the jobs out first.
+    // Read back on a connection proved before the purge, so no timing of a call made after it
+    // (whose window could roll before the export's flush) is in what is read (#358 review).
+    const lastReader = await proveConnection(server, "console");
+    sockets.push(lastReader);
+    // A job still in flight (the media capability probe, slow under load) records its end after
+    // the purge, which covers only what was recorded before it (#358): wait the jobs out first.
     const busy = async () => (await socketCall(server, "jobs.list", { state: ["queued", "running"] })).jobs;
     const waited = (await busy()).map((j) => j.kind);
     for (const end = Date.now() + 60_000; (await busy()).length > 0; await sleep(50)) {
@@ -410,13 +416,10 @@ export async function run() {
     if (waited.length > 0) log(`waited for ${JSON.stringify(waited)} before purge --all`);
     const purgedAt = Date.now();
     const all = await consoleRpc(server, "diagnostics.purge", { selector: "all" });
-    // What is left, named (#358): its kind, source, time and what it is about. Only the timings
-    // of the calls made after the purge (this export and its hello) may be there, written by a
-    // stats window that rolled in between.
-    const afterPurge = new Set(["server.hello", "diagnostics.export"]);
-    const left = (await storedEntries(server))
-      .filter((e) => !(e.kind === "rpc.stats" && afterPurge.has(e.payload?.key)))
-      .map((e) => ({ kind: e.kind, source: e.source, ts: e.ts, about: e.payload?.key ?? e.payload?.command ?? e.payload?.kind }));
+    // What is left, named (#358): its kind, source, time and what it is about.
+    const read = await lastReader.call("diagnostics.export", { filter: {}, content: true });
+    assertEqual(read._tag, "Success", `the export after purge --all: ${JSON.stringify(read)}`);
+    const left = read.value.lines.map((e) => ({ kind: e.kind, source: e.source, ts: e.ts, about: e.payload?.key ?? e.payload?.command ?? e.payload?.kind }));
     assertEqual(left.length, 0, `the journal after purge --all at ${purgedAt} (${JSON.stringify(all)}): ${JSON.stringify(left)}`);
     log(`PASS in ${((Date.now() - started) / 1000).toFixed(1)}s`);
   } finally {

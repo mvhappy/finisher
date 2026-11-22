@@ -341,10 +341,13 @@ fn purge_all_zeroes_the_unreported_drops() {
     j.resume_writer();
     assert_eq!(of_kind(&read_all(&j), "journal.dropped").len(), 1);
     overflow();
-    let dropped = j.status().dropped;
+    // Without a flush: `status()` would queue one ahead of the purge, which could report the
+    // drops before it once the interval passed (#358 review).
+    let dropped = j.status_now().dropped;
     std::thread::scope(|s| {
         let purge = s.spawn(|| j.purge(PurgeSelector::All).unwrap());
-        // The purge's control message is queued behind the data before the writer goes on.
+        // The purge's control message is queued before the writer goes on; were it not, the
+        // drops would still wait out the interval and be reported after the purge.
         std::thread::sleep(Duration::from_millis(200));
         j.resume_writer();
         purge.join().unwrap();
