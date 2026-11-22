@@ -156,6 +156,14 @@ impl SandboxSpawner {
                 let home = self.home.as_deref().ok_or_else(|| fail("no HOME".into()))?;
                 let input =
                     grants::plugin_input(req, server_data, home, &plugin_system()).map_err(fail)?;
+                // Before any grant is computed, as `prepare` checks before the spawn.
+                crate::profile::dev_package_check(
+                    crate::policy::Os::current(),
+                    &input.store_dir,
+                    server_data,
+                    home,
+                )
+                .map_err(|e| fail(e.to_string()))?;
                 crate::windows::job_grants::plugin(&input, program).map_err(fail)
             }
         }

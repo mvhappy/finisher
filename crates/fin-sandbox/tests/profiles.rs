@@ -982,10 +982,20 @@ fn a_dev_package_behind_a_linked_documents_folder_is_refused() {
     let os = fin_sandbox::Os::current();
     let e = fin_sandbox::profile::dev_package_check(os, &pkg, &sd, &home).unwrap_err();
     assert!(e.to_string().contains("storeDir"), "{e}");
+    // A package that holds the folder `Documents` links to is refused too.
+    let holder = root.join("work/acme-tool");
+    std::fs::create_dir_all(holder.join("personal")).unwrap();
+    let home2 = root.join("home2");
+    std::fs::create_dir_all(&home2).unwrap();
+    std::os::unix::fs::symlink(holder.join("personal"), home2.join("Documents")).unwrap();
+    let e = fin_sandbox::profile::dev_package_check(os, &holder, &sd, &home2).unwrap_err();
+    assert!(e.to_string().contains("storeDir"), "{e}");
     // A folder of its own elsewhere, and a package in the store, pass.
     let own = root.join("src/acme-tool");
     std::fs::create_dir_all(&own).unwrap();
     fin_sandbox::profile::dev_package_check(os, &own, &sd, &home).unwrap();
     let store = sd.join("plugins/store/@acme/tool/1.0.0");
     fin_sandbox::profile::dev_package_check(os, &store, &sd, &home).unwrap();
+    // A package that cannot be resolved (it does not exist) is refused.
+    assert!(fin_sandbox::profile::dev_package_check(os, &root.join("gone"), &sd, &home).is_err());
 }

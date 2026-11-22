@@ -164,18 +164,40 @@ pub fn dev_package_check(
     }
     let mut denied = sensitive_home(os, home);
     denied.extend(personal_folders(os, home));
-    let real: Vec<PathBuf> = denied.iter().filter_map(|d| resolved(d)).collect();
-    let pkg = resolved(store_dir).unwrap_or_else(|| store_dir.to_owned());
-    not_under("storeDir", [&pkg], &real)
+    // A folder that does not exist is skipped; one that cannot be resolved for another reason
+    // refuses the package (fail closed), as does a package that cannot be resolved.
+    let mut real = Vec::new();
+    for d in &denied {
+        match resolved(d) {
+            Ok(r) => real.push(r),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(PolicyError::input(
+                    "storeDir",
+                    format!("{} cannot be resolved: {e}", d.display()),
+                ));
+            }
+        }
+    }
+    let pkg = resolved(store_dir).map_err(|e| {
+        PolicyError::input(
+            "storeDir",
+            format!("{} cannot be resolved: {e}", store_dir.display()),
+        )
+    })?;
+    // Neither inside a resolved denied folder nor holding one (a `Documents` linked into the
+    // package would be granted with it).
+    not_under("storeDir", [&pkg], &real)?;
+    not_over("storeDir", [&pkg], &real)
 }
 
 /// `p` with its links resolved, in the plain spelling the profile's paths use (Windows'
 /// `canonicalize` answers `\\?\C:\…`, which would compare unequal to `C:\…`).
-fn resolved(p: &Path) -> Option<PathBuf> {
-    let r = std::fs::canonicalize(p).ok()?;
+fn resolved(p: &Path) -> std::io::Result<PathBuf> {
+    let r = std::fs::canonicalize(p)?;
     let s = r.to_string_lossy();
-    match s.strip_prefix(r"\\?\") {
-        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => Some(PathBuf::from(rest)),
-        _ => Some(r),
-    }
+    Ok(match s.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => r,
+    })
 }
