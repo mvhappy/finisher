@@ -610,10 +610,11 @@ fn no_network(run: &dyn Fn(&[&str]) -> Value) {
 
 /// The placement a job host gave `c`'s probe, read from inside it (#442): the planned container
 /// and capabilities, the host's three nested Jobs, the leaf Job's limits and a private desktop.
-fn placed_as_planned(c: &Contained) {
+fn placed_as_planned(c: &Contained, processes: u32) {
     use fin_sandbox::windows::job::{BREAKAWAY, UI_LIMITS};
     const KILL_ON_CLOSE: u32 = 0x2000;
     const DIE_ON_UNHANDLED: u32 = 0x400;
+    const ACTIVE_PROCESS: u32 = 0x8;
     let _ = std::fs::remove_file(&c.out);
     let ran = c.spawn(&["placement"]);
     assert_eq!(
@@ -650,10 +651,16 @@ fn placed_as_planned(c: &Contained) {
         "{v}"
     );
     assert_eq!(flags & BREAKAWAY, 0, "{v}");
+    assert_eq!(flags & ACTIVE_PROCESS, ACTIVE_PROCESS, "{v}");
     assert_eq!(
         job["activeProcesses"].as_u64(),
-        c.job_limits.active_processes.map(u64::from),
+        Some(u64::from(processes)),
         "{v}"
+    );
+    assert_eq!(
+        c.job_limits.active_processes,
+        Some(processes),
+        "what prepare asked for"
     );
     assert_eq!(job["ui"].as_u64(), Some(u64::from(UI_LIMITS)), "{v}");
     let desk = v["desktop"].as_str().unwrap_or_default();
@@ -664,14 +671,15 @@ fn placed_as_planned(c: &Contained) {
 fn worker_is_placed_by_the_job_host_as_planned() {
     let _g = serial();
     let t = tree();
-    placed_as_planned(&worker(&t));
+    placed_as_planned(&worker(&t), 1);
 }
 
 #[test]
 fn plugin_is_placed_by_the_job_host_as_planned() {
     let _g = serial();
     let t = tree();
-    placed_as_planned(&plugin(&t));
+    // The plugin profile's own cap, whatever the request asked (sp8b Decision 9).
+    placed_as_planned(&plugin(&t), 8);
 }
 
 #[test]
