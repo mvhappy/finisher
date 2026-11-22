@@ -127,6 +127,22 @@ fn in_server_data(rel: &[String], write: bool, owner: &str) -> Result<(), &'stat
 /// The broker's view of server data.
 pub struct Rules {
     data: PathBuf,
+    /// Server data as finisherd spells it: a request spelled under it must resolve to the same
+    /// place under `data` (no link on the way, #444 review).
+    spelled: PathBuf,
+}
+
+/// `p` without the verbatim prefix resolving gives a drive path (`\\?\C:\x` → `C:\x`).
+fn plain(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => p.to_path_buf(),
+    }
+}
+
+fn same_parts(a: &[String], b: &[String]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| eq(x, y))
 }
 
 /// `p` resolved when it can be (a revoke by path of a path gone keeps its spelling).
@@ -149,6 +165,9 @@ impl Rules {
     pub fn new(server_data: &Path) -> Rules {
         Rules {
             data: resolved(server_data),
+            spelled: plain(
+                &std::path::absolute(server_data).unwrap_or_else(|_| server_data.to_path_buf()),
+            ),
         }
     }
 
@@ -173,6 +192,17 @@ impl Rules {
                 path: g.path.clone(),
                 why: "not a path on a local drive",
             });
+        }
+        // A request finisherd spells inside server data names that place: a link on the way
+        // (planted by a process granted a directory above it) would move the grant elsewhere.
+        if let Some(asked) = relative(&self.spelled, &plain(&g.path)) {
+            let lands = relative(&plain(&self.data), &plain(&path));
+            if !lands.is_some_and(|l| same_parts(&l, &asked)) {
+                return Err(BrokerError::Protected {
+                    path: g.path.clone(),
+                    why: "a link inside server data",
+                });
+            }
         }
         let g = Grant { path, ..g.clone() };
         self.check(&g)?;

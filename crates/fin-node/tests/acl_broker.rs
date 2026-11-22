@@ -627,6 +627,36 @@ fn protected_roots_are_refused_before_the_log() {
     }
 }
 
+/// A link under server data moves no grant (#444 review): a process granted a key's temp could
+/// plant one where finisherd later grants `in/` or `out/`, aimed outside or at another allowed place.
+#[cfg(unix)]
+#[test]
+fn a_link_inside_server_data_is_refused_wherever_it_lands() {
+    let t = Tree::new();
+    let d = &t.data;
+    let elsewhere = t.root.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let key = d.join("plugins/tmp/k1");
+    std::os::unix::fs::symlink(&elsewhere, key.join("out")).unwrap();
+    std::os::unix::fs::symlink(d.join("jobs/j1"), key.join("in")).unwrap();
+    let b = t.open(t.fake(), &[]);
+    for link in ["out", "in"] {
+        let e = b
+            .grant(&grant(&key.join(link), SID_A, MODIFY, "call:c1"))
+            .expect_err(link);
+        assert!(
+            e.to_string().contains("a link inside server data"),
+            "{link}: {e}"
+        );
+    }
+    assert!(b.grants().is_empty());
+    // The places themselves, spelled as they are, are granted.
+    b.grant(&grant(&elsewhere, SID_A, MODIFY, "call:c1"))
+        .unwrap();
+    b.grant(&grant(&d.join("jobs/j1"), SID_A, MODIFY, "job:j1"))
+        .unwrap();
+}
+
 #[test]
 fn one_owner_per_pair_and_a_covered_grant_is_skipped() {
     let t = Tree::new();
