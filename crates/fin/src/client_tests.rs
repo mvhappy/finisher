@@ -40,7 +40,8 @@ fn success_fixtures_decode_to_their_values() {
     let committed: fin_core::CommittedTx =
         serde_json::from_value(only_exit("tx-commit").unwrap()).unwrap();
     assert_eq!(committed.rev, 1);
-    assert_eq!(committed.bindings["$a"], "a1");
+    // Fixtures carry minted ids under the placeholder tag `fxtg` (the capture script).
+    assert_eq!(committed.bindings["$a"], "a1_fxtg");
 }
 
 #[test]

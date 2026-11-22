@@ -41,8 +41,8 @@ describe("Tx.via", () => {
     const committed = ok<CommittedTx>(await commit(c, projectId, { ...tx("t-1", 0, [addAsset()]), via }));
     expect(committed.tx.via).toBeUndefined();
     // A `null` or malformed one is dropped the same way (never stored, never an error).
-    ok(await commit(c, projectId, { ...tx("t-2", 1, [insert(0, 5)]), via: null }));
-    ok(await commit(c, projectId, { ...tx("t-3", 2, [insert(5, 5)]), via: "x" }));
+    ok(await commit(c, projectId, { ...tx("t-2", 1, [insert(0, 5, committed.bindings.$a)]), via: null }));
+    ok(await commit(c, projectId, { ...tx("t-3", 2, [insert(5, 5, committed.bindings.$a)]), via: "x" }));
     for (const id of ["t-1", "t-2", "t-3"]) {
       const got = ok<CommittedTx>(await c.call("tx.get", { projectId, txId: id }));
       expect(got.tx.txId).toBe(id);
@@ -54,12 +54,12 @@ describe("Tx.via", () => {
     scope = Effect.runSync(Scope.make());
     const r = await Effect.runPromise(Scope.provide(scope)(makeProjectRegistry(join(tmp, "sd"))));
     const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
-    await run(r.commit(projectId, tx("t-asset", 0, [addAsset()])));
+    const asset = (await run(r.commit(projectId, tx("t-asset", 0, [addAsset()])))).bindings.$a!;
     const made = (await run(
       r.history(projectId, "branchCreate", { projectId, txId: "b1", author: "ann", name: "feature", from: "main" }),
     )) as BranchCreated;
     // What the plugin host does (Task 9): the registry, not the RPC, so `via` is kept.
-    const p1 = await run(r.commit(projectId, { ...tx("p1", 1, [insert(0, 5)]), via }));
+    const p1 = await run(r.commit(projectId, { ...tx("p1", 1, [insert(0, 5, asset)]), via }));
     expect(p1.tx.via).toEqual(via);
     const got = (await run(r.txGet(projectId, "p1"))) as CommittedTx;
     expect(got.tx.via).toEqual(via);

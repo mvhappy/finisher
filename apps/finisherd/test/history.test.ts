@@ -17,6 +17,9 @@ let tmp: string;
 let scope: Scope.Closeable | undefined;
 let r: ProjectRegistryShape;
 let projectId: string;
+/** What `project()` minted: ids carry the device tag (`a1_7kq3`), so tests read them back. */
+let asset: string;
+let clip: string;
 
 beforeEach(async () => {
   tmp = mkdtempSync(join(tmpdir(), "finisherd-history-"));
@@ -34,16 +37,16 @@ const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
 const failure = (e: Effect.Effect<unknown, FinError>): Promise<FinError> => Effect.runPromise(Effect.flip(e));
 const author = "ann";
 
-/** A project with the asset (rev 1) and one clip `c1` (rev 2) on main. */
+/** A project with the asset (rev 1) and one clip `clip` (rev 2) on main. */
 async function project(dir = join(tmp, "p")): Promise<string> {
   projectId = (await run(r.create(dir, "Demo", "30"))).projectId;
-  await run(r.commit(projectId, tx("t-asset", 0, [addAsset()])));
-  await run(r.commit(projectId, tx("t-c1", 1, [insert(0, 5)])));
+  asset = (await run(r.commit(projectId, tx("t-asset", 0, [addAsset()])))).bindings.$a!;
+  clip = (await run(r.commit(projectId, tx("t-c1", 1, [insert(0, 5, asset)])))).bindings.$c!;
   return projectId;
 }
 
 const branchTx = (id: string, branch: string, baseRev: number, ops: unknown[]) => ({ ...tx(id, baseRev, ops), branch });
-const edit = (at: number) => ({ op: "clip.insert", id: "$c", track: "t1", at: String(at), asset: "a1", sourceIn: "0", duration: "5" });
+const edit = (at: number) => ({ op: "clip.insert", id: "$c", track: "t1", at: String(at), asset, sourceIn: "0", duration: "5" });
 
 const create = (txId: string, name: string, extra: object = {}) =>
   run(r.history(projectId, "branchCreate", { projectId, txId, author, name, from: "main", ...extra })) as Promise<BranchCreated>;
@@ -72,28 +75,30 @@ describe("branch and history RPCs", () => {
   test("branch.create then branch.list (all)", async () => {
     await project();
     const made = await create("b1", "feature");
-    expect(made.branch).toMatchObject({ id: "br1", name: "feature", parent: "main", forkSeq: 2 });
-    expect((await run(r.branches(projectId, false))).branches.map((b) => b.id)).toEqual(["main", "br1"]);
+    const br = made.branch.id;
+    expect(br).toMatch(/^br1_[0-9a-hjkmnp-tv-z]{4}$/);
+    expect(made.branch).toMatchObject({ name: "feature", parent: "main", forkSeq: 2 });
+    expect((await run(r.branches(projectId, false))).branches.map((b) => b.id)).toEqual(["main", br]);
     await run(r.history(projectId, "branchSet", { projectId, txId: "s1", author, branch: "feature", archived: true }));
     expect((await run(r.branches(projectId, false))).branches.map((b) => b.id)).toEqual(["main"]);
     const all = (await run(r.branches(projectId, true))).branches;
     expect(all.map((b) => [b.id, b.state])).toEqual([
       ["main", "active"],
-      ["br1", "archived"],
+      [br, "archived"],
     ]);
   });
 
   test("commit on a branch publishes only to that branch", async () => {
     await project();
-    await create("b1", "feature");
+    const br = (await create("b1", "feature")).branch.id;
     const onMain = watch("main", 3);
-    const onBranch = watch("br1", 2);
+    const onBranch = watch(br, 2);
     await settle();
-    await run(r.commit(projectId, branchTx("t-b1", "br1", 2, [edit(10)])));
+    await run(r.commit(projectId, branchTx("t-b1", br, 2, [edit(10)])));
     await until(() => onBranch.revs().length === 1, "the branch's rev");
     await settle();
     expect(onBranch.revs()).toEqual([3]);
-    expect(onBranch.seen[0]!.tx.branch).toBe("br1");
+    expect(onBranch.seen[0]!.tx.branch).toBe(br);
     expect(onMain.revs()).toEqual([]);
     await onMain.stop();
     await onBranch.stop();
@@ -101,11 +106,11 @@ describe("branch and history RPCs", () => {
 
   test("merge publishes each record to the target hub in rev order", async () => {
     await project();
-    await create("b1", "feature");
-    await run(r.commit(projectId, branchTx("t-b1", "br1", 2, [edit(10)])));
-    await run(r.commit(projectId, branchTx("t-b2", "br1", 3, [edit(20)])));
+    const br = (await create("b1", "feature")).branch.id;
+    await run(r.commit(projectId, branchTx("t-b1", br, 2, [edit(10)])));
+    await run(r.commit(projectId, branchTx("t-b2", br, 3, [edit(20)])));
     const onMain = watch("main", 3);
-    const onBranch = watch("br1", 4);
+    const onBranch = watch(br, 4);
     await settle();
     const report = (await run(
       r.history(projectId, "merge", { projectId, txId: "m1", author, from: "feature", into: "main" }),
@@ -121,10 +126,10 @@ describe("branch and history RPCs", () => {
 
   test("undo conflict is CONFLICT with details.conflicts", async () => {
     await project();
-    await create("b1", "feature");
-    await run(r.commit(projectId, branchTx("t-b1", "br1", 2, [{ op: "clip.delete", clip: "c1" }])));
-    await run(r.commit(projectId, { ...tx("t-m", 3, [{ op: "clip.delete", clip: "c1" }]), author: "bob" }));
-    const err = await failure(r.history(projectId, "merge", { projectId, txId: "m1", author, from: "br1", into: "main" }));
+    const br = (await create("b1", "feature")).branch.id;
+    await run(r.commit(projectId, branchTx("t-b1", br, 2, [{ op: "clip.delete", clip }])));
+    await run(r.commit(projectId, { ...tx("t-m", 3, [{ op: "clip.delete", clip }]), author: "bob" }));
+    const err = await failure(r.history(projectId, "merge", { projectId, txId: "m1", author, from: br, into: "main" }));
     expect(err.code).toBe("CONFLICT");
     expect(Array.isArray((err.details as { conflicts?: unknown }).conflicts)).toBe(true);
     // Undoing an insert whose clip another author removed meanwhile: refused, nothing published.
@@ -140,8 +145,8 @@ describe("branch and history RPCs", () => {
 
   test("dryRun publishes nothing", async () => {
     await project();
-    await create("b1", "feature");
-    await run(r.commit(projectId, branchTx("t-b1", "br1", 2, [edit(10)])));
+    const br = (await create("b1", "feature")).branch.id;
+    await run(r.commit(projectId, branchTx("t-b1", br, 2, [edit(10)])));
     const onMain = watch("main", 3);
     await settle();
     const dry = (await run(
@@ -166,9 +171,9 @@ describe("branch and history RPCs", () => {
 
   test("ops.subscribe by branch name resolves to the id", async () => {
     await project();
-    await create("b1", "feature");
+    const br = (await create("b1", "feature")).branch.id;
     const byName = watch("feature", 2);
-    const byId = watch("br1", 2);
+    const byId = watch(br, 2);
     await settle();
     await run(r.commit(projectId, branchTx("t-b1", "feature", 2, [edit(10)])));
     await until(() => byName.revs().length === 1 && byId.revs().length === 1, "the rev on both");
@@ -183,26 +188,26 @@ describe("branch and history RPCs", () => {
 
   test("a cascaded branch's rewind ends its subscribers", async () => {
     await project();
-    await create("b1", "feature");
-    await run(r.commit(projectId, branchTx("t-b1", "br1", 2, [edit(10)])));
+    const br = (await create("b1", "feature")).branch.id;
+    await run(r.commit(projectId, branchTx("t-b1", br, 2, [edit(10)])));
     const sub = watch("feature", 0);
     const main = watch("main", 0);
     await until(() => sub.revs().length === 3 && main.revs().length === 3, "the backlogs");
     // The events an import's cascade emits name the branch by id.
-    r.engineOf(projectId)!.emitRewoundForTest("br1", 3);
+    r.engineOf(projectId)!.emitRewoundForTest(br, 3);
     const exit = await sub.exit();
     expect(Exit.isFailure(exit)).toBe(true);
     const error = Exit.isFailure(exit) ? (exit.cause.reasons.find((x) => x._tag === "Fail") as { error: FinError }).error : undefined;
     expect(error?.code).toBe("HISTORY_REWOUND");
-    expect(error?.details).toMatchObject({ branch: "br1", rev: 3 });
+    expect(error?.details).toMatchObject({ branch: br, rev: 3 });
     expect(Exit.isFailure(await Promise.race([main.exit(), settle().then(() => Exit.void)]))).toBe(false);
     await main.stop();
   });
 
   test("undo, redo and revert publish their records", async () => {
     await project();
-    await create("b1", "feature");
-    await run(r.commit(projectId, branchTx("t-b1", "br1", 2, [edit(10)])));
+    const br = (await create("b1", "feature")).branch.id;
+    await run(r.commit(projectId, branchTx("t-b1", br, 2, [edit(10)])));
     await run(r.history(projectId, "merge", { projectId, txId: "m1", author, from: "feature", into: "main" }));
     const onMain = watch("main", 3);
     await until(() => onMain.revs().length === 1, "the merge in the backlog");
@@ -252,15 +257,15 @@ describe("branch and history RPCs", () => {
     const hooked: CommittedTx[] = [];
     r = await Effect.runPromise(Scope.provide(scope)(makeProjectRegistry(join(tmp, "sd"), { onCommitted: (_p, c) => void hooked.push(c) })));
     await project();
-    await create("b1", "feature");
-    await run(r.commit(projectId, branchTx("t-b1", "br1", 2, [edit(10)])));
-    await run(r.commit(projectId, branchTx("t-b2", "br1", 3, [edit(20)])));
+    const br = (await create("b1", "feature")).branch.id;
+    await run(r.commit(projectId, branchTx("t-b1", br, 2, [edit(10)])));
+    await run(r.commit(projectId, branchTx("t-b2", br, 3, [edit(20)])));
     await run(r.history(projectId, "merge", { projectId, txId: "m1", author, from: "feature", into: "main" }));
-    await run(r.commit(projectId, branchTx("t-b3", "br1", 4, [edit(30)])));
+    await run(r.commit(projectId, branchTx("t-b3", br, 4, [edit(30)])));
     await run(r.history(projectId, "cherryPick", { projectId, txId: "p1", author, origin: "t-b3", into: "main" }));
     const seen = hooked.map((c) => `${c.tx.branch}:${c.tx.txId}`);
     expect(seen.filter((s) => /:(m1-|p1)/.test(s))).toEqual(["main:m1-1", "main:m1-2", "main:p1"]);
-    expect(seen).toContain("br1:t-b3");
+    expect(seen).toContain(`${br}:t-b3`);
     // A dry run reaches nobody.
     await run(r.history(projectId, "merge", { projectId, txId: "m2", author, from: "feature", into: "main", dryRun: true }));
     expect(hooked).toHaveLength(seen.length);

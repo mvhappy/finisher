@@ -6,6 +6,7 @@ import { REVIEW_RPCS } from "./review-rpcs.ts";
 import { FinRpcs } from "./rpc.ts";
 import { needsConfirmation, requiredScopes, ruleOf, WRITE_RPCS } from "./scope-checks.ts";
 import { HUMAN_ONLY, RPC_SCOPES, type ResolverName, SCOPES } from "./scopes.ts";
+import { isDryRunCommit } from "./tx-commit.ts";
 
 /** The rules that opt out of the typed confirmation, and why. */
 const OPTED_OUT: Record<string, "readOnly" | "service"> = {
@@ -90,6 +91,10 @@ test("media_look_needs_project_write_only_to_name_a_folder (6A Tasks 11-12 revie
   expect(requiredScopes("media.cache.gc", { toGiB: 1 })).toEqual(["settings.admin"]);
   // 6B-1 Task 17: a capability URL takes `project.read` (reach over the entry's projects is the handler's).
   expect(requiredScopes("media.url", { key: "k", file: "proxy.mp4" })).toEqual(["project.read"]);
+  // 6F Decision 17: the asset form, its project resolved for reach.
+  expect(requiredScopes("media.url", { projectId: "01jp", asset: "as1", branch: "main" })).toEqual(["project.read"]);
+  // 6F Task 5 (Decision 18): a pinned font file's URL, its project resolved for reach.
+  expect(requiredScopes("fonts.url", { projectId: "01jp", sha256: "a".repeat(64) })).toEqual(["project.read"]);
 });
 
 test("diagnostics_admin_guards_consent_purge_project_default_and_content (5A Task 7)", () => {
@@ -208,7 +213,18 @@ test("writes_required_on_writing_rules: exactly the RPCs whose handlers write th
 test("reopening_a_closed_project_needs_project_write", () => {
   expect(requiredScopes("project.status", { projectId: "p" }, { reopens: false })).toEqual(["project.read"]);
   expect(requiredScopes("project.status", { projectId: "p" }, { reopens: true })).toEqual(["project.read", "project.write"]);
-  expect(requiredScopes("tx.commit", { projectId: "p" }, { reopens: true })).toEqual(["project.write"]);
+  expect(requiredScopes("tx.commit", { projectId: "p" }, { reopens: true })).toEqual(["project.read", "project.write"]);
+});
+
+test("tx_commit_dry_run_needs_only_project_read (spec 4 §4.9.7 question 10)", () => {
+  expect(isDryRunCommit({ projectId: "p", dryRun: true })).toBe(true);
+  for (const p of [{ projectId: "p" }, { projectId: "p", dryRun: false }, { dryRun: "true" }, null, undefined]) expect(isDryRunCommit(p), JSON.stringify(p)).toBe(false);
+  expect(requiredScopes("tx.commit", { projectId: "p", dryRun: true })).toEqual(["project.read"]);
+  expect(requiredScopes("tx.commit", { projectId: "p" })).toEqual(["project.read", "project.write"]);
+  expect(requiredScopes("tx.commit", { projectId: "p", dryRun: false })).toEqual(["project.read", "project.write"]);
+  // Still a write for the policy stage: the branch guard goes to the store, which checks it.
+  expect(WRITE_RPCS.has("tx.commit")).toBe(true);
+  expect(ruleOf("tx.commit").writes).toEqual(["tx.branch"]);
 });
 
 test("human_only_needs_follow_the_payload_alone (never whether a project is open)", () => {

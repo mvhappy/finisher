@@ -2,8 +2,8 @@
 //! corrupt, under the names and classes of `fin_media::backend::BACKENDS`.
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fin_container::CodecConfig;
@@ -13,7 +13,7 @@ use fin_media::jobs::Profile;
 use fin_media::{ColourTags, PixelFormat, Size, VideoCodec};
 use serde_json::json;
 
-use crate::config::{DecoderConfig, EncoderConfig, StreamDesc};
+use crate::config::{AdapterBinding, DecoderConfig, EncoderConfig, StreamDesc};
 use crate::frame::{DecodedFrame, EncodedPacket, Plane, RawFrame};
 use crate::registry::{DecoderBackend, EncoderBackend, OpenToken, entry};
 use crate::traits::{BackendId, VideoDecoder, VideoEncoder};
@@ -34,6 +34,11 @@ pub enum DecodeBehaviour {
     Corrupt,
     /// `send` blocks for good (a wedged hardware decoder).
     Hang,
+    /// `send` of packet `n` (0-based, per session) and later blocks for good.
+    HangAfter(u32),
+    /// `send` of packet `n` (0-based, per session) fails `GPU_UNAVAILABLE {reason:
+    /// deviceRemoved}` (6B-2 Decision 9).
+    RemovedAfter(u32),
 }
 
 /// A decoder backend named after a `BACKENDS` entry.
@@ -46,6 +51,8 @@ pub struct FakeDecoderBackend {
     pub behaviour: DecodeBehaviour,
     /// Sessions opened.
     pub opened: AtomicU32,
+    /// Every `send`: the thread's name and the packet's pts, over all sessions.
+    pub sent: Arc<Mutex<Vec<(String, i64)>>>,
 }
 
 impl FakeDecoderBackend {
@@ -57,6 +64,7 @@ impl FakeDecoderBackend {
             max_depth: 10,
             behaviour: DecodeBehaviour::Correct,
             opened: AtomicU32::new(0),
+            sent: Arc::default(),
         }
     }
 
@@ -99,8 +107,9 @@ impl DecoderBackend for FakeDecoderBackend {
         Ok(Box::new(FakeDecoder {
             name: self.name,
             hw: self.hw,
-            corrupt: self.behaviour == DecodeBehaviour::Corrupt,
-            hang: self.behaviour == DecodeBehaviour::Hang,
+            behaviour: self.behaviour,
+            packets: 0,
+            sent: self.sent.clone(),
             queue: VecDeque::new(),
         }))
     }
@@ -109,21 +118,38 @@ impl DecoderBackend for FakeDecoderBackend {
 struct FakeDecoder {
     name: &'static str,
     hw: bool,
-    corrupt: bool,
-    hang: bool,
+    behaviour: DecodeBehaviour,
+    /// Packets sent to this session.
+    packets: u32,
+    sent: Arc<Mutex<Vec<(String, i64)>>>,
     queue: VecDeque<i64>,
 }
 
 impl VideoDecoder for FakeDecoder {
-    fn send(&mut self, _data: &[u8], pts: i64) -> Result<(), CoreError> {
-        if self.hang {
-            block_forever();
+    fn send(&mut self, data: &[u8], pts: i64) -> Result<(), CoreError> {
+        let n = self.packets;
+        self.packets += 1;
+        let thread = std::thread::current().name().unwrap_or("?").to_owned();
+        self.sent
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push((thread, pts));
+        match self.behaviour {
+            DecodeBehaviour::Hang => block_forever(),
+            DecodeBehaviour::HangAfter(k) if n >= k => block_forever(),
+            DecodeBehaviour::RemovedAfter(k) if n >= k => {
+                return Err(crate::session_decode::device_removed(self.name));
+            }
+            DecodeBehaviour::Corrupt => {
+                return Err(CoreError::new("DECODE_FAILED", "corrupt sample")
+                    .with_details(json!({ "backend": self.name })));
+            }
+            _ => {}
         }
-        if self.corrupt {
-            return Err(CoreError::new("DECODE_FAILED", "corrupt sample")
-                .with_details(json!({ "backend": self.name })));
+        // A packet starting with `H` is a hidden frame: decoded, never shown.
+        if data.first() != Some(&b'H') {
+            self.queue.push_back(pts);
         }
-        self.queue.push_back(pts);
         Ok(())
     }
 
@@ -189,7 +215,9 @@ pub struct FakeEncoderBackend {
     pub hw: bool,
     pub codecs: Vec<VideoCodec>,
     pub behaviour: EncodeBehaviour,
-    /// What an open session says of its hardware (`VideoEncoder::hardware`).
+    /// What an open session says of its hardware (`VideoEncoder::hardware`): its `hw` by
+    /// default, as Media Foundation's and VideoToolbox's sessions say; `None` for one that
+    /// says nothing ([`Self::reporting_hw`]).
     pub session_hw: Option<bool>,
     /// Sessions opened.
     pub opened: AtomicU32,
@@ -203,6 +231,10 @@ pub struct FakeEncoderBackend {
     /// How long dropping a session takes before its slot is free again (a hardware session
     /// torn down slowly).
     pub release: Duration,
+    /// The GPU it is bound to (`EncoderBackend::adapter`).
+    pub adapter: Option<AdapterBinding>,
+    /// Its software-held variant (`EncoderBackend::software`; `None`: it has none).
+    pub held: Option<Arc<FakeEncoderBackend>>,
 }
 
 impl FakeEncoderBackend {
@@ -212,14 +244,37 @@ impl FakeEncoderBackend {
             hw,
             codecs: codecs.to_vec(),
             behaviour: EncodeBehaviour::Correct,
-            session_hw: None,
+            session_hw: Some(hw),
             opened: AtomicU32::new(0),
             live: Arc::new(AtomicU32::new(0)),
             session_limit: None,
             intra: false,
             intra_behaviour: None,
             release: Duration::ZERO,
+            adapter: None,
+            held: None,
         }
+    }
+
+    /// Bound to `adapter` (a hardware encoder of one GPU).
+    pub fn on_adapter(mut self, adapter: AdapterBinding) -> Self {
+        self.adapter = Some(adapter);
+        self
+    }
+
+    /// Its software-held variant is `held` (as VideoToolbox's with hardware disabled); see
+    /// [`Self::held_to_software`] for the usual one.
+    pub fn with_software(mut self, held: FakeEncoderBackend) -> Self {
+        self.held = Some(Arc::new(held));
+        self
+    }
+
+    /// Its software-held variant: the same name and codecs, `hw()` false, sessions that report
+    /// software.
+    pub fn held_to_software(self) -> Self {
+        let held =
+            FakeEncoderBackend::new(self.name, false, &self.codecs).reporting_hw(Some(false));
+        self.with_software(held)
     }
 
     /// Its sessions report `hw` as what they run on (a hardware backend that fell back to
@@ -272,8 +327,16 @@ impl EncoderBackend for FakeEncoderBackend {
         self.hw
     }
 
+    fn adapter(&self) -> Option<AdapterBinding> {
+        self.adapter
+    }
+
     fn encodes(&self, codec: VideoCodec, _profile: Option<Profile>) -> bool {
         self.codecs.contains(&codec)
+    }
+
+    fn software(&self) -> Option<Arc<dyn EncoderBackend>> {
+        self.held.clone().map(|h| h as Arc<dyn EncoderBackend>)
     }
 
     fn open(&self, cfg: &EncoderConfig, _: OpenToken) -> Result<Box<dyn VideoEncoder>, CoreError> {

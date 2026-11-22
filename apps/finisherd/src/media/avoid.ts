@@ -1,7 +1,7 @@
 // What a media job must not open (6B-1 Task 8 review round 2; sub-project 6 spec §26.6): the
 // cached capability report's `dropped` decoders (a one-frame fixture failed or timed out) and
 // `excluded` encoders (a test clip failed or hung), as `fin_media::jobs::BackendAvoid`. The
-// kinds that open video decoders or encoders (`media.look`, `media.thumbs`, `media.proxy`,
+// kinds that open video decoders or encoders (`media.look`, `media.thumbs`, `media.frames`, `media.proxy`,
 // `media.probeDeep`) put it in their `prepare`'s `extra.avoid`, and the worker opens from the
 // rest of its backends without probing again (fin-workers `media/backends.rs`). The report as
 // it stands when the job is prepared: none yet (or one that left nothing out) sends nothing,

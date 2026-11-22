@@ -1116,6 +1116,7 @@ fn checks_never_mutate() {
         words: Some(&w),
         layouts: Some(&l),
         history: Some(&h),
+        replays: None,
     };
     let preds = [
         json!({"type": "itemCount", "kind": "clip", "op": "ge", "n": 1}),

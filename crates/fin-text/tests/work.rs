@@ -93,13 +93,12 @@ fn a_long_line_is_shaped_once_per_request() {
 
 #[test]
 fn many_lines_cost_shapes_linear_in_the_words() {
-    // Every line is laid out past `max_lines` too (the overflow check reports the count, a
-    // renderer draws an overflowing caption whole), at a cost linear in the words: short
-    // lines grow one word at a time, so each word is shaped about once per line it ends.
+    // Without `max_lines` every line is laid out, at a cost linear in the words: short lines
+    // grow one word at a time, so each word is shaped about once per line it ends.
     let (bytes, refs) = setup();
     let all = words(3000);
     let mut r = req(&refs, &all, Some(400.0));
-    let m = Measurer::new(bytes);
+    let m = Measurer::new(bytes.clone());
     let full = layout(&m, &r);
     assert!(full.lines.len() >= 400, "{} lines", full.lines.len());
     let shapes = m.work().shapes;
@@ -112,7 +111,34 @@ fn many_lines_cost_shapes_linear_in_the_words() {
     r.max_lines = Some(2);
     let capped = layout(&m, &r);
     assert!(capped.overflow && !full.overflow);
-    assert_eq!((capped.lines, capped.words), (full.lines, full.words));
+    // Laid out to `max_lines + 1` only (RENDER-4a, #225): the full layout's first three lines,
+    // the rest of the words unplaced on line 3 (one past the last) with zero boxes.
+    assert_eq!(capped.lines, full.lines[..3]);
+    let end = capped.lines[2].end_word as usize;
+    assert_eq!(capped.words[..end], full.words[..end]);
+    assert!(
+        capped.words[end..]
+            .iter()
+            .all(|w| (w.line, w.x, w.width) == (3, 0, 0))
+    );
+    assert_eq!(capped.height, 3 * capped.lines[0].height);
+    assert_eq!(
+        capped.width,
+        full.lines[..3].iter().map(|l| l.width).max().unwrap()
+    );
+    // And costs the shapes of those lines alone.
+    let fresh = Measurer::new(bytes);
+    let again = layout(&fresh, &r);
+    assert_eq!(again, capped);
+    assert!(
+        fresh.work().shapes <= (end + 3) as u64,
+        "{} shapes for {end} words on 3 lines",
+        fresh.work().shapes
+    );
+    // `shape` stops where `measure` does: the unplaced words have no glyphs.
+    let glyphs = shaped(&fresh, &r);
+    assert!(glyphs.words[end..].iter().all(|w| w.glyphs.is_empty()));
+    assert!(glyphs.words[..end].iter().any(|w| !w.glyphs.is_empty()));
 }
 
 #[test]

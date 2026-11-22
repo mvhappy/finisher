@@ -9,6 +9,7 @@ import { posix, win32 } from "node:path";
 import type { Harness, Session } from "@finisher/contracts";
 import { childEnv, NEVER_PASSED, secretName } from "../env.ts";
 import { finError } from "../errors.ts";
+import { isGitBashPath } from "./claude/git-bash.ts";
 import { CLI_HOME_ENV } from "./cli-home.ts";
 import { PROVIDER_DIR_ENV, type SessionDirs } from "./session-dirs.ts";
 
@@ -28,18 +29,20 @@ export const SESSION_ONLY: ReadonlyArray<string> = ["FIN_SERVER", "FIN_SESSION",
 
 /**
  * Claude Code's own switches a launch adds (plan 7D Decision 5): non-secret, documented, each
- * fixed by the adapter. Not `CLAUDE_CODE_GIT_BASH_PATH` (Decision 21), not
+ * fixed by the adapter. `CLAUDE_CODE_GIT_BASH_PATH` only on Windows and only with `finisherd`'s
+ * own value (7D Task 20, AM-14: the Git Bash its `Bash` runs through). Not
  * `CLAUDE_CODE_ENTRYPOINT` (Finisher is not the SDK), never a token.
  */
-export const CLAUDE_CODE_ENV: ReadonlyArray<string> = ["CLAUDE_CODE_TMPDIR", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"];
+export const CLAUDE_CODE_ENV: ReadonlyArray<string> = ["CLAUDE_CODE_TMPDIR", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "CLAUDE_CODE_GIT_BASH_PATH"];
 
 /**
  * The names a harness's adapter may add to one process (`SpawnOptions.env`, the `extra` of
- * `assertSessionEnv`): Claude Code's switches, Codex's `NO_COLOR` (plan 7E Decision 5), and for
- * every harness `FIN_CALL` (a per-call process's call id, spec §12.3). Nothing else.
+ * `assertSessionEnv`): Claude Code's switches, Codex's `NO_COLOR` (plan 7E Decision 5), and
+ * `FIN_CALL` (a per-call process's call id, spec §12.3) for every harness but Claude Code, whose
+ * shell is its own `Bash` since 7D Task 20 (no process of Finisher's runs a call). Nothing else.
  */
 export function harnessExtra(harness: Harness): ReadonlyArray<string> {
-  if (harness === "claudeCode") return [...CLAUDE_CODE_ENV, "FIN_CALL"];
+  if (harness === "claudeCode") return CLAUDE_CODE_ENV;
   return harness === "codex" ? ["NO_COLOR", "FIN_CALL"] : ["FIN_CALL"];
 }
 
@@ -57,6 +60,8 @@ const EXTRA_VALUES: Readonly<Record<string, (v: string, env: Readonly<Record<str
   CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: (v) => v === "1",
   NO_COLOR: (v) => v === "1",
   FIN_CALL: (v) => CALL_ID.test(v),
+  // `finisherd`'s own value, an absolute path to an existing `bash.exe` (AM-14).
+  CLAUDE_CODE_GIT_BASH_PATH: (v) => v !== "" && v === process.env.CLAUDE_CODE_GIT_BASH_PATH && isGitBashPath(v) && existsSync(v),
 };
 
 /**
@@ -292,10 +297,12 @@ export function assertSessionEnv(env: Readonly<Record<string, string | undefined
     if (host && hasFolded(SESSION_ONLY, k)) fail("a session variable in a host sandbox", k);
     if (homeVar !== undefined && k.toUpperCase() === homeVar.toUpperCase() && (cli?.[homeVar] === undefined || k !== homeVar)) fail("a CLI home variable outside the CLI process", k);
     const value = EXTRA_VALUES[k];
-    if (value !== undefined && (extra.has(k) || k === "FIN_CALL") && !value(v, env)) fail("a wrong value", k);
+    // `FIN_CALL` for every harness but Claude Code, whose calls no process of Finisher's runs (7D Task 20).
+    const callId = k === "FIN_CALL" && s.harness !== "claudeCode";
+    if (value !== undefined && (extra.has(k) || callId) && !value(v, env)) fail("a wrong value", k);
     if (extra.has(k) && !keys.has(k)) continue;
     if (secretName(k)) fail("a secret", k);
-    if (!(ALLOW_LIST.has(k) || k.startsWith("LC_") || keys.has(k) || k === "FIN_CALL")) fail("a variable outside the session's", k);
+    if (!(ALLOW_LIST.has(k) || k.startsWith("LC_") || keys.has(k) || callId)) fail("a variable outside the session's", k);
   }
   const need = (k: string): string => {
     const v = env[k];

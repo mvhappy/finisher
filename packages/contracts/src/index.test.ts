@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect";
 import { RpcSchema } from "effect/rpc";
 import { expect, test } from "vitest";
-import { FinError, FinRpcs, MERGE_INCLUDE_MAX, PROTOCOL_VERSION, STREAM_RPCS } from "./index.ts";
+import { FinError, FinRpcs, MERGE_INCLUDE_MAX, PROTOCOL_VERSION, SERVER_FEATURES, STREAM_RPCS, TX_COMMIT_DRY_RUN_CAPABILITY } from "./index.ts";
 
 test("protocol version is 2 (5A: the handshake, tickets, asset.probe {projectId})", () => {
   expect(PROTOCOL_VERSION).toBe(2);
@@ -12,6 +12,10 @@ test("generation_is_required, probe_requires_project_id (protocol 2)", () => {
   const generation = { incarnation: "i", n: 0 };
   expect(decode("tx.commit", { projectId: "p", tx: {} })).toBe("Failure");
   expect(decode("tx.commit", { projectId: "p", tx: {}, generation })).toBe("Success");
+  expect(decode("tx.commit", { projectId: "p", tx: {}, generation, dryRun: true })).toBe("Success");
+  expect(decode("tx.commit", { projectId: "p", tx: {}, generation, dryRun: "yes" })).toBe("Failure");
+  expect(TX_COMMIT_DRY_RUN_CAPABILITY).toBe("tx.commit.dryRun");
+  expect(SERVER_FEATURES).toContain(TX_COMMIT_DRY_RUN_CAPABILITY);
   expect(decode("ops.subscribe", { projectId: "p", branch: "main", fromRev: 0 })).toBe("Failure");
   expect(decode("ops.subscribe", { projectId: "p", branch: "main", fromRev: 0, generation })).toBe("Success");
   expect(decode("asset.probe", { path: "/m/a.mov" })).toBe("Failure");
@@ -31,6 +35,7 @@ test("the group exposes exactly the protocol 2 RPC tags", () => {
       "agent.approval.answer",
       "agent.approval.list",
       "agent.approval.wait",
+      "agent.context",
       "agent.guide",
       "agent.hooks.list",
       "agent.key.list",
@@ -40,6 +45,7 @@ test("the group exposes exactly the protocol 2 RPC tags", () => {
       "agent.local.set",
       "agent.local.show",
       "agent.local.test",
+      "agent.note",
       "agent.project.trust",
       "agent.providers",
       "agent.rules.add",
@@ -102,6 +108,7 @@ test("the group exposes exactly the protocol 2 RPC tags", () => {
       "fonts.fetch",
       "fonts.plan",
       "fonts.status",
+      "fonts.url",
       "history.cherryPick",
       "history.drop",
       "history.checkpoint",
@@ -133,13 +140,16 @@ test("the group exposes exactly the protocol 2 RPC tags", () => {
       "media.cache.status",
       "media.capabilities",
       "media.listen",
+      "media.frames",
       "media.look",
       "media.matte.encode",
       "media.pcm",
+      "media.previewFrames",
       "media.probeDeep",
       "media.proxy",
       "media.proxy.status",
       "media.render",
+      "media.svgVerdict",
       "media.templates",
       "media.thumbs",
       "media.url",

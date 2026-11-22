@@ -53,7 +53,13 @@ fn asset() -> Op {
     .into()
 }
 
-fn insert(id: &str, at: i64, duration: i64) -> Op {
+/// `id` for `t`'s store: `c1` → `c1_<t>` (spec 4 §4.9.1).
+fn id(t: &str, base: &str) -> String {
+    format!("{base}_{t}")
+}
+
+/// A clip of the asset `a1` the store tagged `t` minted.
+fn insert(t: &str, id: &str, at: i64, duration: i64) -> Op {
     fin_core::ItemInsert {
         id: id.into(),
         track: "t1".into(),
@@ -61,7 +67,7 @@ fn insert(id: &str, at: i64, duration: i64) -> Op {
         duration: secs(duration),
         mode: fin_core::InsertMode::Ripple,
         body: fin_core::ItemBody::Clip {
-            asset: "a1".into(),
+            asset: self::id(t, "a1"),
             source_in: secs(0),
             speed: fin_core::Rational::from_int(1),
         },
@@ -69,9 +75,10 @@ fn insert(id: &str, at: i64, duration: i64) -> Op {
     .into()
 }
 
-fn delete(clip: &str) -> Op {
+/// `item.delete` of the clip `clip` the store tagged `t` minted.
+fn delete(t: &str, clip: &str) -> Op {
     fin_core::ItemDelete {
-        item: clip.into(),
+        item: id(t, clip),
         mode: fin_core::DeleteMode::Ripple,
     }
     .into()
@@ -131,10 +138,8 @@ fn starts(p: &Project) -> Vec<(String, Rational)> {
         .collect()
 }
 
-fn at(list: &[(&str, i64)]) -> Vec<(String, Rational)> {
-    list.iter()
-        .map(|(c, s)| (c.to_string(), secs(*s)))
-        .collect()
+fn at(t: &str, list: &[(&str, i64)]) -> Vec<(String, Rational)> {
+    list.iter().map(|(c, s)| (id(t, c), secs(*s))).collect()
 }
 
 /// Everything a write could leave behind, for "nothing was written" checks.
@@ -144,7 +149,7 @@ fn rows(s: &Store) -> Vec<String> {
     for q in [
         "SELECT branch || ':' || seq || ':' || tx_id FROM txs ORDER BY branch, seq",
         "SELECT branch || ':' || seq FROM snapshots ORDER BY branch, seq",
-        "SELECT kind || '=' || next FROM ids ORDER BY kind",
+        "SELECT tag || ':' || kind || '=' || next FROM id_counters ORDER BY tag, kind",
         "SELECT tx_id || ':' || kind || ':' || coalesce(targets, '') FROM record_links ORDER BY tx_id",
     ] {
         let mut stmt = c.prepare(q).unwrap();
@@ -154,7 +159,8 @@ fn rows(s: &Store) -> Vec<String> {
     out
 }
 
-/// Main at rev 2, by `setup`: the asset `a1`, then `c1` [0,10), `c2` [10,20), `c3` [20,30).
+/// Main at rev 2, by `setup`: the asset `a1`, then `c1` [0,10), `c2` [10,20), `c3` [20,30)
+/// (each with the store's tag).
 fn project(e: &Env) -> Store {
     let mut s = Store::create(&e.data, &e.dir, "Demo", secs(30), None).unwrap();
     setup(&mut s);
@@ -163,10 +169,11 @@ fn project(e: &Env) -> Store {
 
 fn setup(s: &mut Store) {
     edit(s, "m1", "setup", vec![asset()]);
+    let t = is::tag(s);
     let clips = vec![
-        insert("$x", 0, 10),
-        insert("$y", 10, 10),
-        insert("$z", 20, 10),
+        insert(&t, "$x", 0, 10),
+        insert(&t, "$y", 10, 10),
+        insert(&t, "$z", 20, 10),
     ];
     edit(s, "m2", "setup", clips);
 }
@@ -175,8 +182,9 @@ fn setup(s: &mut Store) {
 fn undo_appends_inverse_and_restores_state() {
     let e = env();
     let mut s = project(&e);
+    let t = is::tag(&s);
     let before = state(&s, MAIN);
-    edit(&mut s, "e1", "alice", vec![delete("c2")]);
+    edit(&mut s, "e1", "alice", vec![delete(&t, "c2")]);
     let r = undo(&mut s, "u1", "alice");
     assert!(!r.dry_run);
     assert_eq!(r.undone, ["e1"]);
@@ -194,7 +202,7 @@ fn undo_appends_inverse_and_restores_state() {
     };
     assert_eq!(
         (restore.item.id.as_str(), restore.item.start),
-        ("c2", secs(10))
+        (id(&t, "c2").as_str(), secs(10))
     );
     assert_eq!(state(&s, MAIN), before);
     // Reads carry the link too (the stale-commit mirrors rely on it).
@@ -208,14 +216,15 @@ fn undo_appends_inverse_and_restores_state() {
 fn undo_twice_then_redo_once() {
     let e = env();
     let mut s = project(&e);
-    edit(&mut s, "e1", "alice", vec![delete("c2")]);
+    let t = is::tag(&s);
+    edit(&mut s, "e1", "alice", vec![delete(&t, "c2")]);
     let after_e1 = state(&s, MAIN);
-    edit(&mut s, "e2", "alice", vec![delete("c3")]);
+    edit(&mut s, "e2", "alice", vec![delete(&t, "c3")]);
     assert_eq!(undo(&mut s, "u1", "alice").undone, ["e2"]);
     assert_eq!(undo(&mut s, "u2", "alice").undone, ["e1"]);
     assert_eq!(
         starts(&state(&s, MAIN)),
-        at(&[("c1", 0), ("c2", 10), ("c3", 20)])
+        at(&t, &[("c1", 0), ("c2", 10), ("c3", 20)])
     );
     let r = redo(&mut s, "r1", "alice");
     assert_eq!(r.undone, ["u2"]);
@@ -240,8 +249,9 @@ fn undo_twice_then_redo_once() {
 fn undo_redo_undo_again() {
     let e = env();
     let mut s = project(&e);
+    let t = is::tag(&s);
     let before = state(&s, MAIN);
-    edit(&mut s, "e1", "alice", vec![delete("c2")]);
+    edit(&mut s, "e1", "alice", vec![delete(&t, "c2")]);
     let after_e1 = state(&s, MAIN);
     undo(&mut s, "u1", "alice");
     redo(&mut s, "r1", "alice");
@@ -256,9 +266,10 @@ fn undo_redo_undo_again() {
 fn undo_rebases_over_other_authors_edit() {
     let e = env();
     let mut s = project(&e);
-    edit(&mut s, "e1", "alice", vec![delete("c2")]);
+    let t = is::tag(&s);
+    edit(&mut s, "e1", "alice", vec![delete(&t, "c2")]);
     // Bob inserts 5 s at 0; everything moves by 5, and the restore with it.
-    edit(&mut s, "b1", "bob", vec![insert("$w", 0, 5)]);
+    edit(&mut s, "b1", "bob", vec![insert(&t, "$w", 0, 5)]);
     let r = undo(&mut s, "u1", "alice");
     let Op::ItemRestore(restore) = &r.committed[0].tx.ops[0] else {
         panic!()
@@ -266,7 +277,7 @@ fn undo_rebases_over_other_authors_edit() {
     assert_eq!(restore.item.start, secs(15));
     assert_eq!(
         starts(&state(&s, MAIN)),
-        at(&[("c4", 0), ("c1", 5), ("c2", 15), ("c3", 25)])
+        at(&t, &[("c4", 0), ("c1", 5), ("c2", 15), ("c3", 25)])
     );
     // Bob's stack is his own.
     let bob = s.undo_stacks(MAIN, "bob").unwrap();
@@ -279,14 +290,15 @@ fn undo_rebases_over_other_authors_edit() {
 fn per_author_stacks() {
     let e = env();
     let mut s = project(&e);
-    edit(&mut s, "e1", "alice", vec![insert("$p", 30, 1)]);
-    edit(&mut s, "b1", "bob", vec![insert("$q", 31, 1)]);
-    edit(&mut s, "e2", "alice", vec![insert("$r", 32, 1)]);
+    let t = is::tag(&s);
+    edit(&mut s, "e1", "alice", vec![insert(&t, "$p", 30, 1)]);
+    edit(&mut s, "b1", "bob", vec![insert(&t, "$q", 31, 1)]);
+    edit(&mut s, "e2", "alice", vec![insert(&t, "$r", 32, 1)]);
     // Bob undoes his own edit, rebased over alice's later one.
     assert_eq!(undo(&mut s, "bu1", "bob").undone, ["b1"]);
     assert_eq!(
         starts(&state(&s, MAIN))[3..],
-        at(&[("c4", 30), ("c6", 31)])[..]
+        at(&t, &[("c4", 30), ("c6", 31)])[..]
     );
     let alice = s.undo_stacks(MAIN, "alice").unwrap();
     assert_eq!(
@@ -298,7 +310,7 @@ fn per_author_stacks() {
     assert_eq!(redo(&mut s, "br1", "bob").undone, ["bu1"]);
     assert_eq!(
         starts(&state(&s, MAIN))[3..],
-        at(&[("c4", 30), ("c5", 31)])[..]
+        at(&t, &[("c4", 30), ("c5", 31)])[..]
     );
     // Nothing of carol's.
     let err = code(s.undo(req("x", "carol", MAIN)).unwrap_err());
@@ -314,9 +326,10 @@ fn undo_over_another_authors_undone_pair_is_exact() {
     // mirrored pair, so Y comes back before Z, exactly where it was.
     let e = env();
     let mut s = project(&e);
+    let t = is::tag(&s);
     let before = state(&s, MAIN);
-    edit(&mut s, "e1", "alice", vec![delete("c2")]);
-    edit(&mut s, "b1", "bob", vec![delete("c3")]);
+    edit(&mut s, "e1", "alice", vec![delete(&t, "c2")]);
+    edit(&mut s, "b1", "bob", vec![delete(&t, "c3")]);
     undo(&mut s, "bu", "bob");
     undo(&mut s, "u1", "alice");
     assert_eq!(state(&s, MAIN), before);
@@ -328,13 +341,14 @@ fn stale_commit_over_undo_pair_is_mirrored() {
     // link, so the pair mirrors and an insert at Z's start lands before Z, as at the head.
     let e = env();
     let mut s = project(&e);
-    edit(&mut s, "e1", "alice", vec![delete("c3")]);
+    let t = is::tag(&s);
+    edit(&mut s, "e1", "alice", vec![delete(&t, "c3")]);
     undo(&mut s, "u1", "alice");
-    s.commit(tx("b1", "bob", MAIN, 2, vec![insert("$w", 20, 5)]))
+    s.commit(tx("b1", "bob", MAIN, 2, vec![insert(&t, "$w", 20, 5)]))
         .unwrap();
     assert_eq!(
         starts(&state(&s, MAIN)),
-        at(&[("c1", 0), ("c2", 10), ("c4", 20), ("c3", 25)])
+        at(&t, &[("c1", 0), ("c2", 10), ("c4", 20), ("c3", 25)])
     );
 }
 
@@ -342,8 +356,9 @@ fn stale_commit_over_undo_pair_is_mirrored() {
 fn undo_conflicts_when_other_author_removed_target() {
     let e = env();
     let mut s = project(&e);
+    let t = is::tag(&s);
     let trim = fin_core::ItemTrim {
-        item: "c2".into(),
+        item: id(&t, "c2"),
         edge: Edge::End,
         delta: secs(-2),
         mode: fin_core::TrimMode::Ripple,
@@ -351,7 +366,7 @@ fn undo_conflicts_when_other_author_removed_target() {
     }
     .into();
     edit(&mut s, "e1", "alice", vec![trim]);
-    edit(&mut s, "b1", "bob", vec![delete("c2")]);
+    edit(&mut s, "b1", "bob", vec![delete(&t, "c2")]);
     let before = rows(&s);
     let err = code(s.undo(req("u1", "alice", MAIN)).unwrap_err());
     assert_eq!(err.code, "CONFLICT");
@@ -373,9 +388,10 @@ fn undo_conflicts_when_other_author_removed_target() {
 fn redo_after_new_edit_is_nothing_to_redo() {
     let e = env();
     let mut s = project(&e);
-    edit(&mut s, "e1", "alice", vec![delete("c2")]);
+    let t = is::tag(&s);
+    edit(&mut s, "e1", "alice", vec![delete(&t, "c2")]);
     undo(&mut s, "u1", "alice");
-    edit(&mut s, "e2", "alice", vec![delete("c3")]);
+    edit(&mut s, "e2", "alice", vec![delete(&t, "c3")]);
     let err = code(s.redo(req("r1", "alice", MAIN)).unwrap_err());
     assert_eq!(err.code, "NOTHING_TO_REDO");
     assert_eq!(err.details["branch"], MAIN);
@@ -386,7 +402,8 @@ fn redo_after_new_edit_is_nothing_to_redo() {
 fn nothing_to_undo_on_fresh_branch() {
     let e = env();
     let mut s = project(&e);
-    edit(&mut s, "e1", "alice", vec![delete("c2")]);
+    let t = is::tag(&s);
+    edit(&mut s, "e1", "alice", vec![delete(&t, "c2")]);
     s.create_branch(BranchCreate {
         tx_id: "b1".into(),
         author: "alice".into(),
@@ -400,16 +417,17 @@ fn nothing_to_undo_on_fresh_branch() {
     // Main's edits (and the branch record) are not the branch's own.
     let err = code(s.undo(req("u1", "alice", "feature")).unwrap_err());
     assert_eq!(err.code, "NOTHING_TO_UNDO");
-    assert_eq!(err.details["branch"], "br1");
+    let br1 = id(&t, "br1");
+    assert_eq!(err.details["branch"], br1.as_str());
     let err = code(s.redo(req("r1", "alice", "feature")).unwrap_err());
     assert_eq!(err.code, "NOTHING_TO_REDO");
     // The branch's own edit is.
     let base = s.head("feature");
-    s.commit(tx("f1", "alice", "feature", base, vec![delete("c1")]))
+    s.commit(tx("f1", "alice", "feature", base, vec![delete(&t, "c1")]))
         .unwrap();
     let r = s.undo(req("u1", "alice", "feature")).unwrap();
     assert_eq!(r.undone, ["f1"]);
-    assert_eq!(r.committed[0].tx.branch, "br1");
+    assert_eq!(r.committed[0].tx.branch, br1);
     assert_eq!(state(&s, "feature"), state(&s, MAIN));
     // Main's stack is untouched: e1 still there.
     assert_eq!(s.undo_stacks(MAIN, "alice").unwrap().undo[0].id, "e1");
@@ -426,7 +444,7 @@ fn nothing_to_undo_on_fresh_branch() {
     })
     .unwrap();
     assert_eq!(
-        code(s.redo(req("r2", "alice", "br1")).unwrap_err()).code,
+        code(s.redo(req("r2", "alice", &br1)).unwrap_err()).code,
         "BRANCH_ARCHIVED"
     );
     assert_eq!(
@@ -439,7 +457,8 @@ fn nothing_to_undo_on_fresh_branch() {
 fn undo_on_follower_is_read_only() {
     let e = env();
     let mut s = project(&e);
-    edit(&mut s, "e1", "alice", vec![delete("c2")]);
+    let t = is::tag(&s);
+    edit(&mut s, "e1", "alice", vec![delete(&t, "c2")]);
     let mut f = Store::open(&e.data, &e.dir).unwrap();
     assert!(f.read_only().is_some());
     let err = code(f.undo(req("u1", "alice", MAIN)).unwrap_err());
@@ -452,7 +471,8 @@ fn undo_on_follower_is_read_only() {
 fn undo_dry_run_on_follower_plans() {
     let e = env();
     let mut s = project(&e);
-    edit(&mut s, "e1", "alice", vec![delete("c2")]);
+    let t = is::tag(&s);
+    edit(&mut s, "e1", "alice", vec![delete(&t, "c2")]);
     let before = rows(&s);
     let dry = |r: HistoryReq| HistoryReq { dry_run: true, ..r };
 
@@ -489,8 +509,9 @@ fn undo_dry_run_on_follower_plans() {
 fn undo_retry_same_tx_id_returns_first() {
     let e = env();
     let mut s = project(&e);
-    edit(&mut s, "e1", "alice", vec![delete("c2")]);
-    edit(&mut s, "e2", "alice", vec![delete("c3")]);
+    let t = is::tag(&s);
+    edit(&mut s, "e1", "alice", vec![delete(&t, "c2")]);
+    edit(&mut s, "e2", "alice", vec![delete(&t, "c3")]);
     let first = undo(&mut s, "u1", "alice");
     let before = rows(&s);
     // The retry answers from the log; it does not undo e1 as well.
@@ -528,8 +549,9 @@ fn undo_replays_on_follower() {
     let mut a = e.create("a");
     let mut b = e.open("b");
     setup(&mut a);
-    edit(&mut a, "e1", "alice", vec![delete("c2")]);
-    edit(&mut a, "b1", "bob", vec![insert("$w", 0, 5)]);
+    let t = is::tag(&a);
+    edit(&mut a, "e1", "alice", vec![delete(&t, "c2")]);
+    edit(&mut a, "b1", "bob", vec![insert(&t, "$w", 0, 5)]);
     undo(&mut a, "u1", "alice");
     redo(&mut a, "r1", "alice");
     undo(&mut a, "u2", "alice");
@@ -565,7 +587,8 @@ fn undo_replays_on_follower() {
 fn undo_args_hash_is_stored_and_checked_on_retry() {
     let e = env();
     let mut s = project(&e);
-    edit(&mut s, "e1", "alice", vec![delete("c2")]);
+    let t = is::tag(&s);
+    edit(&mut s, "e1", "alice", vec![delete(&t, "c2")]);
     let h = |c: char| Some(format!("blake3:{}", c.to_string().repeat(64)));
     let with = |id: &str, hash: Option<String>| HistoryReq {
         args_hash: hash,
@@ -593,9 +616,10 @@ fn undo_placement_follows_the_callers_policy() {
     use fin_core::rebase::placement::{PlacementOutcome as Outcome, WhenLost};
     let e = env();
     let mut s = project(&e);
-    edit(&mut s, "a1", "alice", vec![delete("c2")]);
-    edit(&mut s, "b1", "bob", vec![delete("c1")]);
-    edit(&mut s, "b2", "bob", vec![delete("c3")]);
+    let t = is::tag(&s);
+    edit(&mut s, "a1", "alice", vec![delete(&t, "c2")]);
+    edit(&mut s, "b1", "bob", vec![delete(&t, "c1")]);
+    edit(&mut s, "b2", "bob", vec![delete(&t, "c3")]);
     let before = rows(&s);
     let refused = s
         .with_when_lost(WhenLost::Refuse, |s| s.undo(req("u1", "alice", MAIN)))
@@ -608,7 +632,10 @@ fn undo_placement_follows_the_callers_policy() {
     let r = undo(&mut s, "u2", "alice");
     assert_eq!(r.placements.len(), 1, "{:?}", r.placements);
     let p = &r.placements[0];
-    assert_eq!((p.item.as_str(), p.outcome), ("c2", Outcome::Relocated));
+    assert_eq!(
+        (p.item.as_str(), p.outcome),
+        (id(&t, "c2").as_str(), Outcome::Relocated)
+    );
     assert_eq!(p.causes[0].author.as_deref(), Some("bob"));
     let json = serde_json::to_value(&r).unwrap();
     assert_eq!(json["placements"][0]["outcome"], "relocated");

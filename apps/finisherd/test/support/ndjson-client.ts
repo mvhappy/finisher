@@ -96,8 +96,9 @@ export async function startServer(
   serverData: string,
   timeoutMs = 15_000,
   env: NodeJS.ProcessEnv = process.env,
+  args: ReadonlyArray<string> = [],
 ): Promise<RunningServer> {
-  const child = spawn(process.execPath, [MAIN, "--server-data", serverData], { stdio: ["ignore", "pipe", "pipe"], env });
+  const child = spawn(process.execPath, [MAIN, "--server-data", serverData, ...args], { stdio: ["ignore", "pipe", "pipe"], env });
   let stderr = "";
   let stdout = "";
   child.stderr.setEncoding("utf8").on("data", (d: string) => (stderr += d));
@@ -166,6 +167,14 @@ export function addAsset(placeholder = "$a", path = "/media/a.mov"): Record<stri
   };
 }
 
-export function insert(at: number, duration = 1): Record<string, unknown> {
-  return { op: "clip.insert", id: "$c", track: "t1", at: String(at), asset: "a1", sourceIn: "0", duration: String(duration) };
+/** The id a commit minted for `placeholder`: minted ids carry the device tag (`a1_7kq3`), so tests read them back. */
+export function minted(exit: Exit, placeholder = "$a"): string {
+  const id = ok<{ bindings: Record<string, string> }>(exit).bindings[placeholder];
+  if (id === undefined) throw new Error(`no binding for ${placeholder}: ${JSON.stringify(exit)}`);
+  return id;
+}
+
+/** `asset`: the whole id the asset was minted as (`minted`); a bare `a1` no longer names it. */
+export function insert(at: number, duration = 1, asset = "a1"): Record<string, unknown> {
+  return { op: "clip.insert", id: "$c", track: "t1", at: String(at), asset, sourceIn: "0", duration: String(duration) };
 }

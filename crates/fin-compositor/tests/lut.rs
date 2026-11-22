@@ -440,10 +440,6 @@ fn lut_within_t1() {
             assert!(want.skipped.is_empty(), "{:?}", want.skipped);
             assert_eq!(got.skipped, want.skipped);
             let m = t1(&want.rgba8, &got.rgba8);
-            eprintln!(
-                "{asset} {intensity:?} ×{scale}: psnr {:.2} dB  max {}  over2 {:.5}",
-                m.psnr, m.max_abs, m.over_2
-            );
             assert!(
                 passes(&m),
                 "{asset} {intensity:?} ×{scale}: outside T1 on {:?}: {m:?}",

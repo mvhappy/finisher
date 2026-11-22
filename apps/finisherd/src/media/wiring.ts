@@ -16,10 +16,19 @@
 // warms only with `FIN_SHADER_CACHE=on`, so test servers do not each run one).
 // 6D Decision 13: `media.svgCheck`'s verdicts (`svg-check.ts`), bound to the engine by `start`;
 // 6D Decisions 17 and 27: `media.templateCheck`'s (`template-check.ts`) and the commit gate over them.
+// 6F Task 19: the `media.previewFrames` service and its job's proxy pins.
 // 6E Task 13: `media.render`'s `PostRender` binder (bound by `startAgentReviews`) and the sweep
 // of export commit temporaries a killed server left, started here, before any job runs; once the
 // engine runs, the export record's entries settle as their jobs end (and at start for those that
 // ended meanwhile), so only settled ones are ever pruned (Task 13 delayed review).
+// 6F Task 5: `fonts.url` (`font-url.ts`, Decision 18: a pinned font file of the server's font
+// cache, `<server-data>/fonts`, or a font asset's file staged in `<server-data>/media/font-urls/`,
+// swept at start), made by `start` with the project registry, whose files each listener's media
+// route serves by SHA-256.
+// 6F Task 12: `media.url`'s asset form (`asset-url.ts`, Decision 17: graphic asset bytes staged in
+// `<server-data>/media/asset-urls/`, swept at start), made by `start` with the project registry,
+// whose staged files each listener's media route serves; and the preview harness's `/harness/`
+// on each listener's raw route (`http/harness.ts`, Decision 24: off unless `--preview-harness`).
 import type { DatabaseSync } from "node:sqlite";
 import type { CommittedTx } from "@finisher/core-types";
 import { testHooks } from "@finisher/fin-node";
@@ -28,17 +37,26 @@ import type { Tickets } from "../auth/tickets.ts";
 import type { ListenerPolicy } from "../http/policy.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_LISTEN } from "../jobs/kinds/media.listen.ts";
+import { MEDIA_FRAMES } from "../jobs/kinds/media.frames.ts";
 import { MEDIA_LOOK } from "../jobs/kinds/media.look.ts";
 import type { ProxyKindDeps } from "../jobs/kinds/media.proxy.ts";
 import { MEDIA_THUMBS } from "../jobs/kinds/media.thumbs.ts";
+import { MEDIA_PREVIEW_FRAMES } from "../jobs/kinds/media.previewFrames.ts";
+import { evalFrameVia, makePreviewFramesService, type PreviewFramesService } from "./preview-frames.ts";
 import type { LibraryService } from "../library/service.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import type { MediaCacheService } from "./cache.ts";
 import { CapTokens } from "./cap-tokens.ts";
 import { makeMediaHttp, type MediaRequestHandler } from "./http.ts";
+import { join } from "node:path";
+import { isHarnessRequest, makeHarness, type PreviewHarnessOptions } from "../http/harness.ts";
+import { type FontUrls, makeFontUrls } from "./font-url.ts";
+import { type AssetUrls, makeAssetUrls } from "./asset-url.ts";
 import { adapterMissingOf, type CapabilitiesCache, mediaCapabilities, pinFirst } from "./caps.ts";
+import { encoderQuality } from "./encoder-quality.ts";
 import { itemsOf, makePcmService, type PcmService, pcm16mStage } from "./pcm.ts";
 import { MEDIA_SYSTEM_OWNER, type ProxyService, makeProxyService } from "./proxy.ts";
+import { type FramesService, capabilityReprobe, makeFramesService } from "./frames.ts";
 import { type ThumbsService, makeThumbsService } from "./thumbs.ts";
 import { coalesced } from "./coalesce.ts";
 import { type WaveService, makeWaveService } from "./wave.ts";
@@ -61,7 +79,7 @@ export interface MediaWiring {
   readonly onOpened: (projectId: string) => void;
   readonly onCommitted: (projectId: string, committed: CommittedTx) => void;
   /** For `registerMediaKinds`' `proxy`. */
-  readonly kindDeps: Pick<ProxyKindDeps, "cache" | "report">;
+  readonly kindDeps: Pick<ProxyKindDeps, "cache" | "report"> & { readonly checking: (codec: string) => ReadonlyArray<string> };
   /** For `registerMediaKinds`' `shaderCache` (bound to the engine by `start`); given `serverData`. */
   readonly shaderCache: ShaderCache | undefined;
   /** For `registerMediaKinds`' `svgChecks` and `asset.probe` (bound to the engine by `start`). */
@@ -78,8 +96,8 @@ export interface MediaWiring {
   readonly start: (
     engine: JobEngine,
     library: Pick<LibraryService, "registerStage" | "registry">,
-    projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf">,
-  ) => { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings; readonly vetted?: VettedOriginals };
+    projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "onBranch">,
+  ) => { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly frames: FramesService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings; readonly fontUrls?: FontUrls; readonly assetUrls?: AssetUrls; readonly previewFrames: PreviewFramesService; readonly vetted?: VettedOriginals };
 }
 
 /**
@@ -92,10 +110,13 @@ export function probeAtStart(libraries: number, env: Readonly<Record<string, str
   return libraries > 0 || (!testBuild && pinFirst(env));
 }
 
-export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets, "onDrop">, log: (message: string) => void, serverData?: string, control?: DatabaseSync): MediaWiring {
+export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets, "onDrop">, log: (message: string) => void, serverData?: string, control?: DatabaseSync, previewHarness?: PreviewHarnessOptions): MediaWiring {
   const capTokens = new CapTokens();
   // 6E Task 25: the originals this server vetted (in `control.db`, never in a project).
   const vetted = control === undefined ? undefined : new VettedOriginals(control, { log });
+  const assetStage = serverData === undefined ? undefined : join(serverData, "media", "asset-urls");
+  let fontUrls: FontUrls | undefined;
+  let assetUrls: AssetUrls | undefined;
   const setting = process.env.FIN_SHADER_CACHE;
   const shaderCache = serverData === undefined ? undefined : new ShaderCache({ serverData, enabled: setting !== "off", warm: testHooks === undefined ? setting !== "off" : setting === "on", log });
   tickets.onDrop((pred) => capTokens.dropWhere(pred));
@@ -120,7 +141,12 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
   const proxyUses = coalesced((id, branch, assets) => proxies?.used(id, assets, branch) ?? Promise.resolve());
   return {
     capTokens,
-    http: (policy) => makeMediaHttp({ tokens: capTokens, cache: () => mediaCache.cache }, policy),
+    http: (policy) => {
+      const media = makeMediaHttp({ tokens: capTokens, cache: () => mediaCache.cache, fontFile: (sha, from) => fontUrls?.file(sha, from), assetFile: (name) => assetUrls?.file(name) }, policy);
+      const harness = makeHarness(previewHarness, policy, log);
+      // Off (or refused on this listener): the media route's own 404, after its Host and Origin checks.
+      return (req, res, authorised) => (harness !== undefined && isHarnessRequest(req.url) ? harness(req, res, authorised) : media(req, res, authorised));
+    },
     onOpened: (id) => {
       if (proxies === undefined) early.add(id);
       else void proxies.used(id);
@@ -141,7 +167,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       if (proxies === undefined) early.add(id);
       else proxyUses.add(id, committed.tx.branch, added);
     },
-    kindDeps: { cache: () => mediaCache.cache, report: () => caps?.current() },
+    kindDeps: { cache: () => mediaCache.cache, report: () => caps?.current(), checking: (codec) => caps?.checking(codec) ?? [] },
     shaderCache,
     svgChecks,
     templateChecks,
@@ -156,6 +182,8 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       const capabilities = mediaCapabilities({
         engine,
         log,
+        // 6E Task 30: the hardware encoders' export quality, kept in server data only.
+        ...(serverData === undefined ? {} : { quality: encoderQuality({ serverData, engine, log }) }),
         onAnswer: () => {
           if (staged) return;
           staged = true;
@@ -166,8 +194,11 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       shaderCache?.bind(engine, capabilities);
       // The pins of a look or thumbnails job on the proxies its manifest lists (6B-1 Tasks 16 and
       // 15), and of a listen on its pcm48 entries (6C Task 21), end with the job, however it ends.
+      // A frame feed job that ended teaches the frames service the worker's GPU (6B-2 Decision 17).
+      let frames: FramesService | undefined;
       engine.onDone((job) => {
-        if (job.kind === MEDIA_LOOK || job.kind === MEDIA_THUMBS || job.kind === MEDIA_LISTEN) void mediaCache.cache?.release(`job:${job.id}`).catch(() => undefined);
+        if (job.kind === MEDIA_FRAMES) frames?.jobEnded(job);
+        if (job.kind === MEDIA_LOOK || job.kind === MEDIA_THUMBS || job.kind === MEDIA_LISTEN || job.kind === MEDIA_PREVIEW_FRAMES) void mediaCache.cache?.release(`job:${job.id}`).catch(() => undefined);
         const missing = adapterMissingOf(job);
         if (missing !== undefined) capabilities.adapterMissing(missing);
       });
@@ -187,7 +218,20 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       // 6D Task 17 review S4: the matte stagings go with their jobs; an earlier run's at start.
       const mattes = serverData === undefined ? undefined : matteStagings(engine, serverData, log);
       void mattes?.sweep();
-      return { capabilities, proxies, thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }), ...(vetted === undefined ? {} : { vetted }) };
+      if (serverData !== undefined) {
+        fontUrls = makeFontUrls({ registry: projects, tokens: capTokens, fontsDir: join(serverData, "fonts"), stageDir: join(serverData, "media", "font-urls"), log });
+        void fontUrls.sweep();
+      }
+      if (assetStage !== undefined) {
+        assetUrls = makeAssetUrls({ registry: projects, tokens: capTokens, stageDir: assetStage, log });
+        void assetUrls.sweep();
+      }
+      // 6F Task 19: server-rendered preview frames (Decision 22).
+      const previewFrames = makePreviewFramesService({ registry: projects, evalFrame: evalFrameVia(projects.onBranch), engine, capabilities, cache: () => mediaCache.cache });
+      // 6B-2 Task 16: frame feeds; a cached answer without a driver identity is probed again by a
+      // capability job of its own (the cache keeps its answer for the run).
+      frames = makeFramesService({ registry: projects, engine, capabilities, reprobe: capabilityReprobe(engine), cache: () => mediaCache.cache });
+      return { capabilities, proxies, ...(fontUrls === undefined ? {} : { fontUrls }), ...(assetUrls === undefined ? {} : { assetUrls }), thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }), previewFrames, frames, ...(vetted === undefined ? {} : { vetted }) };
     },
   };
 }

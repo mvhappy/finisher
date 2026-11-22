@@ -8,7 +8,8 @@
 // refuses a failed one with nothing committed, and answers `TEMPLATE_UNCHECKED` (exit 5) when no
 // check can run; records imported from another server are never gated.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, JobView, Principal } from "@finisher/contracts";
@@ -19,7 +20,7 @@ import type { ChainProjects } from "../src/chain/resolve.ts";
 import { exitCodeOf } from "../src/console/exit-codes.ts";
 import { assetProbe } from "../src/handlers-asset.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
-import { MEDIA_TEMPLATE_CHECK, mediaTemplateCheckKind, TEMPLATE_CHECK_TIMEOUT_S, templateCheckTimeoutS } from "../src/jobs/kinds/media.templateCheck.ts";
+import { MEDIA_TEMPLATE_CHECK, mediaTemplateCheckKind, TEMPLATE_CHECK_RULES, TEMPLATE_CHECK_TIMEOUT_S, templateCheckTimeoutS } from "../src/jobs/kinds/media.templateCheck.ts";
 import { makeTemplateChecks, type TemplateChecks, templateVerdictOf, writeLookTemplateChecks } from "../src/media/template-check.ts";
 import { type CommitGate, type CommitReach, templateAdds, templateGate } from "../src/media/template-gate.ts";
 import type { CataloguedFile } from "../src/library/reach.ts";
@@ -191,6 +192,33 @@ describe("asset.probe through a real worker", () => {
     const again = await setup({ serverData: s.serverData });
     await again.probe(path);
     expect(again.submitted()).toBe(0);
+  }, 60_000);
+
+  test("a verdict and a pass kept under older check rules are not reused (#239)", async () => {
+    const s = await setup();
+    const path = write();
+    await s.probe(path);
+    expect(s.submitted()).toBe(1);
+    await closeTestEngines();
+    // Each kept file moved to the key the previous rules made (no `TEMPLATE_CHECK_RULES` part),
+    // the verdict turned into a refusal, so reusing it would fail the probe.
+    const refusal = { ok: false, error: { code: "TEMPLATE_INVALID", message: "kept under the old rules", details: { reason: "slots" } } };
+    for (const [dir, verdict] of [["template-checks", refusal], ["template-check-index", undefined]] as const) {
+      const at = join(s.serverData, "media", dir);
+      const names = readdirSync(at).filter((f) => f.endsWith(".json"));
+      expect(names, dir).toHaveLength(1);
+      const stored = JSON.parse(readFileSync(join(at, names[0]!), "utf8")) as { key: string; verdict: unknown };
+      const parts = JSON.parse(stored.key) as unknown[];
+      expect(parts[5], dir).toBe(TEMPLATE_CHECK_RULES);
+      const old = JSON.stringify([...parts.slice(0, 5), ...parts.slice(6)]);
+      rmSync(join(at, names[0]!));
+      writeFileSync(join(at, `${createHash("sha256").update(old).digest("hex")}.json`), JSON.stringify({ key: old, verdict: verdict ?? stored.verdict }));
+    }
+    const again = await setup({ serverData: s.serverData });
+    expect(await again.checks.passing(await fingerprintOf(path))).toBeUndefined();
+    const p = await again.probe(path);
+    expect(p.kind).toBe("lottieTemplate");
+    expect(again.submitted()).toBe(1);
   }, 60_000);
 
   test("probe_refuses_invalid_template: what thorvg refuses is TEMPLATE_INVALID {reason: loadFailed}", async () => {

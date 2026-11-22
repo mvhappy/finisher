@@ -7,12 +7,19 @@
 // and its files, the process (`--session-id` or `--resume=`, the CLI's install tree as
 // `extraRead`), then `initialize` (its models replace the cache's list for the version and
 // account, Decision 11) and the first-turn gate. The first init that passes completes a probe
-// left `initPending` and gives the version's `untestedVersion` notice once (spec §4.5).
+// left `initPending` or `autoPending` and gives the version's `untestedVersion` notice once (spec §4.5).
+//
+// Since 7D Task 20 each process reads `agents.claudeCode.autoMode` and `.bashSandbox` at its
+// start (AM-1, AM-18): the mode and the Bash-sandbox keys are in the argv, the settings and the
+// probe's flags hash; the instance's first events carry `notice {permissionMode}`,
+// `notice {bashSandbox}` and, in auto mode with `tool:*` rules, `notice {rulesAdvisory}`
+// (`auto.ts`). Its `Bash` calls' attribution windows open as `map.ts` decodes their `tool_use`
+// (`attribution.announced`, AM-5), after the open awaited the index (`attribution.ready`).
 //
 // The adapter is always registered; planning (live: detected and `agents.claudeCode.enabled`)
 // decides whether a session may start on it, and each open checks the setting again. Nothing
 // runs the CLI at boot.
-import { realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { FinError, Node, ProviderEvent, Session } from "@finisher/contracts";
 import { Effect } from "effect";
@@ -25,20 +32,22 @@ import type { Ids } from "../clock.ts";
 import { systemIds } from "../clock.ts";
 import { aliveProcesses, type CliBaseline, forgetProcess, lastBaseline, lastEnd, noteResult, recordProcess } from "../provider-pid.ts";
 import type { SandboxedChild, SessionSandbox, SessionSandboxDeps } from "../sandbox.ts";
-import { claudeCodeSettings } from "../settings.ts";
+import { claudeAutoMode, claudeBashSandbox, claudeCodeSettings } from "../settings.ts";
 import { CLAUDE_CAPABILITIES, type ClaudeDetection, detectClaude, noAccount } from "./detect.ts";
-import { launchPlan, SHELL_TOOL, sessionUuid, writeLaunchFiles } from "./launch.ts";
+import { launchPlan, sessionUuid, writeLaunchFiles } from "./launch.ts";
+import { instanceSandbox, probeServer, sandboxKeys, underFinisherProfile } from "./bash-sandbox.ts";
+import { startNotices } from "./auto.ts";
+import { gitBashMissing } from "./git-bash.ts";
 import { labelOf } from "./account.ts";
 import { type InstanceAccount, instanceAccount, instanceAccountHash } from "../cli/account.ts";
 import type { ClaudeModelCache } from "./models.ts";
-import { completeProbe, probe, probeFlagsHash } from "./probe.ts";
+import { completeProbe, probe, probeFlagsHash, sandboxHelpers } from "./probe.ts";
 import { signInIgnored, untestedVersionNotices } from "./probe-check.ts";
 import { CliSession, type EventSink, IDLE_CLOSE_MS } from "../cli/instances.ts";
 import { installTreeRead } from "./install.ts";
 import { claudePermissions } from "./permissions.ts";
 import { interruptedNote, resumeState, toldIds } from "../cli/resume.ts";
 import { ClaudeInstance, CLOSE_EXIT_WAIT_MS, type RequestPort } from "./session.ts";
-import { shellTool } from "../cli/shell-tool.ts";
 import { baselineOf, ClaudeUsage, type ResumeTotals, restoredOffset, turnProjection, ZERO_TOTALS } from "./usage.ts";
 
 export { sessionUuid } from "./launch.ts";
@@ -82,6 +91,18 @@ export interface ClaudeDeps {
   readonly initializeTimeoutMs?: number;
   /** `agents.claudeCode.enabled`, read at each open (default: `settings.json`); off refuses the open. */
   readonly enabled?: () => boolean;
+  /** `agents.claudeCode.autoMode`, read at each process start (default: `settings.json`, on). */
+  readonly autoMode?: () => boolean;
+  /** `agents.claudeCode.bashSandbox`, read at each process start (default: `settings.json`, on). */
+  readonly bashSandbox?: () => boolean;
+  /**
+   * The number of `tool:*` `deny`/`ask` rules applying to a session (`auto.ts` `toolRuleCount`):
+   * an auto-mode instance's `rulesAdvisory` notice. Absent: none is given (the rule layers are
+   * built after the adapters in `wiring.ts`; wiring it is a follow-up).
+   */
+  readonly toolRules?: (sessionId: string) => Promise<number> | number;
+  /** The Bash sandbox's confinement proof (`ProbeDeps.bashSandboxProof`; none on 2.1.321). */
+  readonly bashSandboxProof?: import("./probe.ts").ProbeDeps["bashSandboxProof"];
   /** Where CLI requests go (default: `claudePermissions()`, through the runtime; tests). */
   readonly requests?: () => RequestPort;
   /** A session's nodes, oldest first: what a resumed instance is told and refused (Task 10, `resume.ts`). */
@@ -127,6 +148,8 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
         const unseen = resumed && lastEnd(sessionDir(spec.sessionId)) === "unseen";
         const proc = startProcess(spec, box, uuid, ref, ids.ulid(), unseen);
         const note = [interruptedNote(state?.interrupted ?? []), unseen ? UNSEEN_NOTE : undefined].filter((n) => n !== undefined).join("\n\n");
+        // The `fin` index, so a `Bash` call's window derives its hashes at its announcement (AM-5).
+        if (deps.attribution !== undefined) yield* Effect.promise(() => deps.attribution!.ready());
         const session = yield* CliSession.open(
           { harness: "claudeCode", rollbackIdle: noRollback, instance: proc.instance, ref, start: proc.start, idleCloseMs, log, ...(state === undefined ? {} : { known: state.known }), ...(note === "" ? {} : { note, told: toldIds(state?.interrupted ?? []) }) },
           resumed,
@@ -160,11 +183,26 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
         // TODO(7D Task 18): depends on the person's `auth login` filling the sign-in home's
         // `.claude.json` (assumed; only the owner's long-lived config dir was observed).
         if (d.problem?.code === "PROVIDER_AUTH" && spec.providerRef === null && !resume) return yield* Effect.fail(d.problem);
+        // Windows with no Git Bash (AM-14): the CLI's `Bash` cannot run; no process starts.
+        if (os === "win32" && d.gitBash === null) return yield* Effect.fail(gitBashMissing());
         const binary = yield* attempt(() => realpathSync(d.path));
         // Decision 7: the CLI's install tree, resolved, which its process reads.
         const extraRead = installTreeRead(binary, os);
-        const flagsHash = probeFlagsHash(os);
-        const found = yield* probe(asDetection(d), flagsHash, { sandbox: deps.sandbox, binary, os, extraRead });
+        // The mode and Claude Code's own Bash sandbox (AM-1, AM-18), read per process start: the
+        // keys only where the CLI process runs `direct` off Windows (`bash-sandbox.ts`, #259).
+        const settings = claudeCodeSettings(deps.sandbox.serverData);
+        const mode = (deps.autoMode ?? (() => claudeAutoMode(settings)))() ? "auto" : "manual";
+        const sandboxOn = (deps.bashSandbox ?? (() => claudeBashSandbox(settings)))();
+        const underProfile = underFinisherProfile(box);
+        const finServer = spec.env.FIN_SERVER;
+        const probeKeys = sandboxOn && !underProfile ? sandboxKeys(os, probeServer(finServer)) : undefined;
+        // Linux's sandbox helpers decide `sandbox status`'s answer: their presence is in the flags hash.
+        const helpers = probeKeys !== undefined && os === "linux" ? sandboxHelpers((deps.sandbox.parent ?? process.env).PATH ?? "", isFile) : undefined;
+        const flags = { mode, ...(probeKeys === undefined ? {} : { bashSandboxKeys: probeKeys }), ...(helpers === undefined ? {} : { helpers }) } as const;
+        const flagsHash = probeFlagsHash(os, flags);
+        const found = yield* probe(asDetection(d), flagsHash, { sandbox: deps.sandbox, binary, os, extraRead, ...flags, ...(deps.bashSandboxProof === undefined ? {} : { bashSandboxProof: deps.bashSandboxProof }) });
+        const sb = instanceSandbox({ setting: sandboxOn, os, underProfile, ...(found.bashSandbox === undefined ? {} : { probe: found.bashSandbox }), ...(finServer === undefined ? {} : { finServer }) });
+        const toolRules = mode === "auto" && deps.toolRules !== undefined ? yield* Effect.promise(async () => deps.toolRules!(s.id)) : 0;
         // Decision 15: a plan sign-in's money is shown, not charged (unless the owner asked), so
         // it has no `--max-budget-usd` backstop. Verified on 2.1.321 (7D Task 0): a plan
         // sign-in's `auth status` prints `authMethod: "claude.ai"` (with `subscriptionType`).
@@ -187,7 +225,7 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
         // O2: the baseline at each `result` (an unseen end then re-charges only the unseen tail).
         let pid: number | null = null;
         const plan = yield* attempt(() =>
-          launchPlan(s, { ...spec, providerRef: resume ? ref : null }, found, os, { binary, remainingMoneyMicros: deps.remaining?.(s.id).moneyMicros ?? null, planSignIn, restoredCostMicros }),
+          launchPlan(s, { ...spec, providerRef: resume ? ref : null }, found, os, { binary, remainingMoneyMicros: deps.remaining?.(s.id).moneyMicros ?? null, planSignIn, restoredCostMicros, mode, ...(sb.keys === undefined ? {} : { sandbox: sb.keys }) }),
         );
         const usage: ClaudeUsage = new ClaudeUsage({
           baseline: offset,
@@ -210,7 +248,7 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
         // Decision 17: recorded before the instance takes any work, or killed and refused.
         const child = yield* tracked(dir, instance, spawned, () => ({ cli: usage.cliTotals(), offset: usage.offset, charged }), () => usage.lastIsError());
         pid = child.pid;
-        const notices: ProviderEvent[] = plan.dropped.map((tool) => ({ type: "notice", name: "toolDropped", details: { harness: "claudeCode", tool } }));
+        const notices: ProviderEvent[] = [...startNotices(mode, sb, toolRules), ...plan.dropped.map((tool): ProviderEvent => ({ type: "notice", name: "toolDropped", details: { harness: "claudeCode", tool } }))];
         if (unseen && first) notices.push({ type: "notice", name: "unseenTail", details: { harness: "claudeCode", reason: "exitedWhileServerDown" } });
         first = false;
         const key = { version: d.version, flagsHash, os };
@@ -235,7 +273,7 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
           notices,
           // Resume re-checks the init too (Task 5's predicate on every process).
           onInit: (init) => {
-            if (found.initPending === true) {
+            if (found.initPending === true || found.autoPending === true) {
               void Effect.runPromise(Effect.result(completeProbe(deps.sandbox.serverData, key, init, plan, { signInIgnored: ignoredSignIn }))).then((r) => {
                 if (r._tag === "Failure") log("claude probe not completed", { sessionId: s.id, code: r.failure.code });
               });
@@ -244,9 +282,9 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
             return n === null ? [] : [n];
           },
           usage,
-          requests: deps.requests?.() ?? claudePermissions({ rerun }),
-          // Decision 21: each call a fresh process of this session's sandbox (`shell-tool.ts`).
-          ...(plan.mcpTools.includes(SHELL_TOOL) ? { shell: shellTool({ box, os }) } : {}),
+          requests: deps.requests?.() ?? claudePermissions({ rerun, escalations: mode === "auto" }),
+          // A `Bash` call's window opens as its `tool_use` is decoded (AM-5).
+          ...(deps.attribution === undefined ? {} : { announce: (id: string, tool: string, input: unknown) => deps.attribution!.announced(s.id, id, tool, input) }),
           ...(spec.gate === undefined ? {} : { gate: spec.gate, projection: () => turnProjection(deps.remaining?.(s.id).tokens ?? null, deps.turnEstimateTokens) }),
           ...(deps.interruptWaitMs === undefined ? {} : { interruptWaitMs: deps.interruptWaitMs }),
           ...(deps.sigintGraceMs === undefined ? {} : { sigintGraceMs: deps.sigintGraceMs }),
@@ -337,6 +375,15 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
     });
   }
 }
+
+/** Whether `p` is a file (`sandboxHelpers`). */
+const isFile = (p: string): boolean => {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+};
 
 /** How long a process whose record failed may take to show it had exited already. */
 const GONE_WAIT_MS = 200;

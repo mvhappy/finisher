@@ -757,6 +757,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cros-codecs"
+version = "0.0.6"
+dependencies = [
+ "log",
+]
+
+[[package]]
 name = "crossbeam-utils"
 version = "0.8.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1212,6 +1219,7 @@ name = "fin-codecs"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "cros-codecs",
  "fin-aacenc-sys",
  "fin-audio",
  "fin-codecs",
@@ -1230,6 +1238,7 @@ dependencies = [
  "objc2-video-toolbox",
  "serde",
  "serde_json",
+ "sha1",
  "symphonia",
  "windows",
 ]
@@ -1531,6 +1540,7 @@ dependencies = [
  "fin-plugin-api",
  "fin-plugin-sdk",
  "fin-shm",
+ "libc",
  "quote",
  "serde",
  "serde_json",
@@ -1757,6 +1767,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "fin-wasm"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "fin-audio",
+ "fin-captions",
+ "fin-codecs",
+ "fin-compositor",
+ "fin-container",
+ "fin-core",
+ "fin-fonts",
+ "fin-graphics",
+ "fin-media",
+ "fin-store",
+ "fin-testfonts",
+ "fin-text",
+ "js-sys",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "fin-workers"
 version = "0.0.0"
 dependencies = [
@@ -1779,6 +1816,7 @@ dependencies = [
  "fin-testfonts",
  "fin-text",
  "fin-workers",
+ "image-webp",
  "libc",
  "png",
  "serde",

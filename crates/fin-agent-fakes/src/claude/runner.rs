@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 mod account;
 mod ask;
+mod auto;
 mod bash;
 mod lines;
 mod mcp;
@@ -83,6 +84,11 @@ pub fn main(argv: Vec<String>) -> i32 {
             0
         }
         Command::AuthStatus { text } => results::auth_status(&script, text),
+        Command::SandboxStatus => {
+            let settings = Settings::load(args.str("--settings"));
+            println!("{}", auto::sandbox_status(&settings, script.bash_sandbox));
+            0
+        }
         Command::Print => match Runner::new(args, script, version, observed) {
             Ok(r) => r.play(),
             Err(code) => code,
@@ -117,6 +123,10 @@ struct Runner {
     req_n: u64,
     /// The open turn's refused calls (`result.permission_denials`).
     denials: Vec<Value>,
+    /// Consecutive classifier blocks (`auto.rs`'s denial limit).
+    blocks: u32,
+    /// Turns started by this process (`auto.rs`'s circuit breaker).
+    turns_started: u32,
 }
 
 impl Runner {
@@ -206,6 +216,8 @@ impl Runner {
             last_is_error: false,
             req_n: 0,
             denials: Vec::new(),
+            blocks: 0,
+            turns_started: 0,
         })
     }
 
@@ -394,6 +406,7 @@ impl Runner {
             self.init_sent = true;
         }
         // Verified 2.1.321, Task 0: `system/init` precedes every turn, not only the first.
+        self.turns_started += 1;
         self.emit(&self.init_line());
         self.emit(&self.status_requesting());
         self.turn_open = true;
@@ -486,11 +499,22 @@ impl Runner {
                     self.bash(ask, &tool_use_id, allowed);
                 }
             }
+            if let Outcome::HookRan(rid) = &outcome {
+                if ask.bash {
+                    self.bash(ask, &tool_use_id, true);
+                } else {
+                    self.branch(&s.on_allow);
+                }
+                // An interrupt that stopped the call withdrew its prompt with the turn.
+                if !self.interrupted {
+                    self.emit(&json!({"type": "control_cancel_request", "request_id": rid}));
+                }
+            }
             match outcome {
                 Outcome::Interrupted => return,
                 Outcome::Allowed => self.branch(&s.on_allow),
                 Outcome::Denied => self.branch(&s.on_deny),
-                Outcome::Cancelled | Outcome::Refused => {}
+                Outcome::Cancelled | Outcome::Refused | Outcome::HookRan(_) => {}
             }
             if self.interrupted {
                 return;
@@ -525,30 +549,6 @@ impl Runner {
                 t.emit.iter().for_each(|l| self.emit_script_line(l));
             }
         }
-    }
-
-    fn crash(&self, signal: Option<&str>, code: Option<i32>) {
-        let _ = std::io::stdout().flush();
-        #[cfg(unix)]
-        if let Some(name) = signal {
-            let sig = match name {
-                "KILL" => libc::SIGKILL,
-                "TERM" => libc::SIGTERM,
-                "SEGV" => libc::SIGSEGV,
-                "INT" => libc::SIGINT,
-                "HUP" => libc::SIGHUP,
-                _ => libc::SIGABRT,
-            };
-            // SAFETY: raise only delivers a signal to this thread's process.
-            unsafe {
-                libc::signal(sig, libc::SIG_DFL);
-                libc::raise(sig);
-            }
-            std::process::exit(128 + sig);
-        }
-        #[cfg(not(unix))]
-        let _ = signal;
-        std::process::exit(code.unwrap_or(1));
     }
 
     /// Takes the next user line (queued first) and starts its turn; false on EOF.

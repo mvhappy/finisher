@@ -268,6 +268,7 @@ fn manifest_passes_validate() {
     let bytes = std::fs::read(dir.join("finisher-plugin.json")).unwrap();
     let ctx = ValidateCtx {
         host_api: fin_plugin_api::host_api(),
+        features: fin_plugin_api::host_features(),
         platform: None,
         source: SourceClass::Registry,
         node: None,

@@ -27,7 +27,8 @@
 //! Exit 0 when the attempt ran (whatever its result), 3 when the sandbox could not be applied
 //! (`{"apply": "<error>"}`), 2 for a usage error.
 //!
-//! On Windows the probe is `probe/windows.rs`: configuration and granted-path ops only.
+//! On Windows the probe is `probe/windows.rs`: configuration and granted-path ops, and the
+//! escape attempts of `probe/windows_escape.rs`.
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn main() {

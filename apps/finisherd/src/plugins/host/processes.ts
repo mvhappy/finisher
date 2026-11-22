@@ -24,24 +24,23 @@
 // this host's handlers (`hooks.ts`, bound to the engine at `bind`) for the hook engine.
 import { rmSync } from "node:fs";
 import { type FinError, isJobRights, type JobState, type JobView } from "@finisher/contracts";
-import { type Journal, validateManifest } from "@finisher/fin-node";
-import type { ValidationReport } from "@finisher/core-types";
+import { type Journal, pluginHostFeatures } from "@finisher/fin-node";
 import { Effect, Fiber } from "effect";
 import type { CredentialChange } from "../../auth/credentials.ts";
 import type { DeviceEvent } from "../../auth/devices.ts";
 import type { Audit } from "../../control/audit.ts";
 import type { ControlStore } from "../../control/db.ts";
-import { attemptJson, finError } from "../../errors.ts";
+import { finError } from "../../errors.ts";
 import type { JobEngine } from "../../jobs/api.ts";
 import type { KindRegistry } from "../../jobs/kinds.ts";
 import { pluginHookKind } from "../../jobs/kinds/plugin.hook.ts";
 import { makePluginHooks } from "./hooks.ts";
 import { RETIRE_GRACE_MS } from "../../jobs/warm-worker.ts";
-import type { InstalledFull, PluginTables } from "../tables.ts";
+import type { PluginTables } from "../tables.ts";
 import { makeCrashLoop } from "./crash-loop.ts";
 import { PLUGIN_FAMILY, registerPluginFamily } from "./family.ts";
 import { type Authority, type AuthorityGenerations, authorityOfWarmKey, classSlug, jobAuthority, storedGenerations } from "./authority.ts";
-import { endsWithCredential, holderLive, holderOfClass, type HolderView, holderView, type LiveCredentials, migratePluginData, sweepHolderData } from "./plugin-data.ts";
+import { endsWithCredential, holderLive, holderOfClass, type HolderView, holderView, type LiveCredentials, migratePluginData, sweepHolderData, sweepReport } from "./plugin-data.ts";
 import { pluginDataFor } from "./family.ts";
 import { type CallDeps, makeHostCalls, PAGE_BYTES } from "./calls.ts";
 import { bareKey, keyTmpDir, pluginWarmKey, principalClass, sessionRoots, sessionRootsStrict } from "./keys.ts";
@@ -49,16 +48,18 @@ import { type EgressTestHooks, makeEgress } from "./egress.ts";
 import { makePluginLog, scrubLogText, type ServerLog } from "./log.ts";
 import { type CommandRunEventLike, type CommandRunExtra, commandRunOf, journalPluginCommand } from "./command-journal.ts";
 import { makePluginStats } from "./stats.ts";
-import { splitVia, storeDirOf } from "./program.ts";
+import { splitVia } from "./program.ts";
 import type { JobRights, Permission, PluginContext } from "@finisher/core-types";
 import { type Invoker, rightsFor } from "./rights.ts";
 
 /**
  * The host API a code plugin must accept to be enabled (sp8b Decision 14): 1.2 consumes hooks
  * (7F Decision 20), 1.3 format templates (6E Task 2b), 1.4 analyzers (8C Task 15a), 1.5 model
- * schema 8 (7G Task 9), in step with `fin_plugin_api::HOST_API` (a test pins them equal).
+ * schema 8 (7G Task 9), 1.6 a format template's `video.encoder` (6E Task 32), in step with
+ * `fin_plugin_api::HOST_API` (a test pins them equal). It stays 1.6.0 for the rest of 1.x: an
+ * additive step adds a feature id (arch D39, fin-node's `pluginHostFeatures`), never a minor.
  */
-export const PLUGIN_HOST_API = "1.5.0";
+export const PLUGIN_HOST_API = "1.6.0";
 
 /** What the lifecycle asks of the plugin processes. */
 export interface PluginHostHooks {
@@ -71,8 +72,6 @@ export interface PluginHostHooks {
   enabled(id: string): void;
   /** Whether plugin processes start under 7C's `plugin` profile on this host. */
   confined(): boolean;
-  /** Why code plugin `row` cannot be enabled here (platform, host API, Node, `models`), if it cannot. */
-  enableCheck(row: InstalledFull): Effect.Effect<void, FinError>;
 }
 
 /** The `<id>@<version>|…` part of a warm key (a confined key is `<project>/<key>`). */
@@ -153,7 +152,7 @@ export function makePluginHost(d: PluginHostDeps) {
     const v = view();
     if (v === undefined) return;
     swept = true;
-    sweepHolderData(d.serverData, v, (m) => serverLog("warning", m));
+    sweepHolderData(d.serverData, v, (m) => serverLog("warning", m), (n, bytes) => serverLog("warning", sweepReport(n, bytes)));
   };
   /**
    * No `pluginData` directory for an ended holder, a `session-`/`cred-` holder known to have no
@@ -341,18 +340,6 @@ export function makePluginHost(d: PluginHostDeps) {
     stop: (id) => void Effect.runFork(stop(id, { fail: finError("PLUGIN_CRASH_LOOP", `${id} kept crashing and is stopped until its owner enables it`, { plugin: id }) })),
   });
 
-  const enableCheck: PluginHostHooks["enableCheck"] = (row) =>
-    Effect.gen(function* () {
-      const report = yield* attemptJson<ValidationReport>(() => validateManifest(storeDirOf(d.serverData, row), row.source));
-      // The host-dependent refusals first (platform, host API, Node); then anything else.
-      const errors = report.errors ?? [];
-      const first = errors.find((x) => x.code !== "PLUGIN_MANIFEST_INVALID") ?? errors[0];
-      if (!report.ok && first !== undefined) return yield* Effect.fail(finError(first.code, first.message, { ...first.details, plugin: row.id }));
-      // `models` enable when the model licence gate passes: validation above refused a bundled
-      // manifest with an off-list model (`MODEL_LICENCE_REFUSED`) and any non-commercial one
-      // (`licenceNonCommercial`); a registry or dev one is off-list only as an install-plan warning.
-    });
-
   const host = {
     /**
      * Registers the `plugin` family and the `plugin.hook` kind (before the engine starts) and
@@ -448,7 +435,8 @@ export function makePluginHost(d: PluginHostDeps) {
     },
     /**
      * `start.extra`'s `PluginContext` for `job` (Task 9's kind puts it in): the plugin, its
-     * grants, its package, the caller's `pluginData` (with `fs pluginData`) and the key's temp.
+     * grants, its package, the caller's `pluginData` (with `fs pluginData`), the key's temp and the
+     * host's feature ids (fin-node's `pluginHostFeatures`: the one set validation uses too).
      */
     contextOf(job: JobView, opts: { readonly timeoutS: number; readonly locale?: string }): PluginContext {
       const { id, version } = splitVia(job.via?.plugin ?? "");
@@ -459,12 +447,18 @@ export function makePluginHost(d: PluginHostDeps) {
         hostApi: PLUGIN_HOST_API,
         plugin: { id, version },
         grants: isJobRights(job.rights) ? (job.rights.grants as PluginContext["grants"]) : [],
-        dirs: { plugin: storeDirOf(d.serverData, row), ...(data === undefined ? {} : { data: data.path }), tmp: keyTmpDir(d.serverData, warmKeyOf(job)) },
+        // Handles, not paths (arch D46, #312); their roots reach the process at spawn (Task 7 part B).
+        handles: {
+          pkg: { kind: "dir", access: "read" },
+          tmp: { kind: "dir", access: "readWrite" },
+          ...(data === undefined ? {} : { data: { kind: "dir", access: data.write ? "readWrite" : "read" } }),
+        },
         locale: opts.locale ?? "en",
         limits: { timeoutS: opts.timeoutS, messageBytes: MESSAGE_BYTES, pageBytes: PAGE_BYTES },
+        features: pluginHostFeatures(),
       };
     },
-    /** `PluginContext.dirs.data` of `job` (Task 7), created on first use; only with `fs pluginData`. */
+    /** The `data` handle's directory for `job` (Task 7), created on first use; only with `fs pluginData`. */
     dataDirOf: (job: JobView) => pluginDataFor({ serverData: d.serverData, rootSessionOf, refuseData }, job),
     /**
      * Binds the started engine: stops go to it, its job ends feed the crash loop; the classes'
@@ -489,7 +483,7 @@ export function makePluginHost(d: PluginHostDeps) {
         cursor = l.next;
       }
     },
-    hooks: { stop, enabled: (id: string) => crashLoop.clear(id), confined: () => engine?.workers().caps.profiles.plugin === "enforced", enableCheck } satisfies PluginHostHooks,
+    hooks: { stop, enabled: (id: string) => crashLoop.clear(id), confined: () => engine?.workers().caps.profiles.plugin === "enforced" } satisfies PluginHostHooks,
   };
   return host;
 }

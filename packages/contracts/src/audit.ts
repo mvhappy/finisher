@@ -216,14 +216,15 @@ const RULE_FIELDS = {
 };
 
 /**
- * `history.drop {item?, count, txId?, dropTx?, droppedBy?}`, `review.merge {item, protected,
+ * `history.drop {item?, count, records?, txId?, dropTx?, droppedBy?}`, `review.merge {item, protected,
  * auto}` (with `auto: true` also `snapshot`, `session?`, `verdicts`, `enabledBy`) and
  * `review.policy {old, new}` (`autoMergeRoles`, `autoMergeInto` since 7B Task 12; 5E Decisions 19, 26; the cancelled-drop fields: owner amendment to
  * Decision 13): a review item's id, counts, booleans and branch ids; never a title,
  * summary, comment or reason (review text is content).
  */
 const TxWord = Schema.String.check(Schema.isPattern(/^[0-9A-Za-z._:-]{1,128}$/));
-const BranchIdWord = Schema.String.check(Schema.isPattern(/^[0-9A-Za-z]{1,64}$/));
+/** A branch id, tagged since U2 stage 1 (`br1_7kq3`, spec 4 §4.9.1). */
+const BranchIdWord = Schema.String.check(Schema.isPattern(/^[0-9A-Za-z]{1,59}(_[0-9a-hjkmnp-tv-z]{4})?$/));
 /** A role's name, as `branch_policy.autoMerge.roles` holds it (7B Task 12). */
 const RoleWord = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/), Schema.isMaxLength(64));
 const PolicyWord = Schema.Struct({
@@ -255,6 +256,8 @@ const REVIEW_FIELDS = {
   auto: Schema.optional(Schema.Boolean),
   old: Schema.optional(PolicyWord),
   new: Schema.optional(PolicyWord),
+  // The `drop` records of a review's one write (#375: a group of several past 4,096 ids).
+  records: Schema.optional(Schema.Int),
   // A drop another principal made, cancelled by a reviewer's accept (owner, 2026-11-12): the
   // origin, the drop record and its author, as keys and credential ids (`other` otherwise).
   txId: Schema.optional(TxWord),

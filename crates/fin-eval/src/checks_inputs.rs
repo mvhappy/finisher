@@ -13,6 +13,9 @@
 //! - `history.json` ([`HistoryInput`]): `fin log --json` of the session branch, every page
 //!   (`next` null). Its records are the summaries `fin log` prints; fields this crate does not
 //!   read are accepted and ignored, so a newer `fin` stays readable.
+//! - `replays.json` ([`ReplaysInput`]): per setup label a `matchesReplay` check names, the main
+//!   branch of a scratch project on which the runner replayed the setup lines without that
+//!   line: the state a session that took back exactly that edit ends in.
 
 use std::collections::BTreeMap;
 
@@ -88,6 +91,13 @@ pub struct HistoryInput {
     pub next: Value,
 }
 
+/// `replays.json`: setup label → the setup replayed without the line that carried it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReplaysInput {
+    pub without: BTreeMap<String, Project>,
+}
+
 /// Everything a check may read. Only `snapshot` is always there; a predicate whose input is
 /// `None` fails, naming it.
 #[derive(Debug, Clone, Copy)]
@@ -98,6 +108,7 @@ pub struct Inputs<'a> {
     pub words: Option<&'a [Word]>,
     pub layouts: Option<&'a LayoutsInput>,
     pub history: Option<&'a HistoryInput>,
+    pub replays: Option<&'a ReplaysInput>,
 }
 
 impl<'a> Inputs<'a> {
@@ -109,6 +120,7 @@ impl<'a> Inputs<'a> {
             words: None,
             layouts: None,
             history: None,
+            replays: None,
         }
     }
 }

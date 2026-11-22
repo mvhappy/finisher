@@ -87,6 +87,8 @@ fn with_catalogs(dir: &Path, catalogs: &[Value]) {
         .map(|i| json!({ "file": format!("fonts/{i}.json") }))
         .collect();
     m["contributes"]["fontCatalogs"] = json!(list);
+    // The scaffold requires its features (arch D39): the new kind joins them.
+    m["requires"] = json!(["kind:captionStyles", "kind:fontCatalogs"]);
     write_json(dir, "finisher-plugin.json", &m);
     for (i, c) in catalogs.iter().enumerate() {
         write_json(dir, &format!("fonts/{i}.json"), c);
@@ -239,8 +241,8 @@ fn format_templates_get_the_hosts_parser() {
         let dir = scaffold(tmp.path(), name);
         let mut m = manifest(&dir);
         m["contributes"]["formatTemplates"] = json!(["templates/web.json"]);
-        // Format templates need host API 1.3 (`hostApiTooLow` below it, audit PLUG-4).
-        m["hostApi"] = json!("^1.3");
+        // The scaffold requires its features (arch D39): the new kind joins them.
+        m["requires"] = json!(["kind:captionStyles", "kind:formatTemplates"]);
         write_json(&dir, "finisher-plugin.json", &m);
         write_json(&dir, "templates/web.json", template);
         validate(&dir)
@@ -258,4 +260,43 @@ fn format_templates_get_the_hosts_parser() {
     assert_eq!(d["path"], "/contributes/formatTemplates/0", "{doc}");
     let message = doc["details"]["problems"][0]["message"].as_str().unwrap();
     assert!(message.contains("unknown field `backend`"), "{message}");
+}
+
+#[test]
+fn validate_names_the_feature_to_require() {
+    // Arch D39 (#300): a kind added without its id in `requires` is `featureUndeclared`, naming
+    // the id to add.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scaffold(tmp.path(), "pack");
+    let mut m = manifest(&dir);
+    m["contributes"]["formatTemplates"] = json!(["templates/web.json"]);
+    write_json(&dir, "finisher-plugin.json", &m);
+    write_json(&dir, "templates/web.json", &json!({ "name": "web" }));
+    let (code, doc) = validate(&dir);
+    assert_ne!(code, 0, "{doc}");
+    let d = problem(&doc);
+    assert_eq!(d["reason"], "featureUndeclared", "{doc}");
+    assert_eq!(d["path"], "/requires");
+    assert_eq!(d["features"], json!(["kind:formatTemplates"]));
+    let msg = doc["details"]["problems"][0]["message"].as_str().unwrap();
+    assert!(
+        msg.contains("kind:formatTemplates") && msg.contains("requires"),
+        "{msg}"
+    );
+}
+
+#[test]
+fn validate_refuses_an_unserved_method() {
+    // A typed but unserved host method (8C's `job.submit`, until 8C Task 16) is not in the
+    // host's features, so requiring it is `PLUGIN_HOST_API {missing}` offline too.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scaffold(tmp.path(), "pack");
+    let mut m = manifest(&dir);
+    m["requires"] = json!(["kind:captionStyles", "call:job.submit"]);
+    write_json(&dir, "finisher-plugin.json", &m);
+    let (code, doc) = validate(&dir);
+    assert_ne!(code, 0, "{doc}");
+    let p = &doc["details"]["problems"][0];
+    assert_eq!(p["code"], "PLUGIN_HOST_API", "{doc}");
+    assert_eq!(p["details"]["missing"], json!(["call:job.submit"]));
 }

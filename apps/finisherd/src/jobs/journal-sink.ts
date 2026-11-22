@@ -44,7 +44,7 @@ export function jobDonePayload(e: JobDoneEvent): JobDone {
  * `lifetimeS` is whole seconds: a fraction would fail the journal's `u64` and lose the entry.
  */
 export function workerExitPayload(e: WorkerExitEvent): Omit<WorkerExit, "plugin"> {
-  const { pluginId: _pluginId, ...payload } = e;
+  const { pluginId: _pluginId, cause: _cause, ...payload } = e;
   return Number.isInteger(payload.lifetimeS) ? payload : { ...payload, lifetimeS: lifetimeSeconds(payload.lifetimeS * 1000) };
 }
 
@@ -78,7 +78,7 @@ export function journalSink(journal: JournalLike, log: Log): JobEventSink {
       }
       if (!journal.enabled) return;
       try {
-        journal.recordPlugin("worker.exit", WORKER_EXIT_KV, e.pluginId, JSON.stringify(workerExitPayload(e)));
+        journal.recordPlugin("worker.exit", WORKER_EXIT_KV, e.pluginId, JSON.stringify(workerExitPayload(e)), e.cause);
       } catch (err) {
         log("warning", `job engine: the journal refused ${what}: ${(err as Error).message}`);
       }

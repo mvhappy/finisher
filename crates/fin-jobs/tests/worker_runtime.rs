@@ -67,6 +67,55 @@ fn warm_sends_ready_and_takes_the_next_start() {
     assert_eq!(rig.join_open(), 0);
 }
 
+/// A warm family that asks to retire after its second job (6B-2 Decision 9: a media worker in
+/// which a decoder hung).
+struct Retiring {
+    served: u32,
+}
+
+static RETIRING_KINDS: &[KindVersion] = &[KindVersion::new("toy.run", 1)];
+
+impl worker::Family for Retiring {
+    fn name(&self) -> &'static str {
+        "toy"
+    }
+    fn kinds(&self) -> &'static [KindVersion] {
+        RETIRING_KINDS
+    }
+    fn warm(&self) -> bool {
+        true
+    }
+    fn run(&mut self, _job: &StartJob, _ctx: &mut JobCtx<'_>) -> Result<Value, JobError> {
+        self.served += 1;
+        Ok(json!({ "served": self.served }))
+    }
+    fn retire_after_job(&mut self) -> bool {
+        self.served >= 2
+    }
+}
+
+#[test]
+fn warm_family_retiring_after_its_job_exits_0_without_ready() {
+    let mut rig = Rig::worker(Retiring { served: 0 });
+    rig.recv();
+    rig.send(&start("j1", "toy.run", json!({})));
+    assert!(matches!(rig.recv(), WorkerMsg::Result { .. }));
+    assert_eq!(rig.recv(), WorkerMsg::Ready {});
+    rig.send(&start("j2", "toy.run", json!({})));
+    assert_eq!(
+        rig.recv(),
+        WorkerMsg::Result {
+            job: "j2".into(),
+            value: json!({ "served": 2 })
+        }
+    );
+    assert_eq!(
+        rig.join_open(),
+        0,
+        "answered, then exited instead of `ready`"
+    );
+}
+
 #[test]
 fn alive_every_interval_from_its_own_thread() {
     let mut rig = Rig::worker(toy(|_, _| {
@@ -207,7 +256,17 @@ fn plugin_mode_hello_and_unknown_host_types() {
     let WorkerMsg::Hello(h) = rig.recv_any() else {
         panic!("hello first")
     };
-    assert_eq!((h.v, h.minor, h.warm), (PROTOCOL, 3, true));
+    // The envelope's `v`/`minor` are plugin major 1's frozen constants; the plugin protocol
+    // names its own minor (arch D46).
+    assert_eq!(
+        (h.v, h.minor, h.warm),
+        (
+            plugin_wire::PLUGIN_WIRE_V,
+            plugin_wire::PLUGIN_WIRE_MINOR,
+            true
+        )
+    );
+    assert_eq!(h.plugin.map(|p| p.protocol).as_deref(), Some("1.3"));
     assert_eq!(h.envelope, None, "a plugin sends no envelope id");
     // seq 1 and 2: types a newer host may send, with and without an id; dropped.
     rig.send_raw(b"{\"v\":1,\"t\":\"future\",\"seq\":1}\n");
@@ -219,6 +278,54 @@ fn plugin_mode_hello_and_unknown_host_types() {
     // Every other rule still holds: a seq gap is fatal.
     rig.send_raw(b"{\"v\":1,\"t\":\"future\",\"seq\":9}\n");
     assert_eq!(rig.join_open(), EXIT_HOST_PROTOCOL);
+}
+
+#[test]
+fn plugin_mode_decodes_the_plugin_start() {
+    let mut rig = Rig::plugin(
+        warm_toy(|_, ctx| {
+            // No envelope directories, helpers or files: the job's files come by handle.
+            assert_eq!(ctx.dirs().job, std::path::PathBuf::new());
+            assert_eq!(ctx.dirs().tmp, std::path::PathBuf::new());
+            assert!(ctx.files().is_empty() && ctx.helpers().is_empty());
+            Ok(match ctx.plugin_files().first() {
+                Some(f) => json!([f.name, f.handle, f.path, f.bytes]),
+                None => Value::Null,
+            })
+        }),
+        0,
+    );
+    let WorkerMsg::Hello(h) = rig.recv_any() else {
+        panic!("hello first")
+    };
+    assert_eq!(
+        h.plugin.map(|p| p.protocol).as_deref(),
+        Some(plugin_wire::PLUGIN_PROTOCOL)
+    );
+    let line = json!({
+        "t": "start",
+        "job": { "id": "j1", "kind": "toy.run", "kindVersion": 1, "params": {}, "attempt": 1 },
+        "limits": { "aliveMs": 5000 },
+        "files": [{ "name": "in/pcm.raw", "handle": "in", "path": "pcm.raw", "mode": "read", "bytes": 64 }]
+    });
+    rig.send(&line);
+    assert_eq!(
+        rig.recv(),
+        WorkerMsg::Result {
+            job: "j1".into(),
+            value: json!(["in/pcm.raw", "in", "pcm.raw", 64])
+        }
+    );
+    assert_eq!(rig.recv(), WorkerMsg::Ready {});
+    // A `start` the envelope's way (with `dirs`) still decodes: the extra fields are ignored.
+    rig.send(&start("j2", "toy.run", json!({})));
+    assert_eq!(
+        rig.recv(),
+        WorkerMsg::Result {
+            job: "j2".into(),
+            value: Value::Null
+        }
+    );
 }
 
 #[test]

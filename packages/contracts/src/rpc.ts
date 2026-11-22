@@ -75,6 +75,8 @@ import {
   AgentRulesRemoveSuccess,
 } from "./rules.ts";
 import { AgentHooksListPayload, AgentHooksListSuccess } from "./hooks.ts";
+import { AgentContextPayload, AgentContextSuccess } from "./agent-context.ts";
+import { AgentNotePayload, AgentNoteSuccess } from "./agent-note.ts";
 import { AgentGuidePayload, AgentGuideSuccess } from "./agent-guide.ts";
 import { AgentSavedPromptListPayload, AgentSavedPromptListSuccess, AgentSavedPromptRunPayload, AgentSavedPromptRunSuccess } from "./saved-prompts.ts";
 import {
@@ -298,13 +300,9 @@ export const GenerationSchema = Schema.Struct({
  * `generation`: the generation the client read the branch at (from `snapshot.get`). With it
  * the commit is refused with `HISTORY_REWOUND` when that history was rewound or the database
  * rebuilt since, instead of being rebased over a history the client never saw. Required since
- * protocol 2 (spec §3.6).
+ * protocol 2 (spec §3.6). `dryRun` (`isDryRunCommit`, `tx-commit.ts`): see `tx.commit`.
  */
-export const TxCommitPayload = Schema.Struct({
-  projectId: Schema.String,
-  tx: Schema.Unknown,
-  generation: GenerationSchema,
-});
+export const TxCommitPayload = Schema.Struct({ projectId: Schema.String, tx: Schema.Unknown, generation: GenerationSchema, dryRun: Schema.optional(Schema.Boolean) });
 /** A committed record, passed through (fin-core validated it), typed as the generated `CommittedTx`. */
 export { CommittedTxSchema };
 
@@ -439,7 +437,10 @@ export const FinRpcs = RpcGroup.make(
    * fingerprint, reason: crashed|hung|memory|loadFailed|slots|renderFailed}` (exit 3), one that
    * cannot run `TEMPLATE_UNCHECKED {asset, fingerprint, reason}` (exit 5, retryable), a file that is
    * not the template the op names `ASSET_CHANGED`; nothing commits. Records arriving by sync or
-   * import are not gated.
+   * import are not gated. `dryRun: true` (spec 4 §4.9.7 question 10; `server.hello` announces
+   * `tx.commit.dryRun`): the `CommittedTx` the commit would make (its minted bindings under the
+   * project's tag), nothing kept, claimed or published, the write guard still checked, the
+   * template gate not run; it needs only `project.read`. Errors are the commit's.
    */
   Rpc.make("tx.commit", {
     payload: TxCommitPayload,
@@ -570,6 +571,8 @@ export const FinRpcs = RpcGroup.make(
   Rpc.make("agent.providers", { payload: Schema.Struct({}), success: AgentProvidersSuccess, error: FinError }),
   Rpc.make("agent.self", { payload: Schema.Struct({}), success: AgentSelfSuccess, error: FinError }),
   Rpc.make("agent.self.try", { payload: AgentSelfTryPayload, success: AgentSelfSuccess, error: FinError }),
+  Rpc.make("agent.context", { payload: AgentContextPayload, success: AgentContextSuccess, error: FinError }), // 7G Task 6
+  Rpc.make("agent.note", { payload: AgentNotePayload, success: AgentNoteSuccess, error: FinError }), // 7G Task 7
   Rpc.make("agent.guide", { payload: AgentGuidePayload, success: AgentGuideSuccess, error: FinError }), // 7G Task 8
   // Command rules and project trust (7B Task 2); saved prompts (Task 10).
   Rpc.make("agent.rules.list", { payload: AgentRulesListPayload, success: AgentRulesListSuccess, error: FinError }),

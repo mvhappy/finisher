@@ -157,9 +157,9 @@ export abstract class RuntimeEngine {
     return b;
   }
 
-  /** The first budget `s` has used up (`Budget.spent`, with this runtime's defaults), or null (7B Task 12). */
-  budgetSpent(s: Session): Reading | null {
-    return (this.#budgets.get(s.id) ?? new Budget(this.store.ledger(), s.id, limitsOf(s.budget, this.deps.defaults ?? DEFAULT_BUDGET), this.clock)).spent();
+  /** `s`'s budget, the live one (with its run's call counts) or a fresh one, which writes the ledger (`setLimit` of unset limits, `tick`): `spent` (7B Task 12), `readings` (7G Task 6). */
+  budgetOf(s: Session): Budget {
+    return this.#budgets.get(s.id) ?? new Budget(this.store.ledger(), s.id, limitsOf(s.budget, this.deps.defaults ?? DEFAULT_BUDGET), this.clock);
   }
 
   protected forgetBudget(sessionId: string): void {
@@ -355,7 +355,8 @@ export abstract class RuntimeEngine {
     if (live === undefined || live.instance !== instance || live.runId === null) {
       // A turn's tail after an interrupt, a stop or a replacement (7D Task 9): charged to its run.
       if (e.type === "usage" && origin.instance === instance) return this.#usage.tail(origin, e);
-      if (e.type === "notice" && e.name === "steerReturned" && origin.instance === instance) return this.#usage.tailNotice(origin, e);
+      // Steers handed back, and a group reaped after the interrupt (`claude/auto.ts`), are recorded on the run.
+      if (e.type === "notice" && (e.name === "steerReturned" || e.name === "reapedAfterInterrupt") && origin.instance === instance) return this.#usage.tailNotice(origin, e);
       if (live !== undefined && live.instance === instance && e.type === "exited") return this.#exited(live, e);
       if (e.type !== "turnStarted") this.dropped++;
       return;

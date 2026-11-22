@@ -21,7 +21,7 @@ import type { Audit } from "../control/audit.ts";
 import type { ControlStore } from "../control/db.ts";
 import type { RenderHooks } from "../media/render-hooks.ts";
 import type { SecretBox } from "../secrets/box.ts";
-import { LocalModelGateway, type RunningSessions } from "../secrets/gateway.ts";
+import { grantAuditRow, LocalModelGateway, type RunningSessions } from "../secrets/gateway.ts";
 import { localFrameReader } from "./builtin/tool-images.ts";
 import { FileSecretStore, type SecretStore } from "../secrets/store.ts";
 import type { ProviderAdapter } from "./adapter.ts";
@@ -323,16 +323,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const gateway = new LocalModelGateway(
       secrets,
       gatewaySessions(core.store),
-      {
-        record: (g) =>
-          d.audit.append({
-            kind: "grant",
-            principal: { kind: "agent", id: g.sessionId },
-            outcome: g.outcome === "granted" ? "ok" : "denied",
-            // The key's scope (`project` or `server`), never the key.
-            details: { projectId: g.projectId, credentialId: g.sessionId, ...(g.reason === undefined ? {} : { reason: g.reason }), ...(g.scope === undefined ? {} : { value: g.scope }) },
-          }),
-      },
+      // The key's scope (`project` or `server`) or `local`, never the key or an address.
+      { record: (g) => d.audit.append(grantAuditRow(g)) },
       core.clock,
       client,
     );
@@ -481,11 +473,13 @@ export function startAgentReviews(d: AgentReviewsDeps): ReturnType<typeof startR
   const started = startReviews(d.control, { engine: registryEngine(d.projects), audit: d.audit, verdicts: journalReviewVerdicts(d.journal) });
   d.core.reviewLink.bind(reviewPort(started.reviews));
   started.reviews.workflow.bindWriters(liveWriters(d.core.store), recordedWriters(d.core.store));
+  // A joiner whose open failed after its record ends outside the runtime: its root's end check (#367).
+  d.core.credentials.bindEnded((s) => d.core.reviewLink.sessionEnded(s));
   // `review.merge`'s `PreMerge` reads its item through the workflow (7F Task 7).
   d.hooks.bindReviews(started.reviews.workflow);
   const hooks = reviewHooks({ engine: d.hooks.engine, sessions: d.core.store, ...(d.hooks.notices === undefined ? {} : { notices: d.hooks.notices }) });
   d.core.reviewLink.onBranchReady(hooks.branchReady);
-  const autoMerge = { store: d.core.store, reviews: started.reviews, audit: d.audit, outcomes: d.core.outcomes, projects: registryProjects(d.projects), budgetSpent: d.runtime.budgetSpent.bind(d.runtime), preMerge: hooks.preMerge, ...d.autoMerge };
+  const autoMerge = { store: d.core.store, reviews: started.reviews, audit: d.audit, outcomes: d.core.outcomes, projects: registryProjects(d.projects), budgetSpent: (s: Session) => d.runtime.budgetOf(s).spent(), preMerge: hooks.preMerge, ...d.autoMerge };
   d.core.reviewLink.onBranchReady(hooks.afterMerge(autoMergeTrigger(autoMerge)));
   const creds = d.core.credentials.base.credentials;
   const pluginHooks = pluginHooksOf(d.jobs.kinds);

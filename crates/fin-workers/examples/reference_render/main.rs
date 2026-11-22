@@ -140,7 +140,7 @@ fn pairs(files: &[PathBuf]) {
     println!("{}", json!({ "frames": frames }));
 }
 
-/// The RGBA8 pixels of a PNG and its size.
+/// The RGBA8 pixels of a PNG (an RGB one expanded, alpha 255) and its size.
 fn read_png(path: &Path) -> (Size, Vec<u8>) {
     let file = File::open(path).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
     let mut reader = png::Decoder::new(std::io::BufReader::new(file))
@@ -150,11 +150,22 @@ fn read_png(path: &Path) -> (Size, Vec<u8>) {
     let info = reader
         .next_frame(&mut buf)
         .unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
-    if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
-        fail(&format!("{}: not an 8-bit RGBA PNG", path.display()));
+    if info.bit_depth != png::BitDepth::Eight {
+        fail(&format!("{}: not an 8-bit PNG", path.display()));
     }
     buf.truncate(info.buffer_size());
-    (Size::new(info.width, info.height), buf)
+    let rgba = match info.color_type {
+        // The worker writes an opaque frame as RGB (#362): the same pixels, alpha 255.
+        png::ColorType::Rgb => buf
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect(),
+        png::ColorType::Rgba => buf,
+        _ => fail(&format!("{}: not an 8-bit RGB or RGBA PNG", path.display())),
+    };
+    (Size::new(info.width, info.height), rgba)
 }
 
 fn main() {

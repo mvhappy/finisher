@@ -448,3 +448,23 @@ pub fn wait_gone(pid: u32) -> bool {
     }
     gone(pid)
 }
+
+/// Whether `pid` is reaped (`kill(pid, 0)` fails with `ESRCH`) within `WAIT`; a zombie still
+/// answers, unlike [`gone`]. A same-user process that took the pid within the poll would read as
+/// not reaped (a wrapped pid space in milliseconds: negligible).
+#[cfg(unix)]
+pub fn wait_reaped(pid: u32) -> bool {
+    let reaped = || {
+        // SAFETY: signal 0 only checks for existence.
+        (unsafe { libc::kill(pid as i32, 0) }) != 0
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    };
+    let until = Instant::now() + WAIT;
+    while Instant::now() < until {
+        if reaped() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(3));
+    }
+    reaped()
+}

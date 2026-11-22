@@ -9,6 +9,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Weak};
 use std::time::Instant;
 
+use fin_jobs::plugin_wire::PLUGIN_FAMILY;
 use fin_jobs::sandbox;
 
 use crate::domain::GroupHandle;
@@ -183,8 +184,10 @@ fn spawn_in(
             return Err(HostError::from_spawn(e));
         }
     };
+    let plugin = req.family == PLUGIN_FAMILY;
     let expect = Expect {
         bundled: matches!(req.program, Program::Bundled(_)),
+        plugin,
         helper: matches!(req.role, Role::Helper { .. }),
         self_sandbox: self_sandbox.clone(),
         unconfined_ok: inner.opts.unconfined_ok,
@@ -200,6 +203,7 @@ fn spawn_in(
             spawned.pid,
             leader,
             self_sandbox,
+            plugin,
             inner.sink.clone(),
         ));
         t.procs.insert(id, p.clone());

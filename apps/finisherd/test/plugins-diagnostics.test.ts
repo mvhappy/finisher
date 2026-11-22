@@ -28,7 +28,7 @@ let dir: string | undefined;
 afterEach(async () => {
   await journal?.close();
   journal = undefined;
-  if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+  if (dir !== undefined) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   dir = undefined;
 });
 
@@ -284,7 +284,7 @@ test("the window records its real length; close flushes the last one", async () 
     expect(recorded).toEqual(["plugin.stats"]);
   } finally {
     await control.close();
-    rmSync(sd, { recursive: true, force: true });
+    rmSync(sd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -295,4 +295,16 @@ test("task 9's onRun event maps onto a plugin.command run", () => {
   });
   expect(commandRunOf({ ...e, outcome: "error", code: "PLUGIN_TX_INVALID", dryRun: true })).toEqual({ plugin: `${ID}@1.0.0`, command: "tighten", outcome: "invalid", code: "PLUGIN_TX_INVALID", dryRun: true, durationMs: 12 });
   expect(commandRunOf({ ...e, outcome: "error", code: "PLUGIN_NOT_FOUND" }).outcome).toBe("refused");
+});
+
+test("a start the sandbox refused is plugin.exit reason sandbox (sp8b Task 16)", async () => {
+  const j = open({ diagnostics: "on" });
+  const exit = { role: "worker", family: "plugin", reason: "spawnFailed", jobsServed: 0, lifetimeS: 0, sandboxed: false };
+  j.recordPlugin("worker.exit", 2, ID, JSON.stringify(exit), "sandbox");
+  j.recordPlugin("worker.exit", 2, ID, JSON.stringify(exit));
+  const reasons = (await entries(j, ["plugin.exit"])).map((e) => (e.payload as { reason: string }).reason);
+  // The hint is not a payload field: the second, without it, is an ordinary failed start.
+  expect(reasons).toEqual(["sandbox", "crash"]);
+  const workers = await entries(j, ["worker.exit"]);
+  expect(workers.map((e) => Object.keys(e.payload as object).includes("cause"))).toEqual([false, false]);
 });

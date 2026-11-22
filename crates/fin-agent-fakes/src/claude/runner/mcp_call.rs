@@ -1,5 +1,5 @@
-//! A call of an SDK MCP server's tool (`ask {mcp: true}`, plan 7D Task 13): Finisher's brokered
-//! `mcp__finisher__shell` (Decision 21). As the CLI plays any tool: an `assistant` `tool_use`,
+//! A call of an SDK MCP server's tool (`ask {mcp: true}`, plan 7D Task 13; Finisher's brokered
+//! shell that first used it is gone since 7D Task 20). As the CLI plays any tool: an `assistant` `tool_use`,
 //! the permission prompt (`can_use_tool` with Decision 4's `ask` list), then, when allowed, a
 //! `tools/call` over `mcp_message` to the server that listed the tool, and the call's
 //! `tool_result` carrying the answer's `content` (`is_error` from `isError`, or the JSON-RPC

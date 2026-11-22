@@ -23,11 +23,12 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT, WIN, assertEqual, connectWs, fin, live, log, removeTmp, scenarioTmp, startServer, stopServer, waitFor } from "./lib.mjs";
-import { checkGolden } from "./reel-lib.mjs";
+import { checkGolden, planGolden } from "./reel-lib.mjs";
 import { realCache, seedFonts } from "./reel-real.mjs";
-import { copyJobAside, filesDigest, finAsync, machineClass } from "./look-lib.mjs";
+import { TIMELINE_SIZE, copyJobAside, filesDigest, finAsync, machineClass } from "./look-lib.mjs";
 import { GOLDEN_DIR, blessing, checkT0, writeStills } from "./layers-lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
+import { tagOf, tagged } from "./ids.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 
@@ -97,12 +98,12 @@ const stats = (xs) => {
  * cycling through the looked-at times, then `runs` looks of all five; each timed end to end by
  * `fin`'s wall clock (the CLI, the RPC, the job and the worker's frame and PNG). Per frame: the
  * one-frame looks' times, and each five-frame look's time over five. At the timeline's own size
- * (1080 × 1920), `--originals`, as the scenario's look.
+ * (1080 × 1920, named: a default look is fitted, #362), `--originals`, as the scenario's look.
  */
 async function lookPerf(sd, project, runs) {
   const look = async (at) => {
     const started = Date.now();
-    const r = await finAsync(sd, project, ["look", "--at", at.join(","), "--originals"]);
+    const r = await finAsync(sd, project, ["look", "--size", TIMELINE_SIZE, "--at", at.join(","), "--originals"]);
     if (r.status !== 0) throw new Error(`fin look exited ${r.status}: ${r.text} ${r.stderr}`);
     if (r.json.skipped.length > 0) throw new Error(`skipped in a timed look: ${JSON.stringify(r.json.skipped)}`);
     return Date.now() - started;
@@ -152,20 +153,23 @@ export async function run() {
 
     step(2, "project; assets: the clips, the matte (--matte), the PNG, the SVG, the LUT and the template");
     const created = fin(sd, tmp, ["project", "create", project, "--name", "Layers"]);
-    const kinds = [clips.a, clips.b, stills.png, stills.svg, stills.cube, stills.lottie].map((p) => f(["asset", "add", p]).resolved.kind);
-    assertEqual(kinds, ["media", "media", "image", "svg", "lut", "lottieTemplate"], "asset kinds");
+    const assets = [clips.a, clips.b, stills.png, stills.svg, stills.cube, stills.lottie].map((p) => f(["asset", "add", p]));
+    assertEqual(assets.map((a) => a.resolved.kind), ["media", "media", "image", "svg", "lut", "lottieTemplate"], "asset kinds");
+    // Ids carry the device tag (spec 4 §4.9.1): learn it from the first asset, then name the rest.
+    const id = tagged(tagOf(assets[0].bindings));
+    assertEqual(assets.map((a) => a.bindings.$asset), ["a1", "a2", "a3", "a4", "a5", "a6"].map(id), "asset ids");
     assertEqual(f(["asset", "add", "--matte", clips.matte]).resolved.kind, "matte", "the matte asset");
 
     step(3, "V1: the graded clip cut under a 0.4 s dissolve");
-    assertEqual(f(["clip", "insert", "--no-audio", "--track", "t1", "--asset", "a1", "--at", "0", "--dur", "2s"]).bindings.$clip, "c1", "c1");
-    assertEqual(f(["clip", "insert", "--no-audio", "--track", "t1", "--asset", "a1", "--at", "end", "--in", "2s", "--dur", "2s"]).bindings.$clip, "c2", "c2");
-    f(["transition", "set", "--between", "c1", "c2", "--kind", "dissolve", "--dur", "0.4s"]);
-    f(["effect", "add", "c1", "colorAdjust", "--set", "exposure=0.4", "--set", "saturation=1.4"]);
-    f(["effect", "add", "c1", "lut", "--set", "asset=a5", "--set", "intensity=0.8"]);
+    assertEqual(f(["clip", "insert", "--no-audio", "--track", "t1", "--asset", id("a1"), "--at", "0", "--dur", "2s"]).bindings.$clip, id("c1"), "c1");
+    assertEqual(f(["clip", "insert", "--no-audio", "--track", "t1", "--asset", id("a1"), "--at", "end", "--in", "2s", "--dur", "2s"]).bindings.$clip, id("c2"), "c2");
+    f(["transition", "set", "--between", id("c1"), id("c2"), "--kind", "dissolve", "--dur", "0.4s"]);
+    f(["effect", "add", id("c1"), "colorAdjust", "--set", "exposure=0.4", "--set", "saturation=1.4"]);
+    f(["effect", "add", id("c1"), "lut", "--set", `asset=${id("a5")}`, "--set", "intensity=0.8"]);
 
     step(4, "V2: the PNG, fit cover, blurred, small in the top half");
     const v2 = f(["track", "add", "--kind", "video"]).bindings.$track;
-    const image = f(["image", "insert", "--track", v2, "--asset", "a3", "--at", "0", "--dur", "4s"]).bindings.$image;
+    const image = f(["image", "insert", "--track", v2, "--asset", id("a3"), "--at", "0", "--dur", "4s"]).bindings.$image;
     f(["param", "set", image, "fit", "cover"]);
     f(["param", "set", image, "transform.scale", "0.4,0.25"]);
     f(["param", "set", image, "transform.position", "-250,-600"]);
@@ -175,10 +179,10 @@ export async function run() {
     const titles = f(["timeline", "add", "--name", "Titles", "--resolution", "1080x1920"]).bindings.$timeline;
     const tv1 = f(["--timeline", titles, "track", "add", "--kind", "video"]).bindings.$track;
     const tv2 = f(["--timeline", titles, "track", "add", "--kind", "video"]).bindings.$track;
-    const svg = f(["image", "insert", "--track", tv1, "--asset", "a4", "--at", "0", "--dur", "4s"]).bindings.$image;
+    const svg = f(["image", "insert", "--track", tv1, "--asset", id("a4"), "--at", "0", "--dur", "4s"]).bindings.$image;
     f(["param", "set", svg, "transform.scale", "0.5,0.5"]);
     f(["param", "set", svg, "transform.position", "0,-200"]);
-    const graphic = f(["graphic", "insert", "--track", tv2, "--template", "a6", "--at", "0", "--slot", "fill=#00ff66"]).bindings.$graphic;
+    const graphic = f(["graphic", "insert", "--track", tv2, "--template", id("a6"), "--at", "0", "--slot", "fill=#00ff66"]).bindings.$graphic;
     f(["param", "set", graphic, "transform.scale", "0.8,0.8"]);
     f(["param", "set", graphic, "transform.position", "0,150"]);
     const v3 = f(["track", "add", "--kind", "video"]).bindings.$track;
@@ -187,10 +191,10 @@ export async function run() {
 
     step(6, "V4: the second clip, small, masked by the matte (choke and feather)");
     const v4 = f(["track", "add", "--kind", "video"]).bindings.$track;
-    const masked = f(["clip", "insert", "--no-audio", "--track", v4, "--asset", "a2", "--at", "0", "--dur", "4s"]).bindings.$clip;
+    const masked = f(["clip", "insert", "--no-audio", "--track", v4, "--asset", id("a2"), "--at", "0", "--dur", "4s"]).bindings.$clip;
     f(["param", "set", masked, "transform.scale", "0.5,0.5"]);
     f(["param", "set", masked, "transform.position", "0,550"]);
-    const matte = f(["asset", "ls"]).assets?.find((a) => a.kind === "matte")?.id ?? "a7";
+    const matte = f(["asset", "ls"]).assets?.find((a) => a.kind === "matte")?.id ?? id("a7");
     f(["mask", "set", masked, "--matte", matte, "--choke", "4", "--feather", "12"]);
 
     step(7, "V5: an adjustment layer over 1–3 s with colorAdjust, committed as one item.insert (no fin command inserts one)");
@@ -223,8 +227,8 @@ export async function run() {
     for (const plan of plans) {
       const group = plan.layers.find((l) => l.kind === "nested");
       assertEqual(group.children.map((l) => l.kind), ["image", "graphic"], "the nested group's children");
-      const clip = plan.layers.find((l) => l.item === "c1" || l.item === "c2");
-      if (clip.item === "c1") assertEqual(clip.effects.map((e) => e.kind), ["colorAdjust", "lut"], "c1's effects");
+      const clip = plan.layers.find((l) => l.item === id("c1") || l.item === id("c2"));
+      if (clip.item === id("c1")) assertEqual(clip.effects.map((e) => e.kind), ["colorAdjust", "lut"], "c1's effects");
       assertEqual(plan.layers.find((l) => l.item === masked).mask?.matte, matte, "the masked clip's matte");
     }
     const pop = plans[0].layers.find((l) => l.kind === "caption").caption.words.find((w) => w.text === "layer");
@@ -252,9 +256,9 @@ export async function run() {
     assertEqual(result.skipped, [], "skipped");
     assertEqual(result.frames.map((fr) => [fr.width, fr.height]), AT.map(() => SIZE), "frame sizes");
 
-    step(11, "plan hashes equal plans.json");
+    step(11, "the plans equal plans.json (fin eval frame, tags as <tag>), grouped as the look's plan hashes");
     if (!blessing() && !existsSync(join(GOLDEN_DIR, "plans.json"))) throw new Error("no golden layers-golden/plans.json (run with E2E_LAYERS_BLESS=1 to write it)");
-    checkGolden("plans.json", result.frames.map((fr, i) => ({ at: AT[i], blake3: fr.plan })), { dir: GOLDEN_DIR, bless: blessing() });
+    checkGolden("plans.json", planGolden((at) => plans[AT.indexOf(at)], AT, result.frames.map((fr) => fr.plan)), { dir: GOLDEN_DIR, bless: blessing(), plans });
 
     step(12, "the CPU reference over the same job directory (fin-workers media --replay --reference): T1 for every frame, T0 hashes");
     mkdirSync(join(asideDir, "out"), { recursive: true });

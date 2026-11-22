@@ -15,12 +15,17 @@
 // - `finisher` is `connected` (an unanswered handshake comes up `failed`, Task 0) and is
 //   Finisher's own: **`finisher` is a reserved server name**, so a `finisher` entry that is not
 //   the `sdk` one refuses, with the fix to rename the user's server (spec §8.6.2);
-// - `session_id` the UUID Finisher passed; `permissionMode` `default`;
+// - `session_id` the UUID Finisher passed; `permissionMode` the planned mode's (`auto` for
+//   `--permission-mode auto`, `default` for `manual`; plan 7D Task 20 item 4): an `auto` launch
+//   reporting `default` is auto mode not being available (AM-11, owner Q3(a): refused
+//   `PROVIDER_UNAVAILABLE {reason: "autoModeUnavailable"}` with the fix, never silently run in
+//   manual mode), any other value `isolation`;
 // - an ignored sign-in (`oauth`): decided from the instance's `initialize.account`
 //   (`signInIgnored`), never from `apiKeySource` (verified on 2.1.321, 7D Task 0: a claude.ai
 //   sign-in reports `apiKeySource: "none"`);
 // - every later init of the instance (the CLI sends one before every turn) repeating its first
-//   on the stable keys (`INIT_STABLE_KEYS`: the user's MCP servers may connect late);
+//   on the stable keys (`INIT_STABLE_KEYS`: the user's MCP servers may connect late); a later
+//   init dropping from `auto` to `default` is the circuit breaker (offset 296216175): AM-11 too;
 // - with the probe's settings canary, `output_style` shows it (a settings file that fails the
 //   CLI's validation is dropped whole and silently, Task 0).
 import type { FinError, ProviderEvent } from "@finisher/contracts";
@@ -65,7 +70,27 @@ export interface CheckOptions {
   readonly canary?: boolean;
   /** The probe's unsigned turn (Decision 8 step 2): `apiKeySource` must be `none`, else `unsigned`. */
   readonly unsigned?: boolean;
+  /** The probe: an `auto` launch whose init says `default` passes (the first real instance completes it). */
+  readonly autoPending?: boolean;
 }
+
+/** The fix of an auto-mode launch the CLI ran in another mode (AM-11). */
+export const AUTO_MODE_FIX =
+  "Claude Code's auto mode is not available for this sign-in, plan or model (or your settings turn it off); set agents.claudeCode.autoMode to false to run in manual mode";
+
+/** `PROVIDER_UNAVAILABLE {reason: "autoModeUnavailable"}` (AM-11): `reported` is the init's mode. */
+export function autoModeUnavailable(reported: unknown, version?: string): FinError {
+  return finError("PROVIDER_UNAVAILABLE", "Claude Code's auto mode is not available", { harness: "claudeCode", reason: "autoModeUnavailable", reported: label(reported), ...(version === undefined ? {} : { version }) }, AUTO_MODE_FIX);
+}
+
+/** The `--permission-mode` an instance's argv passes (`auto` or `manual`). */
+export function planMode(plan: Pick<LaunchPlan, "argv">): string | null {
+  const i = plan.argv.indexOf("--permission-mode");
+  return i >= 0 ? (plan.argv[i + 1] ?? null) : null;
+}
+
+/** The init's `permissionMode` for a planned mode (`manual` is `default`). */
+const initMode = (mode: string | null): string => (mode === "auto" ? "auto" : "default");
 
 /** Init keys the predicate reads that the decoder leaves optional: absent is a failure. */
 const REQUIRED_KEYS = ["permissionMode", "apiKeySource", "mcp_servers"] as const;
@@ -91,7 +116,12 @@ export function checkInit(init: SystemInit, plan: Pick<LaunchPlan, "argv" | "too
     if (init[k] === undefined) return versionError(k, `the Claude Code init has no ${k}`, { item: k, ...(v === undefined ? {} : { version: v }) });
   }
   if (init.session_id !== planUuid(plan)) return isolation("session_id", v);
-  if (init.permissionMode !== "default") return isolation(`permissionMode:${label(init.permissionMode)}`, v);
+  const want = initMode(planMode(plan));
+  if (init.permissionMode !== want) {
+    if (want === "auto" && init.permissionMode === "default") {
+      if (opts.autoPending !== true) return autoModeUnavailable(init.permissionMode, v);
+    } else return isolation(`permissionMode:${label(init.permissionMode)}`, v);
+  }
   const allowed = new Set([...plan.tools, ...plan.mcpTools]);
   // The user's own MCP tools are admitted (module docs); Finisher's server's only as served.
   // TODO(owner O2): the user's own MCP tools recorded only, not routed through 7B's rules.
@@ -211,6 +241,8 @@ export function initChanged(first: SystemInit, later: SystemInit): FinError | nu
   const b = later as unknown as Record<string, unknown>;
   for (const k of INIT_STABLE_KEYS) {
     const [x, y] = k === "tools" ? [nativeTools(first), nativeTools(later)] : [a[k], b[k]];
+    // The circuit breaker turned auto mode off mid-instance (AM-11).
+    if (k === "permissionMode" && x === "auto" && y === "default") return autoModeUnavailable(y, later.claude_code_version);
     if (JSON.stringify(x) !== JSON.stringify(y)) return isolation(`init:${label(k)}`, later.claude_code_version);
   }
   return null;

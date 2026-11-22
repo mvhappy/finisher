@@ -133,6 +133,8 @@ pub(crate) struct CompactState {
     pub(super) retry_plan: HashMap<String, Instant>,
     pub(super) last_run_ms: Option<i64>,
     pub(super) last_error: Option<String>,
+    /// The newest claim set and since when it has been seen (`super::claim_sets`).
+    pub(super) claim_set: Option<(String, Instant)>,
     /// Test hook: a grace period replacing [`grace`].
     pub(crate) grace: Option<Duration>,
     #[cfg(any(test, feature = "test-hooks"))]

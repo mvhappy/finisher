@@ -118,9 +118,9 @@ fn proxy_may_use_gpu_encoder() {
             .enumerate()
             .all(|(i, f)| f.pts == i as i64 * 1000)
     );
-    // The same encoder for an export is refused by the policy (`gpuForDistributed`), and the
-    // pipeline encodes proxies only.
-    let e = fin_codecs::open_encoder(&cfg(VideoCodec::H264, EncodePurpose::Export), &caps)
+    // The same encoder for a matte is refused by the policy (`gpuForDistributed`), and the
+    // pipeline encodes no export.
+    let e = fin_codecs::open_encoder(&cfg(VideoCodec::H264, EncodePurpose::Matte), &caps)
         .err()
         .unwrap();
     assert_eq!(e.code, "CODEC_UNAVAILABLE");
