@@ -137,6 +137,7 @@ pub fn launch_cmd(
 ) -> (Command, std::os::fd::OwnedFd) {
     let mut cmd = Command::new(LAUNCHER);
     cmd.args(args).env_clear().envs(env.iter().copied());
+    default_signals(&mut cmd);
     let keep = give_request(&mut cmd, request);
     (cmd, keep)
 }
@@ -197,4 +198,27 @@ pub fn agent(t: &Path) -> fin_sandbox::launch::LaunchRequest {
         home: t.join("home"),
         fin: None,
     })
+}
+
+/// Resets the signals a test sends to their defaults in the launcher, whatever the test inherited
+/// (#446): a background job of a non-interactive shell starts with `SIGINT` and `SIGQUIT`
+/// ignored, `exec` keeps that, and a POSIX shell cannot trap a signal ignored on entry.
+pub fn default_signals(cmd: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: only `signal`, async-signal-safe, in the child.
+    unsafe {
+        cmd.pre_exec(|| {
+            for s in [
+                libc::SIGINT,
+                libc::SIGQUIT,
+                libc::SIGTERM,
+                libc::SIGHUP,
+                libc::SIGUSR1,
+                libc::SIGUSR2,
+            ] {
+                libc::signal(s, libc::SIG_DFL);
+            }
+            Ok(())
+        });
+    }
 }
