@@ -1,7 +1,7 @@
 # plug-428-search-requires
 
 - Goal: #428 the signed TargetCustom carries `requires`; registry search marks packages this host would refuse (plan Task 10).
-- Status: plan section and design decisions (Fable, 2026-11-22) written; implementation next.
-- Next step: tests 10.1/10.2, then implement.
+- Status: implemented test-first (subagent, checked); Codex review and full set running.
+- Next step: act on the review; land.
 - Blockers/questions: none.
-- Last verification: none yet.
+- Last verification: targeted cargo tests (fin-registry, fin-plugin-api, fin-plugin-cli, fin-node) pass; clippy clean; console vitest 21/21, registries 14/14; typecheck, generated types, file size ok. fin cli_apply apply_dry_run_head_moved_before_plan failed (unrelated, to check against base).
