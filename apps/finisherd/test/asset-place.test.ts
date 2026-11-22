@@ -28,7 +28,7 @@ import { LOCAL } from "../src/principal.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { lottieTemplate, writeDotLottie } from "./support/dotlottie.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
-import { commit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { commit, generationOf, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
 const u32 = (n: number) => {
   const b = Buffer.alloc(4);
@@ -357,4 +357,17 @@ describe("the commit handler", () => {
     expect(placements.get(projectId, at)?.sessionId).toBe("s1");
   });
 
+  test("dry_run_refuses_workspace_path_and_marks_nothing", async () => {
+    const abs = join(dir, "workspace", "s1", "x.png");
+    writeFileSync(abs, png(2, 2));
+    const dry = async (t: Record<string, unknown>) => local.call("tx.commit", { projectId, tx: t, generation: await generationOf(local, projectId), dryRun: true });
+    const e = refusal(await dry(tx("01WSD00000000000000000000A", 0, [image("$a", abs)])));
+    expect([e?.code, (e?.details as { reason?: string })?.reason]).toEqual(["PATH_NOT_ALLOWED", "workspaceAsset"]);
+    // A plan naming a placement keeps nothing: no `committedAt`.
+    writeFileSync(join(dir, "workspace", "s1", "logo.png"), png(4, 4));
+    const probed = ok<AssetProbeAnswer>(await local.call("asset.probe", { projectId, path: join(dir, "workspace", "s1", "logo.png"), place: true }));
+    const at = probed.placed!.path;
+    ok(await dry(tx("01WSD00000000000000000000B", 0, [{ op: "asset.add", id: "$a", kind: "image", path: at, fingerprint: probed.fingerprint, image: probed.image }])));
+    expect(server.core.store.placements.get(projectId, at)?.committedAt).toBeUndefined();
+  });
 });
