@@ -113,6 +113,28 @@ describe("pnpm eval report", () => {
     expect(md).toContain("Catches: Applying one op to every match.");
   });
 
+  it("--root names the checkout, as the other commands take it", () => {
+    const dir = put("2026-11-18", "run-b", runB());
+    put("2026-11-17", "run-a", runA());
+    mkdirSync(join(root, "evals/tasks/crossfade-all"), { recursive: true });
+    writeFileSync(join(root, "evals/tasks/crossfade-all/task.json"), JSON.stringify({ catches: "Applying one op to every match." }));
+    const elsewhere = mkdtempSync(join(tmpdir(), "eval-cli-other-"));
+    try {
+      const o = out();
+      // The context's checkout has no such run: `--root` wins over it.
+      expect(main(["report", "--root", root, "run-b", "--against", "run-a"], o, { root: elsewhere }), o.errs.join("\n")).toBe(0);
+      const md = readFileSync(join(dir, "summary.md"), "utf8");
+      expect(md).toContain("Earlier (run-a)");
+      expect(md).toContain("Catches: Applying one op to every match.");
+      const bare = out();
+      expect(main(["report", "run-b", "--root"], bare, { root: elsewhere })).toBe(1);
+      expect(bare.errs.join("\n")).toContain("--root needs a checkout");
+      expect(bare.errs.join("\n")).toContain("[--root <checkout>]");
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
   it("a missing run, a bad id or no id is an error, nothing is written", () => {
     const dir = put("2026-11-18", "run-b", [resultOf({ cli: "claude", task: "t" })]);
     for (const args of [["report", "nope"], ["report", "../x"], ["report"], ["report", "run-b", "--against", "nope"], ["report", "run-b", "--against"], ["report", "run-b", "--bogus"]]) {
