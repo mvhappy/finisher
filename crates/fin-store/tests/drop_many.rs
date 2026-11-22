@@ -48,12 +48,12 @@ fn new_branch(s: &mut Store, key: &str, name: &str, from: &str) -> String {
     .id
 }
 
-/// A group `id` from `br1` into `into`, with the argsHash every group carries.
-fn req(id: &str, into: &str, drops: &[String], undrops: &[String]) -> DropManyReq {
+/// A group `id` from `from` (`br1`) into `into`, with the argsHash every group carries.
+fn req(id: &str, from: &str, into: &str, drops: &[String], undrops: &[String]) -> DropManyReq {
     DropManyReq {
         tx_id: id.into(),
         author: "rev".into(),
-        from: "br1".into(),
+        from: from.into(),
         into: into.into(),
         drops: drops.to_vec(),
         undrops: undrops.to_vec(),
@@ -70,7 +70,7 @@ fn plain_drop(s: &mut Store, id: &str, drops: &[String]) -> CommittedTx {
         tx_id: id.into(),
         author: "rev".into(),
         into: MAIN.into(),
-        from: "br1".into(),
+        from: is::tg(s, "br1"),
         drops: drops.to_vec(),
         undrops: vec![],
         dry_run: false,
@@ -124,12 +124,13 @@ fn lists(c: &CommittedTx) -> (Vec<String>, Vec<String>) {
 fn writer(e: &Env, n: usize) -> Store {
     let mut s = e.create("a");
     edit(&mut s, MAIN, "t0", vec![asset("/m/a.mov")]);
-    edit(&mut s, MAIN, "m0", vec![insert(0, "a1")]);
-    new_branch(&mut s, "b1", "feature", MAIN);
+    let a1 = is::tg(&s, "a1");
+    edit(&mut s, MAIN, "m0", vec![insert(0, &a1)]);
+    let br1 = new_branch(&mut s, "b1", "feature", MAIN);
     for i in 0..n {
-        edit(&mut s, "br1", &origin(i), vec![insert(0, "a1")]);
+        edit(&mut s, &br1, &origin(i), vec![insert(0, &a1)]);
     }
-    edit(&mut s, MAIN, "m1", vec![insert(0, "a1")]);
+    edit(&mut s, MAIN, "m1", vec![insert(0, &a1)]);
     s
 }
 
@@ -147,12 +148,13 @@ fn two_chunks_at_the_real_size_commit_contiguous_revs_in_one_write() {
     let e = is::env();
     let n = MAX_DROP_IDS + 1;
     let mut s = writer(&e, n);
+    let br1 = is::tg(&s, "br1");
     let head = s.head(MAIN);
     let all = ids(0..n);
     let g = s
         .drop_many(DropManyReq {
             args_hash: h("ab"),
-            ..req("g", MAIN, &all, &[])
+            ..req("g", &br1, MAIN, &all, &[])
         })
         .unwrap();
     assert_eq!(s.take_write_outcome(), Some(WriteOutcome::Written));
@@ -179,11 +181,12 @@ fn two_chunks_at_the_real_size_commit_contiguous_revs_in_one_write() {
 fn four_chunks_cut_drops_then_undrops() {
     let e = is::env();
     let mut s = writer(&e, 8);
+    let br1 = is::tg(&s, "br1");
     s.drop(DropReq {
         tx_id: "d0".into(),
         author: "rev".into(),
         into: MAIN.into(),
-        from: "br1".into(),
+        from: br1.clone(),
         drops: vec![origin(0)],
         undrops: vec![],
         dry_run: false,
@@ -196,7 +199,7 @@ fn four_chunks_cut_drops_then_undrops() {
     let mut drops = ids(1..8);
     drops.reverse();
     drops.push(origin(3));
-    let got = chunked(&mut s, req("g", MAIN, &drops, &[origin(0)]), 2).unwrap();
+    let got = chunked(&mut s, req("g", &br1, MAIN, &drops, &[origin(0)]), 2).unwrap();
     let cut: Vec<_> = got
         .iter()
         .map(|c| (c.tx.tx_id.clone(), c.rev, lists(c)))
@@ -213,7 +216,7 @@ fn four_chunks_cut_drops_then_undrops() {
     assert_eq!(s.take_write_outcome(), Some(WriteOutcome::Written));
     assert_eq!(dropped(&s, MAIN), ids(1..8));
     // A group of one: `<g>-1`.
-    let one = chunked(&mut s, req("h", MAIN, &[], &[origin(1)]), 2).unwrap();
+    let one = chunked(&mut s, req("h", &br1, MAIN, &[], &[origin(1)]), 2).unwrap();
     assert_eq!(one.len(), 1);
     assert_eq!(one[0].tx.tx_id, "h-1");
     assert_eq!(dropped(&s, MAIN), ids(2..8));
@@ -232,6 +235,7 @@ fn guard(deny: &[&str]) -> WriteGuard {
 fn any_refusal_writes_nothing() {
     let e = is::env();
     let mut s = writer(&e, 6);
+    let br1 = is::tg(&s, "br1");
     let br2 = new_branch(&mut s, "b2", "side", MAIN);
     s.set_branch(BranchSet {
         tx_id: "arch".into(),
@@ -249,7 +253,7 @@ fn any_refusal_writes_nothing() {
     // A bad id in the last chunk.
     let mut bad = ids(0..6);
     bad.push("zz".into());
-    let err = code(chunked(&mut s, req("g", MAIN, &bad, &[]), 2));
+    let err = code(chunked(&mut s, req("g", &br1, MAIN, &bad, &[]), 2));
     assert_eq!(
         (
             err.code.as_str(),
@@ -260,17 +264,21 @@ fn any_refusal_writes_nothing() {
     );
     unchanged(&s);
     // An undrop of an origin not dropped, in the last chunk.
-    let err = code(chunked(&mut s, req("g", MAIN, &ids(0..4), &[origin(5)]), 2));
+    let err = code(chunked(
+        &mut s,
+        req("g", &br1, MAIN, &ids(0..4), &[origin(5)]),
+        2,
+    ));
     assert_eq!(err.details["reason"], "notDropped");
     unchanged(&s);
     // The guard.
     let r = s.with_guard(guard(&[MAIN]), |s| {
-        chunked(s, req("g", MAIN, &ids(0..6), &[]), 2)
+        chunked(s, req("g", &br1, MAIN, &ids(0..6), &[]), 2)
     });
     assert_eq!(code(r).code, "BRANCH_PROTECTED");
     unchanged(&s);
     // A stale source generation: one above the branch's now.
-    let now = s.generation_token("br1");
+    let now = s.generation_token(&br1);
     let stale = Generation {
         n: now.n + 1,
         ..now
@@ -279,21 +287,21 @@ fn any_refusal_writes_nothing() {
         &mut s,
         DropManyReq {
             source_generation: Some(stale),
-            ..req("g", MAIN, &ids(0..6), &[])
+            ..req("g", &br1, MAIN, &ids(0..6), &[])
         },
         2,
     ));
     assert_eq!(err.code, "HISTORY_REWOUND");
     unchanged(&s);
     // An archived target.
-    let err = code(chunked(&mut s, req("g", &br2, &ids(0..6), &[]), 2));
+    let err = code(chunked(&mut s, req("g", &br1, &br2, &ids(0..6), &[]), 2));
     assert_eq!(err.code, "BRANCH_ARCHIVED");
     unchanged(&s);
     // The same group at the current generation is written.
-    let now = s.generation_token("br1");
+    let now = s.generation_token(&br1);
     let current = DropManyReq {
         source_generation: Some(now),
-        ..req("g", MAIN, &ids(0..6), &[])
+        ..req("g", &br1, MAIN, &ids(0..6), &[])
     };
     let got = chunked(&mut s, current, 2).unwrap();
     assert_eq!(got.len(), 3);
@@ -303,9 +311,10 @@ fn any_refusal_writes_nothing() {
 fn a_retry_answers_the_stored_group() {
     let e = is::env();
     let mut s = writer(&e, 5);
+    let br1 = is::tg(&s, "br1");
     let r = DropManyReq {
         args_hash: h("ab"),
-        ..req("g", MAIN, &ids(0..5), &[])
+        ..req("g", &br1, MAIN, &ids(0..5), &[])
     };
     let first = chunked(&mut s, r.clone(), 2).unwrap();
     let head = s.head(MAIN);
@@ -339,10 +348,12 @@ fn a_retry_answers_the_stored_group() {
 fn a_retry_by_another_author_hash_or_target_is_key_reused() {
     let e = is::env();
     let mut s = writer(&e, 4);
+    let br1 = is::tg(&s, "br1");
+    let a1 = is::tg(&s, "a1");
     let br2 = new_branch(&mut s, "b2", "side", MAIN);
     let r = DropManyReq {
         args_hash: h("ab"),
-        ..req("g", MAIN, &ids(0..4), &[])
+        ..req("g", &br1, MAIN, &ids(0..4), &[])
     };
     chunked(&mut s, r.clone(), 2).unwrap();
     let head = s.head(MAIN);
@@ -373,10 +384,10 @@ fn a_retry_by_another_author_hash_or_target_is_key_reused() {
         assert_eq!(err.code, "IDEM_KEY_REUSED", "{what}: {err:?}");
     }
     // The first record's txId held by another kind of record.
-    edit(&mut s, MAIN, "k-1", vec![insert(0, "a1")]);
+    edit(&mut s, MAIN, "k-1", vec![insert(0, &a1)]);
     let same_author = DropManyReq {
         author: "alice".into(),
-        ..req("k", MAIN, &ids(0..1), &[])
+        ..req("k", &br1, MAIN, &ids(0..1), &[])
     };
     let err = code(chunked(&mut s, same_author, 2));
     assert_eq!(
@@ -390,11 +401,13 @@ fn a_retry_by_another_author_hash_or_target_is_key_reused() {
 fn group_ids_share_the_merge_namespace() {
     let e = is::env();
     let mut s = writer(&e, 4);
+    let br1 = is::tg(&s, "br1");
+    let a1 = is::tg(&s, "a1");
     let br2 = new_branch(&mut s, "b2", "side", MAIN);
     let merge = |id: &str, into: &str| MergeReq {
         tx_id: id.into(),
         author: "carol".into(),
-        from: "br1".into(),
+        from: br1.clone(),
         into: into.into(),
         skip_conflicting: true,
         include: None,
@@ -418,18 +431,18 @@ fn group_ids_share_the_merge_namespace() {
     let all = ids(0..4);
     // The group id is a merge's id; a record id `<g>-<n>` is one.
     for g in ["mg", "h"] {
-        let err = code(chunked(&mut s, req(g, MAIN, &all, &[]), 2));
+        let err = code(chunked(&mut s, req(g, &br1, MAIN, &all, &[]), 2));
         assert_eq!(err.code, "IDEM_KEY_REUSED", "{g}: {err:?}");
     }
     // `<g>-2` is already another record's txId.
-    edit(&mut s, MAIN, "t-2", vec![insert(0, "a1")]);
+    edit(&mut s, MAIN, "t-2", vec![insert(0, &a1)]);
     let before = (before.0 + 1, before.1 + 1);
-    let err = code(chunked(&mut s, req("t", MAIN, &all, &[]), 2));
+    let err = code(chunked(&mut s, req("t", &br1, MAIN, &all, &[]), 2));
     assert_eq!(err.code, "IDEM_KEY_REUSED");
     assert_eq!(err.details["txId"], "t-2");
     assert_eq!((tx_count(&s), s.head(MAIN)), before, "nothing written");
     // A group written: a merge with its id, or with one of its records' ids, is refused.
-    chunked(&mut s, req("g", MAIN, &all, &[]), 2).unwrap();
+    chunked(&mut s, req("g", &br1, MAIN, &all, &[]), 2).unwrap();
     for id in ["g", "g-2"] {
         let err = code(s.merge(merge(id, MAIN)));
         assert_eq!(err.code, "IDEM_KEY_REUSED", "{id}: {err:?}");
@@ -441,7 +454,8 @@ fn group_ids_share_the_merge_namespace() {
 fn a_group_cut_by_a_rewind_is_a_partial_group() {
     let e = is::env();
     let mut s = writer(&e, 4);
-    let r = req("g", MAIN, &ids(0..4), &[]);
+    let br1 = is::tg(&s, "br1");
+    let r = req("g", &br1, MAIN, &ids(0..4), &[]);
     let got = chunked(&mut s, r.clone(), 2).unwrap();
     // As an import's rewind removes a branch's tail: here, the group's last record.
     let c = Connection::open(s.db_path()).unwrap();
@@ -461,38 +475,39 @@ fn a_group_cut_by_a_rewind_is_a_partial_group() {
 fn the_request_is_checked_before_anything_is_read() {
     let e = is::env();
     let mut s = writer(&e, 2);
+    let br1 = is::tg(&s, "br1");
     let before = tx_count(&s);
     let over: Vec<String> = (0..=MAX_DROP_GROUP_IDS).map(|i| format!("x{i}")).collect();
-    let err = code(s.drop_many(req("g", MAIN, &over, &[])));
+    let err = code(s.drop_many(req("g", &br1, MAIN, &over, &[])));
     assert_eq!(err.code, "INVALID_OP");
     assert_eq!(err.details["count"], MAX_DROP_GROUP_IDS + 1);
     assert_eq!(err.details["max"], MAX_DROP_GROUP_IDS);
     // At the bound, the ids are read (and these are unknown).
     let at = &over[..MAX_DROP_GROUP_IDS];
-    let err = code(s.drop_many(req("g", MAIN, at, &[])));
+    let err = code(s.drop_many(req("g", &br1, MAIN, at, &[])));
     assert_eq!(err.details["reason"], "notOnSource");
-    let err = code(s.drop_many(req("g", MAIN, &ids(0..2), &[origin(1)])));
+    let err = code(s.drop_many(req("g", &br1, MAIN, &ids(0..2), &[origin(1)])));
     assert_eq!(
         (err.code.as_str(), &err.details["txId"]),
         ("INVALID_OP", &origin(1).into())
     );
     assert_eq!(
-        code(s.drop_many(req("g", MAIN, &[], &[]))).code,
+        code(s.drop_many(req("g", &br1, MAIN, &[], &[]))).code,
         "INVALID_OP"
     );
     assert_eq!(
-        code(s.drop_many(req(" ", MAIN, &ids(0..1), &[]))).code,
+        code(s.drop_many(req(" ", &br1, MAIN, &ids(0..1), &[]))).code,
         "INVALID_OP"
     );
     let bad_hash = DropManyReq {
         args_hash: "md5:x".into(),
-        ..req("g", MAIN, &ids(0..1), &[])
+        ..req("g", &br1, MAIN, &ids(0..1), &[])
     };
     assert_eq!(code(s.drop_many(bad_hash)).code, "INVALID_OP");
     // A group always carries an argsHash (required by the type): an empty one is refused.
     let no_hash = DropManyReq {
         args_hash: String::new(),
-        ..req("g", MAIN, &ids(0..1), &[])
+        ..req("g", &br1, MAIN, &ids(0..1), &[])
     };
     let err = code(s.drop_many(no_hash));
     assert_eq!(
@@ -506,8 +521,9 @@ fn the_request_is_checked_before_anything_is_read() {
 fn a_dry_run_keeps_nothing() {
     let e = is::env();
     let mut s = writer(&e, 4);
+    let br1 = is::tg(&s, "br1");
     let before = (tx_count(&s), s.head(MAIN));
-    let r = req("g", MAIN, &ids(0..4), &[]);
+    let r = req("g", &br1, MAIN, &ids(0..4), &[]);
     let planned = chunked(
         &mut s,
         DropManyReq {
@@ -540,7 +556,8 @@ fn a_dry_run_keeps_nothing() {
 fn a_follower_applies_a_prefix_of_the_group_then_the_rest() {
     let e = is::env();
     let mut s = writer(&e, 4);
-    let got = chunked(&mut s, req("g", MAIN, &ids(0..4), &[]), 2).unwrap();
+    let br1 = is::tg(&s, "br1");
+    let got = chunked(&mut s, req("g", &br1, MAIN, &ids(0..4), &[]), 2).unwrap();
     fin_store::segment::set_max_records_for_test(1);
     e.flush(&mut s);
     // The segment holding `g-2`.
@@ -576,7 +593,8 @@ fn a_follower_applies_a_prefix_of_the_group_then_the_rest() {
 fn a_retry_tells_its_records_from_an_ordinary_drop_after_them() {
     let e = is::env();
     let mut s = writer(&e, 5);
-    let r = req("g", MAIN, &ids(0..1), &[]);
+    let br1 = is::tg(&s, "br1");
+    let r = req("g", &br1, MAIN, &ids(0..1), &[]);
     let first = chunked(&mut s, r.clone(), 2).unwrap();
     // An ordinary drop takes `g-2` at the next rev on the same target, by the same author.
     let other = plain_drop(&mut s, "g-2", &ids(1..2));
@@ -592,7 +610,8 @@ fn a_retry_tells_its_records_from_an_ordinary_drop_after_them() {
 fn a_cut_group_is_partial_whatever_record_took_its_place() {
     let e = is::env();
     let mut s = writer(&e, 5);
-    let r = req("g", MAIN, &ids(0..4), &[]);
+    let br1 = is::tg(&s, "br1");
+    let r = req("g", &br1, MAIN, &ids(0..4), &[]);
     let got = chunked(&mut s, r.clone(), 2).unwrap();
     let c = Connection::open(s.db_path()).unwrap();
     let cut = i64::try_from(got[1].rev).unwrap();
@@ -620,6 +639,7 @@ fn a_cut_group_is_partial_whatever_record_took_its_place() {
 fn a_failed_later_append_rolls_back_the_first() {
     let e = is::env();
     let mut s = writer(&e, 4);
+    let br1 = is::tg(&s, "br1");
     let before = (tx_count(&s), s.head(MAIN));
     let c = Connection::open(s.db_path()).unwrap();
     c.execute_batch(
@@ -627,7 +647,7 @@ fn a_failed_later_append_rolls_back_the_first() {
          BEGIN SELECT RAISE(ABORT, 'injected'); END;",
     )
     .unwrap();
-    let r = req("g", MAIN, &ids(0..4), &[]);
+    let r = req("g", &br1, MAIN, &ids(0..4), &[]);
     assert!(chunked(&mut s, r.clone(), 2).is_err());
     assert_eq!((tx_count(&s), s.head(MAIN)), before, "nothing written");
     assert!(dropped(&s, MAIN).is_empty());
@@ -642,14 +662,15 @@ fn a_failed_later_append_rolls_back_the_first() {
 fn an_ordinary_drop_at_the_first_record_id_is_not_the_group() {
     let e = is::env();
     let mut s = writer(&e, 3);
+    let br1 = is::tg(&s, "br1");
     plain_drop(&mut s, "g-1", &ids(0..1));
     let head = s.head(MAIN);
-    let err = code(chunked(&mut s, req("g", MAIN, &ids(1..2), &[]), 2));
+    let err = code(chunked(&mut s, req("g", &br1, MAIN, &ids(1..2), &[]), 2));
     assert_eq!(err.code, "IDEM_KEY_REUSED", "{err:?}");
     assert_ne!(err.details["reason"], "partialGroup");
     assert_eq!(s.head(MAIN), head);
     assert_eq!(dropped(&s, MAIN), ids(0..1));
     // The group under its own lists is answered: the record is exactly its first.
-    let same = chunked(&mut s, req("g", MAIN, &ids(0..1), &[]), 2).unwrap();
+    let same = chunked(&mut s, req("g", &br1, MAIN, &ids(0..1), &[]), 2).unwrap();
     assert_eq!(same[0].tx.tx_id, "g-1");
 }

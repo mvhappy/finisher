@@ -28,6 +28,14 @@ import { SVG_CHECK_MEMORY } from "./media.svgCheck.ts";
 export const MEDIA_TEMPLATE_CHECK = "media.templateCheck";
 /** The kind's version: part of a verdict's key (`media/template-check.ts`). 2: params carry `blake3` (6D Decision 29). */
 export const MEDIA_TEMPLATE_CHECK_VERSION = 2;
+/**
+ * The worker's check rules a verdict holds for: part of a verdict's key beside the kind's version,
+ * which names the params too (fin-node's `validateJobParams` table) and so moves only with them.
+ * Bumped whenever `fin-workers` (`src/media/template_check.rs`) passes or refuses other templates,
+ * so every kept verdict and listed pass of the old rules is checked again. 1: the 6D check;
+ * 2: each bound slot is checked alone (#239).
+ */
+export const TEMPLATE_CHECK_RULES = 2;
 /** The check's time limit (s, spec §11.1). */
 export const TEMPLATE_CHECK_TIMEOUT_S = 15;
 /** The check's memory limit: the SVG check's (Task 24: "bound the check's memory like the SVG check"). */

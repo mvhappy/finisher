@@ -1,7 +1,8 @@
 // The host API 1.1 a plugin process reaches through `call {id, method, params}` (sp8b plan
 // Task 7; spec §3.6; the `plugin` family's `onCall`). Every call, in order:
-// 1. names a method of host API 1.1 (a later batch's is `INVALID_REQUEST {method,
-//    availableFrom}`, any other name `INVALID_REQUEST {method, reason: unknownMethod}`) and
+// 1. names a method this host serves (a reserved or not yet served one is `INVALID_REQUEST
+//    {method, feature: "call:<method>", reason: featureMissing}`, arch D39; any other name
+//    `INVALID_REQUEST {method, reason: unknownMethod}`) and
 //    decodes its params with the `fin-plugin-api` type the generated schema comes from
 //    (`PLUGIN_PROTOCOL {method, error}` otherwise; the process is not killed);
 // 2. runs under its own job's authority (spec §3.3, Decision 28): the key comes from the job
@@ -192,17 +193,20 @@ export function makeHostCalls(h: HostCallsDeps) {
       }
     });
 
+  /** A method this host does not serve: the feature id it arrives under (arch D39, #300). */
+  const featureMissing = (method: string, feature: string): FinError =>
+    finError("INVALID_REQUEST", `${method} is not served by this host (it needs ${feature})`, { method, feature, reason: "featureMissing" });
+
   const serve: OnCall = (ctx, method, raw) =>
     Effect.gen(function* () {
-      // Typed by fin-plugin-api, served from 8C Task 16: refused as a later batch's method.
+      // Typed by fin-plugin-api, served from 8C Task 16: refused as a feature this host lacks
+      // (and does not announce, `processes.ts`).
       if ((PENDING_METHODS as ReadonlyArray<string>).includes(method)) {
-        return yield* Effect.fail(finError("INVALID_REQUEST", `${method} is not served by this host yet`, { method, availableFrom: "8C" }));
+        return yield* Effect.fail(featureMissing(method, `call:${method}`));
       }
       const decoded = decodePluginCall(method, raw);
       if (!decoded.ok) {
-        if ("reserved" in decoded) {
-          return yield* Effect.fail(finError("INVALID_REQUEST", `${method} is not part of host API 1.1`, { method, availableFrom: decoded.reserved }));
-        }
+        if ("feature" in decoded) return yield* Effect.fail(featureMissing(method, decoded.feature));
         if ("unknown" in decoded) return yield* Effect.fail(finError("INVALID_REQUEST", `there is no host method ${method}`, { method, reason: "unknownMethod" }));
         return yield* Effect.fail(protocolError(method, decoded.error));
       }

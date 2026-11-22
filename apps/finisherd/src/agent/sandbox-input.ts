@@ -31,13 +31,13 @@ export interface SpawnOptions {
   readonly extraRead?: readonly string[];
   /**
    * Names this process adds over the sandbox's `env` (plan 7D Task 3b): only the harness's
-   * (`harnessExtra`: Claude Code's switches, `FIN_CALL`), never a session name or a secret;
+   * (`harnessExtra`: Claude Code's switches, Codex's `NO_COLOR` and `FIN_CALL`), never a session name or a secret;
    * checked (`assertSpawnEnv`, then `assertSessionEnv` on the merge) before anything starts.
    */
   readonly env?: Readonly<Record<string, string>>;
   /**
    * This process is the CLI itself (plan 7D Task 19, spec §8.6.3): set only by the adapters'
-   * CLI spawn and by detection's, never by `shell-tool.ts` or anything Finisher's shell starts.
+   * CLI spawn and by detection's, never by any other process (Claude Code's `Bash` is the CLI's child).
    * Its environment gets `finisherd`'s own `HOME`, `SHELL` and home variable (`cliEnv`, checked
    * in CLI mode) and, under the launcher, its input the grant on the CLI's home (`cli_home`).
    * A sandbox without a CLI home (the probe's, a built-in harness) refuses it.

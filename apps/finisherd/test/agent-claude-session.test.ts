@@ -17,7 +17,7 @@ import { accountCheck, accountKey, CliAccounts } from "../src/agent/cli/account.
 import { CLAUDE_FLOOR } from "../src/agent/claude/detect.ts";
 import type { ClaudeCodeResidual } from "../src/agent/claude/residuals.ts";
 import { ClaudeModelCache } from "../src/agent/claude/models.ts";
-import { readProbeCache } from "../src/agent/claude/probe.ts";
+import { readProbeCache, SANDBOX_STATUS_SINCE } from "../src/agent/claude/probe.ts";
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import type { KeyFs } from "../src/auth/keys.ts";
@@ -86,13 +86,13 @@ const UUID_VAR = "$session_id";
 /** The fake installed as a CLI of its own, in the native layout (`…/claude/versions/<v>`, the
  * only one whose directory a session reads: `install.ts`): the binary, its sidecar and script;
  * the observations in the session's config dir. */
-function install(script: Record<string, unknown>, observedAt = "@config/observed.json", account = ACCOUNT): string {
+function install(script: Record<string, unknown>, observedAt = "@config/observed.json", account = ACCOUNT, version = VERSION): string {
   const dir = join(mkdtempSync(join(tmp, "cli-")), "claude", "versions");
   mkdirSync(dir, { recursive: true });
-  const binary = join(dir, VERSION);
+  const binary = join(dir, version);
   copyFileSync(FAKE, binary);
   writeFileSync(join(dir, "script.json"), JSON.stringify(script));
-  writeFileSync(join(dir, "fake-claude.json"), JSON.stringify({ script: "script.json", observed: observedAt, version: VERSION, account }));
+  writeFileSync(join(dir, "fake-claude.json"), JSON.stringify({ script: "script.json", observed: observedAt, version, account }));
   return binary;
 }
 
@@ -119,13 +119,13 @@ interface Running {
   readonly projectDir: string;
 }
 
-async function claudeServer(script: Record<string, unknown>, opts: { status?: () => SandboxStatus; enabled?: boolean; path?: string; residuals?: readonly ClaudeCodeResidual[] } = {}): Promise<Running> {
+async function claudeServer(script: Record<string, unknown>, opts: { status?: () => SandboxStatus; enabled?: boolean; path?: string; residuals?: readonly ClaudeCodeResidual[]; autoMode?: boolean } = {}): Promise<Running> {
   const previous = setSandboxStatusSource(opts.status ?? NOT_READY);
   restore ??= previous;
   const serverData = join(tmp, "server-data");
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
   const binary = opts.path ?? install(script);
-  writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: opts.enabled ?? true, path: binary } } }));
+  writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: opts.enabled ?? true, path: binary, ...(opts.autoMode === undefined ? {} : { autoMode: opts.autoMode }) } } }));
   signInClaude(serverData);
   server = new AgentServer(serverData, { timers: false, ...(opts.residuals === undefined ? {} : { claudeResiduals: opts.residuals }) });
   await server.start();
@@ -194,7 +194,10 @@ describe("a turn through the runtime", () => {
     const done = await settle(r, s.id);
     expect(done.status, JSON.stringify(errors(nodes(s.id)))).toBe("idle");
     const ns = nodes(s.id);
-    const content = ns.filter((n) => n.kind !== "notice");
+    // In auto mode (the default, 7D Task 20) the user's MCP tool ran with no prompt: the CLI's
+    // own allow is an approval node `by: "harness"` before its result (AM-3).
+    expect(ns.filter((n) => n.kind === "approval").map((n) => n.payload)).toEqual([expect.objectContaining({ kind: "harness", providerId: "toolu_1", decision: "allow", by: "harness" })]);
+    const content = ns.filter((n) => n.kind !== "notice" && n.kind !== "approval");
     expect(kinds(content)).toEqual(["userMessage", "reasoning", "assistantMessage", "toolCall", "toolResult", "assistantMessage", "usage"]);
     expect(content[1]!.payload).toEqual({ text: "Look first.", encrypted: { signature: "c2ln" } });
     expect(content[2]!.payload).toEqual({ role: "assistant", blocks: [{ type: "text", text: "Hello" }] });
@@ -439,11 +442,12 @@ describe("a turn through the runtime", () => {
         },
         { sleep: 30_000 },
       ],
-    });
+    }, { autoMode: false });
     const s = await start(r);
     expect((await settle(r, s.id)).status).toBe("interrupted");
     const ns = nodes(s.id);
-    expect(notices(ns, "unapprovedTool")).toEqual([{ harness: "claudeCode", tool: "Edit", toolUseId: "toolu_e" }]);
+    // Manual mode (7D Task 20, AM-4 (iii)): every routed tool's completion needs Finisher's allow.
+    expect(notices(ns, "unapprovedTool")).toEqual([{ harness: "claudeCode", tool: "Edit", toolUseId: "toolu_e", why: "unapproved" }]);
     expect(errors(ns)[0]).toMatchObject({ code: "PROVIDER_PROTOCOL", details: { reason: "unapprovedTool", tool: "Edit" } });
     // Nothing after it reached the runtime, the completion included (the call gets the runtime's
     // own synthetic result for a turn that failed, never the CLI's).
@@ -556,13 +560,25 @@ interface WatchOptions {
    * the adapter reads a line, as on a loaded server where the adapter's steps yield to the loop.
    */
   readonly readAfterExit?: boolean;
+  /** `agents.claudeCode.autoMode` (default off here: these cases test the session's mechanics in manual mode). */
+  readonly autoMode?: boolean;
+  /** `agents.claudeCode.bashSandbox` (default off here: no `sandbox status` spawn). */
+  readonly bashSandbox?: boolean;
+  /** The applicable `tool:*` deny/ask rules (`rulesAdvisory`). */
+  readonly toolRules?: number;
+  /** The adapter's OS (default this host's). */
+  readonly os?: NodeJS.Platform;
+  /** The CLI's version (default `VERSION`). */
+  readonly version?: string;
+  /** Detection's Git Bash (Windows: null is none). */
+  readonly gitBash?: { path: string; source: "env" | "git" } | null;
 }
 
 /** `openWatched` whose open may fail: then its error and what was spawned. */
 async function openWatched(script: Record<string, unknown>, opts: WatchOptions & { mayFail: true }): Promise<{ failure?: { code: string; details: Record<string, unknown> }; spawns: Watched["spawns"]; w?: Watched }>;
 async function openWatched(script: Record<string, unknown>, opts?: WatchOptions): Promise<Watched>;
 async function openWatched(script: Record<string, unknown>, opts: WatchOptions & { mayFail?: true } = {}): Promise<Watched | { failure?: { code: string; details: Record<string, unknown> }; spawns: Watched["spawns"]; w?: Watched }> {
-  const binary = install(script, undefined, opts.account);
+  const binary = install(script, undefined, opts.account, opts.version);
   const serverData = join(tmp, "data");
   const projectDir = join(tmp, "P");
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
@@ -633,8 +649,12 @@ async function openWatched(script: Record<string, unknown>, opts: WatchOptions &
     ...(opts.processStart === undefined ? {} : { processStart: opts.processStart }),
     ...(opts.nodes === undefined ? {} : { nodes: () => opts.nodes! }),
     enabled: () => opts.enabled ?? true,
+    autoMode: () => opts.autoMode ?? false,
+    bashSandbox: () => opts.bashSandbox ?? false,
+    ...(opts.toolRules === undefined ? {} : { toolRules: () => opts.toolRules! }),
+    ...(opts.os === undefined ? {} : { os: opts.os }),
     ...(opts.initializeTimeoutMs === undefined ? {} : { initializeTimeoutMs: opts.initializeTimeoutMs }),
-    detect: () => Effect.succeed({ path: binary, version: VERSION, floor: CLAUDE_FLOOR, signedIn: opts.signedIn ?? true, ...(opts.accountHash === undefined ? {} : { accountHash: opts.accountHash }), ...(opts.authMethod === undefined ? {} : { authMethod: opts.authMethod }) }),
+    detect: () => Effect.succeed({ path: binary, version: opts.version ?? VERSION, floor: CLAUDE_FLOOR, signedIn: opts.signedIn ?? true, ...(opts.accountHash === undefined ? {} : { accountHash: opts.accountHash }), ...(opts.authMethod === undefined ? {} : { authMethod: opts.authMethod }), ...(opts.gitBash === undefined ? {} : { gitBash: opts.gitBash }) }),
   });
   const ref = opts.resume === true ? { kind: "claudeCode", id: sessionUuid(s.id) } : null;
   const spec: SessionSpec = { sessionId: s.id, projectId: s.projectId, model: "default", role: "editor", mode: "draft", system: "You edit.", cwd: box.workspace, env: box.env, providerRef: ref, tools: opts.tools ?? ["Read", "Bash"], sandbox: watched, ...(opts.gate === undefined ? {} : { gate: opts.gate }) };
@@ -681,7 +701,8 @@ describe("the interrupt (Decision 16)", () => {
 
   withFake("an answered interrupt sends no signal: the turn ends interrupted, never failed", async () => {
     // Verified on 2.1.321 (7D Task 0, s1b): the interrupt's own `aborted_tools` result (Decision 14).
-    const w = await openWatched(TOOL_THEN_WAIT({}), { interruptWaitMs: 5000 });
+    // Auto mode: the unprompted call is the CLI's own allow (in manual mode its group is reaped, below).
+    const w = await openWatched(TOOL_THEN_WAIT({}), { interruptWaitMs: 5000, autoMode: true });
     await run(w.provider.startTurn({ runId: "r1", text: "go" }));
     await waitFor(w, "toolStarted");
     await run(w.provider.interrupt());
@@ -691,12 +712,84 @@ describe("the interrupt (Decision 16)", () => {
     expect(w.events.some((e) => e.type === "turnFailed")).toBe(false);
   });
 
+  withFake("a stray completion while an interrupt is in flight kills: the backstop is fed no interrupt flag", async () => {
+    // The CLI ignores the interrupt; a hook ran the call, which finishes unmarked meanwhile.
+    const go = join(tmp, "go");
+    const command = `i=0; while [ ! -e '${go}' ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done; echo ran`;
+    const w = await openWatched({ onInterrupt: "ignore", steps: [{ expect: "user", ask: { tool: "Bash", bash: true, toolUseId: "h1", input: { command }, hookAnswersFirst: true } }, { sleep: 60_000 }] }, { interruptWaitMs: 5000 });
+    await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+    await waitFor(w, "request");
+    const interrupted = run(w.provider.interrupt());
+    await until(() => (observed(w.serverData, SESSION_ID).at(-1)?.controlRequests?.some((c) => c.subtype === "interrupt") ? true : undefined));
+    writeFileSync(go, "");
+    await interrupted;
+    await waitFor(w, "turnFailed");
+    expect(w.events).toContainEqual({ type: "notice", name: "unapprovedTool", details: { harness: "claudeCode", tool: "Bash", toolUseId: "h1", why: "notAllowed" } });
+    expect(w.kills.map((k) => k.signal)).toEqual(["SIGKILL"]);
+  });
+
   withFake("SIGINT ends a turn the request did not: no group kill", async () => {
-    const w = await openWatched(TOOL_THEN_WAIT({ onInterrupt: "ignore" }), { interruptWaitMs: 300, sigintGraceMs: 5000 });
+    const w = await openWatched(TOOL_THEN_WAIT({ onInterrupt: "ignore" }), { interruptWaitMs: 300, sigintGraceMs: 5000, autoMode: true });
     await run(w.provider.startTurn({ runId: "r1", text: "go" }));
     await waitFor(w, "toolStarted");
     await run(w.provider.interrupt());
     expect(w.kills.map((k) => k.signal)).toEqual(["SIGINT"]);
+  });
+});
+
+describe("an interrupted call that was not allowed: its group is reaped (owner 2026-11-20)", () => {
+  // The instance stays open after the interrupt (the runtime's own close is not modelled here),
+  // so what the stopped command left in the background lives on unless the group is reaped.
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const pids: number[] = [];
+  afterEach(() => {
+    for (const p of pids.splice(0)) if (alive(p)) process.kill(p, "SIGKILL");
+  });
+  /** A Bash call leaving a background child (its pid in `child.pid`), then running on in the foreground. */
+  const spawning = (extra: Record<string, unknown> = {}) => ({
+    steps: [{ expect: "user", ask: { tool: "Bash", bash: true, toolUseId: "r1", input: { command: `sleep 300 >/dev/null 2>&1 & echo $! > '${join(tmp, "child.pid")}'; sleep 300` }, ...extra } }, { sleep: 60_000 }],
+  });
+  const child = async () => {
+    const p = join(tmp, "child.pid");
+    const pid = await until(() => (existsSync(p) && /^\d+\n/.test(readFileSync(p, "utf8")) ? Number(readFileSync(p, "utf8").trim()) : undefined));
+    pids.push(pid);
+    return pid;
+  };
+
+  withFake("a hook ran the call, the interrupt stopped it mid-run: the background child is reaped at the turn's end, the turn not failed", async () => {
+    const w = await openWatched(spawning({ hookAnswersFirst: true }), { interruptWaitMs: 5000 });
+    await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+    const pid = await child();
+    expect(alive(pid)).toBe(true);
+    await run(w.provider.interrupt());
+    await waitFor(w, "turnCompleted");
+    await until(() => (alive(pid) ? undefined : true), 10_000);
+    expect(w.events.find((e) => e.type === "turnCompleted")).toEqual({ type: "turnCompleted", stopReason: "interrupted" });
+    expect(w.events).toContainEqual({ type: "notice", name: "reapedAfterInterrupt", details: { harness: "claudeCode", toolUseId: "r1" } });
+    expect(w.events.some((e) => e.type === "turnFailed" || (e.type === "notice" && e.name === "unapprovedTool"))).toBe(false);
+    expect(w.kills.map((k) => k.signal)).toEqual(["SIGKILL"]);
+  });
+
+  withFake("an allowed call stopped mid-run is not reaped: its background child lives on", async () => {
+    const w = await openWatched(spawning(), { interruptWaitMs: 5000 });
+    await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+    await waitFor(w, "request");
+    const req = w.events.find((e) => e.type === "request") as { id: string };
+    await run(w.provider.respond(req.id, { kind: "approval", allow: true }));
+    const pid = await child();
+    await run(w.provider.interrupt());
+    await waitFor(w, "turnCompleted");
+    await new Promise((r) => setTimeout(r, 1_000));
+    expect(alive(pid)).toBe(true);
+    expect(w.events.some((e) => e.type === "notice" && e.name === "reapedAfterInterrupt")).toBe(false);
+    expect(w.kills).toEqual([]);
   });
 });
 
@@ -749,9 +842,9 @@ describe("the instance", () => {
     await run(w.provider.startTurn({ runId: "r1", text: "go" }));
     await waitFor(w, "turnCompleted");
     await until(async () => ((await readProbeCache(w.serverData))[0]?.result.initPending === undefined ? true : undefined));
-    // The gate held `turnStarted` back until the init passed, then released it first; the
-    // result's per-model split is a notice (Task 9).
-    expect(w.events.map((e) => e.type)).toEqual(["turnStarted", "usage", "notice", "turnCompleted"]);
+    // The gate held the instance's own events back until the init passed, then released them
+    // first (the start notices, then `turnStarted`); the result's per-model split is a notice (Task 9).
+    expect(w.events.map((e) => e.type)).toEqual(["notice", "notice", "turnStarted", "usage", "notice", "turnCompleted"]);
   });
 });
 
@@ -809,7 +902,7 @@ describe("steers held host-side (Decision 13 as 7D Task 0 amended it)", () => {
   });
 
   withFake("an interrupt hands the held steers back, in order, with their nodes; nothing more is written", async () => {
-    const w = await openWatched(TOOL_THEN_WAIT({}), { interruptWaitMs: 5000 });
+    const w = await openWatched(TOOL_THEN_WAIT({}), { interruptWaitMs: 5000, autoMode: true });
     await run(w.provider.startTurn({ runId: "r1", text: "go" }));
     await waitFor(w, "toolStarted");
     await run(w.provider.steer({ text: "x", nodeId: "01N0000000000000000000000X", at: 1_700_000_000_001 }));
@@ -953,11 +1046,12 @@ describe("review of Task 7", () => {
     await run(w.provider.startTurn({ runId: "r2", text: "two" }));
     await completed(2);
     // Nothing held or released twice: each turn's events once (2.1.321 is tested: no untested notice).
-    expect(w.events.map((e) => e.type)).toEqual(["turnStarted", "usage", "notice", "turnCompleted", "turnStarted", "usage", "notice", "turnCompleted"]);
+    // The instance's start notices (`permissionMode`, `bashSandbox`: 7D Task 20) come first, once.
+    expect(w.events.map((e) => e.type)).toEqual(["notice", "notice", "turnStarted", "usage", "notice", "turnCompleted", "turnStarted", "usage", "notice", "turnCompleted"]);
     await run(w.provider.startTurn({ runId: "r3", text: "three" }));
     await waitFor(w, "exited");
-    expect(w.events.slice(8).map((e) => e.type)).toEqual(["turnStarted", "turnFailed", "exited"]);
-    expect(w.events[9]).toMatchObject({ error: { code: "PROVIDER_VERSION", details: { missing: "isolation", item: "init:output_style" } } });
+    expect(w.events.slice(10).map((e) => e.type)).toEqual(["turnStarted", "turnFailed", "exited"]);
+    expect(w.events[11]).toMatchObject({ error: { code: "PROVIDER_VERSION", details: { missing: "isolation", item: "init:output_style" } } });
     expect(JSON.stringify(w.events)).not.toContain("never");
   });
 
@@ -1241,5 +1335,68 @@ describe("review of Task 10", () => {
     expect(w.spawns).toHaveLength(2);
     await until(() => (turns(w) === 2 ? true : undefined));
     killGroup(w.spawns[1]!.pid);
+  });
+});
+
+describe("auto mode's start notices and Windows' Git Bash (7D Task 20)", () => {
+  const oneTurn = { steps: [{ expect: "user", cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }] };
+  const named = (w: Watched, name: string) => w.events.flatMap((e) => (e.type === "notice" && e.name === name ? [e.details] : []));
+
+  withFake("permission_mode_notice_per_instance: each instance says which regime decides its calls", async () => {
+    for (const autoMode of [true, false]) {
+      const w = await openWatched(oneTurn, { autoMode });
+      await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+      await waitFor(w, "turnCompleted");
+      expect(named(w, "permissionMode")).toEqual([{ harness: "claudeCode", permissionMode: autoMode ? "auto" : "manual" }]);
+      expect(w.spawns.at(-1)!.argv).toContain(autoMode ? "auto" : "manual");
+      await w.close();
+    }
+  });
+
+  withFake("bash_sandbox_notice_per_instance: the sandbox starts here (sandbox status) but is unproven: unavailable, with the residual", async () => {
+    const w = await openWatched(oneTurn, { autoMode: true, bashSandbox: true, version: SANDBOX_STATUS_SINCE });
+    await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+    await waitFor(w, "turnCompleted");
+    expect(named(w, "bashSandbox")).toEqual([{ harness: "claudeCode", state: "unavailable", reason: "unproven", unconfined: true, residual: "am-qb-bash-unconfined" }]);
+    // The keys are written (the CLI's own sandbox confines where it starts), escape off.
+    const settings = JSON.parse(readFileSync(w.spawns.at(-1)!.argv[w.spawns.at(-1)!.argv.indexOf("--settings") + 1]!, "utf8")) as { sandbox?: Record<string, unknown> };
+    expect(settings.sandbox).toMatchObject({ enabled: true, allowUnsandboxedCommands: false, autoAllowBashIfSandboxed: false });
+    expect((await readProbeCache(w.serverData))[0]?.result.bashSandbox).toEqual({ enabled: true });
+  });
+
+  withFake("bash_sandbox_start_error: dependencies missing on this host: no keys, unavailable with the CLI's reason", async () => {
+    const w = await openWatched({ ...oneTurn, bashSandbox: "missingDeps" }, { autoMode: true, bashSandbox: true, version: SANDBOX_STATUS_SINCE });
+    await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+    await waitFor(w, "turnCompleted");
+    expect(named(w, "bashSandbox")).toEqual([expect.objectContaining({ state: "unavailable", reason: "notStarting", detail: expect.stringMatching(/dependencies are missing/) })]);
+    const argv = w.spawns.at(-1)!.argv;
+    expect(JSON.parse(readFileSync(argv[argv.indexOf("--settings") + 1]!, "utf8")).sandbox).toBeUndefined();
+  });
+
+  withFake("bash_sandbox_status_skipped_before_2_1_322 (review S5): no keys, unavailable, the reason named", async () => {
+    const w = await openWatched(oneTurn, { autoMode: true, bashSandbox: true });
+    await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+    await waitFor(w, "turnCompleted");
+    expect(named(w, "bashSandbox")).toEqual([expect.objectContaining({ state: "unavailable", reason: "notStarting", detail: "noStatusCommand" })]);
+    const argv = w.spawns.at(-1)!.argv;
+    expect(JSON.parse(readFileSync(argv[argv.indexOf("--settings") + 1]!, "utf8")).sandbox).toBeUndefined();
+  });
+
+  withFake("rules_advisory_notice_once: in auto mode tool rules apply only to escalated calls", async () => {
+    const w = await openWatched({ steps: [{ expect: "user", cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }, { expect: "user", cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }] }, { autoMode: true, toolRules: 2 });
+    await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+    await waitFor(w, "turnCompleted");
+    expect(named(w, "rulesAdvisory")).toEqual([{ harness: "claudeCode", count: 2, message: "in auto mode, tool rules apply only to calls Claude Code escalates" }]);
+    await w.close();
+    const manual = await openWatched(oneTurn, { autoMode: false, toolRules: 2 });
+    await run(manual.provider.startTurn({ runId: "r1", text: "go" }));
+    await waitFor(manual, "turnCompleted");
+    expect(named(manual, "rulesAdvisory")).toEqual([]);
+  });
+
+  withFake("windows_session_refused_without_git_bash: no process starts, the fix names Git for Windows", async () => {
+    const got = await openWatched(oneTurn, { os: "win32", gitBash: null, mayFail: true });
+    expect(got.failure).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "claudeCode", reason: "gitBashMissing" } });
+    expect(got.spawns).toHaveLength(0);
   });
 });

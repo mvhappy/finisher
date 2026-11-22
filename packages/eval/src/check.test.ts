@@ -132,14 +132,14 @@ describe("the replay of a matchesReplay task", () => {
   }, 240_000);
 
   it("a later line that needs the left-out line is a task error, not infra", async () => {
-    // `track set t3` renames the track the left-out `track add` made: the replay has no t3.
+    // `track set t3_<tag>` renames the track the left-out `track add` made: the replay has no t3.
     const needs: EvalTask = {
       ...FORMAT,
       id: "tiny-replay-needs",
       catches: "a later line that needs the left-out one",
       setup: [
         ["--label", "bad", "track", "add", "--kind", "audio"],
-        ["track", "set", "t3", "name", "Renamed"],
+        ["track", "set", "t3_<tag>", "name", "Renamed"],
       ],
       checks: [{ id: "replay", required: true, pred: { type: "matchesReplay", without: "bad" } }],
       oracle: [],
@@ -149,6 +149,32 @@ describe("the replay of a matchesReplay task", () => {
     expect(r.code, r.out + r.err).toBe(1);
     expect(r.out).toMatch(/tiny-replay-needs: FAIL: the fake run stopped: .*replay without bad: setup line 2 .*needs the left-out line/);
     expect(r.out).not.toMatch(/infra/);
+  }, 240_000);
+
+  it("a replay mints under its own tag and is retagged to the key's before the comparison", async () => {
+    // Without the retag, the key's t3_<tag> would be missing from the replay (its own tag).
+    const tagged: EvalTask = {
+      ...FORMAT,
+      id: "tiny-replay-tagged",
+      catches: "a rename taken back on a tagged project",
+      setup: [
+        ["track", "add", "--kind", "audio"],
+        ["track", "set", "t3_<tag>", "name", "Music"],
+        ["--label", "bad", "track", "set", "t1", "name", "Wrong"],
+      ],
+      checks: [{ id: "replay", required: true, pred: { type: "matchesReplay", without: "bad" } }],
+      oracle: [["track", "set", "t1", "name", "V1"]],
+    };
+    const { root } = checkout([tagged]);
+    const r = await check(root);
+    expect(r.code, r.out + r.err).toBe(0);
+    expect(r.out).toMatch(/tiny-replay-tagged: ok \(oracle passes; the null solution fails replay: /);
+    const keys = readdirSync(root, { recursive: true, encoding: "utf8" }).filter((p) => p.endsWith(`fake-tiny-replay-tagged-1${sep}replays.json`));
+    const replays = readFileSync(join(root, keys[0]!), "utf8");
+    const task = JSON.parse(readFileSync(join(root, keys[0]!, "..", "task.json"), "utf8")) as EvalTask;
+    const tag = /^t3_([a-z0-9]+)$/.exec(task.setup[1]![2]!)![1]!;
+    expect(replays).toContain(`"t3_${tag}"`);
+    expect(readFileSync(join(root, "evals", "tasks", "tiny-replay-tagged", "task.json"), "utf8")).toContain("t3_<tag>"); // untouched
   }, 240_000);
 
   it("a label named __proto__ is kept", async () => {

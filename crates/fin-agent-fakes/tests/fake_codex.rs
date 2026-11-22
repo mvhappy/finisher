@@ -144,11 +144,19 @@ fn fake_config_read_reflects_overrides() {
         json!({"PATH": "/usr/bin:/bin"})
     );
     assert_eq!(cfg["shell_environment_policy"]["inherit"], "none");
-    // --disable F is features.F = false; a feature nobody named keeps its default.
-    for f in ["multi_agent", "shell_tool", "unified_exec", "view_image"] {
+    // --disable F is features.F = false; a feature nobody named keeps its default (Task 9S:
+    // the session argv keeps Codex's shell, its snapshot and the guardian on).
+    for f in ["multi_agent", "code_mode_host", "view_image"] {
         assert_eq!(cfg["features"][f], false, "{f}");
     }
-    for f in ["hooks", "plugins"] {
+    for f in [
+        "hooks",
+        "plugins",
+        "shell_tool",
+        "unified_exec",
+        "shell_snapshot",
+        "guardian_approval",
+    ] {
         assert_eq!(cfg["features"][f], true, "default-on {f} stays on");
     }
     // Origins and layers: the flags are a `sessionFlags` layer above `user` and `system`.
@@ -157,7 +165,7 @@ fn fake_config_read_reflects_overrides() {
         "sessionFlags"
     );
     assert_eq!(
-        r["origins"]["features.shell_tool"]["name"]["type"],
+        r["origins"]["features.multi_agent"]["name"]["type"],
         "sessionFlags"
     );
     assert!(
@@ -171,7 +179,7 @@ fn fake_config_read_reflects_overrides() {
         .collect();
     assert_eq!(kinds, ["sessionFlags", "user", "system"]);
     assert_eq!(layers[0]["config"]["project_doc_max_bytes"], 0);
-    assert_eq!(layers[0]["config"]["features"]["shell_tool"], false);
+    assert_eq!(layers[0]["config"]["features"]["multi_agent"], false);
     assert!(layers[0]["config"]["features"].get("hooks").is_none());
     // The user's own sign-in store, analytics, history and skills: no Finisher override.
     for k in [
@@ -549,11 +557,14 @@ fn fake_records_env_names_only() {
         .map(|w| w[1])
         .collect();
     assert_eq!(o["flags"]["disable"], json!(disabled));
-    for f in ["shell_tool", "unified_exec", "multi_agent"] {
+    for f in ["code_mode_host", "multi_agent"] {
         assert!(disabled.contains(&f), "{f}");
     }
-    for f in ["hooks", "plugins"] {
-        assert!(!disabled.contains(&f), "{f} is the user's (`default`)");
+    for f in ["hooks", "plugins", "shell_tool", "guardian_approval"] {
+        assert!(
+            !disabled.contains(&f),
+            "{f} is the user's (`default`), or on for a command role in auto mode"
+        );
     }
     assert_eq!(o["flags"]["enable"], json!([]));
     assert_eq!(o["argv"][0], "app-server");

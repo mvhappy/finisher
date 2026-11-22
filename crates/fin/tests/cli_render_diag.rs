@@ -60,9 +60,10 @@ fn project(test: &str) -> Option<(Server, PathBuf)> {
     std::fs::copy(av1_fixture(), dir.join("clip.mp4")).unwrap();
     let run = |args: &[&str]| ok(fin(sd, &dir, args));
     run(&["timeline", "set", "tl1", "resolution", "160x90"]);
-    run(&["asset", "add", "clip.mp4"]);
+    let added = run(&["asset", "add", "clip.mp4"]);
+    let a1 = added["bindings"]["$asset"].as_str().unwrap();
     run(&[
-        "clip", "insert", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "f15",
+        "clip", "insert", "--track", "t1", "--at", "0", "--asset", a1, "--dur", "f15",
     ]);
     Some((server, dir))
 }

@@ -15,7 +15,7 @@ import { openControlStore } from "../src/control/db.ts";
 import { makeDiagnostics } from "../src/diagnostics.ts";
 import { AgentServer, open } from "./support/agent-server.ts";
 import { agentEntries, entries, type Entry, session as sessionOf } from "./support/agent-journal.ts";
-import { addAsset, commit, insert, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
 let tmp: string;
 let serverData: string;
@@ -55,11 +55,14 @@ describe("on a server", () => {
     await server.stop();
   });
 
+  /** The asset `setUp` added, as minted (ids carry the device tag). */
+  let asset = "";
+
   async function setUp() {
     await server.start();
     const local = await server.local();
     const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
-    ok(await commit(local, projectId, tx(id(), 0, [addAsset()])));
+    asset = minted(await commit(local, projectId, tx(id(), 0, [addAsset()])));
     const one = await open(server.core, local, projectId);
     const two = await open(server.core, local, projectId);
     const a = await server.agent(one.credentialPath);
@@ -68,7 +71,7 @@ describe("on a server", () => {
 
   const write = async (a: NdjsonClient, projectId: string, branch: string, headers: ReadonlyArray<[string, string]>) => {
     const txId = id();
-    ok(await a.call("tx.commit", { projectId, tx: { ...tx(txId, 1, [insert(0)]), branch }, generation: await generation(a, projectId, branch) }, headers));
+    ok(await a.call("tx.commit", { projectId, tx: { ...tx(txId, 1, [insert(0, 1, asset)]), branch }, generation: await generation(a, projectId, branch) }, headers));
     return txId;
   };
 

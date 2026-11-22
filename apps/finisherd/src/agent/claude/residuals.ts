@@ -36,8 +36,43 @@ export interface ClaudeCodeResidual {
   readonly spec: string;
 }
 
-/** The residuals Claude Code ships with: empty at landing (2026-11-17: no class A or C finding open, spec §8.6.4). */
-export const CLAUDE_CODE_RESIDUALS: readonly ClaudeCodeResidual[] = [];
+/**
+ * The residuals Claude Code ships with (spec §8.6.4): none from a review at landing
+ * (2026-11-17); since 7D Task 20 the owner's accepted trade-offs of auto mode and Claude Code's
+ * own `Bash` (auto-modes plan item 11; owner D2a 2026-11-16, Q1(b) and Q-A 2026-11-18; D2 "trust
+ * auto mode": disclosures, not refusals). The ids name the decision, not a review finding: these
+ * have no must-deny probe to park.
+ */
+export const CLAUDE_CODE_RESIDUALS: readonly ClaudeCodeResidual[] = [
+  { id: "am-d2a-classifier", class: "A", summary: "classifier-approved calls bypass Finisher's checks: its rules, the CLI-home guard and a person see only the calls Claude Code escalates (trade-off 11)", spec: "§8.6.4" },
+  {
+    id: "am-q1b-bash-home",
+    class: "A",
+    summary:
+      "Bash (and any call Claude Code approves itself) runs with the CLI's grant on the Claude home: it can read the sign-in token and write the home, e.g. hooks or permissions.allow in ~/.claude/settings.json and MCP servers in ~/.claude.json, changes that persist into your plain CLI and later sessions",
+    spec: "§8.6.4",
+  },
+  { id: "am-qa-rc-exports", class: "A", summary: "your shell rc's exports reach agent commands (trade-off 12)", spec: "§8.6.4" },
+  {
+    id: "am-qb-bash-unconfined",
+    class: "A",
+    summary: "Bash runs unconfined unless Claude Code's own Bash sandbox is proven on for its instance or Finisher's own profile confines the CLI (not available, not proven, off, or native Windows)",
+    spec: "§8.6.4",
+  },
+];
+
+/** The residual of an instance whose `Bash` runs with no sandbox at all (`bash-sandbox.ts` `unconfinedBash`; AM-18, R1). */
+export const UNCONFINED_BASH_RESIDUAL: ClaudeCodeResidual = CLAUDE_CODE_RESIDUALS.find((r) => r.id === "am-qb-bash-unconfined")!;
+
+/**
+ * An instance's (or this host's, `detect.ts`) residuals (review S3): `list` with the
+ * unconfined-`Bash` one when `unconfined`, without it when the sandbox is on or Finisher's profile
+ * confines the CLI.
+ */
+export function instanceResiduals(unconfined: boolean, list: readonly ClaudeCodeResidual[] = CLAUDE_CODE_RESIDUALS): readonly ClaudeCodeResidual[] {
+  const others = list.filter((r) => r.id !== UNCONFINED_BASH_RESIDUAL.id);
+  return unconfined ? [...others, UNCONFINED_BASH_RESIDUAL] : others;
+}
 
 /** The warning's code on the providers line and the session-start answer. */
 export const RESIDUALS_WARNING = "claudeCodeResiduals";

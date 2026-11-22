@@ -4,8 +4,11 @@
 //! ```text
 //! fin-workers <family> [--warm]        run a family's worker (stdin/stdout envelope); the engine
 //!                                       appends `--warm` for a warm spawn
-//! fin-workers media --replay <jobdir> [--params <file>]
-//!                                       runs a media job directory without a host
+//! fin-workers media --replay <jobdir> [--params <file>] [--originals-anywhere] [--trust-checks]
+//!                    [--reference]      runs a media job directory without a host
+//!                                       (`media/replay.rs`): originals from anywhere, the
+//!                                       directory's check files granted, the CPU reference
+//!                                       drawing a look (test-hooks builds)
 //! fin-workers --helper <name>:<variant> run a helper (test builds: test:ok|exitEarly|hang|spawn|call)
 //! fin-workers watchdog <host pid>       the Unix host watchdog (`watchdog.rs`)
 //! fin-workers --spawn-broker            the Windows host's spawn broker image: created
@@ -33,7 +36,7 @@ const USAGE: i32 = 2;
 fn usage(msg: &str) -> ! {
     eprintln!("fin-workers: {msg}");
     eprintln!(
-        "usage: fin-workers <family> [--warm] | media --replay <jobdir> [--params <file>] | --helper <name>:<variant> | watchdog <host pid> | --version"
+        "usage: fin-workers <family> [--warm] | media --replay <jobdir> [--params <file>] [--originals-anywhere] [--trust-checks] [--reference] | --helper <name>:<variant> | watchdog <host pid> | --version"
     );
     std::process::exit(USAGE)
 }

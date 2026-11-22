@@ -77,8 +77,10 @@ interface Fixture {
   restarted(): Reviews;
   /** The shared branch's id (`shared`, made by A's session credential). */
   readonly shared: string;
+  /** The asset `main` holds, as minted (ids carry the device tag). */
+  readonly asset: string;
   /** A commit on `branch` by `author`: an asset, or `ops`. */
-  commitAs(author: string, txId: string, ops?: unknown[], branch?: string): Promise<void>;
+  commitAs(author: string, txId: string, ops?: unknown[], branch?: string): Promise<CommittedTx>;
 }
 
 /** A project whose `main` holds an asset and whose `shared` branch A's session made. */
@@ -88,17 +90,18 @@ async function fixture(wrap: (e: ReviewEngine, raw: Engine) => ReviewEngine = (x
   mkdirSync(join(root, "control"));
   const e = await Engine.create(join(root, "sd"), join(root, "p"), "Demo", "30");
   engines.push(e);
-  await e.commit(JSON.stringify({ txId: "m0", author: "u", branch: "main", baseRev: 0, schemaVersion: 2, ops: [addAsset()] }));
+  const m0 = JSON.parse(await e.commit(JSON.stringify({ txId: "m0", author: "u", branch: "main", baseRev: 0, schemaVersion: 2, ops: [addAsset()] }))) as CommittedTx;
+  const assetId = m0.bindings["$a"]!;
   const created = JSON.parse(await e.branchCreate(JSON.stringify({ txId: "b-shared", author: A, name: "shared", from: "main" }))) as { branch: BranchView };
   const shared = created.branch.id;
   const commitAs = async (author: string, txId: string, ops: unknown[] = [asset(txId)], branch = shared) => {
-    await e.commit(JSON.stringify({ txId, author, branch, baseRev: await e.head(branch), schemaVersion: 2, ops }));
+    return JSON.parse(await e.commit(JSON.stringify({ txId, author, branch, baseRev: await e.head(branch), schemaVersion: 2, ops }))) as CommittedTx;
   };
   const control = openControlStore(join(root, "control"), { serverId: "sid-1", checkpoint: false });
   controls.push(control);
   const reviews = makeReviews(control, { engine: wrap(engineOf(e), e), ...(clock === undefined ? {} : { clock }) });
   const restarted = () => makeReviews(control, { engine: wrap(engineOf(e), e) });
-  return { e, reviews, w: reviews.workflow, shared, commitAs, restarted };
+  return { e, reviews, w: reviews.workflow, shared, asset: assetId, commitAs, restarted };
 }
 
 /** A person (`local`). */
@@ -216,8 +219,8 @@ describe("per-author items", () => {
 
   test("get: another author's records are excluded, a dependency on one dependsOnSkipped; decide on one is notInSnapshot", async () => {
     const f = await fixture();
-    await f.commitAs(A, "a1", [{ op: "clip.insert", id: "$c", track: "t1", at: "0", asset: "a1", sourceIn: "0", duration: "5" }]);
-    await f.commitAs(B, "b1", [{ op: "clip.delete", clip: "c1" }]);
+    const inserted = await f.commitAs(A, "a1", [{ op: "clip.insert", id: "$c", track: "t1", at: "0", asset: f.asset, sourceIn: "0", duration: "5" }]);
+    await f.commitAs(B, "b1", [{ op: "clip.delete", clip: inserted.bindings["$c"] }]);
     await f.commitAs(A, "a2");
     const a = (await request(f, session(A, f.shared))).item;
     const b = (await request(f, session(B, f.shared))).item;
@@ -535,7 +538,9 @@ describe("archive at the last writer's end (#352)", () => {
 
   test("a commit to the root after the end's plan: fin-store refuses the archive (headMoved), nothing to undo", async () => {
     const { f, gates, observed } = await gated();
-    gates.afterPlan = () => f.commitAs(A, "a2");
+    gates.afterPlan = async () => {
+      await f.commitAs(A, "a2");
+    };
     expect(await end(f)).toBe(false);
     expect(await state(f, f.shared)).not.toBe("archived");
     expect(await branchSets(f)).toEqual([]);

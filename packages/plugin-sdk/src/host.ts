@@ -23,7 +23,8 @@ export type CallFn = (method: HostMethod, params: unknown) => Promise<unknown>;
 /**
  * The largest page this SDK asks for: 756 KiB (774,144 bytes), mirroring
  * `fin_plugin_api::protocol::PAGE_BYTES` (not in the generated types). Its base64 is 1,032,192
- * characters, which leaves room for the reply's own JSON inside one 1 MiB envelope line.
+ * characters, which leaves room for the reply's own JSON inside one 1 MiB envelope line. The
+ * context's `pageBytes` (768,000 from finisherd) is what a page asks for; this is its ceiling.
  */
 export const PAGE_BYTES = 756 * 1024;
 /** The longest response body this SDK reads (`net.fetch`'s declared `length`): 64 MiB. */
@@ -62,6 +63,15 @@ export class Host {
     this.run = run;
     this.signal = signal;
     this.#call = call;
+  }
+
+  /**
+   * Whether the host announced the host-API feature `id` (`call:media.pcm`, `kind:analyzers`;
+   * arch D39): a plugin that can do without a feature asks before relying on it. A host built
+   * before feature ids announces none.
+   */
+  hasFeature(id: string): boolean {
+    return Array.isArray(this.context.features) && this.context.features.includes(id);
   }
 
   /** The page size to ask for: the context's `pageBytes`, at most `PAGE_BYTES`. */

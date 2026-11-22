@@ -117,7 +117,8 @@ interface Running {
 
 function settings(serverData: string, binary: string, extra: Record<string, unknown> = {}): void {
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
-  writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: true, path: binary, ...extra } } }));
+  // Manual mode (7D Task 20): the crash points sit on calls Finisher is asked about.
+  writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: true, path: binary, autoMode: false, ...extra } } }));
   signInClaude(serverData);
 }
 
@@ -351,10 +352,10 @@ interface Crashed {
  * `killed` is written in the session's workspace (a shell that waits for it runs on after the
  * server). `slowCallMs`: the child stores each `toolCall` node that much later (a loaded server).
  */
-async function crashAt(script: Record<string, unknown>, point: string, slowCallMs = 0): Promise<Crashed> {
+async function crashAt(script: Record<string, unknown>, point: string, slowCallMs = 0, extra: Record<string, unknown> = {}): Promise<Crashed> {
   const binary = install(script);
   const serverData = join(tmp, "server-data");
-  settings(serverData, binary);
+  settings(serverData, binary, extra);
   const projectDir = join(tmp, "P");
   const child = spawn(process.execPath, [CHILD, serverData, projectDir, point, String(slowCallMs)], { cwd: dirname(CHILD), env: { ...process.env, FIN_TEST_HOOKS: "1" }, stdio: ["ignore", "pipe", "pipe"] });
   children.push(child);
@@ -425,7 +426,8 @@ describe("crash and resume", () => {
 
   test.each(["announce", "started", "commit", "result"] as const)("server_killed_mid_tool_no_rerun (%s)", async (point) => {
     if (WIN || (!existsSync(FAKE) && !REQUIRE)) return;
-    const c = await crashAt(POINTS[point], WAIT[point], SLOW_CALL_MS);
+    // Auto mode: the CLI runs the call with no prompt, its own allow (7D Task 20, AM-3).
+    const c = await crashAt(POINTS[point], WAIT[point], SLOW_CALL_MS, { autoMode: true });
     // The resumed CLI asks again for the call its transcript left without a result (modelled), and is refused.
     rescript(c.binary, { ...PLAIN, onResumeDangling: "reask" });
     const r = await restart(c);
@@ -538,11 +540,15 @@ describe("the resumed instance", () => {
     const s = await start(r);
     expect((await settle(r, s.id)).status).toBe("idle");
     const first = observed(r.serverData, s.id)[0]!.pid;
-    await until(() => (alive(first) ? undefined : true), 10_000);
+    // `alive` is false from the moment the process is a zombie, and the server records its end
+    // only when Node delivers the child's exit (`claude/adapter.ts` `tracked`): wait for that
+    // record, not only the pid (#377).
+    const dir = join(r.serverData, "agents", s.id);
+    await until(() => (alive(first) || lastEnd(dir) === undefined ? undefined : true), 10_000);
     // Closed for idleness, not exited: the session is still idle, with no error.
     expect((await get(r, s.id)).status).toBe("idle");
     expect(errors(nodes(s.id))).toEqual([]);
-    expect(lastEnd(join(r.serverData, "agents", s.id))).toBe("clean");
+    expect(lastEnd(dir)).toBe("clean");
     ok(await r.local.call("agent.session.prompt", { sessionId: s.id, text: "again" }));
     await until(() => (nodes(s.id).filter((n) => n.kind === "usage").length === 2 ? true : undefined));
     expect((await settle(r, s.id)).status).toBe("idle");
@@ -640,7 +646,10 @@ describe("the resumed instance", () => {
     const s = await start(r);
     expect((await settle(r, s.id)).status).toBe("idle");
     const first = observed(r.serverData, s.id)[0]!.pid;
-    await until(() => (alive(first) ? undefined : true), 10_000);
+    // Closed and its end recorded (#377), before the next prompt.
+    const dir = join(r.serverData, "agents", s.id);
+    await until(() => (alive(first) || lastEnd(dir) === undefined ? undefined : true), 10_000);
+    expect(lastEnd(dir)).toBe("clean");
     rescript(r.binary, { init: { ...CONSOLE_KEY.init, tools: ["Read", "Task"] }, steps: [{ expect: "user", emit: [assistant([{ type: "text", text: "never" }])] }] });
     ok(await r.local.call("agent.session.prompt", { sessionId: s.id, text: "again" }));
     expect((await settle(r, s.id)).status).toBe("interrupted");

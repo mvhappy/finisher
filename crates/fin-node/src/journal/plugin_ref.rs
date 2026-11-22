@@ -12,8 +12,9 @@
 //!
 //! Off, nothing is built or hashed.
 
+use fin_core::events::AnyPayload;
 use fin_core::events::Source;
-use fin_core::events::payloads::{PluginKeys, plugin_payloads};
+use fin_core::events::payloads::{PluginExitReason, PluginKeys, plugin_payloads};
 use napi_derive::napi;
 use serde_json::Value;
 
@@ -26,7 +27,9 @@ impl JournalHandle {
     /// no version): `worker.exit` v2 (and its `plugin.exit`), `plugin.exit`, `plugin.stats`
     /// or `plugin.command` v1, `payload_json` without `plugin`. The id becomes a bundled name
     /// or the journal's keyed hash here. Source `finisherd`. Throws `EVENT_INVALID`,
-    /// `EVENT_KIND_UNKNOWN`; off, it builds nothing.
+    /// `EVENT_KIND_UNKNOWN`; off, it builds nothing. `exit_cause` `"sandbox"` (a process the
+    /// sandbox refused to start, sp8b Task 16) makes the `plugin.exit` built from a
+    /// `worker.exit` `reason: sandbox`; it is not part of any payload.
     #[napi(catch_unwind)]
     pub fn record_plugin(
         &self,
@@ -34,6 +37,7 @@ impl JournalHandle {
         kv: u32,
         plugin_id: String,
         payload_json: String,
+        exit_cause: Option<String>,
     ) -> napi::Result<()> {
         let Some(purposes) = self.journal.gate() else {
             return Ok(());
@@ -46,7 +50,11 @@ impl JournalHandle {
             id_ref: &|s| j.id_ref(s),
             training: purposes.has_training(),
         };
-        for p in plugin_payloads(&kind, kv, &plugin_id, payload, &keys).map_err(reject)? {
+        let sandbox = exit_cause.as_deref() == Some("sandbox");
+        for mut p in plugin_payloads(&kind, kv, &plugin_id, payload, &keys).map_err(reject)? {
+            if let (true, AnyPayload::PluginExit(e)) = (sandbox, &mut p) {
+                e.reason = PluginExitReason::Sandbox;
+            }
             j.record(Source::Finisherd, None, p);
         }
         Ok(())

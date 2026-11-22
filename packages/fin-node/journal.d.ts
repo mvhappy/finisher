@@ -80,9 +80,10 @@ export declare class Journal {
    * `plugin`. fin-node names the plugin (a bundled name or the journal's keyed hash); for
    * `plugin.command`, `command` is the raw name, `txId` a raw id and `args` the raw arguments
    * (kept only with training on). Source `finisherd`. Throws `EVENT_INVALID`; builds nothing
-   * while off.
+   * while off. `exitCause: "sandbox"`: the sandbox refused to start the process, so the
+   * `plugin.exit` built from a `worker.exit` says `reason: sandbox` (sp8b Task 16).
    */
-  recordPlugin(kind: "worker.exit" | "plugin.exit" | "plugin.stats" | "plugin.command", kv: number, pluginId: string, payloadJson: string): void;
+  recordPlugin(kind: "worker.exit" | "plugin.exit" | "plugin.stats" | "plugin.command", kv: number, pluginId: string, payloadJson: string, exitCause?: "sandbox"): void;
   /** One timing: `rpc` keyed by an RPC method, `eval` by an eval key; `code` for a failure. */
   observe(metric: "rpc" | "eval", key: string, micros: number, code?: string): void;
   /** Resolves to the `DiagnosticsReport` JSON (after a flush; reads every file). */

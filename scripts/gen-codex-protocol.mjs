@@ -43,13 +43,21 @@ export const CLIENT_METHODS = [
   "experimentalFeature/list",
 ];
 
+/**
+ * The client requests only the capability probe's host instance sends (plan 7E Task 9S item 4:
+ * `command/exec`, the sandbox proof): `codex/rpc.ts`'s `PROBE_METHODS` must be exactly this list,
+ * and a session instance refuses them (the gate checks both).
+ */
+export const PROBE_METHODS = ["command/exec"];
+
 /** The client notifications the adapter sends. */
 export const CLIENT_NOTIFICATIONS = ["initialized"];
 
 /**
- * The server notifications the adapter decodes (Decisions 9, 13–19). Every other method is an
- * unknown notification (a notice once per name): realtime, goals, guardian reviews, MCP, fs,
- * processes, archives and the rest are switched off or never asked for.
+ * The server notifications the adapter decodes (Decisions 9, 13–19; Task 9S: Codex's own commands,
+ * the guardian's reviews and Codex's Windows sandbox notices, §3.2). Every other method is an
+ * unknown notification (a notice once per name): realtime, goals, MCP, fs, processes, archives
+ * and the rest are switched off or never asked for.
  */
 export const SERVER_NOTIFICATIONS = [
   // the turn's items
@@ -90,6 +98,16 @@ export const SERVER_NOTIFICATIONS = [
   "serverRequest/resolved",
   "account/updated",
   "remoteControl/status/changed",
+  // the guardian (auto mode, AM-3; `[UNSTABLE]` on the pin: a decode failure is a notice)
+  "item/autoApprovalReview/started",
+  "item/autoApprovalReview/completed",
+  "autoApprovalReview/strictReviewRequired",
+  "guardianWarning",
+  // Codex's own Windows sandbox (Q-W): surfaced as notices only
+  "windowsSandbox/setupCompleted",
+  "windows/worldWritableWarning",
+  // the probe's `command/exec` (Task 9S item 4)
+  "command/exec/outputDelta",
 ];
 
 /** The server requests (all ten of the stable schema): their answers are typed to these only. */
@@ -230,7 +248,7 @@ export function generate(root) {
   };
 
   const clientRows = [];
-  for (const m of CLIENT_METHODS) {
+  for (const m of [...CLIENT_METHODS, ...PROBE_METHODS]) {
     const exp = EXPERIMENTAL.has(m);
     const member = (exp ? expClient : stableClient).get(m);
     if (!member) throw new Error(`client method ${m} is not in the schema`);
@@ -534,7 +552,10 @@ export function generate(root) {
   w("] as const;");
   w("export type ClientMethod = (typeof CLIENT_REQUEST_METHODS)[number];");
   w();
-  w("/** The client requests the adapter sends: params (`undefined`: none) and result. */");
+  w("/** The client requests only the probe's host instance sends (Task 9S item 4). */");
+  w(`export const PROBE_REQUEST_METHODS = ${lit(PROBE_METHODS)} as const;`);
+  w();
+  w("/** The client requests the adapter sends (a session's and the probe's): params (`undefined`: none) and result. */");
   w("export const CLIENT_REQUESTS = {");
   for (const [m, p, r] of clientRows) w(`  ${JSON.stringify(m)}: { params: ${p ?? "undefined"}, result: ${r} },`);
   w("} as const;");

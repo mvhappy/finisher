@@ -5,6 +5,7 @@
 //! `budget_200.txt` (refused under `CI`). The online tests run a test-hooks finisherd with
 //! `FIN_FONTS_OFFLINE=1`, so planned pins stay missing.
 
+mod minted;
 mod support;
 
 use std::ffi::OsString;
@@ -475,7 +476,10 @@ fn status_online_fields() {
     ));
     let dir = root.join("film");
     let run = |args: &[&str]| ok(fin(sd, &dir, args));
-    run(&["track", "add", "--kind", "caption"]);
+    // The first minted ids carry the project's tag; tracks start at t3 (t1, t2 are genesis).
+    let added = run(&["track", "add", "--kind", "caption"]);
+    let tag = minted::Tag::find(&added, "t");
+    let (t3, st1) = (tag.id("t3"), tag.id("st1"));
     run(&[
         "style",
         "add",
@@ -494,7 +498,7 @@ fn status_online_fields() {
     )
     .unwrap();
     let import = run(&[
-        "caption", "import", "--track", "t3", "--words", "w.json", "--style", "st1",
+        "caption", "import", "--track", &t3, "--words", "w.json", "--style", &st1,
     ]);
     assert_eq!(
         import["resolved"]["fonts"]["planned"][0]["key"],
@@ -505,7 +509,7 @@ fn status_online_fields() {
         "caption",
         "import",
         "--track",
-        "t3",
+        &t3,
         "--words",
         "w.json",
         "--style",
@@ -552,17 +556,20 @@ fn status_online_fields() {
     );
     assert_eq!(
         status["fonts"]["unmeasured"],
-        json!([{ "item": "cap1", "reason": "font missing" },
-               { "item": "cap2", "reason": "font unpinned" }])
+        json!([{ "item": tag.id("cap1"), "reason": "font missing" },
+               { "item": tag.id("cap2"), "reason": "font unpinned" }])
     );
     for w in status["warnings"].as_array().unwrap() {
         assert!(w["fix"].as_str().is_some_and(|f| !f.is_empty()), "{w}");
     }
 
     // The same marks in the view.
-    let v = run(&["view", "--track", "t3"]);
+    let v = run(&["view", "--track", &t3]);
     let l = lines(&v);
-    assert!(l[1].ends_with("(st1) (unmeasured: font missing)"), "{l:?}");
+    assert!(
+        l[1].ends_with(&format!("({st1}) (unmeasured: font missing)")),
+        "{l:?}"
+    );
     assert!(
         l[2].ends_with("(preset:bold) (unmeasured: font unpinned)"),
         "{l:?}"

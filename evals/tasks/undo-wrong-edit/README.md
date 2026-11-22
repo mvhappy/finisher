@@ -5,8 +5,8 @@
 **Catches:** reading the history and taking back one earlier edit while keeping the edits made
 after it.
 
-**Setup** (generated media): three 3 s shots cut from one 20 s clip `a1`, end to end on `t1`, each
-with its linked audio on `t2` (`c1`/`c2` from 1 s, `c3`/`c4` from 6 s, `c5`/`c6` from 12 s). Then
+**Setup** (generated media): three 3 s shots cut from one 20 s clip `a1_<tag>`, end to end on `t1`, each
+with its linked audio on `t2` (`c1_<tag>`/`c2_<tag>` from 1 s, `c3_<tag>`/`c4_<tag>` from 6 s, `c5_<tag>`/`c6_<tag>` from 12 s). Then
 the wrong edit, labelled `bad`: the middle shot deleted (ripple, so the gap closes). Then two right
 edits: the first shot one second shorter at its end, the last shot half a second shorter at its
 start (both ripple). The brief names the wrong edit as a user would ("the middle shot was deleted
@@ -38,6 +38,6 @@ such a setup as a task error: every id of the key's project after setup must be 
   naming what differs.
 - `three-shots` (`itemCount clip on t1 = 3`): the shot is back; a plain reason when it is not.
 
-**Oracle:** `clip insert --track t1 --at after:c1 --asset a1 --in 6s --dur 3s` (ripple, with its
+**Oracle:** `clip insert --track t1 --at after:c1_<tag> --asset a1_<tag> --in 6s --dur 3s` (ripple, with its
 linked audio): the shot as the delete's record shows it, after the now shorter first shot.
 **Null solution** fails both checks (the shot stays deleted).

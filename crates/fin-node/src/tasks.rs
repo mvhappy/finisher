@@ -21,6 +21,8 @@ pub(crate) enum Call {
         tx_json: String,
         generation_json: Option<String>,
         meta_json: Option<String>,
+        /// `planCommit`: the plan, nothing kept (spec 4 §4.9.7 question 10).
+        plan: bool,
     },
     Snapshot {
         branch: String,
@@ -340,6 +342,7 @@ fn run(store: &Shared, call: Call) -> Result<Reply> {
             tx_json,
             generation_json,
             meta_json,
+            plan,
         } => {
             let tx = parse_tx(&tx_json)?;
             let generation = generation_json
@@ -354,7 +357,9 @@ fn run(store: &Shared, call: Call) -> Result<Reply> {
                     tx,
                     generation.as_ref(),
                     meta_json.as_deref(),
-                    // Decision 34: a commit that changed the pins fetches what they lack.
+                    plan,
+                    // Decision 34: a commit that changed the pins fetches what they lack (a plan
+                    // changed nothing).
                     |s, c| store.fonts.committed(s, c),
                 )
                 .map_err(reject)?;

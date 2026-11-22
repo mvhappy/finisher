@@ -1,73 +1,65 @@
-//! Which bare effect kinds a pack may not declare (spec 8 §10.4 as amended by audit PLUG-7).
+//! Which bare effect kinds a pack may not declare (spec 8 §10.4 as amended by audit PLUG-7 and
+//! arch D39, #300).
 //!
-//! Built-in kinds are reserved by the host-API minor that added them, not as "every kind
-//! `fin-core` has": a pack is checked against the names reserved at the lowest host its
-//! `hostApi` admits, so a built-in added later never invalidates a pack that was valid when it
-//! was signed or pinned (its kinds are qualified, `@pub/name:kind`, so they cannot collide).
-//! Effect packs (`effects`, batch 8H) are not consumed yet; 8H's validation calls
-//! [`reserved_by`]. A batch that adds a built-in kind to `fin-core` lists it here at the
-//! minor it takes (the test `every_built_in_effect_kind_is_reserved` fails until it does).
+//! Built-in kinds are reserved by the feature that added them, not as "every kind `fin-core`
+//! has": a row without a feature binds every pack; a row keyed to a feature id binds only a
+//! manifest whose `requires` lists that id, so a built-in added later never invalidates a pack
+//! that was valid when it was signed or pinned (its kinds are qualified, `@pub/name:kind`, so
+//! they cannot collide). Effect packs (`effects`, batch 8H) are not consumed yet; 8H's
+//! validation calls [`reserved_by`]. A batch that adds a built-in kind to `fin-core` lists it
+//! here under the feature id that adds it (the test `every_built_in_effect_kind_is_reserved`
+//! fails until it does).
 
-use semver::{Version, VersionReq};
+use crate::features::FeatureId;
 
-use crate::contribution::HOST_API;
-use crate::validate::host_api::lowest_admitted_below;
-
-/// `(minor, kind)`: host API `1.<minor>` is the first that reserves the built-in `kind`.
-pub const RESERVED_EFFECT_KINDS: &[(u64, &str)] = &[
-    (0, "colorAdjust"),
-    (0, "lut"),
-    (0, "blur"),
-    (0, "eq"),
-    (0, "compressor"),
-    (0, "gate"),
-    (0, "deEsser"),
+/// `(feature, kind)`: the built-in `kind` is reserved for every pack (`None`, the kinds before
+/// feature ids) or for a pack that requires `feature`.
+pub const RESERVED_EFFECT_KINDS: &[(Option<&str>, &str)] = &[
+    (None, "colorAdjust"),
+    (None, "lut"),
+    (None, "blur"),
+    (None, "eq"),
+    (None, "compressor"),
+    (None, "gate"),
+    (None, "deEsser"),
 ];
 
-/// The minor whose reservations bind a pack declaring `host_api`: that of the lowest 1.x host
-/// the range admits, or this host's when it admits none up to this one.
-fn binding_minor(host_api: &VersionReq) -> u64 {
-    lowest_admitted_below(host_api, HOST_API.1 + 1).map_or(HOST_API.1, |v: Version| v.minor)
+fn reserved_in(table: &[(Option<&str>, &str)], required: &[FeatureId], kind: &str) -> bool {
+    table
+        .iter()
+        .any(|(f, k)| *k == kind && f.is_none_or(|f| required.iter().any(|r| r.as_str() == f)))
 }
 
-fn reserved_in(table: &[(u64, &'static str)], host_api: &VersionReq, kind: &str) -> bool {
-    let minor = binding_minor(host_api);
-    table.iter().any(|(m, k)| *m <= minor && *k == kind)
-}
-
-/// Whether a pack declaring `hostApi` `host_api` may not declare the bare effect `kind`
-/// (`PLUGIN_MANIFEST_INVALID {reason: reservedEffectKind}` in 8H's validation).
-pub fn reserved_by(host_api: &VersionReq, kind: &str) -> bool {
-    reserved_in(RESERVED_EFFECT_KINDS, host_api, kind)
+/// Whether a pack requiring `required` (its manifest's `requires`; none for a legacy manifest)
+/// may not declare the bare effect `kind` (`PLUGIN_MANIFEST_INVALID {reason:
+/// reservedEffectKind}` in 8H's validation).
+pub fn reserved_by(required: &[FeatureId], kind: &str) -> bool {
+    reserved_in(RESERVED_EFFECT_KINDS, required, kind)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn req(s: &str) -> VersionReq {
-        s.parse().unwrap()
+    fn ids(list: &[&str]) -> Vec<FeatureId> {
+        list.iter().map(|s| FeatureId::parse(s).unwrap()).collect()
     }
 
     #[test]
-    fn a_kind_reserved_later_does_not_bind_an_older_pack() {
-        // As if host API 1.2 had added a built-in `glow`.
-        let table = &[(0, "blur"), (2, "glow")];
-        assert!(reserved_in(table, &req("^1.0"), "blur"));
-        for older in ["^1.0", "^1.1", ">=1.1.4, <2"] {
-            assert!(!reserved_in(table, &req(older), "glow"), "{older}");
+    fn a_kind_reserved_later_binds_only_a_pack_requiring_its_feature() {
+        // As if a later step had added a built-in `glow` under `kind:effects`.
+        let table = &[(None, "blur"), (Some("kind:effects"), "glow")];
+        assert!(reserved_in(table, &[], "blur"));
+        assert!(reserved_in(table, &ids(&["kind:commands"]), "blur"));
+        for older in [&[][..], &["kind:commands"][..]] {
+            assert!(!reserved_in(table, &ids(older), "glow"), "{older:?}");
         }
-        for newer in ["^1.2", ">=1.3"] {
-            assert!(reserved_in(table, &req(newer), "glow"), "{newer}");
-        }
-        assert!(!reserved_in(table, &req("^1.0"), "sparkle"));
-    }
-
-    #[test]
-    fn a_range_above_this_host_is_bound_by_this_hosts_reservations() {
-        let table = &[(0, "blur"), (HOST_API.1, "now")];
-        let above = req(&format!("^1.{}", HOST_API.1 + 1));
-        assert!(reserved_in(table, &above, "blur"));
-        assert!(reserved_in(table, &above, "now"));
+        assert!(reserved_in(table, &ids(&["kind:effects"]), "glow"));
+        assert!(reserved_in(
+            table,
+            &ids(&["call:log", "kind:effects"]),
+            "glow"
+        ));
+        assert!(!reserved_in(table, &[], "sparkle"));
     }
 }

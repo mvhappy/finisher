@@ -20,6 +20,9 @@
 // `CLAUDE_CONFIG_DIR` from `finisherd`'s environment; its spawn sets `SpawnOptions.cliHome`, so
 // that process alone has the grant), where the plain CLI's `auth status` names the account from
 // the profile its own login wrote; `--version` keeps the host directory's throwaway `HOME`.
+// On native Windows detection also looks for the Git Bash the CLI's `Bash` runs through
+// (`git-bash.ts`, plan 7D Task 20, AM-14): none is `gitBash: missing`, the line's problem with
+// its fix, and every session on Windows is refused `PROVIDER_UNAVAILABLE {reason: "gitBashMissing"}`.
 // **Finisher opens nothing in the CLI's home**: only the CLI reads it; the sign-in commands
 // below are printed for a person to run, and are the plain CLI's own.
 import { homeOverlapProblem } from "../cli-overlap.ts";
@@ -31,11 +34,13 @@ import { safe } from "../../console/safe.ts";
 import { finError } from "../../errors.ts";
 import type { Capabilities } from "../adapter.ts";
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../sandbox.ts";
-import { type ClaudeCodeSettings, claudeCodeSettings } from "../settings.ts";
+import { type ClaudeCodeSettings, claudeBashSandbox, claudeCodeSettings } from "../settings.ts";
 import { installTreeRead } from "./install.ts";
 import { accountChanged, accountCheck, accountIdentified, accountKey, accountProblem, accountsOf } from "../cli/account.ts";
 import { labelOfOutput } from "./account.ts";
-import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, residualsOffFix, residualsWarning } from "./residuals.ts";
+import { readProbeCache } from "./probe.ts";
+import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, instanceResiduals, residualsOffFix, residualsWarning } from "./residuals.ts";
+import { findGitBash, type GitBash, gitBashMissing } from "./git-bash.ts";
 
 /**
  * The lowest supported version (Decision 9): at least 2.1.314 (the `--setting-sources` leak fix)
@@ -93,6 +98,8 @@ export interface ClaudeDetection {
   readonly readAt?: number;
   /** This call's run asked it (else the answer is the cache's): only a fresh answer is recorded. */
   readonly fresh?: boolean;
+  /** Windows only: the Git Bash the CLI's `Bash` runs through, or null for none (`git-bash.ts`). */
+  readonly gitBash?: GitBash | null;
 }
 
 export interface ResolveInput {
@@ -121,6 +128,8 @@ export interface ClaudeDetectDeps {
   readonly timeoutMs?: number;
   /** The clock for the `auth status` cache (default `Date.now`; tests). */
   readonly now?: () => number;
+  /** `finisherd`'s environment for the Git Bash lookup (default: this process's; tests). */
+  readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
 const HARNESS = "claudeCode";
@@ -410,7 +419,12 @@ export function detectClaude(deps: ClaudeDetectDeps): Effect.Effect<ClaudeDetect
     const r = yield* Effect.promise(() => flight);
     const d = yield* r;
     const { version, ...auth } = d;
-    return { path, version, floor: CLAUDE_FLOOR, ...auth } satisfies ClaudeDetection;
+    if (platform !== "win32") return { path, version, floor: CLAUDE_FLOOR, ...auth } satisfies ClaudeDetection;
+    // Windows (AM-14): the CLI's `Bash` needs Git Bash; none is a problem that refuses sessions.
+    const env = { ...(deps.env ?? process.env), ...(deps.pathEnv === undefined ? {} : { PATH: deps.pathEnv }) };
+    const gitBash = findGitBash({ env, isFile: deps.isFile ?? defaultIsFile(platform) });
+    const problem = auth.problem ?? (gitBash === null ? gitBashMissing() : undefined);
+    return { path, version, floor: CLAUDE_FLOOR, ...auth, gitBash, ...(problem === undefined ? {} : { problem }) } satisfies ClaudeDetection;
   });
 }
 
@@ -499,10 +513,19 @@ export function claudeProviderInfo(deps: ClaudeDetectDeps): Effect.Effect<Provid
       // A sandbox that cannot open, or any other failure, is a problem on the line, never a failed RPC.
       Effect.catchCause((c) => Effect.succeed<ProviderInfo>({ ...base, detected: false, problem: { code: "INTERNAL", message: `detection failed: ${String(c).slice(0, 200)}` } })),
       // On with residuals (spec §8.6.4): the warning, whatever detection found; never an off switch.
-      Effect.map((info): ProviderInfo => {
-        const w = residualsWarning(residuals);
-        return w === undefined ? info : { ...info, warnings: [...(info.warnings ?? []), w] };
-      }),
+      // The unconfined-`Bash` one goes only while the setting is on and a cached probe of this
+      // CLI version proved the Bash sandbox on this host (S3, review of 7D Task 20).
+      Effect.flatMap((info) =>
+        Effect.promise(() => readProbeCache(deps.sandbox.serverData).catch(() => [])).pipe(
+          Effect.map((entries): ProviderInfo => {
+            const version = info.version;
+            const proven =
+              claudeBashSandbox(settings) && version !== undefined && entries.some((e) => e.version === version && e.os === platform && e.result.bashSandbox?.proof === "pass");
+            const w = residualsWarning(proven ? instanceResiduals(false, residuals) : residuals);
+            return w === undefined ? info : { ...info, warnings: [...(info.warnings ?? []), w] };
+          }),
+        ),
+      ),
     );
   });
 }

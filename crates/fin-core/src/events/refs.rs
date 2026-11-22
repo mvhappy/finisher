@@ -113,11 +113,10 @@ fn is_project_id(s: &str) -> bool {
     s.len() == 26 && is_ulid(&s.to_ascii_uppercase()) && !s.bytes().any(|c| c.is_ascii_uppercase())
 }
 
-/// `main` or `br` and any number of digits, as `fin-store` accepts them (`valid_branch`).
+/// `main`, or `br`, digits and optionally `_<tag>` (spec 4 §4.9.1), as `fin-store` accepts
+/// them (`valid_branch`).
 fn is_branch_id(s: &str) -> bool {
-    s == "main"
-        || s.strip_prefix("br")
-            .is_some_and(|d| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit()))
+    s == "main" || crate::branch::id_number(s).is_some()
 }
 
 /// A registry kind name: `domain.verb`, each segment lower camel case.
@@ -279,10 +278,10 @@ pattern_string!(
 );
 
 pattern_string!(
-    /// A branch id (`ctx.branch`): `main` or `br<n>`, allocated by the store. Branch names,
-    /// which a user types, are never stored.
+    /// A branch id (`ctx.branch`): `main` or `br<n>_<tag>` (`br<n>` before spec 4 §4.9.1),
+    /// allocated by the store. Branch names, which a user types, are never stored.
     BranchId,
-    r"^(main|br[0-9]+)$",
+    r"^(main|br[0-9]+(_[0-9a-hjkmnp-tv-z]{4})?)$",
     is_branch_id
 );
 

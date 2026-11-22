@@ -61,7 +61,7 @@ fn connected(dir: &Dir, script: Value, tools: &[&str]) -> (Fake, Value) {
 }
 
 fn shell_step(extra: Value) -> Value {
-    let mut ask = json!({"tool": "mcp__finisher__shell", "input": {"command": "ls -la"}, "mcp": true, "toolUseId": "toolu_s1"});
+    let mut ask = json!({"tool": "mcp__finisher__lookup", "input": {"command": "ls -la"}, "mcp": true, "toolUseId": "toolu_s1"});
     ask.as_object_mut()
         .unwrap()
         .extend(extra.as_object().unwrap().clone());
@@ -74,11 +74,11 @@ fn announced_and_asked(f: &mut Fake) -> Value {
     assert_eq!(a["type"], "assistant");
     assert_eq!(
         a["message"]["content"][0],
-        json!({"type": "tool_use", "id": "toolu_s1", "name": "mcp__finisher__shell", "input": {"command": "ls -la"}})
+        json!({"type": "tool_use", "id": "toolu_s1", "name": "mcp__finisher__lookup", "input": {"command": "ls -la"}})
     );
     let ask = f.read();
     assert_eq!(ask["request"]["subtype"], "can_use_tool");
-    assert_eq!(ask["request"]["tool_name"], "mcp__finisher__shell");
+    assert_eq!(ask["request"]["tool_name"], "mcp__finisher__lookup");
     assert_eq!(ask["request"]["tool_use_id"], "toolu_s1");
     ask
 }
@@ -93,12 +93,12 @@ fn allow(f: &mut Fake, ask: &Value) {
 #[test]
 fn fake_mcp_tool_call_round_trip() {
     let dir = Dir::new("mcpcall");
-    let (mut f, init) = connected(&dir, shell_step(json!({})), &["shell"]);
+    let (mut f, init) = connected(&dir, shell_step(json!({})), &["lookup"]);
     assert!(
         init["tools"]
             .as_array()
             .unwrap()
-            .contains(&json!("mcp__finisher__shell"))
+            .contains(&json!("mcp__finisher__lookup"))
     );
     let ask = announced_and_asked(&mut f);
     allow(&mut f, &ask);
@@ -114,7 +114,7 @@ fn fake_mcp_tool_call_round_trip() {
         msg["id"].is_number(),
         "a request, not a notification: {msg}"
     );
-    assert_eq!(msg["params"]["name"], "shell");
+    assert_eq!(msg["params"]["name"], "lookup");
     assert_eq!(msg["params"]["arguments"], json!({"command": "ls -la"}));
     assert_eq!(msg["params"]["_meta"]["claudecode/toolUseId"], "toolu_s1");
     let content =
@@ -132,7 +132,7 @@ fn fake_mcp_tool_call_round_trip() {
     assert_eq!(f.read()["type"], "result");
     assert!(f.finish().success());
     let obs = observed(&dir);
-    assert_eq!(obs["mcpCalls"][0]["tool"], "mcp__finisher__shell");
+    assert_eq!(obs["mcpCalls"][0]["tool"], "mcp__finisher__lookup");
     assert_eq!(obs["mcpCalls"][0]["toolUseId"], "toolu_s1");
     assert_eq!(obs["mcpCalls"][0]["result"]["isError"], false);
 }
@@ -150,7 +150,7 @@ fn fake_mcp_tool_call_is_error_when_the_tool_says_so_or_the_rpc_fails() {
         ),
     ] {
         let dir = Dir::new("mcpcallerr");
-        let (mut f, _) = connected(&dir, shell_step(json!({})), &["shell"]);
+        let (mut f, _) = connected(&dir, shell_step(json!({})), &["lookup"]);
         let ask = announced_and_asked(&mut f);
         allow(&mut f, &ask);
         let call = f.read();
@@ -172,7 +172,7 @@ fn fake_mcp_tool_call_is_error_when_the_tool_says_so_or_the_rpc_fails() {
 #[test]
 fn fake_mcp_tool_call_denied_never_calls() {
     let dir = Dir::new("mcpdeny");
-    let (mut f, _) = connected(&dir, shell_step(json!({})), &["shell"]);
+    let (mut f, _) = connected(&dir, shell_step(json!({})), &["lookup"]);
     let ask = announced_and_asked(&mut f);
     f.answer(&ask, json!({"behavior": "deny", "message": "no"}));
     let result = f.read();
@@ -191,7 +191,7 @@ fn fake_mcp_tool_not_listed_is_refused_before_any_prompt() {
         !init["tools"]
             .as_array()
             .unwrap()
-            .contains(&json!("mcp__finisher__shell"))
+            .contains(&json!("mcp__finisher__lookup"))
     );
     assert_eq!(f.read()["type"], "assistant");
     let result = f.read();
@@ -211,7 +211,7 @@ fn fake_mcp_tool_not_listed_is_refused_before_any_prompt() {
 #[test]
 fn fake_mcp_tool_call_interrupted_sends_cancelled() {
     let dir = Dir::new("mcpint");
-    let (mut f, _) = connected(&dir, shell_step(json!({})), &["shell"]);
+    let (mut f, _) = connected(&dir, shell_step(json!({})), &["lookup"]);
     let ask = announced_and_asked(&mut f);
     allow(&mut f, &ask);
     let call = f.read();
