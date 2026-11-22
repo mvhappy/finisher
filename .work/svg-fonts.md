@@ -7,19 +7,22 @@ SVG pinned fonts in looks: #130 (text bound with the faces before shaping) and #
 ## Status
 - #130 (954dc35c8) and #275's worker half (68689a6d0) built and verified after the merge of
   sp4c-edit-breadth (4ee6de2d5); #275 host half built (`media/svg-faces.ts`, `svg-check.ts`).
-- Owner decisions built: a kept faced refusal is listed (`SvgChecked.facesRefused`), its part
-  skip `facesRefused`, not retryable; a pinned face with no bytes is `faceMissing`, not
-  retryable; a file changed under one fingerprint is `changed` and backed off by the faced
-  `ensure`, never staged or checked.
+- Owner decisions built (4b308a89a): `facesRefused` and `faceMissing` not retryable; a file
+  changed under one fingerprint is `changed`, never staged or checked.
+- Codex review of 8b503a5f8 fixed: marker text per placement and `font-variation-settings` of
+  at most 16 entries (pre-pass version 6); a look shapes with exactly its check's faces or none;
+  host font files checked as the look checks them; drift back-off per file and pass bytes.
 
 ## Next step
-- Codex review of the branch; the full test set; land; close #130 and #275.
+- Re-review of the review fixes; the full test set; land; close #130 and #275.
+- File issues for the spec's new residuals (marker non-text content per placement, huge arcs).
 
 ## Blockers/questions
 - None open.
 
 ## Last verification
-- cargo test fin-workers media_svgs+media_svg_check (21), fin-graphics (100), fin-media (235): pass.
-- clippy fin-media fin-workers --all-targets, fin-wasm (wasm32) -D warnings; fmt --check: pass.
-- vitest media-svg-faces, media-svg-check, svg-verdict, media-look-kind, preview-frames: 106
+- cargo test fin-graphics (103), fin-workers media_svgs+media_svg_check (22), fin-media (235);
+  clippy fin-media/fin-workers/fin-graphics --all-targets and fin-wasm (wasm32) -D warnings;
+  fmt --check; check-crate-deps, check-crate-age: pass.
+- vitest media-svg-faces, media-svg-check, svg-verdict, media-look-kind, preview-frames: 108
   pass; finisherd typecheck, check-generated-types, check-file-size: pass.
