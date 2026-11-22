@@ -5,6 +5,9 @@
 
 #![allow(dead_code)]
 
+#[cfg(feature = "test-hooks")]
+pub mod host;
+
 use std::ffi::c_void;
 use std::io::{BufRead, BufReader, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};

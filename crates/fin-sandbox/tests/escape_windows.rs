@@ -11,10 +11,10 @@
 //!   refused against its grants.
 //! - **hook** (no network): no loopback; server data and another session's folder refused.
 //!
-//! A worker or plugin is placed as the job host places it: `SandboxSpawner::acl_grants` granted
-//! as the broker grants it, then `prepare`'s container plan, private desktop, leaf Job limits and
-//! process DACL, started suspended in its container (`windows::apply::start`). A hook runs
-//! through the launcher. Every refusal is paired with a control: the same op on a granted path,
+//! A worker or plugin is placed by the job host itself (#442): `SandboxSpawner::acl_grants`
+//! granted as the broker grants it, then the request spawned through a `fin_jobhost::Host` built
+//! with that spawner, as `fin-node` builds it (`windows_support::host`); each profile's first
+//! case reads its placement from inside the process. A hook runs through the launcher. Every refusal is paired with a control: the same op on a granted path,
 //! or the same attempt from an unconfined probe, succeeds. A case passes only on an observed
 //! refusal; an attempt that succeeds is an escape (report it, never loosen the case).
 //!
@@ -27,23 +27,21 @@ use std::ffi::OsString;
 use std::net::{SocketAddr, TcpListener, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
+use fin_jobhost::ExitReason;
 use fin_jobhost::spawner::{
     JobLimits, PathGrant, PlatformCommand, Profile, Program, Qos, Role, SpawnRequest, Spawner,
 };
 use fin_jobs::FileMode;
-use fin_sandbox::policy::Limits;
 use fin_sandbox::spawner::{Decision, SandboxSpawner, grants as spawn_grants};
-use fin_sandbox::windows::apply::{Container, start};
-use fin_sandbox::windows::desktop::PrivateDesktop;
 use fin_sandbox::windows::grants::{self, Trustee};
-use fin_sandbox::windows::job::ContainerJob;
 use fin_sandbox::windows::plan::{self, ContainerPlan};
 use fin_sandbox::windows::sid::{Sid, wide};
 use fin_sandbox::windows::{acl, appcontainer, capability};
 use fin_sandbox::{HookInput, launch::LaunchRequest};
 use serde_json::Value;
+use windows_support::host::{ProbeHost, Ran};
 use windows_support::{PROBE, Tree, run};
 
 /// Worker and plugin cases grant and revoke ACEs on the shared probe binary: one at a time.
@@ -129,12 +127,15 @@ fn denied(v: &Value, what: &str) {
     assert_eq!(refused(v, what), ERROR_ACCESS_DENIED, "{what}: {v}");
 }
 
-/// A worker or plugin process placed as the job host places it.
+/// A worker or plugin process placed by the job host itself (#442): `SandboxSpawner::acl_grants`
+/// granted as the broker grants it, then the request spawned through a `fin_jobhost::Host`
+/// built with the same spawner ([`ProbeHost`]).
 struct Contained {
     plan: ContainerPlan,
-    env: Vec<(OsString, OsString)>,
+    req: SpawnRequest,
+    /// What `prepare` asks the host for (the placement cases compare it from inside).
     job_limits: JobLimits,
-    cwd: PathBuf,
+    host: ProbeHost,
     /// The probe's output file, in a folder it may write.
     out: PathBuf,
     granted: Vec<(PathBuf, Sid)>,
@@ -143,13 +144,19 @@ struct Contained {
 
 impl Contained {
     fn new(t: &Tree, req: SpawnRequest) -> Contained {
+        Self::with(t, req, Decision::Apply)
+    }
+
+    /// `decision` for both profiles: [`Decision::Pass`] places the probe unconfined (the
+    /// placement control).
+    fn with(t: &Tree, req: SpawnRequest, decision: Decision) -> Contained {
         let sd = t.p("data");
-        let spawner = SandboxSpawner::with(
+        let spawner = Arc::new(SandboxSpawner::with(
             Some(sd.clone()),
             Some(t.p("home")),
-            Decision::Apply,
-            Decision::Apply,
-        );
+            decision.clone(),
+            decision,
+        ));
         let mut c = Contained {
             plan: match req.profile {
                 Profile::Worker => {
@@ -160,9 +167,9 @@ impl Contained {
                 }
             }
             .unwrap(),
-            env: vec![],
+            req: req.clone(),
             job_limits: JobLimits::default(),
-            cwd: PathBuf::new(),
+            host: ProbeHost::new(spawner.clone(), Path::new(PROBE).parent().unwrap()),
             out: PathBuf::new(),
             granted: vec![],
             containers: vec![],
@@ -196,65 +203,40 @@ impl Contained {
             dacl: None,
         };
         spawner.prepare(&req, &mut cmd).unwrap();
-        assert_eq!(cmd.attributes.len(), 1, "the container attribute");
         c.containers.push(c.plan.container.clone());
-        let tmp = PathBuf::from(&req.env[0].1);
-        c.out = tmp.join("probe-out.json");
-        c.cwd = tmp;
+        c.out = PathBuf::from(&req.env[0].1).join("probe-out.json");
         c.job_limits = cmd.job_limits;
-        c.env = cmd.env;
         c
     }
 
-    /// The probe running `op` in the container; its JSON line.
+    /// The probe running `op`, spawned by the job host; its JSON line.
     fn run(&self, op: &[&str]) -> Value {
-        use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
-        use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
         let _ = std::fs::remove_file(&self.out);
-        let container = Container::of(&self.plan).unwrap();
-        let desktop = PrivateDesktop::new(&container.sid.string()).unwrap();
-        let job = ContainerJob::new(&Limits {
-            processes: self.job_limits.active_processes,
-            ..Limits::default()
-        })
-        .unwrap();
-        // The host's base environment (WinSock needs `SystemRoot`), then the request's.
-        let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
-            .filter(|(k, _)| {
-                !self
-                    .env
-                    .iter()
-                    .any(|(n, _)| n.eq_ignore_ascii_case(k.as_os_str()))
-            })
-            .collect();
-        env.extend(self.env.iter().cloned());
-        env.push(("FIN_PROBE_OUT".into(), self.out.clone().into_os_string()));
-        let mut argv = vec![OsString::from(PROBE)];
-        argv.extend(op.iter().map(OsString::from));
-        let own = self.plan.owner().map(|c| c.sid.as_str());
-        let p = start(
-            &container,
-            &job,
-            &desktop,
-            &argv,
-            &env,
-            Some(self.cwd.as_path()),
-            own,
-        )
-        .unwrap();
-        use std::os::windows::io::AsRawHandle;
-        let h = p.process.as_raw_handle() as _;
-        // SAFETY: our process handle; a bounded wait and an exit code query.
-        let code = unsafe {
-            assert_eq!(WaitForSingleObject(h, 60_000), WAIT_OBJECT_0, "{op:?} hung");
-            let mut code = 0u32;
-            GetExitCodeProcess(h, &mut code);
-            code
-        };
-        assert_eq!(code, 0, "{op:?} exited {code:#x}");
+        let ran = self.spawn(op);
+        assert_eq!(
+            (&ran.exit.reason, ran.exit.code),
+            (&ExitReason::Exited, Some(0)),
+            "{op:?}: {ran:?}"
+        );
         let text = std::fs::read_to_string(&self.out)
             .unwrap_or_else(|e| panic!("{op:?}: no output at {}: {e}", self.out.display()));
         serde_json::from_str(text.trim()).unwrap()
+    }
+
+    /// The host's run of the probe with `op`.
+    fn spawn(&self, op: &[&str]) -> Ran {
+        let mut req = self.req.clone();
+        req.args = op.iter().map(OsString::from).collect();
+        // The base variables a child of finisherd carries on Windows (`childEnv`: WinSock
+        // needs `SystemRoot`), then the request's, then where the probe writes its answer.
+        for k in ["SystemRoot", "Path"] {
+            if let Some(v) = std::env::var_os(k) {
+                req.env.push((k.into(), v));
+            }
+        }
+        req.env
+            .push(("FIN_PROBE_OUT".into(), self.out.clone().into_os_string()));
+        self.host.run(req)
     }
 }
 
@@ -624,6 +606,89 @@ fn no_network(run: &dyn Fn(&[&str]) -> Value) {
         }
         None => eprintln!("NOTE: no LAN address on this host: the LAN attempt is not made"),
     }
+}
+
+/// The placement a job host gave `c`'s probe, read from inside it (#442): the planned container
+/// and capabilities, the host's three nested Jobs, the leaf Job's limits and a private desktop.
+fn placed_as_planned(c: &Contained) {
+    use fin_sandbox::windows::job::{BREAKAWAY, UI_LIMITS};
+    const KILL_ON_CLOSE: u32 = 0x2000;
+    const DIE_ON_UNHANDLED: u32 = 0x400;
+    let _ = std::fs::remove_file(&c.out);
+    let ran = c.spawn(&["placement"]);
+    assert_eq!(
+        (&ran.exit.reason, ran.exit.code),
+        (&ExitReason::Exited, Some(0)),
+        "{ran:?}"
+    );
+    let p = ran.placed;
+    assert!(p.in_host && p.in_group && p.in_leaf, "{p:?}");
+    let v: Value = serde_json::from_str(std::fs::read_to_string(&c.out).unwrap().trim()).unwrap();
+    let t = &v["token"];
+    assert_eq!(t["appContainer"], true, "{v}");
+    assert_eq!(
+        t["container"].as_str(),
+        Some(
+            appcontainer::sid(&c.plan.container)
+                .unwrap()
+                .string()
+                .as_str()
+        ),
+        "{v}"
+    );
+    let mut got: Vec<String> = serde_json::from_value(t["capabilities"].clone()).unwrap();
+    let mut want: Vec<String> = c.plan.capabilities.iter().map(|x| x.sid.clone()).collect();
+    got.sort();
+    want.sort();
+    assert_eq!(got, want, "{v}");
+    let job = &v["job"];
+    let flags = job["flags"].as_u64().unwrap() as u32;
+    // The leaf Job: kill-on-close is the group's and the host's, not the leaf's.
+    assert_eq!(
+        flags & (KILL_ON_CLOSE | DIE_ON_UNHANDLED),
+        DIE_ON_UNHANDLED,
+        "{v}"
+    );
+    assert_eq!(flags & BREAKAWAY, 0, "{v}");
+    assert_eq!(
+        job["activeProcesses"].as_u64(),
+        c.job_limits.active_processes.map(u64::from),
+        "{v}"
+    );
+    assert_eq!(job["ui"].as_u64(), Some(u64::from(UI_LIMITS)), "{v}");
+    let desk = v["desktop"].as_str().unwrap_or_default();
+    assert!(desk.starts_with("fin-"), "a private desktop: {v}");
+}
+
+#[test]
+fn worker_is_placed_by_the_job_host_as_planned() {
+    let _g = serial();
+    let t = tree();
+    placed_as_planned(&worker(&t));
+}
+
+#[test]
+fn plugin_is_placed_by_the_job_host_as_planned() {
+    let _g = serial();
+    let t = tree();
+    placed_as_planned(&plugin(&t));
+}
+
+#[test]
+fn an_unconfined_placement_is_told_apart() {
+    // The control: the same harness with the profiles passing reads no container and the
+    // default desktop, so the placement cases discriminate.
+    let _g = serial();
+    let t = tree();
+    let mut req = worker(&t).req.clone();
+    req.family = format!("escape-pass{}", std::process::id());
+    let c = Contained::with(&t, req, Decision::Pass);
+    let _ = std::fs::remove_file(&c.out);
+    let ran = c.spawn(&["placement"]);
+    assert_eq!(ran.exit.code, Some(0), "{ran:?}");
+    let v: Value = serde_json::from_str(std::fs::read_to_string(&c.out).unwrap().trim()).unwrap();
+    assert_eq!(v["token"]["appContainer"], false, "{v}");
+    assert_eq!(v["desktop"].as_str(), Some("Default"), "{v}");
 }
 
 #[test]
