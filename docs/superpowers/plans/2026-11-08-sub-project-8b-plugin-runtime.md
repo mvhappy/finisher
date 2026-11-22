@@ -447,7 +447,7 @@ fin_plugin_sdk::main!(MyPlugin);   // hello (v 1, the SDK's minor), --warm, the 
 
 **Depends on:** Tasks 1–18 (16 and 17 where they landed).
 
-Each row on **macOS arm64**, **Windows 11 x64** and **Linux x64** (kernel ≥ 6.2, and a Landlock-disabled host for the warning row), as a non-elevated user; under the packaged Electron app on macOS and Windows where one exists (sub-project 9), else with finisherd's Node. Numbers to `archive/sp8/8b-validation.md` by role, never by host; durable conclusions to the spec (Task 20).
+Each row on **macOS arm64**, **Windows 11 x64** and **Linux x64** (kernel ≥ 6.2, and a Landlock-disabled host for the warning row: not owed, owner 2026-11-22, #189, kernel 7.0 qualifies), as a non-elevated user; under the packaged Electron app on macOS and Windows where one exists (sub-project 9), else with finisherd's Node. Numbers to `archive/sp8/8b-validation.md` by role, never by host; durable conclusions to the spec (Task 20).
 
 - [ ] 1. `FIN_REQUIRE_SERVER=1 cargo test --workspace`, `pnpm test`, `pnpm gates`, `pnpm e2e` (all scenarios, `plugin-code` included) green.
 - [ ] 2. Budgets (spec §15.4): cold start to the first `ready`/answer: native ≤ 150 ms, Node ≤ 400 ms; command round trip on a warm process ≤ 20 ms p95 over 200 runs (Decision 7: record the 5C hand-off and the commit separately).
