@@ -913,7 +913,8 @@ fn settle_falls_back_to_the_wall_clock_within_its_deadline() {
         mono: Duration::ZERO,
         wall: 100 * SEC,
     };
-    let short = Duration::from_millis(80);
+    // Not a multiple of the 1 ms or 5 ms sleeps: each sleep is clamped to what is left.
+    let short = Duration::from_millis(83) + Duration::from_micros(300);
     assert!(!settle::settle_with(
         100 * SEC,
         100 * SEC,
