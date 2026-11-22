@@ -172,7 +172,9 @@ const REFUSED: Record<FrameRefusal, string> = {
 /**
  * Worst-case bytes per pixel of `fin look`'s PNG (8-bit RGBA, so 4 stored, plus each row's filter
  * byte and the deflate framing): a frame of at most `bytes / 4.1` pixels fits the byte cap
- * whatever it shows (#362).
+ * whatever it shows (#362). An opaque frame is written as RGB (about 3 B/px at worst), so a
+ * default look (≤ 1,266,000 px) is under the cap; the hint serves a named `--size` and a frame
+ * with transparency.
  */
 const PNG_WORST_BYTES_PER_PIXEL = 4.1;
 

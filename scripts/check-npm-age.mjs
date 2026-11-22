@@ -12,7 +12,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defaultSleep, findViolations, option, readCache, writeCache, DEFAULT_MIN_DAYS } from "./check-crate-age.mjs";
+import { loadAllow } from "./dep-age-allow.mjs";
+import { allowNotes, defaultSleep, findViolations, option, readCache, writeCache, DEFAULT_MIN_DAYS } from "./check-crate-age.mjs";
 
 export const DEFAULT_NPM_DELAY_MS = 200;
 export const DEFAULT_REGISTRY = "https://registry.npmjs.org";
@@ -118,10 +119,13 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   } finally {
     writeCache(cachePath, cache); // keep what was learned even if a lookup failed midway
   }
-  const violations = findViolations(packages, dates, new Date(), days);
+  const allow = loadAllow(root, "npm");
+  const now = new Date();
+  const violations = findViolations(packages, dates, now, days, allow);
+  for (const n of allowNotes("npm-age", packages, dates, now, days, allow)) console.error(n);
   for (const v of violations) console.log(v);
   if (violations.length) console.log(`npm-age: ${violations.length} package(s) younger than ${days} days; hold them back by pinning the previous version in package.json`);
-  else console.error(`npm-age: all ${packages.length} packages are at least ${days} days old`);
+  else console.error(`npm-age: all ${packages.length} packages are at least ${days} days old${allow.size ? " or allowed security fixes" : ""}`);
   process.exitCode = violations.length ? 1 : 0;
 }
 
