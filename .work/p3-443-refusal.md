@@ -8,11 +8,12 @@ refused reports SANDBOX_UNAVAILABLE and plugin.exit {reason: sandbox}.
 - Linux step tag (fin-jobhost), fin-node aclGrants spelling, finisherd tests, spec 8 §16.1.
 
 ## Next step
-- Windows: fin-node build + acl-grants/sandbox-refusal tests; Codex review; land; close #443.
+- Codex review; land; close #443.
 
 ## Blockers/questions
-- none
+- Review provider at its usage limit (until 2026-11-25 22:40 CET).
 
 ## Last verification
 - Linux: host_sandbox 5 ok (fails without the fix), fin-jobhost 27 ok, clippy/fmt clean,
   acl-grants + sandbox-refusal 15 ok.
+- Windows: acl-grants, sandbox-refusal, plugins-* 305 ok.
