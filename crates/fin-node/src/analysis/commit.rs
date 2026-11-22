@@ -11,8 +11,10 @@
 //! 3. it is **copied** into host memory with positional reads ([`read_output`]): a short read is
 //!    `truncated` (nothing is mapped, so never a `SIGBUS`), a file that grew is `size`;
 //! 4. the copy's BLAKE3 must be the declared `contentBlake3`, and the copy is parsed with the
-//!    fin-core type of its kind (`deny_unknown_fields`) and validated ([`parse_content`]);
-//! 5. the store writes it to `cache/analysis/.tmp-*`, renames it to `<kind>/<hex16>.json` beside
+//!    fin-core type of its kind (`deny_unknown_fields`) and validated ([`parse_content`]); a
+//!    pack's kind (#313) is checked only to be a JSON object;
+//! 5. the store writes it to `cache/analysis/.tmp-*`, renames it to `<kind>/<hex16>.json`
+//!    (`@<publisher>/<name>/<kind>/<hex16>.json` for a pack's kind) beside
 //!    its host-written `<hex16>.meta.json` ([`Meta`]) and inserts the index row (`store.rs`).
 //!
 //! Any failure of the plugin's output is `PLUGIN_OUTPUT_INVALID {reason}` with `reason` one of
@@ -39,7 +41,9 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use fin_core::CoreError;
-use fin_core::analysis::{ArtifactKind, ArtifactRef, MAX_JSON_BYTES, Recipe, Transcript};
+use fin_core::analysis::{
+    ArtifactKind, ArtifactRef, BuiltinArtifactKind, MAX_JSON_BYTES, Recipe, Transcript,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -227,14 +231,27 @@ pub fn read_output(
 }
 
 /// Parses and validates the **copy** with the fin-core type of `kind` (only `transcript` is made
-/// in 8C; the reserved kinds are refused before a job runs, so here they are `schema`).
-pub fn parse_content(kind: ArtifactKind, bytes: &[u8], duration_ms: u64) -> Result<(), CoreError> {
-    match kind {
-        ArtifactKind::Transcript => Transcript::from_json(bytes, duration_ms).map(drop),
-        other => Err(invalid(
-            "schema",
-            format!("no {other} artifact is made yet"),
-        )),
+/// in 8C; the reserved kinds are refused before a job runs, so here they are `schema`). A pack's
+/// kind has no fin-core type (#451): its copy (at most `MAX_JSON_BYTES`, checked before it was
+/// read) must be a JSON object, `schema` (`rule: object`) otherwise.
+pub fn parse_content(kind: &ArtifactKind, bytes: &[u8], duration_ms: u64) -> Result<(), CoreError> {
+    match kind.builtin() {
+        Some(BuiltinArtifactKind::Transcript) => {
+            Transcript::from_json(bytes, duration_ms).map(drop)
+        }
+        Some(_) => Err(invalid("schema", format!("no {kind} artifact is made yet"))),
+        None => {
+            let object = bytes.len() <= MAX_JSON_BYTES
+                && serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(bytes)
+                    .is_ok();
+            if object {
+                Ok(())
+            } else {
+                let mut e = invalid("schema", format!("a {kind} artifact is not a JSON object"));
+                e.details["rule"] = json!("object");
+                Err(e)
+            }
+        }
     }
 }
 
@@ -242,7 +259,7 @@ pub fn parse_content(kind: ArtifactKind, bytes: &[u8], duration_ms: u64) -> Resu
 /// recipe is well formed and makes `artifact` (the id is the host's, Decision 1).
 pub fn check_args(a: &CommitArgs) -> Result<(), CoreError> {
     a.recipe.check()?;
-    if a.recipe.artifact_ref(a.artifact.kind) != a.artifact {
+    if a.recipe.artifact_ref(a.artifact.kind.clone()) != a.artifact {
         return Err(bad_request(
             "recipe",
             format!("{} is not the id of the recipe given with it", a.artifact),
@@ -274,6 +291,6 @@ pub fn checked_copy(
         e.details["rule"] = json!("contentBlake3");
         return Err(e);
     }
-    parse_content(a.artifact.kind, &bytes, a.duration_ms)?;
+    parse_content(&a.artifact.kind, &bytes, a.duration_ms)?;
     Ok(bytes)
 }

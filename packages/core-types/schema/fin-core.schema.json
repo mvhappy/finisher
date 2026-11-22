@@ -1455,16 +1455,8 @@
       "type": "string"
     },
     "ArtifactKind": {
-      "description": "What an artifact is. A closed enum: `transcript` is made in 8C; the others are reserved by\nname for 8D–8F (they parse, and the host refuses them `ANALYZER_NOT_FOUND` until their batch).",
-      "enum": [
-        "transcript",
-        "scenes",
-        "loudness",
-        "audioClasses",
-        "beats",
-        "tracks",
-        "cropPath"
-      ],
+      "description": "An artifact kind: a built-in's bare name (`BuiltinArtifactKind`) or a pack's `@<publisher>/<name>:<kind>`.",
+      "pattern": "^((transcript|scenes|loudness|audioClasses|beats|tracks|cropPath)|@[a-z0-9][a-z0-9-]{1,38}/[a-z0-9][a-z0-9-]{1,63}:[a-z][A-Za-z0-9]{0,63})$",
       "type": "string"
     },
     "ArtifactOut": {
@@ -1499,7 +1491,7 @@
     },
     "ArtifactRef": {
       "description": "An analysis artifact: `ar:<kind>:<hex16>`, the hex being the first 16 lower-case hex digits of BLAKE3 over the recipe's canonical JSON.",
-      "pattern": "^ar:(transcript|scenes|loudness|audioClasses|beats|tracks|cropPath):[0-9a-f]{16}$",
+      "pattern": "^ar:((transcript|scenes|loudness|audioClasses|beats|tracks|cropPath)|@[a-z0-9][a-z0-9-]{1,38}/[a-z0-9][a-z0-9-]{1,63}:[a-z][A-Za-z0-9]{0,63}):[0-9a-f]{16}$",
       "type": "string"
     },
     "Asset": {
@@ -2569,6 +2561,19 @@
       "enum": [
         "debug",
         "release"
+      ],
+      "type": "string"
+    },
+    "BuiltinArtifactKind": {
+      "description": "A built-in artifact kind. `transcript` is made in 8C; the others are reserved by name for\n8D–8F (they parse, and the host refuses them `ANALYZER_NOT_FOUND` until their batch).",
+      "enum": [
+        "transcript",
+        "scenes",
+        "loudness",
+        "audioClasses",
+        "beats",
+        "tracks",
+        "cropPath"
       ],
       "type": "string"
     },
