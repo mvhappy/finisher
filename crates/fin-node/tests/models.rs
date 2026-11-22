@@ -862,19 +862,39 @@ fn settle_falls_back_to_the_wall_clock_within_its_deadline() {
     ));
     assert!(polls > 2_000, "polled every ms until the deadline: {polls}");
     assert_eq!(clock.mono, deadline);
-    // No stamp: a file long settled returns at once, with no sleep.
+    // No stamp, the wall clock past the file's times (an old file, or a wall clock ahead of the
+    // filesystem's): still the 2 s margin, on the monotonic clock (#338 review).
     let mut clock = FakeClock {
         mono: Duration::ZERO,
-        wall: 100 * SEC,
+        wall: 103 * SEC,
     };
     assert!(!settle::settle_with(
-        10 * SEC,
-        10 * SEC,
+        100 * SEC,
+        100 * SEC,
         deadline,
         &mut || None,
         &mut clock
     ));
-    assert_eq!(clock.mono, Duration::ZERO);
+    assert_eq!(clock.mono, Duration::from_secs(2));
+    // An exhausted deadline (an earlier file used it) asks no stamp and does not wait.
+    let mut clock = FakeClock {
+        mono: deadline,
+        wall: 100 * SEC,
+    };
+    let mut asked = false;
+    let mut ask = || {
+        asked = true;
+        Some(1)
+    };
+    assert!(!settle::settle_with(
+        100 * SEC,
+        100 * SEC,
+        deadline,
+        &mut ask,
+        &mut clock
+    ));
+    assert!(!asked);
+    assert_eq!(clock.mono, deadline);
     // No stamp, a fresh file: until its times plus the 2 s margin.
     let mut clock = FakeClock {
         mono: Duration::ZERO,
@@ -926,4 +946,28 @@ fn settle_falls_back_to_the_wall_clock_within_its_deadline() {
     let by = settle::RealClock.mono() + Duration::from_secs(1);
     assert!(settle::settle(tmp.path(), 1, 1, by));
     assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
+}
+
+/// #338 review: on the store's own path, a file whose identity is not the recorded one is settled
+/// on its change time before it is hashed; a matching one is neither settled nor hashed.
+#[test]
+fn verify_settles_an_unmatched_file_before_its_hash() {
+    static CALLS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    fn settled(_: &Path, ctime_ns: i64, _: i64, _: Duration) -> bool {
+        CALLS.lock().unwrap().push(format!("settle {ctime_ns}"));
+        true
+    }
+    let fx = Fx::new();
+    let spec = fx.model("s", &[("m.onnx", bytes(31, 20_000))], plain);
+    ready(&fx.fetcher.fetch(spec.clone()).wait());
+    let file = fx.root.join(&spec.sha256).join("m.onnx");
+    let ctime = store::identity("m.onnx", &file).unwrap().ctime_ns;
+    let s = store::Store::open(&fx.root).unwrap().with_settle(settled);
+    let mut hashed = |_: &Path| CALLS.lock().unwrap().push("hash".into());
+    let v = s.verify_with(&spec, None, &mut hashed).unwrap();
+    let calls = std::mem::take(&mut *CALLS.lock().unwrap());
+    assert_eq!(calls, [format!("settle {ctime}"), "hash".into()]);
+    s.verify_with(&spec, Some(&v.identities), &mut hashed)
+        .unwrap();
+    assert_eq!(*CALLS.lock().unwrap(), Vec::<String>::new());
 }
