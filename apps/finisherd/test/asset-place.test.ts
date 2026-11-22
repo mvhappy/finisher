@@ -252,7 +252,8 @@ describe("limits", () => {
     expect([probes, checked, assets(), staging()]).toEqual([[], 0, [], []]);
     // At the limit: probed (and the SVG goes to its check).
     sparse(ws("s1", "edge.svg"), svg(""), 16 * MIB);
-    await fail(ws("s1", "edge.svg"));
+    // (the counting check here is a stand-in that dies: only that it was reached matters).
+    await expect(run(ws("s1", "edge.svg"))).rejects.toThrow("no svg worker here");
     expect(checked).toBe(1);
   });
 
@@ -298,9 +299,11 @@ describe("the checks run on the placed copy", () => {
     const good = await run(okPath, { d: real() });
     expect([good.kind, good.placed?.path.startsWith("assets/lower-")]).toEqual(["lottieTemplate", true]);
     const badPath = ws("s1", "broken.lottie");
-    writeDotLottie(badPath, { ...lottieTemplate(), layers: [{ ty: 99 }] });
+    // The test-hooks worker's crash marker: the check runs on the staged copy and refuses it.
+    writeDotLottie(badPath, lottieTemplate("fin-test:templateCheck:crash"));
     const e = await fail(badPath, { d: real() });
-    expect(e.code).toMatch(/^TEMPLATE_INVALID$|^UNSUPPORTED_CONTAINER$/);
+    expect(e.code).toBe("TEMPLATE_INVALID");
+    expect(assets().filter((f) => f.startsWith("broken-"))).toEqual([]);
     expect(staging()).toEqual([]);
   });
 });
@@ -353,4 +356,5 @@ describe("the commit handler", () => {
     expect(placements.get(projectId, at)?.committedAt).toBeTypeOf("number");
     expect(placements.get(projectId, at)?.sessionId).toBe("s1");
   });
+
 });

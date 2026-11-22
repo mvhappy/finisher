@@ -129,7 +129,8 @@ export function assetProbe(
           const placing = placeWorkspaceFile(deps.place, projectId, w.dir, w.target, (staged) => probedWithStage(LOCAL, staged));
           return Effect.tap(placing, (a) => note(join(w.dir, a.placed!.path), a.fingerprint));
         }
-        const linked = Effect.andThen(assetLimits(principal, deps.projects, projectId, p), probedWithStage(principal, p));
+        // Suspended: no stage is made and nothing probes the file until the limits pass.
+        const linked = Effect.andThen(assetLimits(principal, deps.projects, projectId, p), Effect.suspend(() => probedWithStage(principal, p)));
         return Effect.tap(linked, (probed) => note(p, probed.fingerprint));
       }),
     ),
