@@ -280,7 +280,10 @@ fn external_data_beside_graph() {
     ready(&fx.fetcher.fetch(spec.clone()).wait());
     let p = fx.store.paths(&spec);
     let dir = fx.root.join(&spec.sha256);
-    assert_eq!(fx.store.grants(std::slice::from_ref(&spec.sha256))[0].path, dir);
+    assert_eq!(
+        fx.store.grants(std::slice::from_ref(&spec.sha256))[0].path,
+        dir
+    );
     assert_eq!(p.files, ["model.onnx", "model.onnx.data"]);
     for f in &p.files {
         assert!(dir.join(f).is_file(), "{f} sits beside the graph");
