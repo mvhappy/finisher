@@ -339,6 +339,45 @@ fn hooked(profile: Profile) -> Report {
     fin_plugin_test::run(&opts).unwrap_or_else(|e| panic!("{e}: {}", json!(e.details)))
 }
 
+/// A plugin whose `hello` names no plugin protocol (a pre-release build) is refused, as the
+/// job host refuses it (arch D46, #312): the `hooked` fixture with its `plugin` field cut.
+#[test]
+fn prerelease_hello_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hooked");
+    for e in std::fs::read_dir(&src).unwrap() {
+        let e = e.unwrap();
+        if e.file_type().unwrap().is_file() {
+            std::fs::copy(e.path(), tmp.path().join(e.file_name())).unwrap();
+        }
+    }
+    let main = tmp.path().join("main.mjs");
+    let text = std::fs::read_to_string(&main).unwrap();
+    let cut = text.replace(r#"plugin: { protocol: "1.0" }, "#, "");
+    assert_ne!(cut, text, "the fixture's hello names its protocol");
+    std::fs::write(&main, cut).unwrap();
+    for e in std::fs::read_dir(src.join("messages"))
+        .into_iter()
+        .flatten()
+    {
+        let e = e.unwrap();
+        std::fs::create_dir_all(tmp.path().join("messages")).unwrap();
+        std::fs::copy(e.path(), tmp.path().join("messages").join(e.file_name())).unwrap();
+    }
+    let opts = Options {
+        profile: Profile::Command,
+        node: node(),
+        ..Options::new(tmp.path().to_path_buf())
+    };
+    let r = fin_plugin_test::run(&opts).unwrap_or_else(|e| panic!("{e}: {}", json!(e.details)));
+    assert!(!r.ok);
+    let shown = serde_json::to_string(&r.findings).unwrap();
+    assert!(
+        shown.contains("PLUGIN_PROTOCOL") && shown.contains("prerelease"),
+        "{shown}"
+    );
+}
+
 #[test]
 fn command_profile_ignores_hooks() {
     let r = hooked(Profile::Command);

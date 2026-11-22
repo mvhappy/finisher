@@ -12,7 +12,7 @@ import { ControlStoreTag } from "../control/db.ts";
 import { type JobEngine, JobEngineTag, makeJobEngine, QUEUE_LIMIT } from "./engine.ts";
 import { JobEventSinkTag } from "./events.ts";
 import { ensureJobsRoot } from "./files.ts";
-import type { AclBroker } from "../sandbox/broker.ts";
+import { type AclBroker, aclBroker } from "../sandbox/broker.ts";
 import { EngineHost, type JobHostFactory } from "./host.ts";
 import { type FamilySpec, type HelperProgram, type KindRegistry, type KindSpec, makeKindRegistry } from "./kinds.ts";
 import { registerTestKinds } from "./kinds/test.ts";
@@ -110,7 +110,10 @@ export const buildJobEngine = (serverData: string, opts: JobEngineOptions = {}):
           now,
           log,
           opts.jobHost,
-          opts.acl,
+          // Windows: every job process's grants go through the server's ACL broker (plan 7C
+          // Decision 18), the real host's whoever builds the engine (a test's engine too: a
+          // confined plugin's container is otherwise granted nothing, #444).
+          opts.acl ?? (process.platform === "win32" && opts.jobHost === undefined ? aclBroker(realData) : undefined),
         ),
       catch: startFailure,
     });
