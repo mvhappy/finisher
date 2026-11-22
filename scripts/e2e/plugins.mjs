@@ -11,8 +11,8 @@
 //   6. a font pack merges into `fonts.catalog`; a pack whose face is named like a built-in
 //      family cannot be packed (review H1; the server's plan refuses it with the same code);
 //   7. a code plugin: the `thirdPartyCode` warning, `THIRD_PARTY_CODE_NOT_ACCEPTED` until
-//      accepted, installed switched off; since 8B Task 5 the owner enables it (confined where the profile is ready, else unconfined
-//      before 7C) and disables it again;
+//      accepted, installed switched off; since 8B Task 5 the owner enables it (confined where
+//      7C's plugin profile is ready, else unconfined) and disables it again;
 //   8. plans are the maker's to discard and capped (review M3);
 //   9. an update that adds `net` needs the acceptance again; an agent's refresh installs nothing,
 //      a person's applies the automatic update;
