@@ -1,5 +1,7 @@
 //! A process's stdin: a bounded queue (256 messages or 4 MiB, Decision 11) drained by its own
-//! thread. Enqueueing never blocks; a full queue means the process is not reading.
+//! thread. Enqueueing never blocks; a full queue means the process is not reading. A `plugin`
+//! process's `start` is written as plugin protocol 1.0's `PluginStart` (arch D46): no
+//! directories, helpers or host paths.
 
 use std::collections::VecDeque;
 use std::io::Write;
@@ -7,6 +9,7 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use fin_jobs::HostMsg;
 use fin_jobs::codec;
+use fin_jobs::plugin_wire::{self, PluginStart};
 
 use crate::SendError;
 
@@ -27,17 +30,38 @@ struct Queue {
 #[derive(Clone, Default)]
 pub(crate) struct Writer {
     q: Arc<(Mutex<Queue>, Condvar)>,
+    /// The process's spawn family is `plugin`.
+    plugin: bool,
 }
 
 impl Writer {
-    /// Frames `msg` with the next `seq` and enqueues it.
+    /// A process's writer; `plugin` for a process of the `plugin` family.
+    pub fn new(plugin: bool) -> Writer {
+        Writer {
+            q: Arc::default(),
+            plugin,
+        }
+    }
+
+    /// Frames `msg` with the next `seq` and enqueues it. A plugin's `start` is projected first;
+    /// one a plugin cannot take (a file outside `in/` and `out/`) is `Encode`, nothing queued.
     pub fn send(&self, msg: &HostMsg) -> Result<(), SendError> {
+        let projected = match msg {
+            HostMsg::Start(s) if self.plugin => Some(
+                PluginStart::project(s).map_err(|e| SendError::Encode(e.to_string()))?,
+            ),
+            _ => None,
+        };
         let (lock, cv) = &*self.q;
         let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
         if q.dead || q.closing {
             return Err(SendError::Gone);
         }
-        let line = codec::encode(q.seq + 1, msg).map_err(|e| SendError::Encode(e.to_string()))?;
+        let line = match &projected {
+            Some(p) => plugin_wire::encode_start(q.seq + 1, p),
+            None => codec::encode(q.seq + 1, msg),
+        }
+        .map_err(|e| SendError::Encode(e.to_string()))?;
         if q.lines.len() >= MAX_MESSAGES || q.bytes + line.len() > MAX_BYTES {
             return Err(SendError::QueueFull);
         }
@@ -142,5 +166,83 @@ mod tests {
             })
             .collect();
         assert_eq!(seqs, [1, 2]);
+    }
+
+    fn start(files: Vec<fin_jobs::FileGrant>) -> HostMsg {
+        HostMsg::Start(fin_jobs::Start {
+            job: fin_jobs::StartJob {
+                id: "j1".into(),
+                kind: "analyze".into(),
+                kind_version: 1,
+                params: serde_json::json!({}),
+                checkpoint: None,
+                attempt: 1,
+                extra: Some(serde_json::json!({ "locale": "en" })),
+            },
+            limits: fin_jobs::Limits::default(),
+            files,
+            helpers: vec![],
+            dirs: fin_jobs::Dirs {
+                job: "/srv/fin/jobs/j1".into(),
+                tmp: "/srv/fin/jobs/j1/tmp".into(),
+            },
+            diagnostics: true,
+        })
+    }
+
+    fn grant(name: &str) -> fin_jobs::FileGrant {
+        fin_jobs::FileGrant {
+            name: name.into(),
+            path: format!("/srv/fin/jobs/j1/{name}").into(),
+            mode: fin_jobs::FileMode::Read,
+            bytes: Some(8),
+        }
+    }
+
+    fn written(w: &Writer) -> String {
+        w.close();
+        let mut out = Vec::new();
+        w.run(&mut out);
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn a_plugin_process_gets_the_projected_start_with_no_host_path() {
+        let w = Writer::new(true);
+        w.send(&start(vec![grant("in/pcm.raw"), grant("out/a.json")]))
+            .unwrap();
+        w.send(&HostMsg::Shutdown {}).unwrap();
+        let text = written(&w);
+        let first = text.lines().next().unwrap();
+        assert!(!first.contains("dirs") && !first.contains("helpers"), "{first}");
+        assert!(!first.contains("/srv/"), "no absolute path: {first}");
+        let v: serde_json::Value = serde_json::from_str(first).unwrap();
+        assert_eq!(v["t"], "start");
+        assert_eq!(v["files"][0]["handle"], "in");
+        assert_eq!(v["files"][0]["path"], "pcm.raw");
+        assert_eq!(v["job"]["extra"]["locale"], "en", "extra stays opaque");
+        assert!(text.lines().nth(1).unwrap().contains(r#""seq":2"#));
+    }
+
+    #[test]
+    fn a_start_a_plugin_cannot_take_fails_the_send() {
+        let w = Writer::new(true);
+        assert!(matches!(
+            w.send(&start(vec![grant("frame.bin")])),
+            Err(SendError::Encode(e)) if e.contains("frame.bin")
+        ));
+        // Nothing was queued and no `seq` used.
+        w.send(&HostMsg::Shutdown {}).unwrap();
+        let text = written(&w);
+        assert_eq!(text.lines().count(), 1);
+        assert!(text.contains(r#""seq":1"#));
+    }
+
+    #[test]
+    fn other_processes_get_the_envelope_start() {
+        let w = Writer::default();
+        w.send(&start(vec![grant("frame.bin")])).unwrap();
+        let text = written(&w);
+        assert!(text.contains(r#""dirs""#) && text.contains("/srv/fin/jobs/j1"));
     }
 }
