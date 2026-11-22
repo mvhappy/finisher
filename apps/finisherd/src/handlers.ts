@@ -409,14 +409,12 @@ export const HandlersLive = FinRpcs.toLayer(
       "asset.probe": ({ projectId, path, as, branch }, options) =>
         guard("asset.probe", assetProbe({ registry, projects, ...(svgChecks === undefined ? {} : { svgChecks }), ...(templateChecks === undefined ? {} : { templateChecks }), ...(vetted === undefined ? {} : { vetted }) }, chainOf(options)?.principal, projectId, path, as, branch)),
       // The chain strips a client's `via` (backstop here); the plugin host's commit (sp8b Task 9) adds its own or, dry, commits
-      // nothing. A client's `dryRun` (`isDryRunCommit`, as the scopes read it): the store's plan, no gate, vet or publishing.
-      // `expectRev` (7G) rides in the meta, so a plan refuses a moved head as the commit would.
+      // nothing. A client's `dryRun` (`isDryRunCommit`, as the scopes read it): the store's plan, no gate, vet or publishing; `expectRev` (7G) rides in the meta.
       "tx.commit": (payload, options) => {
         const [{ projectId, tx, generation, expectRev }, plan] = [payload, isDryRunCommit(payload)];
         const sent = txToCommit(tx, options, withoutVia);
         const vet = (c: CommittedTx) => (plan ? Effect.void : (vetted?.committed(projectId, chainOf(options)?.principal, c, projects.dirOf(projectId)) ?? Effect.void));
-        const meta = (m: CallMeta) => (expectRev === undefined ? m : { ...m, expectRev });
-        return guard("tx.commit", withMeta(options, (m) => ("dryRun" in sent ? Effect.succeed(sent as never) : Effect.tap(registry.commit(projectId, sent.tx, generation, meta(m), { principal: chainOf(options)?.principal, projects }, plan), vet))));
+        return guard("tx.commit", withMeta(options, (m) => ("dryRun" in sent ? Effect.succeed(sent as never) : Effect.tap(registry.commit(projectId, sent.tx, generation, expectRev === undefined ? m : { ...m, expectRev }, { principal: chainOf(options)?.principal, projects }, plan), vet))));
       },
       "snapshot.get": ({ projectId, branch }) => guard("snapshot.get", registry.snapshot(projectId, branch)),
       // Errors (unknown project, bad range) travel in the stream's error channel.
