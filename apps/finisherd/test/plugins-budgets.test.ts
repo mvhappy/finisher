@@ -34,8 +34,10 @@ afterEach(async () => {
 let rustBinary = "";
 beforeAll(async () => {
   if (!ON) return;
+  // One build directory per worktree, outside the checkout (AGENTS.md): the run names it.
+  const target = process.env.CARGO_TARGET_DIR;
+  if (target === undefined) throw new Error("FIN_PLUGIN_BUDGETS=1 needs CARGO_TARGET_DIR (the worktree's own build directory)");
   execFileSync("cargo", ["build", "-q", "--release", "-p", "example-rust-tools", "--bin", "rust-tools"], { cwd: ROOT, stdio: "inherit" });
-  const target = process.env.CARGO_TARGET_DIR ?? join(ROOT, "target");
   rustBinary = join(target, "release", process.platform === "win32" ? "rust-tools.exe" : "rust-tools");
   const { build } = (await import(join(EXAMPLES, "ts-tools", "build.mjs"))) as { build(): string };
   build();
@@ -82,7 +84,8 @@ async function rig(name: Example): Promise<CommandRig> {
   });
 }
 
-const runnable = (name: Example) => (JSON.parse(readFileSync(join(EXAMPLES, name, "finisher-plugin.json"), "utf8")) as { platforms: string[] }).platforms.includes(hostPlatform());
+// Read only when the run is opted in (a skipped suite's body is still collected).
+const runnable = (name: Example) => ON && (JSON.parse(readFileSync(join(EXAMPLES, name, "finisher-plugin.json"), "utf8")) as { platforms: string[] }).platforms.includes(hostPlatform());
 
 /** Milliseconds of one `plugin.command.run`, checked to have answered as `want`. */
 async function timed(r: CommandRig, more: Record<string, unknown>, want?: string): Promise<number> {
@@ -125,10 +128,12 @@ describe.skipIf(!ON)("plugin budgets (spec 8 §15.4)", () => {
       for (let i = 0; i < WARM_RUNS; i++) dry.push(await timed(r, { dryRun: true }, "data"));
       for (let i = 0; i < WARM_RUNS; i++) real.push(await timed(r, {}, "data"));
       const d = report("warm-dry", name, dry);
-      report("warm-commit-path", name, real);
+      const w = report("warm-commit-path", name, real);
       if (STRICT) {
-        expect(c.p50).toBeLessThanOrEqual(name === "rust-tools" ? 150 : 400);
+        // §15.4's cold budget is before the sandbox launch: judged where the profile is off.
+        if (sandboxStatus().plugin.kind !== "enforced") expect(c.p50).toBeLessThanOrEqual(name === "rust-tools" ? 150 : 400);
         expect(d.p95).toBeLessThanOrEqual(20);
+        expect(w.p95).toBeLessThanOrEqual(20);
       } else {
         expect(c.p50).toBeLessThan(10_000);
         expect(d.p95).toBeLessThan(2_000);
