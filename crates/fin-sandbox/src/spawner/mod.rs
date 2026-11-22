@@ -81,6 +81,9 @@ pub struct SandboxSpawner {
     home: Option<PathBuf>,
     worker: Decision,
     plugin: Decision,
+    /// The server's own executable (finisherd's Node or Electron): a `node` plugin's program,
+    /// granted to the shared toolchain capability on Windows (#454).
+    runtime: Option<PathBuf>,
     #[cfg(windows)]
     desktops: std::sync::Arc<windows::Desktops>,
 }
@@ -111,9 +114,16 @@ impl SandboxSpawner {
             home,
             worker,
             plugin,
+            runtime: std::env::current_exe().ok(),
             #[cfg(windows)]
             desktops: Default::default(),
         }
+    }
+
+    /// The server's runtime binary, in place of this process's executable (tests).
+    pub fn with_runtime(mut self, runtime: Option<PathBuf>) -> Self {
+        self.runtime = runtime;
+        self
     }
 
     /// The ACL broker's grants `req` needs on Windows (plan 7C Decision 18; the Windows side
@@ -164,7 +174,8 @@ impl SandboxSpawner {
                     home,
                 )
                 .map_err(|e| fail(e.to_string()))?;
-                crate::windows::job_grants::plugin(&input, program).map_err(fail)
+                crate::windows::job_grants::plugin(&input, program, self.runtime.as_deref())
+                    .map_err(fail)
             }
         }
     }
