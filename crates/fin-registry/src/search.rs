@@ -84,9 +84,22 @@ pub struct PluginInfo {
 
 /// Every consistent package target by plugin id, versions oldest first.
 pub(crate) fn packages(repo: &TrustedRepo) -> BTreeMap<String, Vec<(Version, VersionInfo)>> {
+    packages_by(repo, |t| t.package())
+}
+
+/// Every package target whose custom metadata only parses, by plugin id: what picks the version
+/// an install fetches; the fetch then refuses a malformed one (review of #428).
+pub(crate) fn resolvable(repo: &TrustedRepo) -> BTreeMap<String, Vec<(Version, VersionInfo)>> {
+    packages_by(repo, |t| t.package_parsed())
+}
+
+fn packages_by(
+    repo: &TrustedRepo,
+    custom: impl Fn(&crate::tuf::trusted::TargetInfo) -> Option<crate::target::TargetCustom>,
+) -> BTreeMap<String, Vec<(Version, VersionInfo)>> {
     let mut out: BTreeMap<String, Vec<(Version, VersionInfo)>> = BTreeMap::new();
     for t in repo.targets() {
-        let Some(p) = t.package() else { continue };
+        let Some(p) = custom(&t) else { continue };
         let (Ok(id), Ok(version)) = (PluginId::parse(&p.id), Version::parse(&p.version)) else {
             continue;
         };

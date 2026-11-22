@@ -53,6 +53,15 @@ impl TargetInfo {
         TargetCustom::from_map(&self.custom)
     }
 
+    /// The package custom metadata when it parses, valid or not ([`TargetCustom::parse_map`]):
+    /// what install resolution reads (review of #428).
+    pub fn package_parsed(&self) -> Option<TargetCustom> {
+        if !self.name.ends_with(".finpkg") {
+            return None;
+        }
+        TargetCustom::parse_map(&self.custom)
+    }
+
     /// The path of the target's file under `targets/`.
     pub fn file_path(&self) -> String {
         format!(

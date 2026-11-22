@@ -128,6 +128,8 @@ fn a_custom_with_a_malformed_requires_or_range_is_not_a_package() {
         ),
         ("grammar", with("requires", json!(["Call:Log"]))),
         ("not a list", with("requires", json!("call:log"))),
+        // Present means a list: a signed `null` is not a legacy custom (review of #428).
+        ("null", with("requires", Value::Null)),
         ("range", with("hostApi", json!("not a range"))),
     ] {
         assert_eq!(TargetCustom::from_map(&m), None, "{what}");
@@ -309,4 +311,61 @@ fn search_marks_exactly_what_the_plan_refuses() {
             "{range} {requires:?}"
         );
     }
+}
+
+/// A malformed signed custom is not listed, but an install that names its version, or that
+/// would pick it as the newest, is told the registry is invalid, not that nothing is there
+/// (review of #428): install selection is what it was before #428.
+#[test]
+fn a_malformed_custom_is_invalid_at_fetch_not_absent() {
+    let (mut r, acme) = with_legacy();
+    forge(
+        &mut r,
+        &acme,
+        "pack",
+        "1.0.0",
+        json!({ "requires": ["kind:captionStyles", "call:log"] }),
+    );
+    forge(
+        &mut r,
+        &acme,
+        "legacy",
+        "2.0.0",
+        json!({ "hostApi": "not a range" }),
+    );
+    let reg = added(&r);
+    let all = reg.search(&SearchQuery::default(), &this_host());
+    assert!(
+        all.iter().all(|l| l.id != "@acme/pack"),
+        "a malformed custom is not listed"
+    );
+    assert_eq!(by_id(&all, "@acme/legacy").latest, "1.0.0");
+
+    let out = r.tmp.path().join("fetched.finpkg");
+    let invalid = |id: &str, version: Option<&str>| {
+        let v = version.map(|v| semver::Version::parse(v).unwrap());
+        let e = reg
+            .verified_target(
+                &PluginId::parse(id).unwrap(),
+                v.as_ref(),
+                &out,
+                r.clock.as_ref(),
+            )
+            .expect_err("a malformed custom is refused");
+        assert_eq!(e.code, "REGISTRY_INVALID", "{id} {version:?}: {e:?}");
+        assert_eq!(e.details["reason"], "custom");
+    };
+    invalid("@acme/pack", Some("1.0.0"));
+    // The newest is still the one an unversioned install picks, as before #428.
+    invalid("@acme/legacy", None);
+    invalid("@acme/legacy", Some("2.0.0"));
+    assert!(
+        reg.verified_target(
+            &PluginId::parse("@acme/legacy").unwrap(),
+            Some(&semver::Version::new(1, 0, 0)),
+            &out,
+            r.clock.as_ref()
+        )
+        .is_ok()
+    );
 }

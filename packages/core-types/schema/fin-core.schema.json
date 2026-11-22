@@ -24299,7 +24299,7 @@
           "type": "array"
         },
         "requires": {
-          "description": "The manifest's `requires` (host-API feature ids, arch D39), sorted and once each;\nabsent for a legacy manifest, present even when empty (#428). Search says from it what\nthis host lacks; the plan checks it against the manifest.",
+          "description": "The manifest's `requires` (host-API feature ids, arch D39), sorted and once each;\nabsent for a legacy manifest, present even when empty (#428). Search says from it what\nthis host lacks; the plan checks it against the manifest. Present means a list: a signed\n`null` does not parse.",
           "items": {
             "$ref": "#/$defs/FeatureId"
           },

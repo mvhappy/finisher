@@ -13231,7 +13231,8 @@ export interface TargetCustom {
   /**
    * The manifest's `requires` (host-API feature ids, arch D39), sorted and once each;
    * absent for a legacy manifest, present even when empty (#428). Search says from it what
-   * this host lacks; the plan checks it against the manifest.
+   * this host lacks; the plan checks it against the manifest. Present means a list: a signed
+   * `null` does not parse.
    */
   requires?: FeatureId[];
   version: string;

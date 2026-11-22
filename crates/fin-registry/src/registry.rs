@@ -447,7 +447,7 @@ impl Registry {
     /// The version to install: the newest not yanked, or exactly `version` (yanked ones
     /// too; the caller warns with `PLUGIN_YANKED`).
     pub fn resolve(&self, id: &PluginId, version: Option<&semver::Version>) -> Option<VersionInfo> {
-        let versions = search::packages(&self.repo).remove(&id.to_string())?;
+        let versions = search::resolvable(&self.repo).remove(&id.to_string())?;
         match version {
             Some(want) => versions
                 .into_iter()

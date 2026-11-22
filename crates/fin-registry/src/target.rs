@@ -31,8 +31,13 @@ pub struct TargetCustom {
     pub bytes_unpacked: u64,
     /// The manifest's `requires` (host-API feature ids, arch D39), sorted and once each;
     /// absent for a legacy manifest, present even when empty (#428). Search says from it what
-    /// this host lacks; the plan checks it against the manifest.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// this host lacks; the plan checks it against the manifest. Present means a list: a signed
+    /// `null` does not parse.
+    #[serde(
+        default,
+        deserialize_with = "present_list",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub requires: Option<Vec<FeatureId>>,
 }
 
@@ -50,17 +55,32 @@ impl TargetCustom {
         }
     }
 
-    /// The metadata in a target's `custom` map, when it is valid package metadata: it parses,
-    /// `hostApi` is a semver range, and `requires`, when present, holds ids in the grammar,
-    /// sorted and once each (#428).
+    /// The metadata in a target's `custom` map, when it is valid package metadata: it parses
+    /// ([`TargetCustom::parse_map`]), `hostApi` is a semver range, and `requires`, when present,
+    /// holds ids in the grammar, sorted and once each (#428). Search, `info` and the fetch read
+    /// it through this.
     pub fn from_map(m: &serde_json::Map<String, serde_json::Value>) -> Option<TargetCustom> {
-        let c: TargetCustom = serde_json::from_value(serde_json::Value::Object(m.clone())).ok()?;
+        let c = Self::parse_map(m)?;
         let requires_ok = c
             .requires
             .as_deref()
             .is_none_or(|r| r.iter().all(FeatureId::is_valid) && r.windows(2).all(|w| w[0] < w[1]));
         (requires_ok && semver::VersionReq::parse(&c.host_api).is_ok()).then_some(c)
     }
+
+    /// The metadata in a target's `custom` map when it only parses (the shape, not the values):
+    /// what picks the version an install fetches, so a malformed newest version is fetched and
+    /// refused `REGISTRY_INVALID {reason: custom}` rather than skipped (review of #428).
+    pub fn parse_map(m: &serde_json::Map<String, serde_json::Value>) -> Option<TargetCustom> {
+        serde_json::from_value(serde_json::Value::Object(m.clone())).ok()
+    }
+}
+
+/// `requires` when the key is there: a list, never `null` (absent is the legacy `None`).
+fn present_list<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Vec<FeatureId>>, D::Error> {
+    Vec::<FeatureId>::deserialize(d).map(Some)
 }
 
 /// A target fetched by the TUF client, whose bytes matched its signed length and hashes.
