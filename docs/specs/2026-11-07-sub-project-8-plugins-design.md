@@ -1274,11 +1274,12 @@ Each is a `fix(…)` commit with tests that fail without it. the commit messages
 
 - *Windows 11 x64, the integrated branch* (2026-11-08, `3897add` plus `xwin-fixes`, non-elevated, Defender on): the full test suite, every `pnpm e2e` scenario (`plugins` included) and clippy pass. The Windows-only key-ACL tests now ran and pass (`private::imp::tests::*`, `tests/key_permissions.rs` `windows::*`), as do `keys_inside` with `\\?\`, case, 8.3 short names and junctions (`editor::paths::windows_tests`; UNC aliases by folder identity), the share-delete rules of `atomic::write`, the trust lock (`LockFileEx`) and `pack_is_reproducible`. **`fin-plugin pack` gives the same bytes on Windows and Linux** for one tree (`captions-basic` renamed to `@xwin/`: `.finpkg` SHA-256 `18113392…320d`, tree hash `969be5a3…a57f`). **Fixed:** a git-hosted registry broke on Windows under `core.autocrlf=true` (`init` writes `.gitattributes`, §14); the lifecycle leak check looked for raw paths in JSON text, where Windows paths are escaped, so its non-human assertions were vacuous there (`plugins-review.test.ts`); `plugin_cmd` built a file URL from a verbatim `\\?\` path.
 
+- *macOS 27 arm64 and Windows 11 x64, again on Linux x64* (2026-11-22, #194's branch on integration `1461151ed`, Node 24.22): **`fin-plugin pack` gives the same bytes on all three OSes** (`captions-basic` renamed to `@xwin/`: `.finpkg` SHA-256 `077d5be2…2e51`, tree hash `94c7da73…0497`; the tree changed since 2026-11-08, so the hashes did); `fin-registry`'s tests (the store's read-only files and reserved names included) and `pnpm e2e plugins` pass on macOS and Windows. macOS 27 is supplementary until a macOS 26 run (owner, 2026-11-18); the whole suites are not green there for reasons outside sub-project 8 (#448, #449).
+
 **Owed (needs the hosts; paths come from the environment, never from the repository).**
-- macOS arm64: the full test suite and `pnpm e2e` (the `plugins` scenario) on the integrated branch.
-- `fin-plugin pack` hash equality on macOS (Windows and Linux match).
-- A registry on a network share and on a synced folder.
-- Windows-reserved package names refused and a bundled tree edited after the build ending `revoked` on macOS (on Windows: `store_files_are_read_only`, `reserved_names_and_trailing_dots` and the e2e `plugins` step 12 pass; Linux too).
+- macOS 26 arm64: the full test suite and `pnpm e2e` (the `plugins` scenario) on the integrated branch.
+- A registry on a network share and on a synced folder (needs the NAS share's access, which these hosts do not have).
+- Windows-reserved package names refused and a bundled tree edited after the build ending `revoked` on macOS 26 (on macOS 27 `fin-registry`'s `store` tests and the e2e `plugins` scenario, its step 12 included, passed on 2026-11-22; on Windows `store_files_are_read_only`, `reserved_names_and_trailing_dots` and step 12 pass; Linux too).
 - A key ring on a FAT/exFAT stick refused with the NTFS hint (no such volume on the Windows host).
 
 Record the results here.
