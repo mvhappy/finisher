@@ -35,6 +35,10 @@
 //!   judged as a put-back of the removed item. "Removing an entity someone else edited is not
 //!   a conflict" does not hold there, as that edit would be lost inside the item that absorbs
 //!   the range;
+//! - an entity ours changes only if it still exists ([`Footprint::follows`]: the font pins an
+//!   `asset.update` moves with its asset's file, plan 7G OD11) is not needed: a removal of it
+//!   is no conflict, even when the removal also touched the parameter ours changes (the re-run
+//!   finds nothing to move), while a change of the same parameter still is (`SAME_PARAM`);
 //! - an entity an earlier op of our own transaction created is ours: it is never judged. At a
 //!   stale base our placeholders bind the ids the intervening records allocated, and those name
 //!   other entities; the re-run at the head decides whether the creation itself still fits.
@@ -74,7 +78,8 @@ pub enum Touch {
 /// `removes`/`creates`: entities it takes out or brings in; `uses`: entities it refers to
 /// without changing them (an insert's asset and track); `overwrites`: entities it puts back
 /// whole, as its snapshot holds them (with what is nested in them), judged against any
-/// intervening change of them ([`Footprint::puts_back`], module docs).
+/// intervening change of them ([`Footprint::puts_back`], module docs); `follows`: entities among
+/// `touches` it changes only if they still exist, so their removal is no conflict.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Footprint {
     pub tracks: BTreeSet<String>,
@@ -83,6 +88,7 @@ pub struct Footprint {
     pub creates: Vec<String>,
     pub uses: Vec<String>,
     pub overwrites: Vec<String>,
+    pub follows: Vec<String>,
 }
 
 impl Footprint {
@@ -285,7 +291,7 @@ pub(crate) fn entity_conflict_in(
         .iter()
         .map(|(x, _)| x.as_str())
         .chain(ours.uses.iter().map(String::as_str))
-        .filter(|x| !own.contains(*x))
+        .filter(|x| !own.contains(*x) && !ours.follows.iter().any(|f| f == x))
         .map(|x| (x, None))
         .collect();
     needed.sort_unstable();
@@ -320,7 +326,10 @@ fn same_touch(
 ) -> Option<&'static str> {
     ours.touches.iter().find_map(|(x, t)| {
         let r = change_reason(t)?;
-        (!own.contains(x) && theirs.touches.iter().any(|(y, u)| y == x && u == t)).then_some(r)
+        // An entity ours follows that theirs removed is gone: nothing left to change.
+        let gone = ours.follows.contains(x) && theirs.removes.contains(x);
+        let same = theirs.touches.iter().any(|(y, u)| y == x && u == t);
+        (!own.contains(x) && !gone && same).then_some(r)
     })
 }
 

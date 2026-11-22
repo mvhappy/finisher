@@ -25,6 +25,7 @@ import { createServer } from "node:net";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeFixture } from "./fixture.mjs";
+import { addedIds } from "./ids.mjs";
 import { keyer } from "./diagnostics-lib.mjs";
 import {
   FIN,
@@ -107,8 +108,9 @@ export async function run() {
     const created = local(["project", "create", project, "--name", "Auth"], tmp);
     const projectId = created.project.projectId;
     await writeFixture(join(project, "clip.mp4"));
-    local(["asset", "add", "clip.mp4"]);
-    local(["clip", "insert", "--no-audio", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "2s"]);
+    // Ids carry the device tag (spec 4 §4.9.1): the asset's id is read from its add.
+    const [asset] = addedIds(local(["asset", "add", "clip.mp4"]), "asset");
+    local(["clip", "insert", "--no-audio", "--track", "t1", "--at", "0", "--asset", asset, "--dur", "2s"]);
     local(["marker", "add", "--at", "1s", "--label", "auth"]);
     const undone = local(["undo"]);
     const who = local(["whoami"]);

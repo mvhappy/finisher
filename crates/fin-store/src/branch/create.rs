@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use fin_core::branch::{BranchIndex, BranchInfo, id_number, validate_branch_name};
+use fin_core::branch::{BranchIndex, BranchInfo, validate_branch_name};
 use fin_core::{
     CommittedTx, CoreError, Diff, IdAlloc, IdKind, Link, SCHEMA_VERSION, Tx, kind_name,
 };
@@ -67,6 +67,10 @@ pub struct BranchSet {
     pub dry_run: bool,
     /// As [`BranchCreate::args_hash`].
     pub args_hash: Option<String>,
+    /// The branch's own head seq the caller planned at (a `branchSet` record goes on the
+    /// parent's log, so it never moves it): another is `CONFLICT {reason: headMoved}`.
+    #[serde(default)]
+    pub expect_head: Option<u64>,
 }
 
 impl Store {
@@ -126,7 +130,8 @@ impl Store {
     /// Errors, in order: `INVALID_OP` (empty txId, nothing to set), `INVALID_NAME`; then as a
     /// commit (dedupe, `PROJECT_READ_ONLY`); `BRANCH_NOT_FOUND`; `INVALID_OP` for `main` (it
     /// is never renamed or archived, Decision 13), and when nothing would change (a restore of
-    /// an active branch, an archive of an archived one, a rename to its own name); `NAME_TAKEN` when the branch would be
+    /// an active branch, an archive of an archived one, a rename to its own name), after
+    /// `CONFLICT {reason: headMoved}` for an `expect_head` that is not the branch's head; `NAME_TAKEN` when the branch would be
     /// active under a name another non-archived branch holds (restoring one: `fix` names
     /// `--restore --as <new>`).
     pub fn set_branch(&mut self, r: BranchSet) -> Result<CommittedTx, StoreError> {
@@ -313,8 +318,9 @@ pub(crate) fn plan_create_with(
     let name = match &r.name {
         Some(name) => name.clone(),
         None => {
-            // `try-<n>`; when a branch holds that name, `try-<n>-2`, `try-<n>-3`, …
-            let base = format!("try-{}", id_number(&id).unwrap_or_default());
+            // `try-<n>_<tag>` from `br<n>_<tag>` (spec 4 §4.9.1: two devices' default names
+            // never clash); when a branch holds that name, `-2`, `-3`, …
+            let base = format!("try-{}", id.strip_prefix("br").unwrap_or(&id));
             let mut name = base.clone();
             let mut k = 2;
             while ix.holder(&name).is_some() {
@@ -369,6 +375,18 @@ fn plan_set(ctx: &mut WriteCtx<'_>, r: &BranchSet) -> Result<CommittedTx, StoreE
         .with_fix("make a branch from it instead (fin branch new <name>)")
         .into());
     };
+    if let Some(expect) = r.expect_head {
+        let head = ctx.head(&info.id)?.rev;
+        if head != expect {
+            return Err(CoreError::new(
+                "CONFLICT",
+                format!("branch {} moved since it was read", info.id),
+            )
+            .with_details(json!({ "reason": "headMoved", "branch": info.id, "expectHead": expect, "head": head }))
+            .with_fix("read the branch again")
+            .into());
+        }
+    }
     let archived = r.archived.unwrap_or(info.archived);
     let name = r.name.as_deref().unwrap_or(&info.name);
     if name == info.name && archived == info.archived {

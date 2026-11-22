@@ -67,7 +67,7 @@ const KV = 1;
 const MAX_TX_IDS = 64;
 const REMEMBERED = 4096;
 const PROJECT_ID = /^[0-9a-hjkmnp-tv-z]{26}$/;
-const BRANCH_ID = /^(main|br[0-9]+)$/;
+const BRANCH_ID = /^(main|br[0-9]+(_[0-9a-hjkmnp-tv-z]{4})?)$/;
 const CODE = /^[A-Z][A-Z0-9_]{1,63}$/;
 /** Harnesses whose tools Finisher runs with `FIN_CALL` set: every join is exact (spec §12.3). */
 const EXACT_HARNESSES: ReadonlySet<string> = new Set(["builtin", "fake"]);

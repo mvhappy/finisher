@@ -1,8 +1,8 @@
 //! The fake host's answers to host calls (host API 1.1; `apps/finisherd/src/plugins/host/
 //! calls.ts` and `egress.ts` are the real ones), in the real host's order: the method's name
-//! (a later batch's is `INVALID_REQUEST {method, availableFrom}`, any other `{reason:
-//! unknownMethod}`), the params decoded by the `fin-plugin-api` types (`PLUGIN_PROTOCOL`), the
-//! method's permission against the manifest's (`PLUGIN_PERMISSION_DENIED {perm, missing:
+//! (one it does not serve is `INVALID_REQUEST {method, feature, reason: featureMissing}`, any
+//! other `{reason: unknownMethod}`), the params decoded by the `fin-plugin-api` types
+//! (`PLUGIN_PROTOCOL`), the method's permission against the manifest's (`PLUGIN_PERMISSION_DENIED {perm, missing:
 //! grant}`), then the call: snapshot pages and the `fin view` text of the fixture, `log`
 //! recorded, `net.fetch` to a declared `https` origin through the fake API and `net.read` of
 //! the bodies it holds for the job.
@@ -15,16 +15,23 @@ use std::collections::HashMap;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use fin_jobs::JobError;
-use fin_plugin_api::Permission;
+use fin_plugin_api::features::pending_method;
 use fin_plugin_api::protocol::HostMethod;
 use fin_plugin_api::protocol::calls::{
     HttpRequest, Log, NetFetch, NetRead, ProjectSnapshot, ProjectView, decode_params,
     reserved_method,
 };
+use fin_plugin_api::{FeatureId, Permission};
 use serde_json::{Value, json};
 
 use crate::fake_https::FakeApi;
 use crate::fixtures::Snapshot;
+
+/// The feature ids the fake host announces in its context: the host's one availability set
+/// (`fin_plugin_api::host_features`, arch D39), as the real host's.
+pub fn announced_features() -> Vec<FeatureId> {
+    fin_plugin_api::host_features().into_iter().collect()
+}
 
 /// A page of a paged reply, in bytes before base64 (the host's `PAGE_BYTES`, spec §24).
 pub const PAGE_BYTES: usize = 768_000;
@@ -135,27 +142,20 @@ impl Calls {
         let method = clip(raw_method);
         let method = method.as_str();
         // The 8C methods are typed but not served by this harness until its `analyzer`
-        // profile (8C Task 26): answered as a later batch's, as the host does before Task 16.
-        let pending = matches!(
-            HostMethod::from_name(raw_method),
-            Some(
-                HostMethod::MediaPcm
-                    | HostMethod::AnalysisGet
-                    | HostMethod::AnalysisFind
-                    | HostMethod::JobSubmit
-            )
-        );
+        // profile (8C Task 26): answered as a feature this host lacks, as the host does before
+        // Task 16 (`fin_plugin_api::features::PENDING_FEATURES`; neither announces them).
+        let pending = HostMethod::from_name(raw_method).is_some_and(pending_method);
         let Some(m) = HostMethod::from_name(raw_method).filter(|_| !pending) else {
-            let reserved = if pending {
-                Some("8C")
+            let feature = if pending {
+                Some(FeatureId::call(method))
             } else {
                 reserved_method(method)
             };
-            let e = match reserved {
-                Some(batch) => err(
+            let e = match feature {
+                Some(feature) => err(
                     "INVALID_REQUEST",
-                    format!("{method} is not part of host API 1.1"),
-                    json!({ "method": method, "availableFrom": batch }),
+                    format!("{method} is not served by this host (it needs {feature})"),
+                    json!({ "method": method, "feature": feature, "reason": "featureMissing" }),
                 ),
                 None => err(
                     "INVALID_REQUEST",
@@ -166,7 +166,7 @@ impl Calls {
             return Answer::violation(
                 e,
                 "protocol",
-                format!("called {method}, which host API 1.1 does not have"),
+                format!("called {method}, which this host does not serve"),
             );
         };
         let params = match decode_params(m, params) {

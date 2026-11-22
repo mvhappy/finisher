@@ -49,8 +49,18 @@ fn asset(id: &str) -> Op {
     .into()
 }
 
-/// A clip of main's asset (`a1`, the id `$a` was bound to) on track `t1`.
-fn insert() -> Op {
+/// `id` as `s` mints it (spec 4 §4.9.1): `a1` → `a1_<tag>`, the tag of `s`'s namespace or of
+/// the one its first claim takes.
+fn tg(s: &Store, id: &str) -> String {
+    let tag = s.namespace().map_or_else(
+        || fin_core::ids::device_tag(s.project_id(), s.server_id(), 0),
+        |(_, t)| t,
+    );
+    format!("{id}_{tag}")
+}
+
+/// A clip of main's asset `a1` (the id `$a` was bound to, tagged) on track `t1`.
+fn insert(a1: &str) -> Op {
     let r = Rational::from_int;
     fin_core::ItemInsert {
         id: "$c".into(),
@@ -59,7 +69,7 @@ fn insert() -> Op {
         duration: r(1),
         mode: fin_core::InsertMode::Ripple,
         body: fin_core::ItemBody::Clip {
-            asset: "a1".into(),
+            asset: a1.into(),
             source_in: r(0),
             speed: r(1),
         },
@@ -159,14 +169,15 @@ fn a_hashed_commit_key_refuses_another_author_before_its_hash() {
 #[test]
 fn a_retry_in_a_shape_normalising_refuses_is_bound_to_its_author_too() {
     let mut p = project();
+    let a1 = tg(&p.s, "a1");
     let first =
-        p.s.commit(tx("k3", "ann", MAIN, 1, vec![insert()]))
+        p.s.commit(tx("k3", "ann", MAIN, 1, vec![insert(&a1)]))
             .unwrap();
     // A schema-1 tx holding an item op is refused by normalising, and answered from the log
     // before that (the dedupe comes first).
     let retry = |author: &str| Tx {
         schema_version: 1,
-        ..tx("k3", author, MAIN, 1, vec![insert()])
+        ..tx("k3", author, MAIN, 1, vec![insert(&a1)])
     };
     assert!(fin_core::normalize(retry("ann")).is_err());
     reused(p.s.commit(retry("bob")), "k3");
@@ -241,6 +252,7 @@ fn a_merge_and_its_revert_keys_are_bound_to_their_author() {
         args_hash: None,
         include: None,
         source_up_to: None,
+        source_generation: None,
     };
     let first = p.s.merge(merge("ann")).unwrap();
     reused(p.s.merge(merge("bob")), "g1-1");
@@ -275,6 +287,7 @@ fn a_drop_key_is_bound_to_its_author() {
         undrops: vec![],
         dry_run: false,
         args_hash: None,
+        source_generation: None,
     };
     let first = p.s.drop(drop("ann")).unwrap();
     reused(p.s.drop(drop("bob")), "d1");
@@ -328,6 +341,7 @@ fn branch_create_and_set_keys_are_bound_to_their_author() {
         archived: None,
         dry_run: false,
         args_hash: None,
+        expect_head: None,
     };
     let renamed = p.s.set_branch(set("ann")).unwrap();
     reused(p.s.set_branch(set("bob")), "s1");
@@ -375,6 +389,7 @@ fn another_authors_key_of_another_kind_names_the_author_first() {
             undrops: vec![],
             dry_run: false,
             args_hash: None,
+            source_generation: None,
         }),
         "k1",
     );

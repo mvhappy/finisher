@@ -14,3 +14,7 @@ pub use backends::{DEFAULT_PRESET, Dav1dBackend, SvtBackend};
 #[cfg(target_os = "macos")]
 pub(crate) use dav1d_ffi::parse_sequence_header;
 pub use decode::{Dav1dDecoder, DecodeThreads, MAX_PIXELS};
+#[cfg(feature = "testing")]
+pub use svt::SvtKnobs;
+#[cfg(feature = "testing")]
+pub(crate) use svt::{Av1EncoderConfig, Av1Rc, open_av1_fixture_encoder};

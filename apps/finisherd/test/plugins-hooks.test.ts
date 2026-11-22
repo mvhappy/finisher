@@ -127,6 +127,9 @@ interface Booted {
   readonly projectId: string;
 }
 
+/** The whole id of each project's asset (minted ids carry a device tag; a bare `a1` names nothing). */
+const assetOf = new Map<string, string>();
+
 /** A server whose user layer holds `userHooks`, the probe installed, a project with an asset on `main`. */
 async function boot(probe: ProbeSpec, userHooks: unknown[] = [], plugin = PLUGIN): Promise<Booted> {
   writeFileSync(join(serverData, "settings.json"), JSON.stringify({ hooks: userHooks }));
@@ -136,7 +139,7 @@ async function boot(probe: ProbeSpec, userHooks: unknown[] = [], plugin = PLUGIN
   const local = await server.local();
   srvLocal = local;
   const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
-  ok(await commit(local, projectId, tx(id(), 0, [addAsset()])));
+  assetOf.set(projectId, ok<{ bindings: Record<string, string> }>(await commit(local, projectId, tx(id(), 0, [addAsset()]))).bindings["$a"]!);
   return { local, projectId };
 }
 
@@ -159,8 +162,8 @@ const settled = () => srv().agents.hookWiring.engine.settled();
 const hookNotices = (sessionId: string) => nodes(sessionId).filter((x) => x.kind === "notice" && payloadOf(x).hook !== undefined).map((x) => payloadOf(x).hook as Record<string, unknown>);
 
 /** A session `local` started on the fake harness, in its first run; its credential's client. */
-async function started(b: Booted) {
-  const { session } = ok<{ session: Session }>(await b.local.call("agent.session.start", { projectId: b.projectId, harness: "fake", prompt: "go" }));
+async function started(b: Booted, mode?: "plan") {
+  const { session } = ok<{ session: Session }>(await b.local.call("agent.session.start", { projectId: b.projectId, harness: "fake", prompt: "go", ...(mode === undefined ? {} : { mode }) }));
   await until(() => status(session.id) === "running", `${session.id} running`);
   return { session, a: await srv().agent(credentialPath(srv().core.store.root, session.id)) };
 }
@@ -170,7 +173,7 @@ const head = async (c: NdjsonClient, projectId: string, branch: string) => (awai
 /** A clip on `on`, as `c`: one `tx.commit` (its history generation read as the person, so the call is the agent's only one). */
 const edit = async (c: NdjsonClient, projectId: string, on: string, at = 0) => {
   const generation = await generationOf(srvLocal!, projectId, on);
-  return c.call("tx.commit", { projectId, tx: { ...tx(id(), 1, [insert(at)]), branch: on }, generation });
+  return c.call("tx.commit", { projectId, tx: { ...tx(id(), 1, [insert(at, 1, assetOf.get(projectId))]), branch: on }, generation });
 };
 const details = (e: Exit) => (e.ok ? undefined : (e.error.details as Record<string, unknown>));
 const hookJobs = async (b: Booted) => ok<{ jobs: JobView[] }>(await b.local.call("jobs.list", { kind: "plugin.hook" })).jobs.sort((x, y) => (x.id < y.id ? -1 : 1));
@@ -638,7 +641,7 @@ describe("a plugin's failing guard blocks (fail closed)", () => {
   /** The agent's commit whose author is the text that crashes the guard. */
   const crafted = async (c: NdjsonClient, projectId: string, on: string) => {
     const generation = await generationOf(srvLocal!, projectId, on);
-    return c.call("tx.commit", { projectId, tx: { ...tx(id(), 1, [insert(0)]), author: CRAFTED, branch: on }, generation });
+    return c.call("tx.commit", { projectId, tx: { ...tx(id(), 1, [insert(0, 1, assetOf.get(projectId))]), author: CRAFTED, branch: on }, generation });
   };
   const state = () => withTables((t) => t.installedOne(PLUGIN)?.state);
 
@@ -690,7 +693,8 @@ describe("a plugin's failing guard blocks (fail closed)", () => {
     const a2 = await srv().agent(credentialPath(srv().core.store.root, session.id));
     const running = async () => (await hookJobs(b)).find((j) => j.state === "running" || j.state === "queued");
 
-    // The agent's own cancel is refused: the job is the agent's, but cancelling needs `jobs.submit`.
+    // The agent's own cancel is refused: the job is the agent's, but the host submitted it (`via`),
+    // so cancelling it needs `jobs.control` (`jobs/access.ts`), which no session holds.
     const first = edit(a, b.projectId, root);
     const job = await until(running, "the guard's job");
     expect(job.owner).toMatchObject({ kind: "agent" });
@@ -709,6 +713,24 @@ describe("a plugin's failing guard blocks (fail closed)", () => {
     expect(code(blocked)).toBe("HOOK_BLOCKED");
     expect(details(blocked)).toMatchObject({ hook: name("guard"), reason: "failed", plugin: PLUGIN, handler: "guard", failure: "unavailable" });
     expect(await head(b.local, b.projectId, root)).toBe(before + 1);
+  });
+
+  test("plan_session_calls_not_delivered_to_guards (#21): a plan session's call reaches no guard, so no hook job is its", { timeout: 30_000 }, async () => {
+    const b = await boot({ hooks: [{ event: "PreCommand", handler: "guard" }], grants: [observe("PreCommand")] });
+    const { session, a } = await started(b, "plan");
+    expect(session.mode).toBe("plan");
+    // A `plan` session has no root branch, so the host gives it no project reach (`rightsFor`'s
+    // sessionless agent) and the guard is not delivered its calls (Gitea #21 decides what changes).
+    // That the host's own `plugin.hook` jobs pass a plan session's mode is pinned in `agent-jobs-modes.test.ts`.
+    ok(await a.call("branch.list", { projectId: b.projectId }));
+    expect((await hookJobs(b)).filter((j) => j.owner.id === session.id)).toEqual([]);
+  });
+
+  test("draft_session_meets_an_allowing_guard: the guard's job is the session's, through the host", { timeout: 30_000 }, async () => {
+    const b = await boot({ hooks: [{ event: "PreCommand", handler: "guard" }], grants: [observe("PreCommand")] });
+    const { session, a } = await started(b);
+    ok(await a.call("branch.list", { projectId: b.projectId }));
+    expect((await hookJobs(b)).find((j) => j.owner.id === session.id)).toMatchObject({ state: "succeeded", via: { plugin: expect.stringContaining(PLUGIN) } });
   });
 
   test("advisory_guard_with_on_timeout_allow_lets_the_crafted_command_through_with_the_notice", { timeout: 30_000 }, async () => {

@@ -424,7 +424,7 @@ export const QuarantineSummarySchema = Schema.Struct({
   reasons: Schema.Record(Schema.String, Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
 });
 export const quarantineSummaryMatches: Same<typeof QuarantineSummarySchema.Type, T.QuarantineSummary> = true;
-export const ReadOnlyReasonSchema = Schema.Literals(["LEASE_HELD", "LEASE_LOST", "CHAIN_FORK", "CONFLICT_COPY", "NEWER_FORMAT", "IMPORT_ERROR", "CATCHING_UP"]);
+export const ReadOnlyReasonSchema = Schema.Literals(["LEASE_HELD", "LEASE_LOST", "CHAIN_FORK", "CONFLICT_COPY", "NEWER_FORMAT", "OLD_LAYOUT", "IMPORT_ERROR", "CATCHING_UP"]);
 export const readOnlyReasonMatches: Same<typeof ReadOnlyReasonSchema.Type, T.ReadOnlyReason> = true;
 export const ReadOnlySchema = Schema.Struct({
   fix: Schema.String,

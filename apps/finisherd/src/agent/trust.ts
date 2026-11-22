@@ -42,7 +42,12 @@ export const NO_FILE = "none";
 /** The largest rules file read; a larger one is unreadable. */
 export const RULES_FILE_MAX = CONFIG_FILE_MAX;
 
-/** A rule as a file writes it (roles, settings, the project file). */
+/**
+ * A rule as a file writes it (roles, settings, the project file). Its `where` decodes strictly
+ * (`RuleWhere`): a file naming a removed condition (`unlicensedDownload`, 7G Task 13) is not
+ * rules (`invalidRules`; a trusted one stands as its layer's deny of everything), never a rule
+ * widened to every call it names.
+ */
 export const FileRule = Schema.Struct({
   id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
   effect: RuleEffect,

@@ -57,6 +57,7 @@ fn set(s: &mut Store, tx_id: &str, b: &str, name: Option<&str>, archived: Option
         archived,
         dry_run: false,
         args_hash: None,
+        expect_head: None,
     })
     .unwrap();
 }
@@ -157,21 +158,31 @@ fn decode(p: &Path) -> Segment {
 /// 0, a branch of a branch, edits on each, and main moving on.
 fn history(e: &Env) -> Store {
     let mut a = e.create("a");
+    let (a1, br1, br2, br3, br4) = (
+        tg(&a, "a1"),
+        tg(&a, "br1"),
+        tg(&a, "br2"),
+        tg(&a, "br3"),
+        tg(&a, "br4"),
+    );
     commit(&mut a, "t1", vec![asset("/m/a.mov")]);
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
-    assert_eq!(branch(&mut a, "b1", "feature", MAIN, None), "br1");
-    on(&mut a, "c1", "br1", vec![insert(1, "a1")]);
-    assert_eq!(branch(&mut a, "b2", "early", MAIN, Some(1)), "br2");
-    on(&mut a, "e1", "br2", vec![insert(5, "a1")]);
-    assert_eq!(branch(&mut a, "b3", "zero", MAIN, Some(0)), "br3");
-    on(&mut a, "z1", "br3", vec![asset("/m/z.mov")]);
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
+    assert_eq!(branch(&mut a, "b1", "feature", MAIN, None), br1.as_str());
+    on(&mut a, "c1", br1.as_str(), vec![insert(1, &a1)]);
+    assert_eq!(branch(&mut a, "b2", "early", MAIN, Some(1)), br2.as_str());
+    on(&mut a, "e1", br2.as_str(), vec![insert(5, &a1)]);
+    assert_eq!(branch(&mut a, "b3", "zero", MAIN, Some(0)), br3.as_str());
+    on(&mut a, "z1", br3.as_str(), vec![asset("/m/z.mov")]);
     e.flush(&mut a);
-    assert_eq!(branch(&mut a, "b4", "deep", "br1", None), "br4");
-    on(&mut a, "d1", "br4", vec![insert(2, "a1")]);
+    assert_eq!(
+        branch(&mut a, "b4", "deep", br1.as_str(), None),
+        br4.as_str()
+    );
+    on(&mut a, "d1", br4.as_str(), vec![insert(2, &a1)]);
     set(&mut a, "s1", "feature", Some("cut"), None);
     set(&mut a, "s2", "early", None, Some(true));
-    on(&mut a, "c2", "br1", vec![insert(3, "a1")]);
-    commit(&mut a, "t3", vec![insert(7, "a1")]);
+    on(&mut a, "c2", br1.as_str(), vec![insert(3, &a1)]);
+    commit(&mut a, "t3", vec![insert(7, &a1)]);
     e.flush(&mut a);
     a
 }
@@ -209,22 +220,29 @@ fn rebuild_restores_branches_and_index() {
 fn verify_checks_branch_fork_and_index() {
     let e = env();
     let a = history(&e);
+    let (br1, br4) = (tg(&a, "br1"), tg(&a, "br4"));
     let mut f = e.open("f");
     e.poll(&mut f);
     assert_verifies(&f.verify());
     let c = db(&f);
 
     // An index row that is not what the log says.
-    c.execute("UPDATE branches SET name = 'tampered' WHERE id = 'br4'", [])
-        .unwrap();
+    c.execute(
+        &format!("UPDATE branches SET name = 'tampered' WHERE id = '{br4}'"),
+        [],
+    )
+    .unwrap();
     let v = f.verify();
     fails_only(&v, "branch_index");
     assert_eq!(
         check(&v, "branch_index").details["index"][0]["branch"],
-        "br4"
+        br4.as_str()
     );
-    c.execute("UPDATE branches SET name = 'deep' WHERE id = 'br4'", [])
-        .unwrap();
+    c.execute(
+        &format!("UPDATE branches SET name = 'deep' WHERE id = '{br4}'"),
+        [],
+    )
+    .unwrap();
     assert_verifies(&f.verify());
 
     // A link row that is not what its record says, and an inert mark the log does not give.
@@ -254,14 +272,14 @@ fn verify_checks_branch_fork_and_index() {
     // A wrong first parent on a branch: the fork link.
     let (fork, hash): (i64, String) = c
         .query_row(
-            "SELECT fork_seq, fork_hash FROM branches WHERE id = 'br1'",
+            &format!("SELECT fork_seq, fork_hash FROM branches WHERE id = '{br1}'"),
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
     let bogus = format!("blake3:{}", "0".repeat(64));
     c.execute(
-        "UPDATE txs SET parent_hash = ?1 WHERE branch = 'br1' AND seq = ?2",
+        &format!("UPDATE txs SET parent_hash = ?1 WHERE branch = '{br1}' AND seq = ?2"),
         rusqlite::params![bogus, fork + 1],
     )
     .unwrap();
@@ -273,31 +291,34 @@ fn verify_checks_branch_fork_and_index() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|p| p["branch"] == "br1"
+            .any(|p| p["branch"] == br1.as_str()
                 && p["problem"] == "parent_hash is not the branch's forkHash"),
         "{problems:#}"
     );
     c.execute(
-        "UPDATE txs SET parent_hash = ?1 WHERE branch = 'br1' AND seq = ?2",
+        &format!("UPDATE txs SET parent_hash = ?1 WHERE branch = '{br1}' AND seq = ?2"),
         rusqlite::params![hash, fork + 1],
     )
     .unwrap();
     assert_verifies(&f.verify());
 
     // An index row without any state (re-review of 9b: such a branch cannot be read).
-    let saved = rows(&c, "SELECT seq FROM snapshots WHERE branch = 'br4'");
+    let saved = rows(
+        &c,
+        &format!("SELECT seq FROM snapshots WHERE branch = '{br4}'"),
+    );
     assert!(!saved.is_empty());
-    c.execute_batch(
-        "CREATE TEMP TABLE keep_txs AS SELECT * FROM txs WHERE branch = 'br4';
-         CREATE TEMP TABLE keep_snaps AS SELECT * FROM snapshots WHERE branch = 'br4';
-         DELETE FROM txs WHERE branch = 'br4'; DELETE FROM snapshots WHERE branch = 'br4';",
-    )
+    c.execute_batch(&format!(
+        "CREATE TEMP TABLE keep_txs AS SELECT * FROM txs WHERE branch = '{br4}';
+         CREATE TEMP TABLE keep_snaps AS SELECT * FROM snapshots WHERE branch = '{br4}';
+         DELETE FROM txs WHERE branch = '{br4}'; DELETE FROM snapshots WHERE branch = '{br4}';"
+    ))
     .unwrap();
     let v = f.verify();
     assert!(!check(&v, "branch_index").ok);
     assert_eq!(
         check(&v, "branch_index").details["stateless"][0]["branch"],
-        "br4"
+        br4.as_str()
     );
     c.execute_batch(
         "INSERT INTO txs SELECT * FROM keep_txs; INSERT INTO snapshots SELECT * FROM keep_snaps;",
@@ -306,28 +327,28 @@ fn verify_checks_branch_fork_and_index() {
     assert_verifies(&f.verify());
 
     // A branch segment that names a live branch record of another branch.
-    let seg = decode(&files(&e.dir, "br1")[0]);
-    let br4 = c
-        .query_row("SELECT record FROM branches WHERE id = 'br4'", [], |r| {
+    let seg = decode(&files(&e.dir, br1.as_str())[0]);
+    let rec4 = c
+        .query_row("SELECT record FROM branches WHERE id = ?1", [&br4], |r| {
             r.get::<_, String>(0)
         })
         .unwrap();
     let mut h = seg.header.clone();
-    h.branch_record = Some(br4.clone());
+    h.branch_record = Some(rec4);
     let lines: Vec<&[u8]> = seg.records.iter().map(Vec::as_slice).collect();
     let (bytes, hash) = segment::encode(&h, &lines);
     let name = SegmentName::new(h.epoch, h.first_seq, h.last_seq, hash12(&hash).unwrap()).unwrap();
-    let odd = dir_of(&e.dir, "br1").join(name.to_string());
+    let odd = dir_of(&e.dir, br1.as_str()).join(name.to_string());
     fs::write(&odd, bytes).unwrap();
     let v = f.verify();
     fails_only(&v, "branch_index");
     let bad = &check(&v, "branch_index").details["segments"][0];
-    assert_eq!(bad["branch"], "br1");
+    assert_eq!(bad["branch"], br1.as_str());
     assert!(
         bad["problem"]
             .as_str()
             .unwrap()
-            .contains("does not make branch br1"),
+            .contains(&format!("does not make branch {br1}")),
         "{bad}"
     );
     fs::remove_file(&odd).unwrap();
@@ -342,17 +363,18 @@ fn verify_checks_branch_fork_and_index() {
 fn compaction_packs_branch_segments() {
     let e = env();
     let mut a = e.create("a");
+    let (a1, br1) = (tg(&a, "a1"), tg(&a, "br1"));
     a.set_compaction_grace_for_test(Duration::from_secs(5));
     commit(&mut a, "t1", vec![asset("/m/a.mov")]);
-    assert_eq!(branch(&mut a, "b1", "feature", MAIN, None), "br1");
+    assert_eq!(branch(&mut a, "b1", "feature", MAIN, None), br1.as_str());
     e.flush(&mut a);
     for i in 0..3 {
-        on(&mut a, &format!("c{i}"), "br1", vec![insert(i, "a1")]);
+        on(&mut a, &format!("c{i}"), br1.as_str(), vec![insert(i, &a1)]);
         assert_eq!(e.flush(&mut a), 1);
     }
     let main_before = files(&e.dir, MAIN);
     assert_eq!(main_before.len(), 1);
-    let originals = files(&e.dir, "br1");
+    let originals = files(&e.dir, br1.as_str());
     assert_eq!(originals.len(), 3);
     let first = decode(&originals[0]);
     let mut f = e.open("f");
@@ -360,7 +382,7 @@ fn compaction_packs_branch_segments() {
 
     let r = a.compact(true).unwrap();
     assert_eq!(r.packs_written, 1, "{r:?}");
-    let pack: Vec<Segment> = files(&e.dir, "br1")
+    let pack: Vec<Segment> = files(&e.dir, br1.as_str())
         .iter()
         .map(|p| decode(p))
         .filter(|s| s.header.pack)
@@ -385,7 +407,7 @@ fn compaction_packs_branch_segments() {
     e.advance(6);
     let done = e.poll(&mut a).compact;
     assert_eq!(done.deleted, 3, "{done:?}");
-    assert_eq!(files(&e.dir, "br1").len(), 1);
+    assert_eq!(files(&e.dir, br1.as_str()).len(), 1);
     assert_eq!(files(&e.dir, MAIN), main_before, "the parent is untouched");
     e.poll(&mut f);
     let g = e.open("g");
@@ -393,7 +415,7 @@ fn compaction_packs_branch_segments() {
         assert_eq!(dump(s).0, dump(&a).0);
         assert_verifies(&s.verify());
     }
-    on(&mut a, "c9", "br1", vec![insert(9, "a1")]);
+    on(&mut a, "c9", br1.as_str(), vec![insert(9, &a1)]);
     e.flush(&mut a);
     e.poll(&mut f);
     assert_eq!(
@@ -410,14 +432,18 @@ fn compaction_packs_branch_segments() {
 fn verify_behind_the_folder_with_new_branches() {
     let e = env();
     let mut a = e.create("a");
+    let (a1, br1, br2) = (tg(&a, "a1"), tg(&a, "br1"), tg(&a, "br2"));
     commit(&mut a, "t1", vec![asset("/m/a.mov")]);
     e.flush(&mut a);
     let mut f = e.open("f");
     e.poll(&mut f);
-    assert_eq!(branch(&mut a, "b1", "feature", MAIN, None), "br1");
-    on(&mut a, "c1", "br1", vec![insert(1, "a1")]);
-    assert_eq!(branch(&mut a, "b2", "deep", "br1", None), "br2");
-    on(&mut a, "d1", "br2", vec![insert(2, "a1")]);
+    assert_eq!(branch(&mut a, "b1", "feature", MAIN, None), br1.as_str());
+    on(&mut a, "c1", br1.as_str(), vec![insert(1, &a1)]);
+    assert_eq!(
+        branch(&mut a, "b2", "deep", br1.as_str(), None),
+        br2.as_str()
+    );
+    on(&mut a, "d1", br2.as_str(), vec![insert(2, &a1)]);
     e.flush(&mut a);
     let v = f.verify();
     assert_verifies(&v);
@@ -428,7 +454,11 @@ fn verify_behind_the_folder_with_new_branches() {
         .iter()
         .map(|x| x["branch"].as_str().unwrap())
         .collect();
-    assert_eq!(dirs, BTreeSet::from(["br1", "br2"]), "{ahead:#}");
+    assert_eq!(
+        dirs,
+        BTreeSet::from([br1.as_str(), br2.as_str()]),
+        "{ahead:#}"
+    );
     e.poll(&mut f);
     assert_verifies(&f.verify());
     assert_eq!(dump(&f).0, dump(&a).0);

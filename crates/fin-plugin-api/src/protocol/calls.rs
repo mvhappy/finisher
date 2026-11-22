@@ -2,8 +2,8 @@
 //! spec §3.6). Each call's params decode with these types before the host checks rights and
 //! reach; a malformed call is `PLUGIN_PROTOCOL`. 8C's methods (`media.pcm`, `analysis.get`,
 //! `analysis.find`, `job.submit`) take their types from [`super::calls_analysis`]. Methods of
-//! later batches ([`RESERVED_METHODS`]) are not here: the host answers them
-//! `INVALID_REQUEST {method, availableFrom}`.
+//! later steps ([`RESERVED_METHODS`]) are not here: the host answers them
+//! `INVALID_REQUEST {method, feature, reason: featureMissing}` (arch D39).
 
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::calls_analysis::{AnalysisFind, AnalysisGet, JobSubmit, MediaPcm};
+use crate::features::FeatureId;
 
 /// The host methods: host API 1.1's and 8C's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -90,14 +91,16 @@ pub struct ProjectSnapshot {
 // A reply: decoded leniently (a field from a newer host is ignored).
 #[serde(rename_all = "camelCase")]
 pub struct ProjectSnapshotPage {
-    /// At most 756 KiB (`PAGE_BYTES`) before base64.
+    /// At most the context's `pageBytes` before base64 (768,000 from finisherd; never above
+    /// `PAGE_BYTES`).
     pub bytes_b64: String,
     pub page: u32,
     pub pages: u32,
     pub rev: u64,
 }
 
-/// `project.view`: the `fin view` text of the call's branch, capped at 756 KiB (`PAGE_BYTES`).
+/// `project.view`: the `fin view` text of the call's branch, cut by the host to fit one envelope
+/// line (786,432 JSON-encoded bytes on finisherd); not paged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectView {
@@ -143,7 +146,8 @@ pub struct HttpRequest {
     pub url: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub headers: Vec<Header>,
-    /// At most 756 KiB (`PAGE_BYTES`) before base64.
+    /// Before base64, at most the host's request-body cap (768,000 bytes on finisherd; a larger
+    /// body is `EGRESS_TOO_LARGE`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body_b64: Option<String>,
 }
@@ -180,7 +184,7 @@ pub struct NetFetchReply {
 pub struct NetRead {
     pub handle: String,
     pub offset: u64,
-    /// At most 756 KiB (`PAGE_BYTES`).
+    /// At most the context's `pageBytes` (768,000 from finisherd; never above `PAGE_BYTES`).
     pub length: u32,
 }
 
@@ -211,21 +215,18 @@ pub struct Log {
     pub msg: String,
 }
 
-/// Methods of later host APIs, each with the batch that brings it: the host answers them
-/// `INVALID_REQUEST {method, availableFrom}` (sp8b Task 7; `secret.grant` is 8B Decision 10's;
-/// `media.frames` waits for the first frame analyzer, 8C Decision 17).
-pub const RESERVED_METHODS: &[(&str, &str)] = &[
-    ("media.frames", "8D"),
-    ("media.file", "8H"),
-    ("secret.grant", "8G"),
-];
+/// Methods of later steps, typed by none of [`HostMethod`]: the host answers them
+/// `INVALID_REQUEST {method, feature: "call:<method>", reason: featureMissing}` (arch D39, #300;
+/// `secret.grant` is 8B Decision 10's, `media.file` 8H's, `media.frames` waits for the first
+/// frame analyzer, 8C Decision 17). Each arrives under its `call:` id, added to
+/// [`crate::features::HOST_FEATURES`] in the commit that serves it.
+pub const RESERVED_METHODS: &[&str] = &["media.frames", "media.file", "secret.grant"];
 
-/// The batch a reserved method arrives in, if `method` is one.
-pub fn reserved_method(method: &str) -> Option<&'static str> {
+/// The feature id a reserved method arrives under, if `method` is one.
+pub fn reserved_method(method: &str) -> Option<FeatureId> {
     RESERVED_METHODS
-        .iter()
-        .find(|(m, _)| *m == method)
-        .map(|(_, b)| *b)
+        .contains(&method)
+        .then(|| FeatureId::call(method))
 }
 
 fn roundtrip<T: Serialize + DeserializeOwned>(params: &Value) -> Result<Value, String> {
@@ -276,9 +277,12 @@ mod tests {
 
     #[test]
     fn reserved_methods_are_not_host_methods() {
-        for (m, batch) in RESERVED_METHODS {
+        for m in RESERVED_METHODS {
             assert!(HostMethod::from_name(m).is_none(), "{m}");
-            assert_eq!(reserved_method(m), Some(*batch));
+            assert_eq!(
+                reserved_method(m).map(|f| f.to_string()),
+                Some(format!("call:{m}"))
+            );
         }
         assert_eq!(reserved_method("log"), None);
     }

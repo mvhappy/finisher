@@ -17,8 +17,8 @@ use fin_core::CoreError;
 use fin_core::events::payloads::CommitRecord;
 use fin_journal::Journal;
 use fin_store::{
-    BranchCreate, BranchSet, CheckpointReq, CherryPickReq, DropReq, HistoryReq, MergeReq,
-    RecoverReq, RevertReq, Store,
+    BranchCreate, BranchSet, CheckpointReq, CherryPickReq, DropManyReq, DropReq, HistoryReq,
+    MergeReq, RecoverReq, RevertReq, Store,
 };
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
@@ -186,6 +186,17 @@ pub(crate) fn run(store: &Shared, call: Call) -> Result<Reply> {
                     s.drop(r)
                 })
             }
+            Call::DropMany {
+                req_json,
+                meta_json,
+            } => {
+                let r = parse::<DropManyReq>("drop group", &req_json)?;
+                // The group's first record, `<id>-1`, on every path (as a merge's).
+                let q = req(j, &format!("{}-1", r.tx_id), &r.author, Some(&r.into));
+                commit_log::history(s, j, CommitRecord::Drop, meta_json.as_deref(), q, |s| {
+                    s.drop_many(r)
+                })
+            }
             _ => unreachable!("not a history call"),
         }
         .map_err(reject)?;
@@ -315,6 +326,17 @@ impl Engine {
     #[napi(catch_unwind)]
     pub fn drop(&self, req_json: String, meta_json: Option<String>) -> AsyncTask<StoreTask> {
         self.task(Call::Drop {
+            req_json,
+            meta_json,
+        })
+    }
+
+    /// Drops (and undrops) more origins than one `drop` record names, in one transaction
+    /// (`DropManyReq` JSON, #375); resolves to the `DropManyReport` JSON. finisherd's review
+    /// workflow only: no RPC calls it.
+    #[napi(catch_unwind)]
+    pub fn drop_many(&self, req_json: String, meta_json: Option<String>) -> AsyncTask<StoreTask> {
+        self.task(Call::DropMany {
             req_json,
             meta_json,
         })

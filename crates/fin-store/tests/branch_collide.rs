@@ -7,6 +7,12 @@
 //! Real-lease scenarios as `tests/cascade.rs`: A (epoch 1) writes, pauses, B takes over
 //! (epoch 2); A's late files reach the follower F before B's. Test-lease scenarios as
 //! `tests/branch_follow.rs`.
+//!
+//! Since spec 4 §4.9.1 every device tags its ids, so two servers mint the same id only when
+//! they share a tag: a tag collision or a cloned server id, which the collision machinery is
+//! kept for. Every server that mints here is a clone of the first (its `server-id` copied
+//! before it first opens, without `server-id.origin`, so it is kept; its first claim adopts
+//! the first server's): one tag, the same ids. Followers are other devices.
 
 mod integration_support;
 
@@ -168,6 +174,20 @@ fn rebuild_matches(e: &Env, f: &mut Store) {
 
 // ---- real lease ----------------------------------------------------------------------------
 
+/// Gives server `to` the server id of `from` before `to` first opens (module docs).
+fn clone_id(e: &Env, from: &str, to: &str) {
+    fs::create_dir_all(e.data(to)).unwrap();
+    fs::copy(e.data(from).join("server-id"), e.data(to).join("server-id")).unwrap();
+}
+
+/// `e.open(name)` as a clone of `a` (module docs).
+fn open_clone(e: &Env, a: &Store, name: &str) -> Store {
+    clone_id(e, "a", name);
+    let s = e.open(name);
+    assert_eq!((s.server_id(), tag(&s)), (a.server_id(), tag(a)));
+    s
+}
+
 fn freeze(s: &Store) {
     s.lease().expect("holding").fail_heartbeats(u32::MAX);
 }
@@ -212,12 +232,27 @@ fn split(
     late: impl FnOnce(&mut Store),
     won: impl FnOnce(&mut Store),
 ) -> Split {
+    split_with(e, true, before, late, won)
+}
+
+/// [`split`]; B is A's clone (one tag) only with `clone`.
+fn split_with(
+    e: &Env,
+    clone: bool,
+    before: impl FnOnce(&mut Store),
+    late: impl FnOnce(&mut Store),
+    won: impl FnOnce(&mut Store),
+) -> Split {
     let mut a = e.create("a");
     commit(&mut a, "t0", vec![asset("/m/0.mov")]);
     before(&mut a);
     e.flush(&mut a);
     let mut f = e.open("f");
-    let mut b = e.open("b");
+    let mut b = if clone {
+        open_clone(e, &a, "b")
+    } else {
+        e.open("b")
+    };
     freeze(&a);
     poll_until_held(e, &mut b, 80);
     assert_eq!(held_epoch(&b), Some(2));
@@ -319,12 +354,14 @@ fn late_same_id_seen_first_converges() {
         &e,
         |_| {},
         |a| {
-            assert_eq!(branch(a, "xb", "x-side", MAIN), "br1");
-            on(a, "x1", "br1", vec![insert(0, "a1")]);
+            let (br1, a1) = (tg(a, "br1"), tg(a, "a1"));
+            assert_eq!(branch(a, "xb", "x-side", MAIN), br1);
+            on(a, "x1", &br1, vec![insert(0, &a1)]);
         },
-        |b| assert_eq!(branch(b, "yb", "y-side", MAIN), "br1"),
+        |b| assert_eq!(branch(b, "yb", "y-side", MAIN), tg(b, "br1")),
     );
-    assert_eq!(f.head("br1"), 2, "F applied A's late line");
+    let (br1, a1) = (tg(&b, "br1"), tg(&b, "a1"));
+    assert_eq!(f.head(&br1), 2, "F applied A's late line");
     e.poll(&mut f);
     e.poll(&mut b);
     assert_eq!(states(&f), states(&b));
@@ -333,7 +370,7 @@ fn late_same_id_seen_first_converges() {
     assert_eq!(aside(&f), aside(&b));
     assert_eq!(f.read_only(), Some(ReadOnlyReason::LeaseHeld));
     // B edits its br1; F follows.
-    on(&mut b, "y1", "br1", vec![insert(3, "a1")]);
+    on(&mut b, "y1", &br1, vec![insert(3, &a1)]);
     e.flush(&mut b);
     e.poll(&mut f);
     assert_eq!(states(&f), states(&b));
@@ -349,15 +386,52 @@ fn reused_id_converges_in_every_arrival_order() {
         &e,
         |_| {},
         |a| {
-            branch(a, "xb", "x-side", MAIN);
-            on(a, "x1", "br1", vec![insert(0, "a1")]);
+            let (br1, a1) = (tg(a, "br1"), tg(a, "a1"));
+            assert_eq!(branch(a, "xb", "x-side", MAIN), br1);
+            on(a, "x1", &br1, vec![insert(0, &a1)]);
         },
         |b| {
-            branch(b, "yb", "y-side", MAIN);
-            on(b, "y1", "br1", vec![insert(5, "a1")]);
+            let (br1, a1) = (tg(b, "br1"), tg(b, "a1"));
+            assert_eq!(branch(b, "yb", "y-side", MAIN), br1);
+            on(b, "y1", &br1, vec![insert(5, &a1)]);
         },
     );
     all_orders_converge(&e, 5, 2);
+}
+
+/// The new normal (spec 4 §4.9.1) beside [`reused_id_converges_in_every_arrival_order`]: two
+/// devices (B not a clone) mint two ids, so nothing collides. A's late branch is set aside
+/// only because its `branch` record lost on `main` (`SUPERSEDED`); B's is untouched.
+#[test]
+fn late_branches_of_two_devices_never_collide() {
+    let e = env();
+    let Split { mut b, mut f } = split_with(
+        &e,
+        false,
+        |_| {},
+        |a| {
+            let (br1, a1) = (tg(a, "br1"), tg(a, "a1"));
+            assert_eq!(branch(a, "xb", "x-side", MAIN), br1);
+            on(a, "x1", &br1, vec![insert(0, &a1)]);
+        },
+        |b| assert_eq!(branch(b, "yb", "y-side", MAIN), tg(b, "br1")),
+    );
+    e.poll(&mut f);
+    e.poll(&mut b);
+    let ids: Vec<String> = names(&f).into_iter().map(|n| n.0).collect();
+    assert_eq!(ids, [MAIN.to_string(), tg(&b, "br1")]);
+    assert_eq!(states(&f), states(&b));
+    let r = reasons(&f);
+    assert!(!r.iter().any(|q| q.1 == "ID_COLLISION"), "{r:?}");
+    assert_eq!(
+        r,
+        [
+            ("x1".to_string(), "SUPERSEDED".to_string()),
+            ("xb".to_string(), "SUPERSEDED".to_string())
+        ]
+    );
+    assert!(ignored(&f).is_empty());
+    assert_verifies(&f);
 }
 
 /// Review E1 (B1): the same id on different parents. A's late `br2` is made on `br1`, on a
@@ -369,16 +443,19 @@ fn same_id_on_different_parents_converges_in_every_order() {
     let e = env();
     let Split { mut b, mut f } = split(
         &e,
-        |a| assert_eq!(branch(a, "xs", "side", MAIN), "br1"),
+        |a| assert_eq!(branch(a, "xs", "side", MAIN), tg(a, "br1")),
         |a| {
-            assert_eq!(branch(a, "xb", "x-deep", "br1"), "br2");
-            on(a, "x2", "br2", vec![insert(0, "a1")]);
+            let (br1, br2, a1) = (tg(a, "br1"), tg(a, "br2"), tg(a, "a1"));
+            assert_eq!(branch(a, "xb", "x-deep", &br1), br2);
+            on(a, "x2", &br2, vec![insert(0, &a1)]);
         },
         |b| {
-            assert_eq!(branch(b, "yb", "y-two", MAIN), "br2");
-            on(b, "y2", "br2", vec![insert(4, "a1")]);
+            let (br2, a1) = (tg(b, "br2"), tg(b, "a1"));
+            assert_eq!(branch(b, "yb", "y-two", MAIN), br2);
+            on(b, "y2", &br2, vec![insert(4, &a1)]);
         },
     );
+    let (br1, br2, a1) = (tg(&b, "br1"), tg(&b, "br2"), tg(&b, "a1"));
     assert_eq!(
         f.branches(true).unwrap()[2].name,
         "x-deep",
@@ -389,7 +466,7 @@ fn same_id_on_different_parents_converges_in_every_order() {
     assert_eq!(states(&f), states(&b));
     assert_eq!(
         names(&f)[2],
-        ("br2".into(), "y-two".into(), Some(MAIN.into()))
+        (br2.clone(), "y-two".into(), Some(MAIN.into()))
     );
     assert_eq!(
         reasons(&f),
@@ -400,11 +477,11 @@ fn same_id_on_different_parents_converges_in_every_order() {
     assert_eq!(ignored(&b), ["xb"]);
     assert!(warns(&f, "BRANCH_RECORDS_IGNORED"));
     assert!(
-        f.head("br1") == 2 && b.head("br1") == 2,
+        f.head(&br1) == 2 && b.head(&br1) == 2,
         "br1 holds the inert record"
     );
     // br1 keeps following.
-    on(&mut b, "s1", "br1", vec![insert(9, "a1")]);
+    on(&mut b, "s1", &br1, vec![insert(9, &a1)]);
     e.flush(&mut b);
     e.poll(&mut f);
     assert_eq!(states(&f), states(&b));
@@ -432,12 +509,13 @@ fn new_files(dir: &Path, had: &BTreeSet<PathBuf>) -> Vec<PathBuf> {
 fn winner_record_later_superseded_gives_the_id_back() {
     let e = env();
     let mut a = e.create("a");
+    let [a1, br1, br2] = ["a1", "br1", "br2"].map(|i| tg(&a, i));
     commit(&mut a, "t0", vec![asset("/m/0.mov")]);
-    assert_eq!(branch(&mut a, "xs", "side", MAIN), "br1");
+    assert_eq!(branch(&mut a, "xs", "side", MAIN), br1);
     e.flush(&mut a);
     let mut f = e.open("f");
-    let mut b = e.open("b");
-    let mut c = e.open("c");
+    let mut b = open_clone(&e, &a, "b");
+    let mut c = open_clone(&e, &a, "c");
     freeze(&a);
     poll_until_held(&e, &mut b, 80);
     assert_eq!(held_epoch(&b), Some(2));
@@ -447,18 +525,18 @@ fn winner_record_later_superseded_gives_the_id_back() {
 
     a.set_test_lease(1, true);
     let had: BTreeSet<PathBuf> = all_segments(&e.dir).into_iter().collect();
-    assert_eq!(branch(&mut a, "xb", "x-two", MAIN), "br2");
-    on(&mut a, "x2", "br2", vec![insert(0, "a1")]);
+    assert_eq!(branch(&mut a, "xb", "x-two", MAIN), br2);
+    on(&mut a, "x2", &br2, vec![insert(0, &a1)]);
     e.flush(&mut a);
     let late_a = new_files(&e.dir, &had);
     drop(a);
     e.poll(&mut f);
-    assert_eq!(f.head("br2"), 3, "F applied A's br2");
+    assert_eq!(f.head(&br2), 3, "F applied A's br2");
     for p in &late_a {
         fin_store::scan::hide_for_test(p);
     }
-    assert_eq!(branch(&mut b, "yb", "y-two", "br1"), "br2");
-    on(&mut b, "y2", "br2", vec![insert(4, "a1")]);
+    assert_eq!(branch(&mut b, "yb", "y-two", &br1), br2);
+    on(&mut b, "y2", &br2, vec![insert(4, &a1)]);
     for p in &late_a {
         fin_store::scan::unhide_for_test(p);
     }
@@ -482,11 +560,11 @@ fn winner_record_later_superseded_gives_the_id_back() {
         reasons(&f),
         [("x2".to_string(), "ID_COLLISION".to_string())]
     );
-    let held = f.generation_token("br2");
+    let held = f.generation_token(&br2);
     for p in &late_b {
         fin_store::scan::hide_for_test(p);
     }
-    on(&mut c, "c1", "br1", vec![insert(9, "a1")]);
+    on(&mut c, "c1", &br1, vec![insert(9, &a1)]);
     e.flush(&mut c);
     for p in &late_b {
         fin_store::scan::unhide_for_test(p);
@@ -514,16 +592,16 @@ fn winner_record_later_superseded_gives_the_id_back() {
         .warnings
         .into_iter()
         .map(|w| w.message)
-        .filter(|m| m.contains("\"br2\""))
+        .filter(|m| m.contains(&format!("\"{br2}\"")))
         .collect();
     assert!(!about.is_empty(), "the cascade of B's br2 is reported");
     assert!(
         about
             .iter()
-            .all(|m| m.starts_with("an earlier branch \"br2\"")),
+            .all(|m| m.starts_with(&format!("an earlier branch \"{br2}\""))),
         "{about:?}"
     );
-    assert!(f.generation_token("br2").n > held.n);
+    assert!(f.generation_token(&br2).n > held.n);
     assert_verifies(&f);
     assert_verifies(&c);
     assert_verifies(&g);
@@ -539,12 +617,13 @@ fn winner_record_later_superseded_gives_the_id_back() {
 fn restored_branch_brings_back_its_child() {
     let e = env();
     let mut a = e.create("a");
+    let [a1, br1, br2, br3] = ["a1", "br1", "br2", "br3"].map(|i| tg(&a, i));
     commit(&mut a, "t0", vec![asset("/m/0.mov")]);
-    assert_eq!(branch(&mut a, "xs", "side", MAIN), "br1");
+    assert_eq!(branch(&mut a, "xs", "side", MAIN), br1);
     e.flush(&mut a);
     let mut f = e.open("f");
-    let mut b = e.open("b");
-    let mut c = e.open("c");
+    let mut b = open_clone(&e, &a, "b");
+    let mut c = open_clone(&e, &a, "c");
     freeze(&a);
     poll_until_held(&e, &mut b, 80);
     e.advance(10);
@@ -552,20 +631,20 @@ fn restored_branch_brings_back_its_child() {
     e.poll(&mut c);
     a.set_test_lease(1, true);
     let had: BTreeSet<PathBuf> = all_segments(&e.dir).into_iter().collect();
-    assert_eq!(branch(&mut a, "xb", "x-two", MAIN), "br2");
-    on(&mut a, "x2", "br2", vec![insert(0, "a1")]);
-    assert_eq!(branch(&mut a, "xg", "x-grand", "br2"), "br3");
-    on(&mut a, "g3", "br3", vec![insert(2, "a1")]);
+    assert_eq!(branch(&mut a, "xb", "x-two", MAIN), br2);
+    on(&mut a, "x2", &br2, vec![insert(0, &a1)]);
+    assert_eq!(branch(&mut a, "xg", "x-grand", &br2), br3);
+    on(&mut a, "g3", &br3, vec![insert(2, &a1)]);
     e.flush(&mut a);
     let late_a = new_files(&e.dir, &had);
     drop(a);
     e.poll(&mut f);
-    assert_eq!(f.head("br3"), 4);
+    assert_eq!(f.head(&br3), 4);
     for p in &late_a {
         fin_store::scan::hide_for_test(p);
     }
-    assert_eq!(branch(&mut b, "yb", "y-two", "br1"), "br2");
-    on(&mut b, "y2", "br2", vec![insert(4, "a1")]);
+    assert_eq!(branch(&mut b, "yb", "y-two", &br1), br2);
+    on(&mut b, "y2", &br2, vec![insert(4, &a1)]);
     for p in &late_a {
         fin_store::scan::unhide_for_test(p);
     }
@@ -587,7 +666,7 @@ fn restored_branch_brings_back_its_child() {
     for p in &late_b {
         fin_store::scan::hide_for_test(p);
     }
-    on(&mut c, "c1", "br1", vec![insert(9, "a1")]);
+    on(&mut c, "c1", &br1, vec![insert(9, &a1)]);
     e.flush(&mut c);
     for p in &late_b {
         fin_store::scan::unhide_for_test(p);
@@ -605,9 +684,9 @@ fn restored_branch_brings_back_its_child() {
     }
     assert_eq!(
         names(&f)[3],
-        ("br3".into(), "x-grand".into(), Some("br2".into()))
+        (br3.clone(), "x-grand".into(), Some(br2.clone()))
     );
-    assert_eq!(f.head("br3"), 4, "with g3");
+    assert_eq!(f.head(&br3), 4, "with g3");
     drop(g);
     rebuild_matches(&e, &mut f);
 }
@@ -654,6 +733,17 @@ fn server(t: &T, a: &Store, name: &str) -> Store {
     s
 }
 
+/// [`server`] as a clone of server `of` (module docs).
+fn twin(t: &T, a: &Store, name: &str, of: &str) -> Store {
+    let data = t.root.join(format!("server-{name}"));
+    fs::create_dir_all(&data).unwrap();
+    let id = t.root.join(format!("server-{of}")).join("server-id");
+    fs::copy(&id, data.join("server-id")).unwrap();
+    let s = server(t, a, name);
+    assert_eq!(s.server_id(), fs::read_to_string(&id).unwrap().trim());
+    s
+}
+
 fn export(s: &mut Store) -> u32 {
     let at = Instant::now();
     s.tick_report(at).unwrap();
@@ -679,20 +769,21 @@ fn reacquired_holder_keeps_its_branch_on_followers() {
     let t = tenv();
     let a = tcreate(&t);
     let mut x = server(&t, &a, "x");
-    let mut y = server(&t, &a, "y");
+    let [a1, br1] = ["a1", "br1"].map(|i| tg(&x, i));
+    let mut y = twin(&t, &a, "y", "x");
     let mut f = server(&t, &a, "f");
     x.set_test_lease(1, true);
     on(&mut x, "r1", MAIN, vec![asset("/m/a.mov")]);
     export(&mut x);
     y.import().unwrap();
     y.set_test_lease(2, true);
-    assert_eq!(branch(&mut y, "yb", "y-side", MAIN), "br1");
-    on(&mut y, "y2", "y-side", vec![insert(0, "a1")]);
-    assert_eq!(branch(&mut x, "xb", "x-side", MAIN), "br1");
-    on(&mut x, "x2", "x-side", vec![insert(5, "a1")]);
+    assert_eq!(branch(&mut y, "yb", "y-side", MAIN), br1);
+    on(&mut y, "y2", "y-side", vec![insert(0, &a1)]);
+    assert_eq!(branch(&mut x, "xb", "x-side", MAIN), br1);
+    on(&mut x, "x2", "x-side", vec![insert(5, &a1)]);
     export(&mut x);
     y.set_test_lease(3, true);
-    on(&mut y, "y3", MAIN, vec![insert(7, "a1")]);
+    on(&mut y, "y3", MAIN, vec![insert(7, &a1)]);
     y.import().unwrap();
     assert_eq!(export(&mut y), 2);
     let r = f.import().unwrap();
@@ -705,7 +796,7 @@ fn reacquired_holder_keeps_its_branch_on_followers() {
             ("xb".to_string(), "STALE_EPOCH".to_string())
         ]
     );
-    on(&mut y, "y4", "y-side", vec![insert(9, "a1")]);
+    on(&mut y, "y4", "y-side", vec![insert(9, &a1)]);
     export(&mut y);
     f.import().unwrap();
     assert_eq!(states(&f), states(&y));
@@ -713,7 +804,7 @@ fn reacquired_holder_keeps_its_branch_on_followers() {
     // Compaction packs Y's br1 (relabelled at its highest epoch): the pack names yb.
     y.set_compaction_grace_for_test(Duration::from_secs(1));
     let yb = row_hash(&y, "yb");
-    let br1 = t.dir.join(".finisher").join("segments").join("br1");
+    let br1 = t.dir.join(".finisher").join("segments").join(&br1);
     let packs = |dir: &Path| -> Vec<fin_store::segment::Segment> {
         fs::read_dir(dir)
             .unwrap()
@@ -747,29 +838,30 @@ fn compaction_never_packs_across_branch_records() {
     let t = tenv();
     let a = tcreate(&t);
     let mut x = server(&t, &a, "x");
-    let mut y = server(&t, &a, "y");
+    let [a1, br1] = ["a1", "br1"].map(|i| tg(&x, i));
+    let mut y = twin(&t, &a, "y", "x");
     let mut f = server(&t, &a, "f");
     x.set_test_lease(1, true);
     on(&mut x, "r1", MAIN, vec![asset("/m/a.mov")]);
     export(&mut x);
     y.import().unwrap();
-    assert_eq!(branch(&mut x, "xb", "x-side", MAIN), "br1");
+    assert_eq!(branch(&mut x, "xb", "x-side", MAIN), br1);
     export(&mut x);
     for i in 0..2 {
-        on(&mut x, &format!("x{i}"), "br1", vec![insert(i, "a1")]);
+        on(&mut x, &format!("x{i}"), &br1, vec![insert(i, &a1)]);
         export(&mut x);
     }
     y.set_test_lease(2, true);
-    assert_eq!(branch(&mut y, "yb", "y-side", MAIN), "br1");
+    assert_eq!(branch(&mut y, "yb", "y-side", MAIN), br1);
     export(&mut y);
     for i in 0..2 {
-        on(&mut y, &format!("y{i}"), "br1", vec![insert(5 + i, "a1")]);
+        on(&mut y, &format!("y{i}"), &br1, vec![insert(5 + i, &a1)]);
         export(&mut y);
     }
     y.import().unwrap();
     f.import().unwrap();
     assert_eq!(states(&f), states(&y));
-    let br1 = t.dir.join(".finisher").join("segments").join("br1");
+    let br1 = t.dir.join(".finisher").join("segments").join(&br1);
     let named = |rec: &str| -> Vec<PathBuf> {
         let mut v: Vec<PathBuf> = fs::read_dir(&br1)
             .unwrap()
@@ -832,25 +924,26 @@ fn same_id_on_different_parents_test_lease() {
     let t = tenv();
     let a = tcreate(&t);
     let mut x = server(&t, &a, "x");
-    let mut y = server(&t, &a, "y");
+    let [a1, br1, br2] = ["a1", "br1", "br2"].map(|i| tg(&x, i));
+    let mut y = twin(&t, &a, "y", "x");
     let mut f1 = server(&t, &a, "f1");
     let mut f2 = server(&t, &a, "f2");
     x.set_test_lease(1, true);
     on(&mut x, "r1", MAIN, vec![asset("/m/a.mov")]);
-    assert_eq!(branch(&mut x, "xb1", "side", MAIN), "br1");
+    assert_eq!(branch(&mut x, "xb1", "side", MAIN), br1);
     export(&mut x);
     for s in [&mut y, &mut f1, &mut f2] {
         s.import().unwrap();
     }
     y.set_test_lease(2, true);
-    assert_eq!(branch(&mut x, "xb2", "x-deep", "br1"), "br2");
-    assert_eq!(branch(&mut y, "yb2", "y-two", MAIN), "br2");
+    assert_eq!(branch(&mut x, "xb2", "x-deep", &br1), br2);
+    assert_eq!(branch(&mut y, "yb2", "y-two", MAIN), br2);
     export(&mut x);
     f2.import().unwrap();
     assert_eq!(f2.branches(true).unwrap()[2].name, "x-deep");
     y.import().unwrap();
     export(&mut y);
-    on(&mut y, "y3", MAIN, vec![insert(0, "a1")]);
+    on(&mut y, "y3", MAIN, vec![insert(0, &a1)]);
     export(&mut y);
     let r = f2.import().unwrap();
     assert_eq!(r.error, None);
@@ -872,6 +965,7 @@ fn rebuild_seeds_below_the_first_branch_record() {
     let t = tenv();
     let a = tcreate(&t);
     let mut x = server(&t, &a, "x");
+    let [a1] = ["a1"].map(|i| tg(&x, i));
     let mut f = server(&t, &a, "f");
     x.set_test_lease(1, true);
     x.set_compaction_grace_for_test(Duration::from_secs(1));
@@ -889,14 +983,14 @@ fn rebuild_seeds_below_the_first_branch_record() {
     };
     on(&mut x, "r1", MAIN, vec![asset("/m/a.mov")]);
     export(&mut x);
-    on(&mut x, "r2", MAIN, vec![insert(0, "a1")]);
+    on(&mut x, "r2", MAIN, vec![insert(0, &a1)]);
     export(&mut x);
     x.compact(true).unwrap();
     assert_eq!(snaps(&t).len(), 1, "a snapshot at seq 2");
     branch(&mut x, "xb", "side", MAIN);
     export(&mut x);
     for i in 4..=5 {
-        on(&mut x, &format!("r{i}"), MAIN, vec![insert(i, "a1")]);
+        on(&mut x, &format!("r{i}"), MAIN, vec![insert(i, &a1)]);
         export(&mut x);
     }
     // The first compaction's grace period passes, then the next plans seqs 3–5.
@@ -1020,36 +1114,37 @@ fn three_way_collision_marks_name_the_final_holder() {
     let t = tenv();
     let a = tcreate(&t);
     let mut x = server(&t, &a, "x");
-    let mut y = server(&t, &a, "y");
-    let mut z = server(&t, &a, "z");
+    let [a1, br1, br2, br3] = ["a1", "br1", "br2", "br3"].map(|i| tg(&x, i));
+    let mut y = twin(&t, &a, "y", "x");
+    let mut z = twin(&t, &a, "z", "x");
     let mut f = server(&t, &a, "f");
     x.set_test_lease(1, true);
     on(&mut x, "r1", MAIN, vec![asset("/m/a.mov")]);
-    assert_eq!(branch(&mut x, "b1", "one", MAIN), "br1");
-    assert_eq!(branch(&mut x, "b2", "two", MAIN), "br2");
+    assert_eq!(branch(&mut x, "b1", "one", MAIN), br1);
+    assert_eq!(branch(&mut x, "b2", "two", MAIN), br2);
     export(&mut x);
     for s in [&mut y, &mut z, &mut f] {
         s.import().unwrap();
     }
     y.set_test_lease(2, true);
     z.set_test_lease(3, true);
-    assert_eq!(branch(&mut z, "zb", "zed", "br2"), "br3");
-    on(&mut z, "z4", "br3", vec![insert(1, "a1")]);
+    assert_eq!(branch(&mut z, "zb", "zed", &br2), br3);
+    on(&mut z, "z4", &br3, vec![insert(1, &a1)]);
     export(&mut z);
     f.import().unwrap();
-    assert_eq!(branch(&mut x, "xb", "ex", MAIN), "br3");
-    on(&mut x, "x4", "br3", vec![insert(2, "a1")]);
+    assert_eq!(branch(&mut x, "xb", "ex", MAIN), br3);
+    on(&mut x, "x4", &br3, vec![insert(2, &a1)]);
     export(&mut x);
     f.import().unwrap();
-    assert_eq!(branch(&mut y, "yb", "why", "br1"), "br3");
-    on(&mut y, "y4", "br3", vec![insert(3, "a1")]);
+    assert_eq!(branch(&mut y, "yb", "why", &br1), br3);
+    on(&mut y, "y4", &br3, vec![insert(3, &a1)]);
     export(&mut y);
     f.import().unwrap();
     let mut g = server(&t, &a, "g");
     g.import().unwrap();
     let zb = row_hash(&g, "zb");
     let holder = format!(
-        "ID_COLLISION: branch br3 is held by branch record {}",
+        "ID_COLLISION: branch {br3} is held by branch record {}",
         &zb[7..19]
     );
     for s in [&f, &g] {
@@ -1078,28 +1173,30 @@ fn branch_set_after_a_lost_collision_is_inert() {
     let t = tenv();
     let a = tcreate(&t);
     let mut x = server(&t, &a, "x");
-    let mut y = server(&t, &a, "y");
+    let [br1, br2] = ["br1", "br2"].map(|i| tg(&x, i));
+    let mut y = twin(&t, &a, "y", "x");
     let mut f = server(&t, &a, "f");
     x.set_test_lease(1, true);
     on(&mut x, "r1", MAIN, vec![asset("/m/a.mov")]);
-    assert_eq!(branch(&mut x, "b1", "one", MAIN), "br1");
+    assert_eq!(branch(&mut x, "b1", "one", MAIN), br1);
     export(&mut x);
     for s in [&mut y, &mut f] {
         s.import().unwrap();
     }
     y.set_test_lease(2, true);
-    assert_eq!(branch(&mut y, "yb", "why", "br1"), "br2");
+    assert_eq!(branch(&mut y, "yb", "why", &br1), br2);
     export(&mut y);
     f.import().unwrap();
-    assert_eq!(branch(&mut x, "xb", "ex", MAIN), "br2");
+    assert_eq!(branch(&mut x, "xb", "ex", MAIN), br2);
     x.set_branch(fin_store::BranchSet {
         tx_id: "xs".into(),
         author: "test".into(),
-        branch: "br2".into(),
+        branch: br2.clone(),
         name: Some("ex-renamed".into()),
         archived: Some(true),
         dry_run: false,
         args_hash: None,
+        expect_head: None,
     })
     .unwrap();
     export(&mut x);
@@ -1107,10 +1204,7 @@ fn branch_set_after_a_lost_collision_is_inert() {
     let mut g = server(&t, &a, "g");
     g.import().unwrap();
     for s in [&f, &g] {
-        assert_eq!(
-            names(s)[2],
-            ("br2".into(), "why".into(), Some("br1".into()))
-        );
+        assert_eq!(names(s)[2], (br2.clone(), "why".into(), Some(br1.clone())));
         assert_eq!(ignored(s), ["xb", "xs"], "{:?}", links(s));
         assert!(warns(s, "BRANCH_RECORDS_IGNORED"));
         assert_verifies(s);

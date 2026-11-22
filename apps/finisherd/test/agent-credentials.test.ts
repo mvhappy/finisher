@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { MODE_SCOPES, NEVER_SESSION_SCOPES, nextBranchName, SESSION_IDLE_S } from "../src/agent/credentials.ts";
 import { actorFor } from "../src/diagnostics.ts";
 import { AgentServer, code, open, readCredential } from "./support/agent-server.ts";
-import { addAsset, commit, connectProved, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, connectProved, insert, minted, ok, tx } from "./support/ndjson-client.ts";
 import type { NdjsonClient } from "./support/ndjson-client.ts";
 
 const DAY = 86_400_000;
@@ -52,9 +52,12 @@ describe("MODE_SCOPES (units)", () => {
   });
 });
 
+/** The asset the test project got, as minted (ids carry the device tag). */
+let asset = "";
+
 async function project(local: NdjsonClient, name = "P"): Promise<string> {
   const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, name), name, rate: "30" })).projectId;
-  ok(await commit(local, projectId, tx("01aaaaaaaaaaaaaaaaaaaaaaa0", 0, [addAsset()])));
+  asset = minted(await commit(local, projectId, tx("01aaaaaaaaaaaaaaaaaaaaaaa0", 0, [addAsset()])));
   return projectId;
 }
 
@@ -95,6 +98,20 @@ describe("sessions on a server", () => {
     expect(actorFor(who.principal, [["fin-actor-session", "forged"]]).actor).toEqual({ kind: "agent", session: session.id });
     // Only a session's credential has a default branch.
     expect(ok<{ defaultBranch?: string }>(await local.call("auth.whoami", {})).defaultBranch).toBeUndefined();
+  });
+
+  test("whoami names the author the server stamps on the session's records; none for local (D3, #339)", async () => {
+    await server.start();
+    const local = await server.local();
+    const projectId = await project(local);
+    const { session, credentialPath } = await open(server.core, local, projectId);
+    const a = await server.agent(credentialPath);
+    const who = ok<{ author?: string }>(await a.call("auth.whoami", {}));
+    ok(await commit(a, projectId, { ...tx("01aaaaaaaaaaaaaaaaaaaaaaa9", 1, [insert(0, 1, asset)]), author: "agent", branch: session.rootBranch }));
+    const record = ok<{ tx: { author: string } }>(await local.call("tx.get", { projectId, txId: "01aaaaaaaaaaaaaaaaaaaaaaa9" }));
+    expect(who.author).toBe(record.tx.author);
+    expect(who.author).toBe(`agent:editor:${session.id}`);
+    expect(ok<{ author?: string }>(await local.call("auth.whoami", {})).author).toBeUndefined();
   });
 
   test("plan_mode_has_no_branch_and_no_write_scope", async () => {

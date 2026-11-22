@@ -83,7 +83,8 @@ describe("models and the licence gate", () => {
     expect(good.s.tables.installedOne("@finisher/lens")).toMatchObject({ enabled: true, state: "active" });
   });
 
-  test("host_api_is_the_analyzers_minor", () => {
-    expect(PLUGIN_HOST_API).toBe("1.4.0");
+  test("host_api_serves_analyzers", () => {
+    // 1.4 added analyzers; 1.5 (model schema 8) still consumes them.
+    expect(PLUGIN_HOST_API).toBe("1.6.0");
   });
 });

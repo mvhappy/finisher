@@ -76,6 +76,7 @@ fn hello_lists_the_media_kinds() {
             "media.probeDeep",
             "media.proxy",
             "media.thumbs",
+            "media.frames",
             "media.pcm",
             "media.waveform",
             "media.listen",
@@ -85,7 +86,9 @@ fn hello_lists_the_media_kinds() {
             "media.matteEncode",
             // Test-hooks builds only (these tests' self dev-dependency enables the feature).
             "media.testMatteProducer",
-            "media.render"
+            "media.render",
+            "media.encoderQuality",
+            "media.previewFrames"
         ]
     );
     assert!(WORKER_FAMILIES.get("media").is_some());
@@ -1408,4 +1411,32 @@ fn a_warm_worker_revalidates_a_changed_proxy_entry() {
         assert_eq!(third.frames[0].source, LookSource::Original, "{name}");
         assert_eq!(third.frames[0].proxy_fallbacks[0].reason, reason, "{name}");
     }
+}
+
+/// 6B-2 Decision 9: a warm worker in which a decoder hung serves its job on the fallback
+/// (dav1d, after the hardware fake's `DECODER_HUNG` deadline) and then exits instead of sending
+/// `ready`, so the next job gets a fresh process.
+#[test]
+fn warm_worker_retired_after_decoder_hang() {
+    if !gpu_or_skip("warm_worker_retired_after_decoder_hang") {
+        return;
+    }
+    let fx = Fixture::new();
+    let params = fx.params(&[r("1/3")]);
+    let mut env = worker_env();
+    env.push(("FIN_TEST_FAKE_DECODER", "d3d11va:av1:hang".into()));
+    let mut p = spawn_with(&["media", "--warm"], &env);
+    assert!(p.hello().warm);
+    let job = fx.job(None);
+    let res = result(&look(&mut p, &job, &params));
+    assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+    assert_eq!(res.frames.len(), 1);
+    let (size, rgba) = read_png(&job.out().join(&res.frames[0].file));
+    assert_eq!(size, OUT);
+    assert!(rgba.iter().any(|&b| b != 0), "a decoded picture");
+    assert!(
+        p.recv().is_none(),
+        "no `ready`: the worker retires after its job"
+    );
+    assert!(p.wait().success(), "and exits 0");
 }

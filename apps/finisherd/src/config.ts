@@ -5,6 +5,7 @@ import { homedir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { PROTOCOL_VERSION } from "@finisher/contracts";
 import { checkPrivateDir, checkServerDataLocal, makePrivateDir } from "@finisher/fin-node";
+import { harnessDirOf, type PreviewHarnessOptions } from "./http/harness.ts";
 
 export const SERVER_VERSION = "0.0.0";
 
@@ -45,11 +46,15 @@ export interface CliArgs {
   readonly serverData: string;
   /** Developer mode (sp8b Task 11): one unpacked `@dev/<name>` plugin for this run. */
   readonly pluginDir?: string;
+  /** 6F Decision 24: `--preview-harness <dir>`, `--preview-harness-remote` (test tooling; off by default). */
+  readonly previewHarness?: PreviewHarnessOptions;
 }
 
 export function parseArgs(argv: ReadonlyArray<string>, env: NodeJS.ProcessEnv = process.env): CliArgs {
   let serverData: string | undefined;
   let pluginDir: string | undefined;
+  let harness: string | undefined;
+  let harnessRemote = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--server-data") {
@@ -64,11 +69,20 @@ export function parseArgs(argv: ReadonlyArray<string>, env: NodeJS.ProcessEnv = 
       pluginDir = resolve(value);
     } else if (arg?.startsWith("--plugin-dir=")) {
       pluginDir = resolve(arg.slice("--plugin-dir=".length));
+    } else if (arg === "--preview-harness" || arg?.startsWith("--preview-harness=")) {
+      const value = arg === "--preview-harness" ? argv[++i] : arg.slice("--preview-harness=".length);
+      if (!value) throw new Error("--preview-harness needs a directory");
+      harness = resolve(value);
+      harnessDirOf(harness);
+    } else if (arg === "--preview-harness-remote") {
+      harnessRemote = true;
     } else {
       throw new Error(`unknown argument: ${arg}`);
     }
   }
-  return { serverData: serverData ?? defaultServerData(env), ...(pluginDir === undefined ? {} : { pluginDir }) };
+  if (harnessRemote && harness === undefined) throw new Error("--preview-harness-remote needs --preview-harness <dir>");
+  const previewHarness = harness === undefined ? undefined : { dir: harness, ...(harnessRemote ? { remote: true } : {}) };
+  return { serverData: serverData ?? defaultServerData(env), ...(pluginDir === undefined ? {} : { pluginDir }), ...(previewHarness === undefined ? {} : { previewHarness }) };
 }
 
 /**
@@ -258,6 +272,33 @@ export function readMediaSettings(serverData: string): { cacheMaxGiB?: number; e
   if (gib === undefined) return {};
   if (typeof gib !== "number" || !Number.isFinite(gib) || gib <= 0) return { error: "media.cacheMaxGiB must be a number of GiB above 0" };
   return { cacheMaxGiB: gib };
+}
+
+/**
+ * `settings.json` `analysis.models.autoFetch` (8C Decision 11, owner question 5 (a)): fetch the
+ * models an analysis needs without being asked (default `true`). `false` makes a missing model
+ * `MODEL_MISSING` with the fetch command as its fix. A present file that cannot be used, or a
+ * value that is not a boolean, is `error` (the caller keeps what it has, or before any good
+ * read fetches nothing unasked).
+ */
+export function readAnalysisSettings(serverData: string): { autoFetch?: boolean; error?: string } {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(settingsPath(serverData), "utf8"));
+  } catch (e) {
+    return (e as { code?: unknown }).code === "ENOENT" ? { autoFetch: true } : { error: (e as Error).message ?? String(e) };
+  }
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return { error: "settings must be a JSON object" };
+  const analysis = (raw as { analysis?: unknown }).analysis;
+  if (analysis === undefined) return { autoFetch: true };
+  if (analysis === null || typeof analysis !== "object" || Array.isArray(analysis)) return { error: "analysis must be an object" };
+  const models = (analysis as { models?: unknown }).models;
+  if (models === undefined) return { autoFetch: true };
+  if (models === null || typeof models !== "object" || Array.isArray(models)) return { error: "analysis.models must be an object" };
+  const on = (models as { autoFetch?: unknown }).autoFetch;
+  if (on === undefined) return { autoFetch: true };
+  if (typeof on !== "boolean") return { error: "analysis.models.autoFetch must be true or false" };
+  return { autoFetch: on };
 }
 
 /**

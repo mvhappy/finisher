@@ -144,9 +144,9 @@ describe("the harness policy (AM-0 carriers)", () => {
   }
   const req = (tool: string, input: unknown, extra: Record<string, unknown> = {}) => ({ type: "request", id: "q1", kind: "approval", tool, input, ...extra }) as RequestEvent;
 
-  test("harness_policy_is_codex_only: HARNESS_POLICY is {codex}; a claudeCode request with no rule is still allowed by policy", async () => {
-    expect([...HARNESS_POLICY]).toEqual(["codex"]);
-    for (const harness of ["claudeCode", "builtin", "fake"] as const) {
+  test("harness_policy_on_for_claude_code (7D Task 20): HARNESS_POLICY is {codex, claudeCode}; the built-in agent and fake keep the policy allow", async () => {
+    expect([...HARNESS_POLICY].sort()).toEqual(["claudeCode", "codex"]);
+    for (const harness of ["builtin", "fake"] as const) {
       const { r, subjects } = requests();
       const { c, written, answers } = ctx(harness);
       await r.handle(c, req("Read", { file_path: "/data/x" }));
@@ -154,12 +154,14 @@ describe("the harness policy (AM-0 carriers)", () => {
       expect(answers, harness).toEqual([{ kind: "approval", allow: true }]);
       expect(written, harness).toEqual([expect.objectContaining({ decision: "allow", by: "policy", reason: "sandbox" })]);
     }
-    const { r, subjects } = requests();
-    const { c, answers } = ctx("codex");
-    await r.handle(c, req("Read", { file_path: "/data/x" }));
-    expect(answers).toEqual([]);
-    expect(subjects).toEqual([expect.objectContaining({ command: "tool:Read(/data/x)", rule: "harness.ask", layer: "local" })]);
-    expect(r.waiting).toBe(1);
+    for (const harness of ["codex", "claudeCode"] as const) {
+      const { r, subjects } = requests();
+      const { c, answers } = ctx(harness);
+      await r.handle(c, req("Read", { file_path: "/data/x" }));
+      expect(answers, harness).toEqual([]);
+      expect(subjects, harness).toEqual([expect.objectContaining({ command: "tool:Read(/data/x)", rule: "harness.ask", layer: "local" })]);
+      expect(r.waiting, harness).toBe(1);
+    }
   });
 
   test("final_ask_derived_per_harness: not read from the event, whatever it claims", async () => {

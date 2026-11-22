@@ -6,6 +6,7 @@
 //! files reach the follower F before B's.
 
 mod integration_support;
+mod tagged_recover;
 
 use std::fs;
 use std::path::Path;
@@ -17,9 +18,10 @@ use fin_store::{
     BranchCreate, CheckpointReq, HistoryReq, MAIN, ReadOnlyReason, RecoverReport, RecoverReq,
     RecoverSel, Store,
 };
-use integration_support::diverge::*;
+use integration_support::diverge::{Split, all_segments, split};
 use integration_support::*;
 use rusqlite::{Connection, params};
+use tagged_recover::{a0, diverged, diverged_with, id_of, twin, winner};
 
 fn on(s: &mut Store, id: &str, branch: &str, ops: Vec<Op>) -> CommittedTx {
     let base = s.head(branch);
@@ -165,7 +167,8 @@ fn assert_name(name: &str, server: &str) {
 fn diverged_tail_becomes_recovered_branch() {
     let e = env();
     let Split { mut a, mut f, .. } = diverged(&e, |a| {
-        on(a, "x1", MAIN, vec![insert(0, "a1")]);
+        let a1 = a0(a);
+        on(a, "x1", MAIN, vec![insert(0, &a1)]);
         a.checkpoint(CheckpointReq {
             tx_id: "xc".into(),
             author: "test".into(),
@@ -175,7 +178,7 @@ fn diverged_tail_becomes_recovered_branch() {
             args_hash: None,
         })
         .unwrap();
-        on(a, "x2", MAIN, vec![insert(1, "a1")]);
+        on(a, "x2", MAIN, vec![insert(1, &a1)]);
     });
     let q = quarantine(&a);
     assert_eq!(q.len(), 3, "{q:?}");
@@ -262,27 +265,31 @@ fn hash_of_quarantined(s: &Store, tx_id: &str) -> String {
         .unwrap_or_else(|| panic!("{tx_id} not in quarantine"))
 }
 
-/// Review focus 4: A's tail used `c1`; B, after the takeover, allocated `c1` too. The
-/// recovered copy gets a new id, and the later record that named `c1` names the new one.
+/// Review focus 4: A's tail used `c1`; B, after the takeover, allocated `c1` too (A and B
+/// are twins: one server id, so one device tag). The recovered copy gets a new id, and the
+/// later record that named `c1` names the new one.
 #[test]
 fn recovered_tail_gets_fresh_ids_after_takeover() {
     let e = env();
+    twin(&e, "a", "b");
     let Split { mut a, b, .. } = diverged(&e, |a| {
-        let x1 = on(a, "x1", MAIN, vec![insert(0, "a1")]);
-        assert_eq!(x1.bindings["$c"], "c1");
-        on(a, "x2", MAIN, vec![trim("c1")]);
+        let x1 = on(a, "x1", MAIN, vec![insert(0, &a0(a))]);
+        assert_eq!(x1.bindings["$c"], tg(a, "c1"));
+        on(a, "x2", MAIN, vec![trim(&tg(a, "c1"))]);
     });
-    assert_eq!(clips(&b.snapshot(MAIN).unwrap().1), ["c1"], "B's c1");
+    let (c1, a1) = (tg(&a, "c1"), a0(&a));
+    assert_eq!(tag(&a), tag(&b), "twins");
+    assert_eq!(
+        clips(&b.snapshot(MAIN).unwrap().1),
+        std::slice::from_ref(&c1),
+        "B's c1"
+    );
     let r = create_all(&mut a, "rec");
     let made = &r.created[0];
     let copy = &r.committed[1];
-    assert_ne!(copy.bindings["$c"], "c1");
+    assert_ne!(copy.bindings["$c"], c1);
     let fresh = copy.bindings["$c"].clone();
-    assert_eq!(
-        copy.tx.ops,
-        [insert(0, "a1")],
-        "re-run from its placeholder"
-    );
+    assert_eq!(copy.tx.ops, [insert(0, &a1)], "re-run from its placeholder");
     assert_eq!(r.committed[2].tx.ops, [trim(&fresh)]);
     let (_, p) = a.snapshot(&made.id).unwrap();
     assert_eq!(clips(&p), std::slice::from_ref(&fresh));
@@ -295,9 +302,9 @@ fn recovered_tail_gets_fresh_ids_after_takeover() {
     // `main` keeps B's c1; the next id this server hands out is past both.
     // (`main` is one record ahead: the recovered branch's `branch` record.)
     assert_eq!(a.snapshot(MAIN).unwrap().1, b.snapshot(MAIN).unwrap().1);
-    let next = on(&mut a, "y1", MAIN, vec![insert(0, "a1")]);
+    let next = on(&mut a, "y1", MAIN, vec![insert(0, &a1)]);
     assert_ne!(next.bindings["$c"], fresh);
-    assert_ne!(next.bindings["$c"], "c1");
+    assert_ne!(next.bindings["$c"], c1);
     assert_verifies(&a);
 }
 
@@ -309,8 +316,8 @@ fn restore_of_a_clip_deleted_before_the_fork_is_no_collision() {
     let Split { mut a, .. } = split(
         &e,
         |a| {
-            commit(a, "e1", vec![insert(0, "a1")]);
-            commit(a, "e2", vec![delete_item("c1")]);
+            commit(a, "e1", vec![insert(0, &a0(a))]);
+            commit(a, "e2", vec![delete_item(&tg(a, "c1"))]);
         },
         |_| {},
         winner,
@@ -333,7 +340,11 @@ fn restore_of_a_clip_deleted_before_the_fork_is_no_collision() {
     assert!(g[0].recoverable, "{g:#?}");
     let r = create_all(&mut a, "rec");
     let (_, p) = a.snapshot(&r.created[0].id).unwrap();
-    assert_eq!(clips(&p), ["c1"], "the deleted clip is back under its id");
+    assert_eq!(
+        clips(&p),
+        [tg(&a, "c1")],
+        "the deleted clip is back under its id"
+    );
 }
 
 /// Inserts a hand-made record into `s`'s quarantine as a diverged tail.
@@ -391,8 +402,12 @@ fn literal_id_collision_is_reported_and_group_not_created() {
     let e = env();
     let Split { mut b, .. } = split(&e, |_| {}, |_| {}, winner);
     // A record forking at t0 that names B's c1, which no record on its lineage made.
-    let t0 = tx_hash(&b, "t0");
-    craft(&b, "x9", 2, Some(t0), vec![trim("c1")], &[], 1);
+    let (t0, c1) = (tx_hash(&b, "t0"), tg(&b, "c1"));
+    assert_eq!(
+        clips(&b.snapshot(MAIN).unwrap().1),
+        std::slice::from_ref(&c1)
+    );
+    craft(&b, "x9", 2, Some(t0), vec![trim(&c1)], &[], 1);
     let groups = b.recover_groups().unwrap();
     assert_eq!(groups.len(), 1);
     let g = &groups[0];
@@ -403,7 +418,7 @@ fn literal_id_collision_is_reported_and_group_not_created() {
         (p.reason.as_str(), p.tx_id.as_str()),
         ("ID_COLLISION", "x9")
     );
-    assert_eq!(p.details.as_deref().unwrap()["id"], "c1");
+    assert_eq!(p.details.as_deref().unwrap()["id"], c1.as_str());
 
     let r = create_all(&mut b, "rec");
     assert!(r.created.is_empty() && r.committed.is_empty());
@@ -461,7 +476,7 @@ fn groups_split_by_parent_chain() {
         "r1",
         2,
         Some(t0),
-        vec![insert(0, "a1")],
+        vec![insert(0, &a0(&b))],
         &[("$c", "c50")],
         10,
     );
@@ -471,7 +486,7 @@ fn groups_split_by_parent_chain() {
         "r2b",
         3,
         Some(r1),
-        vec![insert(1, "a1")],
+        vec![insert(1, &a0(&b))],
         &[("$c", "c51")],
         30,
     );
@@ -587,7 +602,7 @@ fn superseded_rows_after_rewind_become_branch() {
         &e,
         |_| {},
         |a| {
-            on(a, "x1", MAIN, vec![insert(0, "a1")]);
+            on(a, "x1", MAIN, vec![insert(0, &a0(a))]);
         },
         winner,
     );
@@ -647,13 +662,14 @@ fn superseded_rows_after_rewind_become_branch() {
 #[test]
 fn set_aside_child_branch_recovers_as_child_group() {
     let e = env();
-    let Split { mut b, mut f, .. } = split(
+    let Split { a, mut b, mut f } = split(
         &e,
         |_| {},
         |a| {
-            on(a, "x0", MAIN, vec![insert(0, "a1")]);
-            assert_eq!(branch(a, "xb", "side", MAIN), "br1");
-            on(a, "x1", "br1", vec![insert(1, "a1")]);
+            on(a, "x0", MAIN, vec![insert(0, &a0(a))]);
+            let br1 = branch(a, "xb", "side", MAIN);
+            assert_eq!(br1, tg(a, "br1"));
+            on(a, "x1", &br1, vec![insert(1, &a0(a))]);
         },
         winner,
     );
@@ -672,7 +688,7 @@ fn set_aside_child_branch_recovers_as_child_group() {
         ),
         (MAIN, MAIN, 2)
     );
-    assert_eq!((child.records_branch.as_str(), child.records), ("br1", 1));
+    assert_eq!((&child.records_branch, child.records), (&tg(&a, "br1"), 1));
     // It forks from the branch its parent group makes, at the copy of x0.
     assert_eq!(
         (
@@ -742,7 +758,7 @@ fn set_aside_child_branch_recovers_as_child_group() {
 fn recovered_marks_rebuild_from_log() {
     let e = env();
     let Split { mut a, .. } = diverged(&e, |a| {
-        on(a, "x1", MAIN, vec![insert(0, "a1")]);
+        on(a, "x1", MAIN, vec![insert(0, &a0(a))]);
     });
     create_all(&mut a, "rec");
     e.flush(&mut a);
@@ -773,8 +789,8 @@ fn recovered_marks_follow_to_followers() {
         &e,
         |_| {},
         |a| {
-            on(a, "x1", MAIN, vec![insert(0, "a1")]);
-            on(a, "x2", MAIN, vec![trim("c1")]);
+            on(a, "x1", MAIN, vec![insert(0, &a0(a))]);
+            on(a, "x2", MAIN, vec![trim(&tg(a, "c1"))]);
         },
         winner,
     );
@@ -819,7 +835,8 @@ fn import_dir_reads_moved_segments_into_quarantine() {
     let mut f = e.open("f");
     c.set_test_lease(1, true);
     commit(&mut c, "x", vec![asset("/m/x.mov")]);
-    commit(&mut c, "x2", vec![insert(0, "a1")]);
+    let (c_a1, d_a1) = (tg(&c, "a1"), tg(&d, "a1"));
+    commit(&mut c, "x2", vec![insert(0, &c_a1)]);
     e.flush(&mut c);
     let x_files = all_segments(&e.dir);
     assert!(!x_files.is_empty());
@@ -880,8 +897,9 @@ fn import_dir_reads_moved_segments_into_quarantine() {
     let (_, p) = f.snapshot(&r.created[0].id).unwrap();
     let paths: Vec<&str> = p.assets.values().map(|a| a.path.as_str()).collect();
     assert_eq!(paths, ["/m/x.mov"], "the branch holds C's side");
+    // Neither D's a1 nor C's own is reused: the copy binds fresh ids.
     assert!(
-        !p.assets.contains_key("a1"),
+        !p.assets.contains_key(&d_a1) && !p.assets.contains_key(&c_a1),
         "D's a1 is not reused: {:?}",
         p.assets.keys()
     );
@@ -896,7 +914,7 @@ fn import_dir_reads_moved_segments_into_quarantine() {
 fn recover_retry_same_tx_id_is_idempotent() {
     let e = env();
     let Split { mut a, .. } = diverged(&e, |a| {
-        on(a, "x1", MAIN, vec![insert(0, "a1")]);
+        on(a, "x1", MAIN, vec![insert(0, &a0(a))]);
     });
     let first = create_all(&mut a, "rec");
     let again = create_all(&mut a, "rec");
@@ -921,8 +939,8 @@ fn recover_retry_same_tx_id_is_idempotent() {
 fn undo_in_the_tail_names_the_fresh_id() {
     let e = env();
     let Split { mut a, .. } = diverged(&e, |a| {
-        on(a, "x1", MAIN, vec![insert(0, "a1")]);
-        on(a, "x2", MAIN, vec![insert(1, "a1")]);
+        on(a, "x1", MAIN, vec![insert(0, &a0(a))]);
+        on(a, "x2", MAIN, vec![insert(1, &a0(a))]);
         a.undo(HistoryReq {
             tx_id: "x3".into(),
             author: "test".into(),
@@ -937,7 +955,7 @@ fn undo_in_the_tail_names_the_fresh_id() {
     assert_eq!(quarantine(&a).len(), 3);
     let r = create_all(&mut a, "rec");
     let fresh = r.committed[2].bindings["$c"].clone();
-    assert_ne!(fresh, "c2");
+    assert_ne!(fresh, tg(&a, "c2"));
     assert_eq!(r.committed[3].tx.ops, [remove_item(&fresh)]);
     let (_, p) = a.snapshot(&r.created[0].id).unwrap();
     assert_eq!(clips(&p), [r.committed[1].bindings["$c"].clone()]);
@@ -945,16 +963,6 @@ fn undo_in_the_tail_names_the_fresh_id() {
 }
 
 // Review of Task 16: what stands for records without ops, and merges in a tail.
-
-/// As [`diverged`], with `before` committed and exported by A first.
-fn diverged_with(e: &Env, before: impl FnOnce(&mut Store), tail: impl FnOnce(&mut Store)) -> Split {
-    let mut s = split(e, before, |_| {}, winner);
-    tail(&mut s.a);
-    s.a.set_test_lease(1, false);
-    e.poll(&mut s.a);
-    s.a.set_test_lease(3, true);
-    s
-}
 
 fn rename(s: &mut Store, tx: &str, b: &str, name: &str) {
     s.set_branch(fin_store::BranchSet {
@@ -965,6 +973,7 @@ fn rename(s: &mut Store, tx: &str, b: &str, name: &str) {
         archived: None,
         dry_run: false,
         args_hash: None,
+        expect_head: None,
     })
     .unwrap();
 }
@@ -980,6 +989,7 @@ fn merge(s: &mut Store, tx: &str, from: &str, into: &str) -> fin_store::MergeRep
         args_hash: None,
         include: None,
         source_up_to: None,
+        source_generation: None,
     })
     .unwrap()
 }
@@ -1015,11 +1025,13 @@ fn branch_set_of_live_branch_in_tail_is_applied_again() {
             branch(a, "mk", "side", MAIN);
         },
         |a| {
-            on(a, "x1", MAIN, vec![insert(0, "a1")]);
-            rename(a, "xr", "br1", "renamed");
-            on(a, "x2", MAIN, vec![insert(1, "a1")]);
+            on(a, "x1", MAIN, vec![insert(0, &a0(a))]);
+            rename(a, "xr", &id_of(a, "side"), "renamed");
+            on(a, "x2", MAIN, vec![insert(1, &a0(a))]);
         },
     );
+    let br1 = id_of(&a, "side");
+    assert_eq!(br1, tg(&a, "br1"));
     assert_eq!(counted(&a), 3);
     let r = create_all(&mut a, "rec");
     assert_eq!(
@@ -1030,13 +1042,13 @@ fn branch_set_of_live_branch_in_tail_is_applied_again() {
         stands_for(&r.committed[2]),
         Some(hash_of_quarantined(&a, "xr").as_str())
     );
-    assert_eq!(name_of(&a, "br1"), "renamed");
+    assert_eq!(name_of(&a, &br1), "renamed");
     assert_eq!(counted(&a), 0);
     assert!(a.recover_groups().unwrap().is_empty());
     assert_verifies(&a);
     e.flush(&mut a);
     e.poll(&mut f);
-    assert_eq!(name_of(&f, "br1"), "renamed");
+    assert_eq!(name_of(&f, &br1), "renamed");
 }
 
 /// B1: a tail of only a rename makes no branch; the rename is made again.
@@ -1048,15 +1060,16 @@ fn lone_branch_set_tail_is_applied_again() {
         |a| {
             branch(a, "mk", "side", MAIN);
         },
-        |a| rename(a, "xr", "br1", "renamed"),
+        |a| rename(a, "xr", &tg(a, "br1"), "renamed"),
     );
+    let br1 = tg(&a, "br1");
     let g = a.recover_groups().unwrap();
     assert_eq!(g.len(), 1);
     assert!(g[0].recoverable && g[0].name.is_empty(), "{g:#?}");
     let r = create_all(&mut a, "rec");
     assert!(r.created.is_empty());
     assert_eq!(r.committed.len(), 1);
-    assert_eq!(name_of(&a, "br1"), "renamed");
+    assert_eq!(name_of(&a, &br1), "renamed");
     assert_eq!(counted(&a), 0);
     // A retry answers from the log.
     let again = create_all(&mut a, "rec");
@@ -1078,8 +1091,9 @@ fn branch_set_whose_name_is_taken_waits_then_applies() {
             branch(b, "mk2", "other", MAIN);
         },
     );
-    on(&mut s.a, "x1", MAIN, vec![insert(0, "a1")]);
-    rename(&mut s.a, "xr", "br1", "other");
+    let (a1, br1, br2) = (a0(&s.a), tg(&s.a, "br1"), id_of(&s.b, "other"));
+    on(&mut s.a, "x1", MAIN, vec![insert(0, &a1)]);
+    rename(&mut s.a, "xr", &br1, "other");
     s.a.set_test_lease(1, false);
     e.poll(&mut s.a);
     s.a.set_test_lease(3, true);
@@ -1089,12 +1103,14 @@ fn branch_set_whose_name_is_taken_waits_then_applies() {
     assert!(g[0].recoverable);
     assert_eq!(g[0].notes[0].reason, "NAME_TAKEN", "{g:#?}");
     assert!(
-        g[0].notes[0].fix.contains("fin branch rename br2"),
+        g[0].notes[0]
+            .fix
+            .contains(&format!("fin branch rename {br2}")),
         "{}",
         g[0].notes[0].fix
     );
     create_all(&mut a, "rec");
-    assert_eq!(name_of(&a, "br1"), "side");
+    assert_eq!(name_of(&a, &br1), "side");
     assert_eq!(counted(&a), 1, "the rename is still set aside");
     let left = a.recover_groups().unwrap();
     assert_eq!(left.len(), 1);
@@ -1102,10 +1118,10 @@ fn branch_set_whose_name_is_taken_waits_then_applies() {
         (left[0].recoverable, left[0].problems[0].reason.as_str()),
         (false, "NAME_TAKEN")
     );
-    rename(&mut a, "free", "br2", "elsewhere");
+    rename(&mut a, "free", &br2, "elsewhere");
     let r = create_all(&mut a, "rec2");
     assert_eq!(r.committed.len(), 1);
-    assert_eq!(name_of(&a, "br1"), "other");
+    assert_eq!(name_of(&a, &br1), "other");
     assert_eq!(counted(&a), 0);
     assert_verifies(&a);
 }
@@ -1115,9 +1131,9 @@ fn branch_set_whose_name_is_taken_waits_then_applies() {
 fn empty_branch_in_tail_is_made_again() {
     let e = env();
     let Split { mut a, .. } = diverged(&e, |a| {
-        on(a, "x1", MAIN, vec![insert(0, "a1")]);
+        on(a, "x1", MAIN, vec![insert(0, &a0(a))]);
         branch(a, "xb", "feature", MAIN);
-        on(a, "x2", MAIN, vec![insert(1, "a1")]);
+        on(a, "x2", MAIN, vec![insert(1, &a0(a))]);
     });
     let r = create_all(&mut a, "rec");
     assert_eq!(
@@ -1147,9 +1163,9 @@ fn empty_branch_in_tail_is_made_again() {
 fn branch_set_of_set_aside_branch_comes_back_with_it() {
     let e = env();
     let Split { mut a, .. } = diverged(&e, |a| {
-        branch(a, "xb", "feat", MAIN);
-        on(a, "x1", "br1", vec![insert(0, "a1")]);
-        rename(a, "xr", "br1", "feat2");
+        let br1 = branch(a, "xb", "feat", MAIN);
+        on(a, "x1", &br1, vec![insert(0, &a0(a))]);
+        rename(a, "xr", &br1, "feat2");
     });
     assert_eq!(counted(&a), 3);
     let g = a.recover_groups().unwrap();
@@ -1173,12 +1189,13 @@ fn merge_in_tail_keeps_its_source_root_and_ids() {
         &e,
         |a| {
             let b = branch(a, "mk", "side", MAIN);
-            on(a, "s1", &b, vec![insert(0, "a1")]);
+            on(a, "s1", &b, vec![insert(0, &a0(a))]);
         },
         |a| {
-            merge(a, "xm", "br1", MAIN);
+            merge(a, "xm", &id_of(a, "side"), MAIN);
         },
     );
+    let br1 = id_of(&a, "side");
     let r = create_all(&mut a, "rec");
     let made = r.created[0].id.clone();
     let copy = &r.committed[1];
@@ -1189,7 +1206,7 @@ fn merge_in_tail_keeps_its_source_root_and_ids() {
             origin_hash,
             recovers,
         }) => {
-            assert_eq!((origin.as_str(), from.as_str()), ("s1", "br1"));
+            assert_eq!((origin.as_str(), from), ("s1", &br1));
             assert_eq!(
                 origin_hash.as_deref(),
                 Some(tx_hash(&a, "s1").as_str()),
@@ -1202,14 +1219,14 @@ fn merge_in_tail_keeps_its_source_root_and_ids() {
         }
         other => panic!("{other:?}"),
     }
-    let s1 = a.ops_since("br1", 0).unwrap();
+    let s1 = a.ops_since(&br1, 0).unwrap();
     let s1 = s1.iter().find(|c| c.tx.tx_id == "s1").unwrap();
     assert_eq!(copy.bindings, s1.bindings, "the source's ids");
     assert!(r.groups[0].notes.is_empty());
-    let again = merge(&mut a, "m2", "br1", &made);
+    let again = merge(&mut a, "m2", &br1, &made);
     assert!(again.committed.is_empty(), "{again:?}");
     let (_, p) = a.snapshot(&made).unwrap();
-    assert_eq!(clips(&p), clips(&a.snapshot("br1").unwrap().1));
+    assert_eq!(clips(&p), clips(&a.snapshot(&br1).unwrap().1));
     assert_verifies(&a);
 }
 
@@ -1221,14 +1238,15 @@ fn recovered_merge_copy_merges_back_without_duplicates() {
         &e,
         |a| {
             let b = branch(a, "mk", "side", MAIN);
-            on(a, "s1", &b, vec![insert(0, "a1")]);
+            on(a, "s1", &b, vec![insert(0, &a0(a))]);
         },
         |_| {},
         |b| {
-            merge(b, "bm", "br1", MAIN);
+            merge(b, "bm", &id_of(b, "side"), MAIN);
         },
     );
-    merge(&mut s.a, "xm", "br1", MAIN);
+    let br1 = id_of(&s.a, "side");
+    merge(&mut s.a, "xm", &br1, MAIN);
     s.a.set_test_lease(1, false);
     e.poll(&mut s.a);
     s.a.set_test_lease(3, true);
@@ -1247,9 +1265,9 @@ fn recovered_merge_copy_merges_back_without_duplicates() {
 fn set_aside_branch_and_its_merge_share_ids() {
     let e = env();
     let Split { mut a, .. } = diverged(&e, |a| {
-        branch(a, "xb", "feat", MAIN);
-        on(a, "s2", "br1", vec![insert(0, "a1")]);
-        merge(a, "xm", "br1", MAIN);
+        let br1 = branch(a, "xb", "feat", MAIN);
+        on(a, "s2", &br1, vec![insert(0, &a0(a))]);
+        merge(a, "xm", &br1, MAIN);
     });
     let r = create_all(&mut a, "rec");
     assert_eq!(r.created.len(), 2, "{:?}", r.created);
@@ -1266,7 +1284,7 @@ fn set_aside_branch_and_its_merge_share_ids() {
     assert_eq!(ids[0].0, "s2");
     assert_eq!(ids[1].0, "s2");
     assert_eq!(ids[0].1, ids[1].1, "one entity");
-    assert_ne!(ids[0].1["$c"], "c1");
+    assert_ne!(ids[0].1["$c"], tg(&a, "c1"));
     let (main_copy, branch_copy) = (&r.created[0], &r.created[1]);
     let m = merge(&mut a, "m3", &branch_copy.id, &main_copy.id);
     assert!(m.committed.is_empty(), "{m:?}");
@@ -1285,7 +1303,8 @@ fn import_reports_skipped_files_and_counts_new_rows() {
     let mut f = e.open("f");
     c.set_test_lease(1, true);
     commit(&mut c, "x", vec![asset("/m/x.mov")]);
-    commit(&mut c, "x2", vec![insert(0, "a1")]);
+    let c_a1 = tg(&c, "a1");
+    commit(&mut c, "x2", vec![insert(0, &c_a1)]);
     e.flush(&mut c);
     let x_files = all_segments(&e.dir);
     d.set_test_lease(1, true);
@@ -1410,7 +1429,7 @@ fn unrecoverable_group_can_be_dismissed() {
 fn verify_checks_quarantine_marks() {
     let e = env();
     let Split { a, .. } = diverged(&e, |a| {
-        on(a, "x1", MAIN, vec![insert(0, "a1")]);
+        on(a, "x1", MAIN, vec![insert(0, &a0(a))]);
     });
     assert_eq!(marks(&a).len(), 1);
     assert_verifies(&a);
@@ -1431,9 +1450,9 @@ fn verify_checks_quarantine_marks() {
 fn recovered_tail_follows_the_effect_it_added() {
     let e = env();
     let Split { mut a, .. } = diverged(&e, |a| {
-        on(a, "x1", MAIN, vec![insert(0, "a1")]);
+        let c1 = on(a, "x1", MAIN, vec![insert(0, &a0(a))]).bindings["$c"].clone();
         let fx = fin_core::EffectAdd {
-            item: "c1".into(),
+            item: c1.clone(),
             id: "$fx".into(),
             kind: "blur".into(),
             at: None,
@@ -1443,7 +1462,7 @@ fn recovered_tail_follows_the_effect_it_added() {
         let path = format!("effects.{}.radius", x2.bindings["$fx"]);
         let value = Some(fin_core::ParamValue::Number(5.0));
         let set = fin_core::ParamSet {
-            item: "c1".into(),
+            item: c1,
             path,
             value,
         };
@@ -1460,7 +1479,10 @@ fn recovered_tail_follows_the_effect_it_added() {
         &r.committed[1].bindings["$c"],
         &r.committed[2].bindings["$fx"],
     );
-    assert!(c != "c1" && fx != "fx1", "fresh ids: {c} {fx}");
+    assert!(
+        *c != tg(&a, "c1") && *fx != tg(&a, "fx1"),
+        "fresh ids: {c} {fx}"
+    );
     assert_eq!(
         (set.item.as_str(), set.path.clone()),
         (c.as_str(), format!("effects.{fx}.radius"))

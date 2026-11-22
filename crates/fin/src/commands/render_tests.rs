@@ -104,3 +104,20 @@ fn templates_say_whether_they_are_supported_here() {
         ]
     );
 }
+
+#[test]
+fn templates_show_a_software_encoder() {
+    // 6E Task 32: a template that forces a software encoder says so; `auto` says nothing.
+    let answer = json!({ "templates": [
+        { "name": "@acme/pack:same", "title": "Same everywhere", "version": 1, "video": "av1", "audio": "opus",
+          "encoder": "software", "pack": { "id": "@acme/pack", "version": "1.0.0" }, "supported": true },
+        { "name": "av1-web", "title": "AV1 web", "version": 1, "video": "av1", "audio": "opus", "supported": true },
+    ] });
+    assert_eq!(
+        template_lines(&answer),
+        [
+            "@acme/pack:same v1 (Same everywhere): av1/opus, software encoder, from @acme/pack 1.0.0; supported here",
+            "av1-web v1 (AV1 web): av1/opus; supported here",
+        ]
+    );
+}

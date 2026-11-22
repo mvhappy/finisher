@@ -23,7 +23,7 @@ export interface BuiltinEnvironmentDeps {
    */
   readonly server: string;
   readonly projectDirOf: (projectId: string) => string | undefined;
-  /** The role's prompt (its skills included). */
+  /** The role's prompt (its topic list included, `guide.ts`). */
   readonly rolePrompt: (role: string) => string;
 }
 

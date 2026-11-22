@@ -2,15 +2,20 @@
 
 use std::collections::BTreeMap;
 
-use fin_core::{CoreError, ItemBody, MemIds, Op, Project, SCHEMA_VERSION, Tx, apply_tx};
+use fin_core::{
+    CommittedTx, CoreError, ItemBody, MemIds, Op, Project, SCHEMA_VERSION, Tx, apply_tx,
+};
 use serde_json::{Value, json};
 
 use super::{
-    Globals, IN_FLIGHT_CODES, args_hash, author, echo, idem_key_reused, lookup, same_command,
-    target_branch,
+    Globals, IN_FLIGHT_CODES, args_hash, author, echo, echo_owner, idem_key_reused, lookup,
+    same_command, target_branch,
 };
 use crate::backend::{Backend, Snapshot};
-use crate::output::{VALIDATION, exit_code, usage};
+use crate::output::{USAGE, VALIDATION, exit_code, usage};
+
+#[path = "dry_plan.rs"]
+mod dry_plan;
 
 /// Accumulates ops for one transaction while tracking the state they produce.
 pub struct Builder<'a> {
@@ -19,6 +24,8 @@ pub struct Builder<'a> {
     /// The branch reference the tx is committed to.
     branch: String,
     author: String,
+    /// `--idem-key`.
+    tx_key: Option<String>,
     /// The base project with every planned op applied.
     pub work: Project,
     ids: MemIds,
@@ -33,6 +40,21 @@ pub struct Builder<'a> {
     /// The first step a lenient build could not plan at all (it pushed no ops): answered from
     /// the log when the key already committed, else returned, never sent as a partial tx.
     unplanned: Option<CoreError>,
+    /// Whether [`Builder::deferred`] was held before [`Builder::unplanned`] (the first failure
+    /// is reported).
+    deferred_first: bool,
+    /// The batch line each planned op came from (empty for one command).
+    lines: Vec<usize>,
+    /// The step (index into [`Builder::inputs`]) each planned op came from.
+    step_ops: Vec<usize>,
+    /// [`Builder::look_up`] ran (a keyed run asks before planning; [`Builder::finish`] asks
+    /// itself for a caller that did not).
+    looked: bool,
+    /// The input's `argsHash`, for a keyed run, computed before planning.
+    hash: Option<String>,
+    /// The commit the key already holds: the answer. Planning only shapes the echo then, and
+    /// never fails the call (Task 3 design, 2026-11-20).
+    replay: Option<CommittedTx>,
     /// Each planned step's command input, `{cmd, args}` ([`args_hash`]).
     pub(super) inputs: Vec<Value>,
     /// `--timeline`: the timeline commands that name none act on (default: the first).
@@ -45,7 +67,9 @@ pub struct Builder<'a> {
 
 /// `$name` with a batch line's number: `$clip` → `$clip3`, `$split2` → `$split2_3`.
 pub(super) fn suffixed(placeholder: &str, suffix: &str) -> String {
-    if placeholder.ends_with(|c: char| c.is_ascii_digit()) {
+    if suffix.is_empty() {
+        placeholder.to_string()
+    } else if placeholder.ends_with(|c: char| c.is_ascii_digit()) {
         format!("{placeholder}_{suffix}")
     } else {
         format!("{placeholder}{suffix}")
@@ -113,12 +137,19 @@ impl<'a> Builder<'a> {
             base,
             branch,
             author: author(),
+            tx_key: globals.idem_key.clone(),
             ids,
             bound: BTreeMap::new(),
             ops: Vec::new(),
             lenient,
             deferred: None,
             unplanned: None,
+            deferred_first: false,
+            lines: Vec::new(),
+            step_ops: Vec::new(),
+            looked: false,
+            hash: None,
+            replay: None,
             inputs: Vec::new(),
             project: globals.project.clone(),
             timeline: globals.timeline.clone(),
@@ -130,11 +161,139 @@ impl<'a> Builder<'a> {
     /// retry may find its tx committed: a composed command plans against a state its first
     /// attempt changed, e.g. `item unlink lk1` once lk1 is gone). Returns the error otherwise.
     pub(super) fn defer_step(&mut self, e: CoreError) -> Result<(), CoreError> {
+        // A committed key: this plan only shapes the echo, whatever failed.
+        if self.replay.is_some() {
+            self.unplanned.get_or_insert(e);
+            return Ok(());
+        }
         if self.lenient && exit_code(&e.code) == VALIDATION {
+            if self.unplanned.is_none() {
+                self.deferred_first = self.deferred.is_some();
+            }
+            self.unplanned.get_or_insert(e);
+            return Ok(());
+        }
+        // A step's bad input after a held failure: the held one came first, and is the answer
+        // (no commit took this input, so no key can have committed it).
+        let e = match self.first_held() {
+            Some(first) if exit_code(&e.code) == USAGE => first.clone(),
+            _ => e,
+        };
+        // The key may have committed since it was looked up (another attempt of this command):
+        // that commit is the answer, not this plan's failure.
+        if self.look_again()? {
             self.unplanned.get_or_insert(e);
             return Ok(());
         }
         Err(e)
+    }
+
+    /// A keyed run, before planning: rejects an empty key, hashes the input (`inputs`, each
+    /// step's [`super::hashed_input`]) and asks what became of the key. A committed key is
+    /// answered from its commit: another author's (#305), another command's (`argsHash`) or
+    /// another branch's (D3) is `IDEM_KEY_REUSED` now, before any step is planned.
+    pub(super) fn look_up(&mut self, globals: &Globals, inputs: &[Value]) -> Result<(), CoreError> {
+        self.looked = true;
+        match &globals.idem_key {
+            Some(key) if key.trim().is_empty() => Err(usage(
+                "--idem-key must not be empty",
+                json!({ "field": "idem-key" }),
+                "pass a non-empty key",
+            )),
+            Some(key) => {
+                self.hash = Some(args_hash(inputs));
+                if self.backend.dry_run_only() {
+                    return Ok(());
+                }
+                match lookup(self.backend, key)? {
+                    Some(c) => self.adopt(c),
+                    None => Ok(()),
+                }
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Takes `committed`, the record the key names, as the answer, unless it is another
+    /// author's, another command's or on another branch.
+    fn adopt(&mut self, committed: CommittedTx) -> Result<(), CoreError> {
+        if let Some(e) = super::another_authors(self.backend, &committed, &self.author)? {
+            return Err(e);
+        }
+        if let (Some(ours), Some(theirs)) = (&self.hash, &committed.tx.args_hash)
+            && ours != theirs
+        {
+            return Err(idem_key_reused(&committed));
+        }
+        if let Some(requested) = self.other_branch(&committed.tx.branch) {
+            return Err(super::idem_key_on_another_branch(&committed, &requested));
+        }
+        self.replay = Some(committed);
+        Ok(())
+    }
+
+    /// Before a keyed run returns a failure: whether its key committed meanwhile (then
+    /// [`Builder::replay`] holds that commit).
+    fn look_again(&mut self) -> Result<bool, CoreError> {
+        let Some(key) = self
+            .tx_key
+            .clone()
+            .filter(|_| self.lenient && self.replay.is_none())
+        else {
+            return Ok(false);
+        };
+        match lookup(self.backend, &key) {
+            Ok(Some(c)) => self.adopt(c).map(|()| true),
+            Err(aside) if aside.code == "TX_SET_ASIDE" => Err(aside),
+            _ => Ok(false),
+        }
+    }
+
+    /// The first failure a lenient build held: an op's validation error or a step that could
+    /// not be planned, whichever came first.
+    fn first_held(&self) -> Option<&CoreError> {
+        match (&self.deferred, &self.unplanned) {
+            (Some(d), Some(_)) if self.deferred_first => Some(d),
+            (_, Some(u)) => Some(u),
+            (d, None) => d.as_ref(),
+        }
+    }
+
+    /// Whether a local validation error is held for [`Builder::finish`] (a lenient build).
+    pub(super) fn holds_error(&self) -> bool {
+        self.deferred.is_some()
+    }
+
+    /// Marks the ops planned since the last call as step `i`'s.
+    pub(super) fn tag_step(&mut self, i: usize) {
+        self.step_ops.resize(self.ops.len(), i);
+    }
+
+    /// Marks the ops planned since the last call as batch line `n`'s.
+    pub(super) fn tag_line(&mut self, n: usize) {
+        self.lines.resize(self.ops.len(), n);
+    }
+
+    /// Adds `line` to an error naming the op it failed on (`details.opIndex`, in a tx whose
+    /// first `pins` ops are planned font pins), unless it names one already.
+    fn at_line(&self, e: CoreError, pins: usize) -> CoreError {
+        if e.details.get("line").is_some() {
+            return e;
+        }
+        let line = (e.details.get("opIndex").and_then(Value::as_u64))
+            .and_then(|i| (i as usize).checked_sub(pins))
+            .and_then(|i| self.lines.get(i).copied());
+        match line {
+            Some(n) => with_detail(e, "line", json!(n)),
+            None => e,
+        }
+    }
+
+    /// Adds `key: value` to the held validation error (the batch line whose op made it).
+    pub(super) fn detail_held(&mut self, key: &str, value: Value) {
+        if let Some(e) = self.deferred.take() {
+            self.deferred = Some(with_detail(e, key, value));
+        }
     }
 
     /// Pushes the ops of a `fin_core::compose` builder, planned against [`Builder::work`] (so
@@ -175,7 +334,8 @@ impl<'a> Builder<'a> {
     /// lenient build that already failed locally (a retry: its commit holds its pins);
     /// offline, nothing is planned and `measured` is false.
     fn plan_fonts(&self) -> Result<(Vec<Op>, Option<Value>), CoreError> {
-        if !needs_fonts(&self.ops) || self.deferred.is_some() || self.unplanned.is_some() {
+        let failed = self.deferred.is_some() || self.unplanned.is_some();
+        if !needs_fonts(&self.ops) || failed || self.replay.is_some() {
             return Ok((Vec::new(), None));
         }
         if self.backend.dry_run_only() {
@@ -271,78 +431,51 @@ impl<'a> Builder<'a> {
     }
 
     /// Commits (or dry-runs) the planned ops and builds the write document.
-    pub fn finish(self, globals: &Globals, resolved: Value) -> Result<Value, CoreError> {
-        let tx_id = match &globals.idem_key {
-            Some(key) if key.trim().is_empty() => {
-                return Err(usage(
-                    "--idem-key must not be empty",
-                    json!({ "field": "idem-key" }),
-                    "pass a non-empty key",
-                ));
-            }
-            Some(key) => key.clone(),
-            None => ulid::Ulid::new().to_string(),
-        };
+    pub fn finish(mut self, globals: &Globals, resolved: Value) -> Result<Value, CoreError> {
+        if !self.looked {
+            let inputs = self.inputs.clone();
+            self.look_up(globals, &inputs)?;
+        }
         let mut tx = self.tx(self.ops.clone());
-        tx.tx_id = tx_id;
-        if globals.idem_key.is_some() {
-            tx.args_hash = Some(args_hash(&self.inputs));
-        }
+        tx.tx_id = (globals.idem_key.clone()).unwrap_or_else(|| ulid::Ulid::new().to_string());
+        tx.args_hash = self.hash.clone();
         let dry = globals.dry_run || self.backend.dry_run_only();
-        // A retry (`--idem-key`): ask what became of the key first, for a `--dry-run` too
-        // (spec §3.11: a committed key answers that commit, without `dryRun`). Already
-        // committed: that commit is the answer (with the pins it was planned with). Set aside
-        // (lost to another server's history, salvaged): it is reported, never sent again
-        // blindly.
-        let earlier = match &globals.idem_key {
-            Some(_) if !self.backend.dry_run_only() => lookup(self.backend, &tx.tx_id)?,
-            _ => None,
-        };
-        // The key is bound to its author too (D3, #305), when fin knows its own: without a
-        // credential. Under one the server stamps the author, and the record is answered as it
-        // was before #305 (an open question for the owner, #339).
-        if let Some(e) = earlier
-            .as_ref()
-            .and_then(|c| super::another_authors(c, &self.author))
+        // Nothing committed under the key when it was looked up: the first failure (a held op
+        // error or a step that could not be planned, whichever came first) is the answer,
+        // unless the key committed since.
+        if self.replay.is_none()
+            && self.unplanned.is_some()
+            && let Some(first) = self.first_held().cloned()
+            && !self.look_again()?
         {
-            return Err(e);
+            return Err(first);
         }
-        if let (None, Some(e)) = (&earlier, &self.unplanned) {
-            return Err(e.clone());
+        if dry && self.replay.is_none() && self.deferred.is_some() && !self.look_again()? {
+            // Nothing committed under the key: the plan must hold locally after all.
+            return Err(self.deferred.take().expect("held"));
         }
+        // A retry (`--idem-key`) whose key committed (spec §3.11: also for a `--dry-run`, which
+        // then answers that commit, without `dryRun`): that commit, with the pins it was
+        // planned with, is the answer, as [`Builder::look_up`] found it.
+        let earlier = self.replay.take();
+        let replayed = earlier.is_some();
         let mut fonts = None;
         if earlier.is_none() {
-            let (pins, echo) = self.plan_fonts()?;
+            let (pins, echo) = self.plan_fonts().map_err(|e| self.at_line(e, 0))?;
             fonts = echo;
             tx.ops.splice(0..0, pins);
         }
+        let pins = tx.ops.len() - self.ops.len();
         let resolved = with_fonts(resolved, &fonts);
         if dry && earlier.is_none() {
-            // Nothing committed under the key: the plan must hold locally after all.
-            if let Some(e) = self.deferred {
-                return Err(e);
-            }
-            let applied = apply_tx(
-                &self.base.project,
-                &tx,
-                &mut MemIds::after(&self.base.project),
-            )?;
-            let mut doc = json!({
-                "dryRun": true,
-                "txId": tx.tx_id,
-                "bindings": applied.bindings,
-                "diff": applied.diff,
-                "resolved": resolved,
-            });
-            batch_fonts(&mut doc, fonts);
-            return Ok(doc);
+            return self.dry_answer(&tx, pins, resolved, fonts);
         }
         let generation = self.base.generation.as_ref();
         // Whether the answer is the commit this attempt just sent (so on its branch).
         let mut fresh = earlier.is_none();
         let sent = match earlier {
             Some(c) => Ok(c),
-            None => self.backend.commit(&tx, generation),
+            None => (self.backend.commit(&tx, generation)).map_err(|e| self.at_line(e, pins)),
         };
         let committed = match (sent, &self.deferred) {
             (Ok(committed), _) => committed,
@@ -351,10 +484,12 @@ impl<'a> Builder<'a> {
                 fresh = false;
                 match lookup(self.backend, &tx.tx_id) {
                     // Found: this attempt's commit, or another principal's that claimed the key
-                    // first (D3, #305), when fin knows its own author.
-                    Ok(Some(c)) => match super::another_authors(&c, &self.author) {
-                        Some(theirs) => return Err(theirs),
-                        None => c,
+                    // first (D3, #305, #339). Its author unknown (`auth.whoami` failed): the
+                    // outcome stays the in-flight error.
+                    Ok(Some(c)) => match super::another_authors(self.backend, &c, &self.author) {
+                        Ok(Some(theirs)) => return Err(theirs),
+                        Ok(None) => c,
+                        Err(_) => return Err(e),
                     },
                     Err(aside) if aside.code == "TX_SET_ASIDE" => return Err(aside),
                     _ => return Err(e),
@@ -381,12 +516,19 @@ impl<'a> Builder<'a> {
         if reused {
             return Err(idem_key_reused(&committed));
         }
-        // A commit found under the key (not the one just sent) is bound to its branch too, as
-        // the store binds it (D3): the default branch is not hashed, so a retry after it moved
-        // hashes the same but is another command.
-        if !fresh && let Some(requested) = self.other_branch(&committed.tx.branch) {
+        // A lost answer found under the key is bound to its branch too, as the store binds it
+        // (D3): the default branch is not hashed, so a retry after it moved hashes the same but
+        // is another command. (A replayed commit was checked before planning.)
+        if !fresh
+            && !replayed
+            && let Some(requested) = self.other_branch(&committed.tx.branch)
+        {
             return Err(super::idem_key_on_another_branch(&committed, &requested));
         }
+        // Which committed op is which step's: this attempt's own record for a commit it sent,
+        // else what the commit proves (`echo_owner`).
+        let sent = (!replayed).then_some((tx.ops.as_slice(), pins, self.step_ops.as_slice()));
+        let owner = echo_owner::owner(resolved.is_array(), sent, &committed.tx.ops, &self.inputs);
         let mut resolved = resolved;
         // A retry answered from the log, a lost answer found again or a rebased commit: the
         // plan's values are not the commit's (review #48). Revs are per branch, so the plan's
@@ -406,9 +548,15 @@ impl<'a> Builder<'a> {
             } else {
                 None
             };
-            echo::from_commit(&mut resolved, &self.inputs, &committed, after.as_ref());
+            echo::from_commit(
+                &mut resolved,
+                &self.inputs,
+                &committed,
+                after.as_ref(),
+                &owner,
+            );
         }
-        super::keyframe::echo_key(&mut resolved, &committed);
+        super::keyframe::echo_key(&mut resolved, &committed, &owner);
         let mut doc = json!({
             "rev": committed.rev,
             "txId": committed.tx.tx_id,

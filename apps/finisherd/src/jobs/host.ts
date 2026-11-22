@@ -14,6 +14,7 @@
 // job grants the same (path, capability) pairs as the attempt that just exited, and the broker
 // holds one owner per pair. Off Windows, or with a host that answers no table (tests), nothing
 // is granted.
+import { basename } from "node:path";
 import { randomBytes } from "node:crypto";
 import type {
   AclGrant,
@@ -98,6 +99,13 @@ export class EngineHost {
   #acl: AclBroker | undefined;
   /** Each live process's broker owner, revoked at its exit. */
   readonly #owners = new Map<number, string>();
+  /**
+   * Plugin processes of one key share one owner (#444): their grants are the key's (its
+   * temp, its call capability), so two processes of one key would name the same (path, SID)
+   * under two owners, which the broker refuses. Each grants its table under it; revoked with the
+   * last one's exit.
+   */
+  readonly #shared = new Map<string, { count: number; granted: Promise<unknown> }>();
   /** This start's part of every owner name. */
   readonly #run = randomBytes(4).toString("hex");
   #nextOwner = 0;
@@ -187,7 +195,7 @@ export class EngineHost {
     const owner = this.#owners.get(proc);
     if (owner !== undefined) {
       this.#owners.delete(proc);
-      void this.#revoke(owner);
+      void this.#release(owner);
     }
     this.#listeners.delete(proc);
     const key = this.#byProc.get(proc);
@@ -212,18 +220,27 @@ export class EngineHost {
     const view: ProcView = { group, role: req.role, family: req.family, spawnedAt: this.#clock(), ...(job === undefined ? {} : { job }) };
     this.#live.set(key, { view });
     const acl = this.#acl;
-    const owner = acl === undefined ? undefined : `proc:${this.#run}-${++this.#nextOwner}`;
+    const keyOwner = req.profile === "plugin" ? `key:${this.#run}-${basename(req.cwd)}` : undefined;
+    const owner = acl === undefined ? undefined : (keyOwner ?? `proc:${this.#run}-${++this.#nextOwner}`);
     let proc: number;
     try {
-      // Before the process exists: what its container may reach.
+      // Before the process exists: what its container may reach. Each spawn grants its own
+      // table (a key's processes can differ: its holder's data, so its container); one of a
+      // plugin key after the key's previous grant settled, where equal entries change nothing.
       if (acl !== undefined && owner !== undefined) {
-        await this.#revoked();
-        await grantTable(acl, this.#host.aclGrants!(req), { owner });
+        const shared = keyOwner === undefined ? undefined : this.#shared.get(keyOwner);
+        const before = shared === undefined ? this.#revoked() : shared.granted.catch(() => {});
+        const granted = before.then(() => grantTable(acl, this.#host.aclGrants!(req), { owner }));
+        if (shared !== undefined) {
+          shared.count += 1;
+          shared.granted = granted;
+        } else if (keyOwner !== undefined) this.#shared.set(keyOwner, { count: 1, granted });
+        await granted;
       }
       proc = await this.#host.spawn(group, req);
     } catch (e) {
       this.#live.delete(key);
-      if (owner !== undefined) await this.#revoke(owner);
+      if (owner !== undefined) await this.#release(owner);
       throw e;
     }
     if (owner !== undefined) this.#owners.set(proc, owner);
@@ -254,6 +271,17 @@ export class EngineHost {
       throw e;
     }
     return () => this.#revoke(owner);
+  }
+
+  /** A process lets go of `owner`: revoked unless another process of its plugin key holds it. */
+  #release(owner: string): Promise<void> {
+    const shared = this.#shared.get(owner);
+    if (shared !== undefined) {
+      shared.count -= 1;
+      if (shared.count > 0) return Promise.resolve();
+      this.#shared.delete(owner);
+    }
+    return this.#revoke(owner);
   }
 
   #revoke(owner: string): Promise<void> {
@@ -406,6 +434,8 @@ export function exitVerdict(info: JobHostExitInfo, ended: boolean, kernelMemory?
     case "protocolError":
       return { reason: "protocolError", error: finError("WORKER_CRASHED", `the worker broke the protocol: ${info.what}`, { protocol: info.what, ...tail }) };
     case "spawnFailed":
+      // The spawner refused the request: a profile in `READY` that cannot apply (sp8b Task 16).
+      if (refusedBySandbox(info)) return { reason: "spawnFailed", error: sandboxRefusal(info) };
       // Exit 78 before `hello`: the requested self-sandbox could not be applied (fail closed,
       // plan 7C). Its stderr line names what the host lacks.
       if (info.what === "selfSandbox") {
@@ -424,5 +454,32 @@ export function exitVerdict(info: JobHostExitInfo, ended: boolean, kernelMemory?
         reason: "protocolError",
         error: finError("WORKER_PROTOCOL_MISMATCH", "the worker speaks another protocol version", { expected: info.expected, got: info.got }),
       };
+    case "pluginProtocol":
+      // A plugin process of another plugin protocol major, or a pre-release one without
+      // `hello.plugin.protocol` (arch D46, #312): the plugin family maps it to `PLUGIN_PROTOCOL`.
+      return {
+        reason: "protocolError",
+        error: finError("WORKER_PROTOCOL_MISMATCH", `the plugin speaks plugin protocol ${info.plugin}, the host ${info.host}`, { host: info.host, plugin: info.plugin }),
+      };
   }
+}
+
+/**
+ * Whether a spawn failed because the sandbox spawner refused it (`SANDBOX_UNAVAILABLE: the
+ * <profile> profile …`, fin-sandbox's `prepare`): the one place the prefix is recognised.
+ */
+export function refusedBySandbox(info: JobHostExitInfo): boolean {
+  return info.reason === "spawnFailed" && REFUSED.test(info.what);
+}
+
+const REFUSED = /^spawner refused: SANDBOX_UNAVAILABLE: the (worker|plugin) profile\b/;
+
+/** The job's error for a start the sandbox spawner refused: `SANDBOX_UNAVAILABLE {profile, os, need}`, the same on the warm and the cold path. */
+export function sandboxRefusal(info: JobHostExitInfo): FinError {
+  const what = info.reason === "spawnFailed" ? info.what : "";
+  return finError("SANDBOX_UNAVAILABLE", "the process's sandbox could not be applied, so it did not start", {
+    profile: REFUSED.exec(what)?.[1] ?? "plugin",
+    os: currentSandboxStatus().os,
+    need: what,
+  });
 }

@@ -14,6 +14,10 @@ import { runConsole } from "../src/console/main.ts";
 import type { Prompt } from "../src/console/prompt.ts";
 import { person } from "./support/person.ts";
 import { type RunningServer, startServer } from "./support/ndjson-client.ts";
+import { currentSandboxStatus } from "../src/sandbox/status.ts";
+
+/** Whether this host confines plugins (7C's `plugin` profile in `READY` and enforced, sp8b Task 16). */
+const CONFINED = currentSandboxStatus().plugin.kind === "enforced";
 
 const hooks = testHooks!;
 const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
@@ -35,7 +39,7 @@ beforeEach(() => {
 afterEach(async () => {
   await server?.stop();
   server = undefined;
-  rmSync(tmp, { recursive: true, force: true });
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 function env(): NodeJS.ProcessEnv {
@@ -77,7 +81,8 @@ function spawned(argv: string[]): Promise<{ code: number | null; out: string; er
     child.stdout.setEncoding("utf8").on("data", (d: string) => (out += d));
     child.stderr.setEncoding("utf8").on("data", (d: string) => (err += d));
     child.stdin.end("yes\nyes\nyes\n");
-    child.once("exit", (c) => resolve({ code: c, out, err }));
+    // `close`: after the pipes drained, so the last stderr chunk is in `err`.
+    child.once("close", (c) => resolve({ code: c, out, err }));
   });
 }
 
@@ -113,22 +118,41 @@ describe("the terminal gate", () => {
     ["plugin", "disable", ID],
   ];
 
+  // Every mutating command's gate is the one `requireTty` check, which the in-process runs reach
+  // for each command; the process path (the real terminal test, `main.ts`'s dispatch, exit code
+  // and stderr line, and a read that exits on its own) is the same for all of them, so two
+  // children carry it (#411: fourteen children in series, about 1 s each idle and over 10 s on a
+  // loaded host, outran the timeout).
   test("non_tty_mutations_are_console_needs_tty_and_reads_run_anywhere", { timeout: 90_000 }, async () => {
     await start();
     const reg = registry({ packages: ["@acme/pack@1.0.0"] });
     await addTeam(reg);
+    const [mutation, read] = await Promise.all([spawned(["plugin", "install", ID]), spawned(["registry", "status", "team"])]);
+    expect(mutation.code).toBe(7);
+    expect(mutation.err).toMatch(/^finisherd: CONSOLE_NEEDS_TTY: /);
+    expect(read.code, read.err).toBe(0);
     for (const argv of MUTATING) {
-      const r = await spawned(argv);
+      // Exit 7 alone would also be a confirmation refused after connecting: the gate's own error.
+      const r = await run(argv, NOT_A_TERMINAL);
       expect(r.code, argv.join(" ")).toBe(7);
-      expect(r.err, argv.join(" ")).toMatch(/^finisherd: CONSOLE_NEEDS_TTY: /);
-      expect(NOT_A_TERMINAL.isInteractive()).toBe(false);
-      expect((await run(argv, NOT_A_TERMINAL)).code, argv.join(" ")).toBe(7);
+      expect(r.err, argv.join(" ")).toMatch(/CONSOLE_NEEDS_TTY/);
+      expect(r.err, argv.join(" ")).not.toMatch(/CONFIRMATION_REQUIRED/);
     }
     expect(await plugins()).toEqual(expect.not.arrayContaining([expect.objectContaining({ id: "@acme/pack" })]));
-    // Reading needs no terminal and no code.
+    // Reading needs no terminal and no code: a prompt that refuses any use.
+    const untouchable: Prompt = {
+      isInteractive: () => false,
+      show: () => {
+        throw new Error("a read showed something to confirm");
+      },
+      ask: async () => {
+        throw new Error("a read asked something");
+      },
+    };
     for (const argv of [["registry", "ls"], ["registry", "status", "team"], ["registry", "refresh"], ["plugin", "search", "acme"], ["plugin", "info", "@acme/pack"], ["plugin", "ls"]]) {
-      const r = await spawned(argv);
+      const r = await run(argv, untouchable);
       expect(r.code, `${argv.join(" ")}: ${r.err}`).toBe(0);
+      expect(r.err, argv.join(" ")).toBe("");
     }
     const found = await run(["plugin", "search", "acme"], NOT_A_TERMINAL);
     expect(found.out).toContain("@acme/pack 1.0.0");
@@ -305,7 +329,7 @@ describe("plugin install", () => {
     expect(r.code).toBe(0);
     expect(r.out).toContain(`Installed ${ID} 1.0.0 (switched off`);
     expect(await plugins()).toContainEqual(expect.objectContaining({ id: ID, enabled: false }));
-    expect(await audited("plugin.install")).toMatchObject([{ outcome: "ok", details: { pluginId: ID, thirdPartyCode: { accepted: true, confined: false } } }]);
+    expect(await audited("plugin.install")).toMatchObject([{ outcome: "ok", details: { pluginId: ID, thirdPartyCode: { accepted: true, confined: CONFINED } } }]);
   });
 
   test("copyleft_needs_its_flag", { timeout: 60_000 }, async () => {

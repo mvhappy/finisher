@@ -31,6 +31,7 @@ import {
   type MatteKindDeps,
   chunkFiles,
   chunkFrames,
+  matteArgsHash,
   matteStaging,
   mediaMatteEncodeKind,
 } from "../src/jobs/kinds/media.matteEncode.ts";
@@ -96,7 +97,13 @@ describe("the kinds", () => {
     expect(k).toMatchObject({ kind: MEDIA_MATTE_ENCODE, version: 1, family: "media", warm: false, defaultPriority: "normal", requiresProject: true, scopes: ["project.write"] });
     const files = k.files as (p: MatteEncodeParams) => ReadonlyArray<{ name: string; mode: string }>;
     expect(files(params()).map((f) => f.name)).toEqual(["in/table.bin", "in/alpha-000000.bin", "in/alpha-000001.bin", "out/"]);
-    expect(k.dedupe!(params())).toBe(JSON.stringify([MEDIA_MATTE_ENCODE, "p1", "tx1"]));
+    expect(k.dedupe!(params())).toBe(JSON.stringify([MEDIA_MATTE_ENCODE, "p1", "tx1", "main", "", "a1"]));
+    // The key's whole scope (D3, #351): another branch or author is another job.
+    expect(k.dedupe!(params({ branch: "main", author: "" }))).toBe(k.dedupe!(params()));
+    expect(k.dedupe!(params({ branch: "b2" }))).not.toBe(k.dedupe!(params()));
+    expect(k.dedupe!(params({ author: "bob" }))).not.toBe(k.dedupe!(params({ author: "ann" })));
+    expect(k.dedupe!(params({ author: "ann" }))).toBe(k.dedupe!(params({ author: "ann" })));
+    expect(k.dedupe!(params({ source: "a2" }))).not.toBe(k.dedupe!(params()));
     const { txId: _, ...noTx } = params();
     expect(k.dedupe!(noTx)).toBeUndefined();
   });
@@ -130,7 +137,8 @@ async function project(serverData: string, journal = false) {
   engines.push(engine);
   const p = JSON.parse(await probe(media)) as { fingerprint: string; duration: string; video: unknown };
   const op = { op: "asset.add", id: "$a1", path: media, kind: "media", fingerprint: p.fingerprint, duration: p.duration, video: p.video };
-  await engine.commit(JSON.stringify({ txId: "t0", author: "test", branch: "main", baseRev: 0, schemaVersion: 7, ops: [op] }));
+  const added = JSON.parse(await engine.commit(JSON.stringify({ txId: "t0", author: "test", branch: "main", baseRev: 0, schemaVersion: 7, ops: [op] }))) as { bindings: Record<string, string> };
+  const source = added.bindings.$a1!;
   const on = <A>(f: () => Promise<string | null>) => Effect.tryPromise({ try: async () => JSON.parse((await f()) ?? "null") as A, catch: toFinError });
   const registry = {
     ensure: () => Effect.void,
@@ -142,18 +150,28 @@ async function project(serverData: string, journal = false) {
     txGet: (_: string, txId: string) => on<never>(() => engine.txGet(txId)),
     branches: (_: string, all: boolean) => on<BranchView[]>(() => engine.branches(all)).pipe(Effect.map((branches) => ({ branches }))),
   };
-  return { engine, dir, registry, projectId: engine.projectId };
+  return { engine, dir, registry, projectId: engine.projectId, source };
 }
 
-async function setup(opts: { serverData?: string; journal?: boolean } = {}) {
+/** Adds `file` to `p` as another video source on main; its asset id. */
+async function addSource(p: { engine: Engine }, file: string, txId: string): Promise<string> {
+  const pr = JSON.parse(await probe(file)) as { fingerprint: string; duration: string; video: unknown };
+  const head = JSON.parse(await p.engine.snapshot("main")) as { rev: number };
+  const op = { op: "asset.add", id: "$a", path: file, kind: "media", fingerprint: pr.fingerprint, duration: pr.duration, video: pr.video };
+  const c = JSON.parse(await p.engine.commit(JSON.stringify({ txId, author: "test", branch: "main", baseRev: head.rev, schemaVersion: 7, ops: [op] }))) as { bindings: Record<string, string> };
+  return c.bindings.$a!;
+}
+
+async function setup(opts: { serverData?: string; journal?: boolean; commit?: (p: Project) => Project["registry"]["commit"]; engine?: (e: TestEngine["engine"]) => Pick<TestEngine["engine"], "submit" | "wait"> } = {}) {
   const serverData = opts.serverData ?? mkdtempSync(join(work, "sd-"));
   const p = await project(serverData, opts.journal);
-  const t = await testEngine({ serverData, register: (r) => registerMediaKinds(r, { serverData, credentials: LIVE, projects: { ...p.registry, prepareMediaJob: () => Effect.die(0) } }) });
+  const commit = opts.commit?.(p) ?? p.registry.commit;
+  const t = await testEngine({ serverData, register: (r) => registerMediaKinds(r, { serverData, credentials: LIVE, projects: { ...p.registry, commit, prepareMediaJob: () => Effect.die(0) } }) });
   const st = matteStagings(t.engine, serverData);
   stagings.push(st);
-  const deps = { registry: p.registry, engine: t.engine, stagings: st };
-  const encode = (txId: string, hasProducer = true, meta: CallMeta = caller(), author = "test") =>
-    Effect.runPromise(matteEncode(deps as never, OWNER, meta, { projectId: p.projectId, source: "a1", branch: "main", txId, author }, hasProducer));
+  const deps = { registry: p.registry, engine: opts.engine?.(t.engine) ?? t.engine, stagings: st };
+  const encode = (txId: string, hasProducer = true, meta: CallMeta = caller(), author = "test", branch = "main", source = p.source) =>
+    Effect.runPromise(matteEncode(deps as never, OWNER, meta, { projectId: p.projectId, source, branch, txId, author }, hasProducer));
   return { p, t, serverData, encode };
 }
 
@@ -229,6 +247,75 @@ describe("the job", () => {
     expect(Object.values(snap.project.assets).filter((a) => a.kind === "matte")).toHaveLength(1);
   }, 300_000);
 
+  test("one txId sent together: the same scope shares one job; another branch, author or source runs its own and the first commit binds the key (D3, #351)", async () => {
+    // Every commit waits until both requests' matte submits have returned: the second request
+    // has its own job, or was answered by the first's, before either commits. A missed
+    // handshake fails the commit, so the test cannot pass without the overlap.
+    let submitted = 0;
+    const { p, t, serverData, encode } = await setup({
+      engine: (e) => ({
+        wait: (...a: Parameters<typeof e.wait>) => e.wait(...a),
+        submit: (o: Parameters<typeof e.submit>[0], spec: Parameters<typeof e.submit>[1]) =>
+          e.submit(o, spec).pipe(Effect.tap(() => Effect.sync(() => void (spec.kind === MEDIA_MATTE_ENCODE && submitted++)))),
+      }),
+      commit: (p) => (id, tx, g, meta) =>
+        Effect.promise(async () => {
+          for (let i = 0; i < 1200 && submitted < 2; i++) await new Promise((r) => setTimeout(r, 50));
+          if (submitted < 2) throw new Error("the commit gate timed out: the second matte submit never returned");
+        }).pipe(Effect.flatMap(() => p.registry.commit(id, tx, g, meta))),
+    });
+    const feature = (JSON.parse(await p.engine.branchCreate(JSON.stringify({ txId: "b1", author: "test", name: "feature", from: "main" }))) as { branch: { id: string } }).branch.id;
+    const a2 = await addSource(p, media2, "ta2");
+    const mattesOf = (txId: string) => t.engine.list({}).jobs.filter((j) => j.kind === MEDIA_MATTE_ENCODE && (j.params as { txId?: string }).txId === txId);
+    type Req = { branch?: string; author?: string; source?: string };
+    const pair = async (txId: string, reqs: [Req, Req]) => {
+      submitted = 0;
+      return Promise.allSettled(reqs.map((r) => encode(txId, true, caller(), r.author ?? "test", r.branch ?? "main", r.source ?? p.source)));
+    };
+    /** One fulfilled, one refused; the refusal's details and the winner's answer. */
+    const split = async (txId: string, reqs: [Req, Req]) => {
+      const out = await pair(txId, reqs);
+      expect(mattesOf(txId).map((j) => j.id), `${txId}: another scope is another job`).toHaveLength(2);
+      const won = out.findIndex((r) => r.status === "fulfilled");
+      const lost = out.findIndex((r) => r.status === "rejected");
+      expect([won, lost].sort(), JSON.stringify(out)).toEqual([0, 1]);
+      const refused = (out[lost] as PromiseRejectedResult).reason as FinError;
+      expect(refused.code, JSON.stringify(refused)).toBe("IDEM_KEY_REUSED");
+      return { won, lost, answer: (out[won] as PromiseFulfilledResult<Record<string, unknown>>).value, details: refused.details as Record<string, unknown> };
+    };
+
+    const same = await pair("txw1", [{}, {}]);
+    expect(same.map((r) => r.status), JSON.stringify(same)).toEqual(["fulfilled", "fulfilled"]);
+    const [a, b] = same.map((r) => (r as PromiseFulfilledResult<Record<string, unknown>>).value);
+    expect(b).toEqual(a);
+    expect(mattesOf("txw1"), "the same scope shares the running job").toHaveLength(1);
+    const logged = JSON.parse((await p.engine.txGet("txw1")) ?? "null") as { tx: { argsHash?: string } };
+    expect(logged.tx.argsHash, "the commit carries the command's args hash").toBe(matteArgsHash(p.source));
+
+    const names = ["main", feature];
+    const br = await split("txw2", [{}, { branch: feature }]);
+    expect(br.details).toEqual({ txId: "txw2", rev: br.answer.rev, branch: names[br.won], requestedBranch: names[br.lost] });
+    const authors = ["test", "bob"];
+    const au = await split("txw3", [{}, { author: "bob" }]);
+    expect(au.details).toEqual({ txId: "txw3", rev: au.answer.rev, author: authors[au.won], requestedAuthor: authors[au.lost] });
+    const so = await split("txw4", [{}, { source: a2 }]);
+    expect(so.details).toMatchObject({ txId: "txw4", rev: so.answer.rev });
+    expect(so.details.committedOps).toBeDefined();
+
+    // Committed: another source under the key is refused before any job runs.
+    const jobs = t.engine.list({}).jobs.length;
+    const late = (await Effect.runPromise(Effect.flip(Effect.tryPromise({ try: () => encode("txw1", true, caller(), "test", "main", a2), catch: (x) => x as FinError })))) as FinError;
+    expect(late).toMatchObject({ code: "IDEM_KEY_REUSED", details: { txId: "txw1", rev: a!.rev } });
+    expect(t.engine.list({}).jobs.length, "no producer, no matte job").toBe(jobs);
+
+    const on = async (b: string) => Object.values((JSON.parse(await p.engine.snapshot(b)) as Snapshot).project.assets).filter((x) => x.kind === "matte");
+    const all = [...(await on("main")), ...(await on(feature))];
+    expect(all, "one matte per txId").toHaveLength(4);
+    expect(matteFiles(p).sort(), "no orphan").toEqual([...new Set(all.map((x) => x.path.slice("assets/".length)))].sort());
+    // A joined request's unused staging is released asynchronously.
+    await until(() => readdirSync(join(serverData, "media", "mattes")).length === 0, "every staging is gone");
+  }, 900_000);
+
   test("without a producer the RPC is MATTE_PRODUCER_UNAVAILABLE, before any job", async () => {
     const { t, encode } = await setup();
     const e = (await encode("txm3", false).catch((x: unknown) => x)) as FinError;
@@ -245,7 +332,7 @@ describe("the job", () => {
     expect(readdirSync(staged)).toEqual(["alpha-000000.bin", "alpha-000001.bin"]);
     const last = join(staged, "alpha-000001.bin");
     truncateSync(last, statSync(last).size - 5);
-    const v = await t.runJob(MEDIA_MATTE_ENCODE, params({ projectId: p.projectId, width: 160, height: 90, producer: produced.id, txId: "txm4", branch: "main" }), { project: p.projectId, host: host() });
+    const v = await t.runJob(MEDIA_MATTE_ENCODE, params({ projectId: p.projectId, source: p.source, width: 160, height: 90, producer: produced.id, txId: "txm4", branch: "main" }), { project: p.projectId, host: host() });
     expect(v.state).toBe("failed");
     // Named as staged (it never reached `in/`), with its producer (review O2).
     expect(v.error).toMatchObject({ code: "SHM_REFUSED", details: { reason: "truncated", file: "staged/alpha-000001.bin", producer: produced.id } });
@@ -261,7 +348,7 @@ describe("the job", () => {
     // A valid staging beside the mattes' folder, named through `..`.
     const outside = join(serverData, "media", "outside");
     renameSync(matteStaging(serverData, produced.id), outside);
-    const v = await t.runJob(MEDIA_MATTE_ENCODE, params({ projectId: p.projectId, width: 160, height: 90, producer: "../outside", txId: "txm5", branch: "main" }), { project: p.projectId });
+    const v = await t.runJob(MEDIA_MATTE_ENCODE, params({ projectId: p.projectId, source: p.source, width: 160, height: 90, producer: "../outside", txId: "txm5", branch: "main" }), { project: p.projectId });
     expect(v.state).toBe("failed");
     expect(v.error).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "producer" } });
     expect(readdirSync(outside)).toEqual(["alpha-000000.bin", "alpha-000001.bin"]);
@@ -271,16 +358,16 @@ describe("the job", () => {
 type Project = Awaited<ReturnType<typeof project>>;
 
 /** The kind's `onSucceeded` over a real project, its `out/matte.mp4` the clip (no worker). */
-async function hook(opts: { txId: string; host?: unknown; out?: string; p?: Project; rerun?: boolean; projects?: Partial<Project["registry"]>; credentials?: Pick<Credentials, "isLive">; job?: string }) {
+async function hook(opts: { txId: string; host?: unknown; out?: string; p?: Project; rerun?: boolean; projects?: Partial<Project["registry"]>; credentials?: Pick<Credentials, "isLive">; job?: string; branch?: string; author?: string; source?: string; open?: () => Promise<unknown> }) {
   const serverData = mkdtempSync(join(work, "sd-"));
   const p = opts.p ?? (await project(serverData));
   const out = opts.out ?? media;
   const kind = mediaMatteEncodeKind({ serverData, projects: { ...p.registry, ...opts.projects }, credentials: opts.credentials ?? LIVE } as MatteKindDeps);
   const ctx = {
-    job: { id: opts.job ?? "jm1", params: params({ projectId: p.projectId, width: 160, height: 90, txId: opts.txId, branch: "main" }) },
+    job: { id: opts.job ?? "jm1", params: params({ projectId: p.projectId, source: opts.source ?? p.source, width: 160, height: 90, txId: opts.txId, branch: opts.branch ?? "main", ...(opts.author === undefined ? {} : { author: opts.author }) }) },
     attempt: 1,
     host: opts.host === undefined ? host() : opts.host,
-    open: () => open(out, "r"),
+    open: opts.open ?? (() => open(out, "r")),
     result: { frames: FRAMES, width: 160, height: 90, codec: "av1", backend: "svt-av1" },
     items: new Map(),
     rerun: opts.rerun ?? false,
@@ -293,7 +380,7 @@ async function hook(opts: { txId: string; host?: unknown; out?: string; p?: Proj
         Effect.catch((e: FinError) => Effect.succeed({ error: e })),
       ),
     );
-  const path = contentPath(out);
+  const path = existsSync(out) ? contentPath(out) : "";
   return { p, run, path, file: join(p.dir, path), txFile: join(p.dir, "assets", `matte-${opts.txId}.mp4`) };
 }
 
@@ -310,6 +397,100 @@ describe("onSucceeded", () => {
     expect(await mattes(p)).toHaveLength(0);
     expect(existsSync(file)).toBe(false);
   }, 120_000);
+
+  test("a record on main refuses a job of another branch before it places a file; a refused first job leaves the key unbound (D3, #351)", async () => {
+    const { p, run } = await hook({ txId: "txb1" });
+    const first = (await run()).value!;
+    const feature = (JSON.parse(await p.engine.branchCreate(JSON.stringify({ txId: "b1", author: "test", name: "feature", from: "main" }))) as { branch: { id: string } }).branch.id;
+    const before = matteFiles(p);
+    const other = await hook({ txId: "txb1", p, branch: feature, out: media2, job: "jm2" });
+    expect((await other.run()).error).toMatchObject({ code: "IDEM_KEY_REUSED", details: { txId: "txb1", rev: first.rev, branch: "main", requestedBranch: feature } });
+    expect(matteFiles(p), "nothing placed").toEqual(before);
+    // The first job of txb2 is refused at its commit: the other branch's job binds the key.
+    const refused = await hook({ txId: "txb2", p, host: host(caller(U(3), { denyBranches: ["main"] })), out: media2, job: "jm3" });
+    expect((await refused.run()).error?.code).toBe("BRANCH_PROTECTED");
+    const second = await hook({ txId: "txb2", p, branch: feature, out: media2, job: "jm4" });
+    expect((await second.run()).value).toMatchObject({ txId: "txb2", path: second.path });
+  }, 120_000);
+
+  test("a record without an args hash (made before #351) answers a job of its key; one with another hash is refused (D3, #351)", async () => {
+    const strip: Project["registry"]["commit"] = (id, tx, g, meta) => {
+      const { argsHash: _, ...rest } = tx as { argsHash?: string };
+      return old.p.registry.commit(id, rest, g, meta);
+    };
+    const old = await hook({ txId: "txh1", projects: { commit: (...a) => strip(...a) } });
+    const first = (await old.run()).value!;
+    const again = await hook({ txId: "txh1", p: old.p, out: media2, job: "jm2" });
+    expect((await again.run()).value).toMatchObject({ asset: first.asset, path: first.path, rev: first.rev });
+    // A record with a hash, and a job of another source under its key.
+    const made = await hook({ txId: "txh2", p: old.p, job: "jm3" });
+    const second = (await made.run()).value!;
+    const other = await hook({ txId: "txh2", p: old.p, out: media2, job: "jm4", source: "a2" });
+    expect((await other.run()).error).toMatchObject({ code: "IDEM_KEY_REUSED", details: { txId: "txh2", rev: second.rev } });
+  }, 120_000);
+
+  test("an empty author's job of a named author's key is answered from its record, as the store answers it (D3, #351)", async () => {
+    const { p, run } = await hook({ txId: "txa1", author: "ann" });
+    const first = (await run()).value!;
+    const empty = await hook({ txId: "txa1", p, author: "", out: media2, job: "jm2" });
+    expect((await empty.run()).value).toMatchObject({ asset: first.asset, path: first.path, rev: first.rev });
+    expect(await mattes(p)).toHaveLength(1);
+    const bob = await hook({ txId: "txa1", p, author: "bob", out: media2, job: "jm3" });
+    expect((await bob.run()).error).toMatchObject({ code: "IDEM_KEY_REUSED", details: { author: "ann", requestedAuthor: "bob" } });
+  }, 120_000);
+
+  describe("a matte file in assets/ is never removed on a replay's word alone (#363)", () => {
+    test("a copy that fails part-way removes its temp file", async () => {
+      // A handle whose second read fails: the temp file exists by then.
+      let reads = 0;
+      const failing = async () => ({
+        stat: async () => ({ size: 3 << 20 }),
+        read: async (buf: Buffer, off: number, len: number) => {
+          if (++reads > 1) throw Object.assign(new Error("read failed"), { code: "EIO" });
+          buf.fill(1, off, off + len);
+          return { bytesRead: len, buffer: buf };
+        },
+        close: async () => undefined,
+      });
+      const { p, run } = await hook({ txId: "txf1", open: failing });
+      expect((await run()).error).toBeDefined();
+      expect(reads, "the copy had started").toBe(2);
+      const assets = join(p.dir, "assets");
+      expect(existsSync(assets) ? readdirSync(assets) : [], "no temp file left").toEqual([]);
+    }, 120_000);
+
+    /** The replay never reads `out/` (no re-placement): its file is not looked at. */
+    let opened = 0;
+    const untouched = async () => {
+      opened++;
+      throw new Error("the replay opened out/matte.mp4");
+    };
+
+    test("a replay answered by its own record keeps its file, though the record's add was undone", async () => {
+      const { p, run, file } = await hook({ txId: "txu1", author: "test" });
+      const first = (await run()).value!;
+      await p.engine.undo(JSON.stringify({ txId: "u1", author: "test", branch: "main" }));
+      expect(await mattes(p), "the matte is undone on main").toHaveLength(0);
+      opened = 0;
+      const again = await hook({ txId: "txu1", p, rerun: true, job: "jb", author: "test", open: untouched });
+      expect((await again.run()).value).toMatchObject({ path: first.path, rev: first.rev });
+      expect(opened).toBe(0);
+      expect(existsSync(file), "the record's file stays for a redo").toBe(true);
+    }, 120_000);
+
+    test("a replay refused for another branch keeps the same bytes' file, whose record was undone", async () => {
+      const { p, run, file } = await hook({ txId: "txu2", author: "test" });
+      const first = (await run()).value!;
+      await p.engine.undo(JSON.stringify({ txId: "u2", author: "test", branch: "main" }));
+      expect(await mattes(p), "the matte is undone on main").toHaveLength(0);
+      const feature = (JSON.parse(await p.engine.branchCreate(JSON.stringify({ txId: "b1", author: "test", name: "feature", from: "main" }))) as { branch: { id: string } }).branch.id;
+      opened = 0;
+      const replay = await hook({ txId: "txu2", p, rerun: true, job: "jb", author: "test", branch: feature, open: untouched });
+      expect((await replay.run()).error).toMatchObject({ code: "IDEM_KEY_REUSED", details: { txId: "txu2", rev: first.rev } });
+      expect(opened).toBe(0);
+      expect(existsSync(file)).toBe(true);
+    }, 120_000);
+  });
 
   test("a job without a caller is refused, never committed under an open guard", async () => {
     const { p, run } = await hook({ txId: "txc0", host: null });

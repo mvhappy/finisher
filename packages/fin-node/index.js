@@ -14,13 +14,16 @@ export {
 export { kindNames, kindVersion, validatePrivacy } from "./events.js";
 export { AnalysisCache, analysisArtifactRef } from "./analysis-cache.js";
 export { MEDIA_READ_MAX, MediaCache } from "./media-cache.js";
+export { ModelStore } from "./models.js";
 export { mediaThumbsPlan } from "./media-thumbs.js";
+export { mediaFeedGpu, mediaFeedSize, mediaFramesPlan } from "./media-frames.js";
+export { mediaPreviewFramesPlan } from "./media-preview.js";
 export { mediaPcmPlan, mediaWavePlan } from "./media-pcm.js";
 export { placeContentOnce, probeAsMatte } from "./media-matte.js";
 export { mediaProxyPlan, mediaVersions } from "./media-proxy.js";
 export { checkExportOutput, exportCommitBound, exportFileMatches, exportPreflight, exportTemplateSupport, exportVideoHardware, renderFactsDigest, templateFind, templateList } from "./media-export.js";
 export { PipeClient, PipeServer, pipeClientOpenFlags } from "./pipe.js";
-export { decodePluginCall, permissionRisks, PluginCommandArgs, pluginCommandOutcome, pluginProjectView } from "./plugin-calls.js";
+export { decodePluginCall, permissionRisks, PluginCommandArgs, pluginCommandOutcome, pluginHostFeatures, pluginProjectView } from "./plugin-calls.js";
 export { checkServerDataLocal, serverId } from "./server-data.js";
 export * from "./sandbox.js";
 export * from "./vault.js"; // 5B: the vault, the identity key; certificates and QR codes (`tls.js`)
@@ -30,7 +33,7 @@ export { checkPrivateDir, createPrivateFile, lockExclusive, makePrivateDir } fro
 export { CommitCancel, commitJobOutput, probe, probeBeneath, stagedBlake3 } from "./probe.js";
 export { testHooks } from "./test-hooks.js";
 
-const HISTORY_CALLS = ["branchCreate", "branchSet", "undo", "redo", "checkpoint", "merge", "cherryPick", "revert", "drop", "recover"];
+const HISTORY_CALLS = ["branchCreate", "branchSet", "undo", "redo", "checkpoint", "merge", "cherryPick", "revert", "drop", "dropMany", "recover"];
 
 export class Engine {
   #native;
@@ -72,6 +75,10 @@ export class Engine {
 
   commit(txJson, generationJson, metaJson) {
     return call(this.#native.commit(txJson, generationJson ?? null, metaJson ?? null));
+  }
+
+  planCommit(txJson, generationJson, metaJson) {
+    return call(this.#native.planCommit(txJson, generationJson ?? null, metaJson ?? null));
   }
 
   snapshot(branch) {

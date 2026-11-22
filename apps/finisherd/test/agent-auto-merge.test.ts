@@ -23,11 +23,11 @@ import type { FakeScript } from "../src/agent/fake.ts";
 import type { BranchReady } from "../src/agent/review-link.ts";
 import { settingsPath } from "../src/config.ts";
 import { controlDbPath } from "../src/control/db.ts";
-import { CAPABILITIES } from "../src/handlers.ts";
+import { RPC_TAGS } from "../src/handlers.ts";
 import { type JudgedVerdict, tryAutoMerge, type VerdictSource } from "../src/reviews/auto-merge.ts";
 import { entries } from "./support/agent-journal.ts";
 import { AgentServer } from "./support/agent-server.ts";
-import { addAsset, commit, confirmed, insert, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, confirmed, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 import { type FinRpcTag, SAMPLE_PAYLOADS } from "./support/payloads.ts";
 
 // The spies: every trigger the server builds counts its calls; `tryAutoMerge` is counted too.
@@ -113,6 +113,9 @@ interface Booted {
   readonly source: ReturnType<typeof verdictSource>;
 }
 
+/** The asset the setup added, as minted (ids carry the device tag). */
+let asset = "";
+
 /**
  * A server (diagnostics on: the journal records `review.verdict`) and a project with an asset
  * on `main`. `available` (default true) and the verdicts reach the trigger through the options.
@@ -132,7 +135,7 @@ async function boot(o: { available?: boolean; verdicts?: VerdictSource | "none";
   await server.start();
   const local = await server.local();
   const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
-  ok(await commit(local, projectId, tx(id(), 0, [addAsset()])));
+  asset = minted(await commit(local, projectId, tx(id(), 0, [addAsset()])));
   const ready: BranchReady[] = [];
   server.core.reviewLink.onBranchReady((ev) => void ready.push(ev));
   return { local, projectId, ready, outcomes, source };
@@ -190,7 +193,7 @@ const head = async (c: NdjsonClient, projectId: string, branch: string) => (awai
 /** A commit on `on` as `c`; its txId. */
 async function edit(c: NdjsonClient, projectId: string, on: string, at = 0): Promise<string> {
   const txId = id();
-  ok(await commit(c, projectId, { ...tx(txId, 1, [insert(at)]), branch: on }));
+  ok(await commit(c, projectId, { ...tx(txId, 1, [insert(at, 1, asset)]), branch: on }));
   return txId;
 }
 
@@ -358,7 +361,7 @@ describe("the session-side checks", () => {
     const b = await boot();
     policy(b.projectId);
     const parent = await start(b.local, b.projectId, { mode: "auto" });
-    // The author is a child (its mode set to auto behind the server's back: no bundled child role reaches auto).
+    // The author is a child (a clip-finder, whose ceiling is draft: its mode is set to auto behind the server's back).
     const author = await start(parent.client, b.projectId, { role: "clip-finder" });
     const sibling = await start(parent.client, b.projectId, { role: "critic" });
     sql("UPDATE sessions SET mode = 'auto' WHERE id = ?", author.session.id);
@@ -552,9 +555,9 @@ describe("the session's own branch and the policy's target (review blocker 1, fi
     policy(b.projectId);
     const author = await start(b.local, b.projectId, { mode: "auto" });
     const root = author.session.rootBranch!;
-    // No shipped child role may run `auto` (only `editor`, which spawns no editor): set behind the server's back.
-    const co = await start(author.client, b.projectId, { role: "fixer", coWriter: true });
-    sql("UPDATE sessions SET mode = 'auto' WHERE id = ?", co.session.id);
+    // A specialist co-writer may run `auto` (#357): its ceiling is `auto`, and its parent is `auto`.
+    const co = await start(author.client, b.projectId, { role: "mixer", mode: "auto", coWriter: true });
+    expect(co.session.mode).toBe("auto");
     expect(co.session.rootBranch).toBe(root);
     const a1 = await edit(author.client, b.projectId, root);
     const c1 = await edit(co.client, b.projectId, root, 3);
@@ -586,8 +589,7 @@ describe("the session's own branch and the policy's target (review blocker 1, fi
     const { author, root, item: mine } = await ready(b);
     // No verdict passes from here: what the real events reach stays open.
     b.source.list = [];
-    const co = await start(author.client, b.projectId, { role: "fixer", coWriter: true });
-    sql("UPDATE sessions SET mode = 'auto' WHERE id = ?", co.session.id);
+    const co = await start(author.client, b.projectId, { role: "colourist", mode: "auto", coWriter: true });
     await edit(co.client, b.projectId, root, 3);
     const theirs = await request(co.client, b.projectId, root);
     const whole = ok<{ item: ReviewItem }>(await b.local.call("review.request", { projectId: b.projectId, source: root, title: "All of it" })).item;
@@ -600,6 +602,23 @@ describe("the session's own branch and the policy's target (review blocker 1, fi
     }
     expect(vi.mocked(tryAutoMerge)).not.toHaveBeenCalled();
     for (const id of [whole.id, theirs.id, mine.id]) expect((await itemOf(b.local, id)).state).toBe("open");
+  });
+
+  test("an author-less item the session asked for before reviews 0003 is adopted by its next request, then passes notOwnBranch (#354)", async () => {
+    const b = await boot();
+    policy(b.projectId);
+    const { author, root, item } = await authored(b);
+    // As migration 0003 left the item of a request made before it: author-less.
+    sql("UPDATE reviews SET author = NULL WHERE id = ?", item.id);
+    const ev = (of: ReviewItem): BranchReady => ({ sessionId: author.session.id, projectId: b.projectId, branch: root, headSeq: of.snapshot!.sourceSeq, reviewId: of.id });
+    expect(await trigger(ev(item))).toEqual({ merged: false, reason: "notOwnBranch" });
+    // The session's next request adopts it and plans it again at the heads now.
+    const adopted = await request(author.client, b.projectId, root);
+    expect(adopted).toMatchObject({ id: item.id, author: `agent:${author.session.role}:${author.session.id}` });
+    const critic = await criticOf(b, root);
+    b.source.list = passing(adopted.snapshot!, critic.session.id);
+    expect(await trigger(ev(adopted))).toMatchObject({ merged: true });
+    expect((await itemOf(b.local, item.id)).state).toBe("merged");
   });
 
   test("targetNotAllowed: a review into another protected branch; the policy's into admits it", async () => {
@@ -851,7 +870,7 @@ describe("no_rpc_reaches_the_trigger", () => {
     await edit(author.client, b.projectId, root);
     const consoleClient = await server.console();
     const LAST = new Set(["server.stop", "auth.revokeSelf", "agent.session.delete", "agent.session.end"]);
-    const tags = CAPABILITIES.filter((t) => !LAST.has(t));
+    const tags = RPC_TAGS.filter((t) => !LAST.has(t));
     const payloadOf = (tag: string) => {
       const sample = JSON.stringify(SAMPLE_PAYLOADS[tag as FinRpcTag] ?? {}).replaceAll("01aaaaaaaaaaaaaaaaaaaaaaaa", b.projectId).replaceAll('"try"', JSON.stringify(root));
       return JSON.parse(sample) as Record<string, unknown>;
@@ -876,5 +895,81 @@ describe("no_rpc_reaches_the_trigger", () => {
     expect(triggered).toEqual(b.ready);
     expect(b.outcomes.every((o) => !o.merged)).toBe(true);
     expect(vi.mocked(tryAutoMerge)).not.toHaveBeenCalled();
+  });
+});
+
+describe("specialist co-writers run auto (arch D42, #357)", () => {
+  test("a mixer co-writer in auto merges its own item and nobody else's", async () => {
+    const b = await boot();
+    policy(b.projectId);
+    const parent = await start(b.local, b.projectId, { mode: "auto" });
+    const root = parent.session.rootBranch!;
+    const co = await start(parent.client, b.projectId, { role: "mixer", mode: "auto", coWriter: true });
+    expect(co.session).toMatchObject({ role: "mixer", mode: "auto", rootBranch: root });
+    const a1 = await edit(parent.client, b.projectId, root);
+    const c1 = await edit(co.client, b.projectId, root, 3);
+    const mine = await request(parent.client, b.projectId, root);
+    const theirs = await request(co.client, b.projectId, root);
+    // The co-writer's own request passed the session side: no `notAuto`, no `notOwnBranch`.
+    expect(b.outcomes.at(-1)).toEqual({ merged: false, reason: "verdictMissing" });
+    const critic = await criticOf(b, root);
+    b.source.list = passing(theirs.snapshot!, critic.session.id);
+    const event = (s: Session, item: ReviewItem): BranchReady => ({ sessionId: s.id, projectId: b.projectId, branch: root, headSeq: item.snapshot!.sourceSeq, reviewId: item.id });
+    expect(await trigger(event(co.session, theirs))).toMatchObject({ merged: true });
+    const plan = async () => Object.fromEntries((await reviewPlan(b, root)).entries.filter((e) => e.branch === root).map((e) => [e.txId, e.status]));
+    // Only the co-writer's record reached the target; the parent's item and record are untouched.
+    expect(await plan()).toEqual({ [a1]: "willMerge", [c1]: "alreadyPresent" });
+    expect((await itemOf(b.local, mine.id)).state).toBe("open");
+    expect((await itemOf(b.local, theirs.id)).state).toBe("merged");
+    // The co-writer's trigger on the parent's item or on a whole-branch item is not its own.
+    const whole = ok<{ item: ReviewItem }>(await b.local.call("review.request", { projectId: b.projectId, source: root, title: "All of it" })).item;
+    b.source.list = passing(mine.snapshot!, critic.session.id);
+    vi.mocked(tryAutoMerge).mockClear();
+    for (const forged of [event(co.session, mine), event(co.session, whole)]) {
+      expect(await trigger(forged), forged.reviewId).toEqual({ merged: false, reason: "notOwnBranch" });
+    }
+    expect(vi.mocked(tryAutoMerge)).not.toHaveBeenCalled();
+    expect(autoAudits()).toBe(1);
+  });
+
+  test("a sibling co-writer's item is not the first co-writer's: notOwnBranch (author, not role)", async () => {
+    const b = await boot();
+    policy(b.projectId);
+    const parent = await start(b.local, b.projectId, { mode: "auto" });
+    const root = parent.session.rootBranch!;
+    const one = await start(parent.client, b.projectId, { role: "mixer", mode: "auto", coWriter: true });
+    const two = await start(parent.client, b.projectId, { role: "mixer", mode: "auto", coWriter: true });
+    await edit(one.client, b.projectId, root, 3);
+    await edit(two.client, b.projectId, root, 4);
+    await request(one.client, b.projectId, root);
+    const theirs = await request(two.client, b.projectId, root);
+    expect(theirs.author).toBe(`agent:mixer:${two.session.id}`);
+    b.source.list = passing(theirs.snapshot!, (await criticOf(b, root)).session.id);
+    vi.mocked(tryAutoMerge).mockClear();
+    const forged: BranchReady = { sessionId: one.session.id, projectId: b.projectId, branch: root, headSeq: theirs.snapshot!.sourceSeq, reviewId: theirs.id };
+    expect(await trigger(forged)).toEqual({ merged: false, reason: "notOwnBranch" });
+    expect(vi.mocked(tryAutoMerge)).not.toHaveBeenCalled();
+    expect((await itemOf(b.local, theirs.id)).state).toBe("open");
+  });
+
+  test("a person's top-level specialist may start in auto; a top-level fixer may not", async () => {
+    const b = await boot();
+    policy(b.projectId);
+    for (const role of ["mixer", "colourist", "caption-stylist"]) expect((await start(b.local, b.projectId, { role, mode: "auto" })).session.mode).toBe("auto");
+    const fixer = await b.local.call("agent.session.start", { projectId: b.projectId, harness: "fake", prompt: "go", role: "fixer", mode: "auto" });
+    expect(fixer).toMatchObject({ error: { code: "MODE_INVALID", details: { ceiling: "draft", role: "fixer" } } });
+  });
+
+  test("a draft parent cannot start a specialist in auto; a fixer cannot run auto at all", async () => {
+    const b = await boot();
+    policy(b.projectId);
+    const draft = await start(b.local, b.projectId, { mode: "draft" });
+    const capped = await draft.client.call("agent.session.start", { projectId: b.projectId, harness: "fake", prompt: "go", role: "mixer", mode: "auto", coWriter: true });
+    expect(capped).toMatchObject({ error: { code: "MODE_INVALID", details: { parentMode: "draft", role: "mixer" } } });
+    const auto = await start(b.local, b.projectId, { mode: "auto" });
+    // A specialist without a mode takes its default (`draft`), whatever its ceiling.
+    expect((await start(auto.client, b.projectId, { role: "colourist" })).session.mode).toBe("draft");
+    const fixer = await auto.client.call("agent.session.start", { projectId: b.projectId, harness: "fake", prompt: "go", role: "fixer", mode: "auto" });
+    expect(fixer).toMatchObject({ error: { code: "MODE_INVALID", details: { ceiling: "draft", role: "fixer" } } });
   });
 });

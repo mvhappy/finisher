@@ -80,4 +80,4 @@ const kinds = [
   { kind: "plugin.command", version: 1 },
   { kind: "plugin.hook", version: 1 },
 ];
-send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", kinds, ...(warm ? { warm: true } : {}) });
+send("hello", { pid: process.pid, minor: 0, role: "worker", family: "plugin", plugin: { protocol: "1.0" }, kinds, ...(warm ? { warm: true } : {}) });

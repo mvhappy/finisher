@@ -41,6 +41,8 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   "tx.get",
   // 6D Task 17: test hooks and sub-project 8's matte producers make mattes; no `fin` command yet.
   "media.matte.encode",
+  // 6B-2 Task 16: analysis frame feeds are for sub-project 8's detectors; no `fin` command (Decision 17).
+  "media.frames",
   // Every edit command fetches a snapshot for its base, so `view` names no RPC.
   "snapshot.get",
   "fonts.plan",
@@ -55,11 +57,17 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   // Arch D50 (#318): the projects a client may open; `fin` names it once 7G gives it a row.
   "project.list",
   "diagnostics.record",
-  // Jobs are submitted by the server's own features; a `render` job is named `render`
+  // Jobs are submitted by the server's own features; a `media.render` job is named `render`
   // (`SERVER_NAMED`). `fin render` itself sends `media.render`, named by its row (6E Task 15).
   "jobs.submit",
   "jobs.watch",
   "jobs.workers",
+  // 8C's model manager: `finisherd models` (the console) and the server's own analyses; no `fin`
+  // command names them yet.
+  "models.list",
+  "models.fetch",
+  "models.watch",
+  "models.rm",
   // The library's person-only and internal RPCs (the `fin library` ones are its commands'), and
   // the training store.
   "library.add",
@@ -115,6 +123,12 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   "settings.write",
   // 6B-1 Task 17: a capability URL for media bytes, for clients (apps, a preview) that fetch them.
   "media.url",
+  // 6F Task 19: the preview's server-rendered frames (a client's, never a `fin` command).
+  "media.previewFrames",
+  // 6F Task 10: the SVG verdict a client asks before it rasterises an SVG itself (the preview).
+  "media.svgVerdict",
+  // 6F Task 5: a pinned font file's capability URL, for the preview (fonts are fetched by bytes).
+  "fonts.url",
 ]);
 
 type Condition = readonly [path: string, expect: RegistryMatch];
@@ -143,11 +157,11 @@ const BY_METHOD: ReadonlyMap<string, readonly Candidate[]> = (() => {
 })();
 
 /**
- * Names the server gives RPCs no registry row covers yet. `jobs.submit` of a `render` job is
- * `render` until a `fin` render command exists; its registry row then replaces this entry.
+ * Names the server gives RPCs no registry row covers. `jobs.submit` of a `media.render` job is
+ * `render`, as `fin render`'s `media.render` is (7G Task 13: the kind's name, not the stale `render`).
  */
 const SERVER_NAMED: Readonly<Record<string, readonly Candidate[]>> = {
-  "jobs.submit": [{ name: "render", conditions: [["kind", "render"]] }],
+  "jobs.submit": [{ name: "render", conditions: [["kind", "media.render"]] }],
 };
 
 /** The values at a dotted path (`*` stands for every element of an array); none for a miss or a `null`. */

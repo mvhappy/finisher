@@ -21,7 +21,7 @@ fn rpc(id: &Value, result: Value) -> Value {
     json!({"mcp_response": {"jsonrpc": "2.0", "id": id, "result": result}})
 }
 
-/// Answers the SDK server's handshake as `finisherd` would, with one tool `shell`.
+/// Answers the SDK server's handshake as `finisherd` would, with one tool `lookup`.
 fn serve_handshake(f: &mut Fake) {
     let note = f.read();
     assert_eq!(
@@ -39,7 +39,7 @@ fn serve_handshake(f: &mut Fake) {
         &list,
         rpc(
             &id,
-            json!({"tools": [{"name": "shell", "inputSchema": {"type": "object"}}]}),
+            json!({"tools": [{"name": "lookup", "inputSchema": {"type": "object"}}]}),
         ),
     );
 }
@@ -88,7 +88,7 @@ fn fake_sdk_mcp_handshake_starts_before_initialize_answer() {
         json!([{"name": "finisher", "status": "connected", "source": "sdk"}])
     );
     let tools = init["tools"].as_array().unwrap();
-    assert_eq!(tools.last().unwrap(), "mcp__finisher__shell");
+    assert_eq!(tools.last().unwrap(), "mcp__finisher__lookup");
     assert_eq!(f.read()["type"], "result");
     assert!(f.finish().success());
     let obs = observed(&dir);

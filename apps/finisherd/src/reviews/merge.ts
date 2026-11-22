@@ -17,21 +17,31 @@
 //   `branchSet` by the merger) when an `agent:`/`mcp:` credential made it and nothing of it is
 //   left to merge into the target; a source two or more sessions write also needs no writer
 //   session live (arch D42, #307: `liveWriters`), before the archive and again after it (a
-//   co-writer that joined in between un-archives it).
+//   co-writer that joined in between un-archives it). One deferred for a live writer is made at
+//   the last writer's end (`archive.ts`, #352). An item merged into a source already archived, or
+//   whose own archive was written (marked before the read that answers `archived`), is marked
+//   `sourceArchived` (#367), so the archive sweep leaves a later restore alone.
 // - An author's item (#307) lists, includes and counts pending only its scope's origins
 //   (`Planner.scope`); a dependency on another author's record is a conflict its fix explains;
 //   an origin to include that a rewind made another author's is `REVIEW_STALE {scopeChanged}`.
+//   The merge holds the item (no adoption meanwhile, #354) and re-checks its author right before
+//   the engine write (`REVIEW_STALE {replan}`).
+// - The merge pins the source's generation of the fresh plan (`Planner.standing`) as
+//   `sourceGeneration` (#355): a rewind of the source at or below `sourceUpTo` between that plan and
+//   the store's write transaction is `REVIEW_STALE {rewound}`; nothing is written, the item stays
+//   open, and no conflict item is observed (`observeMerge` records `CONFLICT` only).
 // - A retry with the item's own `mergeId` as `idemKey` answers the merge again (fin-store
 //   answers it from the log); any other write on a merged item is `REVIEW_CLOSED`.
 // - The auto-merge policy's actor (`auto-merge.ts`, Decision 19) calls this too, under the gate
 //   it takes itself, and writes its own `review.merge {auto: true}` row.
 import type { FinError, ReviewItem } from "@finisher/contracts";
-import type { CommittedTx, MergeReport, ReviewPlan } from "@finisher/core-types";
+import type { CommittedTx, Generation, MergeReport, ReviewPlan } from "@finisher/core-types";
 import { blake3Hex } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
-import { sessionIdOf } from "./plan.ts";
-import { type Caller, principalKey, reviewClosed, sync, wrongKind, type ReviewWorkflow } from "./workflow.ts";
+import { CREDENTIAL_AUTHOR, nothingLeft } from "./archive.ts";
+import { sessionIdOf, whenRewound } from "./plan.ts";
+import { authorUnchanged, type Caller, principalKey, reviewClosed, sync, wrongKind, type ReviewWorkflow } from "./workflow.ts";
 
 export interface ReviewMergeReq {
   readonly itemId: string;
@@ -49,12 +59,6 @@ export interface ReviewMerged {
   readonly archived: boolean;
 }
 
-/** The prefixes of a credential's author (`authorOf`): an agent's branch is archived once merged. */
-const CREDENTIAL_AUTHOR = /^(agent|mcp):/;
-
-/** Entry statuses that a merge of the source into the target would still copy (`left_to_merge`). */
-const LEFT: ReadonlySet<string> = new Set(["willMerge", "dependsOnSkipped", "conflict"]);
-
 /**
  * The merge's `argsHash`: the item and the pair, so an `idemKey` another item's merge (or any
  * other record) used is `IDEM_KEY_REUSED`, never that merge's answer.
@@ -71,8 +75,12 @@ function targetMoved(w: ReviewWorkflow, item: ReviewItem, report: MergeReport): 
   return Effect.map(w.engine.branches(item.projectId), (bs) => bs.find((b) => b.id === item.target)?.head !== item.snapshot!.targetSeq);
 }
 
-/** Runs the engine merge; a `CONFLICT` is `REVIEW_HAS_CONFLICTS` and goes to `observeMerge` too. */
-function engineMerge(w: ReviewWorkflow, c: Caller, item: ReviewItem, include: ReadonlyArray<string>, idemKey: string): Effect.Effect<MergeReport, FinError> {
+/**
+ * Runs the engine merge pinned to `sourceGeneration` (when given); a `CONFLICT` is
+ * `REVIEW_HAS_CONFLICTS` and goes to `observeMerge` too; a `HISTORY_REWOUND` is `REVIEW_STALE
+ * {rewound}` (`observeMerge` ignores it).
+ */
+function engineMerge(w: ReviewWorkflow, c: Caller, item: ReviewItem, include: ReadonlyArray<string>, idemKey: string, sourceGeneration?: Generation): Effect.Effect<MergeReport, FinError> {
   const payload = {
     projectId: item.projectId,
     txId: idemKey,
@@ -82,6 +90,7 @@ function engineMerge(w: ReviewWorkflow, c: Caller, item: ReviewItem, include: Re
     include: [...include],
     sourceUpTo: item.snapshot!.sourceSeq,
     argsHash: argsHash(item),
+    ...(sourceGeneration === undefined ? {} : { sourceGeneration }),
   };
   return Effect.map(w.engine.write(item.projectId, "merge", payload, c.meta), (r) => r as MergeReport).pipe(
     Effect.tapError((error) => w.observeMerge(item.projectId, item.source!, item.target!, { error }, principalKey(c.principal))),
@@ -96,7 +105,7 @@ function engineMerge(w: ReviewWorkflow, c: Caller, item: ReviewItem, include: Re
               ? "Reject the conflicting transactions, or ask for changes and review the branch again."
               : "Reject the conflicting transactions, or merge the other author's review first, or review the whole branch.",
           )
-        : e,
+        : whenRewound(item.id)(e),
     ),
   );
 }
@@ -132,15 +141,24 @@ function archiveIfFinished(w: ReviewWorkflow, c: Caller, item: ReviewItem, idemK
     const restore = Effect.suspend(() =>
       Effect.andThen(Effect.ignore(set(false)), () =>
         Effect.flatMap(w.engine.branches(item.projectId), (bs) =>
-          bs.find((b) => b.id === source.id)?.state === "archived" ? Effect.as(w.observeArchived(item.projectId, source.id, principalKey(c.principal)), true) : Effect.succeed(false),
+          bs.find((b) => b.id === source.id)?.state === "archived" ? Effect.as(w.observeArchived(item.projectId, source.id, principalKey(c.principal), true), true) : Effect.succeed(false),
         ),
       ),
     );
+    // The item marked as one its source was archived after (#367): a restore later is a person's,
+    // which the archive sweep leaves alone. Best effort: unmarked, the sweep may archive it once.
+    const mark = () => {
+      try {
+        w.store.markSourceArchived(item.projectId, source.id, item.id);
+      } catch {
+        // See above.
+      }
+    };
     // A retry never un-archives: the archive in effect may be a person's.
-    if (source.state === "archived") return true;
+    if (source.state === "archived") return (mark(), true);
     const plan: ReviewPlan = yield* w.planner.now(item.projectId, item.source!, item.target!);
     const authors = plan.entries.filter((e) => e.branch === source.id).map((e) => e.author);
-    if (plan.truncated || plan.entries.some((e) => LEFT.has(e.status))) return false;
+    if (!nothingLeft(plan)) return false;
     const live = w.liveWriters(item.projectId, source.id);
     if (shared(authors, live)) return false;
     yield* set(true);
@@ -148,9 +166,12 @@ function archiveIfFinished(w: ReviewWorkflow, c: Caller, item: ReviewItem, idemK
     // Only the first call undoes its archive: a retry's `branchSet` replays the stored record, and
     // the archive in effect may by then be a person's.
     if (!retry && w.liveWriters(item.projectId, source.id).some((a) => !seen.has(a))) return yield* restore;
+    // This merge's own archive (or a retry's replay of it) is written: marked before any read, so a
+    // restore landing before the read below leaves it marked.
+    mark();
     // A retry whose archive was undone answers from the log: the branch as it is now.
     if ((yield* w.engine.branches(item.projectId)).find((b) => b.id === source.id)?.state !== "archived") return false;
-    yield* w.observeArchived(item.projectId, source.id, principalKey(c.principal));
+    yield* w.observeArchived(item.projectId, source.id, principalKey(c.principal), true);
     return true;
   });
   return Effect.orElseSucceed(self, () => false);
@@ -166,12 +187,13 @@ const undecided = (item: ReviewItem, pending: number, reason?: string) =>
 
 /** `review.merge` (Decision 14). */
 export function mergeReview(w: ReviewWorkflow, c: Caller, req: ReviewMergeReq): Effect.Effect<ReviewMerged, FinError> {
-  return Effect.gen(function* () {
+  // Held (`ReviewWorkflow.hold`): the item is not adopted while it merges (#354).
+  return w.hold(req.itemId, Effect.gen(function* () {
     const item = yield* w.item(req.itemId);
     if (item.kind !== "branchReview") return yield* Effect.fail(wrongKind(item));
     if (item.state === "merged" && item.mergeId === req.idemKey) {
-      // A retry: fin-store answers the merge from the log (an empty include copies nothing new);
-      // an archive the first call did not get to is made now.
+      // A retry: fin-store answers the merge from the log (an empty include copies nothing new, and
+      // no generation is pinned); an archive the first call did not get to is made now.
       const report = yield* engineMerge(w, c, item, [], req.idemKey);
       return { item, merge: report, targetMoved: yield* targetMoved(w, item, report), archived: yield* archiveIfFinished(w, c, item, req.idemKey, true) };
     }
@@ -215,7 +237,9 @@ export function mergeReview(w: ReviewWorkflow, c: Caller, req: ReviewMergeReq): 
     if (include.length === 0 && live.length > 0) return yield* Effect.fail(undecided(item, pending.length, "nothingAccepted"));
     // A rewind may have remade a listed origin as another author's record (#307 review).
     yield* w.planner.ownOrigins(item, scope, fresh, include);
-    const report = yield* engineMerge(w, c, item, include, req.idemKey);
+    yield* authorUnchanged(w, item);
+    // Pinned to the fresh plan's source generation: a rewind since refuses the whole merge (#355).
+    const report = yield* engineMerge(w, c, item, include, req.idemKey, fresh.source.generation);
     const by = principalKey(c.principal);
     const merged = yield* sync(() => w.store.setState(item.id, "merged", by, { mergeId: report.mergeId }));
     const isProtected = w.store.policy(item.projectId).protected.includes(item.target!);
@@ -231,5 +255,5 @@ export function mergeReview(w: ReviewWorkflow, c: Caller, req: ReviewMergeReq): 
     w.emit(c, merged, "merged", report.merged, "accepted");
     const moved = yield* targetMoved(w, item, report);
     return { item: merged, merge: report, targetMoved: moved, archived: yield* archiveIfFinished(w, c, item, req.idemKey) };
-  });
+  }));
 }

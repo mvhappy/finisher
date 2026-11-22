@@ -43,7 +43,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await server.stop();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 /** Installs the probe as `id` (`source`) in the running server's store and control.db, enabled with read and write grants. */
@@ -68,14 +68,17 @@ async function installProbe(id: string, source: "registry" | "dev"): Promise<voi
   }
 }
 
+/** The asset's whole id: minted ids carry a device tag, so a bare `a1` names nothing. */
+let asset = "";
+
 async function setUp() {
   await server.start();
   await installProbe("@test/probe", "registry");
   await installProbe("@dev/probe", "dev");
   const local = await server.local();
   const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(dir, "P"), name: "P", rate: "30" })).projectId;
-  ok(await commit(local, projectId, tx("01T00000000000000000000001", 0, [addAsset()])));
-  ok(await commit(local, projectId, tx("01T00000000000000000000002", 1, [insert(0, 5)])));
+  asset = ok<{ bindings: Record<string, string> }>(await commit(local, projectId, tx("01T00000000000000000000001", 0, [addAsset()]))).bindings["$a"]!;
+  ok(await commit(local, projectId, tx("01T00000000000000000000002", 1, [insert(0, 5, asset)])));
   return { local, projectId };
 }
 
@@ -90,13 +93,15 @@ describe("plugin commands on a server", () => {
     expect(list.commands.map((c) => c.name)).toEqual(["plugin:@dev/probe/edit", "plugin:@dev/probe/look", "plugin:@test/probe/edit", "plugin:@test/probe/look"]);
     const data = ok<PluginCommandRunResult>(await run(local, projectId, "plugin:@test/probe/look", '{"kind":"data","value":{"n":1}}'));
     expect(data).toEqual({ outcome: "data", data: { n: 1 } });
-    const ops = [insert(5, 5)];
+    const ops = [insert(5, 5, asset)];
     const dry = ok<PluginCommandRunResult>(await run(local, projectId, "plugin:@test/probe/edit", txOut(ops), { dryRun: true }));
     expect(dry).toMatchObject({ outcome: "data", dryRun: true, rev: 2 });
     const done = ok<PluginCommandRunResult>(await run(local, projectId, "plugin:@test/probe/edit", txOut(ops)));
     expect(done).toMatchObject({ outcome: "accepted", rev: 3 });
     const got = ok<{ tx: { via?: unknown; author: string } }>(await local.call("tx.get", { projectId, txId: done.txId }));
     expect(got.tx.via).toEqual({ plugin: "@test/probe@1.0.0", command: "edit" });
+    // A person's command keeps the author it always had (#339: `stampedAuthor` names none for local).
+    expect(got.tx.author).toMatch(/^local:/);
     expect(code(await run(local, projectId, "plugin:@test/probe/nope", "{}"))).toBe("PLUGIN_NOT_FOUND");
   });
 
@@ -111,9 +116,14 @@ describe("plugin commands on a server", () => {
     expect(list.commands.map((c) => c.name)).toEqual(["plugin:@test/probe/edit", "plugin:@test/probe/look"]);
     expect(code(await run(a, projectId, "plugin:@dev/probe/look", '{"kind":"data","value":1}'))).toBe("PLUGIN_NOT_FOUND");
     // On its own branch the command commits; on `main` (outside its subtree) it is refused.
-    const ops = [insert(5, 5)];
+    const ops = [insert(5, 5, asset)];
     const mine = ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/edit", txOut(ops), { branch: root }));
     expect(mine.outcome).toBe("accepted");
+    // The command's record carries the author `auth.whoami` names for the session (D3, #339).
+    const stamped = ok<{ author?: string }>(await a.call("auth.whoami", {})).author;
+    const record = ok<{ tx: { author: string } }>(await local.call("tx.get", { projectId, txId: mine.txId }));
+    expect(stamped).toBe(record.tx.author);
+    expect(stamped).toBe(`agent:editor:${opened.session.id}`);
     const refused = code(await run(a, projectId, "plugin:@test/probe/edit", txOut(ops), { branch: "main" }));
     expect(["BRANCH_NOT_ALLOWED", "PROJECT_NOT_FOUND"]).toContain(refused);
     // A transaction with no ops is refused alike (spec 8 §24.4: only the write is skipped).
@@ -125,10 +135,10 @@ describe("plugin commands on a server", () => {
     ok<{ rule: Rule }>(await confirmed(owner, "agent.rules.add", { effect: "ask", command: "rpc:tx.commit", sessionId: opened.session.id }));
     server.core.store.startRun(opened.session.id, { trigger: "prompt" });
     const before = server.core.store.approvals(opened.session.id).length;
-    const dry = ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/edit", txOut([insert(10, 5)]), { branch: root, dryRun: true }));
+    const dry = ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/edit", txOut([insert(10, 5, asset)]), { branch: root, dryRun: true }));
     expect(dry).toMatchObject({ outcome: "data", dryRun: true });
     expect(server.core.store.approvals(opened.session.id).length).toBe(before);
-    expect(code(await run(a, projectId, "plugin:@test/probe/edit", txOut([insert(10, 5)]), { branch: root }))).toBe("APPROVAL_PENDING");
+    expect(code(await run(a, projectId, "plugin:@test/probe/edit", txOut([insert(10, 5, asset)]), { branch: root }))).toBe("APPROVAL_PENDING");
     // The card names the plugin command (from the host's `via`), not just the RPC.
     const card = server.core.store.approvals(opened.session.id).at(-1)!;
     expect((card.subject as { command: string }).command).toBe("rpc:tx.commit");
@@ -140,13 +150,28 @@ describe("plugin commands on a server", () => {
     expect(server.core.store.approvals(opened.session.id).length).toBe(cards + 1);
     // A deny rule on the plugin's commands holds at its commit too.
     ok(await confirmed(owner, "agent.rules.add", { effect: "deny", command: "plugin:@test/*", sessionId: opened.session.id }));
-    expect(code(await run(a, projectId, "plugin:@test/probe/edit", txOut([insert(15, 5)]), { branch: root }))).toBe("RULE_DENIED");
+    expect(code(await run(a, projectId, "plugin:@test/probe/edit", txOut([insert(15, 5, asset)]), { branch: root }))).toBe("RULE_DENIED");
+  });
+
+  test("plan_session_command_answers_as_before_7g (7G Task 13 review): the host's plugin.command job passes the mode", async () => {
+    const { local, projectId } = await setUp();
+    const opened = await open(server.core, local, projectId, { mode: "plan" });
+    const a = await server.agent(opened.credentialPath);
+    const e = await run(a, projectId, "plugin:@test/probe/look", '{"kind":"data","value":{"n":2}}');
+    // Never the mode's refusal (the host's job carries `via`, admitted as before 7G). As before 7G
+    // it is refused for its rights: a plan session has no root branch, and an agent's job rights
+    // must carry one (`isJobRights`; Gitea #21). The same command from draft runs.
+    expect(code(e)).not.toBe("MODE_FORBIDS");
+    expect(e.ok ? undefined : { code: e.error.code, field: (e.error.details as { field?: string }).field }).toEqual({ code: "INVALID_REQUEST", field: "rights" });
+    const draft = await open(server.core, local, projectId, { mode: "draft" });
+    const d = await server.agent(draft.credentialPath);
+    expect(ok<PluginCommandRunResult>(await run(d, projectId, "plugin:@test/probe/look", '{"kind":"data","value":{"n":2}}'))).toEqual({ outcome: "data", data: { n: 2 } });
   });
 
   test("command_runs_are_journaled: plugin.command with training args, txId and op counts; refusals too; no raw plugin id", async () => {
     writeFileSync(join(server.serverData, "settings.json"), JSON.stringify({ privacy: { diagnostics: "on", training: "on" } }));
     const { local, projectId } = await setUp();
-    const ops = [insert(5, 5), { ...insert(10, 5), id: "$d" }];
+    const ops = [insert(5, 5, asset), { ...insert(10, 5, asset), id: "$d" }];
     ok(await run(local, projectId, "plugin:@test/probe/edit", txOut(ops), { dryRun: true }));
     const done = ok<PluginCommandRunResult>(await run(local, projectId, "plugin:@test/probe/edit", txOut(ops)));
     expect(done.outcome).toBe("accepted");

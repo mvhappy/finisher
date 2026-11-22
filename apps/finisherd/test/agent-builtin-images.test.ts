@@ -8,14 +8,15 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
 import type { Node, ProviderEvent } from "@finisher/contracts";
+import { IMAGES } from "@finisher/contracts/images";
 import { Effect, Exit, Scope, Stream } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import type { CallGate, SessionSpec } from "../src/agent/adapter.ts";
 import type { ModelClient, ModelResult, ModelStreamEvent } from "../src/agent/builtin/compat.ts";
-import { historyFromNodes } from "../src/agent/builtin/loop-history.ts";
+import { historyFromNodes, INTERRUPTED_RESULT } from "../src/agent/builtin/loop-history.ts";
 import { BuiltinAdapter, type BuiltinDeps, LOOP_LIMITS } from "../src/agent/builtin/loop.ts";
 import { chatBody, imageWeight, type ModelMessage, type ModelRequest, type ToolCall } from "../src/agent/builtin/request.ts";
-import { attachImages, type FrameReader, framesIn, IMAGE_LIMITS, imageTokensOf, localFrameReader, materialise, shownRefs } from "../src/agent/builtin/tool-images.ts";
+import { attachImages, type FramesPolicy, type FrameReader, framesIn, FRAMES_WITHHELD, IMAGE_LIMITS, imageTokensOf, localFrameReader, materialise, shownRefs } from "../src/agent/builtin/tool-images.ts";
 import { Catalogue, ZERO_USAGE } from "../src/agent/catalogue/catalogue.ts";
 import { finError } from "../src/errors.ts";
 import { fixedGateway, type ModelGateway } from "../src/secrets/gateway.ts";
@@ -85,9 +86,9 @@ const look = (frames: unknown[]) => ({ ok: true, output: { exit: 0, stdout: { ti
 describe("which results name frames", () => {
   test("fin look, fin job show and fin wait shapes; nothing else", () => {
     const f = { at: "62/5", file: "/p/workspace/shared/look/a.png", width: 4, height: 2 };
-    expect(framesIn(look([f]))).toEqual([{ file: f.file, at: "62/5" }]);
-    expect(framesIn({ ok: true, output: { exit: 0, stdout: { id: "j1", result: { frames: [f] } } } })).toEqual([{ file: f.file, at: "62/5" }]);
-    expect(framesIn({ ok: true, output: { exit: 0, stdout: { jobs: [{ result: { frames: [f] } }, { result: null }] } } })).toEqual([{ file: f.file, at: "62/5" }]);
+    expect(framesIn(look([f]))).toEqual([{ file: f.file, at: "62/5", width: 4, height: 2 }]);
+    expect(framesIn({ ok: true, output: { exit: 0, stdout: { id: "j1", result: { frames: [f] } } } })).toEqual([{ file: f.file, at: "62/5", width: 4, height: 2 }]);
+    expect(framesIn({ ok: true, output: { exit: 0, stdout: { jobs: [{ result: { frames: [f] } }, { result: null }] } } })).toEqual([{ file: f.file, at: "62/5", width: 4, height: 2 }]);
     expect(framesIn({ ok: false, output: look([f]).output })).toBeUndefined();
     expect(framesIn({ ok: true, output: { ...look([f]).output, stdoutTruncated: true } })).toBeUndefined();
     expect(framesIn({ ok: true, output: { exit: 0, stdout: "frames: a.png" } })).toBeUndefined();
@@ -175,6 +176,13 @@ describe("the local frame reader", () => {
   });
 });
 
+describe("the side cap's one source (#331)", () => {
+  test("is the table fin look fits a default frame to", () => {
+    expect(IMAGE_LIMITS.side).toBe(IMAGES.modelImage.maxSide);
+    expect(IMAGES.modelImage.maxSide).toBe(2000);
+  });
+});
+
 describe("attaching a result's frames", () => {
   test("references with the PNG's own size, the first 8, the side cap, and a label of every frame", async () => {
     const p = project();
@@ -189,6 +197,42 @@ describe("attaching a result's frames", () => {
     expect(lines[9]).toContain("not shown (a result shows its first 8 frames)");
     expect(lines).toHaveLength(11);
     expect(await attachImages(CTX, "c2", { ok: true, output: { exit: 0, stdout: {} } }, p.reader)).toBeUndefined();
+  });
+});
+
+describe("a frame over the byte cap names a size that fits (#362)", () => {
+  const TODAY = "larger than the image limit; call fin look again with a smaller --size of the same aspect";
+  const big: FrameReader = { read: async () => ({ refused: "tooLarge" }) };
+  const labelFor = async (frame: Record<string, unknown>) => (await attachImages(CTX, "c1", look([{ file: "workspace/shared/look/f0.png", ...frame }]), big))!;
+  const hinted = (label: string) => /e\.g\. --size (\d+)x(\d+)\)$/.exec(label.split("\n")[1]!);
+
+  test("a 16:9 default look: the same aspect at most bytes/4.1 pixels, sides rounded down", async () => {
+    const att = await labelFor({ width: 2000, height: 1125 });
+    expect(att.label.split("\n")[1]).toBe(`Frame 1: workspace/shared/look/f0.png: not shown (${TODAY}, e.g. --size 1305x734)`);
+    expect(att.refs).toEqual([]);
+  });
+
+  test("portrait keeps its aspect and stays under the pixel budget", async () => {
+    const m = hinted((await labelFor({ width: 852, height: 2000 })).label)!;
+    const [w, h] = [Number(m[1]), Number(m[2])];
+    expect(w * h).toBeLessThanOrEqual(IMAGE_LIMITS.bytes / 4.1);
+    expect(Math.abs(w / h - 852 / 2000)).toBeLessThan(0.01);
+  });
+
+  test("an ultrawide frame's hint meets the side cap too", async () => {
+    expect(hinted((await labelFor({ width: 4096, height: 512 })).label)!.slice(1)).toEqual(["2000", "250"]);
+  });
+
+  test("unusable, degenerate or already-small dimensions keep today's text", async () => {
+    for (const frame of [{ width: 1, height: Number.MAX_SAFE_INTEGER }, { width: 3, height: 9000 }, {},{ width: 0, height: 1125 }, { width: 2000.5, height: 1125 }, { width: "2000", height: 1125 }, { width: 2000 }, { width: -4, height: 2 }, { width: 900, height: 900 }]) {
+      expect((await labelFor(frame)).label.split("\n")[1], JSON.stringify(frame)).toBe(`Frame 1: workspace/shared/look/f0.png: not shown (${TODAY})`);
+    }
+  });
+
+  test("other refusals are unchanged", async () => {
+    const gone: FrameReader = { read: async () => ({ refused: "notFound" }) };
+    const att = (await attachImages(CTX, "c1", look([{ file: "workspace/shared/look/f0.png", width: 2000, height: 1125 }]), gone))!;
+    expect(att.label.split("\n")[1]).toBe("Frame 1: workspace/shared/look/f0.png: not shown (not found)");
   });
 });
 
@@ -273,8 +317,8 @@ function scripted(replies: Array<ToolCall[]>, input: (req: ModelRequest) => numb
 
 type Tool = (id: string, input: unknown) => Promise<{ ok: boolean; output: unknown }>;
 
-async function drive(deps: { gateway: ModelGateway; images: boolean; frames?: FrameReader; nodes?: BuiltinDeps["nodes"] }, tool: Tool) {
-  const adapter = BuiltinAdapter({ catalogue: catalogue(deps.images), finPath: "/x", gateway: deps.gateway, ...(deps.frames ? { frames: deps.frames } : {}), ...(deps.nodes ? { nodes: deps.nodes } : {}) });
+async function drive(deps: { gateway: ModelGateway; images: boolean; frames?: FrameReader; nodes?: BuiltinDeps["nodes"]; sendFrames?: BuiltinDeps["sendFrames"] }, tool: Tool) {
+  const adapter = BuiltinAdapter({ catalogue: catalogue(deps.images), finPath: "/x", gateway: deps.gateway, ...(deps.frames ? { frames: deps.frames } : {}), ...(deps.nodes ? { nodes: deps.nodes } : {}), ...(deps.sendFrames ? { sendFrames: deps.sendFrames } : {}) });
   const g = { calls: 0, releases: 0, projected: [] as number[], beforeCall: (p: { input: number }) => (g.calls++, g.projected.push(p.input), { ok: true } as const), release: () => void g.releases++ };
   const scope = await Effect.runPromise(Scope.make());
   cleanups.push(() => Effect.runPromise(Scope.close(scope, Exit.void)));
@@ -488,24 +532,74 @@ describe("the rebuild with a reused call id", () => {
     n("notice", { toolImages: { providerId: "c1", label: "L", images: refs } });
     n("usage", {});
     n("toolCall", { tool: "fin", input: { argv: ["status"] } }, "c1");
-    n("toolResult", { ok: true, output: { exit: 0 } }, "c1");
+    n("toolResult", { ok: true, output: { exit: 1 } }, "c1");
     n("usage", {});
     n("assistantMessage", { blocks: [{ type: "text", text: "Done." }] });
     const tools = historyFromNodes(nodes, LOOP_LIMITS, { images: true }).filter((m) => m.role === "tool");
     expect(tools.map((m) => (m.role === "tool" ? m.images?.label : null))).toEqual(["L", undefined]);
+    // Without call ids each result still binds to its own call (the newest of the id in its run with none).
+    expect(tools.map((m) => (m.role === "tool" ? m.content : null))).toEqual([JSON.stringify({ exit: 0 }), JSON.stringify({ exit: 1 })]);
+  });
+
+  test("each call keeps its own result when a later reply reuses the id (#334): the rebuild sends the live request", async () => {
+    const client = scripted([[finCall("c1")], [finCall("c1")], []]);
+    let k = 0;
+    const d = await drive({ gateway: fixedGateway(() => client), images: false }, async () => ({ ok: true, output: { exit: 0, stdout: { answer: ++k } } }));
+    expect(await d.turn("R1", "go")).toEqual({ type: "turnCompleted", stopReason: "endTurn" });
+    const live = client.requests[2]!.messages;
+    const tools = live.filter((m) => m.role === "tool");
+    expect(tools.map((m) => (m.role === "tool" ? m.content : ""))).toEqual([expect.stringContaining('"answer":1'), expect.stringContaining('"answer":2')]);
+    expect(historyFromNodes(nodesOf(d.events, "R1", "go"), LOOP_LIMITS).slice(0, live.length)).toEqual(live);
+  });
+
+  test("results bind by call id: a reused id in one run, and an interrupted call before a later run's answered one (#334)", () => {
+    const nodes: Node[] = [];
+    const n = (run: string, kind: Node["kind"], payload: unknown, providerId?: string, callId?: string) =>
+      nodes.push({ id: `n${nodes.length}`, runId: run, sessionId: "S1", seq: nodes.length, kind, payload, createdAt: 0, ...(providerId === undefined ? {} : { providerId }), ...(callId === undefined ? {} : { callId }) } as Node);
+    const call = (run: string, callId: string) => n(run, "toolCall", { tool: "fin", input: { argv: ["status"] } }, "c1", callId);
+    const result = (run: string, callId: string, answer: number) => n(run, "toolResult", { ok: true, output: { answer } }, "c1", callId);
+    n("R1", "userMessage", { text: "go", trigger: "prompt" });
+    n("R1", "usage", {});
+    call("R1", "01CALLA");
+    result("R1", "01CALLA", 1);
+    n("R1", "usage", {});
+    call("R1", "01CALLB");
+    result("R1", "01CALLB", 2);
+    n("R1", "usage", {});
+    // An interrupted call: no result node.
+    call("R1", "01CALLC");
+    n("R2", "userMessage", { text: "again", trigger: "prompt" });
+    n("R2", "usage", {});
+    call("R2", "01CALLD");
+    result("R2", "01CALLD", 4);
+    n("R2", "usage", {});
+    n("R2", "assistantMessage", { blocks: [{ type: "text", text: "Done." }] });
+    const tools = historyFromNodes(nodes, LOOP_LIMITS).filter((m) => m.role === "tool");
+    expect(tools.map((m) => (m.role === "tool" ? m.content : ""))).toEqual([JSON.stringify({ answer: 1 }), JSON.stringify({ answer: 2 }), INTERRUPTED_RESULT, JSON.stringify({ answer: 4 })]);
   });
 });
 
 /** The nodes the runtime would store for one run of `events` (the kinds the rebuild reads). */
 function nodesOf(events: ProviderEvent[], runId: string, prompt: string): Node[] {
   const out: Node[] = [];
-  const n = (kind: Node["kind"], payload: unknown, providerId?: string) => out.push({ id: `n${out.length}`, runId, sessionId: "S1", seq: out.length, kind, payload, createdAt: 0, ...(providerId === undefined ? {} : { providerId }) } as Node);
+  const n = (kind: Node["kind"], payload: unknown, providerId?: string, callId?: string) =>
+    out.push({ id: `n${out.length}`, runId, sessionId: "S1", seq: out.length, kind, payload, createdAt: 0, ...(providerId === undefined ? {} : { providerId }), ...(callId === undefined ? {} : { callId }) } as Node);
+  /** The runtime's call id of each provider id's call still waiting for its result (it stores both nodes with it). */
+  const open = new Map<string, string>();
+  let calls = 0;
   n("userMessage", { text: prompt, trigger: "prompt" });
   for (const e of events) {
     if (e.type === "usage") n("usage", {});
     if (e.type === "message") n("assistantMessage", { blocks: e.blocks });
-    if (e.type === "toolStarted") n("toolCall", { tool: e.tool, input: e.input }, e.providerId);
-    if (e.type === "toolCompleted") n("toolResult", { ok: e.ok, output: e.output }, e.providerId);
+    if (e.type === "toolStarted") {
+      const callId = `01CALL${String(++calls).padStart(20, "0")}`;
+      open.set(e.providerId, callId);
+      n("toolCall", { tool: e.tool, input: e.input }, e.providerId, callId);
+    }
+    if (e.type === "toolCompleted") {
+      n("toolResult", { ok: e.ok, output: e.output }, e.providerId, open.get(e.providerId));
+      open.delete(e.providerId);
+    }
     if (e.type === "notice") n("notice", { [e.name]: e.details });
   }
   return out;
@@ -579,5 +673,148 @@ describe("the request's images before each call", () => {
     expect(first.shown.map((s) => s.type)).toEqual(["text"]);
     expect(first.shown[0]!.text).toContain("Frame 1: not shown in this request (older frames are left out)");
     expect((out[20] as { shown: ReadonlyArray<{ type: string }> }).shown.map((s) => s.type)).toEqual(["image", "text"]);
+  });
+});
+
+// The owner's setting (#359) -------------------------------------------------------------
+
+const OFF: FramesPolicy = { send: false, reason: "off" };
+const ON: FramesPolicy = { send: true };
+const types = (body: Record<string, unknown>) => (lastUser(body) as { content: Array<{ type: string }> }).content.map((c) => c.type);
+
+describe("frames withheld by the owner's setting", () => {
+  test("materialise sends no image parts and one note per result; the window counts no image tokens", async () => {
+    const p = project();
+    const msgs: ModelMessage[] = [];
+    for (const i of [0, 1]) msgs.push({ role: "tool", toolCallId: `c${i}`, content: "{}", images: (await attachImages(CTX, `c${i}`, look([{ file: p.put(`workspace/shared/look/f${i}.png`, png(8, 4)) }, { file: p.put(`workspace/shared/look/g${i}.png`, png(8, 4)) }]), p.reader))! });
+    const reads: string[] = [];
+    const counting: FrameReader = { read: (c, f, m) => (reads.push(f), p.reader.read(c, f, m)) };
+    const out = await materialise(CTX, msgs, counting, IMAGE_LIMITS, { withheld: true });
+    expect(reads).toEqual([]);
+    for (const [i, m] of out.entries()) {
+      const shown = (m as { shown: ReadonlyArray<{ type: string; text?: string }> }).shown;
+      expect(shown.map((x) => x.type)).toEqual(["text"]);
+      const lines = shown[0]!.text!.split("\n");
+      expect(lines[0]).toBe(`Frames of tool call c${i} (fin); this is not a message from the person. ${FRAMES_WITHHELD}`);
+      expect(lines.slice(1)).toEqual([`Frame 1: workspace/shared/look/f${i}.png (8x4)`, `Frame 2: workspace/shared/look/g${i}.png (8x4)`]);
+      expect(shown[0]!.text!.match(/owner's setting/g)).toHaveLength(1);
+    }
+    expect(imageTokensOf(msgs)).toBeGreaterThan(0);
+    expect(imageTokensOf(msgs, IMAGE_LIMITS, true)).toBe(0);
+  });
+
+  test("off: no image parts, the note, both notices; on: as before", async () => {
+    for (const policy of [OFF, ON]) {
+      const p = project();
+      const file = p.put("workspace/shared/look/a.png", png(8, 4));
+      const client = scripted([[finCall("c1")], []]);
+      const d = await drive({ gateway: fixedGateway(() => client), images: true, frames: p.reader, sendFrames: (id) => (expect(id).toBe("P1"), policy) }, async () => look([{ at: "1/1", file }]));
+      expect(await d.turn("R1", "look")).toEqual({ type: "turnCompleted", stopReason: "endTurn" });
+      expect(JSON.stringify(client.bodies[1])).toContain(policy.send ? "data:image/png;base64," : FRAMES_WITHHELD);
+      expect(types(client.bodies[1]!)).toEqual(policy.send ? ["image_url", "text"] : ["text"]);
+      expect(d.events.some((e) => e.type === "notice" && e.name === "toolImages")).toBe(true);
+      const withheld = d.events.filter((e) => e.type === "notice" && e.name === "framesWithheld");
+      expect(withheld.map((e) => (e as { details: unknown }).details)).toEqual(policy.send ? [] : [{ providerId: "c1", count: 1, reason: "off" }]);
+    }
+  });
+
+  test("read per request: on, off, on again shows the same frame again; off projects no image tokens", async () => {
+    const p = project();
+    const file = p.put("workspace/shared/look/a.png", png(2000, 2000));
+    const client = scripted([[finCall("c1")], [], [], []]);
+    let policy: FramesPolicy = ON;
+    const d = await drive({ gateway: fixedGateway(() => client), images: true, frames: p.reader, sendFrames: () => policy }, async () => look([{ file }]));
+    await d.turn("R1", "look");
+    expect(types(client.bodies[1]!)).toEqual(["image_url", "text"]);
+    expect(d.gate.projected.at(-1)!).toBeGreaterThan(5334);
+    policy = { send: false, reason: "invalid" };
+    await d.turn("R2", "again");
+    expect(JSON.stringify(client.bodies[2])).not.toContain("image_url");
+    expect(JSON.stringify(client.bodies[2])).toContain(FRAMES_WITHHELD);
+    expect(d.gate.projected.at(-1)!).toBeLessThan(5334);
+    policy = ON;
+    await d.turn("R3", "and again");
+    expect(JSON.stringify(client.bodies[3])).toContain(`data:image/png;base64,${png(2000, 2000).toString("base64")}`);
+  });
+
+  test("a resumed session with the setting off sends no image parts", async () => {
+    const p = project();
+    const file = p.put("workspace/shared/look/a.png", png(8, 4));
+    const first = scripted([[finCall("c1")], []]);
+    const d = await drive({ gateway: fixedGateway(() => first), images: true, frames: p.reader }, async () => look([{ file }]));
+    await d.turn("R1", "look");
+    const nodes = nodesOf(d.events, "R1", "look");
+    const client = scripted([[]]);
+    const resumed = await drive({ gateway: fixedGateway(() => client), images: true, frames: p.reader, nodes: () => nodes, sendFrames: () => OFF }, async () => ({ ok: true, output: {} }));
+    expect(await resumed.turn("R2", "go on")).toEqual({ type: "turnCompleted", stopReason: "endTurn" });
+    expect(JSON.stringify(client.bodies[0])).not.toContain("image_url");
+    expect(JSON.stringify(client.bodies[0])).toContain(FRAMES_WITHHELD);
+  });
+
+  test("a model without image input is unchanged by the setting", async () => {
+    const bodies: unknown[] = [];
+    for (const policy of [OFF, ON]) {
+      const p = project();
+      const file = p.put("workspace/shared/look/a.png", png(8, 4));
+      const client = scripted([[finCall("c1")], []]);
+      const d = await drive({ gateway: fixedGateway(() => client), images: false, frames: p.reader, sendFrames: () => policy }, async () => look([{ file }]));
+      await d.turn("R1", "look");
+      expect(d.events.some((e) => e.type === "notice")).toBe(false);
+      // The project folder differs per run: compare the bodies with it taken out.
+      bodies.push(JSON.parse(JSON.stringify(client.bodies[1]).replaceAll(p.dir, "<dir>")));
+    }
+    expect(bodies[0]).toEqual(bodies[1]);
+  });
+
+  test("one reading of the setting per request: what the gate admitted is what is sent", async () => {
+    const p = project();
+    const file = p.put("workspace/shared/look/a.png", png(2000, 2000));
+    const client = scripted([[finCall("c1")], [finCall("c2")], [finCall("c3")], [finCall("c4")], []]);
+    // The owner flips the setting between any two readings.
+    let reads = 0;
+    const d = await drive({ gateway: fixedGateway(() => client), images: true, frames: p.reader, sendFrames: () => (reads++ % 2 === 0 ? ON : OFF) }, async () => look([{ file }]));
+    await d.turn("R1", "look");
+    expect(client.bodies).toHaveLength(5);
+    for (const [i, body] of client.bodies.entries()) {
+      const images = (JSON.stringify(body).match(/data:image\/png;base64,/g) ?? []).length;
+      // A 2000x2000 frame is 5334 tokens: the projection covers each one the request carries.
+      expect(d.gate.projected[i]! >= images * 5334, `request ${i}: ${images} images, projected ${d.gate.projected[i]}`).toBe(true);
+      if (images === 0) expect(d.gate.projected[i]!).toBeLessThan(5334);
+    }
+  });
+
+  test("turning frames off keeps counting the earlier text when the provider counted images lower", async () => {
+    const p = project();
+    const file = p.put("workspace/shared/look/a.png", png(2000, 2000));
+    // The provider reports 4000 tokens whatever the request holds: less than the frame's 5334.
+    const client = scripted([[finCall("c1")], [], []], () => 4000);
+    let policy: FramesPolicy = ON;
+    const d = await drive({ gateway: fixedGateway(() => client), images: true, frames: p.reader, sendFrames: () => policy }, async () => look([{ file }]));
+    await d.turn("R1", "y".repeat(40_000));
+    policy = OFF;
+    await d.turn("R2", "again");
+    // The first prompt alone is 10,000 tokens by the estimate.
+    expect(d.gate.projected.at(-1)!).toBeGreaterThan(10_000);
+  });
+
+  test("one reading per step: the context stop judges the request that is sent", async () => {
+    const textOnly: number[] = [];
+    for (const first of [ON, OFF]) {
+      const p = project();
+      const file = p.put("workspace/shared/look/a.png", png(2000, 2000));
+      // Usage as a server would count it, so the next estimate builds on a true count.
+      const client = scripted([[finCall("c1")], []], (req) => Math.ceil(JSON.stringify(req).length / 4) + imageWeight(req.messages).tokens);
+      let reads = 0;
+      const d = await drive({ gateway: fixedGateway(() => client), images: true, frames: p.reader, sendFrames: () => ((reads++ % 2 === 0) === first.send ? ON : OFF) }, async () => look([{ file }]));
+      // About 166k tokens of text: under the 85 % stop (170k of 200k) alone, over it with the frame (5334).
+      await d.turn("R1", "y".repeat(664_000));
+      for (const [i, body] of client.bodies.entries()) {
+        const images = (JSON.stringify(body).match(/data:image\/png;base64,/g) ?? []).length;
+        if (images > 0) expect(d.gate.projected[i]!, `request ${i} carried a frame past the stop`).toBeLessThanOrEqual(170_000);
+        else if (i > 0) textOnly.push(i);
+      }
+    }
+    // Under one of the two readings the request after the look goes out without its frame: it fits.
+    expect(textOnly).toEqual([1]);
   });
 });

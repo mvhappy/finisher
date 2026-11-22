@@ -3,7 +3,8 @@
 // own author for their root, derived from the session the chain authenticated, never from the
 // payload; a sole session's item is the whole branch, a person's commit on it included; a
 // request for a try is author-less; a session's end is `branchReady` only for its own open
-// records; a person's merge of one writer's item leaves the branch while the other is live.
+// records; a person's merge of one writer's item leaves the branch while the other is live, and
+// the last writer's end archives a root a review merged all of (#352).
 // Sessions on the scripted `fake` harness (a test-hooks build run with `FIN_TEST_HOOKS=1`).
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,7 +12,7 @@ import { join } from "node:path";
 import type { ReviewItem, ReviewView, Session } from "@finisher/contracts";
 import type { BranchView, MergeReport, ReviewPlan } from "@finisher/core-types";
 import { Effect } from "effect";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { credentialPath, openSession, type SessionBranchOps } from "../src/agent/credentials.ts";
 import type { FakeScript } from "../src/agent/fake.ts";
 import { sessionAuthor } from "../src/agent/reach.ts";
@@ -20,8 +21,10 @@ import { LOCAL } from "../src/principal.ts";
 import { SESSION_AUTHOR } from "../src/reviews/plan.ts";
 import { rpcBranchOps } from "./support/agent-open.ts";
 import { AgentServer } from "./support/agent-server.ts";
-import { addAsset, commit, insert, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, confirmed, type Exit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
+/** The asset `boot` added, as minted (ids carry the device tag). */
+let asset = "";
 let tmp: string;
 let serverData: string;
 let server: AgentServer;
@@ -57,6 +60,8 @@ interface Booted {
   readonly local: NdjsonClient;
   readonly projectId: string;
   readonly ready: BranchReady[];
+  /** The sessions whose end reached the review link. */
+  readonly ended: Set<string>;
 }
 
 /** A server and a project with an asset on `main`; `ready` hears every `branchReady`. */
@@ -65,10 +70,17 @@ async function boot(): Promise<Booted> {
   await server.start();
   const local = await server.local();
   const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
-  ok(await commit(local, projectId, tx(id(), 0, [addAsset()])));
+  asset = minted(await commit(local, projectId, tx(id(), 0, [addAsset()])));
   const ready: BranchReady[] = [];
   server.core.reviewLink.onBranchReady((ev) => void ready.push(ev));
-  return { local, projectId, ready };
+  const ended = new Set<string>();
+  const link = server.core.reviewLink;
+  const sessionEnded = link.sessionEnded.bind(link);
+  link.sessionEnded = (s) => {
+    ended.add(s.id);
+    sessionEnded(s);
+  };
+  return { local, projectId, ready, ended };
 }
 
 const get = (sessionId: string) => server.core.store.get(sessionId)!;
@@ -101,7 +113,7 @@ async function writers(b: Booted) {
 /** A commit on `on` as `c`; its txId. */
 async function edit(c: NdjsonClient, projectId: string, on: string, at = 0): Promise<string> {
   const txId = id();
-  ok(await commit(c, projectId, { ...tx(txId, 1, [insert(at)]), branch: on }));
+  ok(await commit(c, projectId, { ...tx(txId, 1, [insert(at, 1, asset)]), branch: on }));
   return txId;
 }
 
@@ -166,7 +178,7 @@ describe("per-author items of a shared root", () => {
     const root = solo.session.rootBranch!;
     const s1 = await edit(solo.client, b.projectId, root);
     const p1 = id();
-    ok(await commit(b.local, b.projectId, { ...tx(p1, 1, [insert(3)]), branch: root, author: "ann" }));
+    ok(await commit(b.local, b.projectId, { ...tx(p1, 1, [insert(3, 1, asset)]), branch: root, author: "ann" }));
     const { item } = await request(solo.client, b.projectId, root);
     expect(item.author).toBe(sessionAuthor(solo.session));
     expect(statuses((await viewOf(b.local, item.id)).plan)).toEqual({ [s1]: "willMerge", [p1]: "willMerge" });
@@ -225,7 +237,7 @@ describe("a co-writer's records hidden from the plan (#307 review)", () => {
     await server.core.reviewLink.settled();
     const a1 = await edit(parent.client, b.projectId, root, 2);
     const p1 = id();
-    ok(await commit(b.local, b.projectId, { ...tx(p1, 1, [insert(4)]), branch: root, author: "ann" }));
+    ok(await commit(b.local, b.projectId, { ...tx(p1, 1, [insert(4, 1, asset)]), branch: root, author: "ann" }));
     const { item } = await request(parent.client, b.projectId, root, { into: fork.id });
     expect(item).toMatchObject({ author: sessionAuthor(parent.session), target: fork.id });
     expect(statuses((await viewOf(b.local, item.id)).plan)).toEqual({ [a1]: "willMerge", [p1]: "excluded" });
@@ -285,5 +297,220 @@ describe("a co-writer's join of an archived root (#307 review)", () => {
     const refused = await Effect.runPromise(Effect.flip(openSession({ creds: core.credentials, store: core.store, ops: rpcBranchOps(b.local), ids: core.ids }, joinReq(b.projectId, parent.session, root), LOCAL)));
     expect(refused).toMatchObject({ code: "BRANCH_ARCHIVED", details: { branch: root } });
     expect(core.store.list({}).sessions.filter((s) => s.parent === parent.session.id)).toEqual([]);
+  });
+});
+
+describe("archive at the last writer's end (#352)", () => {
+  const SYSTEM = "system:finisherd";
+  /** `clip.delete` of the clip the test inserted on main, as minted. */
+  let DEL_C1: Record<string, unknown> = {};
+  const code = (e: Exit) => (e.ok ? undefined : e.error.code);
+
+  /** A person's merge of `item` with its pending records. */
+  const reviewMerge = async (b: Booted, item: ReviewItem) =>
+    ok<{ item: ReviewItem; merge: MergeReport; archived: boolean }>(await b.local.call("review.merge", { itemId: item.id, expect: item.snapshot, idemKey: id(), acceptPending: true }));
+
+  /** Waits until each of `ids` has ended and its end's checks (the review link's) are done. */
+  async function endsChecked(b: Booted, ...ids: string[]): Promise<void> {
+    await until(() => ids.every((s) => b.ended.has(s)), `the ends of ${ids.join(", ")}`);
+    await server.core.reviewLink.settled();
+  }
+
+  /** The `branchSet` records of `root` (on its parent's log, `main`). */
+  async function archives(b: Booted, root: string) {
+    type LogRecord = { tx: { txId: string; author: string }; link?: { kind: string; branchId?: string; archived?: boolean } };
+    const log = ok<{ records: LogRecord[] }>(await b.local.call("history.log", { projectId: b.projectId, branch: "main", limit: 100 }));
+    return log.records.filter((r) => r.link?.kind === "branchSet" && r.link.branchId === root).map((r) => ({ txId: r.tx.txId, author: r.tx.author, archived: r.link!.archived }));
+  }
+
+  const conflicts = async (b: Booted, root: string) =>
+    ok<{ items: ReviewItem[] }>(await b.local.call("review.list", { projectId: b.projectId, kind: "mergeConflict" })).items.filter((i) => i.source === root);
+  const stateOf = async (b: Booted, root: string) => (await branchOf(b.local, b.projectId, root)).state;
+  const end = async (b: Booted, s: Session) => ok(await b.local.call("agent.session.end", { sessionId: s.id }));
+  const remove = async (s: Session) => ok(await confirmed(await server.console(), "agent.session.delete", { sessionId: s.id }));
+
+  /** A shared root whose records (the parent's, then the co-writer's) were merged into main while both were live. */
+  async function mergedWhileLive(b: Booted) {
+    const w = await writers(b);
+    await edit(w.parent.client, b.projectId, w.root);
+    await edit(w.co.client, b.projectId, w.root, 2);
+    expect((await reviewMerge(b, (await request(w.parent.client, b.projectId, w.root)).item)).archived).toBe(false);
+    expect((await reviewMerge(b, (await request(b.local, b.projectId, w.root)).item)).archived).toBe(false);
+    return w;
+  }
+
+  /** What the review link warns on stderr while `f` runs. */
+  async function warnings(f: () => Promise<void>): Promise<string[]> {
+    const seen: string[] = [];
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk: unknown) => (seen.push(String(chunk)), true));
+    try {
+      await f();
+    } finally {
+      spy.mockRestore();
+    }
+    return seen.filter((s) => s.includes("at its end"));
+  }
+
+  test("a shared root merged while a writer was live is archived at the last writer's end, by the system, its conflict items superseded", async () => {
+    const b = await boot();
+    DEL_C1 = { op: "clip.delete", clip: minted(await commit(b.local, b.projectId, tx(id(), 1, [insert(0, 5, asset)])), "$c") };
+    const { parent, co, root } = await writers(b);
+    const p1 = await edit(parent.client, b.projectId, root, 10);
+    const c1 = id();
+    ok(await commit(co.client, b.projectId, { ...tx(c1, (await branchOf(b.local, b.projectId, root)).head, [DEL_C1]), branch: root }));
+    // Another branch deletes the same clip: merging the root into it conflicts.
+    const other = ok<{ branch: BranchView }>(await b.local.call("branch.create", { projectId: b.projectId, txId: id(), author: "ann", name: "other", from: "main" })).branch;
+    ok(await commit(b.local, b.projectId, { ...tx(id(), other.head, [DEL_C1]), branch: other.id }));
+    expect(code(await b.local.call("history.merge", { projectId: b.projectId, txId: id(), author: "ann", from: root, into: other.id }))).toBe("CONFLICT");
+    expect(await conflicts(b, root)).toMatchObject([{ state: "open", target: other.id }]);
+    // The parent's item merges with the co-writer live: the root stays (#307).
+    const first = await reviewMerge(b, (await request(parent.client, b.projectId, root)).item);
+    expect(first.merge.merged).toEqual([p1]);
+    expect(first.archived).toBe(false);
+    // The co-writer's record through the whole branch's item, both live: it stays.
+    const whole = await request(b.local, b.projectId, root);
+    expect(whole.item.author).toBeUndefined();
+    const second = await reviewMerge(b, whole.item);
+    expect(second.merge.merged).toEqual([c1]);
+    expect(second.archived).toBe(false);
+    expect(await stateOf(b, root)).not.toBe("archived");
+    // The parent's end ends its co-writer (`rootEnded`); the last end archives the root.
+    await end(b, parent.session);
+    await endsChecked(b, parent.session.id, co.session.id);
+    expect(get(co.session.id)).toMatchObject({ status: "ended", statusReason: "rootEnded" });
+    expect(await stateOf(b, root)).toBe("archived");
+    const records = await archives(b, root);
+    expect(records).toMatchObject([{ author: SYSTEM, archived: true }]);
+    expect([`${parent.session.id}.end.archive`, `${co.session.id}.end.archive`]).toContain(records[0]!.txId);
+    expect(await conflicts(b, root)).toMatchObject([{ state: "superseded", closedBy: SYSTEM }]);
+  });
+
+  test("writers that asked for reviews of the root themselves: archived at the last end", async () => {
+    const b = await boot();
+    const { parent, co, root } = await writers(b);
+    await edit(parent.client, b.projectId, root);
+    await edit(co.client, b.projectId, root, 2);
+    for (const c of [parent.client, co.client]) expect((await reviewMerge(b, (await request(c, b.projectId, root)).item)).archived).toBe(false);
+    // Both ends take the link's early return for branchReady (a review of the root recorded).
+    for (const s of [parent.session, co.session]) expect(server.core.store.reviews.of(s.id)).toHaveLength(1);
+    await end(b, parent.session);
+    await endsChecked(b, parent.session.id, co.session.id);
+    expect(await stateOf(b, root)).toBe("archived");
+    expect(await archives(b, root)).toMatchObject([{ author: SYSTEM, archived: true }]);
+  });
+
+  test("an open author item of another writer keeps the root", async () => {
+    const b = await boot();
+    const { parent, co, root } = await writers(b);
+    await edit(parent.client, b.projectId, root);
+    await edit(co.client, b.projectId, root, 2);
+    expect((await reviewMerge(b, (await request(parent.client, b.projectId, root)).item)).archived).toBe(false);
+    // The co-writer's own item stays open; the whole branch's item merges its record.
+    const theirs = await request(co.client, b.projectId, root);
+    expect((await reviewMerge(b, (await request(b.local, b.projectId, root)).item)).archived).toBe(false);
+    await end(b, parent.session);
+    await endsChecked(b, parent.session.id, co.session.id);
+    expect(server.core.store.get(co.session.id)?.status).toBe("ended");
+    expect(ok<ReviewView>(await b.local.call("review.get", { itemId: theirs.item.id })).item.state).toBe("open");
+    expect(await stateOf(b, root)).not.toBe("archived");
+    expect(await archives(b, root)).toEqual([]);
+  });
+
+  test("a record left keeps the root: only the parent's item merged", async () => {
+    const b = await boot();
+    const { parent, co, root } = await writers(b);
+    await edit(parent.client, b.projectId, root);
+    await edit(co.client, b.projectId, root, 2);
+    expect((await reviewMerge(b, (await request(parent.client, b.projectId, root)).item)).archived).toBe(false);
+    await end(b, parent.session);
+    await endsChecked(b, parent.session.id, co.session.id);
+    expect(await stateOf(b, root)).not.toBe("archived");
+    expect(await archives(b, root)).toEqual([]);
+  });
+
+  test("a root never merged by a review is left alone", async () => {
+    const b = await boot();
+    const solo = await start(b.local, b.projectId);
+    const root = solo.session.rootBranch!;
+    await edit(solo.client, b.projectId, root);
+    ok(await b.local.call("history.merge", { projectId: b.projectId, txId: id(), author: "ann", from: root, into: "main" }));
+    await end(b, solo.session);
+    await endsChecked(b, solo.session.id);
+    expect(await stateOf(b, root)).not.toBe("archived");
+    expect(await archives(b, root)).toEqual([]);
+  });
+
+  test("deleted ends: the last writer's archives the root", async () => {
+    const b = await boot();
+    const { parent, co, root } = await mergedWhileLive(b);
+    // A deleted parent interrupts its co-writer, which is still a writer: the root stays.
+    await remove(parent.session);
+    await endsChecked(b, parent.session.id);
+    await until(() => get(co.session.id).status === "interrupted", "the co-writer interrupted");
+    expect(await stateOf(b, root)).not.toBe("archived");
+    await remove(co.session);
+    await endsChecked(b, co.session.id);
+    expect(await stateOf(b, root)).toBe("archived");
+    expect(await archives(b, root)).toEqual([{ txId: `${co.session.id}.end.archive`, author: SYSTEM, archived: true }]);
+  });
+
+  test("a deleted last writer whose own records are left does not archive the root", async () => {
+    const b = await boot();
+    const { parent, co, root } = await writers(b);
+    await edit(parent.client, b.projectId, root);
+    await edit(co.client, b.projectId, root, 2);
+    expect((await reviewMerge(b, (await request(parent.client, b.projectId, root)).item)).archived).toBe(false);
+    await remove(parent.session);
+    await endsChecked(b, parent.session.id);
+    await until(() => get(co.session.id).status === "interrupted", "the co-writer interrupted");
+    await remove(co.session);
+    await endsChecked(b, co.session.id);
+    expect(await stateOf(b, root)).not.toBe("archived");
+    expect(await archives(b, root)).toEqual([]);
+  });
+
+  test("both writers ending in one tick archive the root once, without a warning", async () => {
+    const b = await boot();
+    const { parent, co, root } = await mergedWhileLive(b);
+    const warned = await warnings(async () => {
+      await Promise.all([b.local.call("agent.session.end", { sessionId: co.session.id }), b.local.call("agent.session.end", { sessionId: parent.session.id })]);
+      await endsChecked(b, parent.session.id, co.session.id);
+    });
+    expect(warned).toEqual([]);
+    expect(await stateOf(b, root)).toBe("archived");
+    expect(await archives(b, root)).toMatchObject([{ author: SYSTEM, archived: true }]);
+  });
+
+  test("a protected root is refused: the ends succeed, with a warning only", async () => {
+    const b = await boot();
+    const { parent, co, root } = await mergedWhileLive(b);
+    ok(await confirmed(await server.console(), "review.policy", { projectId: b.projectId, protected: ["main", root] }));
+    const warned = await warnings(async () => {
+      await end(b, parent.session);
+      await endsChecked(b, parent.session.id, co.session.id);
+    });
+    expect(warned.length).toBeGreaterThan(0);
+    expect(warned.every((w) => w.includes("cannot archive") && w.includes("is protected"))).toBe(true);
+    for (const s of [parent.session, co.session]) expect(get(s.id).status).toBe("ended");
+    expect(await stateOf(b, root)).not.toBe("archived");
+    expect(await archives(b, root)).toEqual([]);
+  });
+
+  test("a sole writer's root whose left record a person dropped later is archived at its end", async () => {
+    const b = await boot();
+    const solo = await start(b.local, b.projectId);
+    const root = solo.session.rootBranch!;
+    const s1 = await edit(solo.client, b.projectId, root);
+    const s2 = await edit(solo.client, b.projectId, root, 2);
+    const { item } = await request(solo.client, b.projectId, root);
+    const decided = ok<ReviewView>(await b.local.call("review.decide", { itemId: item.id, expect: item.snapshot, decisions: [{ txId: s1, decision: "accept" }] }));
+    const merged = ok<{ merge: MergeReport; archived: boolean }>(await b.local.call("review.merge", { itemId: item.id, expect: decided.item.snapshot, idemKey: id() }));
+    expect(merged.merge.merged).toEqual([s1]);
+    expect(merged.archived).toBe(false);
+    ok(await b.local.call("history.drop", { projectId: b.projectId, txId: id(), author: "ann", from: root, into: "main", drops: [s2] }));
+    await end(b, solo.session);
+    await endsChecked(b, solo.session.id);
+    expect(await stateOf(b, root)).toBe("archived");
+    expect(await archives(b, root)).toEqual([{ txId: `${solo.session.id}.end.archive`, author: SYSTEM, archived: true }]);
   });
 });

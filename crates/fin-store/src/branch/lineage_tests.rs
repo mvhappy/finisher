@@ -44,7 +44,7 @@ fn asset() -> Op {
     .into()
 }
 
-fn insert(id: &str, at: i64, duration: i64) -> Op {
+fn insert(asset: &str, id: &str, at: i64, duration: i64) -> Op {
     fin_core::ItemInsert {
         id: id.into(),
         track: "t1".into(),
@@ -52,12 +52,22 @@ fn insert(id: &str, at: i64, duration: i64) -> Op {
         duration: secs(duration),
         mode: fin_core::InsertMode::Ripple,
         body: fin_core::ItemBody::Clip {
-            asset: "a1".into(),
+            asset: asset.into(),
             source_in: secs(0),
             speed: fin_core::Rational::from_int(1),
         },
     }
     .into()
+}
+
+/// `id` as `s` mints it (`a1` → `a1_<tag>`, spec 4 §4.9.1): the tag is random per project and
+/// server. Genesis ids (`t1`, `t2`, `tl1`) stay bare, so pass only ids the store allocates.
+fn tg(s: &Store, id: &str) -> String {
+    let tag = s.namespace().map_or_else(
+        || fin_core::ids::device_tag(s.project_id(), s.server_id(), 0),
+        |(_, t)| t,
+    );
+    format!("{id}_{tag}")
 }
 
 fn store() -> (tempfile::TempDir, Store) {
@@ -70,9 +80,10 @@ fn store() -> (tempfile::TempDir, Store) {
 /// Main with the asset (rev 1) and `n - 1` one-second inserts at the start (revs 2..=n).
 fn main_with(s: &mut Store, n: u64) {
     s.commit(tx("m1", MAIN, 0, vec![asset()])).unwrap();
+    let a1 = tg(s, "a1");
     for i in 2..=n {
         let id = format!("m{i}");
-        s.commit(tx(&id, MAIN, i - 1, vec![insert("$c", 0, 1)]))
+        s.commit(tx(&id, MAIN, i - 1, vec![insert(&a1, "$c", 0, 1)]))
             .unwrap();
     }
 }
@@ -104,12 +115,13 @@ fn seg(branch: &str, after: u64, through: Option<u64>, fork_hash: Option<String>
 #[test]
 fn rewind_from_head_equals_replay() {
     let (_tmp, mut s) = store();
+    let (a1, c1, c2, c3) = (tg(&s, "a1"), tg(&s, "c1"), tg(&s, "c2"), tg(&s, "c3"));
     let edits = vec![
         vec![asset()],
-        vec![insert("$c", 0, 5), insert("$d", 5, 3)],
+        vec![insert(&a1, "$c", 0, 5), insert(&a1, "$d", 5, 3)],
         vec![
             fin_core::ItemTrim {
-                item: "c1".into(),
+                item: c1.clone(),
                 edge: Edge::Start,
                 delta: secs(1),
                 mode: fin_core::TrimMode::Ripple,
@@ -119,15 +131,15 @@ fn rewind_from_head_equals_replay() {
         ],
         vec![
             fin_core::ItemDelete {
-                item: "c2".into(),
+                item: c2.clone(),
                 mode: fin_core::DeleteMode::Ripple,
             }
             .into(),
         ],
-        vec![insert("$e", 0, 2)],
+        vec![insert(&a1, "$e", 0, 2)],
         vec![
             fin_core::ItemTrim {
-                item: "c3".into(),
+                item: c3.clone(),
                 edge: Edge::End,
                 delta: secs(4),
                 mode: fin_core::TrimMode::Ripple,
@@ -234,6 +246,7 @@ fn lineage_walks_parents_and_clamps_to_the_lowest_fork() {
 fn reads_below_fork_read_the_parent() {
     let (_tmp, mut s) = store();
     main_with(&mut s, 4);
+    let a1 = tg(&s, "a1");
     let fork_hash = fork(&s.conn, "br1", MAIN, 2);
     for seq in 0..=2 {
         assert_eq!(
@@ -251,9 +264,9 @@ fn reads_below_fork_read_the_parent() {
     assert_eq!(hash_at(&s.conn, "br1", 3).unwrap(), None);
     assert!(records_since(&s.conn, "br1", 2).unwrap().is_empty());
 
-    s.commit(tx("b3", "br1", 2, vec![insert("$e", 0, 3)]))
+    s.commit(tx("b3", "br1", 2, vec![insert(&a1, "$e", 0, 3)]))
         .unwrap();
-    s.commit(tx("b4", "br1", 3, vec![insert("$f", 0, 4)]))
+    s.commit(tx("b4", "br1", 3, vec![insert(&a1, "$f", 0, 4)]))
         .unwrap();
     let since = records_since(&s.conn, "br1", 0).unwrap();
     let ids: Vec<(&str, &str)> = since
@@ -286,8 +299,9 @@ fn reads_below_fork_read_the_parent() {
 fn records_since_fills_pending_ancestor_diffs() {
     let (_tmp, mut s) = store();
     main_with(&mut s, 3);
+    let a1 = tg(&s, "a1");
     fork(&s.conn, "br1", MAIN, 2);
-    s.commit(tx("b3", "br1", 2, vec![insert("$e", 0, 3)]))
+    s.commit(tx("b3", "br1", 2, vec![insert(&a1, "$e", 0, 3)]))
         .unwrap();
     let full = records_since(&s.conn, "br1", 0).unwrap();
     for (branch, through) in [(MAIN, 3), ("br1", 3)] {
@@ -373,10 +387,11 @@ fn revs(records: &[CommittedTx]) -> Vec<(u64, String)> {
 fn forked() -> (tempfile::TempDir, Store) {
     let (tmp, mut s) = store();
     main_with(&mut s, 5);
+    let a1 = tg(&s, "a1");
     fork(&s.conn, "br1", MAIN, 3);
-    s.commit(tx("b4", "br1", 3, vec![insert("$e", 0, 3)]))
+    s.commit(tx("b4", "br1", 3, vec![insert(&a1, "$e", 0, 3)]))
         .unwrap();
-    s.commit(tx("b5", "br1", 4, vec![insert("$f", 0, 3)]))
+    s.commit(tx("b5", "br1", 4, vec![insert(&a1, "$f", 0, 3)]))
         .unwrap();
     (tmp, s)
 }

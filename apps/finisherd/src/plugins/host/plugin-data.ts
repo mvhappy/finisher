@@ -14,13 +14,15 @@
 // - a class that is not a plain `<kind>:<id>` gets a hashed name (`x<hex>`).
 // A generation bump (`authority.ts`) never touches data. Nothing is removed while the server
 // runs: a `session-`/`cred-` holder no live credential maps to gets no directory, and its
-// directories go in the start's sweep (`sweepHolderData`), before any plugin process exists;
+// directories go in the start's sweep (`sweepHolderData`), before any plugin process exists,
+// and the start logs how many it removed and their size. The disk an ended holder keeps until
+// then is an accepted cost (#336: no runtime removal can prove no plugin process still uses it);
 // `owner` goes only with `plugin rm --purge-data`.
 // The layout before #310 (`data/`, shared; `authdata/<authorityKey>/`, per rights) is moved at
 // host start (`migratePluginData`).
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from "node:fs";
+import { dirname, join, sep } from "node:path";
 import type { JobView } from "@finisher/contracts";
 import { isJobRights } from "@finisher/contracts";
 import type { Permission } from "@finisher/core-types";
@@ -153,7 +155,7 @@ export function pluginDataPath(serverData: string, plugin: string, project: stri
 }
 
 /**
- * `PluginContext.dirs.data` for `job` as `holder`: created (0700) on this first use;
+ * The `data` handle's root (`FIN_PLUGIN_ROOT_DATA`) for `job` as `holder`: created (0700) on this first use;
  * `undefined` unless the job's grants hold `fs pluginData`, and when `refuse` holds for the
  * holder or the path (an ended holder, a destination the start could not move into).
  */
@@ -191,20 +193,45 @@ export const endsWithCredential = (holder: string): boolean => holder.startsWith
  * At start: removes the `session-*` and `cred-*` directories whose holder `view` knows has no
  * live credential. Fails closed: what the view cannot tell is kept. A directory that cannot be
  * removed is warned about and left for a later start, never a reason not to start. How many
- * were removed.
+ * were removed; `report` hears it once with their size, when any were (#336).
  */
-export function sweepHolderData(serverData: string, view: HolderView | undefined, warn: (message: string) => void = () => {}): number {
+export function sweepHolderData(serverData: string, view: HolderView | undefined, warn: (message: string) => void = () => {}, report?: (removed: number, bytes: number) => void): number {
   let n = 0;
+  let bytes = 0;
   eachHolderDir(join(serverData, ...PLUGIN_DATA), (dir, h) => {
     if (holderLive(view, h) !== false) return;
+    const size = report === undefined ? 0 : sizeOf(dir);
     try {
       rmSync(dir, { recursive: true, force: true });
       n++;
+      bytes += size;
     } catch (e) {
       warn(`cannot remove the plugin data of an ended holder ${dir}: ${String(e)}`);
     }
   });
+  if (n > 0) report?.(n, bytes);
   return n;
+}
+
+/**
+ * The bytes of the files under `path`, links not followed, names kept as raw bytes (a name that
+ * is not UTF-8 is still counted); what cannot be read counts 0. It runs at the start, before
+ * any plugin process exists, and only feeds the start's log line.
+ */
+function sizeOf(path: string | Buffer): number {
+  try {
+    const st = lstatSync(path);
+    if (!st.isDirectory()) return st.isFile() ? st.size : 0;
+    const dir = Buffer.isBuffer(path) ? path : Buffer.from(path);
+    return readdirSync(dir, { encoding: "buffer" }).reduce((sum, name) => sum + sizeOf(Buffer.concat([dir, Buffer.from(sep), name])), 0);
+  } catch {
+    return 0;
+  }
+}
+
+/** The start's sweep line (#336), per directory (a holder has one per project): `removed 2 plugin data directories of ended holders (1.5 MiB)`. */
+export function sweepReport(removed: number, bytes: number): string {
+  return `removed ${removed} plugin data director${removed === 1 ? "y" : "ies"} of ended holders (${(bytes / (1024 * 1024)).toFixed(1)} MiB)`;
 }
 
 /** Removes `dir` and its parents up to (not including) `stop` while they are empty. */

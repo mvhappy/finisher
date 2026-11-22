@@ -33,12 +33,21 @@ fn cannot_run(store: &mut Store) -> Option<String> {
     if let Some(r) = store.read_only() {
         store.compact.seen.clear();
         store.compact.orphans.clear();
+        store.compact.claim_set = None;
         return Some(format!("the project is read-only ({})", r.code()));
+    }
+    // A twin (spec 4 §4.9.1) changes nothing in the folder until the next open renews its id.
+    if crate::devices::shared_here(&store.conn, &store.device()) {
+        store.compact.seen.clear();
+        store.compact.orphans.clear();
+        store.compact.claim_set = None;
+        return Some("this server's id is shared with a live twin (SERVER_ID_SHARED)".into());
     }
     // In memory only: every write and delete takes the full check first.
     if let Err(e) = store.export.lease.quick_check() {
         store.compact.seen.clear();
         store.compact.orphans.clear();
+        store.compact.claim_set = None;
         return Some(e.message);
     }
     None
@@ -202,6 +211,23 @@ pub(crate) fn run_with<A: StoreAccess>(
                 report.skipped = Some(OVERTAKEN.into());
                 stopped = true;
             }
+        }
+    }
+    // Claim sets (spec 4 §4.9.1): `devices/` folded into one set past its file limit.
+    if units > 0 && !stopped {
+        units -= 1;
+        match super::claim_sets::run(access, &planned, now, &mut report.deleted)? {
+            None => return Ok(None),
+            Some(Step::Stopped(why)) => {
+                report.skipped = Some(why);
+                stopped = true;
+            }
+            Some(Step::Overtaken) => {
+                report.skipped = Some(OVERTAKEN.into());
+                stopped = true;
+            }
+            Some(Step::Wait(why)) => report.waiting.push(("devices".into(), why)),
+            Some(Step::Done(()) | Step::Gone | Step::Abandon(_)) => {}
         }
     }
     for branch in with!(access, |s| db::branches(&s.conn))? {

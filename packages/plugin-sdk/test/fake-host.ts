@@ -3,7 +3,7 @@
 // numbers its own lines from 1), answering host calls from a table of handlers.
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import type { HostMsg, JobError, PluginContext, StartJob, WorkerMsg } from "@finisher/core-types";
+import type { HostMsg, JobError, PluginContext, PluginFile, StartJob, WorkerMsg } from "@finisher/core-types";
 
 type Msg = WorkerMsg & { readonly v: number; readonly seq: number };
 /** Answers one host call: a value, or `{error}` for an error reply; `undefined` never replies. */
@@ -13,7 +13,7 @@ export const context = (over: Partial<PluginContext["limits"]> = {}): PluginCont
   hostApi: "1.1.0",
   plugin: { id: "@test/probe", version: "1.0.0" },
   grants: [{ perm: "project:read" }],
-  dirs: { plugin: "/pkg", tmp: "/tmp/p" },
+  handles: { pkg: { kind: "dir", access: "read" }, tmp: { kind: "dir", access: "readWrite" } },
   locale: "en",
   limits: { timeoutS: 10, messageBytes: 1 << 20, pageBytes: 756 * 1024, ...over },
 });
@@ -41,8 +41,9 @@ export class FakeHost {
   #waiters: Array<() => void> = [];
   #problems: string[] = [];
 
-  constructor(args: ReadonlyArray<string>) {
-    this.child = spawn(process.execPath, args, { stdio: ["pipe", "pipe", "pipe"] });
+  /** `env`: added to this process's environment (the handles' roots). */
+  constructor(args: ReadonlyArray<string>, env: Readonly<Record<string, string>> = {}) {
+    this.child = spawn(process.execPath, args, { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...env } });
     this.exited = new Promise((resolve) => this.child.on("exit", (code) => resolve(code)));
     createInterface({ input: this.child.stderr }).on("line", (l) => this.stderr.push(l));
     createInterface({ input: this.child.stdout }).on("line", (line) => {
@@ -66,8 +67,9 @@ export class FakeHost {
     this.child.stdin.write(text);
   }
 
-  start(job: StartJob, aliveMs = 5000): void {
-    this.send({ t: "start", dirs: { job: "/job", tmp: "/job/tmp" }, limits: { aliveMs }, job });
+  /** The plugin-facing `start` (`PluginStart`: no directories; files by handle). */
+  start(job: StartJob, aliveMs = 5000, files: ReadonlyArray<PluginFile> = []): void {
+    this.send({ t: "start", limits: { aliveMs }, job, ...(files.length === 0 ? {} : { files }) });
   }
 
   /** The first message after index `from` that `pred` accepts (default: any). */

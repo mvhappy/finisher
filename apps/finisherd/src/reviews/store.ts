@@ -1,7 +1,8 @@
 // The reviews store (5E plan Decisions 8–10, 18): the only module that touches the `reviews`
 // chain's tables. Importing it registers the chain (`main.ts` imports it before it opens the
 // control store). Review text (titles, summaries, comments, reasons) is content: it is stored
-// and returned, never put in an error or an audit row.
+// and returned, never put in an error or an audit row. An item's author is set when it opens, or
+// once by `adopt` (#354), never changed after.
 import {
   type BranchPolicy,
   type Comment,
@@ -31,11 +32,13 @@ import { registerChain } from "../control/migrations.ts";
 import { reviews0001 } from "../control/migrations/reviews/0001.ts";
 import { reviews0002 } from "../control/migrations/reviews/0002.ts";
 import { reviews0003 } from "../control/migrations/reviews/0003.ts";
+import { reviews0004 } from "../control/migrations/reviews/0004.ts";
 import { ulid } from "../control/ulid.ts";
 import { finError } from "../errors.ts";
 
-// 0003's author items would be whole-branch items to a format-2 reader (#307): it must not read them.
-registerChain("reviews", [reviews0001, reviews0002, reviews0003], { formatVersion: 3, minReaderVersion: 3 });
+// 0003's author items would be whole-branch items to a format-2 reader (#307): it must not read
+// them. 0004's internal `sourceArchived` (#367) is ignored by a format-3 reader: it stays a reader.
+registerChain("reviews", [reviews0001, reviews0002, reviews0003, reviews0004], { formatVersion: 4, minReaderVersion: 3 });
 
 /** A new item. `snapshot` is a `branchReview`'s; `subject` a conflict list or `{pluginId}`. */
 export interface NewItem {
@@ -300,9 +303,11 @@ export class ReviewStore {
   /**
    * Moves an item to `state` (an open one to any state; `open` ↔ `changesRequested`; a closed
    * one is `REVIEW_CLOSED`). `extra.snapshot` replaces the snapshot (a refresh); `extra.mergeId`
-   * records a merge. A terminal state stamps `closedAt` and `closedBy`.
+   * records a merge; `extra.dropTxs`, the drop records a rejection wrote, joins a terminal
+   * state's event (#375), so `reviewDrops` counts them as the review's own. A terminal state
+   * stamps `closedAt` and `closedBy`.
    */
-  setState(id: string, state: ReviewState, by: string, extra: { readonly mergeId?: string; readonly snapshot?: Snapshot } = {}): ReviewItem {
+  setState(id: string, state: ReviewState, by: string, extra: { readonly mergeId?: string; readonly snapshot?: Snapshot; readonly dropTxs?: ReadonlyArray<string> } = {}): ReviewItem {
     this.#store.tx(() => {
       const item = this.#writable(id);
       const now = this.#clock();
@@ -312,7 +317,8 @@ export class ReviewStore {
       ).run(state, now, terminal ? now : null, terminal ? by : null, extra.mergeId ?? null, extra.snapshot === undefined ? null : json(extra.snapshot), id);
       const kind: ReviewEventKind =
         state === "merged" ? "merged" : state === "changesRequested" ? "changesRequested" : state === "superseded" ? "superseded" : terminal ? "closed" : item.state === "changesRequested" ? "reopened" : "refreshed";
-      this.#event(id, kind, by, terminal ? { state } : {});
+      const own = extra.dropTxs === undefined || extra.dropTxs.length === 0 ? {} : { dropTxs: [...extra.dropTxs] };
+      this.#event(id, kind, by, terminal ? { state, ...own } : {});
     });
     return this.#changed(id);
   }
@@ -325,6 +331,44 @@ export class ReviewStore {
       this.#event(id, "refreshed", by, details);
     });
     return this.#changed(id);
+  }
+
+  /**
+   * Makes an open author-less `branchReview` `author`'s at `snapshot`, planned for that author
+   * (#354: a session's request of its own root made before reviews 0003). One transaction
+   * re-checks that the pair has no open item of `author` (else it answers that one, unchanged)
+   * and that the item is open, author-less and was requested by `by`; sets the author and the
+   * snapshot, reopens a `changesRequested` item (its requester asks), and answers it, else
+   * undefined. Recorded `refreshed {reason: adopted}` (after `reopened`, when it reopens).
+   */
+  adopt(id: string, author: string, by: string, snapshot: Snapshot): ReviewItem | undefined {
+    const found = this.#store.tx((): ReviewItem | "adopted" | undefined => {
+      const item = this.get(id);
+      if (item?.kind !== "branchReview" || item.source === undefined || item.target === undefined) return undefined;
+      const theirs = this.findOpen(item.projectId, "branchReview", item.source, item.target, author);
+      if (theirs !== undefined) return theirs;
+      if (!REVIEW_OPEN_STATES.includes(item.state) || item.author !== undefined || item.requestedBy.principal !== by) return undefined;
+      this.#stmt("UPDATE reviews SET author = ?, snapshot = ?, state = 'open', updatedAt = ? WHERE id = ?").run(author, json(snapshot), this.#clock(), id);
+      if (item.state === "changesRequested") this.#event(id, "reopened", by);
+      this.#event(id, "refreshed", by, { reason: "adopted" });
+      return "adopted";
+    });
+    return found === "adopted" ? this.#changed(id) : found;
+  }
+
+  /**
+   * The source was archived (#367, reviews 0004): its `merged` `branchReview` items (or only
+   * `itemId`) are marked `sourceArchived`, internal (no event, not published, `updatedAt` unchanged).
+   */
+  markSourceArchived(projectId: string, source: string, itemId?: string): void {
+    const sql = "UPDATE reviews SET sourceArchived = 1 WHERE projectId = ? AND kind = 'branchReview' AND source = ? AND state = 'merged'";
+    if (itemId === undefined) this.#stmt(sql).run(projectId, source);
+    else this.#stmt(`${sql} AND id = ?`).run(projectId, source, itemId);
+  }
+
+  /** Whether the item is marked `sourceArchived` (`markSourceArchived`); false for an unknown one. */
+  sourceArchived(id: string): boolean {
+    return (this.#stmt("SELECT sourceArchived FROM reviews WHERE id = ?").get(id) as { sourceArchived: number } | undefined)?.sourceArchived === 1;
   }
 
   /** Replaces an open item's `subject` (a `mergeConflict`'s conflict list) and touches it. */

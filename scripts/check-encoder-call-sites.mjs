@@ -14,6 +14,11 @@
 //   `mf/codecapi.rs`; SVT-AV1's bindings (`fin_svt_sys`) in `av1/svt_ffi.rs`, and its safe
 //   wrapper (`svt_ffi`) in `av1/svt.rs` (the `fin-svt-sys` crate itself is not scanned), and
 //   its opener (`open_av1_encoder`) in `av1/svt.rs` and the registry backend `av1/backends.rs`;
+//   its testing-only fixture opener (`open_av1_fixture_encoder`, 6B-2 Task 7: the 10-bit and
+//   film-grain knobs, behind the policy's `TestFixture`) only in testing code: defined and
+//   re-exported in `av1/svt.rs` and `av1/mod.rs` behind `#[cfg(feature = "testing")]` (each
+//   naming sits in an item with that attribute), called from `fixture.rs` (a `testing` module)
+//   and from test code (`tests/`, `testing/`, `#[cfg(test)]` modules);
 // - audio (6C plan Decision 10): `fin_media::backend_audio::audio_encoder_allowed` decides and
 //   `fin_codecs::audio::registry::open_audio_encoder` opens; an audio encoder backend's `open`
 //   takes an `AudioOpenToken`, which is made (`AudioOpenToken(())`) only in `audio/registry.rs`,
@@ -32,7 +37,9 @@
 //   `src/`, outside `#[cfg(test)]` modules and the files they load, and outside `fin-codecs`'
 //   `testing/` fakes) that calls an opener and names `EncodePurpose::Export`, `QaRender` or
 //   `Matte` is one of `DISTRIBUTED_CALLERS`; and a `render_*.rs` file never names
-//   `EncodePurpose::Proxy` (the proxy pipeline, `encode_pipeline.rs`, keeps naming it).
+//   `EncodePurpose::Proxy` (the proxy pipeline, `encode_pipeline.rs`, keeps naming it);
+// - the quality check (6E Task 30): a non-test source file that calls an opener and names
+//   `EncodePurpose::Qualify` is one of `QUALIFY_CALLERS`.
 // Rust sources under `crates/` and `apps/`, comments and (but for `VTCompressionSession*`) string
 // literals ignored. Each finding
 // is `ENCODER_CALL_SITE <path>:<line>: <what>`.
@@ -60,6 +67,9 @@ export const PRIMITIVES = [
   { name: "SVT-AV1's bindings", re: /\bfin_svt_sys\b/, files: [`${CODECS}av1/svt_ffi.rs`] },
   { name: "SVT-AV1's encoder wrapper", re: /\bsvt_ffi\b/, files: [`${CODECS}av1/svt.rs`, `${CODECS}av1/mod.rs`] },
   { name: "SVT-AV1's opener (use open_encoder)", re: /\bopen_av1_encoder\b/, files: [`${CODECS}av1/svt.rs`, `${CODECS}av1/backends.rs`] },
+  // `tests`: test code may name it too; `gated`: in these of its `files` each naming sits in an
+  // item behind `#[cfg(feature = "testing")]`.
+  { name: "SVT-AV1's fixture opener (testing only)", re: /\bopen_av1_fixture_encoder\b/, files: [`${CODECS}av1/svt.rs`, `${CODECS}av1/mod.rs`, `${CODECS}fixture.rs`], tests: true, gated: [`${CODECS}av1/svt.rs`, `${CODECS}av1/mod.rs`] },
   // Microsoft's AAC encoder MFT (6C Task 16): its CLSID (not in the SDK bindings, written as a
   // GUID literal) only in the Media Foundation AAC module.
   { name: "Microsoft's AAC encoder MFT", re: /\b0x93af0c51_2275_45d2_a35b_f2ba21caed00\b|\bCLSID_AACMFTEncoder\b/i, files: [`${CODECS}audio/os/mf.rs`] },
@@ -80,6 +90,9 @@ export const DISTRIBUTED_CALLERS = [
   "crates/fin-workers/src/media/encode_pipeline.rs",
 ];
 const DISTRIBUTED = /\bEncodePurpose\s*::\s*(Export|QaRender|Matte)\b/;
+/** The only non-test file that opens an encoder for the quality check (6E Task 30). */
+export const QUALIFY_CALLERS = ["crates/fin-workers/src/media/encoder_quality.rs"];
+const QUALIFY = /\bEncodePurpose\s*::\s*Qualify\b/;
 const RENDER_FILE = /(^|\/)render_[^/]*\.rs$/;
 const PROXY = /\bEncodePurpose\s*::\s*Proxy\b/;
 // Ways to name a purpose without writing `EncodePurpose::<Variant>`: importing the variants
@@ -91,6 +104,19 @@ const INDIRECT = /\bEncodePurpose\s*::\s*(?:\*|\{)|\bEncodePurpose\s+as\b|\btype
 const CFG_TEST_MOD = /#\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*((?:#\[[^\]]*\]\s*)*)(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(\w+)\s*([;{])/g;
 const PURPOSE = /\bEncodePurpose\s*::\s*\w+/;
 const DEFAULT = /#\[derive\([^)]*\bDefault\b[^)]*\)\]\s*(?:#\[[^\]]*\]\s*)*pub\s+struct\s+EncoderConfig\b|\bimpl\s+Default\s+for\s+EncoderConfig\b/;
+
+// A `#[cfg(...)]` that turns the item on with `testing` (not under `not(...)`).
+const TESTING_CFG = /#\[\s*cfg\s*\(([^\]]*)\)\s*\]/g;
+
+/** Whether the item holding offset `at` of `raw` (comments blanked, strings kept) carries a
+ * `testing` cfg: one between the end of the previous item or statement (`;` or `}`) and `at`. */
+export function testingGated(raw, at) {
+  const start = Math.max(raw.lastIndexOf(";", at), raw.lastIndexOf("}", at)) + 1;
+  for (const m of raw.slice(start, at).matchAll(TESTING_CFG)) {
+    if (/\bfeature\s*=\s*"testing"/.test(m[1]) && !/\bnot\s*\(/.test(m[1])) return true;
+  }
+  return false;
+}
 
 /** C and Objective-C sources (only the `native` primitives are checked in them). */
 const NATIVE = /\.(?:c|h|m|mm|cc|cpp)$/;
@@ -145,13 +171,21 @@ export function findings(path, text, testOnly = false) {
   const raw = code(text, { keepStrings: true });
   const lineOf = (i) => body.slice(0, i).split("\n").length;
   const native = NATIVE.test(path);
+  const isTest = testOnly || testPath(path);
   for (const p of PRIMITIVES) {
-    if ((native && !p.native) || p.files.includes(path)) continue;
+    if (native && !p.native) continue;
+    if (p.tests && isTest) continue;
+    const gated = p.gated?.includes(path);
+    if (p.files.includes(path) && !gated) continue;
+    // Test code may name a `tests` primitive: its inline `#[cfg(test)]` modules are blanked.
+    const text = p.tests ? testModules(path, raw, p.raw ? raw : body).body : p.raw ? raw : body;
     const seen = new Set();
     // Over the whole text, so a name split over lines (`EncoderSession\n::start`) is seen.
-    for (const m of (p.raw ? raw : body).matchAll(new RegExp(p.re.source, "g"))) {
+    for (const m of text.matchAll(new RegExp(p.re.source, "g"))) {
       const line = lineOf(m.index);
-      if (!seen.has(line)) out.push(`ENCODER_CALL_SITE ${path}:${line}: ${p.name} outside ${p.files.join(", ")}`);
+      if (gated && testingGated(raw, m.index)) continue;
+      const what = gated ? `not behind #[cfg(feature = "testing")]` : `outside ${p.files.join(", ")}`;
+      if (!seen.has(line)) out.push(`ENCODER_CALL_SITE ${path}:${line}: ${p.name} ${what}`);
       seen.add(line);
     }
   }
@@ -171,7 +205,7 @@ export function findings(path, text, testOnly = false) {
   }
   const at = body.search(new RegExp(DEFAULT.source));
   if (at !== -1) out.push(`ENCODER_CALL_SITE ${path}:${lineOf(at)}: EncoderConfig with a Default (its purpose must be written out)`);
-  if (testOnly || testPath(path)) return out;
+  if (isTest) return out;
   const live = testModules(path, text, body).body;
   if (OPENERS.some((name) => new RegExp(`(?<!fn\\s+)\\b${name}\\s*\\(`).test(live))) {
     const ind = live.search(INDIRECT);
@@ -186,6 +220,12 @@ export function findings(path, text, testOnly = false) {
     for (const name of OPENERS) {
       const call = live.search(new RegExp(`(?<!fn\\s+)\\b${name}\\s*\\(`));
       if (call !== -1) out.push(`ENCODER_CALL_SITE ${path}:${lineOf(call)}: ${name} for EncodePurpose::${purpose[1]} outside ${DISTRIBUTED_CALLERS.join(", ")}`);
+    }
+  }
+  if (QUALIFY.test(live) && !QUALIFY_CALLERS.includes(path)) {
+    for (const name of OPENERS) {
+      const call = live.search(new RegExp(`(?<!fn\\s+)\\b${name}\\s*\\(`));
+      if (call !== -1) out.push(`ENCODER_CALL_SITE ${path}:${lineOf(call)}: ${name} for EncodePurpose::Qualify outside ${QUALIFY_CALLERS.join(", ")}`);
     }
   }
   return out;

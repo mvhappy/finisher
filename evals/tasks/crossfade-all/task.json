@@ -1,0 +1,177 @@
+{
+  "v": 1,
+  "id": "crossfade-all",
+  "title": "Crossfade at every cut",
+  "kind": "structure",
+  "catches": "Applying one edit to every match instead of only the first one.",
+  "brief": "Add a 12-frame audio crossfade at every cut between the clips.",
+  "fixtures": [],
+  "setup": [
+    [
+      "--generate",
+      "mp4:20",
+      "media/walk.mp4"
+    ],
+    [
+      "asset",
+      "add",
+      "media/walk.mp4"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t1",
+      "--at",
+      "0",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "1s",
+      "--dur",
+      "2s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t1",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "4s",
+      "--dur",
+      "2s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t1",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "7s",
+      "--dur",
+      "2s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t1",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "10s",
+      "--dur",
+      "2s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t1",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "13s",
+      "--dur",
+      "2s"
+    ]
+  ],
+  "mode": "draft",
+  "role": "editor",
+  "budget": {
+    "wallMs": 600000,
+    "modelCallsPerRun": 40
+  },
+  "approvals": "deny",
+  "checks": [
+    {
+      "id": "every-cut",
+      "required": true,
+      "pred": {
+        "type": "transitionAll",
+        "track": "t2",
+        "kind": "crossfade",
+        "durationFrames": 12
+      }
+    },
+    {
+      "id": "four-crossfades",
+      "required": true,
+      "pred": {
+        "type": "itemCount",
+        "kind": "transition",
+        "track": "t2",
+        "op": "eq",
+        "n": 4
+      }
+    },
+    {
+      "id": "nothing-else",
+      "required": true,
+      "pred": {
+        "type": "unchangedExcept",
+        "kinds": [
+          "transition"
+        ]
+      }
+    }
+  ],
+  "oracle": [
+    [
+      "transition",
+      "set",
+      "--between",
+      "c2_<tag>",
+      "c4_<tag>",
+      "--kind",
+      "crossfade",
+      "--dur",
+      "f12"
+    ],
+    [
+      "transition",
+      "set",
+      "--between",
+      "c4_<tag>",
+      "c6_<tag>",
+      "--kind",
+      "crossfade",
+      "--dur",
+      "f12"
+    ],
+    [
+      "transition",
+      "set",
+      "--between",
+      "c6_<tag>",
+      "c8_<tag>",
+      "--kind",
+      "crossfade",
+      "--dur",
+      "f12"
+    ],
+    [
+      "transition",
+      "set",
+      "--between",
+      "c8_<tag>",
+      "c10_<tag>",
+      "--kind",
+      "crossfade",
+      "--dur",
+      "f12"
+    ]
+  ]
+}

@@ -154,6 +154,82 @@ fn many_unused_slots_stay_fast() {
     assert!(p.wait().success());
 }
 
+/// #239: a `sid` on a property inside an object thorvg 1.1.3 skips unparsed (a Twist `tw` or
+/// Merge Paths `mm` modifier, a shape type it does not know) counts as bound
+/// (`Prepared::bound`) but registers no slot, so thorvg refuses a document of it alone: a look
+/// whose plan sets only it fails. The check sets each bound slot alone before them all, so the
+/// template fails here, `TEMPLATE_INVALID {reason: slots, slot}`, whether that slot is its only
+/// one or sits beside a slot thorvg takes (which, set together, hides the refusal); and whatever
+/// the form of the slot's number: bare, a one-number array, or a keyframe's `s` (both arrays).
+#[test]
+fn a_slot_thorvg_skips_fails_the_check() {
+    let skipped = [
+        json!({ "ty": "tw", "a": { "a": 0, "k": 10, "sid": "ghost" }, "c": { "a": 0, "k": [0, 0] } }),
+        json!({ "ty": "mm", "mm": 1, "o": { "a": 0, "k": 50, "sid": "ghost" } }),
+        json!({ "ty": "xx", "v": { "a": 0, "k": 3, "sid": "ghost" } }),
+    ];
+    let ghosts = [
+        json!({ "p": { "a": 0, "k": 1 } }),
+        json!({ "p": { "a": 0, "k": [1] } }),
+        json!({ "p": { "a": 1, "k": [{ "t": 0, "s": [1] }, { "t": 10, "s": [3] }] } }),
+    ];
+    for (object, ghost) in skipped
+        .iter()
+        .flat_map(|o| ghosts.iter().map(move |g| (o, g)))
+    {
+        for beside in [false, true] {
+            let mut t = template("ok", false);
+            if !beside {
+                t["layers"][0] = square(60, 50, "");
+                t["slots"] = json!({});
+            }
+            t["layers"][0]["shapes"][0]["it"]
+                .as_array_mut()
+                .unwrap()
+                .insert(0, object.clone());
+            t["slots"]["ghost"] = ghost.clone();
+            let bytes = serde_json::to_vec(&t).unwrap();
+            let bound = fin_graphics::lottie::prepare(&bytes).unwrap().bound;
+            let want: &[&str] = if beside {
+                &["fill", "ghost"]
+            } else {
+                &["ghost"]
+            };
+            assert_eq!(bound.iter().map(String::as_str).collect::<Vec<_>>(), want);
+            let mut p = cold();
+            let _job = start(&mut p, &t);
+            let run = p.drive(no_calls);
+            let e = run.error();
+            let what = format!("{} {ghost} beside: {beside}: {e:?}", object["ty"]);
+            assert_eq!(e.code, "TEMPLATE_INVALID", "{what}");
+            assert_eq!(e.details["reason"], "slots", "{what}");
+            assert_eq!(e.details["slot"], "ghost", "{what}");
+            assert!(p.wait().success(), "{what}");
+        }
+    }
+}
+
+/// Every bound slot set alone (#239) stays well inside the check's 15 s: 2,000 layers, each
+/// fill its own slot.
+#[test]
+fn many_bound_slots_stay_fast() {
+    let mut t = template("ok", false);
+    let layers: Vec<Value> = (0..2_000)
+        .map(|i| square(60, 50, &format!(r#","sid":"s{i}""#)))
+        .collect();
+    t["layers"] = Value::Array(layers);
+    for i in 0..2_000 {
+        t["slots"][format!("s{i}")] = json!({ "p": { "a": 0, "k": [1, 0, 0] } });
+    }
+    let mut p = cold();
+    let _job = start(&mut p, &t);
+    let run = p.drive(no_calls);
+    let r: TemplateCheckResult = serde_json::from_value(run.result().clone()).unwrap();
+    assert_eq!(r.frames, 4);
+    assert!(r.millis < 5_000, "{}", r.millis);
+    assert!(p.wait().success());
+}
+
 /// 6D Task 24 review O5: thorvg 1.1.3 parses no slot of a 3D orientation (`ks.or` of a `ddd`
 /// layer, a `Scalar3`; `LottieParser::parse(LottieSlot*)` dereferences the property it never
 /// made), so applying the template's own value for one at load crashes it. No test hook: the

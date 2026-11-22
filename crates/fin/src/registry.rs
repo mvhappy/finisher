@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde_json::{Value, json};
 
 use crate::commands::{
-    asset, branch, clip, drop, history, listen, look, project, render, review, try_cmd, view,
+    branch, drop, history, listen, look, project, render, review, try_cmd, view,
 };
 
 pub struct Command {
@@ -23,6 +23,9 @@ pub struct Command {
     /// mutating call alone and in order; a non-write that mutates refuses `--dry-run` unless it
     /// plans one itself ([`crate::flag_guard`]).
     pub mutates: bool,
+    /// Plans primitive ops into an existing `Builder`, so a `batch` or `apply` line may hold it
+    /// (plan 7G Decision 4): exactly the commands a [`crate::commands::Write`] holds.
+    pub composable: bool,
     /// JSON Schema of the command's input (the `args` object in `batch`).
     pub schema: fn() -> Value,
 }
@@ -62,18 +65,20 @@ fn none() -> Value {
     })
 }
 
-/// Commands a `batch` line may name.
-pub const BATCHABLE: &[&str] = &["asset.add", "clip.insert", "clip.trim", "clip.delete"];
-
-/// One `batch` line.
+/// One `batch` line: `cmd` is any composable command (derived from the rows, plan 7G
+/// Decision 4).
 fn batch_line() -> Value {
+    let composable: Vec<&str> = commands()
+        .filter(|c| c.composable)
+        .map(|c| c.name)
+        .collect();
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "batch",
         "description": "One JSONL line on stdin; args follow `fin schema <cmd>`.",
         "type": "object",
         "required": ["cmd"],
-        "properties": { "cmd": { "enum": BATCHABLE }, "args": { "type": "object" } },
+        "properties": { "cmd": { "enum": composable }, "args": { "type": "object" } },
         "additionalProperties": false,
     })
 }
@@ -86,6 +91,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "create a project (video t1, audio t2)",
         write: true,
         mutates: true,
+        composable: false,
         schema: || schema_of::<project::CreateArgs>("project.create"),
     },
     Command {
@@ -95,6 +101,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "register a project folder with the server (not a write; no --dry-run)",
         write: false,
         mutates: true,
+        composable: false,
         schema: || schema_of::<project::OpenArgs>("project.open"),
     },
     Command {
@@ -104,6 +111,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "storage: lease, read-only reason, branches, export, warnings",
         write: false,
         mutates: false,
+        composable: false,
         schema: || schema_of::<project::NoArgs>("project.status"),
     },
     Command {
@@ -113,6 +121,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "take the lease from a stopped server (--confirm on sync folders)",
         write: false,
         mutates: true,
+        composable: false,
         schema: || schema_of::<project::TakeoverArgs>("project.takeover"),
     },
     Command {
@@ -122,6 +131,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "check the database and folder, change nothing (VERIFY_FAILED, exit 3)",
         write: false,
         mutates: false,
+        composable: false,
         schema: || schema_of::<project::NoArgs>("project.verify"),
     },
     Command {
@@ -131,6 +141,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "rebuild the database from the folder (works with no server)",
         write: false,
         mutates: true,
+        composable: false,
         schema: || schema_of::<project::NoArgs>("project.rebuild"),
     },
     Command {
@@ -140,6 +151,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "pack old segment files now (history is kept)",
         write: false,
         mutates: true,
+        composable: false,
         schema: || schema_of::<project::NoArgs>("project.compact"),
     },
     Command {
@@ -149,6 +161,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "list set-aside record groups; --create makes recovered-* branches; --import reads moved-out .fseg files; --dismiss drops an unrecoverable group",
         write: true,
         mutates: true,
+        composable: false,
         schema: || schema_of::<project::RecoverArgs>("project.recover"),
     },
     Command {
@@ -158,6 +171,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "clear a REWOUND or SALVAGE_INCOMPLETE warning",
         write: false,
         mutates: true,
+        composable: false,
         schema: || {
             one_of(
                 schema_of::<project::AcknowledgeArgs>("project.acknowledge"),
@@ -173,6 +187,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "summary: branch, head, lease, read-only, exports, branches, timelines, fonts, warnings (lists cut at 20, *Next names the ls)",
         write: false,
         mutates: false,
+        composable: false,
         schema: || schema_of::<view::StatusArgs>("status"),
     },
     Command {
@@ -182,6 +197,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "PNG frames of a timeline at times (server only; layers left out are in skipped)",
         write: false,
         mutates: false,
+        composable: false,
         schema: || schema_of::<look::LookArgs>("look"),
     },
     Command {
@@ -191,6 +207,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "loudness, peaks, clipping, silences and loudest moments of a range, per track and for the mix (server only)",
         write: false,
         mutates: false,
+        composable: false,
         schema: || schema_of::<listen::ListenArgs>("listen"),
     },
     Command {
@@ -200,6 +217,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "export a range to an MP4 through a format template, following the job (server only; Ctrl-C cancels)",
         write: false,
         mutates: true,
+        composable: false,
         schema: || schema_of::<render::RenderArgs>("render"),
     },
     Command {
@@ -209,6 +227,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "screenplay lines of every timeline (or --timeline's); default a 4000-token page (elided tail next), --budget fits",
         write: false,
         mutates: false,
+        composable: false,
         schema: || schema_of::<view::ViewArgs>("view"),
     },
     Command {
@@ -218,6 +237,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "fork a branch (default: current branch at its head)",
         write: true,
         mutates: true,
+        composable: false,
         schema: || schema_of::<branch::NewArgs>("branch.new"),
     },
     Command {
@@ -227,6 +247,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "list branches (--all: archived too)",
         write: false,
         mutates: false,
+        composable: false,
         schema: || schema_of::<branch::LsArgs>("branch.ls"),
     },
     Command {
@@ -236,6 +257,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "rename a branch",
         write: true,
         mutates: true,
+        composable: false,
         schema: || schema_of::<branch::RenameArgs>("branch.rename"),
     },
     Command {
@@ -245,6 +267,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "archive a branch, or restore it",
         write: true,
         mutates: true,
+        composable: false,
         schema: || schema_of::<branch::ArchiveArgs>("branch.archive"),
     },
     Command {
@@ -254,6 +277,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "show/set/clear the branch used without --branch",
         write: false,
         mutates: true,
+        composable: false,
         schema: || schema_of::<branch::DefaultArgs>("branch.default"),
     },
     Command {
@@ -263,6 +287,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "name the branch head",
         write: true,
         mutates: true,
+        composable: false,
         schema: || schema_of::<history::CheckpointArgs>("checkpoint"),
     },
     Command {
@@ -272,6 +297,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "undo your last edit as $FIN_AUTHOR (default fin), or all since a checkpoint",
         write: true,
         mutates: true,
+        composable: false,
         schema: || schema_of::<history::UndoArgs>("undo"),
     },
     Command {
@@ -281,6 +307,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "redo your last undo",
         write: true,
         mutates: true,
+        composable: false,
         schema: || schema_of::<project::NoArgs>("redo"),
     },
     Command {
@@ -290,6 +317,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "merge a branch (CONFLICT lists 20 conflicts; conflictsNext pages)",
         write: true,
         mutates: true,
+        composable: false,
         schema: || schema_of::<history::MergeArgs>("merge"),
     },
     Command {
@@ -299,6 +327,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "copy one record onto a branch",
         write: true,
         mutates: true,
+        composable: false,
         schema: || schema_of::<history::CherryPickArgs>("cherry-pick"),
     },
     Command {
@@ -308,6 +337,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "keep a rejected change out of every merge into a branch (--undo brings it back)",
         write: true,
         mutates: true,
+        composable: false,
         schema: || schema_of::<drop::DropArgs>("drop"),
     },
     Command {
@@ -317,6 +347,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "ask for a review of a branch (the open one comes back when there is one)",
         write: true,
         mutates: true,
+        composable: false,
         schema: || schema_of::<review::RequestArgs>("review.request"),
     },
     Command {
@@ -326,6 +357,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "the project's review items",
         write: false,
         mutates: false,
+        composable: false,
         schema: || schema_of::<review::LsArgs>("review.ls"),
     },
     Command {
@@ -335,6 +367,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "an item with its change list, decisions and comments (stale says a head moved)",
         write: false,
         mutates: false,
+        composable: false,
         schema: || schema_of::<review::IdArgs>("review.show"),
     },
     Command {
@@ -344,6 +377,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "re-plan the change list at the current heads; decisions stay",
         write: true,
         mutates: true,
+        composable: false,
         schema: || schema_of::<review::IdArgs>("review.refresh"),
     },
     Command {
@@ -353,6 +387,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "comment on an item, or on one of its transactions",
         write: true,
         mutates: true,
+        composable: false,
         schema: || schema_of::<review::CommentArgs>("review.comment"),
     },
     Command {
@@ -362,6 +397,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "mark transactions; a rejection drops it from every merge, accepting a dropped one lifts the drop (undropped lists drops of others cancelled; CONFLICT droppedByOther when another reviewer dropped it; REVIEW_STALE on an --expect mismatch or dropUnknown)",
         write: true,
         mutates: true,
+        composable: false,
         schema: || schema_of::<review::DecideArgs>("review.decide"),
     },
     Command {
@@ -371,6 +407,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "merge only what was reviewed; a moved target merges and says targetMoved. REVIEW_UNDECIDED (exit 3): pending (a count) under requireReview, or nothingAccepted; REVIEW_STALE (exit 4): --expect mismatch, replan (with --accept-pending), truncated, or txIds acceptedDropped/rejectedUndropped (the branch changed under the review: decide again). --idem-key applies to merge only",
         write: true,
         mutates: true,
+        composable: false,
         schema: || schema_of::<review::MergeArgs>("review.merge"),
     },
     Command {
@@ -380,6 +417,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "close an item without merging it",
         write: true,
         mutates: true,
+        composable: false,
         schema: || schema_of::<review::CloseArgs>("review.close"),
     },
     Command {
@@ -389,6 +427,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "undo a merge on the branch",
         write: true,
         mutates: true,
+        composable: false,
         schema: || schema_of::<history::RevertArgs>("revert"),
     },
     Command {
@@ -398,6 +437,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "fork a try branch and switch to it",
         write: true,
         mutates: true,
+        composable: false,
         schema: || schema_of::<try_cmd::NameArgs>("try"),
     },
     Command {
@@ -407,6 +447,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "merge the try branch back and switch back",
         write: true,
         mutates: true,
+        composable: false,
         schema: || schema_of::<try_cmd::NoArgs>("try.keep"),
     },
     Command {
@@ -416,51 +457,17 @@ pub const COMMANDS: &[Command] = &[
         summary: "archive the try branch and switch back",
         write: true,
         mutates: true,
+        composable: false,
         schema: || schema_of::<try_cmd::NoArgs>("try.drop"),
-    },
-    Command {
-        name: "asset.add",
-        group: "asset",
-        args: "<path> [--matte]",
-        summary: "probe a file (media, image, SVG, dotLottie, font, LUT; a video as a matte) and add it; binds $asset",
-        write: true,
-        mutates: true,
-        schema: || schema_of::<asset::AddArgs>("asset.add"),
-    },
-    Command {
-        name: "clip.insert",
-        group: "clip",
-        args: "--track <t> --at <time|after:cN|end> --asset <aN> [--in <time>] (--dur <time>|--out <time>) [--mode ripple|overwrite] [--no-audio] [--audio-track <t>]",
-        summary: "insert a clip (ripple by default) with its linked audio; binds $clip ($audio, $link)",
-        write: true,
-        mutates: true,
-        schema: || one_of(schema_of::<clip::InsertArgs>("clip.insert"), "dur", "out"),
-    },
-    Command {
-        name: "clip.trim",
-        group: "clip",
-        args: "<cN> (--start <±time>|--end <±time>) [--mode ripple|roll|overwrite]",
-        summary: "move one edge by a signed delta (ripple by default); echoes edgeAt",
-        write: true,
-        mutates: true,
-        schema: || one_of(schema_of::<clip::TrimArgs>("clip.trim"), "start", "end"),
-    },
-    Command {
-        name: "clip.delete",
-        group: "clip",
-        args: "<cN> [--mode ripple|lift]",
-        summary: "delete a clip (ripple closes the gap, lift leaves it)",
-        write: true,
-        mutates: true,
-        schema: || schema_of::<clip::DeleteArgs>("clip.delete"),
     },
     Command {
         name: "batch",
         group: "batch",
         args: "< JSONL {\"cmd\":\"clip.insert\",\"args\":{...}}",
-        summary: "write commands as one tx; line n binds $clipN/$assetN",
+        summary: "composable writes as one tx; line n binds $clipN, $trackN, …",
         write: true,
         mutates: true,
+        composable: false,
         schema: batch_line,
     },
     Command {
@@ -470,6 +477,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "commands of a group with usage and input schemas",
         write: false,
         mutates: false,
+        composable: false,
         schema: none,
     },
     Command {
@@ -479,6 +487,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "the principal this fin proves as (anonymous without a credential)",
         write: false,
         mutates: false,
+        composable: false,
         schema: none,
     },
     Command {
@@ -488,6 +497,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "input JSON Schema of a command, e.g. clip.insert",
         write: false,
         mutates: false,
+        composable: false,
         schema: none,
     },
     Command {
@@ -497,6 +507,7 @@ pub const COMMANDS: &[Command] = &[
         summary: "the settings registry: types, ranges, units, defaults",
         write: false,
         mutates: false,
+        composable: false,
         schema: none,
     },
 ];
@@ -505,7 +516,7 @@ pub const COMMANDS: &[Command] = &[
 const LAST: &[&str] = &["batch", "meta"];
 
 /// Every command: the 4B ones, then the 4C edits and settings, the 8A plugin and registry
-/// commands, the 5C-2 job commands, the 5D library commands, the 7B approval commands, then
+/// commands, the 5C-2 job commands, the 5D library commands, the 7B approval commands, the 7G ones, then
 /// `batch`, `help` and `schema`.
 pub fn commands() -> impl Iterator<Item = &'static Command> {
     let head = COMMANDS.iter().filter(|c| !LAST.contains(&c.group));
@@ -518,6 +529,7 @@ pub fn commands() -> impl Iterator<Item = &'static Command> {
         .chain(crate::registry_library::LIBRARY_COMMANDS)
         .chain(crate::registry_plugins::APPROVAL_COMMANDS)
         .chain(crate::registry_plugins::AGENT_COMMANDS)
+        .chain(crate::registry_agent::AGENT7G_COMMANDS)
         .chain(tail)
 }
 

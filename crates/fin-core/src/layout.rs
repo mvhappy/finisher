@@ -112,6 +112,10 @@ pub struct WordBox {
 /// lines' total advance. `overflow` is set when a line's ink box reaches outside
 /// `0..max_width` (on either side) or there are more lines than `max_lines`. `missing` lists the code points no face maps (ascending);
 /// `faces` the sha256s whose glyphs the layout uses, in request order.
+///
+/// A text with more lines than `max_lines` is laid out to `max_lines + 1` lines only: the
+/// words after them are not laid out (each a zero box at `x` 0 on line `lines.len()`, one past
+/// the last), and `width`, `height`, `missing` and `faces` are those of the lines laid out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TextLayout {

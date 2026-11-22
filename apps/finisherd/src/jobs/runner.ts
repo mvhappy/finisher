@@ -20,7 +20,7 @@ import { hookCtx, hookTimeoutOf, runHook } from "./hooks.ts";
 import type { RunControl } from "./run-control.ts";
 import { checkNoLinks, checkPrepared, createFiles, createJobDir, isPrepared, type JobDirs, jobDirs, mappedPath, markPrepared } from "./files.ts";
 import { helperNames } from "./helpers.ts";
-import { type EngineHost, type JobHostExitInfo, type JobSpawnRequest, type ProcEvent, exitVerdict } from "./host.ts";
+import { type EngineHost, type JobHostExitInfo, type JobSpawnRequest, type ProcEvent, exitVerdict, refusedBySandbox, sandboxRefusal } from "./host.ts";
 import { type FamilySpec, hostMemoryRule, type ItemOutcome, type KindRegistry, type KindSpec, type MemoryRule, NO_EXTRAS, resolveOrFn, type SpawnExtras } from "./kinds.ts";
 import type { JobRow } from "./store.ts";
 import type { WriterEnv } from "./writers.ts";
@@ -215,7 +215,14 @@ class ColdAttempt extends AttemptBase {
       await env.host.spawn(this.#group, this.#request(), (e, proc) => this.#onEvent(e, proc, memoryBytes, grants), row.id);
     } catch (e) {
       await this.#endGroup();
-      return { ok: false, error: toFinError(e), cause: "spawn" };
+      const raw = toFinError(e);
+      const info: JobHostExitInfo = { reason: "spawnFailed", what: raw.message, stderrTail: "", lifetimeMs: 0 };
+      if (!refusedBySandbox(info)) return { ok: false, error: raw, cause: "spawn" };
+      // A start the sandbox refused: the same error as the warm path's, and a plugin's still
+      // ends in `plugin.exit {reason: sandbox}` (sp8b Task 16), its spawn having no exit.
+      const error = sandboxRefusal(info);
+      if (family.profile === "plugin") this.workerExit(info, { reason: "spawnFailed", error }, 0);
+      return { ok: false, error, cause: "spawn" };
     }
     return done;
   }
