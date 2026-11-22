@@ -102,9 +102,10 @@ export class EngineHost {
   /**
    * Plugin processes of one key share one owner (#444): their grants are the key's (its
    * temp, its call capability), so two processes of one key would name the same (path, SID)
-   * under two owners, which the broker refuses. Granted with the first, revoked with the last.
+   * under two owners, which the broker refuses. Each grants its table under it; revoked with the
+   * last one's exit.
    */
-  readonly #shared = new Map<string, { count: number; granted: Promise<void> }>();
+  readonly #shared = new Map<string, { count: number; granted: Promise<unknown> }>();
   /** This start's part of every owner name. */
   readonly #run = randomBytes(4).toString("hex");
   #nextOwner = 0;
@@ -223,20 +224,18 @@ export class EngineHost {
     const owner = acl === undefined ? undefined : (keyOwner ?? `proc:${this.#run}-${++this.#nextOwner}`);
     let proc: number;
     try {
-      // Before the process exists: what its container may reach (a plugin key's once).
+      // Before the process exists: what its container may reach. Each spawn grants its own
+      // table (a key's processes can differ: its holder's data, so its container); one of a
+      // plugin key after the key's previous grant settled, where equal entries change nothing.
       if (acl !== undefined && owner !== undefined) {
         const shared = keyOwner === undefined ? undefined : this.#shared.get(keyOwner);
+        const before = shared === undefined ? this.#revoked() : shared.granted.catch(() => {});
+        const granted = before.then(() => grantTable(acl, this.#host.aclGrants!(req), { owner }));
         if (shared !== undefined) {
           shared.count += 1;
-          await shared.granted;
-        } else {
-          const granted = (async () => {
-            await this.#revoked();
-            await grantTable(acl, this.#host.aclGrants!(req), { owner });
-          })();
-          if (keyOwner !== undefined) this.#shared.set(keyOwner, { count: 1, granted });
-          await granted;
-        }
+          shared.granted = granted;
+        } else if (keyOwner !== undefined) this.#shared.set(keyOwner, { count: 1, granted });
+        await granted;
       }
       proc = await this.#host.spawn(group, req);
     } catch (e) {
