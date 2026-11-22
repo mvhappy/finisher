@@ -4,7 +4,10 @@
 //!
 //! Layout: `<kind>/<hex16>.json` (the artifact's bytes exactly as the analyzer wrote them, so its
 //! BLAKE3 is the entry's `contentBlake3`), `<kind>/<hex16>.meta.json` ([`Meta`], the host's own
-//! record of the recipe), `index.db` ([`super::index`]) and `.tmp-*` staging files.
+//! record of the recipe), `index.db` ([`super::index`]) and `.tmp-*` staging files. `<kind>/` is
+//! a built-in's name or a pack kind's `@<publisher>/<name>/<kind>/` ([`kind_dir`], #313); a
+//! pack's kind is an opaque entry whether or not its pack is installed (listed, counted, served
+//! by ref, evicted).
 //!
 //! - **Commits** ([`Cache::commit`]) run the checks of `commit.rs` on the plugin's file, then
 //!   write the copy and its meta to staging, rename the meta and then the artifact into place,
@@ -32,7 +35,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fin_core::CoreError;
-use fin_core::analysis::{ArtifactKind, ArtifactRef, BuiltinArtifactKind, RuntimeClass};
+use fin_core::analysis::{ArtifactKind, ArtifactRef, RuntimeClass};
 use serde_json::json;
 
 use super::adopt::Adopted;
@@ -130,6 +133,29 @@ pub(super) fn hex16(s: &str) -> bool {
     s.len() == 16 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// The directory of `kind`'s entries under the cache `root`: `<kind>/` for a built-in,
+/// `@<publisher>/<name>/<kind>/` for a pack's (`ArtifactKind::dir_segments`: no `:` in any
+/// segment). The one place a kind becomes a path.
+pub fn kind_dir(root: &Path, kind: &ArtifactKind) -> PathBuf {
+    let mut dir = root.to_path_buf();
+    for segment in kind.dir_segments() {
+        dir.push(segment);
+    }
+    dir
+}
+
+/// The artifact file of `artifact` under the cache `root` (whether or not it exists); the
+/// napi `fileOf` answers it.
+pub fn artifact_file(root: &Path, artifact: &ArtifactRef) -> PathBuf {
+    kind_dir(root, &artifact.kind).join(format!("{}.json", artifact.hex16))
+}
+
+/// A napi `kind` argument (`analysisArtifactRef`, `find`): any kind name, a built-in's or a
+/// pack's (`INVALID_REQUEST {field: kind}` otherwise).
+pub fn kind_arg(kind: &str) -> Result<ArtifactKind, CoreError> {
+    ArtifactKind::parse(kind).map_err(|why| bad("kind", &why))
+}
+
 fn io(message: String) -> CoreError {
     cache_io("io", message)
 }
@@ -179,15 +205,11 @@ impl Cache {
 
     /// The artifact file of `artifact` (whether or not it exists).
     pub fn file_of(&self, artifact: &ArtifactRef) -> PathBuf {
-        self.root
-            .join(&*artifact.kind.as_str())
-            .join(format!("{}.json", artifact.hex16))
+        artifact_file(&self.root, artifact)
     }
 
     pub(super) fn meta_of(&self, artifact: &ArtifactRef) -> PathBuf {
-        self.root
-            .join(&*artifact.kind.as_str())
-            .join(format!("{}.meta.json", artifact.hex16))
+        kind_dir(&self.root, &artifact.kind).join(format!("{}.meta.json", artifact.hex16))
     }
 
     pub(super) fn present(&self, artifact: &ArtifactRef) -> bool {
@@ -239,7 +261,7 @@ impl Cache {
             created_at: now,
         };
         let meta_bytes = serde_json::to_vec(&meta).map_err(|e| io(e.to_string()))?;
-        let dir = self.root.join(&*a.artifact.kind.as_str());
+        let dir = kind_dir(&self.root, &a.artifact.kind);
         std::fs::create_dir_all(&dir)
             .map_err(|e| io(format!("cannot make {}: {e}", dir.display())))?;
         let staged_meta = self.stage(&a.artifact, "meta.json", &meta_bytes)?;
@@ -404,13 +426,8 @@ impl Cache {
 
     pub fn status(&self) -> Result<Status, CoreError> {
         let (entries, bytes, pinned) = self.index.usage()?;
-        let mut by_kind = BTreeMap::new();
-        for kind in BuiltinArtifactKind::ALL {
-            let n = self.index.count_kind(&kind.into())?;
-            if n > 0 {
-                by_kind.insert(kind.as_str().to_string(), n);
-            }
-        }
+        // Every kind with an entry, by its full name: a pack's whether or not it is installed.
+        let by_kind: BTreeMap<String, u64> = self.index.count_by_kind()?.into_iter().collect();
         Ok(Status {
             entries,
             bytes,

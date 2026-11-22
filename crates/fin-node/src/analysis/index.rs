@@ -331,15 +331,16 @@ impl Index {
         Ok((n as u64, bytes as u64, pinned as u64))
     }
 
-    pub fn count_kind(&self, kind: &ArtifactKind) -> Result<u64, CoreError> {
-        self.conn
-            .query_row(
-                "SELECT count(*) FROM entries WHERE kind = ?1",
-                params![kind.as_str()],
-                |r| r.get::<_, i64>(0),
-            )
-            .map(|n| n as u64)
-            .map_err(db)
+    /// `(kind, entries)` of every kind with an entry, the kind's full name as stored.
+    pub fn count_by_kind(&self) -> Result<Vec<(String, u64)>, CoreError> {
+        let mut st = self
+            .conn
+            .prepare("SELECT kind, count(*) FROM entries GROUP BY kind ORDER BY kind")
+            .map_err(db)?;
+        let rows = st
+            .query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64)))
+            .map_err(db)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(db)
     }
 
     /// Pins `artifact` for `holder`; false when there is no such entry.
