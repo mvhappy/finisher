@@ -447,7 +447,7 @@ is on:
   Linux limits under Agents).
 
 **It is switched on per OS and profile** once its escape suite has passed on that OS's
-validation machine. Today that is plugins on Linux and macOS; every other profile and OS runs
+validation machine. Today that is plugins on Linux, macOS and Windows; every other profile and OS runs
 as before, and `finisherd status` and every agent session warn `SANDBOX_DISABLED`
 (`profileNotReady`; `PLUGINS_UNCONFINED` for plugins). Once on, it cannot be turned off. On a Linux kernel with Landlock disabled (not built
 in, or missing from the `lsm=` boot parameter) everything still runs, unconfined, with the
