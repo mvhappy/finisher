@@ -55,6 +55,49 @@ pub(crate) fn wait(
     }
 }
 
+/// Refuses slice `slice` of an array of `count` (its subresource, one mip level per slice).
+pub(crate) fn check_slice(slice: u32, count: usize) -> Result<(), CoreError> {
+    if (slice as usize) < count {
+        return Ok(());
+    }
+    Err(
+        CoreError::new("DECODE_FAILED", "the surface is not in the array")
+            .with_details(json!({ "backend": BACKEND, "surface": slice, "count": count })),
+    )
+}
+
+/// The bytes a mapped NV12 or P010 texture of `width` × `height` holds at row pitch `pitch`:
+/// `height` luma rows then `⌈height/2⌉` chroma rows of `pitch` bytes. `DECODE_FAILED` when a
+/// row of `width` samples does not fit the pitch, or the extent overflows or passes
+/// `isize::MAX` (no slice may span more).
+pub(crate) fn mapped_extent(
+    format: SurfaceFormat,
+    width: u32,
+    height: u32,
+    pitch: usize,
+) -> Result<usize, CoreError> {
+    let bps = match format {
+        SurfaceFormat::Nv12 => 1,
+        SurfaceFormat::P010 => 2,
+    };
+    let h = height as usize;
+    let row = (width as usize).checked_mul(bps);
+    let len = h
+        .checked_add(h.div_ceil(2))
+        .and_then(|rows| rows.checked_mul(pitch))
+        .filter(|&len| isize::try_from(len).is_ok());
+    match (row, len) {
+        (Some(row), Some(len)) if row <= pitch => Ok(len),
+        _ => Err(CoreError::new(
+            "DECODE_FAILED",
+            "the mapped texture's extent is not addressable",
+        )
+        .with_details(json!({
+            "backend": BACKEND, "width": width, "height": height, "pitch": pitch,
+        }))),
+    }
+}
+
 /// Copies slice `slice` of the device's array out as a [`DecodedFrame`] of `size` (pts 0: the
 /// output queue sets it).
 pub(crate) fn download<D: VideoDevice + ?Sized>(
@@ -109,9 +152,12 @@ pub(crate) fn copy_planes(
     let (w, h) = (size.0 as usize, size.1 as usize);
     let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
     let (y_row, uv_row) = (w * bps, 2 * cw * bps);
-    let uv_at = m.pitch * m.height as usize;
-    let need = uv_at + m.pitch * (m.height as usize).div_ceil(2);
-    if y_row.max(uv_row) > m.pitch || h > m.height as usize || m.bytes.len() < need {
+    // The rows the mapping must hold (checked: `mapped_extent`).
+    let need = mapped_extent(format, size.0, m.height, m.pitch).ok();
+    if y_row.max(uv_row) > m.pitch
+        || h > m.height as usize
+        || need.is_none_or(|n| m.bytes.len() < n)
+    {
         return Err(CoreError::new(
             "DECODE_FAILED",
             "the staging texture is smaller than the picture",
@@ -121,6 +167,8 @@ pub(crate) fn copy_planes(
             "rows": m.height, "bytes": m.bytes.len(),
         })));
     }
+    // Inside `need`, which did not overflow.
+    let uv_at = m.pitch * m.height as usize;
     let rows = |at: usize, n: usize, len: usize| -> Vec<u8> {
         let mut out = Vec::with_capacity(len * n);
         for r in 0..n {
@@ -143,4 +191,37 @@ pub(crate) fn copy_planes(
         plane(rows(0, h, y_row), y_row, size.0, size.1),
         plane(rows(uv_at, ch, uv_row), uv_row, cw as u32, ch as u32),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slice_index_in_the_array_only() {
+        assert!(check_slice(0, 1).is_ok());
+        assert!(check_slice(13, 14).is_ok());
+        for (slice, count) in [(14, 14), (0, 0), (u32::MAX, 14)] {
+            let e = check_slice(slice, count).unwrap_err();
+            assert_eq!(e.code, "DECODE_FAILED", "{slice}/{count}");
+            assert_eq!(e.details["surface"], slice);
+        }
+    }
+
+    #[test]
+    fn extent_is_pitch_by_luma_and_chroma_rows() {
+        let nv12 = SurfaceFormat::Nv12;
+        let p010 = SurfaceFormat::P010;
+        assert_eq!(mapped_extent(nv12, 64, 64, 256).unwrap(), 256 * 96);
+        assert_eq!(mapped_extent(nv12, 64, 65, 64).unwrap(), 64 * (65 + 33));
+        assert_eq!(mapped_extent(p010, 64, 64, 128).unwrap(), 128 * 96);
+        assert_eq!(mapped_extent(nv12, 0, 0, 0).unwrap(), 0);
+        // A row past the pitch (P010's two bytes a sample).
+        assert!(mapped_extent(p010, 64, 64, 127).is_err());
+        assert!(mapped_extent(nv12, 65, 64, 64).is_err());
+        // Overflow, and an extent past `isize::MAX`.
+        assert!(mapped_extent(nv12, 1, u32::MAX, usize::MAX / 2).is_err());
+        assert!(mapped_extent(nv12, 1, 2, (isize::MAX as usize) / 3 + 1).is_err());
+        assert!(mapped_extent(nv12, 1, 2, (isize::MAX as usize) / 3).is_ok());
+    }
 }

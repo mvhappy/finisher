@@ -6,7 +6,8 @@
 //! - `width` is the upscaled width (superres), `height` the frame height; `max_*` the
 //!   sequence's;
 //! - `frame_refs[i].Index` is the **slot** (`ref_frame_idx[i]`, an index into
-//!   `RefFrameMapTextureIndex`), [`NO_PICTURE`] when the slot is empty; the slot's size is the
+//!   `RefFrameMapTextureIndex`), [`NO_PICTURE`] when the slot is empty or the frame is intra
+//!   (its slots stay in `RefFrameMapTextureIndex`); the slot's size is the
 //!   machine's (`ref_sizes`); `RefFrameMapTextureIndex` holds surface indices;
 //! - `integer_mv` = `force_integer_mv || FrameIsIntra`; `order_hint_bits` 0 without order
 //!   hints; `reference_frame_update` 1 (a show-existing frame is never a picture here);
@@ -226,9 +227,11 @@ fn frame_refs(fh: &FrameHeaderObu, r: &Av1Refs<'_>) -> [PicEntryAv1; 7] {
             wmmat: gm.gm_params[i + 1],
             wminvalid: !gm.warp_valid[i + 1],
             wmtype: gm.gm_type[i + 1] as u8,
+            // An intra frame references nothing: its default `ref_frame_idx` would name a
+            // live slot (Chromium's `d3d11_av1_accelerator` passes 0xFF too).
             index: match r.refs[slot] {
-                Some(_) => slot as u8,
-                None => NO_PICTURE,
+                Some(_) if !fh.frame_is_intra => slot as u8,
+                _ => NO_PICTURE,
             },
         }
     })

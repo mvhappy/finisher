@@ -110,7 +110,8 @@ pub fn av1_pictures(units: &[Vec<u8>]) -> Result<Vec<Assembled>, CoreError> {
 }
 
 /// What every assembled picture must hold, whatever the stream: the structures' sizes, the
-/// bitstream padded, each slice or tile inside the data, picture entries surfaces or none.
+/// bitstream padded, each slice or tile inside the data, a VP9 frame's headers inside the
+/// frame, picture entries surfaces or none.
 /// A finding of the `dxva_fill` fuzz target is a panic here.
 pub fn check_assembled(a: &Assembled) {
     let buffers = a.buffers();
@@ -125,6 +126,13 @@ pub fn check_assembled(a: &Assembled) {
                 b.slice.bs_nal_unit_data_location as usize + b.slice.slice_bytes_in_buffer as usize;
             assert!(end <= data, "slice past the bitstream");
             let p = &b.pic;
+            let headers = usize::from(p.uncompressed_header_size_byte_aligned)
+                + usize::from(p.first_partition_size);
+            assert!(
+                headers <= b.slice.slice_bytes_in_buffer as usize,
+                "headers past the frame: {headers} > {}",
+                b.slice.slice_bytes_in_buffer
+            );
             assert!(entry_ok(p.curr_pic) && p.curr_pic != NO_PICTURE);
             assert!(
                 p.ref_frame_map

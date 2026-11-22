@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use cros_codecs::codec::vp9::parser::Header as Vp9Header;
 use fin_codecs::av1::Dav1dBackend;
 use fin_codecs::d3d11va::dxva::BufferKind;
 use fin_codecs::d3d11va::{
@@ -17,7 +18,10 @@ use fin_codecs::d3d11va::{
 };
 use fin_codecs::fixture::{ClipSpec, SvtKnobs, av1_packets, pattern_clip};
 use fin_codecs::stateless::vp9::{Vp9Machine, Vp9Options};
-use fin_codecs::stateless::{Limits, StatelessDecoder, SurfaceFormat};
+use fin_codecs::stateless::{
+    CodecPicture, Limits, PictureDesc, REF_SLOTS, StatelessBackend, StatelessDecoder,
+    SurfaceFormat, SurfaceId,
+};
 use fin_codecs::testing::d3d11va_fake::{FakeAdapter, FakeHost, Query};
 use fin_codecs::testing::dxva::{av1_pictures, vp9_pictures};
 use fin_codecs::{
@@ -365,13 +369,67 @@ fn open_local_decodes_with_reference_scaling_and_the_download_deadline() {
 fn stall_falls_back_to_the_next_decoder() {
     // Through the registry: `d3d11va` opens in a session with dav1d after it; a copy the GPU
     // never finishes is a stall, the session replays into dav1d, every frame comes once.
+    falls_back_to_dav1d(FakeHost::new(vec![gpu().copy_never_done()]));
+}
+
+#[test]
+fn device_lost_at_the_frame_end_wins_over_a_failed_submission() {
+    // The buffers do not fit (`DECODE_FAILED`) and `DecoderEndFrame` then loses the device:
+    // the answer is the lost device, so the session still falls back and replays.
+    let host = FakeHost::new(vec![gpu().buffer_size(64).removed_on_end()]);
+    let mut d = vp9_decoder(&host, SECOND);
+    let (_, packets) = vector("vp90-2-02-size-130x132");
+    let e = d.send(&packets[0], 0).unwrap_err();
+    assert!(is_device_removed(&e) && is_gpu_hang(&e), "{e:?}");
+    assert_eq!(count(&host, |q| matches!(q, Query::EndFrame(..))), 1);
+    falls_back_to_dav1d(FakeHost::new(vec![gpu().buffer_size(64).removed_on_end()]));
+}
+
+#[test]
+fn vp9_header_lengths_past_the_frame_refused_before_begin() {
+    // A frame whose uncompressed and compressed header lengths add up past its own bytes is
+    // refused before `DecoderBeginFrame`: the driver never sees the lengths.
+    let host = FakeHost::new(vec![gpu()]);
+    let c = choose(&host, Some(DGPU), None, VideoCodec::Vp9, 8)
+        .unwrap()
+        .unwrap();
+    let mut b = D3d11vaBackend::new(D3d11va::new(c, VideoCodec::Vp9), SECOND);
+    b.alloc_surfaces(SurfaceFormat::Nv12, (64, 64), 10).unwrap();
+    let header = Vp9Header {
+        width: 64,
+        height: 64,
+        uncompressed_header_size_in_bytes: 20,
+        header_size_in_bytes: 40,
+        ..Vp9Header::default()
+    };
+    let frame = [0u8; 59];
+    let pic = PictureDesc {
+        target: SurfaceId(0),
+        coded: (64, 64),
+        bit_depth: 8,
+        codec: CodecPicture::Vp9 {
+            header: &header,
+            frame: &frame,
+            refs: [None; REF_SLOTS],
+            ref_sizes: [(0, 0); REF_SLOTS],
+            use_prev_frame_mvs: false,
+        },
+    };
+    let e = b.begin_picture(&pic).unwrap_err();
+    assert_eq!(e.code, "DECODE_FAILED", "{e:?}");
+    assert_eq!(e.details["reason"], "headerSize", "{e:?}");
+    assert_eq!(count(&host, |q| matches!(q, Query::BeginFrame(..))), 0);
+}
+
+/// Opens an AV1 clip through the registry with `host`'s `d3d11va` before dav1d: `d3d11va`
+/// hangs, the session replays into dav1d, every frame comes once.
+fn falls_back_to_dav1d(host: FakeHost) {
     let clip = pattern_clip(&ClipSpec {
         frames: 8,
         keyint: 4,
         ..ClipSpec::default()
     })
     .unwrap();
-    let host = FakeHost::new(vec![gpu().copy_never_done()]);
     let caps = choose(&host, Some(DGPU), None, VideoCodec::Av1, 8)
         .unwrap()
         .unwrap()

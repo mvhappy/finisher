@@ -15,10 +15,7 @@ use fin_core::CoreError;
 use serde_json::json;
 
 use super::super::dxva::BufferKind;
-use super::super::{BACKEND, hr_error};
-
-/// `E_PENDING` (0x8000000A): the `windows` 0.62 crate has no constant for it.
-const E_PENDING: i32 = 0x8000_000A_u32 as i32;
+use super::super::{BACKEND, begin_pending, hr_error};
 
 fn err(e: windows::core::Error, call: &str) -> CoreError {
     hr_error(e.code().0, call)
@@ -42,7 +39,8 @@ pub(super) fn create(
     unsafe { video.CreateVideoDecoder(desc, config) }.map_err(|e| err(e, "CreateVideoDecoder"))
 }
 
-/// `DecoderBeginFrame`: `Ok(false)` for `E_PENDING`.
+/// `DecoderBeginFrame`: `Ok(false)` while the target is busy (`E_PENDING`,
+/// `D3DERR_WASSTILLDRAWING`: [`begin_pending`]).
 pub(super) fn begin(
     ctx: &ID3D11VideoContext,
     dec: &ID3D11VideoDecoder,
@@ -52,7 +50,7 @@ pub(super) fn begin(
     // content key (clear bitstreams).
     match unsafe { ctx.DecoderBeginFrame(dec, view, 0, None) } {
         Ok(()) => Ok(true),
-        Err(e) if e.code().0 == E_PENDING => Ok(false),
+        Err(e) if begin_pending(e.code().0) => Ok(false),
         Err(e) => Err(err(e, "DecoderBeginFrame")),
     }
 }

@@ -3,13 +3,14 @@
 //! codec's machine over that backend) on its `DecoderSession`'s thread.
 //!
 //! Per picture: `begin_picture` fills the picture parameters ([`Assembler`]) and calls
-//! `DecoderBeginFrame` on the target's output view (an `E_PENDING` is retried until the
-//! backend's deadline, then `GPU_UNAVAILABLE {reason: stalled}`); each `submit` adds the
-//! frame (VP9) or a tile group (AV1) to the picture's bitstream and control buffers;
-//! `end_picture` copies the three buffers in (`GetDecoderBuffer`, `ReleaseDecoderBuffer`),
-//! submits them (`SubmitDecoderBuffers`) and calls `DecoderEndFrame`, which every begun frame
-//! gets, also after a failure. A download copies the surface out at the size of the picture
-//! decoded into it (a smaller VP9 frame sits in a larger surface, Decision 8).
+//! `DecoderBeginFrame` on the target's output view (a busy answer, `E_PENDING` or
+//! `D3DERR_WASSTILLDRAWING`, is retried until the backend's deadline, then `GPU_UNAVAILABLE
+//! {reason: stalled}`); each `submit` adds the frame (VP9) or a tile group (AV1) to the
+//! picture's bitstream and control buffers; `end_picture` copies the three buffers in
+//! (`GetDecoderBuffer`, `ReleaseDecoderBuffer`), submits them (`SubmitDecoderBuffers`) and
+//! calls `DecoderEndFrame`, which every begun frame gets, also after a failure (a device lost
+//! there wins over the submission's error). A download copies the surface out at the size of
+//! the picture decoded into it (a smaller VP9 frame sits in a larger surface, Decision 8).
 //!
 //! The backend's deadline (its `E_PENDING` wait and every download) is the session's
 //! [`download_deadline`]: a GPU that never answers is a stall the session handles as a hang
@@ -30,7 +31,7 @@ use super::{BACKEND, D3d11va, D3d11vaCaps, DeviceHost, VideoDevice, choose, down
 use crate::config::{DecoderConfig, StreamDesc};
 use crate::frame::DecodedFrame;
 use crate::registry::{DecoderBackend, entry};
-use crate::session_decode::{DeadlineRule, LocalDecoder};
+use crate::session_decode::{DeadlineRule, LocalDecoder, is_gpu_hang};
 use crate::stateless::av1::Av1Machine;
 use crate::stateless::vp9::{Vp9Machine, Vp9Options};
 use crate::stateless::{
@@ -150,10 +151,14 @@ impl<D: VideoDevice> StatelessBackend for D3d11vaBackend<D> {
                 buffers.iter().map(|(k, b)| (*k, b.as_slice())).collect();
             self.dev.submit(&views)
         });
-        // Every begun frame is ended, also when its buffers failed.
+        // Every begun frame is ended, also when its buffers failed; a device lost there is
+        // the answer over the submission's own failure (the session's hang path).
         let ended = self.dev.end_frame();
-        submitted?;
-        ended?;
+        match (submitted, ended) {
+            (Err(s), Err(e)) if is_gpu_hang(&e) && !is_gpu_hang(&s) => return Err(e),
+            (Err(s), _) | (Ok(()), Err(s)) => return Err(s),
+            (Ok(()), Ok(())) => {}
+        }
         self.content.insert(target, (coded, colour));
         Ok(())
     }

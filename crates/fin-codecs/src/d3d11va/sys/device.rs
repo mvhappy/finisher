@@ -7,7 +7,7 @@
 
 use windows::Win32::Foundation::E_NOINTERFACE;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_DECODER, D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
+    D3D11_BIND_DECODER, D3D11_CPU_ACCESS_READ, D3D11_MAP, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
     D3D11_QUERY_DESC, D3D11_QUERY_EVENT, D3D11_TEX2D_VDOV, D3D11_TEXTURE2D_DESC,
     D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING, D3D11_VDOV_DIMENSION_TEXTURE2D,
     D3D11_VIDEO_DECODER_CONFIG, D3D11_VIDEO_DECODER_DESC, D3D11_VIDEO_DECODER_OUTPUT_VIEW_DESC,
@@ -23,6 +23,7 @@ use windows::core::{BOOL, GUID, Interface};
 
 use fin_core::CoreError;
 
+use super::super::download::{check_slice, mapped_extent};
 use super::super::dxva::BufferKind;
 use super::super::{
     AdapterInfo, ArrayPlan, DecoderConfigDesc, DeviceHost, Guid, Mapped, VideoDevice, device_lost,
@@ -157,25 +158,18 @@ impl SysDevice {
             .as_ref()
             .ok_or_else(|| CoreError::new("DECODE_FAILED", "no array"))?;
         let (plan, texture) = (a.plan, a.texture.clone());
+        check_slice(slice, plan.count)?;
         let desc = staging_desc(&plan, D3D11_CPU_ACCESS_WRITE.0 as u32);
         let upload = self.texture(&desc, "CreateTexture2D(upload)")?;
-        let mut map = D3D11_MAPPED_SUBRESOURCE::default();
-        // SAFETY: a staging texture with CPU write access, subresource 0, a valid out-pointer.
-        unsafe {
-            self.context
-                .Map(&upload, 0, D3D11_MAP_WRITE, 0, Some(&mut map))
-        }
-        .map_err(|e| err(e, "Map(upload)"))?;
+        let (data, pitch) = map(&self.context, &upload, D3D11_MAP_WRITE, "Map(upload)")?;
+        let unmap = Unmap(&self.context, &upload);
         let bps = if plan.format == SurfaceFormat::P010 {
             2
         } else {
             1
         };
-        let pitch = map.RowPitch as usize;
+        let len = mapped_extent(plan.format, plan.width, plan.height, pitch)?;
         let rows = plan.height as usize + (plan.height as usize).div_ceil(2);
-        // SAFETY: the mapping holds `plan.height` luma rows then `⌈height/2⌉` chroma rows of
-        // `RowPitch` bytes (NV12/P010 layout), each row at least `width × bps` bytes.
-        let bytes = unsafe { std::slice::from_raw_parts_mut(map.pData as *mut u8, pitch * rows) };
         for row in 0..rows {
             let (plane, y) = if row < plan.height as usize {
                 (0, row)
@@ -183,24 +177,55 @@ impl SysDevice {
                 (1, row - plan.height as usize)
             };
             for x in 0..plan.width {
-                let s = sample(plan.format, slice, plane, x, y as u32);
+                let s = sample(plan.format, slice, plane, x, y as u32).to_le_bytes();
                 let at = row * pitch + x as usize * bps;
-                if bps == 2 {
-                    bytes[at..at + 2].copy_from_slice(&s.to_le_bytes());
-                } else {
-                    bytes[at] = s as u8;
-                }
+                debug_assert!(at + bps <= len);
+                // SAFETY: `row < rows` and `(x + 1) × bps ≤ width × bps ≤ pitch`, so the
+                // `bps` bytes at `at` lie inside the `len` bytes `mapped_extent` gave for this
+                // mapping (live until `unmap` drops). The write-only mapping is written through
+                // a raw pointer, never read and never borrowed as a slice; `s` is ours.
+                unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), data.add(at), bps) };
             }
         }
-        // SAFETY: mapped above.
-        unsafe { self.context.Unmap(&upload, 0) };
-        // SAFETY: both textures are live, of one format and size; `slice` is in the array.
+        drop(unmap);
+        // SAFETY: both textures are live, of one format and size; subresource `slice` (one
+        // mip level a slice) is in the array (`check_slice`); the upload is unmapped.
         unsafe {
             self.context
                 .CopySubresourceRegion(&texture, slice, 0, 0, 0, &upload, 0, None)
         };
         Ok(())
     }
+}
+
+/// Unmaps subresource 0 of a texture mapped by [`map`] when dropped.
+struct Unmap<'a>(&'a ID3D11DeviceContext, &'a ID3D11Texture2D);
+
+impl Drop for Unmap<'_> {
+    fn drop(&mut self) {
+        // SAFETY: mapped by `map` (the guard is made only after it succeeded), unmapped once.
+        unsafe { self.0.Unmap(self.1, 0) };
+    }
+}
+
+/// Maps subresource 0 of a staging texture: its data pointer (non-null) and row pitch. The
+/// caller makes the [`Unmap`] guard next.
+fn map(
+    ctx: &ID3D11DeviceContext,
+    texture: &ID3D11Texture2D,
+    kind: D3D11_MAP,
+    call: &str,
+) -> Result<(*mut u8, usize), CoreError> {
+    let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+    // SAFETY: a live staging texture with the CPU access `kind` needs, subresource 0, a valid
+    // out-pointer. A read map follows a completed copy (the event query), so it does not wait.
+    unsafe { ctx.Map(texture, 0, kind, 0, Some(&mut m)) }.map_err(|e| err(e, call))?;
+    if m.pData.is_null() {
+        // SAFETY: mapped above; nothing else unmaps it.
+        unsafe { ctx.Unmap(texture, 0) };
+        return Err(hr_error(windows::Win32::Foundation::E_POINTER.0, call));
+    }
+    Ok((m.pData.cast::<u8>(), m.RowPitch as usize))
 }
 
 fn staging_desc(plan: &ArrayPlan, cpu: u32) -> D3D11_TEXTURE2D_DESC {
@@ -353,8 +378,10 @@ impl VideoDevice for SysDevice {
         let (Some(a), Some(q)) = (self.array.as_ref(), self.query.as_ref()) else {
             return Err(CoreError::new("DECODE_FAILED", "no decoder surfaces"));
         };
+        check_slice(slice, a.plan.count)?;
         // SAFETY: both textures are live, of one format and size (the staging texture was made
-        // from the array's plan); `slice` is below the array's count (checked by `D3d11va`).
+        // from the array's plan); subresource `slice` (one mip level a slice) is in the array
+        // (`check_slice`).
         unsafe {
             self.context
                 .CopySubresourceRegion(&a.staging, 0, 0, 0, 0, &a.texture, slice, None)
@@ -389,35 +416,17 @@ impl VideoDevice for SysDevice {
             .array
             .as_ref()
             .ok_or_else(|| CoreError::new("DECODE_FAILED", "no decoder surfaces"))?;
-        let mut map = D3D11_MAPPED_SUBRESOURCE::default();
-        // SAFETY: a staging texture with CPU read access, subresource 0; its copy completed
-        // (the event query), so the map does not wait on the GPU.
-        unsafe {
-            self.context
-                .Map(&a.staging, 0, D3D11_MAP_READ, 0, Some(&mut map))
-        }
-        .map_err(|e| err(e, "Map(staging)"))?;
-        struct Unmap<'a>(&'a ID3D11DeviceContext, &'a ID3D11Texture2D);
-        impl Drop for Unmap<'_> {
-            fn drop(&mut self) {
-                // SAFETY: mapped above, unmapped once.
-                unsafe { self.0.Unmap(self.1, 0) };
-            }
-        }
+        let (data, pitch) = map(&self.context, &a.staging, D3D11_MAP_READ, "Map(staging)")?;
         let _unmap = Unmap(&self.context, &a.staging);
-        if map.pData.is_null() {
-            return Err(hr_error(
-                windows::Win32::Foundation::E_POINTER.0,
-                "Map(staging)",
-            ));
-        }
-        let pitch = map.RowPitch as usize;
         let height = a.plan.height;
-        let len = pitch * (height as usize + (height as usize).div_ceil(2));
-        // SAFETY: a mapped NV12/P010 texture of `height` rows holds `height` luma rows of
-        // `RowPitch` bytes followed by `⌈height/2⌉` chroma rows of the same pitch (the layout
-        // 6B-1's MF copy reads too); the mapping lives until `_unmap` drops, after `read`.
-        let bytes = unsafe { std::slice::from_raw_parts(map.pData as *const u8, len) };
+        let len = mapped_extent(a.plan.format, a.plan.width, height, pitch)?;
+        // SAFETY: a mapped NV12/P010 texture of `height` rows guarantees `height` luma rows of
+        // `RowPitch` bytes then `⌈height/2⌉` chroma rows of the same pitch (the layout 6B-1's
+        // MF copy reads too): `len` bytes, checked against overflow and `isize::MAX`
+        // (`mapped_extent`), from a non-null pointer (`map`). The GPU's copy completed, so
+        // nothing writes them while the slice lives; the mapping lives until `_unmap` drops,
+        // after `read`.
+        let bytes = unsafe { std::slice::from_raw_parts(data.cast_const(), len) };
         read(&Mapped {
             bytes,
             pitch,

@@ -125,7 +125,8 @@ pub trait VideoDevice {
         config: &DecoderConfigDesc,
     ) -> Result<(), CoreError>;
     /// `DecoderBeginFrame` into slice `slice`'s output view: `Ok(false)` while the driver
-    /// answers `E_PENDING` (its surfaces busy; the caller retries under its deadline).
+    /// answers `E_PENDING` or `D3DERR_WASSTILLDRAWING` ([`begin_pending`]: its surfaces busy;
+    /// the caller retries under its deadline).
     fn begin_frame(&mut self, slice: u32) -> Result<bool, CoreError>;
     /// Each buffer through `GetDecoderBuffer` (refused when it does not fit), a copy and
     /// `ReleaseDecoderBuffer`, then one `SubmitDecoderBuffers` of them all.
@@ -141,6 +142,16 @@ const LOST: [u32; 4] = [0x887A_0005, 0x887A_0006, 0x887A_0007, 0x887A_0020];
 /// Whether `hr` says the device is gone, not the data bad.
 pub fn device_lost(hr: i32) -> bool {
     LOST.contains(&(hr as u32))
+}
+
+/// `E_PENDING` and `D3DERR_WASSTILLDRAWING` (the `windows` 0.62 crate has constants for
+/// neither): `DecoderBeginFrame`'s answers while the target is still busy.
+const BEGIN_BUSY: [u32; 2] = [0x8000_000A, 0x8876_021C];
+
+/// Whether `DecoderBeginFrame`'s `hr` says to try again (the caller retries under its
+/// deadline), not that it failed.
+pub fn begin_pending(hr: i32) -> bool {
+    BEGIN_BUSY.contains(&(hr as u32))
 }
 
 /// A failed D3D11 call `call`: a lost device is `GPU_UNAVAILABLE {reason: deviceRemoved}`
@@ -263,17 +274,11 @@ impl<D: VideoDevice> D3d11va<D> {
         })
     }
 
-    /// Begins a picture into surface `s`, retrying `E_PENDING` until `deadline` (then
-    /// `GPU_UNAVAILABLE {reason: stalled}`, the session's hang path).
+    /// Begins a picture into surface `s`, retrying a busy answer ([`begin_pending`]) until
+    /// `deadline` (then `GPU_UNAVAILABLE {reason: stalled}`, the session's hang path).
     pub fn begin_frame(&mut self, s: SurfaceId, deadline: Duration) -> Result<(), CoreError> {
         let plan = self.plan()?;
-        if s.0 as usize >= plan.count {
-            return Err(
-                CoreError::new("DECODE_FAILED", "the surface is not in the array").with_details(
-                    json!({ "backend": BACKEND, "surface": s.0, "count": plan.count }),
-                ),
-            );
-        }
+        download::check_slice(s.0, plan.count)?;
         download::wait(deadline, || self.device.begin_frame(s.0))
     }
 

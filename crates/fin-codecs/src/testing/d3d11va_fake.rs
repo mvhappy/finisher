@@ -3,9 +3,9 @@
 //! refusal, an event query that completes, never completes or loses the device, and a staging
 //! texture with a padded pitch filled with [`sample`]'s pattern; the decoder's calls (Task 12):
 //! `DecoderBeginFrame` answering `E_PENDING` a scripted number of times (or for good),
-//! decoder buffers of a scripted size, a device lost at submission. Every question asked is
-//! logged ([`Query`]), each submission with its bytes. The device is `Send`, as the `windows`
-//! crate's D3D11 interfaces are.
+//! decoder buffers of a scripted size, a device lost at submission or at the frame's end.
+//! Every question asked is logged ([`Query`]), each submission with its bytes. The device is
+//! `Send`, as the `windows` crate's D3D11 interfaces are.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -65,6 +65,8 @@ pub struct FakeAdapter {
     /// What `GetDecoderBuffer` gives, in bytes, per buffer.
     pub buffer_size: usize,
     pub removed_on_submit: bool,
+    /// `DecoderEndFrame` answers `DXGI_ERROR_DEVICE_REMOVED` (after ending the frame).
+    pub removed_on_end: bool,
 }
 
 impl FakeAdapter {
@@ -92,6 +94,7 @@ impl FakeAdapter {
             pending_begins: 0,
             buffer_size: 4 << 20,
             removed_on_submit: false,
+            removed_on_end: false,
         }
     }
 
@@ -140,6 +143,11 @@ impl FakeAdapter {
 
     pub fn removed_on_submit(mut self) -> FakeAdapter {
         self.removed_on_submit = true;
+        self
+    }
+
+    pub fn removed_on_end(mut self) -> FakeAdapter {
+        self.removed_on_end = true;
         self
     }
 }
@@ -467,6 +475,9 @@ impl VideoDevice for FakeDevice {
         self.log(Query::EndFrame(self.luid()));
         if !std::mem::take(&mut self.frame) {
             return Err(fake_error("DecoderEndFrame without a frame"));
+        }
+        if self.adapter.removed_on_end {
+            return Err(hr_error(0x887A_0005_u32 as i32, "DecoderEndFrame"));
         }
         Ok(())
     }

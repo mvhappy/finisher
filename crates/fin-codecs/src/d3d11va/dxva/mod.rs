@@ -21,6 +21,7 @@ mod types_av1;
 mod vp9;
 
 use cros_codecs::codec::av1::parser::Tile;
+use cros_codecs::codec::vp9::parser::Header as Vp9Header;
 use fin_core::CoreError;
 use serde::Serialize;
 use serde_json::json;
@@ -188,6 +189,21 @@ fn check_surfaces(pic: &PictureDesc<'_>) -> Result<(), CoreError> {
     }
 }
 
+/// Refuses a VP9 frame whose uncompressed and compressed headers do not fit its own bytes:
+/// the parser reads the header from the rest of the superframe and takes the declared
+/// compressed-header size as is, and the driver would read both lengths from the frame.
+fn check_vp9_headers(h: &Vp9Header, frame: &[u8]) -> Result<(), CoreError> {
+    let headers =
+        usize::from(h.uncompressed_header_size_in_bytes) + usize::from(h.header_size_in_bytes);
+    if headers <= frame.len() {
+        return Ok(());
+    }
+    let mut e = failed("the frame's headers run past its data", "headerSize");
+    e.details["headers"] = json!(headers);
+    e.details["bytes"] = json!(frame.len());
+    Err(e)
+}
+
 /// The picture being assembled.
 #[derive(Debug)]
 struct Open {
@@ -213,7 +229,8 @@ impl Assembler {
         check_surfaces(pic)?;
         self.status = self.status.wrapping_add(1).max(1);
         let picture = match &pic.codec {
-            CodecPicture::Vp9 { frame, .. } => {
+            CodecPicture::Vp9 { header, frame, .. } => {
+                check_vp9_headers(header, frame)?;
                 let mut b = vp9_buffers(pic, frame)
                     .ok_or_else(|| failed("the picture is not this codec's", "codec"))?;
                 b.pic.status_report_feedback_number = self.status;

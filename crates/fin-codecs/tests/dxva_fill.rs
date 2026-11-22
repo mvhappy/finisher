@@ -8,20 +8,22 @@ use std::io::Cursor;
 use std::path::PathBuf;
 
 use cros_codecs::codec::av1::parser::{
-    FrameHeaderObu, ObuAction, ParsedObu, Parser as Av1Parser, WarpModelType,
+    FrameHeaderObu, FrameType, ObuAction, ParsedObu, Parser as Av1Parser, SequenceHeaderObu,
+    WarpModelType,
 };
 use cros_codecs::codec::vp9::parser::{Header as Vp9Header, InterpolationFilter, Parser};
+use fin_codecs::RawFrame;
 use fin_codecs::d3d11va::dxva::*;
 use fin_codecs::fixture::{
     ClipSpec, SvtKnobs, av1_packets, av1_packets_with, pattern_frame, zooming_frame,
 };
+use fin_codecs::stateless::{CodecPicture, PictureDesc, REF_SLOTS, SurfaceId};
 use fin_codecs::testing::av1_streams;
 use fin_codecs::testing::av1w::{self, FrameHeader, FrameKind, GlobalMotion, SeqHeader};
 use fin_codecs::testing::dxva::{
     av1_pictures, blessing, check_assembled, golden_mismatches, vp9_pictures,
 };
-use fin_codecs::testing::fuzz::{dxva_seeds, run_dxva};
-use fin_codecs::{RawFrame, stateless::SurfaceId};
+use fin_codecs::testing::fuzz::{dxva_seeds, join, run_dxva};
 use fin_container::{Demuxer, Limits as DemuxLimits};
 use fin_media::Size;
 
@@ -523,8 +525,9 @@ fn refs_by_surface_index() {
         for (i, r) in p.frame_refs.iter().enumerate() {
             let slot = h.ref_frame_idx[i];
             let surface = p.ref_frame_map_texture_index[usize::from(slot)];
-            if h.frame_is_intra && surface == NO_PICTURE {
-                assert_eq!(r.index, NO_PICTURE);
+            if h.frame_is_intra {
+                // An intra frame references nothing, whatever its slots hold.
+                assert_eq!(r.index, NO_PICTURE, "reference {i}");
                 continue;
             }
             assert_eq!(r.index, slot, "reference {i}");
@@ -836,4 +839,106 @@ fn fuzz_seeds_replay() {
             run_dxva(&std::fs::read(e.unwrap().path()).unwrap());
         }
     }
+}
+
+/// An AV1 picture into surface 2 with slot 0 holding surface 5 (every `ref_frame_idx` 0).
+fn av1_slot0(intra: bool) -> PicParamsAv1 {
+    let seq = SequenceHeaderObu::default();
+    let fh = FrameHeaderObu {
+        frame_type: if intra {
+            FrameType::IntraOnlyFrame
+        } else {
+            FrameType::InterFrame
+        },
+        frame_is_intra: intra,
+        ..FrameHeaderObu::default()
+    };
+    let mut refs = [None; REF_SLOTS];
+    refs[0] = Some(SurfaceId(5));
+    let pic = PictureDesc {
+        target: SurfaceId(2),
+        coded: (64, 64),
+        bit_depth: 8,
+        codec: CodecPicture::Av1 {
+            seq: &seq,
+            frame: &fh,
+            refs,
+            ref_sizes: [(64, 64); REF_SLOTS],
+        },
+    };
+    let group = TileGroup {
+        tiles: &[],
+        base: 0,
+    };
+    av1_buffers(&pic, &group).unwrap().pic
+}
+
+#[test]
+fn av1_intra_only_advertises_no_reference() {
+    // An intra-only frame's default `ref_frame_idx` all name slot 0; with slot 0 holding a
+    // surface, its seven references are still empty (Chromium's `d3d11_av1_accelerator`), and
+    // the slot keeps its surface in `RefFrameMapTextureIndex`.
+    let p = av1_slot0(true);
+    assert!(
+        p.frame_refs.iter().all(|r| r.index == NO_PICTURE),
+        "{:?}",
+        p.frame_refs
+    );
+    assert_eq!(p.ref_frame_map_texture_index[0], 5);
+    assert!(
+        p.ref_frame_map_texture_index[1..]
+            .iter()
+            .all(|&e| e == NO_PICTURE)
+    );
+    // The same slots on an inter frame are its references.
+    let p = av1_slot0(false);
+    assert!(
+        p.frame_refs.iter().all(|r| r.index == 0),
+        "{:?}",
+        p.frame_refs
+    );
+}
+
+#[test]
+fn vp9_header_lengths_past_the_frame_refused() {
+    // The uncompressed and compressed headers must lie inside the frame's own bytes (the
+    // parser reads them from the rest of the superframe): one byte short is refused.
+    let header = Vp9Header {
+        uncompressed_header_size_in_bytes: 20,
+        header_size_in_bytes: 40,
+        ..Vp9Header::default()
+    };
+    for (len, ok) in [(60, true), (59, false), (0, false)] {
+        let frame = vec![0u8; len];
+        let pic = PictureDesc {
+            target: SurfaceId(0),
+            coded: (64, 64),
+            bit_depth: 8,
+            codec: CodecPicture::Vp9 {
+                header: &header,
+                frame: &frame,
+                refs: [None; REF_SLOTS],
+                ref_sizes: [(0, 0); REF_SLOTS],
+                use_prev_frame_mvs: false,
+            },
+        };
+        let r = Assembler::default().begin(&pic);
+        assert_eq!(r.is_ok(), ok, "{len} bytes: {r:?}");
+        if let Err(e) = r {
+            assert_eq!(e.code, "DECODE_FAILED");
+            assert_eq!(e.details["reason"], "headerSize");
+        }
+    }
+}
+
+#[test]
+fn vp9_truncated_frame_refused_through_the_fuzz_body() {
+    // A key frame cut one byte past its uncompressed header: the parser still reads the
+    // declared compressed-header size, which now runs past the frame. The `dxva_fill` body
+    // (and its `check_assembled` invariant) sees it refused, not assembled.
+    let pk = packets("vp90-2-02-size-130x132");
+    let h = vp9_headers(&pk[..1]).remove(0);
+    assert!(h.header_size_in_bytes > 1, "{}", h.header_size_in_bytes);
+    let cut = usize::from(h.uncompressed_header_size_in_bytes) + 1;
+    assert_eq!(run_dxva(&join(0, &[&pk[0][..cut]])), 0);
 }

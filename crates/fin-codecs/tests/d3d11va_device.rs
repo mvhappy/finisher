@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use fin_codecs::d3d11va::{
     ADAPTER_ENV, COPY_PATH, D3d11va, D3d11vaCaps, DXVA_NO_ENCRYPT, DecoderConfigDesc, DxvaProfile,
-    Guid, PROBE_SIZE, choose, choose_config, download_deadline, hr_error, parse_override,
+    Guid, PROBE_SIZE, begin_pending, choose, choose_config, download_deadline, hr_error,
+    parse_override,
 };
 use fin_codecs::stateless::{MAX_SURFACES, MAX_SURFACES_LARGE, SurfaceFormat, SurfaceId};
 use fin_codecs::testing::d3d11va_fake::{FakeAdapter, FakeDevice, FakeHost, Query, sample};
@@ -546,6 +547,22 @@ fn download_is_stride_correct_and_p010_msb_aligned() {
             );
         }
         assert!(host.log().contains(&Query::CopyOut(DGPU, 5)));
+    }
+}
+
+#[test]
+fn begin_frame_retries_both_busy_codes() {
+    // `DecoderBeginFrame` answers a busy surface with `E_PENDING` or
+    // `D3DERR_WASSTILLDRAWING`: both are retried under the deadline, nothing else is.
+    for hr in [0x8000_000A_u32, 0x8876_021C] {
+        assert!(begin_pending(hr as i32), "{hr:#x}");
+        assert!(!is_device_removed(&hr_error(
+            hr as i32,
+            "DecoderBeginFrame"
+        )));
+    }
+    for hr in [0, 0x8007_0057_u32, 0x887A_0005, 0x8876_0868] {
+        assert!(!begin_pending(hr as i32), "{hr:#x}");
     }
 }
 
