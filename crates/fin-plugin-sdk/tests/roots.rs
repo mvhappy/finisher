@@ -410,6 +410,67 @@ fn links_are_refused_under_in_and_out_only() {
     );
 }
 
+/// A FIFO under a handle is refused at once, never opened blocking (no writer, no reader):
+/// `notRegular`, the handle's code. Guarded by a timeout so a hang fails the test.
+#[cfg(unix)]
+#[test]
+fn fifos_are_refused_without_blocking() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let (pkg, input, tmp) = (base.join("pkg"), base.join("in"), base.join("tmp"));
+    for (d, name) in [(&pkg, "f"), (&input, "f"), (&tmp, "f")] {
+        std::fs::create_dir_all(d).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(d.join(name))
+            .status()
+            .unwrap();
+        assert!(made.success());
+    }
+    let roots = env(&[
+        ("FIN_PLUGIN_ROOT_PKG", &pkg),
+        ("FIN_PLUGIN_ROOT_IN", &input),
+        ("FIN_PLUGIN_ROOT_TMP", &tmp),
+    ]);
+    let handles = json!({
+        "pkg": { "kind": "dir", "access": "read" },
+        "in": { "kind": "dir", "access": "read" },
+        "tmp": { "kind": "dir", "access": "readWrite" },
+    });
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let got = script(
+            roots,
+            handles,
+            json!([]),
+            json!([
+                { "op": "read", "handle": "pkg", "path": "f" },
+                { "op": "read", "handle": "in", "path": "f" },
+                { "op": "write", "handle": "tmp", "path": "f", "mode": "write", "text": "x" },
+                { "op": "write", "handle": "tmp", "path": "f", "mode": "readWrite", "text": "x" },
+            ]),
+        );
+        let _ = tx.send(got);
+    });
+    let got = rx
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("opening a FIFO blocked");
+    let not_regular = |code: &str, handle: &str| {
+        err(
+            code,
+            json!({ "reason": "notRegular", "handle": handle, "path": "f" }),
+        )
+    };
+    assert_eq!(
+        got,
+        [
+            not_regular("PLUGIN_COMMAND_FAILED", "pkg"),
+            not_regular("PLUGIN_PROTOCOL", "in"),
+            not_regular("PLUGIN_COMMAND_FAILED", "tmp"),
+            not_regular("PLUGIN_COMMAND_FAILED", "tmp"),
+        ]
+    );
+}
+
 #[test]
 fn job_files_open_by_handle_under_fin_shm_rules() {
     let dir = tempfile::tempdir().unwrap();

@@ -57,7 +57,11 @@ pub fn run_on<P: Plugin + Send>(chan: Channel, warm: bool) -> i32 {
 
 /// [`run_on`] with the handles' roots `roots` (in-memory tests).
 pub fn run_on_with<P: Plugin + Send>(chan: Channel, warm: bool, roots: Roots) -> i32 {
-    fin_jobs::worker::run_plugin_on(PluginFamily::<P>::new(warm, roots), chan, crate::PROTOCOL_MINOR)
+    fin_jobs::worker::run_plugin_on(
+        PluginFamily::<P>::new(warm, roots),
+        chan,
+        crate::PROTOCOL_MINOR,
+    )
 }
 
 struct PluginFamily<P> {

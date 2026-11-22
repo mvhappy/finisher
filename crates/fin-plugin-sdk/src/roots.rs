@@ -17,7 +17,10 @@
 //! job's halves) a final link is refused (`PLUGIN_PROTOCOL {reason: link, handle, path}`) and
 //! only regular files open; the job files themselves ([`Host::input`], [`Host::output`],
 //! feature `files`) are opened under `fin-shm`'s rules. Under `pkg`, `data` and `tmp` the
-//! path's lexical containment is the rule and the open is plain.
+//! path's lexical containment is the rule and links are followed. Every open is
+//! non-blocking until the descriptor is known to be a regular file: a FIFO, socket or device
+//! is `{reason: notRegular, handle, path}` (`PLUGIN_PROTOCOL` under `in`/`out`, else
+//! `PLUGIN_COMMAND_FAILED`), never waited on.
 //!
 //! [`PluginContext::handles`]: fin_plugin_api::protocol::PluginContext::handles
 
@@ -276,6 +279,60 @@ fn is_link(full: &Path) -> bool {
     std::fs::symlink_metadata(full).is_ok_and(|m| m.file_type().is_symlink())
 }
 
+/// How an open under a handle failed: a final link the open refused, a FIFO, socket or
+/// device it would not wait on, or another I/O error.
+enum OpenFail {
+    Link,
+    NotRegular,
+    Io(std::io::Error),
+}
+
+/// Opens `full` with `opts` the way `fin-shm` does (`open/unix.rs`): `O_NONBLOCK` (a FIFO
+/// with no peer never blocks the open), `O_NOCTTY`, and `O_NOFOLLOW` when `no_follow`; the
+/// descriptor's own type is then checked (a regular file only) and `O_NONBLOCK` cleared for
+/// plain I/O. Windows has no FIFOs and no `O_NOFOLLOW`: a final link is checked before the
+/// open there (a link swapped in between is not seen).
+fn open_regular(opts: &mut OpenOptions, full: &Path, no_follow: bool) -> Result<File, OpenFail> {
+    #[cfg(unix)]
+    {
+        let flags =
+            libc::O_NONBLOCK | libc::O_NOCTTY | if no_follow { libc::O_NOFOLLOW } else { 0 };
+        std::os::unix::fs::OpenOptionsExt::custom_flags(opts, flags);
+    }
+    #[cfg(not(unix))]
+    if no_follow && is_link(full) {
+        return Err(OpenFail::Link);
+    }
+    let file = opts.open(full).map_err(|e| {
+        #[cfg(unix)]
+        match e.raw_os_error() {
+            // `O_NOFOLLOW` on a final link: ELOOP (Linux, macOS), EMLINK (FreeBSD).
+            Some(libc::ELOOP | libc::EMLINK) if no_follow => return OpenFail::Link,
+            // A FIFO with no reader opened for writing, a socket, a device with no driver.
+            Some(libc::ENXIO) => return OpenFail::NotRegular,
+            _ => {}
+        }
+        OpenFail::Io(e)
+    })?;
+    if !file.metadata().map_err(OpenFail::Io)?.is_file() {
+        return Err(OpenFail::NotRegular);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        let fd = file.as_raw_fd();
+        // SAFETY: plain `fcntl` calls on a descriptor this function owns.
+        let cleared = unsafe {
+            let fl = libc::fcntl(fd, libc::F_GETFL);
+            fl >= 0 && libc::fcntl(fd, libc::F_SETFL, fl & !libc::O_NONBLOCK) >= 0
+        };
+        if !cleared {
+            return Err(OpenFail::Io(std::io::Error::last_os_error()));
+        }
+    }
+    Ok(file)
+}
+
 impl Host {
     fn resolve_file(
         &self,
@@ -307,11 +364,6 @@ impl Host {
         let read = mode == FileMode::Read;
         let full = self.resolve_file(handle, path, !read, AsRoot::File)?;
         let strict = strict(handle);
-        // A check before the open: a link swapped in between is not seen (the host validates
-        // its own copy of an output; job files go through `fin-shm`).
-        if strict && is_link(&full) {
-            return Err(w.link());
-        }
         let doing = if read { "read" } else { "written" };
         let mut opts = OpenOptions::new();
         match mode {
@@ -327,20 +379,23 @@ impl Host {
         {
             std::fs::create_dir_all(parent).map_err(|e| w.io(doing, e))?;
         }
-        let file = opts.open(&full).map_err(|e| w.io(doing, e))?;
-        let regular = file.metadata().map_err(|e| w.io(doing, e))?.is_file();
-        if !regular {
-            let code = if strict {
-                PLUGIN_PROTOCOL
-            } else {
-                PLUGIN_COMMAND_FAILED
-            };
-            return Err(w.error(
-                code,
-                "notRegular",
-                format!("{handle}:{path} is not a regular file"),
-            ));
-        }
+        let file = match open_regular(&mut opts, &full, strict) {
+            Ok(file) => file,
+            Err(OpenFail::Link) => return Err(w.link()),
+            Err(OpenFail::Io(e)) => return Err(w.io(doing, e)),
+            Err(OpenFail::NotRegular) => {
+                let code = if strict {
+                    PLUGIN_PROTOCOL
+                } else {
+                    PLUGIN_COMMAND_FAILED
+                };
+                return Err(w.error(
+                    code,
+                    "notRegular",
+                    format!("{handle}:{path} is not a regular file"),
+                ));
+            }
+        };
         Ok(HandleFile {
             file,
             handle: handle.to_owned(),
