@@ -1355,3 +1355,66 @@ under load; `journal.dropped`. These give 1–2 entries and depend on load.
    before the purge; the purge does not cover later records (that would change the contract).
 6. Escalate only if the confirmed cause needs a server-side purge that waits for or discards
    in-flight records.
+
+## Task #338: a model file rewritten in the tick its identity was recorded is caught (flaky models test) — tier: sonnet
+
+**Why.** `crates/fin-node/tests/models.rs` `failed_digest_marks_failed_unregisters_and_refetches` flips
+one byte of a placed model file (same size, in place) and expects `reverify` to answer `Failed`;
+`--release` runs sometimes get `Ready`. **Cause (measured):** `FileIdentity` is size, mtime, ctime,
+device, inode (`crates/fin-node/src/models/store.rs`). Linux stamps mtime and ctime from the
+kernel's coarse clock (one tick), so a same-size in-place rewrite (with its `chmod`s) in the tick
+the identity was recorded leaves every field equal; `fs::write` keeps the inode. `verify_with`
+then skips the hash. A probe here: a 30 kB rewrite between two `chmod`s kept all four fields in
+1955 of 2000 tries. Not only a test problem: any change in that tick goes undetected for good
+(git's "racily clean" index entries).
+
+**Files.** `crates/fin-node/src/models/store.rs` (`verify_with`), `crates/fin-node/tests/models.rs`;
+spec sub-project 8 (8C Decision 10, the model store's identity).
+
+**Steps.**
+- [x] Test first: `settle_with` over injected stamps (the same tick k times, then newer; a stamp
+  that never passes; none), and as a smoke test a 50-run store-level loop recording an identity
+  and rewriting the file at once (fails without the fix: `after_job` answered Ok); the flaky test
+  passes 30 of 30 in a `--release` loop.
+- [x] The fix (decision 1).
+- [x] Spec note "Design (2026-11-20, #338)".
+
+**Open design points.**
+1. *How a racy identity is avoided.* (a) Before recording a file's identity, wait until the clock is
+   past its ctime by a margin `W` (then take the identity again; a change in between is a
+   mismatch or a rehash): any later change gets a newer ctime. Costs up to `W` once, right after a
+   file was written (a fresh fetch). (b) Record the time the identity was taken beside it (a new
+   `FileIdentity` field) and treat an identity whose ctime is not older than that by `W` as
+   unproven at the next check (git's rule); widens the stored JSON shape. (c) At the skip
+   decision, rehash when the file's ctime is within `W` of now; closes only checks made soon
+   after the change (the test), not a later one. **Recommend (a)** with `W` = 2 s (FAT, exFAT
+   and HFS+ timestamp granularity; ext4, APFS, NTFS are finer).
+2. *`after_job`* compares identities only; a racy identity there is the same gap. With (a) the
+   recorded identities are never racy, so it is covered too.
+
+**Decided (design review, 2026-11-20):**
+1. (a) with the wait before the hash, not before recording: a file whose identity does not
+   match is settled, then hashed, then its identity must be unchanged. A change in its tick
+   before the settle ends is read by the hash; one after it moves the ctime.
+2. The wait ends on the filesystem's own clock: a probe file (`.tmp-settle-*`, swept at start)
+   in the store's root is rewritten until its ctime passes the file's; capped at 3 s, then the
+   check proceeds as before (a clock step, a filesystem without a change time). No fixed 2 s:
+   the finisherd model tests run under a 5 s test timeout.
+3. ctime only (mtime is settable). No stored-shape change; `after_job` is covered because no
+   recorded identity is racy.
+4. The settle lives in `models/settle.rs` (`store.rs` is near its line cap). Tests: a 50-run
+   store-level loop (verify and `after_job`) with no sleep between record and rewrite; no probe
+   left; a stale probe swept; the cap gives up. No escalation.
+5. Review (2026-11-20, design review 2): an in-flight write or a handle held across the check by
+   a writer with `finisherd`'s rights is Decision 10's residual, documented, not fixed. When the
+   probe cannot be stamped or no newer stamp comes, the wall clock must pass `max(ctime, mtime)
+   + 2 s` (no stored-shape change, no "untrusted" mode: `after_job` would fail every job).
+6. One deadline per verification (3 s for all its files), not per file.
+7. `settle_with` takes the stamp as a closure so the tests do not depend on the filesystem's
+   granularity; the filesystem loop stays as a smoke test. The spec claim is qualified ("for a
+   write completed before the check") with the residuals.
+8. Review (2026-11-22, Codex): the fallback also waits 2 s of monotonic time (a wall clock ahead
+   of the filesystem's ended it early), within the one deadline, which is checked before each
+   probe; a probe that never passes uses the whole budget and the identity is recorded unsettled
+   (the residual above). The store holds its settle as a field so a store-level test sees it run
+   before the hash.
