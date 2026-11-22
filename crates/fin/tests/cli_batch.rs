@@ -1034,14 +1034,14 @@ fn batch_line_asset_update() {
     let Some(server) = Server::start("batch_line_asset_update") else {
         return;
     };
-    let dir = project(&server);
+    let (dir, t) = project(&server);
     let sd = &server.sd;
     let head = rev(sd, &dir).as_u64().unwrap();
     media(&dir.join("v2.mp4"), 12);
     let lines = [
-        line("marker.add", json!({ "at": "1s", "label": "swap" })),
-        line("asset.update", json!({ "asset": "a2", "path": "v2.mp4" })),
-        line("clip.trim", json!({ "clip": "c2", "end": "+2s" })),
+        tline(&t, "marker.add", json!({ "at": "1s", "label": "swap" })),
+        tline(&t, "asset.update", json!({ "asset": "a2", "path": "v2.mp4" })),
+        tline(&t, "clip.trim", json!({ "clip": "c2", "end": "+2s" })),
     ];
     let r = ok(batch_in(sd, &dir, &[], None, &jsonl(&lines)));
     assert_eq!(r["rev"], head + 1, "{r}");
@@ -1053,7 +1053,7 @@ fn batch_line_asset_update() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|a| a["id"] == "a2")
+        .find(|a| a["id"] == t.id("a2").as_str())
         .cloned()
         .unwrap();
     assert_eq!(a2["path"], path.as_str(), "{listed}");

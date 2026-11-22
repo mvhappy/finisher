@@ -14,6 +14,14 @@ use serde_json::{Value, json};
 use support::agent_host::{AgentHost, Session};
 use support::{Server, assert_error, fin, media, media_av, offline, ok};
 
+/// The id an `asset add` minted (device-tagged, spec 4 §4.9.1).
+fn minted(run: &Value) -> String {
+    run["bindings"]["$asset"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no $asset binding in {run}"))
+        .to_string()
+}
+
 /// The asset `id`'s row in `fin asset ls`.
 fn asset(run: Value, id: &str) -> Value {
     run["assets"]
@@ -65,9 +73,10 @@ fn workspace_file_is_placed_and_project_file_linked() {
         original,
         "the original is kept"
     );
-    let listed = asset(ok(host.agent(&s, &ws, &["asset", "ls"])), "a2");
+    let listed = asset(ok(host.agent(&s, &ws, &["asset", "ls"])), &minted(&a));
     assert_eq!(listed["path"], path.as_str(), "{listed}");
     // A project file outside `workspace/` is linked where it lies: nothing more in `assets/`.
+    std::fs::create_dir_all(dir.join("media")).unwrap();
     fixtures::write_png(&dir.join("media").join("still.png"), 8, 8);
     let linked = ok(host.agent(&s, &ws, &["asset", "add", "../../media/still.png"]));
     assert!(linked["resolved"]["placed"].is_null(), "{linked}");
@@ -122,8 +131,7 @@ fn limits_before_probe() {
             json!({ "path": file.display().to_string(), "size": max + 1, "max": max, "kind": kind })
         );
         // Offline (no server to ask): the same answer from fin's own pre-check.
-        let snapshot = json!({ "rev": 1, "project": { "id": "p1", "name": "Film", "schemaVersion": 2, "rate": "30", "timelines": [] } });
-        let off = offline(&snapshot, &["asset", "add", &file.display().to_string()]);
+        let off = offline(&support::scripted::empty_snapshot(), &["asset", "add", &file.display().to_string()]);
         assert_error(&off, 3, "ASSET_TOO_LARGE");
         assert_eq!(off.json["error"], online.json["error"]);
     }
@@ -173,24 +181,24 @@ fn asset_update_places_and_commits() {
         return;
     };
     fixtures::write_png(&ws.join("logo.png"), 64, 48);
-    ok(host.agent(&s, &ws, &["asset", "add", "logo.png"]));
+    let id = minted(&ok(host.agent(&s, &ws, &["asset", "add", "logo.png"])));
     fixtures::write_png(&ws.join("logo-v2.png"), 64, 48);
     let mut v2 = std::fs::read(ws.join("logo-v2.png")).unwrap();
     v2.extend_from_slice(b"v2");
     std::fs::write(ws.join("logo-v2.png"), &v2).unwrap();
     let rel = format!("workspace/{}/logo-v2.png", s.id);
-    let u = ok(host.agent(&s, &ws, &["asset", "update", "a2", &format!("../../{rel}")]));
+    let u = ok(host.agent(&s, &ws, &["asset", "update", &id, &format!("../../{rel}")]));
     let path = u["resolved"]["path"].as_str().unwrap().to_string();
     assert!(is_placed(&path, "logo-v2", "png"), "{u}");
-    assert_eq!(u["resolved"]["asset"], "a2");
+    assert_eq!(u["resolved"]["asset"], id.as_str());
     assert_eq!(std::fs::read(dir.join(&path)).unwrap(), v2);
     assert_eq!(
-        asset(ok(host.agent(&s, &ws, &["asset", "ls"])), "a2")["path"],
+        asset(ok(host.agent(&s, &ws, &["asset", "ls"])), &id)["path"],
         path.as_str()
     );
     // Undo puts the old file back.
     ok(host.agent(&s, &ws, &["undo"]));
-    let back = asset(ok(host.agent(&s, &ws, &["asset", "ls"])), "a2");
+    let back = asset(ok(host.agent(&s, &ws, &["asset", "ls"])), &id);
     assert!(
         is_placed(back["path"].as_str().unwrap(), "logo", "png"),
         "{back}"
@@ -209,29 +217,29 @@ fn asset_update_links_project_file() {
         &["project", "create", "film", "--name", "Film"],
     ));
     media(&dir.join("a.mp4"), 4);
-    ok(fin(&server.sd, &dir, &["asset", "add", "a.mp4"]));
+    let id = minted(&ok(fin(&server.sd, &dir, &["asset", "add", "a.mp4"])));
     media(&dir.join("media").join("b.mp4"), 6);
     let u = ok(fin(
         &server.sd,
         &dir,
-        &["asset", "update", "a1", "media/b.mp4"],
+        &["asset", "update", &id, "media/b.mp4"],
     ));
     let path = dir.join("media").join("b.mp4").display().to_string();
     assert_eq!(u["resolved"]["path"], path.as_str(), "{u}");
     assert!(u["resolved"]["placed"].is_null(), "{u}");
     assert_eq!(
-        asset(ok(fin(&server.sd, &dir, &["asset", "ls"])), "a1")["path"],
+        asset(ok(fin(&server.sd, &dir, &["asset", "ls"])), &id)["path"],
         path.as_str()
     );
     assert!(assets_dir(&dir).is_empty());
 }
 
-/// `fin asset update a1 <file>`'s refusal reason.
-fn refused(server: &Server, dir: &Path, file: &str) -> Value {
-    let run = fin(&server.sd, dir, &["asset", "update", "a1", file]);
+/// `fin asset update <id> <file>`'s refusal reason.
+fn refused(server: &Server, dir: &Path, id: &str, file: &str) -> Value {
+    let run = fin(&server.sd, dir, &["asset", "update", id, file]);
     assert_error(&run, 3, "ASSET_UPDATE_INVALID");
     assert_eq!(
-        run.json["error"]["details"]["asset"], "a1",
+        run.json["error"]["details"]["asset"], id,
         "{}",
         run.stdout
     );
@@ -250,12 +258,12 @@ fn asset_update_refusal_codes() {
         &["project", "create", "film", "--name", "Film"],
     ));
     media_av(&dir.join("a.mp4"), 10);
-    ok(fin(&server.sd, &dir, &["asset", "add", "a.mp4"]));
+    let id = minted(&ok(fin(&server.sd, &dir, &["asset", "add", "a.mp4"])));
     ok(fin(
         &server.sd,
         &dir,
         &[
-            "clip", "insert", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "8s",
+            "clip", "insert", "--track", "t1", "--at", "0", "--asset", &id, "--dur", "8s",
         ],
     ));
     let write = |name: &str, opts: FixtureOpts| {
@@ -267,17 +275,19 @@ fn asset_update_refusal_codes() {
         ..Default::default()
     };
     fixtures::write_png(&dir.join("still.png"), 8, 8);
-    assert_eq!(refused(&server, &dir, "still.png")["reason"], "kindChanged");
-    assert_eq!(refused(&server, &dir, "a.mp4")["reason"], "sameContent");
+    assert_eq!(refused(&server, &dir, &id, "still.png")["reason"], "kindChanged");
+    assert_eq!(refused(&server, &dir, &id, "a.mp4")["reason"], "sameContent");
     let short = refused(
         &server,
         &dir,
+        &id,
         &write("short.mp4", FixtureOpts { seconds: 4, ..av }),
     );
     assert_eq!(short["reason"], "tooShort", "{short}");
     let mute = refused(
         &server,
         &dir,
+        &id,
         &write("mute.mp4", FixtureOpts { audio: false, ..av }),
     );
     assert_eq!(
@@ -288,6 +298,7 @@ fn asset_update_refusal_codes() {
     let fps = refused(
         &server,
         &dir,
+        &id,
         &write("fps.mp4", FixtureOpts { fps: 30, ..av }),
     );
     assert_eq!(fps["reason"], "frameRateChanged", "{fps}");
@@ -295,7 +306,7 @@ fn asset_update_refusal_codes() {
     // (a rotated or resized clip, a template, a second font file): fin-core's `asset_update`
     // tests hold them; the code and its reasons reach fin as these do.
     // Nothing was committed by any of them.
-    let a1 = asset(ok(fin(&server.sd, &dir, &["asset", "ls"])), "a1");
+    let a1 = asset(ok(fin(&server.sd, &dir, &["asset", "ls"])), &id);
     assert!(a1["path"].as_str().unwrap().ends_with("a.mp4"), "{a1}");
 }
 
