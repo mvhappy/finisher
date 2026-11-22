@@ -398,8 +398,13 @@ export async function run() {
     log(`leak grep: ${needles.size} needles over ${sources.length} sources, no hit`);
     const purgedAt = Date.now();
     const all = await consoleRpc(server, "diagnostics.purge", { selector: "all" });
-    // What is left, named (#358): its kind, source, time and what it is about.
-    const left = (await storedEntries(server)).map((e) => ({ kind: e.kind, source: e.source, ts: e.ts, about: e.payload?.key ?? e.payload?.command ?? e.payload?.kind }));
+    // What is left, named (#358): its kind, source, time and what it is about. Only the timings
+    // of the calls made after the purge (this export and its hello) may be there, written by a
+    // stats window that rolled in between.
+    const afterPurge = new Set(["server.hello", "diagnostics.export"]);
+    const left = (await storedEntries(server))
+      .filter((e) => !(e.kind === "rpc.stats" && afterPurge.has(e.payload?.key)))
+      .map((e) => ({ kind: e.kind, source: e.source, ts: e.ts, about: e.payload?.key ?? e.payload?.command ?? e.payload?.kind }));
     assertEqual(left.length, 0, `the journal after purge --all at ${purgedAt} (${JSON.stringify(all)}): ${JSON.stringify(left)}`);
     log(`PASS in ${((Date.now() - started) / 1000).toFixed(1)}s`);
   } finally {
