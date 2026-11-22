@@ -77,9 +77,12 @@ pub struct LauncherProbe {
 }
 
 /// The profiles that are the default on an OS, because their escape suite passes there
-/// (Decision 5; Task 16 adds each row as the suites pass on the validation hosts). Empty until
-/// then nothing is applied by default.
-pub const READY: &[(Profile, Os)] = &[];
+/// (Decision 5; Task 16 adds each row as the suites pass on the validation hosts), and are then
+/// mandatory there:
+/// - `plugin` on Linux: the escape suite and finisherd's plugin set pass with it on a kernel 7.0
+///   host; the owner accepted that host alone, without a kernel 6.2–6.6 or Landlock-off run
+///   (2026-11-22, #189).
+pub const READY: &[(Profile, Os)] = &[(Profile::Plugin, Os::Linux)];
 
 /// The variable of the test hook (`test-hooks` builds only).
 pub const TEST_ENV: &str = "FIN_TEST_SANDBOX_STATUS";
