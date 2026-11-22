@@ -30,7 +30,9 @@
 //! families}`: `why: facesRefused` (not retryable; `cause`, `causeReason`) when the host keeps a
 //! refusal of a check with one of their faces (`SvgChecked::faces_refused`), `why: faceMissing`
 //! (not retryable) when none of their pinned faces has bytes here (the host starts no check
-//! without them), else `why: otherFaces` (retryable: the faced check is still to come).
+//! without them), else `why: otherFaces` (retryable: the faced check is still to come). The look
+//! converts with exactly the faces its check bounded and shaped with or with none: when one of
+//! them has no bytes here, the text draws nothing and its pinned families are `faceMissing`.
 
 use std::io::Read;
 
@@ -126,6 +128,19 @@ pub(super) fn faces_of(fonts: &dyn FontBytes, named: &[SvgFace]) -> Faces {
     Faces::of(fonts, named.iter().map(|f| (f.sha256.as_str(), f.face)))
 }
 
+/// What a look converts with: exactly the faces `named` (the check's the project pins), or none
+/// when any of them has no bytes here (#130 review, 3: the rest alone would select and
+/// substitute faces as the check, which bounded and shaped with all of them, never did; the text
+/// then draws nothing, as the faceless pass of the same bytes, which the check passed first).
+fn look_faces(fonts: &dyn FontBytes, named: &[SvgFace]) -> Faces {
+    let faces = faces_of(fonts, named);
+    if faces.loaded().len() == named.len() {
+        faces
+    } else {
+        Faces::none()
+    }
+}
+
 /// **The one conversion and raster** of an SVG, after [`prepare`] ran on the same bytes with
 /// the same `faces` in this worker, used by `media.svgCheck` and by the look:
 /// `fin_graphics::svg::convert_with` those faces, then `raster` at `size`, both on the
@@ -214,13 +229,15 @@ enum Undrawn {
 /// What a drawn SVG's text left out (its part skips): the families no pin names (generic ones
 /// always) as `FONT_UNPINNED {families}`, and the pinned ones none of whose pinned faces it was
 /// converted with (`loaded`) as `LAYER_UNAVAILABLE {reason: svgUnchecked, why}`, one per `why`
-/// ([`Undrawn`]: `refused` the listed check's kept refusal of faces, `fonts` the bytes here).
+/// ([`Undrawn`]: `refused` the listed check's kept refusal of faces, `dropped` the faces named
+/// for it but not converted with because one of them had no bytes, `fonts` the bytes here).
 fn text_issues(
     asset: &str,
     families: &[String],
     loaded: &[(String, u32)],
     project: &Project,
     refused: Option<&SvgFacesRefused>,
+    dropped: &[SvgFace],
     fonts: &dyn FontBytes,
 ) -> Vec<LayerIssue> {
     let pins: Vec<FontPin> = project.fonts.pins.values().cloned().collect();
@@ -243,9 +260,14 @@ fn text_issues(
                     .any(|f| f.sha256 == p.sha256 && f.face == p.face)
             })
         };
+        let was_dropped = |p: &FontPin| {
+            dropped
+                .iter()
+                .any(|f| f.sha256 == p.sha256 && f.face == p.face)
+        };
         if of.clone().any(named) {
             Undrawn::FacesRefused
-        } else if of.all(|p| fonts.get(&p.sha256).is_none()) {
+        } else if of.clone().any(was_dropped) || of.all(|p| fonts.get(&p.sha256).is_none()) {
             Undrawn::FaceMissing
         } else {
             Undrawn::OtherFaces
@@ -337,7 +359,7 @@ pub(super) fn picture<'a>(
         Some(&(_, size)) => size,
         None => {
             let bytes = read_checked(asset, ctx, key, &src.asset)?;
-            let faces = faces_of(ctx.fonts.bytes(), &named);
+            let faces = look_faces(ctx.fonts.bytes(), &named);
             let size = prepare(&bytes, &faces).map_err(issue)?.size;
             if s.intrinsic.len() == SIZES_KEPT {
                 s.intrinsic.remove(0);
@@ -364,7 +386,7 @@ pub(super) fn picture<'a>(
                 Some(read) => read,
                 None => {
                     let b = read_checked(asset, ctx, key, &src.asset)?;
-                    let faces = faces_of(ctx.fonts.bytes(), &named);
+                    let faces = look_faces(ctx.fonts.bytes(), &named);
                     prepare(&b, &faces).map_err(issue)?;
                     (b, faces)
                 }
@@ -386,6 +408,11 @@ pub(super) fn picture<'a>(
         &raster.faces,
         ctx.project,
         check.faces_refused.as_ref(),
+        if raster.faces.len() == raster.named.len() {
+            &[][..]
+        } else {
+            &raster.named[..]
+        },
         ctx.fonts.bytes(),
     );
     s.notes = Some((l.item.clone(), notes));

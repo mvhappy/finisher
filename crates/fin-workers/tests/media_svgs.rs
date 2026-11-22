@@ -668,6 +668,47 @@ fn svg_text_no_retry_draws_is_not_retryable() {
     }
 }
 
+/// Text in a family list (`TestSans, TestHan`) whose check bounded both faces.
+const TEXT_TWO: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32" viewBox="0 0 64 32">
+  <rect width="64" height="32" fill="#203040"/>
+  <text x="4" y="24" font-size="20" font-family="TestSans, TestHan" fill="#ffffff">abc</text>
+</svg>"##;
+
+/// A look shapes only with exactly the faces its check bounded: when one of them has no bytes
+/// here (`TestSans` of `TestSans, TestHan`), it never shapes with the rest (`TestHan` alone
+/// would substitute what the check never laid out); the text draws nothing, a part skip
+/// `faceMissing`, not retryable. With both faces' bytes, the text is drawn.
+#[test]
+fn svg_text_draws_only_with_every_checked_face() {
+    let (sans, han) = (fin_testfonts::test_sans(), fin_testfonts::test_han());
+    for gone in [false, true] {
+        let mut fx = Svg::new(TEXT_TWO);
+        let a = fx.pin("TestSans", &sans);
+        let b = fx.pin("TestHan", &han);
+        fx.checked_with(&[&a, &b]);
+        if gone {
+            std::fs::remove_file(fx.dir.path().join("fonts").join(&a.sha256)).unwrap();
+        }
+        let (res, rgba) = replay_reference(&fx);
+        let skips = serde_json::to_value(&res.skipped).unwrap();
+        if !gone {
+            assert!(res.skipped.is_empty(), "{skips}");
+            assert!(white(&rgba) > 1000, "{}", white(&rgba));
+            continue;
+        }
+        assert_eq!(white(&rgba), 0, "{skips}");
+        assert_eq!(res.skipped.len(), 1, "{skips}");
+        let d = &skips[0]["details"];
+        assert_eq!(skips[0]["code"], "LAYER_UNAVAILABLE", "{skips}");
+        assert_eq!(skips[0]["drawn"], true, "{skips}");
+        assert_eq!(d["why"], "faceMissing", "{skips}");
+        assert_eq!(d["retryable"], false, "{skips}");
+        let mut families: Vec<String> = serde_json::from_value(d["families"].clone()).unwrap();
+        families.sort();
+        assert_eq!(families, ["TestHan", "TestSans"], "{skips}");
+    }
+}
+
 /// [`replay_grants_checks_only_when_trusted`] without a GPU (#282), for both check files: a
 /// truncated `in/svg-checks.json` or `in/template-checks.json` is never read by default (the
 /// look goes on to open the GPU, which `FIN_GPU=none` refuses), and is the look's
