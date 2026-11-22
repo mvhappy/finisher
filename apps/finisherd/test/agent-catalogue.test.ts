@@ -146,7 +146,9 @@ describe("describing and pricing any model id", () => {
     expect(images("openrouter", "acme-closed/big")).toBe(true);
     // An entry without the field inherits the vision name's `true`, and a prefix-only name's `false`.
     const owned = Catalogue.load(FIXTURE, { extra: [{ id: "testvision:x", provider: "local", window: 4096 }, { id: "testvision-other", provider: "local", window: 4096 }] });
-    expect([owned.describe("local", "testvision:x").capabilities.images, owned.describe("local", "testvision-other").capabilities.images]).toEqual([true, false]);
+    for (const [id, images] of [["testvision:x", true], ["testvision-other", false]] as const) {
+      expect(owned.describe("local", id)).toMatchObject({ source: "settings", capabilities: { images } });
+    }
     // The owner's `false` beats a listing that takes images; Codex's `openai` path follows the
     // listing of `openai/<id>` unless the owner says otherwise (#330 review).
     const listed = await prices();
