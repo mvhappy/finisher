@@ -9,7 +9,8 @@
 //!
 //! When the probe cannot be written or stamped, or no newer stamp comes before the deadline, it
 //! falls back to the wall clock: until `max(ctime, mtime) + 2 s` (FAT's granularity; mtime covers
-//! a filesystem without a change time), bounded by the same deadline. Not covered (8C Decision
+//! a filesystem without a change time) and at least 2 s of monotonic time (a wall clock ahead of
+//! the filesystem's), bounded by the same deadline. Not covered (8C Decision
 //! 10's residual): a write still in flight during the check, or a handle held open across it, by
 //! a writer with `finisherd`'s rights; and once the deadline has passed (a change time in the
 //! future, or an earlier file using the budget), a file is hashed and recorded without settling.
@@ -90,24 +91,27 @@ pub fn settle_with(
     stamp: &mut dyn FnMut() -> Option<i64>,
     clock: &mut dyn Clock,
 ) -> bool {
+    let left = |clock: &mut dyn Clock| deadline.saturating_sub(clock.mono());
     if ctime_ns > 0 {
-        loop {
+        while !left(clock).is_zero() {
             match stamp() {
                 Some(c) if c > ctime_ns => return true,
                 Some(_) => {}
                 None => break,
             }
-            if clock.mono() >= deadline {
-                break;
-            }
-            clock.sleep(Duration::from_millis(1));
+            let d = left(clock).min(Duration::from_millis(1));
+            clock.sleep(d);
         }
     }
+    // The wall clock past the file's times, and the margin on the monotonic clock too: a wall
+    // clock ahead of the filesystem's would otherwise end the wait before its tick passed.
     let until = ctime_ns
         .max(mtime_ns)
         .saturating_add(FALLBACK.as_nanos() as i64);
-    while clock.wall_ns() < until && clock.mono() < deadline {
-        clock.sleep(Duration::from_millis(5));
+    let margin = clock.mono() + FALLBACK;
+    while (clock.wall_ns() < until || clock.mono() < margin) && !left(clock).is_zero() {
+        let d = left(clock).min(Duration::from_millis(5));
+        clock.sleep(d);
     }
     false
 }

@@ -339,6 +339,8 @@ fn remove_tree(path: &Path) -> io::Result<()> {
 
 pub struct Store {
     root: PathBuf,
+    /// [`super::settle::settle`], or a test's stand-in ([`Store::with_settle`]).
+    settle: fn(&Path, i64, i64, std::time::Duration) -> bool,
 }
 
 impl Store {
@@ -347,7 +349,15 @@ impl Store {
         fs::create_dir_all(root).map_err(|e| io_error("create", root, &e))?;
         Ok(Store {
             root: root.to_path_buf(),
+            settle: super::settle::settle,
         })
+    }
+
+    /// This store with `settle` in place of [`super::settle::settle`] (tests, which include this
+    /// module by path).
+    #[allow(dead_code)]
+    pub fn with_settle(self, settle: fn(&Path, i64, i64, std::time::Duration) -> bool) -> Store {
+        Store { settle, ..self }
     }
 
     /// `<root>/<sha256>`.
@@ -506,8 +516,9 @@ impl Store {
                 continue;
             }
             // A write completed in the tick of `before` is read by the hash; one after it moves the
-            // ctime. The result only says which clock ended the wait: both make the identity good.
-            super::settle::settle(&self.root, before.ctime_ns, before.mtime_ns, settle_by);
+            // ctime. The result only says which clock ended the wait; once the deadline has
+            // passed, the identity is recorded unsettled (settle.rs).
+            (self.settle)(&self.root, before.ctime_ns, before.mtime_ns, settle_by);
             between(&path);
             let digest = fin_fetch::hash_file(&path).map_err(|e| io_error("hash", &path, &e))?;
             if digest != f.sha256 {
