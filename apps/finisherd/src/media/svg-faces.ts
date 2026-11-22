@@ -3,13 +3,20 @@
 // parses the SVG itself. They resolve against the project's pins as the look worker resolves them
 // (`fin-workers/src/media/svgs.rs`): every pin whose family is one of them, exactly as written, a
 // CSS generic family never (`fin_graphics::svg::is_generic_family`), as `{sha256, face}` sorted and
-// without duplicates. A face's bytes are where the look worker reads them: the server's font cache
-// (`<cache>/<sha256>`), else the manifest's font asset file of that SHA-256; a face with neither is
-// left out, as the look cannot draw it either (its family's part skip there is `faceMissing`, not
-// retryable, when none of its faces has bytes).
-import { lstatSync } from "node:fs";
+// without duplicates. A face's bytes are where the look worker reads them (`fin-workers`'
+// `media/fonts.rs`), checked as it checks them: the server's font cache's `<cache>/<sha256>` (a
+// regular file, not a link, of at most 64 MiB, whose bytes hash to its name), else a manifest font
+// asset file of that SHA-256 (of its recorded size, whose bytes hash to it); a file failing that
+// is passed over for the next (#130 review, 4: a corrupt cache file never shadows a good asset
+// file). A face with none is left out, as the look cannot draw it either (its family's part skip
+// there is `faceMissing`, not retryable, when none of its faces has bytes). A file's hash is kept
+// by its identity (`identOf`), so an unchanged font is read once.
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { type FileHandle, open } from "node:fs/promises";
 import { join } from "node:path";
 import type { SvgFace, SvgFacesRefused } from "@finisher/core-types";
+import { CHUNK, identOf, MAX_FONT_FILE_BYTES } from "./font-stage.ts";
 
 /** fin-graphics' generic families (never pinned). */
 const GENERIC = ["serif", "sans-serif", "monospace", "cursive", "fantasy"];
@@ -73,28 +80,63 @@ export const sameFaces = (a: ReadonlyArray<SvgFace> | undefined, b: ReadonlyArra
 interface ManifestFontsLike {
   readonly fonts?: {
     readonly cache?: string | null;
-    readonly files?: ReadonlyArray<{ readonly sha256: string; readonly original: { readonly path: string } }>;
+    readonly files?: ReadonlyArray<{ readonly sha256: string; readonly original: { readonly path: string; readonly size?: number } }>;
   };
 }
 
-/** Whether `path` is a regular file (not a link), as the worker's no-follow opener wants it. */
-const isFile = (path: string): boolean => {
-  try {
-    return lstatSync(path).isFile();
-  } catch {
-    return false;
-  }
-};
+/** Hashes kept, by file identity (past it the oldest go). */
+const HASHES_KEPT = 1024;
+const hashes = new Map<string, string>();
+/** Opening a font file: never through a link, never blocking on a FIFO. */
+const NO_FOLLOW = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 
-/** Each of `faces` with the file its bytes are read from (a look's manifest's font sources); one with none is left out. */
-export function faceSources(faces: ReadonlyArray<SvgFace>, manifest: ManifestFontsLike): FaceSource[] {
+/** The SHA-256 of the regular file at `path` (of `size` bytes, when given; at most 64 MiB), or none. */
+async function sha256Of(path: string, size: number | undefined): Promise<string | undefined> {
+  let h: FileHandle | undefined;
+  try {
+    h = await open(path, NO_FOLLOW);
+    const st = await h.stat({ bigint: true });
+    if (!st.isFile() || st.size > BigInt(MAX_FONT_FILE_BYTES) || (size !== undefined && st.size !== BigInt(size))) return undefined;
+    const id = identOf(st);
+    const known = hashes.get(id);
+    if (known !== undefined) return known;
+    const hash = createHash("sha256");
+    const buf = Buffer.alloc(CHUNK);
+    for (let at = 0; ; ) {
+      const { bytesRead } = await h.read(buf, 0, buf.length, at);
+      if (bytesRead === 0) break;
+      at += bytesRead;
+      if (at > MAX_FONT_FILE_BYTES) return undefined;
+      hash.update(buf.subarray(0, bytesRead));
+    }
+    const sha = hash.digest("hex");
+    if (hashes.size >= HASHES_KEPT) hashes.delete(hashes.keys().next().value as string);
+    hashes.set(id, sha);
+    return sha;
+  } catch {
+    return undefined;
+  } finally {
+    await h?.close().catch(() => undefined);
+  }
+}
+
+const SHA256 = /^[0-9a-f]{64}$/;
+
+/** Each of `faces` with the file its bytes are read from (a look's manifest's font sources, checked as the look checks them); one with none is left out. */
+export async function faceSources(faces: ReadonlyArray<SvgFace>, manifest: ManifestFontsLike): Promise<FaceSource[]> {
   const cache = manifest.fonts?.cache ?? undefined;
   const files = manifest.fonts?.files ?? [];
   const out: FaceSource[] = [];
   for (const f of faces) {
-    const cached = cache === undefined ? undefined : join(cache, f.sha256);
-    const path = cached !== undefined && isFile(cached) ? cached : files.find((x) => x.sha256 === f.sha256)?.original.path;
-    if (path !== undefined) out.push({ sha256: f.sha256, face: f.face, path });
+    const candidates = [
+      ...(cache === undefined || !SHA256.test(f.sha256) ? [] : [{ path: join(cache, f.sha256), size: undefined }]),
+      ...files.filter((x) => x.sha256 === f.sha256).map((x) => ({ path: x.original.path, size: x.original.size })),
+    ];
+    for (const c of candidates) {
+      if ((await sha256Of(c.path, c.size)) !== f.sha256) continue;
+      out.push({ sha256: f.sha256, face: f.face, path: c.path });
+      break;
+    }
   }
   return out;
 }

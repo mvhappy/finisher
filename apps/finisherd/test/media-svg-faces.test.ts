@@ -5,7 +5,7 @@
 // pass when one is kept (else the faceless one, and starts the faced check). A faceless verdict's
 // key is unchanged, so verdicts kept before faces existed still answer (and `media.svgVerdict`,
 // whose client converts with no faces, answers only those).
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
@@ -65,20 +65,39 @@ describe("the faces of an SVG's families", () => {
     expect(facesKey([{ sha256: sha("b"), face: 0 }, { sha256: sha("a"), face: 2 }, { sha256: sha("b"), face: 0 }])).toBe(`${sha("a")}:2,${sha("b")}:0`);
   });
 
-  test("a face's bytes: the font cache's file, else the manifest's font file of its SHA-256; a face with neither is left out", () => {
+  test("a face's bytes: the font cache's file, else the manifest's font file of its SHA-256, each only when it holds those bytes (as the look reads them); a face with neither is left out", async () => {
     const cache = mkdtempSync(join(work, "fonts-"));
-    writeFileSync(join(cache, sha("a")), "font a");
-    const manifest = { fonts: { cache, files: [{ sha256: sha("b"), original: { path: "/p/b.ttf", size: 1, mtimeNs: "0" } }] } };
-    const faces: SvgFace[] = [
-      { sha256: sha("a"), face: 0 },
-      { sha256: sha("b"), face: 0 },
-      { sha256: sha("c"), face: 1 },
-    ];
-    expect(faceSources(faces, manifest)).toEqual([
-      { sha256: sha("a"), face: 0, path: join(cache, sha("a")) },
-      { sha256: sha("b"), face: 0, path: "/p/b.ttf" },
+    const dir = mkdtempSync(join(work, "files-"));
+    const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+    const file = (name: string, text: string) => {
+      const path = join(dir, name);
+      writeFileSync(path, text);
+      const st = statSync(path, { bigint: true });
+      return { path, size: Number(st.size), mtimeNs: st.mtimeNs.toString() };
+    };
+    const [a, b, c, d] = ["font a", "font b", "font c", "font d"].map(sha256) as [string, string, string, string];
+    // a: the cache's file. b: a corrupt cache file (other bytes under its name) shadows nothing:
+    // the manifest's file of b is used. c: only a manifest file of other bytes: left out. d: none.
+    writeFileSync(join(cache, a), "font a");
+    writeFileSync(join(cache, b), "not font b");
+    const manifest = {
+      fonts: {
+        cache,
+        files: [
+          { sha256: b, original: file("b.ttf", "font b") },
+          { sha256: c, original: file("c.ttf", "not font c") },
+        ],
+      },
+    };
+    const faces: SvgFace[] = [a, b, c, d].map((sha256) => ({ sha256, face: 0 }));
+    expect(await faceSources(faces, manifest)).toEqual([
+      { sha256: a, face: 0, path: join(cache, a) },
+      { sha256: b, face: 0, path: join(dir, "b.ttf") },
     ]);
-    expect(faceSources(faces, { fonts: { files: [] } })).toEqual([]);
+    // A manifest file changed since the manifest was written (its size or mtime) is not read.
+    const stale = { fonts: { files: [{ sha256: b, original: { ...file("b2.ttf", "font b"), size: 1 } }] } };
+    expect(await faceSources([{ sha256: b, face: 0 }], stale)).toEqual([]);
+    expect(await faceSources(faces, { fonts: { files: [] } })).toEqual([]);
   });
 });
 
@@ -244,6 +263,37 @@ describe("verdicts by faces", () => {
     expect(f.submitted).toHaveLength(1);
     expect(await f.checks.verdict(now, faces)).toBeUndefined();
   });
+
+  test("bytes that change after the in-place hash are refused at staging: changed, nothing submitted or kept", async () => {
+    const path = write(svg('<text font-family="Test Sans">f</text>'));
+    const fp = await fingerprintOf(path);
+    const other = svg('<text font-family="Test Sans">drifted</text>');
+    let drift = false;
+    // The staging reads the file after the hash: it now holds other bytes, its fingerprint the same.
+    const stage = async (from: string, to: string) => (copyFileSync(from, to), drift && writeFileSync(to, other), JSON.stringify({ kind: "svg", fingerprint: fp }));
+    const f = fakeChecks(undefined, { stage });
+    await f.checks.ensure(fp, path);
+    drift = true;
+    expect(await f.checks.ensure(fp, path, undefined, sources(faces))).toEqual({ kind: "changed" });
+    expect(f.submitted).toHaveLength(1);
+    writeFileSync(join(work, "drifted.svg"), other);
+    expect(await f.checks.verdict(await stagedBlake3(join(work, "drifted.svg")), faces)).toBeUndefined();
+  });
+
+  test("a drifted file backs off only itself: another file of the pass's bytes under the fingerprint is checked", async () => {
+    const text = svg('<text font-family="Test Sans">g</text>');
+    const [one, two] = [write(text), write(text)];
+    const fp = await fingerprintOf(one);
+    expect(await fingerprintOf(two)).toBe(fp);
+    const stage = async (from: string, to: string) => (copyFileSync(from, to), JSON.stringify({ kind: "svg", fingerprint: fp }));
+    const f = fakeChecks(undefined, { stage });
+    await f.checks.ensure(fp, one);
+    writeFileSync(one, svg('<text font-family="Test Sans">h</text>'));
+    expect(await f.checks.ensure(fp, one, undefined, sources(faces))).toEqual({ kind: "changed" });
+    expect(await f.checks.ensure(fp, one, undefined, sources(faces))).toEqual({ kind: "backedOff" });
+    expect(await f.checks.ensure(fp, two, undefined, sources(faces))).toMatchObject({ kind: "verdict", verdict: { ok: true } });
+    expect(f.submitted.at(-1)).toEqual({ fingerprint: fp, blake3: await stagedBlake3(two), faces });
+  });
 });
 
 describe("a look's svg-checks.json with pinned fonts", () => {
@@ -251,17 +301,18 @@ describe("a look's svg-checks.json with pinned fonts", () => {
     const inDir = mkdtempSync(join(work, "in-"));
     mkdirSync(inDir, { recursive: true });
     const cache = mkdtempSync(join(work, "fonts-"));
-    writeFileSync(join(cache, sha("a")), "font a");
+    const fontA = createHash("sha256").update("font a").digest("hex");
+    writeFileSync(join(cache, fontA), "font a");
     const asset = (id: string, fingerprint: string) => ({ asset: id, kind: "svg", fingerprint, original: { path: `/p/${id}`, size: 1, mtimeNs: "0" }, proxies: [] });
     writeFileSync(join(inDir, "manifest.json"), JSON.stringify({ version: 1, assets: [asset("a1", "fp-faced"), asset("a2", "fp-wants"), asset("a3", "fp-new")], fonts: { cache, files: [] }, pcm: [] }));
-    writeFileSync(join(inDir, "snapshot.json"), JSON.stringify({ branch: "main", rev: 1, project: { fonts: { pins: { "Test Sans|400|normal": pin("Test Sans", sha("a")), "Gone|400|normal": pin("Gone", sha("f")) } } } }));
-    const faced = [{ sha256: sha("a"), face: 0 }];
+    writeFileSync(join(inDir, "snapshot.json"), JSON.stringify({ branch: "main", rev: 1, project: { fonts: { pins: { "Test Sans|400|normal": pin("Test Sans", fontA), "Gone|400|normal": pin("Gone", sha("f")) } } } }));
+    const faced = [{ sha256: fontA, face: 0 }];
     const resolvedWith: string[][] = [];
     const ensured: unknown[] = [];
     const checks: Pick<SvgChecks, "lookPass" | "ensure"> = {
       lookPass: async (fp, resolve) => {
         const families = ["Test Sans", "Gone", "serif"];
-        const wanted = resolve(families);
+        const wanted = await resolve(families);
         resolvedWith.push(wanted.map((w) => w.path));
         const base = { fingerprint: fp, blake3: sha("9"), raster: { width: 4096, height: 2048 } };
         if (fp === "fp-faced") return { checked: { ...base, faces: faced } };
@@ -277,9 +328,9 @@ describe("a look's svg-checks.json with pinned fonts", () => {
       ["fp-wants", []],
     ]);
     // The project's pins resolve the families, each face to its bytes (a face with none is left out).
-    expect(resolvedWith[0]).toEqual([join(cache, sha("a"))]);
+    expect(resolvedWith[0]).toEqual([join(cache, fontA)]);
     expect(ensured).toEqual([
-      ["fp-wants", "/p/a2", undefined, [{ sha256: sha("a"), face: 0, path: join(cache, sha("a")) }]],
+      ["fp-wants", "/p/a2", undefined, [{ sha256: fontA, face: 0, path: join(cache, fontA) }]],
       ["fp-new", "/p/a3", undefined, undefined],
     ]);
   });

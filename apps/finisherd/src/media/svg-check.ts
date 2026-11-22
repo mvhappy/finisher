@@ -54,7 +54,7 @@
 // a part skip `otherFaces`); a faced refusal is kept and lists the faceless pass with the refusal
 // (`facesRefused`: the part skip says so, not retryable), and starts nothing. A faced check starts
 // only for the bytes the fingerprint's pass names: a file changed under its fingerprint (hashed in
-// place) is `changed` and backed off, never staged or checked (#275).
+// place, or staged) is `changed`, never checked, and backed off for that file and pass only (#275).
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -235,7 +235,7 @@ export interface SvgChecks {
    * families its faceless pass answered, when kept; else the faceless pass, and `wants` those
    * faces when no verdict of them is kept (the look starts that check). None without a faceless pass.
    */
-  lookPass(fingerprint: string, resolve: (families: ReadonlyArray<string>) => ReadonlyArray<FaceSource>): Promise<LookPass | undefined>;
+  lookPass(fingerprint: string, resolve: (families: ReadonlyArray<string>) => ReadonlyArray<FaceSource> | Promise<ReadonlyArray<FaceSource>>): Promise<LookPass | undefined>;
   /**
    * Checks the file at `path` (a project's asset) in the background unless `fingerprint` has a kept
    * pass, its bytes a kept refusal, one is running or it hung lately; never fails. Resolves when
@@ -443,11 +443,9 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
     if (running !== undefined) return running;
     if (backedOff(fingerprint, named)) return Promise.resolve({ kind: "backedOff" });
     const stage = join(stageDir, `${randomUUID()}.svg`);
-    /** A look's faced check of bytes other than the fingerprint's pass: backed off, never checked. */
-    const changed = (): EnsureOutcome => {
-      backOff(fingerprint, named);
-      return { kind: "changed" };
-    };
+    /** A look's faced check of this file when it is not the pass's bytes `pass`: backed off (this file, those bytes only), never checked. */
+    const drift = (pass: string) => `${fingerprint}\0${path}\0${pass}`;
+    const changed = (pass: string): EnsureOutcome => (backOff(drift(pass), named), { kind: "changed" });
     let expect: string | undefined;
     const p = (async (): Promise<EnsureOutcome> => {
       try {
@@ -460,7 +458,8 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
           const own = pass === undefined ? undefined : await lookup(pass.blake3, named);
           if (own !== undefined) return { kind: "verdict", verdict: own };
           if (pass !== undefined) {
-            if ((await hashInPlace(path)) !== pass.blake3) return changed();
+            if (backedOff(drift(pass.blake3), named)) return { kind: "backedOff" };
+            if ((await hashInPlace(path)) !== pass.blake3) return changed(pass.blake3);
             expect = pass.blake3;
           }
         } else if (blake3 !== undefined) {
@@ -489,7 +488,7 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
         if (Exit.isSuccess(exit)) return { kind: "verdict", verdict: { ok: true, result: exit.value } };
         const e = Cause.squash(exit.cause) as FinError;
         // The staged bytes are not the pass's (the file changed after it was hashed).
-        if (e.code === "SVG_UNCHECKED" && (e.details as { reason?: unknown } | undefined)?.reason === "changed") return changed();
+        if (expect !== undefined && e.code === "SVG_UNCHECKED" && (e.details as { reason?: unknown } | undefined)?.reason === "changed") return changed(expect);
         if (e.code === "SVG_UNSAFE" || e.code === "SVG_INVALID") return { kind: "verdict", verdict: { ok: false, error: { code: e.code, message: e.message, details: e.details, ...(e.fix === undefined ? {} : { fix: e.fix }) } } };
         return { kind: "unchecked", error: e.code === "SVG_UNCHECKED" ? e : unchecked(fingerprint, "failed", { code: e.code, message: e.message, details: e.details }) };
       } catch (e) {
@@ -524,7 +523,7 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
       const pass = await passed(fingerprint);
       if (pass === undefined) return undefined;
       const plain: SvgChecked = { fingerprint, blake3: pass.blake3, raster: pass.raster };
-      const wants = sortedFaces(resolve(pass.fonts));
+      const wants = sortedFaces(await resolve(pass.fonts));
       if (wants.length === 0) return { checked: plain };
       const v = await lookup(pass.blake3, wants);
       if (v === undefined) return { checked: plain, wants };
