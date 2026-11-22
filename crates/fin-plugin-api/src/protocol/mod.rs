@@ -64,5 +64,6 @@ pub const MAX_COMMAND_TIMEOUT_S: u16 = 60;
 pub const MAX_MESSAGE_BYTES: u32 = 1 << 20;
 /// The largest page of a paged reply (`project.snapshot`, `project.view`, `net.read`), in
 /// bytes before base64: 756 KiB (774,144 bytes), whose 1,032,192 base64 characters leave room
-/// for the reply's JSON in a [`MAX_MESSAGE_BYTES`] line.
+/// for the reply's JSON in a [`MAX_MESSAGE_BYTES`] line. It is the SDKs' ceiling: a plugin asks
+/// for at most the context's `pageBytes`, which finisherd sends as 768,000.
 pub const PAGE_BYTES: u32 = 756 * 1024;

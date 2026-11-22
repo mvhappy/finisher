@@ -91,14 +91,16 @@ pub struct ProjectSnapshot {
 // A reply: decoded leniently (a field from a newer host is ignored).
 #[serde(rename_all = "camelCase")]
 pub struct ProjectSnapshotPage {
-    /// At most 756 KiB (`PAGE_BYTES`) before base64.
+    /// At most the context's `pageBytes` before base64 (768,000 from finisherd; never above
+    /// `PAGE_BYTES`).
     pub bytes_b64: String,
     pub page: u32,
     pub pages: u32,
     pub rev: u64,
 }
 
-/// `project.view`: the `fin view` text of the call's branch, capped at 756 KiB (`PAGE_BYTES`).
+/// `project.view`: the `fin view` text of the call's branch, cut by the host to fit one envelope
+/// line (786,432 JSON-encoded bytes on finisherd); not paged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectView {
@@ -144,7 +146,8 @@ pub struct HttpRequest {
     pub url: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub headers: Vec<Header>,
-    /// At most 756 KiB (`PAGE_BYTES`) before base64.
+    /// Before base64, at most the host's request-body cap (768,000 bytes on finisherd; a larger
+    /// body is `EGRESS_TOO_LARGE`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body_b64: Option<String>,
 }
@@ -181,7 +184,7 @@ pub struct NetFetchReply {
 pub struct NetRead {
     pub handle: String,
     pub offset: u64,
-    /// At most 756 KiB (`PAGE_BYTES`).
+    /// At most the context's `pageBytes` (768,000 from finisherd; never above `PAGE_BYTES`).
     pub length: u32,
 }
 
