@@ -13,7 +13,7 @@ import { journalVerdicts, type OutcomeVerdict, OutcomeTracker, type VerdictSink 
 import { committedOf } from "../src/history.ts";
 import { LOCAL } from "../src/principal.ts";
 import { AgentServer, open } from "./support/agent-server.ts";
-import { addAsset, commit, insert, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
 let tmp: string;
 let server: AgentServer;
@@ -33,11 +33,14 @@ afterEach(async () => {
 let n = 0;
 const id = () => `01T${String(++n).padStart(23, "0")}`;
 
+/** The asset `setUp` added, as minted (ids carry the device tag). */
+let asset = "";
+
 async function setUp() {
   await server.start();
   const local = await server.local();
   const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
-  ok(await commit(local, projectId, tx(id(), 0, [addAsset()])));
+  asset = minted(await commit(local, projectId, tx(id(), 0, [addAsset()])));
   return { local, projectId };
 }
 
@@ -49,7 +52,7 @@ async function session(local: NdjsonClient, projectId: string, o: { role?: strin
 /** A commit on `branch` as `c`; its txId. */
 async function edit(c: NdjsonClient, projectId: string, branch: string, at = 0): Promise<string> {
   const txId = id();
-  ok(await commit(c, projectId, { ...tx(txId, 1, [insert(at)]), branch }));
+  ok(await commit(c, projectId, { ...tx(txId, 1, [insert(at, 1, asset)]), branch }));
   return txId;
 }
 

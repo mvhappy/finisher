@@ -383,6 +383,51 @@ fn unchecked_template_not_loaded_at_look() {
     }
 }
 
+/// A replay trusts nothing in its directory (review of 6D Task 25, S1; #282): without
+/// `--trust-checks` (or `--reference`) the directory's `in/template-checks.json` is not granted,
+/// so its template is never loaded (`TEMPLATE_UNCHECKED {reason: noVerdict}`), however the file
+/// vouches for it; with `--trust-checks` it is drawn. The SVG's case is `media_svgs.rs`'s, and
+/// both files' without a GPU are `replay_reads_check_files_only_when_trusted_without_gpu` there.
+#[test]
+fn replay_grants_template_checks_only_when_trusted() {
+    if !gpu_or_skip("replay_grants_template_checks_only_when_trusted") {
+        return;
+    }
+    let fx = Graphic::new(template(&[]));
+    let at = Rational::zero();
+    for (flags, drawn) in [(&[][..], false), (&["--trust-checks"][..], true)] {
+        let job = fx.job();
+        std::fs::write(
+            job.path("in/params.json"),
+            serde_json::to_vec(&fx.params(at)).unwrap(),
+        )
+        .unwrap();
+        let out = std::process::Command::new(support::BIN)
+            .args(["media", "--replay", job.dir.path().to_str().unwrap()])
+            .arg("--originals-anywhere")
+            .args(flags)
+            .env_clear()
+            .envs(worker_env())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{flags:?}: {} {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let answer: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let res: LookResult = serde_json::from_value(answer["result"].clone()).unwrap();
+        if drawn {
+            assert!(res.skipped.is_empty(), "{flags:?}: {:?}", res.skipped);
+        } else {
+            let skip = serde_json::to_value(&res.skipped).unwrap();
+            assert_eq!(skip[0]["code"], "TEMPLATE_UNCHECKED", "{skip}");
+            assert_eq!(skip[0]["details"]["reason"], "noVerdict", "{skip}");
+        }
+    }
+}
+
 /// Two files under one fingerprint (the manifest's `fp-lottie`) never share the warm worker's
 /// template or frame cache: both are keyed by the checked BLAKE3, so the second file's look draws
 /// its own bytes (its right square red), not the first's cached frame.

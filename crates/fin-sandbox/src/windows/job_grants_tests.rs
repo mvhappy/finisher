@@ -145,7 +145,7 @@ fn a_plugin_gets_its_call_its_program_and_package_and_the_toolchain_only_its_run
     let tools = sid(TOOLCHAIN);
     let container = Trustee::Container(capability::plugin_container(
         &store,
-        Some(&r.join("pdata").join("acme")),
+        Some((&r.join("pdata").join("acme"), true)),
     ));
     let got = plugin_in(&i, &exe, &Empty).unwrap();
     assert_eq!(

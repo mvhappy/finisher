@@ -353,7 +353,7 @@ impl Tree {
     }
 
     fn plugin(&self) -> String {
-        let mut system = fin_sandbox::data::toolchain_base_resolved(Os::Linux);
+        let mut system = fin_sandbox::data::plugin_system_resolved(Os::Linux);
         system.push(std::fs::canonicalize(PROBE).unwrap());
         let input = PluginInput {
             store_dir: self.p("data/plugins/store/acme.tool@1.0.0"),

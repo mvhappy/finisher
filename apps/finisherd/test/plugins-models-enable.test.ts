@@ -85,6 +85,6 @@ describe("models and the licence gate", () => {
 
   test("host_api_serves_analyzers", () => {
     // 1.4 added analyzers; 1.5 (model schema 8) still consumes them.
-    expect(PLUGIN_HOST_API).toBe("1.5.0");
+    expect(PLUGIN_HOST_API).toBe("1.6.0");
   });
 });

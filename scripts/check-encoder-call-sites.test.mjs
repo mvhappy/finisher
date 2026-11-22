@@ -81,6 +81,35 @@ test("each encoder primitive is allowed only in its backend's file", () => {
   assert.equal(r.out.trim().split("\n").filter((l) => l.startsWith("ENCODER_CALL_SITE")).length, 5, r.out);
 });
 
+test("the SVT-AV1 fixture opener is named only by testing code (6B-2 Task 7)", () => {
+  const gated = '#[cfg(feature = "testing")]\n';
+  const call = "fn f() { let _ = open_av1_fixture_encoder(&c, k); }\n";
+  const ok = fixtureRoot({
+    "crates/fin-codecs/src/av1/svt.rs": `fn open() {}\n/// See [\`open_av1_fixture_encoder\`].\n${gated}pub(crate) fn open_av1_fixture_encoder(c: &C, k: K) {\n    open(c, k)\n}\n`,
+    "crates/fin-codecs/src/av1/mod.rs": `pub use svt::X;\n#[cfg(any(test, feature = "testing"))]\npub(crate) use svt::{A, open_av1_fixture_encoder};\n`,
+    "crates/fin-codecs/src/fixture.rs": `use crate::av1::open_av1_fixture_encoder;\n${call}`,
+    "crates/fin-codecs/src/testing/clips.rs": call,
+    "crates/fin-codecs/tests/clips.rs": call,
+    "crates/fin-codecs/src/reader.rs": `fn real() {}\n#[cfg(test)]\nmod tests {\n    ${call}}\n`,
+  });
+  assert.equal(gate(ok).code, 0, gate(ok).out);
+  const bad = fixtureRoot({
+    // Defined or re-exported without the `testing` gate (or under `not(...)`).
+    "crates/fin-codecs/src/av1/svt.rs": "pub(crate) fn open_av1_fixture_encoder(c: &C, k: K) {}\n",
+    "crates/fin-codecs/src/av1/mod.rs": '#[cfg(not(feature = "testing"))]\npub(crate) use svt::open_av1_fixture_encoder;\n',
+    // Called from shipped code, even under a gated item, outside the listed files.
+    "crates/fin-codecs/src/av1/backends.rs": call,
+    "crates/fin-codecs/src/registry.rs": `${gated}${call}`,
+  });
+  const r = gate(bad);
+  assert.equal(r.code, 1);
+  const lines = r.out.trim().split("\n").filter((l) => l.includes("SVT-AV1's fixture opener"));
+  assert.equal(lines.length, 4, r.out);
+  assert.match(r.out, /av1\/svt\.rs:1: SVT-AV1's fixture opener .*not behind #\[cfg\(feature = "testing"\)\]/);
+  assert.match(r.out, /av1\/mod\.rs:2: SVT-AV1's fixture opener .*not behind/);
+  assert.match(r.out, /av1\/backends\.rs:1: SVT-AV1's fixture opener .* outside /);
+});
+
 test("open_encoder callers name an EncodePurpose", () => {
   const ok = fixtureRoot({
     "crates/fin-codecs/src/registry.rs": "pub fn open_encoder(cfg: &EncoderConfig) {}\n",
@@ -314,6 +343,26 @@ test("matte_caller_listed", async () => {
   // Opening for Matte anywhere else is still refused.
   const elsewhere = gate(fixtureRoot({ [`${MEDIA}matte_encode.rs`]: openFor("Matte") }));
   assert.equal(elsewhere.code, 1, elsewhere.out);
+});
+
+// 6E Task 30: the per-machine quality check opens hardware encoders for `Qualify` (never
+// distributed, any class); only `encoder_quality.rs` may open for it.
+test("qualify_caller_listed", async () => {
+  const { QUALIFY_CALLERS } = await import("./check-encoder-call-sites.mjs");
+  assert.deepEqual(QUALIFY_CALLERS, [`${MEDIA}encoder_quality.rs`]);
+  assert.equal(gate(fixtureRoot({ [`${MEDIA}encoder_quality.rs`]: openFor("Qualify") })).code, 0);
+  const elsewhere = gate(fixtureRoot({ [`${MEDIA}proxy.rs`]: openFor("Qualify"), "crates/fin-codecs/src/probe/clip.rs": openFor("Qualify") }));
+  assert.equal(elsewhere.code, 1, elsewhere.out);
+  assert.match(elsewhere.out, /media\/proxy\.rs:2: open_encoder for EncodePurpose::Qualify outside /);
+  assert.match(elsewhere.out, /probe\/clip\.rs:2: open_encoder for EncodePurpose::Qualify outside /);
+  // Naming it without opening (the policy's tables) and in tests is not a call site.
+  const named = gate(
+    fixtureRoot({
+      "crates/fin-media/src/backend.rs": "const P: [EncodePurpose; 1] = [EncodePurpose::Qualify];\n",
+      "crates/fin-workers/tests/q.rs": openFor("Qualify"),
+    }),
+  );
+  assert.equal(named.code, 0, named.out);
 });
 
 test("passes on the real tree", () => {

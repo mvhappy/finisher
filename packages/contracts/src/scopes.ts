@@ -10,6 +10,7 @@ import type { FinRpcs } from "./rpc.ts";
 import { MODEL_RULES } from "./analysis-models.ts";
 import { AGENT_RPC_SCOPES } from "./scopes-agent.ts";
 import { MEDIA_SCOPES } from "./scopes-media.ts";
+import { isDryRunCommit } from "./tx-commit.ts";
 
 export const SCOPES = [
   "public",
@@ -255,7 +256,9 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   },
   // Protocol 2: the probe is for `projectId`; an agent or MCP principal probes only inside its folder.
   "asset.probe": { scopes: ["project.write"], resolve: ["project", "branch", "probePath"] },
-  "tx.commit": { scopes: ["project.write"], resolve: [...BRANCH, "txPaths"], writes: ["tx.branch"] }, // txPaths: its `PATH_OPS` files reached as a probe's path (audit CTRL-9, 6E Task 24)
+  // txPaths: its `PATH_OPS` files reached as a probe's path (audit CTRL-9, 6E Task 24). A dry run
+  // (spec 4 §4.9.7 question 10) reads only, but stays a write for the policy stage and the guard.
+  "tx.commit": { scopes: ["project.read"], resolve: [...BRANCH, "txPaths"], writes: ["tx.branch"], escalate: (p) => (isDryRunCommit(p) ? [] : ["project.write"]) },
   "snapshot.get": { scopes: ["project.read"], resolve: BRANCH },
   "ops.subscribe": { scopes: ["project.read"], resolve: BRANCH }, "patches.subscribe": { scopes: ["project.read"], resolve: BRANCH }, // #320: the same reads as patches
   "project.status": { scopes: ["project.read"], resolve: PROJECT },

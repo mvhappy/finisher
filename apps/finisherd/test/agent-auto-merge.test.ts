@@ -23,11 +23,11 @@ import type { FakeScript } from "../src/agent/fake.ts";
 import type { BranchReady } from "../src/agent/review-link.ts";
 import { settingsPath } from "../src/config.ts";
 import { controlDbPath } from "../src/control/db.ts";
-import { CAPABILITIES } from "../src/handlers.ts";
+import { RPC_TAGS } from "../src/handlers.ts";
 import { type JudgedVerdict, tryAutoMerge, type VerdictSource } from "../src/reviews/auto-merge.ts";
 import { entries } from "./support/agent-journal.ts";
 import { AgentServer } from "./support/agent-server.ts";
-import { addAsset, commit, confirmed, insert, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, confirmed, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 import { type FinRpcTag, SAMPLE_PAYLOADS } from "./support/payloads.ts";
 
 // The spies: every trigger the server builds counts its calls; `tryAutoMerge` is counted too.
@@ -113,6 +113,9 @@ interface Booted {
   readonly source: ReturnType<typeof verdictSource>;
 }
 
+/** The asset the setup added, as minted (ids carry the device tag). */
+let asset = "";
+
 /**
  * A server (diagnostics on: the journal records `review.verdict`) and a project with an asset
  * on `main`. `available` (default true) and the verdicts reach the trigger through the options.
@@ -132,7 +135,7 @@ async function boot(o: { available?: boolean; verdicts?: VerdictSource | "none";
   await server.start();
   const local = await server.local();
   const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
-  ok(await commit(local, projectId, tx(id(), 0, [addAsset()])));
+  asset = minted(await commit(local, projectId, tx(id(), 0, [addAsset()])));
   const ready: BranchReady[] = [];
   server.core.reviewLink.onBranchReady((ev) => void ready.push(ev));
   return { local, projectId, ready, outcomes, source };
@@ -190,7 +193,7 @@ const head = async (c: NdjsonClient, projectId: string, branch: string) => (awai
 /** A commit on `on` as `c`; its txId. */
 async function edit(c: NdjsonClient, projectId: string, on: string, at = 0): Promise<string> {
   const txId = id();
-  ok(await commit(c, projectId, { ...tx(txId, 1, [insert(at)]), branch: on }));
+  ok(await commit(c, projectId, { ...tx(txId, 1, [insert(at, 1, asset)]), branch: on }));
   return txId;
 }
 
@@ -867,7 +870,7 @@ describe("no_rpc_reaches_the_trigger", () => {
     await edit(author.client, b.projectId, root);
     const consoleClient = await server.console();
     const LAST = new Set(["server.stop", "auth.revokeSelf", "agent.session.delete", "agent.session.end"]);
-    const tags = CAPABILITIES.filter((t) => !LAST.has(t));
+    const tags = RPC_TAGS.filter((t) => !LAST.has(t));
     const payloadOf = (tag: string) => {
       const sample = JSON.stringify(SAMPLE_PAYLOADS[tag as FinRpcTag] ?? {}).replaceAll("01aaaaaaaaaaaaaaaaaaaaaaaa", b.projectId).replaceAll('"try"', JSON.stringify(root));
       return JSON.parse(sample) as Record<string, unknown>;

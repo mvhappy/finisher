@@ -104,7 +104,8 @@ export type RuntimeAnswer =
   /**
    * `message`: the server's reason for a deny, for the provider to show its model (Claude Code's
    * `deny.message`). `callId`: the runtime's id of the call an allow decided, when known (an
-   * adapter that runs the call itself gives it as `FIN_CALL`: 7D Task 13's brokered shell).
+   * adapter whose own process runs the call gives it as `FIN_CALL`; no CLI adapter does since
+   * 7D Task 20 removed the brokered shell).
    */
   | { readonly kind: "approval"; readonly allow: boolean; readonly message?: string; readonly callId?: string }
   | { readonly kind: "userInput"; readonly text: string }

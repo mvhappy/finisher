@@ -33,6 +33,12 @@ pub const SNAPSHOT_EVERY: u64 = 200;
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ids (kind TEXT PRIMARY KEY, next INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS id_counters (
+    tag TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    next INTEGER NOT NULL,
+    PRIMARY KEY (tag, kind)
+);
 CREATE TABLE IF NOT EXISTS txs (
     seq INTEGER NOT NULL,
     branch TEXT NOT NULL,
@@ -173,7 +179,7 @@ pub(crate) fn init(
     ] {
         set_meta(&txn, key, value)?;
     }
-    Counters::seed(project).save(&txn)?;
+    Counters::seed(&txn, project)?;
     insert_snapshot(&txn, branch, 0, project)?;
     txn.commit()?;
     Ok(())

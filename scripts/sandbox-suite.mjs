@@ -31,7 +31,7 @@ export const SUITES = {
     "spawner_linux",
   ],
   macos: ["escape_common", "escape_macos", "macos_seatbelt", "sbpl_macos", "spawner_macos"],
-  windows: ["escape_common", "container_windows", "node_windows", "spawner_windows"],
+  windows: ["escape_common", "escape_windows", "container_windows", "node_windows", "spawner_windows"],
 };
 
 export function osName(platform = process.platform) {

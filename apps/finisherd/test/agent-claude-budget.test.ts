@@ -435,6 +435,24 @@ describe("through the runtime", () => {
     expect(ledger(s.id, "tokens")).toMatchObject({ used: 1510, reserved: 0 });
   });
 
+  withFake("classifier_cost_charged_as_reported (7D Task 20, S11, R4): only what result.usage, modelUsage and total_cost_usd report", async () => {
+    // Pinned: in auto mode Finisher charges what the CLI's `result` reports, nothing more. The
+    // classifier's own model calls are charged only if 2.1.321 counts them there
+    // (TODO(7D Task 18): whether it does; R4): its decisions (`harnessDecision`) cost nothing here.
+    const steps = [
+      { expect: "user", ask: { tool: "Bash", bash: true, toolUseId: "b1", input: { command: "true" }, classifier: "allow" } },
+      { ask: { tool: "Skill", toolUseId: "k1", input: { skill: "x" }, classifier: "block" } },
+      { cumulativeUsage: { inputTokens: 12, outputTokens: 3, costUsd: 0.002 } },
+    ];
+    const r = await claudeServer({ ...CONSOLE, steps }, { autoMode: true });
+    const s = await start(r, { moneyMicros: 1_000_000 });
+    await settle(s.id);
+    expect(nodes(s.id).filter((n) => n.kind === "approval").map((n) => (n.payload as { reviewer?: string }).reviewer)).toEqual(["harness", "classifier"]);
+    expect(usages(s.id)).toEqual([expect.objectContaining({ input: 12, output: 3, moneyMicros: 2000, costBasis: "reported" })]);
+    expect(ledger(s.id, "money").used).toBe(2000);
+    expect(ledger(s.id, "tokens").used).toBe(15);
+  });
+
   withFake("cost_basis_subscription_vs_reported: a plan's tokens are charged, its money shown, not charged", async () => {
     const TURN = { steps: [{ expect: "user", cumulativeUsage: { inputTokens: 30, outputTokens: 7, costUsd: 0.0042 } }] };
     // The fake's default sign-in is a plan (`claude.ai`).

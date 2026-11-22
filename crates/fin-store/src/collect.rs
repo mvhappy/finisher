@@ -37,6 +37,7 @@ impl Store {
     /// (`NEWER_FORMAT`), and a changed `collect` queues [`StoreEvent::Collect`].
     pub fn observe_project_file(&mut self, f: &ProjectFile) {
         self.file_newer = f.is_newer();
+        self.file_old = f.is_old();
         let p = policy_of(f);
         if p != self.collect {
             self.collect = p;

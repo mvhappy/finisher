@@ -3,15 +3,20 @@
 //! - `src/model.rs` names every `fin_core` item it re-exports (no glob);
 //! - `src/lib.rs` and `src/prelude.rs` re-export nothing from `fin_core` but through `model`;
 //! - the set (the `model` names and the re-exported crates) equals the last recorded entry;
-//! - the entries' host APIs strictly increase and the last is at most `fin_plugin_api::HOST_API`,
-//!   so a changed set needs a new entry at a host API above the previous one's (a host-API
-//!   change since then; D39's feature ids replace the version once they exist, #300);
+//! - a later entry names a feature id of the host's table (`fin_plugin_api::features`) that no
+//!   earlier entry names, or a higher major (arch D39, #300: the host API stays 1.6.0 for the
+//!   rest of 1.x); the entries' host APIs never decrease and the last is at most
+//!   `fin_plugin_api::HOST_API`;
 //! - an entry that drops a name has a higher major or, while 1.x is pre-release (arch D5), a
 //!   `changelog` line;
 //! - no file of the crate makes `fin_core` reachable but `model.rs` (no public `use`, `extern
 //!   crate`, `type` or nested module naming it).
 //!
 //! Entries already landed are never rewritten: `scripts/check-sdk-surface.mjs` (a gate).
+//!
+//! The set is the `fin_core` surface (D45) and the crates re-exported whole; the SDK's own
+//! items (`Host`'s methods, `roots`, `files`) are not in it: the plugin protocol versions them
+//! (1.0, arch D46, #312), and its pre-release changes are first-class §3.14's changelog lines.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -269,21 +274,56 @@ fn the_public_set_is_the_last_recorded_entry() {
     assert!(
         added.is_empty() && removed.is_empty(),
         "the SDK's public set changed (added {added:?}, removed {removed:?}): record a new entry in \
-         public-api.json at a host API above {} (arch D45)",
+         public-api.json naming the host feature id that adds the change (arch D45, D39; last \
+         entry at host API {})",
         last["hostApi"]
     );
 }
 
-/// The history rule over `all` for a host at `host`: an error naming the first breach.
-fn check_history(all: &[Value], host: (u64, u64, u64)) -> Result<(), String> {
-    for pair in all.windows(2) {
+/// The host's feature ids (`fin_plugin_api::features::host_features`), as strings.
+fn host_table() -> BTreeSet<String> {
+    fin_plugin_api::features::host_features()
+        .into_iter()
+        .map(|f| f.to_string())
+        .collect()
+}
+
+/// The history rule over `all` for a host at `host` with the feature ids `table`: an error
+/// naming the first breach. A later entry names a feature id of the host's table that no
+/// earlier entry names (arch D39, #300: the host API's version no longer moves for additive
+/// steps), or a higher major; host APIs never decrease. Every entry at the host's major is held
+/// to the current table, so two entries appended on one branch are both checked; an entry of an
+/// older major is exempt, since a feature leaves the table only at a higher major (arch D39) and
+/// such an entry has landed (entries are never rewritten, `scripts/check-sdk-surface.mjs`).
+fn check_history(
+    all: &[Value],
+    host: (u64, u64, u64),
+    table: &BTreeSet<String>,
+) -> Result<(), String> {
+    for (i, pair) in all.windows(2).enumerate() {
         let (a, b) = (
             version(pair[0]["hostApi"].as_str().unwrap()),
             version(pair[1]["hostApi"].as_str().unwrap()),
         );
-        if b <= a {
+        if b < a {
             return Err(format!(
-                "entries must name strictly increasing host APIs ({a:?} then {b:?})"
+                "entries must name non-decreasing host APIs ({a:?} then {b:?})"
+            ));
+        }
+        let feature = pair[1]["feature"].as_str();
+        let named_before = all[..=i]
+            .iter()
+            .any(|e| feature.is_some() && e["feature"].as_str() == feature);
+        // Within a major the table only grows, so an entry at the host's major names a feature
+        // still in it; one of an older major may name a feature that major's end removed.
+        let current = b.0 == host.0;
+        let in_table = feature.is_some_and(|f| !current || table.contains(f));
+        let new_feature = in_table && !named_before;
+        if b.0 == a.0 && !new_feature {
+            return Err(format!(
+                "entry {} (host API {b:?}) names no feature id of the host table that no earlier \
+                 entry names ({feature:?}): a changed set needs a new feature, or a higher major",
+                i + 1
             ));
         }
         let dropped: Vec<_> = names(&pair[0])
@@ -313,63 +353,105 @@ fn check_history(all: &[Value], host: (u64, u64, u64)) -> Result<(), String> {
 
 #[test]
 fn entries_follow_the_host_api() {
-    check_history(&entries(), fin_plugin_api::HOST_API).unwrap();
+    check_history(&entries(), fin_plugin_api::HOST_API, &host_table()).unwrap();
 }
 
 #[test]
 fn the_history_rule() {
-    let e = |v: &str, n: &[&str], log: Option<&str>| {
+    let e = |v: &str, n: &[&str], log: Option<&str>, feature: Option<&str>| {
         let mut x = serde_json::json!({ "hostApi": v, "names": n });
         if let Some(l) = log {
             x["changelog"] = l.into();
         }
+        if let Some(f) = feature {
+            x["feature"] = f.into();
+        }
         x
     };
     let host = (1, 6, 0);
-    // A name added at a later host API: fine; at the same one, or above the host: refused.
+    let table: BTreeSet<String> = ["model:asset.update", "call:log"].map(String::from).into();
+    let ok = |all: &[Value]| check_history(all, host, &table).is_ok();
+    // A name added under a feature of the host's table, at the same host API: fine.
+    assert!(ok(&[
+        e("1.4.0", &["a"], None, None),
+        e("1.6.0", &["a", "b"], None, Some("model:asset.update")),
+        e("1.6.0", &["a", "b", "c"], None, Some("call:log")),
+    ]));
+    // No feature, a feature the host lacks, or one an earlier entry names: refused, at any
+    // host API (the version no longer moves for additive steps).
+    assert!(!ok(&[
+        e("1.4.0", &["a"], None, None),
+        e("1.5.0", &["a", "b"], None, None)
+    ]));
+    assert!(!ok(&[
+        e("1.4.0", &["a"], None, None),
+        e("1.6.0", &["a", "b"], None, Some("call:media.frames"))
+    ]));
+    assert!(!ok(&[
+        e("1.4.0", &["a"], None, None),
+        e("1.6.0", &["a", "b"], None, Some("call:log")),
+        e("1.6.0", &["a", "b", "c"], None, Some("call:log"))
+    ]));
+    // Two entries appended on one branch: the first's feature is held to the table too, not
+    // only the newest's.
+    assert!(!ok(&[
+        e("1.4.0", &["a"], None, None),
+        e("1.6.0", &["a", "b"], None, Some("call:media.frames")),
+        e("1.6.0", &["a", "b", "c"], None, Some("call:log"))
+    ]));
+    // Host APIs never decrease, and the last is at most the host's.
+    assert!(!ok(&[
+        e("1.6.0", &["a"], None, None),
+        e("1.5.0", &["a", "b"], None, Some("call:log"))
+    ]));
+    assert!(!ok(&[
+        e("1.4.0", &["a"], None, None),
+        e("1.7.0", &["a", "b"], None, Some("call:log"))
+    ]));
+    // A name dropped: only with a changelog line in 1.x, or at a higher major.
+    assert!(!ok(&[
+        e("1.4.0", &["a", "b"], None, None),
+        e("1.6.0", &["a"], None, Some("call:log"))
+    ]));
+    assert!(ok(&[
+        e("1.4.0", &["a", "b"], None, None),
+        e("1.6.0", &["a"], Some("b moved"), Some("call:log"))
+    ]));
+    // A landed 1.x entry naming a feature a later 2.0 removes stays valid: only entries at the
+    // host's major are held to the current table.
+    let table2: BTreeSet<String> = ["call:log"].map(String::from).into();
     assert!(
         check_history(
-            &[e("1.4.0", &["a"], None), e("1.5.0", &["a", "b"], None)],
-            host
+            &[
+                e("1.4.0", &["a"], None, None),
+                e("1.6.0", &["a", "b"], None, Some("model:asset.update")),
+                e("2.0.0", &["a"], Some("b went"), None),
+            ],
+            (2, 0, 0),
+            &table2
         )
         .is_ok()
     );
     assert!(
         check_history(
-            &[e("1.4.0", &["a"], None), e("1.4.0", &["a", "b"], None)],
-            host
-        )
-        .is_err()
-    );
-    assert!(
-        check_history(
-            &[e("1.4.0", &["a"], None), e("1.7.0", &["a", "b"], None)],
-            host
-        )
-        .is_err()
-    );
-    // A name dropped: only with a changelog line in 1.x, or at a higher major.
-    assert!(
-        check_history(
-            &[e("1.4.0", &["a", "b"], None), e("1.5.0", &["a"], None)],
-            host
+            &[
+                e("1.4.0", &["a"], None, None),
+                e("2.0.0", &["a"], None, None),
+                e("2.0.0", &["a", "b"], None, Some("model:asset.update")),
+            ],
+            (2, 0, 0),
+            &table2
         )
         .is_err()
     );
     assert!(
         check_history(
             &[
-                e("1.4.0", &["a", "b"], None),
-                e("1.5.0", &["a"], Some("b moved"))
+                e("1.4.0", &["a", "b"], None, None),
+                e("2.0.0", &["a"], None, None)
             ],
-            host
-        )
-        .is_ok()
-    );
-    assert!(
-        check_history(
-            &[e("1.4.0", &["a", "b"], None), e("2.0.0", &["a"], None)],
-            (2, 0, 0)
+            (2, 0, 0),
+            &table
         )
         .is_ok()
     );

@@ -146,6 +146,7 @@ fn salvage_marks_missing_branch_rows() {
         .branch
         .id;
     e.flush(&mut a);
+    let a1 = tg(&a, "a1");
     for c in ["c1", "c2"] {
         let base = a.head(&id);
         a.commit(fin_core::Tx {
@@ -156,7 +157,7 @@ fn salvage_marks_missing_branch_rows() {
             schema_version: fin_core::SCHEMA_VERSION,
             args_hash: None,
             via: None,
-            ops: vec![insert(0, "a1")],
+            ops: vec![insert(0, &a1)],
         })
         .unwrap();
         e.flush(&mut a);

@@ -1,0 +1,8 @@
+{"_method":"command/exec","id":90,"result":{"exitCode":0,"stdout":"{\"started\":true,\"a\":\"ok\",\"b\":\"EROFS\",\"c\":\"ok\"}\n","stderr":""}}
+{"method":"command/exec/outputDelta","params":{"processId":"p-1","stream":"stdout","deltaBase64":"eA==","capReached":false}}
+{"method":"item/autoApprovalReview/started","params":{"threadId":"01a1d879-9522-7233-8cfb-c561a1b84de0","turnId":"01a1d879-9522-7233-8cfb-c561a1b84de1","reviewId":"rev-1","targetItemId":"call_1","startedAtMs":1795107300000,"action":{"type":"command","command":"git push","cwd":"/work/session/workspace","source":"shell"},"review":{"status":"inProgress","riskLevel":null,"userAuthorization":null,"rationale":null}}}
+{"method":"item/autoApprovalReview/completed","params":{"threadId":"01a1d879-9522-7233-8cfb-c561a1b84de0","turnId":"01a1d879-9522-7233-8cfb-c561a1b84de1","reviewId":"rev-1","targetItemId":"call_1","startedAtMs":1795107300000,"completedAtMs":1795107301000,"decisionSource":"agent","action":{"type":"command","command":"git push","cwd":"/work/session/workspace","source":"shell"},"review":{"status":"denied","riskLevel":"high","userAuthorization":"low","rationale":"pushes to a remote the user did not name"}}}
+{"method":"autoApprovalReview/strictReviewRequired","params":{"threadId":"01a1d879-9522-7233-8cfb-c561a1b84de0","turnId":"01a1d879-9522-7233-8cfb-c561a1b84de1","startedAtMs":1795107300000}}
+{"method":"guardianWarning","params":{"threadId":"01a1d879-9522-7233-8cfb-c561a1b84de0","message":"Automatic approval review is unavailable; falling back."}}
+{"method":"windowsSandbox/setupCompleted","params":{"mode":"unelevated","success":true,"error":null}}
+{"method":"windows/worldWritableWarning","params":{"samplePaths":["C:\\Users\\Public"],"extraCount":0,"failedScan":false}}

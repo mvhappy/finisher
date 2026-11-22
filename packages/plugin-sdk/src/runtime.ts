@@ -1,5 +1,6 @@
-// The job loop of a plugin process (plan 8B Decisions 2, 7, 21): `hello` (`v` 1, this SDK's
-// minor, family `plugin`, no `envelope` hash), then one job at a time. A `plugin.command` v1
+// The job loop of a plugin process (plan 8B Decisions 2, 7, 21): `hello` (`v` 1, `minor` 0,
+// family `plugin`, `plugin: {protocol: "1.0"}`, no `envelope` hash; arch D46), then one job at
+// a time. The handles' roots are read from the environment once, before `hello` (`roots.ts`). A `plugin.command` v1
 // job's params are a `CommandRun` and its `extra` the `PluginContext`; the handler's
 // `{tx}`/`{data}` becomes the `CommandOut` result. A plugin with `hooks` also announces
 // `plugin.hook` v1 (7F Decision 20): its params are a `HookRun`, the handler named by
@@ -17,10 +18,11 @@
 // `PLUGIN_PROTOCOL {reason: badResult}`, one over the line cap `{reason: tooLarge, bytes}`; an
 // error line that does not fit (or serialise) is sent again with its message cut to 1 KiB and
 // no details, and failing that as a fixed `PLUGIN_PROTOCOL {reason: tooLarge, bytes}`.
-import type { CommandOut, CommandRun, HookReply, HookRequest, HookRun, HostMethod, JobError, Op, PluginContext, Start, WorkerMsg } from "@finisher/core-types";
-import { EXIT_HOST_GONE, Envelope, type EnvelopeIo, type Incoming, LineTooLong, SDK_MINOR } from "./envelope.ts";
+import type { CommandOut, CommandRun, HookReply, HookRequest, HookRun, HostMethod, JobError, Op, PluginContext, PluginStart, WorkerMsg } from "@finisher/core-types";
+import { EXIT_HOST_GONE, Envelope, type EnvelopeIo, type Incoming, LineTooLong } from "./envelope.ts";
 import { cancelledError, codes, fromJobError, type PluginError, protocolError, toPluginError } from "./errors.ts";
 import { Host } from "./host.ts";
+import { JobFiles, PLUGIN_PROTOCOL, PLUGIN_WIRE_MINOR, PLUGIN_WIRE_V, readRoots } from "./roots.ts";
 
 /** The job kind of a command run and its version (`fin_plugin_api::protocol::COMMAND_KIND`). */
 export const COMMAND_KIND = "plugin.command";
@@ -108,9 +110,13 @@ interface Pending {
   readonly reject: (e: PluginError) => void;
 }
 
-/** Runs `def` over `io` (the process's stdio unless a test passes its own); `argv` decides `--warm`. */
-export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyArray<string>): void {
+/**
+ * Runs `def` over `io` (the process's stdio unless a test passes its own); `argv` decides
+ * `--warm`; `env` holds the handles' roots (`FIN_PLUGIN_ROOT_*`, read once here).
+ */
+export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyArray<string>, env: Readonly<Record<string, string | undefined>> = process.env): void {
   const warm = argv.at(-1) === "--warm";
+  const roots = readRoots(env);
   const commands = def.commands ?? {};
   const hooks = def.hooks ?? {};
   const kinds = [{ kind: COMMAND_KIND, version: COMMAND_KIND_VERSION }];
@@ -120,8 +126,8 @@ export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyA
   let job: Running | undefined;
   let alive: ReturnType<typeof setInterval> | undefined;
 
-  const env = new Envelope(io, onMessage, () => stop(EXIT_HOST_GONE));
-  env.send({ t: "hello", v: 1, minor: SDK_MINOR, role: "worker", family: "plugin", kinds, warm, pid: process.pid });
+  const envelope = new Envelope(io, onMessage, () => stop(EXIT_HOST_GONE));
+  envelope.send({ t: "hello", v: PLUGIN_WIRE_V, minor: PLUGIN_WIRE_MINOR, role: "worker", family: "plugin", kinds, warm, pid: process.pid, plugin: { protocol: PLUGIN_PROTOCOL } });
   setAlive(ALIVE_MS);
 
   function setAlive(ms: number): void {
@@ -133,7 +139,7 @@ export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyA
   function stop(code: number): void {
     if (alive !== undefined) clearInterval(alive);
     if (job !== undefined) end(job);
-    env.close(code);
+    envelope.close(code);
   }
 
   function end(j: Running): void {
@@ -150,7 +156,7 @@ export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyA
   /** Sends `msg`; what stops it (`LineTooLong`, JSON's TypeError on a BigInt or a cycle) is returned, never thrown. */
   function trySend(msg: WorkerMsg): { readonly failure: unknown } | undefined {
     try {
-      env.send(msg);
+      envelope.send(msg);
       return undefined;
     } catch (failure) {
       return { failure };
@@ -206,14 +212,14 @@ export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyA
     else trySend({ t: "ready" });
   }
 
-  async function serve(j: Running, start: Start): Promise<void> {
+  async function serve(j: Running, start: PluginStart): Promise<void> {
     const sj = start.job;
     const isHook = kinds.length > 1 && sj.kind === HOOK_KIND && sj.kindVersion === HOOK_KIND_VERSION;
     if (!isHook && (sj.kind !== COMMAND_KIND || sj.kindVersion !== COMMAND_KIND_VERSION)) {
       const serves = kinds.map((k) => `${k.kind} v${k.version}`).join(" and ");
       throw protocolError(`this plugin serves ${serves} only`, { reason: "kind", kind: sj.kind, version: sj.kindVersion });
     }
-    if (isHook) return serveHook(j, sj.params as HookRun | null, sj.extra);
+    if (isHook) return serveHook(j, sj.params as HookRun | null, sj.extra, start);
     const run = sj.params as CommandRun;
     if (typeof run !== "object" || run === null || typeof run.command !== "string" || typeof run.rev !== "number") {
       throw protocolError("a command job's params are not a command run", { reason: "params" });
@@ -221,11 +227,11 @@ export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyA
     const ctx = contextOf(sj.extra);
     const handler = Object.hasOwn(commands, run.command) ? commands[run.command] : undefined;
     if (handler === undefined) throw protocolError(`this plugin has no command ${JSON.stringify(run.command)}`, { reason: "unknownCommand", command: run.command });
-    const host = new Host(ctx, run, j.abort.signal, (m, p) => call(j, m, p));
+    const host = new Host(ctx, run, j.abort.signal, (m, p) => call(j, m, p), new JobFiles(roots, ctx.handles, start.files));
     return void finish(j, { value: toCommandOut(await handler(run.args, host)) });
   }
 
-  async function serveHook(j: Running, run: HookRun | null, extra: unknown): Promise<void> {
+  async function serveHook(j: Running, run: HookRun | null, extra: unknown, start: PluginStart): Promise<void> {
     const req = typeof run === "object" && run !== null ? run.request : undefined;
     if (run === null || typeof req !== "object" || req === null || typeof run.handler !== "string" || typeof req.event !== "string" || typeof req.v !== "number") {
       throw protocolError("a hook job's params are not a hook run", { reason: "params" });
@@ -233,11 +239,11 @@ export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyA
     const ctx = contextOf(extra);
     const handler = Object.hasOwn(hooks, run.handler) ? hooks[run.handler] : undefined;
     if (handler === undefined) throw protocolError(`this plugin has no hook handler ${JSON.stringify(run.handler)}`, { reason: "unknownHook", handler: run.handler });
-    const host = new Host(ctx, undefined, j.abort.signal, (m, p) => call(j, m, p));
+    const host = new Host(ctx, undefined, j.abort.signal, (m, p) => call(j, m, p), new JobFiles(roots, ctx.handles, start.files));
     return void finish(j, { value: toHookOut(await handler(req, host)) });
   }
 
-  function onStart(start: Start): void {
+  function onStart(start: PluginStart): void {
     if (job !== undefined) {
       sendError(start.job.id, protocolError("a job started while another runs", { reason: "busy" }).toJobError());
       return;
@@ -281,7 +287,7 @@ export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyA
       }
       case "shutdown":
         return stop(0);
-      // `attach` is for helpers; an unknown type is a newer host's, dropped (Decision 21).
+      // An unknown type is a newer host's, dropped (Decision 21).
       default:
         return;
     }

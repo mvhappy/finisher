@@ -17,7 +17,9 @@ import type { FinError } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit, Fiber, Stream } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { type CodexLaunch, SHELL_DYNAMIC_TOOL } from "../src/agent/codex/launch.ts";
+import { type CodexLaunch, type CodexMode, codexLaunch } from "../src/agent/codex/launch.ts";
+import { finServerKind, proofPolicy, proofVerdict, readProof, runProof } from "../src/agent/codex/probe-proof.ts";
+import type { FinServerKind } from "../src/agent/codex/probe-types.ts";
 import {
   codexProbeCachePath,
   codexProbeFlagsHash,
@@ -34,8 +36,9 @@ import {
 } from "../src/agent/codex/probe.ts";
 import { resolveCliHome } from "../src/agent/cli-home.ts";
 import { agentRoots, checkAgentRoots, codexHomeSpellings, checkConfig, checkInitialize, checkInstance, checkRequirements, checkThread, effectiveServiceTier, expectedConfig, recheckSkills } from "../src/agent/codex/probe-check.ts";
-import { ALLOWED_METHODS, type CodexRpc, codexRpc, type ServerNotification } from "../src/agent/codex/rpc.ts";
+import { ALLOWED_METHODS, type CodexRpc, codexRpc, PROBE_METHODS, type ServerNotification } from "../src/agent/codex/rpc.ts";
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
+import { resolveSandboxExecPath } from "../src/sandbox/exec.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
 import { FAKE_CODEX, installFakeCodex } from "./support/fake-codex.ts";
 
@@ -120,7 +123,9 @@ async function failure(e: Effect.Effect<unknown, FinError> | Promise<unknown>): 
 }
 const verdictOf = (e: FinError | null) => (e === null ? null : { code: e.code, ...(e.details as Record<string, unknown>) });
 
-const probeDeps = (binary: string, over: { os?: NodeJS.Platform; timeoutMs?: number } = {}) => ({ sandbox: sandboxDeps(), binary, timeoutMs: 15_000, ...over });
+const probeDeps = (binary: string, over: { os?: NodeJS.Platform; timeoutMs?: number; mode?: CodexMode; finServer?: FinServerKind } = {}) => ({ sandbox: sandboxDeps(), binary, timeoutMs: 15_000, mode: "auto" as CodexMode, ...over });
+/** The cache key of a probe of this build in `mode` (the test host runs `direct`: a socket). */
+const keyOf = (mode: CodexMode = "auto", finServer: FinServerKind = WIN ? "pipe" : "socket"): ProbeKey => ({ version: PIN, flagsHash: codexProbeFlagsHash(OS, mode), os: OS, finServer });
 
 // ---- a minimal instance harness (Task 10's session does this for real) ----
 
@@ -182,10 +187,10 @@ function without(l: CodexLaunch, drop: { config?: string; disable?: string }): C
 }
 
 /** Facts from one fake instance with the probe's own launch (`mutate` may change the plan's argv). */
-async function factsOf(binary: string, mutate: (l: CodexLaunch) => CodexLaunch = (l) => l, plant: (box: SessionSandbox) => void = () => 0): Promise<{ facts: InstanceFacts; plan: CodexLaunch }> {
+async function factsOf(binary: string, mutate: (l: CodexLaunch) => CodexLaunch = (l) => l, plant: (box: SessionSandbox) => void = () => 0, mode: CodexMode = "auto"): Promise<{ facts: InstanceFacts; plan: CodexLaunch }> {
   return withBox(sandboxDeps(), async (box) => {
     plant(box);
-    const plan = probeLaunch(box, OS, binary);
+    const plan = probeLaunch(box, OS, mode, binary);
     const i = await spawnInstance(box, mutate(plan));
     try {
       return { facts: await collectFacts(i, plan), plan };
@@ -212,7 +217,7 @@ describe("the probe", () => {
   withFake("probe_is_free", async () => {
     const { binary, observed: obs } = install();
     const r = await run(probeCodex(probeDeps(binary)));
-    expect(r).toMatchObject({ version: PIN, sandbox: "read-only", approval: "on-request" });
+    expect(r).toMatchObject({ version: PIN, codexSandbox: WIN ? "notProbed" : "ok" });
     expect(r.initPending).toBeUndefined();
     expect(r.models.length).toBeGreaterThan(0);
     expect(r.models.filter((m) => m.isDefault)).toHaveLength(1);
@@ -226,11 +231,13 @@ describe("the probe", () => {
       "configRequirements/read",
       "skills/list",
       "hooks/list",
+      // Task 9S item 4: the sandbox proof, free and unsigned (none on Windows, Q-W).
+      ...(WIN ? [] : ["command/exec"]),
       "account/read",
       ...methods(p!).filter((m) => m === "model/list"),
       "thread/start",
     ]);
-    expect(methods(p!).every((m) => m === "initialized" || ALLOWED_METHODS.has(m as never))).toBe(true);
+    expect(methods(p!).every((m) => m === "initialized" || ALLOWED_METHODS.has(m as never) || PROBE_METHODS.has(m as never))).toBe(true);
     expect(methods(p!).some((m) => m.startsWith("turn/") || /login|logout|oauth/i.test(m))).toBe(false);
     const init = p!.received[0]!.params!;
     expect(init.clientInfo).toMatchObject({ name: "finisher" });
@@ -240,7 +247,9 @@ describe("the probe", () => {
     expect(p!.received.find((x) => x.method === "skills/list")!.params).toMatchObject({ forceReload: true });
     const start = p!.received.find((x) => x.method === "thread/start")!.params!;
     expect(start.ephemeral).toBe(true);
-    expect(start).toMatchObject({ sandbox: "read-only", approvalPolicy: "on-request", approvalsReviewer: "user", serviceName: "finisher", dynamicTools: [SHELL_DYNAMIC_TOOL] });
+    // AM-8's auto mode, and no dynamic tool (D2b).
+    expect(start).toMatchObject({ sandbox: "workspace-write", approvalPolicy: "on-request", approvalsReviewer: "auto_review", serviceName: "finisher" });
+    expect(start).not.toHaveProperty("dynamicTools");
     expect(start.model).toBe(r.models.find((m) => m.isDefault)!.id);
     // The probe alone keeps `--strict-config` (its throwaway home turns a misspelt Finisher key into a failure).
     expect(p!.argv.filter((a) => a === "--strict-config")).toHaveLength(1);
@@ -263,7 +272,7 @@ describe("the probe", () => {
     // Directly: the probe launch adds no variable but NO_COLOR, and the Codex home is the box's
     // own throwaway one with no auth.json in it.
     await withBox(sandboxDeps(), async (box) => {
-      const l = probeLaunch(box, OS, binary);
+      const l = probeLaunch(box, OS, "auto", binary);
       expect(Object.keys(l.env)).toEqual(["NO_COLOR"]);
       expect(box.env.CODEX_HOME).toBeUndefined();
       expect(homeOf(box)).toMatch(/[\\/]agents[\\/]host-[0-9A-Z]{26}[\\/]tmp[\\/]home[\\/]\.codex$/);
@@ -274,7 +283,7 @@ describe("the probe", () => {
   withFake("probe_signed_in_by_other_means_defers", async () => {
     const { binary, observed: obs } = install({ signedInElsewhere: true });
     const r = await run(probeCodex(probeDeps(binary)));
-    expect(r).toEqual({ version: PIN, sandbox: "read-only", approval: "on-request", models: [], initPending: true });
+    expect(r).toEqual({ version: PIN, mode: "auto", finServer: WIN ? "pipe" : "socket", codexSandbox: WIN ? "notProbed" : "ok", models: [], initPending: true });
     const [p] = observed(obs);
     // Nothing after account/read: no model list, no thread, no turn.
     expect(methods(p!).at(-1)).toBe("account/read");
@@ -284,11 +293,11 @@ describe("the probe", () => {
     // The first real instance completes it (its own check passes). Its models are the signed-in
     // account's (Decision 10: per account, Task 9's cache), so the probe keeps its own.
     const { facts, plan } = await factsOf(binary);
-    const key: ProbeKey = { version: PIN, flagsHash: codexProbeFlagsHash(OS), os: OS };
+    const key = keyOf();
     const done = await run(completeProbe(data(), key, facts, plan));
     expect(done.initPending).toBeUndefined();
     expect(done.models).toEqual([]);
-    expect((await readCodexProbeCache(data()))[0]!.result).toEqual({ version: PIN, sandbox: "read-only", approval: "on-request", models: [] });
+    expect((await readCodexProbeCache(data()))[0]!.result).toEqual({ version: PIN, mode: "auto", finServer: WIN ? "pipe" : "socket", codexSandbox: WIN ? "notProbed" : "ok", models: [] });
     // A failing instance does not complete it.
     rmSync(codexProbeCachePath(data()));
     await run(probeCodex(probeDeps(binary)));
@@ -305,16 +314,27 @@ describe("the probe", () => {
     expect(observed(obs)).toHaveLength(1);
     // The entry is keyed by the hash of the launch actually probed.
     const path = codexProbeCachePath(data());
-    expect((await readCodexProbeCache(data())).map((e) => e.flagsHash)).toEqual([codexProbeFlagsHash(OS)]);
+    expect((await readCodexProbeCache(data())).map((e) => e.flagsHash)).toEqual([codexProbeFlagsHash(OS, "auto")]);
+    // Per mode (the flags hash covers the guardian's rows and the reviewer) and per FIN_SERVER kind.
+    expect(codexProbeFlagsHash(OS, "manual")).not.toBe(codexProbeFlagsHash(OS, "auto"));
+    await run(probeCodex(probeDeps(binary, { mode: "manual" })));
+    expect(observed(obs)).toHaveLength(2);
+    if (!WIN) {
+      await run(probeCodex(probeDeps(binary, { finServer: "tcp" })));
+      expect(observed(obs)).toHaveLength(3);
+    }
+    rmSync(path);
+    await run(probeCodex(probeDeps(binary)));
+    const base = observed(obs).length;
     // An entry for other flags is not this build's.
     const other = JSON.parse(readFileSync(path, "utf8")) as { entries: { flagsHash: string }[] };
     other.entries[0]!.flagsHash = "0000000000000000";
     writeFileSync(path, JSON.stringify(other));
     await run(probeCodex(probeDeps(binary)));
-    expect(observed(obs)).toHaveLength(2);
+    expect(observed(obs)).toHaveLength(base + 1);
     if (!WIN) {
       await run(probeCodex(probeDeps(binary, { os: OS === "darwin" ? "linux" : "darwin" })));
-      expect(observed(obs)).toHaveLength(3);
+      expect(observed(obs)).toHaveLength(base + 2);
     }
     // Another pinned version's entry is not this one's.
     const file = JSON.parse(readFileSync(path, "utf8")) as { entries: { version: string; flagsHash: string; os: string }[] };
@@ -334,10 +354,11 @@ describe("the probe", () => {
     expect(await readCodexProbeCache(data())).toEqual([]);
   });
 
-  withFake("flags_hash_covers_flags_not_session", async () => {
-    const { binary } = install();
+  // Launch planning only puts the binary in argv[0]: these need no fake (#406).
+  test("flags_hash_covers_flags_not_session", async () => {
+    const binary = join(tmp, "codex");
     await withBox(sandboxDeps(), async (box) => {
-      const l = probeLaunch(box, OS, binary);
+      const l = probeLaunch(box, OS, "auto", binary);
       const h = flagsHashOf(l);
       // Per-session values do not change it.
       expect(flagsHashOf({ ...l, argv: ["/other/codex", ...l.argv.slice(1)], startParams: { ...l.startParams, cwd: "/elsewhere", model: "m", developerInstructions: "x" } })).toBe(h);
@@ -346,25 +367,27 @@ describe("the probe", () => {
       argv[set] = 'shell_environment_policy.set={A="b"}';
       expect(flagsHashOf({ ...l, argv })).toBe(h);
       // A flag, the sandbox or the tools do.
-      expect(flagsHashOf(without(l, { disable: "shell_tool" }))).not.toBe(h);
+      expect(flagsHashOf(without(l, { disable: "multi_agent" }))).not.toBe(h);
       expect(flagsHashOf({ ...l, argv: [...l.argv, "--disable", "x"] })).not.toBe(h);
       expect(flagsHashOf({ ...l, startParams: { ...l.startParams, sandbox: "danger-full-access" } })).not.toBe(h);
-      expect(flagsHashOf({ ...l, startParams: { ...l.startParams, dynamicTools: [] } })).not.toBe(h);
+      expect(flagsHashOf({ ...l, startParams: { ...l.startParams, approvalsReviewer: "user" } })).not.toBe(h);
     });
-    // The build's hash is the hash of the launch the probe runs.
-    await withBox(sandboxDeps(), async (box) => expect(flagsHashOf(probeLaunch(box, OS, binary))).toBe(codexProbeFlagsHash(OS)));
+    // The build's hash is the hash of the launch the probe runs, per mode.
+    for (const mode of ["auto", "manual"] as const) {
+      await withBox(sandboxDeps(), async (box) => expect(flagsHashOf(probeLaunch(box, OS, mode, binary))).toBe(codexProbeFlagsHash(OS, mode)));
+    }
     // The build's hash is stable and per OS-independent flags.
-    expect(codexProbeFlagsHash("linux")).toBe(codexProbeFlagsHash("linux"));
-    expect(codexProbeFlagsHash("linux")).toMatch(/^[0-9a-f]{16}$/);
-    expect(codexProbeFlagsHash("win32")).toMatch(/^[0-9a-f]{16}$/);
+    expect(codexProbeFlagsHash("linux", "auto")).toBe(codexProbeFlagsHash("linux", "auto"));
+    expect(codexProbeFlagsHash("linux", "auto")).toMatch(/^[0-9a-f]{16}$/);
+    expect(codexProbeFlagsHash("win32", "manual")).toMatch(/^[0-9a-f]{16}$/);
   });
 
   test("host_launch_cwd_must_be_the_hosts_own_workspace", async () => {
-    const { binary } = install();
+    const binary = join(tmp, "codex");
     await withBox(sandboxDeps(), async (box) => {
       const other = join(box.workspace, "..", "host-00000000000000000000000000");
-      expect(() => probeLaunch({ env: box.env, workspace: other }, OS, binary)).toThrow(/working directory is not its own workspace|session environment is wrong/);
-      expect(() => probeLaunch({ env: box.env, workspace: `${box.workspace}/` }, OS, binary)).toThrow(/working directory is not its own workspace|session environment is wrong/);
+      expect(() => probeLaunch({ env: box.env, workspace: other }, OS, "auto", binary)).toThrow(/working directory is not its own workspace|session environment is wrong/);
+      expect(() => probeLaunch({ env: box.env, workspace: `${box.workspace}/` }, OS, "auto", binary)).toThrow(/working directory is not its own workspace|session environment is wrong/);
     });
   });
 
@@ -376,10 +399,116 @@ describe("the probe", () => {
     expect(await readCodexProbeCache(data())).toEqual([]);
   });
 
-  withFake("no_dynamic_tools_refused", async () => {
-    const { binary } = install({ refuseDynamicTools: true });
-    expect(await failure(probeCodex(probeDeps(binary)))).toMatchObject({ code: "PROVIDER_VERSION", missing: "dynamicTools" });
-    expect(await readCodexProbeCache(data())).toEqual([]);
+  withFake("no_dynamic_tools_needed", async () => {
+    // A pin that refuses dynamic tools is no longer a refusal: Finisher declares none (D2b).
+    const { binary, observed: obs } = install({ refuseDynamicTools: true });
+    expect((await run(probeCodex(probeDeps(binary)))).initPending).toBeUndefined();
+    expect(observed(obs)[0]!.received.find((x) => x.method === "thread/start")!.params).not.toHaveProperty("dynamicTools");
+  });
+});
+
+// ---- the sandbox proof (Task 9S item 4) ----
+
+describe("the sandbox proof", () => {
+  test("proof_verdicts", () => {
+    const run1 = (o: Record<string, string>) => readProof({ stdout: `noise\n${JSON.stringify({ started: true, ...o })}\n` });
+    // auto: (a) ok, (b) refused, (c) reached.
+    expect(proofVerdict("auto", run1({ a: "ok", b: "EACCES", c: "ok" }), true)).toBe("ok");
+    expect(proofVerdict("auto", run1({ a: "ok", b: "EACCES", c: "ok" }), false)).toBe("blocksFin");
+    expect(proofVerdict("auto", run1({ a: "ok", b: "EACCES", c: "ECONNREFUSED" }), false)).toBe("blocksFin");
+    // A write outside that succeeds, or the workspace write auto mode allows that fails: not confined.
+    expect(proofVerdict("auto", run1({ a: "ok", b: "ok", c: "ok" }), true)).toBe("unavailable");
+    expect(proofVerdict("auto", run1({ a: "EROFS", b: "EROFS", c: "ok" }), true)).toBe("unavailable");
+    // manual: (a) refused, (b) refused, (c) reached.
+    expect(proofVerdict("manual", run1({ a: "EROFS", b: "EROFS", c: "ok" }), true)).toBe("ok");
+    expect(proofVerdict("manual", run1({ a: "ok", b: "EROFS", c: "ok" }), true)).toBe("unavailable");
+    expect(proofVerdict("manual", run1({ a: "EROFS", b: "EROFS", c: "EPERM" }), false)).toBe("blocksFin");
+    // No line: the sandbox did not start.
+    expect(proofVerdict("auto", readProof({ stdout: "" }), true)).toBe("unavailable");
+    expect(proofVerdict("manual", readProof({ stdout: "bwrap: setting up uid map: Permission denied\n" }), false)).toBe("unavailable");
+    // The policies the proof runs under are the sessions' (AM-8): network off in both.
+    expect(proofPolicy("auto")).toEqual({ type: "workspaceWrite", networkAccess: false });
+    // No extra writable root, ever (review B1).
+    expect(JSON.stringify([proofPolicy("auto"), proofPolicy("manual")])).not.toMatch(/writableRoots/);
+    expect(proofPolicy("manual")).toEqual({ type: "readOnly", networkAccess: false });
+    // The kind of `FIN_SERVER` a session will have (`launcherServer`).
+    expect([finServerKind("direct", "linux"), finServerKind("launcher", "linux"), finServerKind("direct", "darwin"), finServerKind("launcher", "darwin"), finServerKind("direct", "win32"), finServerKind("launcher", "win32")]).toEqual([
+      "socket",
+      "tcp",
+      "socket",
+      "socket",
+      "pipe",
+      "pipe",
+    ]);
+  });
+
+  withFake("sandbox_proof_recorded", async () => {
+    // Per mode and per FIN_SERVER kind, as the fake's sandbox answers (§3.5 item 8).
+    const cases: [Record<string, unknown>, CodexMode, FinServerKind, Record<string, unknown>][] = [
+      [{}, "auto", "socket", { codexSandbox: "ok" }],
+      [{}, "manual", "socket", { codexSandbox: "ok" }],
+      [{ sandbox: "unavailable" }, "auto", "socket", { codexSandbox: "unavailable" }],
+      [{ sandbox: "unavailable" }, "manual", "socket", { codexSandbox: "unavailable" }],
+      // A socket only its folder's writable root would reach: AM-8's fallback, never that root (B1).
+      [{ sandbox: "blocksSocket" }, "auto", "socket", { codexSandbox: "blocksFin" }],
+      [{ sandbox: "blocksSocket" }, "manual", "socket", { codexSandbox: "blocksFin" }],
+      // Loopback TCP with the network off: blocked in both modes.
+      [{}, "auto", "tcp", { codexSandbox: "blocksFin" }],
+      [{}, "manual", "tcp", { codexSandbox: "blocksFin" }],
+    ];
+    for (const [script, mode, finServer, want] of WIN ? [] : cases) {
+      rmSync(codexProbeCachePath(data()), { force: true });
+      const { binary, observed: obs } = install(script);
+      const r = await run(probeCodex(probeDeps(binary, { mode, finServer })));
+      const label = `${JSON.stringify(script)} ${mode} ${finServer}`;
+      // The probe records what it was taken for (review S4).
+      expect(r, label).toMatchObject({ ...want, mode, finServer });
+      // Recorded per key, the thread started as the result's launch says (AM-8).
+      expect((await readCodexProbeCache(data())).find((e) => e.finServer === finServer && e.flagsHash === codexProbeFlagsHash(OS, mode))?.result, label).toMatchObject(want);
+      const p = observed(obs).at(-1)!;
+      const execs = p.received.filter((x) => x.method === "command/exec");
+      // One run, the session's own policy: never a writable root beyond the workspace's (B1).
+      expect(execs.length, label).toBe(1);
+      expect(execs[0]!.params!.sandboxPolicy, label).toEqual(proofPolicy(mode));
+      expect(JSON.stringify(execs[0]!.params!.sandboxPolicy), label).not.toMatch(/writableRoots/);
+      const start = p.received.find((x) => x.method === "thread/start")!.params!;
+      const fallback = want.codexSandbox !== "ok";
+      expect(start.sandbox, label).toBe(fallback ? "danger-full-access" : mode === "auto" ? "workspace-write" : "read-only");
+      expect(start.approvalPolicy, label).toBe(fallback || mode === "manual" ? "untrusted" : "on-request");
+      expect(start.approvalsReviewer, label).toBe(mode === "auto" ? "auto_review" : "user");
+    }
+  });
+
+  withFake("tcp_fin_server_blocked_takes_fallback", async () => {
+    // R5: with READY the session's FIN_SERVER is the agent listener's loopback TCP, which
+    // `networkAccess: false` blocks; no narrower Codex setting exists, so AM-8's fallback.
+    if (WIN) return;
+    const { binary } = install();
+    const r = await run(probeCodex(probeDeps(binary, { finServer: "tcp" })));
+    expect(r.codexSandbox).toBe("blocksFin");
+    await withBox(sandboxDeps(), async (box) => {
+      const l = probeLaunch(box, OS, "auto", binary, r);
+      expect(l.startParams).toMatchObject({ sandbox: "danger-full-access", approvalPolicy: "untrusted", approvalsReviewer: "auto_review" });
+      expect(l.argv.some((a) => a.startsWith("sandbox_workspace_write."))).toBe(false);
+    });
+  });
+
+  test("windows_no_sandbox_proof_or_fallback", async () => {
+    // Q-W: on Windows (`FIN_SERVER` is the pipe) the proof sends nothing and records `notProbed`;
+    // the launch keeps AM-8's per-mode parameters.
+    const sent: string[] = [];
+    const rpc = { request: (m: string) => (sent.push(m), Effect.die("never")) } as unknown as Pick<CodexRpc, "request">;
+    for (const mode of ["auto", "manual"] as const) {
+      expect(await runProof({ rpc, mode, kind: "pipe", workspace: tmp, hostDir: tmp, node: process.execPath }, run)).toEqual({ codexSandbox: "notProbed" });
+    }
+    expect(sent).toEqual([]);
+  });
+
+  test("windows_app_server_runs_direct", async () => {
+    // Q-W: no Finisher AppContainer around the Codex app server on Windows (the whole session
+    // `direct`, owner question O10), so its commands meet Codex's own Windows sandbox alone.
+    expect((await resolveCliHome("codex", "win32", { USERPROFILE: "C:\\Users\\u" }, async (p) => p))!.unconfinable).toBe("O10");
+    expect(finServerKind("direct", "win32")).toBe("pipe");
   });
 });
 
@@ -416,7 +545,7 @@ describe("config/read", () => {
       expect(verdictOf(checkConfig(gone, plan)), `${key} absent`).toMatchObject({ missing: `config.${key}` });
     }
     // Each disabled feature of Decision 6: on, then off but not by Finisher's flags.
-    expect(plan.disabledFeatures.length).toBeGreaterThan(30);
+    expect(plan.disabledFeatures.length).toBeGreaterThan(25);
     for (const f of plan.disabledFeatures) {
       const on = clone(facts.config) as Raw;
       (on.config.features as Record<string, unknown>)[f] = true;
@@ -483,7 +612,7 @@ describe("config/read", () => {
       [{ disable: "multi_agent" }, "feature:multi_agent"],
     ] as const) {
       const got = await withBox(deps, async (box) => {
-        const plan = probeLaunch(box, OS, binary);
+        const plan = probeLaunch(box, OS, "auto", binary);
         const i = await spawnInstance(box, without(plan, drop));
         try {
           return await failure(probeInstance(i.rpc, plan, i.codexHome));
@@ -498,11 +627,11 @@ describe("config/read", () => {
   withFake("user_config_applies", async () => {
     // The user's own `config.toml` (settings, a forced login method, a feature Finisher leaves to
     // them on, one Finisher turns off on), `AGENTS.md`, skills and hooks: the instance passes,
-    // and Finisher's `--disable` still wins over the user's `shell_tool = true`.
+    // and Finisher's `--disable` still wins over the user's `multi_agent = true`.
     const { binary } = install();
     const { facts, plan } = await factsOf(binary, undefined, (box) => {
       const h = homeOf(box);
-      writeFileSync(join(h, "config.toml"), 'hide_agent_reasoning = true\nforced_login_method = "chatgpt"\n\n[features]\nhooks = true\nshell_tool = true\n');
+      writeFileSync(join(h, "config.toml"), 'hide_agent_reasoning = true\nforced_login_method = "chatgpt"\n\n[features]\nhooks = true\nmulti_agent = true\nshell_snapshot = false\n');
       writeFileSync(join(h, "AGENTS.md"), "the user's own instructions\n");
       writeFileSync(join(h, "hooks.json"), HOOKS);
       mkdirSync(join(h, "skills", "y"), { recursive: true });
@@ -511,7 +640,10 @@ describe("config/read", () => {
     expect(checkInstance(facts, plan)).toBeNull();
     const user = (facts.config as { layers: { name: { type: string }; config: Record<string, unknown> }[] }).layers.find((l) => l.name.type === "user")!;
     expect(user.config).toMatchObject({ hide_agent_reasoning: true, forced_login_method: "chatgpt" });
-    expect((facts.config as { config: { features: Record<string, unknown> } }).config.features.shell_tool).toBe(false);
+    const features = (facts.config as { config: { features: Record<string, unknown> } }).config.features;
+    expect(features.multi_agent).toBe(false);
+    // A `role` row the role keeps on is the user's to switch (Task 9S, AM-9): their snapshot off holds.
+    expect(features.shell_snapshot).toBe(false);
     expect(facts.skills.data.flatMap((e) => e.skills).map((k) => k.name)).toContain("y");
     expect(facts.hooks.data.flatMap((e) => e.hooks)).toHaveLength(1);
     expect(facts.thread.instructionSources).toEqual([join(facts.codexHome as string, "AGENTS.md")]);
@@ -527,7 +659,7 @@ describe("requirements, lists, thread", () => {
     expect(req(null)).toBeNull();
     expect(req(undefined)).toBeNull();
     // Restrictions that still admit Finisher's settings.
-    expect(req({ allowedApprovalPolicies: ["on-request", "never"], allowedSandboxModes: ["read-only"], allowedWebSearchModes: ["disabled"], featureRequirements: { hooks: false, steer: true } })).toBeNull();
+    expect(req({ allowedApprovalPolicies: ["on-request", "never"], allowedSandboxModes: ["workspace-write", "read-only"], allowedWebSearchModes: ["disabled"], featureRequirements: { hooks: false, steer: true } })).toBeNull();
     expect(req({ checkForUpdateOnStartup: false, allowLoginShell: null })).toBeNull();
     // The sign-in store and managed hooks are the user's (or their admin's) affair now; a
     // feature Finisher leaves to the user may be required on.
@@ -538,9 +670,10 @@ describe("requirements, lists, thread", () => {
     // Each that turns an approval off, a feature on, or adds what Finisher did not name.
     for (const [r, item] of [
       [{ allowedApprovalPolicies: ["never"] }, "allowedApprovalPolicies"],
-      [{ allowedSandboxModes: ["workspace-write"] }, "allowedSandboxModes"],
+      [{ allowedSandboxModes: ["read-only"] }, "allowedSandboxModes"],
+      [{ allowedSandboxModes: ["danger-full-access"] }, "allowedSandboxModes"],
       [{ allowedWebSearchModes: ["live"] }, "allowedWebSearchModes"],
-      [{ featureRequirements: { shell_tool: true } }, "featureRequirements"],
+      [{ featureRequirements: { code_mode_host: true } }, "featureRequirements"],
       [{ featureRequirements: { multi_agent: true } }, "featureRequirements"],
       [{ featureRequirements: { brand_new: true } }, "featureRequirements"],
       [{ checkForUpdateOnStartup: true }, "checkForUpdateOnStartup"],
@@ -560,7 +693,7 @@ describe("requirements, lists, thread", () => {
     const skill = await withBox(sandboxDeps(), async (box) => {
       mkdirSync(join(box.workspace, ".agents", "skills", "x"), { recursive: true });
       writeFileSync(join(box.workspace, ".agents", "skills", "x", "SKILL.md"), SKILL);
-      const plan = probeLaunch(box, OS, binary);
+      const plan = probeLaunch(box, OS, "auto", binary);
       const i = await spawnInstance(box, plan);
       try {
         return await failure(probeInstance(i.rpc, plan, i.codexHome));
@@ -626,20 +759,80 @@ describe("requirements, lists, thread", () => {
     expect(verdictOf(checkAgentRoots(skillAt("skills/s/SKILL.md"), none, roots))).toMatchObject({ missing: "isolation", item: "agentLayer" });
   });
 
+  withFake("guardian_off_by_user_in_auto_refused", async () => {
+    // AM-10: in auto mode the guardian's rows must be on; the user's `config.toml` turning
+    // `guardian_approval` off is refused with the fix (manual mode), never run unreviewed.
+    const { binary } = install();
+    const { facts, plan } = await factsOf(binary, undefined, (box) => writeFileSync(join(homeOf(box), "config.toml"), "[features]\nguardian_approval = false\n"));
+    const e = checkInstance(facts, plan);
+    expect(verdictOf(e)).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: "feature:guardian_approval" });
+    expect(e?.fix).toMatch(/agents\.codex\.guardian to false/);
+    // In manual mode the same row is Finisher's own `--disable`: the user's `false` agrees.
+    const m = await factsOf(binary, undefined, (box) => writeFileSync(join(homeOf(box), "config.toml"), "[features]\nguardian_approval = false\n"), "manual");
+    expect(checkConfig(m.facts.config, m.plan)).toBeNull();
+  });
+
   withFake("thread_answer_matches_plan", async () => {
     // `instructionSources` is no longer checked: the user's `~/.codex/AGENTS.md` loads (O1 keeps
-    // the project's out through `project_doc_max_bytes=0`).
+    // the project's out through `project_doc_max_bytes=0`). Per mode (AM-8).
     const { binary } = install();
-    const { facts, plan } = await factsOf(binary);
-    const t = (over: Record<string, unknown>) => verdictOf(checkThread({ ...facts.thread, ...over } as InstanceFacts["thread"], plan));
-    expect(t({})).toBeNull();
-    expect(t({ instructionSources: ["/home/u/.codex/AGENTS.md"] })).toBeNull();
-    expect(t({ instructionSources: undefined })).toBeNull();
-    expect(t({ approvalPolicy: "never" })).toMatchObject({ missing: "approvalPolicy" });
-    expect(t({ approvalsReviewer: "auto_review" })).toMatchObject({ missing: "approvalsReviewer" });
-    expect(t({ sandbox: { type: "readOnly", networkAccess: true } })).toMatchObject({ missing: "sandbox" });
-    expect(t({ sandbox: { type: "dangerFullAccess" } })).toMatchObject({ missing: "sandbox" });
-    expect(t({ cwd: "/elsewhere" })).toMatchObject({ missing: "cwd" });
+    for (const mode of ["auto", "manual"] as const) {
+      const { facts, plan } = await factsOf(binary, undefined, undefined, mode);
+      const t = (over: Record<string, unknown>) => verdictOf(checkThread({ ...facts.thread, ...over } as InstanceFacts["thread"], plan));
+      expect(facts.thread.approvalsReviewer, mode).toBe(mode === "auto" ? "auto_review" : "user");
+      expect(t({}), mode).toBeNull();
+      expect(t({ instructionSources: ["/home/u/.codex/AGENTS.md"] })).toBeNull();
+      expect(t({ instructionSources: undefined })).toBeNull();
+      expect(t({ approvalPolicy: "never" })).toMatchObject({ missing: "approvalPolicy" });
+      expect(t({ approvalPolicy: mode === "auto" ? "untrusted" : "on-request" })).toMatchObject({ missing: "approvalPolicy" });
+      expect(t({ sandbox: { type: "readOnly", networkAccess: true } })).toMatchObject({ missing: "sandbox" });
+      expect(t({ sandbox: { type: "dangerFullAccess" } })).toMatchObject({ missing: "sandbox" });
+      expect(t({ sandbox: { type: "workspaceWrite", networkAccess: true, writableRoots: [] } })).toMatchObject({ missing: "sandbox" });
+      expect(t({ sandbox: mode === "auto" ? { type: "readOnly", networkAccess: false } : { type: "workspaceWrite", networkAccess: false, writableRoots: [] } })).toMatchObject({ missing: "sandbox" });
+      expect(t({ cwd: "/elsewhere" })).toMatchObject({ missing: "cwd" });
+      // Review B1: a writable root beyond the workspace (`fin`'s socket folder) is refused.
+      if (mode === "auto") {
+        expect(t({ sandbox: { type: "workspaceWrite", networkAccess: false, writableRoots: [plan.startParams.cwd!] } })).toBeNull();
+        expect(t({ sandbox: { type: "workspaceWrite", networkAccess: false, writableRoots: [join(data(), "run")] } })).toMatchObject({ missing: "sandbox" });
+      }
+    }
+  });
+
+  withFake("reviewer_mismatch_refused", async () => {
+    // AM-11 (Q3(a), owner, 2026-11-18): a thread whose reviewer is not the requested one is
+    // refused, never silently downgraded or upgraded; the fix names the setting.
+    for (const [mode, forced] of [["auto", "user"], ["manual", "auto_review"]] as const) {
+      rmSync(codexProbeCachePath(data()), { force: true });
+      const { binary } = install({ forceReviewer: forced });
+      const e = await failure(probeCodex(probeDeps(binary, { mode })));
+      expect(e, mode).toMatchObject({ code: "PROVIDER_VERSION", harness: "codex", missing: "isolation", item: "approvalsReviewer" });
+      expect(await readCodexProbeCache(data())).toEqual([]);
+    }
+    // The fix names the setting for a guardian that is not available.
+    const { facts, plan } = await factsOf(install().binary);
+    expect(checkThread({ ...facts.thread, approvalsReviewer: "user" }, plan)?.fix).toMatch(/agents\.codex\.guardian to false/);
+  });
+
+  withFake("auto_review_requirement_on_manual_refused", async () => {
+    // §3.1: a managed `autoReview` requirement is admitted when it agrees with the session's
+    // reviewer, refused when it would force the guardian onto a manual session.
+    const binary = install().binary;
+    const auto = (await factsOf(binary)).plan;
+    const manual = (await factsOf(binary, undefined, undefined, "manual")).plan;
+    const req = (plan: CodexLaunch, autoReview: unknown) => verdictOf(checkRequirements({ requirements: { autoReview } }, plan));
+    expect(req(auto, { requiredOnModels: ["gpt-6.1-sol"], ignoreRules: ["r"] })).toBeNull();
+    expect(req(auto, { requiredOnModels: null })).toBeNull();
+    expect(req(manual, { requiredOnModels: ["gpt-6.1-sol"] })).toMatchObject({ code: "PROVIDER_VERSION", missing: "managedConfig", item: "autoReview" });
+    expect(req(manual, { requiredOnModels: [], ignoreRules: ["r"] })).toBeNull();
+    expect(req(manual, { requiredOnModels: null })).toBeNull();
+    for (const bad of ["on", { requiredOnModels: "all" }, { somethingNew: true }]) expect(req(auto, bad), JSON.stringify(bad)).toMatchObject({ item: "autoReview" });
+    // A managed feature requirement may switch on a row this session keeps on, never one it turns off.
+    const feat = (plan: CodexLaunch, f: string) => verdictOf(checkRequirements({ requirements: { featureRequirements: { [f]: true } } }, plan));
+    expect(feat(auto, "guardian_approval")).toBeNull();
+    expect(feat(manual, "guardian_approval")).toMatchObject({ item: "featureRequirements" });
+    expect(feat(auto, "shell_tool")).toBeNull();
+    // A role without commands keeps Codex's shell off: a requirement switching it on conflicts.
+    expect(feat({ ...auto, tools: { ...auto.tools, commands: false } }, "shell_tool")).toMatchObject({ item: "featureRequirements" });
   });
 
   withFake("unsupported_model_provider_refused", async () => {
@@ -670,7 +863,7 @@ describe("the instance gate", () => {
   async function gated(binary: string, mutate: (l: CodexLaunch) => CodexLaunch, plant: (box: SessionSandbox) => void) {
     return withBox(sandboxDeps(), async (box) => {
       plant(box);
-      const plan = probeLaunch(box, OS, binary);
+      const plan = probeLaunch(box, OS, "auto", binary);
       const i = await spawnInstance(box, mutate(plan));
       const gate = instanceGate<ServerNotification>(plan);
       const runtime: ServerNotification[] = [];
@@ -705,16 +898,16 @@ describe("the instance gate", () => {
 
   withFake("instance_check_stops_instance", async () => {
     const { binary } = install();
-    // config/read shows Codex's own shell on (its --disable dropped).
+    // config/read shows native subagents on (their --disable dropped).
     const bad = await gated(
       binary,
-      (l) => without(l, { disable: "shell_tool" }),
+      (l) => without(l, { disable: "multi_agent" }),
       () => 0,
     );
     expect(bad.step.kind).toBe("refuse");
     if (bad.step.kind !== "refuse") throw new Error("unreachable");
     expect(bad.step.kill).toBe(true);
-    expect({ code: bad.step.error.code, ...(bad.step.error.details as object) }).toMatchObject({ code: "PROVIDER_VERSION", harness: "codex", missing: "isolation", item: "feature:shell_tool" });
+    expect({ code: bad.step.error.code, ...(bad.step.error.details as object) }).toMatchObject({ code: "PROVIDER_VERSION", harness: "codex", missing: "isolation", item: "feature:multi_agent" });
     // Events came (remoteControl/status/changed, thread/started), none reached the runtime.
     expect(bad.heldAtCheck).toBeGreaterThan(0);
     expect(bad.runtime).toEqual([]);
@@ -739,7 +932,7 @@ describe("the instance gate, mid-instance", () => {
     const ev = (n: ServerNotification): InstanceItem<ServerNotification> => ({ kind: "event", event: n });
     const changed = ev({ method: "unknown", name: "skills/changed", params: {} });
     const outcome = await withBox(sandboxDeps(), async (box) => {
-      const plan = probeLaunch(box, OS, binary);
+      const plan = probeLaunch(box, OS, "auto", binary);
       const i = await spawnInstance(box, plan);
       try {
         const facts = await collectFacts(i, plan);
@@ -797,20 +990,32 @@ describe("the instance gate, mid-instance", () => {
     }
   });
 
-  withFake("fallback_sandbox_refused_until_exec_verified", async () => {
-    // Decision 7's fallback (danger-full-access + granular) is refused: unified_exec is not
-    // provably off unsigned (TODO(7E Task 0 Step 3)).
+  withFake("fallback_only_where_the_proof_recorded_it", async () => {
+    // §3.1: `checkSandboxPlan` admits each mode's parameters (AM-8), and the fallback
+    // (`danger-full-access` + `untrusted`) only where the probe recorded that Codex's sandbox is
+    // unavailable or blocks `fin` (the plan carries the proof).
     const { binary } = install();
     const { facts, plan } = await factsOf(binary);
-    const granular = { granular: { sandbox_approval: true, rules: true, mcp_elicitations: false, request_permissions: false, skill_approval: false } };
-    const fallback: CodexLaunch = { ...plan, startParams: { ...plan.startParams, sandbox: "danger-full-access", approvalPolicy: granular } };
-    const thread = { ...facts.thread, sandbox: { type: "dangerFullAccess" }, approvalPolicy: granular } as InstanceFacts["thread"];
-    expect(verdictOf(checkInstance({ ...facts, thread }, fallback))).toMatchObject({ code: "PROVIDER_VERSION", missing: "patchApproval", reason: "unverifiedExec" });
-    expect(verdictOf(checkThread(thread, fallback))).toMatchObject({ missing: "patchApproval" });
-    // Read-only with a granular policy, or full access with on-request, neither.
-    expect(verdictOf(checkThread(facts.thread, { startParams: { ...plan.startParams, approvalPolicy: granular } }))).toMatchObject({ missing: "patchApproval" });
-    expect(verdictOf(checkThread(facts.thread, { startParams: { ...plan.startParams, sandbox: "danger-full-access" } }))).toMatchObject({ missing: "patchApproval" });
     expect(checkThread(facts.thread, plan)).toBeNull();
+    const dfa = { ...facts.thread, sandbox: { type: "dangerFullAccess" }, approvalPolicy: "untrusted" } as InstanceFacts["thread"];
+    const forged: CodexLaunch = { ...plan, startParams: { ...plan.startParams, sandbox: "danger-full-access", approvalPolicy: "untrusted" } };
+    expect(verdictOf(checkThread(dfa, forged))).toMatchObject({ code: "PROVIDER_VERSION", missing: "sandboxPlan", reason: "unprovenFallback" });
+    expect(verdictOf(checkInstance({ ...facts, thread: dfa }, forged))).toMatchObject({ missing: "sandboxPlan" });
+    for (const codexSandbox of ["unavailable", "blocksFin"] as const) {
+      await withBox(sandboxDeps(), async (box) => {
+        const l = probeLaunch(box, OS, "auto", binary, { codexSandbox });
+        expect(l.codexSandbox).toBe(codexSandbox);
+        expect(checkThread({ ...dfa, cwd: l.startParams.cwd! }, l), codexSandbox).toBeNull();
+      });
+    }
+    // Nothing else is admitted: on-request with full access lets every patch through unasked;
+    // `never` asks nobody; a mode's sandbox with the other mode's policy.
+    const bad = (p: Record<string, unknown>) => verdictOf(checkThread(facts.thread, { ...plan, startParams: { ...plan.startParams, ...p } } as CodexLaunch));
+    expect(bad({ sandbox: "danger-full-access", approvalPolicy: "on-request" })).toMatchObject({ missing: "sandboxPlan" });
+    expect(bad({ approvalPolicy: "never" })).toMatchObject({ missing: "sandboxPlan" });
+    expect(bad({ approvalPolicy: "untrusted" })).toMatchObject({ missing: "sandboxPlan" });
+    expect(bad({ sandbox: "read-only" })).toMatchObject({ missing: "sandboxPlan" });
+    expect(bad({ approvalsReviewer: "user" })).toMatchObject({ missing: "sandboxPlan" });
   });
 });
 
@@ -819,7 +1024,7 @@ describe("review fixes", () => {
     // Every `-c` key the launch passes is one the check reads (the `set` table on its own).
     const { binary } = install();
     await withBox(sandboxDeps(), async (box) => {
-      const plan = probeLaunch(box, OS, binary);
+      const plan = probeLaunch(box, OS, "auto", binary);
       const keys = plan.argv.flatMap((a, i) => (plan.argv[i - 1] === "-c" ? [a.slice(0, a.indexOf("="))] : [])).filter((k) => k !== "shell_environment_policy.set");
       // Decision 4 as amended: five keys besides the table (`--strict-config` is the probe's own).
       expect(keys).toEqual(["check_for_update_on_startup", "project_doc_max_bytes", "web_search", "shell_environment_policy.inherit", "agents.enabled"]);
@@ -857,7 +1062,7 @@ describe("review fixes", () => {
     // `recheckSkills` (`skills/list {forceReload}`) before a turn sees it.
     const { binary, observed: obs } = install();
     const got = await withBox(sandboxDeps(), async (box) => {
-      const plan = probeLaunch(box, OS, binary);
+      const plan = probeLaunch(box, OS, "auto", binary);
       const i = await spawnInstance(box, plan);
       try {
         const facts = await collectFacts(i, plan);
@@ -887,7 +1092,7 @@ describe("review fixes", () => {
     const binary = join(dir, "codex");
     writeFileSync(binary, "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
     const t0 = Date.now();
-    expect(await failure(probeCodex({ sandbox: sandboxDeps(), binary, timeoutMs: 500 }))).toMatchObject({ code: "PROVIDER_VERSION", missing: "answer", timeoutMs: 500 });
+    expect(await failure(probeCodex({ sandbox: sandboxDeps(), binary, timeoutMs: 500, mode: "auto" }))).toMatchObject({ code: "PROVIDER_VERSION", missing: "answer", timeoutMs: 500 });
     expect(Date.now() - t0).toBeLessThan(10_000);
     expect(await readCodexProbeCache(data())).toEqual([]);
   });
@@ -902,11 +1107,85 @@ describe("the pinned binary", () => {
     async () => {
       // Unsigned: a throwaway host home, no auth.json, the parent environment PATH and LANG only.
       expect(existsSync(REAL), `the pinned binary at ${REAL} (pnpm codex:pin)`).toBe(true);
-      const r = await run(probeCodex({ sandbox: sandboxDeps(), binary: REAL, timeoutMs: 60_000 }));
-      expect(r).toMatchObject({ version: PIN, sandbox: "read-only", approval: "on-request" });
-      expect(r.initPending).toBeUndefined();
-      expect(r.models.length).toBeGreaterThan(0);
+      // Both modes, with this host's FIN_SERVER kind (the test host runs `direct`: a socket).
+      // The host fact (review S3): Codex finds bubblewrap on the app server's PATH (`/usr/bin:/bin`
+      // here) or beside its binary, where Finisher never ships it; with none the proof is
+      // `unavailable`. With one, `ok` only when the run itself printed a refused outside write.
+      const bwrap = ["/usr/bin/bwrap", "/bin/bwrap"].some((p) => existsSync(p));
+      for (const mode of ["auto", "manual"] as const) {
+        const r = await run(probeCodex({ sandbox: sandboxDeps(), binary: REAL, timeoutMs: 60_000, mode }));
+        expect(r.version).toBe(PIN);
+        expect(r).toMatchObject({ mode, finServer: WIN ? "pipe" : "socket" });
+        if (WIN) expect(r.codexSandbox).toBe("notProbed");
+        else if (!bwrap) expect(r.codexSandbox, `no bwrap on this host: ${mode}`).toBe("unavailable");
+        else expect(["ok", "unavailable", "blocksFin"]).toContain(r.codexSandbox);
+        expect(r.initPending).toBeUndefined();
+        expect(r.models.length).toBeGreaterThan(0);
+        const log = process.env.FIN_CODEX_PROOF_LOG;
+        if (log !== undefined && log !== "") writeFileSync(`${log}.${mode}.json`, JSON.stringify(r));
+        if (WIN) continue;
+        // The proof's own run on the real binary, recorded: its verdict follows what it printed.
+        const runs: string[] = [];
+        const verdict = await withBox(sandboxDeps(), async (box) => {
+          const plan = probeLaunch(box, OS, mode, REAL);
+          const child = await run(box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: [REAL, process.execPath] }));
+          child.stderr.resume();
+          const rpc = codexRpc({ stdin: child.stdin, stdout: child.stdout }, { probe: true });
+          try {
+            await run(rpc.request("initialize", { clientInfo: { name: "finisher", version: "test" }, capabilities: { experimentalApi: true } }));
+            await run(rpc.notify("initialized"));
+            const recording = { request: (m: never, p: never) => rpc.request(m, p).pipe(Effect.tap((x) => Effect.sync(() => runs.push((x as { stdout: string }).stdout)))) } as Pick<CodexRpc, "request">;
+            return await runProof({ rpc: recording, mode, kind: "socket", workspace: box.workspace, hostDir: join(box.env.TMPDIR!, ".."), node: process.execPath }, run);
+          } finally {
+            rpc.end();
+            child.kill("SIGKILL");
+          }
+        });
+        expect(verdict.codexSandbox, mode).toBe(r.codexSandbox);
+        expect(runs.length, mode).toBe(1);
+        const printed = readProof({ stdout: runs[0]! });
+        if (!bwrap) expect(printed.started, `exit 101 without bwrap: ${mode}`).toBe(false);
+        if (verdict.codexSandbox === "ok") {
+          expect(printed.b, mode).not.toBe("ok");
+          expect(printed.a === "ok", mode).toBe(mode === "auto");
+        }
+      }
     },
     120_000,
+  );
+
+  // Gitea #259 (AM-8, R1): under Finisher's launcher (the agent profile enforced, Linux) the
+  // Codex app server runs under the agent profile's unchanged filter, which refuses `unshare`
+  // (bubblewrap's user namespace): Codex's own sandbox cannot start there, the proof records it,
+  // and the session takes AM-8's fallback, its commands confined by Finisher's sandbox and every
+  // one asked of the guardian or a person. No filter variant is built (decided in Task 9S).
+  test.skipIf(!existsSync(REAL) && !REQUIRE_FAKE)(
+    "real_binary_under_the_launcher_takes_the_fallback",
+    async () => {
+      const m = sandboxStatus().agent;
+      if (OS !== "linux" || m.kind !== "enforced" || !existsSync(resolveSandboxExecPath())) {
+        expect(process.env.FIN_REQUIRE_LANDLOCK === "1" && OS === "linux", `FIN_REQUIRE_LANDLOCK=1 but the agent profile is ${JSON.stringify(m)}`).toBe(false);
+        return;
+      }
+      const { status: _s, ...launched } = { ...sandboxDeps(), agentListener: async () => "tcp:127.0.0.1:1" };
+      // The filter refuses a new user namespace to anything the launcher starts.
+      await withBox(launched, async (box) => {
+        expect(box.mode).toBe("launcher");
+        const child = await run(box.spawn(["/bin/sh", "-c", "unshare -U true 2>/dev/null; echo unshare=$?"], { cwd: box.workspace, stdio: "pipe" }));
+        let out = "";
+        child.stdout.on("data", (b: Buffer) => (out += b.toString()));
+        await child.exited;
+        expect(out.trim()).toMatch(/^unshare=[1-9]\d*$/);
+      });
+      for (const mode of ["auto", "manual"] as const) {
+        const r = await run(probeCodex({ sandbox: launched, binary: REAL, timeoutMs: 60_000, mode }));
+        expect(["unavailable", "blocksFin"], mode).toContain(r.codexSandbox);
+        const log = process.env.FIN_CODEX_PROOF_LOG;
+        if (log !== undefined && log !== "") writeFileSync(`${log}.launcher.${mode}.json`, JSON.stringify({ codexSandbox: r.codexSandbox }));
+      }
+      // Probed per FIN_SERVER kind: under the Linux launcher that is the agent listener's TCP.
+      expect((await readCodexProbeCache(data())).map((e) => e.finServer)).toEqual(["tcp", "tcp"]);
+    },
+    180_000,
   );
 });

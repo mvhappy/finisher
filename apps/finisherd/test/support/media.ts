@@ -5,6 +5,7 @@ import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, sta
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { blake3Hex, Engine } from "@finisher/fin-node";
+import { Tag } from "./tagged-ids.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 
@@ -64,11 +65,15 @@ const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ t
 export interface LookProject {
   readonly engine: Engine;
   readonly dir: string;
-  /** The asset files: `a1` is the clip (present), `a2` is missing. */
+  /** The asset files: asset `a1` is the clip (present), `a2` is missing. */
   readonly media: string;
   readonly missing: string;
   /** `a1`'s fingerprint: `fp-a1` for a clip inside `dir` (stored relative) or no file, else the clip's own. */
   readonly fingerprint: string;
+  /** The minted ids (`a1_<tag>`, spec 4 §4.9.1): `a1`, `a2` the assets, `c1`, `c2` their clips. */
+  readonly ids: { readonly a1: string; readonly a2: string; readonly c1: string; readonly c2: string };
+  /** The project's device tag, for spelling other ids it mints. */
+  readonly tag: Tag;
 }
 
 /**
@@ -87,7 +92,9 @@ export async function lookProject(serverData: string, dir: string, media: string
   const fingerprint = !inside && existsSync(media) ? fastFingerprint(media) : "fp-a1";
   const asset = (id: string, path: string) => ({ op: "asset.add", id, path, duration: "2/5", video, fingerprint: id === "$a1" ? fingerprint : `fp-${id.slice(1)}` });
   const clip = (id: string, a: string, at: string) => ({ op: "clip.insert", id, track: "t1", at, asset: a, sourceIn: "0", duration: "2/5" });
-  await engine.commit(tx("t1", 0, [asset("$a1", stored), asset("$a2", missing), clip("$c1", "a1", "0"), clip("$c2", "a2", "2/5")]));
+  const committed = await engine.commit(tx("t1", 0, [asset("$a1", stored), asset("$a2", missing), clip("$c1", "$a1", "0"), clip("$c2", "$a2", "2/5")]));
+  const b = (JSON.parse(committed) as { bindings: Record<string, string> }).bindings;
+  const ids = { a1: b.$a1!, a2: b.$a2!, c1: b.$c1!, c2: b.$c2! };
   writeFileSync(join(dir, ".keep"), "");
-  return { engine, dir, media, missing, fingerprint };
+  return { engine, dir, media, missing, fingerprint, ids, tag: Tag.of(ids.a1) };
 }

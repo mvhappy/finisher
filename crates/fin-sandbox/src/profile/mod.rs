@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 pub use agent::{PROJECT_STATE, agent, agent_deny_read};
 pub use hook::hook;
-pub use plugin::plugin;
+pub use plugin::{dev_package_check, plugin};
 pub use worker::worker;
 
 /// The builders for a named OS, so the macOS goldens (plan 7C Task 8) are checked on every OS.

@@ -14,7 +14,7 @@ use fin_core::Project;
 use serde::de::DeserializeOwned;
 
 use crate::checks::score_state;
-use crate::checks_inputs::{HistoryInput, Inputs, LayoutsInput, SetupInput};
+use crate::checks_inputs::{HistoryInput, Inputs, LayoutsInput, ReplaysInput, SetupInput};
 use crate::process::{RunRecord, process, status};
 use crate::task::{CheckResult, EvalTask, ResultStatus, Score};
 use crate::words::{Reference, WordTable};
@@ -29,6 +29,7 @@ pub struct ScoreFiles {
     pub words: Option<PathBuf>,
     pub layouts: Option<PathBuf>,
     pub history: Option<PathBuf>,
+    pub replays: Option<PathBuf>,
     pub record: PathBuf,
     pub reference: Option<PathBuf>,
 }
@@ -103,6 +104,7 @@ pub fn score_files(files: &ScoreFiles) -> Result<Score, ScoreError> {
     let words: Option<WordTable> = json_opt(&files.words)?;
     let layouts: Option<LayoutsInput> = json_opt(&files.layouts)?;
     let history: Option<HistoryInput> = json_opt(&files.history)?;
+    let replays: Option<ReplaysInput> = json_opt(&files.replays)?;
     let reference: Option<Reference> = json_opt(&files.reference)?;
     let inputs = Inputs {
         snapshot: &snapshot,
@@ -110,6 +112,7 @@ pub fn score_files(files: &ScoreFiles) -> Result<Score, ScoreError> {
         words: words.as_deref(),
         layouts: layouts.as_ref(),
         history: history.as_ref(),
+        replays: replays.as_ref(),
     };
     let state = score_state(&task, &inputs, reference.as_ref())
         .map_err(|e| ScoreError::Task(e.to_string()))?;

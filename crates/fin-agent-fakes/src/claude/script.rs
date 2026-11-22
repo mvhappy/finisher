@@ -30,7 +30,45 @@ pub struct Script {
     pub initialize_silent: bool,
     /// The `still_queued` list of the `interrupt` answer (2.1.321 answered `[]`).
     pub interrupt_still_queued: Vec<Value>,
+    /// Whether auto mode is available to this sign-in (`runner/auto.rs`, §2.2 item 8).
+    pub auto_mode: AutoMode,
+    /// What `sandbox status` finds on this host for `sandbox.enabled` (`runner/auto.rs`).
+    pub bash_sandbox: SandboxHost,
     pub steps: Vec<Step>,
+}
+
+/// Auto mode for this sign-in, plan, model and settings (2.1.321 `nI()`, offset 296764786).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AutoMode {
+    /// `--permission-mode auto` holds: `system/init` says `auto`.
+    #[default]
+    Available,
+    /// Not available at start: `system/init` says `default`.
+    Unavailable,
+    /// The circuit breaker (offset 296216175): the init after turn `n` says `default`.
+    CircuitBreakAfterTurn(u32),
+}
+
+/// The Bash sandbox's dependencies on this host, as `sandbox status` reports them (2.1.322).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SandboxHost {
+    /// It starts when `sandbox.enabled`.
+    #[default]
+    Works,
+    /// `unavailableReason`: dependencies are missing (what 2.1.322 reported on the Linux VM).
+    MissingDeps,
+}
+
+/// What 2.1.321's auto-mode classifier answers for one call (§2.2 item 5).
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Classifier {
+    Allow,
+    Block,
+    Ask,
+    Unavailable,
 }
 
 /// A resumed transcript's `tool_use` blocks that never got a `tool_result`.
@@ -165,6 +203,21 @@ pub struct Ask {
     /// asked, and once allowed called with `tools/call`; its answer is the call's result.
     #[serde(default)]
     pub mcp: bool,
+    /// Auto mode: the classifier's verdict for a call no shortcut decides (required there).
+    pub classifier: Option<Classifier>,
+    /// An escalation's `decision_reason_type` (default `classifier`; `safetyCheck`, `rule`, ...).
+    pub reason_type: Option<String>,
+    /// The classifier's `decision_reason` (a block's or an escalation's).
+    pub reason: Option<String>,
+    /// The classifier is slow: `system/permission_check_status` `checking`, then `done`.
+    pub slow_ms: Option<u64>,
+    /// A user `PermissionRequest` hook answers first: the call runs while its `can_use_tool`
+    /// waits, then the prompt is withdrawn (`control_cancel_request`).
+    #[serde(default)]
+    pub hook_answers_first: bool,
+    /// A call that needs no prompt runs at once after its `tool_use` line (else after 100 ms).
+    #[serde(default)]
+    pub commit_before_result_ack: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy, Deserialize)]

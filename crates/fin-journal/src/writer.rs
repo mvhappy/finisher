@@ -84,7 +84,7 @@ pub(crate) struct Writer {
     pub windows: Windows,
     pub next_caps: u64,
     pub last_id: Ulid,
-    drops_since: u64,
+    pub(crate) drops_since: u64,
     last_drops: Option<Instant>,
     pub blobs: Blobs,
     /// The bytes of the blobs the active file references (per reference).

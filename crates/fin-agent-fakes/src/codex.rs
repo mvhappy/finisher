@@ -11,6 +11,7 @@ mod fixture;
 mod observed;
 mod params;
 mod patch_fs;
+mod policy;
 mod runner;
 mod script;
 mod threads;

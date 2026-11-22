@@ -6,8 +6,9 @@
 // - **The version**: `codex --version` must print `codex-cli <x.y.z>` within 10 s (anything else is
 //   `PROVIDER_PROTOCOL`) and equal the pin (`PROVIDER_VERSION {version, pinned}`).
 // - **Signed in**: a short app-server (`initialize`, `initialized`, `account/read`, then stdin
-//   closed) with the launch plan's session-independent `-c` flags and its `off` features'
-//   `--disable`s (`launch.ts` `DETECT_CONFIG`; no `--strict-config`: the user's `config.toml` may
+//   closed) with the launch plan's session-independent `-c` flags and the `--disable`s of a role
+//   without commands in manual mode (`launch.ts` `DETECT_CONFIG`, `DETECT_FEATURES`: Decision 6's
+//   `off` rows, Codex's shell, its snapshot and the guardian; no `--strict-config`: the user's `config.toml` may
 //   hold keys the pin does not know), only through `rpc.ts`, so only `ALLOWED_METHODS`;
 //   `account/read` never carries
 //   `refreshToken`. `chatgpt` is signed in (the plan type is shown; the e-mail only ever goes into
@@ -30,7 +31,7 @@ import type { Capabilities } from "../adapter.ts";
 import { accountChanged, accountKey, accountProblem, accountsOf, type AuthStatus } from "../cli/account.ts";
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../sandbox.ts";
 import { type CodexSettings, codexSettings } from "../settings.ts";
-import { appServerArgs, DETECT_CONFIG, disabledFeatures, pinnedFeatures } from "./launch.ts";
+import { appServerArgs, DETECT_CONFIG, DETECT_FEATURES, disabledFeatures, pinnedFeatures } from "./launch.ts";
 import { type PinDeps, codexBinary, defaultPinDeps } from "./pin.ts";
 import { codexRpc } from "./rpc.ts";
 import type { ResultOf } from "./rpc.ts";
@@ -262,7 +263,7 @@ function probe(deps: CodexDetectDeps, real: string, key: string | undefined, pin
         if (version === pinned && answer === undefined) {
           const readAt = Date.now();
           const read = yield* Effect.result(
-            sync(() => appServerArgs(DETECT_CONFIG, disabledFeatures(pinnedFeatures(pinned)))).pipe(
+            sync(() => appServerArgs(DETECT_CONFIG, disabledFeatures(pinnedFeatures(pinned), DETECT_FEATURES))).pipe(
               Effect.flatMap((argv) => spawn(box, argv, true)),
               Effect.flatMap((child) => Effect.tryPromise({ try: () => readAccount(child, ms), catch: (e) => e as FinError })),
               Effect.flatMap((r) => sync(() => accountAnswer(deps.sandbox.serverData, r.account))),

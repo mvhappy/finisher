@@ -573,12 +573,12 @@ impl Store {
             .collect()
     }
 
-    /// Where a job finds a model (the generated `ModelPath`).
+    /// What a job is told of a model (the generated `ModelPath`): no directory, its root is the
+    /// handle `model:<id>` (arch D46); [`Store::grants`] names the directory.
     pub fn paths(&self, spec: &ModelSpec) -> ModelPath {
         ModelPath {
             id: spec.id.clone(),
             sha256: spec.sha256.clone(),
-            dir: self.dir(&spec.sha256).to_string_lossy().into_owned(),
             files: spec.files.iter().map(|f| f.name.clone()).collect(),
         }
     }

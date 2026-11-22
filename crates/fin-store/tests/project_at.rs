@@ -3,10 +3,13 @@
 //! can no longer reconstruct (no snapshot and no inverses reach it, as after a fold) and a rev
 //! past the head are `REV_UNAVAILABLE {branch, rev}`, never `DB_ERROR`.
 
+mod integration_support;
+
 use std::path::PathBuf;
 
 use fin_core::{Op, Project, Rational, SCHEMA_VERSION, Tx, VideoInfo};
 use fin_store::{MAIN, Store};
+use integration_support::tg;
 use rusqlite::{Connection, params};
 use tempfile::TempDir;
 
@@ -54,7 +57,8 @@ fn asset() -> Op {
     .into()
 }
 
-fn insert(id: &str, at: i64) -> Op {
+/// A 1 s clip `id` of `asset` (the store-minted, tagged id) at `at`.
+fn insert(asset: &str, id: &str, at: i64) -> Op {
     fin_core::ItemInsert {
         id: id.into(),
         track: "t1".into(),
@@ -62,7 +66,7 @@ fn insert(id: &str, at: i64) -> Op {
         duration: secs(1),
         mode: fin_core::InsertMode::Overwrite,
         body: fin_core::ItemBody::Clip {
-            asset: "a1".into(),
+            asset: asset.into(),
             source_in: secs(0),
             speed: secs(1),
         },
@@ -74,13 +78,13 @@ fn insert(id: &str, at: i64) -> Op {
 fn store(e: &Env, n: u64) -> (Store, Vec<Project>) {
     let mut s = Store::create(&e.data, &e.dir, "Demo", secs(30), None).unwrap();
     let mut states = vec![s.snapshot(MAIN).unwrap().1];
-    s.commit(tx("m1", 0, vec![asset()])).unwrap();
+    let a1 = s.commit(tx("m1", 0, vec![asset()])).unwrap().bindings["$a"].clone();
     states.push(s.snapshot(MAIN).unwrap().1);
     for rev in 2..=n {
         s.commit(tx(
             &format!("m{rev}"),
             rev - 1,
-            vec![insert(&format!("$c{rev}"), rev as i64)],
+            vec![insert(&a1, &format!("$c{rev}"), rev as i64)],
         ))
         .unwrap();
         states.push(s.snapshot(MAIN).unwrap().1);
@@ -109,7 +113,8 @@ fn project_at_older_rev() {
     }
     // A commit after the rev read changes nothing at it.
     let (mut s, _) = (s, ());
-    s.commit(tx("late", 6, vec![insert("$late", 30)])).unwrap();
+    s.commit(tx("late", 6, vec![insert(&tg(&s, "a1"), "$late", 30)]))
+        .unwrap();
     assert_eq!(s.project_at(MAIN, 3).unwrap(), states[3]);
     assert_ne!(s.project_at(MAIN, 7).unwrap(), states[6]);
 }

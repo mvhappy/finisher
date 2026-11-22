@@ -14,10 +14,13 @@
 //! [`manifest`] (the job inputs), [`proxy`] (`media.proxy`, 6B-1), [`thumbs`] (`media.thumbs`, 6B-1), [`pcm`]
 //! (`media.pcm`, 6C), [`wave`] (`media.waveform`, 6C), [`listen`] (`media.listen`, 6C),
 //! [`svg_check`] (`media.svgCheck`, 6D), [`template_check`] (`media.templateCheck`, 6D),
-//! [`matte`] (`media.matteEncode`, 6D), [`render`] (`media.render`, 6E),
-//! [`preview_frames`] (`media.previewFrames`, 6F).
+//! [`matte`] (`media.matteEncode`, 6D), [`frames`] (`media.frames`, 6B-2), [`render`]
+//! (`media.render`, 6E), [`preview_frames`] (`media.previewFrames`, 6F), [`encoder_quality`]
+//! (`media.encoderQuality`, 6E Task 30).
 
 pub mod caps;
+pub mod encoder_quality;
+pub mod frames;
 pub mod listen;
 pub mod look;
 pub mod manifest;
@@ -35,6 +38,8 @@ pub mod thumbs;
 pub mod wave;
 
 pub use caps::*;
+pub use encoder_quality::*;
+pub use frames::*;
 pub use listen::*;
 pub use look::*;
 pub use manifest::*;

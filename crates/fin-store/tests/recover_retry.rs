@@ -3,11 +3,13 @@
 //! `IDEM_KEY_REUSED`. Setup as `tests/recover.rs`.
 
 mod integration_support;
+mod tagged_recover;
 
 use fin_core::{CommittedTx, Op, SCHEMA_VERSION, Tx};
 use fin_store::{BranchCreate, MAIN, RecoverReport, RecoverReq, RecoverSel, Store};
-use integration_support::diverge::*;
+use integration_support::diverge::Split;
 use integration_support::*;
+use tagged_recover::diverged;
 
 fn on(s: &mut Store, id: &str, branch: &str, ops: Vec<Op>) -> CommittedTx {
     let base = s.head(branch);
@@ -59,7 +61,8 @@ fn create_all(s: &mut Store, tx_id: &str) -> RecoverReport {
 fn recover_retry_answers_only_from_its_own_records() {
     let e = env();
     let Split { mut a, .. } = diverged(&e, |a| {
-        on(a, "x1", MAIN, vec![insert(0, "a1")]);
+        let a1 = tg(a, "a1");
+        on(a, "x1", MAIN, vec![insert(0, &a1)]);
     });
     branch(&mut a, "recovery-1", "ordinary", MAIN);
     let sel = Some(RecoverSel::Group("does-not-exist".into()));

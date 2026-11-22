@@ -132,6 +132,7 @@ pub static RPC_METHODS: NameTable = NameTable::new(
         "media.cache.status",
         "media.capabilities",
         "media.listen",
+        "media.frames",
         "media.look",
         "media.matte.encode",
         "media.pcm",
