@@ -5,14 +5,19 @@
 //! calls through [`Calls`], cancels, and records every call and every call that should not have
 //! been made.
 
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use fin_jobs::plugin_wire::{
+    PLUGIN_PROTOCOL, PLUGIN_PROTOCOL_MAJOR, PLUGIN_WIRE_V, PluginStart, parse_protocol,
+};
 use fin_jobs::{
     Dirs, Hello, HostMsg, JobError, KindVersion, Limits, Role, Start, StartJob, WorkerMsg,
 };
 use fin_plugin_api::protocol::{
     COMMAND_KIND, COMMAND_KIND_VERSION, CallLimits, CommandRun, HOOK_KIND, HOOK_KIND_VERSION,
-    HookRequest, HookRun, MAX_MESSAGE_BYTES, PluginContext, PluginDirs, PluginRefFull,
+    HandleAccess, HandleInfo, HandleKind, HookRequest, HookRun, MAX_MESSAGE_BYTES, PluginContext,
+    PluginRefFull,
 };
 use fin_plugin_api::schema_subset::CompiledArgs;
 use serde_json::{Value, json};
@@ -125,35 +130,49 @@ impl<'a> FakeHost<'a> {
                 version: m.version.clone(),
             },
             grants: m.permissions.clone(),
-            dirs: PluginDirs {
-                plugin: self.plugin.dir.display().to_string(),
-                data: self
-                    .dirs
-                    .data
-                    .as_ref()
-                    .map(|(d, _)| d.display().to_string()),
-                tmp: self.dirs.tmp.display().to_string(),
-                // Cold `in/`/`out/` come with the `analyzer` profile (8C Task 26).
-                input: None,
-                output: None,
-            },
+            // Handles, not paths (arch D46); cold `in`/`out` come with the `analyzer` profile
+            // (8C Task 26). The roots reach the process in its environment (plan Task 7 part B).
+            handles: self.handles(),
             locale: "en".into(),
             limits: CallLimits {
                 timeout_s,
                 message_bytes: MAX_MESSAGE_BYTES,
                 page_bytes: PAGE_BYTES as u32,
             },
-            onnx: None,
+            runtimes: Default::default(),
             features: crate::calls::announced_features(),
         }
+    }
+
+    /// The handles a job may use: `pkg` and `tmp`, and `data` with `fs pluginData`.
+    fn handles(&self) -> BTreeMap<String, HandleInfo> {
+        let dir = |access| HandleInfo {
+            kind: HandleKind::Dir,
+            access,
+        };
+        let mut h = BTreeMap::from([
+            ("pkg".to_owned(), dir(HandleAccess::Read)),
+            ("tmp".to_owned(), dir(HandleAccess::ReadWrite)),
+        ]);
+        if let Some((_, writable)) = &self.dirs.data {
+            let access = if *writable {
+                HandleAccess::ReadWrite
+            } else {
+                HandleAccess::Read
+            };
+            h.insert("data".to_owned(), dir(access));
+        }
+        h
     }
 
     pub fn spawn(&self, warm: bool) -> Result<PluginProcess, HarnessError> {
         PluginProcess::spawn(self.plugin, &self.dirs, warm)
     }
 
-    /// The process's `hello`, checked: protocol 1, a worker of the `plugin` family serving
-    /// `plugin.command` v1, warm exactly when started warm. `Err((code, message))` otherwise.
+    /// The process's `hello`, checked as the job host checks a `plugin` process (arch D46):
+    /// plugin protocol 1.x (`hello.plugin.protocol`; none is a pre-release plugin), envelope `v`
+    /// [`PLUGIN_WIRE_V`], a worker of the `plugin` family serving `plugin.command` v1, warm
+    /// exactly when started warm. `Err((code, message))` otherwise.
     pub fn hello(p: &mut PluginProcess) -> Result<Hello, (&'static str, String)> {
         let h = match p.recv(Instant::now() + HELLO_WAIT) {
             Some(Event::Msg(WorkerMsg::Hello(h))) => h,
@@ -173,7 +192,16 @@ impl<'a> FakeHost<'a> {
             Some(other) => return Err(("PLUGIN_PROTOCOL", format!("hello first, got {other:?}"))),
         };
         let kind = KindVersion::new(COMMAND_KIND, COMMAND_KIND_VERSION);
-        let problem = if h.v != fin_jobs::PROTOCOL {
+        let protocol = h.plugin.as_ref().map(|p| p.protocol.as_str());
+        let problem = if protocol
+            .and_then(parse_protocol)
+            .is_none_or(|(major, _)| major != PLUGIN_PROTOCOL_MAJOR)
+        {
+            Some(format!(
+                "the plugin speaks plugin protocol {}, the host {PLUGIN_PROTOCOL}",
+                protocol.unwrap_or("prerelease")
+            ))
+        } else if h.v != PLUGIN_WIRE_V {
             Some(format!("hello names protocol {}", h.v))
         } else if h.role != Role::Worker || h.family != "plugin" {
             Some(format!(
@@ -214,7 +242,9 @@ impl<'a> FakeHost<'a> {
         })
     }
 
-    fn start_msg(&self, id: &str, job: &Job<'_>) -> HostMsg {
+    /// The plugin-facing `start` of a job (the projection the job host applies to the
+    /// envelope's `start` for a `plugin` process: no directories, files by handle).
+    fn start_msg(&self, id: &str, job: &Job<'_>) -> PluginStart {
         let snapshot = self.calls.snapshot();
         let (kind, kind_version, params) = match &job.body {
             JobBody::Command { args, .. } => {
@@ -239,7 +269,7 @@ impl<'a> FakeHost<'a> {
             }
         };
         let timeout_s = u16::try_from(job.timeout.as_secs()).unwrap_or(u16::MAX);
-        HostMsg::Start(Start {
+        let start = Start {
             job: StartJob {
                 id: id.into(),
                 kind: kind.into(),
@@ -259,7 +289,8 @@ impl<'a> FakeHost<'a> {
                 tmp: self.dirs.tmp.clone(),
             },
             diagnostics: false,
-        })
+        };
+        PluginStart::project(&start).expect("a command or hook start has no files")
     }
 
     fn cancel(p: &mut PluginProcess, id: &str) {
@@ -345,7 +376,7 @@ impl<'a> FakeHost<'a> {
         }
         self.calls.start_job(job.command, job.phase);
         let msg = self.start_msg(&id, job);
-        match p.send(&msg) {
+        match p.send_start(&msg) {
             Sent::Ok => {
                 if let JobBody::Command { args, .. } = &job.body {
                     self.sent.push((job.command.into(), args.clone()));

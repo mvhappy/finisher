@@ -375,7 +375,8 @@ impl From<KillReason> for JobHostKillReason {
 }
 
 /// How a process ended, with the detail of `killed` (`kill`), `protocolError` and
-/// `spawnFailed` (`what`) and `protocolMismatch` (`expected`, `got`).
+/// `spawnFailed` (`what`), `protocolMismatch` (`expected`, `got`) and `pluginProtocol` (`host`,
+/// `plugin`: the plugin protocols the host and the plugin speak, `prerelease` for none).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(tag = "reason", rename_all = "camelCase")]
 pub enum JobHostExitReason {
@@ -388,6 +389,7 @@ pub enum JobHostExitReason {
     ResourceFault,
     ProtocolError { what: String },
     ProtocolMismatch { expected: String, got: String },
+    PluginProtocol { host: String, plugin: String },
     NoHello,
     SpawnFailed { what: String },
     Abandoned,
@@ -406,6 +408,9 @@ impl From<&ExitReason> for JobHostExitReason {
             ExitReason::ProtocolError(what) => JobHostExitReason::ProtocolError { what },
             ExitReason::ProtocolMismatch { expected, got } => {
                 JobHostExitReason::ProtocolMismatch { expected, got }
+            }
+            ExitReason::PluginProtocol { host, plugin } => {
+                JobHostExitReason::PluginProtocol { host, plugin }
             }
             ExitReason::NoHello => JobHostExitReason::NoHello,
             ExitReason::SpawnFailed(what) => JobHostExitReason::SpawnFailed { what },

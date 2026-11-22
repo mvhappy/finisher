@@ -82,6 +82,7 @@ pub fn run_on(mut helper: impl Helper, chan: Channel) -> i32 {
         pid: chan.pid,
         kind: Some(helper.kind()),
         id: Some(helper.id().to_owned()),
+        plugin: None,
     };
     let _ = shared.out.send(&WorkerMsg::Hello(hello));
     crate::qos::lower_after_hello();

@@ -1,0 +1,61 @@
+{
+  "comment": "Plugin protocol 1.0 handles (arch D46, #312): shared by fin-plugin-api's tests and the TypeScript SDK's. `env` is the spawn variable naming the handle's root; `reason` is the relative-path rule's refusal.",
+  "handles": {
+    "valid": [
+      { "handle": "pkg", "env": "FIN_PLUGIN_ROOT_PKG" },
+      { "handle": "data", "env": "FIN_PLUGIN_ROOT_DATA" },
+      { "handle": "tmp", "env": "FIN_PLUGIN_ROOT_TMP" },
+      { "handle": "in", "env": "FIN_PLUGIN_ROOT_IN" },
+      { "handle": "out", "env": "FIN_PLUGIN_ROOT_OUT" },
+      { "handle": "model:silero-vad", "env": "FIN_PLUGIN_ROOT_MODEL_73696C65726F2D766164" },
+      { "handle": "model:a.b_c-1", "env": "FIN_PLUGIN_ROOT_MODEL_612E625F632D31" },
+      { "handle": "model:0", "env": "FIN_PLUGIN_ROOT_MODEL_30" },
+      { "handle": "runtime:onnxruntime", "env": "FIN_PLUGIN_ROOT_RUNTIME_6F6E6E7872756E74696D65" }
+    ],
+    "invalid": [
+      "",
+      "PKG",
+      "pkg:",
+      "pkg:x",
+      "data:x",
+      "in:x",
+      "model",
+      "model:",
+      "model:Silero",
+      "model:a/b",
+      "model:a b",
+      "model:a:b",
+      "model:é",
+      "runtime",
+      "runtime:",
+      "runtime:ONNX",
+      "file",
+      ":x",
+      " pkg"
+    ]
+  },
+  "paths": {
+    "valid": ["a", "a/b", "a.txt", "dir/sub/file.bin", "..a", "a..", ".hidden", "...", "é/ü", "a b", "a-b_c~"],
+    "invalid": [
+      { "path": "", "reason": "empty" },
+      { "path": "/a", "reason": "empty" },
+      { "path": "a/", "reason": "empty" },
+      { "path": "a//b", "reason": "empty" },
+      { "path": ".", "reason": "dot" },
+      { "path": "./a", "reason": "dot" },
+      { "path": "a/./b", "reason": "dot" },
+      { "path": "..", "reason": "dot" },
+      { "path": "../a", "reason": "dot" },
+      { "path": "a/..", "reason": "dot" },
+      { "path": "a\\b", "reason": "backslash" },
+      { "path": "\\\\server\\share", "reason": "backslash" },
+      { "path": "C:/a", "reason": "colon" },
+      { "path": "a:b", "reason": "colon" },
+      { "path": "a\u0000b", "reason": "control" },
+      { "path": "a\u001fb", "reason": "control" },
+      { "path": "a\nb", "reason": "control" },
+      { "path": "a\u007fb", "reason": "control" },
+      { "path": "a\u0085b", "reason": "control" }
+    ]
+  }
+}
