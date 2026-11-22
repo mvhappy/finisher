@@ -876,8 +876,8 @@ fn av1_slot0(intra: bool) -> PicParamsAv1 {
 #[test]
 fn av1_intra_only_advertises_no_reference() {
     // An intra-only frame's default `ref_frame_idx` all name slot 0; with slot 0 holding a
-    // surface, its seven references are still empty (Chromium's `d3d11_av1_accelerator`), and
-    // the slot keeps its surface in `RefFrameMapTextureIndex`.
+    // surface, its seven references are still empty (0xFF), and the slot keeps its surface in
+    // `RefFrameMapTextureIndex`.
     let p = av1_slot0(true);
     assert!(
         p.frame_refs.iter().all(|r| r.index == NO_PICTURE),
