@@ -5,10 +5,11 @@
 // CSS generic family never (`fin_graphics::svg::is_generic_family`), as `{sha256, face}` sorted and
 // without duplicates. A face's bytes are where the look worker reads them: the server's font cache
 // (`<cache>/<sha256>`), else the manifest's font asset file of that SHA-256; a face with neither is
-// left out, as the look cannot draw it either.
+// left out, as the look cannot draw it either (its family's part skip there is `faceMissing`, not
+// retryable, when none of its faces has bytes).
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
-import type { SvgFace } from "@finisher/core-types";
+import type { SvgFace, SvgFacesRefused } from "@finisher/core-types";
 
 /** fin-graphics' generic families (never pinned). */
 const GENERIC = ["serif", "sans-serif", "monospace", "cursive", "fantasy"];
@@ -58,6 +59,12 @@ export function facesKey(faces: ReadonlyArray<SvgFace>): string {
   return sortedFaces(faces)
     .map((f) => `${f.sha256}:${f.face}`)
     .join(",");
+}
+
+/** A look's listing of a kept refusal of the faced check of `faces` (`SvgChecked.facesRefused`): its code and `details.reason`. */
+export function facesRefused(faces: ReadonlyArray<SvgFace>, error: { readonly code: string; readonly details?: unknown }): SvgFacesRefused {
+  const reason = (error.details as { reason?: unknown } | undefined)?.reason;
+  return { faces: faces.map((f) => ({ sha256: f.sha256, face: f.face })), code: error.code, ...(typeof reason === "string" ? { reason } : {}) };
 }
 
 /** Whether a check's answered faces are the ones asked for. */

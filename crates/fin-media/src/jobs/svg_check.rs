@@ -132,9 +132,27 @@ pub struct SvgChecked {
     pub raster: Size,
     /// The faces the check converted with ([`SvgCheckResult::faces`]): the look converts with
     /// those of them the project pins, never another (a pinned family whose faces are not here
-    /// draws nothing, a part skip `LAYER_UNAVAILABLE {reason: svgUnchecked, why: otherFaces}`).
+    /// draws nothing, a part skip `LAYER_UNAVAILABLE {reason: svgUnchecked, why: otherFaces}`, or
+    /// `facesRefused` / `faceMissing`, not retryable: `fin-workers`' `media/svgs.rs`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub faces: Vec<SvgFace>,
+    /// The faces whose check of these bytes was refused and kept (`SVG_UNSAFE`, `SVG_INVALID`):
+    /// a pinned family of one of them draws nothing, a part skip `LAYER_UNAVAILABLE {reason:
+    /// svgUnchecked, why: facesRefused}` that a retry meets again (no check of them starts).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faces_refused: Option<SvgFacesRefused>,
+}
+
+/// A kept refusal of a faced check ([`SvgChecked::faces_refused`]): the faces it named, and the
+/// refusal's code and `details.reason`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SvgFacesRefused {
+    pub faces: Vec<SvgFace>,
+    /// `SVG_UNSAFE` or `SVG_INVALID`.
+    pub code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 impl SvgChecks {

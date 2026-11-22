@@ -13176,14 +13176,36 @@ export interface SvgChecked {
   /**
    * The faces the check converted with ([`SvgCheckResult::faces`]): the look converts with
    * those of them the project pins, never another (a pinned family whose faces are not here
-   * draws nothing, a part skip `LAYER_UNAVAILABLE {reason: svgUnchecked, why: otherFaces}`).
+   * draws nothing, a part skip `LAYER_UNAVAILABLE {reason: svgUnchecked, why: otherFaces}`, or
+   * `facesRefused` / `faceMissing`, not retryable: `fin-workers`' `media/svgs.rs`).
    */
   faces?: SvgFace[];
+  /**
+   * The faces whose check of these bytes was refused and kept (`SVG_UNSAFE`, `SVG_INVALID`):
+   * a pinned family of one of them draws nothing, a part skip `LAYER_UNAVAILABLE {reason:
+   * svgUnchecked, why: facesRefused}` that a retry meets again (no check of them starts).
+   */
+  facesRefused?: SvgFacesRefused;
   fingerprint: string;
   /**
    * The raster the check drew: a look's raster is at most this on each axis.
    */
   raster: Size;
+}
+/**
+ * A kept refusal of a faced check ([`SvgChecked::faces_refused`]): the faces it named, and the
+ * refusal's code and `details.reason`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SvgFacesRefused".
+ */
+export interface SvgFacesRefused {
+  /**
+   * `SVG_UNSAFE` or `SVG_INVALID`.
+   */
+  code: string;
+  faces: SvgFace[];
+  reason?: string;
 }
 /**
  * `in/svg-checks.json` of a `media.look`: the passing checks of the manifest's SVG assets.

@@ -26,8 +26,11 @@
 //! fallback or an unpinned face, and never a face the check did not bound. What the drawn layer
 //! leaves out is reported as its part skips ([`notes`], through `PictureProvider::notes`):
 //! families no pin names (or generic ones) as `FONT_UNPINNED {families}`, and pinned families
-//! none of whose faces the text was converted with (the check converted without them, or their
-//! bytes are not here) as `LAYER_UNAVAILABLE {reason: svgUnchecked, why: otherFaces, families}`.
+//! none of whose faces the text was converted with as `LAYER_UNAVAILABLE {reason: svgUnchecked,
+//! families}`: `why: facesRefused` (not retryable; `cause`, `causeReason`) when the host keeps a
+//! refusal of a check with one of their faces (`SvgChecked::faces_refused`), `why: faceMissing`
+//! (not retryable) when none of their pinned faces has bytes here (the host starts no check
+//! without them), else `why: otherFaces` (retryable: the faced check is still to come).
 
 use std::io::Read;
 
@@ -36,7 +39,7 @@ use fin_core::eval::Layer;
 use fin_core::{CoreError, FontPin, Project};
 use fin_graphics::svg::{Faces, SvgFacts};
 use fin_media::Size;
-use fin_media::jobs::{ManifestAsset, SvgFace};
+use fin_media::jobs::{ManifestAsset, SvgFace, SvgFacesRefused};
 use fin_text::FontBytes;
 use serde_json::json;
 
@@ -200,14 +203,25 @@ fn pinned_faces(checked: &[SvgFace], project: &Project) -> Vec<SvgFace> {
     named
 }
 
+/// Why a pinned family's text was not drawn (module docs, Fonts).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Undrawn {
+    FacesRefused,
+    FaceMissing,
+    OtherFaces,
+}
+
 /// What a drawn SVG's text left out (its part skips): the families no pin names (generic ones
 /// always) as `FONT_UNPINNED {families}`, and the pinned ones none of whose pinned faces it was
-/// converted with (`loaded`) as `LAYER_UNAVAILABLE {reason: svgUnchecked, why: otherFaces}`.
+/// converted with (`loaded`) as `LAYER_UNAVAILABLE {reason: svgUnchecked, why}`, one per `why`
+/// ([`Undrawn`]: `refused` the listed check's kept refusal of faces, `fonts` the bytes here).
 fn text_issues(
     asset: &str,
     families: &[String],
     loaded: &[(String, u32)],
     project: &Project,
+    refused: Option<&SvgFacesRefused>,
+    fonts: &dyn FontBytes,
 ) -> Vec<LayerIssue> {
     let pins: Vec<FontPin> = project.fonts.pins.values().cloned().collect();
     let unpinned = fin_graphics::svg::unpinned(families, &pins);
@@ -220,6 +234,24 @@ fn text_issues(
             })
         })
         .collect();
+    let why = |family: &str| {
+        let mut of = pins.iter().filter(|p| p.family == family);
+        let named = |p: &FontPin| {
+            refused.is_some_and(|r| {
+                r.faces
+                    .iter()
+                    .any(|f| f.sha256 == p.sha256 && f.face == p.face)
+            })
+        };
+        if of.clone().any(named) {
+            Undrawn::FacesRefused
+        } else if of.all(|p| fonts.get(&p.sha256).is_none()) {
+            Undrawn::FaceMissing
+        } else {
+            Undrawn::OtherFaces
+        }
+    };
+    let undrawn: Vec<(&String, Undrawn)> = undrawn.into_iter().map(|f| (f, why(f))).collect();
     let mut out = Vec::new();
     if !unpinned.is_empty() {
         out.push(LayerIssue {
@@ -227,13 +259,37 @@ fn text_issues(
             details: json!({ "asset": asset, "families": unpinned }),
         });
     }
-    if !undrawn.is_empty() {
+    for kind in [
+        Undrawn::FacesRefused,
+        Undrawn::FaceMissing,
+        Undrawn::OtherFaces,
+    ] {
+        let families: Vec<&String> = undrawn
+            .iter()
+            .filter(|(_, w)| *w == kind)
+            .map(|(f, _)| *f)
+            .collect();
+        if families.is_empty() {
+            continue;
+        }
+        let why = match kind {
+            Undrawn::FacesRefused => "facesRefused",
+            Undrawn::FaceMissing => "faceMissing",
+            Undrawn::OtherFaces => "otherFaces",
+        };
+        let mut details = json!({
+            "reason": "svgUnchecked", "why": why, "asset": asset,
+            "families": families, "retryable": kind == Undrawn::OtherFaces,
+        });
+        if let (Undrawn::FacesRefused, Some(r)) = (kind, refused) {
+            details["cause"] = json!(r.code);
+            if let Some(reason) = &r.reason {
+                details["causeReason"] = json!(reason);
+            }
+        }
         out.push(LayerIssue {
             code: "LAYER_UNAVAILABLE".into(),
-            details: json!({
-                "reason": "svgUnchecked", "why": "otherFaces", "asset": asset,
-                "families": undrawn, "retryable": true,
-            }),
+            details,
         });
     }
     out
@@ -324,7 +380,14 @@ pub(super) fn picture<'a>(
             }
         }
     };
-    let notes = text_issues(&src.asset, &raster.families, &raster.faces, ctx.project);
+    let notes = text_issues(
+        &src.asset,
+        &raster.families,
+        &raster.faces,
+        ctx.project,
+        check.faces_refused.as_ref(),
+        ctx.fonts.bytes(),
+    );
     s.notes = Some((l.item.clone(), notes));
     s.rasters.insert(0, raster);
     let mut kept = 0;

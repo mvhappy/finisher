@@ -5,7 +5,7 @@
 // pass when one is kept (else the faceless one, and starts the faced check). A faceless verdict's
 // key is unchanged, so verdicts kept before faces existed still answer (and `media.svgVerdict`,
 // whose client converts with no faces, answers only those).
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
@@ -16,7 +16,7 @@ import { Cause, Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
 import { MEDIA_SVG_CHECK, mediaSvgCheckKind } from "../src/jobs/kinds/media.svgCheck.ts";
-import { type CheckEngine, makeSvgChecks, type SvgChecks, writeLookSvgChecks } from "../src/media/svg-check.ts";
+import { type CheckEngine, makeSvgChecks, type SvgCheckDeps, type SvgChecks, writeLookSvgChecks } from "../src/media/svg-check.ts";
 import { type FaceSource, facesFor, facesKey, faceSources, isGenericFamily } from "../src/media/svg-faces.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
 
@@ -116,7 +116,7 @@ const write = (text: string) => {
 };
 
 /** Checks over a fake engine answering each submit with `answer(params)` (a pass, by default, answering the params' faces). */
-function fakeChecks(answer?: (p: SvgCheckParams) => JobView) {
+function fakeChecks(answer?: (p: SvgCheckParams) => JobView, deps: Partial<SvgCheckDeps> = {}) {
   const submitted: SvgCheckParams[] = [];
   const held: Array<string | undefined> = [];
   let checks: SvgChecks | undefined;
@@ -135,7 +135,7 @@ function fakeChecks(answer?: (p: SvgCheckParams) => JobView) {
       }),
     wait: () => Effect.sync(() => [answer?.(submitted.at(-1)!) ?? pass(submitted.at(-1)!, ["Test Sans"])]),
   };
-  checks = makeSvgChecks({ serverData: mkdtempSync(join(work, "sd-")), engine: () => engine });
+  checks = makeSvgChecks({ serverData: mkdtempSync(join(work, "sd-")), engine: () => engine, ...deps });
   return { checks, submitted, held, pass };
 }
 
@@ -201,7 +201,7 @@ describe("verdicts by faces", () => {
     expect(f.submitted).toHaveLength(2);
   });
 
-  test("a faced refusal is kept: the look lists the faceless pass (its text undrawn) and checks the faces no more", async () => {
+  test("a faced refusal is kept: the look lists the faceless pass with the refusal (its text undrawn, not retryable) and checks the faces no more", async () => {
     const f = fakeChecks((p) =>
       p.faces === undefined
         ? fakeChecks().pass(p, ["Test Sans"])
@@ -214,11 +214,35 @@ describe("verdicts by faces", () => {
     await f.checks.ensure(fp, path, undefined, sources(faces));
     expect((await f.checks.verdict(blake3, faces))?.ok).toBe(false);
     const resolve = () => sources(faces);
-    expect(await f.checks.lookPass(fp, resolve)).toEqual({ checked: { fingerprint: fp, blake3, raster: { width: 4096, height: 2048 } } });
+    // No `wants`: the look starts nothing; `facesRefused` makes the worker's part skip final.
+    expect(await f.checks.lookPass(fp, resolve)).toEqual({
+      checked: { fingerprint: fp, blake3, raster: { width: 4096, height: 2048 }, facesRefused: { faces, code: "SVG_UNSAFE", reason: "text memory" } },
+    });
     await f.checks.ensure(fp, path, undefined, sources(faces));
     expect(f.submitted).toHaveLength(2);
     // The faceless pass stands: a faced refusal never moves what looks list.
     expect((await f.checks.passing(fp))?.blake3).toBe(blake3);
+  });
+
+  test("a file changed under its fingerprint is never staged or checked for the faces: changed, then backed off", async () => {
+    const path = write(svg('<text font-family="Test Sans">e</text>'));
+    const fp = await fingerprintOf(path);
+    // A staging that copies the file and answers its fingerprint unchanged (a large file's
+    // sampled fingerprint can miss an edit).
+    const staged: string[] = [];
+    const stage = async (from: string, to: string) => (staged.push(from), copyFileSync(from, to), JSON.stringify({ kind: "svg", fingerprint: fp }));
+    const f = fakeChecks(undefined, { stage });
+    await f.checks.ensure(fp, path);
+    expect(f.submitted).toHaveLength(1);
+    expect(staged).toHaveLength(1);
+    // The file is now other bytes under the same fingerprint.
+    writeFileSync(path, svg('<text font-family="Test Sans">changed</text>'));
+    const now = await stagedBlake3(path);
+    expect(await f.checks.ensure(fp, path, undefined, sources(faces))).toEqual({ kind: "changed" });
+    expect(await f.checks.ensure(fp, path, undefined, sources(faces))).toEqual({ kind: "backedOff" });
+    expect(staged).toHaveLength(1);
+    expect(f.submitted).toHaveLength(1);
+    expect(await f.checks.verdict(now, faces)).toBeUndefined();
   });
 });
 

@@ -23,6 +23,7 @@ use fin_media::Size;
 use fin_media::jobs::{
     JobSnapshot, LookParams, LookResult, MANIFEST_VERSION, ManifestAsset, ManifestFonts,
     OriginalFile, PlanSample, RenderManifest, SVG_CHECKS_VERSION, SvgChecked, SvgChecks, SvgFace,
+    SvgFacesRefused,
 };
 use media_support::{OUT, gpu_or_skip, plan_hash, read_png, worker_env};
 use serde_json::Value;
@@ -40,6 +41,8 @@ struct Svg {
     asset: String,
     /// The faces the listed check converted with (#275).
     faces: Vec<SvgFace>,
+    /// The listed check's kept refusal of faces, if any.
+    refused: Option<SvgFacesRefused>,
 }
 
 impl Svg {
@@ -98,6 +101,7 @@ impl Svg {
             project,
             asset,
             faces: Vec::new(),
+            refused: None,
         }
     }
 
@@ -196,6 +200,7 @@ impl Svg {
                     blake3: blake3::hash(b).to_hex().to_string(),
                     raster: fin_graphics::svg::largest_raster(Size::new(64, 32)),
                     faces: self.faces.clone(),
+                    faces_refused: self.refused.clone(),
                 })
                 .into_iter()
                 .collect(),
@@ -606,6 +611,60 @@ fn svg_text_left_out_is_the_drawn_layers_part_skip() {
             "{pinned} {checked}: not the reference's frame"
         );
         assert_eq!(white(&rgba) > 1000, pinned && checked, "{pinned} {checked}");
+    }
+}
+
+/// Pinned text no retry draws is a part skip that says so, `retryable: false`: a pinned family
+/// whose faces' check was refused and kept (`facesRefused`, the refusal's code as `cause`), and
+/// one none of whose pinned faces has bytes anywhere (`faceMissing`: no check of it starts). A
+/// pinned family whose faced check is still to come stays `otherFaces`, retryable.
+#[test]
+fn svg_text_no_retry_draws_is_not_retryable() {
+    let sans = fin_testfonts::test_sans();
+    // (the check's refusal of the pin's face, the pin's bytes kept, why, retryable, cause).
+    type Case<'a> = (bool, bool, &'a str, bool, Option<&'a str>);
+    let cases: [Case; 3] = [
+        (true, true, "facesRefused", false, Some("SVG_UNSAFE")),
+        (false, true, "otherFaces", true, None),
+        (false, false, "faceMissing", false, None),
+    ];
+    for (refused, bytes, why, retryable, cause) in cases {
+        let mut fx = Svg::new(TEXT);
+        let pin = fx.pin("TestSans", &sans);
+        if refused {
+            fx.refused = Some(SvgFacesRefused {
+                faces: vec![SvgFace {
+                    sha256: pin.sha256.clone(),
+                    face: pin.face,
+                }],
+                code: "SVG_UNSAFE".into(),
+                reason: Some("memory".into()),
+            });
+        }
+        if !bytes {
+            std::fs::remove_file(fx.dir.path().join("fonts").join(&pin.sha256)).unwrap();
+        }
+        let (res, rgba) = replay_reference(&fx);
+        let skips = serde_json::to_value(&res.skipped).unwrap();
+        assert_eq!(res.skipped.len(), 1, "{why}: {skips}");
+        let k = &skips[0];
+        assert_eq!(k["code"], "LAYER_UNAVAILABLE", "{k}");
+        assert_eq!(k["drawn"], true, "{k}");
+        let d = &k["details"];
+        assert_eq!(d["reason"], "svgUnchecked", "{k}");
+        assert_eq!(d["why"], why, "{k}");
+        assert_eq!(d["retryable"], retryable, "{k}");
+        assert_eq!(d["asset"], fx.asset, "{k}");
+        assert_eq!(d["families"], serde_json::json!(["TestSans"]), "{k}");
+        match cause {
+            Some(c) => {
+                assert_eq!(d["cause"], c, "{k}");
+                assert_eq!(d["causeReason"], "memory", "{k}");
+            }
+            None => assert!(d.get("cause").is_none(), "{k}"),
+        }
+        // The layer is drawn, its text not.
+        assert_eq!(white(&rgba), 0, "{why}");
     }
 }
 
