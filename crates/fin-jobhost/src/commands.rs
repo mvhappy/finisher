@@ -181,7 +181,7 @@ fn spawn_in(
         Ok(s) => s,
         Err(e) => {
             inner.domain.close_leaf(&handle, leaf);
-            return Err(HostError::from_spawn(e));
+            return Err(step_refusal(&e, req.profile).unwrap_or_else(|| HostError::from_spawn(e)));
         }
     };
     let plugin = req.family == PLUGIN_FAMILY;
@@ -562,4 +562,25 @@ fn stop(inner: &Arc<Inner>) {
     for d in close_all(inner) {
         inner.run_done(d);
     }
+}
+
+/// A spawner step that failed in the child (Linux: the sandbox's `pre_exec` steps, #443): the
+/// profile could not be applied, so the start is refused as the spawner's refusals are.
+#[cfg(target_os = "linux")]
+fn step_refusal(e: &std::io::Error, profile: spawner::Profile) -> Option<HostError> {
+    let raw = e.raw_os_error()?;
+    if raw & spawner::STEP_FAILED != spawner::STEP_FAILED {
+        return None;
+    }
+    let cause = std::io::Error::from_raw_os_error(raw & !spawner::STEP_FAILED);
+    Some(HostError::Spawner(format!(
+        "{}: the {} profile could not be applied in the child: {cause}",
+        crate::SANDBOX_UNAVAILABLE,
+        profile.name()
+    )))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn step_refusal(_: &std::io::Error, _: spawner::Profile) -> Option<HostError> {
+    None
 }
