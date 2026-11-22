@@ -15,19 +15,23 @@
 // **Infra** (Decision 10): a setup failure, the server's crash, the provider's infra codes (the
 // record's, `fin-eval`'s `status`) and `fin-eval score` exit 3 make the result `infra`; its key is
 // retried once, as attempt 2, on a fresh project. `fin-eval score` exit 1 (the task or a check is
-// wrong) stops the run: it is not a result.
+// wrong) stops the run: it is not a result. A start the server refuses with one of
+// `START_INFRA_CODES` is infra too (a refused start's record: `REFUSED_SESSION`); any other
+// refusal is the task's or the runner's and stops the run.
 //
 // **The guard** (`guard.ts`, Task 8): `RunGuard.beforeSession` runs right before every
 // `agent.session.start` (never for a resumed session), `afterSession` after the result of every
-// session that started; either may stop the CLI or the run. `pnpm eval run|resume` (`run.ts`)
-// drive with the subscription guard; `NO_GUARD` is for the driver's own tests.
+// session that started, and after a refused start (the guard counted it: its stop rules apply as
+// to a session that ended infra, so a signed-out CLI stops); either may stop the CLI or the run.
+// Infra before the start (setup, a crash) never reaches `afterSession`. `pnpm eval run|resume`
+// (`run.ts`) drive with the subscription guard; `NO_GUARD` is for the driver's own tests.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type AttemptLine, appendAttempt, keyState, readAttempts } from "./attempts.ts";
 import type { EvalTask, RunRecord, Score } from "./generated/eval-types.ts";
 import { type FakeScriptJson, scriptsFile } from "./harness/fake.ts";
-import { emptyProcess, infraRecord, readHistory, readLayouts, writeJson, writeWords } from "./inputs.ts";
+import { emptyProcess, infraRecord, REFUSED_SESSION, readHistory, readLayouts, writeJson, writeWords } from "./inputs.ts";
 import { readRecord, type SessionView } from "./record.ts";
 import { appendResult, readResults, type ResultEntry, resultKey } from "./results.ts";
 import { type AgentCli, type EvalServer, attachServer, checkRunDir, consoleCall, localCall, portablePath, resolvePortable, startServer, stopServer } from "./server.ts";
@@ -43,6 +47,26 @@ export const EVAL_TAG_SUPPORTED = false;
 
 /** What the server can do that a task may need (`needs`); unmet needs skip the task. Task 12 adds `8C`. */
 export const MET_NEEDS: ReadonlySet<string> = new Set<string>();
+
+/** The plan and rate limits (`fin-eval` `process.rs` `PLAN_LIMIT_CODES`, Decision 17): infra, and the guard stops the CLI. */
+export const PLAN_LIMIT_CODES: ReadonlySet<string> = new Set(["PROVIDER_RATE_LIMITED", "PROVIDER_USAGE_LIMIT"]);
+
+/**
+ * The refusals of `agent.session.start` that are infra, not the task's (Decision 10): the
+ * provider's codes, an account change waiting for a person (Task 10), a model the CLI does not
+ * offer (the sign-in's, not the task's: a task names no model) and the plan limits.
+ */
+export const START_INFRA_CODES: ReadonlySet<string> = new Set([
+  "PROVIDER_AUTH",
+  "PROVIDER_UNAVAILABLE",
+  "PROVIDER_PROTOCOL",
+  "PROVIDER_EXITED",
+  "PROVIDER_OVERLOADED",
+  "PROVIDER_ACCOUNT_CHANGED",
+  "MODEL_UNKNOWN",
+  "INTERNAL",
+  ...PLAN_LIMIT_CODES,
+]);
 
 /** One way to run a session: `harness/fake.ts`, `harness/local.ts` (Tasks 9, 10: the CLIs). */
 export interface Harness {
@@ -292,8 +316,10 @@ class Driver {
     return "skipped";
   }
 
+  /** An infra result; with a session (or `REFUSED_SESSION`), the guard's `afterSession` follows. */
   async infra(p: KeyPlan, attempt: number, code: string, sessionId?: string): Promise<Outcome> {
-    const entry = this.append(p, attempt, { task: p.t.task.id, checks: [], success: false, process: emptyProcess(code), status: "infra" }, infraRecord(p.h.harness, code, sessionId));
+    const proc = { ...emptyProcess(code), ...(PLAN_LIMIT_CODES.has(code) ? { planLimit: true } : {}) };
+    const entry = this.append(p, attempt, { task: p.t.task.id, checks: [], success: false, process: proc, status: "infra" }, infraRecord(p.h.harness, code, sessionId));
     if (sessionId === undefined) return "infra";
     return this.after(p, attempt, entry);
   }
@@ -371,7 +397,12 @@ class Driver {
             this.log(`eval: ${key} not started: ${v.reason}`);
             return v.stop === "run" ? "stopRun" : "stopCli";
           }
-          sessionId = await this.start(i, p, attempt, projectId);
+          const started = await this.start(i, p, attempt, projectId);
+          if (typeof started !== "string") {
+            this.log(`eval: ${key} start refused: ${started.refused}`);
+            return await this.infra(p, attempt, started.refused, REFUSED_SESSION);
+          }
+          sessionId = started;
         }
         appendAttempt(this.attemptsFile, { type: "started", key, sessionId });
         crashPoint("running");
@@ -386,8 +417,11 @@ class Driver {
     }
   }
 
-  /** `agent.session.start` for the key: the fake's boot first, when it did not foresee this open. */
-  async start(i: number, p: KeyPlan, attempt: number, projectId: string): Promise<string> {
+  /**
+   * `agent.session.start` for the key: the fake's boot first, when it did not foresee this open.
+   * The session's id, or the code of a refusal that is infra (`START_INFRA_CODES`).
+   */
+  async start(i: number, p: KeyPlan, attempt: number, projectId: string): Promise<string | { readonly refused: string }> {
     const key = resultKey(p.h.cli, p.t.task.id, attempt);
     let server = this.server!;
     const t = this.taskOf(key, p.t.task);
@@ -410,7 +444,14 @@ class Driver {
       // Task 6: the tag goes on the start payload (Decision 12).
       ...(EVAL_TAG_SUPPORTED ? { eval: { runId: this.o.runId, taskId: t.id, variant: p.variant } } : {}),
     };
-    const started = await consoleCall<{ session: { id: string } }>(server, "agent.session.start", payload);
+    let started: { session: { id: string } };
+    try {
+      started = await consoleCall<{ session: { id: string } }>(server, "agent.session.start", payload);
+    } catch (e) {
+      const code = errCode(e);
+      if (code !== undefined && START_INFRA_CODES.has(code) && !server.dead()) return { refused: code };
+      throw e;
+    }
     crashPoint("afterStart");
     return started.session.id;
   }

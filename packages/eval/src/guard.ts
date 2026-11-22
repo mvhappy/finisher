@@ -171,7 +171,10 @@ export function infraStop(results: readonly ResultEntry[]): string | undefined {
   return undefined;
 }
 
-/** A result that ran a session (the driver's infra lines with no session never reach the guard). */
+/**
+ * A result that ran a session, or whose start the server refused (`REFUSED_SESSION`: counted
+ * before the start). The driver's infra lines from before a start (`"none"`) never reach the guard.
+ */
 const ranSession = (r: ResultEntry): boolean => r.record !== null && r.record.session.id !== "none";
 
 // ---- the guard -------------------------------------------------------------------------------
