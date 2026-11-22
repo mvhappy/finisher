@@ -310,10 +310,11 @@ describe("ModelGateway", () => {
       };
       const gw = new LocalModelGateway(undefined, { isRunning: () => false }, { record: (e) => audit.push(e) }, manualClock(), clients);
       const ctx = { projectId: P1, sessionId: "s-local", preset: "local" as const };
-      await drain(gw.client(ctx).stream(REQ, ctl.signal)).catch(() => undefined);
+      expect(await code(drain(gw.client(ctx).stream(REQ, ctl.signal)))).toBe("SESSION_INTERRUPTED");
       expect([server.requests().length, audit.length]).toEqual([0, 0]);
       abortInKey = false;
       await drain(gw.client(ctx).stream(REQ));
+      expect([server.requests().length, audit.length]).toEqual([1, 1]);
       await drain(gw.client(ctx).stream(REQ));
       expect([server.requests().length, audit.length]).toEqual([2, 1]);
       expect(audit[0]).toMatchObject({ provider: "local", sessionId: "s-local", outcome: "granted" });
