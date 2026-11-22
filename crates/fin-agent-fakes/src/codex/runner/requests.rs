@@ -175,6 +175,7 @@ impl Fake {
         let mut item = json!({"type": "fileChange", "id": item_id, "status": "inProgress", "changes": p.changes,
             "startedAtMs": now, "completedAtMs": null});
         self.item_started(&item);
+        self.patch_updates(&item_id, &p.updates);
         // The thread's policy and reviewer (Task 9S, `codex::policy`).
         let cwd = self.cwd_of(&t);
         let outside = policy::patch_outside(&cwd.to_string_lossy(), &p.changes);
@@ -197,7 +198,7 @@ impl Fake {
                 let id = self.server_request(
                     "item/fileChange/requestApproval",
                     json!({"threadId": t, "turnId": u,
-                    "itemId": item_id, "startedAtMs": now, "reason": null, "grantRoot": null}),
+                    "itemId": item_id, "startedAtMs": now, "reason": p.reason, "grantRoot": null}),
                 );
                 let answer =
                     self.await_answer(&id, "item/fileChange/requestApproval", approval_problem);
@@ -209,6 +210,9 @@ impl Fake {
             }
         };
         let accepted = decision == "accept" || decision == "acceptForSession";
+        if accepted {
+            self.patch_updates(&item_id, &p.updates_after_answer);
+        }
         let status = if !accepted {
             "declined"
         } else {
@@ -235,5 +239,16 @@ impl Fake {
             &p.on_decline
         });
         None
+    }
+
+    /// `item/fileChange/patchUpdated` for each of `updates`.
+    fn patch_updates(&mut self, item_id: &str, updates: &[Vec<Value>]) {
+        let (t, u) = self.ids();
+        for changes in updates {
+            self.notify(
+                "item/fileChange/patchUpdated",
+                json!({"threadId": t, "turnId": u, "itemId": item_id, "changes": changes}),
+            );
+        }
     }
 }

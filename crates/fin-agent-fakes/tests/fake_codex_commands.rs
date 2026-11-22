@@ -392,3 +392,67 @@ fn fake_thread_echoes_the_tmp_exclusions() {
     let p = plain.start_thread(&other, params(AUTO));
     assert_eq!(p["sandbox"]["excludeSlashTmp"], false);
 }
+
+#[test]
+fn fake_stdin_writes_ask_first_and_a_misbehaving_one_writes_anyway() {
+    let dir = Dir::new("stdin");
+    let writes = json!([{"stdin": "y\n", "approvalId": "a1"}, {"stdin": "n\n", "approvalId": "a2", "writeAnyway": true}, {"stdin": "q\n", "approvalId": "a3"}]);
+    let steps = json!([{"command": {"command": "cat", "itemId": "c1", "reason": "needs a write", "writes": writes}}]);
+    let mut c = Client::start(&dir, Some(json!({"turns": [{"steps": steps}]})));
+    c.initialize();
+    let t = tid(&c.start_thread(&dir, params(MANUAL)));
+    c.start_turn(&t, "go");
+    let (_, req) = until_request(&mut c, "item/commandExecution/requestApproval");
+    assert_eq!(req["params"]["reason"], "needs a write");
+    c.answer(&req["id"], json!({"decision": "accept"}));
+    let mut wrote = vec![];
+    for (want, decision) in [("a1", "accept"), ("a2", "decline"), ("a3", "decline")] {
+        let (before, req) = until_request(&mut c, "item/commandExecution/requestApproval");
+        wrote.extend(
+            of(&before, "item/commandExecution/terminalInteraction")
+                .into_iter()
+                .map(|l| l["params"]["stdin"].clone()),
+        );
+        assert_eq!(req["params"]["kind"], "writeStdin");
+        assert_eq!(req["params"]["approvalId"], want);
+        assert_eq!(req["params"]["itemId"], "c1");
+        c.answer(&req["id"], json!({"decision": decision}));
+    }
+    let rest = c.turn_lines();
+    wrote.extend(
+        of(&rest, "item/commandExecution/terminalInteraction")
+            .into_iter()
+            .map(|l| l["params"]["stdin"].clone()),
+    );
+    assert_eq!(wrote, [json!("y\n"), json!("n\n")]);
+    assert_eq!(
+        completed_item(&rest, "commandExecution")["status"],
+        "completed"
+    );
+}
+
+#[test]
+fn fake_patch_updates_before_and_after_the_answer() {
+    let dir = Dir::new("patchupd");
+    let first = json!([{"path": "a.txt", "kind": {"type": "add"}, "diff": "a\n"}]);
+    let more = json!([{"path": "a.txt", "kind": {"type": "add"}, "diff": "a\n"}, {"path": "b.txt", "kind": {"type": "add"}, "diff": "b\n"}]);
+    let late = json!([{"path": "c.txt", "kind": {"type": "add"}, "diff": "c\n"}]);
+    let steps = json!([{"patch": {"changes": first, "itemId": "p1", "reason": "grow", "updates": [more], "updatesAfterAnswer": [late]}}]);
+    let mut c = Client::start(&dir, Some(json!({"turns": [{"steps": steps}]})));
+    c.initialize();
+    let t = tid(&c.start_thread(&dir, params(MANUAL)));
+    c.start_turn(&t, "go");
+    let (before, req) = until_request(&mut c, "item/fileChange/requestApproval");
+    let upd = of(&before, "item/fileChange/patchUpdated");
+    assert_eq!(upd.len(), 1);
+    assert_eq!(upd[0]["params"]["itemId"], "p1");
+    assert_eq!(upd[0]["params"]["changes"], more);
+    assert_eq!(req["params"]["reason"], "grow");
+    c.answer(&req["id"], json!({"decision": "accept"}));
+    let rest = c.turn_lines();
+    let upd = of(&rest, "item/fileChange/patchUpdated");
+    assert_eq!(upd.len(), 1);
+    assert_eq!(upd[0]["params"]["changes"], late);
+    let at = |m: &str| rest.iter().position(|l| l["method"] == m).unwrap();
+    assert!(at("item/fileChange/patchUpdated") < at("item/completed"));
+}

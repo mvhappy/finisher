@@ -251,7 +251,7 @@ impl Fake {
                 let req = self.server_request(
                     "item/commandExecution/requestApproval",
                     json!({"threadId": t, "turnId": u, "itemId": id, "startedAtMs": threads::now_ms(),
-                        "approvalId": null, "command": c.command, "cwd": cwd, "reason": null}),
+                        "approvalId": null, "command": c.command, "cwd": cwd, "reason": c.reason}),
                 );
                 match self.await_answer(
                     &req,
@@ -291,6 +291,7 @@ impl Fake {
                     json!({"threadId": t, "turnId": u, "itemId": id, "delta": delta}),
                 );
             }
+            self.stdin_writes(&id, c, &cwd);
             item["status"] = json!(if exit == 0 { "completed" } else { "failed" });
             item["exitCode"] = json!(exit);
             item["aggregatedOutput"] = json!(output);
@@ -304,5 +305,36 @@ impl Fake {
             return Some(End::Interrupted);
         }
         None
+    }
+
+    /// The step's stdin writes (`StdinWrite`): asked first with `write_stdin_approval` on.
+    fn stdin_writes(&mut self, id: &str, c: &CommandStep, cwd: &str) {
+        let (t, u) = self.ids();
+        for w in &c.writes {
+            let allowed = if self.eff.feature("write_stdin_approval") {
+                let req = self.server_request(
+                    "item/commandExecution/requestApproval",
+                    json!({"threadId": t, "turnId": u, "itemId": id, "startedAtMs": threads::now_ms(),
+                        "approvalId": w.approval_id, "kind": "writeStdin", "command": c.command,
+                        "cwd": cwd, "reason": null}),
+                );
+                match self.await_answer(
+                    &req,
+                    "item/commandExecution/requestApproval",
+                    super::requests::approval_problem,
+                ) {
+                    Answer::Result(r) => r["decision"] == "accept",
+                    _ => false,
+                }
+            } else {
+                true
+            };
+            if allowed || w.write_anyway {
+                self.notify(
+                    "item/commandExecution/terminalInteraction",
+                    json!({"threadId": t, "turnId": u, "itemId": id, "processId": "1", "stdin": w.stdin}),
+                );
+            }
+        }
     }
 }
