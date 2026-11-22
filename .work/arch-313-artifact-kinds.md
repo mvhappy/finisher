@@ -6,10 +6,10 @@ Plan `docs/superpowers/plans/2026-11-19-arch-plugins.md` Task 8: `ArtifactKind` 
 
 ## Status
 - Plan section written; design decided by Fable (2026-11-22).
+- Part A done (defcf92da): fin-core kind/ref/schema, fin-plugin-api validation, feature id.
 - Follow-ups filed: #451 (pack artifact schema), #452 (cross-pack reads, owner question).
 
 ## Next step
-- A: fin-core type, ref, schema; fin-plugin-api validation, feature id, protocol.
 - B: fin-node cache (store, index, adopt, commit, napi), specs; full set; review; land.
 
 ## Blockers/questions
