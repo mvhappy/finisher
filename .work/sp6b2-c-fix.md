@@ -2,18 +2,22 @@
 
 ## Goal
 Task 9 (libvpx VP9 decode on Linux), Task 10 (Linux probe rows, codecPlugin guidance); plan
-`docs/superpowers/plans/2026-11-17-sub-project-6b2-stateless-platform-codecs.md`.
+`docs/superpowers/plans/2026-11-17-sub-project-6b2-stateless-platform-codecs.md`. Land with
+#418 (second review's should-fix), #412 (per-frame depth cap) and #404 (config hashes).
 
 ## Status
-- Tasks 9, 10 and the Batch C review fixes (S1-S3, O1-O4) committed; aarch64 gated off (#376).
-- The VP9 vectors question is settled on sp6b2 (5cb0fd983, owner decision 2026-11-19).
+- Integration merged (ced91c192). #418 items 1-3, #412 and #404 fixed test-first.
 
 ## Next step
-- After sp6b2 lands: merge integration, verify (x86_64 Linux), review, land.
-- Spec as built (Task 19) to record the aarch64 gate and the Vp9PluginLinux guidance row.
+- Codex review of everything beyond the merge, full set (incl. `pnpm e2e render`), land.
 
 ## Blockers/questions
 - None.
 
+## Open (become issues at landing)
+- Spec as built (Task 19) to record the aarch64 gate and the Vp9PluginLinux guidance row.
+
 ## Last verification
-- None recorded for the review fixes yet.
+- fin-codecs (testing) `--lib --test vpx --test probe`, fin-vpx-sys: pass; mutation (shim
+  ignores the depth flag) fails `each_buffer_is_held_to_its_own_frames_depth`.
+- `node --test scripts/gen-vpx-config.test.mjs`: 6/6.
