@@ -166,7 +166,7 @@ pub fn plugin(i: &PluginInput) -> Result<ContainerPlan, String> {
     Ok(ContainerPlan {
         container: capability::plugin_container(
             &i.store_dir,
-            i.plugin_data.as_ref().map(|d| d.dir.as_path()),
+            i.plugin_data.as_ref().map(|d| (d.dir.as_path(), d.write)),
         ),
         capabilities: vec![
             Capability::named(TOOLCHAIN.into()),
