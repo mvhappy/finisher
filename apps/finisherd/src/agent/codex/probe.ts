@@ -261,7 +261,8 @@ async function runInstance(box: SessionSandbox, deps: CodexProbeDeps, key: Probe
   if (flagsHashOf(launch) !== key.flagsHash) throw finError("INTERNAL", "the probed Codex launch is not the one its cache key names", { flagsHash: key.flagsHash });
   const binary = launch.argv[0]!;
   const node = deps.node ?? process.execPath;
-  const child = await run(box.spawn(launch.argv, { cwd: box.workspace, stdio: "pipe", env: launch.env, extraRead: [binary, node] }));
+  // The bundled directory is read, as for a session (`adapter.ts`): it holds only the pin's kept files.
+  const child = await run(box.spawn(launch.argv, { cwd: box.workspace, stdio: "pipe", env: launch.env, extraRead: [dirname(binary), node] }));
   child.stderr.resume();
   const rpc = codexRpc({ stdin: child.stdin, stdout: child.stdout }, { probe: true });
   // The host directory (`agents/host-<id>`): `TMPDIR` is its `tmp/` (`session-dirs.ts`).
