@@ -171,6 +171,8 @@ impl Tree {
             "run",
             "jobs/j1",
             "plugins/store/p1",
+            "plugins/tmp/k1",
+            "plugins/pdata/@acme/tool/proj-1/owner",
         ] {
             std::fs::create_dir_all(data.join(d)).unwrap();
         }
@@ -510,6 +512,20 @@ fn protected_roots_are_refused_before_the_log() {
             grant(&d.join("plugins/store/p1"), SID_A, MODIFY, "call:c1"),
             "PATH_NOT_ALLOWED",
         ),
+        // The plugin roots themselves, and a level above a holder's data directory (#444).
+        (
+            grant(&d.join("plugins/tmp"), SID_A, MODIFY, "call:c1"),
+            "PATH_NOT_ALLOWED",
+        ),
+        (
+            grant(
+                &d.join("plugins/pdata/@acme/tool/proj-1"),
+                SID_A,
+                MODIFY,
+                "call:c1",
+            ),
+            "PATH_NOT_ALLOWED",
+        ),
         (
             grant(&t.project, SID_A, MODIFY, "session:s1"),
             "PATH_NOT_ALLOWED",
@@ -594,6 +610,14 @@ fn protected_roots_are_refused_before_the_log() {
         ),
         grant(&d.join("jobs/j1"), SID_A, MODIFY, "job:j1"),
         grant(&d.join("plugins/store/p1"), SID_A, READ_EXECUTE, "call:c1"),
+        // A plugin's key temp and its holder's data directory (sp8 §16.1; #444).
+        grant(&d.join("plugins/tmp/k1"), SID_A, MODIFY, "call:c1"),
+        grant(
+            &d.join("plugins/pdata/@acme/tool/proj-1/owner"),
+            SID_A,
+            MODIFY,
+            STATIC_OWNER,
+        ),
         grant(&t.project, SID_B, READ_EXECUTE, STATIC_OWNER),
         grant(&t.project.join("workspace/s1"), SID_A, MODIFY, "session:s1"),
         grant(&t.project.join("sources"), SID_A, READ, "session:s1"),

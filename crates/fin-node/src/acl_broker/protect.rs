@@ -20,7 +20,9 @@
 //!    - `jobs/<dir>` and below: any mask (a job's directory, a warm worker's own);
 //!    - `hooks/<call>` and below: any mask (a hook call's private temp and credential);
 //!    - `plugins/store/<package>`, `plugins/models/<model>`, `fonts`, `cache` and below: read
-//!      only (the store is read-only in every profile, Decision 21).
+//!      only (the store is read-only in every profile, Decision 21);
+//!    - `plugins/tmp/<key>` and `plugins/pdata/@pub/name/<project|_>/<holder>` and below: any
+//!      mask (a plugin key's private temp, a holder's data directory; sp8 §16.1).
 //! 4. **Project state**: a mask with any right beyond read and execute is refused on a
 //!    project folder itself (a folder holding `finisher.project.json`) and on its
 //!    `.finisher/`, `assets/`, `finisher.project.json`, `finisher.rules.json` and below (the
@@ -112,6 +114,12 @@ fn in_server_data(rel: &[String], write: bool, owner: &str) -> Result<(), &'stat
     }
     if at(0, "plugins") && any(1, &["store", "models"]) && rel.len() >= 3 {
         return read_only(true);
+    }
+    // A plugin's key temp (`plugins/tmp/<key>`) and its holder's data directory
+    // (`plugins/pdata/@pub/name/<project|_>/<holder>`), never their roots (sp8 §16.1, #444).
+    if at(0, "plugins") && ((at(1, "tmp") && rel.len() >= 3) || (at(1, "pdata") && rel.len() >= 6))
+    {
+        return Ok(());
     }
     read_only(any(0, &["fonts", "cache"]))
 }
