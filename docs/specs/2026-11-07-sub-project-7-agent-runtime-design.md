@@ -598,6 +598,7 @@ As S8 confirmed (arch §27.6): a normal AppContainer (not LPAC), **one container
 - **`fin` → `finisherd`: 5A's native named-pipe listener in `fin-node` is reused** (sp5 §4.3: `PipeServer`, `FILE_FLAG_FIRST_PIPE_INSTANCE`, explicit DACL, `PIPE_REJECT_REMOTE_CLIENTS`, peer SID check). 7C only adds the per-project container SIDs through `PipeServer.allow(sid)`; no second pipe implementation. Loopback TCP is blocked for AppContainers.
 - **Shell:** brokered (§4.5).
 - **Credential Manager** is denied inside the container (S8 follow-up), which protects Finisher's secrets there.
+- **Escape tests (2026-11-22, #442; plan 7C Task 18):** the Windows worker and plugin escape attempts run in a process the job host itself starts (`fin_jobhost::Host` with the `SandboxSpawner`), and each profile's placement (container, capabilities, the host, group and leaf Jobs, the leaf Job's limits, a private desktop) is read from inside that process; the hook cases run through the launcher.
 
 ### 8.5 The session environment and directories
 
