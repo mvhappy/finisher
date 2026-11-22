@@ -27,6 +27,7 @@ import { autoUpdatable, baseOf, canonical, installedPlugin, type PlanDeps, prech
 import { actorOf, type Asker } from "./registries.ts";
 import type { PlanRow } from "./tables.ts";
 import type { PluginHostHooks } from "./host/processes.ts";
+import type { ManifestCheck } from "./manifest-check.ts";
 import type { PluginSuggestions } from "../reviews/suggestions.ts";
 
 /** A version a refresh revoked. */
@@ -56,6 +57,11 @@ export interface LifecycleDeps extends PlanDeps {
    * plugins cannot be enabled (`PLUGIN_RUNTIME_UNAVAILABLE`).
    */
   readonly host?: PluginHostHooks;
+  /**
+   * Why an installed plugin cannot be enabled here (`makeManifestCheck`): asked on every enable,
+   * content packs included, with or without a code-plugin host (#300).
+   */
+  readonly manifestCheck: ManifestCheck;
   /** Where suggestions live (5E Decision 11): review items. */
   readonly suggestions: PluginSuggestions;
 }
@@ -151,6 +157,13 @@ export function makeLifecycle(deps: LifecycleDeps) {
         Effect.tapError((e) => Effect.sync(() => (e.code === "PLAN_EXPIRED" || (e.code === "PLAN_MISMATCH" && (e.details as { reason?: unknown } | undefined)?.reason !== "digest") ? tables.deletePlan(row.id) : undefined))),
       );
       const prev = tables.installedFull(row.pluginId);
+      // The plan was checked against the host that made it; the one approving it may be another
+      // build (a restart within the plan's life): the placed manifest is checked here too (#300).
+      yield* deps.manifestCheck({ id: placed.id, source: placed.source, dir: placed.dir, kind: placed.kind }).pipe(
+        Effect.tapError(() =>
+          Effect.sync(() => tables.deletePlan(row.id)).pipe(Effect.andThen(prev?.dir === placed.dir ? Effect.void : Effect.ignore(attempt(() => native.removePlugin(placed.id, placed.version, false))))),
+        ),
+      );
       const now = clock();
       // A `disable` advisory that landed after the plan was made still stops this install from
       // enabling anything: the trusted metadata is read again here, under the lock (review M3).
@@ -241,16 +254,15 @@ export function makeLifecycle(deps: LifecycleDeps) {
         if (row.state === "revoked") {
           return yield* Effect.fail(finError("PLUGIN_REVOKED", `${id} ${row.version} was revoked by a signed advisory`, { id, version: row.version }, "Install a version the advisory does not name."));
         }
-        // There is no sandbox gate (owner decision 1); the host checks platform, host API,
-        // Node and `models` (sp8b Task 5, Decision 18). Without a host there is no runtime.
-        if (row.kind === "code") {
-          if (deps.host === undefined) {
-            return yield* Effect.fail(
-              finError("PLUGIN_RUNTIME_UNAVAILABLE", `${id} is a code plugin, and this server runs no code plugins`, { id, kind: "code" }, "Keep it installed: a later Finisher update can run it."),
-            );
-          }
-          yield* deps.host.enableCheck(tables.installedFull(id)!);
+        // There is no sandbox gate (owner decision 1). Without a host a code plugin has no
+        // runtime; every plugin's stored manifest is checked against this host (platform, host
+        // API and its `requires` ids, Node, `models`: sp8b Task 5, Decision 18, #300).
+        if (row.kind === "code" && deps.host === undefined) {
+          return yield* Effect.fail(
+            finError("PLUGIN_RUNTIME_UNAVAILABLE", `${id} is a code plugin, and this server runs no code plugins`, { id, kind: "code" }, "Keep it installed: a later Finisher update can run it."),
+          );
         }
+        yield* deps.manifestCheck(tables.installedFull(id)!);
         // The owner's enable also clears a crash loop and its count.
         tables.store.tx(() => {
           tables.setState(id, true, "active", clock());
@@ -353,13 +365,20 @@ export function makeLifecycle(deps: LifecycleDeps) {
       }),
     );
 
-  /** A revoked bundled plugin whose resources match the app again: back to what the owner had (on, unless they switched it off). */
-  const restoreBundled = (id: string): Effect.Effect<"enabled" | "kept" | false> =>
+  /**
+   * A revoked bundled plugin whose resources match the app again: back to what the owner had (on,
+   * unless they switched it off). Turning it on is an enable: its installed manifest (the copy
+   * that is served) must pass this host's check, or it stays revoked and the refusal is the
+   * error (#300).
+   */
+  const restoreBundled = (id: string): Effect.Effect<"enabled" | "kept" | false, FinError> =>
     locked(
-      Effect.sync(() => {
+      Effect.gen(function* () {
         const row = tables.installedOne(id);
         if (row === undefined || row.source !== "bundled" || row.state !== "revoked") return false;
         const on = row.kind === "content" && row.enabled;
+        // A refusal leaves it revoked and fails the sync's item, so the status names why.
+        if (on) yield* deps.manifestCheck(tables.installedFull(id)!);
         if (!tables.setState(id, on, on ? "active" : "disabled", clock())) return false;
         return on ? "enabled" : "kept"; // "kept": the owner had it off, and it stays off
       }),

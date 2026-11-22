@@ -147,6 +147,82 @@ impl fmt::Display for ManifestName {
     }
 }
 
+/// `devices/<deviceHash12>-<n:04>.json` (spec 4 §4.9.1): a device's claim of namespace `n`.
+/// `n` has at least four digits and no other leading zeros. Built only by [`ClaimName::new`]
+/// or [`ClaimName::parse`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ClaimName {
+    hash12: String,
+    n: u32,
+}
+
+impl ClaimName {
+    /// `None` unless `hash12` is 12 lowercase hex digits.
+    pub fn new(hash12: &str, n: u32) -> Option<Self> {
+        is_hex12(hash12).then(|| ClaimName {
+            hash12: hash12.to_string(),
+            n,
+        })
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        let (hash12, n) = name.strip_suffix(".json")?.split_once('-')?;
+        if n.len() < 4 || !n.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let parsed = ClaimName::new(hash12, n.parse().ok()?)?;
+        (parsed.to_string() == name).then_some(parsed)
+    }
+
+    pub fn hash12(&self) -> &str {
+        &self.hash12
+    }
+
+    pub fn n(&self) -> u32 {
+        self.n
+    }
+}
+
+impl fmt::Display for ClaimName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}-{:04}.json", self.hash12, self.n)
+    }
+}
+
+/// `devices/set-<ulid>.json` (spec 4 §4.9.1): claims folded by compaction. A lowercase
+/// 26-character Crockford ULID, so sets order by when they were written.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ClaimSetName {
+    id: String,
+}
+
+impl ClaimSetName {
+    /// A name for a fresh ULID.
+    pub fn new() -> ClaimSetName {
+        ClaimSetName {
+            id: ulid::Ulid::new().to_string().to_ascii_lowercase(),
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        let id = name.strip_prefix("set-")?;
+        let m = ManifestName::parse(id)?;
+        Some(ClaimSetName { id: m.id })
+    }
+}
+
+impl Default for ClaimSetName {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl fmt::Display for ClaimSetName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "set-{}.json", self.id)
+    }
+}
+
 /// The first 12 hex characters of a `<algorithm>:<hex>` file hash.
 pub fn hash12(hash: &str) -> Option<&str> {
     let (_, hex) = hash.split_once(':')?;

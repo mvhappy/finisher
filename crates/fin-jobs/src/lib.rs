@@ -16,6 +16,7 @@ pub mod helper;
 pub mod kinds;
 pub mod msg_host;
 pub mod msg_worker;
+pub mod plugin_wire;
 pub mod qos;
 pub mod sandbox;
 #[cfg(feature = "test-hooks")]
@@ -30,6 +31,7 @@ pub use msg_host::{
     Start, StartJob,
 };
 pub use msg_worker::{Hello, KindVersion, Progress, ProgressUnit, Role, WorkerMsg};
+pub use plugin_wire::{HelloPlugin, PluginFile, PluginStart};
 
 /// The protocol major (`v`).
 pub const PROTOCOL: u32 = 1;
@@ -123,4 +125,6 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<JobError>();
     g.subschema_for::<ItemError>();
     g.subschema_for::<sandbox::SelfSandbox>();
+    g.subschema_for::<plugin_wire::PluginStart>();
+    g.subschema_for::<plugin_wire::HelloPlugin>();
 }

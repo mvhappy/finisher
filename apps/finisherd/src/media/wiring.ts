@@ -53,6 +53,7 @@ import { isHarnessRequest, makeHarness, type PreviewHarnessOptions } from "../ht
 import { type FontUrls, makeFontUrls } from "./font-url.ts";
 import { type AssetUrls, makeAssetUrls } from "./asset-url.ts";
 import { adapterMissingOf, type CapabilitiesCache, mediaCapabilities, pinFirst } from "./caps.ts";
+import { encoderQuality } from "./encoder-quality.ts";
 import { itemsOf, makePcmService, type PcmService, pcm16mStage } from "./pcm.ts";
 import { MEDIA_SYSTEM_OWNER, type ProxyService, makeProxyService } from "./proxy.ts";
 import { type FramesService, capabilityReprobe, makeFramesService } from "./frames.ts";
@@ -78,7 +79,7 @@ export interface MediaWiring {
   readonly onOpened: (projectId: string) => void;
   readonly onCommitted: (projectId: string, committed: CommittedTx) => void;
   /** For `registerMediaKinds`' `proxy`. */
-  readonly kindDeps: Pick<ProxyKindDeps, "cache" | "report">;
+  readonly kindDeps: Pick<ProxyKindDeps, "cache" | "report"> & { readonly checking: (codec: string) => ReadonlyArray<string> };
   /** For `registerMediaKinds`' `shaderCache` (bound to the engine by `start`); given `serverData`. */
   readonly shaderCache: ShaderCache | undefined;
   /** For `registerMediaKinds`' `svgChecks` and `asset.probe` (bound to the engine by `start`). */
@@ -166,7 +167,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       if (proxies === undefined) early.add(id);
       else proxyUses.add(id, committed.tx.branch, added);
     },
-    kindDeps: { cache: () => mediaCache.cache, report: () => caps?.current() },
+    kindDeps: { cache: () => mediaCache.cache, report: () => caps?.current(), checking: (codec) => caps?.checking(codec) ?? [] },
     shaderCache,
     svgChecks,
     templateChecks,
@@ -181,6 +182,8 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       const capabilities = mediaCapabilities({
         engine,
         log,
+        // 6E Task 30: the hardware encoders' export quality, kept in server data only.
+        ...(serverData === undefined ? {} : { quality: encoderQuality({ serverData, engine, log }) }),
         onAnswer: () => {
           if (staged) return;
           staged = true;

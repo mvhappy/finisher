@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { untag } from "./ids.mjs";
 import { ROOT } from "./lib.mjs";
 
 export const GOLDEN_FILE = fileURLToPath(new URL("./listen-golden/listen.json", import.meta.url));
@@ -74,9 +75,9 @@ export function digest(stats) {
   };
 }
 
-/** The scenario's answer as the golden stores it: the mix and each track by id. */
+/** The scenario's answer as the golden stores it: the mix and each track by id (its device tag as `<tag>`). */
 export function goldenOf(listen) {
-  return { mix: digest(listen.mix), tracks: Object.fromEntries(listen.tracks.map((t) => [t.track, digest(t.stats)])) };
+  return { mix: digest(listen.mix), tracks: Object.fromEntries(listen.tracks.map((t) => [untag(t.track), digest(t.stats)])) };
 }
 
 /** The difference between two digests ("" when equal within the tolerances). */

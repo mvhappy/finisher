@@ -3,10 +3,13 @@
 //! parent's state at the fork as the child's snapshot, Decision 14), as Task 8's
 //! `create_branch` will make them.
 
+mod integration_support;
+
 use std::path::PathBuf;
 
 use fin_core::{CommittedTx, Op, Project, Rational, SCHEMA_VERSION, Tx, VideoInfo};
 use fin_store::{MAIN, Store};
+use integration_support::tg;
 use rusqlite::{Connection, params};
 use tempfile::TempDir;
 
@@ -61,7 +64,8 @@ fn asset() -> Op {
     .into()
 }
 
-fn insert(id: &str, at: i64, duration: i64) -> Op {
+/// `id` placed at `at` for `duration`, a clip of `asset` (the store-minted, tagged id).
+fn insert(asset: &str, id: &str, at: i64, duration: i64) -> Op {
     fin_core::ItemInsert {
         id: id.into(),
         track: "t1".into(),
@@ -69,7 +73,7 @@ fn insert(id: &str, at: i64, duration: i64) -> Op {
         duration: secs(duration),
         mode: fin_core::InsertMode::Ripple,
         body: fin_core::ItemBody::Clip {
-            asset: "a1".into(),
+            asset: asset.into(),
             source_in: secs(0),
             speed: fin_core::Rational::from_int(1),
         },
@@ -99,11 +103,11 @@ fn hash_at(conn: &Connection, branch: &str, seq: u64) -> String {
 fn forked(e: &Env) -> (Store, Project) {
     let mut s = Store::create(&e.data, &e.dir, "Demo", secs(30), None).unwrap();
     s.commit(tx("m1", MAIN, 0, vec![asset()])).unwrap();
-    s.commit(tx("m2", MAIN, 1, vec![insert("$c", 0, 5)]))
+    s.commit(tx("m2", MAIN, 1, vec![insert(&tg(&s, "a1"), "$c", 0, 5)]))
         .unwrap();
     let (rev, at_fork) = s.snapshot(MAIN).unwrap();
     assert_eq!(rev, 2);
-    s.commit(tx("m3", MAIN, 2, vec![insert("$d", 5, 3)]))
+    s.commit(tx("m3", MAIN, 2, vec![insert(&tg(&s, "a1"), "$d", 5, 3)]))
         .unwrap();
     let conn = Connection::open(s.db_path()).unwrap();
     let fork_hash = hash_at(&conn, MAIN, 2);
@@ -132,7 +136,7 @@ fn ops_since_below_fork_reads_parent() {
 
     // The first record of br1 continues the seqs from the fork and links to the fork hash.
     let own = s
-        .commit(tx("b3", "br1", 2, vec![insert("$e", 0, 2)]))
+        .commit(tx("b3", "br1", 2, vec![insert(&tg(&s, "a1"), "$e", 0, 2)]))
         .unwrap();
     assert_eq!(own.rev, 3);
     let conn = Connection::open(s.db_path()).unwrap();
@@ -154,8 +158,8 @@ fn ops_since_below_fork_reads_parent() {
     assert_eq!(
         clips(&p),
         vec![
-            ("c3".to_string(), secs(0), secs(2)),
-            ("c1".to_string(), secs(2), secs(5)),
+            (tg(&s, "c3"), secs(0), secs(2)),
+            (tg(&s, "c1"), secs(2), secs(5)),
         ]
     );
     assert_eq!(s.head(MAIN), 3);
@@ -169,7 +173,12 @@ fn stale_commit_below_fork_rebases_over_lineage() {
     let (mut s, _) = forked(&e);
     // Built at rev 1 (before main's c1), so it is rebased over main's rev 2.
     let c = s
-        .commit(tx("b-stale", "br1", 1, vec![insert("$e", 0, 2)]))
+        .commit(tx(
+            "b-stale",
+            "br1",
+            1,
+            vec![insert(&tg(&s, "a1"), "$e", 0, 2)],
+        ))
         .unwrap();
     assert_eq!((c.rev, c.tx.base_rev), (3, 2));
     let (_, p) = s.snapshot("br1").unwrap();
@@ -177,8 +186,8 @@ fn stale_commit_below_fork_rebases_over_lineage() {
     assert_eq!(
         clips(&p),
         vec![
-            ("c1".to_string(), secs(0), secs(5)),
-            ("c3".to_string(), secs(5), secs(2)),
+            (tg(&s, "c1"), secs(0), secs(5)),
+            (tg(&s, "c3"), secs(5), secs(2)),
         ]
     );
     // Rebased over br1's own record as well, from a base below the fork.

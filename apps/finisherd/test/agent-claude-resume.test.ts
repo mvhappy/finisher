@@ -540,11 +540,15 @@ describe("the resumed instance", () => {
     const s = await start(r);
     expect((await settle(r, s.id)).status).toBe("idle");
     const first = observed(r.serverData, s.id)[0]!.pid;
-    await until(() => (alive(first) ? undefined : true), 10_000);
+    // `alive` is false from the moment the process is a zombie, and the server records its end
+    // only when Node delivers the child's exit (`claude/adapter.ts` `tracked`): wait for that
+    // record, not only the pid (#377).
+    const dir = join(r.serverData, "agents", s.id);
+    await until(() => (alive(first) || lastEnd(dir) === undefined ? undefined : true), 10_000);
     // Closed for idleness, not exited: the session is still idle, with no error.
     expect((await get(r, s.id)).status).toBe("idle");
     expect(errors(nodes(s.id))).toEqual([]);
-    expect(lastEnd(join(r.serverData, "agents", s.id))).toBe("clean");
+    expect(lastEnd(dir)).toBe("clean");
     ok(await r.local.call("agent.session.prompt", { sessionId: s.id, text: "again" }));
     await until(() => (nodes(s.id).filter((n) => n.kind === "usage").length === 2 ? true : undefined));
     expect((await settle(r, s.id)).status).toBe("idle");
@@ -642,7 +646,10 @@ describe("the resumed instance", () => {
     const s = await start(r);
     expect((await settle(r, s.id)).status).toBe("idle");
     const first = observed(r.serverData, s.id)[0]!.pid;
-    await until(() => (alive(first) ? undefined : true), 10_000);
+    // Closed and its end recorded (#377), before the next prompt.
+    const dir = join(r.serverData, "agents", s.id);
+    await until(() => (alive(first) || lastEnd(dir) === undefined ? undefined : true), 10_000);
+    expect(lastEnd(dir)).toBe("clean");
     rescript(r.binary, { init: { ...CONSOLE_KEY.init, tools: ["Read", "Task"] }, steps: [{ expect: "user", emit: [assistant([{ type: "text", text: "never" }])] }] });
     ok(await r.local.call("agent.session.prompt", { sessionId: s.id, text: "again" }));
     expect((await settle(r, s.id)).status).toBe("interrupted");

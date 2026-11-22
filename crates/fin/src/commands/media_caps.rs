@@ -22,10 +22,27 @@ use super::media_wave::{self, WaveArgs};
 use crate::backend::Backend;
 use crate::output::unavailable;
 
+#[derive(Debug, Clone, clap::Args)]
+pub struct CapsArgs {
+    /// Check the hardware encoders' export quality on this machine again (6E Task 30): the
+    /// answer says which job runs it (`requalifying`); `fin media caps` shows the result after.
+    #[arg(long)]
+    pub requalify: bool,
+}
+
+/// The request `fin media caps` sends.
+pub fn caps_request(a: &CapsArgs) -> Value {
+    if a.requalify {
+        json!({ "requalify": true })
+    } else {
+        json!({})
+    }
+}
+
 #[derive(Debug, Clone, Subcommand)]
 pub enum MediaCmd {
     /// Codecs, GPU and worker versions of this machine's media worker.
-    Caps,
+    Caps(CapsArgs),
     /// Decode an asset's first frame and read its in-band HDR metadata (6B-1).
     Probe(ProbeArgs),
     /// Make (or find) a 540 or 1080 proxy of a video asset (6B-1).
@@ -48,14 +65,14 @@ pub fn run(backend: &dyn Backend, globals: &Globals, cmd: &MediaCmd) -> Result<V
         MediaCmd::Thumbs(a) => media_thumbs::run(backend, globals, a),
         MediaCmd::Pcm(a) => media_pcm::run(backend, globals, a),
         MediaCmd::Wave(a) => media_wave::run(backend, globals, a),
-        MediaCmd::Caps => {
+        MediaCmd::Caps(a) => {
             if backend.dry_run_only() {
                 return Err(unavailable(
                     json!({ "mode": "offline", "operation": "media.capabilities" }),
                 )
                 .with_fix("fin media caps asks the server: start finisherd and run it again"));
             }
-            let mut doc = backend.server_call("media.capabilities", json!({}))?;
+            let mut doc = backend.server_call("media.capabilities", caps_request(a))?;
             let lines = guidance_lines(&doc);
             if let Value::Object(m) = &mut doc {
                 m.insert("guidance".into(), json!(lines));
@@ -112,6 +129,20 @@ pub fn guidance_lines(doc: &Value) -> Vec<String> {
             text(&d["reason"])
         ));
     }
+    // 6E Task 30: a hardware encoder that failed this machine's export quality check.
+    for e in rows("encoders") {
+        let q = &e["exportQuality"];
+        if q["pass"] == false {
+            out.push(format!(
+                "{} {} export quality failed ({} dB, SSIM {}): {}",
+                text(&e["backend"]),
+                text(&e["codec"]),
+                q["psnr"],
+                q["ssim"],
+                text(&q["guidance"]["fix"])
+            ));
+        }
+    }
     out
 }
 
@@ -143,5 +174,24 @@ mod tests {
             ]
         );
         assert!(guidance_lines(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn requalify_asks_again_and_a_failed_check_has_a_line() {
+        assert_eq!(caps_request(&CapsArgs { requalify: false }), json!({}));
+        assert_eq!(
+            caps_request(&CapsArgs { requalify: true }),
+            json!({ "requalify": true })
+        );
+        let doc = json!({ "encoders": [
+            { "backend": "mf-hw", "codec": "h264", "exportQuality": { "pass": false, "psnr": 31.5, "ssim": 0.91,
+              "at": "2026-11-18T16:00:00Z", "guidance": { "code": "gpuDriver", "fix": "update the GPU driver" } } },
+            { "backend": "mf-ms", "codec": "h264" },
+            { "backend": "videotoolbox", "codec": "h264", "exportQuality": { "pass": true, "psnr": 47.0, "ssim": 0.99, "at": "x" } }
+        ] });
+        assert_eq!(
+            guidance_lines(&doc),
+            ["mf-hw h264 export quality failed (31.5 dB, SSIM 0.91): update the GPU driver"]
+        );
     }
 }

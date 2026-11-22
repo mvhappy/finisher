@@ -15,7 +15,7 @@
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { Manifest, ValidationReport } from "@finisher/core-types";
-import { validateManifest } from "@finisher/fin-node";
+import { sandboxPluginPackageCheck, validateManifest } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { Audit } from "../../control/audit.ts";
 import { safe } from "../../console/safe.ts";
@@ -65,9 +65,10 @@ export const legacyDevDataDir = (serverData: string, id: string): string => join
 /**
  * Validates `dir` as a developer plugin served from `serverData`; throws the `FinError` that
  * refuses it. A folder that is server data, holds it or sits inside it is refused: the plugin
- * could read the server's keys, and server data is not the developer's to edit.
+ * could read the server's keys, and server data is not the developer's to edit. Where `status`
+ * says plugins are confined, a folder the profile cannot take as a package is refused too.
  */
-export async function loadDevPlugin(dir: string, serverData: string): Promise<DevPlugin> {
+export async function loadDevPlugin(dir: string, serverData: string, status: SandboxStatus = currentSandboxStatus()): Promise<DevPlugin> {
   let real: string;
   try {
     real = realpathSync(resolve(dir));
@@ -78,6 +79,14 @@ export async function loadDevPlugin(dir: string, serverData: string): Promise<De
   const data = realOrResolved(serverData);
   if (within(real, data) || within(data, real)) {
     throw finError("USAGE", "the plugin folder is the server's data folder, holds it or sits inside it", { path: real, reason: "devDirServerData" }, "Keep the plugin in a folder of its own, outside the server's data.");
+  }
+  // Where plugins are confined the folder is the plugin's package, read-only to it: never a
+  // personal or sensitive folder of the home directory (sp8b Task 16, decision G).
+  if (status.plugin.kind === "enforced") {
+    const why = sandboxPluginPackageCheck(real, data);
+    if (why !== null) {
+      throw finError("USAGE", "the plugin folder cannot be a confined plugin's folder", { path: real, reason: "devDirConfined", why }, "Keep the plugin in a folder of its own, outside Documents, Desktop, Downloads and the like and outside hidden folders such as ~/.ssh.");
+    }
   }
   // Node's permission flags name the folder: `*` would widen the grant, `,` is refused.
   if (real.includes("*") || real.includes(",")) {

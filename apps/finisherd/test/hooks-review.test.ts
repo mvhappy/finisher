@@ -22,7 +22,7 @@ import { HookConfig } from "../src/hooks/config.ts";
 import { type HookAt, type HookEngineImpl, type HookNotice, type HookOutcome, makeHookEngine } from "../src/hooks/engine.ts";
 import { reviewHooks } from "../src/hooks/review.ts";
 import { AgentServer } from "./support/agent-server.ts";
-import { addAsset, commit, insert, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
 const FAKE = join(import.meta.dirname, "fixtures", "hooks", "fake-hook.mjs");
 const DIRECT = () => ({ ...sandboxStatus(), hook: { kind: "disabled" as const, reason: "profileNotReady" as const } });
@@ -169,7 +169,9 @@ describe("on a real server", () => {
   const WORKING: FakeScript = { name: "working", turns: [[{ emit: [{ type: "message", role: "assistant", blocks: [{ type: "text", text: "working" }] }] }, { awaitAnswer: "never" }]] };
   let n = 0;
   const id = () => `01H${String(++n).padStart(23, "0")}`;
-  const edit = async (c: NdjsonClient, projectId: string, on: string, at = 0) => ok(await commit(c, projectId, { ...tx(id(), 1, [insert(at)]), branch: on }));
+  /** The asset the test added, as minted (ids carry the device tag). */
+  let asset = "";
+  const edit = async (c: NdjsonClient, projectId: string, on: string, at = 0) => ok(await commit(c, projectId, { ...tx(id(), 1, [insert(at, 1, asset)]), branch: on }));
 
   test("branch_ready_runs_for_every_event: a draft session's review request and its end with unmerged commits", async () => {
     const serverData = join(tmp, "server-data");
@@ -181,7 +183,7 @@ describe("on a real server", () => {
     await server.start();
     const local = await server.local();
     const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
-    ok(await commit(local, projectId, tx(id(), 0, [addAsset()])));
+    asset = minted(await commit(local, projectId, tx(id(), 0, [addAsset()])));
     const { session } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go", mode: "draft" }));
     const a = await server.agent(credentialPath(server.core.store.root, session.id));
     const root = session.rootBranch!;
