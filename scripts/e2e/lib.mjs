@@ -34,10 +34,11 @@ export function parseFrames(text) {
  * (`<dir>/<server-data>/run/fin.sock`) and a unix socket path may hold 104 bytes (macOS; Linux
  * 108): when `os.tmpdir()` is deep (macOS's `/var/folders/…/T`) the dir goes under `/tmp`
  * instead, so no scenario depends on how long the user's `TMPDIR` is. Names under it must stay
- * short (`prefix` ≤ 20 characters, server-data `s`).
+ * short (`prefix` ≤ 20 characters, server-data `s`). `tail` is the deepest socket path the
+ * scenario makes under the dir, when it is longer than that.
  */
-export function scenarioTmp(prefix) {
-  const probe = `${prefix}XXXXXX/server-data/run/fin.sock`;
+export function scenarioTmp(prefix, tail = "server-data/run/fin.sock") {
+  const probe = `${prefix}XXXXXX/${tail}`;
   let base = realpathSync(tmpdir());
   if (!WIN && Buffer.byteLength(join(base, probe)) > 100 && existsSync("/tmp")) base = realpathSync("/tmp");
   return realpathSync(mkdtempSync(join(base, prefix)));
