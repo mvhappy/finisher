@@ -1,7 +1,7 @@
 # arch-358-purge-journal
 
-Goal: #358, find what the journal holds after diagnostics.purge --all in a loaded e2e run, and fix its cause.
-Status: the e2e names the leftover entries; cause not reproduced yet (candidates in the plan section).
-Next step: loop the auth scenario under load until it fails and names them.
+Goal: #358, find what the journal holds after diagnostics.purge in a loaded e2e run, and fix its cause.
+Status: done, test first: purge(All) drops the open stats window and the unreported drops; the server does not time diagnostics.purge; e2e checks both purges by their contract and names leftovers.
+Next step: Codex review, full set, land.
 Blockers/questions: none.
-Last verification: none yet.
+Last verification: fin-journal all pass; diagnostics.test 20/20; e2e auth 36/36 (6 at once) on pre-fix binaries after the e2e change; 1/36 before it (step 1's before purge, 11 entries).
