@@ -63,15 +63,18 @@ pub const PROXY_1080: Recipe = Recipe {
     name: "proxy-1080",
     version: 4,
 };
-/// Thumbnails at requested times (Decision 17).
+/// Thumbnails at requested times (Decision 17). v2 writes an opaque thumbnail as an RGB PNG
+/// (#362): the same pixels in other bytes, so v1 entries (RGBA) are other keys and a key never
+/// names two encodings (an encoding-only change bumps the recipe, not `RENDER_VERSION`).
 pub const THUMBS: Recipe = Recipe {
     name: "thumbs",
-    version: 1,
+    version: 2,
 };
-/// Filmstrip sprites with their `strip.json` index (Decision 17).
+/// Filmstrip sprites with their `strip.json` index (Decision 17). v2: RGB when opaque, as
+/// `thumbs`.
 pub const STRIP: Recipe = Recipe {
     name: "strip",
-    version: 1,
+    version: 2,
 };
 
 /// 48 kHz `f32` in the source's canonical layout (6C plan Decision 7; `jobs::pcm`).
