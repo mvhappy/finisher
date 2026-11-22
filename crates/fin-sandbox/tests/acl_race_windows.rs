@@ -14,7 +14,9 @@ use fin_sandbox::windows::acl;
 use fin_sandbox::windows::capability::capability_sid;
 use fin_sandbox::windows::sid::Sid;
 
-const ROUNDS: usize = 40;
+const ROUNDS: usize = 150;
+/// Entries the file starts with: a large descriptor widens each read-modify-write.
+const PREFILL: usize = 300;
 const THREADS: usize = 6;
 const FILE_ENV: &str = "FIN_TEST_ACL_RACE_FILE";
 const ID_ENV: &str = "FIN_TEST_ACL_RACE_ID";
@@ -61,6 +63,10 @@ fn racing_grants_lose_no_entry() {
     std::fs::create_dir(&dir).unwrap();
     let file: PathBuf = dir.join("runtime.exe");
     std::fs::write(&file, b"x").unwrap();
+    for i in 0..PREFILL {
+        let other = Sid::parse(&sid_of(&format!("fill{i}"))).unwrap();
+        acl::grant(&file, &other, acl::READ, false).unwrap();
+    }
 
     let exe = std::env::current_exe().unwrap();
     let children: Vec<_> = (0..2)
