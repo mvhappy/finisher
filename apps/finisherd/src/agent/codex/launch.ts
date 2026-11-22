@@ -333,6 +333,30 @@ export function threadPolicy(mode: CodexMode, probe: Pick<CodexProbe, "codexSand
   return mode === "auto" ? { sandbox: "workspace-write", approvalPolicy: "on-request", approvalsReviewer } : { sandbox: "read-only", approvalPolicy: "untrusted", approvalsReviewer };
 }
 
+/** Codex's keys that keep `/tmp` and `$TMPDIR` out of `workspace-write`'s writable roots. */
+export const EXCLUDE_SLASH_TMP = "sandbox_workspace_write.exclude_slash_tmp=true";
+export const EXCLUDE_TMPDIR = "sandbox_workspace_write.exclude_tmpdir_env_var=true";
+
+/**
+ * Gitea #294 (Task 9S's re-check of review B1, #292): Codex's `workspace-write` keeps `/tmp` and
+ * the app server's `$TMPDIR` writable, so where `fin`'s socket lies under either an unreviewed
+ * command could replace it and impersonate the server. There the launch sets Codex's own
+ * exclusion for that folder (and the thread's answer must show it, `checkThread`); elsewhere,
+ * Codex's default stands (as the plain CLI). Only for a socket (`tcp:` and Windows' pipe are no
+ * files there) under `workspace-write` (manual mode's `read-only` and AM-8's fallback write
+ * nothing more or are unsandboxed anyway).
+ */
+export function tmpExclusions(sandbox: unknown, env: Readonly<Record<string, string>>, os: NodeJS.Platform): string[] {
+  const server = env.FIN_SERVER;
+  if (sandbox !== "workspace-write" || os === "win32" || server === undefined || finServerKindOf(server, os) !== "socket") return [];
+  const under = (dir: string | undefined): boolean => {
+    if (dir === undefined || !posix.isAbsolute(dir)) return false;
+    const rel = posix.relative(posix.normalize(dir), posix.normalize(server));
+    return rel !== "" && rel.split("/")[0] !== ".." && !posix.isAbsolute(rel);
+  };
+  return [...(under("/tmp") || under("/private/tmp") ? [EXCLUDE_SLASH_TMP] : []), ...(under(env.TMPDIR) ? [EXCLUDE_TMPDIR] : [])];
+}
+
 /** The kind of a session's `FIN_SERVER` (`sandbox-input.ts` `launcherServer`): what its probe must have reached. */
 export function finServerKindOf(server: string, os: NodeJS.Platform): FinServerKind {
   if (server.startsWith("tcp:")) return "tcp";
@@ -409,6 +433,7 @@ export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os
     // user's shell rc exports on top (Q5(b), owner, 2026-11-18; AM-15).
     `shell_environment_policy.set=${tomlTable(spec.env)}`,
     SUBAGENTS_OFF,
+    ...(o.host === true ? [] : tmpExclusions(thread.sandbox, spec.env, os)),
   ];
   // TODO(owner O6): the pinned Codex on a home the user's own (maybe newer) Codex also uses.
   const argv = [o.binary ?? codexBinary(), ...appServerArgs(config, disabled, o.host === true)];

@@ -302,7 +302,8 @@ export const GenerationSchema = Schema.Struct({
  * rebuilt since, instead of being rebased over a history the client never saw. Required since
  * protocol 2 (spec §3.6). `dryRun` (`isDryRunCommit`, `tx-commit.ts`): see `tx.commit`.
  */
-export const TxCommitPayload = Schema.Struct({ projectId: Schema.String, tx: Schema.Unknown, generation: GenerationSchema, dryRun: Schema.optional(Schema.Boolean) });
+const ExpectRev = Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))); // 7G: the head the tx was written against; another is CONFLICT {reason: headMoved}
+export const TxCommitPayload = Schema.Struct({ projectId: Schema.String, tx: Schema.Unknown, generation: GenerationSchema, expectRev: ExpectRev, dryRun: Schema.optional(Schema.Boolean) });
 /** A committed record, passed through (fin-core validated it), typed as the generated `CommittedTx`. */
 export { CommittedTxSchema };
 

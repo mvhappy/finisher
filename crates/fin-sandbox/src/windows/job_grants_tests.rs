@@ -147,12 +147,13 @@ fn a_plugin_gets_its_call_its_program_and_package_and_the_toolchain_only_its_run
         &store,
         Some((&r.join("pdata").join("acme"), true)),
     ));
-    let got = plugin_in(&i, &exe, &Empty).unwrap();
+    let got = plugin_in(&i, &exe, None, &Empty).unwrap();
     assert_eq!(
         sorted(got),
         sorted(vec![
             // The shared toolchain capability: the runtime alone.
             g(r.join("node"), tools, READ_EXECUTE, Scope::Static),
+            // A program neither the host's runtime nor in the package: its container's.
             g(exe, container.clone(), READ_EXECUTE, Scope::Static),
             // What else it reads is the call's own.
             g(r.join("sys"), own.clone(), READ_EXECUTE, Scope::Owner),
@@ -203,4 +204,65 @@ fn a_visiting_job_is_granted_to_its_warm_worker_only_inside_its_jobs() {
     ] {
         assert!(visit(&w, &bad).is_err(), "{}", bad.display());
     }
+}
+
+fn node_plugin(r: &Path) -> PluginInput {
+    let data = r.join("data");
+    let call = data.join("jobs").join("c1");
+    PluginInput {
+        store_dir: data.join("plugins").join("store").join("acme-1"),
+        runtime: vec![],
+        system: vec![],
+        onnx_runtime: None,
+        models: vec![],
+        call_dir: call.clone(),
+        tmp: call.join("tmp"),
+        plugin_data: None,
+        gpu: vec![],
+        memory_bytes: None,
+        server_data: data,
+        home: r.join("home"),
+    }
+}
+
+/// The entries of `got` on `path`.
+fn on(got: &[AclGrant], path: &Path) -> Vec<AclGrant> {
+    got.iter().filter(|a| a.path == path).cloned().collect()
+}
+
+#[test]
+fn the_hosts_runtime_goes_to_the_shared_toolchain_never_a_container() {
+    // #454: one ACE on the runtime however many containers run it (a DACL holds ~1,300).
+    let r = root();
+    let i = node_plugin(&r);
+    let node = r.join("app").join("node.exe");
+    let got = plugin_in(&i, &node, Some(&node), &Empty).unwrap();
+    assert_eq!(
+        on(&got, &node),
+        vec![g(node.clone(), sid(TOOLCHAIN), READ_EXECUTE, Scope::Static)]
+    );
+    // Another spelling is not the runtime: on a case-sensitive folder it can be another file,
+    // so it keeps its container's grant and nothing becomes readable by every toolchain holder.
+    let upper = PathBuf::from(node.to_string_lossy().to_uppercase());
+    let container = Trustee::Container(capability::plugin_container(&i.store_dir, None));
+    let got = plugin_in(&i, &upper, Some(&node), &Empty).unwrap();
+    assert_eq!(
+        on(&got, &upper),
+        vec![g(upper.clone(), container, READ_EXECUTE, Scope::Static)]
+    );
+}
+
+#[test]
+fn a_program_in_the_package_keeps_its_containers_own_grant() {
+    // Its DACL may be protected from the package's inherited entry (#454 review), so the
+    // container is granted the program itself, as before.
+    let r = root();
+    let i = node_plugin(&r);
+    let exe = i.store_dir.join("bin").join("tool.exe");
+    let container = Trustee::Container(capability::plugin_container(&i.store_dir, None));
+    let got = plugin_in(&i, &exe, Some(&r.join("app").join("node.exe")), &Empty).unwrap();
+    assert_eq!(
+        on(&got, &exe),
+        vec![g(exe.clone(), container, READ_EXECUTE, Scope::Static)]
+    );
 }

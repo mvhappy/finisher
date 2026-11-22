@@ -68,6 +68,7 @@ use serde_json::json;
 pub use backup::{BackupCancel, BackupOutcome, DailyBackup};
 pub use branch::create::{At, BranchCreate, BranchSet};
 pub use collect::{CollectPolicy, policy_of};
+pub use commit::{CommitOpts, head_moved};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use compact::CompactFail;
 pub use compact::{

@@ -44,7 +44,12 @@ impl Backend for Interleaved {
     fn snapshot(&self, _branch: &str) -> Result<Snapshot, CoreError> {
         unreachable!()
     }
-    fn commit(&self, _tx: &Tx, _generation: Option<&Value>) -> Result<CommittedTx, CoreError> {
+    fn commit(
+        &self,
+        _tx: &Tx,
+        _generation: Option<&Value>,
+        _opts: &crate::backend::CommitOpts,
+    ) -> Result<CommittedTx, CoreError> {
         unreachable!()
     }
     fn tx_get(&self, _tx_id: &str) -> Result<TxLookup, CoreError> {
