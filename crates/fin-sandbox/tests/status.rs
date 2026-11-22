@@ -95,9 +95,15 @@ fn status_and_the_spawner_agree() {
 }
 
 #[test]
-fn ready_is_empty_until_the_suites_pass() {
-    // Task 16 adds rows as each OS's escape suite passes on the validation hosts.
-    assert!(READY.is_empty(), "{READY:?}");
+fn ready_holds_the_rows_whose_suites_passed() {
+    // Task 16 adds rows as each OS's escape suite passes on the validation hosts: `plugin` on
+    // Linux (kernel 7.0) and macOS (27), which qualify by the owner's decision of 2026-11-22
+    // (#189). Windows waits for #444; `agent`, `hook` and `worker` for #424 and #425.
+    assert_eq!(
+        READY,
+        &[(Profile::Plugin, Os::Linux), (Profile::Plugin, Os::Macos)],
+        "{READY:?}"
+    );
 }
 
 #[test]
