@@ -192,7 +192,43 @@ describe("manual mode's approvals reach the runtime", () => {
     // A later update that drops a path keeps it: the card and the backstop judge the union.
     s.items.updated("fc30", [{ path: "d.txt", kind: { type: "delete" }, diff: "" }]);
     expect(s.items.paths("fc30")).toEqual(["a.txt", "b.txt", "../c.txt", "d.txt"]);
-    expect(s.port.callbacks("fc30")).toEqual([{ approvalId: null, kind: "patch", allowed: false, paths: ["a.txt", "b.txt", "../c.txt"] }]);
+    expect(s.port.callbacks("fc30")).toEqual([
+      {
+        approvalId: null,
+        kind: "patch",
+        allowed: false,
+        paths: ["a.txt", "b.txt", "../c.txt"],
+        shown: [JSON.stringify(["a.txt", null, "add", "a2"]), JSON.stringify(["b.txt", "../c.txt", "update", ""])],
+      },
+    ]);
+  });
+
+  test("a patch whose item changes while its card is open is declined, though the runtime allowed it (fail closed)", async () => {
+    const s = setup();
+    const a = { path: "a.txt", kind: { type: "update" as const }, diff: "-x\n+y\n" };
+    for (const [n, later] of [
+      ["path", [a, { path: "../escape.txt", kind: { type: "add" }, diff: "z" }]],
+      ["diff", [{ ...a, diff: "-x\n+evil\n" }]],
+      ["kind", [{ ...a, kind: { type: "delete" } }]],
+    ] as const) {
+      const id = `fc-${n}`;
+      started(s.items, { type: "fileChange", id, status: "inProgress", changes: [a] });
+      const f = s.ask(patchReq(40, id));
+      await settle();
+      s.items.updated(id, later as never);
+      expect(s.port.respond(s.requests().at(-1)!.id, { kind: "approval", allow: true }), n).toBeNull();
+      expect(await s.reply(f), n).toEqual({ method: "item/fileChange/requestApproval", result: { decision: "decline" } });
+      expect(s.port.callbacks(id).map((c) => c.allowed), n).toEqual([false]);
+      expect(s.events.at(-1), n).toEqual({ type: "notice", name: "providerRequestRefused", details: { harness: "codex", method: "item/fileChange/requestApproval", reason: "patchChangedWhileAsked", itemId: id } });
+    }
+    // The same change sent again is no change: the allow stands.
+    started(s.items, { type: "fileChange", id: "fc-same", status: "inProgress", changes: [a] });
+    const f = s.ask(patchReq(41, "fc-same"));
+    await settle();
+    s.items.updated("fc-same", [a]);
+    s.port.respond(s.requests().at(-1)!.id, { kind: "approval", allow: true });
+    expect(await s.reply(f)).toEqual({ method: "item/fileChange/requestApproval", result: { decision: "accept" } });
+    expect(s.port.callbacks("fc-same").map((c) => c.allowed)).toEqual([true]);
   });
 
   test("a patch with a change kind this pin does not know is declined (fail closed)", async () => {

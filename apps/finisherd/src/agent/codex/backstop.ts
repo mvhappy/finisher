@@ -15,8 +15,9 @@
 //   2. `notAllowed`: Finisher was asked to run the item (a command's start or a patch: each
 //      approval callback is judged on its own, a stdin write's callback is not a start) and
 //      allowed none (denied, still waiting, withdrawn or expired).
-//   2a. `patchChanged`: Finisher allowed a patch, but its item named a path (`item/started`,
-//      `item/fileChange/patchUpdated`, `item/completed`) no allowed card showed (fail closed).
+//   2a. `patchChanged`: Finisher allowed a patch, but its item named a change (`item/started`,
+//      `item/fileChange/patchUpdated`, `item/completed`) no allowed card showed: a new path, or
+//      another kind or diff for a shown path (`changeDigest`; fail closed).
 //   3. `guardianDenied`, auto mode only (the guardian is off in manual mode, so a review there
 //      is ignored): the guardian's last review of the item did not approve it and Finisher
 //      allowed none. *Not in AM-4's list* (Task 10's call, fail closed): Codex ran past its
@@ -33,15 +34,16 @@
 // - **A stdin write** (`item/commandExecution/terminalInteraction`, non-empty: `wrote`) is judged
 //   when it arrives: once Finisher was asked about a write to the item, each write takes one
 //   allowed `writeStdin` callback; a write with none left while one was declined (or is still
-//   waiting) is stray `notAllowed` (tool `write_stdin`). A write no callback asked about (the
-//   guardian's, or before any) is not judged.
+//   waiting) is stray `notAllowed` (tool `write_stdin`). Any other write with none left is stray
+//   `unapproved` in manual mode (`launch.ts` turns `write_stdin_approval` on for every command
+//   role there, so Codex skipped the ask); in auto mode it is not judged (the guardian's).
 // - **Not routed:** the user's own MCP tools (`mcpToolCall`, owner 2026-11-14) and a web search
 //   with it on: no request ever names them, so only rule 1 applies.
 import type { ProviderEvent } from "@finisher/contracts";
 import * as P from "./generated/protocol.ts";
 import { isKnownSafe } from "./known-safe.ts";
 import type { CodexMode, CodexTools } from "./launch.ts";
-import { type Callback, type CodexItems, pathsOf, plainChanges } from "./permissions.ts";
+import { type Callback, changeDigest, type CodexItems, plainChanges } from "./permissions.ts";
 import type { KnownNotification } from "./rpc.ts";
 
 type Item = Extract<KnownNotification, { method: "item/completed" }>["params"]["item"];
@@ -101,7 +103,7 @@ export class CodexBackstop {
   readonly #tools: Pick<CodexTools, "commands" | "patches" | "webSearch">;
   readonly #asked: Asked;
   readonly #knownSafe: (argv: readonly string[]) => boolean;
-  readonly #items: Pick<CodexItems, "paths"> | undefined;
+  readonly #items: Pick<CodexItems, "changes"> | undefined;
   /** The guardian's last verdict on each item it reviewed (auto mode). */
   readonly #reviews = new Map<string, boolean>();
   /** Per command item, the allowed `writeStdin` callbacks its writes used up. */
@@ -112,8 +114,8 @@ export class CodexBackstop {
     readonly tools: Pick<CodexTools, "commands" | "patches" | "webSearch">;
     readonly asked: Asked;
     readonly knownSafe?: (argv: readonly string[]) => boolean;
-    /** What the session saw of each item (every path a patch named). */
-    readonly items?: Pick<CodexItems, "paths">;
+    /** What the session saw of each item (every change a patch named). */
+    readonly items?: Pick<CodexItems, "changes">;
   }) {
     this.#mode = o.mode;
     this.#tools = o.tools;
@@ -131,13 +133,13 @@ export class CodexBackstop {
   /** A non-empty write to command `itemId`'s stdin (module docs): stray, or null. */
   wrote(itemId: string): Verdict | null {
     const asked = this.#asked.callbacks(itemId).filter((c) => c.kind === "writeStdin");
-    if (asked.length === 0) return null;
     const used = this.#writes.get(itemId) ?? 0;
     if (used < asked.filter((c) => c.allowed).length) {
       this.#writes.set(itemId, used + 1);
       return null;
     }
-    return asked.some((c) => !c.allowed) ? { stray: { tool: "write_stdin", itemId, why: "notAllowed" } } : null;
+    if (asked.some((c) => !c.allowed)) return { stray: { tool: "write_stdin", itemId, why: "notAllowed" } };
+    return this.#mode === "manual" ? { stray: { tool: "write_stdin", itemId, why: "unapproved" } } : null;
   }
 
   /** The verdict on `item`, completed (module docs). */
@@ -156,9 +158,9 @@ export class CodexBackstop {
     const allowed = starts.filter((c) => c.allowed);
     if (allowed.length > 0) {
       if (item.type !== "fileChange") return { events: [] };
-      const approved = new Set(allowed.flatMap((c) => c.paths ?? []));
-      const named = [...(this.#items?.paths(id) ?? []), ...pathsOf(plainChanges(item.changes))];
-      return named.every((p) => approved.has(p)) ? { events: [] } : stray("patchChanged");
+      const shown = new Set(allowed.flatMap((c) => c.shown ?? []));
+      const named = [...(this.#items?.changes(id) ?? []), ...plainChanges(item.changes)];
+      return named.every((c) => shown.has(changeDigest(c))) ? { events: [] } : stray("patchChanged");
     }
     if (starts.length > 0) return stray("notAllowed");
     const review = this.#reviews.get(id);

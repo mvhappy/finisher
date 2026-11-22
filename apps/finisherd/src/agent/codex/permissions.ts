@@ -23,6 +23,10 @@
 //     Finisher's ever widens what the sandbox gives; unverified on the pin, fail closed); so is
 //     one for a role whose allow-set writes no file (`CodexTools.patches`: no 0.167.0 key
 //     removes `apply_patch`), with `notice {toolNotAllowed}` and no card.
+//   - A patch whose item changes while its card is open (`patchUpdated` names a change the card
+//     did not show: a new path, or another kind or diff for a shown one) is declined though the
+//     runtime allowed it, with `notice {providerRequestRefused, reason: "patchChangedWhileAsked"}`
+//     (fail closed: the user allowed what the card showed, not what Codex would now write).
 //   - Codex's `reason` on a request is its `escalation {type: "codexReason", reason}`, on the
 //     card's subject (as the Claude port's).
 //   - `humanCommand` (it needs the `requiredHumanApproval` capability Finisher does not declare),
@@ -45,7 +49,7 @@
 // - **What the backstop reads** (`backstop.ts`): `callbacks(itemId)`, every request that named the
 //   item (one declined here included), each with its own decision (an item can have several: a
 //   start, then each stdin write with `write_stdin_approval` on, keyed by `approvalId`) and, for a
-//   patch, the paths its card showed.
+//   patch, the paths and the changes (`changeDigest`) its card showed.
 import type { FinError, ProviderEvent } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../../errors.ts";
@@ -77,6 +81,8 @@ export interface Callback {
   readonly allowed: boolean;
   /** A patch's paths and move paths as its card showed them. */
   readonly paths?: readonly string[];
+  /** A patch's changes as its card showed them, each a `changeDigest`. */
+  readonly shown?: readonly string[];
 }
 
 /** What makes a port for one instance: `emit` puts an event on that instance. */
@@ -124,6 +130,9 @@ export class CodexItems {
   }
 }
 
+/** One change as a card shows it: its path, move path, kind and diff (what an allow covers). */
+export const changeDigest = (c: Change): string => JSON.stringify([c.path, c.kind.move_path ?? null, c.kind.type, c.diff]);
+
 /** Every path and move path of plain changes, once each. */
 export function pathsOf(changes: readonly Change[]): string[] {
   const out = new Set<string>();
@@ -159,6 +168,7 @@ type Recorded = { -readonly [K in keyof Callback]: Callback[K] };
 
 interface Waiting {
   readonly callback: Recorded;
+  readonly itemId: string;
   answer: ((allow: boolean) => void) | null;
 }
 
@@ -176,10 +186,10 @@ export function codexPermissions(emit: (e: ProviderEvent) => void, o: CodexPortO
   const waiting = new Map<string, Waiting>();
   const callbacks = new Map<string, Recorded[]>();
   /** Records a request for `itemId`, not allowed until the runtime allows it. */
-  const record = (r: Approval, itemId: string, paths?: readonly string[]): Recorded => {
+  const record = (r: Approval, itemId: string, changes?: readonly Change[]): Recorded => {
     const p = r.params as { approvalId?: unknown; kind?: unknown };
     const kind = r.method === "item/fileChange/requestApproval" ? "patch" : nameOf(p.kind) === "writeStdin" ? "writeStdin" : "command";
-    const cb: Recorded = { approvalId: typeof p.approvalId === "string" ? p.approvalId : null, kind, allowed: false, ...(paths === undefined ? {} : { paths }) };
+    const cb: Recorded = { approvalId: typeof p.approvalId === "string" ? p.approvalId : null, kind, allowed: false, ...(changes === undefined ? {} : { paths: pathsOf(changes), shown: changes.map(changeDigest) }) };
     callbacks.set(itemId, [...(callbacks.get(itemId) ?? []), cb]);
     return cb;
   };
@@ -190,11 +200,11 @@ export function codexPermissions(emit: (e: ProviderEvent) => void, o: CodexPortO
   };
 
   /** A request that waits for the runtime's decision. */
-  const ask = (r: Approval, itemId: string, tool: string, input: Record<string, unknown>, paths?: readonly string[]): Effect.Effect<ServerReply> => {
-    const callback = record(r, itemId, paths);
+  const ask = (r: Approval, itemId: string, tool: string, input: Record<string, unknown>, changes?: readonly Change[]): Effect.Effect<ServerReply> => {
+    const callback = record(r, itemId, changes);
     if (!open) return Effect.succeed(decision(r.method, false));
     const id = `${String(r.id)}#${++generation}`;
-    const w: Waiting = { callback, answer: null };
+    const w: Waiting = { callback, itemId, answer: null };
     waiting.set(id, w);
     const reason = r.params.reason;
     const escalation = typeof reason === "string" && reason !== "" ? { escalation: { type: "codexReason", reason: reason.slice(0, REASON_MAX) } } : {};
@@ -238,7 +248,7 @@ export function codexPermissions(emit: (e: ProviderEvent) => void, o: CodexPortO
     if (changes === undefined || changes.length === 0) return Effect.andThen(Effect.sync(() => refused(r.method, "unannouncedItem")), declined(r, p.itemId, null));
     const odd = changes.find((c) => !CHANGE_KINDS.has(c.kind.type));
     if (odd !== undefined) return Effect.andThen(Effect.sync(() => refused(r.method, "unknownChangeKind", { kind: clip(odd.kind.type) })), declined(r, p.itemId, null));
-    return ask(r, p.itemId, "apply_patch", { changes }, pathsOf(changes));
+    return ask(r, p.itemId, "apply_patch", { changes }, changes);
   };
 
   const at = <A>(method: string, reply: A, reason = "refused") =>
@@ -272,6 +282,16 @@ export function codexPermissions(emit: (e: ProviderEvent) => void, o: CodexPortO
     }
   };
 
+  /** A patch's item named a change its card did not show while the card was open (module docs). */
+  const changedWhileAsked = (w: Waiting): boolean => {
+    const shown = w.callback.shown;
+    if (shown === undefined) return false;
+    const seen = new Set(shown);
+    if ((o.items.changes(w.itemId) ?? []).every((c) => seen.has(changeDigest(c)))) return false;
+    refused("item/fileChange/requestApproval", "patchChangedWhileAsked", { itemId: clip(w.itemId) });
+    return true;
+  };
+
   return {
     // Lazy: nothing is recorded or emitted before the effect runs (the session runs it once the
     // notifications before the request are handled).
@@ -282,8 +302,9 @@ export function codexPermissions(emit: (e: ProviderEvent) => void, o: CodexPortO
       if (w === undefined || w.answer === null) return finError("INVALID_REQUEST", "no Codex request is waiting for this answer", { harness: "codex", id: clip(id) });
       if (a.kind !== "approval") return finError("PROVIDER_PROTOCOL", "a Codex approval request takes an approval", { harness: "codex", id: clip(id), kind: a.kind });
       waiting.delete(id);
-      w.callback.allowed = a.allow;
-      w.answer(a.allow);
+      const allow = a.allow && !changedWhileAsked(w);
+      w.callback.allowed = allow;
+      w.answer(allow);
       return null;
     },
 

@@ -20,10 +20,12 @@ function completed(item: Record<string, unknown>) {
 const cmd = (id: string, status = "completed", command = "touch x") => completed({ type: "commandExecution", id, command, commandActions: [], cwd: "/w", status, source: "agent", exitCode: 0 });
 const patch = (id: string, status = "completed") => completed({ type: "fileChange", id, status, changes: [{ path: "a.txt", kind: { type: "add" }, diff: "x\n" }] });
 
-/** A port asked once about each of `asked` (a patch for an `fc` id, on `a.txt`) that allowed `allowed`. */
+/** A port asked once about each of `asked` (a patch for an `fc` id, `patch`'s add of `a.txt`) that allowed `allowed`. */
 const port = (asked: string[] = [], allowed: string[] = []) => ({
   callbacks: (id: string): Callback[] =>
-    asked.includes(id) ? [id.startsWith("fc") ? { approvalId: null, kind: "patch", allowed: allowed.includes(id), paths: ["a.txt"] } : { approvalId: null, kind: "command", allowed: allowed.includes(id) }] : [],
+    asked.includes(id)
+      ? [id.startsWith("fc") ? { approvalId: null, kind: "patch", allowed: allowed.includes(id), paths: ["a.txt"], shown: [JSON.stringify(["a.txt", null, "add", "x\n"])] } : { approvalId: null, kind: "command", allowed: allowed.includes(id) }]
+      : [],
 });
 const ALL = { commands: true, patches: true, webSearch: true };
 const make = (mode: CodexMode, p: Asked = port(), tools = ALL, knownSafe?: (argv: readonly string[]) => boolean, items?: CodexItems) =>
@@ -151,10 +153,24 @@ describe("each approval callback is judged on its own (AM-4)", () => {
     expect(b.wrote("c1")).toEqual({ stray: { tool: "write_stdin", itemId: "c1", why: "notAllowed" } });
   });
 
-  test("a write with no callback for it is not judged (no write was asked about)", async () => {
+  test("auto mode: a write with no callback for it is not judged (no write was asked about)", async () => {
     const b = await served("auto", [[{}, true]]);
     expect(b.wrote("c1")).toBeNull();
     expect(make("auto").wrote("c9")).toBeNull();
+    const c = await served("auto", [[{}, true], [{ kind: "writeStdin", approvalId: "w1" }, true]]);
+    expect(c.wrote("c1")).toBeNull();
+    expect(c.wrote("c1")).toBeNull();
+  });
+
+  test("manual mode: a write no allowed callback covers is stray unapproved (every write asks there)", async () => {
+    // write_stdin_approval is on for every command role in manual mode (launch.ts): Codex skipped the ask.
+    const b = await served("manual", [[{}, true]]);
+    expect(b.wrote("c1")).toEqual({ stray: { tool: "write_stdin", itemId: "c1", why: "unapproved" } });
+    expect(make("manual").wrote("c9")).toEqual({ stray: { tool: "write_stdin", itemId: "c9", why: "unapproved" } });
+    // One allowed write covers one write; the next had none.
+    const c = await served("manual", [[{}, true], [{ kind: "writeStdin", approvalId: "w1" }, true]]);
+    expect(c.wrote("c1")).toBeNull();
+    expect(c.wrote("c1")).toEqual({ stray: { tool: "write_stdin", itemId: "c1", why: "unapproved" } });
   });
 
   test("a declined stdin write is not the start's decision: an allowed start completes quietly", async () => {
@@ -167,7 +183,7 @@ describe("each approval callback is judged on its own (AM-4)", () => {
 });
 
 describe("a patch is judged by every path its item named (patchUpdated)", () => {
-  const change = (path: string) => ({ path, kind: { type: "add" as const }, diff: "" });
+  const change = (path: string) => ({ path, kind: { type: "add" as const }, diff: "x\n" });
 
   test("a path added after Finisher allowed the patch is stray, in both modes (fail closed)", () => {
     for (const mode of ["auto", "manual"] as const) {
@@ -184,6 +200,20 @@ describe("a patch is judged by every path its item named (patchUpdated)", () => 
     expect(make("manual", port(["fc2"], ["fc2"]), ALL, undefined, items).completed(patch("fc2"))).toEqual({ events: [] });
     const moved = completed({ type: "fileChange", id: "fc3", status: "completed", changes: [{ path: "a.txt", kind: { type: "update", move_path: "../b.txt" }, diff: "" }] });
     expect(make("manual", port(["fc3"], ["fc3"])).completed(moved)).toEqual({ stray: { tool: "apply_patch", itemId: "fc3", why: "patchChanged" } });
+  });
+
+  test("an allowed path whose diff or kind changed after the card is stray, in both modes (fail closed)", () => {
+    for (const mode of ["auto", "manual"] as const) {
+      for (const later of [{ path: "a.txt", kind: { type: "add" as const }, diff: "evil\n" }, { path: "a.txt", kind: { type: "delete" as const }, diff: "x\n" }]) {
+        const items = new CodexItems();
+        items.updated("fc4", [change("a.txt")]);
+        items.updated("fc4", [later]);
+        expect(make(mode, port(["fc4"], ["fc4"]), ALL, undefined, items).completed(patch("fc4")), `${mode} ${later.kind.type}`).toEqual({ stray: { tool: "apply_patch", itemId: "fc4", why: "patchChanged" } });
+      }
+      // The completed item's own diff counts too.
+      const other = completed({ type: "fileChange", id: "fc5", status: "completed", changes: [{ path: "a.txt", kind: { type: "add" }, diff: "other\n" }] });
+      expect(make(mode, port(["fc5"], ["fc5"])).completed(other), mode).toEqual({ stray: { tool: "apply_patch", itemId: "fc5", why: "patchChanged" } });
+    }
   });
 });
 
