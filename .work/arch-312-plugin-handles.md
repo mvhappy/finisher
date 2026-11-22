@@ -16,7 +16,8 @@ no host path on the plugin wire.
 - Split off: #440 (8C roots: in/out, model, runtime). Owner question: #439 (`HookProject.dir`).
 
 ## Next step
-- 7.6: full set, e2e `plugins plugin-code`, `fin-node` build before vitest; review.
+- Full set (after merging integration with P3's confinement; family.ts conflict resolved);
+  Codex review; land; close #312 citing #440.
 
 ## Blockers/questions
 - #439 open with the owner; Task 7 proceeds without it (named exception in the no-path test).
