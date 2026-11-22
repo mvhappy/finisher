@@ -21,6 +21,7 @@ pub use contributes::{
 pub use id::{DEV_PUBLISHER, IdError, PluginId, RESERVED_DEVICE_NAMES, RESERVED_PUBLISHERS};
 pub use runtime::{Platform, Runtime};
 
+use crate::features::FeatureId;
 use crate::permission::Permission;
 
 /// The manifest's file name at the package root.
@@ -93,6 +94,21 @@ pub struct Manifest {
     /// The host API range this plugin works with (`^1.0`).
     #[schemars(with = "String")]
     pub host_api: VersionReq,
+    /// The host-API feature ids this plugin requires (arch D39, #300): every contribution kind it
+    /// contributes and every later field it sets (`kind:captionStyles`,
+    /// `field:hooks[].onTimeout`), plus any host method, model or wire feature it relies on
+    /// (`call:media.pcm`). Absent: a legacy 1.x manifest, checked by `hostApi` alone; present,
+    /// even empty: checked by ids, and refused by a host that lacks one (`PLUGIN_HOST_API
+    /// {missing}`). Hosts built before this key refuse it as an unknown field.
+    /// An explicit `null` is refused (a schema error), never read as absent: that would pick
+    /// legacy validation silently.
+    #[serde(
+        default,
+        deserialize_with = "present_list",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Vec<FeatureId>")]
+    pub requires: Option<Vec<FeatureId>>,
     /// An SPDX expression.
     pub license: String,
     pub publisher: Publisher,
@@ -113,6 +129,16 @@ pub struct Manifest {
     pub contributes: Contributes,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<ModelRef>,
+}
+
+/// A key that, when present, is a list: `Some` of it (absence is `default`'s `None`); `null` is
+/// an error naming the key.
+fn present_list<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Vec<FeatureId>>, D::Error> {
+    Option::<Vec<FeatureId>>::deserialize(d)?
+        .map(Some)
+        .ok_or_else(|| serde::de::Error::custom("requires: null is not a list of feature ids (leave the key out for a legacy manifest)"))
 }
 
 impl Manifest {

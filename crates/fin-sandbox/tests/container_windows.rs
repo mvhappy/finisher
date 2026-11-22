@@ -1,6 +1,7 @@
 //! The Windows `agent` and `hook` containers through the launcher (plan 7C Task 9, spec
-//! §8.11 Windows). **Owner decision (2026-11-08): no escape attempts.** Each case proves the
-//! sandbox by its configuration and by what a container may use:
+//! §8.11 Windows). Each case proves the sandbox by its configuration and by what a container
+//! may use (the real escape attempts of the plugin, worker and hook profiles are
+//! `escape_windows.rs`, plan 7C Decision 27):
 //! - the container's token holds exactly the container and capability SIDs of the plan;
 //! - the broker's table (`windows::grants`) puts the expected ACEs under an owner-only DACL,
 //!   and a revoke takes them away;

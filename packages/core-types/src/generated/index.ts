@@ -2031,6 +2031,16 @@ export type ExportConfine = "project";
  */
 export type RenderPurpose = "export" | "qaRender";
 /**
+ * A host-API feature id, `<area>:<name>` (`kind:commands`, `call:media.pcm`). It decodes from
+ * any string so a manifest's `requires` reports a bad entry at its index
+ * (`PLUGIN_MANIFEST_INVALID {path: /requires/<i>, reason: featureId}`); `FeatureId::parse` and
+ * `is_valid` check the grammar.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FeatureId".
+ */
+export type FeatureId = string;
+/**
  * A feed's pixels.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -10588,6 +10598,17 @@ export interface Manifest {
   platforms?: Platform[];
   publisher: Publisher;
   /**
+   * The host-API feature ids this plugin requires (arch D39, #300): every contribution kind it
+   * contributes and every later field it sets (`kind:captionStyles`,
+   * `field:hooks[].onTimeout`), plus any host method, model or wire feature it relies on
+   * (`call:media.pcm`). Absent: a legacy 1.x manifest, checked by `hostApi` alone; present,
+   * even empty: checked by ids, and refused by a host that lacks one (`PLUGIN_HOST_API
+   * {missing}`). Hosts built before this key refuse it as an unknown field.
+   * An explicit `null` is refused (a schema error), never read as absent: that would pick
+   * legacy validation silently.
+   */
+  requires?: FeatureId[];
+  /**
    * Code plugins only.
    */
   runtime?: Runtime;
@@ -11406,6 +11427,11 @@ export interface PluginCommandRunResult {
  */
 export interface PluginContext {
   dirs: PluginDirs;
+  /**
+   * The host-API feature ids this host has (arch D39, #300), sorted; none from a host built
+   * before them. A plugin asks with the SDKs' `has_feature` / `hasFeature`.
+   */
+  features?: FeatureId[];
   /**
    * The permissions granted to this plugin (the job's rights are the invoker's
    * intersected with these, checked by the host on every call).

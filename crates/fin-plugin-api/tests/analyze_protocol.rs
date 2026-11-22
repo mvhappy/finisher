@@ -219,9 +219,17 @@ fn context_new_fields_optional() {
 
 #[test]
 fn reserved_methods_moved() {
-    assert_eq!(reserved_method("media.frames"), Some("8D"));
-    assert_eq!(reserved_method("media.file"), Some("8H"));
-    assert_eq!(reserved_method("secret.grant"), Some("8G"));
+    // Each reserved method answers the feature id it will arrive under (arch D39, #300).
+    assert_eq!(
+        RESERVED_METHODS,
+        ["media.frames", "media.file", "secret.grant"]
+    );
+    for m in RESERVED_METHODS {
+        assert_eq!(
+            reserved_method(m).map(|f| f.to_string()),
+            Some(format!("call:{m}"))
+        );
+    }
     for (name, m) in [
         ("media.pcm", HostMethod::MediaPcm),
         ("analysis.get", HostMethod::AnalysisGet),
@@ -232,7 +240,6 @@ fn reserved_methods_moved() {
         assert_eq!(HostMethod::from_name(name), Some(m));
         assert_eq!(m.name(), name);
     }
-    assert!(RESERVED_METHODS.iter().all(|(_, batch)| *batch != "8C"));
     assert_eq!(calls::HostMethod::ALL.len(), 9);
 }
 
