@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { OPTIONS, OUT, SUMS, TARGETS, VERSION, changelogVersion, compiledSources, generatedFiles, sums, versionHeader } from "./gen-vpx-config.mjs";
+import { OPTIONS, OUT, SUMS, TARGETS, VERSION, changelogVersion, compiledSources, expectedFiles, generatedFiles, parseSums, sums, updateSums, versionHeader } from "./gen-vpx-config.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -45,9 +45,30 @@ test("the committed configuration matches the script: every target's files, its 
 
 test("every committed generated file has the SHA-256 the generator recorded (#404)", () => {
   const out = join(ROOT, OUT);
-  // Every file is listed (a file added by hand is not), with the hash of its committed bytes.
-  assert.equal(readFileSync(join(out, SUMS), "utf8"), sums(out));
-  for (const triple of Object.keys(TARGETS)) assert.ok(generatedFiles(out).includes(`${triple}/vpx_dsp_rtcd.h`), triple);
+  // Exactly the files the generator writes are there and listed, each with the hash of its
+  // committed bytes.
+  const recorded = readFileSync(join(out, SUMS), "utf8");
+  assert.deepEqual([...parseSums(recorded).keys()], expectedFiles());
+  assert.deepEqual(generatedFiles(out), expectedFiles());
+  assert.equal(recorded, sums(out));
+});
+
+test("a run for one target rehashes only what it wrote", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "vpx-config-"));
+  try {
+    cpSync(join(ROOT, OUT), tmp, { recursive: true });
+    const recorded = readFileSync(join(tmp, SUMS), "utf8");
+    // A hand edit to x86_64's header, then an aarch64-only run: x86_64's entry keeps the old
+    // hash, so the edit still shows.
+    const x86 = join(tmp, "x86_64-unknown-linux-gnu", "vpx_dsp_rtcd.h");
+    writeFileSync(x86, readFileSync(x86, "utf8").replace("_sse2", "_c"));
+    const arm = expectedFiles().filter((f) => f.startsWith("aarch64-") || f === "vpx_version.h");
+    const after = updateSums(recorded, tmp, arm);
+    assert.equal(after, recorded);
+    assert.notEqual(after, sums(tmp));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test("a hand edit to a generated header changes its recorded hash", () => {

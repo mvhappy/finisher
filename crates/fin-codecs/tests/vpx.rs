@@ -305,6 +305,11 @@ fn superframe_second_frame_over_max_pixels_is_refused() {
     assert!(dec.receive().unwrap().is_some());
 }
 
+/// What libvpx says of a hand-made frame header whose buffer it took: the zero padding reads as
+/// a compressed header of size 0, which `read_uncompressed_header` refuses after
+/// `setup_frame_size` allocated the frame buffer.
+const AFTER_ALLOCATION: (&str, &str) = ("corruptFrame", "Invalid header size");
+
 /// A packet of an 8-bit keyframe then a 10-bit one of `max_pixels` gets both frame buffers
 /// (#412): each is held to its own frame's depth, not to the first frame's.
 #[test]
@@ -312,12 +317,19 @@ fn a_ten_bit_frame_after_an_eight_bit_one_is_held_to_its_own_depth() {
     let (track, pk) = packets("vp90-2-03-deltaq.webm");
     let max = 1920 * 1080;
     let ten = vp9::keyframe(2, 10, 1920, 1080);
-    let e = limited(&track, max)
-        .send(&vp9::superframe(&[&pk[0], &ten]), 0)
-        .unwrap_err();
-    // libvpx fails on the hand-made frame's missing rest, after it took its buffer.
-    assert_eq!(e.code, "DECODE_FAILED", "{e:?}");
-    assert_ne!(e.details["reason"], "size", "{e:?}");
+    // A shown existing frame between them asks for no buffer: the flags stay aligned.
+    let existing = vp9::existing(0, 0);
+    for p in [
+        vp9::superframe(&[&pk[0], &ten]),
+        vp9::superframe(&[&pk[0], &existing, &ten]),
+    ] {
+        let e = limited(&track, max).send(&p, 0).unwrap_err();
+        // libvpx fails on the hand-made frame's missing rest, after it took its buffer.
+        assert_eq!(e.code, "DECODE_FAILED", "{e:?}");
+        assert_ne!(e.details["reason"], "size", "{e:?}");
+        assert_eq!(e.details["name"], AFTER_ALLOCATION.0, "{e:?}");
+        assert_eq!(e.details["detail"], AFTER_ALLOCATION.1, "{e:?}");
+    }
 }
 
 /// A decoder of `max_pixels` that has decoded `key`, which fills every reference slot.

@@ -251,6 +251,11 @@ impl VpxDecoder {
     }
 }
 
+/// Whether libvpx takes a packet of `len` bytes in one call (its length is a 32-bit unsigned).
+fn libvpx_takes(len: usize) -> bool {
+    u32::try_from(len).is_ok()
+}
+
 /// A `w` × `h` picture over `max_pixels` or 16384 a side, refused as a key frame's is.
 fn too_big(max_pixels: u32, w: u32, h: u32) -> Option<CoreError> {
     let over =
@@ -281,18 +286,24 @@ impl VideoDecoder for VpxDecoder {
             }
         };
         let (refs, high) = self.check(&frames)?;
+        let over = || {
+            failed(
+                "a VP9 packet over 4 GiB".into(),
+                json!({ "reason": "size" }),
+            )
+        };
         let indexed;
         let packet = if own_index {
-            indexed = header::indexed(data).ok_or_else(|| {
-                failed(
-                    "a VP9 packet over 4 GiB".into(),
-                    json!({ "reason": "size" }),
-                )
-            })?;
+            indexed = header::indexed(data).ok_or_else(over)?;
             indexed.as_slice()
         } else {
             data
         };
+        // The shim refuses a packet libvpx cannot take before libvpx sees it: refused here,
+        // before the slots and depth move, as libvpx's stay where they were.
+        if !libvpx_takes(packet.len()) {
+            return Err(over());
+        }
         let decoded = self.dec.decode(packet, &high);
         // libvpx refreshed the slots of the frames it decoded; every size taken here is within
         // the limit whether or not it got to all of them.
@@ -422,6 +433,12 @@ mod tests {
         d.refs = d.check(&[&key10]).unwrap().0;
         assert!(d.send(&key10, 0).is_err());
         assert_eq!(d.check(&[&spoofed]).unwrap().1, [false]);
+    }
+
+    #[test]
+    fn packets_over_4_gib_are_not_given_to_libvpx() {
+        assert!(libvpx_takes(u32::MAX as usize));
+        assert!(!libvpx_takes(u32::MAX as usize + 1));
     }
 
     #[test]

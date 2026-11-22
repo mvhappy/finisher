@@ -11,7 +11,7 @@
 //   `.S` files of the configured library, one a line, sorted; headers and make files left out),
 // and the shared `crates/fin-vpx-sys/config/vpx_version.h` (from the tag, as version.sh does);
 // last `crates/fin-vpx-sys/config/SHA256SUMS`, every generated file's SHA-256 (`sha256sum`'s
-// format), which `gen-vpx-config.test.mjs` checks the committed files against, so a hand edit to
+// format; a run for some targets rehashes only the files it wrote), which `gen-vpx-config.test.mjs` checks the committed files against, so a hand edit to
 // a generated header shows (#404).
 // `build.rs` compiles exactly `sources.txt`, so the source lists are libvpx's own for the
 // pinned release; `build.rs` refuses any other release until this script is re-run and the
@@ -125,11 +125,48 @@ export function generatedFiles(dir) {
   return out.sort();
 }
 
-/** `SUMS`' text for the files under `dir`: `<sha256>  <path>` a line, sorted by path. */
+/** The files the generator writes under `OUT`, as `/`-separated paths, sorted. */
+export function expectedFiles() {
+  const out = ["vpx_version.h"];
+  for (const triple of Object.keys(TARGETS)) {
+    const asm = triple.startsWith("x86_64") ? ["vpx_config.asm"] : [];
+    for (const f of [...HEADERS, ...asm, "vpx_config.c", "sources.txt"]) out.push(`${triple}/${f}`);
+  }
+  return out.sort();
+}
+
+function sha256(path) {
+  return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
+
+/** `SUMS`' entries: path → SHA-256. */
+export function parseSums(text) {
+  const out = new Map();
+  for (const line of text.split("\n").filter(Boolean)) {
+    const m = /^([0-9a-f]{64})  (.+)$/.exec(line);
+    if (!m) throw new Error(`${SUMS}: not a sha256sum line: ${line}`);
+    out.set(m[2], m[1]);
+  }
+  return out;
+}
+
+/** `SUMS`' text: `<sha256>  <path>` a line, sorted by path. */
+export function formatSums(entries) {
+  return [...entries.keys()].sort().map((f) => `${entries.get(f)}  ${f}\n`).join("");
+}
+
+/** `SUMS`' text for every file under `dir` (what a full run writes). */
 export function sums(dir) {
-  return generatedFiles(dir)
-    .map((f) => `${createHash("sha256").update(readFileSync(join(dir, f))).digest("hex")}  ${f}\n`)
-    .join("");
+  return formatSums(new Map(generatedFiles(dir).map((f) => [f, sha256(join(dir, f))])));
+}
+
+/** `previous` with the entries of `written` (paths under `dir`) hashed again: a run for one
+ * target leaves the other targets' recorded hashes as they were, so a hand edit there still
+ * shows. */
+export function updateSums(previous, dir, written) {
+  const entries = parseSums(previous);
+  for (const f of written) entries.set(f, sha256(join(dir, f)));
+  return formatSums(entries);
 }
 
 function onPath(tool) {
@@ -171,6 +208,7 @@ function generate(triple) {
   const sources = compiledSources(readFileSync(join(build, "libvpx_srcs.txt"), "utf8"));
   writeFileSync(join(out, "sources.txt"), `${sources.join("\n")}\n`);
   console.log(`${triple}: ${sources.length} sources`);
+  return [...HEADERS, ...asm, "vpx_config.c", "sources.txt"].map((f) => `${triple}/${f}`);
 }
 
 function main(argv) {
@@ -183,10 +221,13 @@ function main(argv) {
     if (argv[i] === "--target") targets.push(argv[++i]);
     else throw new Error(`unknown argument ${argv[i]}`);
   }
-  for (const t of targets.length ? targets : Object.keys(TARGETS)) generate(t);
+  const written = ["vpx_version.h"];
+  for (const t of targets.length ? targets : Object.keys(TARGETS)) written.push(...generate(t));
   mkdirSync(join(ROOT, OUT), { recursive: true });
   writeFileSync(join(ROOT, OUT, "vpx_version.h"), versionHeader(VERSION));
-  writeFileSync(join(ROOT, OUT, SUMS), sums(join(ROOT, OUT)));
+  const sumsPath = join(ROOT, OUT, SUMS);
+  const previous = existsSync(sumsPath) ? readFileSync(sumsPath, "utf8") : "";
+  writeFileSync(sumsPath, updateSums(previous, join(ROOT, OUT), written));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) main(process.argv.slice(2));
