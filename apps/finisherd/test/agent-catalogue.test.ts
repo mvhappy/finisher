@@ -64,8 +64,13 @@ describe("the bundled catalogue", () => {
     expect(cat.describe("openrouter", "nobody/unheard-of")).toMatchObject({ weights: "unknown", source: "default", window: 8192 });
     expect(cat.describe("local", "llama3.3:70b")).toMatchObject({ weights: "open", maker: "meta", price: { input: 0, output: 0 } });
     // Local families that are vision models throughout take images (#330); mixed ones do not.
-    for (const id of ["llama3.2-vision:11b", "llava:7b", "llava-phi3", "bakllava", "moondream", "minicpm-v:8b", "qwen2.5vl:7b", "qwen3-vl:8b"]) expect([id, cat.describe("local", id).capabilities.images]).toEqual([id, true]);
+    for (const id of ["llama3.2-vision:11b", "llava:7b", "llava-phi3", "llava-llama3:8b", "bakllava", "moondream", "minicpm-v:8b", "qwen2.5vl:7b", "qwen3-vl:8b"]) expect([id, cat.describe("local", id).capabilities.images]).toEqual([id, true]);
     for (const id of ["llama3.1:8b", "qwen2.5:7b", "gemma3:4b", "mistral:7b", "phi4"]) expect([id, cat.describe("local", id).capabilities.images]).toEqual([id, false]);
+    // Only the vision model's own name takes images, not another model whose name starts with it
+    // (a copy of a text model named `llava-text`, #330 review).
+    for (const id of ["llava-text:latest", "moondreamer", "qwen3-vlx:1b"]) expect([id, cat.describe("local", id).capabilities.images]).toEqual([id, false]);
+    // Small vision models keep their own window below the default (#330 review).
+    expect([cat.describe("local", "moondream").window, cat.describe("local", "llava-phi3:3.8b").window]).toEqual([2048, 4096]);
     expect(cat.describe("local", "llama3.2-vision:11b")).toMatchObject({ maker: "meta", weights: "open" });
   });
 
@@ -131,12 +136,19 @@ describe("describing and pricing any model id", () => {
     const images = (provider: "local" | "openrouter", id: string) => cat.describe(provider, id).capabilities.images;
     expect(images("local", "mine-vision:7b")).toBe(true);
     expect(images("local", "testvision-text")).toBe(false);
-    expect(images("local", "testvision-small")).toBe(true);
+    expect(images("local", "testvision:small")).toBe(true);
+    expect(images("local", "testvision-other")).toBe(false);
     expect(images("local", "testllama-70b")).toBe(false);
     expect(images("local", "whatever:7b")).toBe(false);
     expect(images("openrouter", "acme-closed/big")).toBe(true);
     // An entry without the field on a vision family inherits it.
-    expect(Catalogue.load(FIXTURE, { extra: [{ id: "testvision-x", provider: "local", window: 4096 }] }).describe("local", "testvision-x").capabilities.images).toBe(true);
+    expect(Catalogue.load(FIXTURE, { extra: [{ id: "testvision:x", provider: "local", window: 4096 }] }).describe("local", "testvision:x").capabilities.images).toBe(true);
+    // The owner's `false` beats a listing that takes images; Codex's `openai` path follows the
+    // listing of `openai/<id>` unless the owner says otherwise (#330 review).
+    const listed = await prices();
+    expect(Catalogue.load(FIXTURE, { prices: listed, extra: [{ id: "acme-closed/big", window: 1000, images: false }] }).describe("openrouter", "acme-closed/big").capabilities.images).toBe(false);
+    expect(Catalogue.load(FIXTURE, { prices: listed }).describe("openai", "test-codex-1").capabilities.images).toBe(false);
+    expect(Catalogue.load(FIXTURE, { prices: listed, extra: [{ id: "openai/test-codex-1", window: 1000, images: true }] }).describe("openai", "test-codex-1").capabilities.images).toBe(true);
     // Not a boolean: refused.
     expect(code(() => Catalogue.load(FIXTURE, { extra: [{ id: "m", provider: "local", window: 4096, images: "yes" as unknown as boolean }] }))).toBe("CATALOGUE_INVALID");
     const doc = JSON.parse(readFileSync(FIXTURE, "utf8")) as { families: Record<string, unknown>[] };
