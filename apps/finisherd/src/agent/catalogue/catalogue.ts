@@ -84,7 +84,10 @@ interface Family {
   readonly weights: "open" | "closed";
   readonly caching?: Caching;
   readonly window?: number;
-  /** Every model of the family takes image input (#330: vision-only local families). */
+  /**
+   * The model named exactly `prefix` (before a `:tag`) takes image input (#330: vision-only
+   * local models); another model whose name only starts with it does not (a renamed copy).
+   */
   readonly images?: boolean;
 }
 
@@ -227,6 +230,7 @@ export class Catalogue {
       weights: (family?.weights ?? (builtin ? "unknown" : "closed")) as WeightsClass,
     };
     const caps = (tools: boolean, thinking = false, images = false) => ({ tools, thinking, images, caching: family?.caching ?? ("none" as Caching) });
+    const familyImages = family?.images === true && id.split(":")[0] === family.prefix;
     // Codex's `openai` models are priced by OpenRouter's `openai/<id>`; the owner prices one the
     // same way (`agents.models` id `openai/<id>`, 7E Task 9).
     const x = builtin ? this.extra.get(`${provider}/${id}`) : provider === "openai" ? this.extra.get(`openrouter/openai/${id}`) : undefined;
@@ -239,7 +243,7 @@ export class Catalogue {
         window: x.window,
         maxOutput: x.maxOutput ?? Math.min(this.defaults.maxOutput, x.window),
         // Image input (#330): the owner's word, else OpenRouter's listing, else the family's.
-        capabilities: caps(x.tools ?? true, false, x.images ?? listed?.images ?? family?.images ?? false),
+        capabilities: caps(x.tools ?? true, false, x.images ?? listed?.images ?? familyImages),
         ...(price === undefined ? {} : { price }),
         source: "settings",
       };
@@ -259,7 +263,7 @@ export class Catalogue {
       ...base,
       window: family?.window ?? this.defaults.window,
       maxOutput: this.defaults.maxOutput,
-      capabilities: caps(true, false, family?.images ?? false),
+      capabilities: caps(true, false, familyImages),
       ...(provider === "local" ? { price: ZERO_PRICE } : {}),
       source: family ? "family" : "default",
     };

@@ -116,6 +116,11 @@ so since #324 the built-in loop never showed them frames, even vision models.
    `minicpm-v`, `qwen2.5vl`, `qwen3-vl`; not `gemma`, `mistral`, `llama`, `qwen`. No Ollama
    `/api/show` probe.
 4. A non-boolean `images` is `CATALOGUE_INVALID`.
+5. Review (2026-11-22, Codex): a family's `images` applies to the model of exactly its name
+   (before a `:tag`), not to a model whose name only starts with it; `llava-phi3` and
+   `llava-llama3` are listed; `moondream` and `llava-phi3` keep their smaller windows. Without an
+   owner entry, a listing or a known vision name, `images` is `false` (other spellings need an
+   owner entry).
 
 **Steps.**
 - [x] Tests first (agent-catalogue.test.ts: 2 fail before the implementation, 13/13 after).
