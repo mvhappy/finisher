@@ -24,7 +24,8 @@
 //! - an expansion past [`MAX_ELEMENTS`](super::MAX_ELEMENTS) elements;
 //! - a weighted depth past [`MAX_NESTING`] (an element counts 1, a reference
 //!   [`REFERENCE_COST`]);
-//! - text past [`MAX_TEXT_CHARS`] weighted characters ([`TEXT_SPAN_WEIGHT`](super::text::TEXT_SPAN_WEIGHT),
+//! - text past [`MAX_TEXT_CHARS`] weighted characters (a marker's counted once per place usvg
+//!   draws it: `marks.rs`) ([`TEXT_SPAN_WEIGHT`](super::text::TEXT_SPAN_WEIGHT),
 //!   [`POSITIONED_CHAR_WEIGHT`](super::text::POSITIONED_CHAR_WEIGHT)) or [`MAX_TEXT_SHAPING`](super::text::MAX_TEXT_SHAPING) shaping steps, a `tref` counting all
 //!   the text of its target, and `tref` lookups past [`MAX_TREF_SCAN`] (`svg_text.rs`);
 //! - a selector past [`MAX_SELECTOR_COMBINATORS`](super::css::MAX_SELECTOR_COMBINATORS) combinators, and style sheets past
@@ -94,6 +95,16 @@ const BOTTOM: u8 = 1;
 const TREE: u8 = 2;
 /// The edge carries its target's laid-out text (not a `tref`'s, counted as its own).
 const TEXT: u8 = 4;
+/// The edge is a `marker-start`, `marker-mid` or `marker-end`: its target's text is laid out
+/// once per placement of that marker on the shapes at and below its source (`marks.rs`).
+const MARK_START: u8 = 8;
+const MARK_MID: u8 = 16;
+const MARK_END: u8 = 32;
+
+/// The marker flags of [`PAINT`] bits (`marker-start`, `-mid`, `-end` are bits 2 to 4).
+fn mark_flags(bits: u8) -> u8 {
+    ((bits >> 2) & 0b111) << 3
+}
 
 #[derive(Clone, Copy)]
 struct Edge {
@@ -113,6 +124,10 @@ struct Own {
     trefs: u64,
     /// Bytes usvg copies into the element: matched rules' and its `style`'s declarations.
     copy: u64,
+    /// The shapes at and below it (children and `<use>` copies), and their `marker-mid`
+    /// placements (`marks.rs`): what a marker set here is drawn per.
+    shapes: u64,
+    mids: u64,
 }
 
 struct Graph<'a> {
@@ -179,7 +194,11 @@ impl<'a> Graph<'a> {
                 self.paint.entry((e, p)).or_default().extend(&urls);
             }
         }
-        let flags = if bits != 0 { BOTTOM | TEXT } else { TEXT };
+        let flags = match (bits, sets) {
+            (0, _) => TEXT,
+            (_, true) => BOTTOM | TEXT | mark_flags(bits),
+            (_, false) => BOTTOM | TEXT,
+        };
         for id in urls {
             self.refer(e, id, REFERENCE_COST, flags);
         }
@@ -351,6 +370,10 @@ pub(crate) fn check(
         .flat_map(|s| s.rules.iter())
         .map(|r| Shape::of(&r.selector).map(|s| (r, s)))
         .collect::<Result<_, _>>()?;
+    text::variation_settings(
+        &elements,
+        &rules.iter().map(|(r, _)| *r).collect::<Vec<_>>(),
+    )?;
     // A step reads at most the longest value of an attribute some selector reads.
     let reads: std::collections::HashSet<&str> = rules
         .iter()
@@ -445,6 +468,12 @@ pub(crate) fn check(
     inherit::inherit(&mut g, &elements);
     if g.full() {
         return Err(too_many_edges());
+    }
+    // Where markers are set, the shapes' marker placements (their paths parsed only then).
+    if g.sets.iter().any(|s| s & 0b11100 != 0) {
+        for e in &elements {
+            (g.own[idx(*e)].shapes, g.own[idx(*e)].mids) = super::marks::placements(*e);
+        }
     }
     let total = walk::walk(idx(doc.root_element()), &g.edges, &g.own, n)?;
     if total.style > MAX_STYLE_MATCHES {

@@ -197,6 +197,142 @@ fn text_past_the_bound_is_refused_before_shaping() {
     refused_for_text(&spans, &faces);
 }
 
+/// A path of `vertices` vertices (`M` and `L`s), stroked, its markers `markers`.
+fn marked_path(vertices: usize, markers: &str) -> String {
+    let to: String = (1..vertices).map(|i| format!(" L{} 50", i * 5)).collect();
+    format!(r#"<path d="M0 50{to}" stroke="black" {markers}/>"#)
+}
+
+/// A marker whose content is `text` (its id `m`).
+fn marker(text: &str) -> String {
+    format!(
+        r#"<defs><marker id="m" markerWidth="10" markerHeight="10" overflow="visible"><text y="5" font-size="4">{text}</text></marker></defs>"#
+    )
+}
+
+/// usvg converts a marker's content again at each vertex it is drawn at (a `marker-mid` at
+/// every vertex but the ends): its text is charged once per placement, so 1,000 characters of
+/// a 1,000-point glyph (16 MB once) as the mid marker of a 40-vertex path (608 MB) are refused
+/// before shaping, while the same marker at a path's start (once) passes, as does a mid marker
+/// on a 10-vertex path (128 MB). A marker on a shape whose vertices are not counted (a circle:
+/// its arcs' subdivision depends on its resolved radius) is refused when it holds text.
+#[test]
+fn marker_text_is_charged_per_placement() {
+    let _serial = serial();
+    let (bytes, pins) = complex();
+    let faces = Faces::new(&bytes, &pins);
+    let text = COMPLEX_CHAR.to_string().repeat(1_000);
+    let mid = doc(&(marker(&text) + &marked_path(40, r##"marker-mid="url(#m)""##)));
+    svg::sanitise(&mid).unwrap();
+    refused_for_text(&mid, &faces);
+    // Inherited from a group, and set by the `marker` shorthand of a rule: charged the same.
+    let grouped = doc(&format!(
+        r##"{}<g marker-mid="url(#m)">{}</g>"##,
+        marker(&text),
+        marked_path(40, "")
+    ));
+    refused_for_text(&grouped, &faces);
+    let ruled = doc(&format!(
+        r##"<style>path {{ marker: url(#m) }}</style>{}{}"##,
+        marker(&text),
+        marked_path(40, "")
+    ));
+    refused_for_text(&ruled, &faces);
+    // The marker's own text (in `defs`) is charged once whatever draws it.
+    let bytes_of = |svg: &str| svg::sanitise_for(svg, &faces).unwrap().text_bytes;
+    let unmarked = bytes_of(&doc(&(marker(&text) + &marked_path(40, ""))));
+    let start = bytes_of(&doc(
+        &(marker(&text) + &marked_path(40, r##"marker-start="url(#m)""##))
+    ));
+    assert_eq!(start, 2 * unmarked);
+    let few = bytes_of(&doc(
+        &(marker(&text) + &marked_path(10, r##"marker-mid="url(#m)""##))
+    ));
+    assert_eq!(few, (1 + 8) * unmarked);
+    // A circle's mid markers: refused with text, not without.
+    let circle = |content: &str| {
+        doc(&format!(
+            r##"<defs><marker id="m" overflow="visible">{content}</marker></defs><circle r="10" cx="20" cy="20" stroke="black" marker-mid="url(#m)"/>"##
+        ))
+    };
+    let e = svg::sanitise_for(&circle(r#"<text y="5">a</text>"#), &faces).unwrap_err();
+    assert_eq!(e.code, "SVG_UNSAFE", "{e:?}");
+    svg::sanitise_for(&circle(r#"<rect width="2" height="2"/>"#), &faces).unwrap();
+}
+
+/// usvg keeps every `font-variation-settings` entry (duplicates too) and copies the list into
+/// each text chunk and span it lays out: 40,000 positioned characters under one list of 1,000
+/// entries copy it 40,000 times. Such a list is refused before anything is laid out.
+#[test]
+fn long_font_variation_settings_are_refused() {
+    let _serial = serial();
+    let (bytes, pins) = complex();
+    let faces = Faces::new(&bytes, &pins);
+    let list = vec![r#""wght" 400"#; 1_000].join(", ");
+    let xs: Vec<String> = (0..40_000).map(|i| i.to_string()).collect();
+    let hostile = doc(&format!(
+        r#"<text y="50" x="{}" font-variation-settings='{list}'>{}</text>"#,
+        xs.join(" "),
+        "a".repeat(40_000)
+    ));
+    for faces in [&faces, &Faces::none()] {
+        let e = svg::sanitise_for(&hostile, faces).unwrap_err();
+        assert_eq!(e.code, "SVG_UNSAFE", "{e:?}");
+    }
+    // In a `style` attribute or a style sheet too.
+    let styled = doc(&format!(
+        r#"<text y="50" style='font-variation-settings: {list}'>a</text>"#
+    ));
+    assert_eq!(svg::sanitise(&styled).unwrap_err().code, "SVG_UNSAFE");
+    let sheet = doc(&format!(
+        r#"<style>text {{ font-variation-settings: {list} }}</style><text y="50">a</text>"#
+    ));
+    assert_eq!(svg::sanitise(&sheet).unwrap_err().code, "SVG_UNSAFE");
+    // 16 entries pass.
+    let sixteen = vec![r#""wght" 400"#; 16].join(", ");
+    svg::sanitise(&doc(&format!(
+        r#"<text y="50" font-variation-settings='{sixteen}'>a</text>"#
+    )))
+    .unwrap();
+}
+
+/// What the bound charges for marker text per placement and for text under a 16-entry
+/// `font-variation-settings` list is never less than usvg then allocates (the heap peak over the
+/// same conversion without faces).
+#[test]
+fn marker_and_variation_charges_cover_usvg() {
+    let _serial = serial();
+    let (bytes, pins) = complex();
+    let faces = Faces::new(&bytes, &pins);
+    let none = Faces::none();
+    let sixteen = vec![r#""wght" 400"#; 16].join(", ");
+    let xs: Vec<String> = (0..1_000).map(|i| i.to_string()).collect();
+    let cases = [
+        doc(&(marker(&COMPLEX_CHAR.to_string().repeat(100))
+            + &marked_path(40, r##"marker-mid="url(#m)""##))),
+        doc(&format!(
+            r#"<text y="50" x="{}" font-variation-settings='{sixteen}'>{}</text>"#,
+            xs.join(" "),
+            COMPLEX_CHAR.to_string().repeat(1_000)
+        )),
+        doc(&format!(
+            r#"<text y="50" font-variation-settings='{sixteen}'>{}</text>"#,
+            (0..1_000)
+                .map(|i| format!(r#"<tspan x="{i}">a</tspan>"#))
+                .collect::<String>()
+        )),
+    ];
+    for svg in cases {
+        let spent = peak_of(&svg, &faces).saturating_sub(peak_of(&svg, &none)) as u64;
+        let charged = svg::sanitise_for(&svg, &faces).unwrap().text_bytes;
+        assert!(
+            charged >= spent,
+            "charged {charged} B, usvg took {spent} B: {}",
+            &svg[svg.len().saturating_sub(80)..]
+        );
+    }
+}
+
 /// The heap peak of converting `svg` with `faces`, over what it was before (bytes).
 fn peak_of(svg: &str, faces: &Faces) -> usize {
     let before = LIVE.load(Ordering::Relaxed);

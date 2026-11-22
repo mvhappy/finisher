@@ -40,6 +40,52 @@ pub const MAX_TREF_SCAN: u64 = 20_000_000;
 
 pub(crate) const TEXT_ELEMENTS: [&str; 5] = ["text", "tspan", "textPath", "tref", "a"];
 
+/// The most entries a `font-variation-settings` list may have (#130 review, 2). usvg 0.49 keeps
+/// every entry (duplicates too) and copies the list into each text span and chunk it lays out
+/// (measured: 16 B an entry per chunk, 8 of them without faces), so a long list multiplies every
+/// positioned character's cost: 4,000 positioned characters under 1,000 entries took 76 MB, not
+/// 12.5. A font has a handful of axes; with at most 16 entries (and usvg's 4 own) a chunk takes
+/// 320 B more at most, inside what each chunk start is charged.
+pub const MAX_VARIATION_SETTINGS: u64 = 16;
+
+/// Refuses a `font-variation-settings` value (an attribute, a `style` declaration or a style
+/// sheet's, as usvg reads it: a presentation attribute) listing more than
+/// [`MAX_VARIATION_SETTINGS`] entries (each non-empty comma-separated part counts).
+pub(crate) fn variation_settings<'a>(
+    elements: &[usvg::roxmltree::Node<'a, '_>],
+    rules: &[&simplecss::Rule<'a>],
+) -> Result<(), String> {
+    const NAME: &str = "font-variation-settings";
+    let check = |value: &str| {
+        let n = value.split(',').filter(|p| !p.trim().is_empty()).count() as u64;
+        if n > MAX_VARIATION_SETTINGS {
+            return Err(format!(
+                "a font-variation-settings list has {n} entries; at most {MAX_VARIATION_SETTINGS}"
+            ));
+        }
+        Ok(())
+    };
+    for a in elements.iter().flat_map(|e| e.attributes()) {
+        match a.name() {
+            NAME => check(a.value())?,
+            "style" => {
+                for d in simplecss::DeclarationTokenizer::from(a.value()) {
+                    if d.name == NAME {
+                        check(d.value)?;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for d in rules.iter().flat_map(|r| r.declarations.iter()) {
+        if d.name == NAME {
+            check(d.value)?;
+        }
+    }
+    Ok(())
+}
+
 /// How many numbers a coordinate list holds, at least as many as svgtypes reads (a sign, a
 /// digit run with one `.` and an exponent each start one; anything else counts one too).
 pub(crate) fn numbers(list: &str) -> u64 {

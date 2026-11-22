@@ -42,7 +42,12 @@
 //! 19. with faces ([`sanitise_for`]: the check's and the look's), text whose layout with them
 //!     would take more than `MAX_TEXT_MEMORY` (256 MiB): each character 1,000 B or 16 B per
 //!     outline point of its glyph (the larger), each chunk start and each element in a text
-//!     2.9 KB more, summed as the characters are (`faces.rs`, #130).
+//!     2.9 KB more, summed as the characters are (`faces.rs`, #130); a marker's text counts
+//!     once per place usvg draws it (`marks.rs`: start and end once a shape, mid at each inner
+//!     segment of its path; a `rect`, `circle` or `ellipse` with a text-bearing mid marker is
+//!     refused), in this bound and in 16 and 17;
+//! 20. a `font-variation-settings` list of more than `MAX_VARIATION_SETTINGS` (16) entries (usvg
+//!     copies it into each text span and chunk).
 //!
 //! What does not parse, or is not an SVG with a size in px, is `SVG_INVALID {reason}`.
 //!
@@ -55,6 +60,7 @@ use serde_json::json;
 
 mod css;
 mod graph;
+mod marks;
 pub mod scan;
 mod size;
 mod text;
@@ -62,7 +68,8 @@ mod text;
 pub use css::{MAX_SELECTOR_COMBINATORS, MAX_STYLE_MATCHES};
 pub use graph::MAX_REFERENCE_EDGES;
 pub use text::{
-    MAX_TEXT_CHARS, MAX_TEXT_SHAPING, MAX_TREF_SCAN, POSITIONED_CHAR_WEIGHT, TEXT_SPAN_WEIGHT,
+    MAX_TEXT_CHARS, MAX_TEXT_SHAPING, MAX_TREF_SCAN, MAX_VARIATION_SETTINGS,
+    POSITIONED_CHAR_WEIGHT, TEXT_SPAN_WEIGHT,
 };
 
 pub(crate) const SVG_NS: &str = "http://www.w3.org/2000/svg";
