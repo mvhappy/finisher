@@ -49,6 +49,7 @@ import type { FinError, ProviderEvent } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
 import * as P from "./generated/protocol.ts";
 import { codexSandboxNotices } from "./notices.ts";
+import { plainChanges } from "./permissions.ts";
 import type { KnownNotification, ServerNotification } from "./rpc.ts";
 
 type Event = ProviderEvent;
@@ -137,16 +138,6 @@ function mcpStatus(method: string, params: unknown): Record<string, string> {
 }
 const nameOf = (v: unknown): string => (v instanceof P.UnknownMember ? v.name : typeof v === "string" ? v : "unknown");
 
-/** A patch's changes as plain JSON (`{path, kind: {type, move_path?}, diff}`, #175). */
-function plainChanges(changes: readonly P.FileUpdateChange[]): unknown[] {
-  return changes.map((c) => {
-    const k = c.kind as unknown;
-    const type = k instanceof P.UnknownMember ? k.name : nameOf((k as { type?: unknown } | null)?.type);
-    const move = (k as { move_path?: unknown } | null)?.move_path;
-    const kind = { type, ...(move === undefined ? {} : { move_path: typeof move === "string" ? move : null }) };
-    return { path: c.path, kind, diff: c.diff };
-  });
-}
 const PLAN_STATUS: ReadonlySet<string> = new Set(["pending", "inProgress", "completed"]);
 const planStatus = (s: unknown): "pending" | "inProgress" | "completed" => (typeof s === "string" && PLAN_STATUS.has(s) ? (s as "pending") : "pending");
 
