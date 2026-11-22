@@ -17,6 +17,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadAllow } from "./dep-age-allow.mjs";
 import { defaultSleep, findViolations, option, readCache, writeCache, DEFAULT_MIN_DAYS } from "./check-crate-age.mjs";
 
 export const DEFAULT_PYPI_DELAY_MS = 200;
@@ -109,7 +110,7 @@ export function judgeRelease({ name, version, hashes }, rel) {
 /** Violations (strings) of the lock `text` under the age rule. `source(name, publicVersion)`
  * answers a release as `fetchRelease` does; `cache` (`name@version` -> release + `checkedAt`) is
  * read and filled (an entry older than the TTL, or of an old format, is looked up again). */
-export async function checkPythonLock(text, source, { now = new Date(), days = DEFAULT_MIN_DAYS, cache = {}, delayMs = 0, sleep = defaultSleep } = {}) {
+export async function checkPythonLock(text, source, { now = new Date(), days = DEFAULT_MIN_DAYS, cache = {}, delayMs = 0, sleep = defaultSleep, allow = new Map() } = {}) {
   const packages = parseRequirementsLock(text);
   const dates = {};
   const problems = [];
@@ -130,7 +131,7 @@ export async function checkPythonLock(text, source, { now = new Date(), days = D
     dated.push(pkg);
     if (at) dates[`${pkg.name}@${pkg.version}`] = at;
   }
-  return [...problems, ...findViolations(dated, dates, now, days)];
+  return [...problems, ...findViolations(dated, dates, now, days, allow)];
 }
 
 export async function main(argv = process.argv.slice(2), env = process.env) {
@@ -147,6 +148,8 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   const locks = PYTHON_LOCKS.map((p) => join(root, p));
   const cachePath = join(root, "target", "pypi-age-cache.json");
   const cache = readCache(cachePath);
+  const allow = loadAllow(root, "pypi");
+  for (const [key, advisory] of allow) console.error(`pypi-age: ${key} may be younger than ${days} days as a security fix (${advisory})`);
   const violations = [];
   let count = 0;
   try {
@@ -154,14 +157,14 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
       const text = readFileSync(lock, "utf8");
       for (const { line, text: t } of skippedLockLines(text)) console.error(`pypi-age: skipped ${lock}:${line}: ${t} (not a package; not checked)`);
       count += parseRequirementsLock(text).length;
-      violations.push(...(await checkPythonLock(text, (n, v) => fetchRelease(n, v), { days, cache, delayMs })));
+      violations.push(...(await checkPythonLock(text, (n, v) => fetchRelease(n, v), { days, cache, delayMs, allow })));
     }
   } finally {
     writeCache(cachePath, cache);
   }
   for (const v of violations) console.log(v);
   if (violations.length) console.log(`pypi-age: ${violations.length} violation(s) (younger than ${days} days, unmatched or yanked); recompile the lock with an older --exclude-newer`);
-  else console.error(`pypi-age: all ${count} packages are at least ${days} days old`);
+  else console.error(`pypi-age: all ${count} packages are at least ${days} days old${allow.size ? " or allowed security fixes" : ""}`);
   process.exitCode = violations.length ? 1 : 0;
 }
 

@@ -23,6 +23,7 @@ import { DENIED_NODE_FLAGS } from "../src/plugins/host/node-runtime.ts";
 import { storeDirOf, unusable } from "../src/plugins/host/program.ts";
 import { type InstalledFull, PluginTables } from "../src/plugins/tables.ts";
 import { closeTestEngines, run, type TestEngine, testEngine } from "./support/jobs.ts";
+import { expectKeyTmp, pluginConfined } from "./support/plugin-tmp.ts";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "plugins", "probe");
 const ID = "@test/probe";
@@ -36,7 +37,7 @@ const ECHO: KindSpec = { kind: "test.echo", version: 1, family: "plugin", scopes
 const dirs: string[] = [];
 afterEach(async () => {
   await closeTestEngines();
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 const tempData = (): string => {
@@ -187,10 +188,16 @@ describe("the plugin family's process", () => {
       const allowed = new Set(["PATH", "HOME", "LANG", "TMPDIR", "TEMP", "TMP", "FIN_PLUGIN_PROTOCOL", "FIN_PLUGIN_ROOT_PKG", "FIN_PLUGIN_ROOT_TMP", ...(platformVars[process.platform] ?? [])]);
       expect(Object.keys(env).filter((k) => !allowed.has(k) && !k.startsWith("LC_"))).toEqual([]);
       const tmp = keyTmpDir(p.serverData, p.keyOf({ project: "p1" }));
-      expect(env).toMatchObject({ FIN_PLUGIN_PROTOCOL: "1.0", FIN_PLUGIN_ROOT_PKG: dir, FIN_PLUGIN_ROOT_TMP: tmp, TMPDIR: tmp, TEMP: tmp, TMP: tmp });
+      expect(env).toMatchObject({ FIN_PLUGIN_PROTOCOL: "1.0", FIN_PLUGIN_ROOT_PKG: dir, FIN_PLUGIN_ROOT_TMP: tmp });
+      for (const k of ["TMPDIR", "TEMP", "TMP"]) expectKeyTmp(env[k], tmp);
       expect(realpathSync(r.cwd as string)).toBe(tmp);
       if (process.platform !== "win32") expect(statSync(tmp).mode & 0o777).toBe(0o700);
-      const execArgv = r.execArgv as string[];
+      // A Windows container carries Node's symlink flags in front (plan 7C Decision 25).
+      const SYMLINK_FLAGS = ["--preserve-symlinks", "--preserve-symlinks-main"];
+      const all = r.execArgv as string[];
+      const contained = process.platform === "win32" && pluginConfined();
+      if (contained) expect(all.slice(0, SYMLINK_FLAGS.length)).toEqual(SYMLINK_FLAGS);
+      const execArgv = contained ? all.slice(SYMLINK_FLAGS.length) : all;
       expect(execArgv).toEqual(["--permission", `--allow-fs-read=${dir}`, `--allow-fs-read=${tmp}`, `--allow-fs-write=${tmp}`]);
       for (const f of DENIED_NODE_FLAGS) expect(execArgv.some((a) => a.startsWith(f))).toBe(false);
       expect(r.argv).toEqual([process.execPath, join(dir, "main.mjs"), "--warm"]);
@@ -277,7 +284,7 @@ describe("the plugin family's process", () => {
     const warm = p.t.engine.workers().warm.filter((w) => w.family === "plugin");
     expect(warm.map((w) => bareKey(w.key)).sort()).toEqual(cases.map((c) => p.keyOf(c)).sort());
     // Each process's temp is its own key's, as the engine tagged it.
-    for (const [i, c] of cases.entries()) expect(first[i]!.env.TMPDIR).toBe(keyTmpDir(p.serverData, p.keyOf(c)));
+    for (const [i, c] of cases.entries()) expectKeyTmp(first[i]!.env.TMPDIR, keyTmpDir(p.serverData, p.keyOf(c)));
     // One caller across a generation bump: a new key, process and temp (retiring the old
     // process and removing its temp is the host's, `plugins-authority.test.ts`).
     p.gens.bump(`agent:${tree.root}`);

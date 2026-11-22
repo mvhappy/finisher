@@ -27,7 +27,7 @@ use fin_media::jobs::{
 };
 use fin_media::testing::{Rect, read_id_rgba, read_id_y};
 use fin_media::{ColourTags, Rotation, SampleTable, Size, frame_at};
-use media_support::{av1_decoder, gpu_or_skip, hdr_mapping, read_png, worker_env};
+use media_support::{av1_decoder, gpu_or_skip, hdr_mapping, read_png, read_png_typed, worker_env};
 use serde_json::{Value, json};
 use support::{End, Ev, Job, Proc, Run, expect_of, no_calls, spawn_with};
 
@@ -304,7 +304,9 @@ fn thumbnails_fit_max_side_and_stand_upright() {
         assert_eq!(got.len(), 2, "{:?}", run.end);
         for (_, v) in &got {
             assert_eq!((v.width, v.height), want, "max side {max_side}");
-            let (size, rgba) = read_png(&entry(&job, &p.key).join(&v.file));
+            let (colour, size, rgba) = read_png_typed(&entry(&job, &p.key).join(&v.file));
+            // An opaque thumbnail is written as RGB (#362).
+            assert_eq!(colour, png::ColorType::Rgb);
             assert_eq!((size.width, size.height), want);
             assert_eq!(rgba.len(), (want.0 * want.1 * 4) as usize);
         }
@@ -359,7 +361,8 @@ fn strip_index_times() {
     assert_eq!(index.sprites[1].tiles.len(), 3);
     let tile = Size::new(index.tile_width, index.tile_height);
     for (k, sprite) in index.sprites.iter().enumerate() {
-        let (size, _) = read_png(&dir.join(&sprite.file));
+        let (colour, size, _) = read_png_typed(&dir.join(&sprite.file));
+        assert_eq!(colour, png::ColorType::Rgb, "sprite {k}");
         assert_eq!(
             (size.width, size.height),
             (tile.width * sprite.tiles.len() as u32, 180),

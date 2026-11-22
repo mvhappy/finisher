@@ -100,7 +100,7 @@ export async function commandRig(opts: CommandRigOptions): Promise<CommandRig> {
     await run(engine.close());
     await Effect.runPromise(Scope.close(scope, Exit.void));
     await control.close();
-    rmSync(serverData, { recursive: true, force: true });
+    rmSync(serverData, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
   // The plugin as an installed, enabled code plugin.
   const dir = `store/${opts.id}/${version}-t`;

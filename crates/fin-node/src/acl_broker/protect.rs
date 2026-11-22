@@ -20,7 +20,9 @@
 //!    - `jobs/<dir>` and below: any mask (a job's directory, a warm worker's own);
 //!    - `hooks/<call>` and below: any mask (a hook call's private temp and credential);
 //!    - `plugins/store/<package>`, `plugins/models/<model>`, `fonts`, `cache` and below: read
-//!      only (the store is read-only in every profile, Decision 21).
+//!      only (the store is read-only in every profile, Decision 21);
+//!    - `plugins/tmp/<key>` and `plugins/pdata/@pub/name/<project|_>/<holder>` and below: any
+//!      mask (a plugin key's private temp, a holder's data directory; sp8 §16.1).
 //! 4. **Project state**: a mask with any right beyond read and execute is refused on a
 //!    project folder itself (a folder holding `finisher.project.json`) and on its
 //!    `.finisher/`, `assets/`, `finisher.project.json`, `finisher.rules.json` and below (the
@@ -113,12 +115,34 @@ fn in_server_data(rel: &[String], write: bool, owner: &str) -> Result<(), &'stat
     if at(0, "plugins") && any(1, &["store", "models"]) && rel.len() >= 3 {
         return read_only(true);
     }
+    // A plugin's key temp (`plugins/tmp/<key>`) and its holder's data directory
+    // (`plugins/pdata/@pub/name/<project|_>/<holder>`), never their roots (sp8 §16.1, #444).
+    if at(0, "plugins") && ((at(1, "tmp") && rel.len() >= 3) || (at(1, "pdata") && rel.len() >= 6))
+    {
+        return Ok(());
+    }
     read_only(any(0, &["fonts", "cache"]))
 }
 
 /// The broker's view of server data.
 pub struct Rules {
     data: PathBuf,
+    /// Server data as finisherd spells it: a request spelled under it must resolve to the same
+    /// place under `data` (no link on the way, #444 review).
+    spelled: PathBuf,
+}
+
+/// `p` without the verbatim prefix resolving gives a drive path (`\\?\C:\x` → `C:\x`).
+fn plain(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => p.to_path_buf(),
+    }
+}
+
+fn same_parts(a: &[String], b: &[String]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| eq(x, y))
 }
 
 /// `p` resolved when it can be (a revoke by path of a path gone keeps its spelling).
@@ -141,6 +165,9 @@ impl Rules {
     pub fn new(server_data: &Path) -> Rules {
         Rules {
             data: resolved(server_data),
+            spelled: plain(
+                &std::path::absolute(server_data).unwrap_or_else(|_| server_data.to_path_buf()),
+            ),
         }
     }
 
@@ -165,6 +192,23 @@ impl Rules {
                 path: g.path.clone(),
                 why: "not a path on a local drive",
             });
+        }
+        // A request finisherd spells inside server data names that place: a link on the way
+        // (planted by a process granted a directory above it) would move the grant elsewhere.
+        // Either spelling of server data counts: the configured one and the resolved one (what
+        // finisherd's plugin host builds its requests under). A short (8.3) name below it is
+        // refused too: finisherd never spells one.
+        let asked = plain(&g.path);
+        let asked =
+            relative(&self.spelled, &asked).or_else(|| relative(&plain(&self.data), &asked));
+        if let Some(asked) = asked {
+            let lands = relative(&plain(&self.data), &plain(&path));
+            if !lands.is_some_and(|l| same_parts(&l, &asked)) {
+                return Err(BrokerError::Protected {
+                    path: g.path.clone(),
+                    why: "a link inside server data",
+                });
+            }
         }
         let g = Grant { path, ..g.clone() };
         self.check(&g)?;
