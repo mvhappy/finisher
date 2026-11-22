@@ -275,19 +275,27 @@ fn long_font_variation_settings_are_refused() {
         xs.join(" "),
         "a".repeat(40_000)
     ));
-    for faces in [&faces, &Faces::none()] {
-        let e = svg::sanitise_for(&hostile, faces).unwrap_err();
+    // Refused by the variation cap, not the text bound (with or without faces).
+    let capped = |e: fin_core::CoreError| {
         assert_eq!(e.code, "SVG_UNSAFE", "{e:?}");
+        let reason = e.details["reason"].as_str().unwrap().to_string();
+        assert!(
+            reason.contains("font-variation-settings list has 1000 entries"),
+            "{reason}"
+        );
+    };
+    for faces in [&faces, &Faces::none()] {
+        capped(svg::sanitise_for(&hostile, faces).unwrap_err());
     }
     // In a `style` attribute or a style sheet too.
     let styled = doc(&format!(
         r#"<text y="50" style='font-variation-settings: {list}'>a</text>"#
     ));
-    assert_eq!(svg::sanitise(&styled).unwrap_err().code, "SVG_UNSAFE");
+    capped(svg::sanitise(&styled).unwrap_err());
     let sheet = doc(&format!(
         r#"<style>text {{ font-variation-settings: {list} }}</style><text y="50">a</text>"#
     ));
-    assert_eq!(svg::sanitise(&sheet).unwrap_err().code, "SVG_UNSAFE");
+    capped(svg::sanitise(&sheet).unwrap_err());
     // 16 entries pass.
     let sixteen = vec![r#""wght" 400"#; 16].join(", ");
     svg::sanitise(&doc(&format!(

@@ -73,7 +73,9 @@ describe("the faces of an SVG's families", () => {
       const path = join(dir, name);
       writeFileSync(path, text);
       const st = statSync(path, { bigint: true });
-      return { path, size: Number(st.size), mtimeNs: st.mtimeNs.toString() };
+      const id = Buffer.alloc(8);
+      id.writeBigUInt64BE(st.ino);
+      return { path, size: Number(st.size), mtimeNs: st.mtimeNs.toString(), fileId: id.toString("base64") };
     };
     const [a, b, c, d] = ["font a", "font b", "font c", "font d"].map(sha256) as [string, string, string, string];
     // a: the cache's file. b: a corrupt cache file (other bytes under its name) shadows nothing:
@@ -94,9 +96,19 @@ describe("the faces of an SVG's families", () => {
       { sha256: a, face: 0, path: join(cache, a) },
       { sha256: b, face: 0, path: join(dir, "b.ttf") },
     ]);
-    // A manifest file changed since the manifest was written (its size or mtime) is not read.
-    const stale = { fonts: { files: [{ sha256: b, original: { ...file("b2.ttf", "font b"), size: 1 } }] } };
-    expect(await faceSources([{ sha256: b, face: 0 }], stale)).toEqual([]);
+    // A manifest file is taken only as the look's opener takes it (`open_original`): an absolute
+    // path, its recorded size, mtime and (where the host computes it as the worker does: not on
+    // Windows) file id. Same bytes, touched or copied back, are not read; the next candidate is.
+    const good = file("b2.ttf", "font b");
+    const of = (...originals: Array<Record<string, unknown>>) => ({ fonts: { files: originals.map((original) => ({ sha256: b, original: { ...good, ...original } })) } });
+    const one = [{ sha256: b, face: 0 }];
+    expect(await faceSources(one, of({}))).toEqual([{ sha256: b, face: 0, path: good.path }]);
+    expect(await faceSources(one, of({ size: 1 }))).toEqual([]);
+    expect(await faceSources(one, of({ mtimeNs: (BigInt(good.mtimeNs) - 1_000_000_000n).toString() }))).toEqual([]);
+    if (process.platform !== "win32") expect(await faceSources(one, of({ fileId: Buffer.alloc(8, 7).toString("base64") }))).toEqual([]);
+    expect(await faceSources(one, of({ path: "b2.ttf" }))).toEqual([]);
+    // A refused candidate falls through to the next.
+    expect(await faceSources(one, of({ mtimeNs: "1" }, {}))).toEqual([{ sha256: b, face: 0, path: good.path }]);
     expect(await faceSources(faces, { fonts: { files: [] } })).toEqual([]);
   });
 });
