@@ -549,8 +549,8 @@ fn end_credential_waits_for_writes_in_flight() {
             match s.with_guard(as_credential(cred), |s| s.commit(tx)) {
                 Ok(_) => {
                     n += 1;
-                    if n == 1 {
-                        first.send(()).unwrap();
+                    if n == 1 && first.send(()).is_err() {
+                        return n; // the test gave up waiting: stop writing
                     }
                 }
                 Err(e) => {
