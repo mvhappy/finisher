@@ -44,6 +44,8 @@
 
 mod file;
 
+pub(crate) use file::file_identity;
+
 use std::collections::HashMap;
 use std::fs;
 use std::io;

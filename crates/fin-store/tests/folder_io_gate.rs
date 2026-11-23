@@ -129,6 +129,32 @@ const ALLOWED: &[(&str, &str, &str, usize, Class)] = &[
     ("export/step.rs", "write", "fs::write", 1, Folder),
     ("export/step.rs", "write", "fsio::write_once", 1, Folder),
     ("export/step.rs", "write", "no_links", 2, Folder),
+    ("folder/local.rs", "<module>", "fs::Metadata", 1, LocalImpl),
+    ("folder/local.rs", "guard", "no_links", 1, LocalImpl),
+    ("folder/local.rs", "list", ".metadata", 1, LocalImpl),
+    ("folder/local.rs", "list", "fs::read_dir", 1, LocalImpl),
+    ("folder/local.rs", "listed", ".file_type", 1, LocalImpl),
+    ("folder/local.rs", "listed", ".is_dir", 1, LocalImpl),
+    ("folder/local.rs", "listed", ".is_file", 1, LocalImpl),
+    ("folder/local.rs", "listed", "fsio::is_placeholder", 1, LocalImpl),
+    ("folder/local.rs", "make_dir", "fs::create_dir_all", 1, LocalImpl),
+    ("folder/local.rs", "publish_replacing", "File::create", 1, LocalImpl),
+    ("folder/local.rs", "publish_replacing", "fs::remove_file", 1, LocalImpl),
+    ("folder/local.rs", "publish_replacing", "fs::rename", 1, LocalImpl),
+    ("folder/local.rs", "publish_replacing", "fsio::sync_dir", 1, LocalImpl),
+    ("folder/local.rs", "publish_replacing", "fsio::sync_file", 1, LocalImpl),
+    ("folder/local.rs", "put_once", "fsio::write_once", 1, LocalImpl),
+    ("folder/local.rs", "read", "fs::read", 2, LocalImpl),
+    ("folder/local.rs", "read", "fsio::hydrating", 1, LocalImpl),
+    ("folder/local.rs", "read", "fsio::read_uncached", 1, LocalImpl),
+    ("folder/local.rs", "read", "fsio::read_uncached_once", 1, LocalImpl),
+    ("folder/local.rs", "read_through", "File::open", 1, LocalImpl),
+    ("folder/local.rs", "refresh_listing", "refresh_listing", 1, LocalImpl),
+    ("folder/local.rs", "remove", "fs::remove_file", 1, LocalImpl),
+    ("folder/local.rs", "remove_empty_root", "fs::remove_dir", 1, LocalImpl),
+    ("folder/local.rs", "stat", "fs::symlink_metadata", 1, LocalImpl),
+    ("folder/local.rs", "sync_dir", "fsio::sync_dir", 1, LocalImpl),
+    ("folder/local.rs", "validate", "no_links", 1, LocalImpl),
     ("fsio.rs", "in_place", "OpenOptions::new", 1, LocalImpl),
     ("fsio.rs", "modified_on_server", ".metadata", 1, LocalImpl),
     ("fsio.rs", "read_aligned", ".metadata", 1, LocalImpl),
@@ -598,6 +624,10 @@ fn call_at(c: &[char], i: usize, file: &str) -> Option<String> {
     if starts(c, i, "symlink_metadata") && !(i >= 4 && starts(c, i - 4, "fs::")) {
         return Some("symlink_metadata".into());
     }
+    // A method of the same name (`SegmentStore::refresh_listing`) is not the wrapper.
+    if before == '.' {
+        return None;
+    }
     for (name, home) in WRAPPERS {
         if file.starts_with(home) {
             continue;
@@ -763,7 +793,7 @@ impl X { fn b(&self) -> Result<(), E> { if p.is_dir() { fsio::write_once(d, n, b
 fn c(x: [u8; 4]) { let r = r#"File::open("#; File::open(p); }
 #[cfg(test)]
 mod tests { fn d() { fs::read(p); } }
-fn e() { no_links(d); crate::reserved::no_links(d); }
+fn e() { no_links(d); crate::reserved::no_links(d); s.refresh_listing(d); }
 "##;
     let code = drop_test_modules(&strip(code));
     let got: Vec<_> = calls(&code, "x.rs")

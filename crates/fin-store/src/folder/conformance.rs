@@ -1,0 +1,356 @@
+//! The behaviour every [`SegmentStore`] shares, as a suite any implementation runs: `make`
+//! gives a fresh, empty folder per case. [`LocalFolder`](super::LocalFolder) runs it in its
+//! tests; a test-only second implementation runs it from the integration tests (plan Task 8).
+//!
+//! The listing rules are pinned from the scan's listing (`scan/mod.rs` `list`): a missing
+//! directory lists empty, an entry that vanishes while it is listed is left out. What only a
+//! filesystem can set up (links, names that are not UTF-8) is in `local.rs`'s tests.
+
+use std::collections::BTreeSet;
+use std::io::ErrorKind;
+
+use fin_core::CoreError;
+
+use super::{FolderKey, PublishError, ReadHow, SegmentStore, What};
+
+type Case = fn(&dyn SegmentStore);
+
+const CASES: &[(&str, Case)] = &[
+    ("put_once_never_replaces", put_once_never_replaces),
+    (
+        "put_once_of_an_existing_name_is_already_exists_even_with_equal_bytes",
+        put_once_of_an_existing_name_is_already_exists_even_with_equal_bytes,
+    ),
+    ("read_missing_is_not_found", read_missing_is_not_found),
+    (
+        "read_gives_the_bytes_every_way",
+        read_gives_the_bytes_every_way,
+    ),
+    (
+        "read_through_counts_the_bytes",
+        read_through_counts_the_bytes,
+    ),
+    (
+        "list_reports_files_dirs_len_and_names",
+        list_reports_files_dirs_len_and_names,
+    ),
+    (
+        "list_of_a_missing_dir_is_empty",
+        list_of_a_missing_dir_is_empty,
+    ),
+    ("list_of_a_file_is_empty", list_of_a_file_is_empty),
+    (
+        "list_leaves_out_entries_removed_while_listing",
+        list_leaves_out_entries_removed_while_listing,
+    ),
+    (
+        "stat_reports_files_dirs_and_missing",
+        stat_reports_files_dirs_and_missing,
+    ),
+    ("remove_missing_is_not_found", remove_missing_is_not_found),
+    (
+        "publish_replacing_swaps_whole_contents",
+        publish_replacing_swaps_whole_contents,
+    ),
+    (
+        "publish_replacing_refused_keeps_the_old_bytes_and_no_stage",
+        publish_replacing_refused_keeps_the_old_bytes_and_no_stage,
+    ),
+    (
+        "publish_replacing_io_error_leaves_nothing",
+        publish_replacing_io_error_leaves_nothing,
+    ),
+    ("make_dir_is_idempotent", make_dir_is_idempotent),
+    ("sync_dir_of_a_dir_is_ok", sync_dir_of_a_dir_is_ok),
+    (
+        "remove_empty_root_keeps_a_full_root",
+        remove_empty_root_keeps_a_full_root,
+    ),
+    (
+        "remove_empty_root_of_an_empty_root_is_ok",
+        remove_empty_root_of_an_empty_root_is_ok,
+    ),
+    (
+        "refresh_listing_leaves_nothing_behind",
+        refresh_listing_leaves_nothing_behind,
+    ),
+    ("validate_plain_dirs_is_ok", validate_plain_dirs_is_ok),
+    ("describe_names_the_key", describe_names_the_key),
+];
+
+/// Runs every case on a fresh folder from `make`; panics naming the first case that fails.
+pub fn conformance(make: impl Fn() -> Box<dyn SegmentStore>) {
+    for (name, case) in CASES {
+        let store = make();
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| case(store.as_ref())));
+        if let Err(e) = run {
+            let why = e
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+                .unwrap_or_default();
+            panic!("conformance case {name} failed for {store:?}: {why}");
+        }
+    }
+}
+
+fn seg(branch: &str) -> FolderKey {
+    FolderKey::segments(branch).unwrap()
+}
+
+fn child(dir: &FolderKey, name: &str) -> FolderKey {
+    dir.child(name).unwrap()
+}
+
+/// `dir` made, with `name` put into it.
+fn put(s: &dyn SegmentStore, dir: &FolderKey, name: &str, bytes: &[u8]) -> FolderKey {
+    s.make_dir(dir).unwrap();
+    let key = child(dir, name);
+    s.put_once(&key, bytes).unwrap();
+    key
+}
+
+fn names(s: &dyn SegmentStore, dir: &FolderKey) -> Vec<String> {
+    s.list(dir).unwrap().into_iter().map(|l| l.name).collect()
+}
+
+fn put_once_never_replaces(s: &dyn SegmentStore) {
+    let key = put(s, &seg("main"), "a.fseg", b"first");
+    let e = s.put_once(&key, b"second, longer").unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::AlreadyExists, "{e}");
+    assert_eq!(s.read(&key, ReadHow::Plain).unwrap(), b"first");
+    assert_eq!(names(s, &seg("main")), ["a.fseg"]);
+}
+
+/// `fsio::write_once` refuses any existing name: callers verify by reading back.
+fn put_once_of_an_existing_name_is_already_exists_even_with_equal_bytes(s: &dyn SegmentStore) {
+    let key = put(s, &FolderKey::compaction(), "m.json", b"same");
+    let e = s.put_once(&key, b"same").unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::AlreadyExists, "{e}");
+    assert_eq!(s.read(&key, ReadHow::Uncached).unwrap(), b"same");
+}
+
+const ALL_READS: [ReadHow; 4] = [
+    ReadHow::Uncached,
+    ReadHow::UncachedOnce,
+    ReadHow::Plain,
+    ReadHow::Hydrating,
+];
+
+fn read_missing_is_not_found(s: &dyn SegmentStore) {
+    s.make_dir(&seg("main")).unwrap();
+    for how in ALL_READS {
+        let e = s.read(&child(&seg("main"), "gone.fseg"), how).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::NotFound, "{how:?}: {e}");
+    }
+    let e = s
+        .read(&child(&seg("br9"), "x"), ReadHow::Plain)
+        .unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::NotFound, "missing dir: {e}");
+}
+
+fn read_gives_the_bytes_every_way(s: &dyn SegmentStore) {
+    let bytes: Vec<u8> = (0..10_000u32).map(|i| (i % 251) as u8).collect();
+    let key = put(s, &seg("main"), "big.fseg", &bytes);
+    for how in ALL_READS {
+        assert_eq!(s.read(&key, how).unwrap(), bytes, "{how:?}");
+    }
+    let empty = put(s, &seg("main"), "empty", b"");
+    assert_eq!(s.read(&empty, ReadHow::Uncached).unwrap(), b"");
+}
+
+fn read_through_counts_the_bytes(s: &dyn SegmentStore) {
+    let key = put(s, &seg("main"), "a.fseg", &[7; 5000]);
+    assert_eq!(s.read_through(&key).unwrap(), 5000);
+    let e = s.read_through(&child(&seg("main"), "gone")).unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::NotFound, "{e}");
+}
+
+fn list_reports_files_dirs_len_and_names(s: &dyn SegmentStore) {
+    let root = FolderKey::segments_root();
+    put(s, &seg("main"), "b.fseg", b"bb");
+    put(s, &seg("br2"), "x", b"");
+    s.make_dir(&root).unwrap();
+    s.put_once(&child(&root, "loose.fseg"), b"loose").unwrap();
+    s.put_once(&child(&root, "ä ü.json"), b"1").unwrap();
+    let got = s.list(&root).unwrap();
+    let rows: Vec<(String, What, Option<u64>)> = got
+        .iter()
+        .map(|l| {
+            (
+                l.name.clone(),
+                l.what,
+                (l.what == What::File).then_some(l.len),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("br2".to_owned(), What::Dir, None),
+            ("loose.fseg".to_owned(), What::File, Some(5)),
+            ("main".to_owned(), What::Dir, None),
+            ("ä ü.json".to_owned(), What::File, Some(1)),
+        ]
+    );
+    for l in &got {
+        assert_eq!(l.key.as_ref(), Some(&child(&root, &l.name)), "{l:?}");
+        assert!(!l.placeholder, "{l:?}");
+    }
+    let main = s.list(&seg("main")).unwrap();
+    assert_eq!(main.len(), 1);
+    assert_eq!((main[0].name.as_str(), main[0].len), ("b.fseg", 2));
+    assert!(main[0].modified.is_some());
+}
+
+fn list_of_a_missing_dir_is_empty(s: &dyn SegmentStore) {
+    assert!(s.list(&seg("main")).unwrap().is_empty());
+    assert!(s.list(&FolderKey::devices()).unwrap().is_empty());
+}
+
+fn list_of_a_file_is_empty(s: &dyn SegmentStore) {
+    let key = put(s, &FolderKey::compaction(), "m.json", b"{}");
+    assert!(s.list(&key).unwrap().is_empty());
+}
+
+/// Entries removed by another thread while the directory is listed never fail the listing.
+fn list_leaves_out_entries_removed_while_listing(s: &dyn SegmentStore) {
+    let dir = seg("main");
+    let all: BTreeSet<String> = (0..64).map(|i| format!("f{i:03}")).collect();
+    for n in &all {
+        put(s, &dir, n, b"x");
+    }
+    std::thread::scope(|scope| {
+        let remover = scope.spawn(|| {
+            for n in &all {
+                s.remove(&child(&dir, n)).unwrap();
+            }
+        });
+        while !remover.is_finished() {
+            for l in s.list(&dir).unwrap() {
+                assert!(all.contains(&l.name), "{l:?}");
+            }
+        }
+        remover.join().unwrap();
+    });
+    assert!(s.list(&dir).unwrap().is_empty());
+}
+
+fn stat_reports_files_dirs_and_missing(s: &dyn SegmentStore) {
+    let key = put(s, &seg("main"), "a.fseg", b"abc");
+    let f = s.stat(&key).unwrap().unwrap();
+    assert_eq!((f.what, f.len, f.name.as_str()), (What::File, 3, "a.fseg"));
+    assert_eq!(f.key.as_ref(), Some(&key));
+    assert_eq!(s.stat(&seg("main")).unwrap().unwrap().what, What::Dir);
+    assert_eq!(s.stat(&child(&seg("main"), "gone")).unwrap(), None);
+    assert_eq!(s.stat(&child(&seg("br4"), "gone")).unwrap(), None);
+}
+
+fn remove_missing_is_not_found(s: &dyn SegmentStore) {
+    let key = put(s, &FolderKey::compaction(), "m.json", b"{}");
+    s.remove(&key).unwrap();
+    let e = s.remove(&key).unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::NotFound, "{e}");
+    assert_eq!(s.stat(&key).unwrap(), None);
+}
+
+fn allow() -> impl FnMut() -> Result<(), CoreError> {
+    || Ok(())
+}
+
+fn publish_replacing_swaps_whole_contents(s: &dyn SegmentStore) {
+    let key = FolderKey::project_file();
+    s.publish_replacing(&key, b"a long first version", &mut allow())
+        .unwrap();
+    s.publish_replacing(&key, b"short", &mut allow()).unwrap();
+    assert_eq!(s.read(&key, ReadHow::Plain).unwrap(), b"short");
+    assert_eq!(names(s, &FolderKey::root()), ["finisher.project.json"]);
+}
+
+fn publish_replacing_refused_keeps_the_old_bytes_and_no_stage(s: &dyn SegmentStore) {
+    let key = FolderKey::project_file();
+    s.publish_replacing(&key, b"old", &mut allow()).unwrap();
+    let mut calls = 0;
+    let mut refuse = || {
+        calls += 1;
+        Err(CoreError::new("LEASE_LOST", "the lease changed"))
+    };
+    match s.publish_replacing(&key, b"new", &mut refuse) {
+        Err(PublishError::Refused(e)) => {
+            assert_eq!(
+                (e.code.as_str(), e.message.as_str()),
+                ("LEASE_LOST", "the lease changed")
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(calls, 1);
+    assert_eq!(s.read(&key, ReadHow::Plain).unwrap(), b"old");
+    assert_eq!(names(s, &FolderKey::root()), ["finisher.project.json"]);
+}
+
+fn publish_replacing_io_error_leaves_nothing(s: &dyn SegmentStore) {
+    let key = child(&seg("main"), "never");
+    let mut calls = 0;
+    let mut count = || {
+        calls += 1;
+        Ok(())
+    };
+    match s.publish_replacing(&key, b"x", &mut count) {
+        Err(PublishError::Io(e)) => assert_eq!(e.kind(), ErrorKind::NotFound, "{e}"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(calls, 0, "nothing was staged, nothing to check");
+    assert!(s.list(&seg("main")).unwrap().is_empty());
+}
+
+fn make_dir_is_idempotent(s: &dyn SegmentStore) {
+    let dir = FolderKey::snapshots("br3").unwrap();
+    s.make_dir(&dir).unwrap();
+    s.make_dir(&dir).unwrap();
+    assert_eq!(s.stat(&dir).unwrap().unwrap().what, What::Dir);
+    assert!(s.list(&dir).unwrap().is_empty());
+}
+
+fn sync_dir_of_a_dir_is_ok(s: &dyn SegmentStore) {
+    put(s, &FolderKey::devices(), "c.json", b"{}");
+    s.sync_dir(&FolderKey::devices()).unwrap();
+}
+
+fn remove_empty_root_keeps_a_full_root(s: &dyn SegmentStore) {
+    let key = FolderKey::project_file();
+    s.publish_replacing(&key, b"{}", &mut allow()).unwrap();
+    assert!(s.remove_empty_root().is_err());
+    assert_eq!(s.read(&key, ReadHow::Plain).unwrap(), b"{}");
+}
+
+fn remove_empty_root_of_an_empty_root_is_ok(s: &dyn SegmentStore) {
+    s.remove_empty_root().unwrap();
+    assert!(s.list(&FolderKey::root()).unwrap().is_empty());
+}
+
+fn refresh_listing_leaves_nothing_behind(s: &dyn SegmentStore) {
+    let dir = seg("main");
+    put(s, &dir, "a.fseg", b"a");
+    assert_eq!(s.refresh_listing(&dir), None);
+    assert_eq!(names(s, &dir), ["a.fseg"]);
+    // A missing directory: nothing to refresh, nothing made.
+    assert_eq!(s.refresh_listing(&seg("br7")), None);
+    assert_eq!(s.stat(&seg("br7")).unwrap(), None);
+}
+
+fn validate_plain_dirs_is_ok(s: &dyn SegmentStore) {
+    put(s, &seg("main"), "a.fseg", b"a");
+    let dirs = [
+        FolderKey::dot(),
+        FolderKey::segments_root(),
+        seg("main"),
+        FolderKey::compaction(),
+    ];
+    s.validate(&dirs).unwrap();
+}
+
+fn describe_names_the_key(s: &dyn SegmentStore) {
+    let key = child(&seg("main"), "a.fseg");
+    assert!(s.describe(&key).contains("a.fseg"), "{}", s.describe(&key));
+}
