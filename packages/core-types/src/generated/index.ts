@@ -2810,7 +2810,7 @@ export type ModelState = "fetching" | "verifying" | "ready" | "failed";
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "OriginalState".
  */
-export type OriginalState = "ok" | "missing" | "link" | "cloudOnly" | "escapes" | "changed" | "io";
+export type OriginalState = "ok" | "missing" | "link" | "cloudOnly" | "escapes" | "changed" | "io" | "unmapped";
 /**
  * An OS a build targets: what a build has code for differs by OS (6E plan Task 3).
  *

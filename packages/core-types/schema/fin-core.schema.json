@@ -5374,7 +5374,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "A record imported from the folder.",
+          "description": "A record imported from the folder, as the follow stream serves it ([`ServedTx`]: a\nnewer record's stored JSON, arch D39).",
           "properties": {
             "tx": {
               "$ref": "#/$defs/CommittedTx"
@@ -16629,6 +16629,11 @@
         {
           "const": "io",
           "description": "The file could not be stat'ed, opened or read.",
+          "type": "string"
+        },
+        {
+          "const": "unmapped",
+          "description": "The asset's location names a library or linked folder this server has no folder for\n(`ASSET_ROOT_UNMAPPED`, schema 9): offline here until it is mapped or relinked.",
           "type": "string"
         }
       ]
