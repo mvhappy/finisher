@@ -34,6 +34,7 @@ mod private_windows;
 mod probed;
 mod registry;
 mod registry_agent;
+mod registry_core;
 mod registry_edit;
 mod registry_inspect;
 mod registry_library;
