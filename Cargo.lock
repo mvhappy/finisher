@@ -1144,6 +1144,7 @@ dependencies = [
  "base64 0.23.1",
  "blake3",
  "clap",
+ "dunce",
  "fin",
  "fin-core",
  "fin-plugin-api",
@@ -1230,6 +1231,8 @@ dependencies = [
  "fin-media",
  "fin-opus-sys",
  "fin-svt-sys",
+ "fin-vpx-sys",
+ "md-5",
  "objc2",
  "objc2-audio-toolbox",
  "objc2-core-audio-types",
@@ -1306,6 +1309,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fin-errors"
+version = "0.0.0"
+dependencies = [
+ "fin-core",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "fin-eval"
 version = "0.0.0"
 dependencies = [
@@ -1345,6 +1358,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "tempfile",
+ "windows-sys 0.61.2",
  "zip",
 ]
 
@@ -1455,6 +1469,7 @@ version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
+ "dunce",
  "fin-container",
  "fin-core",
  "fin-fetch",
@@ -1760,6 +1775,15 @@ dependencies = [
 
 [[package]]
 name = "fin-thorvg-sys"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "cc",
+ "serde_json",
+]
+
+[[package]]
+name = "fin-vpx-sys"
 version = "0.0.0"
 dependencies = [
  "blake3",
@@ -2702,6 +2726,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ef9ac18847474e638e3702b76c65d4eb93428471a74778ef0f1be711717f89b5"
 dependencies = [
  "hashbrown 0.17.1",
+]
+
+[[package]]
+name = "md-5"
+version = "0.10.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf"
+dependencies = [
+ "cfg-if",
+ "digest 0.10.7",
 ]
 
 [[package]]

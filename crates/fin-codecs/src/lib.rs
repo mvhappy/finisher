@@ -5,8 +5,9 @@
 //! decoder core (`stateless`, no `unsafe`) and hardware decoder sessions with `DECODER_HUNG`
 //! (`session_decode`). Linked only by
 //! `fin-workers`. `unsafe` lives only in `av1/dav1d_ffi.rs`, `av1/svt_ffi.rs`,
-//! `audio/opus.rs`, `audio/aac_linux.rs` (Linux), `apple/sys.rs` with its submodules
-//! (macOS) and `mf/sys.rs` with its submodules (Windows), each module marked
+//! `audio/opus.rs`, `audio/aac_linux.rs` and `vpx/ffi.rs` (Linux; `vpx/` on x86_64 only),
+//! `apple/sys.rs` with its submodules (macOS), `mf/sys.rs` with its submodules and
+//! `d3d11va/sys/` (Windows), each module marked
 //! `#[allow(unsafe_code)]`: `unsafe_code` is denied elsewhere, and every `unsafe` block
 //! carries a `// SAFETY:` comment (`clippy::undocumented_unsafe_blocks`).
 
@@ -18,6 +19,14 @@ pub mod apple;
 pub mod audio;
 pub mod av1;
 mod config;
+// D3D11VA (6B-2 Batch W): its device logic is portable and tested with a fake on every OS; the
+// Windows calls live in `d3d11va/sys/` (`#[cfg(windows)]`). Public to tests only until the
+// backend registers (Tasks 12–13).
+#[cfg(feature = "testing")]
+pub mod d3d11va;
+#[cfg(not(feature = "testing"))]
+#[allow(dead_code, unused_imports)]
+mod d3d11va;
 #[cfg(feature = "testing")]
 pub mod fixture;
 mod frame;
@@ -38,6 +47,10 @@ mod stateless;
 #[cfg(feature = "testing")]
 pub mod testing;
 mod traits;
+/// libvpx's VP9 decoder (6B-2 Task 9), Linux x86_64 only (gated off on aarch64 until it can be
+/// built and tested there: `fin-vpx-sys`).
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod vpx;
 
 pub use audio::{
     AudioConfig, AudioDecoder, AudioEncoder, AudioEncoderConfig, AudioLimits, AudioReader,
@@ -55,6 +68,6 @@ pub use registry::{
 };
 pub use session_decode::{
     DeadlineRule, DecoderFactory, DecoderHangs, DecoderSession, LocalDecoder, OpenLocal,
-    device_removed, is_device_removed, opens_in_session,
+    device_removed, is_device_removed, is_gpu_hang, opens_in_session, stalled,
 };
 pub use traits::{BackendId, VideoDecoder, VideoEncoder};

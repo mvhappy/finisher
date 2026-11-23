@@ -420,7 +420,7 @@ export class Runtime extends RuntimeEngine {
     if (!(await this.subagents.settled(live.sessionId))) await super.settled(live);
   }
 
-  /** Every transition: then the children and the live limits see it (7B Task 6), and an end the review link (Task 11). */
+  /** Every transition: then the children and the live limits see it (7B Task 6); an end the review link (Task 11) and the model gateway (#399). */
   protected override async after(sessionId: string, applied: Applied): Promise<void> {
     await super.after(sessionId, applied);
     this.subagents.observe(applied);
@@ -428,6 +428,8 @@ export class Runtime extends RuntimeEngine {
     this.core.reviewLink.sessionEnded(applied.session);
     this.deps.hooks?.sessionEnd(applied.session);
     this.#contexts.forget(sessionId);
+    // Its model grants (#399): a resume keeps them, so a resumed session is not audited again.
+    this.deps.gateway?.forget(sessionId);
   }
 
   /**

@@ -39,3 +39,7 @@ test("a wasm-only package passes only with an allowed licence, never MPL-2.0 or 
 test("fin_wasm_listed: fin-wasm's own wasm32 tree is checked too (6F Task 1)", () => {
   assert.ok(CRATES.includes("fin-wasm"));
 });
+
+test("fin_errors_listed: fin-errors builds for wasm32, so its wasm32 tree is checked too (#323)", () => {
+  assert.ok(CRATES.includes("fin-errors"));
+});

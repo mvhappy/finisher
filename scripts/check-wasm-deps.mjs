@@ -8,13 +8,14 @@ import { rootArg } from "./walk.mjs";
 // `deny.toml` `[graph] targets` lists only the shipped OS triples, so cargo-deny never sees a
 // dependency that only wasm32 pulls in. fin-core, fin-text, fin-plugin-api, fin-media,
 // fin-container, fin-compositor, fin-captions, fin-speech, fin-graphics (its default `image` and
-// `svg` features, never `lottie`) and fin-wasm (6F, the browser's engine over all of them) also
+// `svg` features, never `lottie`), fin-errors (the error catalogue, #323) and fin-wasm (6F, the
+// browser's engine over all of them) also
 // build for `wasm32-unknown-unknown`: a package in their wasm32 dependency tree that none of the shipped triples' trees holds (wgpu's WebGPU backend:
 // wasm-bindgen, js-sys, web-sys, …) must carry a licence on deny.toml's `[licenses] allow`
 // list, checked here since cargo-deny cannot (WASM_ONLY_DEPENDENCY). MPL-2.0 does not count
 // for these: the MPL notice gate (check-native-deps) only walks the shipped triples.
 
-export const CRATES = ["fin-core", "fin-text", "fin-plugin-api", "fin-media", "fin-container", "fin-compositor", "fin-captions", "fin-graphics", "fin-speech", "fin-wasm"];
+export const CRATES = ["fin-core", "fin-text", "fin-plugin-api", "fin-media", "fin-container", "fin-compositor", "fin-captions", "fin-graphics", "fin-speech", "fin-errors", "fin-wasm"];
 export const WASM = "wasm32-unknown-unknown";
 export const NATIVE = ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc"];
 

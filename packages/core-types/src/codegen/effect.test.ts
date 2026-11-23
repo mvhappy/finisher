@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { effectSchemas, translate } from "./effect.ts";
+import { EFFECT_IMPORT, effectSchemas, translate } from "./effect.ts";
 import { forTypeScript } from "./jstt-input.ts";
 
 const t = (s: unknown) => translate(s, "X", new Set());
@@ -128,6 +128,16 @@ test("a module: the closure in dependency order, opaque pass-throughs, each chec
   expect(out.indexOf("export const TxSchema")).toBeLessThan(out.indexOf("export const ASchema"));
   expect(out).toContain("export const aMatches: Same<typeof ASchema.Type, T.A> = true;");
   expect(effectSchemas(doc, options)).toBe(out);
+});
+
+test("schemas in their types' own file: no import, the types named directly", () => {
+  const out = effectSchemas(doc, { ...options, typesModule: null });
+  expect(out).not.toMatch(/^import /m);
+  expect(out).not.toContain("T.");
+  expect(out).toContain("export const TxSchema = opaque<Tx>();");
+  expect(out).toContain("export const aMatches: Same<typeof ASchema.Type, A> = true;");
+  expect(EFFECT_IMPORT).toBe('import { Schema } from "effect";');
+  expect(effectSchemas(doc, options)).toContain(EFFECT_IMPORT);
 });
 
 test("a definition the generated types lack, a missing one or a cycle throws", () => {

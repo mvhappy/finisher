@@ -135,6 +135,8 @@ pub(crate) struct CompactState {
     pub(super) last_error: Option<String>,
     /// The newest claim set and since when it has been seen (`super::claim_sets`).
     pub(super) claim_set: Option<(String, Instant)>,
+    /// Claim sets that do not decode, by name, and since when (`super::claim_sets`, #522).
+    pub(super) corrupt_sets: BTreeMap<String, Instant>,
     /// Test hook: a grace period replacing [`grace`].
     pub(crate) grace: Option<Duration>,
     #[cfg(any(test, feature = "test-hooks"))]
@@ -358,15 +360,17 @@ pub(super) fn observe(
         let Some((segs, snaps)) = read.present.get(&m.branch) else {
             continue;
         };
-        let complete = m.packs.iter().all(|p| segs.contains(p))
-            && m.snapshot.as_ref().is_none_or(|n| snaps.contains(n));
+        let packs_here = m.packs.iter().all(|p| segs.contains(p));
+        let complete = packs_here && m.snapshot.as_ref().is_none_or(|n| snaps.contains(n));
         let g = grace_of(store, Some(m));
         if complete {
             let s = store.compact.seen.get_mut(name).expect("inserted above");
             s.observed = Some(now);
             s.grace_ends_ms =
                 Some(now_ms.saturating_add(i64::try_from(g.as_millis()).unwrap_or(i64::MAX)));
-        } else if now.saturating_duration_since(s.listed_at) >= g
+        } else if !packs_here
+            // Packs here and the snapshot still syncing: it arrives (#283).
+            && now.saturating_duration_since(s.listed_at) >= g
             && m.replaced.iter().all(|r| segs.contains(r))
         {
             let why = PACKS_NEVER_ARRIVED.to_string();

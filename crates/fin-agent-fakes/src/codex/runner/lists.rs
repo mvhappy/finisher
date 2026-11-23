@@ -20,8 +20,22 @@ const BUNDLED: &str = include_str!("../data/bundled_skills.json");
 pub const MCP_FAILED: &str = "MCP startup failed: handshaking with MCP server failed: connection closed: initialize response: connection closed: initialize response";
 
 fn bundled(home: &Path) -> Vec<Value> {
-    let text = BUNDLED.replace("$CODEX_HOME", &home.to_string_lossy());
-    serde_json::from_str(&text).expect("data/bundled_skills.json")
+    let mut v: Vec<Value> = serde_json::from_str(BUNDLED).expect("data/bundled_skills.json");
+    for s in &mut v {
+        with_home(s, &home.to_string_lossy());
+    }
+    v
+}
+
+/// `$CODEX_HOME` replaced by `home` in every string of `v`: after parsing, so a home with
+/// backslashes (Windows) is not read as JSON escapes (#449).
+fn with_home(v: &mut Value, home: &str) {
+    match v {
+        Value::String(s) if s.contains("$CODEX_HOME") => *s = s.replace("$CODEX_HOME", home),
+        Value::Array(a) => a.iter_mut().for_each(|x| with_home(x, home)),
+        Value::Object(o) => o.values_mut().for_each(|x| with_home(x, home)),
+        _ => {}
+    }
 }
 
 /// Writes the bundled skills under `$CODEX_HOME/skills/.system/`, as 0.167.0 does at start
@@ -236,5 +250,21 @@ impl Fake {
             out.extend(pick(cwd));
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_windows_home_with_backslashes_is_not_read_as_json_escapes() {
+        // #449: the home was pasted into the JSON text, so `C:\u\codex` broke the parse.
+        let home = Path::new(r"C:\u\codex");
+        let skills = bundled(home);
+        assert_eq!(skills.len(), 5);
+        let path = skills[0]["path"].as_str().unwrap();
+        assert!(path.starts_with(r"C:\u\codex/skills/.system/"), "{path}");
+        assert!(!skills.iter().any(|s| s.to_string().contains("$CODEX_HOME")));
     }
 }

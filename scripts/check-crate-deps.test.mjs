@@ -218,12 +218,27 @@ test("the audio platform crates are target-gated in every member, not only fin-c
   ]);
 });
 
-test("aac_only_on_linux: the real workspace's macOS and Windows builds hold no AAC code of ours (6C Task 14)", () => {
+test("libvpx_only_on_linux: fin-vpx-sys is linked only by fin-codecs, only under the Linux cfg, and in no other target's graph (6B-2 Task 9)", () => {
+  const linux = { target: 'cfg(target_os = "linux")' };
+  const members = [...MEMBERS, "fin-vpx-sys"];
+  assert.deepEqual(check(graph(members, { "fin-codecs": [["fin-vpx-sys", null, linux]], "fin-workers": [["fin-codecs"]] })), []);
+  assert.deepEqual(check(graph(members, { "fin-codecs": [["fin-vpx-sys"]], "fin-workers": [["fin-codecs"]] })), [
+    'CRATE_DEPENDENCY: fin-codecs takes fin-vpx-sys for every target (only under cfg(target_os = "linux"))',
+  ]);
+  assert.deepEqual(check(graph(members, { "fin-media": [["fin-vpx-sys", null, linux]] })), [
+    "CRATE_DEPENDENCY: fin-media reaches fin-vpx-sys (only fin-codecs and fin-workers may link it)",
+  ]);
+  assert.deepEqual(checkTarget(graph(members, { "fin-codecs": [["fin-vpx-sys"]] }), "x86_64-pc-windows-msvc"), [
+    "CRATE_DEPENDENCY: fin-codecs reaches fin-vpx-sys on x86_64-pc-windows-msvc (libvpx is built for Linux only)",
+  ]);
+});
+
+test("aac_only_on_linux: the real workspace's macOS and Windows builds hold no AAC code of ours, nor libvpx (6C Task 14, 6B-2 Task 9)", () => {
   const root = fileURLToPath(new URL("..", import.meta.url));
   for (const t of ["aarch64-apple-darwin", "x86_64-pc-windows-msvc"]) assert.deepEqual(treeTarget(root, t), [], t);
   // Not vacuous: the Linux build has both, through fin-codecs and fin-workers.
   const linux = treeTarget(root, "x86_64-unknown-linux-gnu");
-  for (const bad of ["symphonia-codec-aac", "fin-aacenc-sys"])
+  for (const bad of ["symphonia-codec-aac", "fin-aacenc-sys", "fin-vpx-sys"])
     for (const who of ["fin-codecs", "fin-workers"]) assert.ok(linux.some((l) => l.startsWith(`CRATE_DEPENDENCY: ${who} reaches ${bad} `)), `${who} ${bad}: ${linux}`);
   // cargo metadata unifies features across targets, so the metadata check would see a false
   // breach for the Linux-gated feature: why the real run uses cargo tree.
@@ -231,7 +246,7 @@ test("aac_only_on_linux: the real workspace's macOS and Windows builds hold no A
 });
 
 test("treeTarget reads cargo tree's dependents, the package itself not counted", () => {
-  const run = (_, args) => ({ status: 0, stdout: args.includes("fin-aacenc-sys") ? "fin-aacenc-sys v0.0.0 (/w)\n" : "symphonia-codec-aac v0.6.1\nsymphonia v0.6.1\nfin-codecs v0.0.0 (/w)\nfin-codecs v0.0.0 (/w) (*)\n" });
+  const run = (_, args) => ({ status: 0, stdout: args.includes("fin-aacenc-sys") ? "fin-aacenc-sys v0.0.0 (/w)\n" : args.includes("fin-vpx-sys") ? "fin-vpx-sys v0.0.0 (/w)\n" : "symphonia-codec-aac v0.6.1\nsymphonia v0.6.1\nfin-codecs v0.0.0 (/w)\nfin-codecs v0.0.0 (/w) (*)\n" });
   assert.deepEqual(treeTarget("/w", "aarch64-apple-darwin", run), [
     "CRATE_DEPENDENCY: symphonia reaches symphonia-codec-aac on aarch64-apple-darwin (Finisher's own AAC code is Linux-only)",
     "CRATE_DEPENDENCY: fin-codecs reaches symphonia-codec-aac on aarch64-apple-darwin (Finisher's own AAC code is Linux-only)",

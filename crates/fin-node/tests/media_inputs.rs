@@ -186,7 +186,7 @@ mod tests {
     #[test]
     fn originals_are_regular_files_with_the_openers_facts() {
         let dir = tempfile::tempdir().unwrap();
-        let dir = fs::canonicalize(dir.path()).unwrap();
+        let dir = dunce::canonicalize(dir.path()).unwrap();
         let file = dir.join("a.mov");
         fs::write(&file, b"12345").unwrap();
         let fp = fin_probe::fingerprint(&file).unwrap();
@@ -282,7 +282,7 @@ mod tests {
     #[test]
     fn look_fonts_are_pinned_inside_and_hash_to_their_pin() {
         let tmp = tempfile::tempdir().unwrap();
-        let tmp = fs::canonicalize(tmp.path()).unwrap();
+        let tmp = dunce::canonicalize(tmp.path()).unwrap();
         let (p, dir) = font_project(&tmp);
         let m = build_manifest(&p, &dir, &[plan(vec![])], None);
         let good = dir.join("fonts").join("good.ttf");
@@ -307,7 +307,7 @@ mod tests {
         // `../../outside.mp4` from `<tmp>/a/p` is `<tmp>/outside.mp4`: a file is there, but a
         // stored relative path may not leave the project folder (the originals' rule).
         let tmp = tempfile::tempdir().unwrap();
-        let base = fs::canonicalize(tmp.path()).unwrap();
+        let base = dunce::canonicalize(tmp.path()).unwrap();
         let dir = base.join("a").join("p");
         fs::create_dir_all(&dir).unwrap();
         fs::write(base.join("outside.mp4"), b"not yours").unwrap();
@@ -377,7 +377,7 @@ mod tests {
     /// `<tmp>/p` (the project) and `<tmp>/outside/id_rsa` (a secret beside it).
     fn tree() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
         let tmp = tempfile::tempdir().unwrap();
-        let base = fs::canonicalize(tmp.path()).unwrap();
+        let base = dunce::canonicalize(tmp.path()).unwrap();
         let dir = base.join("p");
         fs::create_dir_all(dir.join("assets")).unwrap();
         fs::create_dir_all(base.join("outside")).unwrap();

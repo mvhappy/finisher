@@ -12,7 +12,8 @@
 //! is installed (listed, counted, served by ref, evicted).
 //!
 //! - **Commits** ([`Cache::commit`]) run the checks of `commit.rs` on the plugin's file, then
-//!   write the copy and its meta to staging, rename the meta and then the artifact into place,
+//!   sync the index (#509: no deleted row comes back over the files), write the copy and its
+//!   meta to staging, rename the meta and then the artifact into place,
 //!   insert the row, and evict down to the cap (never the entry just made). The same ref again
 //!   is checked the same way and then answers the existing entry (first wins), adding the
 //!   projects it names.
@@ -34,16 +35,17 @@
 #![allow(clippy::disallowed_methods)]
 
 use std::collections::BTreeMap;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fin_core::CoreError;
 use fin_core::analysis::{ArtifactKind, ArtifactRef, RuntimeClass};
+use fin_plugin_api::schema_subset::CompiledArgs;
 use serde_json::json;
 
 use super::adopt::Adopted;
-use super::commit::{CommitArgs, Committed, Meta, check_args};
+use super::commit::{CommitArgs, Committed, MAX_ARTIFACT_BYTES, Meta, check_args, parse_content};
 use super::index::{Entry, Index, cache_io};
 
 /// The clock (unix ms); tests pass their own.
@@ -60,6 +62,8 @@ pub const DEFAULT_CAP: u64 = 2 * GIB;
 pub struct Faults {
     /// Runs once, in the next commit, between the checks of the plugin's file and its copy.
     pub after_open: Option<Box<dyn FnMut() + Send>>,
+    /// Runs once, in the next commit that places files, just before the first rename (#509).
+    pub before_place: Option<Box<dyn FnMut() + Send>>,
 }
 
 pub use fin_core::analysis::{AnalysisCacheStatus as Status, AnalysisGcResult as GcResult};
@@ -119,8 +123,24 @@ pub fn check_holder(holder: &str) -> Result<(), CoreError> {
     }
 }
 
-fn is_file(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+/// Whether `path` is a regular file: absent when it is `NotFound` or a name on its path is no
+/// folder (`ENOTDIR`, `ELOOP`: the adoption deletes such a name); any other failure (a folder
+/// that lost its search permission) is the error, so nothing is taken for gone (#510).
+pub(super) fn file_present(path: &Path) -> std::io::Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) => Ok(m.is_file()),
+        Err(e) if gone(&e) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+pub(super) fn gone(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    #[cfg(unix)]
+    let looped = e.raw_os_error() == Some(libc::ELOOP);
+    #[cfg(not(unix))]
+    let looped = false;
+    matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) || looped
 }
 
 /// Removes a file, a link or a directory without following a link.
@@ -217,22 +237,37 @@ impl Cache {
         kind_dir(&self.root, &artifact.kind).join(format!("{}.meta.json", artifact.hex16))
     }
 
-    pub(super) fn present(&self, artifact: &ArtifactRef) -> bool {
-        is_file(&self.file_of(artifact)) && is_file(&self.meta_of(artifact))
+    /// Whether both files of `artifact` are there; an error that is not gone (`file_present`) is
+    /// `CACHE_IO`, and the caller changes nothing (#510: a row is deleted only for files gone).
+    pub(super) fn present(&self, artifact: &ArtifactRef) -> Result<bool, CoreError> {
+        let check = |p: PathBuf| {
+            file_present(&p).map_err(|e| {
+                io(format!(
+                    "cannot read a cached artifact's metadata ({}): {e}",
+                    artifact
+                ))
+            })
+        };
+        Ok(check(self.file_of(artifact))? && check(self.meta_of(artifact))?)
     }
 
-    /// Commits one artifact of a job that has exited (`commit.rs`; module docs).
+    /// Commits one artifact of a job that has exited (`commit.rs`; module docs). An existing
+    /// entry is answered (`existed: true`) unless, for a pack kind, its cached copy fails the
+    /// schema passed (`cached_refusal`): the commit is then refused and nothing changes (#451).
     pub fn commit(&mut self, a: &CommitArgs) -> Result<Committed, CoreError> {
-        check_args(a)?;
+        let schema = check_args(a)?;
         let projects = check_projects(&a.projects)?;
         #[cfg(any(test, feature = "test-hooks"))]
         let hook = self.faults.after_open.take();
         #[cfg(not(any(test, feature = "test-hooks")))]
         let hook = None;
-        let bytes = super::commit::checked_copy(a, hook)?;
+        let bytes = super::commit::checked_copy(a, schema.as_ref(), hook)?;
         let id = a.artifact.to_string();
         if self.index.contains(&id)? {
-            if self.present(&a.artifact) {
+            if self.present(&a.artifact)? {
+                if let Some(refused) = self.cached_refusal(a, &id, schema.as_ref())? {
+                    return Err(refused);
+                }
                 self.index.add_projects(&id, &projects)?;
                 self.index.touch(&id, self.now())?;
                 let entry = self.index.get(&id)?.ok_or_else(|| {
@@ -245,6 +280,8 @@ impl Cache {
             }
             self.index.delete(&id)?;
         }
+        // Durable before files are placed: no deleted row can come back over them (#509).
+        self.index.sync()?;
         let now = self.now();
         let entry = Entry {
             artifact: a.artifact.clone(),
@@ -277,6 +314,10 @@ impl Cache {
                 return Err(e);
             }
         };
+        #[cfg(any(test, feature = "test-hooks"))]
+        if let Some(mut f) = self.faults.before_place.take() {
+            f();
+        }
         // The meta first: a crash between the two renames leaves a meta without its artifact,
         // which the adoption deletes; never an artifact without the record of its recipe.
         let placed = std::fs::rename(&staged_meta, self.meta_of(&a.artifact))
@@ -285,18 +326,59 @@ impl Cache {
             let _ = std::fs::remove_file(&staged_meta);
             let _ = std::fs::remove_file(&staged);
             // A meta placed without its artifact (the second rename failed) goes too.
-            if !is_file(&self.file_of(&a.artifact)) {
+            if file_present(&self.file_of(&a.artifact)).is_ok_and(|f| !f) {
                 let _ = std::fs::remove_file(self.meta_of(&a.artifact));
             }
             return Err(io(format!("cannot move an artifact into the cache: {e}")));
         }
-        sync_dir(&dir);
+        // The renames durable before the row (#509): a row never outlives the files it names.
+        sync_dir(&dir).map_err(|e| io(format!("cannot sync the cache folder: {e}")))?;
         self.index.insert(&entry, &projects)?;
         self.evict(self.cap, Some(&id))?;
         Ok(Committed {
             entry,
             existed: false,
         })
+    }
+
+    /// The refusal of a recommit whose cached copy of `id` fails `schema`, the one passed with
+    /// it (#451): `PLUGIN_OUTPUT_INVALID {reason: schema, rule: artifactSchema, cached: true,
+    /// problems, truncated}`, nothing changed and the new copy not kept. A schema change takes
+    /// a new analyzer version, which re-keys (#451 decision 3), so a ref committed again under
+    /// another schema is the plugin's bug; the stale entry leaves by eviction or a purge. No
+    /// schema (a built-in kind): its content was checked by its fin-core type at its commit.
+    ///
+    /// The cached file itself is read (at most `MAX_ARTIFACT_BYTES`) and checked, never trusted
+    /// from its row's digest: after a power loss an index row may outlive a gc and describe
+    /// bytes a later commit wrote (WAL `synchronous=NORMAL`; review of #451). One that cannot
+    /// be read is `CACHE_IO` (the host's own file), nothing changed either.
+    fn cached_refusal(
+        &self,
+        a: &CommitArgs,
+        id: &str,
+        schema: Option<&CompiledArgs>,
+    ) -> Result<Option<CoreError>, CoreError> {
+        let Some(schema) = schema else {
+            return Ok(None);
+        };
+        let Some(entry) = self.index.get(id)? else {
+            return Ok(None);
+        };
+        let mut bytes = Vec::new();
+        std::fs::File::open(self.file_of(&a.artifact))
+            .and_then(|f| f.take(MAX_ARTIFACT_BYTES + 1).read_to_end(&mut bytes))
+            .map_err(|e| io(format!("cannot read a cached artifact to check it: {e}")))?;
+        let Err(mut e) = parse_content(&a.artifact.kind, &bytes, entry.duration_ms, Some(schema))
+        else {
+            return Ok(None);
+        };
+        e.message = format!(
+            "the cached {id} does not match the schema passed with it again (a schema change \
+             takes a new analyzer version): {}",
+            e.message
+        );
+        e.details["cached"] = json!(true);
+        Ok(Some(e))
     }
 
     /// Writes `bytes` to a new staging file `.tmp-<pid>-<n>-<hex16>.<ext>` (made `O_EXCL`, no
@@ -326,7 +408,7 @@ impl Cache {
 
     /// The entry `artifact`, its last use set to now. With `project`, only when the artifact
     /// serves it. `None` for a malformed ref, no entry, or an entry whose files went (its row is
-    /// dropped then).
+    /// dropped then); `CACHE_IO` when they cannot be read, the row kept (#510).
     pub fn get(
         &mut self,
         artifact: &str,
@@ -349,7 +431,7 @@ impl Cache {
 
     /// Touches a found entry, or drops its row when its files went.
     fn live(&mut self, r: &ArtifactRef, entry: &mut Entry) -> Result<Option<Entry>, CoreError> {
-        if !self.present(r) {
+        if !self.present(r)? {
             self.index.delete(&entry.artifact.to_string())?;
             return Ok(None);
         }
@@ -487,13 +569,13 @@ impl Cache {
     }
 }
 
-/// Syncs a directory after renames into it (unix; best effort: a lost rename is an artifact
-/// regenerated later, never a wrong one).
-fn sync_dir(dir: &Path) {
+/// Syncs a directory after renames into it (unix; elsewhere the renames stay best effort, as a
+/// directory cannot be synced). A failure fails the commit before its row is inserted: the pair
+/// placed is adopted at the next open (#509).
+fn sync_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
-    if let Ok(d) = std::fs::File::open(dir) {
-        let _ = d.sync_all();
-    }
+    std::fs::File::open(dir)?.sync_all()?;
     #[cfg(not(unix))]
     let _ = dir;
+    Ok(())
 }

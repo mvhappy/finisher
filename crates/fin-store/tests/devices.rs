@@ -241,6 +241,97 @@ fn a_collision_leaves_the_smaller_device_hash() {
     collide(true);
 }
 
+/// Polls `s` (the clock moving) until it holds the lease.
+fn take_lease(e: &Env, s: &mut Store) {
+    for _ in 0..60 {
+        if held_epoch(s).is_some() && s.read_only().is_none() {
+            return;
+        }
+        e.advance(2);
+        e.poll(s);
+    }
+    panic!("never took the lease: {:?}", s.lease_state());
+}
+
+/// A twin found in one project holds for every project of that server id, and for its own
+/// database rebuilt: each drops its lease and refuses writes until the next open renews the
+/// id (#429 review).
+#[test]
+fn a_twin_found_in_one_project_stops_the_others_and_a_rebuild() {
+    let e = env();
+    let other = e.root.join("Other");
+    let mut p = Store::create_with(
+        &e.data("a"),
+        &other,
+        "Other",
+        fin_core::Rational::from_int(30),
+        None,
+        e.opts(),
+    )
+    .unwrap();
+    commit(&mut p, "o1", vec![asset("/m/o.mov")]);
+    // The first poll starts the export delay: o1 is due once the clock moves (review).
+    e.poll(&mut p);
+    let mut a = e.create("a");
+    commit(&mut a, "x1", vec![asset("/m/a.mov")]);
+    let path = devices(&e.dir).join(&claim_files(&e.dir)[0]);
+    let mut claim: Claim = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    claim.nonce = "twin".into();
+    fs::write(&path, serde_json::to_vec(&claim).unwrap()).unwrap();
+    a.close().unwrap();
+    let mut a = e.open("a");
+    assert_eq!(
+        try_commit(&mut a, "x2", vec![asset("/m/b.mov")])
+            .unwrap_err()
+            .code,
+        "SERVER_ID_SHARED"
+    );
+    // Another open under this server data renews its id before the other project, open all
+    // along under the old id, looked: it still refuses (the marker is kept).
+    let q = Store::create_with(
+        &e.data("a"),
+        &e.root.join("Third"),
+        "Third",
+        fin_core::Rational::from_int(30),
+        None,
+        e.opts(),
+    )
+    .unwrap();
+    assert_ne!(q.server_id(), p.server_id());
+    assert!(held_epoch(&p).is_some());
+    // An unexported write of the other project is not exported once the marker is seen.
+    let before = segments(&other).len();
+    assert_eq!(
+        try_commit(&mut p, "o2", vec![asset("/m/o2.mov")])
+            .unwrap_err()
+            .code,
+        "SERVER_ID_SHARED"
+    );
+    e.advance(5);
+    e.poll(&mut p);
+    assert_eq!(held_epoch(&p), None, "{:?}", p.lease_state());
+    assert_eq!(
+        segments(&other).len(),
+        before,
+        "nothing exported after detection"
+    );
+    assert_eq!(
+        fin_core::CoreError::from(p.set_collect(fin_store::CollectPolicy::Never).unwrap_err()).code,
+        "SERVER_ID_SHARED"
+    );
+    // A rebuild replaces the database that recorded it: still refused.
+    a.rebuild().unwrap();
+    e.advance(30);
+    e.poll(&mut a);
+    assert_eq!(held_epoch(&a), None, "{:?}", a.lease_state());
+    assert_eq!(
+        try_commit(&mut a, "x3", vec![asset("/m/c.mov")])
+            .unwrap_err()
+            .code,
+        "SERVER_ID_SHARED"
+    );
+}
+
 /// A claim read back with a foreign `nonce`: two live servers share one id. The server
 /// refuses every write (a retry, another commit, another kind of write) with
 /// `SERVER_ID_SHARED` until the next open renews the id, and status says so.
@@ -256,7 +347,21 @@ fn a_twin_refuses_every_write_until_reopened() {
     fs::write(&path, serde_json::to_vec(&claim).unwrap()).unwrap();
     a.close().unwrap();
     let mut a = e.open("a");
+    assert!(
+        held_epoch(&a).is_some(),
+        "the reopened server holds the lease"
+    );
     let err = try_commit(&mut a, "x2", vec![asset("/m/b.mov")]).unwrap_err();
+    assert_eq!(err.code, "SERVER_ID_SHARED", "{err:?}");
+    // The server drops its lease at detection (spec 4 §4.9.1), and no poll takes it back.
+    assert_eq!(held_epoch(&a), None, "{:?}", a.lease_state());
+    e.advance(30);
+    e.poll(&mut a);
+    assert_eq!(held_epoch(&a), None, "{:?}", a.lease_state());
+    let err = a
+        .takeover(true)
+        .map_err(fin_core::CoreError::from)
+        .unwrap_err();
     assert_eq!(err.code, "SERVER_ID_SHARED", "{err:?}");
     // Every later write is refused too, not only the one that found the twin.
     let err = try_commit(&mut a, "x2b", vec![asset("/m/b2.mov")]).unwrap_err();
@@ -283,6 +388,11 @@ fn a_twin_refuses_every_write_until_reopened() {
             .iter()
             .any(|w| w.code == "SERVER_ID_SHARED")
     );
+    // Another server takes the project over before the twin's next open, once the dropped
+    // lease is stale (it is not released: an export past its fence must not land after).
+    let mut b = e.open("b");
+    take_lease(&e, &mut b);
+    b.close().unwrap();
     // The next open renews the server id: a new device, with its own namespace.
     let old = a.server_id().to_string();
     a.close().unwrap();
@@ -361,6 +471,177 @@ fn claim_sets_fold_and_a_returning_device_finds_its_namespace() {
     let mut a = e.open("a");
     let err = try_commit(&mut a, "x3", vec![asset("/m/c.mov")]).unwrap_err();
     assert_eq!(err.code, "SERVER_ID_SHARED", "{err:?}");
+}
+
+/// Writes claim set `claims` (or `raw` bytes) as compaction would, and returns its path.
+fn plant_set(dir: &Path, claims: &[Claim], raw: Option<&[u8]>) -> PathBuf {
+    fs::create_dir_all(devices(dir)).unwrap();
+    let path = devices(dir).join(fin_store::names::ClaimSetName::new().to_string());
+    let bytes = match raw {
+        Some(b) => b.to_vec(),
+        None => serde_json::to_vec(&fin_store::devices::ClaimSet {
+            claims: claims.to_vec(),
+        })
+        .unwrap(),
+    };
+    fs::write(&path, bytes).unwrap();
+    path
+}
+
+/// A claim set that cannot be read may hold this device's folded claim with a twin's nonce:
+/// with the claim file gone, the claim fails (`IO_ERROR`, nothing written) rather than
+/// write the claim again with the cached nonce (#431). Once readable, the twin is found.
+#[cfg(unix)]
+#[test]
+fn a_folded_claim_in_an_unreadable_set_fails_the_claim() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = env();
+    let mut a = e.create("a");
+    commit(&mut a, "x1", vec![asset("/m/a.mov")]);
+    let name = claim_files(&e.dir)[0].clone();
+    let file = devices(&e.dir).join(&name);
+    let mut claim: Claim = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    claim.nonce = "twin".into();
+    let set = plant_set(&e.dir, &[claim], None);
+    fs::remove_file(&file).unwrap();
+    fs::set_permissions(&set, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(&set).is_ok() {
+        return; // run as root: permissions do not stop a read
+    }
+    a.close().unwrap();
+    let mut a = e.open("a");
+    let err = try_commit(&mut a, "x2", vec![asset("/m/b.mov")]).unwrap_err();
+    assert_eq!(err.code, "IO_ERROR", "{err:?}");
+    assert!(!claim_files(&e.dir).contains(&name), "no claim written");
+    fs::set_permissions(&set, fs::Permissions::from_mode(0o644)).unwrap();
+    let err = try_commit(&mut a, "x2", vec![asset("/m/b.mov")]).unwrap_err();
+    assert_eq!(err.code, "SERVER_ID_SHARED", "{err:?}");
+}
+
+/// A first claim picks the smallest free `n` from every claim set: a set that does not
+/// decode fails it (`IO_ERROR`) rather than risk a tag a folded claim holds (#431).
+#[test]
+fn a_corrupt_set_fails_a_first_claim() {
+    let e = env();
+    let mut a = e.create("a");
+    let set = plant_set(&e.dir, &[], Some(b"{\"claims\": [tor"));
+    let err = try_commit(&mut a, "x1", vec![asset("/m/a.mov")]).unwrap_err();
+    assert_eq!(err.code, "IO_ERROR", "{err:?}");
+    assert!(claim_files(&e.dir).iter().all(|n| n.starts_with("set-")));
+    fs::remove_file(&set).unwrap();
+    let c = commit(&mut a, "x1", vec![asset("/m/a.mov")]);
+    assert_eq!(c.bindings["$a"], format!("a1_{}", tag(&a, 0)));
+}
+
+/// A device keeping its namespace, with its claim file in place, does not depend on the
+/// sets: a corrupt one does not stop it.
+#[test]
+fn a_device_with_its_claim_file_ignores_a_corrupt_set() {
+    let e = env();
+    let mut a = e.create("a");
+    commit(&mut a, "x1", vec![asset("/m/a.mov")]);
+    plant_set(&e.dir, &[], Some(b"not json"));
+    a.close().unwrap();
+    let mut a = e.open("a");
+    let c = commit(&mut a, "x2", vec![asset("/m/b.mov")]);
+    assert_eq!(c.bindings["$a"], format!("a2_{}", tag(&a, 0)));
+}
+
+/// A claim set that has failed to decode for a full grace period is retired (#522, owner
+/// decision 2026-11-23): compaction writes a fresh set of every readable claim, then renames
+/// the corrupt one to `set-<ulid>.json.corrupt`, so first claims work again. A set that
+/// decodes again before the period ends is kept.
+#[test]
+fn a_corrupt_set_is_retired_after_a_grace_period() {
+    let e = env();
+    let mut a = e.create("a");
+    let other = Claim {
+        device: other_hash(&me(&a), true),
+        n: 0,
+        tag: "zzzz".into(),
+        nonce: "o".into(),
+    };
+    let readable = plant_set(&e.dir, std::slice::from_ref(&other), None);
+    let bad = plant_set(&e.dir, &[], Some(b"{\"claims\": [tor"));
+    let bad_name = bad.file_name().unwrap().to_string_lossy().into_owned();
+    a.set_compaction_grace_for_test(std::time::Duration::from_secs(5));
+    a.compact(false).unwrap();
+    e.advance(3);
+    // Repaired inside the period: its clock starts again when it is corrupt again.
+    fs::write(&bad, b"{\"claims\": []}").unwrap();
+    a.compact(false).unwrap();
+    fs::write(&bad, b"{\"claims\": [tor").unwrap();
+    a.compact(false).unwrap();
+    e.advance(3);
+    a.compact(false).unwrap();
+    assert!(
+        bad.exists(),
+        "kept before a full period: {:?}",
+        claim_files(&e.dir)
+    );
+    let err = try_commit(&mut a, "x1", vec![asset("/m/a.mov")]).unwrap_err();
+    assert_eq!(err.code, "IO_ERROR", "{err:?}");
+    e.advance(3);
+    a.compact(false).unwrap();
+    let files = claim_files(&e.dir);
+    assert!(!bad.exists(), "{files:?}");
+    assert!(files.contains(&format!("{bad_name}.corrupt")), "{files:?}");
+    // The fresh set is the newest and holds every readable claim.
+    let sets: Vec<&String> = files
+        .iter()
+        .filter(|n| n.starts_with("set-") && n.ends_with(".json"))
+        .collect();
+    assert_eq!(sets.len(), 2, "{files:?}");
+    let newest = sets.iter().max().unwrap();
+    assert_ne!(**newest, readable.file_name().unwrap().to_string_lossy());
+    let fresh: fin_store::devices::ClaimSet =
+        serde_json::from_slice(&fs::read(devices(&e.dir).join(newest)).unwrap()).unwrap();
+    assert_eq!(fresh.claims, vec![other]);
+    let c = commit(&mut a, "x1", vec![asset("/m/a.mov")]);
+    assert_eq!(c.bindings["$a"], format!("a1_{}", tag(&a, 0)));
+    // Later runs leave the retired file alone.
+    e.advance(6);
+    a.compact(false).unwrap();
+    a.compact(false).unwrap();
+    assert!(claim_files(&e.dir).contains(&format!("{bad_name}.corrupt")));
+}
+
+/// The trade the retirement makes (#522): a device whose claim was only in the retired set
+/// is unknown, so its tag can be claimed again; when it comes back, the collision rule moves
+/// one of the two and both see `DEVICE_TAG_COLLISION`.
+#[test]
+fn a_tag_only_in_a_retired_set_falls_to_the_collision_rule() {
+    let e = env();
+    let mut a = e.create("a");
+    plant_set(&e.dir, &[], Some(b"not json"));
+    a.set_compaction_grace_for_test(std::time::Duration::from_secs(5));
+    a.compact(false).unwrap();
+    e.advance(6);
+    a.compact(false).unwrap();
+    // The returning device held `a`'s first tag in the retired set.
+    let t = tag(&a, 0);
+    let c = commit(&mut a, "x1", vec![asset("/m/a.mov")]);
+    assert_eq!(c.bindings["$a"], format!("a1_{t}"));
+    plant(
+        &e.dir,
+        &Claim {
+            device: other_hash(&me(&a), true),
+            n: 0,
+            tag: t,
+            nonce: "back".into(),
+        },
+    );
+    a.close().unwrap();
+    let mut a = e.open("a");
+    commit(&mut a, "x2", vec![asset("/m/b.mov")]);
+    assert!(
+        a.status()
+            .warnings
+            .iter()
+            .any(|w| w.code == "DEVICE_TAG_COLLISION"),
+        "{:?}",
+        a.status().warnings
+    );
 }
 
 /// A recovery listing plans without claiming: on a device that has written nothing it works
