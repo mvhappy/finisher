@@ -12,13 +12,14 @@ use super::*;
 use crate::backend::{Probed, Snapshot, TxLookup};
 
 /// A server holding one project at `rev` that counts what is sent: each `tx.commit` (with its
-/// options) is recorded and refused. Every key is unknown, unless `landed` holds a commit: the
+/// options) is recorded and refused (`RECORDED`, or `refuse` when set). Every key is unknown, unless `landed` holds a commit: the
 /// key's first `tx.get` answers `Unknown`, every later one that commit (it lands meanwhile).
 struct Counting {
     rev: u64,
     sent: RefCell<Vec<(Tx, CommitOpts)>>,
     landed: Option<CommittedTx>,
     asked: RefCell<usize>,
+    refuse: Option<CoreError>,
 }
 
 fn counting(rev: u64) -> Counting {
@@ -27,6 +28,7 @@ fn counting(rev: u64) -> Counting {
         sent: RefCell::new(Vec::new()),
         landed: None,
         asked: RefCell::new(0),
+        refuse: None,
     }
 }
 
@@ -40,7 +42,8 @@ impl Backend for Counting {
     }
     fn commit(&self, tx: &Tx, _: Option<&Value>, o: &CommitOpts) -> Result<CommittedTx, CoreError> {
         self.sent.borrow_mut().push((tx.clone(), *o));
-        Err(CoreError::new("RECORDED", "recorded, not committed"))
+        Err((self.refuse.clone())
+            .unwrap_or_else(|| CoreError::new("RECORDED", "recorded, not committed")))
     }
     fn tx_get(&self, _tx_id: &str) -> Result<TxLookup, CoreError> {
         *self.asked.borrow_mut() += 1;
@@ -332,4 +335,37 @@ fn key_committed_before_expect_head_answers_the_commit() {
         "looked up, then again by expect_head"
     );
     assert!(backend.sent.borrow().is_empty());
+}
+
+/// A snapshot behind `expect.rev` (7, the server's head 8) against which every edit plans: the
+/// commit goes out with `expectRev` 8, the server takes that rev and rejects an edit as
+/// invalid. That is the edit's failure at the spec's own head, `APPLY_INVALID`, not
+/// `headMoved`; with a key too, whose build holds a local error the server confirms (Opus
+/// review of fu-l2-fin, #477).
+#[test]
+fn server_rejection_after_expect_rev_is_apply_invalid() {
+    let invalid = CoreError::new("INVALID_RANGE", "the server rejects op 2")
+        .with_details(json!({ "opIndex": 2 }));
+    assert_eq!(crate::output::exit_code(&invalid.code), VALIDATION);
+    // The key's build holds the local failure of edit 1 (beyond its asset's end) and sends it.
+    let held = vec![
+        edit("marker.add", json!({ "at": "1s", "label": "m" })),
+        edit("clip.trim", json!({ "clip": "c1", "end": "+100s" })),
+    ];
+    for (globals, edits, index) in [
+        (Globals::default(), five(), 2),
+        (keyed("k-invalid"), five(), 2),
+        (keyed("k-held"), held, 1),
+    ] {
+        let backend = Counting {
+            refuse: Some(invalid.clone()),
+            ..counting(7)
+        };
+        let e = apply(&backend, &globals, &spec(edits, Some(8))).unwrap_err();
+        assert_eq!(e.code, "APPLY_INVALID", "{e:?}");
+        assert_eq!(e.details["index"], index, "{e:?}");
+        let sent = backend.sent.borrow();
+        assert_eq!(sent.len(), 1, "{e:?}");
+        assert_eq!(sent[0].1.expect_rev, Some(8));
+    }
 }

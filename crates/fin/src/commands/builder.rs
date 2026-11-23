@@ -61,6 +61,8 @@ pub struct Builder<'a> {
     pub project: Option<std::path::PathBuf>,
     /// `--branch` as given (hashed into `argsHash` when present).
     pub(super) explicit_branch: Option<String>,
+    /// `fin apply`'s `expect.rev` when the snapshot is behind it ([`Builder::refuse_behind`]).
+    behind: Option<u64>,
 }
 
 /// `$name` with a batch line's number: `$clip` → `$clip3`, `$split2` → `$split2_3`.
@@ -151,6 +153,7 @@ impl<'a> Builder<'a> {
             project: globals.project.clone(),
             timeline: globals.timeline.clone(),
             explicit_branch: globals.branch.clone(),
+            behind: None,
         })
     }
 
@@ -442,7 +445,7 @@ impl<'a> Builder<'a> {
             && let Some(first) = self.first_held().cloned()
             && !self.look_again()?
         {
-            return Err(first);
+            return Err(self.moved_or(globals, first));
         }
         if dry && self.replay.is_none() && self.deferred.is_some() && !self.look_again()? {
             // Nothing committed under the key: the plan must hold locally after all.
