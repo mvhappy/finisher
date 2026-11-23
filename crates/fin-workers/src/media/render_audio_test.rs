@@ -23,6 +23,7 @@ use fin_codecs::audio::{AudioLimits, AudioReader};
 use fin_container::{AudioTrackConfig, CodecConfig, Mp4Options, Mp4Writer};
 use fin_core::eval::{AudioEffectPlan, AudioItem, GainSegment, PanSegment};
 use fin_core::{Interp, Rational};
+use fin_media::export::severity::{self, Severity};
 use fin_media::export::template::{FormatTemplate, LoudnessTarget, find};
 use fin_media::jobs::render::audio_sample_at;
 use fin_media::jobs::{
@@ -670,6 +671,64 @@ fn extreme_stretch_warns() {
             ),
         ]
     );
+}
+
+/// `sig` with `bad` at the given `(source sample, channel)`s.
+fn spoiled(sig: Signal, bad: Vec<(i64, usize, f32)>) -> Signal {
+    Rc::new(move |i| {
+        let mut v = sig(i);
+        for &(at, ch, x) in &bad {
+            if at == i {
+                v[ch] = x;
+            }
+        }
+        v
+    })
+}
+
+#[test]
+fn non_finite_samples_warn_by_asset() {
+    // RENDER-8: what the mixer heard as silence is one warning per asset, counted once (pass 1;
+    // pass 2 mixes the same samples).
+    let p = plan(
+        vec![item("a1", s(0), s(2)), item("a2", s(0), s(2))],
+        s(0),
+        s(2),
+    );
+    let t = with_loudness(template("av1-web"), None);
+    let mut src = Synth::of(spoiled(
+        sine(440.0, 0.1),
+        vec![(100, 0, f32::NAN), (30_000, 1, f32::INFINITY)],
+    ));
+    src.signals.insert(
+        "a2".into(),
+        spoiled(sine(220.0, 0.1), vec![(60_000, 0, f32::NEG_INFINITY)]),
+    );
+    let (_j, out) = ok(&p, &t, &mut src);
+    let got: Vec<_> = out
+        .warnings
+        .iter()
+        .map(|w| (w.code.as_str(), w.details.clone()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (
+                "AUDIO_NON_FINITE",
+                serde_json::json!({ "asset": "a1", "samples": 2 })
+            ),
+            (
+                "AUDIO_NON_FINITE",
+                serde_json::json!({ "asset": "a2", "samples": 1 })
+            ),
+        ]
+    );
+    assert_eq!(severity::of("AUDIO_NON_FINITE"), Severity::Warn);
+    // The same mix with clean sources warns of nothing.
+    let mut clean = Synth::of(sine(440.0, 0.1));
+    clean.signals.insert("a2".into(), sine(220.0, 0.1));
+    let (_j, out) = ok(&p, &t, &mut clean);
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
 }
 
 #[test]
