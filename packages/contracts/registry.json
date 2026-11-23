@@ -28,13 +28,29 @@
       "group": "project",
       "id": "project.open",
       "identity": [
-        "dir"
+        "dir",
+        "projectId"
       ],
       "mutates": true,
       "name": "project.open",
       "rpcs": [
         {
           "method": "project.open"
+        }
+      ],
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "project",
+      "id": "project.list",
+      "identity": [],
+      "mutates": false,
+      "name": "project.list",
+      "rpcs": [
+        {
+          "method": "project.list"
         }
       ],
       "write": false

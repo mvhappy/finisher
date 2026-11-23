@@ -1,13 +1,14 @@
-//! `fin project create|open|status|takeover|verify|rebuild|compact|recover|acknowledge`.
+//! `fin project create|open|list|status|takeover|verify|rebuild|compact|recover|acknowledge`.
 //! All need the server, except `create --dry-run` (validated locally) and `rebuild` while no
-//! server runs (done in-process). `open` only registers the folder with the server: it is not
-//! a write, so `--dry-run` does not apply to it; nor does it to the storage commands, which
-//! never change the edit history.
+//! server runs (done in-process). `open` only registers the folder (or, `--id`, the folder the
+//! server recorded for a listed project, arch D50) with the server: it is not a write, so
+//! `--dry-run` does not apply to it; nor does it to the storage commands, which never change
+//! the edit history. `list` reads the server's project index (`project.list`, #341).
 
 use clap::{Args, Subcommand};
 use fin_core::{CoreError, Rational, frame_duration, new_project};
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::Globals;
@@ -18,6 +19,7 @@ use crate::paths;
 pub enum ProjectCmd {
     Create(CreateArgs),
     Open(OpenArgs),
+    List(NoArgs),
     Status(NoArgs),
     Takeover(TakeoverArgs),
     Verify(NoArgs),
@@ -102,14 +104,24 @@ pub struct CreateArgs {
     pub rate: Option<String>,
 }
 
-/// Open an existing project folder: registers it with the server. Not a write, so --dry-run
-/// does not apply (it is accepted and ignored).
+/// Open an existing project folder, or a listed project by its id: registers it with the
+/// server. Exactly one of <dir> and --id. Not a write, so --dry-run does not apply (it is
+/// accepted and ignored).
 #[derive(Debug, Clone, Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OpenArgs {
     /// Project folder.
-    #[arg(value_name = "dir")]
-    pub dir: String,
+    #[arg(
+        value_name = "dir",
+        required_unless_present = "id",
+        conflicts_with = "id"
+    )]
+    #[serde(default)]
+    pub dir: Option<String>,
+    /// A project's id (`fin project list`): opens the folder this server recorded for it.
+    #[arg(long, value_name = "projectId", conflicts_with = "relocate")]
+    #[serde(default)]
+    pub id: Option<String>,
     /// The project now lives here, although the folder it was recorded at cannot be reached
     /// (PROJECT_ORIGINAL_UNREACHABLE). Only when you know it moved: a copy opened this way
     /// takes the original's place on this server.
@@ -166,9 +178,55 @@ pub fn create(
 }
 
 pub fn open(backend: &dyn Backend, a: &OpenArgs) -> Result<Value, CoreError> {
-    let dir = paths::resolve_checked_str(&a.dir)?;
+    let dir = match (&a.dir, &a.id) {
+        (Some(dir), None) => dir,
+        (None, Some(id)) if !a.relocate => {
+            let project = backend.server_call("project.open", json!({ "projectId": id }))?;
+            return Ok(json!({ "project": project, "resolved": { "projectId": id } }));
+        }
+        _ => {
+            return Err(crate::output::usage(
+                "give exactly one of <dir> and --id (--relocate only with <dir>)",
+                json!({ "field": "dir" }),
+                "fin project open <dir> [--relocate] | fin project open --id <projectId>",
+            ));
+        }
+    };
+    let dir = paths::resolve_checked_str(dir)?;
     let project = backend.open_project(&dir, a.relocate)?;
     Ok(json!({ "project": project, "resolved": { "dir": dir.display().to_string() } }))
+}
+
+/// `fin project list`'s answer: the server's `project.list` (arch D50, #341).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ListOutput {
+    /// Newest first; only the projects the caller reaches.
+    pub projects: Vec<ListEntry>,
+}
+
+/// One project the server knows.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ListEntry {
+    pub project_id: String,
+    /// From its `finisher.project.json`, else the last one recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Open on this server now.
+    pub open: bool,
+    /// Its folder still holds it (an open one always does).
+    pub available: bool,
+    /// When it was last opened, in ms since the epoch.
+    pub last_opened_at: u64,
+    /// The server's folder for it (a local-server convenience; a server may leave it out).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
+}
+
+/// `fin project list`: the projects the server knows (`project.list`), from any folder.
+pub fn list(backend: &dyn Backend) -> Result<Value, CoreError> {
+    backend.server_call("project.list", json!({}))
 }
 
 /// `VERIFY_FAILED` (exit 3): `details.failed` names the failed checks.
@@ -265,6 +323,8 @@ pub fn storage(backend: &dyn Backend, g: &Globals, cmd: &ProjectCmd) -> Result<V
                 ));
             }
         },
-        ProjectCmd::Create(_) | ProjectCmd::Open(_) => unreachable!("handled by create/open"),
+        ProjectCmd::Create(_) | ProjectCmd::Open(_) | ProjectCmd::List(_) => {
+            unreachable!("handled by create/open/list")
+        }
     })
 }

@@ -390,6 +390,7 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
             commands::project::create(backend()?.as_ref(), g, &a)
         }
         Some(Cmd::Project(ProjectCmd::Open(a))) => commands::project::open(backend()?.as_ref(), &a),
+        Some(Cmd::Project(ProjectCmd::List(_))) => commands::project::list(backend()?.as_ref()),
         Some(Cmd::Project(cmd)) => commands::project::storage(backend()?.as_ref(), g, &cmd),
         Some(Cmd::Asset(AssetCmd::Ls(a))) => commands::inspect::assets(backend()?.as_ref(), g, &a),
         Some(Cmd::Track(TrackCmd::Ls(a))) => commands::inspect::tracks(backend()?.as_ref(), g, &a),

@@ -176,6 +176,7 @@ pub static CLI_COMMANDS: NameTable = NameTable::new(
         "project.acknowledge",
         "project.compact",
         "project.create",
+        "project.list",
         "project.open",
         "project.rebuild",
         "project.recover",

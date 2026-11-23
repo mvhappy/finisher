@@ -527,6 +527,87 @@
       "title": "plugin:<id>/<command>",
       "x-dynamic": true
     },
+    "project.list": {
+      "$defs": {
+        "ListEntry": {
+          "description": "One project the server knows.",
+          "properties": {
+            "available": {
+              "description": "Its folder still holds it (an open one always does).",
+              "type": "boolean"
+            },
+            "dir": {
+              "description": "The server's folder for it (a local-server convenience; a server may leave it out).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "lastOpenedAt": {
+              "description": "When it was last opened, in ms since the epoch.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "description": "From its `finisher.project.json`, else the last one recorded.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "open": {
+              "description": "Open on this server now.",
+              "type": "boolean"
+            },
+            "projectId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId",
+            "open",
+            "available",
+            "lastOpenedAt"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin project list`'s answer: the server's `project.list` (arch D50, #341).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "projects": {
+          "description": "Newest first; only the projects the caller reaches.",
+          "items": {
+            "$ref": "#/$defs/ListEntry"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "projects"
+      ],
+      "title": "project.list",
+      "type": "object"
+    },
     "status": {
       "$defs": {
         "BranchRef": {

@@ -166,6 +166,7 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
     ("context", By::Session, &["context"]),
     ("budget", By::Person, &["budget"]),
     ("budget", By::Session, &["budget"]),
+    ("project.list", By::Person, &["project", "list"]),
 ];
 
 #[test]
