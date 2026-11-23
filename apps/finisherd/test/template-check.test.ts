@@ -614,9 +614,15 @@ function fakeEngine() {
   const inputLost: string[] = [];
   let active = 0;
   let staged: (blake3: string) => string | undefined = () => undefined;
+  /** Errors the engine answers instead: a refused submit, a wait that fails (not a timeout). */
+  const faults: { submit?: string; wait?: string } = {};
+  const calls = { submit: 0, wait: 0 };
   const engine = {
     submit: (_owner: unknown, spec: { params: Job["params"] }) =>
-      Effect.sync(() => {
+      Effect.suspend(() => {
+        calls.submit += 1;
+        return faults.submit === undefined ? Effect.void : Effect.fail(finError(faults.submit, "refused"));
+      }).pipe(Effect.andThen(() => Effect.sync(() => {
         let resolve!: (v: JobView) => void;
         const done = new Promise<JobView>((r) => (resolve = r));
         const job: Job = { id: `j${jobs.length + 1}`, params: spec.params, done, ended: false, end: () => {} };
@@ -630,8 +636,10 @@ function fakeEngine() {
         active += 1;
         peak.active = Math.max(peak.active, active);
         return { id: job.id } as JobView;
-      }),
+      }))),
     wait: (ids: readonly string[], opts: { timeoutMs: number }) => {
+      calls.wait += 1;
+      if (faults.wait !== undefined) return Effect.fail(finError(faults.wait, "the wait failed"));
       const job = jobs.find((j) => j.id === ids[0]) as Job;
       return Effect.promise(() => job.done).pipe(
         Effect.map((v) => [v]),
@@ -650,7 +658,7 @@ function fakeEngine() {
   const reads = (f: (blake3: string) => string | undefined) => {
     staged = f;
   };
-  return { engine: engine as unknown as CheckEngine, jobs, peak, inputLost, pass, fail, reads };
+  return { engine: engine as unknown as CheckEngine, jobs, peak, inputLost, pass, fail, reads, faults, calls };
 }
 
 /** Polls `cond` until it holds (or fails the test after `ms`). */
@@ -768,6 +776,44 @@ describe("looks: one look-started check at a time (#253)", () => {
     s.pass(s.jobs[2] as (typeof s.jobs)[number]);
     await again;
     expect((await s.checks.passing(fp))?.fingerprint).toBe(fp);
+  }, 30_000);
+
+  test("a submit refused with JOB_INPUT_INVALID (not a job's end) backs the fingerprint off", async () => {
+    const s = fakeSetup();
+    s.faults.submit = "JOB_INPUT_INVALID";
+    const path = write(lottieTemplate("q-refused"));
+    const fp = await fingerprintOf(path);
+    await s.checks.ensure(fp, path);
+    expect([s.calls.submit, s.stages.calls]).toEqual([1, 1]);
+    // Held off: the next look neither stages nor submits again.
+    await s.checks.ensure(fp, path);
+    expect([s.calls.submit, s.stages.calls]).toEqual([1, 1]);
+  }, 30_000);
+
+  test("a look with a zero wait asks again for its job's end at a floor, never in a spin", async () => {
+    const s = fakeSetup({ waitMs: 0 });
+    const path = write(lottieTemplate("q-zero"));
+    const fp = await fingerprintOf(path);
+    const ensured = s.checks.ensure(fp, path);
+    await until(() => s.jobs.length > 0);
+    await new Promise((r) => setTimeout(r, 300));
+    s.pass(s.jobs[0] as (typeof s.jobs)[number]);
+    await ensured;
+    // About one wait per 50 ms (a spin makes thousands).
+    expect(s.calls.wait).toBeLessThan(20);
+    expect((await s.checks.passing(fp))?.fingerprint).toBe(fp);
+  }, 30_000);
+
+  test("a look's wait that fails (not a timeout) lets the stage go and backs off", async () => {
+    const s = fakeSetup({ waitMs: 0 });
+    s.faults.wait = "JOB_NOT_FOUND";
+    const path = write(lottieTemplate("q-pruned"));
+    const fp = await fingerprintOf(path);
+    await s.checks.ensure(fp, path);
+    expect(s.jobs).toHaveLength(1);
+    expect(s.checks.staged(s.jobs[0]?.params.blake3 as string)).toBeUndefined();
+    await s.checks.ensure(fp, path);
+    expect([s.calls.submit, s.stages.calls]).toEqual([1, 1]);
   }, 30_000);
 
   test("two fingerprints over the same bytes: one job, both listed", async () => {

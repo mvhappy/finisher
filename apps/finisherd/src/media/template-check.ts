@@ -78,6 +78,8 @@ export const TEMPLATE_LOOK_BACKOFF_MS = 10 * 60_000;
 /** The largest original a look hashes or stages (the probe's whole-file limit). */
 const TEMPLATE_MAX_BYTES = 256 * 1024 * 1024;
 const BACKOFFS_KEPT = 4096;
+/** A look's shortest wait between asking again for its job's end (`waitEnd`). */
+const WAIT_FLOOR_MS = 50;
 /** Under the `sampled` memory policy, the highest worker peak whose pass is kept: half the sampler's limit. */
 export const TEMPLATE_SAMPLED_KEEP_PEAK_BYTES = ((TEMPLATE_CHECK_MEMORY.sampledMiB ?? 1024) * 1024 * 1024) / 2;
 
@@ -277,13 +279,14 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
   /**
    * The end of job `id`: within `timeoutMs`, or, `untilEnd` (a look's), however long it takes,
    * in waits of `TEMPLATE_CHECK_WAIT_MS`. A running job is bounded by the kind's `timeoutS`; a
-   * queued one has no bound of its own (the engine never expires a queued job).
+   * queued one has no bound of its own (the engine never expires a queued job). Each later wait
+   * is at least `WAIT_FLOOR_MS`, so a zero wait (tests) never spins.
    */
   const waitEnd = (engine: CheckEngine, id: string, timeoutMs: number, untilEnd: boolean): Effect.Effect<JobView, FinError> =>
     engine.wait([id], { timeoutMs }).pipe(
       Effect.map(([done]) => done as JobView),
       Effect.catch((e: FinError) =>
-        untilEnd && e.code === "WAIT_TIMEOUT" ? Effect.suspend(() => waitEnd(engine, id, deps.waitMs ?? TEMPLATE_CHECK_WAIT_MS, true)) : Effect.fail(e),
+        untilEnd && e.code === "WAIT_TIMEOUT" ? Effect.suspend(() => waitEnd(engine, id, Math.max(deps.waitMs ?? TEMPLATE_CHECK_WAIT_MS, WAIT_FLOOR_MS), true)) : Effect.fail(e),
       ),
     );
 
@@ -314,7 +317,14 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
    * has ended, however long past the wait, so a job is never left queued with its input gone
    * (Codex review of 8ad121a7b) and the next look's check starts only after it.
    */
-  const checkFor = (fingerprint: string, stage: string, asset: string | undefined, deadline: Deadline | undefined, untilEnd: boolean): Effect.Effect<TemplateCheckResult, FinError> =>
+  const checkFor = (
+    fingerprint: string,
+    stage: string,
+    asset: string | undefined,
+    deadline: Deadline | undefined,
+    untilEnd: boolean,
+    ended?: (job: JobView) => void,
+  ): Effect.Effect<TemplateCheckResult, FinError> =>
     Effect.gen(function* () {
       const d = deadline ?? deadlineIn(deps.waitMs ?? TEMPLATE_CHECK_WAIT_MS);
       // The key: the whole staged file's BLAKE3 (module docs). A stage that cannot be read is no verdict.
@@ -339,6 +349,7 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
         }
         done = yield* run(engine, fingerprint, blake3, stage, d, asset, untilEnd);
       }
+      ended?.(done);
       const v = templateVerdictOf(done, fingerprint, policyNow(), blake3);
       if ("unchecked" in v) return yield* Effect.fail(asset === undefined ? v.unchecked : naming(v.unchecked, fingerprint, asset));
       if (v.keep) {
@@ -376,9 +387,18 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
       // The file is not the one the project names (it changed since it was added): every look
       // would meet it again under the same fingerprint, so they leave it alone for a while.
       if (probed.kind !== "lottieTemplate" || probed.fingerprint !== fingerprint) return backOff(fingerprint);
-      const failed = await Effect.runPromise(Effect.match(checkFor(fingerprint, stage, undefined, undefined, true), { onFailure: (e) => e, onSuccess: () => undefined }));
-      // A job that ended because its input went away is no verdict of these bytes: not held off.
-      if ((failed?.details as { cause?: unknown } | undefined)?.cause === "JOB_INPUT_INVALID") return;
+      let end: JobView | undefined;
+      const failed = await Effect.runPromise(
+        Effect.match(
+          checkFor(fingerprint, stage, undefined, undefined, true, (job) => {
+            end = job;
+          }),
+          { onFailure: (e) => e, onSuccess: () => undefined },
+        ),
+      );
+      // A job that ended because its input went away is no verdict of these bytes: not held off
+      // (only the job's end: a refused submit is a failed check like any other).
+      if (failed !== undefined && end?.state === "failed" && end.error?.code === "JOB_INPUT_INVALID") return;
       // No pass to list (a refusal, a hang, a pass not kept): the next looks leave it alone.
       if (failed !== undefined || (await passing(fingerprint)) === undefined) backOff(fingerprint);
     } catch (e) {
