@@ -9,7 +9,7 @@
           "type": "string"
         },
         "line": {
-          "description": "The `batch` line or `apply` edit that named it (1-based).",
+          "description": "The `batch` line that named it (1-based). In `apply` the error sits inside\n`APPLY_INVALID` as `{command, use}`, the edit at `APPLY_INVALID.details.index`.",
           "format": "uint64",
           "minimum": 0,
           "type": [

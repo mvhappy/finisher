@@ -250,8 +250,12 @@ pub(crate) fn export_with<A: StoreAccess>(
         }
         return Ok(Some(report));
     }
+    let Some(twin) = access.with(|s| s.twin_mark()) else {
+        return Ok(None);
+    };
     let swept = sweep.map(|mut t| {
-        t.sweep(&temp_dirs(&dirs_of), now, &|| fence.quick_check().is_ok());
+        let fenced = || fence.quick_check().is_ok() && !twin.marked();
+        t.sweep(&temp_dirs(&dirs_of), now, &fenced);
         t
     });
     let Some(branches) = access.with(|s| after_sweep(s, now, force, swept)) else {
@@ -398,6 +402,7 @@ fn plan_step(store: &mut Store, branch: &str, last: u64) -> Result<Planned, Stor
         dir: segments_root(&store.project_dir).join(branch),
         retry,
         fence: store.export.lease.fence(),
+        twin: store.twin_mark(),
         #[cfg(any(test, feature = "test-hooks"))]
         fail_at: store.export.fail_at,
         #[cfg(any(test, feature = "test-hooks"))]

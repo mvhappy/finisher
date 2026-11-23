@@ -1,0 +1,57 @@
+{
+  "stream": "vp90-2-17-show-existing-frame",
+  "source": "hand",
+  "note": "picture 0 written from the DXVA VP9 specification's semantics; re-blessed only from a T3-exact bench run",
+  "frames": [
+    {
+      "codec": "vp9",
+      "pic": {
+        "show_frame": true,
+        "subsampling_x": true,
+        "subsampling_y": true,
+        "refresh_frame_context": true,
+        "width": 352,
+        "height": 288,
+        "ref_frame_map": [
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255
+        ],
+        "frame_refs": [
+          255,
+          255,
+          255
+        ],
+        "filter_level": 6,
+        "mode_ref_delta_enabled": true,
+        "mode_ref_delta_update": true,
+        "ref_deltas": [
+          1,
+          0,
+          -1,
+          -1
+        ],
+        "base_qindex": 53,
+        "segmentation": {
+          "pred_probs": [
+            255,
+            255,
+            255
+          ]
+        },
+        "uncompressed_header_size_byte_aligned": 18,
+        "first_partition_size": 38,
+        "status_report_feedback_number": 1
+      },
+      "slice": {
+        "slice_bytes_in_buffer": 30298
+      },
+      "picture": 0
+    }
+  ]
+}
