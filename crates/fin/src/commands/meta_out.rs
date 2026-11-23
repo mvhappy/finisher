@@ -107,6 +107,13 @@ pub struct Principal {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum AllOrList {
-    All(String),
+    All(Every),
     List(Vec<String>),
+}
+
+/// `"*"`: every one, and no other string.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub enum Every {
+    #[serde(rename = "*")]
+    All,
 }

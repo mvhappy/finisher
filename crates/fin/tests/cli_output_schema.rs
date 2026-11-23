@@ -169,7 +169,7 @@ macro_rules! insert {
 }
 
 /// Every typed output and the invocations that exercise it, switch on, run in order against
-/// one project. An argument `@<JSON pointer>` is that string of the previous row's answer (a
+/// one project. An argument `@/…` (`@` and a JSON pointer) is that string of the previous row's answer (a
 /// server-made id); `$a1` is the project's asset (its id carries the device tag). Each command's own tests exercise the rest of its shapes (`cli_context.rs`,
 /// `cli_view.rs`, …), since the switch is on for every CLI test.
 const EXERCISED: &[(&str, By, &[&str])] = &[
@@ -343,14 +343,16 @@ fn exercised_invocations_pass_their_check() {
     let mut last = Value::Null;
     for (id, by, args) in EXERCISED {
         let args: Vec<String> = (args.iter())
-            .map(|a| match a.strip_prefix('@') {
-                _ if *a == "$a1" => a1.clone(),
-                Some(at) => last.pointer(at).and_then(Value::as_str).map_or_else(
-                    || panic!("{id} {args:?}: no string at {at} in {last}"),
-                    str::to_string,
-                ),
-                None => a.to_string(),
-            })
+            .map(
+                |a| match a.strip_prefix('@').filter(|at| at.starts_with('/')) {
+                    _ if *a == "$a1" => a1.clone(),
+                    Some(at) => last.pointer(at).and_then(Value::as_str).map_or_else(
+                        || panic!("{id} {args:?}: no string at {at} in {last}"),
+                        str::to_string,
+                    ),
+                    None => a.to_string(),
+                },
+            )
             .collect();
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let run = match by {

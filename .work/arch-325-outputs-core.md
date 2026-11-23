@@ -11,6 +11,9 @@ runs as `schema`).
 Next step: review (Batch F2); then merge into `sp4c-edit-breadth`.
 
 Blockers/questions: the `schema` collision needs a decision (envelope or output change).
+Review B1 left two `Value`s for the coordinator: `review merge`'s `merge` (`MergeReport` holds
+`fin-core` ops that take unknown keys) and the render report's `file` (`ExportFile`; `fin`
+does not depend on `fin-media`).
 
-Last verification (2026-11-23): `cargo test -p fin` with `FIN_REQUIRE_SERVER=1`, 699 passed, 1
-failed (#559 only); clippy `-D warnings` clean; `check-registry.mjs` clean; gates 52/52.
+Last verification (2026-11-23, review fixes): `cargo test -p fin` with `FIN_REQUIRE_SERVER=1`,
+701 passed, 1 failed (#559 only); clippy `-D warnings` clean; `check-registry.mjs` clean.

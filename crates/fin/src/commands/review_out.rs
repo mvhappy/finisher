@@ -1,7 +1,9 @@
 //! The `review` group's answers (arch D54 outputs, #325 Task 4a): the server's `review.*`
 //! answers as [`super::review`] passes them on (`@finisher/contracts`, `review-rpcs.ts` and
-//! `reviews.ts`), `review comment --at` adding `resolved`.
+//! `reviews.ts`), `review comment --at` adding `resolved`. A change list is `fin-store`'s
+//! `ReviewPlan`; a merge stays `Value` (see [`MergeOutput`]).
 
+use fin_store::wire::ReviewPlan;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -21,16 +23,16 @@ pub struct LsOutput {
     pub items: Vec<ReviewItem>,
 }
 
-/// `fin review show`, `refresh` and `decide`: the item, its change list (`plan`, fin-store's
-/// `ReviewPlan`), the decisions and comments so far; `stale`: either head moved since the
-/// snapshot. `undropped` (`decide` only): the drops its accepts cancelled.
+/// `fin review show`, `refresh` and `decide`: the item, its change list (`plan`), the
+/// decisions and comments so far; `stale`: either head moved since the snapshot. `undropped`
+/// (`decide` only): the drops its accepts cancelled.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ViewOutput {
     pub item: ReviewItem,
     pub stale: bool,
     #[serde(default)]
-    pub plan: Option<Value>,
+    pub plan: Option<ReviewPlan>,
     pub decisions: Vec<Decision>,
     pub comments: Vec<Comment>,
     #[serde(default)]
@@ -52,12 +54,14 @@ pub struct CommentResolved {
     pub at: String,
 }
 
-/// `fin review merge`: the item, the merge (fin-store's `MergeReport`), whether the target
+/// `fin review merge`: the item, the merge, whether the target
 /// moved since the snapshot and whether the source was archived.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MergeOutput {
     pub item: ReviewItem,
+    /// `fin-store`'s `MergeReport`: it refuses unknown keys, but its `committed` records hold
+    /// `fin-core`'s ops, which take them, so it stays `Value`.
     pub merge: Value,
     pub target_moved: bool,
     pub archived: bool,

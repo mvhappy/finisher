@@ -53,9 +53,9 @@ fn answer(frame: &Value) -> Value {
     }
 }
 
-/// What the store answers a write that committed one record (fin-store's `HistoryResult`,
-/// `MergeReport`, `BranchCreated`, or the record itself), so `fin`'s answer is of its
-/// declared type (arch D54).
+/// The fields `fin` reads from the answer to a write that committed one record (the record as
+/// `{rev, tx: {txId}}`, inside a `HistoryResult`, `MergeReport` or `BranchCreated` shape), so
+/// `fin`'s answer is of its declared type (arch D54). Not the store's whole answer.
 fn written(frame: &Value) -> Value {
     let tx = frame["payload"]["txId"].clone();
     let record = json!({ "rev": 1, "tx": { "txId": tx } });
