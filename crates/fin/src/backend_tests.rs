@@ -58,7 +58,10 @@ fn an_asset_add_names_the_probed_location_and_hash() {
         probed.clone().into_asset_add("$a".into()).unwrap(),
     )))
     .unwrap();
-    assert_eq!(op["location"]["root"], json!({ "kind": "library", "id": lib }));
+    assert_eq!(
+        op["location"]["root"],
+        json!({ "kind": "library", "id": lib })
+    );
     assert_eq!(op["location"]["path"], "day1/a.png");
     assert_eq!(op["fingerprint"], fp2);
     assert_eq!(op["contentHash"], hash);
@@ -70,6 +73,12 @@ fn an_asset_add_names_the_probed_location_and_hash() {
     let old: Probed = serde_json::from_value(old).unwrap();
     let e = old.clone().into_asset_add("$a".into()).unwrap_err();
     assert_eq!(e.code, "SCHEMA_VERSION");
-    assert_eq!(e.fix.as_deref(), Some("update finisherd to this fin's version"));
-    assert_eq!(old.into_asset_update("a1".into()).unwrap_err().code, "SCHEMA_VERSION");
+    assert_eq!(
+        e.fix.as_deref(),
+        Some("update finisherd to this fin's version")
+    );
+    assert_eq!(
+        old.into_asset_update("a1".into()).unwrap_err().code,
+        "SCHEMA_VERSION"
+    );
 }

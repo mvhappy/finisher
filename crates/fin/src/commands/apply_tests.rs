@@ -76,7 +76,7 @@ fn project() -> Value {
             "tracks": [
                 { "id": "t1", "kind": "video", "name": "V1", "items": [clip("c1", "0"), clip("c2", "5")] },
                 { "id": "t2", "kind": "audio", "name": "A1", "items": [] } ] }],
-        "assets": { "a1": { "id": "a1", "kind": "media", "path": "/m/a1.mp4", "duration": "60",
+        "assets": { "a1": { "id": "a1", "kind": "media", "location": { "root": { "kind": "legacy" }, "path": "/m/a1.mp4" }, "duration": "60",
             "video": { "width": 1920, "height": 1080, "rate": "30" },
             "audio": { "sampleRate": 48000, "channels": 2 }, "fingerprint": "a1" } },
     })

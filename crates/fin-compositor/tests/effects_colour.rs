@@ -220,8 +220,9 @@ fn keyframed_exposure_follows_plan() {
     let mut asset = Asset {
         id: "s".into(),
         kind: AssetKind::Image,
-        path: "s.png".into(),
+        location: fin_core::AssetLocation::project("s.png"),
         fingerprint: "fp-s".into(),
+        content_hash: None,
         bin: None,
         duration: None,
         video: None,
