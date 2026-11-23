@@ -271,7 +271,8 @@ export function resolvePortable(p: string, base: string): string {
 /** `p` for a message: `~/…` under the home folder. */
 export const shownPath = (p: string): string => (inside(resolve(p), homedir()) ? `~/${relative(homedir(), resolve(p)).split(sep).join("/")}` : p);
 
-const socketFits = (serverData: string): boolean => process.platform === "win32" || Buffer.byteLength(join(serverData, "run", "fin.sock")) <= SOCKET_MAX;
+/** Whether `<serverData>/run/fin.sock` can be a socket path: always on Windows (a named pipe, no path limit). */
+export const socketFits = (serverData: string, platform: NodeJS.Platform = process.platform): boolean => platform === "win32" || Buffer.byteLength(join(serverData, "run", "fin.sock")) <= SOCKET_MAX;
 
 /**
  * The real folder the server's data lives in for `dataDir` (`<run>/server`): `dataDir` itself
@@ -336,6 +337,25 @@ export function checkServerLink(runDir: string): void {
 }
 
 /**
+ * Stops the server a run's runner left running on `<run>/server` (killed, or stopped before its
+ * cleanup), whether that is a link to a short folder or the real folder (always so on Windows,
+ * where every socket fits): the server `server.json` names, proved by `attachServer`. Answers its
+ * pid, or undefined when none runs. A live pid that does not prove itself is refused
+ * (`EVAL_SERVER`), never signalled: it may be another process by now.
+ */
+export async function stopRunServer(runDir: string): Promise<number | undefined> {
+  const dataDir = join(runDir, "server");
+  const live = await attachServer(dataDir);
+  if (live !== undefined) {
+    await stopServer(live);
+    return live.pid;
+  }
+  const pid = liveServerPid(dataDir);
+  if (pid !== undefined) throw new ServerError("EVAL_SERVER", `a server (pid ${pid}) still runs on ${shownPath(dataDir)} and does not answer as the run's: not stopped`);
+  return undefined;
+}
+
+/**
  * Removes the server data a run keeps outside `archive/` (`shortServerData`'s `fin-eval-*`
  * folder: the sessions' prompts and model output) and the run folder's link to it, after
  * stopping a server still running on it. `serverData` is `run.json`'s, for a link already gone.
@@ -355,11 +375,7 @@ export async function removeServerData(runDir: string, serverData?: string): Pro
   else if (serverData !== undefined) target = resolvePortable(serverData, runDir);
   if (target === undefined || inside(target, runDir) || target === resolve(link)) return undefined;
   if (!/^fin-eval-[A-Za-z0-9]{6}$/.test(basename(target))) throw new ServerError("EVAL_SERVER", `${shownPath(target)} is not a folder this runner made (fin-eval-XXXXXX): not removed`);
-  if (isLink && existsSync(target)) {
-    const live = await attachServer(link);
-    if (live !== undefined) await stopServer(live);
-    else if (liveServerPid(link) !== undefined) throw new ServerError("EVAL_SERVER", `a server (pid ${liveServerPid(link)}) still runs on ${shownPath(target)}: not removed`);
-  }
+  if (isLink && existsSync(target)) await stopRunServer(runDir);
   const had = existsSync(target);
   rmSync(target, { recursive: true, force: true });
   if (isLink) rmSync(link, { force: true });

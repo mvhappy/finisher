@@ -14,7 +14,7 @@ import { main } from "./cli.ts";
 import { FORMAT, makeRoot } from "./drive.fixtures.ts";
 import { readResults } from "./results.ts";
 import { evalClean } from "./run.ts";
-import { berlinDate, liveServerPid, portablePath, resolvePortable, runDirOf, shortServerData } from "./server.ts";
+import { berlinDate, liveServerPid, portablePath, resolvePortable, runDirOf, shortServerData, socketFits } from "./server.ts";
 
 const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
 const roots: string[] = [];
@@ -77,14 +77,24 @@ async function withEnv<T>(vars: Record<string, string>, fn: () => T | Promise<T>
   }
 }
 
+/** A checkout whose run folder's socket fits, as every run folder's does on Windows (`socketFits`): the server data stays in `<run>/server`, a real folder. */
+function shallowRoot(n: number) {
+  const { root, cache, tasksDir } = makeRoot([FORMAT]);
+  roots.push(root);
+  const runId = `shallow${n}`;
+  return { root, tasksDir, runId, runDir: runDirOf(root, berlinDate(), runId), env: { FIN_MEDIA_FIXTURES: cache, XDG_CACHE_HOME: join(root, "c") } };
+}
+
 /** A runner of `d` killed after its session ended: the server data and its server stay. */
-function crashedRun(d: ReturnType<typeof deepRoot>): string {
+function crashedRun(d: ReturnType<typeof deepRoot> | ReturnType<typeof shallowRoot>): string {
   const env = { ...process.env, ...d.env, FIN_TEST_HOOKS: "1", FIN_EVAL_TEST_CRASH: "afterEnd" };
   const r = spawnSync(process.execPath, [CLI, "run", "--cli", "fake", "--root", d.root, "--tasks", d.tasksDir, "--run-id", d.runId, "--yes"], { encoding: "utf8", env, timeout: 150_000 });
   expect(r.signal, `${r.stdout}${r.stderr}`).toBe("SIGKILL");
   const pid = liveServerPid(join(d.runDir, "server"));
   if (pid !== undefined) servers.push(pid);
-  return resolvePortable(json(join(d.runDir, "run.json")).serverData as string, d.root);
+  // `run.json` names the server data only when it is not `<run>/server` itself.
+  const named = json(join(d.runDir, "run.json")).serverData as string | undefined;
+  return named === undefined ? join(d.runDir, "server") : resolvePortable(named, d.root);
 }
 
 describe("paths in the run folder", () => {
@@ -177,6 +187,29 @@ describe("server data outside archive/", () => {
     const r = out();
     expect(await withEnv(d.env, () => main(["resume", d.runId, "--root", d.root], r.o))).toBe(1);
     expect(r.errs.join("\n")).toContain("is gone: start a new run");
+  }, 240_000);
+
+  it("clean_stops_server_in_archive (#475): a killed run whose server data is under archive/ (Windows' case) has its server stopped, its data kept", async () => {
+    // Windows: every socket path fits (`socketFits`), so a deep run folder keeps its data there too.
+    const deep = join(deepRoot(5).runDir, "server");
+    expect(socketFits(deep, "win32")).toBe(true);
+    expect(socketFits(deep, "linux")).toBe(false);
+    const d = shallowRoot(1);
+    const serverData = crashedRun(d);
+    expect(serverData).toBe(join(d.runDir, "server"));
+    expect(isLink(serverData)).toBe(false);
+    const pid = liveServerPid(serverData);
+    expect(pid, "the killed runner's server still runs").toBeDefined();
+    const { lines, errs, o } = out();
+    expect(await withEnv(d.env, () => main(["clean", d.runId, "--root", d.root], o)), errs.join("\n")).toBe(0);
+    expect(lines.join("\n")).toContain(`eval: stopped run ${d.runId}'s server (pid ${pid})`);
+    expect(lines.join("\n")).toContain("keeps no server data outside archive/");
+    expect(alive(pid!)).toBe(false);
+    expect(existsSync(join(serverData, "control.db"))).toBe(true); // under archive/, git-ignored: kept
+    // Again: no server to stop.
+    const again = out();
+    expect(await withEnv(d.env, () => main(["clean", d.runId, "--root", d.root], again.o))).toBe(0);
+    expect(again.lines.join("\n")).not.toContain("stopped");
   }, 240_000);
 
   it("resume_dangling_link_says_gone: a resume whose server link dangles names the gone data", async () => {

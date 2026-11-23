@@ -10,7 +10,8 @@
 // - **resume** continues a run under the caps it started with (`guard.json`), with the guard's
 //   cost check and infra rules over the results so far; it asks nothing (the run was confirmed
 //   when it started).
-// - **clean** removes a run's server data kept outside `archive/` (`server.ts` `removeServerData`);
+// - **clean** stops a server the run left running (`stopRunServer`, wherever its data is) and
+//   removes the run's server data kept outside `archive/` (`server.ts` `removeServerData`);
 //   `run` and `resume` remove it themselves once every key is scored.
 // - **CLIs** (`--cli claude[:<model>]`, Task 9): `--model <model>` names the model of a bare
 //   `--cli claude` (stored in `run.json` as `claude:<model>`, so a resume runs the same variant),
@@ -33,7 +34,7 @@ import { type Caps, capsOf, checkSignIn, checkVariant, clampBudget, type GuardRe
 import { ledgerDir, readLedger, readLockHolder, runIdCounted } from "./ledger.ts";
 import { GENERATE_BUILD, generateBuild, generates } from "./media.ts";
 import { findRunDir, readResults } from "./results.ts";
-import { type AgentCli, attachServer, berlinDate, type EvalServer, checkRunDir, checkServerLink, consoleCall, portablePath, removeServerData, resolvePortable, runDirOf, scrubEnv, serverDataPlace, shortServerData, shownPath, startServer, stopServer } from "./server.ts";
+import { type AgentCli, attachServer, berlinDate, type EvalServer, checkRunDir, checkServerLink, consoleCall, portablePath, removeServerData, resolvePortable, runDirOf, scrubEnv, serverDataPlace, shortServerData, shownPath, startServer, stopRunServer, stopServer } from "./server.ts";
 import { FixtureMissing, taskFixtures } from "./setup.ts";
 
 export interface CliOut {
@@ -432,7 +433,7 @@ async function cleanWhenDone(out: CliOut, runDir: string, r: DriveResult, guard:
   if (removed !== undefined) out.log(`eval: removed the run's server data ${shownPath(removed)} (every key is scored)`);
 }
 
-/** `pnpm eval clean <runId>`: removes the run's server data kept outside `archive/` and the run folder's link to it. */
+/** `pnpm eval clean <runId>`: stops a server the run left running, removes its server data kept outside `archive/` and the run folder's link to it. */
 export function evalClean(args: readonly string[], out: CliOut, defaultRoot: string): Promise<number> {
   return guarded(out, CLEAN_USAGE, async () => {
     const o = options(args, ["--root"], []);
@@ -449,6 +450,9 @@ export function evalClean(args: readonly string[], out: CliOut, defaultRoot: str
     } catch {
       // a check run has no run.json: its link is enough
     }
+    // The server first, wherever its data is (#475: under archive/, as always on Windows, nothing below stops it).
+    const stopped = await stopRunServer(runDir);
+    if (stopped !== undefined) out.log(`eval: stopped run ${runId}'s server (pid ${stopped})`);
     const removed = await removeServerData(runDir, serverData);
     out.log(removed === undefined ? `eval: run ${runId} keeps no server data outside archive/` : `eval: removed run ${runId}'s server data ${shownPath(removed)}`);
     return 0;
