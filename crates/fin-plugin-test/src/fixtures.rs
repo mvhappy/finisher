@@ -32,7 +32,10 @@ fn t(n: i64) -> Rational {
 impl Snapshot {
     fn of(project: Project, rev: u64, source: &'static str) -> Snapshot {
         let seen = fin_core::plugin_paths::redact_for_plugin(&project);
-        let bytes = serde_json::to_vec(&seen).expect("a project serialises");
+        // Keys sorted through a `Value`, as the host's `pluginRedactProject` writes them.
+        let bytes = serde_json::to_value(&seen)
+            .and_then(|v| serde_json::to_vec(&v))
+            .expect("a project serialises");
         Snapshot {
             project,
             seen,
@@ -295,7 +298,10 @@ mod tests {
         p.assets.insert("a1".into(), asset);
         let s = Snapshot::of(p, 3, "file");
         let text = String::from_utf8(s.bytes.clone()).unwrap();
-        assert!(!text.contains("Secret") && text.contains("\"clip.png\""), "{text}");
+        assert!(
+            !text.contains("Secret") && text.contains("\"clip.png\""),
+            "{text}"
+        );
         assert_eq!(s.seen.assets["a1"].path, "clip.png");
         // The judge applies to the real project.
         assert_eq!(s.project.assets["a1"].path, real);

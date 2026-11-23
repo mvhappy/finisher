@@ -90,7 +90,9 @@ fn a_plugin_reads_file_names_for_absolute_paths() {
     }
     assert_eq!(back, p);
     let text = serde_json::to_string(&seen).unwrap();
-    for dir in ["/a/", "Users", "Secret", "srv", "share", "C:", "file:", "nas"] {
+    for dir in [
+        "/a/", "Users", "Secret", "srv", "share", "C:", "file:", "nas",
+    ] {
         assert!(!text.contains(dir), "{dir} in {text}");
     }
 }
@@ -169,7 +171,12 @@ fn an_update_with_the_redacted_name_keeps_the_real_path() {
     assert!(inverse.contains(real), "{inverse}");
     let diff = serde_json::to_string(&applied.diff).unwrap();
     assert!(!diff.contains("\"clip.mov\""), "{diff}");
-    let undone = apply_internal(&applied.project, &tx(applied.inverse.clone()), &mut MemIds::after(&applied.project)).unwrap();
+    let undone = apply_internal(
+        &applied.project,
+        &tx(applied.inverse.clone()),
+        &mut MemIds::after(&applied.project),
+    )
+    .unwrap();
     assert_eq!(undone.project.assets[abs].path, real);
 
     // Another absolute path is refused, at its index, without the path.
@@ -193,6 +200,40 @@ fn an_update_with_the_redacted_name_keeps_the_real_path() {
     }
     let mut ops = vec![update("$new", "/x/n.mov")];
     absolute_path_error(&check_plugin_ops(&p, &mut ops).unwrap_err(), 0);
+
+    // `./clip.mov` relinks to the project's own `clip.mov`: never the real path (review S2).
+    let mut ops = vec![update(abs, "./clip.mov")];
+    check_plugin_ops(&p, &mut ops).unwrap();
+    assert_eq!(ops, vec![update(abs, "./clip.mov")]);
+}
+
+#[test]
+fn only_the_first_update_of_an_asset_in_a_tx_reads_the_snapshot() {
+    // Once a tx moved the asset, its name in the snapshot is no longer its path (review S1).
+    let real = "/abs/clip.mov";
+    let (p, ids) = with_assets(&[real]);
+    let a = &ids[0];
+    let mut ops = vec![update(a, "media/new.mov"), update(a, "clip.mov")];
+    check_plugin_ops(&p, &mut ops).unwrap();
+    assert_eq!(ops, vec![update(a, "media/new.mov"), update(a, "clip.mov")]);
+    // The name first, then a relative path: the first is the real path again.
+    let mut ops = vec![update(a, "clip.mov"), update(a, "media/new.mov")];
+    check_plugin_ops(&p, &mut ops).unwrap();
+    assert_eq!(ops, vec![update(a, real), update(a, "media/new.mov")]);
+}
+
+#[test]
+fn two_absolute_assets_of_one_file_name_each_keep_their_own_path() {
+    let (p, ids) = with_assets(&["/one/take.mov", "/two/take.mov"]);
+    let mut ops = vec![update(&ids[1], "take.mov"), update(&ids[0], "take.mov")];
+    check_plugin_ops(&p, &mut ops).unwrap();
+    assert_eq!(
+        ops,
+        vec![
+            update(&ids[1], "/two/take.mov"),
+            update(&ids[0], "/one/take.mov")
+        ]
+    );
 }
 
 /// Property names that name a file or a place (`path`, `dir`, `url`, `…Path`, …).
@@ -253,7 +294,10 @@ fn asset_path_is_the_only_path_in_the_model() {
     let defs = defs_of(|g| {
         g.subschema_for::<Project>();
     });
-    assert!(defs.contains_key("Asset") && defs.contains_key("Item"), "the model is walked");
+    assert!(
+        defs.contains_key("Asset") && defs.contains_key("Item"),
+        "the model is walked"
+    );
     // A new path-like field is redacted by `redact_for_plugin` before it joins this list.
     assert_eq!(path_props(&defs), pairs(&[("Asset", "path")]));
     // The walk finds what it looks for.
@@ -262,7 +306,11 @@ fn asset_path_is_the_only_path_in_the_model() {
         "Planted".into(),
         json!({ "properties": { "nested": { "properties": { "sourcePath": {}, "dir": {} } } } }),
     );
-    let mut want = pairs(&[("Asset", "path"), ("Planted", "dir"), ("Planted", "sourcePath")]);
+    let mut want = pairs(&[
+        ("Asset", "path"),
+        ("Planted", "dir"),
+        ("Planted", "sourcePath"),
+    ]);
     want.sort();
     assert_eq!(path_props(&planted), want);
 }

@@ -15,6 +15,7 @@
 //! [`host_absolute`] is the one rule for what is redacted and refused.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 use serde_json::json;
 
@@ -82,15 +83,22 @@ pub fn redact_for_plugin(project: &Project) -> Project {
 ///
 /// No op nests other ops today; the `Op` schema walk in `tests/plugin_paths.rs` fails when an
 /// op gains a file path this prepass does not check.
+///
+/// Only an asset's first `asset.update` in the tx reads the snapshot: after it, the asset's
+/// path is what the tx wrote, so a later update naming the old file name is a relative path.
+/// `./<name>` names the project's own file, never the asset's real path.
 pub fn check_plugin_ops(project: &Project, ops: &mut [Op]) -> Result<(), CoreError> {
+    let mut updated = HashSet::new();
     for (i, op) in ops.iter_mut().enumerate() {
         match op {
             Op::AssetAdd(a) if host_absolute(&a.path) => return Err(absolute(i, "asset.add")),
             Op::AssetUpdate(u) => {
                 // The name the plugin read for the asset's absolute path: unchanged.
+                let first = updated.insert(u.id.clone());
                 let real = project
                     .assets
                     .get(&u.id)
+                    .filter(|_| first)
                     .map(|a| &a.path)
                     .filter(|p| host_absolute(p) && redacted_path(p) == u.path.as_str());
                 if let Some(real) = real {
@@ -112,5 +120,5 @@ fn absolute(index: usize, name: &str) -> CoreError {
         format!("op {index} ({name}) names an absolute host path; a plugin names media by a path relative to the project"),
     )
     .with_details(json!({ "reason": "absolutePath", "op": index }))
-    .with_fix("add media by a project-relative path, or write back the asset's path as the snapshot shows it")
+    .with_fix("add media by a project-relative path, or write back the asset's path as the snapshot shows it (`./<name>` names the project's own file)")
 }

@@ -66,8 +66,9 @@ pub fn plugin_redact_project(project_json: String) -> Result<String> {
     guarded(
         || {
             let project = decode_project(&project_json)?;
-            // Through a `Value`, as the store's snapshot is: keys sorted, the same bytes as
-            // the real snapshot's but for the redacted paths.
+            // Through a `Value`: keys sorted, as the real snapshot's. Not byte-identical to the
+            // host's `JSON.stringify` (an integral float is `1.0` here, `1` there): it parses
+            // the same, and `pages` count these bytes.
             let seen = serde_json::to_value(redact_for_plugin(&project)).map_err(|e| {
                 reject(CoreError::new(
                     "INTERNAL",

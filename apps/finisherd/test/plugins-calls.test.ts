@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import type { JobOwner, JobView } from "@finisher/contracts";
 import { SCOPES } from "@finisher/contracts";
 import type { Permission } from "@finisher/core-types";
-import { Engine, pluginHostFeatures } from "@finisher/fin-node";
+import { Engine, pluginHostFeatures, pluginRedactProject } from "@finisher/fin-node";
 import { Effect, Layer } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { type ControlStore, ControlStoreTag, openControlStore } from "../src/control/db.ts";
@@ -232,7 +232,8 @@ describe("host calls", () => {
     const r = await rig();
     const real = r.world.project as Record<string, unknown>;
     r.world.project = { ...real, name: "x".repeat(2 * PAGE_BYTES + 10) };
-    const whole = Buffer.from(JSON.stringify(r.world.project), "utf8");
+    // What a plugin reads (#439): the redacted project, keys sorted, as `pluginRedactProject` writes it.
+    const whole = Buffer.from(pluginRedactProject(JSON.stringify(r.world.project)), "utf8");
     const submitted = r.command({ op: "calls", digest: true, pauseMs: 800, calls: [{ method: "project.snapshot", params: {} }, { method: "project.snapshot", params: { page: 1 } }, { method: "project.snapshot", params: { page: 2 } }] });
     for (let i = 0; i < 400 && r.host.calls.pinnedJobs() === 0; i++) await new Promise((x) => setTimeout(x, 25));
     // The branch moves on while the job reads.

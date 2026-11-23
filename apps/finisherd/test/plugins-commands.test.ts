@@ -239,7 +239,9 @@ describe("plugin commands", () => {
     expect(refused?.code).toBe("PLUGIN_TX_INVALID");
     expect((refused?.details as { problems: unknown[] }).problems).toMatchObject([{ code: "PLUGIN_TX_INVALID", details: { reason: "absolutePath", op: 1 } }]);
     expect(JSON.stringify(refused)).not.toContain("Secret");
-    expect(JSON.stringify(r.runs.at(-1))).not.toContain("Secret");
+    // The run's record keeps the caller's own args (the test plugin echoes `out` from them);
+    // nothing the host adds to it names the path.
+    expect(JSON.stringify({ ...r.runs.at(-1), args: undefined })).not.toContain("Secret");
     expect(await r.head()).toBe(head);
     // A project-relative path is the plugin's to add.
     expect(value(await r.runCommand("edit", { out: txOut([addAsset("$ok", "media/ok.mov")]) }))).toMatchObject({ outcome: "accepted" });

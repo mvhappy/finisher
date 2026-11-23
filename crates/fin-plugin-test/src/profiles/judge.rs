@@ -366,7 +366,14 @@ mod tests {
             cancel_ignored: false,
         };
         let mut out = Vec::new();
-        judge.run("add", true, 10, "warm", &run(json!([add("/home/u/secret/a.png")])), &mut out);
+        judge.run(
+            "add",
+            true,
+            10,
+            "warm",
+            &run(json!([add("/home/u/secret/a.png")])),
+            &mut out,
+        );
         assert_eq!(
             (out[0].check, out[0].code.as_str()),
             ("ops", "PLUGIN_TX_INVALID")
@@ -377,7 +384,14 @@ mod tests {
         );
         assert!(!serde_json::to_string(&out).unwrap().contains("secret"));
         let mut out = Vec::new();
-        judge.run("add", true, 10, "warm", &run(json!([add("media/a.png")])), &mut out);
+        judge.run(
+            "add",
+            true,
+            10,
+            "warm",
+            &run(json!([add("media/a.png")])),
+            &mut out,
+        );
         assert!(out.iter().all(|f| f.check != "ops"), "{out:?}");
     }
 }
