@@ -28,6 +28,14 @@ const ABSOLUTE: &[(&str, &str)] = &[
     ("smb://nas/media/h.mov", "h.mov"),
     ("/a/dir/", "dir"),
     ("C:\\mixed/sep\\i.mov", "i.mov"),
+    // A URL's name is its path's last segment: no query, fragment or authority (review B2).
+    (
+        "file:///media/clip.mov?source=%2Fhome%2Falice%2Fprivate.mov",
+        "clip.mov",
+    ),
+    ("https://nas/media/j.mov#t=%2Fhome%2Fa", "j.mov"),
+    ("https://nas.example", ""),
+    ("https://nas.example?p=%2Fhome", ""),
 ];
 
 /// Kept as they are: project-relative media (`..` kept until the owner answers on #439).
@@ -121,7 +129,8 @@ fn a_plugin_adds_media_by_a_relative_path_only() {
         // The path is never echoed, in the message, the details or the fix.
         let text = serde_json::to_string(&e).unwrap();
         assert!(!text.contains(path), "{text}");
-        assert!(!text.contains(&*redacted_path(path)), "{text}");
+        let name = redacted_path(path);
+        assert!(name.is_empty() || !text.contains(&*name), "{text}");
     }
     for path in RELATIVE.iter().filter(|p| !p.is_empty()) {
         let mut ops = vec![add("$x", path)];
@@ -208,7 +217,7 @@ fn an_update_with_the_redacted_name_keeps_the_real_path() {
 }
 
 #[test]
-fn only_the_first_update_of_an_asset_in_a_tx_reads_the_snapshot() {
+fn an_update_reads_the_snapshot_until_the_tx_moves_the_asset() {
     // Once a tx moved the asset, its name in the snapshot is no longer its path (review S1).
     let real = "/abs/clip.mov";
     let (p, ids) = with_assets(&[real]);
@@ -216,6 +225,10 @@ fn only_the_first_update_of_an_asset_in_a_tx_reads_the_snapshot() {
     let mut ops = vec![update(a, "media/new.mov"), update(a, "clip.mov")];
     check_plugin_ops(&p, &mut ops).unwrap();
     assert_eq!(ops, vec![update(a, "media/new.mov"), update(a, "clip.mov")]);
+    // The name twice (two fingerprints): the asset never moved, both keep the real path (review B3).
+    let mut ops = vec![update(a, "clip.mov"), update(a, "clip.mov")];
+    check_plugin_ops(&p, &mut ops).unwrap();
+    assert_eq!(ops, vec![update(a, real), update(a, real)]);
     // The name first, then a relative path: the first is the real path again.
     let mut ops = vec![update(a, "clip.mov"), update(a, "media/new.mov")];
     check_plugin_ops(&p, &mut ops).unwrap();

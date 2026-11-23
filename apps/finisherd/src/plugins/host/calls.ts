@@ -28,6 +28,7 @@ import type { NetFetch, NetRead } from "@finisher/core-types";
 import { decodePluginCall, pluginProjectView, pluginRedactProject } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
+import { scrubError } from "../scrub.ts";
 import { type CallCtx, type OnCall, projectOfJob } from "../../jobs/kinds.ts";
 import { bareKey } from "./keys.ts";
 import type { Egress } from "./egress.ts";
@@ -232,7 +233,9 @@ export function makeHostCalls(h: HostCallsDeps) {
       const m = method as ServedMethod;
       const branch = yield* authorizeMethod(narrowed, m, { project: projectOfJob(job), branch: branchOfJob(job) }, deps.reach);
       return yield* act(deps, ctx, m, decoded.params as Record<string, unknown>, branch ?? branchOfJob(job));
-    });
+      // A refusal names no host location to the plugin (#439): a store or registry error can
+      // name the project's folder (`PROJECT_NOT_FOUND {dir}`).
+    }).pipe(Effect.mapError(scrubError));
 
   /** JSON bytes of `v`; 0 when it does not serialise (a count never fails a call). */
   const size = (v: unknown): number => {

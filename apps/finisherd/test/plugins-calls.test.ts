@@ -9,7 +9,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, wri
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { JobOwner, JobView } from "@finisher/contracts";
+import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import { SCOPES } from "@finisher/contracts";
 import type { Permission } from "@finisher/core-types";
 import { Engine, pluginHostFeatures, pluginRedactProject } from "@finisher/fin-node";
@@ -19,6 +19,7 @@ import { type ControlStore, ControlStoreTag, openControlStore } from "../src/con
 import type { JobEngine } from "../src/jobs/engine.ts";
 import { JobEventSinkTag, memorySink } from "../src/jobs/events.ts";
 import type { CallCtx, KindSpec } from "../src/jobs/kinds.ts";
+import { finError } from "../src/errors.ts";
 import { buildJobEngine } from "../src/jobs/layer.ts";
 import { type CallDeps, PAGE_BYTES } from "../src/plugins/host/calls.ts";
 import { mapPluginError, pluginProgram } from "../src/plugins/host/family.ts";
@@ -63,6 +64,8 @@ interface World {
   project: unknown;
   live: (owner: JobOwner) => Invoker | undefined;
   reads: number;
+  /** A read that fails with this error. */
+  fail?: FinError;
 }
 
 interface Rig {
@@ -122,10 +125,12 @@ async function rig(): Promise<Rig> {
     live: (o) => world.live(o),
     reach: { subtree: (_p, _root, _project, branch) => Effect.succeed(branch) },
     snapshot: () =>
-      Effect.sync(() => {
-        world.reads++;
-        return { rev: world.rev, project: world.project };
-      }),
+      world.fail !== undefined
+        ? Effect.fail(world.fail)
+        : Effect.sync(() => {
+            world.reads++;
+            return { rev: world.rev, project: world.project };
+          }),
   };
   host.serve(deps);
   const roots = sessionRoots(control);
@@ -226,6 +231,18 @@ describe("host calls", () => {
     expect({ ...(JSON.parse(text) as object), assets: {} }).toEqual({ ...base, assets: {} });
     expect(String(view?.value?.text)).toMatch(/timeline/i);
     expect(r.world.reads).toBe(1);
+  });
+
+  test("host_errors_name_no_host_path: a read that fails names no folder to the plugin (#439)", async () => {
+    const r = await rig();
+    const dir = "/home/someone/Secret Project/p";
+    r.world.fail = finError("PROJECT_NOT_FOUND", `the folder ${dir} holds another project`, { projectId: "p1", dir, note: `at ${dir}` }, `open ${dir} again`);
+    const [snap, view] = await replies(r, [{ method: "project.snapshot" }, { method: "project.view" }]);
+    for (const x of [snap, view]) {
+      expect(x?.error?.code).toBe("PROJECT_NOT_FOUND");
+      expect(x?.error?.details).toMatchObject({ projectId: "p1" });
+      expect(JSON.stringify(x)).not.toContain("Secret");
+    }
   });
 
   test("snapshot_pages_share_rev: a commit between pages does not change them", async () => {
@@ -429,6 +446,8 @@ describe("host calls", () => {
       expect(l.message).not.toContain(ID);
       expect(l.level).toBe("warning");
     }
+    // Every absolute form a plugin may not name (#439): drive-relative and one-part paths too.
+    expect(scrubLogText("linked C:private.mov, /private.mov and \\x.mov; kept a/b and 1:2")).toBe("linked <path>, <path> and <path>; kept a/b and 1:2");
     // Capped at 4 KiB; the dropped ones are counted once the next window opens.
     expect(Buffer.byteLength(scrubLogText("é".repeat(5000)))).toBeLessThanOrEqual(4096);
     let now = 0;

@@ -48,11 +48,23 @@ fn url(path: &str) -> bool {
 }
 
 /// What a plugin reads for `path`: its file name (the last non-empty segment after `/` or `\`,
-/// past a drive's or URL scheme's `:`) when it is [`host_absolute`], else `path`.
+/// past a drive's `:`; of a URL, of its path only: no authority, query or fragment, so a URL
+/// naming no path reads as empty) when it is [`host_absolute`], else `path`.
 pub fn redacted_path(path: &str) -> Cow<'_, str> {
     if !host_absolute(path) {
         return Cow::Borrowed(path);
     }
+    // A URL's path only: past its scheme and `//authority`, short of `?query` and `#fragment`.
+    let path = match path.split_once(':') {
+        Some((_, rest)) if url(path) => {
+            let rest = match rest.strip_prefix("//") {
+                Some(auth) => auth.find('/').map_or("", |i| &auth[i..]),
+                None => rest,
+            };
+            rest.split(['?', '#']).next().unwrap_or("")
+        }
+        _ => path,
+    };
     let name = path
         .split(['/', '\\'])
         .rev()
@@ -84,27 +96,28 @@ pub fn redact_for_plugin(project: &Project) -> Project {
 /// No op nests other ops today; the `Op` schema walk in `tests/plugin_paths.rs` fails when an
 /// op gains a file path this prepass does not check.
 ///
-/// Only an asset's first `asset.update` in the tx reads the snapshot: after it, the asset's
+/// An `asset.update` reads the snapshot until the tx changes that asset's path: after it, the
 /// path is what the tx wrote, so a later update naming the old file name is a relative path.
 /// `./<name>` names the project's own file, never the asset's real path.
 pub fn check_plugin_ops(project: &Project, ops: &mut [Op]) -> Result<(), CoreError> {
-    let mut updated = HashSet::new();
+    // Assets whose path this tx changed: their snapshot name no longer stands for their path.
+    let mut moved = HashSet::new();
     for (i, op) in ops.iter_mut().enumerate() {
         match op {
             Op::AssetAdd(a) if host_absolute(&a.path) => return Err(absolute(i, "asset.add")),
             Op::AssetUpdate(u) => {
                 // The name the plugin read for the asset's absolute path: unchanged.
-                let first = updated.insert(u.id.clone());
-                let real = project
-                    .assets
-                    .get(&u.id)
-                    .filter(|_| first)
-                    .map(|a| &a.path)
+                let before = project.assets.get(&u.id).map(|a| &a.path);
+                let real = before
+                    .filter(|_| !moved.contains(&u.id))
                     .filter(|p| host_absolute(p) && redacted_path(p) == u.path.as_str());
                 if let Some(real) = real {
                     u.path = real.clone();
                 } else if host_absolute(&u.path) {
                     return Err(absolute(i, "asset.update"));
+                }
+                if before != Some(&u.path) {
+                    moved.insert(u.id.clone());
                 }
             }
             _ => {}
