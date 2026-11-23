@@ -397,7 +397,7 @@ function rawOf(tool: string, input: unknown): { readonly raw: readonly unknown[]
 
 /**
  * What a probe of a request touches (`path-probe.ts` `answered`; review #289 r5): the workspace
- * (a captured one by its real path, #374, only where a search is rooted at it by default),
+ * (always; a captured one by its real path, #374),
  * and every text `spell` will walk, both as written and as the CLI resolves it lexically
  * (`cliResolve`: `~`, Windows' `/x/`, `..`). A Glob's root is the very text `globRoot` spells
  * (`globRootText`, on the base as the CLI resolves it). A text is skipped only when `spell`
@@ -413,9 +413,9 @@ function probesOf(raw: readonly unknown[], pattern: string | undefined, ws: Work
     const root = base === null ? null : globRootText(pattern, base, env);
     if (walked(root)) texts.push(root);
   }
-  // A captured workspace (#374) by its real path, probed only where a spelling walks it as such:
-  // a search rooted there by default (a non-string base); every other text's probe covers it.
-  const out = typeof ws === "string" || raw.some((v) => typeof v !== "string") ? [workspace] : [];
+  // The workspace always (a captured one by its real path, #374): the kernel walk starts at it for
+  // every relative text, and a probe of `../x` may normalise past it (merge review of #374).
+  const out = [workspace];
   for (const v of texts) {
     const t = v.trim();
     const text = t === "~" ? home! : t.startsWith("~/") ? env.path.join(home!, t.slice(2)) : t;

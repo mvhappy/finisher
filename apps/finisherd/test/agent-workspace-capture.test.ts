@@ -5,7 +5,7 @@
 // request with no captured workspace (no sandbox) keeps the per-request resolution.
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import type { Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -228,6 +228,31 @@ describe("#374 review: a captured workspace on a mount that stops answering", ()
     const perms = providerPermissions({ rules: source([rule("f", "deny", "tool:Read(password*)")]), dirOf: () => "/p", home: "/h", platform: env });
     for (const [tool, input] of [["Grep", { pattern: "x" }], ["Glob", { pattern: "**/*" }], ["LS", {}], ["Grep", { pattern: "x", path: "" }]] as const) {
       // The probe never answers: the search does not normalise and meets the rule (fail closed).
+      expect((await Effect.runPromise(perms.explain(session(), { tool, input, workspace: ws }))).decision, `${tool} ${JSON.stringify(input)}`).toBe("deny");
+    }
+    expect(sync).toEqual([]);
+  });
+
+  test("a relative search past the captured workspace still waits for the workspace's own probe (merge review of #374)", async () => {
+    // Paths are judged as normalised (as Windows does): `/m/ws/../other` is the live sibling, while
+    // the workspace itself hangs; the kernel walk of `../other` starts at the workspace.
+    const base = virtualFs("linux", { "/m/ws/a.txt": "file", "/m/other/b.txt": "file", "/p/workspace": "dir", "/h": "dir" });
+    const sync: string[] = [];
+    const under = (p: string) => {
+      const n = posix.normalize(p);
+      return n === "/m/ws" || n.startsWith("/m/ws/");
+    };
+    const env: PathEnv = {
+      ...base,
+      realpath: (p) => (under(p) && sync.push(`realpath ${p}`), base.realpath(p)),
+      lstat: (p) => (under(p) && sync.push(`lstat ${p}`), base.lstat(p)),
+      readlink: (p) => (under(p) && sync.push(`readlink ${p}`), base.readlink(p)),
+      realpathAsync: (p) => (under(p) ? new Promise<string>(() => {}) : Promise.resolve(base.realpath(p))),
+      lstatAsync: (p) => (under(p) ? new Promise<unknown>(() => {}) : Promise.resolve(base.lstat(p))),
+    };
+    const ws: SessionWorkspace = { real: "/m/ws", given: "/p/workspace/S1" };
+    const perms = providerPermissions({ rules: source([rule("f", "deny", "tool:Read(password*)")]), dirOf: () => "/p", home: "/h", platform: env });
+    for (const [tool, input] of [["Grep", { pattern: "x", path: "../other" }], ["Read", { file_path: "../other/b.txt" }]] as const) {
       expect((await Effect.runPromise(perms.explain(session(), { tool, input, workspace: ws }))).decision, `${tool} ${JSON.stringify(input)}`).toBe("deny");
     }
     expect(sync).toEqual([]);
