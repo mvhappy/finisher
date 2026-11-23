@@ -1,31 +1,28 @@
 // Path rules past the lift cap (#289 F1, `path-rules.ts` module docs "The cap"): a request past
-// `MAX_TARGETS` targets is still spelled and matched path by path, so it meets only the rules its
-// paths meet, but nothing about it is lifted; past `TARGETS_HARD_MAX` it fails closed.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+// `MAX_TARGETS` targets, or an oversized one, is still spelled and matched path by path, so it
+// meets only the rules its paths meet, but nothing about it is lifted; past `TARGETS_HARD_MAX`
+// it fails closed. A rule whose folder never answered holds for every request (#289 review).
+// Virtual I/O throughout: the probes' 100 ms wait never decides a policy assertion here.
 import type { Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import type { PathEnv } from "../src/agent/cli-paths.ts";
 import { MAX_TARGETS, TARGETS_HARD_MAX } from "../src/agent/path-rules.ts";
-import { providerPermissions, type ProviderRequest } from "../src/agent/permissions.ts";
+import { providerPermissions, type ProviderRequest, TOOL_TEXT_MAX } from "../src/agent/permissions.ts";
 import type { RuleSource } from "../src/agent/rules.ts";
 import { virtualFs } from "./support/virtual-fs.ts";
 
-let root: string;
-let proj: string;
-let ws: string;
-let home: string;
+const PROJ = "/v/proj";
+const WS = `${PROJ}/workspace/S1`;
+const HOME = "/v/home";
+const KEY = `${HOME}/.ssh/id_ed25519`;
 
-beforeAll(() => {
-  root = realpathSync.native(mkdtempSync(join(tmpdir(), "agent-path-rules-cap-")));
-  proj = join(root, "proj");
-  ws = join(proj, "workspace", "S1");
-  home = join(root, "home");
-  for (const d of [join(ws, "out"), join(home, ".ssh")]) mkdirSync(d, { recursive: true });
-});
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+/** The workspace, the home's `.ssh`, `/v/dir` and its link `/v/alias`; `hung`: the link's asynchronous `realpath` never answers. */
+function fs(hung = false): PathEnv {
+  const base = virtualFs("linux", { [`${WS}/out`]: "dir", [`${HOME}/.ssh`]: "dir", "/v/dir": "dir", "/v/alias": { link: "/v/dir" } });
+  if (!hung) return base;
+  return { ...base, realpathAsync: async (p) => (p === "/v/alias" || p.startsWith("/v/alias/") ? new Promise<string>(() => {}) : base.realpath(p)) };
+}
 
 const session = { id: "S1", projectId: "P1", mode: "draft", role: "editor", harness: "codex" } as unknown as Session;
 const rule = (id: string, effect: Rule["effect"], command: string): Rule => ({ id, effect, command, layer: "user", source: "test", createdAt: 0 });
@@ -34,46 +31,98 @@ const source = (rules: Rule[], remembered: readonly string[] = []): RuleSource =
   const allows = remembered.map((command, i): Rule => ({ id: `rem${i}`, effect: "allow", command, layer: "local", source: "approval:A", createdAt: 0 }));
   return { layers: () => ({ rules: [...rules, ...allows], projects: new Map(), lifts: { remembered: new Map(allows.map((a) => [a, { projectId: "P1" }])), projectIds: ["P1"] } }) };
 };
-const explain = (rules: RuleSource, req: ProviderRequest, o: { platform?: PathEnv; dir?: string; home?: string } = {}) =>
-  Effect.runPromise(providerPermissions({ rules, dirOf: () => o.dir ?? proj, home: o.home ?? home, ...(o.platform === undefined ? {} : { platform: o.platform }) }).explain(session, req));
+const explain = (rules: RuleSource, req: ProviderRequest, env: PathEnv = fs()) => Effect.runPromise(providerPermissions({ rules, dirOf: () => PROJ, home: HOME, platform: env }).explain(session, req));
 
 /** The workspace's `out/p<i>.txt` for each of `n` targets. */
-const files = (dir: string, n: number) => Array.from({ length: n }, (_, i) => join(dir, "out", `p${i}.txt`));
-const patch = (paths: readonly string[]): ProviderRequest => ({ tool: "apply_patch", input: { changes: paths.map((path) => ({ path, kind: { type: "add" }, diff: "" })) } });
+const files = (n: number) => Array.from({ length: n }, (_, i) => `${WS}/out/p${i}.txt`);
+const named = (paths: readonly string[]) => paths.map((p) => `tool:apply_patch(${p})`);
+type Change = { path: string; kind: { type: string; move_path?: string }; diff: string };
+const add = (path: string, diff = ""): Change => ({ path, kind: { type: "add" }, diff });
+const patch = (changes: readonly (string | Change)[], finalAsk = false): ProviderRequest => ({
+  tool: "apply_patch",
+  input: { changes: changes.map((c) => (typeof c === "string" ? add(c) : c)) },
+  ...(finalAsk ? { finalAsk: true } : {}),
+});
 const ssh = () => rule("ssh", "deny", "tool:Write(~/.ssh/**)");
 
 describe("path rules are matched past MAX_TARGETS (#289 F1)", () => {
   test("a 17-file apply_patch in the workspace is not denied by deny tool:Write(~/.ssh/**)", async () => {
     expect(MAX_TARGETS).toBe(16);
-    expect(await explain(source([ssh()]), patch(files(ws, 17)))).toMatchObject({ decision: "allow", reason: "sandbox" });
+    expect(await explain(source([ssh()]), patch(files(17)))).toMatchObject({ decision: "allow", reason: "sandbox" });
   });
 
   test("a 17-file apply_patch whose 17th path is under ~/.ssh is denied", async () => {
-    const key = join(home, ".ssh", "id_ed25519");
-    expect(await explain(source([ssh()]), patch([...files(ws, 16), key]))).toMatchObject({ decision: "deny", reason: "rule", rule: "ssh", command: `tool:apply_patch(${key})` });
+    expect(await explain(source([ssh()]), patch([...files(16), KEY]))).toMatchObject({ decision: "deny", reason: "rule", rule: "ssh", command: `tool:apply_patch(${KEY})` });
   });
 
   test("past the cap nothing is lifted: a remembered allow of every target does not apply", async () => {
-    const ask = rule("out", "ask", `tool:Write(${ws}/out/*)`);
-    const named = (n: number) => files(ws, n).map((p) => `tool:apply_patch(${p})`);
+    const ask = rule("out", "ask", `tool:Write(${WS}/out/*)`);
     // At the cap each target's remembered allow lifts the path rule's ask.
-    expect(await explain(source([ask], named(16)), patch(files(ws, 16)))).toMatchObject({ decision: "allow", reason: "sandbox" });
+    expect(await explain(source([ask], named(files(16))), patch(files(16)))).toMatchObject({ decision: "allow", reason: "sandbox" });
     // Past it the ask stands, and its card offers no remember.
-    expect(await explain(source([ask], named(17)), patch(files(ws, 17)))).toMatchObject({ decision: "ask", reason: "rule", rule: "out", command: `tool:apply_patch(${join(ws, "out", "p0.txt")})`, remember: false });
+    expect(await explain(source([ask], named(files(17))), patch(files(17)))).toMatchObject({ decision: "ask", reason: "rule", rule: "out", command: `tool:apply_patch(${WS}/out/p0.txt)`, remember: false });
     // An unrelated path rule still does not ask.
-    expect(await explain(source([rule("ssh-ask", "ask", "tool:Write(~/.ssh/**)")], named(17)), patch(files(ws, 17)))).toMatchObject({ decision: "allow", reason: "sandbox" });
+    expect(await explain(source([rule("ssh-ask", "ask", "tool:Write(~/.ssh/**)")], named(files(17))), patch(files(17)))).toMatchObject({ decision: "allow", reason: "sandbox" });
+  });
+
+  test("a capped patch's move_path is matched too, under finalAsk", async () => {
+    const move = (to: string): Change => ({ path: `${WS}/out/m.txt`, kind: { type: "update", move_path: to }, diff: "" });
+    // 16 adds and a move: 18 targets.
+    expect(await explain(source([ssh()]), patch([...files(16), move(KEY)], true))).toMatchObject({ decision: "deny", reason: "rule", rule: "ssh", command: `tool:apply_patch(${KEY})` });
+    // A move inside the workspace meets no rule, and harness.ask is never lifted past the cap.
+    const all = named([...files(16), `${WS}/out/m.txt`, `${WS}/out/n.txt`]);
+    expect(await explain(source([ssh()], all), patch([...files(16), move(`${WS}/out/n.txt`)], true))).toMatchObject({ decision: "ask", reason: "harness", rule: "harness.ask", remember: false });
   });
 
   test("at TARGETS_HARD_MAX targets the paths are matched; one past it fails closed", async () => {
     expect(TARGETS_HARD_MAX).toBe(1024);
-    // A virtual file system answers at once: the bound, not the probes' wait, decides here.
-    const vws = "/v/proj/workspace/S1";
-    const env = virtualFs("linux", { [`${vws}/out`]: "dir", "/v/home/.ssh": "dir" });
-    const o = { platform: env, dir: "/v/proj", home: "/v/home" };
-    expect(await explain(source([ssh()]), patch(files(vws, TARGETS_HARD_MAX)), o)).toMatchObject({ decision: "allow", reason: "sandbox" });
-    const past = await explain(source([ssh()]), patch(files(vws, TARGETS_HARD_MAX + 1)), o);
+    expect(await explain(source([ssh()]), patch(files(TARGETS_HARD_MAX)))).toMatchObject({ decision: "allow", reason: "sandbox" });
+    const past = await explain(source([ssh()]), patch(files(TARGETS_HARD_MAX + 1)));
     expect(past).toMatchObject({ decision: "deny", reason: "rule", rule: "ssh" });
     expect(past.command?.startsWith("tool:apply_patch(")).toBe(true);
-    expect(past.command).not.toBe(`tool:apply_patch(${join(vws, "out", "p0.txt")})`);
+    expect(past.command).not.toBe(`tool:apply_patch(${WS}/out/p0.txt)`);
+  });
+});
+
+describe("an oversized input's path rules are matched by its paths, under either spelling (#289 review)", () => {
+  // One workspace file whose diff passes TOOL_TEXT_MAX.
+  const big = () => patch([add(`${WS}/out/a.txt`, "x".repeat(TOOL_TEXT_MAX))]);
+  for (const tool of ["apply_patch", "Write"]) {
+    test(`tool:${tool}(…): an unrelated rule leaves the size ask, a matching one decides`, async () => {
+      expect(await explain(source([rule("ssh", "deny", `tool:${tool}(~/.ssh/**)`)]), big())).toMatchObject({ decision: "ask", reason: "size", rule: "tool.oversized" });
+      expect(await explain(source([rule("out", "deny", `tool:${tool}(${WS}/out/*)`)]), big())).toMatchObject({ decision: "deny", reason: "rule", rule: "out", command: `tool:apply_patch(${WS}/out/a.txt)` });
+      // An ask: the matching one asks, never lifted; the unrelated one leaves the size ask.
+      expect(await explain(source([rule("out", "ask", `tool:${tool}(${WS}/out/*)`)], named([`${WS}/out/a.txt`])), big())).toMatchObject({ decision: "ask", reason: "rule", rule: "out", remember: false });
+      expect(await explain(source([rule("ssh", "ask", `tool:${tool}(~/.ssh/**)`)]), big())).toMatchObject({ decision: "ask", reason: "size", rule: "tool.oversized" });
+    });
+  }
+
+  test("a bare rule naming the tool still decides an oversized input by its name", async () => {
+    expect(await explain(source([rule("bare", "deny", "tool:apply_patch")]), big())).toMatchObject({ decision: "deny", rule: "bare" });
+  });
+});
+
+describe("a rule whose folder never answered holds for every request (#289 review)", () => {
+  const alias = (effect: Rule["effect"]) => rule("alias", effect, "tool:Write(/v/alias/*)");
+
+  test("deny: a capped patch naming a file under the real folder is denied, under finalAsk too", async () => {
+    for (const finalAsk of [false, true]) {
+      const env = fs(true);
+      expect(await explain(source([alias("deny")]), patch([...files(16), "/v/dir/x.txt"], finalAsk), env), String(finalAsk)).toMatchObject({ decision: "deny", reason: "rule", rule: "alias" });
+      // Uncertain: a workspace-only write meets it too, capped or not.
+      expect(await explain(source([alias("deny")]), patch(files(17), finalAsk), env)).toMatchObject({ decision: "deny", rule: "alias" });
+      expect(await explain(source([alias("deny")]), { tool: "Write", input: { file_path: `${WS}/out/a.txt`, content: "x" } }, env)).toMatchObject({ decision: "deny", rule: "alias" });
+    }
+    // Answered, the same folder denies only what is under it.
+    expect(await explain(source([alias("deny")]), patch(files(17)), fs())).toMatchObject({ decision: "allow" });
+    expect(await explain(source([alias("deny")]), patch([...files(16), "/v/dir/x.txt"]), fs())).toMatchObject({ decision: "deny", rule: "alias" });
+  });
+
+  test("ask: it asks, and no remembered allow lifts it", async () => {
+    const req = { tool: "Write", input: { file_path: "/v/dir/x.txt", content: "x" } };
+    const remembered = ["tool:Write(/v/dir/x.txt)"];
+    expect(await explain(source([alias("ask")], remembered), req, fs(true))).toMatchObject({ decision: "ask", reason: "rule", rule: "alias", command: "tool:Write(/v/dir/x.txt)", remember: false });
+    // Answered, the remembered allow lifts it.
+    expect(await explain(source([alias("ask")], remembered), req, fs())).toMatchObject({ decision: "allow" });
   });
 });

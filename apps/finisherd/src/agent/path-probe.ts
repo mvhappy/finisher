@@ -13,7 +13,12 @@
 //   never starts. So a request naming many paths on a hung mount holds at most `PROBE_STUCK_MAX`
 //   pool threads (libuv's pool has 4), and past `PROBE_STUCK_MAX` running probes stuck past their
 //   wait no new one is asked and every probe fails at once (the pool stays free for the rest of
-//   the server). A mount that dies between the probe and the walk is the race that remains.
+//   the server). A probe joined by a later request counts only if it answered by its own
+//   deadline (`PROBE_WAIT_MS` from when it was first asked): a late answer is a slow mount, false
+//   for every request waiting on it, and each request waits only for the time it has left.
+//   **Interim** (until the path worker, #288, replaces these probes): the queue is one FIFO per
+//   file system, so a small request behind a big healthy batch can spend its wait in the queue
+//   and fail closed. A mount that dies between the probe and the walk is the race that remains.
 import type { PathEnv } from "./cli-kernel.ts";
 
 /** How long a decision waits for a request path's probe, from when it started. */
@@ -56,6 +61,8 @@ interface Probe {
   readonly done: Promise<boolean>;
   readonly settle: (answered: boolean) => void;
   started: boolean;
+  /** When it answered (module docs: an answer past `at + PROBE_WAIT_MS` counts for no request). */
+  answeredAt?: number;
 }
 /** Per file system: the probes not yet answered (running or waiting), those waiting for a slot in order, and how many run. */
 interface Pool {
@@ -69,6 +76,7 @@ const expired = (p: Probe, now: number): boolean => p.at + PROBE_WAIT_MS <= now;
 
 function settle(pool: Pool, p: Probe, ok: boolean): void {
   if (pool.probes.get(p.path) === p) pool.probes.delete(p.path);
+  if (ok) p.answeredAt = Date.now();
   p.settle(ok);
 }
 
@@ -126,13 +134,17 @@ export async function answered(paths: Iterable<string>, env: PathEnv): Promise<b
       pool.probes.set(p, probe);
       pool.queue.push(probe);
     }
-    waits.push(probe.done);
-    deadline = Math.max(deadline, probe.at + PROBE_WAIT_MS);
+    // Only an answer within this probe's own deadline counts (module docs), however late this request joined.
+    const own = probe;
+    waits.push(own.done.then((ok) => ok && own.answeredAt! <= own.at + PROBE_WAIT_MS));
+    deadline = Math.max(deadline, own.at + PROBE_WAIT_MS);
   }
   pump(pool, env);
   if (waits.length === 0) return true;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const ok = await Promise.race([Promise.all(waits).then((rs) => rs.every(Boolean)), new Promise<boolean>((done) => (timer = setTimeout(() => done(false), deadline - now)))]);
+  // The time this request has left.
+  const left = Math.max(0, deadline - Date.now());
+  const ok = await Promise.race([Promise.all(waits).then((rs) => rs.every(Boolean)), new Promise<boolean>((done) => (timer = setTimeout(() => done(false), left)))]);
   clearTimeout(timer);
   return ok;
 }

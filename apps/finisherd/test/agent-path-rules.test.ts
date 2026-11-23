@@ -402,7 +402,7 @@ describe("Batch M review: Windows, Codex patches, cards, cost", () => {
     if (process.env.FIN_STRICT_TIMING === "1") expect(median).toBeLessThan(20);
   });
 
-  test("a rule folder on a mount that never answers does not hold the decision: its lexical form is used", async () => {
+  test("a rule folder on a mount that never answers does not hold the decision, and its rule holds for every request (#289 review)", async () => {
     const base = virtualFs("linux", { "/mnt/off/x": "file", "/p/workspace/S1/n.txt": "file" });
     // The rule's folder never answers (a request path whose probe never answers fails closed
     // instead, `path-probe.ts`, `agent-lift-cost.test.ts`).
@@ -416,7 +416,8 @@ describe("Batch M review: Windows, Codex patches, cards, cost", () => {
     // The pending resolution is not waited for again.
     t0 = performance.now();
     expect(await run("/mnt//off/x")).toBe("deny");
-    expect(await run("/p/workspace/S1/n.txt")).toBe("allow");
+    // Its match is uncertain (the folder may be a link anywhere): it holds for a workspace file too.
+    expect(await run("/p/workspace/S1/n.txt")).toBe("deny");
     expect(performance.now() - t0).toBeLessThan(50);
   });
 });

@@ -49,8 +49,9 @@
 //   `remember: false` (`PathRuleHit.remember`, `RuleSet.decide`, `permissions.ts`).
 // - **Cost:** a rule's folder is resolved off the event loop (`realpathAsync`), cached for
 //   `RESOLVE_TTL_MS` per file system and folder text, and waited for at most `RESOLVE_WAIT_MS`
-//   from when its resolution started; one that has not answered by then (an offline mount) is
-//   used by its lexical normalisation, and is never asked again while its first ask is pending.
+//   from when its resolution started; one that has never answered by then (an offline mount)
+//   leaves the rule's match uncertain, so the rule holds for every request of its family, never
+//   lifted (#289 review), and the folder is never asked again while its first ask is pending.
 //   The request's own paths (`RequestPaths`) are resolved once per decision, shared by the path
 //   rules, the rule set's lifts and `harness.ask`, and only when one of them needs them: a path
 //   rule that applies, or an ask a remembered allow might lift. They are walked synchronously
@@ -138,6 +139,17 @@ function split(command: string): { readonly tool: string; readonly path: string 
   if (!command.startsWith("tool:") || !command.endsWith(")")) return undefined;
   const open = command.indexOf("(");
   return open < 0 ? undefined : { tool: command.slice(0, open), path: command.slice(open + 1, -1) };
+}
+
+/**
+ * Whether `command` is a path rule of `tool`'s family (module docs, "Families"), decided by
+ * `pathRuleHit`: an oversized input is matched by its paths under it too (`permissions.ts` `naming`).
+ */
+export function isPathRule(command: string, tool: string, writes: ReadonlySet<string>): boolean {
+  const family = familyOf(tool, writes);
+  const parts = split(command);
+  if (family === undefined || parts === undefined) return false;
+  return parts.tool.includes("*") ? family.some((t) => globMatch(parts.tool, `tool:${t}`)) : family.includes(parts.tool.slice("tool:".length));
 }
 
 /** The family of `tool`, or undefined when it is no file tool. */
@@ -472,13 +484,7 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
   const family = familyOf(tool, ctx.writeTools);
   if (family === undefined) return undefined;
   const set = new RuleSet(rules, ctx.lifts);
-  const applicable = set.rules.filter((r) => {
-    if (r.effect === "allow") return false;
-    const parts = split(r.command);
-    if (parts === undefined) return false;
-    const named = parts.tool.includes("*") ? family.some((t) => globMatch(parts.tool, `tool:${t}`)) : family.includes(parts.tool.slice("tool:".length));
-    return named && holds(r.where, s, NOTHING_RESOLVED);
-  });
+  const applicable = set.rules.filter((r) => r.effect !== "allow" && isPathRule(r.command, tool, ctx.writeTools) && holds(r.where, s, NOTHING_RESOLVED));
   if (applicable.length === 0) return undefined;
   const env = envOf(ctx.platform);
   const fold = foldFor(env.platform);
@@ -498,6 +504,12 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
       // A path that does not normalise has no resolved file to remember: never lifted.
       command = `tool:${tool}(${ctx.text})`;
       lifted = false;
+    } else if (lexical[i]!.folder !== undefined && real.get(lexical[i]!.folder!) === undefined) {
+      // A folder that never answered (module docs, "Cost"): the match is uncertain, so the rule holds, never lifted.
+      const first = spelled.targets[0]?.[0];
+      command = `tool:${tool}(${first === undefined ? ctx.text : targetOf(first).path})`;
+      lifted = false;
+      never = true;
     } else {
       const l = lexical[i]!;
       const p = patternCached(l, l.folder === undefined ? undefined : real.get(l.folder), env, fold);
