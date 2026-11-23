@@ -5,9 +5,10 @@
 //!
 //! - `originals`: one row per asset the range reaches ([`RangeRefs::assets`], id order), with
 //!   the state its original file is in (`ok`, `missing`, `link`, `cloudOnly`, `escapes`,
-//!   `changed`, `io`; 6A's reasons for a source that cannot be opened) and, for one that
-//!   opened, its fast
-//!   fingerprint (`fin_probe::fingerprint`, `fp1:`) and whether that is the model's. A
+//!   `changed`, `io`, `unmapped`; 6A's reasons for a source that cannot be opened, and a
+//!   library or linked folder this server has no folder for) and, for one that opened, its
+//!   fast fingerprint (`fin_probe::fingerprint`, `fp2:`) and whether it names the model's
+//!   content (a `legacy` asset's stored `fp1:` checked as `fp1`). A
 //!   cloud-only placeholder is never read, so it has no fingerprint.
 //! - `codecs`: what the shallow probe of each opened media original says it holds (container,
 //!   video codec and profile, audio codec), from the same handle as the fingerprint.
