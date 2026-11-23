@@ -48,10 +48,10 @@
 //   is never remembered); a remembered allow of that name lifts it for that request only.
 // - **A file tool's names are its resolved paths** (review B-1 of 87d6dc149): for a read or a
 //   write of one path and `apply_patch`, every ask's card (a bare, text or path rule's, and
-//   `harness.ask`'s) names a target as the kernel resolves it (`path-rules.ts` `RequestPaths`),
-//   and only remembered allows of every target's resolved name lift it, never the request's
-//   text: retargeting a link never carries a lift to another file. A path that does not
-//   normalise, or whose `..` walk reaches another file, a search (Glob, Grep, LS,
+//   `harness.ask`'s) names a target as the kernel resolves it (`path-rules.ts` `RequestPaths`;
+//   on Windows spelled with `/`), and only remembered allows of every target's resolved name
+//   lift it, never the request's text: retargeting a link never carries a lift to another file.
+//   A path that does not normalise, or whose `..` walk reaches another file, a search (Glob, Grep, LS,
 //   `workspace_list`), more than 16 targets and an oversized input are never lifted, and their
 //   cards say `remember: false` (`Explained.remember`; `path-rules.ts` "Lifts" and "Cost": the
 //   targets are resolved once, only when an ask needs them).
@@ -94,7 +94,7 @@
 // - A layer that cannot be read denies (its synthetic `deny **`, `trust.ts`), so a broken file
 //   never opens a tool.
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 import type { FinError, Harness, Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
@@ -257,7 +257,8 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       const dirOfSession = d.dirOf(s.projectId);
       // The captured workspace, else its spelling, resolved per request (`session-workspace.ts`);
       // the fallback's project folder is looked up again where each check runs (after the waits).
-      const fallback = (dir = d.dirOf(s.projectId)) => (dir === undefined ? undefined : join(dir, "workspace", s.id));
+      // Joined by the file system's own path functions (a test's virtual one too, never the host's).
+      const fallback = (dir = d.dirOf(s.projectId)) => (dir === undefined ? undefined : envOf(d.platform).path.join(dir, "workspace", s.id));
       const workspace = req.workspace ?? fallback(dirOfSession);
       const pathCtx = {
         workspace,

@@ -124,9 +124,10 @@ const NO_LIFTS: Lifts = { remembered: new Map(), projectIds: [] };
 
 /**
  * A file tool's targets as the kernel resolves them (`path-rules.ts` `RequestPaths.targets`):
- * each one's name, `tool:<Tool>(<resolved path>)`, and whether a remembered allow of it may lift
- * an ask (not when its `..` walk reaches another file). Null: never lifted (a search, a path that
- * does not normalise or is not resolved, more than `MAX_TARGETS`, an oversized input).
+ * each one's name, `tool:<Tool>(<resolved path>)` (on Windows spelled with `/`), and whether a
+ * remembered allow of it may lift an ask (not when its `..` walk reaches another file). Null:
+ * never lifted (a search, a path that does not normalise or is not resolved, more than
+ * `MAX_TARGETS`, an oversized input).
  */
 export type FileTargets = readonly { readonly name: string; readonly liftable: boolean }[] | null;
 
