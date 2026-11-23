@@ -38,6 +38,9 @@ describe("job kinds", () => {
     expect(() => r.registerKind(spec({ kind: "fam.restart1", crashRestarts: true }))).toThrow(/crashRestarts needs a cold batch/);
     expect(() => r.registerKind(spec({ kind: "fam.restart2", crashRestarts: true, batch, warm: true } as Partial<KindSpec>))).toThrow(/crashRestarts needs a cold batch/);
     r.registerKind(spec({ kind: "fam.restart3", crashRestarts: true, batch } as Partial<KindSpec>));
+    // A helper is granted files, never a directory (Landlock would grant its subtree; #424 review).
+    const dirHelper = [{ kind: "codec" as const, id: "h", profile: "worker" as const, files: ["out/scratch/"] }];
+    expect(() => r.registerKind(spec({ kind: "fam.helperdir", files: [{ name: "out/scratch/", mode: "write" }], helpers: dirHelper }))).toThrow(/helper h.*out\/scratch\/.*directory/);
     const k = r.kind("fam.restart3")!;
     expect(crashRestartable(k, { items: ["a"] })).toBe(true);
     expect(crashRestartable(k, { items: ["a", "b"] })).toBe(false);

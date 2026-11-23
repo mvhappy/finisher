@@ -57,6 +57,25 @@ describe("helpers", () => {
     expect(helper?.cwd).toMatch(/helpers[\\/]test$/);
   });
 
+  test("a_helper_given_a_directory_fails_the_job_before_it_starts", async () => {
+    // A kind's helpers may be a function of its params, so the engine refuses it too (#424 review).
+    const reqs: JobSpawnRequest[] = [];
+    const t = await testEngine({
+      jobHost: recordingHost(reqs),
+      testKinds: {
+        overrides: {
+          "test.helper": {
+            files: [{ name: "out/scratch/", mode: "write" }],
+            helpers: () => [{ kind: "codec", id: "test", profile: "worker", files: ["out/scratch/"] }],
+          },
+        },
+      },
+    });
+    const v = await t.runJob("test.helper", { helper: "ok" }, { maxAttempts: 1 });
+    expect(v).toMatchObject({ state: "failed", error: { code: "JOB_FAILED", details: { helper: "test", file: "out/scratch/" } } });
+    expect(reqs.some((r) => r.role === "helper")).toBe(false);
+  });
+
   test("helper_exit_early_is_helper_failed", async () => {
     const t = await testEngine();
     const v = await t.runJob("test.helper", { helper: "exitEarly", delayMs: 10_000 }, { maxAttempts: 1 });
