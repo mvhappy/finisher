@@ -150,32 +150,16 @@ impl Pending {
     ) {
         let sliced = self.entries.iter().all(|e| e.current.is_some())
             && self.head_predicts(c, before, committed, m);
+        let tx_id = self.entries[0].tx_id.clone();
+        self.remember(&tx_id, rev, &c.bindings);
         if sliced {
+            // The rest continue from their parts of the prediction, over the record's state.
             for e in &mut self.entries[1..] {
                 if let Some(ops) = e.current.take() {
                     e.form = ops;
                 }
             }
-        }
-        // A later entry naming one of its entities by a placeholder it did not bind is dropped.
-        self.retarget_real(0, &c.bindings);
-        let tx_id = self.entries[0].tx_id.clone();
-        while let Some(k) = self.entries[1..]
-            .iter()
-            .position(|e| e.refs.iter().any(|r| matches!(r.target, Target::Gone)))
-            .map(|k| k + 1)
-        {
-            let r = self.entries[k]
-                .refs
-                .iter()
-                .find(|r| matches!(r.target, Target::Gone));
-            let error = r.map_or_else(
-                || not_found(&tx_id, None, "is gone"),
-                |r| not_found(&r.tx_id, Some(&r.placeholder), "binds no such placeholder"),
-            );
-            self.remove(k, Some((error, Some(tx_id.clone()))));
-        }
-        if sliced {
+            self.retarget_real(0, &c.bindings);
             self.entries.remove(0);
             self.frame = Some(Frame {
                 project: committed.clone(),
@@ -183,12 +167,33 @@ impl Pending {
             });
             self.exact = None;
             self.records.clear();
+            self.drop_unbound(&tx_id);
         } else {
+            self.retarget_real(0, &c.bindings);
+            self.drop_unbound(&tx_id);
             self.records.push(c.clone());
             self.replace_head(committed, rev, Some(&c.bindings));
         }
-        self.remember(&tx_id, rev, &c.bindings);
         self.predict(committed, rev, m, 0);
+    }
+
+    /// Drops each entry naming an entity the resolved `tx_id` did not bind (its record says
+    /// otherwise than its prediction), `because` it.
+    fn drop_unbound(&mut self, tx_id: &str) {
+        let gone = |e: &crate::core::pending::Entry| {
+            e.refs
+                .iter()
+                .find(|r| r.tx_id == tx_id && matches!(r.target, Target::Gone))
+                .map(|r| not_found(&r.tx_id, Some(&r.placeholder), "binds no such placeholder"))
+        };
+        while let Some((k, error)) = self
+            .entries
+            .iter()
+            .enumerate()
+            .find_map(|(k, e)| Some((k, gone(e)?)))
+        {
+            self.remove(k, Some((error, Some(tx_id.to_string()))));
+        }
     }
 
     /// Whether the head of the concat, predicted alone from the frame over the records before

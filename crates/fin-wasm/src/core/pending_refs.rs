@@ -76,11 +76,12 @@ fn speculative(id: &str, tx_id: &str, placeholder: &str) -> CoreError {
 }
 
 /// Decodes a proposal's ops for the queue under ordinal `ord`: its own placeholders are
-/// namespaced ([`ns`]), and each `{pending, placeholder}` becomes a [`Ref`] with the earlier tx's
-/// namespaced placeholder written in its slot (the concat's name for it). Errors: `INVALID_FORMAT` (an op that does not decode, a
-/// reference that does not stand where an id does, the reserved mark in the proposal's own
-/// text), `INVALID_REQUEST` (a bare speculative id of `drawn`), `NOT_FOUND` (a reference to a
-/// tx not drawn, or to a placeholder it does not bind).
+/// namespaced ([`ns`]), and each `{pending, placeholder}` becomes a [`Ref`] with the earlier
+/// tx's namespaced placeholder written in its slot (the concat's name for it). Errors:
+/// `INVALID_FORMAT` (an op that does not decode, a reference that does not stand where an id
+/// does, the reserved mark in the proposal's own text), `INVALID_REQUEST` (a bare speculative
+/// id of `drawn`), `NOT_FOUND` (a reference to a tx not drawn, or to a placeholder it does not
+/// bind).
 pub(crate) fn decode(
     raw: Vec<Value>,
     drawn: &[Drawn<'_>],

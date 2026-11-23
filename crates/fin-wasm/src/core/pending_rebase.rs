@@ -11,19 +11,21 @@
 //!   `opIndex` names the tx it falls in.
 //! - **Moving the frame.** A proposal is written over what is drawn, so before one (and before a
 //!   send) the frame moves to the head: each form becomes its part of the last prediction
-//!   (positions mapped, placeholders kept). It moves too past [`crate::core::pending::PREDICTION_WINDOW`]
-//!   records.
+//!   (positions mapped, placeholders kept). It moves too past
+//!   [`crate::core::pending::PREDICTION_WINDOW`] records.
 //! - **The sent tx** is also predicted alone from the state at its `baseRev` over the records
 //!   since: exactly the store's inputs (`fin_store` `commit.rs`), so [`Pending::sent_prediction`]
 //!   equals what the store commits, modulo allocated ids. When that fails the queue is held.
-//! - **Its record** at rev `h` ([`crate::core::pending_resolve`]): when the head of the concat, predicted alone over the records
-//!   before `h`, equals the record's result (modulo ids), the rest continue from their parts of
-//!   the last prediction, the record's real ids written for the placeholders they name, over the
-//!   frame at `h`. Otherwise (a difference only the server makes, or a held queue) they are
-//!   rebased as when it is refused, with its record among the records.
-//! - **A refusal** of the sent tx (`reject`, [`crate::core::pending_resolve`]): the rest are rebased with `rebase_apply` over
-//!   `[its form inverted, unmirrored; the records since]`, with the base-frame preparation
-//!   (`places`, `anchors`) on their own frame; a tx that then conflicts is dropped too.
+//! - **Its record** at rev `h` ([`crate::core::pending_resolve`]): when the head of the concat,
+//!   predicted alone over the records before `h`, equals the record's result (modulo ids), the
+//!   rest continue from their parts of the last prediction, the record's real ids written for
+//!   the placeholders they name, over the frame at `h`. Otherwise (a difference only the server
+//!   makes, or a held queue) they are rebased as when it is refused, with its record among the
+//!   records (mirroring the inverse when it holds the same ops).
+//! - **A refusal** of the sent tx (`reject`, [`crate::core::pending_resolve`]): the rest are
+//!   rebased with `rebase_apply` over `[its form inverted, unmirrored; the records since]`, with
+//!   the base-frame preparation (`places`, `anchors`) on their own frame; a tx that then
+//!   conflicts is dropped too.
 //! - **A removal** inside the queue (a conflict, a withdraw): the txs after it are rebased over
 //!   its inverse in the frame, latest removal first.
 
@@ -67,8 +69,9 @@ impl Exact {
     }
 }
 
-/// A failure of the concat: the error, the concat's txId and the offset of the tx it falls in.
-type Failed = (CoreError, String, usize);
+/// A failure of the concat: the error, the concat's txId and the offset of the tx it falls in
+/// (boxed: the error is large).
+pub(crate) type Failed = Box<(CoreError, String, usize)>;
 
 /// The client's apply in `frame`, ids after it.
 pub(crate) fn apply_in(frame: &Project, tx: &Tx, env: ApplyEnv<'_>) -> Result<Applied, CoreError> {
@@ -222,7 +225,7 @@ impl Pending {
         let n = self.entries.len();
         let (tx, offs) = self.concat(0..n, self.frame().rev);
         let off = offs[n - 1];
-        let failed = |e: CoreError| (e, tx.tx_id.clone(), off);
+        let failed = |e: CoreError| Box::new((e, tx.tx_id.clone(), off));
         let canonical = canonicalize(&self.frame().project, &tx).map_err(failed)?;
         let last = &mut self.entries[n - 1];
         last.form = canonical.ops[off..].to_vec();
@@ -300,7 +303,8 @@ impl Pending {
             }
             match self.predict_concat(committed, m) {
                 Ok(()) => break,
-                Err((e, j, off, concat_id)) => {
+                Err(failed) => {
+                    let (e, j, off, concat_id) = *failed;
                     if j == 0 && self.entries[0].frozen.is_some() {
                         self.hold();
                         break;
@@ -343,7 +347,7 @@ impl Pending {
         &mut self,
         committed: &Project,
         m: Option<&dyn TextMeasurer>,
-    ) -> Result<(), (CoreError, usize, usize, String)> {
+    ) -> Result<(), Box<(CoreError, usize, usize, String)>> {
         let n = self.entries.len();
         let (tx, offs) = self.concat(0..n, self.frame().rev);
         let env = ApplyEnv::measuring(m);
@@ -363,7 +367,7 @@ impl Pending {
             }
             Err(e) => {
                 let (j, off) = self.blame(0..n, &offs, op_index(&e));
-                Err((e, j, off, tx.tx_id))
+                Err(Box::new((e, j, off, tx.tx_id)))
             }
         }
     }

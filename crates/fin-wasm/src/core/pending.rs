@@ -387,7 +387,8 @@ impl Pending {
                 self.next_ord += 1;
                 Ok(self.entries[self.entries.len() - 1].proposed())
             }
-            Err((e, concat_id, off)) => {
+            Err(failed) => {
+                let (e, concat_id, off) = *failed;
                 let gone = self.entries.pop().expect("just pushed");
                 Err(localize(e, &concat_id, &gone.tx_id, off))
             }
