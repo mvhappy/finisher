@@ -251,9 +251,11 @@ describe("review fixes", () => {
     const one = [{ id: "synth-unsigned", displayName: "U", isDefault: true }];
     seedProbe("9.9.9", one, { flagsHash: "ffffffffffffffff" });
     expect(await new CodexModelCache(dir).models("9.9.9")).toEqual([]);
-    seedProbe("9.9.9", one, { os: "win32" });
+    // Another OS than this host's (on Windows, Linux).
+    const foreign: NodeJS.Platform = process.platform === "win32" ? "linux" : "win32";
+    seedProbe("9.9.9", one, { os: foreign });
     expect(await new CodexModelCache(dir).models("9.9.9")).toEqual([]);
-    expect((await new CodexModelCache(dir, "win32").models("9.9.9")).map((m) => m.id)).toEqual(["synth-unsigned"]);
+    expect((await new CodexModelCache(dir, foreign).models("9.9.9")).map((m) => m.id)).toEqual(["synth-unsigned"]);
     seedProbe("9.9.9", one);
     expect((await new CodexModelCache(dir).models("9.9.9")).map((m) => m.id)).toEqual(["synth-unsigned"]);
     // Task 9S: a manual-mode probe (its own flags hash) seeds the same unsigned list.

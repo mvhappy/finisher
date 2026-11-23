@@ -44,7 +44,7 @@ export interface PreviewFramesKindDeps {
   /** The cached `media.capabilities` answer: what it left out goes to the worker as `extra.avoid`. */
   readonly report?: () => unknown;
   /** The passing `media.svgCheck`s a frame may draw (none without). */
-  readonly svgChecks?: Pick<SvgChecks, "staged" | "passing" | "ensure">;
+  readonly svgChecks?: Pick<SvgChecks, "staged" | "font" | "lookPass" | "ensure">;
   /** The passing `media.templateCheck`s a frame may load (none without; 6D Decision 17). */
   readonly templateChecks?: Pick<TemplateChecks, "staged" | "passing" | "ensure">;
   /** Notes each project a frame was prepared for (`retireClosedLooks`: it opens sources warm, as a look). */

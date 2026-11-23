@@ -38,7 +38,16 @@
 //!     of its target, a `<use>` or reference of a text counts it again (`text.rs`);
 //! 17. text taking more than `MAX_TEXT_SHAPING` (15,000,000) shaping steps
 //!     (`Σ chunks chars × (spans + chars / 256)`);
-//! 18. `tref` lookups visiting more than `MAX_TREF_SCAN` (20,000,000) nodes (`tref`s × nodes).
+//! 18. `tref` lookups visiting more than `MAX_TREF_SCAN` (20,000,000) nodes (`tref`s × nodes);
+//! 19. with faces ([`sanitise_for`]: the check's and the look's), text whose layout with them
+//!     would take more than `MAX_TEXT_MEMORY` (256 MiB): each character 1,000 B or 16 B per
+//!     outline point of its glyph (the larger), each chunk start and each element in a text
+//!     2.9 KB more, summed as the characters are (`faces.rs`, #130); a marker's text counts
+//!     once per place usvg draws it (`marks.rs`: start and end once a shape, mid at each inner
+//!     segment of its path; a `rect`, `circle` or `ellipse` with a text-bearing mid marker is
+//!     refused), in this bound and in 16 and 17;
+//! 20. a `font-variation-settings` list of more than `MAX_VARIATION_SETTINGS` (16) entries (usvg
+//!     copies it into each text span and chunk).
 //!
 //! What does not parse, or is not an SVG with a size in px, is `SVG_INVALID {reason}`.
 //!
@@ -51,6 +60,7 @@ use serde_json::json;
 
 mod css;
 mod graph;
+mod marks;
 pub mod scan;
 mod size;
 mod text;
@@ -58,7 +68,8 @@ mod text;
 pub use css::{MAX_SELECTOR_COMBINATORS, MAX_STYLE_MATCHES};
 pub use graph::MAX_REFERENCE_EDGES;
 pub use text::{
-    MAX_TEXT_CHARS, MAX_TEXT_SHAPING, MAX_TREF_SCAN, POSITIONED_CHAR_WEIGHT, TEXT_SPAN_WEIGHT,
+    MAX_TEXT_CHARS, MAX_TEXT_SHAPING, MAX_TREF_SCAN, MAX_VARIATION_SETTINGS,
+    POSITIONED_CHAR_WEIGHT, TEXT_SPAN_WEIGHT,
 };
 
 pub(crate) const SVG_NS: &str = "http://www.w3.org/2000/svg";
@@ -86,6 +97,8 @@ pub use super::convert::MAX_IMAGE_BYTES;
 pub struct SvgFacts {
     /// The root's size in px (as the probe's `image`).
     pub size: Size,
+    /// What the text bound charged all text with the faces ([`sanitise_for`]; 0 without).
+    pub text_bytes: u64,
 }
 
 /// The parse options of every SVG parse: DTDs allowed (entities are refused before parsing),
@@ -128,6 +141,18 @@ fn invalid_svg(reason: &str) -> CoreError {
 /// `SVG_INVALID {reason}` for what does not parse. A leading byte-order mark is ignored. It never
 /// converts the document (`media.svgCheck` does, after it, in the same throwaway process).
 pub fn sanitise(text: &str) -> Result<SvgFacts, CoreError> {
+    sanitise_with(text, None)
+}
+
+/// [`sanitise`] with the text bound of `faces` too (6D Decision 13, #130): text whose layout with
+/// these faces would take more than [`MAX_TEXT_MEMORY`](super::MAX_TEXT_MEMORY) is refused
+/// (`SVG_UNSAFE`) before anything is shaped. What `media.svgCheck` and the look run, with the
+/// faces they convert with.
+pub fn sanitise_for(text: &str, faces: &super::Faces) -> Result<SvgFacts, CoreError> {
+    sanitise_with(text, Some(faces))
+}
+
+fn sanitise_with(text: &str, faces: Option<&super::Faces>) -> Result<SvgFacts, CoreError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     if text.contains("<!ENTITY") {
         return Err(unsafe_svg("the SVG declares XML entities"));
@@ -144,9 +169,14 @@ pub fn sanitise(text: &str) -> Result<SvgFacts, CoreError> {
         )?;
     let (width, height) = size::root_size(doc.root_element()).map_err(|why| invalid_svg(&why))?;
     prepass(&doc).map_err(|why| unsafe_svg(&why))?;
-    graph::check(&doc).map_err(|why| unsafe_svg(&why))?;
+    let cost = faces
+        .filter(|f| !f.is_empty())
+        .map(|f| move |c: char| f.char_bytes(c).unwrap_or(0));
+    let cost = cost.as_ref().map(|c| c as &dyn Fn(char) -> u64);
+    let text_bytes = graph::check(&doc, cost).map_err(|why| unsafe_svg(&why))?;
     Ok(SvgFacts {
         size: Size::new(width, height),
+        text_bytes,
     })
 }
 
