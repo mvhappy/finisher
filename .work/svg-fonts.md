@@ -15,7 +15,8 @@ SVG pinned fonts in looks: #130 (text bound with the faces before shaping) and #
   host font files checked as the look checks them; drift back-off per file and pass bytes.
 
 ## Next step
-- Re-review R1-R6 fixed (da5998b04..86cbfd43f); rebuild fin-node, run media-svg-check and worker-backed vitest, land.
+- Re-review R1-R6 fixed (da5998b04..14d1ba17e), targeted checks green; Codex review of those
+  commits (codex_o out until 01:34 CET 2026-11-24), `pnpm e2e render`, land.
 
 ## Blockers/questions
 - None open.
