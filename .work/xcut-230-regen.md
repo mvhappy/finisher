@@ -2,12 +2,10 @@
 
 Goal: Task 1 of docs/superpowers/plans/2026-11-23-arch-registries.md (#230): `pnpm regen` runs every generator in the staged order, also inside a conflicted merge (`--merge`, opt-in `--lock`).
 
-Status: implemented and verified; awaiting coordinator review (do not merge from here).
+Status: Codex review fixes in (skipped rows out of the generated set, lock re-check and restore, REGEN_SYMLINK, index bootstrap and ledgers, `/` paths, `import.meta.main`); re-check pending. Do not merge from here.
 
-Next step: coordinator review.
+Next step: Codex re-check of the review fixes (with Task 2), then land Task 1.
 
-Blockers/questions:
-- Coordinator: accept stage 4 rerunning stages 1-3 (not only 1 and 3), needed to catch an exporter reading a mirror.
-- Coordinator: error-catalogue row runs `packages/core-types/scripts/generate-errors.mjs` (the errors plan's exporter), not the bare cargo example.
+Blockers/questions: none (coordinator accepted stage 4 rerunning 1-3, the generate-errors.mjs row, and REGEN_LOCK_CHANGED without --lock).
 
-Last verification (2026-11-23): regen.test.mjs 14/14; `pnpm regen` on a clean tree exit 0, tree clean; replays 351797dc, 6059efa5, 0a6fed16 (no generated diff vs merge) and 60b17575 with --lock (Cargo.lock identical to merge); gates.mjs 50/50; test:gates fails only build-wasm path-with-spaces and clippy_flags_each_disallowed_method (no default rustup toolchain outside the repo; unrelated).
+Last verification (2026-11-23): regen.test.mjs 24/24 (the 10 new tests fail on the previous regen.mjs); `pnpm regen` on a clean tree exit 0, no generated diff; gates.mjs 50/50.

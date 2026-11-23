@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixtureRoot } from "./gate-helpers.mjs";
@@ -18,6 +18,10 @@ const REGEN = fileURLToPath(new URL("./regen.mjs", import.meta.url));
 //   list-index, list-mirror: the emitters' declared outputs and empty forms, as JSON.
 //   lock:   a stub resolver: keeps the lock it is given and adds `bar 2.0.0` (the other parent's
 //           package); STUB_LOCK_ADD=1 also adds `evil 9.9.9`, a version neither parent has.
+//   ledger: out/ledger.txt = its own lines plus every feature name, sorted (an append-only file that
+//           is an input to its own write, like the class and name ledgers). Runs only with ledger.on.
+// STUB_EXPORT_LOCK=1: the exporter also adds `evil 9.9.9` to Cargo.lock (cargo without --locked).
+// STUB_BACKSLASH=1: list-mirror prints its path with a Windows separator.
 // STUB_FAIL=<role> makes that role exit 3.
 const GEN = String.raw`
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -39,13 +43,18 @@ if (role === "export") {
   const doc = { entries: index.split("\n").filter(Boolean) };
   if (process.env.STUB_READ_MIRROR) doc.mirror = mirror;
   put("out/schema.json", JSON.stringify(doc, null, 2) + "\n");
+  if (process.env.STUB_EXPORT_LOCK) writeFileSync("Cargo.lock", readFileSync("Cargo.lock", "utf8") + "\n" + pkg("evil", "9.9.9"));
+}
+if (role === "ledger") {
+  const own = existsSync("out/ledger.txt") ? compiled("out/ledger.txt").split("\n").filter(Boolean) : [];
+  put("out/ledger.txt", [...new Set([...own, ...readdirSync("src/features")])].sort().map((l) => l + "\n").join(""));
 }
 if (role === "mirror") {
   const doc = JSON.parse(readFileSync("out/schema.json", "utf8"));
   put("gen/mirror.txt", doc.entries.map((e) => "m:" + e + "\n").join("") + (doc.mirror ? "seen " + doc.mirror.length + "\n" : ""));
 }
 if (role === "list-index") console.log(JSON.stringify([{ path: "gen/index.txt", empty: "" }]));
-if (role === "list-mirror") console.log(JSON.stringify([{ path: "gen/mirror.txt", empty: "" }]));
+if (role === "list-mirror") console.log(JSON.stringify([{ path: process.env.STUB_BACKSLASH ? "gen\\mirror.txt" : "gen/mirror.txt", empty: "" }]));
 if (role === "lock") {
   let t = readFileSync("Cargo.lock", "utf8");
   if (!t.includes("name = \"bar\"")) t += "\n" + pkg("bar", "2.0.0");
@@ -58,6 +67,7 @@ const GENERATORS = `
 export const rows = [
   { stage: 1, name: "index", input: "gen.mjs", run: ["node", "gen.mjs", "index"], list: ["node", "gen.mjs", "list-index"] },
   { stage: 2, name: "export", input: "gen.mjs", run: ["node", "gen.mjs", "export"], outputs: ["out/schema.json"] },
+  { stage: 2, name: "ledger", input: "ledger.on", run: ["node", "gen.mjs", "ledger"], outputs: [{ path: "out/ledger.txt", ledger: true }] },
   { stage: 2, name: "not yet", input: "crates/not-yet/export.rs", run: ["node", "gen.mjs", "not-yet"], outputs: ["out/not-yet.json"] },
   { stage: 3, name: "mirror", input: "gen.mjs", run: ["node", "gen.mjs", "mirror"], list: ["node", "gen.mjs", "list-mirror"] },
 ];
@@ -297,4 +307,141 @@ test("the default rows: stage order, the four exporters, gen-registries per stag
   assert.deepEqual(ROWS.find((r) => r.stage === 3).run, ["node", "scripts/gen-registries.mjs", "--stage", "mirror", "--write"]);
   assert.ok(ROWS.find((r) => r.name === "command registry").outputs.includes("packages/contracts/registry.json"));
   assert.deepEqual(LOCK.run, ["cargo", "update", "--workspace", "--offline"]);
+});
+
+// Review fixes (Codex, 2026-11-23).
+
+test("merge_refuses_a_conflicted_output_of_a_skipped_row", () => {
+  // `not yet` is skipped (no input): nothing would regenerate out/not-yet.json, so HEAD's copy
+  // must not be staged as the resolution.
+  const root = conflictedMerge({ "out/not-yet.json": ["main\n", "feat\n"] });
+  const r = regen(root, ["--merge"]);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /REGEN_SOURCES_UNMERGED[\s\S]*out\/not-yet\.json/);
+  assert.deepEqual(r.log.filter((l) => !l.startsWith("list-")), [], "nothing runs");
+  assert.ok(unmerged(root).includes("out/not-yet.json"));
+  assert.match(read(root, "out/not-yet.json"), /^<{7} /m);
+});
+
+const LOCK_EDIT = { "Cargo.lock": [`${LOCK_BASE}\n${cargoPkg("foo", "1.0.0")}`, `${LOCK_BASE}\n${cargoPkg("bar", "2.0.0")}`] };
+
+test("lock_rechecked_after_exporters", () => {
+  const root = conflictedMerge(LOCK_EDIT);
+  const conflicted = read(root, "Cargo.lock");
+  const r = regen(root, ["--merge", "--lock"], { STUB_EXPORT_LOCK: "1" });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /REGEN_LOCK_NEW_VERSION evil 9\.9\.9/);
+  assert.equal(read(root, "Cargo.lock"), conflicted, "the conflicted lock is restored");
+  assert.ok(unmerged(root).includes("Cargo.lock"), "still unmerged: not staged");
+});
+
+test("lock_restored_when_an_exporter_fails_after_the_seed", () => {
+  const root = conflictedMerge(LOCK_EDIT);
+  const conflicted = read(root, "Cargo.lock");
+  const r = regen(root, ["--merge", "--lock"], { STUB_FAIL: "export" });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /REGEN_GENERATOR_FAILED export/);
+  assert.equal(read(root, "Cargo.lock"), conflicted);
+  assert.ok(unmerged(root).includes("Cargo.lock"));
+});
+
+test("an exporter changing the lock without --lock fails and is undone", () => {
+  for (const args of [[], ["--merge"]]) {
+    const root = args.length ? conflictedMerge() : repo();
+    const r = regen(root, args, { STUB_EXPORT_LOCK: "1" });
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /REGEN_LOCK_CHANGED/);
+    assert.equal(read(root, "Cargo.lock"), LOCK_BASE);
+    assert.ok(!staged(root).includes("Cargo.lock"));
+  }
+});
+
+test("symlinked_generated_path_is_refused", () => {
+  // out/schema.json points at a tracked source: writing it would overwrite notes.txt.
+  const root = repo();
+  rmSync(join(root, "out/schema.json"));
+  symlinkSync("../notes.txt", join(root, "out/schema.json"));
+  const r = regen(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /REGEN_SYMLINK out\/schema\.json/);
+  assert.equal(read(root, "notes.txt"), "notes\n");
+  assert.deepEqual(r.log.filter((l) => !l.startsWith("list-")), [], "no writer runs");
+  // A symlinked parent directory: gen -> src/features.
+  const root2 = repo();
+  rmSync(join(root2, "gen"), { recursive: true });
+  symlinkSync("src/features", join(root2, "gen"));
+  const r2 = regen(root2);
+  assert.equal(r2.code, 1, r2.out);
+  assert.match(r2.out, /REGEN_SYMLINK gen\/index\.txt/);
+  assert.ok(!existsSync(join(root2, "src/features/index.txt")));
+});
+
+/** A merge of `feat` into `main` with the ledger on: `feat` added and retired feature x (its ledger
+ * keeps the line), `main` did not touch the ledger unless `bothLedger`. The index files conflict. */
+function ledgerMerge({ bothLedger = false } = {}) {
+  const root = repo();
+  writeFileSync(join(root, "ledger.on"), "");
+  stub(root, "ledger");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "ledger");
+  git(root, "switch", "-q", "-c", "feat");
+  writeFileSync(join(root, "src/features/x.txt"), "x\n");
+  stub(root, "ledger");
+  rmSync(join(root, "src/features/x.txt"));
+  writeFileSync(join(root, "src/features/b.txt"), "b\n");
+  generate(root);
+  stub(root, "ledger");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "feat");
+  git(root, "switch", "-q", "main");
+  writeFileSync(join(root, "src/features/c.txt"), "c\n");
+  generate(root);
+  if (bothLedger) stub(root, "ledger");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "main");
+  assert.notEqual(git(root, "merge", "--no-edit", "feat").code, 0, "the fixture merge must conflict");
+  return root;
+}
+
+test("a cleanly merged generated file is restored from the index, not HEAD", () => {
+  const root = ledgerMerge();
+  assert.ok(!unmerged(root).includes("out/ledger.txt"));
+  rmSync(join(root, "out/ledger.txt"));
+  const r = regen(root, ["--merge"]);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /bootstrap out\/ledger\.txt from the index/);
+  assert.equal(read(root, "out/ledger.txt"), "a.txt\nb.txt\nc.txt\nx.txt\n", "feat's retired x survives");
+});
+
+test("a conflicted ledger is refused, never bootstrapped from one side", () => {
+  const root = ledgerMerge({ bothLedger: true });
+  assert.ok(unmerged(root).includes("out/ledger.txt"));
+  const before = read(root, "out/ledger.txt");
+  const r = regen(root, ["--merge"]);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /REGEN_LEDGER_CONFLICT out\/ledger\.txt/);
+  assert.equal(read(root, "out/ledger.txt"), before);
+  assert.deepEqual(r.log.filter((l) => !l.startsWith("list-")), [], "nothing runs");
+});
+
+test("emitter paths with a Windows separator are normalized", () => {
+  const root = conflictedMerge();
+  const r = regen(root, ["--merge"], { STUB_BACKSLASH: "1" });
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(unmerged(root), []);
+  assert.equal(read(root, "gen/mirror.txt"), "m:a.txt\nm:b.txt\nm:c.txt\n");
+});
+
+test("runs as main through a symlinked path", () => {
+  const dir = fixtureRoot({});
+  symlinkSync(REGEN, join(dir, "regen-link.mjs"));
+  const r = spawnSync(process.execPath, [join(dir, "regen-link.mjs"), "--bogus"], { encoding: "utf8" });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stdout, /REGEN_USAGE/);
+});
+
+test("the default rows mark the two ledgers", async () => {
+  const { ROWS } = await import("./regen.mjs");
+  const ledgers = ROWS.flatMap((r) => r.outputs ?? []).filter((o) => typeof o === "object" && o.ledger).map((o) => o.path).sort();
+  assert.deepEqual(ledgers, ["crates/fin-errors/tests/data/classes.txt", "packages/contracts/registry-ledger.txt"]);
 });
