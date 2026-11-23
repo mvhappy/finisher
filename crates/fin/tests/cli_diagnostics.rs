@@ -163,7 +163,14 @@ fn serve(
             .get_mut(frame["tag"].as_str().unwrap_or_default())
             .filter(|v| !v.is_empty())
             .map(|v| v.remove(0));
-        let exit = next.unwrap_or_else(|| json!({ "_tag": "Success", "value": {} }));
+        // `fonts.status` (the command these tests run) answers its declared shape.
+        let value = match frame["tag"].as_str() {
+            Some("fonts.status") => {
+                json!({ "catalogVersion": "1", "autoFetch": false, "damaged": null, "files": [] })
+            }
+            _ => json!({}),
+        };
+        let exit = next.unwrap_or_else(|| json!({ "_tag": "Success", "value": value }));
         let reply = json!({ "_tag": "Exit", "requestId": frame["id"], "exit": exit });
         let out = reader.get_mut();
         let _ = writeln!(out, "{reply}");
@@ -489,12 +496,19 @@ fn an_agent_without_a_usable_session_is_still_an_agent() {
 fn an_export_that_fails_midway_ends_with_its_error_document() {
     let fake = Fake::start(After::Serve);
     let sd = fake.discovery(Some(true));
-    let entry = |n: u32| json!({ "v": 1, "id": format!("E{n}"), "ts": n, "kind": "cli.command" });
+    let id = |n: u32| format!("01JZ{n:022}");
+    let entry = |n: u32| {
+        json!({
+            "v": 1, "id": id(n), "ts": n, "session": id(0), "source": "fin", "kind": "cli.command",
+            "kv": 1, "consent": { "rev": 0, "purposes": ["diagnostics"], "basis": "default" },
+            "payload": {},
+        })
+    };
     let failure = failure_of("JOURNAL_UNAVAILABLE");
     fake.reply_with(
         "diagnostics.export",
         vec![
-            json!({ "_tag": "Success", "value": { "lines": [entry(1), entry(2)], "next": "E2" } }),
+            json!({ "_tag": "Success", "value": { "lines": [entry(1), entry(2)], "next": id(2) } }),
             failure,
         ],
     );
@@ -510,7 +524,7 @@ fn an_export_that_fails_midway_ends_with_its_error_document() {
     assert_eq!(docs.len(), 3, "{text}");
     assert_eq!(
         (&docs[0]["id"], &docs[1]["id"]),
-        (&json!("E1"), &json!("E2"))
+        (&json!(id(1)), &json!(id(2)))
     );
     assert_eq!(docs[2]["error"]["code"], "JOURNAL_UNAVAILABLE");
     // The second request paged on from the first answer's `next`.
@@ -519,7 +533,7 @@ fn an_export_that_fails_midway_ends_with_its_error_document() {
         .into_iter()
         .filter(|r| r["tag"] == "diagnostics.export")
         .collect();
-    assert_eq!(exports[1]["payload"]["cursor"], "E2");
+    assert_eq!(exports[1]["payload"]["cursor"], json!(id(2)));
     // An export that fails at once prints the error alone.
     fake.reply_with(
         "diagnostics.export",
