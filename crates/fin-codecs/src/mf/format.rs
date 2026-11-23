@@ -59,7 +59,6 @@ pub(crate) fn unavailable(codec: &str, gap: Option<Gap>, more: Value) -> CoreErr
     }
 }
 
-/// `DECODE_FAILED {backend, frame, hresult}` (the `HRESULT` as a number, never its text).
 /// `MEDIA_CORRUPT {backend, reason: bitstream, frame}`: a sample [`Framing::well_formed`] refuses.
 pub(crate) fn corrupt_sample(backend: &str, frame: u64) -> CoreError {
     CoreError::new(
@@ -69,6 +68,7 @@ pub(crate) fn corrupt_sample(backend: &str, frame: u64) -> CoreError {
     .with_details(json!({ "backend": backend, "reason": "bitstream", "frame": frame }))
 }
 
+/// `DECODE_FAILED {backend, frame, hresult}` (the `HRESULT` as a number, never its text).
 pub(crate) fn decode_failed(backend: &str, hr: i32, frame: u64) -> CoreError {
     CoreError::new(
         "DECODE_FAILED",
@@ -195,10 +195,10 @@ impl Framing {
         if key {
             out.extend_from_slice(&self.sets);
         }
-        for nal in self.nals(data)? {
+        self.each_nal(data, |nal| {
             out.extend_from_slice(&START);
             out.extend_from_slice(nal);
-        }
+        })?;
         Some(out)
     }
 
@@ -207,21 +207,22 @@ impl Framing {
     /// gives no picture and no error from the MFT, so it is refused here as corrupt (#493), as
     /// VideoToolbox refuses one.
     pub(crate) fn well_formed(&self, data: &[u8]) -> bool {
-        self.nal_len == 0 || self.nals(data).is_some()
+        self.nal_len == 0 || self.each_nal(data, |_| {}).is_some()
     }
 
-    /// The NALs of a length-prefixed sample; `None` when a length runs past it or none has bytes.
-    fn nals<'d>(&self, data: &'d [u8]) -> Option<Vec<&'d [u8]>> {
-        let mut nals = Vec::new();
-        let mut at = 0usize;
+    /// Calls `f` with each NAL of a length-prefixed sample, without collecting them (a sample of
+    /// one-byte zero lengths holds many). `None` when a length runs past it or none has bytes.
+    fn each_nal<'d>(&self, data: &'d [u8], mut f: impl FnMut(&'d [u8])) -> Option<()> {
+        let (mut at, mut any) = (0usize, false);
         while at < data.len() {
             let head = data.get(at..at.checked_add(self.nal_len)?)?;
             let len = head.iter().fold(0usize, |n, &b| (n << 8) | b as usize);
             let nal = data.get(at + self.nal_len..(at + self.nal_len).checked_add(len)?)?;
-            nals.push(nal);
+            any |= !nal.is_empty();
+            f(nal);
             at += self.nal_len + len;
         }
-        nals.iter().any(|n| !n.is_empty()).then_some(nals)
+        any.then_some(())
     }
 
     /// Whether a packet starts a run a decoder can begin at: an IDR (H.264), an IRAP (HEVC), a

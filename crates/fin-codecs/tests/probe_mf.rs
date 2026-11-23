@@ -126,7 +126,12 @@ fn report_matches_this_machine() {
         CapLevel::Sw
     };
     assert_eq!(h264.encode, want, "{h264:?}");
-    assert!(h264.guidance.is_empty(), "{h264:?}");
+    // No guidance, unless its MFT did not open: then the GPU driver's (the probe's own row).
+    if unopened.is_empty() {
+        assert!(h264.guidance.is_empty(), "{h264:?}");
+    } else {
+        assert!(codes(h264).contains(&GuidanceCode::GpuDriver), "{h264:?}");
+    }
     // HEVC with the HEVC Video Extensions (hardware through DXVA), else their guidance.
     for depth in [8, 10] {
         let hevc = row(&r, Hevc, depth);
