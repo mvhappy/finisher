@@ -22,6 +22,8 @@ const fn cmd(
         mutates: false,
         composable: false,
         schema,
+        id: None,
+        aliases: &[],
     }
 }
 
