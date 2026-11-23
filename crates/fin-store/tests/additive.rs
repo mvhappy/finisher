@@ -1121,18 +1121,23 @@ fn the_follow_stream_serves_a_newer_records_stored_json() {
     assert!(!r.newer && r.error.is_none(), "{r:?}");
     let intent = serde_json::from_slice::<Value>(&newer).unwrap()["intent"].clone();
     let diff = diff_json(&b, MAIN, 2);
-    assert_eq!(r.applied.len(), 1);
-    assert_eq!(r.applied[0].tx.ops.len(), 1, "decoded: the known op");
-    let event = fin_store::EngineEvent::from_store(
-        &fin_store::StoreEvent::Applied(r.applied[0].clone()),
-        None,
+    // The import applies `a`'s record 1 (this version's) and the planted newer record 2.
+    let revs: Vec<Value> = (r.applied.iter())
+        .map(|a| serde_json::to_value(a).unwrap()["rev"].clone())
+        .collect();
+    assert_eq!(revs, [json!(1), json!(2)]);
+    let (known, newer) = (&r.applied[0], &r.applied[1]);
+    assert_eq!(
+        serde_json::to_value(known).unwrap()["tx"],
+        serde_json::to_value(&known.tx).unwrap(),
+        "a record of this version: its decoded value"
     );
+    assert_eq!(newer.tx.ops.len(), 1, "decoded: the known op");
+    let event =
+        fin_store::EngineEvent::from_store(&fin_store::StoreEvent::Applied(newer.clone()), None);
     let event = serde_json::to_value(&event).unwrap();
     assert_eq!(event["type"], "applied");
-    for v in [
-        serde_json::to_value(&r.applied[0]).unwrap(),
-        event["tx"].clone(),
-    ] {
+    for v in [serde_json::to_value(newer).unwrap(), event["tx"].clone()] {
         assert_eq!(v["rev"], 2);
         assert_eq!(v["tx"], intent, "the stored intent");
         assert_eq!(v["diff"], diff, "the stored diff");
