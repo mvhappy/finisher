@@ -2,8 +2,10 @@
 //! transcript artifact and its validation (Decision 2), and mark projections (Decision 3).
 
 use fin_core::analysis::{
-    ArtifactKind, ArtifactRef, FeedRef, MarkSet, Provider, Recipe, RecipeInput, RecipeSpec,
-    RuntimeClass, Segment, Span, TWord, Transcript, TranscriptModels, WordTiming, marks,
+    ArtifactKind, ArtifactRef, BuiltinArtifactKind, FeedRef, MarkSet, Provider,
+    RESERVED_DEVICE_NAMES, Recipe, RecipeInput, RecipeSpec, RuntimeClass, Segment, Span, TWord,
+    Transcript, TranscriptModels, WordTiming, decode_pack_kind_dir, encode_pack_kind_dir,
+    is_device_name, marks, plugin_id_ok,
 };
 use fin_core::{CaptionSource, CoreError};
 use proptest::prelude::*;
@@ -15,10 +17,12 @@ use serde_json::{Value, json};
 
 #[test]
 fn artifact_ref_round_trips() {
-    for kind in ArtifactKind::ALL {
-        let s = format!("ar:{}:0123456789abcdef", kind.as_str());
+    for b in BuiltinArtifactKind::ALL {
+        let kind = ArtifactKind::from(b);
+        let s = format!("ar:{}:0123456789abcdef", b.as_str());
         let r = ArtifactRef::parse(&s).expect("parses");
         assert_eq!(r.kind, kind);
+        assert_eq!(r.kind, b);
         assert_eq!(r.hex16, "0123456789abcdef");
         assert_eq!(r.to_string(), s);
         let json = serde_json::to_string(&r).unwrap();
@@ -26,8 +30,11 @@ fn artifact_ref_round_trips() {
         assert_eq!(serde_json::from_str::<ArtifactRef>(&json).unwrap(), r);
         assert_eq!(s.parse::<ArtifactRef>().unwrap(), r);
     }
-    // The kinds' wire names (camelCase, Decision 1's closed enum).
-    let names: Vec<&str> = ArtifactKind::ALL.iter().map(|k| k.as_str()).collect();
+    // The kinds' wire names (camelCase, Decision 1's closed enum of built-ins).
+    let names: Vec<&str> = BuiltinArtifactKind::ALL
+        .iter()
+        .map(|k| k.as_str())
+        .collect();
     assert_eq!(
         names,
         [
@@ -41,12 +48,286 @@ fn artifact_ref_round_trips() {
         ]
     );
     assert_eq!(
-        serde_json::to_string(&ArtifactKind::AudioClasses).unwrap(),
+        serde_json::to_string(&ArtifactKind::from(BuiltinArtifactKind::AudioClasses)).unwrap(),
+        "\"audioClasses\""
+    );
+    assert_eq!(
+        serde_json::to_string(&BuiltinArtifactKind::AudioClasses).unwrap(),
         "\"audioClasses\""
     );
     // Only `transcript` is produced in 8C; the others are reserved by name.
-    assert!(!ArtifactKind::Transcript.is_reserved());
-    assert!(ArtifactKind::ALL[1..].iter().all(|k| k.is_reserved()));
+    assert!(!BuiltinArtifactKind::Transcript.is_reserved());
+    assert!(
+        BuiltinArtifactKind::ALL[1..]
+            .iter()
+            .all(|k| k.is_reserved())
+    );
+}
+
+/// Every built-in ref is byte-identical to the closed enum's (#313 Decision 2): no stored
+/// `CaptionSource.artifact`, cache entry or index row moves.
+#[test]
+fn artifact_ref_builtin_golden_list() {
+    let golden = [
+        (
+            BuiltinArtifactKind::Transcript,
+            "ar:transcript:0123456789abcdef",
+        ),
+        (BuiltinArtifactKind::Scenes, "ar:scenes:0123456789abcdef"),
+        (
+            BuiltinArtifactKind::Loudness,
+            "ar:loudness:0123456789abcdef",
+        ),
+        (
+            BuiltinArtifactKind::AudioClasses,
+            "ar:audioClasses:0123456789abcdef",
+        ),
+        (BuiltinArtifactKind::Beats, "ar:beats:0123456789abcdef"),
+        (BuiltinArtifactKind::Tracks, "ar:tracks:0123456789abcdef"),
+        (
+            BuiltinArtifactKind::CropPath,
+            "ar:cropPath:0123456789abcdef",
+        ),
+    ];
+    assert_eq!(golden.len(), BuiltinArtifactKind::ALL.len());
+    for (b, s) in golden {
+        let r = ArtifactRef::new(b, "0123456789abcdef").unwrap();
+        assert_eq!(r.to_string(), s);
+        assert_eq!(ArtifactRef::parse(s).unwrap(), r);
+        assert_eq!(serde_json::to_value(&r).unwrap(), json!(s));
+        // A built-in is one directory, its name.
+        assert_eq!(r.kind.dir_segments(), [b.as_str()]);
+        assert_eq!(r.kind.builtin(), Some(b));
+        assert_eq!(r.kind.pack(), None);
+    }
+    // The recipe's ref for a built-in kind is unchanged (`recipe_id_golden` pins the hex).
+    assert_eq!(
+        recipe()
+            .artifact_ref(BuiltinArtifactKind::Transcript)
+            .to_string(),
+        format!("ar:transcript:{}", id(&recipe()))
+    );
+}
+
+#[test]
+fn artifact_kind_grammar() {
+    // A pack's kind: `@<publisher>/<name>:<kind>`, the kind `[a-z][A-Za-z0-9]{0,63}`.
+    let long = format!("a{}", "B".repeat(63));
+    let long_id = format!("@{}/{}", "p".repeat(39), "n".repeat(64));
+    for (s, plugin, name) in [
+        ("@acme/vision:faces", "@acme/vision", "faces"),
+        ("@acme/vision:faceBoxes2", "@acme/vision", "faceBoxes2"),
+        ("@a1/b-c:x", "@a1/b-c", "x"),
+        // A pack may name a kind as a built-in is named: it is qualified, so no collision.
+        ("@acme/vision:transcript", "@acme/vision", "transcript"),
+        (
+            &format!("@acme/vision:{long}"),
+            "@acme/vision",
+            long.as_str(),
+        ),
+        (
+            &format!("{long_id}:{long}"),
+            long_id.as_str(),
+            long.as_str(),
+        ),
+    ] {
+        let k = ArtifactKind::parse(s).unwrap_or_else(|e| panic!("{s}: {e}"));
+        assert_eq!(k.pack(), Some((plugin, name)), "{s}");
+        assert_eq!(k.builtin(), None);
+        assert_eq!(k.as_str(), s);
+        assert_eq!(k.to_string(), s);
+        assert_eq!(serde_json::to_value(&k).unwrap(), json!(s));
+        assert_eq!(serde_json::from_value::<ArtifactKind>(json!(s)).unwrap(), k);
+        assert_eq!(
+            k,
+            ArtifactKind::Pack {
+                plugin: plugin.into(),
+                name: name.into()
+            }
+        );
+        let (publisher, pname) = plugin[1..].split_once('/').unwrap();
+        assert_eq!(
+            k.dir_segments(),
+            [
+                &format!("@{publisher}")[..],
+                pname,
+                kind_dir_of(name).as_str()
+            ]
+        );
+    }
+    for b in BuiltinArtifactKind::ALL {
+        assert_eq!(ArtifactKind::parse(b.as_str()).unwrap(), b);
+    }
+    for bad in [
+        "",
+        "speech",              // a bare name that is not a built-in
+        "Transcript",          // built-ins are exact
+        "@acme/vision",        // no kind
+        "@acme/vision:",       // empty kind
+        "@acme/vision:Faces",  // upper-case first
+        "@acme/vision:1faces", // digit first
+        "@acme/vision:fa-ces", // `-` in the kind
+        "@acme/vision:fa_ces",
+        "@acme/vision:faces:more", // `:` in the kind
+        "@acme/vision:fa.ces",
+        "@acme/vision:fa/ces",
+        "@acme/vision:façes",
+        "acme/vision:faces",  // no `@`
+        "@acme:faces",        // no name
+        "@Acme/vision:faces", // the id's grammar
+        "@acme/vision-:faces",
+        "@acme/vi--sion:faces",
+        "@a/vision:faces", // a publisher of one character
+        "@acme/con:faces", // a device name
+        "@COM1/vision:faces",
+        "@acme/vision/x:faces",
+        " @acme/vision:faces",
+        &format!("@acme/vision:a{}", "b".repeat(64)), // 65 characters
+        &format!("@{}/vision:faces", "p".repeat(40)),
+        &format!("@acme/{}:faces", "n".repeat(65)),
+    ] {
+        assert!(ArtifactKind::parse(bad).is_err(), "{bad:?}");
+        assert!(
+            serde_json::from_value::<ArtifactKind>(json!(bad)).is_err(),
+            "{bad:?}"
+        );
+    }
+}
+
+/// The directory name of a pack kind's `<kind>`, spelled out independently of fin-core: each
+/// ASCII uppercase `X` becomes `_x` (#460).
+fn kind_dir_of(name: &str) -> String {
+    name.chars()
+        .flat_map(|c| {
+            if c.is_ascii_uppercase() {
+                vec!['_', c.to_ascii_lowercase()]
+            } else {
+                vec![c]
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn two_spellings_of_a_pack_kind_are_two_directories_on_every_os() {
+    // #460: `<kind>` carries case; its directory name does not (each uppercase `X` is `_x`).
+    let segs = |s: &str| -> Vec<String> {
+        let k = ArtifactKind::parse(s).unwrap();
+        k.dir_segments()
+            .into_iter()
+            .map(|c| c.into_owned())
+            .collect()
+    };
+    assert_eq!(segs("@acme/vision:faces"), ["@acme", "vision", "faces"]);
+    assert_eq!(segs("@acme/vision:fAces"), ["@acme", "vision", "f_aces"]);
+    assert_eq!(
+        segs("@acme/vision:faceBoxes2"),
+        ["@acme", "vision", "face_boxes2"]
+    );
+    // The longest: 64 characters, 63 of them uppercase, is a 127-byte name, and decodes back.
+    let long = format!("a{}", "B".repeat(63));
+    let long_dir = format!("a{}", "_b".repeat(63));
+    assert_eq!(long_dir.len(), 127);
+    for (kind, dir) in [
+        ("faces", "faces"),
+        ("fAces", "f_aces"),
+        ("faceBoxes2", "face_boxes2"),
+        ("x", "x"),
+        ("aB1C", "a_b1_c"),
+        (long.as_str(), long_dir.as_str()),
+    ] {
+        assert_eq!(encode_pack_kind_dir(kind), dir, "{kind}");
+        assert_eq!(decode_pack_kind_dir(dir).as_deref(), Some(kind), "{dir}");
+    }
+    assert!(!encode_pack_kind_dir("faces").eq_ignore_ascii_case(&encode_pack_kind_dir("fAces")));
+    // Only canonical names decode: no uppercase, every `_` before a lowercase letter, and the
+    // decoded name a pack kind.
+    for bad in [
+        "",
+        "fAces", // an un-encoded mixed-case name (an interim build's)
+        "Faces",
+        "f_",
+        "f__a",
+        "_a",
+        "f_1",
+        "f_A",
+        "fa-ces",
+        "fa.ces",
+        "1faces",
+        "façes",
+        &format!("a{}", "_b".repeat(64)), // decodes to 65 characters
+        &format!("a{}", "b".repeat(64)),
+    ] {
+        assert_eq!(decode_pack_kind_dir(bad), None, "{bad:?}");
+    }
+}
+
+proptest! {
+    #[test]
+    fn the_kind_directory_encoding_round_trips(kind in "[a-z][A-Za-z0-9]{0,63}") {
+        let dir = encode_pack_kind_dir(&kind);
+        prop_assert!(!dir.bytes().any(|b| b.is_ascii_uppercase()));
+        prop_assert!(dir.len() <= 127);
+        prop_assert_eq!(dir.as_ref(), kind_dir_of(&kind));
+        prop_assert_eq!(decode_pack_kind_dir(&dir), Some(kind.clone()));
+        // An encoded name is a device name only when the kind already is (`artifactKindReserved`).
+        prop_assert!(!is_device_name(&dir) || is_device_name(&kind));
+    }
+
+    #[test]
+    fn only_canonical_kind_directories_decode(dir in "[a-zA-Z0-9_]{0,12}") {
+        if let Some(kind) = decode_pack_kind_dir(&dir) {
+            let again = encode_pack_kind_dir(&kind).into_owned();
+            prop_assert_eq!(again, dir);
+            prop_assert!(fin_core::analysis::pack_kind_name_ok(&kind));
+        }
+    }
+}
+
+#[test]
+fn artifact_ref_parses_qualified_ids_from_both_ends() {
+    let s = "ar:@acme/vision:faces:0123456789abcdef";
+    let r = ArtifactRef::parse(s).unwrap();
+    assert_eq!(r.kind, ArtifactKind::parse("@acme/vision:faces").unwrap());
+    assert_eq!(r.hex16, "0123456789abcdef");
+    assert_eq!(r.to_string(), s);
+    assert_eq!(serde_json::from_value::<ArtifactRef>(json!(s)).unwrap(), r);
+    assert_eq!(serde_json::to_value(&r).unwrap(), json!(s));
+    assert_eq!(
+        ArtifactRef::new(r.kind.clone(), "0123456789abcdef").unwrap(),
+        r
+    );
+    // The longest ref: a 39-character publisher, a 64-character name and a 64-character kind.
+    let longest = format!(
+        "ar:@{}/{}:a{}:0123456789abcdef",
+        "p".repeat(39),
+        "n".repeat(64),
+        "b".repeat(63)
+    );
+    assert_eq!(longest.len(), 190);
+    assert_eq!(ArtifactRef::parse(&longest).unwrap().to_string(), longest);
+    // A recipe's ref with a pack kind: the kind is not hashed, so the hex is a built-in's.
+    let pack = recipe().artifact_ref(ArtifactKind::parse("@acme/vision:faces").unwrap());
+    assert_eq!(pack.hex16, id(&recipe()));
+    assert_eq!(
+        pack.to_string(),
+        format!("ar:@acme/vision:faces:{}", id(&recipe()))
+    );
+    for (bad, reason) in [
+        ("ar:@acme/vision:0123456789abcdef", "kind"), // no kind
+        ("ar:@acme/vision:faces:0123456789abcdeF", "grammar"),
+        ("ar:@acme/vision:faces:", "grammar"),
+        ("ar:@acme/vision:faces:x:0123456789abcdef", "kind"),
+        ("ar:@acme/vision:Faces:0123456789abcdef", "kind"),
+        ("ar:@acme/con:faces:0123456789abcdef", "kind"),
+        ("ar:acme/vision:faces:0123456789abcdef", "kind"),
+        ("ar:@acme/vision:faces0123456789abcdef", "grammar"),
+    ] {
+        let e = ArtifactRef::parse(bad).expect_err(bad);
+        assert_eq!(e.code, "INVALID_REQUEST", "{bad}");
+        assert_eq!(e.details["artifact"], bad);
+        assert_eq!(e.details["reason"], reason, "{bad}");
+    }
 }
 
 #[test]
@@ -67,6 +348,7 @@ fn artifact_ref_refuses_bad_grammar() {
         "transcript:0123456789abcdef",
         " ar:transcript:0123456789abcdef",
         "ar:transcript:0123456789abcdeg",
+        "ar:0123456789abcdef",
         "",
     ] {
         let e = ArtifactRef::parse(bad).expect_err(bad);
@@ -89,8 +371,39 @@ fn artifact_ref_refuses_bad_grammar() {
             .details["reason"],
         "grammar"
     );
-    assert!(ArtifactRef::new(ArtifactKind::Beats, "0123456789abcdef").is_ok());
-    assert!(ArtifactRef::new(ArtifactKind::Beats, "0123456789abcdeF").is_err());
+    assert!(ArtifactRef::new(BuiltinArtifactKind::Beats, "0123456789abcdef").is_ok());
+    assert!(ArtifactRef::new(BuiltinArtifactKind::Beats, "0123456789abcdeF").is_err());
+}
+
+/// The plugin-id grammar fin-core holds (`fin-plugin-api`'s `PluginId::parse` is held equal to
+/// it by a test there).
+#[test]
+fn plugin_id_grammar() {
+    for ok in ["@acme/vision", "@a1/b2", "@finisher/speech", "@dev/x-y"] {
+        assert!(plugin_id_ok(ok), "{ok}");
+    }
+    for bad in [
+        "",
+        "@",
+        "@/",
+        "@acme",
+        "@acme/",
+        "@/vision",
+        "acme/vision",
+        "@a/vision",
+        "@acme/v",
+        "@-acme/vision",
+        "@acme-/vision",
+        "@ac--me/vision",
+        "@acme/Vision",
+        "@acme/vision/x",
+        "@nul/vision",
+        "@acme/LPT9",
+        "@acme/com1",
+    ] {
+        assert!(!plugin_id_ok(bad), "{bad}");
+    }
+    assert!(RESERVED_DEVICE_NAMES.contains(&"aux"));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -156,8 +469,8 @@ fn recipe_canonical_json_is_order_free() {
     let s: Recipe = serde_json::from_str(shuffled).unwrap();
     assert_eq!(s.canonical_json(), CANONICAL);
     assert_eq!(
-        s.artifact_ref(ArtifactKind::Transcript),
-        r.artifact_ref(ArtifactKind::Transcript)
+        s.artifact_ref(BuiltinArtifactKind::Transcript),
+        r.artifact_ref(BuiltinArtifactKind::Transcript)
     );
     // The generic canonical writer sorts keys by code point, not by insertion.
     let v: Value = serde_json::from_str(r#"{"b":1,"a":{"é":1,"z":2,"A":3},"":[3,1]}"#).unwrap();
@@ -172,11 +485,11 @@ fn recipe_id_golden() {
     let r = recipe();
     r.check().expect("a valid recipe");
     let expected = &blake3::hash(CANONICAL.as_bytes()).to_hex()[..16];
-    let id = r.artifact_ref(ArtifactKind::Transcript);
+    let id = r.artifact_ref(BuiltinArtifactKind::Transcript);
     assert_eq!(id.hex16, expected);
     assert_eq!(id.to_string(), "ar:transcript:13b6fac7c01d1065");
     // The kind is in the ref, not in the hash.
-    assert_eq!(r.artifact_ref(ArtifactKind::Beats).hex16, id.hex16);
+    assert_eq!(r.artifact_ref(BuiltinArtifactKind::Beats).hex16, id.hex16);
 }
 
 #[test]
@@ -242,7 +555,7 @@ fn recipe_spec_is_portable() {
 }
 
 fn id(r: &Recipe) -> String {
-    r.artifact_ref(ArtifactKind::Transcript).hex16
+    r.artifact_ref(BuiltinArtifactKind::Transcript).hex16
 }
 
 macro_rules! moves {
@@ -718,19 +1031,21 @@ fn marks_reserved_sets_refused() {
 #[test]
 fn artifact_ref_schema_names_every_kind() {
     let schema = fin_core::json_schema_with(fin_core::analysis::register_schemas);
+    let all: Vec<&str> = BuiltinArtifactKind::ALL
+        .iter()
+        .map(|k| k.as_str())
+        .collect();
+    let builtins = format!("({})", all.join("|"));
+    let pack = "@[a-z0-9][a-z0-9-]{1,38}/[a-z0-9][a-z0-9-]{1,63}:[a-z][A-Za-z0-9]{0,63}";
+    // `ar:<built-in | @<plugin id>:<kind>>:<hex16>` (#313 Decision 2).
     let pattern = schema["$defs"]["ArtifactRef"]["pattern"].as_str().unwrap();
-    let kinds = pattern
-        .strip_prefix("^ar:(")
-        .and_then(|p| p.split_once("):"))
-        .map(|(k, rest)| {
-            assert_eq!(rest, "[0-9a-f]{16}$");
-            k.split('|').collect::<Vec<_>>()
-        })
-        .unwrap();
-    let all: Vec<&str> = ArtifactKind::ALL.iter().map(|k| k.as_str()).collect();
-    assert_eq!(kinds, all);
-    // And the enum's own schema lists the same names.
-    let names: Vec<&str> = schema["$defs"]["ArtifactKind"]["enum"]
+    assert_eq!(pattern, format!("^ar:({builtins}|{pack}):[0-9a-f]{{16}}$"));
+    // The kind's own schema: the same alternatives, a string.
+    let kind = &schema["$defs"]["ArtifactKind"];
+    assert_eq!(kind["type"], "string");
+    assert_eq!(kind["pattern"], format!("^({builtins}|{pack})$"));
+    // And the built-ins' enum lists the same names.
+    let names: Vec<&str> = schema["$defs"]["BuiltinArtifactKind"]["enum"]
         .as_array()
         .unwrap()
         .iter()
@@ -745,7 +1060,7 @@ fn artifact_ref_schema_names_every_kind() {
 fn recipe_id_of_an_unchecked_recipe_is_a_debug_assertion() {
     let mut r = recipe();
     r.spec.params = json!({"threshold": 0.5});
-    let _ = r.artifact_ref(ArtifactKind::Transcript);
+    let _ = r.artifact_ref(BuiltinArtifactKind::Transcript);
 }
 
 #[test]
@@ -764,6 +1079,15 @@ fn caption_source_serialisation_unchanged() {
         serde_json::to_string(&new).unwrap(),
         r#"{"artifact":"ar:transcript:0123456789abcdef","wordRange":[3,9]}"#
     );
+    // Any text round-trips unchanged, a pack kind's ref included (#313 Decision 5: no parse
+    // on read, no model schema step).
+    for text in [
+        r#"{"artifact":"ar:transcript:0123456789abcdef","wordRange":[3,9]}"#,
+        r#"{"artifact":"ar:@acme/vision:faces:0123456789abcdef","wordRange":[0,2]}"#,
+    ] {
+        let s: CaptionSource = serde_json::from_str(text).unwrap();
+        assert_eq!(serde_json::to_string(&s).unwrap(), text);
+    }
     // The schema keeps `artifact: string` with no pattern.
     let schema = fin_core::json_schema();
     let cs = &schema["$defs"]["CaptionSource"];

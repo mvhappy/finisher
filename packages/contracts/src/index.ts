@@ -12,6 +12,7 @@ export * from "./agent-note.ts";
 export * from "./client-context.ts";
 export * from "./agent-admin.ts";
 export * from "./agent-guide.ts";
+export * from "./workspace.ts";
 export * from "./rules.ts";
 export * from "./saved-prompts.ts";
 export * from "./hooks.ts";

@@ -561,9 +561,12 @@ fn peak_only_template_limits_without_gain() {
     assert!(l.before.true_peak.unwrap() > 0.0, "{:?}", l.before);
     assert!(l.after.true_peak.unwrap() <= -0.9, "{:?}", l.after);
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
-    // AAC-LC: vo-aacenc on Linux, AudioToolbox on macOS (6C Task 15).
+    // AAC-LC: vo-aacenc on Linux, AudioToolbox on macOS (6C Task 15), Media Foundation on
+    // Windows (#492).
     let aac = if cfg!(target_os = "macos") {
         "audiotoolbox"
+    } else if cfg!(windows) {
+        "mediafoundation"
     } else {
         "vo-aacenc"
     };

@@ -102,10 +102,23 @@ pub fn hdr_mapping() -> fin_media::jobs::ToneMapped {
     }
 }
 
-/// The environment a host would give the worker: `FIN_GPU` and `FIN_GPU_ADAPTER` when set, and
-/// the Vulkan loader's ICD variables when the test run names a driver (a software one on a host
-/// without a GPU).
+/// The environment a host would give the worker: [`host_env`], and without a `FIN_GPU_ADAPTER`
+/// of the run's own the pin `finisherd` would set from its capability probe ([`probe_pin`]), so
+/// every worker of a test draws on one GPU.
 pub fn worker_env() -> Vec<(&'static str, String)> {
+    let mut env = host_env();
+    if std::env::var_os("FIN_GPU_ADAPTER").is_none()
+        && let Some(pin) = probe_pin()
+    {
+        env.push(("FIN_GPU_ADAPTER", pin.clone()));
+    }
+    env
+}
+
+/// `FIN_GPU` and `FIN_GPU_ADAPTER` when set, and the Vulkan loader's ICD variables when the test
+/// run names a driver (a software one on a host without a GPU): what a worker has before
+/// `finisherd`'s first capability answer pins it (the probe's own job runs so).
+pub fn host_env() -> Vec<(&'static str, String)> {
     [
         "FIN_GPU",
         "FIN_GPU_ADAPTER",
@@ -116,6 +129,23 @@ pub fn worker_env() -> Vec<(&'static str, String)> {
     .into_iter()
     .filter_map(|k| std::env::var(k).ok().map(|v| (k, v)))
     .collect()
+}
+
+/// The adapter the capability probe would pin (spec 6D, "the host pins the probe's choice"), once
+/// per test process: the best of up to three enumerations, as `<backend>:<vendor>:<device>`.
+/// Without it, workers each enumerate, and on a hybrid-GPU host under load one may lose the
+/// discrete GPU and draw on the integrated one, with different pixels (#494). None for
+/// `FIN_GPU=software` (pins are ignored there), a CPU adapter (never pinned) or no GPU.
+pub fn probe_pin() -> Option<&'static String> {
+    static PIN: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    PIN.get_or_init(|| {
+        if std::env::var("FIN_GPU").as_deref() == Ok("software") {
+            return None;
+        }
+        let a = Gpu::from_env(true).ok()?.info();
+        (!a.software).then(|| format!("{}:{:x}:{:x}", a.backend, a.vendor, a.device))
+    })
+    .as_ref()
 }
 
 /// An MP4 with one H.264 sample entry and one sample (no decoder in 6A reads it).
@@ -412,15 +442,32 @@ impl SourceProvider for Decoded {
     }
 }
 
-/// The RGBA pixels of a PNG.
-pub fn read_png(path: &Path) -> (Size, Vec<u8>) {
+/// The colour type and the pixels of an 8-bit PNG, RGB expanded to RGBA (alpha 255).
+pub fn read_png_typed(path: &Path) -> (png::ColorType, Size, Vec<u8>) {
     let d = png::Decoder::new(std::io::BufReader::new(File::open(path).unwrap()));
     let mut r = d.read_info().unwrap();
     let mut buf = vec![0; r.output_buffer_size().unwrap()];
     let info = r.next_frame(&mut buf).unwrap();
-    assert_eq!(info.color_type, png::ColorType::Rgba);
+    assert_eq!(info.bit_depth, png::BitDepth::Eight);
     buf.truncate(info.buffer_size());
-    (Size::new(info.width, info.height), buf)
+    let rgba = match info.color_type {
+        // The worker writes a fully opaque frame as RGB (#362).
+        png::ColorType::Rgb => buf
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect(),
+        png::ColorType::Rgba => buf,
+        other => panic!("{}: colour type {other:?}", path.display()),
+    };
+    (info.color_type, Size::new(info.width, info.height), rgba)
+}
+
+/// The RGBA pixels of a PNG (an RGB one expanded, alpha 255).
+pub fn read_png(path: &Path) -> (Size, Vec<u8>) {
+    let (_, size, rgba) = read_png_typed(path);
+    (size, rgba)
 }
 
 /// Writes `params` as `in/params.json` (what `--replay` reads by default).

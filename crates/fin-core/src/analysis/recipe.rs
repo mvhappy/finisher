@@ -23,7 +23,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 
-use super::artifact::{ArtifactKind, ArtifactRef};
+use super::artifact::ArtifactRef;
+use super::kind::ArtifactKind;
 use crate::error::CoreError;
 
 /// The runtime's provider class: part of the recipe, since GPU results differ (pl §8.1).
@@ -233,10 +234,10 @@ impl Recipe {
 
     /// The artifact this recipe makes: `ar:<kind>:<first 16 hex digits of BLAKE3>`. The kind is
     /// not hashed (one recipe makes one kind). [`Recipe::check`] first.
-    pub fn artifact_ref(&self, kind: ArtifactKind) -> ArtifactRef {
+    pub fn artifact_ref(&self, kind: impl Into<ArtifactKind>) -> ArtifactRef {
         let hex = blake3::hash(self.canonical_json().as_bytes()).to_hex();
         ArtifactRef {
-            kind,
+            kind: kind.into(),
             hex16: hex[..16].to_string(),
         }
     }

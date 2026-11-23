@@ -19,7 +19,8 @@
 //   9S): `off` where it would bypass Finisher's design (each gets `--disable`, which outranks the
 //   user's `config.toml`), `default` where the user's configuration or Codex decides, `role` for
 //   Codex's shell and its snapshot (on for a role that runs commands, AM-9), `reviewer` for the
-//   guardian (on in auto mode, AM-10). A row a re-pin adds and the table lacks fails the launch:
+//   guardian (on in auto mode, AM-10); `write_stdin_approval` is forced on (`-c`) for a command
+//   role in manual mode (`forcedFeatures`, Gitea #480). A row a re-pin adds and the table lacks fails the launch:
 //   a new feature is decided at the re-pin.
 // - **The role prompt goes over the protocol** (`developerInstructions`), never argv or a file in
 //   the workspace (spec §4.6). Budget facts go in each turn's first input item (§4.1), not here.
@@ -72,6 +73,8 @@ export interface CodexLaunch {
   readonly startParams: Closed<ThreadStartParams>;
   /** The `--disable` features, in `features.txt` order: the probe reads each back (Task 8). */
   readonly disabledFeatures: string[];
+  /** The `-c features.F=true` features (`forcedFeatures`): the probe reads each back on, from Finisher's flags. */
+  readonly enabledFeatures: string[];
   readonly tools: CodexTools;
   /**
    * A session's app server runs on the user's own Codex home (plan 7D Task 19, spec §8.6.1): its
@@ -268,6 +271,20 @@ export function disabledFeatures(text: string, c: FeatureContext): string[] {
 
 const VENDOR = new URL("../../../../../vendor/codex/", import.meta.url);
 
+/**
+ * The `role` rows Finisher turns on itself for `c` (`-c features.F=true`, a `sessionFlags` value
+ * above the user's `config.toml`), Gitea #480. `write_stdin_approval` for a command role in manual
+ * mode: there the backstop (`backstop.ts`) kills a stdin write no `writeStdin` callback allowed as
+ * `unapproved`, so a user's `[features] write_stdin_approval = false` (Codex then writes unasked)
+ * would make the first interactive write a stray kill. Auto mode keeps the user's or Codex's
+ * value, as the plain CLI: there a write no callback named is the guardian's and the sandbox's and
+ * is not judged `unapproved`; one whose callback Finisher denied or still holds stays `notAllowed`
+ * in either mode (`backstop.ts`), so forcing the ask would change only who is asked.
+ */
+export function forcedFeatures(c: FeatureContext): string[] {
+  return c.commands && c.mode === "manual" ? ["write_stdin_approval"] : [];
+}
+
 /** `vendor/codex/pin.json`'s version. */
 export function codexPinFacts(): CodexPinFacts {
   const pin = JSON.parse(readFileSync(new URL("pin.json", VENDOR), "utf8")) as { version: string };
@@ -331,6 +348,30 @@ export function threadPolicy(mode: CodexMode, probe: Pick<CodexProbe, "codexSand
   const fallback = os !== "win32" && (probe.codexSandbox === "unavailable" || probe.codexSandbox === "blocksFin");
   if (fallback) return { sandbox: "danger-full-access", approvalPolicy: "untrusted", approvalsReviewer };
   return mode === "auto" ? { sandbox: "workspace-write", approvalPolicy: "on-request", approvalsReviewer } : { sandbox: "read-only", approvalPolicy: "untrusted", approvalsReviewer };
+}
+
+/** Codex's keys that keep `/tmp` and `$TMPDIR` out of `workspace-write`'s writable roots. */
+export const EXCLUDE_SLASH_TMP = "sandbox_workspace_write.exclude_slash_tmp=true";
+export const EXCLUDE_TMPDIR = "sandbox_workspace_write.exclude_tmpdir_env_var=true";
+
+/**
+ * Gitea #294 (Task 9S's re-check of review B1, #292): Codex's `workspace-write` keeps `/tmp` and
+ * the app server's `$TMPDIR` writable, so where `fin`'s socket lies under either an unreviewed
+ * command could replace it and impersonate the server. There the launch sets Codex's own
+ * exclusion for that folder (and the thread's answer must show it, `checkThread`); elsewhere,
+ * Codex's default stands (as the plain CLI). Only for a socket (`tcp:` and Windows' pipe are no
+ * files there) under `workspace-write` (manual mode's `read-only` and AM-8's fallback write
+ * nothing more or are unsandboxed anyway).
+ */
+export function tmpExclusions(sandbox: unknown, env: Readonly<Record<string, string>>, os: NodeJS.Platform): string[] {
+  const server = env.FIN_SERVER;
+  if (sandbox !== "workspace-write" || os === "win32" || server === undefined || finServerKindOf(server, os) !== "socket") return [];
+  const under = (dir: string | undefined): boolean => {
+    if (dir === undefined || !posix.isAbsolute(dir)) return false;
+    const rel = posix.relative(posix.normalize(dir), posix.normalize(server));
+    return rel !== "" && rel.split("/")[0] !== ".." && !posix.isAbsolute(rel);
+  };
+  return [...(under("/tmp") || under("/private/tmp") ? [EXCLUDE_SLASH_TMP] : []), ...(under(env.TMPDIR) ? [EXCLUDE_TMPDIR] : [])];
 }
 
 /** The kind of a session's `FIN_SERVER` (`sandbox-input.ts` `launcherServer`): what its probe must have reached. */
@@ -400,6 +441,7 @@ export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os
   assertSpawnEnv(env, s, os);
   assertSessionEnv({ ...spec.env, ...env }, s, { extra: harnessExtra("codex"), platform: os, ...(o.host === true ? { host: true } : {}) });
   const disabled = disabledFeatures(o.features ?? pinnedFeatures(pinned), { commands: tools.commands, mode: o.mode });
+  const enabled = forcedFeatures({ commands: tools.commands, mode: o.mode });
   const config = [
     ...FIXED_CONFIG,
     `web_search="${tools.webSearch ? "live" : "disabled"}"`,
@@ -409,6 +451,8 @@ export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os
     // user's shell rc exports on top (Q5(b), owner, 2026-11-18; AM-15).
     `shell_environment_policy.set=${tomlTable(spec.env)}`,
     SUBAGENTS_OFF,
+    ...enabled.map((f) => `features.${f}=true`),
+    ...(o.host === true ? [] : tmpExclusions(thread.sandbox, spec.env, os)),
   ];
   // TODO(owner O6): the pinned Codex on a home the user's own (maybe newer) Codex also uses.
   const argv = [o.binary ?? codexBinary(), ...appServerArgs(config, disabled, o.host === true)];
@@ -421,7 +465,7 @@ export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os
     serviceName: "finisher",
     config: {},
   };
-  return { argv, mode: o.mode, codexSandbox: probe.codexSandbox, env, startParams, disabledFeatures: disabled, tools, cliHome: o.host !== true };
+  return { argv, mode: o.mode, codexSandbox: probe.codexSandbox, env, startParams, disabledFeatures: disabled, enabledFeatures: enabled, tools, cliHome: o.host !== true };
 }
 
 /**

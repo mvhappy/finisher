@@ -168,7 +168,7 @@ fn every_consumed_kind_and_served_method_has_one_id() {
 
 #[test]
 fn the_host_announces_the_built_rows() {
-    // Six kinds, two fields, nine methods and the model bump 1.5 was taken for (7G Task 9).
+    // Six kinds, four fields, nine methods and the model bump 1.5 was taken for (7G Task 9).
     assert_eq!(
         host_features(),
         ids(&[
@@ -180,6 +180,8 @@ fn the_host_announces_the_built_rows() {
             "kind:analyzers",
             "field:hooks[].onTimeout",
             "field:formatTemplates[].video.encoder",
+            "field:analyzers[].artifact.qualified",
+            "field:analyzers[].artifactSchema",
             "call:project.snapshot",
             "call:project.view",
             "call:net.fetch",
@@ -233,11 +235,16 @@ fn requiring_an_unserved_method_is_host_api() {
 #[test]
 fn host_features_equal_the_legacy_baseline() {
     // The kinds and fields this host has are those of the legacy 1.6 baseline: nothing was added
-    // or dropped by giving them ids. The legacy table has no call or model rows.
+    // or dropped by giving them ids. The legacy table has no call or model rows. Features added
+    // after the freeze have no legacy row (#313's qualified artifact kinds).
     let host = host_features();
+    let post_freeze = ids(&[
+        "field:analyzers[].artifact.qualified",
+        "field:analyzers[].artifactSchema",
+    ]);
     let kinds_and_fields: BTreeSet<FeatureId> = host
         .iter()
-        .filter(|f| matches!(f.area(), "kind" | "field"))
+        .filter(|f| matches!(f.area(), "kind" | "field") && !post_freeze.contains(*f))
         .cloned()
         .collect();
     assert_eq!(
@@ -488,6 +495,49 @@ fn a_range_outside_the_host_is_host_api_with_and_without_missing() {
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert_eq!(errs[0].details["range"], json!("^2.0"));
     assert_eq!(errs[0].details["missing"], json!(["call:media.frames"]));
+}
+
+#[test]
+fn incompatible_is_the_validators_host_api_error() {
+    // #428: registry search marks a listing with what `incompatible` says, the function the
+    // validator's `PLUGIN_HOST_API` is made from: the same details and message.
+    let host = fin_plugin_api::host_api();
+    let features = host_features();
+    let cases: [(&str, Option<&[&str]>); 5] = [
+        ("^1.0", Some(&["kind:commands"])),
+        ("^2.0", Some(&["kind:commands"])),
+        ("^1.0", Some(&["kind:commands", "call:media.frames"])),
+        ("^2.0", Some(&["kind:commands", "call:media.frames"])),
+        ("^2.0", None),
+    ];
+    for (range, requires) in cases {
+        let mut v = set(commands(), "/hostApi", json!(range));
+        if let Some(list) = requires {
+            v = requiring(v, list);
+        }
+        let want = check_with(&v, &files(), &ctx(SourceClass::Registry))
+            .err()
+            .and_then(|errs| errs.into_iter().find(|e| e.code == "PLUGIN_HOST_API"));
+        let req: Option<Vec<FeatureId>> = requires.map(|l| l.iter().map(|s| id(s)).collect());
+        let got = fin_plugin_api::incompatible(
+            &semver::VersionReq::parse(range).unwrap(),
+            req.as_deref(),
+            &host,
+            &features,
+        );
+        match (want, got) {
+            (None, None) => {}
+            (Some(e), Some(i)) => {
+                assert_eq!(
+                    serde_json::to_value(&i).unwrap(),
+                    Value::Object(e.details.clone()),
+                    "{range} {requires:?}"
+                );
+                assert_eq!(i.message(), e.message, "{range} {requires:?}");
+            }
+            (want, got) => panic!("{range} {requires:?}: validator {want:?}, shared {got:?}"),
+        }
+    }
 }
 
 #[test]

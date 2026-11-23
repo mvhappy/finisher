@@ -2,7 +2,7 @@
 
 mod support;
 
-use fin_core::analysis::ArtifactKind;
+use fin_core::analysis::BuiltinArtifactKind;
 use fin_plugin_api::features::legacy_features;
 use fin_plugin_api::manifest::{AnalyzerInputs, MediaKind};
 use fin_plugin_api::{ContributionKind, Invalid, Manifest, SourceClass, ValidateCtx, consumable};
@@ -34,7 +34,7 @@ fn analyzer_contribution_parses_the_speech_manifest() {
     let a = &m.contributes.analyzers[0];
     assert_eq!(a.id, "speech");
     assert_eq!(a.version, "0.1.0+s1");
-    assert_eq!(a.artifact, ArtifactKind::Transcript);
+    assert_eq!(a.artifact, BuiltinArtifactKind::Transcript);
     assert_eq!(a.kv, 1);
     assert_eq!(
         a.inputs,

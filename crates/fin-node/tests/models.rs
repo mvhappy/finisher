@@ -10,6 +10,8 @@
 
 #[path = "../src/models/fetch.rs"]
 mod fetch;
+#[path = "../src/models/settle.rs"]
+mod settle;
 #[path = "../src/models/store.rs"]
 mod store;
 #[path = "../../fin-fetch/tests/support/mod.rs"]
@@ -400,6 +402,9 @@ fn replacement_by_rename_detected() {
         .unwrap()
         .set_modified(mtime)
         .unwrap();
+    // Windows renames over no read-only file: the replacer clears the bit first (#499).
+    #[cfg(windows)]
+    store::set_writable(&file, true).unwrap();
     fs::rename(&swap, &file).unwrap();
     store::set_writable(&dir, false).unwrap();
     assert_ne!(
@@ -436,7 +441,7 @@ fn no_grant_writes_model_dir() {
     // The plugin profile built over them writes nothing under the store.
     let tmp = fx._tmp.path();
     let input = fin_sandbox::PluginInput {
-        store_dir: tmp.join("plugins/store/p"),
+        store_dir: tmp.join("plugins").join("store").join("p"),
         runtime: Vec::new(),
         system: Vec::new(),
         onnx_runtime: None,
@@ -744,4 +749,229 @@ fn unknown_manifest_source_refused() {
         matches!(fetch::origins_for(&spec), Origins::Listed(h) if h.is_empty()),
         "an unknown source admits no origin"
     );
+}
+
+/// #338: a same-size in-place rewrite right after the identity was recorded (in the same
+/// change-time tick, before the fix) is hashed and caught, by `verify` and by `after_job`.
+#[test]
+fn a_rewrite_in_the_recording_tick_is_caught() {
+    let fx = Fx::new();
+    let body = bytes(23, 30_000);
+    let spec = fx.model("r", &[("m.onnx", body.clone())], plain);
+    ready(&fx.fetcher.fetch(spec.clone()).wait());
+    let file = fx.root.join(&spec.sha256).join("m.onnx");
+    let flip = |on: bool| {
+        writable(&file, || {
+            let mut b = body.clone();
+            if on {
+                b[7] ^= 1;
+            }
+            fs::write(&file, b).unwrap();
+        })
+    };
+    for i in 0..50 {
+        let recorded = fx.store.verify(&spec, None).unwrap().identities;
+        flip(true);
+        let e = fx.store.verify(&spec, Some(&recorded)).unwrap_err();
+        assert_eq!(e.code, "MODEL_HASH_MISMATCH", "run {i}: {e:?}");
+        flip(false);
+        let recorded = fx.store.verify(&spec, None).unwrap().identities;
+        flip(true);
+        let e = fx.store.after_job(&spec, &recorded).unwrap_err();
+        assert_eq!(e.code, "ANALYSIS_FAILED", "run {i}: {e:?}");
+        flip(false);
+    }
+    // The probe never outlives a check.
+    let probes = |root: &Path| {
+        fs::read_dir(root)
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with(settle::PROBE_PREFIX)
+            })
+            .count()
+    };
+    assert_eq!(probes(&fx.root), 0);
+    // A leftover (a crash mid-wait) is swept at start.
+    fs::write(fx.root.join(format!("{}9-9", settle::PROBE_PREFIX)), b"x").unwrap();
+    fx.store.sweep(&[]);
+    assert_eq!(probes(&fx.root), 0);
+}
+
+/// A clock that moves only when slept on (#338): mono from 0, wall from `wall`.
+struct FakeClock {
+    mono: Duration,
+    wall: i64,
+}
+
+impl settle::Clock for FakeClock {
+    fn mono(&mut self) -> Duration {
+        self.mono
+    }
+    fn wall_ns(&mut self) -> i64 {
+        self.wall
+    }
+    fn sleep(&mut self, d: Duration) {
+        self.mono += d;
+        self.wall += d.as_nanos() as i64;
+    }
+}
+
+const SEC: i64 = 1_000_000_000;
+
+/// #338: `settle` ends when the filesystem stamps a newer change time, however many polls that
+/// takes (independent of the filesystem's granularity).
+#[test]
+fn settle_waits_for_a_newer_stamp() {
+    let mut clock = FakeClock {
+        mono: Duration::ZERO,
+        wall: 100 * SEC,
+    };
+    let mut polls = 0;
+    let mut stamp = || {
+        polls += 1;
+        Some(if polls <= 4 { 100 * SEC } else { 100 * SEC + 1 })
+    };
+    assert!(settle::settle_with(
+        100 * SEC,
+        100 * SEC,
+        Duration::from_secs(3),
+        &mut stamp,
+        &mut clock
+    ));
+    assert_eq!(polls, 5, "the same tick four times, then a newer one");
+    assert_eq!(clock.mono, Duration::from_millis(4));
+}
+
+/// #338: what ends the wait when the stamp never passes the file's, or there is none.
+#[test]
+fn settle_falls_back_to_the_wall_clock_within_its_deadline() {
+    let deadline = Duration::from_secs(3);
+    // A change time in the future (a clock step): polled until the deadline, then given up.
+    let mut clock = FakeClock {
+        mono: Duration::ZERO,
+        wall: 100 * SEC,
+    };
+    let mut polls = 0;
+    let future = 160 * SEC;
+    let mut same = || {
+        polls += 1;
+        Some(future)
+    };
+    assert!(!settle::settle_with(
+        future, future, deadline, &mut same, &mut clock
+    ));
+    assert!(polls > 2_000, "polled every ms until the deadline: {polls}");
+    assert_eq!(clock.mono, deadline);
+    // No stamp, the wall clock past the file's times (an old file, or a wall clock ahead of the
+    // filesystem's): still the 2 s margin, on the monotonic clock (#338 review).
+    let mut clock = FakeClock {
+        mono: Duration::ZERO,
+        wall: 103 * SEC,
+    };
+    assert!(!settle::settle_with(
+        100 * SEC,
+        100 * SEC,
+        deadline,
+        &mut || None,
+        &mut clock
+    ));
+    assert_eq!(clock.mono, Duration::from_secs(2));
+    // An exhausted deadline (an earlier file used it) asks no stamp and does not wait.
+    let mut clock = FakeClock {
+        mono: deadline,
+        wall: 100 * SEC,
+    };
+    let mut asked = false;
+    let mut ask = || {
+        asked = true;
+        Some(1)
+    };
+    assert!(!settle::settle_with(
+        100 * SEC,
+        100 * SEC,
+        deadline,
+        &mut ask,
+        &mut clock
+    ));
+    assert!(!asked);
+    assert_eq!(clock.mono, deadline);
+    // No stamp, a fresh file: until its times plus the 2 s margin.
+    let mut clock = FakeClock {
+        mono: Duration::ZERO,
+        wall: 100 * SEC,
+    };
+    assert!(!settle::settle_with(
+        100 * SEC,
+        99 * SEC,
+        deadline,
+        &mut || None,
+        &mut clock
+    ));
+    assert_eq!(clock.wall, 102 * SEC);
+    // ... bounded by the deadline.
+    let mut clock = FakeClock {
+        mono: Duration::ZERO,
+        wall: 100 * SEC,
+    };
+    // Not a multiple of the 1 ms or 5 ms sleeps: each sleep is clamped to what is left.
+    let short = Duration::from_millis(83) + Duration::from_micros(300);
+    assert!(!settle::settle_with(
+        100 * SEC,
+        100 * SEC,
+        short,
+        &mut || None,
+        &mut clock
+    ));
+    assert_eq!(clock.mono, short);
+    // A missing change time (0) asks no stamp and goes to the fallback (mtime).
+    let mut clock = FakeClock {
+        mono: Duration::ZERO,
+        wall: 100 * SEC,
+    };
+    let mut asked = false;
+    assert!(!settle::settle_with(
+        0,
+        100 * SEC,
+        deadline,
+        &mut || {
+            asked = true;
+            Some(1)
+        },
+        &mut clock
+    ));
+    assert!(!asked);
+    assert_eq!(clock.wall, 102 * SEC);
+    // The real probe leaves nothing behind.
+    let tmp = tempfile::tempdir().unwrap();
+    use settle::Clock as _;
+    let by = settle::RealClock.mono() + Duration::from_secs(1);
+    assert!(settle::settle(tmp.path(), 1, 1, by));
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
+}
+
+/// #338 review: on the store's own path, a file whose identity is not the recorded one is settled
+/// on its change time before it is hashed; a matching one is neither settled nor hashed.
+#[test]
+fn verify_settles_an_unmatched_file_before_its_hash() {
+    static CALLS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    fn settled(_: &Path, ctime_ns: i64, _: i64, _: Duration) -> bool {
+        CALLS.lock().unwrap().push(format!("settle {ctime_ns}"));
+        true
+    }
+    let fx = Fx::new();
+    let spec = fx.model("s", &[("m.onnx", bytes(31, 20_000))], plain);
+    ready(&fx.fetcher.fetch(spec.clone()).wait());
+    let file = fx.root.join(&spec.sha256).join("m.onnx");
+    let ctime = store::identity("m.onnx", &file).unwrap().ctime_ns;
+    let s = store::Store::open(&fx.root).unwrap().with_settle(settled);
+    let mut hashed = |_: &Path| CALLS.lock().unwrap().push("hash".into());
+    let v = s.verify_with(&spec, None, &mut hashed).unwrap();
+    let calls = std::mem::take(&mut *CALLS.lock().unwrap());
+    assert_eq!(calls, [format!("settle {ctime}"), "hash".into()]);
+    s.verify_with(&spec, Some(&v.identities), &mut hashed)
+        .unwrap();
+    assert_eq!(*CALLS.lock().unwrap(), Vec::<String>::new());
 }

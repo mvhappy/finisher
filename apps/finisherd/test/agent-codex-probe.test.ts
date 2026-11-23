@@ -624,6 +624,44 @@ describe("config/read", () => {
     }
   });
 
+  withFake("forced_feature_read_back (manual)", async () => {
+    // Gitea #480: a manual command role forces `write_stdin_approval` on with `-c`; the check reads
+    // it back on and from Finisher's flags, over a user's `config.toml` that turns it off.
+    const { binary } = install();
+    const plantOff = (box: SessionSandbox) => writeFileSync(join(homeOf(box), "config.toml"), "[features]\nwrite_stdin_approval = false\n");
+    const { facts, plan } = await factsOf(binary, undefined, plantOff, "manual");
+    expect(plan.enabledFeatures).toEqual(["write_stdin_approval"]);
+    expect(checkConfig(facts.config, plan)).toBeNull();
+    type Raw = { config: { features: Record<string, unknown> }; origins: Record<string, { name: { type: string; file?: string }; version?: string }> };
+    expect((facts.config as Raw).config.features.write_stdin_approval).toBe(true);
+    expect((facts.config as Raw).origins["features.write_stdin_approval"]?.name.type).toBe("sessionFlags");
+    // The same planted file without the `-c` (review #480 O3): off, from the user's file, so the
+    // case above is the flag winning, not a fake that ignores the file.
+    const bare = await factsOf(binary, (l) => without(l, { config: "features.write_stdin_approval=" }), plantOff, "manual");
+    expect((bare.facts.config as Raw).config.features.write_stdin_approval).toBe(false);
+    expect((bare.facts.config as Raw).origins["features.write_stdin_approval"]?.name.type).toBe("user");
+    const off = clone(facts.config) as Raw;
+    off.config.features.write_stdin_approval = false;
+    expect(verdictOf(checkConfig(off, plan))).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: "feature:write_stdin_approval" });
+    const notOurs = clone(facts.config) as Raw;
+    notOurs.origins["features.write_stdin_approval"] = { name: { type: "user", file: join(facts.codexHome as string, "config.toml") }, version: "x" };
+    expect(verdictOf(checkConfig(notOurs, plan))).toMatchObject({ missing: "isolation", item: "feature:write_stdin_approval" });
+    const gone = clone(facts.config) as Raw;
+    delete gone.config.features.write_stdin_approval;
+    expect(verdictOf(checkConfig(gone, plan))).toMatchObject({ missing: "isolation", item: "feature:write_stdin_approval" });
+    // The instance really started without the `-c`: on by Codex's default, not by Finisher's flags.
+    const got = await withBox(sandboxDeps(), async (box) => {
+      const p = probeLaunch(box, OS, "manual", binary);
+      const i = await spawnInstance(box, without(p, { config: "features.write_stdin_approval=" }));
+      try {
+        return await failure(probeInstance(i.rpc, p, i.codexHome));
+      } finally {
+        i.child.kill("SIGKILL");
+      }
+    });
+    expect(got).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: "feature:write_stdin_approval" });
+  });
+
   withFake("user_config_applies", async () => {
     // The user's own `config.toml` (settings, a forced login method, a feature Finisher leaves to
     // them on, one Finisher turns off on), `AGENTS.md`, skills and hooks: the instance passes,
@@ -1029,6 +1067,11 @@ describe("review fixes", () => {
       // Decision 4 as amended: five keys besides the table (`--strict-config` is the probe's own).
       expect(keys).toEqual(["check_for_update_on_startup", "project_doc_max_bytes", "web_search", "shell_environment_policy.inherit", "agents.enabled"]);
       expect(new Set(expectedConfig(plan).map(([k]) => k))).toEqual(new Set(keys));
+      // Manual mode adds each forced feature (#480), which the check reads as `enabledFeatures`.
+      const m = probeLaunch(box, OS, "manual", binary);
+      const mkeys = m.argv.flatMap((a, i) => (m.argv[i - 1] === "-c" ? [a.slice(0, a.indexOf("="))] : [])).filter((k) => k !== "shell_environment_policy.set");
+      expect(mkeys).toEqual([...keys, ...m.enabledFeatures.map((f) => `features.${f}`)]);
+      expect(m.enabledFeatures).toEqual(["write_stdin_approval"]);
     });
   });
 
@@ -1108,10 +1151,11 @@ describe("the pinned binary", () => {
       // Unsigned: a throwaway host home, no auth.json, the parent environment PATH and LANG only.
       expect(existsSync(REAL), `the pinned binary at ${REAL} (pnpm codex:pin)`).toBe(true);
       // Both modes, with this host's FIN_SERVER kind (the test host runs `direct`: a socket).
-      // The host fact (review S3): Codex finds bubblewrap on the app server's PATH (`/usr/bin:/bin`
-      // here) or beside its binary, where Finisher never ships it; with none the proof is
-      // `unavailable`. With one, `ok` only when the run itself printed a refused outside write.
-      const bwrap = ["/usr/bin/bwrap", "/bin/bwrap"].some((p) => existsSync(p));
+      // The host fact (review S3): Codex finds bubblewrap on the app server's PATH (the parent's,
+      // which the host sandbox passes on) or beside its binary, where Finisher never ships it;
+      // with none the proof is `unavailable`. With one, `ok` only when the run itself printed a
+      // refused outside write. Gitea #294: looked up along that PATH, not at two fixed places.
+      const bwrap = (parent.PATH ?? "").split(":").some((d) => d !== "" && existsSync(join(d, "bwrap")));
       for (const mode of ["auto", "manual"] as const) {
         const r = await run(probeCodex({ sandbox: sandboxDeps(), binary: REAL, timeoutMs: 60_000, mode }));
         expect(r.version).toBe(PIN);

@@ -3,8 +3,10 @@
 //! transaction — or, for `--dry-run` and the offline hook, applied locally with `MemIds`.
 
 pub mod agent;
+pub mod apply;
 pub mod approval;
 pub mod asset;
+pub mod asset_update;
 pub mod bin;
 pub mod bounded;
 pub mod branch;
@@ -272,6 +274,7 @@ fn whoami_refused(e: CoreError) -> CoreError {
 #[derive(Debug, Clone)]
 pub enum Write {
     AssetAdd(asset::AddArgs),
+    AssetUpdate(asset_update::UpdateArgs),
     ClipInsert(clip::InsertArgs),
     ClipTrim(clip::TrimArgs),
     ClipDelete(clip::DeleteArgs),
@@ -289,6 +292,7 @@ impl Write {
         use fonts::{FontEdit, FontsCmd};
         Ok(match cmd {
             C::Asset(AssetCmd::Add(a)) => Write::AssetAdd(a),
+            C::Asset(AssetCmd::Update(a)) => Write::AssetUpdate(a),
             C::Clip(clip::ClipCmd::Insert(a)) => Write::ClipInsert(a),
             C::Clip(clip::ClipCmd::Trim(a)) => Write::ClipTrim(a),
             C::Clip(clip::ClipCmd::Delete(a)) => Write::ClipDelete(a),
@@ -407,15 +411,8 @@ pub fn args_hash(inputs: &[Value]) -> String {
 /// other words (`../media/a.mov` inside `media/`) the same one.
 pub(crate) fn input(step: &Write) -> Value {
     let (cmd, args) = match step {
-        Write::AssetAdd(a) => {
-            let path = crate::paths::resolve_str(&a.path);
-            let path = std::fs::canonicalize(&path).unwrap_or(path);
-            let mut args = json!({ "path": path.display().to_string() });
-            if a.matte {
-                args["matte"] = json!(true);
-            }
-            ("asset.add", args)
-        }
+        Write::AssetAdd(a) => ("asset.add", asset::add_input(a)),
+        Write::AssetUpdate(a) => ("asset.update", asset_update::input(a)),
         Write::ClipInsert(a) => ("clip.insert", json!(a)),
         Write::ClipTrim(a) => ("clip.trim", json!(a)),
         Write::ClipDelete(a) => ("clip.delete", json!(a)),
@@ -451,6 +448,7 @@ pub fn plan(b: &mut Builder<'_>, step: &Write, n: Option<usize>) -> Result<Value
     let held = b.holds_error();
     let resolved = match step {
         Write::AssetAdd(a) => asset::plan_add(b, a, &builder::suffixed("$asset", &suffix)),
+        Write::AssetUpdate(a) => asset_update::plan(b, a),
         Write::ClipInsert(a) => clip::plan_insert(b, a, &suffix),
         Write::ClipTrim(a) => clip::plan_trim(b, a),
         Write::ClipDelete(a) => clip::plan_delete(b, a),

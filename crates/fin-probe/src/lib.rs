@@ -26,6 +26,7 @@ pub mod lottie;
 mod lut;
 mod ogg_opus;
 mod open;
+pub mod place;
 pub mod read;
 pub mod svg;
 mod table;

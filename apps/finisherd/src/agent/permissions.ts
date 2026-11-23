@@ -91,7 +91,7 @@ import { finError } from "../errors.ts";
 import { canonicalJson } from "./approvals.ts";
 import { type CliHomeRule, ruleFor } from "./cli-home-rule.ts";
 import { envOf, type PathEnv } from "./cli-kernel.ts";
-import { cliHomeVerdict, insideAsOpened } from "./cli-paths.ts";
+import { cliHomeVerdict, insideAsOpened, patchPaths } from "./cli-paths.ts";
 import { inventory } from "./cli-inventory.ts";
 import { overlapOf } from "./cli-overlap.ts";
 import { globMatch } from "./glob.ts";
@@ -114,8 +114,8 @@ export function shellToolsOf(harness: Harness): ReadonlySet<string> {
 }
 const CLI_SHELL_TOOLS: Partial<Record<Harness, ReadonlySet<string>>> = { claudeCode: new Set(["Bash"]), codex: new Set(["shell"]) };
 const NO_TOOLS: ReadonlySet<string> = new Set();
-/** The CLI file tools the `cliHome` rule governs (module docs; Codex's `apply_patch` joins in 7E Task 11). */
-export const CLI_HOME_TOOLS: ReadonlySet<string> = new Set(["Read", "Glob", "Grep", "LS", "Edit", "Write", "MultiEdit", "NotebookEdit", "WebFetch"]);
+/** The CLI file tools the `cliHome` rule governs (module docs), Codex's `apply_patch` among them (#479, 7E Task 11). */
+export const CLI_HOME_TOOLS: ReadonlySet<string> = new Set(["Read", "Glob", "Grep", "LS", "Edit", "Write", "MultiEdit", "NotebookEdit", "WebFetch", "apply_patch"]);
 /** The managed rule a CLI file tool in the CLI's home is denied under (module docs). */
 export const CLI_HOME_RULE = "cliHome";
 
@@ -292,8 +292,9 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       // asked only where Finisher's shell is unconfined too.
       if ((s.mode === "plan" || unconfined) && WRITE_TOOLS.has(req.tool)) {
         const dir = d.dirOf(s.projectId);
-        const written = PATH_FIELDS.map((k) => field(req.input, k)).find((v) => v !== undefined && v !== null && v !== "");
-        const inside = dir !== undefined && written !== undefined && insideAsOpened(join(dir, "workspace", s.id), written, req.cliHome?.home, unconfined, d.platform);
+        // Codex's `apply_patch` writes every path of its `changes` (each `path`, each `move_path`).
+        const written = req.tool === "apply_patch" ? patchPaths(req.input) : [PATH_FIELDS.map((k) => field(req.input, k)).find((v) => v !== undefined && v !== null && v !== "")];
+        const inside = dir !== undefined && written !== null && written.every((w) => w !== undefined && w !== null && w !== "" && insideAsOpened(join(dir, "workspace", s.id), w, req.cliHome?.home, unconfined, d.platform));
         if (!inside) return { decision: "deny", reason: s.mode === "plan" ? "mode" : "unconfined", command } satisfies Explained;
       }
       // A CLI's own shell is its child: under "cli" it is unconfined too (AM-7), and nothing lifts

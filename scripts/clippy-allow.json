@@ -226,5 +226,9 @@
   {
     "path": "crates/fin-workers/src/media/render_verify_test.rs",
     "reason": "Unit tests write an export into a temporary job directory, read it back and overwrite it by path; never a library path."
+  },
+  {
+    "path": "crates/fin-node/src/asset_place.rs",
+    "reason": "Sets the read-only bit on, and removes, the server's own staging file under the project's .finisher/tmp/place/ and the placed copy under assets/ (plan 7G Task 10), never a library path."
   }
 ]

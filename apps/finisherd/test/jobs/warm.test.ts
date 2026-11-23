@@ -295,7 +295,9 @@ describe("pool", () => {
       jobHost: factory,
       testKinds: {
         families: { test: { memory: { interactive: { fixedMiB: 300 }, batch: { fixedMiB: 100 } } } },
-        overrides: { "test.helper": { warm: true, defaultPriority: "interactive", memory: { fixedMiB: 50 } } },
+        // 150 MiB, not less: a Windows job object limits commit, and the helper's own start needs
+        // more than 50 MiB there (#445); production limits start at 512 MiB.
+        overrides: { "test.helper": { warm: true, defaultPriority: "interactive", memory: { fixedMiB: 150 } } },
       },
     });
     const v = await t.runJob("test.helper", {});
@@ -305,7 +307,7 @@ describe("pool", () => {
     const limit = (group: number | undefined) => rec.groups.find((g) => g.group === group)?.spec.memoryBytes;
     // The worker's group takes the family's interactive rule; the job's helper group the kind's.
     expect(limit(worker?.group)).toBe(300 * MiB);
-    expect(limit(helper?.group)).toBe(50 * MiB);
+    expect(limit(helper?.group)).toBe(150 * MiB);
     const start = rec.sent.find((s) => s.msg.t === "start")?.msg;
     expect(start?.t === "start" ? start.limits.memoryBytes : undefined).toBe(300 * MiB);
   });

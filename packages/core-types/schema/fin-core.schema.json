@@ -1078,6 +1078,9 @@
           ],
           "description": "The kind of artifact it makes (one per job in 8C)."
         },
+        "artifactSchema": {
+          "$ref": "#/$defs/SchemaSubset"
+        },
         "defaults": {
           "description": "The params' defaults: an object of values of `params` (its `required` aside). The host\nmerges a request over them (`resolveAnalyzerParams`) and hashes the resolved values."
         },
@@ -1089,7 +1092,7 @@
           "$ref": "#/$defs/AnalyzerInputs"
         },
         "kv": {
-          "description": "The version of that kind's format it writes (the transcript is kv 1).",
+          "description": "The version of that kind's format it writes (the transcript is kv 1). For a pack's kind,\nthe version of its `artifactSchema`: every analyzer of the manifest making the kind\ndeclares the same.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -1455,16 +1458,8 @@
       "type": "string"
     },
     "ArtifactKind": {
-      "description": "What an artifact is. A closed enum: `transcript` is made in 8C; the others are reserved by\nname for 8D–8F (they parse, and the host refuses them `ANALYZER_NOT_FOUND` until their batch).",
-      "enum": [
-        "transcript",
-        "scenes",
-        "loudness",
-        "audioClasses",
-        "beats",
-        "tracks",
-        "cropPath"
-      ],
+      "description": "An artifact kind: a built-in's bare name (`BuiltinArtifactKind`) or a pack's `@<publisher>/<name>:<kind>`.",
+      "pattern": "^((transcript|scenes|loudness|audioClasses|beats|tracks|cropPath)|@[a-z0-9][a-z0-9-]{1,38}/[a-z0-9][a-z0-9-]{1,63}:[a-z][A-Za-z0-9]{0,63})$",
       "type": "string"
     },
     "ArtifactOut": {
@@ -1499,7 +1494,7 @@
     },
     "ArtifactRef": {
       "description": "An analysis artifact: `ar:<kind>:<hex16>`, the hex being the first 16 lower-case hex digits of BLAKE3 over the recipe's canonical JSON.",
-      "pattern": "^ar:(transcript|scenes|loudness|audioClasses|beats|tracks|cropPath):[0-9a-f]{16}$",
+      "pattern": "^ar:((transcript|scenes|loudness|audioClasses|beats|tracks|cropPath)|@[a-z0-9][a-z0-9-]{1,38}/[a-z0-9][a-z0-9-]{1,63}:[a-z][A-Za-z0-9]{0,63}):[0-9a-f]{16}$",
       "type": "string"
     },
     "Asset": {
@@ -2569,6 +2564,19 @@
       "enum": [
         "debug",
         "release"
+      ],
+      "type": "string"
+    },
+    "BuiltinArtifactKind": {
+      "description": "A built-in artifact kind. `transcript` is made in 8C; the others are reserved by name for\n8D–8F (they parse, and the host refuses them `ANALYZER_NOT_FOUND` until their batch).",
+      "enum": [
+        "transcript",
+        "scenes",
+        "loudness",
+        "audioClasses",
+        "beats",
+        "tracks",
+        "cropPath"
       ],
       "type": "string"
     },
@@ -9263,10 +9271,10 @@
       ]
     },
     "HookProject": {
-      "description": "The project an event belongs to.",
+      "description": "The project an event belongs to, as a command hook reads it.",
       "properties": {
         "dir": {
-          "description": "The project folder (read-only to the hook).",
+          "description": "The project folder (read-only to the hook). The host always sends it to a command hook\n(one whose project is not open on the server does not run); never to a plugin\n([`PluginHookProject`]).",
           "type": "string"
         },
         "id": {
@@ -9274,8 +9282,7 @@
         }
       },
       "required": [
-        "id",
-        "dir"
+        "id"
       ],
       "type": "object"
     },
@@ -9333,7 +9340,7 @@
       ]
     },
     "HookRequest": {
-      "description": "What a hook reads: one JSON line on stdin, then EOF (Decision 9).",
+      "description": "What a command hook reads: one JSON line on stdin, then EOF (Decision 9).",
       "properties": {
         "event": {
           "$ref": "#/$defs/HookEvent"
@@ -9378,7 +9385,7 @@
           "type": "string"
         },
         "request": {
-          "$ref": "#/$defs/HookRequest"
+          "$ref": "#/$defs/PluginHookRequest"
         }
       },
       "required": [
@@ -9647,6 +9654,32 @@
       "required": [
         "width",
         "height"
+      ],
+      "type": "object"
+    },
+    "Incompatible": {
+      "additionalProperties": false,
+      "description": "Why this host would refuse a package: exactly `PLUGIN_HOST_API`'s details.",
+      "properties": {
+        "host": {
+          "description": "This host's API version.",
+          "type": "string"
+        },
+        "missing": {
+          "description": "The required feature ids this host lacks, sorted; omitted when none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "range": {
+          "description": "The package's `hostApi` range.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "range",
+        "host"
       ],
       "type": "object"
     },
@@ -13365,6 +13398,14 @@
       "properties": {
         "id": {
           "type": "string"
+        },
+        "incompatible": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Incompatible"
+            }
+          ],
+          "description": "Why this host would refuse `latest` (`PLUGIN_HOST_API`'s details); absent when it\nwould not. Nothing is hidden for it (#428)."
         },
         "kind": {
           "$ref": "#/$defs/PluginKind"
@@ -18473,6 +18514,57 @@
         "handle",
         "path",
         "mode"
+      ],
+      "type": "object"
+    },
+    "PluginHookProject": {
+      "description": "The project an event belongs to, as a plugin handler reads it: its id, never its folder\n(#439). An older host's `dir` is ignored.",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "PluginHookRequest": {
+      "description": "What a plugin handler reads (a [`HookRun`]'s request): [`HookRequest`] whose project is a\n[`PluginHookProject`], without the folder (#439).",
+      "properties": {
+        "event": {
+          "$ref": "#/$defs/HookEvent"
+        },
+        "payload": {
+          "description": "The event's payload (over the job envelope's limit: `{payloadOmitted: true, bytes}`)."
+        },
+        "project": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/PluginHookProject"
+            }
+          ],
+          "description": "As [`HookRequest::project`], without its folder."
+        },
+        "session": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/HookSession"
+            }
+          ],
+          "description": "As [`HookRequest::session`]."
+        },
+        "v": {
+          "description": "[`HOOK_PROTOCOL_VERSION`].",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "event",
+        "v",
+        "payload"
       ],
       "type": "object"
     },
@@ -24259,6 +24351,13 @@
           },
           "type": "array"
         },
+        "requires": {
+          "description": "The manifest's `requires` (host-API feature ids, arch D39), sorted and once each;\nabsent for a legacy manifest, present even when empty (#428). Search says from it what\nthis host lacks; the plan checks it against the manifest. Present means a list: a signed\n`null` does not parse.",
+          "items": {
+            "$ref": "#/$defs/FeatureId"
+          },
+          "type": "array"
+        },
         "version": {
           "type": "string"
         },
@@ -26734,6 +26833,13 @@
           },
           "type": "array"
         },
+        "requires": {
+          "description": "The signed `requires` (sorted), absent for a legacy package (#428).",
+          "items": {
+            "$ref": "#/$defs/FeatureId"
+          },
+          "type": "array"
+        },
         "sha256": {
           "type": "string"
         },
@@ -27791,6 +27897,46 @@
           "required": [
             "kind",
             "workerDir"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A helper process of one job (sp5 §6.4, plan 7C Task 19): its own `tmp/` and its own\nfiles at their modes, never the job directory wholesale, `in/` or `out/` themselves, or\nanother helper's directory.",
+          "properties": {
+            "helperDir": {
+              "description": "`<jobDir>/helpers/<id>`; the input's `tmp` is its `tmp/`.",
+              "type": "string"
+            },
+            "jobDir": {
+              "description": "The job directory: `<serverData>/jobs/<jobId>` (cold) or\n`<serverData>/jobs/warm-…/jobs/<jobId>` (a warm worker's visiting job).",
+              "type": "string"
+            },
+            "kind": {
+              "const": "helper",
+              "type": "string"
+            },
+            "read": {
+              "default": [],
+              "description": "Its read files (under `<jobDir>/in/`), one rule per file.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "write": {
+              "default": [],
+              "description": "Its write and read-write files (under `<jobDir>/out/`), one rule per file.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "jobDir",
+            "helperDir"
           ],
           "type": "object"
         }

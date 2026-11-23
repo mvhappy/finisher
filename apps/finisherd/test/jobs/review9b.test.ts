@@ -66,6 +66,36 @@ describe("B1: nothing a worker planted is followed by a hook", () => {
     writeFileSync(secret, "secret key");
     let hookRan = false;
     const fake = scripted("test.files", (host, proc, msg, req) => {
+      symlinkSync(secret, join(req.cwd as string, "out", "scratch", "result"));
+      host.emit({ type: "message", proc, msg: { t: "result", job: jobOf(msg), value: {} } });
+      host.exit(proc, { reason: "exited", code: 0 });
+    });
+    const t = await testEngine({
+      jobHost: fake.factory,
+      testKinds: {
+        overrides: {
+          "test.files": {
+            onSucceeded: (ctx) =>
+              Effect.promise(async () => {
+                hookRan = true;
+                await (await ctx.open("out/scratch/result")).close();
+              }),
+          },
+        },
+      },
+    });
+    const v = await t.runJob("test.files", {});
+    expect(v).toMatchObject({ state: "failed", error: { code: "JOB_FAILED", details: { file: "out/scratch/result", problem: "link" } } });
+    expect(hookRan).toBe(false);
+    expect(readFileSync(secret, "utf8")).toBe("secret key");
+  });
+
+  test.skipIf(win)("a_link_directly_in_a_mapped_out_before_the_hook_fails_the_job", async () => {
+    // The same with `out/` itself mapped (test.files now maps out/scratch/; #424).
+    const secret = join(tmp(), "id_ed25519");
+    writeFileSync(secret, "secret key");
+    let hookRan = false;
+    const fake = scripted("test.files", (host, proc, msg, req) => {
       symlinkSync(secret, join(req.cwd as string, "out", "result"));
       host.emit({ type: "message", proc, msg: { t: "result", job: jobOf(msg), value: {} } });
       host.exit(proc, { reason: "exited", code: 0 });
@@ -75,6 +105,10 @@ describe("B1: nothing a worker planted is followed by a hook", () => {
       testKinds: {
         overrides: {
           "test.files": {
+            files: [
+              { name: "in/data.txt", mode: "read" },
+              { name: "out/", mode: "write" },
+            ],
             onSucceeded: (ctx) =>
               Effect.promise(async () => {
                 hookRan = true;
@@ -99,8 +133,9 @@ describe("B1: nothing a worker planted is followed by a hook", () => {
     store.enterHooks(j.id, {});
     await control.close();
     const dir = join(serverData, "jobs", j.id);
-    mkdirSync(join(dir, "out"), { recursive: true });
-    symlinkSync(tmp(), join(dir, "out", "planted"));
+    // test.files's writable directory is out/scratch/ (#424).
+    mkdirSync(join(dir, "out", "scratch"), { recursive: true });
+    symlinkSync(tmp(), join(dir, "out", "scratch", "planted"));
     let hookRan = false;
     const t = await testEngine({ serverData, testKinds: { overrides: { "test.files": { onSucceeded: () => Effect.sync(() => void (hookRan = true)) } } } });
     expect(await t.wait(j.id)).toMatchObject({ state: "failed", error: { code: "JOB_FAILED", details: { problem: "link" } } });
@@ -419,11 +454,11 @@ describe("L2–L5", () => {
   test("start_helpers_lists_only_mapped_files", async () => {
     const reqs: JobSpawnRequest[] = [];
     const sent: Array<{ proc: number; msg: HostMsg }> = [];
-    const helpers = [{ kind: "codec" as const, id: "test", profile: "worker" as const, files: ["helper.bin", "not-mapped.bin"] }];
+    const helpers = [{ kind: "codec" as const, id: "test", profile: "worker" as const, files: ["out/helper.bin", "not-mapped.bin"] }];
     const t = await testEngine({ jobHost: recordingHost(reqs, sent), testKinds: { overrides: { "test.helper": { helpers } } } });
     expect((await t.runJob("test.helper", { helper: "ok" })).state).toBe("succeeded");
     const start = sent.find((s) => s.msg.t === "start")?.msg;
-    expect(start?.t === "start" ? start.helpers : undefined).toEqual([{ id: "test", kind: "codec", files: ["helper.bin"] }]);
+    expect(start?.t === "start" ? start.helpers : undefined).toEqual([{ id: "test", kind: "codec", files: ["out/helper.bin"] }]);
     const worker = reqs.find((r) => r.role === "worker");
     expect(worker?.grants?.some((g) => g.path === worker.cwd)).toBe(false);
   });

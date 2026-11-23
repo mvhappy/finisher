@@ -3,7 +3,7 @@
 //! - `exitEarly`: exits 3 right after `attach`;
 //! - `hang`: stops `alive`, stops reading stdin and blocks;
 //! - `spawn`: double-forks a sleeper (as `test.spawn`) and writes the pids to its first
-//!   writable file, then waits for `shutdown`;
+//!   writable file, then waits for `shutdown`; a failure (its step named) goes to stderr too;
 //! - `call`: calls `test.echo {from: "helper"}`; an error reply fails it.
 
 use std::fs::OpenOptions;
@@ -54,7 +54,10 @@ impl Helper for TestHelper {
                 }
             }
             HelperBehaviour::Spawn => {
-                let (mid, grandchild) = spawn_grandchild(Detach::None, 600_000).map_err(io)?;
+                // Also on stderr: a host that does not know the job drops the `error` (#424).
+                let (mid, grandchild) = spawn_grandchild(Detach::None, 600_000)
+                    .inspect_err(|e| eprintln!("test helper: {e}"))
+                    .map_err(io)?;
                 let pids = SpawnPids {
                     worker: std::process::id(),
                     mid,

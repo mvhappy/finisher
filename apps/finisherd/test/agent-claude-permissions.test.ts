@@ -252,6 +252,7 @@ describe("the managed rule while the agent profile is not enforced (owner Q3a)",
   describe("symlinks never carry an unconfined write outside the workspace (review of Task 8)", () => {
     let root: string;
     let ws: string;
+    let fileLinks = true;
     const at = (p: string, platform?: NodeJS.Platform) =>
       Effect.runPromise(providerPermissions({ rules: source([]), dirOf: () => join(root, "P"), ...(platform === undefined ? {} : { platform }) }).explain(s("draft"), { tool: "Write", input: { file_path: p }, unconfined: true }));
     const decide = (tool: string, mode: Session["mode"], p: string) =>
@@ -263,16 +264,29 @@ describe("the managed rule while the agent profile is not enforced (owner Q3a)",
       mkdirSync(join(root, "outside", "dir"), { recursive: true });
       writeFileSync(join(root, "outside", "secret.txt"), "x");
       writeFileSync(join(ws, "real.txt"), "x");
-      symlinkSync(join(root, "outside", "secret.txt"), join(ws, "link.txt"));
-      symlinkSync(join(root, "outside", "dir"), join(ws, "linkdir"));
-      symlinkSync(join(ws, "real.txt"), join(ws, "inner.txt"));
-      symlinkSync(join(root, "outside", "nowhere.txt"), join(ws, "dangling.txt"));
-      symlinkSync(join(ws, "loop"), join(ws, "loop"));
+      symlinkSync(join(root, "outside", "dir"), join(ws, "linkdir"), WIN ? "junction" : "dir");
+      // File symlinks on Windows need SeCreateSymbolicLinkPrivilege (elevation or Developer Mode);
+      // a non-elevated run skips the cases that need them.
+      fileLinks = true;
+      try {
+        symlinkSync(join(root, "outside", "secret.txt"), join(ws, "link.txt"));
+        symlinkSync(join(ws, "real.txt"), join(ws, "inner.txt"));
+        symlinkSync(join(root, "outside", "nowhere.txt"), join(ws, "dangling.txt"));
+        symlinkSync(join(ws, "loop"), join(ws, "loop"));
+      } catch (e) {
+        if (!WIN || (e as NodeJS.ErrnoException).code !== "EPERM") throw e;
+        fileLinks = false;
+      }
     });
+    /** `paths` without those through a file link where the host made none (the junction's still run). */
+    const linked = (paths: string[]) => {
+      const needLink = new Set(["link.txt", join(ws, "link.txt"), "sub/../link.txt", "inner.txt", "dangling.txt", "loop/x.txt"]);
+      return fileLinks ? paths : paths.filter((p) => !needLink.has(p));
+    };
     afterEach(() => rmSync(root, { recursive: true, force: true }));
 
     test("each write tool, every mode: a symlinked file or parent dir that leads outside is denied", async () => {
-      const outside = [
+      const outside = linked([
         "link.txt",
         join(ws, "link.txt"),
         "linkdir/new.txt",
@@ -283,14 +297,28 @@ describe("the managed rule while the agent profile is not enforced (owner Q3a)",
         "loop/x.txt",
         // `..` past a missing component: the kernel cannot resolve it, so neither does the check.
         "nothere/../real.txt",
-      ];
+      ]);
       for (const tool of ["Edit", "Write", "MultiEdit", "NotebookEdit"]) {
         for (const mode of ["plan", "draft", "auto"] as const) {
           for (const p of outside) expect((await decide(tool, mode, p)).decision, `${tool} ${mode} ${p}`).toBe("deny");
-          for (const p of ["real.txt", "inner.txt", "sub/deep/new.txt", "new/dir/file.txt", join(ws, "sub", "..", "real.txt")]) {
+          for (const p of linked(["real.txt", "inner.txt", "sub/deep/new.txt", "new/dir/file.txt", join(ws, "sub", "..", "real.txt")])) {
             expect((await decide(tool, mode, p)).decision, `${tool} ${mode} ${p}`).toBe("allow");
           }
         }
+      }
+    });
+
+    test("Codex's apply_patch, unconfined or in plan: every path and move_path must lie inside (#175)", async () => {
+      const patch = (mode: Session["mode"], changes: unknown) =>
+        Effect.runPromise(providerPermissions({ rules: source([]), dirOf: () => join(root, "P") }).explain(s(mode), { tool: "apply_patch", input: { changes }, unconfined: true }));
+      const add = (path: string) => ({ path, kind: { type: "add" }, diff: "x\n" });
+      for (const mode of ["plan", "draft", "auto"] as const) {
+        expect((await patch(mode, [add("notes.txt"), add(join(ws, "sub", "new.txt"))])).decision, mode).toBe("allow");
+        expect((await patch(mode, [{ path: "real.txt", kind: { type: "update", move_path: "sub/moved.txt" }, diff: "" }])).decision, mode).toBe("allow");
+        if (fileLinks) expect((await patch(mode, [add("notes.txt"), add("link.txt")])).decision, mode).toBe("deny");
+        expect((await patch(mode, [{ path: "real.txt", kind: { type: "update", move_path: "../../../outside/x.txt" }, diff: "" }])).decision, mode).toBe("deny");
+        expect((await patch(mode, [])).decision, mode).toBe("deny");
+        expect((await patch(mode, [{ kind: { type: "add" }, diff: "" }])).decision, mode).toBe("deny");
       }
     });
 

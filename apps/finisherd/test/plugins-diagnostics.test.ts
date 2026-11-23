@@ -28,7 +28,7 @@ let dir: string | undefined;
 afterEach(async () => {
   await journal?.close();
   journal = undefined;
-  if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+  if (dir !== undefined) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   dir = undefined;
 });
 
@@ -284,7 +284,7 @@ test("the window records its real length; close flushes the last one", async () 
     expect(recorded).toEqual(["plugin.stats"]);
   } finally {
     await control.close();
-    rmSync(sd, { recursive: true, force: true });
+    rmSync(sd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 

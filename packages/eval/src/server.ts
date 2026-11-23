@@ -3,8 +3,8 @@
 //
 // - **The run folder** is under the checkout's `archive/` and nowhere else (`checkRunDir`): a
 //   path that leaves it, by `..` or by a link, is refused (`EVAL_RUN_DIR`).
-// - **Settings** (`writeSettings`): both agent CLIs off unless a harness turns one on (the e2e
-//   guard `scripts/e2e/cli-guard.mjs` refuses a real one), `privacy` diagnostics and training
+// - **Settings** (`writeSettings`): both agent CLIs off unless a harness turns one on
+//   (`checkCliSwitches`: a real CLI only with the run's permit), `privacy` diagnostics and training
 //   off (Decision 12; also `FIN_DIAGNOSTICS=off` and `FIN_TRAINING=off` in its environment), the
 //   `fin` the agent runs, font fetching off (`fonts.autoFetch: false`, `FIN_FONTS_OFFLINE=1`: a
 //   run never leaves the machine for a font, and a caption's layout never depends on what a
@@ -13,9 +13,19 @@
 // - **The environment** is the runner's and the harness's without any API-key variable
 //   (`API_KEY_VARS`, any `FIN_*_KEY`; Decision 17), so neither the server nor a child of it
 //   (`fin`, a CLI) sees one.
+// - **The agent switches** (`checkCliSwitches`, before every start; plan 7H Task 9, #403): the
+//   e2e guard (`scripts/e2e/cli-guard.mjs`) refuses every real CLI, which an eval run of a CLI
+//   must start, so the eval server has its own rule. Each CLI's `enabled` is explicit. An enabled
+//   Claude Code whose `path` is a `fake-claude` install (its `fake-claude.json` beside it) runs
+//   anywhere (tests, CI). Any other enabled CLI (no `path`, so `claude` on `PATH`; another binary;
+//   Codex, which has no path) runs only when the start names it in `realClis`, the permit
+//   `run.ts` gives the CLIs `--cli` named once the guard's checks passed; a start without it is
+//   refused `EVAL_CLI_SWITCH` before any process starts. So a test, the fake runs or a helper
+//   that boots a server can never reach the owner's real CLI, and a real run reaches only the
+//   CLI it asked for.
 // - **The process** is started as `scripts/e2e/lib.mjs` `startServer` starts one (its command,
-//   its agent-switch guard, its readiness on `finisherd.json`, and its `consoleRpc` and
-//   `socketCall` for every call), with one difference: its stderr goes to `server/server.log`,
+//   its readiness on `finisherd.json`, and its `consoleRpc` and `socketCall` for every call),
+//   with two differences: the agent switches above, and its stderr goes to `server/server.log`,
 //   not to a pipe, so the server outlives a runner that is killed (a pipe whose reader is gone
 //   fails the server's next write), and `pnpm eval resume` can attach to it (`attachServer`)
 //   and wait for the session it is running.
@@ -39,16 +49,18 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO = fileURLToPath(new URL("../../../", import.meta.url));
 
+export type ServerCode = "EVAL_RUN_DIR" | "EVAL_SERVER" | "EVAL_CLI_SWITCH";
+
 export class ServerError extends Error {
-  readonly code: "EVAL_RUN_DIR" | "EVAL_SERVER";
-  constructor(code: "EVAL_RUN_DIR" | "EVAL_SERVER", message: string) {
+  readonly code: ServerCode;
+  constructor(code: ServerCode, message: string) {
     super(message);
     this.name = "ServerError";
     this.code = code;
   }
 }
 
-/** What this module uses of `scripts/e2e/lib.mjs` and `cli-guard.mjs` (plain modules, typed here). */
+/** What this module uses of `scripts/e2e/lib.mjs` (a plain module, typed here). */
 interface E2eLib {
   serverCommand(serverData: string): [string, string[]];
   waitFor<T>(what: string, predicate: () => T | undefined, timeoutMs: number, onTimeout?: () => string): Promise<T>;
@@ -57,16 +69,9 @@ interface E2eLib {
   consoleRpc(server: ServerRef, tag: string, payload: unknown, options?: { confirm?: boolean }): Promise<unknown>;
   START_TIMEOUT_MS: number;
 }
-interface CliGuard {
-  checkAgentSwitches(serverData: string): void;
-}
 
-let libs: Promise<{ lib: E2eLib; guard: CliGuard }> | undefined;
-const e2e = () =>
-  (libs ??= Promise.all([import(pathToFileURL(join(REPO, "scripts/e2e/lib.mjs")).href), import(pathToFileURL(join(REPO, "scripts/e2e/cli-guard.mjs")).href)]).then(([lib, guard]) => ({
-    lib: lib as E2eLib,
-    guard: guard as CliGuard,
-  })));
+let libs: Promise<{ lib: E2eLib }> | undefined;
+const e2e = () => (libs ??= import(pathToFileURL(join(REPO, "scripts/e2e/lib.mjs")).href).then((lib) => ({ lib: lib as E2eLib })));
 
 /** What `lib.mjs`'s calls need of a server: its info file and the data its keys are in. */
 export interface ServerRef {
@@ -146,6 +151,27 @@ export function evalSettings(o: SettingsOptions): Record<string, unknown> {
   };
 }
 
+/** The agent CLIs an eval server can run: the harness names of `agents.<name>`. */
+export type AgentCli = "claudeCode" | "codex";
+
+/** Whether `path` is a `fake-claude` install: its sidecar `fake-claude.json` beside it (`crates/fin-agent-fakes`). */
+const isFakeClaude = (path: unknown): boolean => typeof path === "string" && isAbsolute(path) && existsSync(join(dirname(path), "fake-claude.json"));
+
+/**
+ * Throws `EVAL_CLI_SWITCH` unless every agent CLI `settings` turns on may run (the header's rule):
+ * `enabled` explicit for both, an enabled one a `fake-claude` or in `realClis`.
+ */
+export function checkCliSwitches(settings: Record<string, unknown>, realClis: readonly AgentCli[] = []): void {
+  const agents = (settings.agents ?? {}) as Record<string, { enabled?: unknown; path?: unknown } | undefined>;
+  for (const cli of ["claudeCode", "codex"] as const) {
+    const on = agents[cli]?.enabled;
+    if (on !== true && on !== false) throw new ServerError("EVAL_CLI_SWITCH", `agents.${cli}.enabled must be true or false on an eval server`);
+    if (!on || realClis.includes(cli) || (cli === "claudeCode" && isFakeClaude(agents[cli]?.path))) continue;
+    const which = cli === "codex" ? "the bundled Codex" : typeof agents[cli]?.path === "string" ? `the Claude Code at ${shownPath(agents[cli].path as string)}` : "the claude on PATH";
+    throw new ServerError("EVAL_CLI_SWITCH", `this eval server would run ${which}, a real CLI, which only a run that names it (--cli ${cli === "codex" ? "codex" : "claude"}) may start, after its preflight`);
+  }
+}
+
 /** The environment the eval server starts with, over the runner's: diagnostics, training and font fetching off; secrets in files. */
 export const EVAL_SERVER_ENV: Readonly<Record<string, string>> = { FIN_DIAGNOSTICS: "off", FIN_TRAINING: "off", FIN_FONTS_OFFLINE: "1", FIN_SECRETS: "file" };
 
@@ -198,6 +224,8 @@ export interface StartOptions {
   readonly settings: SettingsOptions;
   /** Added to the runner's environment (a harness's switches); `EVAL_SERVER_ENV` wins over it. */
   readonly env?: Readonly<Record<string, string>>;
+  /** The real CLIs this server may run (`checkCliSwitches`): `run.ts`'s permit, after the run's preflight. */
+  readonly realClis?: readonly AgentCli[];
 }
 
 const alive = (pid: number): boolean => {
@@ -352,11 +380,12 @@ async function killAndWait(child: ChildProcess, exited: Promise<unknown>): Promi
  * has exited before this throws, so a caller may remove the server data at once.
  */
 export async function startServer(o: StartOptions): Promise<EvalServer> {
-  const { lib, guard } = await e2e();
+  const { lib } = await e2e();
+  const settings = evalSettings(o.settings);
+  checkCliSwitches(settings, o.realClis);
   const serverData = shortServerData(o.dataDir);
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
-  writeFileSync(join(o.dataDir, "settings.json"), `${JSON.stringify(evalSettings(o.settings), null, 2)}\n`);
-  guard.checkAgentSwitches(serverData);
+  writeFileSync(join(o.dataDir, "settings.json"), `${JSON.stringify(settings, null, 2)}\n`);
   rmSync(join(o.dataDir, "finisherd.json"), { force: true });
   const [cmd, args] = lib.serverCommand(serverData);
   const logFd = openSync(join(o.dataDir, "server.log"), "a");

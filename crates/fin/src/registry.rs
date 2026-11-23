@@ -66,8 +66,8 @@ fn none() -> Value {
 }
 
 /// One `batch` line: `cmd` is any composable command (derived from the rows, plan 7G
-/// Decision 4).
-fn batch_line() -> Value {
+/// Decision 4); also each `apply` edit.
+pub(crate) fn batch_line() -> Value {
     let composable: Vec<&str> = commands()
         .filter(|c| c.composable)
         .map(|c| c.name)

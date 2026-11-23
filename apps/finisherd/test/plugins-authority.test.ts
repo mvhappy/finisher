@@ -31,6 +31,7 @@ import { rightsFor, rightsHash } from "../src/plugins/host/rights.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
 import { CONSOLE } from "../src/principal.ts";
 import { run } from "./support/jobs.ts";
+import { expectKeyTmp } from "./support/plugin-tmp.ts";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "plugins", "probe");
 const ID = "@test/probe";
@@ -85,7 +86,7 @@ async function rig(opts: { drainMs?: number } = {}): Promise<Rig> {
     creds.dispose();
     await run(engine.close());
     await control.close();
-    rmSync(serverData, { recursive: true, force: true });
+    rmSync(serverData, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
   // The probe, installed by hand.
   const dir = `store/@test/probe/1.0.0-t`;
@@ -184,7 +185,7 @@ describe("authority keys", () => {
 
   test("generations persist in control.db", async () => {
     const sd = realpathSync(mkdtempSync(join(tmpdir(), "fin-plugin-gen-")));
-    cleanups.push(() => rmSync(sd, { recursive: true, force: true }));
+    cleanups.push(() => rmSync(sd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
     let control = openControlStore(sd, { serverId: "sid-test", checkpoint: false });
     const gens = storedGenerations(control);
     expect(gens.of("agent:R")).toBe(0);
@@ -227,7 +228,7 @@ describe("authority-keyed processes", () => {
     const o: RunOpts = { owner, project: "p1" };
     const key = r.host.warmKeyOf(r.jobOf(o));
     const before = (await r.echo({ op: "env" }, o)) as { pid: number; env: Record<string, string> };
-    expect(before.env.TMPDIR).toBe(keyTmpDir(r.serverData, key));
+    expectKeyTmp(before.env.TMPDIR, keyTmpDir(r.serverData, key));
     const data = r.host.dataDirOf(r.jobOf(o))!;
     expect(data.path).toBe(join(r.serverData, ...PLUGIN_DATA, "@test", "probe", "p1", `cred-mcp-${credential.id}`));
     expect(authorityOfWarmKey(key)).toMatchObject({ slug: `mcp-${credential.id}`, generation: 1 });
@@ -359,7 +360,7 @@ describe("authority drains (review of f25e589e)", () => {
     const key = r.host.warmKeyOf(r.jobOf(o));
     expect(authorityOfWarmKey(key)?.generation).toBe(3);
     const env = (await r.echo({ op: "env" }, o)) as { env: Record<string, string> };
-    expect(env.env.TMPDIR).toBe(keyTmpDir(r.serverData, key));
+    expectKeyTmp(env.env.TMPDIR, keyTmpDir(r.serverData, key));
     const data = r.host.dataDirOf(r.jobOf(o))!.path;
     expect(await Promise.all([first, second])).toEqual([2, 3]);
     await run(r.engine.wait([slow], { timeoutMs: 20_000 }));
@@ -418,7 +419,7 @@ describe("authority drains (review of f25e589e)", () => {
     expect(authorityOfWarmKey(oldKey)?.generation).toBe(1);
     expect(authorityOfWarmKey(newKey)?.generation).toBe(2);
     const env = (await r.echo({ op: "env" }, o, before)) as { env: Record<string, string> };
-    expect(env.env.TMPDIR).toBe(keyTmpDir(r.serverData, newKey));
+    expectKeyTmp(env.env.TMPDIR, keyTmpDir(r.serverData, newKey));
     expect(plugin(r).some((w) => bareKey(w.key) === oldKey)).toBe(false);
     expect(existsSync(keyTmpDir(r.serverData, oldKey))).toBe(false);
   });
@@ -428,7 +429,7 @@ describe("authority drains (review of f25e589e)", () => {
     const control = openControlStore(sd, { serverId: "sid-test", checkpoint: false });
     cleanups.push(async () => {
       await control.close();
-      rmSync(sd, { recursive: true, force: true });
+      rmSync(sd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     });
     const old = join(sd, ...LEGACY_DATA, "@test", "probe", "p1");
     mkdirSync(old, { recursive: true });
@@ -446,7 +447,7 @@ describe("authority drains (review of f25e589e)", () => {
     const control = openControlStore(sd, { serverId: "sid-test", checkpoint: false });
     cleanups.push(async () => {
       await control.close();
-      rmSync(sd, { recursive: true, force: true });
+      rmSync(sd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     });
     const dir = (h: string) => join(sd, ...PLUGIN_DATA, "@test", "probe", "p1", h);
     for (const h of ["owner", "session-GONE", "cred-mcp-LIVE"]) mkdirSync(dir(h), { recursive: true });
@@ -464,7 +465,7 @@ describe("authority drains (review of f25e589e)", () => {
     const control = openControlStore(sd, { serverId: "sid-test", checkpoint: false });
     cleanups.push(async () => {
       await control.close();
-      rmSync(sd, { recursive: true, force: true });
+      rmSync(sd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     });
     const host = makePluginHost({ serverData: sd, control, tables: new PluginTables(control) });
     const owner: JobOwner = { kind: "mcp", id: "m1" };
@@ -488,7 +489,7 @@ describe("holder liveness (review of #310)", () => {
     const control = openControlStore(sd, { serverId: "sid-test", checkpoint: false });
     cleanups.push(async () => {
       await control.close();
-      rmSync(sd, { recursive: true, force: true });
+      rmSync(sd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     });
     const host = makePluginHost({ serverData: sd, control, tables: new PluginTables(control), ...(creds === undefined ? {} : { credentials: creds }), ...(drainMs === undefined ? {} : { drainMs }) });
     const dir = (h: string) => join(sd, ...PLUGIN_DATA, "@test", "probe", "p1", h);
@@ -645,7 +646,7 @@ describe("holder liveness (review of #310)", () => {
     const control = openControlStore(sd, { serverId: "sid-test", checkpoint: false });
     cleanups.push(async () => {
       await control.close();
-      rmSync(sd, { recursive: true, force: true });
+      rmSync(sd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     });
     const host = makePluginHost({ serverData: sd, control, tables: new PluginTables(control), credentials: creds, clock: () => now });
     expect(host.dataDirOf(mcpJob("M"))).toBeDefined();
@@ -685,7 +686,7 @@ describe("holder liveness (review of #310)", () => {
     const control = openControlStore(sd, { serverId: "sid-test", checkpoint: false });
     cleanups.push(async () => {
       await control.close();
-      rmSync(sd, { recursive: true, force: true });
+      rmSync(sd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     });
     const host = makePluginHost({ serverData: sd, control, tables: new PluginTables(control), credentials: creds, clock: () => now });
     // The clock ran ahead: nothing is live, and that view is cached.

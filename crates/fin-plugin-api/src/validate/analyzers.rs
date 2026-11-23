@@ -1,13 +1,14 @@
 //! Analyzers (pl §4.2; plan 8C Task 4): ids, versions, the artifact format, inputs, the
-//! params' schema and defaults, languages and media, resources, models and the library stage.
+//! params' schema and defaults, languages and media, resources, models and the library stage,
+//! which artifact kinds it may make and read (#313), and a pack kind's `artifactSchema` (#451).
 //!
 //! Checked whenever a manifest lists analyzers, consumable or not, so a package is told every
 //! problem at once; a host that does not consume the kind still refuses it by presence
 //! (`content`), and a content pack with analyzers is refused by `kind`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use fin_core::analysis::{ArtifactKind, TRANSCRIPT_KV};
+use fin_core::analysis::{ArtifactKind, BuiltinArtifactKind, TRANSCRIPT_KV, is_device_name};
 use semver::Version;
 use serde_json::Value;
 
@@ -42,15 +43,18 @@ fn stage_name_ok(s: &str) -> bool {
             .all(|&c| c.is_ascii_alphanumeric() || b".:-".contains(&c))
 }
 
-/// The newest format version this crate knows for a kind (`None`: not made yet).
-fn known_kv(kind: ArtifactKind) -> Option<u32> {
-    match kind {
-        ArtifactKind::Transcript => Some(TRANSCRIPT_KV),
+/// The newest format version this crate knows for a kind (`None`: not made yet, or a pack's
+/// kind, whose format is the pack's).
+fn known_kv(kind: &ArtifactKind) -> Option<u32> {
+    match kind.builtin() {
+        Some(BuiltinArtifactKind::Transcript) => Some(TRANSCRIPT_KV),
         _ => None,
     }
 }
 
 pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) {
+    artifact_kinds(m, out);
+    artifact_schemas(m, out);
     let declared: BTreeSet<&str> = m.models.iter().map(|x| x.id.as_str()).collect();
     let mut ids = BTreeSet::new();
     for (i, a) in m.contributes.analyzers.iter().enumerate() {
@@ -74,7 +78,7 @@ pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) {
                 format!("{:?} is not semver", a.version),
             );
         }
-        if a.kv == 0 || known_kv(a.artifact).is_some_and(|k| a.kv > k) {
+        if a.kv == 0 || known_kv(&a.artifact).is_some_and(|k| a.kv > k) {
             push(
                 "/kv",
                 "analyzerKv",
@@ -125,6 +129,157 @@ pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) {
                     ),
                 ));
             }
+        }
+    }
+}
+
+/// Each analyzer's kinds (#313 Decisions 1 and 8): a built-in is declarable by any code plugin;
+/// a pack kind is the plugin's own (`artifactKindForeign` otherwise; reading another pack's kind
+/// is refused too, for now: #452), its `<kind>` is no Windows device name
+/// (`artifactKindReserved`), and the manifest's pack kinds are distinct under ASCII folding
+/// (`artifactKindCase`), since each becomes a cache directory.
+fn artifact_kinds(m: &Manifest, out: &mut Vec<Invalid>) {
+    let own = m.id.to_string();
+    // Folded name → the spelling first seen.
+    let mut folded: BTreeMap<String, &str> = BTreeMap::new();
+    for (i, a) in m.contributes.analyzers.iter().enumerate() {
+        let base = format!("/contributes/analyzers/{i}");
+        let mut at = vec![(format!("{base}/artifact"), &a.artifact, "makes")];
+        if let AnalyzerInputs::Artifacts { kinds } = &a.inputs {
+            at.extend(
+                kinds
+                    .iter()
+                    .enumerate()
+                    .map(|(j, k)| (format!("{base}/inputs/kinds/{j}"), k, "reads")),
+            );
+        }
+        for (path, kind, verb) in at {
+            let Some((plugin, name)) = kind.pack() else {
+                continue;
+            };
+            let problem = if plugin != own {
+                Some((
+                    "artifactKindForeign",
+                    format!(
+                        "analyzer {}: {verb} {kind}, a kind of another plugin ({plugin})",
+                        a.id
+                    ),
+                ))
+            } else if is_device_name(name) {
+                Some((
+                    "artifactKindReserved",
+                    format!(
+                        "analyzer {}: {kind}: {name:?} is a Windows device name",
+                        a.id
+                    ),
+                ))
+            } else {
+                match folded.get(&name.to_ascii_lowercase()) {
+                    Some(first) if *first != name => Some((
+                        "artifactKindCase",
+                        format!(
+                            "analyzer {}: {kind} differs from the manifest's {plugin}:{first} only in case",
+                            a.id
+                        ),
+                    )),
+                    Some(_) => None,
+                    None => {
+                        folded.insert(name.to_ascii_lowercase(), name);
+                        None
+                    }
+                }
+            };
+            if let Some((reason, why)) = problem {
+                out.push(Invalid::manifest(&path, reason, why).with("kind", kind.to_string()));
+            }
+        }
+    }
+}
+
+/// Each analyzer's `artifactSchema` (#451): a pack kind's format is declared on the analyzer
+/// making it (`artifactSchemaMissing` without one), a built-in's is fin-core's
+/// (`artifactSchemaBuiltin`), it is inside 8B's subset and its compile budget (`artifactSchema`,
+/// with the subset's `at` and `problem`), and the manifest's analyzers making one kind declare
+/// the same `kv` and an equal schema (`artifactSchemaMismatch`, on the later one).
+fn artifact_schemas(m: &Manifest, out: &mut Vec<Invalid>) {
+    // Kind → the first analyzer's (kv, schema).
+    let mut first: BTreeMap<&ArtifactKind, (u32, &SchemaSubset)> = BTreeMap::new();
+    for (i, a) in m.contributes.analyzers.iter().enumerate() {
+        let at = format!("/contributes/analyzers/{i}/artifactSchema");
+        let kind = a.artifact.to_string();
+        let schema = match (&a.artifact_schema, a.artifact.pack().is_some()) {
+            (None, false) => continue,
+            (None, true) => {
+                out.push(
+                    Invalid::manifest(
+                        &at,
+                        "artifactSchemaMissing",
+                        format!(
+                            "analyzer {}: {kind} is a pack's kind: declare its artifactSchema",
+                            a.id
+                        ),
+                    )
+                    .with("kind", kind),
+                );
+                continue;
+            }
+            (Some(_), false) => {
+                out.push(
+                    Invalid::manifest(
+                        &at,
+                        "artifactSchemaBuiltin",
+                        format!(
+                            "analyzer {}: {kind} is built in; its format is the host's",
+                            a.id
+                        ),
+                    )
+                    .with("kind", kind),
+                );
+                continue;
+            }
+            (Some(s), true) => s,
+        };
+        if let Err(e) = schema.check() {
+            out.push(
+                Invalid::manifest(
+                    &at,
+                    "artifactSchema",
+                    format!(
+                        "analyzer {}: artifact schema at {:?}: {}",
+                        a.id, e.at, e.message
+                    ),
+                )
+                .with("at", e.at)
+                .with("problem", e.problem),
+            );
+            continue;
+        }
+        match first.get(&a.artifact) {
+            None => {
+                first.insert(&a.artifact, (a.kv, schema));
+            }
+            Some((kv, s)) if *kv != a.kv || *s != schema => {
+                let (field, what) = if *kv != a.kv {
+                    (
+                        "kv",
+                        format!("kv {} where an earlier analyzer declares {kv}", a.kv),
+                    )
+                } else {
+                    (
+                        "artifactSchema",
+                        "another schema than an earlier analyzer".to_string(),
+                    )
+                };
+                out.push(
+                    Invalid::manifest(
+                        &format!("/contributes/analyzers/{i}/{field}"),
+                        "artifactSchemaMismatch",
+                        format!("analyzer {}: makes {kind} with {what}", a.id),
+                    )
+                    .with("kind", kind),
+                );
+            }
+            Some(_) => {}
         }
     }
 }

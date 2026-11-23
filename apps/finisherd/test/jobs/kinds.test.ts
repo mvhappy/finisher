@@ -38,6 +38,9 @@ describe("job kinds", () => {
     expect(() => r.registerKind(spec({ kind: "fam.restart1", crashRestarts: true }))).toThrow(/crashRestarts needs a cold batch/);
     expect(() => r.registerKind(spec({ kind: "fam.restart2", crashRestarts: true, batch, warm: true } as Partial<KindSpec>))).toThrow(/crashRestarts needs a cold batch/);
     r.registerKind(spec({ kind: "fam.restart3", crashRestarts: true, batch } as Partial<KindSpec>));
+    // A helper is granted files, never a directory (Landlock would grant its subtree; #424 review).
+    const dirHelper = [{ kind: "codec" as const, id: "h", profile: "worker" as const, files: ["out/scratch/"] }];
+    expect(() => r.registerKind(spec({ kind: "fam.helperdir", files: [{ name: "out/scratch/", mode: "write" }], helpers: dirHelper }))).toThrow(/helper h.*out\/scratch\/.*directory/);
     const k = r.kind("fam.restart3")!;
     expect(crashRestartable(k, { items: ["a"] })).toBe(true);
     expect(crashRestartable(k, { items: ["a", "b"] })).toBe(false);
@@ -133,11 +136,11 @@ describe("job kinds", () => {
     expect(r.kind("test.warm")).toMatchObject({ warm: true, defaultPriority: "interactive" });
     expect(r.kind("test.files")?.files).toEqual([
       { name: "in/data.txt", mode: "read" },
-      { name: "out.bin", bytes: 4096, mode: "write" },
-      { name: "out/", mode: "write" },
+      { name: "out/out.bin", bytes: 4096, mode: "write" },
+      { name: "out/scratch/", mode: "write" },
     ]);
     expect(resolveOrFn(r.kind("test.spawn")!.files!, { out: "pids.json" })).toEqual([{ name: "pids.json", bytes: 4096, mode: "write" }]);
-    expect(r.kind("test.helper")?.helpers).toEqual([{ kind: "codec", id: "test", profile: "worker", files: ["helper.bin"] }]);
+    expect(r.kind("test.helper")?.helpers).toEqual([{ kind: "codec", id: "test", profile: "worker", files: ["out/helper.bin"] }]);
     expect(r.family("testplugin")?.profile).toBe("plugin");
     const program = r.family("testplugin")?.program;
     expect(program).toMatchObject({ args: ["testplugin"] });

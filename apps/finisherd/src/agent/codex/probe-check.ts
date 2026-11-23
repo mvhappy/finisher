@@ -26,7 +26,9 @@
 //   `FEATURE_POLICY`, and the `role`/`reviewer` rows the role and mode turn off, Task 9S), the
 //   effective `config.features.F` is `false` (`sleep_tool` is `{enabled: false}`-shaped in its
 //   origin: `features.sleep_tool.enabled`) **and** its origin is `sessionFlags`. A `default` row
-//   is the user's; so is a `role` row the role keeps on. A `reviewer` row in auto mode must be on
+//   is the user's; so is a `role` row the role keeps on, except one the plan forces on
+//   (`enabledFeatures`: `write_stdin_approval` for a manual command role, Gitea #480), whose
+//   effective value must be on **and** come from `sessionFlags`. A `reviewer` row in auto mode must be on
 //   (AM-10: the guardian the thread's `auto_review` relies on; the user's `config.toml` turning
 //   it off would leave the reviewer's fallback unverified on the pin). **`experimentalFeature/list` is not read**: on
 //   0.167.0 it still reports `unified_exec` (and six removed rows) `enabled` under `--disable`
@@ -56,7 +58,7 @@ import { Effect } from "effect";
 import { finError } from "../../errors.ts";
 import { type EventGate, eventGate } from "../cli/gate.ts";
 import { realCwd, within } from "../cli-paths.ts";
-import { type CodexLaunch, codexPinFacts, FEATURE_POLICY, featureOffFor, REVIEWER } from "./launch.ts";
+import { type CodexLaunch, codexPinFacts, EXCLUDE_SLASH_TMP, EXCLUDE_TMPDIR, FEATURE_POLICY, featureOffFor, REVIEWER } from "./launch.ts";
 import { UnknownMember } from "./generated/protocol.ts";
 import type { CodexRpc, ResultOf } from "./rpc.ts";
 
@@ -165,12 +167,14 @@ const sessionFlags = (o: unknown): boolean => plain(o) && plain(o.name) && o.nam
 
 /** A feature's effective value is off: `false`, or a table with `enabled: false`. */
 const featureOff = (v: unknown): boolean => v === false || (plain(v) && v.enabled === false);
+/** A feature's effective value is on: `true`, or a table with `enabled: true`. */
+const featureOn = (v: unknown): boolean => v === true || (plain(v) && v.enabled === true);
 
 /** The config layer types 0.167.0 knows (`ConfigLayerSource`); another is refused (drift). */
 const LAYER_TYPES: ReadonlySet<string> = new Set(["packagedDefaults", "mdm", "system", "enterpriseManaged", "user", "project", "sessionFlags", "legacyManagedConfigTomlFromFile", "legacyManagedConfigTomlFromMdm"]);
 
 /** `config/read {includeLayers: true}` (as sent) against the plan. */
-export function checkConfig(raw: unknown, plan: Pick<CodexLaunch, "argv" | "tools" | "disabledFeatures" | "startParams" | "mode">): FinError | null {
+export function checkConfig(raw: unknown, plan: Pick<CodexLaunch, "argv" | "tools" | "disabledFeatures" | "enabledFeatures" | "startParams" | "mode">): FinError | null {
   if (!plain(raw) || !plain(raw.config)) return versionError("config", "Codex's config/read has no config");
   const { config } = raw;
   const origins = raw.origins;
@@ -193,6 +197,11 @@ export function checkConfig(raw: unknown, plan: Pick<CodexLaunch, "argv" | "tool
   for (const f of plan.disabledFeatures) {
     if (!Object.hasOwn(features, f) || !featureOff(features[f])) return isolation(`feature:${f}`, `feature ${f} is not off`);
     if (!sessionFlags(origins[`features.${f}`]) && !sessionFlags(origins[`features.${f}.enabled`])) return isolation(`feature:${f}`, `feature ${f} is not off by Finisher's flags`);
+  }
+  // Gitea #480: every `-c features.F=true` on, from Finisher's flags (manual mode's stdin ask).
+  for (const f of plan.enabledFeatures) {
+    if (!Object.hasOwn(features, f) || !featureOn(features[f])) return isolation(`feature:${f}`, `feature ${f} is not on`);
+    if (!sessionFlags(origins[`features.${f}`]) && !sessionFlags(origins[`features.${f}.enabled`])) return isolation(`feature:${f}`, `feature ${f} is not on by Finisher's flags`);
   }
   // AM-10: in auto mode the guardian's rows stay on, whoever would turn them off.
   if (plan.mode === "auto") {
@@ -338,21 +347,23 @@ export function checkAgentRoots(skills: Pick<ResultOf<"skills/list">, "data">, h
 /**
  * The sandbox policy `thread/start` answers for the plan's sandbox mode (Task 0: camelCase
  * `readOnly`): the network off, and for `workspaceWrite` no writable root but the workspace
- * itself (review B1: never `fin`'s socket folder).
+ * itself (review B1: never `fin`'s socket folder), and `/tmp` or `$TMPDIR` excluded where the
+ * launch asked for it (`tmpExclusions`, #294).
  */
-const sandboxMatches = (got: unknown, mode: unknown, roots: readonly string[]): boolean => {
+const sandboxMatches = (got: unknown, mode: unknown, roots: readonly string[], argv: readonly string[]): boolean => {
   if (!plain(got)) return false;
   if (mode === "read-only") return got.type === "readOnly" && got.networkAccess !== true;
   if (mode === "workspace-write") {
     const listed = Array.isArray(got.writableRoots) ? got.writableRoots : [];
-    return got.type === "workspaceWrite" && got.networkAccess !== true && listed.every((r) => typeof r === "string" && roots.includes(r));
+    const excluded = (!argv.includes(EXCLUDE_SLASH_TMP) || got.excludeSlashTmp === true) && (!argv.includes(EXCLUDE_TMPDIR) || got.excludeTmpdirEnvVar === true);
+    return got.type === "workspaceWrite" && got.networkAccess !== true && excluded && listed.every((r) => typeof r === "string" && roots.includes(r));
   }
   if (mode === "danger-full-access") return got.type === "dangerFullAccess";
   return false;
 };
 
 /** `thread/start`'s answer against the plan's parameters. */
-export function checkThread(r: ResultOf<"thread/start">, plan: Pick<CodexLaunch, "startParams" | "mode" | "codexSandbox">): FinError | null {
+export function checkThread(r: ResultOf<"thread/start">, plan: Pick<CodexLaunch, "startParams" | "mode" | "codexSandbox"> & Partial<Pick<CodexLaunch, "argv">>): FinError | null {
   const s = plan.startParams;
   const fallback = checkSandboxPlan(plan);
   if (fallback !== null) return fallback;
@@ -367,7 +378,7 @@ export function checkThread(r: ResultOf<"thread/start">, plan: Pick<CodexLaunch,
     return finError("PROVIDER_VERSION", `Codex's thread reviews approvals with ${label(r.approvalsReviewer)}, not ${label(s.approvalsReviewer)}`, { harness: "codex", missing: "isolation", item: "approvalsReviewer" }, fix);
   }
   // The workspace itself may be listed among the writable roots (it is one anyway).
-  if (!sandboxMatches(r.sandbox, s.sandbox, typeof s.cwd === "string" ? [s.cwd] : [])) return wrong("sandbox", r.sandbox);
+  if (!sandboxMatches(r.sandbox, s.sandbox, typeof s.cwd === "string" ? [s.cwd] : [], plan.argv ?? [])) return wrong("sandbox", r.sandbox);
   if (r.cwd !== s.cwd) return wrong("cwd", r.cwd);
   // TODO(owner O1): `instructionSources` is not checked: the user's `~/.codex/AGENTS.md` loads,
   // the project's stays out through `project_doc_max_bytes=0` (checked in `checkConfig`).

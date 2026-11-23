@@ -3,20 +3,26 @@
 //! (`duplicateFeature`), and every derivable feature the manifest uses (each `kind:` it
 //! contributes, the 1.0 kinds included, and the `field:` ids it sets) is listed
 //! (`featureUndeclared {features}`); `call:`, `wire:` and `model:` ids cannot be derived and are
-//! voluntary. Which required ids the host lacks is [`missing`] (`PLUGIN_HOST_API {missing}` in
-//! `kind`). Without `requires` the manifest is a legacy 1.x one (audit PLUG-4): a range that
-//! admits a 1.x host older than the highest minor in [`LEGACY_MINORS`] the manifest uses is
+//! voluntary. Which required ids the host lacks is [`super::compat::missing`]
+//! (`PLUGIN_HOST_API {missing}` in `kind`). Without `requires` the manifest is a legacy 1.x one
+//! (audit PLUG-4): a range that admits a 1.x host older than the highest minor in
+//! [`LEGACY_MINORS`] the manifest uses is
 //! `PLUGIN_MANIFEST_INVALID {reason: hostApiTooLow, needs, features, admits}`, so a pack never
-//! reaches a registry claiming a host it would fail on.
+//! reaches a registry claiming a host it would fail on; one that uses a derivable feature added
+//! after the freeze (not in [`LEGACY_MINORS`]) is `featureUndeclared {features}` at `/requires`
+//! (plugins §3.4; no previously valid pack is affected).
 
 use std::collections::BTreeSet;
 
 use semver::{Version, VersionReq};
 
-use super::{Invalid, PackageFiles, ValidateCtx};
+use super::{Invalid, PackageFiles};
 use crate::contribution::ContributionKind;
-use crate::features::{Feature, FeatureId, HOOK_ON_TIMEOUT, LEGACY_MINORS, TEMPLATE_ENCODER};
-use crate::manifest::Manifest;
+use crate::features::{
+    ANALYZER_ARTIFACT_SCHEMA, ANALYZER_QUALIFIED_KIND, Feature, FeatureId, HOOK_ON_TIMEOUT,
+    LEGACY_MINORS, TEMPLATE_ENCODER, host_features,
+};
+use crate::manifest::{AnalyzerInputs, Manifest};
 
 /// Whether a format template file of `m` sets `video.encoder` (6E Task 32). A file that is
 /// missing or not JSON is reported by `files` and `content`, not here.
@@ -40,6 +46,19 @@ fn uses_field(m: &Manifest, files: &dyn PackageFiles, f: Feature) -> bool {
             .any(|h| h.on_timeout.is_some())
     } else if f == TEMPLATE_ENCODER {
         template_sets_encoder(m, files)
+    } else if f == ANALYZER_QUALIFIED_KIND {
+        m.contributes.analyzers.iter().any(|a| {
+            let read = match &a.inputs {
+                AnalyzerInputs::Artifacts { kinds } => kinds.as_slice(),
+                AnalyzerInputs::Audio { .. } => &[],
+            };
+            a.artifact.pack().is_some() || read.iter().any(|k| k.pack().is_some())
+        })
+    } else if f == ANALYZER_ARTIFACT_SCHEMA {
+        m.contributes
+            .analyzers
+            .iter()
+            .any(|a| a.artifact_schema.is_some())
     } else {
         unreachable!("no use test for feature {f:?}")
     }
@@ -72,7 +91,12 @@ fn used_legacy(m: &Manifest, files: &dyn PackageFiles) -> Vec<(u64, Feature)> {
 
 /// The derivable features `m` uses: every kind it contributes and every field it sets.
 fn used(m: &Manifest, files: &dyn PackageFiles) -> BTreeSet<FeatureId> {
-    let fields = [HOOK_ON_TIMEOUT, TEMPLATE_ENCODER];
+    let fields = [
+        HOOK_ON_TIMEOUT,
+        TEMPLATE_ENCODER,
+        ANALYZER_QUALIFIED_KIND,
+        ANALYZER_ARTIFACT_SCHEMA,
+    ];
     kinds(m)
         .into_iter()
         .map(|k| Feature::Kind(k).id())
@@ -82,17 +106,6 @@ fn used(m: &Manifest, files: &dyn PackageFiles) -> BTreeSet<FeatureId> {
                 .filter(|f| uses_field(m, files, *f))
                 .map(Feature::id),
         )
-        .collect()
-}
-
-/// The ids `m` requires that the host lacks, sorted (an id the host has never heard of reads as
-/// missing); empty for a legacy manifest. Entries outside the grammar are `featureId`s, not here.
-pub(super) fn missing(m: &Manifest, ctx: &ValidateCtx) -> Vec<String> {
-    let required: BTreeSet<&FeatureId> = m.requires.iter().flatten().collect();
-    required
-        .into_iter()
-        .filter(|f| f.is_valid() && !ctx.features.contains(*f))
-        .map(ToString::to_string)
         .collect()
 }
 
@@ -157,6 +170,28 @@ fn requires(m: &Manifest, list: &[FeatureId], files: &dyn PackageFiles, out: &mu
 }
 
 fn legacy(m: &Manifest, files: &dyn PackageFiles, out: &mut Vec<Invalid>) {
+    // The derivable features this host has that no 1.x minor had: listed in `requires` or not used.
+    let frozen: BTreeSet<FeatureId> = LEGACY_MINORS.iter().map(|(_, f)| f.id()).collect();
+    let host = host_features();
+    let post_freeze: Vec<String> = used(m, files)
+        .into_iter()
+        .filter(|f| host.contains(f) && !frozen.contains(f))
+        .map(|f| f.to_string())
+        .collect();
+    if !post_freeze.is_empty() {
+        out.push(
+            Invalid::manifest(
+                "/requires",
+                "featureUndeclared",
+                format!(
+                    "the manifest uses {}, added after host API 1.6, and has no requires; list \
+                     every feature it uses in requires",
+                    post_freeze.join(", ")
+                ),
+            )
+            .with("features", post_freeze),
+        );
+    }
     let used = used_legacy(m, files);
     let Some(needs) = used.iter().map(|(minor, _)| *minor).max() else {
         return;

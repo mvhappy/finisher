@@ -809,12 +809,13 @@ describe("Task 9S notifications (§3.2)", () => {
       expect((n as ServerNotification).method, method).toBe(method);
     }
     // An unstable guardian shape the pin does not describe decodes as a member it does not know
-    // (an action kind) or fails as drift (a needed field missing): the mapper's notice either way.
+    // (an action kind) or, a needed field missing, as an `undecoded` unknown notification (Task
+    // 10: `UNSTABLE_NOTIFICATIONS`, never drift): the mapper's notice either way.
     const odd = decodeNotification("item/autoApprovalReview/completed", { ...(SAMPLES["item/autoApprovalReview/completed"] as object), action: { type: "teleport" } });
     expect(isFin(odd)).toBe(false);
     expect(unknownsIn(odd)).toEqual(["$.params.action=teleport"]);
     const { review: _, ...noReview } = SAMPLES["item/autoApprovalReview/completed"] as Record<string, unknown>;
-    expect(isFin(decodeNotification("item/autoApprovalReview/completed", noReview))).toBe(true);
+    expect(decodeNotification("item/autoApprovalReview/completed", noReview)).toEqual({ method: "unknown", name: "item/autoApprovalReview/completed", params: noReview, undecoded: true });
   });
 
   it("windows_sandbox_notices_surfaced", () => {

@@ -62,7 +62,7 @@
 // best effort (spec §7.4). A swap of a link after the decision is the race the module docs of
 // `cli-paths.ts` describe.
 import type { Rule, Session } from "@finisher/contracts";
-import { cliResolve, globRoot, guarded, PATH_MAX, type Spelled, spell } from "./cli-paths.ts";
+import { cliResolve, globRoot, guarded, PATH_MAX, patchPaths, type Spelled, spell } from "./cli-paths.ts";
 import { envOf, foldFor, type PathEnv } from "./cli-kernel.ts";
 import { globMatch } from "./glob.ts";
 import { answered, kernelPathAsync } from "./path-probe.ts";
@@ -284,19 +284,6 @@ async function resolveFolders(folders: ReadonlySet<string>, env: PathEnv): Promi
 
 /** The paths a request names (each a list of its spellings), and whether it searches; null: one does not normalise. */
 type Spelling = { readonly targets: readonly (readonly Spelled[])[]; readonly search: boolean } | null;
-
-/** Every path of a Codex patch (`changes[].path`, `kind.move_path`); null when it names none or one is not text. */
-function patchPaths(input: unknown): unknown[] | null {
-  const changes = field(input, "changes");
-  if (!Array.isArray(changes) || changes.length === 0) return null;
-  const out: unknown[] = [];
-  for (const c of changes) {
-    out.push(field(c, "path"));
-    const move = field(field(c, "kind"), "move_path");
-    if (move !== undefined && move !== null) out.push(move);
-  }
-  return out;
-}
 
 function spellingOf(tool: string, input: unknown, ctx: PathRuleContext, env: PathEnv, cwd: string | undefined): Spelling {
   if (cwd === undefined) return null;
