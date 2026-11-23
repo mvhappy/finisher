@@ -1,0 +1,96 @@
+//! The scoped reads' answers (arch D54 outputs, #325 Task 4b): `track ls`, `asset ls`, `bin
+//! ls` and `effect ls`, as [`super::inspect`] pages them: one page of rows under the
+//! command's key, the `total`, the page's `offset`, the exact `next` command (`null` on the
+//! last page) and the snapshot's `rev`.
+
+use std::collections::BTreeMap;
+
+use fin_core::{AssetKind, Rational};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::super::item::out::resolved;
+
+/// A page of `$row`s under `$key`, plus `$extra` fields.
+macro_rules! page {
+    ($(#[$doc:meta])* $name:ident, $key:ident: $row:ty $(, $(#[$xdoc:meta])* $extra:ident: $xty:ty)?) => {
+        resolved! {
+            $(#[$doc])*
+            $name {
+                pub $key: Vec<$row>,
+                pub total: usize,
+                pub offset: usize,
+                pub next: Option<String>,
+                pub rev: u64,
+                $($(#[$xdoc])* pub $extra: $xty,)?
+            }
+        }
+    };
+}
+
+page!(
+    /// `fin track ls`.
+    TrackLsOutput, tracks: TrackRow
+);
+page!(
+    /// `fin asset ls`.
+    AssetLsOutput, assets: AssetRow
+);
+page!(
+    /// `fin bin ls`: `topLevelAssets`, the assets in no bin.
+    BinLsOutput, bins: BinRow, top_level_assets: usize
+);
+page!(
+    /// `fin effect ls`.
+    EffectLsOutput, effects: EffectRow
+);
+
+resolved! {
+    /// One track, in compositing order: its items, end and flags.
+    TrackRow {
+        pub id: String,
+        pub name: String,
+        pub kind: String,
+        pub timeline: String,
+        pub index: usize,
+        pub items: usize,
+        pub end: Rational,
+        pub mute: bool,
+        pub solo: bool,
+        pub lock: bool,
+        pub gain: f64,
+    }
+
+    /// One asset: its path, bin and length.
+    AssetRow {
+        pub id: String,
+        pub kind: AssetKind,
+        pub path: String,
+        pub bin: Option<String>,
+        pub duration: Option<Rational>,
+    }
+
+    /// One bin, in tree order: its `path` of names, depth, and the bins and assets it holds.
+    BinRow {
+        pub id: String,
+        pub name: String,
+        pub parent: Option<String>,
+        pub path: String,
+        pub depth: usize,
+        pub bins: usize,
+        pub assets: usize,
+    }
+
+    /// One stored effect: `params` are `fin_core`'s `ParamValue`s; `animated`, the params
+    /// with keyframes.
+    EffectRow {
+        pub item: String,
+        pub effect: String,
+        pub kind: String,
+        pub enabled: bool,
+        pub index: usize,
+        pub params: BTreeMap<String, Value>,
+        pub animated: Vec<String>,
+    }
+}

@@ -1,0 +1,211 @@
+//! The settings edits' `resolved` parts and `style ls` (arch D54 outputs, #325 Task 4b):
+//! `param`, `keyframe`, `effect`, `mask`, `caption` and `style`. A caption's or a style's
+//! write carries `fonts`, the pins the server planned for it (plan 4C Decision 35). Values of
+//! the project model that take unknown keys (`fin_core`'s `ParamValue`, `Interp` and `Mask`)
+//! are `Value`, named in the docs.
+
+use std::collections::BTreeMap;
+
+use fin_core::Rational;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::super::item::out::resolved;
+
+resolved! {
+    /// The font pins a write's captions or styles need (`resolved.fonts` of one command, the
+    /// document's `fonts` of a batch): `measured` false offline, where nothing is planned.
+    FontsEcho {
+        pub planned: Vec<PlannedPin>,
+        #[serde(default)]
+        pub notes: Option<Vec<Value>>,
+        #[serde(default)]
+        pub measured: Option<bool>,
+    }
+
+    /// One planned `font.pin` op: its key and source (`fin_core`'s `FontSource`).
+    PlannedPin {
+        pub op: String,
+        pub key: Option<String>,
+        pub source: Value,
+    }
+
+    /// `param.set`: `value` is `fin_core`'s `ParamValue` (`null` for `--reset`).
+    ParamSet {
+        pub item: String,
+        pub path: String,
+        pub value: Value,
+        pub unit: Option<String>,
+    }
+
+    /// `keyframe.set`: the key written (`null` when the commit cannot tell), `interp`
+    /// `fin_core`'s `Interp`.
+    KeyframeSet {
+        pub item: String,
+        pub path: String,
+        pub key: Option<String>,
+        pub at: Option<Rational>,
+        pub value: Value,
+        pub interp: Value,
+    }
+
+    /// `keyframe.remove`.
+    KeyframeRemove {
+        pub item: String,
+        pub path: String,
+        pub key: Option<String>,
+        pub at: Option<Rational>,
+    }
+
+    /// `effect.add`: `params` are `fin_core`'s `ParamValue`s.
+    EffectAdd {
+        pub item: String,
+        pub kind: String,
+        pub effect: String,
+        pub index: Option<u32>,
+        pub params: BTreeMap<String, Value>,
+    }
+
+    /// `effect.remove`.
+    EffectRemove {
+        pub item: String,
+        pub effect: String,
+    }
+
+    /// `effect.move`.
+    EffectMove {
+        pub item: String,
+        pub effect: String,
+        pub index: u32,
+    }
+
+    /// `mask.set`: `mask` is `fin_core`'s `Mask`.
+    MaskSet {
+        pub item: String,
+        pub mask: Value,
+    }
+
+    /// `mask.remove`.
+    MaskRemove {
+        pub item: String,
+    }
+
+    /// `caption.import`: the caption items made (`blocks` of them, overwriting), the words
+    /// read and an SRT's warnings.
+    CaptionImport {
+        pub track: String,
+        pub at: Option<Rational>,
+        pub style: String,
+        pub words: usize,
+        pub items: Vec<String>,
+        pub mode: String,
+        pub blocks: usize,
+        #[serde(default)]
+        pub warnings: Option<Vec<SrtWarning>>,
+        #[serde(default)]
+        pub fonts: Option<FontsEcho>,
+    }
+
+    /// A cue an SRT import read leniently.
+    SrtWarning {
+        pub code: String,
+        pub line: usize,
+        pub message: String,
+    }
+
+    /// `caption.set-text`: the caption's word count after it.
+    CaptionSetText {
+        pub item: String,
+        pub text: String,
+        pub words: Option<usize>,
+        #[serde(default)]
+        pub fonts: Option<FontsEcho>,
+    }
+
+    /// `caption.split`: the right part's id.
+    CaptionSplit {
+        pub item: String,
+        pub word: u32,
+        pub id: String,
+        #[serde(default)]
+        pub fonts: Option<FontsEcho>,
+    }
+
+    /// `caption.merge`.
+    CaptionMerge {
+        pub item: String,
+        pub with: String,
+        pub words: Option<usize>,
+        #[serde(default)]
+        pub fonts: Option<FontsEcho>,
+    }
+
+    /// `caption.style`: `overrides` (`ParamValue`s) as set, `{}` for `--clear`, `null` kept.
+    CaptionStyle {
+        pub item: String,
+        pub style: String,
+        pub overrides: Option<BTreeMap<String, Value>>,
+        #[serde(default)]
+        pub fonts: Option<FontsEcho>,
+    }
+
+    /// `style.add`: the style, what it was copied from (`pack`, a pack's) and its font key.
+    StyleAdd {
+        pub style: String,
+        pub name: String,
+        pub from: Option<String>,
+        pub set: BTreeMap<String, Value>,
+        pub font: Option<String>,
+        #[serde(default)]
+        pub pack: Option<StylePack>,
+        #[serde(default)]
+        pub fonts: Option<FontsEcho>,
+    }
+
+    /// The pack a `style.add --from @pub/pack:name` copied from, as the registry names it.
+    StylePack {
+        pub id: Value,
+        pub version: Value,
+        pub name: Value,
+    }
+
+    /// `style.set`: `value` a `ParamValue`, `font` the style's font key after it.
+    StyleSet {
+        pub style: String,
+        pub path: String,
+        pub value: Value,
+        pub font: Option<String>,
+        #[serde(default)]
+        pub fonts: Option<FontsEcho>,
+    }
+
+    /// `style.remove`.
+    StyleRemove {
+        pub style: String,
+        #[serde(default)]
+        pub fonts: Option<FontsEcho>,
+    }
+
+    /// `fin style ls`: the presets and the project's styles.
+    StyleLsOutput {
+        pub rev: u64,
+        pub presets: Vec<StyleLine>,
+        pub styles: Vec<StyleLine>,
+    }
+
+    /// One style: its font key (and whether the project pins it), size, safe zone and line
+    /// limits; `captions` using it, for a project style.
+    StyleLine {
+        pub id: String,
+        pub name: String,
+        pub font: String,
+        pub pinned: bool,
+        pub size: f64,
+        pub safe_zone: String,
+        pub max_chars: u32,
+        pub max_lines: u32,
+        #[serde(default)]
+        pub captions: Option<Vec<String>>,
+    }
+}

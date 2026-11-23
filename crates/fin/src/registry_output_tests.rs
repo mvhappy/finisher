@@ -255,10 +255,11 @@ fn the_export_has_every_typed_command_and_the_plugin_pattern() {
 
 #[test]
 fn the_output_of_an_untyped_command_says_so() {
-    let c = crate::registry::find("clip.insert").unwrap();
+    // `schema` stays untyped (`meta_out.rs`: its `deprecated: true` meets the D54 envelope).
+    let c = crate::registry::find("schema").unwrap();
     let s = schema_of_output(c);
     assert_eq!(s["x-untyped"], true, "{s}");
-    assert_eq!(s["title"], "clip.insert");
+    assert_eq!(s["title"], "schema");
 }
 
 /// The ids listed in `tests/data/untyped-outputs.txt` (one per line, `#` comments).

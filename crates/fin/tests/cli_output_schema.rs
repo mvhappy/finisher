@@ -60,7 +60,7 @@ fn the_output_of_an_untyped_command_says_so() {
     let s = ok(fin(
         dir.path(),
         dir.path(),
-        &["schema", "clip", "insert", "--output"],
+        &["schema", "schema", "--output"],
     ));
     assert_eq!(s["x-untyped"], true, "{s}");
 }
@@ -73,7 +73,7 @@ fn outputs_export_lists_typed_ids() {
     for k in ["status", "context", "budget"] {
         assert_eq!(all["outputs"][k]["type"], "object", "{k}");
     }
-    assert!(all["outputs"].get("clip.insert").is_none());
+    assert!(all["outputs"].get("schema").is_none());
 }
 
 #[test]
@@ -158,6 +158,8 @@ enum By {
     /// A person's step a later row needs (an edit, say), of any command: not counted as
     /// exercising its id.
     Setup,
+    /// A person's run with these lines on stdin (`fin batch`).
+    Stdin(&'static str),
 }
 
 /// An insert of 1 s of the project's asset (`$a1`) at the end of `t1` (a [`By::Setup`] step;
@@ -170,7 +172,8 @@ macro_rules! insert {
 
 /// Every typed output and the invocations that exercise it, switch on, run in order against
 /// one project. An argument `@<JSON pointer>` is that string of the previous row's answer (a
-/// server-made id); `$a1` is the project's asset (its id carries the device tag). Each command's own tests exercise the rest of its shapes (`cli_context.rs`,
+/// server-made id); `%<name>` is the id the latest answer binding `$<name>` minted;
+/// `$a1` is the project's asset (its id carries the device tag). Each command's own tests exercise the rest of its shapes (`cli_context.rs`,
 /// `cli_view.rs`, …), since the switch is on for every CLI test.
 const EXERCISED: &[(&str, By, &[&str])] = &[
     ("status", By::Person, &["status"]),
@@ -296,6 +299,281 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
         By::Person,
         &["review", "close", "@/item/id", "--dismissed"],
     ),
+    // edits (`asset` … `style`): a write answers its delta, the command's part in `resolved`
+    ("asset.add", By::Person, &["asset", "add", "logo.png"]),
+    (
+        "track.add",
+        By::Person,
+        &["track", "add", "--kind", "video"],
+    ),
+    (
+        "image.insert",
+        By::Person,
+        &[
+            "image", "insert", "--track", "%track", "--at", "0", "--asset", "%asset", "--dur", "1s",
+        ],
+    ),
+    ("asset.add", By::Person, &["asset", "add", "title.lottie"]),
+    (
+        "graphic.insert",
+        By::Person,
+        &[
+            "graphic",
+            "insert",
+            "--track",
+            "%track",
+            "--at",
+            "end",
+            "--template",
+            "%asset",
+        ],
+    ),
+    ("bin.add", By::Person, &["bin", "add", "--name", "Stills"]),
+    (
+        "asset.move",
+        By::Person,
+        &["asset", "move", "%asset", "--bin", "%bin"],
+    ),
+    (
+        "bin.add",
+        By::Person,
+        &["bin", "add", "--name", "Sub", "--parent", "%bin"],
+    ),
+    ("bin.ls", By::Person, &["bin", "ls"]),
+    ("bin.move", By::Person, &["bin", "move", "%bin"]),
+    ("bin.remove", By::Person, &["bin", "remove", "%bin"]),
+    ("asset.add", By::Person, &["asset", "add", "logo2.png"]),
+    ("asset.remove", By::Person, &["asset", "remove", "%asset"]),
+    ("asset.ls", By::Person, &["asset", "ls"]),
+    (
+        "asset.update",
+        By::Person,
+        &["asset", "update", "$a1", "clip2.mp4"],
+    ),
+    ("asset.reprobe", By::Person, &["asset", "reprobe", "$a1"]),
+    (
+        "track.add",
+        By::Person,
+        &["track", "add", "--kind", "video"],
+    ),
+    (
+        "clip.insert",
+        By::Person,
+        &[
+            "clip", "insert", "--track", "%track", "--at", "0", "--asset", "$a1", "--dur", "2s",
+        ],
+    ),
+    (
+        "clip.trim",
+        By::Person,
+        &["clip", "trim", "%clip", "--end", "+1s"],
+    ),
+    (
+        "item.split",
+        By::Person,
+        &["item", "split", "%clip", "--at", "1s"],
+    ),
+    (
+        "transition.set",
+        By::Person,
+        &[
+            "transition",
+            "set",
+            "--between",
+            "%clip",
+            "%split",
+            "--dur",
+            "0.5s",
+        ],
+    ),
+    (
+        "transition.remove",
+        By::Person,
+        &["transition", "remove", "%transition"],
+    ),
+    (
+        "item.link",
+        By::Person,
+        &["item", "link", "%clip", "%split"],
+    ),
+    ("item.unlink", By::Person, &["item", "unlink", "%link"]),
+    (
+        "item.trim",
+        By::Person,
+        &["item", "trim", "%split", "--end", "-0.5s"],
+    ),
+    (
+        "item.slip",
+        By::Person,
+        &["item", "slip", "%split", "+0.25s"],
+    ),
+    (
+        "item.slide",
+        By::Person,
+        &["item", "slide", "%split", "+0.25s"],
+    ),
+    (
+        "item.move",
+        By::Person,
+        &["item", "move", "%split", "--to", "end"],
+    ),
+    ("item.delete", By::Person, &["item", "delete", "%split"]),
+    (
+        "effect.add",
+        By::Person,
+        &["effect", "add", "%clip", "blur"],
+    ),
+    (
+        "effect.move",
+        By::Person,
+        &["effect", "move", "%clip", "%fx", "--index", "0"],
+    ),
+    ("effect.ls", By::Person, &["effect", "ls"]),
+    (
+        "effect.remove",
+        By::Person,
+        &["effect", "remove", "%clip", "%fx"],
+    ),
+    (
+        "param.set",
+        By::Person,
+        &["param", "set", "%clip", "opacity", "0.5"],
+    ),
+    (
+        "keyframe.set",
+        By::Person,
+        &["keyframe", "set", "%clip", "opacity", "--at", "0", "0.25"],
+    ),
+    (
+        "keyframe.remove",
+        By::Person,
+        &["keyframe", "remove", "%clip", "opacity", "--at", "0"],
+    ),
+    (
+        "asset.add",
+        By::Setup,
+        &["asset", "add", "matte.mp4", "--matte"],
+    ),
+    (
+        "mask.set",
+        By::Person,
+        &["mask", "set", "%clip", "--matte", "%asset"],
+    ),
+    ("mask.remove", By::Person, &["mask", "remove", "%clip"]),
+    ("clip.delete", By::Person, &["clip", "delete", "%clip"]),
+    (
+        "track.set",
+        By::Person,
+        &["track", "set", "%track", "name", "V9"],
+    ),
+    (
+        "track.move",
+        By::Person,
+        &["track", "move", "%track", "--index", "0"],
+    ),
+    ("track.ls", By::Person, &["track", "ls"]),
+    (
+        "track.remove",
+        By::Person,
+        &["track", "remove", "%track", "--with-items"],
+    ),
+    (
+        "timeline.add",
+        By::Person,
+        &["timeline", "add", "--name", "Nest"],
+    ),
+    (
+        "timeline.set",
+        By::Person,
+        &["timeline", "set", "%timeline", "name", "Nest2"],
+    ),
+    (
+        "track.add",
+        By::Setup,
+        &["--timeline", "%timeline", "track", "add", "--kind", "video"],
+    ),
+    (
+        "item.insert",
+        By::Person,
+        &[
+            "item", "insert", "--track", "%track", "--at", "0", "--nested", "tl1", "--dur", "1s",
+        ],
+    ),
+    (
+        "timeline.remove",
+        By::Person,
+        &["timeline", "remove", "%timeline"],
+    ),
+    (
+        "marker.add",
+        By::Person,
+        &["--dry-run", "marker", "add", "--at", "1s", "--label", "M"],
+    ),
+    (
+        "marker.add",
+        By::Person,
+        &["marker", "add", "--at", "1s", "--label", "M"],
+    ),
+    (
+        "marker.set",
+        By::Person,
+        &["marker", "set", "%marker", "label", "N"],
+    ),
+    (
+        "marker.remove",
+        By::Person,
+        &["marker", "remove", "%marker"],
+    ),
+    (
+        "track.add",
+        By::Setup,
+        &["track", "add", "--kind", "caption"],
+    ),
+    ("style.add", By::Person, &["style", "add", "--name", "S1"]),
+    (
+        "style.set",
+        By::Person,
+        &["style", "set", "%style", "maxLines", "3"],
+    ),
+    ("style.ls", By::Person, &["style", "ls"]),
+    (
+        "caption.import",
+        By::Person,
+        &[
+            "caption", "import", "--track", "%track", "--words", "w.json", "--style", "%style",
+        ],
+    ),
+    (
+        "caption.set-text",
+        By::Person,
+        &["caption", "set-text", "%cap1", "Hi there"],
+    ),
+    (
+        "caption.split",
+        By::Person,
+        &["caption", "split", "%cap1", "--word", "1"],
+    ),
+    (
+        "caption.merge",
+        By::Person,
+        &["caption", "merge", "%cap1", "%cap"],
+    ),
+    (
+        "caption.style",
+        By::Person,
+        &["caption", "style", "%cap1", "%style"],
+    ),
+    ("style.add", By::Setup, &["style", "add", "--name", "S2"]),
+    ("style.remove", By::Person, &["style", "remove", "%style"]),
+    (
+        "batch",
+        By::Stdin(
+            r#"{"cmd":"marker.add","args":{"at":"2s","label":"B"}}
+{"cmd":"clip.insert","args":{"track":"t1","at":"end","asset":"$a1","dur":"1s"}}"#,
+        ),
+        &["batch"],
+    ),
+    ("apply", By::Person, &["apply", "spec.json"]),
     // try (last: it moves the default branch)
     ("try", By::Person, &["try", "t1"]),
     ("clip.insert", By::Setup, insert!("--idem-key", "t1e")),
@@ -340,26 +618,70 @@ fn exercised_invocations_pass_their_check() {
         .as_str()
         .unwrap()
         .to_string();
+    edit_files(&dir, &a1);
     let mut last = Value::Null;
+    let mut bound = serde_json::Map::new();
     for (id, by, args) in EXERCISED {
         let args: Vec<String> = (args.iter())
-            .map(|a| match a.strip_prefix('@') {
+            .map(|a| match (a.strip_prefix('@'), a.strip_prefix('%')) {
                 _ if *a == "$a1" => a1.clone(),
-                Some(at) => last.pointer(at).and_then(Value::as_str).map_or_else(
+                (Some(at), _) => last.pointer(at).and_then(Value::as_str).map_or_else(
                     || panic!("{id} {args:?}: no string at {at} in {last}"),
                     str::to_string,
                 ),
-                None => a.to_string(),
+                (_, Some(name)) => bound
+                    .get(&format!("${name}"))
+                    .and_then(Value::as_str)
+                    .map_or_else(
+                        || panic!("{id} {args:?}: nothing bound ${name} yet: {bound:?}"),
+                        str::to_string,
+                    ),
+                _ => a.to_string(),
             })
             .collect();
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let run = match by {
             By::Person | By::Setup => host.fin(&dir, &args),
             By::Session => host.agent(&s, &ws, &args),
+            By::Stdin(lines) => {
+                let mut cmd = support::fin_cmd(&host.server.sd, &dir, &args);
+                cmd.stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped());
+                let mut child = cmd.spawn().unwrap();
+                let lines = lines.replace("$a1", &a1);
+                std::io::Write::write_all(&mut child.stdin.take().unwrap(), lines.as_bytes())
+                    .unwrap();
+                finish(&args, child.wait_with_output().unwrap())
+            }
         };
         assert_eq!(run.code, 0, "{id} {args:?}: {}", run.stdout);
+        if let Some(b) = run.json.get("bindings").and_then(Value::as_object) {
+            bound.extend(b.clone());
+        }
         last = run.json;
     }
+}
+
+/// The files the edit rows add or read, in the project folder.
+fn edit_files(dir: &std::path::Path, a1: &str) {
+    fin_probe::fixtures::write_png(&dir.join("logo.png"), 64, 36);
+    fin_probe::fixtures::write_png(&dir.join("logo2.png"), 32, 18);
+    let lottie = fin_probe::fixtures::sample_lottie();
+    fin_probe::fixtures::write_dotlottie(&dir.join("title.lottie"), &lottie, true);
+    support::media(&dir.join("clip2.mp4"), 10);
+    support::media(&dir.join("matte.mp4"), 10);
+    let words = json!([
+        { "text": "Hello", "start": 0, "end": 0.5 },
+        { "text": "there", "start": "1/2", "end": "1.25" },
+        { "text": "again", "start": 4.25, "end": "5" },
+    ]);
+    std::fs::write(dir.join("w.json"), words.to_string()).unwrap();
+    let spec = json!({ "version": 1, "edits": [
+        { "cmd": "marker.add", "args": { "at": "3s", "label": "A" } },
+        { "cmd": "clip.insert", "args": { "track": "t1", "at": "end", "asset": a1, "dur": "1s" } },
+    ] });
+    std::fs::write(dir.join("spec.json"), spec.to_string()).unwrap();
 }
 
 #[test]

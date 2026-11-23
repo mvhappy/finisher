@@ -23,7 +23,7 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         schema: crate::commands::apply::spec_schema,
         id: None,
         aliases: &[],
-        output: Output::Untyped,
+        output: output_of::<crate::commands::edit::out::ApplyOutput>(),
     },
     // Task 10: a project write a batch or apply line may hold (Decision 11, OD3).
     Command {
@@ -37,7 +37,9 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         schema: || schema_of::<UpdateArgs>("asset.update"),
         id: None,
         aliases: &[],
-        output: Output::Untyped,
+        output: output_of::<
+            crate::commands::edit::out::WriteOutput<crate::commands::item::out::AssetUpdate>,
+        >(),
     },
     // Task 6: reads of the server's `agent.context` view.
     Command {

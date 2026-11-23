@@ -1,11 +1,14 @@
 //! The composable commands' registry entries: `asset.add`, `clip.*` (4B) and the 4C edits (plan
 //! 4C Task 23), listed after the `try` commands in [`crate::registry::commands`].
 
+use crate::commands::edit::out::{ReprobeOutput, WriteOutput};
+use crate::commands::item::out as i;
 use crate::commands::{asset, bin, clip, item, marker, media, timeline, track, transition};
 use crate::registry::{Command, one_of, schema_of};
-use crate::registry_output::Output;
+use crate::registry_output::output_of;
 
-const fn write(
+/// A composable write answering [`WriteOutput`] with `R` its `resolved` part.
+const fn write<R: serde::de::DeserializeOwned + schemars::JsonSchema>(
     name: &'static str,
     group: &'static str,
     args: &'static str,
@@ -23,166 +26,166 @@ const fn write(
         schema,
         id: None,
         aliases: &[],
-        output: Output::Untyped,
+        output: output_of::<WriteOutput<R>>(),
     }
 }
 
 pub const EDIT_COMMANDS: &[Command] = &[
-    write(
+    write::<i::AssetAdd>(
         "asset.add",
         "asset",
         "<path> [--matte]",
         "probe a file (media, image, SVG, dotLottie, font, LUT; a video as a matte) and add it; binds $asset",
         || schema_of::<asset::AddArgs>("asset.add"),
     ),
-    write(
+    write::<i::ClipInsert>(
         "clip.insert",
         "clip",
         "--track <t> --at <time|after:cN|end> --asset <aN> [--in <time>] (--dur <time>|--out <time>) [--mode ripple|overwrite] [--no-audio] [--audio-track <t>]",
         "insert a clip (ripple by default) with its linked audio; binds $clip ($audio, $link)",
         || one_of(schema_of::<clip::InsertArgs>("clip.insert"), "dur", "out"),
     ),
-    write(
+    write::<i::ClipTrim>(
         "clip.trim",
         "clip",
         "<cN> (--start <±time>|--end <±time>) [--mode ripple|roll|overwrite]",
         "move one edge by a signed delta (ripple by default); echoes edgeAt",
         || one_of(schema_of::<clip::TrimArgs>("clip.trim"), "start", "end"),
     ),
-    write(
+    write::<i::ClipDelete>(
         "clip.delete",
         "clip",
         "<cN> [--mode ripple|lift]",
         "delete a clip (ripple closes the gap, lift leaves it)",
         || schema_of::<clip::DeleteArgs>("clip.delete"),
     ),
-    write(
+    write::<i::ImageInsert>(
         "image.insert",
         "image",
         "--track <t> --at <time|after:i|end> --asset <aN> --dur <time> [--mode overwrite|ripple]",
         "place an image/SVG (overwrite by default); binds $image",
         || schema_of::<media::ImageArgs>("image.insert"),
     ),
-    write(
+    write::<i::GraphicInsert>(
         "graphic.insert",
         "graphic",
         "--track <t> --at <time|after:i|end> --template <aN> [--dur <time>] [--slot id=value]... [--mode]",
         "place a Lottie template with slot values; binds $graphic",
         || schema_of::<media::GraphicArgs>("graphic.insert"),
     ),
-    write(
+    write::<i::ItemInsert>(
         "item.insert",
         "item",
         "--track <t> --at <time|after:i|end> --nested <tl> [--source-in <time, frames at the nested rate>] [--dur <time, frames at the track rate>] [--mode]",
         "place a nested timeline on a video track (overwrite by default); binds $nested",
         || schema_of::<item::InsertArgs>("item.insert"),
     ),
-    write(
+    write::<i::ItemMove>(
         "item.move",
         "item",
         "<i> --to <time|after:i|end> [--track <t>] [--mode ripple|overwrite]",
         "move an item and its link group (ripple for clips, else overwrite)",
         || schema_of::<item::MoveArgs>("item.move"),
     ),
-    write(
+    write::<i::ItemSplit>(
         "item.split",
         "item",
         "<i> --at <time>",
         "cut an item (and linked members under the time) in two; binds $split",
         || schema_of::<item::SplitArgs>("item.split"),
     ),
-    write(
+    write::<i::ItemDelete>(
         "item.delete",
         "item",
         "<i> [--mode ripple|lift]",
         "delete an item and its link group (ripple for clips, else lift)",
         || schema_of::<item::DeleteArgs>("item.delete"),
     ),
-    write(
+    write::<i::ItemTrim>(
         "item.trim",
         "item",
         "<i> (--start <±time>|--end <±time>) [--mode ripple|roll|overwrite]",
         "move one edge; echoes edgeAt (ripple for clips, else overwrite)",
         || one_of(schema_of::<item::TrimArgs>("item.trim"), "start", "end"),
     ),
-    write(
+    write::<i::ItemSlip>(
         "item.slip",
         "item",
         "<i> <±time>",
         "move the source under a clip by a signed delta (source seconds)",
         || schema_of::<item::DeltaArgs>("item.slip"),
     ),
-    write(
+    write::<i::ItemSlide>(
         "item.slide",
         "item",
         "<i> <±time>",
         "move an item between its neighbours, trimming them",
         || schema_of::<item::DeltaArgs>("item.slide"),
     ),
-    write(
+    write::<i::ItemLink>(
         "item.link",
         "item",
         "<i> <i>...",
         "make items one link group; binds $link",
         || schema_of::<item::LinkArgs>("item.link"),
     ),
-    write(
+    write::<i::ItemUnlink>(
         "item.unlink",
         "item",
         "<i|lkN>",
         "dissolve a link group",
         || schema_of::<item::UnlinkArgs>("item.unlink"),
     ),
-    write(
+    write::<i::TransitionSet>(
         "transition.set",
         "transition",
         "--between <a> <b> --dur <time> [--kind dissolve|crossfade] [--curve linear|equalPower] [--no-linked]",
         "set the transition at a cut (and its link partners' cuts); binds $transition",
         || schema_of::<transition::SetArgs>("transition.set"),
     ),
-    write(
+    write::<i::TransitionRemove>(
         "transition.remove",
         "transition",
         "<trN>",
         "take a transition off",
         || schema_of::<transition::RemoveArgs>("transition.remove"),
     ),
-    write(
+    write::<i::TrackAdd>(
         "track.add",
         "track",
         "--kind video|audio|caption [--index <n>] [--name <s>]",
         "add a track to --timeline; binds $track",
         || schema_of::<track::AddArgs>("track.add"),
     ),
-    write(
+    write::<i::TrackRemove>(
         "track.remove",
         "track",
         "<t> [--with-items]",
         "remove a track (TRACK_NOT_EMPTY without --with-items)",
         || schema_of::<track::RemoveArgs>("track.remove"),
     ),
-    write(
+    write::<i::TrackMove>(
         "track.move",
         "track",
         "<t> --index <n>",
         "move a track in compositing order (bottom first)",
         || schema_of::<track::MoveArgs>("track.move"),
     ),
-    write(
+    write::<i::TrackSet>(
         "track.set",
         "track",
         "<t> <name|mute|solo|lock|gain> (<value>|--reset)",
         "set a track setting",
         || one_of(schema_of::<track::SetArgs>("track.set"), "value", "reset"),
     ),
-    write(
+    write::<i::TimelineAdd>(
         "timeline.add",
         "timeline",
         "--name <s> [--rate <fps>] [--resolution <WxH>]",
         "add a timeline; binds $timeline",
         || schema_of::<timeline::AddArgs>("timeline.add"),
     ),
-    write(
+    write::<i::TimelineSet>(
         "timeline.set",
         "timeline",
         "<tl> <name|resolution|rate> (<value>|--reset)",
@@ -195,55 +198,55 @@ pub const EDIT_COMMANDS: &[Command] = &[
             )
         },
     ),
-    write(
+    write::<i::TimelineRemove>(
         "timeline.remove",
         "timeline",
         "<tl>",
         "remove a timeline with everything on it",
         || schema_of::<timeline::RemoveArgs>("timeline.remove"),
     ),
-    write(
+    write::<i::MarkerAdd>(
         "marker.add",
         "marker",
         "--at <time> --label <s> [--dur <time>] [--color <#hex>]",
         "add a marker to --timeline (markers never ripple); binds $marker",
         || schema_of::<marker::AddArgs>("marker.add"),
     ),
-    write(
+    write::<i::MarkerSet>(
         "marker.set",
         "marker",
         "<mN> <label|color|at|duration> (<value>|--reset)",
         "set a marker field",
         || one_of(schema_of::<track::SetArgs>("marker.set"), "value", "reset"),
     ),
-    write("marker.remove", "marker", "<mN>", "remove a marker", || {
+    write::<i::MarkerRemove>("marker.remove", "marker", "<mN>", "remove a marker", || {
         schema_of::<marker::RemoveArgs>("marker.remove")
     }),
-    write(
+    write::<i::BinAdd>(
         "bin.add",
         "bin",
         "--name <s> [--parent <bN>]",
         "add a bin; binds $bin",
         || schema_of::<bin::AddArgs>("bin.add"),
     ),
-    write(
+    write::<i::BinMove>(
         "bin.move",
         "bin",
         "<bN> [--parent <bN>]",
         "move a bin (top level without --parent)",
         || schema_of::<bin::MoveArgs>("bin.move"),
     ),
-    write("bin.remove", "bin", "<bN>", "remove an empty bin", || {
+    write::<i::BinRemove>("bin.remove", "bin", "<bN>", "remove an empty bin", || {
         schema_of::<bin::RemoveArgs>("bin.remove")
     }),
-    write(
+    write::<i::AssetMove>(
         "asset.move",
         "asset",
         "<aN> [--bin <bN>]",
         "file an asset in a bin (top level without --bin)",
         || schema_of::<asset::MoveArgs>("asset.move"),
     ),
-    write(
+    write::<i::AssetRemove>(
         "asset.remove",
         "asset",
         "<aN>",
@@ -253,7 +256,8 @@ pub const EDIT_COMMANDS: &[Command] = &[
     // The server probes and commits it: no `Write` holds it, so a line cannot.
     Command {
         composable: false,
-        ..write(
+        output: output_of::<ReprobeOutput>(),
+        ..write::<serde_json::Value>(
             "asset.reprobe",
             "asset",
             "<aN> [--deep]",
