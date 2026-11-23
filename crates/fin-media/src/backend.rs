@@ -208,7 +208,7 @@ pub struct BackendEntry {
 use VideoCodec::{Av1, H264, Hevc, ProRes, Vp9};
 
 /// The backends built so far. 6B-2 adds `d3d11va` (`gpu`, Windows VP9 and AV1 decode) and
-/// `libvpx` (`software`, VP9 decode on Linux); both are answer-only, the capability probe says
+/// `libvpx` (`software`, VP9 decode on Linux x86_64); both are answer-only, the capability probe says
 /// whether this machine has them. Reserved, not listed until built: `vaapi` (`gpu`, Linux
 /// hardware decode, deferred to issue #18), `nvdec`/`nvenc` (`gpu`, 6G).
 pub static BACKENDS: &[BackendEntry] = &[
@@ -250,7 +250,7 @@ pub static BACKENDS: &[BackendEntry] = &[
         decode: &[],
         encode: &[Av1],
     },
-    // libvpx's VP9 decoder (Linux, 6B-2 Task 9).
+    // libvpx's VP9 decoder (Linux x86_64, 6B-2 Task 9; gated off on aarch64).
     BackendEntry {
         name: "libvpx",
         class: VendorClass::Software,
