@@ -57,7 +57,9 @@ export interface LineageDeps {
  * socket on and exited); its walk ran out of steps or met a loop (`walkTooDeep`); a local
  * connection has no peer at all (`noPeer`, `connections.ts`); a Linux peer whose pid is
  * invisible from `finisherd`'s PID namespace, which the kernel reports as pid 0
- * (`otherNamespace`; `transport.ts`, #252). Each is refused as an agent's.
+ * (`otherNamespace`; `transport.ts`, #252). Each is refused as an agent's. `noPeer` and
+ * `otherNamespace` are decided by `connections.ts` before any walk, so they refuse even with no
+ * session record at all; `peerGone` and `walkTooDeep` only while a record lives.
  */
 export type Unverified = "peerGone" | "walkTooDeep" | "noPeer" | "otherNamespace";
 
