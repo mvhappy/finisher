@@ -8,14 +8,16 @@
 - Electron macOS / Windows rows: pending: routed to the Mac / Windows streams by the coordinator.
 
 ## Next step
-- Review (Batch 1, Codex), then land into `sp4c-edit-breadth`.
+- Run the verification below that was left undone (disk), then land into `sp4c-edit-breadth`.
+- Review fix 5 (move `rootDirs` into `tsconfig.harness.json` only) not done: the typecheck gate runs `tsc -p packages/preview` alone, and the spec reaches `client-path.ts`'s `./rpc/…` imports through `harness.ts`, so the shared config needs `rootDirs`. Moving it would need the gate to check the harness config too (a gate change, owner's call).
 
 ## Blockers/questions
-- Integration moved 117 commits since the branch point; `git merge-tree` against it is clean (no merge done here).
-- Preview vitest not run: its global setup starts a fin-node test-hooks build and the disk was at 19 GB free (< 25 GB floor); no `src/` file changed.
+- Review fixes (2026-11-23): harness run, preview vitest and the preview build not run: disk fell to 18 GB free (< 25 GB) during the fin-node build, from other agents' builds (this lane's target dir is 3.7 GB). `pnpm --filter @finisher/preview build` had failed at its wasm step; cause not looked into.
 - Plan's command `harness -- client-path` runs every spec (pnpm passes the `--` on); use `harness client-path` (README says so).
 
-## Last verification (2026-11-23, Linux, Chromium + both Electron shells)
+## Last verification
+- Review fixes (2026-11-23, Linux): `node scripts/gates.mjs` all 53 passed; `tsc -p packages/preview` and `-p packages/preview/tsconfig.harness.json` clean; `node --test scripts/build-wasm.test.mjs` 8 passed, 5 skipped; release `fin` and `make_fixture` built.
+- Before the review fixes (2026-11-23, Linux, Chromium + both Electron shells):
 - Red (2.1): all three shells fail at `connect`: `window.__harness.clientPath` undefined.
 - Stub reds (review fix 4, page step no-op, Chromium): connect clientRange undefined; open listed undefined; subscribe epoch undefined; edit applied undefined; state hash not a string; frame frames undefined; resync 60 s no snapshot after epoch 1; close errors undefined.
 - Mutations (2.3, Chromium), each red at its own step: v1-only offer → connect PROTOCOL_MISMATCH; unknown id → open PROJECT_NOT_FOUND; patches with generation n+1 → subscribe generation differs; one record dropped in the page → edit no applied event of rev 3 at epoch 1; 4th edit applied twice → state rev 6 ≠ 5; another time's plan → frame plan at 0 differs; branch `alt` (start trimmed) → frame plan at 0 differs; tickets never released → resync 60 s no snapshot.
