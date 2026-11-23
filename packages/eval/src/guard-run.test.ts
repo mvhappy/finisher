@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { main } from "./cli.ts";
-import { FIN, FIN_EVAL, FORMAT, loaded, makeRoot, sessionCount } from "./drive.fixtures.ts";
+import { FIN, FIN_EVAL, FORMAT, killedItself, loaded, makeRoot, sessionCount } from "./drive.fixtures.ts";
 import { drive, type Harness } from "./drive.ts";
 import type { EvalTask } from "./generated/eval-types.ts";
 import { capsOf, SubscriptionGuard } from "./guard.ts";
@@ -165,16 +165,26 @@ describe("the guard on a run", () => {
       AZURE_OPENAI_API_KEY: planted,
       GEMINI_API_KEY: planted,
     };
-    // A candidate `fin` that writes its environment, then runs the real one.
+    // A candidate `fin` that writes its environment, then runs the real one: a script for this
+    // Node (no shell). Windows runs only an `.exe` as a program, so there the run uses `fin` itself
+    // and the listed names and the run's files are what is checked.
     const dumps = join(root, "dumps");
     mkdirSync(dumps);
-    const wrapper = join(root, "fin-wrap");
-    writeFileSync(wrapper, `#!/bin/sh\nenv > "${dumps}/env-$$" 2>/dev/null\nexec "${FIN}" "$@"\n`);
-    chmodSync(wrapper, 0o755);
+    const wrapper = process.platform === "win32" ? undefined : join(root, "fin-wrap");
+    if (wrapper !== undefined) {
+      const body = [
+        `const env = Object.entries(process.env).map(([k, v]) => k + "=" + v).join("\\n");`,
+        `require("node:fs").writeFileSync(require("node:path").join(${JSON.stringify(dumps)}, "env-" + process.pid), env + "\\n");`,
+        `const r = require("node:child_process").spawnSync(${JSON.stringify(FIN)}, process.argv.slice(2), { stdio: "inherit" });`,
+        "process.exit(r.status ?? 1);",
+      ];
+      writeFileSync(wrapper, `#!${process.execPath}\n${body.join("\n")}\n`);
+      chmodSync(wrapper, 0o755);
+    }
     const serverEnvs: string[] = [];
     const { lines, errs, o } = out();
     const code = await withEnv({ ...vars, FIN_MEDIA_FIXTURES: cache }, () =>
-      main(["run", "--cli", "fake", "--fin", wrapper, "--root", root, "--tasks", tasksDir, "--run-id", "scrub", "--yes"], {
+      main(["run", "--cli", "fake", ...(wrapper === undefined ? [] : ["--fin", wrapper]), "--root", root, "--tasks", tasksDir, "--run-id", "scrub", "--yes"], {
         log: (s) => {
           o.log(s);
           const pid = /server pid (\d+)/.exec(s)?.[1];
@@ -191,7 +201,7 @@ describe("the guard on a run", () => {
     expect(readResults(join(runDir, "runs.jsonl")).map((r) => [r.score.status, r.score.success])).toEqual([["ok", true]]);
     // Every `fin` the run started (setup's at least) had none of them.
     const envs = readdirSync(dumps).map((f) => readFileSync(join(dumps, f), "utf8"));
-    expect(envs.length).toBeGreaterThan(0);
+    if (wrapper !== undefined) expect(envs.length).toBeGreaterThan(0);
     for (const e of [...envs, ...serverEnvs]) {
       expect(e).not.toContain(planted);
       for (const k of Object.keys(vars)) expect(e).not.toMatch(new RegExp(`(^|[\\n\\0])${k}=`));
@@ -217,7 +227,7 @@ describe("the guard on a run", () => {
     const { root, cache, tasksDir } = rootOf([FORMAT]);
     const env = { ...process.env, FIN_MEDIA_FIXTURES: cache, FIN_TEST_HOOKS: "1", FIN_EVAL_TEST_CRASH: "beforeStart" };
     const r = spawnSync(process.execPath, [CLI, "run", "--cli", "fake", "--root", root, "--tasks", tasksDir, "--run-id", "cb", "--yes"], { encoding: "utf8", env, timeout: 150_000 });
-    expect(r.signal, `${r.stdout}${r.stderr}`).toBe("SIGKILL");
+    expect(killedItself(r), `${r.stdout}${r.stderr}`).toBe(true);
     const ledger = join(root, "archive", "evals");
     expect(readLedger(ledger).sessions.map((e) => [e.runId, e.key])).toEqual([["cb", "fake:tiny-format:1"]]);
     // The dead runner's lock is taken over; the key is not counted again; the session runs once.
@@ -260,7 +270,7 @@ describe("the guard on a run", () => {
     const { root, cache, tasksDir } = rootOf([FORMAT]);
     const env = { ...process.env, FIN_MEDIA_FIXTURES: cache, FIN_TEST_HOOKS: "1", FIN_EVAL_TEST_CRASH: "beforeStart" };
     const a = spawnSync(process.execPath, [CLI, "run", "--cli", "fake", "--root", root, "--tasks", tasksDir, "--run-id", "a", "--yes"], { encoding: "utf8", env, timeout: 150_000 });
-    expect(a.signal, `${a.stdout}${a.stderr}`).toBe("SIGKILL");
+    expect(killedItself(a), `${a.stdout}${a.stderr}`).toBe(true);
     const aPid = (JSON.parse(readFileSync(join(runDirOf(root, berlinDate(), "a"), "server", "server.json"), "utf8")) as { pid: number }).pid;
     const alive = (pid: number) => {
       try {
@@ -295,7 +305,7 @@ describe("the guard on a run", () => {
     const { root, cache, tasksDir } = rootOf([FORMAT, TWO]);
     const env = { ...process.env, FIN_MEDIA_FIXTURES: cache, FIN_TEST_HOOKS: "1", FIN_EVAL_TEST_CRASH: "afterResult" };
     const r = spawnSync(process.execPath, [CLI, "run", "--cli", "fake", "--root", root, "--tasks", tasksDir, "--run-id", "cost", "--yes"], { encoding: "utf8", env, timeout: 150_000 });
-    expect(r.signal, `${r.stdout}${r.stderr}`).toBe("SIGKILL");
+    expect(killedItself(r), `${r.stdout}${r.stderr}`).toBe(true);
     // The fake is free; the result is made to read as an API-billed session, as one of a CLI would.
     const runDir = runDirOf(root, berlinDate(), "cost");
     const file = join(runDir, "runs.jsonl");

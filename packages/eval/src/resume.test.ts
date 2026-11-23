@@ -5,14 +5,15 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { readAttempts } from "./attempts.ts";
-import { FIN, FORMAT, makeRoot, type ScriptedRun, sessionCount } from "./drive.fixtures.ts";
+import { FIN, FORMAT, killedItself, makeRoot, type ScriptedRun, sessionCount } from "./drive.fixtures.ts";
 import { type FakeScriptJson, finCallSteps } from "./harness/fake.ts";
 import { readResults } from "./results.ts";
 import { runDirOf } from "./server.ts";
 
-const RUNNER = new URL("./drive.fixtures.ts", import.meta.url).pathname;
+const RUNNER = fileURLToPath(new URL("./drive.fixtures.ts", import.meta.url));
 const started: string[] = [];
 
 /** Runs the scripted runner once; `crash` names the point it kills itself at. */
@@ -70,13 +71,24 @@ function setup(scripts?: Record<string, FakeScriptJson>): ScriptedRun & { cleanu
 const results = (s: ScriptedRun) => readResults(join(s.runDir, "runs.jsonl"));
 const types = (s: ScriptedRun) => readAttempts(join(s.runDir, "attempts.jsonl")).map((l) => l.type);
 
+describe("a runner that killed itself", () => {
+  it("killed_itself_per_os (#488): SIGKILL on POSIX; on Windows no signal and a non-zero exit code", () => {
+    expect(killedItself({ status: null, signal: "SIGKILL" }, "linux")).toBe(true);
+    expect(killedItself({ status: 0, signal: null }, "linux")).toBe(false);
+    expect(killedItself({ status: 1, signal: null }, "linux")).toBe(false);
+    expect(killedItself({ status: 1, signal: null }, "win32")).toBe(true);
+    expect(killedItself({ status: 0, signal: null }, "win32")).toBe(false);
+    expect(killedItself({ status: null, signal: "SIGTERM" }, "win32")).toBe(false);
+  });
+});
+
 describe("resume after a SIGKILL", () => {
   it("crash_before_start_starts_once: before the start and before its `started` line", async () => {
     for (const point of ["beforeStart", "afterStart"]) {
       const s = setup();
       try {
         const first = runner(s, point);
-        expect(first.signal, first.out).toBe("SIGKILL");
+        expect(killedItself(first), first.out).toBe(true);
         expect(results(s)).toEqual([]);
         expect(types(s)).toEqual(["project", "setup"]);
         const again = runner(s);
@@ -100,7 +112,7 @@ describe("resume after a SIGKILL", () => {
     const s = setup({ [FORMAT.id]: slow });
     try {
       const first = runner(s, "running");
-      expect(first.signal, first.out).toBe("SIGKILL");
+      expect(killedItself(first), first.out).toBe(true);
       expect(types(s)).toEqual(["project", "setup", "started"]);
       const again = runner(s);
       expect(again.status, again.out).toBe(0);
@@ -117,7 +129,7 @@ describe("resume after a SIGKILL", () => {
     const s = setup();
     try {
       const first = runner(s, "afterEnd");
-      expect(first.signal, first.out).toBe("SIGKILL");
+      expect(killedItself(first), first.out).toBe(true);
       expect(results(s)).toEqual([]);
       const again = runner(s);
       expect(again.status, again.out).toBe(0);
@@ -135,7 +147,7 @@ describe("resume after a SIGKILL", () => {
       const s = setup();
       try {
         const first = runner(s, point);
-        if (point) expect(first.signal, first.out).toBe("SIGKILL");
+        if (point) expect(killedItself(first), first.out).toBe(true);
         else expect(first.status, first.out).toBe(0);
         const before = readFileSync(join(s.runDir, "runs.jsonl"), "utf8");
         const again = runner(s);

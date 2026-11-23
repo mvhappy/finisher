@@ -6,12 +6,12 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { runCheck } from "./check.ts";
 import { main } from "./cli.ts";
-import { FORMAT, makeRoot } from "./drive.fixtures.ts";
+import { FORMAT, killedItself, makeRoot } from "./drive.fixtures.ts";
 import { readResults } from "./results.ts";
 import { evalClean } from "./run.ts";
 import { berlinDate, liveServerPid, portablePath, resolvePortable, runDirOf, shortServerData, socketFits } from "./server.ts";
@@ -89,7 +89,7 @@ function shallowRoot(n: number) {
 function crashedRun(d: ReturnType<typeof deepRoot> | ReturnType<typeof shallowRoot>): string {
   const env = { ...process.env, ...d.env, FIN_TEST_HOOKS: "1", FIN_EVAL_TEST_CRASH: "afterEnd" };
   const r = spawnSync(process.execPath, [CLI, "run", "--cli", "fake", "--root", d.root, "--tasks", d.tasksDir, "--run-id", d.runId, "--yes"], { encoding: "utf8", env, timeout: 150_000 });
-  expect(r.signal, `${r.stdout}${r.stderr}`).toBe("SIGKILL");
+  expect(killedItself(r), `${r.stdout}${r.stderr}`).toBe(true);
   const pid = liveServerPid(join(d.runDir, "server"));
   if (pid !== undefined) servers.push(pid);
   // `run.json` names the server data only when it is not `<run>/server` itself.
@@ -99,11 +99,14 @@ function crashedRun(d: ReturnType<typeof deepRoot> | ReturnType<typeof shallowRo
 
 describe("paths in the run folder", () => {
   it("portable_paths: relative to the checkout, ~/… under the home folder, else as is", () => {
-    expect(portablePath("/co/tasks", "/co")).toBe("tasks");
-    expect(portablePath("/co", "/co")).toBe(".");
-    expect(portablePath(join(homedir(), ".cache", "fin-eval", "fin-eval-abc123"), "/co")).toBe("~/.cache/fin-eval/fin-eval-abc123");
-    expect(portablePath("/tmp/fin-eval-abc123", "/co")).toBe("/tmp/fin-eval-abc123");
-    for (const p of ["/co/tasks", "/co", join(homedir(), "x", "y"), "/tmp/z"]) expect(resolvePortable(portablePath(p, "/co"), "/co")).toBe(p);
+    // Absolute on this OS (`C:\\co` on Windows), outside the home folder.
+    const co = resolve("/co");
+    const tmp = resolve("/tmp/fin-eval-abc123");
+    expect(portablePath(join(co, "tasks"), co)).toBe("tasks");
+    expect(portablePath(co, co)).toBe(".");
+    expect(portablePath(join(homedir(), ".cache", "fin-eval", "fin-eval-abc123"), co)).toBe("~/.cache/fin-eval/fin-eval-abc123");
+    expect(portablePath(tmp, co)).toBe(tmp);
+    for (const p of [join(co, "tasks"), co, join(homedir(), "x", "y"), resolve("/tmp/z")]) expect(resolvePortable(portablePath(p, co), co)).toBe(p);
     // An older run folder's absolute path is read as is.
     expect(resolvePortable("/abs/old", "/co")).toBe("/abs/old");
   });
@@ -124,8 +127,14 @@ describe("paths in the run folder", () => {
   });
 });
 
+/**
+ * The link to a short folder exists only where a socket path is limited: on Windows every one fits
+ * (`socketFits`), so no run there links its server data (`clean_stops_server_in_archive` takes its path).
+ */
+const linked = it.skipIf(process.platform === "win32");
+
 describe("server data outside archive/", () => {
-  it("deep_run_data_removed_once_scored: a scored run leaves no server data or link, and no host path", async () => {
+  linked("deep_run_data_removed_once_scored: a scored run leaves no server data or link, and no host path", async () => {
     const d = deepRoot(1);
     expect(Buffer.byteLength(d.runDir)).toBeGreaterThan(108);
     const { lines, errs, o } = out();
@@ -164,7 +173,7 @@ describe("server data outside archive/", () => {
     expect(existsSync(cache) ? readdirSync(cache).filter((n) => n.startsWith("fin-eval-")) : []).toEqual([]);
   }, 240_000);
 
-  it("clean_removes_data_and_link: pnpm eval clean stops the server left running, removes its data and the link", async () => {
+  linked("clean_removes_data_and_link: pnpm eval clean stops the server left running, removes its data and the link", async () => {
     const d = deepRoot(2);
     const serverData = crashedRun(d);
     const pid = liveServerPid(join(d.runDir, "server"));
@@ -212,7 +221,7 @@ describe("server data outside archive/", () => {
     expect(again.lines.join("\n")).not.toContain("stopped");
   }, 240_000);
 
-  it("resume_dangling_link_says_gone: a resume whose server link dangles names the gone data", async () => {
+  linked("resume_dangling_link_says_gone: a resume whose server link dangles names the gone data", async () => {
     const d = deepRoot(3);
     const serverData = crashedRun(d);
     const pid = liveServerPid(join(d.runDir, "server"));
@@ -226,7 +235,7 @@ describe("server data outside archive/", () => {
     expect(errs.join("\n")).not.toContain("EEXIST");
   }, 240_000);
 
-  it("resume_relinks_then_removes: a run folder that lost its link is relinked from run.json, then cleaned once scored", async () => {
+  linked("resume_relinks_then_removes: a run folder that lost its link is relinked from run.json, then cleaned once scored", async () => {
     const d = deepRoot(4);
     const serverData = crashedRun(d);
     rmSync(join(d.runDir, "server")); // the link only (a copied or moved run folder)

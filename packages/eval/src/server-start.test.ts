@@ -36,7 +36,7 @@ const alive = (pid: number): boolean => {
 
 describe("a server that never becomes ready", () => {
   it("startServer throws after the child has exited, not before", async () => {
-    const root = realpathSync(mkdtempSync(join(realpathSync("/tmp"), "fe-start-")));
+    const root = realpathSync(mkdtempSync(join(realpathSync(existsSync("/tmp") ? "/tmp" : tmpdir()), "fe-start-"))); // no /tmp on Windows
     roots.push(root);
     const dataDir = join(root, "server");
     const fake = `require("node:fs").writeFileSync(require("node:path").join(process.argv[1], "fake.pid"), String(process.pid)); setInterval(() => {}, 1e6);`;

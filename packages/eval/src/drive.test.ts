@@ -224,7 +224,9 @@ describe("the run folder and the server", () => {
   it("fin_build_variant_recorded: --fin runs the candidate and records its BLAKE3", async () => {
     const { root, cache, tasksDir } = makeRoot([FORMAT]);
     roots.push(root);
-    const candidate = join(root, "fin-candidate");
+    // Windows runs only a file named `.exe` as a program.
+    const name = process.platform === "win32" ? "fin-candidate.exe" : "fin-candidate";
+    const candidate = join(root, name);
     copyFileSync(FIN, candidate);
     const prev = process.env.FIN_MEDIA_FIXTURES;
     process.env.FIN_MEDIA_FIXTURES = cache;
@@ -240,7 +242,7 @@ describe("the run folder and the server", () => {
     const { blake3Hex } = (await import(pathToFileURL(join(REPO, "packages/fin-node/index.js")).href)) as { blake3Hex(d: Uint8Array): string };
     const hash = blake3Hex(readFileSync(candidate));
     const runDir = runDirOf(root, new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin" }).format(new Date()), "fb");
-    expect(json(join(runDir, "run.json")).fin).toEqual({ path: "fin-candidate", blake3: hash }); // relative to the checkout
+    expect(json(join(runDir, "run.json")).fin).toEqual({ path: name, blake3: hash }); // relative to the checkout
     expect((json(join(runDir, "server", "settings.json")).agents as { finPath: string }).finPath).toBe(candidate);
     const results = readResults(join(runDir, "runs.jsonl"));
     expect(results.map((r) => [r.variant, r.score.success])).toEqual([[`fake:oracle+fin=${hash.slice(0, 12)}`, true]]);

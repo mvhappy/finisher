@@ -1,6 +1,6 @@
 // A project's device tag in a task (spec 4 §4.9.7 question 11): the substitution, the leftover
 // check, the replay's retag, and the tag learnt from a dry run against a real `finisherd`.
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -88,7 +88,7 @@ describe("the tag learnt from a dry run", () => {
   });
 
   it("makeProject learns the tag the project's commits mint under, keeping nothing", async () => {
-    const root = realpathSync(mkdtempSync(join(realpathSync(tmpdir()).length > 40 ? "/tmp" : realpathSync(tmpdir()), "fe-tag-")));
+    const root = realpathSync(mkdtempSync(join(realpathSync(tmpdir()).length > 40 && existsSync("/tmp") ? "/tmp" : realpathSync(tmpdir()), "fe-tag-")));
     roots.push(root);
     server = await startServer({ dataDir: join(root, "server"), settings: { finPath: FIN } });
     const dir = join(root, "p");
