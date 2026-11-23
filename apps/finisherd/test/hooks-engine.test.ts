@@ -490,6 +490,29 @@ describe("the kept index and shutdown (review of Task 4)", () => {
     expect(f.notices.map((n) => n.notice)).toContainEqual({ hook: { event: "SessionStart", id: "plugin:p/u", layer: "plugin", failed: "unavailable", detail: "plugin host gone" } });
   });
 
+  test("plugin_request_names_no_folder: a command hook reads project.dir, a plugin handler only the id; no project for a server-scoped event; never dir: \"\" (#439)", async () => {
+    const f = fixture();
+    const log = join(tmp, "cmd.log");
+    const seen: unknown[] = [];
+    const config = new HookConfig({ serverData: f.serverData, trustOf: () => undefined, dirOf: (id) => (id === "p1" ? f.dir : undefined), plugins: () => [{ plugin: "p", event: "PreCommand", handler: "h" }] });
+    user(f, [hook("cmd", "PreCommand", ["--append", log])]);
+    const e = engine(f, { config, plugins: { run: async (_h, req) => (seen.push(req), { reply: "allow" }), digest: () => "d" } });
+    await fire(e, "PreCommand");
+    const lines = () => readFileSync(log, "utf8").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(lines()[0]!.project).toEqual({ id: "p1", dir: f.dir });
+    expect(seen[0]).toEqual({ event: "PreCommand", v: 1, session: { id: "s1", role: "editor", mode: "draft", harness: "fake", rootBranch: "b1" }, project: { id: "p1" }, payload: {} });
+    // A server-scoped event: no `project` for either.
+    await fire(e, "PreCommand", (({ projectId: _p, ...rest }) => rest)(at()));
+    expect(lines()[1]).not.toHaveProperty("project");
+    expect(seen[1]).not.toHaveProperty("project");
+    // A project this server has not open: the command hook fails unavailable, the plugin gets the id, no empty folder.
+    await fire(e, "PreCommand", at({ projectId: "p9" }));
+    expect(lines()).toHaveLength(2);
+    expect((seen[2] as { project: unknown }).project).toEqual({ id: "p9" });
+    expect(JSON.stringify([seen, lines()])).not.toContain('"dir":""');
+    expect(JSON.stringify(seen)).not.toContain('"dir"');
+  });
+
   test("failure_notice_names_no_host_path: the detail and the stderr have every absolute path replaced", async () => {
     const f = fixture();
     const win = String.raw`\\?\C:\Users\me\AppData\finisher\server-data\fake-hook.mjs is protected (not a place a sandbox profile receives): never granted`;
