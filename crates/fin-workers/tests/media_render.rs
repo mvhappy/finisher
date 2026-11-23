@@ -753,11 +753,16 @@ fn job_media_hw_is_the_decoder_that_opened() {
     let fx = fixture();
     let params = fx.params(s(0), s(1), RenderPurpose::Export);
     let job = fx.job();
+    // VideoToolbox decodes AV1 itself on Apple M3 and later (#233): there the fake takes another
+    // hardware name of its class (`os`, tried in probe order before the real one), so the real
+    // VideoToolbox is next in line and tells the two apart.
+    #[cfg(target_os = "macos")]
+    let vt_av1 = fin_codecs::apple::av1_decode_available();
+    #[cfg(not(target_os = "macos"))]
+    let vt_av1 = false;
+    let fake = if vt_av1 { "mf-ms" } else { "videotoolbox" };
     let mut env = worker_env();
-    env.push((
-        "FIN_TEST_FAKE_DECODER",
-        "videotoolbox:av1:failOpen".to_string(),
-    ));
+    env.push(("FIN_TEST_FAKE_DECODER", format!("{fake}:av1:failOpen")));
     let mut p = spawn_with(&["media"], &env);
     p.hello();
     let mut start = job.start(KIND, serde_json::to_value(&params).unwrap(), &FILES);
@@ -768,13 +773,16 @@ fn job_media_hw_is_the_decoder_that_opened() {
     let media = &run.result()["media"];
     assert_eq!(media["codec"], "av1", "{media}");
     // The next in line opened: Microsoft's decoder on Windows (DXVA, hardware) where its AV1
-    // extension is installed, else dav1d (software).
+    // extension is installed, VideoToolbox (hardware) on a Mac that decodes AV1, else dav1d
+    // (software).
     #[cfg(windows)]
     let mf_av1 = fin_codecs::mf::decodes(fin_media::VideoCodec::Av1);
     #[cfg(not(windows))]
     let mf_av1 = false;
     let (backend, hw) = if mf_av1 {
         ("mf-ms", true)
+    } else if vt_av1 {
+        ("videotoolbox", true)
     } else {
         ("dav1d", false)
     };
