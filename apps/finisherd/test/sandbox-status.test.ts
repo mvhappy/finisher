@@ -39,6 +39,8 @@ const deps = (status: SandboxStatus, reporter?: SandboxReporter) => ({
   ...(reporter === undefined ? {} : { sandboxReporter: reporter }),
 });
 
+/** fin-sandbox's `READY` per OS (`crates/fin-sandbox/src/status.rs`, mirrored by its `tests/status.rs`). */
+const READY: Record<string, readonly string[]> = { linux: ["plugin", "worker"], macos: ["plugin"], windows: ["plugin"] };
 const STUB = "FIN_TEST_SANDBOX_STATUS";
 const NS_STUB = "FIN_TEST_SANDBOX_NAMESPACES";
 const AVAILABLE: SandboxNamespaces = { kind: "available" };
@@ -54,11 +56,13 @@ describe("sandbox status", () => {
     const s = sandboxStatus();
     for (const p of ["agent", "hook", "worker", "plugin"] as const) expect(s[p]).toEqual(DISABLED);
     process.env[STUB] = "unavailable";
-    // `unavailable` refuses only a ready profile, and none is yet (`READY` is empty): every
-    // profile, `worker` included, runs as before 7C (plan 7C Task 7: status and spawner agree).
+    // `unavailable` refuses only a ready profile (a `READY` row for this OS); every other profile
+    // runs as before 7C (plan 7C Task 7: status and spawner agree).
     const u = sandboxStatus();
-    expect(u.worker).toEqual(NOT_READY);
-    expect(u.agent).toEqual(NOT_READY);
+    for (const p of ["agent", "hook", "worker", "plugin"] as const) {
+      if (READY[u.os].includes(p)) expect(u[p], p).toMatchObject({ kind: "unavailable" });
+      else expect(u[p], p).toEqual(NOT_READY);
+    }
     delete process.env[STUB];
     expect(["linux", "macos", "windows"]).toContain(sandboxStatus().os);
   });
