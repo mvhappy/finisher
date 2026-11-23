@@ -142,6 +142,20 @@ pub fn qualified_only(
     software: Option<&[String]>,
     software_only: bool,
 ) -> Result<ProbeResult, CoreError> {
+    let env = fin_codecs::quality_env;
+    qualified_only_in(caps, codec, qualified, software, software_only, &env)
+}
+
+/// [`qualified_only`] with the environment read by `env` (`fin_codecs::quality_env`; tests
+/// give their own).
+pub fn qualified_only_in(
+    caps: &ProbeResult,
+    codec: VideoCodec,
+    qualified: &[QualifiedEncoder],
+    software: Option<&[String]>,
+    software_only: bool,
+    env: &dyn Fn(Option<fin_codecs::AdapterBinding>) -> Option<String>,
+) -> Result<ProbeResult, CoreError> {
     let hardware = |e: &dyn fin_codecs::EncoderBackend| {
         e.entry().class == VendorClass::Gpu
             || software.map_or(e.hw(), |s| !s.iter().any(|n| n == e.entry().name))
@@ -162,7 +176,7 @@ pub fn qualified_only(
             Some("checkVersion")
         } else if checked != gpu {
             Some("adapter")
-        } else if q.env_id.is_none() || q.env_id != fin_codecs::quality_env(e.adapter()) {
+        } else if q.env_id.is_none() || q.env_id != env(e.adapter()) {
             Some("environment")
         } else {
             None

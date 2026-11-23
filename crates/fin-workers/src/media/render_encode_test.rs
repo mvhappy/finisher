@@ -657,6 +657,22 @@ fn h264(size: Size, purpose: RenderPurpose) -> EncoderConfig {
     .unwrap()
 }
 
+/// The environment these tests' worker reads (`qualified_only_in`): the fakes' plans hold on
+/// every OS (on Windows an unbound encoder has none of its own, #392).
+const HERE: &str = "0123456789abcdef";
+
+/// [`super::qualified_only`] under [`HERE`].
+fn qualified_only(
+    caps: &ProbeResult,
+    codec: VideoCodec,
+    qualified: &[QualifiedEncoder],
+    software: Option<&[String]>,
+    software_only: bool,
+) -> Result<ProbeResult, fin_core::CoreError> {
+    let env = |_: Option<fin_codecs::AdapterBinding>| Some(HERE.to_string());
+    qualified_only_in(caps, codec, qualified, software, software_only, &env)
+}
+
 /// A qualified hardware encoder's entry, as the host's chooser hands it (6E Task 31).
 fn qualified(backend: &str) -> QualifiedEncoder {
     QualifiedEncoder {
@@ -664,8 +680,8 @@ fn qualified(backend: &str) -> QualifiedEncoder {
         codec: VideoCodec::H264,
         check_version: QUALITY_CHECK_VERSION,
         adapter: None,
-        // The fakes bind no adapter: this machine's environment for none (#285).
-        env_id: fin_codecs::quality_env(None),
+        // The environment the plan was kept under: this worker's (#285).
+        env_id: Some(HERE.into()),
         psnr: 50.4,
         ssim: 0.997,
     }
@@ -990,20 +1006,8 @@ fn a_plan_without_an_adapter_does_not_vouch_for_a_bound_encoder() {
         vendor_id: 0x10de,
         device_id: 0x2684,
     });
-    on.env_id = fin_codecs::quality_env(Some(binding));
-    match on.env_id {
-        Some(_) => {
-            let kept = qualified_only(&caps, VideoCodec::H264, &[on], None, false).unwrap();
-            assert_eq!(kept.encoders().len(), 1);
-        }
-        // Windows: the fake LUID names no DXGI adapter, so no driver version reads.
-        None => {
-            let e = qualified_only(&caps, VideoCodec::H264, &[on], None, false)
-                .err()
-                .unwrap();
-            assert_eq!(e.details["stale"], "environment");
-        }
-    }
+    let kept = qualified_only(&caps, VideoCodec::H264, &[on], None, false).unwrap();
+    assert_eq!(kept.encoders().len(), 1);
 }
 
 /// #285, #392, #393: the worker holds the plan's `envId` against the environment it reads now
@@ -1013,7 +1017,7 @@ fn a_plan_without_an_adapter_does_not_vouch_for_a_bound_encoder() {
 fn a_plan_of_another_environment_does_not_vouch() {
     let gpu = FakeEncoderBackend::new("mf-hw", true, &[VideoCodec::H264]).arc();
     let caps = probe(vec![gpu]);
-    let here = fin_codecs::quality_env(None).expect("this machine's environment reads");
+    let here = HERE.to_string();
     let other = fin_media::jobs::env_id(Some("32.0.32015.7030"), "another build");
     assert_ne!(here, other);
     for env in [Some(other.clone()), None] {
@@ -1051,6 +1055,30 @@ fn a_plan_of_another_environment_does_not_vouch() {
     q.env_id = Some(here);
     let kept = qualified_only(&caps, VideoCodec::H264, &[q], None, false).unwrap();
     assert_eq!(kept.encoders().len(), 1);
+}
+
+/// The export's own backstop reads the environment live (`fin_codecs::quality_env`): a plan of
+/// this machine's opens, any other is stale. On Windows an encoder bound to no adapter has
+/// none (#392): never vouched for.
+#[test]
+fn the_backstop_reads_this_machines_environment() {
+    let gpu = FakeEncoderBackend::new("mf-hw", true, &[VideoCodec::H264]).arc();
+    let caps = probe(vec![gpu]);
+    let live = fin_codecs::quality_env(None);
+    assert_eq!(live.is_none(), cfg!(windows), "{live:?}");
+    let mut q = qualified("mf-hw");
+    q.env_id = live.clone();
+    let got = super::qualified_only(&caps, VideoCodec::H264, &[q], None, false);
+    match live {
+        Some(_) => assert_eq!(got.unwrap().encoders().len(), 1),
+        None => assert_eq!(got.err().unwrap().details["stale"], "environment"),
+    }
+    let mut stale = qualified("mf-hw");
+    stale.env_id = Some(HERE.into());
+    let e = super::qualified_only(&caps, VideoCodec::H264, &[stale], None, false)
+        .err()
+        .unwrap();
+    assert_eq!(e.details["stale"], "environment");
 }
 
 /// 6E Batch J review (Windows dual GPU): an export binds the compositor's GPU before it narrows

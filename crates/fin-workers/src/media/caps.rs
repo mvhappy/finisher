@@ -17,6 +17,7 @@ use fin_codecs::probe::{self, Report};
 use fin_jobs::worker::JobCtx;
 use fin_jobs::{JobError, StartJob};
 use fin_media::RENDER_VERSION;
+use fin_media::backend::VendorClass;
 use fin_media::jobs::{
     CapabilitiesParams, GpuAdapter, MediaCapabilities, WorkerInfo, WorkerSandbox,
 };
@@ -75,7 +76,12 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     let gpu = probe_gpu(warm)?;
     // The probe runs once per worker (the server asks once per run, again after a provisional
     // answer): its encoders' test clips and session counts take a few hundred milliseconds.
-    let report = kept(&mut warm.report, || probe::probe(&warm.probe));
+    let report = kept_live(
+        &mut warm.report,
+        &warm.probe,
+        || probe::probe(&warm.probe),
+        fin_codecs::quality_env,
+    );
     let result = answer(&report, gpu, sandbox());
     // Built only when diagnostics are on (journal kind v2, Task 19).
     if ctx.diagnostics() {
@@ -116,6 +122,26 @@ pub(crate) fn kept(slot: &mut Option<Report>, probe: impl FnOnce() -> Report) ->
     let r = probe();
     if !r.provisional {
         *slot = Some(r.clone());
+    }
+    r
+}
+
+/// [`kept`]'s report with each tested row's `envId` read now (#285): `env` of the adapter of the
+/// row's backend in `backends` (none without that backend; software rows carry none). The report
+/// is kept for the worker's life, the environment never is: a driver or OS update while the
+/// worker is warm reaches its next answer and its next quality check.
+pub(crate) fn kept_live(
+    slot: &mut Option<Report>,
+    backends: &fin_codecs::ProbeResult,
+    probe: impl FnOnce() -> Report,
+    env: impl Fn(Option<fin_codecs::AdapterBinding>) -> Option<String>,
+) -> Report {
+    let mut r = kept(slot, probe);
+    for row in r.encoders.iter_mut() {
+        let backend = (backends.encoders().iter())
+            .filter(|_| row.class != VendorClass::Software)
+            .find(|e| e.entry().name == row.backend && e.encodes(row.codec, None));
+        row.env_id = backend.and_then(|b| env(b.adapter()));
     }
     r
 }
@@ -193,6 +219,61 @@ mod tests {
         }
         assert_eq!(probes, 3, "a final report is kept");
         assert!(slot.is_some());
+    }
+
+    /// #285 review: a warm worker keeps its probe report, but never its rows' `envId`: each
+    /// answer reads the environment again (a driver or OS update while the worker lives
+    /// reaches the next answer and the next check), from the row's backend as the worker has
+    /// it now (a row without its backend has none).
+    #[test]
+    fn the_environment_is_read_per_answer_not_kept() {
+        use fin_codecs::testing::fake::FakeEncoderBackend;
+        use fin_media::VideoCodec;
+        use fin_media::jobs::EncoderCaps;
+        use std::cell::{Cell, RefCell};
+        use std::sync::Arc;
+        let row = |backend: &str, class| EncoderCaps {
+            backend: backend.into(),
+            class,
+            codec: VideoCodec::H264,
+            hw: true,
+            intra_only: false,
+            intra_fps: None,
+            session_limit: None,
+            adapter: None,
+            env_id: Some("probed".into()),
+            export_quality: None,
+        };
+        let backends = ProbeResult::new(
+            Vec::<Arc<dyn fin_codecs::DecoderBackend>>::new(),
+            vec![FakeEncoderBackend::new("mf-hw", true, &[VideoCodec::H264]).arc()],
+        );
+        let probes = Cell::new(0);
+        let fresh = || {
+            probes.set(probes.get() + 1);
+            let mut r = probe::probe(&ProbeResult::software_only());
+            r.provisional = false;
+            r.encoders = vec![
+                row("mf-hw", VendorClass::Gpu),
+                row("videotoolbox", VendorClass::Os),
+                row("svt-av1", VendorClass::Software),
+            ];
+            r
+        };
+        let now = RefCell::new("before".to_string());
+        let env = |_: Option<fin_codecs::AdapterBinding>| Some(now.borrow().clone());
+        let mut slot = None;
+        let first = kept_live(&mut slot, &backends, fresh, env);
+        assert_eq!(first.encoders[0].env_id.as_deref(), Some("before"));
+        // No such backend in this worker: no environment to vouch for.
+        assert_eq!(first.encoders[1].env_id, None);
+        // A driver update while the worker is warm.
+        *now.borrow_mut() = "after".into();
+        let second = kept_live(&mut slot, &backends, fresh, env);
+        assert_eq!(probes.get(), 1, "the report itself is kept");
+        assert_eq!(second.encoders[0].env_id.as_deref(), Some("after"));
+        // Software rows carry none.
+        assert_eq!(second.encoders[2].env_id, None);
     }
 
     /// The wire form of a decoder timeout's answer, as the host reads it
