@@ -235,12 +235,21 @@ impl Runner {
         }
     }
 
-    /// Stops the running foreground command, if any (an interrupt, before its result).
+    /// Stops the running foreground command, if any (an interrupt, before its result). The
+    /// observed `interruptSteps` record the order the steps happened in (`shellStopped`, then
+    /// `abort_tools`' `stoppedResult`).
     pub(super) fn stop_bash(&mut self) {
         if let Some(mut child) = self.running.take() {
             let _ = child.kill();
             let _ = child.wait();
+            self.observed.push("interruptSteps", json!("shellStopped"));
         }
+    }
+
+    /// Stdin ended: noted in the observed record (`stdinEof`) once the fake has seen it.
+    pub(super) fn saw_eof(&mut self) {
+        self.eof = true;
+        self.observed.set("stdinEof", json!(true));
     }
 
     /// The call's `tool_result`, in the transcript too (as the CLI writes it): an answered call

@@ -786,9 +786,11 @@ describe("an interrupted call that was not allowed: its group is reaped (owner 2
     await run(w.provider.interrupt());
     await waitFor(w, "exited");
     await until(() => (alive(pid) ? undefined : true), 10_000);
-    const reaped = w.events.findIndex((e) => e.type === "notice" && e.name === "reapedAfterInterrupt");
-    expect(w.events[reaped]).toEqual({ type: "notice", name: "reapedAfterInterrupt", details: { harness: "claudeCode", toolUseId: "r1" } });
-    expect(reaped).toBeLessThan(w.events.findIndex((e) => e.type === "exited"));
+    // Exactly one notice, before `exited`.
+    const at = w.events.map((e, i) => (e.type === "notice" && e.name === "reapedAfterInterrupt" ? i : -1)).filter((i) => i >= 0);
+    expect(at).toHaveLength(1);
+    expect(w.events[at[0]!]).toEqual({ type: "notice", name: "reapedAfterInterrupt", details: { harness: "claudeCode", toolUseId: "r1" } });
+    expect(at[0]).toBeLessThan(w.events.findIndex((e) => e.type === "exited"));
     expect(w.events.find((e) => e.type === "exited")).toEqual({ type: "exited", code: 130, signal: null });
     expect(w.events.some((e) => e.type === "turnFailed" || (e.type === "notice" && e.name === "unapprovedTool"))).toBe(false);
     expect(w.kills.map((k) => k.signal)).toEqual(["SIGINT", "SIGKILL"]);

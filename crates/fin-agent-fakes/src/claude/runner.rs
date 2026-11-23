@@ -396,7 +396,7 @@ impl Runner {
                     }
                 }
                 Ok(None) | Err(RecvTimeoutError::Disconnected) => {
-                    self.eof = true;
+                    self.saw_eof();
                     return Ev::Eof;
                 }
                 Err(RecvTimeoutError::Timeout) => {}

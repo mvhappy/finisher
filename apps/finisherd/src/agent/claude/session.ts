@@ -392,8 +392,10 @@ export class ClaudeInstance implements CliInstance {
   /**
    * Calls an interrupt stopped that were not allowed (`auto.ts`, owner 2026-11-20): their group is
    * reaped at the turn's end, the turn not failed, or at the exit when the CLI wrote no `result`
-   * (#395; the leader's exit has taken its group already, `sandbox/launch.ts`, so there the
-   * notices are the record and the kill a no-op).
+   * (#395). At the exit the kill is a no-op: off Windows the leader's exit has taken its group
+   * already (`sandbox/launch.ts`), so the notices are the record. A native Windows direct start
+   * has no group kill (`sandbox.ts`, TODO(7E Task 15)): a Git Bash descendant can outlive the CLI
+   * there despite the `reapedAfterInterrupt` notice.
    */
   #reapStopped(): void {
     if (this.#reap.length === 0) return;

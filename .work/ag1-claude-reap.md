@@ -9,6 +9,8 @@ when the CLI exits without a result; session.ts at 600 lines; fake Bash interrup
 - #395: the exited handler acts on a pending reap (`#reapStopped`), notices before `exited`.
 - Fake: `onSigint`/`onInterrupt: "exitWithoutResult"`; the shell is stopped before its
   `user-rejected` result; a SIGINT after stdin's end is seen at once.
+- Review fixes: the fake's Bash tests `exec` their workload and kill leftovers (Drop guard);
+  observed `interruptSteps`/`stdinEof` are the order and EOF seams; Windows limit worded.
 - #390: no structural mark in what is vendored of 2.1.321; residual in claude/auto.ts docs;
   the stop message says "Claude Code reported a <tool> call Finisher did not approve".
 
@@ -20,7 +22,6 @@ when the CLI exits without a result; session.ts at 600 lines; fake Bash interrup
 
 ## Last verification
 - vitest (scratch config): agent-claude-session, agent-claude-map, agent-claude-auto: all pass.
-- cargo test fin-agent-fakes: fake_claude_bash_interrupt, fake_claude_steps,
-  fake_claude_bash_transcript, fake_claude: pass; clippy -D warnings clean.
+- cargo test -p fin-agent-fakes (all its tests): pass, no `sleep` left; clippy -D warnings clean.
 - tsc -p apps/finisherd; gates: file-size, cloud-imports, commit-messages, rust-fmt,
   module-escapes, agent-spawn, ci-tests, test-hooks: ok.
