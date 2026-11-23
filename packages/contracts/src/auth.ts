@@ -10,7 +10,10 @@ import { HUMAN_ONLY, SCOPES, type Scope, ScopeSchema } from "./scopes.ts";
 export const PrincipalKind = Schema.Literals(["anonymous", "local", "console", "device", "agent", "mcp", "plugin"]);
 export type PrincipalKind = typeof PrincipalKind.Type;
 
-export const PrincipalSchema = Schema.Struct({
+/** The kinds that may carry a `subject` (arch D53): a person's. */
+const SUBJECT_KINDS: ReadonlySet<string> = new Set(["local", "console", "device"]);
+
+const PrincipalFields = Schema.Struct({
   kind: PrincipalKind,
   id: Schema.String,
   scopes: Schema.Array(ScopeSchema),
@@ -23,6 +26,13 @@ export const PrincipalSchema = Schema.Struct({
    */
   subject: Schema.optionalKey(SubjectIdSchema),
 });
+
+/** A principal; a `subject` on a kind that is no person's is refused, so `isPerson` cannot be fooled. */
+export const PrincipalSchema = PrincipalFields.check(
+  Schema.makeFilter((p: typeof PrincipalFields.Type) => p.subject === undefined || SUBJECT_KINDS.has(p.kind), {
+    expected: "a subject on a person's principal only (local, console, device)",
+  }),
+);
 export type Principal = typeof PrincipalSchema.Type;
 
 /**

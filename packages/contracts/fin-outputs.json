@@ -26781,6 +26781,13 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "subject": {
+              "description": "The person this principal is (arch D53): `owner` on `local`, `console` and a device;\nabsent on every other kind.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
