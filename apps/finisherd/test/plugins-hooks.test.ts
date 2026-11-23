@@ -537,10 +537,19 @@ describe("reach of an event (the source alone)", () => {
       const long = { path: `/${"x".repeat(PLUGIN_HOOK_PAYLOAD_BYTES)}/clip.mov` };
       expect(await s.host.pluginHooks.run(row("PreCommand", "cmd"), { ...req("PreCommand"), payload: long }, system)).toEqual({ reply: "allow" });
       expect(sent(1)).toEqual({ path: "clip.mov" });
-      // A payload that cannot be redacted (a lone surrogate) is never sent: the handler fails.
-      const bad = await s.host.pluginHooks.run(row("PreCommand", "cmd"), { ...req("PreCommand"), payload: { text: "\ud800" } }, system);
-      expect(bad).toMatchObject({ kind: "unavailable", detail: "payload" });
-      expect(s.submitted).toHaveLength(2);
+      // A lone surrogate (a cut emoji) is sent as U+FFFD, not refused.
+      expect(await s.host.pluginHooks.run(row("PreCommand", "cmd"), { ...req("PreCommand"), payload: { text: "a\ud800" } }, system)).toEqual({ reply: "allow" });
+      expect(sent(2)).toEqual({ text: "a\ufffd" });
+      // Null, a primitive and no payload at all.
+      for (const payload of [null, "/Secret/x.mov", "plain"]) await s.host.pluginHooks.run(row("PreCommand", "cmd"), { ...req("PreCommand"), payload }, system);
+      expect([3, 4, 5].map(sent)).toEqual([null, "x.mov", "plain"]);
+      const { payload: _none, ...bare } = req("PreCommand");
+      await s.host.pluginHooks.run(row("PreCommand", "cmd"), bare as PluginHookRequest, system);
+      expect(sent(6)).toBeUndefined();
+      // A payload that cannot be redacted (a BigInt has no JSON) is never sent: the handler fails.
+      const bad = await s.host.pluginHooks.run(row("PreCommand", "cmd"), { ...req("PreCommand"), payload: { n: 1n } }, system);
+      expect(bad).toMatchObject({ kind: "unavailable", detail: expect.stringMatching(/^payload/) });
+      expect(s.submitted).toHaveLength(7);
     } finally {
       await s.close();
     }

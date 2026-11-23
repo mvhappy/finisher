@@ -137,7 +137,8 @@ export function forHandler(req: PluginHookRequest, memo: WeakMap<object, string>
   const keyed = typeof p === "object" && p !== null;
   let json = keyed ? memo.get(p) : undefined;
   if (json === undefined) {
-    json = pluginRedactPaths(JSON.stringify(p));
+    // Lone surrogates (a cut emoji) as U+FFFD: serde refuses them, and that would fail every guard.
+    json = pluginRedactPaths(JSON.stringify(p, (_k, v: unknown) => (typeof v === "string" ? v.toWellFormed() : v)));
     if (keyed) memo.set(p, json);
   }
   const bytes = Buffer.byteLength(json);
@@ -211,9 +212,10 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
     let request: PluginHookRequest;
     try {
       request = forHandler(req, redacted);
-    } catch {
+    } catch (x) {
       // Under the handler's `onTimeout`: a guard blocks; the payload is never sent unredacted.
-      return failure("unavailable", "payload");
+      const code = (x as Partial<FinError> | null)?.code;
+      return failure("unavailable", typeof code === "string" ? `payload ${code}` : "payload");
     }
     let job: JobView;
     try {
