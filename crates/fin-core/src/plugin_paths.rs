@@ -2,18 +2,20 @@
 //! what a plugin reads of the model and what its transactions may write as an asset's path.
 //!
 //! - [`redact_for_plugin`]: the project a plugin reads (`project.snapshot`, `project.view`),
-//!   with every host-absolute `Asset.path` (and caption `source.artifact` and `mask.matte`, free
-//!   strings in older projects) replaced by its file name; a relative path (media inside the project) is kept. Media is
+//!   with every `Asset.path` outside the project (and caption `source.artifact` and
+//!   `mask.matte`, free strings in older projects) replaced by its file name; a path inside the
+//!   project is kept. Media is
 //!   reached by asset id, never by path. They are the only paths the model holds (a schema walk
 //!   in `tests/plugin_paths.rs` keeps it so).
 //! - [`check_plugin_ops`]: a plugin transaction's prepass before fin-core applies it.
-//!   `asset.add` takes a project-relative path only; `asset.update` (whose `path` is
+//!   `asset.add` takes a path inside the project only; `asset.update` (whose `path` is
 //!   required) whose path is the redacted form of the asset's current absolute path means
 //!   "unchanged", and the real path is put back, so the journal, diff and inverse hold it;
 //!   any other path follows `asset.add`'s rule. A refusal is `PLUGIN_TX_INVALID {reason:
 //!   absolutePath, op}` and never echoes the path.
 //!
-//! [`host_absolute`] is the one rule for what is redacted and refused.
+//! [`outside_project`] (absolute on any host's rules, or escaping the project through `..`) is
+//! the one rule for what is redacted and refused.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -24,17 +26,41 @@ use crate::error::CoreError;
 use crate::model::{ItemBody, Project};
 use crate::ops::Op;
 
+/// Whether a plugin may not see or name `path` (owner decisions 2026-11-23, #439): it is
+/// [`host_absolute`], or a relative path that [`escapes`] the project through `..`. The one rule
+/// for what is redacted and refused.
+pub fn outside_project(path: &str) -> bool {
+    host_absolute(path) || escapes(path)
+}
+
 /// Whether `path` names a place outside the project on any host's rules, whichever OS this
 /// host runs: a leading `/` or `\` (POSIX roots, UNC `\\srv\share`, `//srv`), a drive letter
 /// (`C:\x`, `C:/x`, drive-relative `C:x`), or a URL (`file:`, any `scheme://`).
-///
-/// A relative path with `..` segments that climbs out of the project is kept for now: an open
-/// owner question on #439. Tightening it changes only this function.
-pub fn host_absolute(path: &str) -> bool {
+fn host_absolute(path: &str) -> bool {
     let b = path.as_bytes();
     let rooted = matches!(b.first(), Some(b'/' | b'\\'));
     let drive = b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':';
     rooted || drive || url(path)
+}
+
+/// Whether a relative `path` climbs out of the project: reading its segments (split on `/` and
+/// `\`, empty and `.` skipped) left to right, a `..` takes the depth below zero (`../a`,
+/// `a/../../b`, `..`); `a/../b` stays inside. Lexical: nothing is decoded, no link resolved.
+fn escapes(path: &str) -> bool {
+    let mut depth = 0i64;
+    for seg in path.split(['/', '\\']) {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                depth -= 1;
+                if depth < 0 {
+                    return true;
+                }
+            }
+            _ => depth += 1,
+        }
+    }
+    false
 }
 
 /// `file:…`, or `scheme://…` (RFC 3986 scheme: a letter, then letters, digits, `+`, `-`, `.`).
@@ -50,11 +76,12 @@ fn url(path: &str) -> bool {
     is_scheme && (scheme.eq_ignore_ascii_case("file") || rest.starts_with("//"))
 }
 
-/// What a plugin reads for `path`: its file name (the last non-empty segment after `/` or `\`,
-/// past a drive's `:`; of a URL, of its path only: no authority, query or fragment, so a URL
-/// naming no path reads as empty) when it is [`host_absolute`], else `path`.
+/// What a plugin reads for `path`: its file name when it is [`outside_project`], else `path`.
+/// The name is the last segment (split on `/` and `\`; of a URL, of its path only: no
+/// authority, query or fragment) that, past a drive's or scheme's `:`, is not empty, `.` or
+/// `..`; none reads as empty. What a plugin reads is never outside the project itself.
 pub fn redacted_path(path: &str) -> Cow<'_, str> {
-    if !host_absolute(path) {
+    if !outside_project(path) {
         return Cow::Borrowed(path);
     }
     // A URL's path only: past its scheme and `//authority`, short of `?query` and `#fragment`.
@@ -71,18 +98,20 @@ pub fn redacted_path(path: &str) -> Cow<'_, str> {
     let name = path
         .split(['/', '\\'])
         .rev()
-        .find(|s| !s.is_empty())
+        // `C:d.png`, `file:e.mov`: no separator before the name, only the prefix's colon.
+        .map(|s| {
+            if host_absolute(s) {
+                s.rsplit(':').next().unwrap_or("")
+            } else {
+                s
+            }
+        })
+        .find(|s| !matches!(*s, "" | "." | ".."))
         .unwrap_or("");
-    // `C:d.png`, `file:e.mov`: no separator before the name, only the prefix's colon.
-    let name = if host_absolute(name) {
-        name.rsplit(':').next().unwrap_or("")
-    } else {
-        name
-    };
     Cow::Owned(name.to_owned())
 }
 
-/// `project` as a plugin reads it: each host-absolute `Asset.path`, caption `source.artifact`
+/// `project` as a plugin reads it: each `Asset.path` outside the project, caption `source.artifact`
 /// (an `ar:` ref since 8C, a free string before it) and `mask.matte` (an asset id since schema
 /// 7, a free string before it) is its file name.
 pub fn redact_for_plugin(project: &Project) -> Project {
@@ -129,16 +158,16 @@ pub fn check_plugin_ops(project: &Project, ops: &mut [Op]) -> Result<(), CoreErr
     let mut moved = HashSet::new();
     for (i, op) in ops.iter_mut().enumerate() {
         match op {
-            Op::AssetAdd(a) if host_absolute(&a.path) => return Err(absolute(i, "asset.add")),
+            Op::AssetAdd(a) if outside_project(&a.path) => return Err(absolute(i, "asset.add")),
             Op::AssetUpdate(u) => {
                 // The name the plugin read for the asset's absolute path: unchanged.
                 let before = project.assets.get(&u.id).map(|a| &a.path);
                 let real = before
                     .filter(|_| !moved.contains(&u.id))
-                    .filter(|p| host_absolute(p) && redacted_path(p) == u.path.as_str());
+                    .filter(|p| outside_project(p) && redacted_path(p) == u.path.as_str());
                 if let Some(real) = real {
                     u.path = real.clone();
-                } else if host_absolute(&u.path) {
+                } else if outside_project(&u.path) {
                     return Err(absolute(i, "asset.update"));
                 }
                 if before != Some(&u.path) {
@@ -155,8 +184,8 @@ pub fn check_plugin_ops(project: &Project, ops: &mut [Op]) -> Result<(), CoreErr
 fn absolute(index: usize, name: &str) -> CoreError {
     CoreError::new(
         "PLUGIN_TX_INVALID",
-        format!("op {index} ({name}) names an absolute host path; a plugin names media by a path relative to the project"),
+        format!("op {index} ({name}) names a path outside the project; a plugin names media by a path inside the project"),
     )
     .with_details(json!({ "reason": "absolutePath", "op": index }))
-    .with_fix("add media by a project-relative path, or write back the asset's path as the snapshot shows it (`./<name>` names the project's own file)")
+    .with_fix("add media by a path inside the project (no absolute path, no `..` that leaves it), or write back the asset's path as the snapshot shows it (`./<name>` names the project's own file)")
 }
