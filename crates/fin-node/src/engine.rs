@@ -276,6 +276,27 @@ impl Engine {
             tx_json,
             generation_json,
             meta_json,
+            plan: false,
+        })
+    }
+
+    /// The plan of [`Engine::commit`] (`tx.commit {dryRun: true}`, spec 4 §4.9.7 question 10):
+    /// the same arguments, resolves to the `CommittedTx` JSON the commit would make (under the
+    /// namespace the device's claim would take), with nothing kept, claimed or published, and
+    /// no read-only or lease check; the write guard still applies. Its `log.commit` entry says
+    /// `dryRun`. A separate method, so a dropped flag can never turn a plan into a commit.
+    #[napi(catch_unwind)]
+    pub fn plan_commit(
+        &self,
+        tx_json: String,
+        generation_json: Option<String>,
+        meta_json: Option<String>,
+    ) -> AsyncTask<StoreTask> {
+        self.task(Call::Commit {
+            tx_json,
+            generation_json,
+            meta_json,
+            plan: true,
         })
     }
 
@@ -305,6 +326,28 @@ impl Engine {
             branch,
             after: rev,
             limit,
+        })
+    }
+
+    /// Resolves to `{"generation": {incarnation, n}, "patches": PatchRecord[]}` JSON, read
+    /// together (#320): the records on `branch` with `rev > after`, each as the patch between
+    /// the states either side of it. At most `limit` records (default 256) and `max_bytes` of
+    /// JSON (default 1 MiB; at least one record); a record whose patch is over 4 MiB is
+    /// `{rev, txId, author, branch, kind?, resync: true}`. `REV_UNAVAILABLE {reason: folded}`
+    /// when the state after `after` can no longer be rebuilt.
+    #[napi(catch_unwind)]
+    pub fn patches_page_at(
+        &self,
+        branch: String,
+        after: f64,
+        limit: Option<f64>,
+        max_bytes: Option<f64>,
+    ) -> AsyncTask<StoreTask> {
+        self.task(Call::PatchesPageAt {
+            branch,
+            after,
+            limit,
+            max_bytes,
         })
     }
 

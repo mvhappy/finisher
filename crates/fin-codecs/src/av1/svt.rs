@@ -38,16 +38,36 @@ pub(crate) enum Av1Rc {
     Vbr { kbps: u32 },
 }
 
+/// Testing-only SVT-AV1 settings (6B-2 Task 7, revision 4; feature `testing`): the workspace
+/// encoder is 8-bit without film grain, and the stateless AV1 machine's tests also need 10-bit
+/// clips and clips with film grain parameters. Never set by shipped code: the only way in is
+/// [`open_av1_fixture_encoder`], which exists only with `testing`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SvtKnobs {
+    /// `input-depth` 10: the encoder takes P010 pictures (shifted to SVT-AV1's LSB-aligned
+    /// 16-bit samples) and writes a 10-bit Main stream.
+    pub ten_bit: bool,
+    /// SVT-AV1's `film-grain` denoising level, 1 … 50 (0: off): the stream carries film grain
+    /// parameters estimated from the source.
+    pub film_grain: u8,
+}
+
 /// The SVT-AV1 parameters for `cfg`, by name, in the order they are set. The CRF list is
 /// 6A's, unchanged (the pinned `encode.json` packets); VBR swaps `crf` for `rc` and `tbr`.
+#[cfg(test)]
 fn params(cfg: &Av1EncoderConfig) -> Vec<(&'static str, String)> {
+    params_with(cfg, SvtKnobs::default())
+}
+
+/// [`params`] with `knobs`: the default knobs change nothing.
+fn params_with(cfg: &Av1EncoderConfig, knobs: SvtKnobs) -> Vec<(&'static str, String)> {
     let (p, t, m, full) = cfg.colour.to_cicp();
     let mut params = vec![
         ("width", cfg.size.width.to_string()),
         ("height", cfg.size.height.to_string()),
         ("fps-num", cfg.rate.num().to_string()),
         ("fps-denom", cfg.rate.den().to_string()),
-        ("input-depth", "8".into()),
+        ("input-depth", if knobs.ten_bit { "10" } else { "8" }.into()),
         ("preset", cfg.preset.to_string()),
     ];
     match cfg.rc {
@@ -65,6 +85,9 @@ fn params(cfg: &Av1EncoderConfig) -> Vec<(&'static str, String)> {
         ("matrix-coefficients", m.to_string()),
         ("color-range", (full as u8).to_string()),
     ]);
+    if knobs.film_grain > 0 {
+        params.push(("film-grain", knobs.film_grain.to_string()));
+    }
     params
 }
 
@@ -79,6 +102,8 @@ fn failed(code: i32, what: &str) -> CoreError {
 struct SvtEncoder {
     enc: Encoder,
     size: Size,
+    /// Takes P010 pictures (`SvtKnobs::ten_bit`, testing only).
+    ten_bit: bool,
     av1c: Vec<u8>,
     out: VecDeque<EncodedPacket>,
     finished: bool,
@@ -103,6 +128,27 @@ fn av1c(seq: &[u8]) -> Result<Vec<u8>, CoreError> {
 /// An SVT-AV1 encoder for 8-bit 4:2:0 input (opened only through the registry's
 /// `SvtBackend`, plan 6B-1 Decision 2).
 pub(crate) fn open_av1_encoder(cfg: &Av1EncoderConfig) -> Result<Box<dyn VideoEncoder>, CoreError> {
+    open(cfg, SvtKnobs::default())
+}
+
+/// An SVT-AV1 encoder with the testing-only [`SvtKnobs`], for test fixtures (6B-2 Task 7):
+/// the encoder policy still decides (`TestFixture`, the software class).
+#[cfg(feature = "testing")]
+pub(crate) fn open_av1_fixture_encoder(
+    cfg: &Av1EncoderConfig,
+    knobs: SvtKnobs,
+) -> Result<Box<dyn VideoEncoder>, CoreError> {
+    use fin_media::backend::{EncodePurpose, VendorClass, encoder_allowed};
+    encoder_allowed(
+        VendorClass::Software,
+        fin_media::VideoCodec::Av1,
+        EncodePurpose::TestFixture,
+    )
+    .map_err(|r| r.to_error("svt-av1"))?;
+    open(cfg, knobs)
+}
+
+fn open(cfg: &Av1EncoderConfig, knobs: SvtKnobs) -> Result<Box<dyn VideoEncoder>, CoreError> {
     if !cfg.size.width.is_multiple_of(2)
         || !cfg.size.height.is_multiple_of(2)
         || cfg.size.width < 64
@@ -115,7 +161,7 @@ pub(crate) fn open_av1_encoder(cfg: &Av1EncoderConfig) -> Result<Box<dyn VideoEn
         .with_details(json!({ "backend": "svt-av1", "size": [cfg.size.width, cfg.size.height] })));
     }
     let mut enc = Encoder::new().map_err(|e| failed(e, "start"))?;
-    for (k, v) in params(cfg) {
+    for (k, v) in params_with(cfg, knobs) {
         enc.param(k, &v)
             .map_err(|e| failed(e, &format!("set {k} = {v}")))?;
     }
@@ -127,6 +173,7 @@ pub(crate) fn open_av1_encoder(cfg: &Av1EncoderConfig) -> Result<Box<dyn VideoEn
     Ok(Box::new(SvtEncoder {
         enc,
         size: cfg.size,
+        ten_bit: knobs.ten_bit,
         av1c,
         out: VecDeque::new(),
         finished: false,
@@ -135,6 +182,44 @@ pub(crate) fn open_av1_encoder(cfg: &Av1EncoderConfig) -> Result<Box<dyn VideoEn
 }
 
 impl SvtEncoder {
+    /// A tight P010 picture as SVT-AV1's 10-bit input: LSB-aligned 16-bit samples, planar
+    /// chroma (`SvtKnobs::ten_bit`, testing only).
+    fn send_p010(&mut self, frame: &RawFrame, pts: i64, force_key: bool) -> Result<(), CoreError> {
+        let (w, h) = (self.size.width as usize, self.size.height as usize);
+        let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+        let [y, uv, _] = &frame.planes;
+        if frame.format != PixelFormat::P010
+            || y.stride != 2 * w
+            || uv.stride != 4 * cw
+            || y.data.len() < 2 * w * h
+            || uv.data.len() < 4 * cw * ch
+        {
+            return Err(
+                CoreError::new("ENCODE_FAILED", "the 10-bit encoder takes tight P010")
+                    .with_details(json!({ "backend": "svt-av1" })),
+            );
+        }
+        let lsb = |s: &[u8; 2]| (u16::from_le_bytes(*s) >> 6).to_le_bytes();
+        let luma: Vec<u8> = y.data[..2 * w * h]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .flat_map(lsb)
+            .collect();
+        let (mut u, mut v) = (
+            Vec::with_capacity(2 * cw * ch),
+            Vec::with_capacity(2 * cw * ch),
+        );
+        for &[a, b, c, d] in uv.data[..4 * cw * ch].as_chunks::<4>().0 {
+            u.extend(lsb(&[a, b]));
+            v.extend(lsb(&[c, d]));
+        }
+        self.enc
+            .send([&luma, &u, &v], self.size, 2, pts, force_key)
+            .map_err(|e| failed(e, "take a picture"))?;
+        self.collect(false)
+    }
+
     fn collect(&mut self, wait: bool) -> Result<(), CoreError> {
         while !self.ended {
             match self
@@ -178,6 +263,9 @@ impl VideoEncoder for SvtEncoder {
             self.size.height.div_ceil(2) as usize,
         );
         let [y, a, b] = &frame.planes;
+        if self.ten_bit {
+            return self.send_p010(frame, pts, force_key);
+        }
         if y.stride != w || y.data.len() < w * self.size.height as usize {
             return refuse("the encoder takes tight planes");
         }
@@ -191,7 +279,7 @@ impl VideoEncoder for SvtEncoder {
                     return refuse("the encoder takes tight planes");
                 }
                 self.enc
-                    .send([&y.data, &a.data, &b.data], self.size, pts, force_key)
+                    .send([&y.data, &a.data, &b.data], self.size, 1, pts, force_key)
                     .map_err(|e| failed(e, "take a picture"))?;
             }
             PixelFormat::Nv12 => {
@@ -206,7 +294,7 @@ impl VideoEncoder for SvtEncoder {
                     .map(|&[u, v]| (u, v))
                     .unzip();
                 self.enc
-                    .send([&y.data, &u, &v], self.size, pts, force_key)
+                    .send([&y.data, &u, &v], self.size, 1, pts, force_key)
                     .map_err(|e| failed(e, "take a picture"))?;
             }
             _ => return refuse("the encoder takes 8-bit 4:2:0 (I420 or NV12)"),

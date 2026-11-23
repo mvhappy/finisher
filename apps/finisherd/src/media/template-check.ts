@@ -4,7 +4,7 @@
 // submits a check on a cache miss, then waits; the commit gate (`template-gate.ts`) does the same
 // for an `asset.add` of kind `lottieTemplate` from a client. The verdict is kept by (the staged
 // bytes' BLAKE3, `RENDER_VERSION`, the thorvg linked: `mediaVersions().templateStack`, the kind's
-// version, and the host's memory policy), in memory and in `<server-data>/media/template-checks/`
+// version, the worker's check rules (`TEMPLATE_CHECK_RULES`), and the host's memory policy), in memory and in `<server-data>/media/template-checks/`
 // (`verdict-store.ts`, pruned to `TEMPLATE_VERDICTS_KEPT` files), so a re-add is instant.
 // The BLAKE3 is of the whole file as the probe staged it (fin-node's `stagedBlake3`; 6D Decision
 // 29, owner 2026-11-17), never the probe's fingerprint, which samples a file of 192 KiB or more:
@@ -51,7 +51,7 @@ import { BUDGETS } from "@finisher/contracts/budgets";
 import { mediaVersions, probe, stagedBlake3 } from "@finisher/fin-node";
 import { Context, Effect, Exit } from "effect";
 import { finError, toFinError } from "../errors.ts";
-import { MEDIA_TEMPLATE_CHECK, MEDIA_TEMPLATE_CHECK_VERSION, TEMPLATE_CHECK_MEMORY } from "../jobs/kinds/media.templateCheck.ts";
+import { MEDIA_TEMPLATE_CHECK, MEDIA_TEMPLATE_CHECK_VERSION, TEMPLATE_CHECK_MEMORY, TEMPLATE_CHECK_RULES } from "../jobs/kinds/media.templateCheck.ts";
 import { type Deadline, deadlineIn, waitLeft } from "./deadline.ts";
 import { type CheckEngine, memoryPolicy } from "./svg-check.ts";
 import { crashOf, makeVerdictStore } from "./verdict-store.ts";
@@ -226,7 +226,7 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
   };
   const keyOf = (blake3: string): string => {
     versions ??= mediaVersions();
-    return JSON.stringify([blake3, versions.renderVersion, versions.templateStack, MEDIA_TEMPLATE_CHECK, MEDIA_TEMPLATE_CHECK_VERSION, policyNow()]);
+    return JSON.stringify([blake3, versions.renderVersion, versions.templateStack, MEDIA_TEMPLATE_CHECK, MEDIA_TEMPLATE_CHECK_VERSION, TEMPLATE_CHECK_RULES, policyNow()]);
   };
   const known = (blake3: string) => verdicts.lookup(keyOf(blake3));
   /** `fingerprint`'s bytes `blake3` have the kept verdict `v`: a pass is what looks list from now on. */

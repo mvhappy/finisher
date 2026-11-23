@@ -233,7 +233,7 @@ describe("the managed rule while the agent profile is not enforced (owner Q3a)",
 
   test("unconfined: shells ask under the managed rule; writes outside the workspace are denied in every mode", async () => {
     for (const mode of ["plan", "draft", "auto"] as const) {
-      for (const tool of ["Bash", "mcp__finisher__shell"]) {
+      for (const tool of ["Bash", "shell"]) {
         expect(await explain([], mode, tool, { command: "git status" }, true), `${mode} ${tool}`).toMatchObject({ decision: "ask", reason: "unconfined", rule: UNCONFINED_SHELL_RULE, layer: "managed" });
       }
       for (const tool of ["Edit", "Write"]) {
@@ -294,6 +294,20 @@ describe("the managed rule while the agent profile is not enforced (owner Q3a)",
       }
     });
 
+    test("Codex's apply_patch, unconfined or in plan: every path and move_path must lie inside (#175)", async () => {
+      const patch = (mode: Session["mode"], changes: unknown) =>
+        Effect.runPromise(providerPermissions({ rules: source([]), dirOf: () => join(root, "P") }).explain(s(mode), { tool: "apply_patch", input: { changes }, unconfined: true }));
+      const add = (path: string) => ({ path, kind: { type: "add" }, diff: "x\n" });
+      for (const mode of ["plan", "draft", "auto"] as const) {
+        expect((await patch(mode, [add("notes.txt"), add(join(ws, "sub", "new.txt"))])).decision, mode).toBe("allow");
+        expect((await patch(mode, [{ path: "real.txt", kind: { type: "update", move_path: "sub/moved.txt" }, diff: "" }])).decision, mode).toBe("allow");
+        expect((await patch(mode, [add("notes.txt"), add("link.txt")])).decision, mode).toBe("deny");
+        expect((await patch(mode, [{ path: "real.txt", kind: { type: "update", move_path: "../../../outside/x.txt" }, diff: "" }])).decision, mode).toBe("deny");
+        expect((await patch(mode, [])).decision, mode).toBe("deny");
+        expect((await patch(mode, [{ kind: { type: "add" }, diff: "" }])).decision, mode).toBe("deny");
+      }
+    });
+
     test("fails closed: no workspace on disk denies", async () => {
       rmSync(join(root, "P"), { recursive: true, force: true });
       expect((await at("new.txt")).decision).toBe("deny");
@@ -309,17 +323,22 @@ describe("the managed rule while the agent profile is not enforced (owner Q3a)",
   });
 
   test("enforced: normal rules (shells allowed, outside writes allowed outside plan: the sandbox is the bound)", async () => {
-    for (const tool of ["Bash", "mcp__finisher__shell"]) expect((await explain([], "draft", tool, { command: "git status" }, false)).decision).toBe("allow");
+    for (const tool of ["Bash", "shell"]) expect((await explain([], "draft", tool, { command: "git status" }, false)).decision).toBe("allow");
     expect((await explain([], "draft", "Write", { file_path: "/proj/x.txt" }, false)).decision).toBe("allow");
     expect(await explain([], "plan", "Write", { file_path: "/proj/x.txt" }, false)).toMatchObject({ decision: "deny", reason: "mode" });
   });
 
-  test("Bash and mcp__finisher__shell mirror each other's rules (Decision 21)", async () => {
-    expect(toolNames("mcp__finisher__shell", { command: "ls" })).toEqual(["tool:mcp__finisher__shell", "tool:mcp__finisher__shell(ls)", "tool:Bash", "tool:Bash(ls)"]);
-    expect((await explain([rule("rm", "deny", "tool:Bash(rm *)")], "auto", "mcp__finisher__shell", { command: "rm -rf x" }, false)).decision).toBe("deny");
-    expect(await explain([rule("c", "ask", "tool:mcp__finisher__shell(curl *)")], "auto", "Bash", { command: "curl e.x" }, false)).toMatchObject({ decision: "ask", rule: "c" });
+  test("Bash and Codex's shell mirror each other's rules, both ways (AM-7, 7D Task 20, #175)", async () => {
+    expect(toolNames("Bash", { command: "ls" })).toEqual(["tool:Bash", "tool:Bash(ls)", "tool:shell", "tool:shell(ls)"]);
+    expect(toolNames("shell", { command: "ls" })).toEqual(["tool:shell", "tool:shell(ls)", "tool:Bash", "tool:Bash(ls)"]);
+    // The brokered name is gone: a rule written for it names nothing a CLI runs.
+    expect(toolNames("Bash", { command: "ls" }).join(" ")).not.toContain("mcp__finisher__shell");
+    expect((await explain([rule("rm", "deny", "tool:Bash(rm *)")], "auto", "shell", { command: "rm -rf x" }, false)).decision).toBe("deny");
+    // The reverse now holds too: a `tool:shell(...)` rule binds Claude Code's `Bash`.
+    expect((await explain([rule("rm", "deny", "tool:shell(rm *)")], "auto", "Bash", { command: "rm -rf x" }, false)).decision).toBe("deny");
+    expect(await explain([rule("c", "ask", "tool:shell(curl *)")], "auto", "Bash", { command: "curl e.x" }, false)).toMatchObject({ decision: "ask", rule: "c" });
     // Past TOOL_TEXT_MAX a deny naming either name denies.
-    expect((await explain([rule("rm", "deny", "tool:Bash(*rm*)")], "auto", "mcp__finisher__shell", { command: `${" ".repeat(1024 * 1024)}rm` }, false)).decision).toBe("deny");
+    expect((await explain([rule("rm", "deny", "tool:shell(*rm*)")], "auto", "Bash", { command: `${" ".repeat(1024 * 1024)}rm` }, false)).decision).toBe("deny");
   });
 });
 
@@ -391,7 +410,7 @@ const asks = (...list: { tool: string; input: unknown; cancelAfterMs?: number; r
   steps: [...list.map((ask, i) => ({ ...(i === 0 ? { expect: "user" } : {}), ask })), { cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }],
 });
 
-async function claudeServer(script: Record<string, unknown>, opts: { status?: () => SandboxStatus; rules?: { effect: string; command: string }[] } = {}): Promise<Running> {
+async function claudeServer(script: Record<string, unknown>, opts: { status?: () => SandboxStatus; rules?: { effect: string; command: string }[]; autoMode?: boolean } = {}): Promise<Running> {
   const previous = setSandboxStatusSource(opts.status ?? NOT_READY);
   restore ??= previous;
   const serverData = join(tmp, "server-data");
@@ -404,7 +423,8 @@ async function claudeServer(script: Record<string, unknown>, opts: { status?: ()
   copyFileSync(FAKE, binary);
   writeFileSync(join(dir, "script.json"), JSON.stringify({ ...SIGNED, ...script }));
   writeFileSync(join(dir, "fake-claude.json"), JSON.stringify({ script: "script.json", observed: "@config/observed.json", version: VERSION }));
-  writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: true, path: binary } } }));
+  // Manual mode unless a case says otherwise (7D Task 20): every call reaches Finisher.
+  writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: true, path: binary, autoMode: opts.autoMode ?? false } } }));
   signInClaude(serverData);
   server = new AgentServer(serverData, { timers: false });
   await server.start();
@@ -448,6 +468,17 @@ const openCard = (id: string) => until(() => server!.core.store.approvals(id).fi
 const ofCli = (cliId: string) => expect.stringMatching(new RegExp(`^${cliId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}#\\d+$`));
 const cliOf = (runtimeId: unknown) => String(runtimeId).replace(/#\d+$/, "");
 
+/** Answers every card that opens while `id` runs with `decision`, until it settles (manual mode: `harness.ask`). */
+async function answerCards(r: Running, id: string, decision: "allow" | "deny" = "allow"): Promise<void> {
+  for (;;) {
+    const next = await until(() => (["idle", "interrupted", "ended"].includes(statusOf(id)) ? null : server!.core.store.approvals(id).find((a: Approval) => a.status === "open")));
+    if (next === null) return;
+    ok(await confirmed(r.owner, "agent.approval.answer", { id: next.id, decision }));
+  }
+}
+/** The decisions of the approval nodes (the cards' opening nodes left out). */
+const decisions = (id: string) => approvalNodes(id).filter((p) => p.decision !== undefined);
+
 /** Review Focus 3: every allow the CLI heard is an `allow` decision the runtime recorded for that request. */
 function everyAllowDecided(r: Running, id: string): void {
   const decided = approvalNodes(id).filter((p) => p.decision === "allow").map((p) => cliOf(p.requestId));
@@ -458,11 +489,13 @@ describe("through the runtime", () => {
   withFake("read_and_ls_reach_runtime: each call is a request and an approval node; a deny rule refuses the ls", async () => {
     const r = await claudeServer(asks({ tool: "Read", input: { file_path: "cuts.txt" } }, { tool: "Bash", input: { command: "ls -la" } }), { rules: [{ effect: "deny", command: "tool:Bash(ls *)" }] });
     const s = await start(r);
+    await answerCards(r, s.id);
     expect((await settle(s.id)).status).toBe("idle");
     const got = answers(r, s.id);
     expect(got.map((a) => [a.tool, a.via, a.answer.behavior])).toEqual([["Read", "stdio", "allow"], ["Bash", "stdio", "deny"]]);
-    expect(approvalNodes(s.id)).toEqual([
-      expect.objectContaining({ requestId: ofCli(got[0]!.requestId), kind: "provider", tool: "Read", decision: "allow", by: "policy", reason: "sandbox" }),
+    // 7D Task 20 (AM-2, Q2(a)): a Claude Code request no rule decides asks a person (`harness.ask`).
+    expect(decisions(s.id)).toEqual([
+      expect.objectContaining({ requestId: ofCli(got[0]!.requestId), kind: "provider", tool: "Read", decision: "allow", by: "user" }),
       expect.objectContaining({ requestId: ofCli(got[1]!.requestId), kind: "provider", tool: "Bash", decision: "deny", by: "policy", reason: "rule", layer: "local" }),
     ]);
     expect(got[1]!.answer.message).toMatch(/rule .* \(local layer\) denies/);
@@ -471,16 +504,20 @@ describe("through the runtime", () => {
     expect(noticesOf(s.id, "cliDenied")).toEqual([]);
   });
 
-  withFake("can_use_tool_allowed_by_policy: by policy; updatedInput is the request's input byte for byte", async () => {
-    const input = { file_path: "dir/ü.txt", offset: 10, limit: 2.5, nested: { z: [1, "two", null, true], a: " " } };
+  withFake("manual_every_call_asks_a_person: a Read in the workspace is a card (harness.ask); updatedInput is the request's input byte for byte", async () => {
+    const input = { file_path: "dir/ü.txt", offset: 10, limit: 2.5, nested: { z: [1, "two", null, true], a: " " } };
     const r = await claudeServer(asks({ tool: "Read", input }));
     const s = await start(r);
+    const card = await openCard(s.id);
+    // 7D Task 20 (AM-2, Q2(a)): no policy allow for a Claude Code request; a person decides.
+    expect(card.subject).toMatchObject({ rule: "harness.ask", layer: "local" });
+    ok(await confirmed(r.owner, "agent.approval.answer", { id: card.id, decision: "allow" }));
     expect((await settle(s.id)).status).toBe("idle");
     const [a] = answers(r, s.id);
     expect(a!.answer).toEqual({ behavior: "allow", updatedInput: input });
-    const node = approvalNodes(s.id)[0]!;
-    expect(node).toMatchObject({ decision: "allow", by: "policy" });
-    expect(JSON.stringify((JSON.parse(a!.raw) as { response: { response: { updatedInput: unknown } } }).response.response.updatedInput)).toBe(JSON.stringify(node.input));
+    expect(decisions(s.id)[0]).toMatchObject({ decision: "allow", by: "user" });
+    // As the CLI sent it (the fake's keys come sorted); byte for byte in the port's unit test above.
+    expect((JSON.parse(a!.raw) as { response: { response: { updatedInput: unknown } } }).response.response.updatedInput).toEqual(input);
     expect(a!.raw).not.toMatch(/updatedPermissions/);
   });
 
@@ -491,10 +528,12 @@ describe("through the runtime", () => {
     // second layer for a path the CLI lets through.
     const r = await claudeServer(asks({ tool: "Write", input: { file_path: "/tmp/elsewhere.txt", content: "x" } }, { tool: "Write", input: { file_path: "notes.md", content: "x" } }));
     const s = await start(r, "plan");
+    await answerCards(r, s.id);
     expect((await settle(s.id)).status).toBe("idle");
     const got = answers(r, s.id);
     expect(got.map((a) => [a.tool, a.answer.behavior])).toEqual([["Write", "allow"]]);
-    expect(approvalNodes(s.id).map((p) => [p.tool, (p.input as { file_path?: string }).file_path, p.decision])).toEqual([["Write", "notes.md", "allow"]]);
+    expect(decisions(s.id).map((p) => [p.tool, p.decision])).toEqual([["Write", "allow"]]);
+    expect(String(approvalNodes(s.id)[0]!.text)).toContain('"file_path":"notes.md"');
     const refused = observed(r, s.id).flatMap((o) => o.cliRefused ?? []);
     expect(refused).toEqual([{ tool: "Write", toolUseId: expect.any(String) }]);
     expect(noticesOf(s.id, "cliDenied")).toEqual([{ harness: "claudeCode", tool: "Write", toolUseId: refused[0]!.toolUseId, path: "/tmp/elsewhere.txt" }]);
@@ -520,65 +559,15 @@ describe("through the runtime", () => {
     if (!enforced()) return;
     const r = await claudeServer(asks({ tool: "Bash", input: { command: "git status" } }, { tool: "Edit", input: { file_path: "/tmp/x.txt", old_string: "a", new_string: "b" } }), { status: withAgent(sandboxStatus().agent) });
     const s = await start(r);
+    // Under the launcher the shell is confined (no managed ask); no rule decides it, so a person's
+    // card does (`harness.ask`, 7D Task 20, AM-2).
+    const card = await openCard(s.id);
+    expect(card.subject).toMatchObject({ rule: "harness.ask", layer: "local" });
+    ok(await confirmed(r.owner, "agent.approval.answer", { id: card.id, decision: "allow" }));
     expect((await settle(s.id)).status).toBe("idle");
     expect(answers(r, s.id).map((a) => [a.tool, a.answer.behavior])).toEqual([["Bash", "allow"]]);
     expect(noticesOf(s.id, "cliDenied")).toEqual([expect.objectContaining({ tool: "Edit", path: "/tmp/x.txt" })]);
-    expect(server!.core.store.approvals(s.id)).toEqual([]);
-  });
-
-  describe("Finisher's shell has its own HOME and SHELL (7D Decision 5, as Task 19 amended it)", () => {
-    // Verified on 2.1.321 (7D Task 0, s3B): with the server's `HOME` the CLI's Bash sourced the
-    // user's rc files. Since plan 7D Task 19 the CLI process runs on `finisherd`'s own `HOME` (its
-    // own home) and offers no `Bash`: the agent's commands go through Finisher's
-    // `mcp__finisher__shell`, a fresh process of the session sandbox whose `HOME` is `tmp/home`.
-    const LEAK = "FIN_RC_LEAK_PROBE";
-    let userHome: string;
-    let saved: string | undefined;
-    beforeEach(() => {
-      userHome = mkdtempSync(join(tmp, "user-home-"));
-      for (const rc of [".profile", ".bash_profile", ".bashrc", ".zshenv"]) writeFileSync(join(userHome, rc), `export ${LEAK}=leaked\n`);
-      saved = process.env.HOME;
-      process.env.HOME = userHome;
-    });
-    afterEach(() => {
-      if (saved === undefined) delete process.env.HOME;
-      else process.env.HOME = saved;
-    });
-
-    const bashEnv = async (r: Running) => {
-      const s = await start(r);
-      if (statusOf(s.id) !== "idle") {
-        const card = await until(() => (statusOf(s.id) === "idle" ? null : server!.core.store.approvals(s.id).find((a: Approval) => a.status === "open")));
-        if (card !== null) ok(await confirmed(r.owner, "agent.approval.answer", { id: card.id, decision: "allow" }));
-      }
-      expect((await settle(s.id)).status).toBe("idle");
-      const [call] = observed(r, s.id).flatMap((o) => o.mcpCalls ?? []);
-      expect(call, "the shell call ran").toBeDefined();
-      const run = JSON.parse(call!.result.content[0]!.text) as { exit: number | null; stdout: string };
-      const env = Object.fromEntries(run.stdout.split("\n").filter((l) => l.includes("=")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
-      return { s, run, env };
-    };
-    const check = ({ s, run, env }: Awaited<ReturnType<typeof bashEnv>>, r: Running) => {
-      const home = join(r.serverData, "agents", s.id, "tmp", "home");
-      expect(run.exit).toBe(0);
-      expect(env.HOME).toBe(home);
-      expect(["/bin/bash", "/bin/sh"]).toContain(env.SHELL);
-      expect(env).not.toHaveProperty(LEAK);
-      expect(env).not.toHaveProperty("CLAUDE_CONFIG_DIR");
-      expect(run.stdout).not.toContain(userHome);
-    };
-    const SHELL_ENV = { tool: "mcp__finisher__shell", input: { command: "env" }, mcp: true };
-
-    withFake("direct: Finisher's shell reads nothing of the user's home", async () => {
-      const r = await claudeServer(asks(SHELL_ENV));
-      check(await bashEnv(r), r);
-    });
-
-    withFake("enforced (launcher): the same under the agent profile", async () => {
-      if (!enforced()) return;
-      const r = await claudeServer(asks(SHELL_ENV), { status: withAgent(sandboxStatus().agent) });
-      check(await bashEnv(r), r);
-    });
+    expect(server!.core.store.approvals(s.id).map((a) => a.id)).toEqual([card.id]);
   });
 
   withFake("rule_ask_opens_provider_card: waitingApproval; a person's allow answers the CLI; the card is consumed", async () => {
@@ -648,7 +637,8 @@ describe("through the runtime", () => {
     const rules = [
       { effect: "allow", command: "tool:Bash(ls *)" },
       { effect: "ask", command: "tool:Bash" },
-      { effect: "deny", command: "tool:mcp__finisher__shell(ls *)" },
+      // Codex's `shell` name binds Claude Code's `Bash` too (two-way alias, #175).
+      { effect: "deny", command: "tool:shell(ls *)" },
     ];
     const r = await claudeServer(asks({ tool: "Bash", input: { command: "ls -la" } }), { rules });
     const s = await start(r);
@@ -698,11 +688,12 @@ describe("through the runtime", () => {
   withFake("mcp_prompt_tool_path_same_decisions (Decision 10's fallback)", async () => {
     const r = await claudeServer({ refuseFlagValues: { "--permission-prompt-tool": ["stdio"] }, ...asks({ tool: "Read", input: { file_path: "cuts.txt" } }, { tool: "Bash", input: { command: "ls -la" } }) }, { rules: [{ effect: "deny", command: "tool:Bash(ls *)" }] });
     const s = await start(r);
+    await answerCards(r, s.id);
     expect((await settle(s.id)).status).toBe("idle");
     const got = answers(r, s.id);
     expect(got.map((a) => [a.tool, a.via, a.answer.behavior])).toEqual([["Read", "mcp", "allow"], ["Bash", "mcp", "deny"]]);
     expect(got[0]!.answer.updatedInput).toEqual({ file_path: "cuts.txt" });
-    expect(approvalNodes(s.id).map((p) => [p.tool, p.decision, p.reason])).toEqual([["Read", "allow", "sandbox"], ["Bash", "deny", "rule"]]);
+    expect(decisions(s.id).map((p) => [p.tool, p.decision, p.by])).toEqual([["Read", "allow", "user"], ["Bash", "deny", "policy"]]);
     everyAllowDecided(r, s.id);
   });
 });

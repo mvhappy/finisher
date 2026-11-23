@@ -20,6 +20,8 @@ use serde_json::json;
 /// `(command, argument)`: the arguments that name a client-side file (`argKinds: path`). The
 /// argument is the clap id (the field name).
 pub const PATH_ARGS: &[(&str, &str)] = &[
+    // 7G Task 4: the spec (`-`: stdin, no file).
+    ("apply", "spec"),
     ("asset.add", "path"),
     ("caption.import", "words"),
     ("caption.import", "srt"),
@@ -41,6 +43,9 @@ pub const PATH_ARGS: &[(&str, &str)] = &[
 /// resolved here against the working directory (`look --out` is sent absolute), so it is
 /// checked from there.
 pub const PROJECT_BASED: &[(&str, &str)] = &[("render", "out")];
+
+/// The [`PATH_ARGS`] for which `-` is stdin, not a file.
+pub const STDIN_ARGS: &[(&str, &str)] = &[("apply", "spec")];
 
 fn project_based(command: &str, arg: &str) -> bool {
     PROJECT_BASED
@@ -186,6 +191,10 @@ pub fn check_project(explicit: Option<&Path>) -> Result<(), CoreError> {
 /// folder, both from the runtime (`FIN_PROJECT_DIR`), never from `--project` or the working
 /// directory. `None` without an agent credential.
 pub fn roots(project: Option<&Path>) -> Result<Option<(PathBuf, PathBuf)>, CoreError> {
+    #[cfg(test)]
+    if let Some(r) = TEST_ROOTS.with(|r| r.borrow().clone()) {
+        return Ok(Some(r));
+    }
     let Some(session) = crate::agent_session::session_id() else {
         return Ok(None);
     };
@@ -227,6 +236,14 @@ pub fn check(path: &str, project: Option<&Path>) -> Result<(), CoreError> {
     Ok(())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Unit tests: `(workspace, project folder)` as an agent session's credential would give
+    /// them (this thread only; the process environment stays a person's).
+    pub static TEST_ROOTS: std::cell::RefCell<Option<(PathBuf, PathBuf)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Every [`PATH_ARGS`] value of the parsed command, confined (an agent credential only).
 pub fn check_matches(
     matches: &ArgMatches,
@@ -252,6 +269,9 @@ pub fn check_matches(
             continue;
         };
         for v in values {
+            if v == "-" && STDIN_ARGS.contains(&(command, name)) {
+                continue;
+            }
             let p = crate::paths::expand_home(Path::new(v));
             let p = if p.is_relative() && project_based(command, name) {
                 dir.join(p)

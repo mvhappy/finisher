@@ -16,9 +16,9 @@
 //! Only the slots the template **binds** are set ([`bound_values`] over `Prepared::bound`): those
 //! a property's or an image asset's `sid` under its `layers` or `assets` names, where thorvg's
 //! parser registers a slot (`sids` module docs; a property of something thorvg skips unparsed,
-//! such as a Twist, still counts, and is refused alone but dropped beside a registered slot,
-//! so the check, which sets every bound slot together, can pass a template whose look of that
-//! slot alone is the layer's `TEMPLATE_INVALID {reason: slots}`). thorvg takes no
+//! such as a Twist, still counts, and is refused alone but dropped beside a registered slot, so
+//! `media.templateCheck` sets each bound value alone before it sets them all, and such a
+//! template fails the check, never first a look of that slot alone: #239). thorvg takes no
 //! slot document that names only slots nothing binds (it answers `INVALID_ARGUMENT`), so a
 //! declared slot nothing binds would refuse a template that draws. Deciding "bound" from the
 //! template itself, never from thorvg's answer, keeps that answer meaningful: the one document of
@@ -91,8 +91,9 @@ fn numbers(v: &Value) -> Option<Vec<f64>> {
 fn other(v: &Value) -> Option<SlotValue> {
     let n = numbers(v)?;
     let finite = |x: f64| if x.is_finite() { x } else { 0.0 };
+    // A number is bare or a one-number array (`fin_probe`'s `value_kind`), a keyframe's `s` too.
     Some(match (v.is_number(), n.as_slice()) {
-        (true, [x]) => SlotValue::Number(if *x == 0.0 { 50.0 } else { finite(*x) / 2.0 }),
+        (_, [x]) => SlotValue::Number(if *x == 0.0 { 50.0 } else { finite(*x) / 2.0 }),
         (false, [x, y]) => SlotValue::Vec2([finite(*x) + 10.0, finite(*y) + 10.0]),
         (false, [r, g, b, ..]) => {
             let inv = |c: f64| 1.0 - finite(c).clamp(0.0, 1.0);

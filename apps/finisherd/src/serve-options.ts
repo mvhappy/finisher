@@ -9,9 +9,10 @@ import type { DiagnosticsOptions } from "./diagnostics.ts";
 import type { FontsOptions } from "./fonts.ts";
 import type { JobEngineOptions } from "./jobs/layer.ts";
 import type { RemoteListener } from "./net/remote.ts";
-import type { DevPlugin } from "./plugins/host/dev.ts";
+import type { ApprovedDevPlugin } from "./plugins/host/dev.ts";
 import type { EgressTestHooks } from "./plugins/host/egress.ts";
 import type { RegistryOptions } from "./projects.ts";
+import type { PreviewHarnessOptions } from "./http/harness.ts";
 
 export interface ServeOptions {
   readonly serverData: string;
@@ -40,12 +41,14 @@ export interface ServeOptions {
   readonly agentListener?: Partial<Pick<ListenerRules, "handshakeTimeoutMs" | "maxConnections" | "maxUnproved">>;
   /** Called once both transports listen and `finisherd.json` is written. */
   readonly onReady?: (info: ServerInfo) => void;
-  /** Developer mode (sp8b Task 11): the plugin the person approved for this run. */
-  readonly dev?: DevPlugin;
+  /** Developer mode (sp8b Task 11): the plugin the person approved for this run, asked again at activation if it changed (#437). */
+  readonly dev?: ApprovedDevPlugin;
   /**
    * The plugin host in tests: `egress`, the broker's test hooks (`egress-test-hooks.ts` makes
    * them; refused unless fin-node is its `test-hooks` build). The e2e `plugin-code` scenario's
    * launcher passes them; `main` never does.
    */
   readonly plugins?: { readonly egress?: EgressTestHooks };
+  /** 6F Decision 24: `--preview-harness <dir>` (and `--preview-harness-remote`): `<dir>` at `/harness/`, cross-origin isolated. */
+  readonly previewHarness?: PreviewHarnessOptions;
 }

@@ -61,7 +61,7 @@ pub fn plan(b: &mut Builder<'_>, cmd: &BinCmd, suffix: &str) -> Result<Value, Co
     match cmd {
         BinCmd::Ls(_) => Err(super::inspect::not_a_write(name(cmd))),
         BinCmd::Add(a) => {
-            let id = format!("$bin{suffix}");
+            let id = super::builder::suffixed("$bin", suffix);
             b.push(Op::BinAdd(BinAdd {
                 id,
                 name: a.name.clone(),

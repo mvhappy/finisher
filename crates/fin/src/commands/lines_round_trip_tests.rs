@@ -1,0 +1,340 @@
+//! `every_composable_command_round_trips` (plan 7G Task 2): each composable command's example,
+//! planned through a line and through the shell words, sends the same ops and `argsHash`; and
+//! each placeholder kind a line allocates is one `echo_owner` knows its command makes.
+
+use std::cell::RefCell;
+use std::path::Path;
+
+use fin_core::{CommittedTx, CoreError, Rational, Tx};
+use serde_json::{Value, json};
+
+use super::examples::examples;
+use super::{line_of, shell_call, shell_write};
+use crate::backend::{Backend, Probed, Snapshot, TxLookup};
+use crate::commands::lines::{Line, plan, properties};
+use crate::commands::{Builder, Globals};
+use crate::registry;
+/// Plans every write against one snapshot and records the transaction it sends.
+pub(super) struct Recording {
+    snapshot: Snapshot,
+    sent: RefCell<Vec<Tx>>,
+}
+
+impl Backend for Recording {
+    fn snapshot(&self, _branch: &str) -> Result<Snapshot, CoreError> {
+        Ok(self.snapshot.clone())
+    }
+    fn commit(
+        &self,
+        tx: &Tx,
+        _generation: Option<&Value>,
+        _opts: &crate::backend::CommitOpts,
+    ) -> Result<CommittedTx, CoreError> {
+        self.sent.borrow_mut().push(tx.clone());
+        Err(CoreError::new("RECORDED", "recorded, not committed"))
+    }
+    fn tx_get(&self, _tx_id: &str) -> Result<TxLookup, CoreError> {
+        Ok(TxLookup::Unknown)
+    }
+    fn project_call(&self, tag: &str, _payload: Value) -> Result<Value, CoreError> {
+        Err(CoreError::new("SERVER_UNAVAILABLE", tag))
+    }
+    fn rebuild(&self) -> Result<(Value, bool), CoreError> {
+        unreachable!()
+    }
+    fn probe(&self, path: &Path) -> Result<Probed, CoreError> {
+        Ok(serde_json::from_value(json!({
+            "path": path.display().to_string(), "kind": "media", "duration": "60",
+            "video": { "width": 1920, "height": 1080, "rate": "30" }, "fingerprint": "new",
+        }))
+        .unwrap())
+    }
+    fn create_project(
+        &self,
+        _: &Path,
+        _: &str,
+        _: Rational,
+        _: Option<&str>,
+    ) -> Result<Value, CoreError> {
+        unreachable!()
+    }
+    fn open_project(&self, _dir: &Path, _relocate: bool) -> Result<Value, CoreError> {
+        unreachable!()
+    }
+}
+
+/// `cli_edit.rs`'s project (rate 30; tl1 with t1 video c1 [0,5) c2 [5,10) linked to c3/c4 on
+/// t2 audio with crossfade tr1, t3 locked c5, t4 empty audio, t6 img1 and g1; marker m1; tl2
+/// with t5 (c6 [0,5) a2); bins b1 ⊃ b2; assets a1–a5) with an empty caption track t7.
+fn base() -> Value {
+    let clip = |id: &str, start: &str, asset: &str, link: Option<&str>| {
+        let mut c = json!({ "id": id, "kind": "clip", "asset": asset, "start": start,
+                            "sourceIn": start, "duration": "5" });
+        if let Some(l) = link {
+            c["link"] = json!(l);
+        }
+        c
+    };
+    let mut c5 = clip("c5", "0", "a2", None);
+    c5["duration"] = json!("2");
+    let media = |id: &str, audio: bool| {
+        let mut a = json!({ "id": id, "kind": "media", "path": format!("/m/{id}.mp4"), "duration": "60",
+                            "video": { "width": 1920, "height": 1080, "rate": "30" }, "fingerprint": id });
+        if audio {
+            a["audio"] = json!({ "sampleRate": 48000, "channels": 2 });
+        }
+        a
+    };
+    json!({
+        "id": "p1", "name": "Demo", "schemaVersion": 2, "rate": "30",
+        "timelines": [
+            { "id": "tl1", "name": "Timeline 1", "rate": "30", "resolution": { "width": 1080, "height": 1920 },
+              "markers": [{ "id": "m1", "at": "2", "label": "drop" }],
+              "tracks": [
+                { "id": "t1", "kind": "video", "name": "V1", "items": [
+                    clip("c1", "0", "a1", Some("lk1")), clip("c2", "5", "a1", Some("lk2")) ] },
+                { "id": "t2", "kind": "audio", "name": "A1", "items": [
+                    clip("c3", "0", "a1", Some("lk1")), clip("c4", "5", "a1", Some("lk2")) ],
+                  "transitions": [{ "id": "tr1", "between": ["c3", "c4"], "kind": "crossfade", "duration": "1" }] },
+                { "id": "t3", "kind": "video", "name": "V2", "lock": true, "items": [c5] },
+                { "id": "t4", "kind": "audio", "name": "A2", "items": [] },
+                { "id": "t6", "kind": "video", "name": "V3", "items": [
+                    { "id": "img1", "kind": "image", "asset": "a3", "start": "0", "duration": "3" },
+                    { "id": "g1", "kind": "graphic", "asset": "a4", "start": "3", "duration": "3" } ] },
+                { "id": "t7", "kind": "caption", "name": "C1", "items": [] },
+              ] },
+            { "id": "tl2", "name": "Alt", "rate": "25", "resolution": { "width": 1920, "height": 1080 },
+              "tracks": [{ "id": "t5", "kind": "video", "name": "V1", "items": [clip("c6", "0", "a2", None)] }] },
+        ],
+        "bins": { "b1": { "id": "b1", "name": "Footage" }, "b2": { "id": "b2", "name": "Sub", "parent": "b1" } },
+        "assets": {
+            "a1": media("a1", true), "a2": media("a2", false),
+            "a3": { "id": "a3", "kind": "image", "path": "/m/a3.png", "fingerprint": "a3",
+                    "image": { "width": 640, "height": 480 } },
+            "a4": { "id": "a4", "kind": "lottieTemplate", "path": "/m/a4.json", "fingerprint": "a4", "duration": "3",
+                    "lottie": { "width": 1080, "height": 1920, "rate": "30", "duration": "3",
+                                "slots": [{ "id": "title", "kind": "text" }, { "id": "tint", "kind": "color" }] } },
+            "a5": media("a5", false),
+        },
+    })
+}
+
+/// [`base`] after the setup commands (captions, an effect, a keyframe, a style), planned
+/// through the shell path; `words` is the caption import's file.
+impl Recording {
+    /// [`base`], as it is.
+    pub(super) fn blank() -> Recording {
+        Recording {
+            snapshot: Snapshot {
+                rev: 7,
+                project: fin_core::upcast_snapshot(base()).unwrap(),
+                generation: None,
+            },
+            sent: RefCell::default(),
+        }
+    }
+}
+
+fn recording(words: &Path) -> Recording {
+    let blank = Recording::blank();
+    let w = words.display().to_string();
+    let setup: [&[&str]; 4] = [
+        &[
+            "caption",
+            "import",
+            "--track",
+            "t7",
+            "--words",
+            &w,
+            "--style",
+            "preset:bold",
+        ],
+        &["effect", "add", "c1", "blur"],
+        &["keyframe", "set", "c1", "opacity", "--at", "0", "0.5"],
+        &["style", "add", "--name", "Big"],
+    ];
+    let mut b = Builder::new(&blank, &Globals::default()).unwrap();
+    for s in setup {
+        let step = shell_write(s).unwrap();
+        crate::commands::plan(&mut b, &step, None).unwrap_or_else(|e| panic!("{s:?}: {e:?}"));
+    }
+    Recording {
+        snapshot: Snapshot {
+            rev: 7,
+            project: b.work.clone(),
+            generation: None,
+        },
+        sent: RefCell::default(),
+    }
+}
+
+/// The examples that cannot plan without a server (the font catalog; a matte asset is
+/// probed by the server only): both paths must still refuse alike.
+const REFUSED_ALIKE: &[&str] = &["fonts.pin", "fonts.repin", "asset.add --matte"];
+
+/// The idempotency key both paths plan under (so `argsHash` is computed).
+fn keyed(g: Globals) -> Globals {
+    Globals {
+        idem_key: Some("k1".into()),
+        ..g
+    }
+}
+
+/// What a write sent: the transaction's ops and `argsHash`, or the refusal.
+fn sent(
+    backend: &Recording,
+    r: Result<Value, CoreError>,
+) -> Result<(Value, Option<String>), Value> {
+    let err = r.expect_err("never committed");
+    match backend.sent.borrow().first() {
+        Some(tx) => Ok((json!(tx.ops), tx.args_hash.clone())),
+        None => Err(json!({ "code": err.code, "details": err.details })),
+    }
+}
+
+/// A line planned as `fin batch` and `fin apply` plan it: the outer call's globals (only the
+/// key), the line's own timeline.
+fn via_line(
+    backend: &Recording,
+    line: Result<Line, CoreError>,
+) -> Result<(Value, Option<String>), Value> {
+    backend.sent.borrow_mut().clear();
+    let line = line.map_err(|e| json!({ "parse": e.code, "message": e.message }))?;
+    let globals = keyed(Globals::default());
+    let r = Builder::new(backend, &globals).and_then(|mut b| {
+        let resolved = plan(&mut b, &line, None)?;
+        b.finish(&globals, resolved)
+    });
+    sent(backend, r)
+}
+
+/// The shell call, with the globals it was given (`--timeline`, …).
+fn via_shell(backend: &Recording, words: &[&str]) -> Result<(Value, Option<String>), Value> {
+    backend.sent.borrow_mut().clear();
+    let (step, globals) =
+        shell_call(words).map_err(|e| json!({ "parse": e.code, "message": e.message }))?;
+    sent(
+        backend,
+        crate::commands::write(backend, &keyed(globals), step),
+    )
+}
+
+#[test]
+fn every_composable_command_round_trips() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("words.json");
+    let words = r#"[{"text":"one","start":"0","end":"1"},{"text":"two","start":"1","end":"2"},{"text":"three","start":"2","end":"3"}]"#;
+    std::fs::write(&file, words).unwrap();
+    let srt = dir.path().join("subs.srt");
+    std::fs::write(&srt, "1\n00:00:30,000 --> 00:00:31,000\nhello there\n").unwrap();
+    let backend = recording(&file);
+    let examples = examples(&file.display().to_string(), &srt.display().to_string());
+    // Every argument of every composable command is given in some example.
+    let mut missing = Vec::new();
+    for c in registry::commands().filter(|c| c.composable) {
+        for p in properties(c.name) {
+            if !examples
+                .iter()
+                .any(|(cmd, args, _)| *cmd == c.name && args.get(&p).is_some())
+            {
+                missing.push(format!("{} {p}", c.name));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "no example gives: {missing:?}");
+    assert!(examples.iter().any(|(_, a, _)| a.get("timeline").is_some()));
+    for (cmd, args, words) in examples {
+        let label = match args.get("matte") {
+            Some(_) if cmd == "asset.add" => "asset.add --matte".to_string(),
+            _ => cmd.to_string(),
+        };
+        let a = via_line(&backend, line_of(cmd, args.clone()));
+        let shell_words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let b = via_shell(&backend, &shell_words);
+        assert_eq!(a, b, "{cmd} {args}: line and shell differ");
+        assert_eq!(
+            a.is_err(),
+            REFUSED_ALIKE.contains(&label.as_str()),
+            "{cmd} {args}: {a:?}"
+        );
+        if let Ok((ops, hash)) = &a {
+            assert!(
+                ops.as_array().is_some_and(|o| !o.is_empty()),
+                "{cmd}: no ops"
+            );
+            assert!(
+                hash.as_deref().is_some_and(|h| h.starts_with("blake3:")),
+                "{cmd}"
+            );
+        }
+    }
+}
+
+/// `batch_bindings_for_every_create` (plan 7G Task 3): every op a batch line plans that creates
+/// an entity binds a placeholder carrying the line's number (`$track3`, `$fx3`, `$kf3`,
+/// `$cap1_3`), so a later line can name it; a placeholder the line names itself is its own.
+#[test]
+fn batch_bindings_for_every_create() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("words.json");
+    let words = r#"[{"text":"one","start":"0","end":"1"},{"text":"two","start":"1","end":"2"}]"#;
+    std::fs::write(&file, words).unwrap();
+    let srt = dir.path().join("subs.srt");
+    std::fs::write(&srt, "1\n00:00:30,000 --> 00:00:31,000\nhello there\n").unwrap();
+    let backend = recording(&file);
+    let mut binds = std::collections::BTreeSet::new();
+    for (cmd, args, _) in examples(&file.display().to_string(), &srt.display().to_string()) {
+        backend.sent.borrow_mut().clear();
+        let line = line_of(cmd, args.clone()).unwrap();
+        let globals = Globals::default();
+        let r = Builder::new(&backend, &globals).and_then(|mut b| {
+            let resolved = plan(&mut b, &line, Some(3))?;
+            b.finish(&globals, resolved)
+        });
+        // An example this snapshot refuses (a matte that is media, the font catalog) plans
+        // nothing to bind.
+        let Some(tx) = backend.sent.borrow().first().cloned() else {
+            assert!(r.is_err(), "{cmd} {args}: nothing sent");
+            continue;
+        };
+        for op in &tx.ops {
+            let Some(p) = op.allocates() else { continue };
+            if args.to_string().contains(&format!("\"{p}\"")) {
+                continue;
+            }
+            let base = p.trim_end_matches("_3").trim_end_matches('3');
+            assert!(
+                p.ends_with('3') && crate::commands::builder::suffixed(base, "3") == p,
+                "{cmd}: {} binds {p}, not a line-3 name",
+                op.name()
+            );
+            // A retry's echo owns it by this kind (`echo_owner`; keys by count instead).
+            let kind = crate::commands::echo_owner::root(p);
+            assert!(
+                kind == "$kf" || crate::commands::echo_owner::may_allocate(cmd).contains(&kind),
+                "{cmd}: {} allocates {kind}, not in echo_owner::may_allocate",
+                op.name()
+            );
+            binds.insert(op.name());
+        }
+    }
+    // Each op kind that creates an id, reached by some composable command.
+    let creates = [
+        "asset.add",
+        "bin.add",
+        "caption.split",
+        "effect.add",
+        "item.insert",
+        "item.link",
+        "item.split",
+        "keyframe.set",
+        "marker.add",
+        "style.add",
+        "timeline.add",
+        "track.add",
+        "transition.set",
+    ];
+    for c in creates {
+        assert!(binds.contains(c), "no example line binds a {c}: {binds:?}");
+    }
+}

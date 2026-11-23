@@ -22,7 +22,7 @@ import { sourceOf } from "../src/diagnostics.ts";
 import { childEnv } from "../src/env.ts";
 import { serve, StderrLogger } from "../src/main.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
-import { addAsset, commit, confirmed, connectProved, type Exit, generationOf, hello, insert, NdjsonClient, ok, type ServerInfo, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, confirmed, connectProved, type Exit, generationOf, hello, insert, minted, NdjsonClient, ok, type ServerInfo, tx } from "./support/ndjson-client.ts";
 
 const DAY = 86_400_000;
 let tmp: string;
@@ -345,12 +345,12 @@ describe("credentials on a server", () => {
     const local = await connectProved({ info: running!.info, serverData });
     clients.push(local);
     const projectId = await project(local);
-    ok(await commit(local, projectId, tx("t0", 0, [addAsset()])));
+    const asset = minted(await commit(local, projectId, tx("t0", 0, [addAsset()])));
     const { file } = await mint({ scopes: ["server.read", "project.read"] });
     const reader = await agentClient(file);
     expect(code(await reader.call("snapshot.get", { projectId, branch: "main" }))).toBeUndefined();
     const generation = await generationOf(reader, projectId);
-    expect(code(await reader.call("tx.commit", { projectId, tx: tx("t1", 1, [insert(0)]), generation }))).toBe("SCOPE_DENIED");
+    expect(code(await reader.call("tx.commit", { projectId, tx: tx("t1", 1, [insert(0, 1, asset)]), generation }))).toBe("SCOPE_DENIED");
     expect(code(await reader.call("diagnostics.status", {}))).toBe("SCOPE_DENIED");
     expect(code(await reader.call("auth.ticket", {}))).toBeUndefined();
   });
@@ -360,15 +360,15 @@ describe("credentials on a server", () => {
     const local = await connectProved({ info: running!.info, serverData });
     clients.push(local);
     const projectId = await project(local);
-    ok(await commit(local, projectId, tx("t0", 0, [addAsset()])));
+    const asset = minted(await commit(local, projectId, tx("t0", 0, [addAsset()])));
     const { file } = await mint({ branches: ["own"] });
     const a = await agentClient(file);
-    expect(code(await commit(a, projectId, tx("t1", 1, [insert(0)])))).toBe("BRANCH_NOT_ALLOWED");
+    expect(code(await commit(a, projectId, tx("t1", 1, [insert(0, 1, asset)])))).toBe("BRANCH_NOT_ALLOWED");
     ok(await a.call("branch.create", { projectId, txId: "01bbbbbbbbbbbbbbbbbbbbbbbb", author: "someone", from: "main", name: "mine" }));
     const branches = ok<{ branches: Array<{ id: string; name: string; createdBy: string }> }>(await a.call("branch.list", { projectId })).branches;
     const mine = branches.find((b) => b.name === "mine");
     expect(mine?.createdBy, JSON.stringify(branches)).toBe(`agent:${file.id}`);
-    expect(code(await commit(a, projectId, { ...tx("t2", 1, [insert(0)]), branch: mine!.id }))).toBeUndefined();
+    expect(code(await commit(a, projectId, { ...tx("t2", 1, [insert(0, 1, asset)]), branch: mine!.id }))).toBeUndefined();
   });
 
   test("history.log: limit 1..100, the branch resolved by name, reads open to a branch-limited credential (review batch L)", async () => {
@@ -376,8 +376,8 @@ describe("credentials on a server", () => {
     const local = await connectProved({ info: running!.info, serverData });
     clients.push(local);
     const projectId = await project(local);
-    ok(await commit(local, projectId, tx("t0", 0, [addAsset()])));
-    ok(await commit(local, projectId, tx("t1", 1, [insert(0)])));
+    const asset = minted(await commit(local, projectId, tx("t0", 0, [addAsset()])));
+    ok(await commit(local, projectId, tx("t1", 1, [insert(0, 1, asset)])));
     for (const limit of [0, 101, 1.5]) expect(code(await local.call("history.log", { projectId, branch: "main", limit })), String(limit)).toBe("INVALID_REQUEST");
     ok(await local.call("branch.create", { projectId, txId: "01bbbbbbbbbbbbbbbbbbbbbbbb", author: "someone", from: "main", name: "side" }));
     // By name, as every other branch read: the side branch holds main's records below its fork.

@@ -12,25 +12,21 @@ default = ["fetch"]
 # The fetcher (`Fetcher`, `FetchOptions`, downloads and archive extraction) and its HTTP/TLS
 # stack. Without it, `FontCache`, the catalog types and the plan build alone: media workers
 # read the cache and never fetch (sub-project 6 spec §18; `scripts/check-crate-deps.mjs`).
-fetch = ["dep:rustls", "dep:ureq", "dep:zip"]
+fetch = ["dep:fin-fetch", "dep:zip"]
 # Plain `http` to loopback (the tests' local server) and `FIN_FONT_CATALOG`. Never in a
 # shipped build (scripts/check-test-hooks.mjs).
-test-hooks = []
+test-hooks = ["fin-fetch?/test-hooks"]
 
 [dependencies]
 fin-core = { path = "../fin-core" }
 fin-text = { path = "../fin-text" }
-# ring, not aws-lc-rs (no C/cmake build); the OS trust store through the platform verifier.
-rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12", "logging"] }
+# The download and its HTTP/TLS stack (4C's, moved there for 8C's models; no behaviour change).
+fin-fetch = { path = "../fin-fetch", optional = true }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
-ureq = { version = "3.5", optional = true, default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
 zip = { version = "9", optional = true, default-features = false, features = ["deflate-flate2-zlib-rs"] }
-
-[target.'cfg(windows)'.dependencies]
-ureq = { version = "3.5", optional = true, default-features = false, features = ["rustls-no-provider", "platform-verifier", "win-system-proxy"] }
 
 [dev-dependencies]
 # Without default features, so `--no-default-features` tests the crate without `fetch`.

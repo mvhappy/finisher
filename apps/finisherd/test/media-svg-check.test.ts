@@ -340,7 +340,7 @@ describe("a look's svg-checks.json", () => {
     const ensured: string[] = [];
     const checks: Pick<SvgChecks, "passing" | "ensure"> = {
       passing: async (fp) => (fp === "fp-pass" ? { fingerprint: fp, blake3: "b".repeat(64), raster: { width: 4096, height: 4096 } } : undefined),
-      ensure: async (fp, path) => void ensured.push(`${fp} ${path}`),
+      ensure: async (fp, path) => (ensured.push(`${fp} ${path}`), { kind: "verdict" as const }),
     };
     await writeLookSvgChecks(inDir, checks);
     const file = JSON.parse(readFileSync(join(inDir, "svg-checks.json"), "utf8")) as SvgChecksFile;
@@ -550,6 +550,28 @@ describe("fingerprint twins in looks (svg-check-index)", () => {
     const r = await setup({ serverData: s.serverData });
     expect((await r.fail(b)).code).toBe("SVG_UNSAFE");
     expect((await r.checks.passing(fp))?.blake3).toBe(hashA);
+  }, 60_000);
+
+  // `media.svgVerdict` (6F Task 10) asks with the bytes it hashed: a pass of other bytes sharing
+  // the fingerprint never stops their check, and their own kept verdict starts nothing.
+  test("ensure given a BLAKE3 checks those bytes past a twin's pass", async () => {
+    const [a, b] = twins();
+    const fp = await fingerprintOf(a);
+    const [hashA, hashB] = await Promise.all([stagedBlake3(a), stagedBlake3(b)]);
+    const s = await setup();
+    expect((await s.probe(a)).kind).toBe("svg");
+    expect(s.submitted()).toBe(1);
+    expect(await s.checks.verdict(hashB)).toBeUndefined();
+    const ended = await s.checks.ensure(fp, b, hashB);
+    expect(ended).toMatchObject({ kind: "verdict", verdict: { ok: false, error: { code: "SVG_UNSAFE" } } });
+    expect(s.submitted()).toBe(2);
+    expect((await s.checks.verdict(hashB))?.ok).toBe(false);
+    expect((await s.checks.verdict(hashA))?.ok).toBe(true);
+    // Kept verdicts answer without a check; the looks' pass is still A's.
+    expect(await s.checks.ensure(fp, b, hashB)).toMatchObject({ kind: "verdict", verdict: { ok: false } });
+    expect(await s.checks.ensure(fp, a, hashA)).toMatchObject({ kind: "verdict", verdict: { ok: true, result: { blake3: hashA } } });
+    expect(s.submitted()).toBe(2);
+    expect((await s.checks.passing(fp))?.blake3).toBe(hashA);
   }, 60_000);
 
   test("probed at once, A is listed and B never", async () => {

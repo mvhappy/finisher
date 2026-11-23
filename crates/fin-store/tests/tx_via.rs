@@ -35,7 +35,8 @@ fn asset(path: &str) -> Op {
     .into()
 }
 
-fn insert(at: i64) -> Op {
+/// A 5 s clip of `asset` (the store-minted, tagged id) at `at`.
+fn insert(asset: &str, at: i64) -> Op {
     fin_core::ItemInsert {
         id: "$c".into(),
         track: "t1".into(),
@@ -43,7 +44,7 @@ fn insert(at: i64) -> Op {
         duration: secs(5),
         mode: fin_core::InsertMode::Ripple,
         body: fin_core::ItemBody::Clip {
-            asset: "a1".into(),
+            asset: asset.into(),
             source_in: secs(0),
             speed: secs(1),
         },
@@ -108,7 +109,7 @@ fn via_survives_commit_rebase_pick_export_import() {
         .execute("VACUUM INTO ?1", [to.to_string_lossy()])
         .unwrap();
 
-    commit(&mut a, "s1", 0, vec![asset("/m/a.mov")], None);
+    let a1 = commit(&mut a, "s1", 0, vec![asset("/m/a.mov")], None).bindings["$a"].clone();
     let feature = a
         .create_branch(BranchCreate {
             tx_id: "b1".into(),
@@ -123,9 +124,15 @@ fn via_survives_commit_rebase_pick_export_import() {
         .branch
         .id;
     let base = a.head(MAIN);
-    commit(&mut a, "s2", base, vec![insert(0)], None);
+    commit(&mut a, "s2", base, vec![insert(&a1, 0)], None);
     // Built against `base`, committed over `s2`: the store rebases it.
-    let p1 = commit(&mut a, "p1", base, vec![insert(10)], Some(Box::new(via())));
+    let p1 = commit(
+        &mut a,
+        "p1",
+        base,
+        vec![insert(&a1, 10)],
+        Some(Box::new(via())),
+    );
     assert!(p1.rev > base + 1, "rebased over s2");
     assert_eq!(p1.tx.via, Some(Box::new(via())));
     assert_eq!(find(&a, MAIN, "p1").tx.via, Some(Box::new(via())), "stored");
@@ -172,7 +179,7 @@ fn via_survives_merge() {
         None,
     )
     .unwrap();
-    commit(&mut s, "s1", 0, vec![asset("/m/a.mov")], None);
+    let a1 = commit(&mut s, "s1", 0, vec![asset("/m/a.mov")], None).bindings["$a"].clone();
     let feature = s
         .create_branch(BranchCreate {
             tx_id: "b1".into(),
@@ -195,12 +202,12 @@ fn via_survives_merge() {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: Some(Box::new(via())),
-        ops: vec![insert(0)],
+        ops: vec![insert(&a1, 0)],
     })
     .unwrap();
     // Main moves on, so the merge rebases the copy over it.
     let head = s.head(MAIN);
-    commit(&mut s, "s2", head, vec![insert(20)], None);
+    commit(&mut s, "s2", head, vec![insert(&a1, 20)], None);
     let report = s
         .merge(MergeReq {
             tx_id: "m1".into(),
@@ -212,6 +219,7 @@ fn via_survives_merge() {
             args_hash: None,
             include: None,
             source_up_to: None,
+            source_generation: None,
         })
         .unwrap();
     assert_eq!(report.merged, vec!["f1".to_string()], "{report:?}");

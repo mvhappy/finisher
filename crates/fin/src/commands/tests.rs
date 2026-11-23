@@ -6,7 +6,7 @@ use std::path::Path;
 use fin_core::{CommittedTx, Rational, Tx, new_project};
 
 use super::*;
-use crate::backend::{Probed, Snapshot};
+use crate::backend::{CommitOpts, Probed, Snapshot};
 use crate::output::exit_code;
 
 /// An empty project at rev 1 (generation `g1`) whose server rejects every commit with
@@ -34,8 +34,8 @@ impl Backend for Rejecting {
             generation: Some(json!({ "incarnation": "g1", "n": 0 })),
         })
     }
-    fn commit(&self, _tx: &Tx, generation: Option<&Value>) -> Result<CommittedTx, CoreError> {
-        *self.sent.borrow_mut() = generation.cloned();
+    fn commit(&self, _: &Tx, g: Option<&Value>, _: &CommitOpts) -> Result<CommittedTx, CoreError> {
+        *self.sent.borrow_mut() = g.cloned();
         Err(self.answer.clone())
     }
     fn tx_get(&self, _tx_id: &str) -> Result<TxLookup, CoreError> {
@@ -68,7 +68,7 @@ impl Backend for Rejecting {
 fn landed(tx_id: &str) -> CommittedTx {
     serde_json::from_value(json!({
         "rev": 2,
-        "tx": { "txId": tx_id, "author": "fin", "branch": "main", "baseRev": 1, "schemaVersion": 2,
+        "tx": { "txId": tx_id, "author": author(), "branch": "main", "baseRev": 1, "schemaVersion": 2,
                 "ops": [{ "op": "item.delete", "item": "c9", "mode": "ripple" }] },
         "bindings": {},
         "diff": { "changes": [], "shifts": [] },
@@ -83,8 +83,8 @@ impl Backend for LostAnswer {
     fn snapshot(&self, branch: &str) -> Result<Snapshot, CoreError> {
         self.0.snapshot(branch)
     }
-    fn commit(&self, tx: &Tx, generation: Option<&Value>) -> Result<CommittedTx, CoreError> {
-        self.0.commit(tx, generation)
+    fn commit(&self, tx: &Tx, g: Option<&Value>, o: &CommitOpts) -> Result<CommittedTx, CoreError> {
+        self.0.commit(tx, g, o)
     }
     fn tx_get(&self, tx_id: &str) -> Result<TxLookup, CoreError> {
         Ok(match &*self.0.sent.borrow() {
@@ -173,8 +173,8 @@ impl Backend for Moved {
     fn snapshot(&self, branch: &str) -> Result<Snapshot, CoreError> {
         self.0.snapshot(branch)
     }
-    fn commit(&self, tx: &Tx, generation: Option<&Value>) -> Result<CommittedTx, CoreError> {
-        self.0.commit(tx, generation)
+    fn commit(&self, tx: &Tx, g: Option<&Value>, o: &CommitOpts) -> Result<CommittedTx, CoreError> {
+        self.0.commit(tx, g, o)
     }
     fn tx_get(&self, tx_id: &str) -> Result<TxLookup, CoreError> {
         let mut c = landed(tx_id);
@@ -458,8 +458,8 @@ fn args_hash_of_4b_inputs_is_unchanged() {
     let pinned = expected["argsHashes"].as_array().unwrap();
     assert_eq!(pinned.len(), 3);
     for case in pinned {
-        let args = case["args"].clone();
-        let step = batch_step(case["cmd"].as_str().unwrap(), args).unwrap();
+        let cmd = case["cmd"].as_str().unwrap();
+        let step = lines::parse(1, cmd, &case["args"], None).unwrap().step;
         assert_eq!(
             input(&step),
             json!({ "cmd": case["cmd"], "args": case["args"] })
@@ -519,12 +519,8 @@ fn committed_echo_finds_the_clip_by_placeholder() {
     };
     let mut single = json!({ "at": "0", "in": "1", "duration": "2", "out": "3" });
     let clip = json!({ "cmd": "clip.insert", "args": { "noAudio": true } });
-    echo::from_commit(
-        &mut single,
-        std::slice::from_ref(&clip),
-        &committed(&ops),
-        None,
-    );
+    let (inputs, all) = (std::slice::from_ref(&clip), [Some(0); 4]);
+    echo::from_commit(&mut single, inputs, &committed(&ops), None, &all);
     assert_eq!(
         single,
         json!({ "at": "7", "in": "1", "duration": "2", "out": "3",
@@ -542,7 +538,8 @@ fn committed_echo_finds_the_clip_by_placeholder() {
     ]);
     let asset = json!({ "cmd": "asset.add", "args": {} });
     let inputs = [asset, clip.clone(), clip];
-    echo::from_commit(&mut batch, &inputs, &committed(&ops), None);
+    let owner = super::echo_owner::derive(&ops, &inputs);
+    echo::from_commit(&mut batch, &inputs, &committed(&ops), None, &owner);
     assert_eq!(batch[0]["resolved"], planned);
     assert_eq!(
         batch[1]["resolved"],

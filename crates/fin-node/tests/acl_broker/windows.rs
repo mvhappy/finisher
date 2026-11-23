@@ -279,3 +279,32 @@ fn pipe_allow_admits_the_projects_container_and_no_other() {
     drop((wx, wy, ours));
     core.shutdown();
 }
+
+/// #454: two servers' brokers grant the shared runtime to the toolchain capability; the file
+/// holds one entry, and a runtime replaced by rename (an upgrade) gets it back at the next
+/// grant, since a static grant is skipped only while the DACL still holds it.
+#[test]
+fn two_brokers_share_one_runtime_entry_and_a_replaced_runtime_is_granted_again() {
+    let (t1, t2) = (Tree::new(), Tree::new());
+    let (b1, b2) = (real(&t1), real(&t2));
+    let shared = tempfile::tempdir().unwrap();
+    let node = shared.path().join("node.exe");
+    std::fs::write(&node, "x").unwrap();
+    let tools = capability::capability_sid(capability::TOOLCHAIN);
+    let runtime = Grant {
+        inherit: false,
+        ..grant(&node, &tools, READ_EXECUTE, STATIC_OWNER)
+    };
+    for _ in 0..3 {
+        b1.grant(&runtime).unwrap();
+        b2.grant(&runtime).unwrap();
+    }
+    let count = |p: &Path| acl::sddl(p).unwrap().matches(tools.as_str()).count();
+    assert_eq!(count(&node), 1, "{}", acl::sddl(&node).unwrap());
+    let next = shared.path().join("node.new");
+    std::fs::write(&next, "y").unwrap();
+    std::fs::rename(&next, &node).unwrap();
+    assert_eq!(count(&node), 0);
+    b2.grant(&runtime).unwrap();
+    assert_eq!(count(&node), 1, "{}", acl::sddl(&node).unwrap());
+}

@@ -1,14 +1,18 @@
 name: nightly
 
-# Fuzzing that is too slow for every push (sub-project 6 spec §13.5): the MP4 demuxer
-# (`fin-container`, with `mp4-atom` underneath), the shared-memory ring header (`fin-shm`) and
-# the `.cube` LUT parser (`fin-compositor`, plan 6D Task 10), 60 s each with `cargo fuzz`. The
+# Fuzzing that is too slow for every push (sub-project 6 spec §13.5): the MP4 and WebM demuxers
+# (`fin-container`, with `mp4-atom` underneath), the shared-memory ring header (`fin-shm`), the
+# `.cube` LUT parser (`fin-compositor`, plan 6D Task 10), the SVG sanitiser's pre-pass and
+# raster (`fin-graphics`, plan 6D Task 14) and the VP9 and AV1 stateless decoders (`fin-codecs`:
+# framing checks, the trimmed cros-codecs parsers and the state machines, 6B-2 Task 8), 60 s each
+# with `cargo fuzz` (`scripts/check-fuzz-targets.mjs` checks every target has its step). The
 # targets are not workspace members (crates/*/fuzz has its own `[workspace]`); the stable
 # toolchain from rust-toolchain.toml runs them with RUSTC_BOOTSTRAP=1 and no sanitizer (`-s none`).
 # A crash fails the run and is printed as base64 in the log.
 # Each fuzz crate commits its own Cargo.lock (checked by `pnpm check:crate-age` for the 7-day
 # dependency-age rule); `cargo fuzz` has no --locked flag, so `cargo fetch --locked` first fails
 # the run if the lock is missing or out of date with Cargo.toml, and the build then uses it as is.
+# fin-codecs builds SVT-AV1, dav1d, libopus and vo-aacenc from the submodules (cmake, nasm).
 
 on:
   schedule:
@@ -21,46 +25,62 @@ permissions:
 jobs:
   fuzz:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       RUSTC_BOOTSTRAP: "1"
       FUZZ_SECONDS: "60"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
       - name: Install Rust toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
+      - name: Install cmake and nasm (SVT-AV1 and dav1d, for fin-codecs)
+        run: sudo apt-get update && sudo apt-get install -y cmake nasm
       - name: Install cargo-fuzz
         run: cargo install cargo-fuzz --locked --version 0.13.1
       - name: Seed the demux and webm corpora with the writers' files
         run: cargo run -p fin-container --example fuzz_seeds --features testing -- crates/fin-container/fuzz/corpus/demux crates/fin-container/fuzz/corpus/webm
+      - name: Seed the stateless decoder corpora with the VP9 vectors and the AV1 test streams
+        run: cargo run -p fin-codecs --example fuzz_seeds --features testing -- crates/fin-codecs/fuzz/corpus
       - name: Check the fuzz lockfiles are committed and current
         run: |
           cargo fetch --locked --manifest-path crates/fin-container/fuzz/Cargo.toml
           cargo fetch --locked --manifest-path crates/fin-shm/fuzz/Cargo.toml
           cargo fetch --locked --manifest-path crates/fin-compositor/fuzz/Cargo.toml
           cargo fetch --locked --manifest-path crates/fin-graphics/fuzz/Cargo.toml
+          cargo fetch --locked --manifest-path crates/fin-codecs/fuzz/Cargo.toml
       - name: Fuzz fin-container (demux)
         working-directory: crates/fin-container/fuzz
-        run: cargo fuzz run demux -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10
+        run: cargo fuzz run demux -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048
       - name: Fuzz fin-container (webm)
         working-directory: crates/fin-container/fuzz
-        run: cargo fuzz run webm -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10
+        run: cargo fuzz run webm -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048
       - name: Fuzz fin-shm (ring_header)
         working-directory: crates/fin-shm/fuzz
-        run: cargo fuzz run ring_header -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10
+        run: cargo fuzz run ring_header -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048
       - name: Fuzz fin-compositor (cube)
         working-directory: crates/fin-compositor/fuzz
-        run: cargo fuzz run cube -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10
+        run: cargo fuzz run cube -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048
       - name: Fuzz fin-graphics (svg pre-pass)
         working-directory: crates/fin-graphics/fuzz
-        run: mkdir -p corpus/svg && cargo fuzz run svg corpus/svg seeds/svg -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10
+        run: mkdir -p corpus/svg && cargo fuzz run svg corpus/svg seeds/svg -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048
       - name: Fuzz fin-graphics (svg_raster)
         working-directory: crates/fin-graphics/fuzz
-        run: mkdir -p corpus/svg_raster && cargo fuzz run svg_raster corpus/svg_raster seeds/svg -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10
+        run: mkdir -p corpus/svg_raster && cargo fuzz run svg_raster corpus/svg_raster seeds/svg -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048
+      # `regressions/<target>` holds the committed inputs earlier runs found (replayed by
+      # `tests/stateless_fuzz.rs` too); new inputs go to the first corpus directory only.
+      - name: Fuzz fin-codecs (stateless_vp9)
+        working-directory: crates/fin-codecs/fuzz
+        run: mkdir -p regressions/stateless_vp9 && cargo fuzz run stateless_vp9 corpus/stateless_vp9 regressions/stateless_vp9 -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048
+      - name: Fuzz fin-codecs (stateless_av1)
+        working-directory: crates/fin-codecs/fuzz
+        run: mkdir -p regressions/stateless_av1 && cargo fuzz run stateless_av1 corpus/stateless_av1 regressions/stateless_av1 -s none -- -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048
+      # dxva_fill (6B-2 Task 12, the DXVA buffer filling) gets its step here when its target lands.
       - name: Print the crashing inputs
         if: failure()
         run: |
-          for f in crates/fin-container/fuzz/artifacts/*/crash-* crates/fin-shm/fuzz/artifacts/*/crash-* crates/fin-compositor/fuzz/artifacts/*/crash-* crates/fin-graphics/fuzz/artifacts/*/crash-*; do
+          for f in crates/fin-container/fuzz/artifacts/*/crash-* crates/fin-shm/fuzz/artifacts/*/crash-* crates/fin-compositor/fuzz/artifacts/*/crash-* crates/fin-graphics/fuzz/artifacts/*/crash-* crates/fin-codecs/fuzz/artifacts/*/crash-* crates/fin-codecs/fuzz/artifacts/*/timeout-* crates/fin-codecs/fuzz/artifacts/*/oom-*; do
             [ -f "$f" ] || continue
             echo "== $f"
             base64 "$f"

@@ -77,13 +77,25 @@ pub struct LauncherProbe {
 }
 
 /// The profiles that are the default on an OS, because their escape suite passes there
-/// (Decision 5; Task 16 adds each row as the suites pass on the validation hosts).
-/// - `hook` on macOS: `pnpm sandbox:suite` 22 observed denials, 0 uncontrolled or failed, and
-///   7F Task 13's launcher cases (`FIN_REQUIRE_SANDBOX=1`) on macOS 27, Apple silicon
-///   (2026-11-15); again on the tree with seccomp and 7D (2026-11-19): 22 denied, 11 skipped
-///   (Linux-only cases), the launcher cases, a `fin` hook under Seatbelt, and the e2e hooks
-///   scenario asserting the launcher. macOS 26, the minimum (D31), is not validated yet.
-pub const READY: &[(Profile, Os)] = &[(Profile::Hook, Os::Macos)];
+/// (Decision 5; Task 16 adds each row as the suites pass on the validation hosts), and are then
+/// mandatory there:
+/// - `plugin` on Linux: the escape suite and finisherd's plugin set pass with it on a kernel 7.0
+///   host; the owner accepted that host alone, without a kernel 6.2–6.6 or Landlock-off run
+///   (2026-11-22, #189).
+/// - `plugin` on macOS: the same on macOS 27, which the owner accepted in place of the macOS 26
+///   minimum (2026-11-22, #189).
+/// - `plugin` on Windows 11: the escape suite and finisherd's plugin set pass with it, through the
+///   ACL broker (2026-11-22, #444, #189).
+/// - `hook` on macOS: `pnpm sandbox:suite` 22 observed denials, 0 uncontrolled or failed, 7F Task
+///   13's launcher cases (`FIN_REQUIRE_SANDBOX=1`), a `fin` hook under Seatbelt and the e2e hooks
+///   scenario asserting the launcher, on macOS 27 (Apple silicon), which the owner accepted in place
+///   of the macOS 26 minimum (2026-11-22, #189).
+pub const READY: &[(Profile, Os)] = &[
+    (Profile::Plugin, Os::Linux),
+    (Profile::Plugin, Os::Macos),
+    (Profile::Plugin, Os::Windows),
+    (Profile::Hook, Os::Macos),
+];
 
 /// The variable of the test hook (`test-hooks` builds only).
 pub const TEST_ENV: &str = "FIN_TEST_SANDBOX_STATUS";

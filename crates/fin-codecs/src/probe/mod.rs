@@ -230,6 +230,8 @@ fn software_encoder(e: &Arc<dyn EncoderBackend>, codec: VideoCodec) -> EncoderCa
         intra_fps: None,
         session_limit: None,
         adapter: e.adapter().map(|a| a.id),
+        // Filled by `finisherd` from its server data (6E Task 30), never here.
+        export_quality: None,
     }
 }
 
@@ -287,6 +289,8 @@ fn test_encoder(
         intra_fps,
         session_limit: Some(session_limit),
         adapter: e.adapter().map(|a| a.id),
+        // Filled by `finisherd` from its server data (6E Task 30), never here.
+        export_quality: None,
     };
     Ok((caps, fixture, intra_hung))
 }

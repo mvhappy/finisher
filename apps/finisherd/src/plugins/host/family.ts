@@ -2,13 +2,16 @@
 // is a 5C worker of this family (`Program::Path`, profile `plugin`), whatever plugin it runs.
 // `program(job)` resolves the job's plugin (`program.ts`); `warmKey` keeps one process per
 // (plugin@version, project, authority key) (`keys.ts`, `authority.ts`); the process gets
-// `childEnv()`, the protocol version and its key's private temp and nothing else (no
+// `childEnv()`, the plugin protocol version (`FIN_PLUGIN_PROTOCOL=1.0`), the roots of its
+// handles (`FIN_PLUGIN_ROOT_PKG|TMP|DATA`, arch D46: each one a sandbox grant in the mode
+// `contextOf` lists the handle with) and its key's private temp and nothing else (no
 // `FamilySpec.env`, no credential, no socket to finisherd: 5C passes only stdio), its caller's
-// `pluginData` directory when `fs pluginData` is granted, 2 GiB of memory, 8 processes and
+// holder's `pluginData` directory when `fs pluginData` is granted (`plugin-data.ts`), 2 GiB of memory, 8 processes and
 // 1,024 open files. 5C's worker codes become the plugin codes of spec §13 when a job fails.
 import { type FinErrorData, JOB_ERROR_CODES } from "@finisher/contracts";
 import { FIN_ERROR_CODES } from "../../console/exit-codes.ts";
-import { type AuthorityGenerations, jobAuthority, jobDataDir, memoryGenerations } from "./authority.ts";
+import { type AuthorityGenerations, memoryGenerations } from "./authority.ts";
+import { holderOfClass, jobDataDir } from "./plugin-data.ts";
 import { childEnv } from "../../env.ts";
 import { finError } from "../../errors.ts";
 import type { FamilySpec, KindRegistry, MemoryRule, ProgramSpec } from "../../jobs/kinds.ts";
@@ -20,8 +23,10 @@ import { nodeRuntimeEnv } from "./node-runtime.ts";
 import { type InstalledOf, jobRow, resolveRuntime } from "./program.ts";
 
 export const PLUGIN_FAMILY = "plugin";
-/** The envelope's plugin protocol a process speaks (`FIN_PLUGIN_PROTOCOL`). */
-export const PLUGIN_PROTOCOL = "1";
+/** The plugin protocol a process speaks (`FIN_PLUGIN_PROTOCOL`, informational; `fin_jobs::plugin_wire::PLUGIN_PROTOCOL`). */
+export const PLUGIN_PROTOCOL = "1.0";
+/** fin-sandbox's `spawner::grants::PACKAGE_ENV`: the spawner's, never the plugin's. */
+export const PLUGIN_PACKAGE_ENV = "FIN_PLUGIN_PACKAGE";
 /** Warm processes per key: 5 minutes idle (spec §3.3); up to 16 keys at once (Decision 3a). */
 export const PLUGIN_WARM = { idleS: 300, slots: 16 } as const;
 /** Decision 9 (before 7C's profile supplies them). */
@@ -35,6 +40,9 @@ export interface PluginFamilyDeps {
   readonly rootSessionOf?: RootSessionOf;
   /** The classes' policy generations (`storedGenerations` in the server; all 0 when omitted). */
   readonly generations?: AuthorityGenerations;
+  /** Whether a holder's `pluginData` directory is refused (an ended holder, an unmoved one; `plugin-data.ts`). */
+  readonly refuseData?: (holder: string, path: string) => boolean;
+
   /**
    * Told every key a process is started for (its temp directory is removed once it stops);
    * `coldJob`: the job a cold process was started for (its calls check that key, Task 7).
@@ -98,9 +106,16 @@ export function pluginProgram(deps: PluginFamilyDeps, job: Parameters<typeof plu
   const env: Record<string, string> = {
     ...childEnv(),
     FIN_PLUGIN_PROTOCOL: PLUGIN_PROTOCOL,
+    // The handles' roots (arch D46, owner option B), read only by the SDK: equal to the grants below.
+    FIN_PLUGIN_ROOT_PKG: rt.storeDir,
+    FIN_PLUGIN_ROOT_TMP: tmp,
+    ...(data === undefined ? {} : { FIN_PLUGIN_ROOT_DATA: data.path }),
     TMPDIR: tmp,
     TEMP: tmp,
     TMP: tmp,
+    // Names the package grant to the sandbox's mapping, which removes it before the plugin
+    // starts (sp8b Task 16, decision G).
+    [PLUGIN_PACKAGE_ENV]: rt.storeDir,
     ...(rt.runtime === "node" ? nodeRuntimeEnv(deps.versions) : {}),
   };
   return {
@@ -115,8 +130,8 @@ export function pluginProgram(deps: PluginFamilyDeps, job: Parameters<typeof plu
         // The one package in the store; Node itself outside server data.
         { path: rt.storeDir, mode: "read" },
         ...(rt.runtime === "node" ? [{ path: rt.path, mode: "read" as const }] : []),
-        // With `fs pluginData`, the caller's data directory in its mode (7C's `plugin_input`
-        // takes exactly `plugins/data/…` or `plugins/authdata/…`; audit PLUG-2).
+        // With `fs pluginData`, the holder's data directory in its mode (7C's `plugin_input`
+        // takes exactly `plugins/pdata/@pub/name/<project|_>/<holder>`; audit PLUG-2, #310).
         ...(data === undefined ? [] : [{ path: data.path, mode: data.write ? ("readWrite" as const) : ("read" as const) }]),
       ],
       limits: PLUGIN_LIMITS,
@@ -125,13 +140,13 @@ export function pluginProgram(deps: PluginFamilyDeps, job: Parameters<typeof plu
 }
 
 /**
- * `PluginContext.dirs.data` of `job` (spec §5.1; Task 7 names it in the context): the caller's
- * `pluginData` directory for the job's authority, created on this first use; `undefined`
- * without an `fs pluginData` grant.
+ * The root of `job`'s `data` handle (spec §5.1; `FIN_PLUGIN_ROOT_DATA`, listed in
+ * `PluginContext.handles` by `contextOf` from this same function): its holder's
+ * `pluginData` directory (the holder of the job's class, arch D53), created on this first use;
+ * `undefined` without an `fs pluginData` grant or when `refuseData` refuses it.
  */
-export function pluginDataFor(deps: Pick<PluginFamilyDeps, "serverData" | "rootSessionOf" | "generations">, job: Parameters<typeof pluginWarmKey>[0]): { readonly path: string; readonly write: boolean } | undefined {
-  const authority = jobAuthority(job, principalClass(job.owner, deps.rootSessionOf), deps.generations ?? memoryGenerations());
-  return jobDataDir(deps.serverData, job, authority);
+export function pluginDataFor(deps: Pick<PluginFamilyDeps, "serverData" | "rootSessionOf" | "refuseData">, job: Parameters<typeof pluginWarmKey>[0]): { readonly path: string; readonly write: boolean; readonly holder: string } | undefined {
+  return jobDataDir(deps.serverData, job, holderOfClass(principalClass(job.owner, deps.rootSessionOf)), deps.refuseData);
 }
 
 export function pluginFamily(deps: PluginFamilyDeps): FamilySpec {

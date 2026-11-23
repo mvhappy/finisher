@@ -38,6 +38,13 @@ fn trim(clip: &str, d: i64) -> Op {
     .into()
 }
 
+/// `id` as `s` mints it (`c1` → `c1_<tag>`, spec 4 §4.9.1); the tag is per project and server,
+/// and `s` has written before this is called.
+fn tg(s: &Store, id: &str) -> String {
+    let (_, tag) = s.namespace().expect("the store has written");
+    format!("{id}_{tag}")
+}
+
 fn history(id: &str, author: &str, b: &str) -> HistoryReq {
     HistoryReq {
         tx_id: id.into(),
@@ -78,6 +85,7 @@ fn stack_records_equal_the_parsed_records() {
     )
     .into();
     edit(&mut s, MAIN, "s1", "setup", vec![asset]);
+    let (asset_id, c1, c2, c3) = (tg(&s, "a1"), tg(&s, "c1"), tg(&s, "c2"), tg(&s, "c3"));
     let clips = (0..3)
         .map(|i| {
             fin_core::ItemInsert {
@@ -87,7 +95,7 @@ fn stack_records_equal_the_parsed_records() {
                 duration: secs(10),
                 mode: fin_core::InsertMode::Ripple,
                 body: fin_core::ItemBody::Clip {
-                    asset: "a1".into(),
+                    asset: asset_id.clone(),
                     source_in: secs(0),
                     speed: fin_core::Rational::from_int(1),
                 },
@@ -109,11 +117,11 @@ fn stack_records_equal_the_parsed_records() {
         .unwrap()
         .branch
         .id;
-    edit(&mut s, &side, "e1", "alice", vec![trim("c1", 1)]);
-    edit(&mut s, &side, "e2", "bob", vec![trim("c2", 2)]);
+    edit(&mut s, &side, "e1", "alice", vec![trim(&c1, 1)]);
+    edit(&mut s, &side, "e2", "bob", vec![trim(&c2, 2)]);
     s.undo(history("u1", "alice", &side)).unwrap();
     s.redo(history("r1", "alice", &side)).unwrap();
-    edit(&mut s, MAIN, "m1", "carol", vec![trim("c3", 1)]);
+    edit(&mut s, MAIN, "m1", "carol", vec![trim(&c3, 1)]);
     s.merge(MergeReq {
         tx_id: "mg".into(),
         author: "carol".into(),
@@ -124,6 +132,7 @@ fn stack_records_equal_the_parsed_records() {
         args_hash: None,
         include: None,
         source_up_to: None,
+        source_generation: None,
     })
     .unwrap();
     s.undo(history("u2", "carol", MAIN)).unwrap();

@@ -10,6 +10,8 @@
 //   children}` (exit 7). The planner checks the role and the mode (`planner.ts`). The child's
 //   root branch is created from the head of the parent's current default branch (its
 //   `session_state`), named `<parent root name>.<role>-<n>` (`credentials.ts`), as the parent;
+//   or, with `coWriter` (arch D42, #306), the child joins the parent's root as a writer of it
+//   (no branch is made; never in `plan` mode: `INVALID_REQUEST {field: coWriter, reason: planMode}`);
 //   the child records `parent`, `rootSession` and `depth`; its credential is the mode's scopes
 //   within the parent's; its tokens and money are carved from the parent's remaining in the
 //   transaction that records it, and settle at its end (`carve.ts`, Task 7). The payload names no parent and no `base`: an agent cannot attach a
@@ -35,7 +37,7 @@
 // - **Wait** (`agent.session.wait`, Decision 21): until every child (`any`: one) is done (idle,
 //   interrupted or ended), at most 90 s, else `WAIT_TIMEOUT` (exit 5, repeatable); 4 waits at a
 //   time per caller (`TOO_MANY_WATCHES`, exit 5).
-import type { ChildResult, FinError, Principal, Session } from "@finisher/contracts";
+import type { ChildResult, FinError, Mode, Principal, Session } from "@finisher/contracts";
 import { SESSION_WAIT_MAX_MS } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import type { Clock } from "./clock.ts";
@@ -57,10 +59,25 @@ export interface ChildOpen {
   readonly parent: string;
   readonly rootSession: string;
   readonly depth: number;
-  /** The parent's current default branch (an id): the child's base, at its head. */
+  /**
+   * A fork's: the parent's current default branch (an id), its base at its head. A co-writer's:
+   * the parent's root.
+   */
   readonly base: string;
-  /** The parent's root branch: its name prefixes the child's. */
+  /** A fork's: the parent's root branch, whose name prefixes the child's. */
   readonly under?: string;
+  /**
+   * A co-writer's (arch D42): the parent's root branch, which the child joins as a writer (no
+   * branch is made, `claimRoot` admits it as the parent's child), never the parent's current
+   * default, which may be a try.
+   */
+  readonly root?: string;
+}
+
+/** How a child is opened: `coWriter` joins the parent's root; `mode` is the planner's for it. */
+export interface ChildHow {
+  readonly coWriter: boolean;
+  readonly mode: Mode;
 }
 
 /** What the subagents ask of the runtime: each runs in the named session's queue. */
@@ -135,13 +152,20 @@ export class Subagents {
     return done;
   }
 
-  /** The checks of a spawn by `parent` (beside the planner's), and what the child is opened with. */
-  childOf(parent: Session): ChildOpen {
+  /**
+   * The checks of a spawn by `parent` (beside the planner's), and what the child is opened with:
+   * a fork (a child branch), or with `how.coWriter` a co-writer of the parent's root, which a
+   * `plan` child cannot be (it writes nothing: `INVALID_REQUEST {field: coWriter, reason: planMode}`).
+   */
+  childOf(parent: Session, how: ChildHow = { coWriter: false, mode: parent.mode }): ChildOpen {
     const { store } = this.#d;
     const stopped = this.#stopped(parent);
     if (stopped !== undefined) throw stopped;
     if (parent.rootBranch === undefined) {
       throw finError("MODE_FORBIDS", "a plan session has no branch to spawn children from", { mode: parent.mode }, "a draft or auto session spawns children");
+    }
+    if (how.coWriter && how.mode === "plan") {
+      throw finError("INVALID_REQUEST", "a plan session writes no branch, so it cannot be a co-writer", { field: "coWriter", reason: "planMode" }, "spawn it in draft mode, or without --co-writer");
     }
     const limits = this.#d.limits();
     const depth = (parent.depth ?? 0) + 1;
@@ -158,6 +182,7 @@ export class Subagents {
     if (max !== undefined && mine >= max) {
       throw depthExceeded(`a ${parent.role} session has at most ${max} live children`, { kind: "children", children: mine, max, role: parent.role }, "wait for one to finish (`fin agent wait`), or stop one");
     }
+    if (how.coWriter) return { parent: parent.id, rootSession, depth, base: parent.rootBranch, root: parent.rootBranch };
     return { parent: parent.id, rootSession, depth, base: store.state(parent.id).defaultBranch, under: parent.rootBranch };
   }
 
@@ -183,7 +208,9 @@ export class Subagents {
   /**
    * After a child's open, in its queue, the spawn's lock held: a parent that stopped meanwhile
    * (its cascade may have counted its children before this one existed) stops the child as the
-   * cascade would, and the spawn fails. A parent whose run ended by itself keeps the child.
+   * cascade would, and the spawn fails. A parent whose run ended by itself keeps the child. A
+   * co-writer whose parent ended or was deleted is ended, not interrupted (arch D42): it never
+   * ran, and an interrupted one would hold the root as a writer nobody started.
    */
   async adopt(parentId: string, childId: string): Promise<void> {
     await this.#d.afterOpened?.(childId);
@@ -191,7 +218,10 @@ export class Subagents {
     const stopped = p?.status === "idle" && !this.#ending.has(parentId) ? undefined : this.#stopped(p);
     if (stopped === undefined) return;
     const how = this.#cascadeOf(p);
-    if (how.end) await this.#ops!.endIn(childId, how.reason);
+    // A co-writer's base is the root it joined (`childOf`); a fork's root is a branch made from its base.
+    const child = this.#d.store.get(childId);
+    const coWriter = child?.rootBranch !== undefined && child.rootBranch === child.base.branch;
+    if (how.end || (coWriter && (p === undefined || p.status === "ended"))) await this.#ops!.endIn(childId, how.reason);
     else await this.#ops!.interruptIn(childId, how.reason);
     throw stopped;
   }

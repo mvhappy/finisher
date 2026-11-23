@@ -269,6 +269,8 @@ fn write(t: FormatTemplate, secs: i64, noise: bool, amp: f64, colour: ColourTags
         },
         reserve: ExportMux::reserve_for(rg.frames, Some(&audio.packets)),
         audio: Some(&audio.packets),
+
+        qualified: &[],
     };
     let session = open(&cfg, &ProbeResult::software_only()).unwrap();
     let mut src = Frames {

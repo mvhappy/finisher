@@ -2,7 +2,8 @@
 // `plan`-scoped agent credential of its own").
 //
 // - **What it is:** an `agent` credential minted by the server (`Credentials.mintWithId`, maker
-//   `local:hooks`: `mint` is people's only) with `plan`'s scopes (`MODE_SCOPES.plan`),
+//   `local:hooks`: `mint` is people's only) with `plan`'s scopes but `jobs.submit` (`HOOK_SCOPES`:
+//   it is no session, so the job engine's mode check, 7G Task 13, does not bound its jobs),
 //   `projects: [the event's project]`, `branches: ["main"]` (no write scope, so branch limits
 //   never apply), label `hook <layer>:<id>` (cut at the label limit), idle expiry
 //   `HOOK_CREDENTIAL_IDLE_S` (15 min) and absolute expiry `HOOK_CREDENTIAL_ABSOLUTE_S` (1 h).
@@ -27,10 +28,13 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { CREDENTIAL_LABEL_MAX, type HookLayer, type Principal } from "@finisher/contracts";
+import { CREDENTIAL_LABEL_MAX, type HookLayer, type Principal, type Scope } from "@finisher/contracts";
 import type { Credentials } from "../auth/credentials.ts";
 import { type RevokeDeps, revokeCredential } from "../auth/revoke.ts";
 import { MODE_SCOPES, writeCredentialFile } from "../agent/credentials.ts";
+
+/** A hook credential's scopes: `plan`'s, but `jobs.submit` (module docs). */
+export const HOOK_SCOPES: ReadonlyArray<Scope> = MODE_SCOPES.plan.filter((s) => s !== "jobs.submit");
 import { ulid } from "../control/ulid.ts";
 import { LOCAL } from "../principal.ts";
 import type { ConfiguredHook } from "./config.ts";
@@ -134,7 +138,7 @@ export class HookCredentials implements HookCredentialPort {
     const { credential, file } = this.#d.credentials.mintWithId(MINTER, ulid(), {
       kind: "agent",
       label,
-      scopes: MODE_SCOPES.plan,
+      scopes: HOOK_SCOPES,
       projects: [projectId],
       branches: ["main"],
       idleS: HOOK_CREDENTIAL_IDLE_S,

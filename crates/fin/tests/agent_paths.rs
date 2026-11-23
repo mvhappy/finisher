@@ -15,8 +15,13 @@ fn refused(run: &Run) {
 }
 
 fn batch(host: &AgentHost, s: &Session, cwd: &Path, line: &str) -> Run {
+    piped(host, s, cwd, &["batch"], line)
+}
+
+/// `fin <args>` under the session's credential with `stdin` piped.
+fn piped(host: &AgentHost, s: &Session, cwd: &Path, args: &[&str], stdin: &str) -> Run {
     use std::io::Write as _;
-    let mut cmd = support::fin_cmd(&host.server.sd, cwd, &["batch"]);
+    let mut cmd = support::fin_cmd(&host.server.sd, cwd, args);
     cmd.env("FIN_CREDENTIAL", &s.credential)
         .env("FIN_SERVER", &host.server.socket)
         .env("FIN_PROJECT_DIR", s.project_dir.as_ref().unwrap())
@@ -26,9 +31,9 @@ fn batch(host: &AgentHost, s: &Session, cwd: &Path, line: &str) -> Run {
         .stdin
         .take()
         .unwrap()
-        .write_all(line.as_bytes())
+        .write_all(stdin.as_bytes())
         .unwrap();
-    support::finish(&["batch"], child.wait_with_output().unwrap())
+    support::finish(args, child.wait_with_output().unwrap())
 }
 
 #[test]
@@ -153,6 +158,106 @@ fn file_args_confined() {
         "{}",
         person.stdout
     );
+}
+
+/// 6E Task 24 (pin): `fin asset add` of an absolute file outside the session's roots exits 7
+/// `PATH_NOT_ALLOWED` before the file is opened (an unreadable file is refused as `outside`,
+/// not as unreadable), and no asset names it.
+#[test]
+fn agent_fin_asset_add_absolute_refused_before_open() {
+    let Some(host) = AgentHost::start("agent_fin_asset_add_absolute_refused_before_open") else {
+        return;
+    };
+    let (dir, project) = host.project();
+    let s = host.open(&project, "draft");
+    let ws = host.workspace(&dir, &s);
+    let outside = host.server.root.join("outside.mp4");
+    support::media(&outside, 2);
+    let run = host.agent(&s, &ws, &["asset", "add", &outside.display().to_string()]);
+    refused(&run);
+    assert_eq!(run.json["error"]["details"]["reason"], "outside");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let closed = host.server.root.join("closed.mp4");
+        std::fs::write(&closed, "x").unwrap();
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let run = host.agent(&s, &ws, &["asset", "add", &closed.display().to_string()]);
+        refused(&run);
+        assert_eq!(run.json["error"]["details"]["reason"], "outside");
+    }
+    let view = ok(host.fin(&dir, &["view", "--branch", s.root.as_ref().unwrap()]));
+    assert!(!view.to_string().contains("outside.mp4"), "{view}");
+    assert!(!view.to_string().contains("closed.mp4"), "{view}");
+}
+
+/// 6E Task 24 (pin): a `fin batch` `asset.add` line naming a path outside the session's roots
+/// is refused under an agent credential, as a typed one is; the same line inside is not.
+#[test]
+fn batch_line_confined() {
+    let Some(host) = AgentHost::start("batch_line_confined") else {
+        return;
+    };
+    let (dir, project) = host.project();
+    let s = host.open(&project, "draft");
+    let ws = host.workspace(&dir, &s);
+    let outside = host.server.root.join("outside.mp4");
+    support::media(&outside, 2);
+    let line = |path: &str| {
+        format!(
+            "{}\n",
+            serde_json::json!({"cmd": "asset.add", "args": {"path": path}})
+        )
+    };
+    refused(&batch(
+        &host,
+        &s,
+        &ws,
+        &line(&outside.display().to_string()),
+    ));
+    support::media(&ws.join("take.mp4"), 2);
+    ok(batch(&host, &s, &ws, &line("take.mp4")));
+    let view = ok(host.fin(&dir, &["view", "--branch", s.root.as_ref().unwrap()]));
+    assert!(!view.to_string().contains("outside.mp4"), "{view}");
+}
+
+/// 7G Task 4 (`apply_from_stdin_and_file`): `fin apply`'s spec file is confined as any file
+/// argument (one outside the roots is `PATH_NOT_ALLOWED` before it is read; `-` is stdin), and
+/// so is each edit's own path, refused with its `index` and its code kept (a denial, exit 7).
+#[test]
+fn apply_spec_confined() {
+    let Some(host) = AgentHost::start("apply_spec_confined") else {
+        return;
+    };
+    let (dir, project) = host.project();
+    let s = host.open(&project, "draft");
+    let ws = host.workspace(&dir, &s);
+    support::media(&ws.join("take.mp4"), 2);
+    let outside = host.server.root.join("outside.mp4");
+    support::media(&outside, 2);
+    let spec = |path: &str| {
+        serde_json::json!({ "version": 1, "edits": [
+            { "cmd": "marker.add", "args": { "at": "1s", "label": "m" } },
+            { "cmd": "asset.add", "args": { "path": path } },
+        ] })
+        .to_string()
+    };
+    std::fs::write(ws.join("spec.json"), spec("take.mp4")).unwrap();
+    ok(host.agent(&s, &ws, &["apply", "spec.json"]));
+    let away = host.server.root.join("spec.json");
+    std::fs::write(&away, spec("take.mp4")).unwrap();
+    refused(&host.agent(&s, &ws, &["apply", &away.display().to_string()]));
+    refused(&host.agent(&s, &ws, &["apply", "../../../spec.json"]));
+    ok(piped(&host, &s, &ws, &["apply", "-"], &spec("take.mp4")));
+    let run = piped(
+        &host,
+        &s,
+        &ws,
+        &["apply", "-"],
+        &spec(&outside.display().to_string()),
+    );
+    refused(&run);
+    assert_eq!(run.json["error"]["details"]["index"], 1, "{}", run.stdout);
 }
 
 /// Review B1: the roots come from the runtime (`FIN_PROJECT_DIR`), never from the model's

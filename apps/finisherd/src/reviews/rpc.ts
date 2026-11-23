@@ -4,8 +4,13 @@
 // close` are writes: their records carry the chain's guard (`writeGuardOf`) and, for a
 // credential, the author the chain stamped; the chain holds the project's policy gate until they
 // answer.
-import type { FinError, ReviewKind, ReviewState, Snapshot } from "@finisher/contracts";
+//
+// A caller that is an agent session with a root branch carries its record author and root
+// (`Caller.session`, #307), from the server's session record (`sessionOf`), never the payload: a
+// session's request for its own root opens its author's item.
+import type { FinError, Principal, ReviewKind, ReviewState, Session, Snapshot } from "@finisher/contracts";
 import { Effect } from "effect";
+import { sessionAuthor } from "../agent/reach.ts";
 import { chainOf, writeGuardOf } from "../chain/chain.ts";
 import type { ChainProjects } from "../chain/resolve.ts";
 import type { Audit } from "../control/audit.ts";
@@ -25,6 +30,7 @@ export function reviewHandlers({
   audit,
   transport,
   roles,
+  sessionOf,
 }: {
   readonly guard: Guard;
   readonly reviews: Reviews;
@@ -33,21 +39,28 @@ export function reviewHandlers({
   readonly transport: string;
   /** The loaded roles' names, for `review.policy`'s `autoMerge.roles` (7B Task 12). */
   readonly roles?: () => ReadonlySet<string>;
+  /** The agent session a principal is (`BranchReach.sessionOf`); absent: no caller is a session. */
+  readonly sessionOf?: (p: Principal) => Session | undefined;
 }) {
   const policy = policyHandler({ reviews, projects, audit, transport, ...(roles === undefined ? {} : { roles }) });
   const w = reviews.workflow;
+  /** The session side of a caller: its record author and root, when it is a session with one. */
+  const sessionSide = (p: Principal): Pick<Caller, "session"> => {
+    const s = sessionOf?.(p);
+    return s?.rootBranch === undefined ? {} : { session: { author: sessionAuthor(s), root: s.rootBranch } };
+  };
   /** The caller of a read: its principal and actor (a call that did not pass the chain is a defect). */
   const reader = (options: Options): Effect.Effect<Caller> =>
     Effect.suspend(() => {
       const c = chainOf(options);
       if (c === undefined) return Effect.die(new Error("a review call reached its handler without the chain"));
-      return Effect.succeed(callerOf(c.principal, actorFor(c.principal, options.headers), transport));
+      return Effect.succeed({ ...callerOf(c.principal, actorFor(c.principal, options.headers), transport), ...sessionSide(c.principal) });
     });
   /** The caller of a write: with the chain's guard and stamped author. */
   const writer = (options: Options, payload: object): Effect.Effect<Caller> =>
     Effect.flatMap(writeGuardOf(options), (g) => {
       const c = chainOf(options)!;
-      return Effect.succeed(callerOf(c.principal, { ...actorFor(c.principal, options.headers), guard: g }, transport, (payload as { readonly author?: unknown }).author));
+      return Effect.succeed({ ...callerOf(c.principal, { ...actorFor(c.principal, options.headers), guard: g }, transport, (payload as { readonly author?: unknown }).author), ...sessionSide(c.principal) });
     });
   return {
     "review.list": ({ projectId, state, kind }: { projectId: string; state?: ReviewState | undefined; kind?: ReviewKind | undefined }) =>

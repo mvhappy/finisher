@@ -1,7 +1,9 @@
 //! Random access by presentation index: `FrameReader` decodes from the sync sample
 //! `decode_start` names, keeps the frames it decoded since (up to a cap), and continues
 //! forward when the next request is ahead in the same run or still in the decoder (a
-//! frame-threaded decoder holds several frames in flight).
+//! frame-threaded decoder holds several frames in flight). Samples go to the decoder with their
+//! sync flags; a hardware decoder's session that answers `Restart` after a hang (6B-2
+//! Decision 9) is sent the run again from that sync sample.
 
 use std::collections::VecDeque;
 use std::io::{Read, Seek};
@@ -155,6 +157,28 @@ impl<R: Read + Seek> FrameReader<R> {
         &self.track.table
     }
 
+    /// Passes a job's cancel to the decoder (a hardware decoder's session ends its waits with
+    /// `JOB_CANCELLED` once `token` is set; other decoders ignore it).
+    pub fn set_cancel(&mut self, token: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        self.decoder.set_cancel(token);
+    }
+
+    /// The decoder moved to another after a hang and lost the packets since the sync sample of
+    /// pts `from`: the run goes on from that sample (frames decoded since are decoded again).
+    fn restart_at(&mut self, from: i64) {
+        let Some((began, n)) = self.run else {
+            return;
+        };
+        let at = (began..n)
+            .rev()
+            .find(|&k| self.track.sample(k).is_some_and(|s| s.cts == from))
+            .unwrap_or(began);
+        self.drop_cache();
+        self.in_flight.clear();
+        self.ended = false;
+        self.run = Some((began, at));
+    }
+
     /// Presented frame `index` (an index into `table().frames()`, as `frame_at` gives it).
     pub fn frame(&mut self, index: usize) -> Result<&DecodedFrame, CoreError> {
         let f = *self.track.table.frames().get(index).ok_or_else(|| {
@@ -183,6 +207,9 @@ impl<R: Read + Seek> FrameReader<R> {
         }
         let total = self.track.sample_count();
         loop {
+            if let Some(from) = self.decoder.take_restart() {
+                self.restart_at(from);
+            }
             let backend = self.decoder.backend().0;
             while let Some(frame) = self.decoder.receive().map_err(|e| at(e, backend, index))? {
                 if let Some(k) = self.in_flight.iter().position(|&p| p == frame.pts) {
@@ -196,6 +223,10 @@ impl<R: Read + Seek> FrameReader<R> {
                 if hit {
                     return Ok(self.cache.back().expect("just pushed"));
                 }
+            }
+            if let Some(from) = self.decoder.take_restart() {
+                self.restart_at(from);
+                continue;
             }
             let (began, n) = self.run.expect("a run is in progress");
             if n >= total && !self.ended {
@@ -216,7 +247,7 @@ impl<R: Read + Seek> FrameReader<R> {
                 .read_sample(self.track.track, n as u32, &mut self.buf)?;
             self.run = Some((began, n + 1));
             self.in_flight.push_back(s.cts);
-            if let Err(e) = self.decoder.send(&self.buf, s.cts) {
+            if let Err(e) = self.decoder.send_sync(&self.buf, s.cts, s.keyframe) {
                 self.run = None;
                 return Err(at(e, self.decoder.backend().0, index));
             }

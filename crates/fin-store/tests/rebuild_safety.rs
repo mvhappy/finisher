@@ -146,6 +146,7 @@ fn salvage_marks_missing_branch_rows() {
         .branch
         .id;
     e.flush(&mut a);
+    let a1 = tg(&a, "a1");
     for c in ["c1", "c2"] {
         let base = a.head(&id);
         a.commit(fin_core::Tx {
@@ -156,7 +157,7 @@ fn salvage_marks_missing_branch_rows() {
             schema_version: fin_core::SCHEMA_VERSION,
             args_hash: None,
             via: None,
-            ops: vec![insert(0, "a1")],
+            ops: vec![insert(0, &a1)],
         })
         .unwrap();
         e.flush(&mut a);
@@ -563,6 +564,60 @@ fn a_backup_is_a_new_incarnation() {
         .unwrap();
     assert!(!inc.is_empty());
     assert_ne!(inc, a.incarnation());
+}
+
+/// Gitea #47, spec §3.8 "Backups": a backup restored by hand (copied over `project.fdb`)
+/// carries the incarnation its copy was given, so restoring the same backup twice would
+/// give two databases one incarnation. The documented step, deleting the copy's
+/// `incarnation` row before the first open, makes that open mint a fresh one each time.
+#[test]
+fn a_restored_backup_without_its_incarnation_row_gets_a_new_one_at_open() {
+    let e = env();
+    let mut a = e.create("a");
+    commit(&mut a, "t1", vec![asset("/m/a.mov")]);
+    let backup: PathBuf = a.daily_backup(1_793_793_600_000).unwrap().unwrap();
+    let db = a.db_path().to_path_buf();
+    let live = a.incarnation();
+    a.close().unwrap();
+    let inc_of = |p: &Path| -> String {
+        Connection::open(p)
+            .unwrap()
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'incarnation'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let backup_inc = inc_of(&backup);
+    let restore = |drop_row: bool| -> String {
+        for side in ["-wal", "-shm"] {
+            let _ = fs::remove_file(format!("{}{side}", db.display()));
+        }
+        fs::copy(&backup, &db).unwrap();
+        if drop_row {
+            Connection::open(&db)
+                .unwrap()
+                .execute("DELETE FROM meta WHERE key = 'incarnation'", [])
+                .unwrap();
+        }
+        let s = e.open("a");
+        assert_eq!(s.head(MAIN), 1);
+        let inc = s.incarnation();
+        s.close().unwrap();
+        inc
+    };
+    // Copied as is: the backup's own incarnation, the same at every restore.
+    assert_eq!(restore(false), backup_inc);
+    assert_eq!(restore(false), backup_inc);
+    // With the row deleted: a fresh one at each restore.
+    let first = restore(true);
+    let second = restore(true);
+    for inc in [&first, &second] {
+        assert!(!inc.is_empty());
+        assert!(*inc != backup_inc && *inc != live, "{inc}");
+    }
+    assert_ne!(first, second);
 }
 
 #[test]

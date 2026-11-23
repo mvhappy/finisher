@@ -6,7 +6,8 @@
 //   skipped, bytes buffered so a split UTF-8 sequence survives).
 // - **Requests:** numeric ids from 1, a pending map keyed by id (responses may come in any
 //   order), each result decoded with its method's generated schema. **Only `ALLOWED_METHODS`
-//   is ever sent**: any other method of the generated `ClientRequest` union (the logins, logout,
+//   is ever sent** (plus `PROBE_METHODS` by the capability probe's client alone, `{probe: true}`:
+//   Task 9S's sandbox proof, `command/exec`): any other method of the generated `ClientRequest` union (the logins, logout,
 //   OAuth, config writes, `fs/*`, `command/exec*`, `thread/fork`, … and whatever a re-pin adds) is
 //   refused at `request` before anything is written. An error response fails its request only:
 //   `PROVIDER_PROTOCOL {method, reason: "rpcError", rpcError: {code, message}}`, which the adapter
@@ -19,7 +20,8 @@
 //   over the cap, or a known notification or server request missing a needed field is
 //   `PROVIDER_PROTOCOL`: pending requests and `notifications` fail with it and the client stops
 //   (a bad server request is answered `-32602` first). A method the pin's schema does not list
-//   for the adapter is an `unknown` notification or request, never an error.
+//   for the adapter is an `unknown` notification or request, never an error; so is a notification
+//   the schema marks unstable (`UNSTABLE_NOTIFICATIONS`, the guardian's) whose shape did not decode.
 // - **Server requests** go to one `ServerRequestPort` (held until `serve`); its reply is typed to
 //   the request's method (a reply for another method is answered `-32603`). **Each gets exactly
 //   one answer** unless Codex resolves it itself (`serverRequest/resolved`: a held one is dropped,
@@ -88,6 +90,15 @@ export const ALLOWED_METHODS: ReadonlySet<P.ClientMethod> = new Set<P.ClientMeth
   "experimentalFeature/list",
 ]);
 
+/**
+ * The client requests only the capability probe's host instance sends (plan 7E Task 9S item 4:
+ * `command/exec`, the sandbox proof): a client made with `{probe: true}` may send them, every
+ * other refuses them at `request` (`methodNotAllowed`). Exactly the generator's `PROBE_METHODS`
+ * (`scripts/check-codex-protocol.mjs` checks). Never `command/exec/write|terminate|resize`, the
+ * guardian overrides, `thread/shellCommand` or a Windows sandbox setup (AM-12, Q-W).
+ */
+export const PROBE_METHODS: ReadonlySet<P.ClientMethod> = new Set<P.ClientMethod>(["command/exec"]);
+
 // ---- types ----
 
 type Requests = typeof P.CLIENT_REQUESTS;
@@ -108,7 +119,16 @@ export interface UnknownNotification {
   readonly method: "unknown";
   readonly name: string;
   readonly params: unknown;
+  /** A notification of `UNSTABLE_NOTIFICATIONS` whose shape did not decode (a notice, never drift). */
+  readonly undecoded?: true;
 }
+
+/**
+ * Notifications the pinned schema marks `[UNSTABLE]` (the guardian's reviews, auto-modes plan
+ * §3.2): one whose shape does not decode is an `unknown` notification marked `undecoded`, which
+ * the mapper makes a notice, never drift that stops the client.
+ */
+export const UNSTABLE_NOTIFICATIONS: ReadonlySet<string> = new Set(["item/autoApprovalReview/started", "item/autoApprovalReview/completed"]);
 export type ServerNotification = KnownNotification | UnknownNotification;
 
 export type ServerRequestMethod = keyof ServerRequests;
@@ -157,6 +177,12 @@ export interface CodexRpc {
   readonly notifications: Stream.Stream<ServerNotification, FinError>;
   /** Starts answering server requests (those that came before are dispatched now). */
   serve(port: ServerRequestPort): void;
+  /**
+   * `f` sees each notification as it is read, before it is queued and before any server request
+   * after it is dispatched (the session serves a request only once it has handled every
+   * notification before it: an item's `item/started` comes before a request naming it).
+   */
+  observe(f: (n: ServerNotification) => void): void;
   /** Closes the server's stdin (it exits 0, Task 0); pending requests fail at its EOF. */
   end(): void;
 }
@@ -197,6 +223,7 @@ export function decodeNotification(method: string, params: unknown): ServerNotif
   if (!Object.hasOwn(P.SERVER_NOTIFICATIONS, method)) return { method: "unknown", name: name64(method), params };
   const m = method as keyof Notifications;
   const p = decodeWith<KnownNotification["params"]>(P.SERVER_NOTIFICATIONS[m], params, `${method} notification`, method);
+  if (p instanceof FinError && UNSTABLE_NOTIFICATIONS.has(method)) return { method: "unknown", name: name64(method), params, undecoded: true };
   return p instanceof FinError ? p : ({ method: m, params: p } as KnownNotification);
 }
 
@@ -248,8 +275,8 @@ interface Pending {
 }
 
 /** Starts reading `io.stdout` at once; nothing is written until a call. */
-export function codexRpc(io: RpcIo, o: { readonly maxLineBytes?: number } = {}): CodexRpc {
-  return new Rpc(io, o.maxLineBytes ?? MAX_LINE_BYTES);
+export function codexRpc(io: RpcIo, o: { readonly maxLineBytes?: number; readonly probe?: true } = {}): CodexRpc {
+  return new Rpc(io, o.maxLineBytes ?? MAX_LINE_BYTES, o.probe === true);
 }
 
 const exited = (method: string, reason: "eof" | "stdinClosed") =>
@@ -270,8 +297,13 @@ class Rpc implements CodexRpc {
   #stopped: "eof" | FinError | null = null;
   #stdinEnded = false;
 
-  constructor(io: RpcIo, maxLineBytes: number) {
+  /** The probe's host instance: `PROBE_METHODS` may be sent too (Task 9S). */
+  readonly #probe: boolean;
+  #observer: ((n: ServerNotification) => void) | null = null;
+
+  constructor(io: RpcIo, maxLineBytes: number, probe = false) {
     this.#io = io;
+    this.#probe = probe;
     this.#queue = Effect.runSync(Queue.unbounded<ServerNotification, FinError | Cause.Done>());
     this.notifications = Stream.fromQueue(this.#queue);
     const framer = lineFramer(maxLineBytes, "codex");
@@ -303,7 +335,7 @@ class Rpc implements CodexRpc {
 
   #call<M extends ClientMethod>(m: M, p: ParamsOf<M>, raw: boolean): Effect.Effect<unknown, FinError> {
     return Effect.suspend(() => {
-      if (!ALLOWED_METHODS.has(m) || !Object.hasOwn(P.CLIENT_REQUESTS, m))
+      if (!(ALLOWED_METHODS.has(m) || (this.#probe && PROBE_METHODS.has(m))) || !Object.hasOwn(P.CLIENT_REQUESTS, m))
         return Effect.fail(protocol(`Finisher never sends ${JSON.stringify(name64(String(m)))} to Codex`, { method: name64(String(m)), reason: "methodNotAllowed" }));
       const method = m as AllowedMethod;
       const stopped = this.#stopped;
@@ -328,6 +360,10 @@ class Rpc implements CodexRpc {
       if (this.#stopped === null && !this.#stdinEnded) this.#write({ method: m });
       return Effect.void;
     });
+  }
+
+  observe(f: (n: ServerNotification) => void): void {
+    this.#observer = f;
   }
 
   serve(port: ServerRequestPort): void {
@@ -388,6 +424,7 @@ class Rpc implements CodexRpc {
             fiber.interruptUnsafe();
           }
         }
+        this.#observer?.(n);
         Queue.offerUnsafe(this.#queue, n);
         return;
       }

@@ -150,6 +150,7 @@ export function jobHandlers({ engine, guard, slots = new CallSlots() }: JobRpcDe
           if (refused !== undefined) return Effect.fail(refused);
           // `interactive` jumps the queue: a person's only; anyone else gets the kind's default (M4).
           const priority = req.priority === "interactive" && !p.human ? undefined : req.priority;
+          // Never a `via` (only the plugin host sets one, and it admits a session's job past its mode).
           return engine.submit(ownerOf(p), {
             kind: req.kind,
             params: req.params,

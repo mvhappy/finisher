@@ -34,10 +34,11 @@ export function parseFrames(text) {
  * (`<dir>/<server-data>/run/fin.sock`) and a unix socket path may hold 104 bytes (macOS; Linux
  * 108): when `os.tmpdir()` is deep (macOS's `/var/folders/…/T`) the dir goes under `/tmp`
  * instead, so no scenario depends on how long the user's `TMPDIR` is. Names under it must stay
- * short (`prefix` ≤ 20 characters, server-data `s`).
+ * short (`prefix` ≤ 20 characters, server-data `s`). `tail` is the deepest socket path the
+ * scenario makes under the dir, when it is longer than that.
  */
-export function scenarioTmp(prefix) {
-  const probe = `${prefix}XXXXXX/server-data/run/fin.sock`;
+export function scenarioTmp(prefix, tail = "server-data/run/fin.sock") {
+  const probe = `${prefix}XXXXXX/${tail}`;
   let base = realpathSync(tmpdir());
   if (!WIN && Buffer.byteLength(join(base, probe)) > 100 && existsSync("/tmp")) base = realpathSync("/tmp");
   return realpathSync(mkdtempSync(join(base, prefix)));
@@ -305,10 +306,24 @@ export async function proveConnection(server, credential = "local", { keyFile } 
     const mac = handshakeMac(key, "fin/prove/v2", [hello.envId, hello.endpoint, sn, cn]).toString("base64url");
     note(mac);
     const proved = success(await conn.call("auth.prove", { mac }), "auth.prove");
-    return { ...conn, principal: proved.principal };
+    return { ...conn, principal: proved.principal, capabilities: hello.capabilities ?? [] };
   } catch (e) {
     conn.close();
     throw e;
+  }
+}
+
+/**
+ * Proves `credential` over the server's socket and runs `f` with that one connection: what its
+ * `server.hello` announced (`capabilities`) and `call(tag, payload)`, which answers the value or
+ * throws the error. The connection is closed after.
+ */
+export async function socketSession(server, credential, f) {
+  const conn = await proveConnection(server, credential);
+  try {
+    return await f({ capabilities: conn.capabilities, call: async (tag, payload) => success(await conn.call(tag, payload), tag) });
+  } finally {
+    conn.close();
   }
 }
 

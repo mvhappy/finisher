@@ -30,7 +30,7 @@ use crate::ops::track_move::TrackMove;
 use crate::ops::track_remove::TrackRemove;
 use crate::ops::track_restore::TrackRestore;
 use crate::ops::track_set::TrackSet;
-use crate::ops::{asset_move::AssetMove, asset_reprobe::AssetReprobe};
+use crate::ops::{asset_move::AssetMove, asset_reprobe::AssetReprobe, asset_update::AssetUpdate};
 use crate::ops::{caption_merge::CaptionMerge, caption_set_style::CaptionSetStyle};
 use crate::ops::{caption_set_text::CaptionSetText, caption_set_words::CaptionSetWords};
 use crate::ops::{font_pin::FontPinOp, font_repin::FontRepin, font_unpin::FontUnpin};
@@ -132,6 +132,10 @@ pub enum Op {
     /// Replaces a media asset's video and audio with a fresh probe's (schema 5).
     #[serde(rename = "asset.reprobe")]
     AssetReprobe(Box<AssetReprobe>),
+    /// Replaces an asset's file in place: same id, new path, fingerprint and probe fields
+    /// (schema 8).
+    #[serde(rename = "asset.update")]
+    AssetUpdate(Box<AssetUpdate>),
     /// Internal (inverse of `track.remove`): puts a whole track back.
     #[serde(rename = "track.restore")]
     TrackRestore(Box<TrackRestore>),

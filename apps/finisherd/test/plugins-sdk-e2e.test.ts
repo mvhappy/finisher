@@ -82,12 +82,12 @@ const SETUP = [
     tx("t-assets", rev, [
       { op: "asset.add", id: "$a", path: "/media/a.mov", duration: "600", video: { width: 1920, height: 1080, rate: "30" }, audio: { sampleRate: 48000, channels: 2 }, fingerprint: "fp" },
     ]),
-  (rev: number) =>
+  (rev: number, ids: Readonly<Record<string, string>>) =>
     tx("t-clips", rev, [
-      { op: "clip.insert", id: "$v0", track: "t1", at: "0", asset: "a1", sourceIn: "0", duration: "1" },
-      { op: "clip.insert", id: "$v1", track: "t1", at: "1", asset: "a1", sourceIn: "0", duration: "1" },
-      { op: "clip.insert", id: "$v2", track: "t1", at: "2", asset: "a1", sourceIn: "0", duration: "1" },
-      { op: "clip.insert", id: "$s1", track: "t2", at: "1", asset: "a1", sourceIn: "0", duration: "1" },
+      { op: "clip.insert", id: "$v0", track: "t1", at: "0", asset: ids["$a"], sourceIn: "0", duration: "1" },
+      { op: "clip.insert", id: "$v1", track: "t1", at: "1", asset: ids["$a"], sourceIn: "0", duration: "1" },
+      { op: "clip.insert", id: "$v2", track: "t1", at: "2", asset: ids["$a"], sourceIn: "0", duration: "1" },
+      { op: "clip.insert", id: "$s1", track: "t2", at: "1", asset: ids["$a"], sourceIn: "0", duration: "1" },
       { op: "track.set", track: "t2", path: "mute", value: true },
       { op: "marker.add", id: "$m", timeline: "tl1", at: "1", duration: "2", label: "silence" },
     ]),
@@ -152,6 +152,9 @@ describe("SDK examples through the real plugin host", () => {
     expect(r.host.calls.heldSnapshots()).toBe(0);
     // A dry run commits nothing.
     expect(value(await r.run("trim-silence", { mode: "ripple" }, { dryRun: true }))).toMatchObject({ outcome: "data", dryRun: true, ops: [] });
+    // Run again with nothing left to trim, it is a no-op (spec 8 §24.4): nothing committed.
+    expect(value(await r.run("trim-silence", {}))).toEqual({ outcome: "data", rev: base + 1, ops: [] });
+    expect(await r.head()).toBe(base + 1);
 
     // `fetch-title`: `net.fetch`, then the body in three `net.read` pages.
     expect(value(await r.run("fetch-title", { path: "/" }))).toEqual({ outcome: "data", data: { status: 200, title: TITLE } });

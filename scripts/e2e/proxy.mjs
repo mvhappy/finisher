@@ -20,9 +20,10 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { ROOT, assertEqual, consoleLibraryAdd, consoleRpc, errorCode, fin, finRaw, live, log, removeTmp, scenarioTmp, socketCall, startServer, stopServer, storedEntries, waitFor } from "./lib.mjs";
 import { AT } from "./look.mjs";
-import { nearestFrame, placeFlat, placeRotated, readFrameId, readPng, vfrPts } from "./look-lib.mjs";
+import { nearestFrame, placeFlat, placeRotated, readFrameId, readPng, TIMELINE_SIZE, vfrPts } from "./look-lib.mjs";
 import { TASK19, TASK8, h264Guidance, h264Mode, h264Row, httpGet, presentDiagnostics, task19Diagnostics, writeH264Stub } from "./proxy-lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
+import { tagOf, tagged } from "./ids.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 
@@ -110,7 +111,9 @@ export async function run() {
     if (typeof projectId !== "string") throw new Error("fin status names no project id");
     const ids = files.filter((n) => n !== "d.mp4").map((n) => ({ name: n, id: f(["asset", "add", join(root, n)]).bindings?.$asset }));
     const asset = Object.fromEntries(ids.map(({ name, id }) => [name, id]));
-    assertEqual([asset["a.mp4"], asset["b.mp4"]], ["a1", "a2"], "asset ids");
+    // Ids carry the device tag (spec 4 §4.9.1): learn it from the first asset, then name the rest.
+    const id = tagged(tagOf(asset["a.mp4"]));
+    assertEqual([asset["a.mp4"], asset["b.mp4"]], [id("a1"), id("a2")], "asset ids");
     const keys = {};
     for (const n of ["a.mp4", "b.mp4", ...(h264 === "encode" ? ["h.mp4"] : [])]) {
       const p540 = f(["media", "proxy", asset[n], "--tier", "540"]);
@@ -131,10 +134,10 @@ export async function run() {
     }
 
     step(4, `fin look --at ${AT.join(",")}: through the proxies, the frame ids and plans of --originals`);
-    f(["clip", "insert", "--track", "t1", "--asset", "a1", "--at", "0", "--dur", "2s"]);
-    f(["clip", "insert", "--track", "t1", "--asset", "a2", "--at", "end", "--in", "1s", "--dur", "2s"]);
-    const originals = f(["look", "--at", AT.join(","), "--originals"]);
-    const proxied = f(["look", "--at", AT.join(",")]);
+    f(["clip", "insert", "--track", "t1", "--asset", id("a1"), "--at", "0", "--dur", "2s"]);
+    f(["clip", "insert", "--track", "t1", "--asset", id("a2"), "--at", "end", "--in", "1s", "--dur", "2s"]);
+    const originals = f(["look", "--size", TIMELINE_SIZE, "--at", AT.join(","), "--originals"]);
+    const proxied = f(["look", "--size", TIMELINE_SIZE, "--at", AT.join(",")]);
     assertEqual(originals.frames.map((fr) => fr.source), AT.map(() => "original"), "--originals reads the originals");
     assertEqual(proxied.frames.map((fr) => fr.source), AT.map(() => "proxy"), "the look reads the proxies");
     assertEqual(proxied.frames.map((fr) => fr.plan), originals.frames.map((fr) => fr.plan), "the same plans");
@@ -153,7 +156,7 @@ export async function run() {
     }
 
     step(5, "fin media thumbs --strip: one sprite and its index");
-    const strip = f(["media", "thumbs", "a1", "--strip"]);
+    const strip = f(["media", "thumbs", id("a1"), "--strip"]);
     assertEqual(strip.state, "ready", "the strip");
     const names = (strip.files ?? []).map((x) => x.name).sort();
     if (!names.includes("strip.json") || !names.some((n) => n.endsWith(".png"))) throw new Error(`the strip's files: ${JSON.stringify(names)}`);

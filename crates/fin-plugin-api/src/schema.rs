@@ -30,7 +30,9 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<ArgProblem>();
     g.subschema_for::<protocol::PluginContext>();
     g.subschema_for::<protocol::PluginRefFull>();
-    g.subschema_for::<protocol::PluginDirs>();
+    g.subschema_for::<protocol::HandleInfo>();
+    g.subschema_for::<protocol::FileRef>();
+    g.subschema_for::<protocol::RuntimeInfo>();
     g.subschema_for::<protocol::CallLimits>();
     g.subschema_for::<protocol::CommandRun>();
     g.subschema_for::<protocol::CommandOut>();
@@ -69,7 +71,6 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     // 8C: analyzers, models, the `analyze` kind and the analysis host calls.
     g.subschema_for::<AnalyzerContribution>();
     g.subschema_for::<ModelFile>();
-    g.subschema_for::<protocol::OnnxRuntime>();
     g.subschema_for::<protocol::AnalyzeRun>();
     g.subschema_for::<protocol::AnalyzeResult>();
     g.subschema_for::<calls_analysis::MsRange>();
@@ -82,4 +83,7 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<calls_analysis::AnalysisFindReply>();
     g.subschema_for::<calls_analysis::JobSubmit>();
     g.subschema_for::<calls_analysis::JobSubmitReply>();
+    g.subschema_for::<crate::ModelState>();
+    g.subschema_for::<crate::ModelEvent>();
+    g.subschema_for::<crate::ModelInfo>();
 }

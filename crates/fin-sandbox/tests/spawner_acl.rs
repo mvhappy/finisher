@@ -83,9 +83,35 @@ fn an_applied_plugin_profile_answers_the_calls_table() {
     let got = spawner(Decision::Pass, Decision::Apply)
         .acl_grants(&req, &exe)
         .unwrap();
-    let input = grants::plugin_input(&req, &sd, &root().join("home")).unwrap();
-    assert_eq!(got, job_grants::plugin(&input, &exe).unwrap());
+    let input = grants::plugin_input(
+        &req,
+        &sd,
+        &root().join("home"),
+        &fin_sandbox::data::plugin_system_resolved(fin_sandbox::Os::current()),
+    )
+    .unwrap();
+    let runtime = std::env::current_exe().unwrap();
+    assert_eq!(
+        got,
+        job_grants::plugin(&input, &exe, Some(&runtime)).unwrap()
+    );
     assert!(got.iter().any(|a| a.path == input.store_dir));
+    // A `node` plugin runs the server's own executable: the shared toolchain capability reads
+    // it, never the call's container (#454).
+    let node = spawner(Decision::Pass, Decision::Apply)
+        .with_runtime(Some(exe.clone()))
+        .acl_grants(&req, &exe)
+        .unwrap();
+    let on_exe: Vec<_> = node.iter().filter(|a| a.path == exe).collect();
+    assert_eq!(on_exe.len(), 1, "{on_exe:?}");
+    assert_eq!(
+        on_exe[0].trustee,
+        fin_sandbox::windows::grants::Trustee::Sid(
+            fin_sandbox::windows::capability::capability_sid(
+                fin_sandbox::windows::capability::TOOLCHAIN
+            )
+        )
+    );
 }
 
 #[test]

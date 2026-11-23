@@ -7,6 +7,7 @@
 //! (epoch 2); A's late files reach the follower F before B's.
 
 mod integration_support;
+mod tagged_recover;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -140,18 +141,21 @@ fn aside_ids(s: &Store) -> Vec<String> {
 /// x2 (p2); B makes its own `br2`, which wins the id, so x2 and x3 are set aside
 /// (`ID_COLLISION`) while p2 stays. Both count, one group holds both, forked where `br2`
 /// forked (before p2: the review found it forked at p2, with s1 and without x2).
+/// A and B are twins (one server id, so one device tag): B's `br2` is A's id.
 #[test]
 fn pick_of_a_record_set_aside_later_does_not_mark_it_recovered() {
     let e = env();
-    let (_b, mut f) = split(
+    tagged_recover::twin(&e, "a", "b");
+    let (b, mut f) = split(
         &e,
-        |a| assert_eq!(branch(a, "xs", "side", MAIN), "br1"),
+        |a| assert_eq!(branch(a, "xs", "side", MAIN), tg(a, "br1")),
         |a| {
-            assert_eq!(branch(a, "xb", "x-deep", "br1"), "br2");
-            on(a, "x2", "br2", vec![insert(0, "a1")]);
-            on(a, "x3", "br2", vec![insert(0, "a1")]);
-            on(a, "s1", "br1", vec![insert(0, "a1")]);
-            let p2 = pick(a, "p2", "x2", "br1");
+            let (br1, br2, a1) = (tg(a, "br1"), tg(a, "br2"), tg(a, "a1"));
+            assert_eq!(branch(a, "xb", "x-deep", &br1), br2);
+            on(a, "x2", &br2, vec![insert(0, &a1)]);
+            on(a, "x3", &br2, vec![insert(0, &a1)]);
+            on(a, "s1", &br1, vec![insert(0, &a1)]);
+            let p2 = pick(a, "p2", "x2", &br1);
             assert!(matches!(
                 p2.link.as_deref(),
                 Some(Link::CherryPick {
@@ -162,8 +166,9 @@ fn pick_of_a_record_set_aside_later_does_not_mark_it_recovered() {
             ));
         },
         |b| {
-            assert_eq!(branch(b, "yb", "y-two", MAIN), "br2");
-            on(b, "y2", "br2", vec![insert(4, "a1")]);
+            let (br2, a1) = (tg(b, "br2"), tg(b, "a1"));
+            assert_eq!(branch(b, "yb", "y-two", MAIN), br2);
+            on(b, "y2", &br2, vec![insert(4, &a1)]);
         },
     );
     e.poll(&mut f);
@@ -172,7 +177,7 @@ fn pick_of_a_record_set_aside_later_does_not_mark_it_recovered() {
     let groups = f.recover_groups().unwrap();
     assert_eq!(groups.len(), 1, "{groups:#?}");
     let g = &groups[0];
-    assert_eq!((g.records, g.records_branch.as_str()), (2, "br2"));
+    assert_eq!((g.records, g.records_branch.clone()), (2, tg(&b, "br2")));
     // br2 forked at br1's fork, t0 on main: the record its first parent names.
     assert_eq!(
         (g.branch.as_str(), g.fork_seq),
@@ -214,7 +219,8 @@ fn ordinary_pick_never_marks_a_row_recovered() {
     let mut a = e.create("a");
     commit(&mut a, "t0", vec![asset("/m/0.mov")]);
     let b1 = branch(&mut a, "xs", "side", MAIN);
-    on(&mut a, "e1", &b1, vec![insert(0, "a1")]);
+    let a1 = tg(&a, "a1");
+    on(&mut a, "e1", &b1, vec![insert(0, &a1)]);
     let p = pick(&mut a, "p1", "e1", MAIN);
     match p.link.as_deref() {
         Some(Link::CherryPick {

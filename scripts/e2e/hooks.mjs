@@ -47,7 +47,9 @@ export async function run() {
     copyFileSync(HOOK, join(sd, "hook.mjs"));
     writeFileSync(join(sd, "settings.json"), `${JSON.stringify(withAgentsOff({ agents: { finPath: FIN }, fonts: { autoFetch: false }, hooks: userHooks({ project, probe: launched }) }))}\n`);
     const scripts = join(tmp, "fake-scripts.json");
-    writeFileSync(scripts, JSON.stringify(script(4)));
+    // The clip's id carries the device tag, known only once it is inserted: each turn's child reads it from here.
+    const clipFile = join(tmp, "clip-id.txt");
+    writeFileSync(scripts, JSON.stringify(script(4, clipFile)));
     server = await startServer(sd, {
       FIN_TEST_HOOKS: "1",
       FIN_NODE_BINARY_DIR: TEST_NATIVE_DIR,
@@ -76,8 +78,9 @@ export async function run() {
     const created = fin(sd, tmp, ["project", "create", project, "--name", "Film"]);
     const projectId = created.project.projectId;
     await writeFixture(join(project, "clip.mp4"));
-    fin(sd, project, ["asset", "add", "clip.mp4"]);
-    fin(sd, project, ["clip", "insert", "--no-audio", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "4s"]);
+    const asset = fin(sd, project, ["asset", "add", "clip.mp4"]).bindings.$asset;
+    const clip = fin(sd, project, ["clip", "insert", "--no-audio", "--track", "t1", "--at", "0", "--asset", asset, "--dur", "4s"]).bindings.$clip;
+    writeFileSync(clipFile, clip);
     copyFileSync(HOOK, join(project, "hook.mjs"));
     const writeHooks = (extra = {}) => writeFileSync(hooksFile, `${JSON.stringify({ ...projectHooks({ context: CONTEXT }), ...extra }, null, 2)}\n`);
     writeHooks();
@@ -85,7 +88,7 @@ export async function run() {
     step(1);
     ws = await connectWs(server);
     // The session's branch forks from main: the first trim must move it away from main's state.
-    const beforeFirst = await branchState(ws, projectId, "main");
+    const beforeFirst = await branchState(ws, projectId, "main", clip);
     const start = await consoleRpc(server, "agent.session.start", { projectId, harness: "fake", prompt: "one" });
     const id = start.session.id;
     need((start.warnings ?? []).some((w) => w.code === "PROJECT_HOOKS_UNTRUSTED"), `agent.session.start did not warn PROJECT_HOOKS_UNTRUSTED: ${JSON.stringify(start.warnings)}`);
@@ -97,7 +100,7 @@ export async function run() {
     const ranBefore = (await hookStats(server)).events;
     assertEqual([ranBefore.PreCommand.runs, ranBefore.UserPrompt.runs], [0, launched ? 1 : 0], "no project hook ran (only the user layer's probe)");
     const branch = (await getSession(server, id)).rootBranch;
-    const state = () => branchState(ws, projectId, branch);
+    const state = () => branchState(ws, projectId, branch, clip);
     const afterFirst = await state();
     need(afterFirst !== beforeFirst, "the first trim changed neither the revision nor the clip");
     const mainBefore = JSON.stringify(fin(sd, project, ["view"]));

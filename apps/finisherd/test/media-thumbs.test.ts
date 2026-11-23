@@ -22,6 +22,7 @@ import type { MediaCacheService } from "../src/media/cache.ts";
 import { makeThumbsService } from "../src/media/thumbs.ts";
 import { mediaWiring } from "../src/media/wiring.ts";
 import { jobDirs } from "../src/jobs/files.ts";
+import type { KindRegistry, KindSpec, PrepareCtx } from "../src/jobs/kinds.ts";
 import { closeTestEngines, testEngine, until } from "./support/jobs.ts";
 import { inProject, makeAv1Fixture } from "./support/media.ts";
 import { closeCaches, openCache } from "./support/media-caches.ts";
@@ -135,24 +136,52 @@ const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ t
  * A project with asset `a1` (fingerprint `fp`) on a copy of the clip at `clip` inside the project
  * folder, and `a2` audio-only: relative originals, granted whatever their made-up fingerprints.
  */
-async function project(serverData: string, fp: string, clip = media): Promise<{ engine: Engine; dir: string; original: string }> {
+async function project(serverData: string, fp: string, clip = media): Promise<{ engine: Engine; dir: string; original: string; ids: { a1: string; a2: string } }> {
   const dir = join(mkdtempSync(join(work, "proj-")), "p");
   const engine = await Engine.create(serverData, dir, "Thumbs", "30");
   engines.push(engine);
   const a1 = inProject(dir, clip);
-  await engine.commit(
-    tx("t1", 0, [
-      { op: "asset.add", id: "$a1", path: a1, duration: "2/5", video: { width: 160, height: 90, rate: "30" }, fingerprint: fp },
-      { op: "asset.add", id: "$a2", path: inProject(dir, join(work, "sound.wav")), duration: "1", audio: { sampleRate: 48000, channels: 2 }, fingerprint: "fp-sound" },
-    ]),
-  );
-  return { engine, dir, original: join(dir, a1) };
+  const { bindings } = JSON.parse(
+    await engine.commit(
+      tx("t1", 0, [
+        { op: "asset.add", id: "$a1", path: a1, duration: "2/5", video: { width: 160, height: 90, rate: "30" }, fingerprint: fp },
+        { op: "asset.add", id: "$a2", path: inProject(dir, join(work, "sound.wav")), duration: "1", audio: { sampleRate: 48000, channels: 2 }, fingerprint: "fp-sound" },
+      ]),
+    ),
+  ) as { bindings: { $a1: string; $a2: string } };
+  return { engine, dir, original: join(dir, a1), ids: { a1: bindings.$a1, a2: bindings.$a2 } };
 }
 
-/** A real engine with the media kinds, the cache and the proxy and thumbs services over one project (its clip `clip`). */
-async function setup(fp = "fp-a1", clip = media, engineOpts: { diagnostics?: () => boolean } = {}) {
+/**
+ * `r`, with `media.thumbs`' `prepare` keeping a copy of each job's `in/manifest.json` in
+ * `manifests` (by job id): the job's directory is deleted when the job ends, right after its
+ * waiters are told (#394), so a test reads the copy.
+ */
+function keepingManifests(r: KindRegistry, jobsRoot: string, manifests: Map<string, RenderManifest>): KindRegistry {
+  return new Proxy(r, {
+    get(target, key) {
+      if (key !== "registerKind") {
+        const v = Reflect.get(target, key) as unknown;
+        return typeof v === "function" ? v.bind(target) : v;
+      }
+      return <P, R>(k: KindSpec<P, R>) => {
+        const prepare = k.prepare;
+        if (k.kind !== MEDIA_THUMBS || prepare === undefined) return target.registerKind(k);
+        const keep = (ctx: PrepareCtx<P>) => Effect.sync(() => manifests.set(ctx.job.id, JSON.parse(readFileSync(join(jobDirs(jobsRoot, ctx.job.id).job, "in", "manifest.json"), "utf8")) as RenderManifest));
+        return target.registerKind({ ...k, prepare: (ctx: PrepareCtx<P>) => Effect.tap(prepare(ctx), () => keep(ctx)) });
+      };
+    },
+  });
+}
+
+/**
+ * A real engine with the media kinds, the cache and the proxy and thumbs services over one project
+ * (its clip `clip`). With `keepManifests`, each thumbnails job's manifest is kept in `manifests`.
+ */
+async function setup(fp = "fp-a1", clip = media, { keepManifests = false, ...engineOpts }: { diagnostics?: () => boolean; keepManifests?: boolean } = {}) {
   const serverData = realpathSync(mkdtempSync(join(work, "sd-")));
-  const { engine, dir, original } = await project(serverData, fp, clip);
+  const manifests = new Map<string, RenderManifest>();
+  const { engine, dir, original, ids } = await project(serverData, fp, clip);
   const cache = await openCache(serverData);
   let caps: ReturnType<typeof mediaCapabilities> | undefined;
   const projects = {
@@ -163,7 +192,7 @@ async function setup(fp = "fp-a1", clip = media, engineOpts: { diagnostics?: () 
   };
   const t = await testEngine({
     serverData,
-    register: (r) => registerMediaKinds(r, { serverData, projects, proxy: { cache: () => cache, report: () => caps?.current() } }),
+    register: (r) => registerMediaKinds(keepManifests ? keepingManifests(r, join(serverData, "jobs"), manifests) : r, { serverData, projects, proxy: { cache: () => cache, report: () => caps?.current() } }),
     ...engineOpts,
   });
   caps = mediaCapabilities({ engine: t.engine });
@@ -179,7 +208,7 @@ async function setup(fp = "fp-a1", clip = media, engineOpts: { diagnostics?: () 
   };
   // The live report, asked once: the plans follow it.
   const report: unknown = await Effect.runPromise(caps(OWNER));
-  return { t, cache, engine, registry, services, ...services(), report, serverData, pid: engine.projectId, original };
+  return { t, cache, engine, registry, services, ...services(), report, serverData, manifests, pid: engine.projectId, original, ids };
 }
 
 const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
@@ -195,8 +224,8 @@ function noGpu(e: { code: string } | null | undefined): boolean {
 
 describe("the job and the RPC", () => {
   test("with diagnostics on, a thumbnails job's job.done carries the media object (6B-1 Task 19)", async () => {
-    const { t, thumbs, pid, report } = await setup("fp-diag", media, { diagnostics: () => true });
-    const made = await Effect.runPromise(Effect.result(thumbs.request(OWNER, { projectId: pid, asset: "a1", at: ["0", "1/10"], maxSide: 128 })));
+    const { t, thumbs, pid, report, ids } = await setup("fp-diag", media, { diagnostics: () => true });
+    const made = await Effect.runPromise(Effect.result(thumbs.request(OWNER, { projectId: pid, asset: ids.a1, at: ["0", "1/10"], maxSide: 128 })));
     if (made._tag === "Failure" && noGpu(made.failure)) return;
     if (made._tag === "Failure") throw made.failure;
     const done = await until(() => t.sink.done.find((d) => d.kind === "media.thumbs"));
@@ -205,13 +234,13 @@ describe("the job and the RPC", () => {
   }, 240_000);
 
   test("thumbnails are made, committed and served; the second ask is a cache hit", async () => {
-    const { cache, thumbs, pid, report } = await setup();
-    const made = await Effect.runPromise(Effect.result(thumbs.request(OWNER, { projectId: pid, asset: "a1", at: ["0", "1/10", "1/5"], maxSide: 128 })));
+    const { cache, thumbs, pid, report, ids } = await setup();
+    const made = await Effect.runPromise(Effect.result(thumbs.request(OWNER, { projectId: pid, asset: ids.a1, at: ["0", "1/10", "1/5"], maxSide: 128 })));
     if (made._tag === "Failure" && noGpu(made.failure)) return;
     if (made._tag === "Failure") throw made.failure;
     const a = made.success;
     const planned = livePlan(report, "fp-a1", THUMBS_MODE);
-    expect(a).toMatchObject({ asset: "a1", mode: "thumbs", state: "ready", key: planned.key });
+    expect(a).toMatchObject({ asset: ids.a1, mode: "thumbs", state: "ready", key: planned.key });
     expect(a.files?.map((f) => f.name)).toEqual(["t0.png", "t1.png", "t2.png"]);
     const meta = (await cache.lookup(a.key)) as EntryMeta;
     expect(meta).toMatchObject({ recipe: "thumbs", fingerprint: "fp-a1", decoderClass: planned.decoderClass });
@@ -222,17 +251,17 @@ describe("the job and the RPC", () => {
     expect(png.subarray(1, 4).toString()).toBe("PNG");
     expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([128, 72]);
     // Asked again: answered from the cache, no job.
-    const again = await run(thumbs.request(OWNER, { projectId: pid, asset: "a1", at: ["0", "1/10", "1/5"], maxSide: 128 }));
-    expect(again).toEqual({ asset: "a1", mode: "thumbs", key: a.key, state: "ready", cached: true, files: a.files });
+    const again = await run(thumbs.request(OWNER, { projectId: pid, asset: ids.a1, at: ["0", "1/10", "1/5"], maxSide: 128 }));
+    expect(again).toEqual({ asset: ids.a1, mode: "thumbs", key: a.key, state: "ready", cached: true, files: a.files });
     // Other times are another entry.
-    const other = await run(thumbs.request(OWNER, { projectId: pid, asset: "a1", at: ["0"], maxSide: 64, wait: false }));
+    const other = await run(thumbs.request(OWNER, { projectId: pid, asset: ids.a1, at: ["0"], maxSide: 64, wait: false }));
     expect(other.key).not.toBe(a.key);
     expect(other.state).toBe("making");
   }, 240_000);
 
   test("a filmstrip is made with its index", async () => {
-    const { cache, thumbs, pid } = await setup();
-    const made = await Effect.runPromise(Effect.result(thumbs.request(OWNER, { projectId: pid, asset: "a1", strip: true })));
+    const { cache, thumbs, pid, ids } = await setup();
+    const made = await Effect.runPromise(Effect.result(thumbs.request(OWNER, { projectId: pid, asset: ids.a1, strip: true })));
     if (made._tag === "Failure" && noGpu(made.failure)) return;
     if (made._tag === "Failure") throw made.failure;
     const a = made.success;
@@ -244,24 +273,24 @@ describe("the job and the RPC", () => {
   }, 240_000);
 
   test("reads_proxy_when_present: the 1080 proxy is listed in the job's manifest and pinned for the job", async () => {
-    const { t, cache, thumbs, proxies, serverData, pid, report } = await setup();
-    const withoutProxy = await Effect.runPromise(Effect.result(thumbs.request(OWNER, { projectId: pid, asset: "a1", at: ["0"], maxSide: 64 })));
+    const { t, cache, thumbs, proxies, pid, report, manifests, ids } = await setup("fp-a1", media, { keepManifests: true });
+    const withoutProxy = await Effect.runPromise(Effect.result(thumbs.request(OWNER, { projectId: pid, asset: ids.a1, at: ["0"], maxSide: 64 })));
     if (withoutProxy._tag === "Failure" && noGpu(withoutProxy.failure)) return;
     if (withoutProxy._tag === "Failure") throw withoutProxy.failure;
     const first = await t.engine.get(withoutProxy.success.job!).pipe(Effect.runPromise);
-    const firstManifest = JSON.parse(readFileSync(join(jobDirs(join(serverData, "jobs"), first.id).job, "in", "manifest.json"), "utf8")) as RenderManifest;
+    const firstManifest = manifests.get(first.id)!;
     expect(firstManifest.assets[0]!.proxies ?? []).toEqual([]);
     // Make the 1080 proxy.
-    const proxy = await run(proxies.request(OWNER, { projectId: pid, asset: "a1", tier: "1080" }));
+    const proxy = await run(proxies.request(OWNER, { projectId: pid, asset: ids.a1, tier: "1080" }));
     expect(proxy.state).toBe("ready");
     // Other thumbnails of the same asset now read it (the worker's tests check the pixels); the
     // answer is the same shape.
-    const made = await run(thumbs.request(OWNER, { projectId: pid, asset: "a1", at: ["0", "1/10"], maxSide: 64 }));
+    const made = await run(thumbs.request(OWNER, { projectId: pid, asset: ids.a1, at: ["0", "1/10"], maxSide: 64 }));
     expect(made.state).toBe("ready");
     expect(made.files?.map((f) => f.name)).toEqual(["t0.png", "t1.png"]);
     const job = await t.engine.get(made.job!).pipe(Effect.runPromise);
     expect(job.params).not.toHaveProperty("proxy");
-    const manifest = JSON.parse(readFileSync(join(jobDirs(join(serverData, "jobs"), job.id).job, "in", "manifest.json"), "utf8")) as RenderManifest;
+    const manifest = manifests.get(job.id)!;
     expect(manifest.assets[0]!.proxies).toEqual([expect.objectContaining({ tier: "1080", key: proxy.key, codec: proxyCodec(report) })]);
     // Pinned for the job's life: no wiring here releases it, so the pin is still there.
     expect(await cache.pinsOf(proxy.key)).toContain(`job:${job.id}`);
@@ -269,7 +298,7 @@ describe("the job and the RPC", () => {
 
   test("a thumbnails job's pin on its proxy ends with the job (the wiring's hook)", async () => {
     const s = await setup();
-    const proxy = await Effect.runPromise(Effect.result(s.proxies.request(OWNER, { projectId: s.pid, asset: "a1", tier: "1080" })));
+    const proxy = await Effect.runPromise(Effect.result(s.proxies.request(OWNER, { projectId: s.pid, asset: s.ids.a1, tier: "1080" })));
     if (proxy._tag === "Failure" && noGpu(proxy.failure)) return;
     if (proxy._tag === "Failure") throw proxy.failure;
     const key = proxy.success.key;
@@ -278,7 +307,7 @@ describe("the job and the RPC", () => {
     // While the job runs, its manifest's proxy is pinned for it (`prepare`, before the worker starts).
     const held: string[][] = [];
     const watch = setInterval(() => void s.cache.pinsOf(key).then((p) => held.push(p)), 5);
-    const made = await run(s.thumbs.request(OWNER, { projectId: s.pid, asset: "a1", at: ["0", "1/5"], maxSide: 64 }));
+    const made = await run(s.thumbs.request(OWNER, { projectId: s.pid, asset: s.ids.a1, at: ["0", "1/5"], maxSide: 64 }));
     clearInterval(watch);
     expect(held.some((p) => p.includes(`job:${made.job}`))).toBe(true);
     // Released when it ends.
@@ -290,10 +319,10 @@ describe("the job and the RPC", () => {
     const clip = join(mkdtempSync(join(work, "offline-")), "clip.mp4");
     copyFileSync(media, clip);
     const s = await setup("fp-a1", clip);
-    const proxy = await Effect.runPromise(Effect.result(s.proxies.request(OWNER, { projectId: s.pid, asset: "a1", tier: "1080" })));
+    const proxy = await Effect.runPromise(Effect.result(s.proxies.request(OWNER, { projectId: s.pid, asset: s.ids.a1, tier: "1080" })));
     if (proxy._tag === "Failure" && noGpu(proxy.failure)) return;
     if (proxy._tag === "Failure") throw proxy.failure;
-    const req = { projectId: s.pid, asset: "a1", at: ["0", "1/10"], maxSide: 64 };
+    const req = { projectId: s.pid, asset: s.ids.a1, at: ["0", "1/10"], maxSide: 64 };
     const made = await run(s.thumbs.request(OWNER, req));
     expect(made.state).toBe("ready");
     // A restart (services with nothing remembered), the library offline.
@@ -316,22 +345,22 @@ describe("the job and the RPC", () => {
     expect(await s.cache.lookup(proxy.success.key)).toBeNull();
     const e = await fail(s.services().thumbs.request(OWNER, { ...req, at: ["1/3"] }));
     expect(JSON.stringify({ message: e.message, details: e.details, fix: e.fix })).not.toContain(s.original);
-    expect(e.details).toMatchObject({ asset: "a1" });
+    expect(e.details).toMatchObject({ asset: s.ids.a1 });
   }, 300_000);
 
   test("bad requests, an audio asset, an unknown asset and a moved fingerprint are refused", async () => {
-    const { t, thumbs, pid } = await setup();
-    const bad = async (req: Record<string, unknown>) => (await fail(thumbs.request(OWNER, { projectId: pid, asset: "a1", ...req } as never))).code;
+    const { t, thumbs, pid, ids } = await setup();
+    const bad = async (req: Record<string, unknown>) => (await fail(thumbs.request(OWNER, { projectId: pid, asset: ids.a1, ...req } as never))).code;
     expect(await bad({})).toBe("INVALID_REQUEST");
     expect(await bad({ at: ["0"], strip: true })).toBe("INVALID_REQUEST");
     expect(await bad({ at: [] })).toBe("INVALID_REQUEST");
     expect(await bad({ at: Array.from({ length: 65 }, () => "0") })).toBe("INVALID_REQUEST");
     expect(await bad({ strip: true, maxSide: 64 })).toBe("INVALID_REQUEST");
     expect(await bad({ at: ["0"], tileHeight: 64 })).toBe("INVALID_REQUEST");
-    expect(await bad({ asset: "a2", at: ["0"] })).toBe("ASSET_TYPE_UNSUPPORTED");
+    expect(await bad({ asset: ids.a2, at: ["0"] })).toBe("ASSET_TYPE_UNSUPPORTED");
     expect(await bad({ asset: "a404", at: ["0"] })).toBe("ASSET_NOT_FOUND");
     const p = planOf("fp-old", THUMBS_MODE);
-    const v = await t.runJob(MEDIA_THUMBS, params({ fingerprint: "fp-old", key: p.key, projectId: pid }), { project: pid });
-    expect(v.error).toMatchObject({ code: "ASSET_CHANGED", details: { asset: "a1", reason: "fingerprint" } });
+    const v = await t.runJob(MEDIA_THUMBS, params({ fingerprint: "fp-old", key: p.key, projectId: pid, asset: ids.a1 }), { project: pid });
+    expect(v.error).toMatchObject({ code: "ASSET_CHANGED", details: { asset: ids.a1, reason: "fingerprint" } });
   }, 240_000);
 });

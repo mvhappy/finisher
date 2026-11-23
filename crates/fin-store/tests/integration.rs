@@ -13,8 +13,8 @@ use integration_support::*;
 fn writer_and_follower_converge() {
     let e = env();
     let mut a = e.create("a");
-    commit(&mut a, "t1", vec![asset("/m/a.mov")]);
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
+    let a1 = commit(&mut a, "t1", vec![asset("/m/a.mov")]).bindings["$a"].clone();
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
     // B has no database: it builds one from the project file's genesis.
     let mut b = e.open("b");
     assert_eq!(b.head(MAIN), 0);
@@ -43,7 +43,7 @@ fn writer_and_follower_converge() {
     ));
 
     // Following: later edits arrive too.
-    commit(&mut a, "t3", vec![insert(1, "a1")]);
+    commit(&mut a, "t3", vec![insert(1, &a1)]);
     e.flush(&mut a);
     e.poll(&mut b);
     assert_eq!(b.snapshot(MAIN).unwrap(), a.snapshot(MAIN).unwrap());
@@ -109,14 +109,14 @@ fn open_export_follow_in_unicode_dir() {
     // Review Focus 1: Unicode and spaces in the folder; segment names stay ASCII.
     let e = env_named("Мой проект 1");
     let mut a = e.create("a");
-    commit(&mut a, "t1", vec![asset("/m/клип.mov")]);
+    let a1 = commit(&mut a, "t1", vec![asset("/m/клип.mov")]).bindings["$a"].clone();
     assert_eq!(e.flush(&mut a), 1);
     for (path, _, _) in segments(&e.dir) {
         assert!(path.file_name().unwrap().to_str().unwrap().is_ascii());
     }
     let mut b = e.open("b");
     assert_eq!(b.snapshot(MAIN).unwrap(), a.snapshot(MAIN).unwrap());
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
     e.flush(&mut a);
     e.poll(&mut b);
     assert_eq!(b.snapshot(MAIN).unwrap(), a.snapshot(MAIN).unwrap());
@@ -126,7 +126,7 @@ fn open_export_follow_in_unicode_dir() {
 fn conflict_copy_makes_read_only() {
     let e = env();
     let mut a = e.create("a");
-    commit(&mut a, "t1", vec![asset("/m/a.mov")]);
+    let a1 = commit(&mut a, "t1", vec![asset("/m/a.mov")]).bindings["$a"].clone();
     e.flush(&mut a);
     let (path, _, _) = segments(&e.dir).remove(0);
     let copy = path.with_file_name(format!(
@@ -145,7 +145,7 @@ fn conflict_copy_makes_read_only() {
     fs::remove_file(&copy).unwrap();
     e.poll(&mut a);
     assert_eq!(a.read_only(), None);
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
 }
 
 #[test]
@@ -218,11 +218,11 @@ fn newer_format_read_only() {
 fn restart_re_establishes_read_only_before_any_commit() {
     let e = env();
     let mut a = e.create("a");
-    commit(&mut a, "t1", vec![asset("/m/a.mov")]);
+    let a1 = commit(&mut a, "t1", vec![asset("/m/a.mov")]).bindings["$a"].clone();
     e.flush(&mut a);
     let (path, _, _) = segments(&e.dir).remove(0);
     fs::copy(&path, path.with_file_name("copy (1).fseg")).unwrap();
-    commit(&mut a, "t2", vec![insert(0, "a1")]);
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
     drop(a); // t2 unexported; no tick saw the copy
     let mut a = e.open("a");
     assert_eq!(
@@ -321,6 +321,63 @@ fn a_conflicted_branch_directory_makes_read_only() {
     );
     e.poll(&mut a);
     assert_eq!(a.read_only(), Some(ReadOnlyReason::ConflictCopy));
+}
+
+/// Gitea #50 (spec §3.6.1): a conflicted branch directory is entered, so the records of its
+/// segments that this database does not hold are quarantined like any conflict copy's;
+/// records it holds are harmless duplicates. Moved out, the project is writable again and
+/// the record is no longer set aside (recovery imports it from the moved copy).
+#[test]
+fn a_conflicted_branch_directory_quarantines_the_records_of_its_segments() {
+    let e = env();
+    let mut a = e.create("a");
+    let a1 = commit(&mut a, "t1", vec![asset("/m/a.mov")]).bindings["$a"].clone();
+    e.flush(&mut a);
+    let (_, _, seg) = segments(&e.dir).remove(0);
+    let copy = e
+        .dir
+        .join(".finisher")
+        .join("segments")
+        .join("main (Bob's conflicted copy 2026-11-04)");
+    copy_dir(&seg_dir(&e.dir), &copy);
+    // The other side's own record at seq 1, under its canonical name in the copy.
+    let theirs = String::from_utf8(seg.records[0].clone())
+        .unwrap()
+        .replacen("\"t1\"", "\"u1\"", 1)
+        .into_bytes();
+    assert_ne!(theirs, seg.records[0]);
+    let (bytes, hash) = fin_store::segment::encode(&seg.header, &[theirs.as_slice()]);
+    let h = &seg.header;
+    let name = fin_store::names::SegmentName::new(
+        h.epoch,
+        h.first_seq,
+        h.last_seq,
+        fin_store::names::hash12(&hash).unwrap(),
+    )
+    .unwrap();
+    fs::write(copy.join(name.to_string()), bytes).unwrap();
+    e.poll(&mut a);
+    assert_eq!(a.read_only(), Some(ReadOnlyReason::ConflictCopy));
+    let st = a.status();
+    assert_eq!(
+        st.quarantine.reasons.get("CONFLICT_COPY"),
+        Some(&1),
+        "{st:?}"
+    );
+    assert_eq!(st.quarantine.count, 1, "{st:?}");
+    let q = a.quarantined_for_test();
+    assert_eq!(
+        (q[0].1.as_str(), q[0].2.as_str()),
+        ("CONFLICT_COPY", "foreign")
+    );
+    // The directory and both files in it are listed.
+    assert_eq!(st.foreign.len(), 3, "{st:?}");
+    assert_eq!(a.head(MAIN), 1);
+    fs::remove_dir_all(&copy).unwrap();
+    e.poll(&mut a);
+    assert_eq!(a.read_only(), None);
+    assert_eq!(a.status().quarantine.count, 0);
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
 }
 
 #[test]

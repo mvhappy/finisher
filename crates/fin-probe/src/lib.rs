@@ -16,6 +16,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 
 mod audio;
+pub mod create;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
 mod font;
@@ -25,6 +26,7 @@ pub mod lottie;
 mod lut;
 mod ogg_opus;
 mod open;
+pub mod read;
 pub mod svg;
 mod table;
 mod wav;

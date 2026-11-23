@@ -82,7 +82,12 @@ impl ChildSteps {
         }
         cloexec_from_3(self.nofile);
         for step in &self.extra {
-            step()?;
+            // Tagged (no allocation: a raw OS error), so the host can tell it from an exec failure.
+            step().map_err(|e| {
+                io::Error::from_raw_os_error(
+                    crate::spawner::STEP_FAILED | e.raw_os_error().unwrap_or(libc::EINVAL),
+                )
+            })?;
         }
         Ok(())
     }

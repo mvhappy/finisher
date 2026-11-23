@@ -103,7 +103,9 @@ export const ReviewDecidePayload = Schema.Struct({
 /**
  * `idemKey` is the merge's `txId`; `acceptPending` adds the snapshot's pending entries to `include`.
  * An accepted origin dropped since, or a rejected one undropped since, is `REVIEW_STALE {reason:
- * acceptedDropped | rejectedUndropped, txIds}` (exit 4: the branch changed under the review).
+ * acceptedDropped | rejectedUndropped, txIds}` (exit 4: the branch changed under the review); a
+ * rewind of the source between the review's last check and the merge's write is `REVIEW_STALE
+ * {reason: rewound}` (#355), as is one before a rejection's drops (`review.close`, `review.decide`).
  */
 export const ReviewMergePayload = Schema.Struct({
   itemId: Schema.String,

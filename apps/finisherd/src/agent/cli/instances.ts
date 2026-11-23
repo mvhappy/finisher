@@ -54,7 +54,8 @@ export interface CliSessionOptions<I extends CliInstance = CliInstance> {
   readonly harness: CliHarness;
   /** The session's one instance id, on every event of every process. */
   readonly instance: string;
-  readonly ref: ProviderRef;
+  /** The session's reference, or how to read it (Codex learns its thread id from the first process). */
+  readonly ref: ProviderRef | (() => ProviderRef | null);
   /**
    * Starts a process writing to `sink`: `resume` false only for the session's first process
    * when the session had none; `rerun` answers whether a `tool_use_id` is an earlier process's.
@@ -274,7 +275,7 @@ export class CliSession<I extends CliInstance = CliInstance> {
       interrupt: () => Effect.suspend(() => (this.#current === null ? Effect.void : this.#current.session().interrupt())),
       respond: (id: string, a: RuntimeAnswer) => this.#with((p) => p.respond(id, a), gone),
       rollback: (toTurn: number) => this.#with((p) => p.rollback(toTurn), o.rollbackIdle(toTurn)),
-      ref: () => o.ref,
+      ref: () => (typeof o.ref === "function" ? o.ref() : o.ref),
     };
   }
 

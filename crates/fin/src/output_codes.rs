@@ -1,6 +1,7 @@
 //! The error codes of each exit (spec §3.5, §4.13): `output::exit_code` maps a code to its
 //! exit by these tables. A code no table lists exits 6 (internal). The media engine's codes
-//! (sub-project 6) are in `output_codes_media.rs`.
+//! (sub-project 6) are in `output_codes_media.rs`, the agent runtime's (sub-project 7) in
+//! `output_codes_agent.rs`.
 
 /// Codes that mean denied (exit 7, spec §3.5 and §4.13): the server would not accept this
 /// caller, or this caller would not accept the server (`SERVER_UNTRUSTED`).
@@ -47,17 +48,6 @@ pub const DENIED_CODES: &[&str] = &[
     "EGRESS_NOT_HTTPS",
     "EGRESS_PRIVATE_ADDRESS",
     "SECRET_MISSING",
-    // Agent sessions (7A-2 Task 6b): a session's token, money or wall-clock budget is used up
-    // (`details.kind`, `used`, `limit`); a person raises it (`finisherd agent approve`).
-    "BUDGET_EXCEEDED",
-    // Agent sessions (sub-project 7 §15; 7A-2 Task 12): a person refused the approval; a
-    // command rule (`details.rule`, `layer`) or the session's mode (`details.mode`, `command`)
-    // forbids it; a hook blocked it (`details.hook`, `reason`); a subagent too deep (7B).
-    "APPROVAL_DENIED",
-    "RULE_DENIED",
-    "MODE_FORBIDS",
-    "HOOK_BLOCKED",
-    "DEPTH_EXCEEDED",
     // Devices (5B Decision 33): the owner rejected a pairing; a device's proof, nonce, token or
     // ticket did not hold; a Host or Origin the listener does not serve; a revoked device; server
     // data copied or moved until the owner adopts or resets it; a client's pinned SPKI differs.
@@ -99,6 +89,8 @@ pub(super) const VALIDATION_CODES: &[&str] = &[
     "PROJECT_EXISTS",
     "PROJECT_INVALID",
     "BRANCH_NOT_FOUND",
+    // A branch name two active branches hold, after an import (spec 4 §4.9.1).
+    "BRANCH_AMBIGUOUS",
     "PROJECT_DB_MISSING",
     "PROJECT_DB_MISMATCH",
     "SERVER_DATA_UNSAFE",
@@ -122,28 +114,6 @@ pub(super) const VALIDATION_CODES: &[&str] = &[
     "JOB_PARAMS_INVALID",
     "JOB_NOT_FOUND",
     "JOBHOST_STATE",
-    // Agent sessions (7A-2 Task 3b): a session id the server does not know.
-    "SESSION_NOT_FOUND",
-    // Agent sessions (7A-2 Task 6b): no adapter for the harness on this server; an approval
-    // id the server does not know.
-    "HARNESS_UNKNOWN",
-    "APPROVAL_NOT_FOUND",
-    // Agent sessions (sub-project 7 §15; 7A-2 Task 12): a role, model or saved prompt the
-    // server does not know (`MODEL_UNKNOWN {reason: noTools}` for a model without tools); a mode
-    // above the role's ceiling; a bad `apply` list entry; an attachment too large or of a type
-    // the model cannot take; the model catalogue or `agents.models` broken (`details`).
-    "ROLE_UNKNOWN",
-    "ROLE_INVALID",
-    "MODE_INVALID",
-    "MODEL_UNKNOWN",
-    "SAVED_PROMPT_UNKNOWN",
-    "APPLY_INVALID",
-    "ASSET_TOO_LARGE",
-    "ASSET_TYPE_UNSUPPORTED",
-    "CATALOGUE_INVALID",
-    // The built-in agent's workspace tools (7A-2 Task 8b): a file that would pass the per-file
-    // cap; a file `workspace_write {mode: create}` finds already there.
-    "FILE_TOO_LARGE",
     // A plugin's request body over 768,000 bytes, a response over 64 MiB, or a job holding too
     // many bodies (8B Task 8; `details.what`, `limit`).
     "EGRESS_TOO_LARGE",
@@ -316,7 +286,8 @@ pub(super) const VALIDATION_CODES: &[&str] = &[
 /// `SEGMENT_COLLISION`: the project folder holds another file under the name this server's
 /// export needs (the folder changed under it); the export retries under another name.
 /// `PROJECT_READ_ONLY`: the project cannot take edits now (`details.reason`: `CHAIN_FORK`,
-/// `CONFLICT_COPY`, `NEWER_FORMAT`, `IMPORT_ERROR`, `LEASE_LOST`, `LEASE_HELD`, `CATCHING_UP`).
+/// `CONFLICT_COPY`, `NEWER_FORMAT`, `OLD_LAYOUT`, `IMPORT_ERROR`, `LEASE_LOST`, `LEASE_HELD`,
+/// `CATCHING_UP`).
 /// `LEASE_TAKEOVER_REFUSED`: `fin project takeover` found a live holder, a sync folder without
 /// `--confirm`, or a holder not yet confirmed stopped (`details.reason`).
 /// `LEASE_LOST`: this server's lease failed its fencing check (writes surface it as
@@ -331,6 +302,9 @@ pub(super) const CONFLICT_CODES: &[&str] = &[
     "BASE_REV_AHEAD",
     "SEGMENT_COLLISION",
     "PROJECT_READ_ONLY",
+    // Another live server uses this server's id: nothing is allocated until the next open
+    // renews it (spec 4 §4.9.1).
+    "SERVER_ID_SHARED",
     "LEASE_TAKEOVER_REFUSED",
     "LEASE_LOST",
     "HISTORY_REWOUND",
@@ -344,25 +318,10 @@ pub(super) const CONFLICT_CODES: &[&str] = &[
     // the owner's call) and one that differs from its catalogued row (rescan, then retry).
     "FILE_CLOUD_ONLY",
     "FILE_CHANGED",
-    // Another live agent session works on this root branch (7A Task 7): end it, or start from
-    // another branch.
-    "BRANCH_IN_USE",
     // An agent's undo, redo or copy whose item lost both neighbours (owner decision 2026-11-09,
     // SP4 §4.3): it arrives as `CONFLICT {reason: NEIGHBOURS_GONE}` (nothing changed; read the
     // head and place the item yourself); listed so the reason maps to exit 4 as a code too.
     "NEIGHBOURS_GONE",
-    // Agent sessions (7A-2 Task 6b): a run is active (steer it, or wait); the session ended.
-    "SESSION_BUSY",
-    "SESSION_ENDED",
-    // An approval answered after its `expiresAt` (7A-2 review): it was expired instead; ask
-    // for it again.
-    "APPROVAL_EXPIRED",
-    // Sub-project 7 §6.5: the `auto` merge policy needs sub-project 10's QA gate and critic;
-    // the session's workspace holds its 256 MiB (7A-2 Task 8b): remove files first.
-    "AUTO_MERGE_UNAVAILABLE",
-    "WORKSPACE_FULL",
-    // 7B Task 4: 16 approvals wait in a session, or 256 in the server; wait, then ask again.
-    "APPROVAL_LIMIT",
     // Devices (5B Decision 33): an offer someone already redeemed; 64 live devices (revoke some).
     "PAIRING_USED",
     "DEVICE_LIMIT",
@@ -372,8 +331,6 @@ pub(super) const CONFLICT_CODES: &[&str] = &[
     "REVIEW_HAS_CONFLICTS",
     "REVIEW_CLOSED",
     "REVIEW_LIMIT",
-    // 7D Decision 19: another Claude Code account waits than the one the person confirmed.
-    "ACCOUNT_CONFIRM_STALE",
 ];
 
 /// Codes of a job that ended without succeeding (exit 4, 5C-1 Decision 41): its outcome, and
@@ -413,8 +370,6 @@ pub(super) const USAGE_CODES: &[&str] = &[
     // registry's root changed, `details.reason: rootChanged`): name one with `--registry`.
     "MANIFEST_TOO_LARGE",
     "REGISTRY_AMBIGUOUS",
-    // Bad `fin agent` usage (sub-project 7 §15).
-    "AGENT_ARGS",
 ];
 
 /// Codes that mean "unavailable, in use, or try again later" (exit 5): no usable server, or
@@ -510,43 +465,6 @@ pub(super) const UNAVAILABLE_CODES: &[&str] = &[
     "WATCH_OVERFLOW",
     "WATCH_ERROR",
     "ENUMERATION_FALLBACK",
-    // Agent sessions (7A-2 Task 6b): the session is interrupted (resume it); its provider
-    // exited or could not start (`details.code`, `signal`). Both are resumable.
-    "SESSION_INTERRUPTED",
-    "PROVIDER_EXITED",
-    // Agent sessions (7A-2 review): a non-local model without a price cannot keep its money
-    // budget (refresh the catalogue or pick another model); an `agent.watch` that fell
-    // behind (watch again from `details.lastSeq`).
-    "PRICING_UNKNOWN",
-    "WATCH_LAGGING",
-    // Providers (sub-project 7 §15; 7A-2 Task 12): not installed, or the local model server
-    // does not answer; a CLI below the version floor or missing a capability; not signed in,
-    // or the OpenRouter key missing or refused; the CLI reports another account; rate limited
-    // (`details.retryAfterMs`) or overloaded; a message the adapter cannot map (drift); the
-    // prompt would pass the model's window; a sandbox present but not applied; a tool or a
-    // blocking hook that ran past its time; the secret store busy or unusable on this host.
-    "PROVIDER_UNAVAILABLE",
-    "PROVIDER_VERSION",
-    "PROVIDER_AUTH",
-    "PROVIDER_ACCOUNT_CHANGED",
-    "PROVIDER_RATE_LIMITED",
-    "PROVIDER_OVERLOADED",
-    "PROVIDER_PROTOCOL",
-    "MODEL_CONTEXT_EXCEEDED",
-    "SANDBOX_UNAVAILABLE",
-    // A sandbox profile that runs unconfined on this host (F2, plan 7C Task 3): a warning in
-    // replies (`server.status`, a session's start), never the error a command exits with.
-    "SANDBOX_DISABLED",
-    "PLUGINS_UNCONFINED",
-    // The launcher cannot hide Unix sockets on this host (plan 7C Decision 26): a warning too.
-    "SANDBOX_SOCKETS_EXPOSED",
-    "TOOL_TIMEOUT",
-    "HOOK_TIMEOUT",
-    // A project's `finisher.hooks.json` not trusted, or changed since (7F): a warning in a
-    // session's start and the hook listing, never the error a command exits with.
-    "PROJECT_HOOKS_UNTRUSTED",
-    "SECRET_STORE_BUSY",
-    "SECRET_STORE_UNAVAILABLE",
     // Devices (5B Decision 13): too many pairing or token requests; wait for `Retry-After`.
     "PAIRING_RATE_LIMITED",
     "TOKEN_RATE_LIMITED",

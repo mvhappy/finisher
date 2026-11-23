@@ -1,0 +1,133 @@
+{
+  "v": 1,
+  "vectors": [
+    {
+      "file": "vp90-2-02-size-08x08.webm",
+      "url": "https://storage.googleapis.com/downloads.webmproject.org/test_data/libvpx/vp90-2-02-size-08x08.webm",
+      "licence": "BSD-3-Clause",
+      "licensor": "libvpx (WebM project)",
+      "sha256": "c21ae0a7f0eae0fce0879133e1d6bcd8be58bb4a06eb324571dd50d3f158115e",
+      "bytes": 1367
+    },
+    {
+      "file": "vp90-2-02-size-10x10.webm",
+      "url": "https://storage.googleapis.com/downloads.webmproject.org/test_data/libvpx/vp90-2-02-size-10x10.webm",
+      "licence": "BSD-3-Clause",
+      "licensor": "libvpx (WebM project)",
+      "sha256": "6e2185dc9a6d2f47646dad7befee49548210b5dc0da96984bb9618e339e408cb",
+      "bytes": 1796
+    },
+    {
+      "file": "vp90-2-02-size-130x132.webm",
+      "url": "https://storage.googleapis.com/downloads.webmproject.org/test_data/libvpx/vp90-2-02-size-130x132.webm",
+      "licence": "BSD-3-Clause",
+      "licensor": "libvpx (WebM project)",
+      "sha256": "2b30e067b1b5be1a28ca39bc661bba4987cf9f0ad2e26010138fba6c7a3dbb46",
+      "bytes": 5835
+    },
+    {
+      "file": "vp90-2-02-size-66x66.webm",
+      "url": "https://storage.googleapis.com/downloads.webmproject.org/test_data/libvpx/vp90-2-02-size-66x66.webm",
+      "licence": "BSD-3-Clause",
+      "licensor": "libvpx (WebM project)",
+      "sha256": "749e4260de357b2704117389cd0a620f73f8229043d214528d1cc7d81524faaa",
+      "bytes": 1273
+    },
+    {
+      "file": "vp90-2-03-deltaq.webm",
+      "url": "https://storage.googleapis.com/downloads.webmproject.org/test_data/libvpx/vp90-2-03-deltaq.webm",
+      "licence": "BSD-3-Clause",
+      "licensor": "libvpx (WebM project)",
+      "sha256": "c1ef6ca3eea22a53a79c7f82bdf295f2bf4d5c6dce7bb9659e0ab0e14bd6a72b",
+      "bytes": 27917
+    },
+    {
+      "file": "vp90-2-10-show-existing-frame.webm",
+      "url": "https://storage.googleapis.com/downloads.webmproject.org/test_data/libvpx/vp90-2-10-show-existing-frame.webm",
+      "licence": "BSD-3-Clause",
+      "licensor": "libvpx (WebM project)",
+      "sha256": "21d60d305ed05f06d838f90f0e62bbd2a37c4b994304ad7f8556430cc551aa1b",
+      "bytes": 174374
+    },
+    {
+      "file": "vp90-2-10-show-existing-frame2.webm",
+      "url": "https://storage.googleapis.com/downloads.webmproject.org/test_data/libvpx/vp90-2-10-show-existing-frame2.webm",
+      "licence": "BSD-3-Clause",
+      "licensor": "libvpx (WebM project)",
+      "sha256": "2e2b13e0ba50f66758db83f6ee396019a9568b5acd7c01beeabe6e60d37c1945",
+      "bytes": 10124
+    },
+    {
+      "file": "vp90-2-11-size-351x287.webm",
+      "url": "https://storage.googleapis.com/downloads.webmproject.org/test_data/libvpx/vp90-2-11-size-351x287.webm",
+      "licence": "BSD-3-Clause",
+      "licensor": "libvpx (WebM project)",
+      "sha256": "4e8fa03af4fc90e97f0f0ac7f6808819586e8b063e369a7c47b13de443718b19",
+      "bytes": 16565
+    },
+    {
+      "file": "vp90-2-16-intra-only.webm",
+      "url": "https://storage.googleapis.com/downloads.webmproject.org/test_data/libvpx/vp90-2-16-intra-only.webm",
+      "licence": "BSD-3-Clause",
+      "licensor": "libvpx (WebM project)",
+      "sha256": "328abd0bbb630f76ed5e6a5ed94e8065f8dda53c8f5ad120fba515a03438512b",
+      "bytes": 175807
+    },
+    {
+      "file": "vp90-2-17-show-existing-frame.webm",
+      "url": "https://storage.googleapis.com/downloads.webmproject.org/test_data/libvpx/vp90-2-17-show-existing-frame.webm",
+      "licence": "BSD-3-Clause",
+      "licensor": "libvpx (WebM project)",
+      "sha256": "f78980c5e9db098946d4784c2d5e875da129050098bef7afc988e793dbb2edb1",
+      "bytes": 175744
+    },
+    {
+      "file": "vp90-2-20-big_superframe-01.webm",
+      "url": "https://storage.googleapis.com/downloads.webmproject.org/test_data/libvpx/vp90-2-20-big_superframe-01.webm",
+      "licence": "BSD-3-Clause",
+      "licensor": "libvpx (WebM project)",
+      "sha256": "08c30e4e653e6f0bbcb58f0d506e843a45d9630060bb9568b6a04b3a8c61bdfa",
+      "bytes": 118978
+    },
+    {
+      "file": "vp90-2-20-big_superframe-02.webm",
+      "url": "https://storage.googleapis.com/downloads.webmproject.org/test_data/libvpx/vp90-2-20-big_superframe-02.webm",
+      "licence": "BSD-3-Clause",
+      "licensor": "libvpx (WebM project)",
+      "sha256": "00783dc569a23354f9afde4267380d6b9693b37d808a03f3246a61c69b4fc0ab",
+      "bytes": 105797
+    },
+    {
+      "file": "vp90-2-21-resize_inter_320x180_5_1-2.webm",
+      "url": "https://storage.googleapis.com/downloads.webmproject.org/test_data/libvpx/vp90-2-21-resize_inter_320x180_5_1-2.webm",
+      "licence": "BSD-3-Clause",
+      "licensor": "libvpx (WebM project)",
+      "sha256": "56de7662174fc1e07960ffec74e7e43a1ab77a86e382239ff62aa698568fee51",
+      "bytes": 16994
+    },
+    {
+      "file": "vp90-2-21-resize_inter_320x180_7_3-4.webm",
+      "url": "https://storage.googleapis.com/downloads.webmproject.org/test_data/libvpx/vp90-2-21-resize_inter_320x180_7_3-4.webm",
+      "licence": "BSD-3-Clause",
+      "licensor": "libvpx (WebM project)",
+      "sha256": "b4705c21a153dd51549c674c83013d6e0d3e0ceddd1cf1a79a2339bc1e29a932",
+      "bytes": 20857
+    },
+    {
+      "file": "vp91-2-04-yuv444.webm",
+      "url": "https://storage.googleapis.com/downloads.webmproject.org/test_data/libvpx/vp91-2-04-yuv444.webm",
+      "licence": "BSD-3-Clause",
+      "licensor": "libvpx (WebM project)",
+      "sha256": "00cfe11797b6b76e3217862d0a3bc7ef1244aa8481e635d8781160e84c6321a1",
+      "bytes": 16114
+    },
+    {
+      "file": "vp92-2-20-10bit-yuv420.webm",
+      "url": "https://storage.googleapis.com/downloads.webmproject.org/test_data/libvpx/vp92-2-20-10bit-yuv420.webm",
+      "licence": "BSD-3-Clause",
+      "licensor": "libvpx (WebM project)",
+      "sha256": "c4b56b148d5039aa824fde3d4877dbd2604d0de7f77af96f4ba1ade537396a38",
+      "bytes": 12690
+    }
+  ]
+}

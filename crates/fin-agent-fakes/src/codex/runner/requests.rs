@@ -17,11 +17,12 @@ use serde_json::{Value, json};
 use super::Fake;
 use super::turn::End;
 use crate::codex::patch_fs;
+use crate::codex::policy::{self, Route};
 use crate::codex::script::{DynamicTool, Patch};
 use crate::codex::threads;
 
 /// How the wait for an answer ended.
-enum Answer {
+pub(super) enum Answer {
     Result(Value),
     /// A JSON-RPC error, or a malformed result.
     Error,
@@ -52,7 +53,7 @@ fn tool_answer_problem(r: &Value) -> Option<String> {
     None
 }
 
-fn approval_problem(r: &Value) -> Option<String> {
+pub(super) fn approval_problem(r: &Value) -> Option<String> {
     match r.get("decision") {
         Some(Value::String(d)) if DECISIONS.contains(&d.as_str()) => None,
         d => Some(format!(
@@ -64,7 +65,7 @@ fn approval_problem(r: &Value) -> Option<String> {
 
 impl Fake {
     /// Waits for the answer to server request `id`, serving requests meanwhile.
-    fn await_answer(
+    pub(super) fn await_answer(
         &mut self,
         id: &Value,
         method: &str,
@@ -174,17 +175,44 @@ impl Fake {
         let mut item = json!({"type": "fileChange", "id": item_id, "status": "inProgress", "changes": p.changes,
             "startedAtMs": now, "completedAtMs": null});
         self.item_started(&item);
-        let id = self.server_request(
-            "item/fileChange/requestApproval",
-            json!({"threadId": t, "turnId": u,
-            "itemId": item_id, "startedAtMs": now, "reason": null, "grantRoot": null}),
-        );
-        let answer = self.await_answer(&id, "item/fileChange/requestApproval", approval_problem);
-        let decision = match &answer {
-            Answer::Result(r) => r["decision"].as_str().unwrap_or("decline").to_string(),
-            _ => "decline".into(),
+        self.patch_updates(&item_id, &p.updates);
+        // The thread's policy and reviewer (Task 9S, `codex::policy`).
+        let cwd = self.cwd_of(&t);
+        let outside = policy::patch_outside(&cwd.to_string_lossy(), &p.changes);
+        let approval = self.thread_field(&t, "approvalPolicy");
+        let sandbox = self.thread_field(&t, "sandboxMode");
+        let asks = policy::patch_asks(&approval, sandbox.as_str().unwrap_or("read-only"), outside);
+        let (answer, decision) = match self.route_for(asks) {
+            Route::Run => (
+                Answer::Result(json!({"decision": "accept"})),
+                "accept".to_string(),
+            ),
+            Route::Guardian => {
+                let files: Vec<Value> = p.changes.iter().map(|c| c["path"].clone()).collect();
+                let action = json!({"type": "applyPatch", "cwd": cwd, "files": files});
+                let ok = self.guardian_review(&item_id, action, p.guardian.unwrap_or_default());
+                let d = if ok { "accept" } else { "decline" };
+                (Answer::Result(json!({"decision": d})), d.to_string())
+            }
+            Route::User | Route::UserFallback => {
+                let id = self.server_request(
+                    "item/fileChange/requestApproval",
+                    json!({"threadId": t, "turnId": u,
+                    "itemId": item_id, "startedAtMs": now, "reason": p.reason, "grantRoot": null}),
+                );
+                let answer =
+                    self.await_answer(&id, "item/fileChange/requestApproval", approval_problem);
+                let decision = match &answer {
+                    Answer::Result(r) => r["decision"].as_str().unwrap_or("decline").to_string(),
+                    _ => "decline".into(),
+                };
+                (answer, decision)
+            }
         };
         let accepted = decision == "accept" || decision == "acceptForSession";
+        if accepted {
+            self.patch_updates(&item_id, &p.updates_after_answer);
+        }
         let status = if !accepted {
             "declined"
         } else {
@@ -211,5 +239,16 @@ impl Fake {
             &p.on_decline
         });
         None
+    }
+
+    /// `item/fileChange/patchUpdated` for each of `updates`.
+    fn patch_updates(&mut self, item_id: &str, updates: &[Vec<Value>]) {
+        let (t, u) = self.ids();
+        for changes in updates {
+            self.notify(
+                "item/fileChange/patchUpdated",
+                json!({"threadId": t, "turnId": u, "itemId": item_id, "changes": changes}),
+            );
+        }
     }
 }

@@ -2,19 +2,22 @@
 // until one does it exits 1 and names the task that builds it.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runCheck } from "./check.ts";
 import { renderReport } from "./report.ts";
 import { findRunDir, readResults, ResultError, TASK_ID } from "./results.ts";
+import { evalClean, evalPlan, evalResume, evalRun, type Terminal } from "./run.ts";
 
 /** Each command, what it does and the plan 7H task that builds it (`null`: built). */
 export const COMMANDS = {
-  plan: { about: "print what a run would do: tasks x CLIs, sign-in checks, session budget", task: 8 },
-  run: { about: "run the tasks (--cli claude|codex|local|fake, --only, --repeat, --against, --fin <path>)", task: 7 },
-  resume: { about: "continue a run without re-running scored work: resume <runId>", task: 7 },
-  report: { about: "write the per-task report of a run: report <runId> [--against <runId>]", task: null },
-  check: { about: "validate tasks: schema, fixtures, oracle and null solution (--task <id>)", task: 11 },
+  plan: { about: "print what a run would do: tasks x CLIs, skipped tasks, sign-in checks, removed variables, sessions left today", task: null },
+  run: { about: "run the tasks after the plan and Proceed? [y/N] (--cli fake[:null]|local:<model>|claude[:<model>], --model, --claude-path, --only, --tasks, --fin, --run-id, --max-sessions, --yes …)", task: null },
+  resume: { about: "continue a run without re-running scored work: resume <runId> [--abandon-running]", task: null },
+  report: { about: "write the per-task report of a run: report <runId> [--against <runId>] [--root <checkout>]", task: null },
+  check: { about: "validate tasks: schema, fixtures, oracle and null solution (--task <id>)", task: null },
   fixtures: { about: "fetch, derive or locate a fixture in the cache: fixtures fetch|derive|path <id>", task: null },
+  clean: { about: "remove a run's server data kept outside archive/ (and stop its server): clean <runId>", task: null },
 } as const;
 
 type Command = keyof typeof COMMANDS;
@@ -35,12 +38,14 @@ export interface Out {
 export interface Context {
   /** The checkout: where `archive/evals/` and `evals/tasks/` are (the repository root by default). */
   readonly root?: string;
+  /** `run`'s `Proceed? [y/N]`: the terminal it asks on (stdin by default). */
+  readonly terminal?: Terminal;
 }
 
 const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
-/** Runs the CLI; the returned number is the exit code. */
-export function main(argv: readonly string[], out: Out, ctx: Context = {}): number {
+/** Runs the CLI; the returned number is the exit code (`run` and `resume` answer it when they end). */
+export function main(argv: readonly string[], out: Out, ctx: Context = {}): number | Promise<number> {
   const [cmd, ...rest] = argv;
   if (cmd === undefined || cmd === "help" || cmd === "--help" || cmd === "-h") {
     out.log(USAGE.trimEnd());
@@ -53,6 +58,11 @@ export function main(argv: readonly string[], out: Out, ctx: Context = {}): numb
   const root = ctx.root ?? REPO_ROOT;
   if (cmd === "report") return report(rest, out, root);
   if (cmd === "fixtures") return fixtures(rest, out, root);
+  if (cmd === "plan") return evalPlan(rest, out, root);
+  if (cmd === "run") return evalRun(rest, out, root, ctx.terminal);
+  if (cmd === "resume") return evalResume(rest, out, root);
+  if (cmd === "clean") return evalClean(rest, out, root);
+  if (cmd === "check") return runCheck(rest.includes("--root") ? rest : [...rest, "--root", root], out);
   out.error(`eval ${cmd}: not implemented yet (plan 7H Task ${COMMANDS[cmd as Command].task})`);
   return 1;
 }
@@ -75,19 +85,24 @@ export function catchesOf(root: string, tasks: Iterable<string>): Record<string,
   return out;
 }
 
-/** `report <runId> [--against <runId>]`: writes `summary.md` beside the run's `runs.jsonl`. */
-function report(args: readonly string[], out: Out, root: string): number {
+/** `report <runId> [--against <runId>] [--root <checkout>]`: writes `summary.md` beside the run's `runs.jsonl`. */
+function report(args: readonly string[], out: Out, defaultRoot: string): number {
   const fail = (msg: string): number => {
-    out.error(`eval report: ${msg}\nusage: pnpm eval report <runId> [--against <runId>]`);
+    out.error(`eval report: ${msg}\nusage: pnpm eval report <runId> [--against <runId>] [--root <checkout>]`);
     return 1;
   };
   let runId: string | undefined;
   let againstId: string | undefined;
+  let root = defaultRoot;
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
     if (a === "--against") {
       againstId = args[++i];
-      if (againstId === undefined) return fail("--against needs a run id");
+      if (againstId === undefined || againstId.startsWith("--")) return fail("--against needs a run id");
+    } else if (a === "--root") {
+      const r = args[++i];
+      if (r === undefined || r.startsWith("--")) return fail("--root needs a checkout");
+      root = resolve(r);
     } else if (a.startsWith("--")) return fail(`unknown option ${a}`);
     else if (runId === undefined) runId = a;
     else return fail(`unexpected argument ${a}`);
@@ -128,5 +143,5 @@ function fixtures(args: readonly string[], out: Out, root: string): number {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  process.exitCode = main(process.argv.slice(2), console);
+  process.exitCode = await main(process.argv.slice(2), console);
 }

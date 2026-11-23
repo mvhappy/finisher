@@ -159,27 +159,29 @@ fn software_only_decodes_the_6a_way() {
     );
 }
 
+/// A matte skips a gpu encoder; an export or a QA render may take one (OD4, 6E Task 31: the
+/// worker narrows the backends to the qualified ones before `open_encoder`).
 #[test]
-fn gpu_candidate_skipped_for_export() {
+fn gpu_candidate_skipped_for_matte() {
     let gpu = FakeEncoderBackend::new("mf-hw", true, &[H264]).arc();
     let ms = FakeEncoderBackend::new("mf-ms", false, &[H264]).arc();
     let p = probe(vec![], vec![ms.clone(), gpu.clone()]);
-    for purpose in [
-        EncodePurpose::Export,
-        EncodePurpose::QaRender,
-        EncodePurpose::Matte,
-    ] {
+    let s = open_encoder(&cfg(H264, EncodePurpose::Matte), &p).unwrap();
+    assert_eq!(s.entry().name, "mf-ms");
+    drop(s);
+    for purpose in [EncodePurpose::Export, EncodePurpose::QaRender] {
         let s = open_encoder(&cfg(H264, purpose), &p).unwrap();
-        assert_eq!(s.entry().name, "mf-ms", "{purpose:?}");
+        assert_eq!(s.entry().name, "mf-hw", "{purpose:?}");
     }
+    let opened = gpu.opened.load(Ordering::SeqCst);
     // A proxy takes the hardware encoder first, gpu class included (F3).
     let s = open_encoder(&cfg(H264, EncodePurpose::Proxy), &p).unwrap();
     assert_eq!((s.entry().name, s.hw()), ("mf-hw", true));
-    assert_eq!(gpu.opened.load(Ordering::SeqCst), 1);
+    assert_eq!(gpu.opened.load(Ordering::SeqCst), opened + 1);
 
-    // Only a gpu encoder: an export is refused with the policy's reason.
+    // Only a gpu encoder: a matte is refused with the policy's reason.
     let p = probe(vec![], vec![gpu]);
-    let e = open_encoder(&cfg(H264, EncodePurpose::Export), &p)
+    let e = open_encoder(&cfg(H264, EncodePurpose::Matte), &p)
         .err()
         .unwrap();
     assert_eq!(e.code, "CODEC_UNAVAILABLE");
@@ -403,13 +405,17 @@ fn session_hw_is_what_the_encoder_reported() {
         .arc();
     let s = open_encoder(&cfg(H264, EncodePurpose::Proxy), &probe(vec![], vec![soft])).unwrap();
     assert_eq!((s.entry().name, s.hw()), ("mf-hw", false));
-    let silent = FakeEncoderBackend::new("mf-hw", true, &[H264]).arc();
+    assert_eq!(s.hw_reported(), Some(false));
+    let silent = FakeEncoderBackend::new("mf-hw", true, &[H264])
+        .reporting_hw(None)
+        .arc();
     let s = open_encoder(
         &cfg(H264, EncodePurpose::Proxy),
         &probe(vec![], vec![silent]),
     )
     .unwrap();
     assert!(s.hw());
+    assert_eq!(s.hw_reported(), None, "it said nothing");
 }
 
 /// B-frames only for test fixtures (Decision 8: proxies and exports seek frame-accurately):
@@ -495,4 +501,28 @@ fn avoided_backends_are_never_candidates() {
         encoders: vec![],
     });
     assert!(decoders(&none, Av1).is_empty());
+}
+
+/// 6E Batch J review: `mapping_encoders` replaces each encoder by what the map makes of it and
+/// drops those it gives `None` for, keeping the adapter; a backend has no software-held mode
+/// unless it says so.
+#[test]
+fn mapping_encoders_replaces_and_drops() {
+    let vt = FakeEncoderBackend::new("videotoolbox", true, &[H264])
+        .held_to_software()
+        .arc();
+    let ms = FakeEncoderBackend::new("mf-ms", false, &[H264]).arc();
+    let hw = FakeEncoderBackend::new("mf-hw", true, &[H264]).arc();
+    assert!(ms.software().is_none() && hw.software().is_none());
+    let caps = probe(vec![], vec![vt, ms, hw]).on_adapter(None);
+    let mapped = caps.mapping_encoders(|e| match e.entry().name {
+        "videotoolbox" => e.software(),
+        "mf-hw" => None,
+        _ => Some(e.clone()),
+    });
+    let got: Vec<_> = (mapped.encoders().iter())
+        .map(|e| (e.entry().name, e.hw()))
+        .collect();
+    assert_eq!(got, [("videotoolbox", false), ("mf-ms", false)]);
+    assert_eq!(caps.encoders().len(), 3, "the original is unchanged");
 }

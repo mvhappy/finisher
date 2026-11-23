@@ -109,6 +109,8 @@ fn plan_manifest_must_match_custom_metadata() {
             Box::new(|c| c.manifest_sha256 = "0".repeat(64)),
         ),
         ("bytesUnpacked", Box::new(|c| c.bytes_unpacked += 1)),
+        // A legacy manifest signed as one with `requires: []` (#428).
+        ("requires", Box::new(|c| c.requires = Some(vec![]))),
     ];
     for (field, edit) in cases {
         let mut t = base.clone();
@@ -133,6 +135,31 @@ fn plan_manifest_must_match_custom_metadata() {
     );
     t.custom.permissions_digest = fin_registry::target::permissions_digest(&swapped);
     fx.plan_target(t).unwrap();
+}
+
+#[test]
+fn plan_refuses_a_signed_requires_that_differs_from_the_manifest() {
+    // #428: a registry cannot sign a smaller set than the package declares, nor "legacy" for a
+    // package with `requires`.
+    let fx = Fx::new();
+    let mut m = content("@acme/pack", "1.0.0");
+    m["requires"] = json!(["kind:captionStyles"]);
+    let base = fx.target(&m, &default_files());
+    let id = |s: &str| fin_plugin_api::FeatureId::parse(s).unwrap();
+    assert_eq!(base.custom.requires, Some(vec![id("kind:captionStyles")]));
+    let signed = [
+        None,
+        Some(vec![]),
+        Some(vec![id("call:log"), id("kind:captionStyles")]),
+    ];
+    for s in signed {
+        let mut t = base.clone();
+        t.custom.requires = s.clone();
+        let e = fx.plan_target(t).unwrap_err();
+        assert_eq!(e.reason(), Some("metadataMismatch"), "{s:?}");
+        assert_eq!(e.details["field"], json!("requires"), "{s:?}");
+    }
+    fx.plan_target(base).unwrap();
 }
 
 #[test]

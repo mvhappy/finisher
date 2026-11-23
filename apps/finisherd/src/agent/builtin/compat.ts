@@ -18,7 +18,7 @@ import { finError } from "../../errors.ts";
 import { type Caching, type Usage, ZERO_USAGE } from "../catalogue/catalogue.ts";
 import type { Clock } from "../clock.ts";
 import { systemClock } from "../clock.ts";
-import { type BodyOptions, chatBody, type ModelRequest, type Preset, type Routing, type ToolCall } from "./request.ts";
+import { type BodyOptions, chatBody, imageWeight, type ModelRequest, type Preset, type Routing, type ToolCall } from "./request.ts";
 import { abortableSleep, checkBaseUrl, classify, OPENROUTER_BASE_URL } from "./transport.ts";
 
 export type { ModelRequest, Preset };
@@ -83,7 +83,8 @@ export interface ModelClient {
   readonly preset: Preset;
   /** The URL warnings for the owner (a local server over plain http on the network). */
   readonly warnings: readonly string[];
-  stream(req: ModelRequest, key: KeySource, signal?: AbortSignal): AsyncIterable<ModelStreamEvent>;
+  /** `onSend`: called as each attempt's request is handed to `fetch` (after the SDK's last abort check). */
+  stream(req: ModelRequest, key: KeySource, signal?: AbortSignal, onSend?: () => void): AsyncIterable<ModelStreamEvent>;
   /** The body that is sent for `req`, for capture. */
   readonly wireBody: (req: ModelRequest) => Record<string, unknown>;
 }
@@ -210,12 +211,12 @@ class Assembly {
     };
   }
 
-  /** The usage reported, else estimated from the request bytes and what streamed; null when nothing streamed. */
-  usageOrEstimate(requestBytes: number): { usage: Usage | null; estimated: boolean } {
+  /** The usage reported, else estimated from the request's input tokens and what streamed; null when nothing streamed. */
+  usageOrEstimate(inputTokens: number): { usage: Usage | null; estimated: boolean } {
     const reported = this.reportedUsage();
     if (reported) return { usage: reported, estimated: false };
     if (this.streamed === 0) return { usage: null, estimated: false };
-    return { usage: { ...ZERO_USAGE, input: estimate(requestBytes), output: estimate(this.streamed) }, estimated: true };
+    return { usage: { ...ZERO_USAGE, input: inputTokens, output: estimate(this.streamed) }, estimated: true };
   }
 
   costMicros(): number | undefined {
@@ -245,7 +246,7 @@ export function openAICompatibleClient(opts: ClientOptions): ModelClient {
   const wireBody = (req: ModelRequest) => chatBody(req, bodyOptions(req.model));
 
   /** One attempt: the SDK built per request, with the key, no retries, no logging, an idle timer. */
-  async function* attempt(body: Record<string, unknown>, key: KeySource, sent: { text?: string }, ctl: AbortController) {
+  async function* attempt(body: Record<string, unknown>, key: KeySource, sent: { text?: string }, ctl: AbortController, onSend?: () => void) {
     const started = clock.now();
     const stream = await key(async (k) => {
       const client = new OpenAI({
@@ -258,6 +259,7 @@ export function openAICompatibleClient(opts: ClientOptions): ModelClient {
           const headers = new Headers(init?.headers);
           for (const h of [...headers.keys()]) if (h.startsWith("x-stainless-")) headers.delete(h);
           if (typeof init?.body === "string") sent.text = init.body;
+          onSend?.();
           return fetch(u, { ...init, headers });
         },
       });
@@ -280,17 +282,22 @@ export function openAICompatibleClient(opts: ClientOptions): ModelClient {
     }
   }
 
-  async function* streamCall(req: ModelRequest, key: KeySource, signal?: AbortSignal): AsyncIterable<ModelStreamEvent> {
+  async function* streamCall(req: ModelRequest, key: KeySource, signal?: AbortSignal, onSend?: () => void): AsyncIterable<ModelStreamEvent> {
     const body = wireBody(req);
+    // Images are estimated by their pixels, not by their base64 (arch D52).
+    const img = imageWeight(req.messages);
+    const inputOf = (bytes: number) => estimate(Math.max(0, bytes - img.chars)) + img.tokens;
     for (let n = 1; ; n++) {
       const sent: { text?: string } = {};
       const a = new Assembly();
       const ctl = new AbortController();
       const onAbort = () => ctl.abort(signal?.reason);
       signal?.addEventListener("abort", onAbort, { once: true });
+      // Already aborted: the listener never fires, so the attempt is aborted before it is sent.
+      if (signal?.aborted) ctl.abort(signal.reason);
       let started = clock.now();
       try {
-        for await (const step of attempt(body, key, sent, ctl)) {
+        for await (const step of attempt(body, key, sent, ctl, onSend)) {
           if ("started" in step) {
             started = step.started;
             continue;
@@ -305,7 +312,7 @@ export function openAICompatibleClient(opts: ClientOptions): ModelClient {
       } catch (e) {
         signal?.removeEventListener("abort", onAbort);
         const bytes = Buffer.byteLength(sent.text ?? "", "utf8");
-        const { usage, estimated } = a.usageOrEstimate(bytes);
+        const { usage, estimated } = a.usageOrEstimate(inputOf(bytes));
         const reported = opts.preset === "openrouter" ? a.costMicros() : undefined;
         const cost: AttemptCost = {
           ...(a.id === undefined ? {} : { generationId: a.id }),
@@ -334,7 +341,7 @@ export function openAICompatibleClient(opts: ClientOptions): ModelClient {
       const requestBytes = Buffer.byteLength(request, "utf8");
       const done = clock.now();
       const stopReason: StopReason = a.finish !== null ? (STOP[a.finish] ?? "other") : "other";
-      const { usage, estimated } = a.usageOrEstimate(requestBytes);
+      const { usage, estimated } = a.usageOrEstimate(inputOf(requestBytes));
       const costMicros = opts.preset === "openrouter" ? a.costMicros() : undefined;
       yield {
         type: "done",
@@ -344,7 +351,7 @@ export function openAICompatibleClient(opts: ClientOptions): ModelClient {
           reasoningText: a.reasoningText,
           reasoning: a.reasoning,
           stopReason,
-          usage: usage ?? { ...ZERO_USAGE, input: estimate(requestBytes) },
+          usage: usage ?? { ...ZERO_USAGE, input: inputOf(requestBytes) },
           usageEstimated: usage === null || estimated,
           ...(costMicros === undefined ? {} : { costMicros }),
           ...(a.upstream === undefined ? {} : { upstream: a.upstream }),

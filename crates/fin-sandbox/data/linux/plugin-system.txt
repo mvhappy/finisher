@@ -1,0 +1,27 @@
+# The system read roots of the `plugin` profile on Linux (spec 8 §16.1 "system libraries";
+# plan 7C Task 16, decision A, 2026-11-21): what a dynamically linked program and Node need to
+# start, nothing else. The library directories and the loader only, never all of `/usr/lib`
+# (it also holds tools, package-manager helpers and `/usr/lib/credstore`): an entry that
+# resolves to `/usr/lib`, `/lib` or another directory of `PLUGIN_SYSTEM_TOO_BROAD` (Arch's
+# `/lib64`) is dropped, not granted. No `/usr/bin`, no `/etc/passwd`, `/etc/hosts` or
+# `/etc/resolv.conf` (no network), no `/proc`. An entry is added only with a recorded need; a
+# missing entry is dropped when the list is resolved.
+#
+# Library directories: multiarch (Debian, Ubuntu; `/lib/<triplet>` on a split `/usr`) and
+# `lib64` (Fedora and its kind).
+/usr/lib/x86_64-linux-gnu
+/usr/lib/aarch64-linux-gnu
+/lib/x86_64-linux-gnu
+/lib/aarch64-linux-gnu
+/usr/lib64
+/lib64
+# The ELF interpreters, as files (on Fedora aarch64 the loader is `/usr/lib/ld-linux-aarch64.so.1`).
+/lib64/ld-linux-x86-64.so.2
+/lib/ld-linux-aarch64.so.1
+/usr/lib/ld-linux-aarch64.so.1
+/etc/ld.so.cache
+/usr/share/zoneinfo
+/etc/localtime
+# Node reads OpenSSL's configuration at start and exits without it (measured 2026-11-21:
+# `OpenSSL configuration error … fopen(/etc/ssl/openssl.cnf)`); the file only, no certificates.
+/etc/ssl/openssl.cnf

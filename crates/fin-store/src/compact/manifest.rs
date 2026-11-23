@@ -90,6 +90,15 @@ impl Manifest {
         None
     }
 
+    /// Whether the holder may remove it once abandoned (`super::cleanup`): a manifest of this
+    /// project in a format this reader knows. One of another project, a newer format or with
+    /// another magic is a person's to remove.
+    pub(super) fn removable(&self, project_id: &str) -> bool {
+        self.magic == MAGIC
+            && self.min_reader_version <= READER_VERSION
+            && self.project_id == project_id
+    }
+
     /// The writer's storage kind; one that does not parse counts as a sync folder (the
     /// longest grace).
     pub(super) fn writer_kind(&self) -> StorageKind {

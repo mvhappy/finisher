@@ -8,7 +8,9 @@ use std::ffi::c_void;
 use std::ptr::{self, NonNull};
 use std::sync::Mutex;
 
-use objc2_core_foundation::{CFBoolean, CFData, CFDictionary, CFRetained, CFString, CFType};
+use objc2_core_foundation::{
+    CFArray, CFBoolean, CFData, CFDictionary, CFRetained, CFString, CFType,
+};
 use objc2_core_media::{
     CMSampleBuffer, CMTime, CMTimeFlags,
     kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms, kCMSampleAttachmentKey_NotSync,
@@ -22,14 +24,17 @@ use objc2_video_toolbox::{
     VTCompressionSession, VTEncodeInfoFlags, kVTCompressionPropertyKey_AllowFrameReordering,
     kVTCompressionPropertyKey_AllowOpenGOP, kVTCompressionPropertyKey_AllowTemporalCompression,
     kVTCompressionPropertyKey_AverageBitRate, kVTCompressionPropertyKey_ColorPrimaries,
-    kVTCompressionPropertyKey_ExpectedFrameRate, kVTCompressionPropertyKey_MaxAllowedFrameQP,
-    kVTCompressionPropertyKey_MaxKeyFrameInterval,
+    kVTCompressionPropertyKey_DataRateLimits, kVTCompressionPropertyKey_ExpectedFrameRate,
+    kVTCompressionPropertyKey_MaxAllowedFrameQP, kVTCompressionPropertyKey_MaxKeyFrameInterval,
     kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration,
     kVTCompressionPropertyKey_MinAllowedFrameQP, kVTCompressionPropertyKey_ProfileLevel,
     kVTCompressionPropertyKey_Quality, kVTCompressionPropertyKey_RealTime,
     kVTCompressionPropertyKey_TransferFunction,
     kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder,
     kVTCompressionPropertyKey_YCbCrMatrix, kVTEncodeFrameOptionKey_ForceKeyFrame,
+    kVTProfileLevel_H264_High_3_0, kVTProfileLevel_H264_High_3_1, kVTProfileLevel_H264_High_3_2,
+    kVTProfileLevel_H264_High_4_0, kVTProfileLevel_H264_High_4_1, kVTProfileLevel_H264_High_4_2,
+    kVTProfileLevel_H264_High_5_0, kVTProfileLevel_H264_High_5_1, kVTProfileLevel_H264_High_5_2,
     kVTProfileLevel_H264_High_AutoLevel, kVTProfileLevel_HEVC_Main_AutoLevel,
     kVTProfileLevel_HEVC_Main10_AutoLevel,
     kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder,
@@ -152,12 +157,24 @@ unsafe extern "C-unwind" fn on_encoded(
     sink.lock().unwrap_or_else(|e| e.into_inner()).push(out);
 }
 
-/// The profiles VideoToolbox is asked for (auto level).
+/// The profiles VideoToolbox is asked for: H.264 High at a level (its `level_idc`, one of
+/// [`H264_LEVELS`]) or its auto level (`None`); HEVC at its auto level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProfileLevel {
-    H264High,
+    H264High(Option<u8>),
     HevcMain,
     HevcMain10,
+}
+
+/// The H.264 High levels VideoToolbox names (`kVTProfileLevel_H264_High_3_0` … `_5_2`), as
+/// `level_idc`.
+pub(crate) const H264_LEVELS: [u8; 9] = [30, 31, 32, 40, 41, 42, 50, 51, 52];
+
+/// The data-rate limit: at most `bytes` in any `seconds`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RateLimit {
+    pub bytes: i64,
+    pub seconds: f64,
 }
 
 /// A compression session property.
@@ -171,6 +188,7 @@ pub(crate) enum Prop {
     MaxKeyFrameIntervalDuration(f64),
     ExpectedFrameRate(f64),
     AverageBitRate(i64),
+    DataRateLimits(RateLimit),
     Quality(f64),
     MinFrameQp(i64),
     MaxFrameQp(i64),
@@ -190,6 +208,7 @@ impl Prop {
             Prop::MaxKeyFrameIntervalDuration(_) => "maxKeyFrameIntervalDuration",
             Prop::ExpectedFrameRate(_) => "expectedFrameRate",
             Prop::AverageBitRate(_) => "averageBitRate",
+            Prop::DataRateLimits(_) => "dataRateLimits",
             Prop::Quality(_) => "quality",
             Prop::MinFrameQp(_) => "minAllowedFrameQp",
             Prop::MaxFrameQp(_) => "maxAllowedFrameQp",
@@ -215,6 +234,7 @@ fn apply(s: &VTCompressionSession, p: Prop) -> Result<(), Status> {
             }
             Prop::ExpectedFrameRate(_) => kVTCompressionPropertyKey_ExpectedFrameRate,
             Prop::AverageBitRate(_) => kVTCompressionPropertyKey_AverageBitRate,
+            Prop::DataRateLimits(_) => kVTCompressionPropertyKey_DataRateLimits,
             Prop::Quality(_) => kVTCompressionPropertyKey_Quality,
             Prop::MinFrameQp(_) => kVTCompressionPropertyKey_MinAllowedFrameQP,
             Prop::MaxFrameQp(_) => kVTCompressionPropertyKey_MaxAllowedFrameQP,
@@ -234,11 +254,27 @@ fn apply(s: &VTCompressionSession, p: Prop) -> Result<(), Status> {
         Prop::MaxKeyFrameIntervalDuration(v) | Prop::ExpectedFrameRate(v) | Prop::Quality(v) => {
             set_property(s, k, &f64n(v))
         }
+        Prop::DataRateLimits(l) => {
+            let (bytes, seconds) = (number(l.bytes), f64n(l.seconds));
+            let pair = CFArray::<CFType>::from_objects(&[&bytes, &seconds]);
+            set_property(s, k, &pair)
+        }
         Prop::ProfileLevel(l) => {
             // SAFETY: VideoToolbox's constant values.
             let v = unsafe {
                 match l {
-                    ProfileLevel::H264High => kVTProfileLevel_H264_High_AutoLevel,
+                    ProfileLevel::H264High(None) => kVTProfileLevel_H264_High_AutoLevel,
+                    ProfileLevel::H264High(Some(30)) => kVTProfileLevel_H264_High_3_0,
+                    ProfileLevel::H264High(Some(31)) => kVTProfileLevel_H264_High_3_1,
+                    ProfileLevel::H264High(Some(32)) => kVTProfileLevel_H264_High_3_2,
+                    ProfileLevel::H264High(Some(40)) => kVTProfileLevel_H264_High_4_0,
+                    ProfileLevel::H264High(Some(41)) => kVTProfileLevel_H264_High_4_1,
+                    ProfileLevel::H264High(Some(42)) => kVTProfileLevel_H264_High_4_2,
+                    ProfileLevel::H264High(Some(50)) => kVTProfileLevel_H264_High_5_0,
+                    ProfileLevel::H264High(Some(51)) => kVTProfileLevel_H264_High_5_1,
+                    ProfileLevel::H264High(Some(52)) => kVTProfileLevel_H264_High_5_2,
+                    // `kVTParameterErr`: a level VideoToolbox does not name.
+                    ProfileLevel::H264High(Some(_)) => return Err(-12902),
                     ProfileLevel::HevcMain => kVTProfileLevel_HEVC_Main_AutoLevel,
                     ProfileLevel::HevcMain10 => kVTProfileLevel_HEVC_Main10_AutoLevel,
                 }
@@ -291,12 +327,14 @@ fn time(value: i64, timescale: i32) -> CMTime {
 
 impl VtCompressor {
     /// A session encoding `codec` (a `CMVideoCodecType`) at `width × height` from
-    /// `pixel_format` pictures, hardware preferred.
+    /// `pixel_format` pictures: hardware preferred when `hardware`, else hardware disabled
+    /// (`EnableHardwareAcceleratedVideoEncoder` false, VideoToolbox's software encoder).
     pub(crate) fn new(
         width: usize,
         height: usize,
         codec: u32,
         pixel_format: u32,
+        hardware: bool,
     ) -> Result<VtCompressor, Status> {
         let (w, h) = (
             i32::try_from(width).map_err(|_| -12902)?,
@@ -312,7 +350,7 @@ impl VtCompressor {
                 kCVPixelBufferIOSurfacePropertiesKey,
             )
         };
-        let spec = dict(&[(hw, boolean(true))]);
+        let spec = dict(&[(hw, boolean(hardware))]);
         let attrs = dict(&[
             (pf, &number(pixel_format as i64)),
             (wk, &number(w as i64)),

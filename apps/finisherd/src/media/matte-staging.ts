@@ -4,7 +4,7 @@
 //   removed it after a successful copy, so this covers a failed prepare, a cancel and a failure
 //   before prepare ran.
 // - A staging no matte job takes (the producer failed or timed out, the matte submit failed, or
-//   it was answered by another job of the same `txId`) is `release`d by the RPC: removed once
+//   it was answered by another job of its key's scope, #351) is `release`d by the RPC: removed once
 //   its producer has ended (at once when it has).
 // - At start, `sweep` removes every staging no unfinished job names: no RPC survives a restart,
 //   so an unfinished producer's staging is released too.

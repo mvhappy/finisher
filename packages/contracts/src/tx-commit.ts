@@ -1,0 +1,15 @@
+// `tx.commit {dryRun: true}` (spec 4 §4.9.7 question 10, owner decision 2026-11-21): the
+// server's plan of a commit, answering the `CommittedTx` the commit would make with nothing
+// kept or published, for a principal holding only `project.read`. Every layer that tells a
+// dry run from a real commit (scopes, the handler, the agent stages) reads `isDryRunCommit`.
+
+/** The `server.hello` capability of a server that plans `tx.commit {dryRun: true}`. */
+export const TX_COMMIT_DRY_RUN_CAPABILITY = "tx.commit.dryRun" as const;
+
+/** The features `server.hello` announces beside the RPC tags (arch D39: additive, no version bump). */
+export const SERVER_FEATURES: ReadonlyArray<string> = [TX_COMMIT_DRY_RUN_CAPABILITY];
+
+/** Whether a `tx.commit` payload asks for the dry run (`dryRun: true`; anything else commits). */
+export function isDryRunCommit(payload: unknown): boolean {
+  return payload !== null && typeof payload === "object" && (payload as { readonly dryRun?: unknown }).dryRun === true;
+}

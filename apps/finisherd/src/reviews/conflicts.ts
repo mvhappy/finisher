@@ -13,7 +13,7 @@ import type { MergeOutcome, ReviewWorkflow } from "./workflow.ts";
 export const CONFLICTS_KEPT = 200;
 
 /** Who the system's own writes are. */
-const SYSTEM = "system:finisherd";
+export const SYSTEM = "system:finisherd";
 
 const titleOf = (from: string, into: string): string => [...`Merging ${from} into ${into} conflicts`].slice(0, REVIEW_TITLE_MAX).join("");
 
@@ -49,14 +49,24 @@ export function observeMerge(w: ReviewWorkflow, projectId: string, from: string,
   return Effect.ignore(task.pipe(Effect.catchDefect(() => Effect.void)));
 }
 
-/** Branch `branchId` was archived: its open conflict items are superseded. Never fails. */
-export function observeArchived(w: ReviewWorkflow, projectId: string, branchId: string, by: string = SYSTEM): Effect.Effect<void> {
-  const task = Effect.sync(() => {
+/**
+ * Branch `branchId` was archived: its open conflict items are superseded, and its `merged` review
+ * items are marked `sourceArchived` (#367: the archive sweep leaves a root restored after it
+ * alone). A caller that read the branch archived after its own write says so (`confirmed`: a
+ * review merge's archive, an end's or the sweep's) and it is marked at once; otherwise
+ * (`branch.set`, the runtime's) only when it is archived now, read first, since a replayed
+ * `branch.set` answers its stored record and leaves a restored root active. Never fails.
+ */
+export function observeArchived(w: ReviewWorkflow, projectId: string, branchId: string, by: string = SYSTEM, confirmed = false): Effect.Effect<void> {
+  const safe = (e: Effect.Effect<void, unknown>) => Effect.ignore(e.pipe(Effect.catchDefect(() => Effect.void)));
+  const mark = Effect.sync(() => w.store.markSourceArchived(projectId, branchId));
+  const stamp = confirmed ? mark : Effect.flatMap(w.engine.branches(projectId), (bs) => (bs.find((b) => b.id === branchId)?.state === "archived" ? mark : Effect.void));
+  const supersede = Effect.sync(() => {
     for (const item of w.store.list(projectId, { kind: "mergeConflict" })) {
       if (item.source === branchId && (item.state === "open" || item.state === "changesRequested")) w.store.setState(item.id, "superseded", by);
     }
   });
-  return Effect.ignore(task.pipe(Effect.catchDefect(() => Effect.void)));
+  return Effect.andThen(safe(stamp), safe(supersede));
 }
 
 /** `history.merge` observed (a dry run wrote nothing and is not). */

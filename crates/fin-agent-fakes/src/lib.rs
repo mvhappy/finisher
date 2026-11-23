@@ -102,16 +102,25 @@
 //!    tool (the answer's text content is the `{behavior, ...}` JSON). Then `onAllow` or
 //!    `onDeny` (an `error` answer is a deny): a list of lines, or `{writeFile?, spawn?,
 //!    emit}` (so a `spawn` runs only when allowed). Unanswered after `cancelAfterMs`, the
-//!    request is withdrawn with `control_cancel_request` and neither branch runs.
+//!    request is withdrawn with `control_cancel_request` and neither branch runs. Whether the
+//!    call is prompted at all is decided as 2.1.321 decides it (`claude/runner/auto.rs`, plan
+//!    2026-11-18-sub-project-7e-auto-modes §2.2): a settings `deny` rule refuses it, an `ask`
+//!    rule prompts, then in `default` mode reads inside the cwd run unprompted and the rest
+//!    prompts; in `auto` mode the read-only allowlist and in-cwd edits run unprompted and every
+//!    other call needs the step's `classifier` (`allow | block | ask | unavailable`), with
+//!    `reasonType`, `reason`, `slowMs`, `hookAnswersFirst` and `commitBeforeResultAck` beside it.
+//!    The script's `autoMode` (`available`, `unavailable`, `{circuitBreakAfterTurn}`) sets what
+//!    the init reports; `bashSandbox` (`works`, `missingDeps`) what `sandbox status` reports.
 //!    `toolUseId` names the call (default `toolu_fake_<n>`). `bash: true` plays the CLI's `Bash`
 //!    tool as 2.1.321 does: an `assistant` `tool_use` before the prompt (whose fields are the
 //!    CLI's Bash request's); once answered, an allowed `input.command` runs with `/bin/sh -c`
 //!    and the call's `tool_result` is written (an error one when denied), recorded under
-//!    `spawned`. `input.run_in_background: true` is refused before any prompt under
+//!    `spawned`; an interrupt while it runs kills the shell alone (what it started in the
+//!    background keeps running) and the call's result is the interrupt's `user-rejected` one. `input.run_in_background: true` is refused before any prompt under
 //!    `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`; without it the process is not waited for.
-//!    `mcp: true` plays a tool of an SDK MCP server (`tool` = `mcp__<server>__<tool>`, e.g.
-//!    Finisher's brokered `mcp__finisher__shell`, plan 7D Task 13): announced like `bash`, refused
-//!    before any prompt when no connected server listed it; once allowed, an `mcp_message`
+//!    `mcp: true` plays a tool of an SDK MCP server (`tool` = `mcp__<server>__<tool>`; 7D Task
+//!    20 removed Finisher's brokered shell, so no Finisher tool is served this way today):
+//!    announced like `bash`, refused before any prompt when no connected server listed it; once allowed, an `mcp_message`
 //!    `tools/call {name, arguments: input, _meta: {"claudecode/toolUseId"}}` to that server, and
 //!    the call's `tool_result` is the answer's `content` (`is_error` from `isError` or a JSON-RPC
 //!    error), recorded under `mcpCalls`. An interrupt while it waits ends the turn and sends

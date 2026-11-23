@@ -195,6 +195,8 @@ pub fn read_words(file: &str) -> Result<Vec<Word>, CoreError> {
 
 fn plan_import(b: &mut Builder<'_>, a: &ImportArgs, suffix: &str) -> Result<Value, CoreError> {
     let (_, words_file) = one_of("caption.import", ("words", &a.words), ("srt", &a.srt))?;
+    // Confined under an agent credential before it is read, whoever built the step (14c).
+    crate::agent_paths::check(words_file, b.project.as_deref())?;
     let track = b.id(&a.track);
     let rate = addr::rate_of(&b.work, &track);
     addr::track(&b.work, &track)?;
@@ -255,7 +257,7 @@ pub fn plan(b: &mut Builder<'_>, cmd: &CaptionCmd, suffix: &str) -> Result<Value
             Ok(json!({ "item": a.item, "text": a.text, "words": caption_words(b, &a.item) }))
         }
         CaptionCmd::Split(a) => {
-            let id = format!("$cap{suffix}");
+            let id = super::builder::suffixed("$cap", suffix);
             b.push(Op::CaptionSplit(CaptionSplit {
                 item: a.item.clone(),
                 word: a.word,

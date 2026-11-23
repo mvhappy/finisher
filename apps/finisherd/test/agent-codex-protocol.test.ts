@@ -14,6 +14,7 @@ import { describe, expect, it } from "vitest";
 import {
   CLIENT_REQUEST_METHODS,
   CLIENT_REQUESTS,
+  PROBE_REQUEST_METHODS,
   SERVER_NOTIFICATIONS,
   SERVER_REQUESTS,
   ReasoningEffort,
@@ -23,6 +24,7 @@ import {
 import {
   ALLOWED_METHODS,
   type CodexRpc,
+  PROBE_METHODS,
   codexRpc,
   decodeIncoming,
   decodeNotification,
@@ -32,6 +34,7 @@ import {
   type ServerReply,
   type ServerRequest,
 } from "../src/agent/codex/rpc.ts";
+import { codexInstanceNotices, codexSandboxNotices } from "../src/agent/codex/notices.ts";
 
 const REPO = fileURLToPath(new URL("../../../", import.meta.url));
 const FIXTURES = fileURLToPath(new URL("./fixtures/codex/", import.meta.url));
@@ -77,7 +80,7 @@ interface Harness {
   readonly stdin: PassThrough;
 }
 
-function harness(): Harness {
+function harness(opts: { readonly probe?: true } = {}): Harness {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   let text = "";
@@ -96,7 +99,7 @@ function harness(): Harness {
     return sent();
   };
   return {
-    rpc: codexRpc({ stdin, stdout }),
+    rpc: codexRpc({ stdin, stdout }, opts),
     sent,
     sentAtLeast,
     feed: (c) => stdout.write(c),
@@ -170,7 +173,8 @@ describe("decoding", () => {
   });
 
   it("unknown_notification_is_unknown", () => {
-    for (const method of ["thread/realtime/started", "item/autoApprovalReview/started", "brand/new/thing"]) {
+    // Task 9S decodes the guardian's reviews (`item/autoApprovalReview/*`): no longer an example here.
+    for (const method of ["thread/realtime/started", "mcpServer/startupStatus/updated", "brand/new/thing"]) {
       expect(decodeNotification(method, { anything: [1, 2] })).toEqual({ method: "unknown", name: method, params: { anything: [1, 2] } });
     }
     expect(decodeServerRequest(3, "currentTime/read", {})).toEqual({ id: 3, method: "unknown", name: "currentTime/read", params: {} });
@@ -461,8 +465,37 @@ describe("client", () => {
     expect(h.sent()).toEqual([]);
   });
 
+  it("probe_command_exec_only_on_probe", async () => {
+    // Task 9S item 4: the probe's host instance alone may send `command/exec` (the sandbox proof).
+    expect([...PROBE_METHODS]).toEqual(["command/exec"]);
+    expect([...PROBE_REQUEST_METHODS]).toEqual(["command/exec"]);
+    for (const m of PROBE_METHODS) expect(ALLOWED_METHODS.has(m as never), m).toBe(false);
+    const params = { command: ["/bin/true"], cwd: "/w", sandboxPolicy: { type: "readOnly", networkAccess: false } };
+    // A session instance refuses it before anything is written.
+    const session = harness();
+    const e = await failure(session.rpc.request("command/exec" as never, params as never));
+    expect(e.details).toEqual({ method: "command/exec", reason: "methodNotAllowed" });
+    expect(session.sent()).toEqual([]);
+    // The probe's sends it, and decodes its answer.
+    const probe = harness({ probe: true });
+    const got = run(probe.rpc.request("command/exec" as never, params as never));
+    const [msg] = await probe.sentAtLeast(1);
+    expect(msg).toMatchObject({ method: "command/exec", params });
+    probe.line({ id: msg!.id, result: { exitCode: 0, stdout: "x", stderr: "" } });
+    expect(await got).toEqual({ exitCode: 0, stdout: "x", stderr: "" });
+    // AM-12: the probe's widening is `command/exec` alone, never its write, terminate or resize,
+    // the guardian overrides, the unsandboxed shell command or a Windows sandbox setup.
+    for (const m of ["command/exec/write", "command/exec/terminate", "command/exec/resize", "thread/approveGuardianDeniedAction", "thread/shellCommand", "windowsSandbox/setupStart", "windowsSandbox/readiness"]) {
+      expect(CLIENT_REQUEST_METHODS as readonly string[], m).toContain(m);
+      expect((await failure(probe.rpc.request(m as never, {} as never))).details, m).toEqual({ method: m, reason: "methodNotAllowed" });
+    }
+    expect(probe.sent().length).toBe(1);
+  });
+
   it("no_other_method_literal_in_the_adapter", () => {
     const dir = join(REPO, "apps/finisherd/src/agent/codex");
+    // The probe's methods may be named only by the probe and the client (Task 9S item 4).
+    const PROBE_FILES = new Set(["probe.ts", "probe-proof.ts", "rpc.ts"]);
     const refused = new Set<string>(CLIENT_REQUEST_METHODS.filter((m) => !ALLOWED_METHODS.has(m)));
     const hits: string[] = [];
     const files = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((d) => d.isFile() && /\.ts$/.test(d.name));
@@ -474,7 +507,10 @@ describe("client", () => {
       const text = readFileSync(path, "utf8")
         .replace(/\/\*[\s\S]*?\*\//g, "")
         .replace(/^\s*\/\/.*$/gm, "");
-      for (const m of text.matchAll(/(["'`])([A-Za-z][A-Za-z0-9_]*(?:\/[A-Za-z0-9_]+)+)\1/g)) if (refused.has(m[2]!)) hits.push(`${path}: ${m[2]}`);
+      const probeFile = PROBE_FILES.has(d.name);
+      for (const m of text.matchAll(/(["'`])([A-Za-z][A-Za-z0-9_]*(?:\/[A-Za-z0-9_]+)+)\1/g)) {
+        if (refused.has(m[2]!) && !(probeFile && (PROBE_METHODS as ReadonlySet<string>).has(m[2]!))) hits.push(`${path}: ${m[2]}`);
+      }
     }
     expect(hits).toEqual([]);
   });
@@ -748,5 +784,68 @@ describe("generated", () => {
     const r = spawnSync(process.execPath, [join(REPO, "scripts/check-codex-protocol.mjs"), "--root", REPO], { encoding: "utf8" });
     expect(`${r.stdout}${r.stderr}`.trim()).toBe("");
     expect(r.status).toBe(0);
+  });
+});
+
+describe("Task 9S notifications (§3.2)", () => {
+  const TURN = "01a1d879-9522-7233-8cfb-c561a1b84de1";
+  const review = { status: "denied", riskLevel: "high", userAuthorization: "low", rationale: "writes outside the workspace" };
+  const action = { type: "command", command: "rm -rf /tmp/x", cwd: "/w", source: "shell" };
+  const SAMPLES: Record<string, unknown> = {
+    "item/autoApprovalReview/started": { threadId: T, turnId: TURN, reviewId: "r1", targetItemId: "call_1", startedAtMs: 1, action, review: { status: "inProgress" } },
+    "item/autoApprovalReview/completed": { threadId: T, turnId: TURN, reviewId: "r1", targetItemId: "call_1", startedAtMs: 1, completedAtMs: 2, decisionSource: "agent", action, review },
+    "autoApprovalReview/strictReviewRequired": { threadId: T, turnId: TURN, startedAtMs: 1 },
+    guardianWarning: { threadId: T, message: "the guardian is unavailable" },
+    "windowsSandbox/setupCompleted": { mode: "unelevated", success: false, error: "setup failed" },
+    "windows/worldWritableWarning": { samplePaths: ["C:\\tmp"], extraCount: 2, failedScan: false },
+    "command/exec/outputDelta": { processId: "p1", stream: "stdout", deltaBase64: "eA==", capReached: false },
+  };
+
+  it("new_notifications_decode", () => {
+    for (const [method, params] of Object.entries(SAMPLES)) {
+      expect(Object.hasOwn(SERVER_NOTIFICATIONS, method), method).toBe(true);
+      const n = decodeNotification(method, params);
+      expect(isFin(n), method).toBe(false);
+      expect((n as ServerNotification).method, method).toBe(method);
+    }
+    // An unstable guardian shape the pin does not describe decodes as a member it does not know
+    // (an action kind) or, a needed field missing, as an `undecoded` unknown notification (Task
+    // 10: `UNSTABLE_NOTIFICATIONS`, never drift): the mapper's notice either way.
+    const odd = decodeNotification("item/autoApprovalReview/completed", { ...(SAMPLES["item/autoApprovalReview/completed"] as object), action: { type: "teleport" } });
+    expect(isFin(odd)).toBe(false);
+    expect(unknownsIn(odd)).toEqual(["$.params.action=teleport"]);
+    const { review: _, ...noReview } = SAMPLES["item/autoApprovalReview/completed"] as Record<string, unknown>;
+    expect(decodeNotification("item/autoApprovalReview/completed", noReview)).toEqual({ method: "unknown", name: "item/autoApprovalReview/completed", params: noReview, undecoded: true });
+  });
+
+  it("windows_sandbox_notices_surfaced", () => {
+    // Q-W: Codex's own Windows sandbox notices become `notice {codexWindowsSandbox}`, details
+    // capped; nothing else is stored or acted on. Other notifications are not this module's.
+    const setup = decodeNotification("windowsSandbox/setupCompleted", SAMPLES["windowsSandbox/setupCompleted"]) as ServerNotification;
+    expect(codexSandboxNotices(setup)).toEqual([{ type: "notice", name: "codexWindowsSandbox", details: { event: "setupCompleted", mode: "unelevated", success: false, error: "setup failed" } }]);
+    const warn = decodeNotification("windows/worldWritableWarning", { samplePaths: Array.from({ length: 40 }, (_, i) => `C:\\w\\${"x".repeat(600)}${i}`), extraCount: 3, failedScan: true }) as ServerNotification;
+    const [n] = codexSandboxNotices(warn);
+    expect(n).toMatchObject({ type: "notice", name: "codexWindowsSandbox", details: { event: "worldWritableWarning", extraCount: 3, failedScan: true } });
+    const d = (n as { details: { samplePaths: string[] } }).details;
+    expect(d.samplePaths.length).toBe(10);
+    expect(d.samplePaths.every((p) => p.length <= 512)).toBe(true);
+    const long = decodeNotification("windowsSandbox/setupCompleted", { mode: "elevated", success: false, error: "e".repeat(5000) }) as ServerNotification;
+    expect(((codexSandboxNotices(long)[0] as { details: { error: string } }).details.error).length).toBe(1024);
+    expect(codexSandboxNotices(decodeNotification("guardianWarning", SAMPLES.guardianWarning) as ServerNotification)).toEqual([]);
+    // AM-8's fallback and the mode are on the record once per instance (AM-1).
+    expect(codexInstanceNotices({ mode: "manual", codexSandbox: "unavailable" })).toEqual([
+      { type: "notice", name: "permissionMode", details: { harness: "codex", mode: "manual" } },
+      { type: "notice", name: "codexSandbox", details: { harness: "codex", status: "unavailable" } },
+    ]);
+    expect(codexInstanceNotices({ mode: "auto", codexSandbox: "ok" })).toEqual([{ type: "notice", name: "permissionMode", details: { harness: "codex", mode: "auto" } }]);
+    expect(codexInstanceNotices({ mode: "auto", codexSandbox: "notProbed" })).toEqual([{ type: "notice", name: "permissionMode", details: { harness: "codex", mode: "auto" } }]);
+  });
+
+  it("windows_sandbox_requests_never_sent", () => {
+    // Q-W: Finisher offers no Windows sandbox setup flow.
+    for (const m of ["windowsSandbox/setupStart", "windowsSandbox/readiness"]) {
+      expect(ALLOWED_METHODS.has(m as never), m).toBe(false);
+      expect((PROBE_METHODS as ReadonlySet<string>).has(m), m).toBe(false);
+    }
   });
 });

@@ -31,9 +31,16 @@ export function userHooks({ project, probe }) {
   return hooks;
 }
 
-/** One `fin item trim` per turn, then the end of the turn. */
-export function script(turns) {
-  return [{ name: "hooks", turns: Array.from({ length: turns }, () => [{ spawn: [FIN, "item", "trim", "c1", "--end", "-0.5s"] }, { emit: [{ type: "turnCompleted", stopReason: "endTurn" }] }]) }];
+/**
+ * The child each turn runs: `fin item trim <clip> --end -0.5s`, through `node` so that it reads the
+ * clip's id from `clipFile` when it runs (ids carry the device tag, minted after the server read
+ * this script at boot). Its stdout, stderr and exit code are `fin`'s.
+ */
+export const TRIM = 'const [fin, file] = process.argv.slice(1); const clip = require("node:fs").readFileSync(file, "utf8").trim(); process.exitCode = require("node:child_process").spawnSync(fin, ["item", "trim", clip, "--end", "-0.5s"], { stdio: "inherit" }).status ?? 1;';
+
+/** One `fin item trim` of the clip `clipFile` names per turn, then the end of the turn. */
+export function script(turns, clipFile) {
+  return [{ name: "hooks", turns: Array.from({ length: turns }, () => [{ spawn: [process.execPath, "-e", TRIM, FIN, clipFile] }, { emit: [{ type: "turnCompleted", stopReason: "endTurn" }] }]) }];
 }
 
 /** The `child` results of a session's nodes, oldest first, with `fin`'s error code (if any) parsed out. */
@@ -82,9 +89,9 @@ export async function hookStats(server) {
   return (await consoleRpc(server, "server.status", {}, { confirm: false })).hooks;
 }
 
-/** The session branch's state: the revision and clip c1 as `snapshot.get` shows them. */
-export async function branchState(ws, projectId, branch) {
+/** The session branch's state: the revision and the clip `clip` as `snapshot.get` shows them. */
+export async function branchState(ws, projectId, branch, clip) {
   const snap = await ws.call("snapshot.get", { projectId, branch });
   const items = snap.project.timelines.flatMap((t) => t.tracks.flatMap((tr) => tr.items));
-  return JSON.stringify({ rev: snap.rev ?? snap.project.rev, clip: items.find((i) => i.id === "c1") });
+  return JSON.stringify({ rev: snap.rev ?? snap.project.rev, clip: items.find((i) => i.id === clip) });
 }

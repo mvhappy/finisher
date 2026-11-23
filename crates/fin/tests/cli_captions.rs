@@ -4,6 +4,7 @@
 //! a block that does not fit refused (`CAPTION_OVERFLOW`) once its font is cached.
 
 mod support;
+mod tagged;
 
 use std::path::Path;
 
@@ -11,6 +12,7 @@ use serde_json::{Value, json};
 use support::fontserver::{self, CatalogFile, FontServer};
 use support::settings::snapshot;
 use support::{Run, fin, offline, ok};
+use tagged::Tag;
 
 fn run_in(dir: &Path, args: &[&str]) -> Run {
     let file = dir.join("snapshot.json");
@@ -237,11 +239,12 @@ fn caption_edits_dry_run() {
 }
 
 /// A test-hooks server whose catalog has `Test Sans` (TestSans bytes) as entry `sans`, a
-/// project `film` with a caption track t3, and style st1 in Test Sans 400 (`extra` sets).
+/// project `film` with a caption track t3, and style st1 in Test Sans 400 (`extra` sets), and
+/// the project's device tag (`t3_<tag>`, `st1_<tag>`).
 fn caption_project(
     test: &str,
     fonts: &FontServer,
-) -> Option<(fontserver::Fonts, std::path::PathBuf)> {
+) -> Option<(fontserver::Fonts, std::path::PathBuf, Tag)> {
     let bytes = fin_testfonts::test_sans();
     let url = fonts.serve("sans.ttf", &bytes);
     let catalog = fontserver::catalog_json(
@@ -263,7 +266,8 @@ fn caption_project(
         &["project", "create", "film", "--name", "Film"],
     ));
     let dir = root.join("film");
-    ok(fin(sd, &dir, &["track", "add", "--kind", "caption"]));
+    let track = ok(fin(sd, &dir, &["track", "add", "--kind", "caption"]));
+    let t = Tag::of(&track["bindings"]["$track"]);
     ok(fin(
         sd,
         &dir,
@@ -278,26 +282,27 @@ fn caption_project(
             "text.weight=400",
         ],
     ));
-    Some((f, dir))
+    Some((f, dir, t))
 }
 
 #[test]
 fn caption_import_pins_fonts_once() {
     let fonts = FontServer::start();
-    let Some((f, dir)) = caption_project("caption_import_pins_fonts_once", &fonts) else {
+    let Some((f, dir, t)) = caption_project("caption_import_pins_fonts_once", &fonts) else {
         return;
     };
     let sd = &f.server.sd;
+    let (t3, st1) = (t.id("t3"), t.id("st1"));
     words_file(&dir);
     let first = ok(fin(
         sd,
         &dir,
         &[
-            "caption", "import", "--track", "t3", "--words", "w.json", "--style", "st1",
+            "caption", "import", "--track", &t3, "--words", "w.json", "--style", &st1,
         ],
     ));
-    assert_eq!(first["bindings"]["$cap1"], "cap1");
-    assert_eq!(first["bindings"]["$cap2"], "cap2");
+    assert_eq!(first["bindings"]["$cap1"], t.id("cap1"));
+    assert_eq!(first["bindings"]["$cap2"], t.id("cap2"));
     let planned = first["resolved"]["fonts"]["planned"].as_array().unwrap();
     assert_eq!(planned.len(), 1, "{planned:?}");
     assert_eq!(planned[0]["op"], "font.pin");
@@ -315,7 +320,7 @@ fn caption_import_pins_fonts_once() {
         sd,
         &dir,
         &[
-            "caption", "import", "--track", "t3", "--words", "w.json", "--style", "st1", "--at",
+            "caption", "import", "--track", &t3, "--words", "w.json", "--style", &st1, "--at",
             "20s",
         ],
     ));
@@ -324,25 +329,26 @@ fn caption_import_pins_fonts_once() {
     assert_eq!(pins["pins"][0]["key"], "Test Sans|400|normal");
     assert_eq!(
         pins["pins"][0]["captions"],
-        json!(["cap1", "cap2", "cap3", "cap4"])
+        t.json(
+            json!(["cap1", "cap2", "cap3", "cap4"]),
+            &["cap1", "cap2", "cap3", "cap4"]
+        )
     );
 }
 
 #[test]
 fn caption_import_overflow_refused_online() {
     let fonts = FontServer::start();
-    let Some((f, dir)) = caption_project("caption_import_overflow_refused_online", &fonts) else {
+    let Some((f, dir, t)) = caption_project("caption_import_overflow_refused_online", &fonts)
+    else {
         return;
     };
     let sd = &f.server.sd;
+    let (t3, st1) = (t.id("t3"), t.id("st1"));
     // Cached first, so the commit measures.
     ok(fin(sd, &dir, &["fonts", "fetch", "sans"]));
-    ok(fin(
-        sd,
-        &dir,
-        &["style", "set", "st1", "text.size", "600px"],
-    ));
-    ok(fin(sd, &dir, &["style", "set", "st1", "maxLines", "1"]));
+    ok(fin(sd, &dir, &["style", "set", &st1, "text.size", "600px"]));
+    ok(fin(sd, &dir, &["style", "set", &st1, "maxLines", "1"]));
     let words = json!([{ "text": "Unbreakablewordthatcannotfit", "start": 0, "end": 2 }]);
     std::fs::write(dir.join("long.json"), words.to_string()).unwrap();
     let r = fin(
@@ -352,11 +358,11 @@ fn caption_import_overflow_refused_online() {
             "caption",
             "import",
             "--track",
-            "t3",
+            &t3,
             "--words",
             "long.json",
             "--style",
-            "st1",
+            &st1,
         ],
     );
     support::assert_error(&r, 3, "CAPTION_OVERFLOW");
@@ -364,9 +370,9 @@ fn caption_import_overflow_refused_online() {
     ok(fin(
         sd,
         &dir,
-        &["style", "set", "st1", "text.size", "--reset"],
+        &["style", "set", &st1, "text.size", "--reset"],
     ));
-    ok(fin(sd, &dir, &["style", "set", "st1", "maxChars", "40"]));
+    ok(fin(sd, &dir, &["style", "set", &st1, "maxChars", "40"]));
     let words = json!([{ "text": "Short", "start": 0, "end": 2 }]);
     std::fs::write(dir.join("short.json"), words.to_string()).unwrap();
     ok(fin(
@@ -376,13 +382,49 @@ fn caption_import_overflow_refused_online() {
             "caption",
             "import",
             "--track",
-            "t3",
+            &t3,
             "--words",
             "short.json",
             "--style",
-            "st1",
+            &st1,
         ],
     ));
+}
+
+/// A batch line the server refuses at commit (`CAPTION_OVERFLOW`, after the font pin planned
+/// ahead of the batch's ops) names its line.
+#[test]
+fn batch_caption_overflow_names_line() {
+    use std::io::Write as _;
+    let fonts = FontServer::start();
+    let Some((f, dir, t)) = caption_project("batch_caption_overflow_names_line", &fonts) else {
+        return;
+    };
+    let sd = &f.server.sd;
+    let (t3, st1) = (t.id("t3"), t.id("st1"));
+    ok(fin(sd, &dir, &["fonts", "fetch", "sans"]));
+    ok(fin(sd, &dir, &["style", "set", &st1, "text.size", "600px"]));
+    ok(fin(sd, &dir, &["style", "set", &st1, "maxLines", "1"]));
+    let words = json!([{ "text": "Unbreakablewordthatcannotfit", "start": 0, "end": 2 }]);
+    std::fs::write(dir.join("long.json"), words.to_string()).unwrap();
+    let lines = [
+        json!({ "cmd": "marker.add", "args": { "at": "1s", "label": "m" } }),
+        json!({ "cmd": "caption.import",
+                "args": { "track": t3, "words": "long.json", "style": st1 } }),
+    ];
+    let input: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    let mut cmd = support::fin_cmd(sd, &dir, &["batch"]);
+    cmd.stdin(std::process::Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let r = support::finish(&["batch"], child.wait_with_output().unwrap());
+    support::assert_error(&r, 3, "CAPTION_OVERFLOW");
+    assert_eq!(r.json["error"]["details"]["line"], 2, "{}", r.stdout);
 }
 
 #[test]

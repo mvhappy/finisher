@@ -1,0 +1,135 @@
+{
+  "v": 1,
+  "id": "reframe-9x16",
+  "title": "Vertical version",
+  "kind": "structure",
+  "catches": "Creating a timeline in another format without disturbing the original.",
+  "brief": "Make a vertical 9:16 (1080x1920) version of this edit as a new timeline. Leave the original timeline as it is.",
+  "fixtures": [],
+  "setup": [
+    [
+      "--generate",
+      "mp4:20",
+      "media/harbour.mp4"
+    ],
+    [
+      "asset",
+      "add",
+      "media/harbour.mp4"
+    ],
+    [
+      "timeline",
+      "set",
+      "tl1",
+      "resolution",
+      "1920x1080"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t1",
+      "--at",
+      "0",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "2s",
+      "--dur",
+      "2.5s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t1",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "8s",
+      "--dur",
+      "3s"
+    ],
+    [
+      "clip",
+      "insert",
+      "--track",
+      "t1",
+      "--at",
+      "end",
+      "--asset",
+      "a1_<tag>",
+      "--in",
+      "14s",
+      "--dur",
+      "1.7s"
+    ]
+  ],
+  "mode": "draft",
+  "role": "editor",
+  "budget": {
+    "wallMs": 600000,
+    "modelCallsPerRun": 40
+  },
+  "approvals": "deny",
+  "checks": [
+    {
+      "id": "vertical",
+      "required": true,
+      "pred": {
+        "type": "timelineFormat",
+        "timeline": "@added",
+        "width": 1080,
+        "height": 1920
+      }
+    },
+    {
+      "id": "same-length",
+      "required": true,
+      "pred": {
+        "type": "duration",
+        "timeline": "@added",
+        "targetUs": 7200000,
+        "tolUs": 33334
+      }
+    },
+    {
+      "id": "original-untouched",
+      "required": true,
+      "pred": {
+        "type": "unchangedExcept",
+        "kinds": [
+          "timelineAdded"
+        ]
+      }
+    }
+  ],
+  "oracle": [
+    [
+      "timeline",
+      "add",
+      "--name",
+      "Vertical"
+    ],
+    [
+      "track",
+      "add",
+      "--kind",
+      "video",
+      "--timeline",
+      "tl2_<tag>"
+    ],
+    [
+      "item",
+      "insert",
+      "--track",
+      "t3_<tag>",
+      "--at",
+      "0",
+      "--nested",
+      "tl1"
+    ]
+  ]
+}

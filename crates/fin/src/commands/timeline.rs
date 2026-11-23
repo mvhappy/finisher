@@ -91,7 +91,7 @@ pub fn plan(b: &mut Builder<'_>, cmd: &TimelineCmd, suffix: &str) -> Result<Valu
                     height: 1920,
                 },
             };
-            let id = format!("$timeline{suffix}");
+            let id = super::builder::suffixed("$timeline", suffix);
             b.push(Op::TimelineAdd(TimelineAdd {
                 id,
                 name: a.name.clone(),

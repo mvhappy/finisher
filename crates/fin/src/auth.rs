@@ -1,7 +1,7 @@
 //! `fin`'s half of the handshake (spec §4.2; plan 5A Decisions 6, 7, 10 and 11).
 //!
 //! ```text
-//! server.hello {clientNonce, env?, endpoint, credential}
+//! server.hello {clientNonce, env?, endpoint, credential, protocol: {min: 2, max: 2}}
 //!   → {envId, endpoint, serverNonce, proof}     fin checks envId, endpoint and the proof
 //! auth.prove {mac} → {principal}
 //! ```
@@ -403,6 +403,7 @@ pub fn handshake(conn: &mut Client, cred: &Credential, expect: &Expect) -> Resul
         "clientNonce": B64.encode(cn),
         "endpoint": expect.endpoint,
         "credential": cred.reference(),
+        "protocol": { "min": endpoint::PROTOCOL_VERSION, "max": endpoint::PROTOCOL_VERSION },
     });
     if let Some(env) = &expect.env_id {
         hello["env"] = json!(env);
@@ -447,6 +448,11 @@ pub fn handshake(conn: &mut Client, cred: &Credential, expect: &Expect) -> Resul
     let proved = conn
         .call("auth.prove", json!({ "mac": B64.encode(mac) }))
         .map_err(Failure::Other)?;
+    // Believed only now that the server proved itself.
+    let capabilities = (answer.get("capabilities").and_then(Value::as_array))
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string))
+        .map_or_else(Vec::new, Iterator::collect);
+    conn.set_capabilities(capabilities);
     Ok(proved.get("principal").cloned().unwrap_or(Value::Null))
 }
 

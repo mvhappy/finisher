@@ -25,7 +25,7 @@ fn payload(op: &Op) -> Result<&AssetAdd, CoreError> {
     }
 }
 
-fn kind_name(kind: AssetKind) -> &'static str {
+pub(crate) fn kind_name(kind: AssetKind) -> &'static str {
     match kind {
         AssetKind::Media => "media",
         AssetKind::Image => "image",
@@ -44,7 +44,7 @@ fn shape(a: &AssetAdd, why: impl Into<String>, fix: &str) -> CoreError {
 }
 
 /// The fields `a` carries, by name.
-fn present(a: &AssetAdd) -> Vec<&'static str> {
+pub(crate) fn present(a: &AssetAdd) -> Vec<&'static str> {
     [
         ("duration", a.duration.is_some()),
         ("video", a.video.is_some()),
@@ -59,10 +59,9 @@ fn present(a: &AssetAdd) -> Vec<&'static str> {
     .collect()
 }
 
-/// Checks the op against `project`; on success the op can be applied.
-pub(crate) fn validate(project: &Project, op: &Op, bindings: &Bindings) -> Result<(), CoreError> {
-    let a = payload(op)?;
-    let (needs, allows): (&[&str], &[&str]) = match a.kind {
+/// The probe fields a kind needs and the ones it allows, by name (in [`present`]'s order).
+pub(crate) fn kind_fields(kind: AssetKind) -> (&'static [&'static str], &'static [&'static str]) {
+    match kind {
         AssetKind::Media => (&["duration"], &["duration", "video", "audio"]),
         AssetKind::Image | AssetKind::Svg => (&["image"], &["image"]),
         AssetKind::LottieTemplate => (&["duration", "lottie"], &["duration", "lottie"]),
@@ -70,7 +69,30 @@ pub(crate) fn validate(project: &Project, op: &Op, bindings: &Bindings) -> Resul
         AssetKind::Lut => (&["lut"], &["lut"]),
         // A matte's audio is ignored at probe (plan 6D Decision 22): it carries none.
         AssetKind::Matte => (&["duration", "video"], &["duration", "video"]),
-    };
+    }
+}
+
+/// Checks the op against `project`; on success the op can be applied.
+pub(crate) fn validate(project: &Project, op: &Op, bindings: &Bindings) -> Result<(), CoreError> {
+    let a = payload(op)?;
+    check_probe(a)?;
+    if let Some(bin) = &a.bin {
+        let bin = bindings.resolve(bin)?;
+        if !project.bins.contains_key(&bin) {
+            return Err(not_found("bin", &bin));
+        }
+    }
+    if bindings.policy() {
+        check_streams(a)?;
+    }
+    bindings.check_new(project, &a.id, IdKind::Asset)
+}
+
+/// The value shapes of what probing found (the module docs), shared with `asset.update`: the
+/// kind's fields, a positive duration, a font's digest and faces, a LUT's edge, an image's
+/// size.
+pub(crate) fn check_probe(a: &AssetAdd) -> Result<(), CoreError> {
+    let (needs, allows) = kind_fields(a.kind);
     let kind = kind_name(a.kind);
     let has = present(a);
     if let Some(field) = has.iter().find(|f| !allows.contains(f)) {
@@ -128,20 +150,19 @@ pub(crate) fn validate(project: &Project, op: &Op, bindings: &Bindings) -> Resul
             ));
         }
     }
-    if let Some(bin) = &a.bin {
-        let bin = bindings.resolve(bin)?;
-        if !project.bins.contains_key(&bin) {
-            return Err(not_found("bin", &bin));
-        }
-    }
-    if bindings.policy() && a.kind == AssetKind::Media && a.video.is_none() && a.audio.is_none() {
+    Ok(())
+}
+
+/// Policy: a media asset has a video or an audio stream.
+pub(crate) fn check_streams(a: &AssetAdd) -> Result<(), CoreError> {
+    if a.kind == AssetKind::Media && a.video.is_none() && a.audio.is_none() {
         return Err(shape(
             a,
             "a media asset has a video or an audio stream",
             "probe the file again",
         ));
     }
-    bindings.check_new(project, &a.id, IdKind::Asset)
+    Ok(())
 }
 
 pub(crate) fn apply(

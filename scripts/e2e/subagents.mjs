@@ -83,12 +83,12 @@ export async function run() {
     const person = (args, cwd = project) => finOk(sd, cwd, args);
     const projectId = person(["project", "create", project, "--name", "Film"], tmp).project.projectId;
     await writeFixture(join(project, "clip.mp4"));
-    person(["asset", "add", "clip.mp4"]);
-    for (const at of ["0", "end"]) person(["clip", "insert", "--no-audio", "--track", "t1", "--at", at, "--asset", "a1", "--dur", "4s"]);
+    const asset = person(["asset", "add", "clip.mp4"]).bindings.$asset;
+    const clips = ["0", "end"].map((at) => person(["clip", "insert", "--no-audio", "--track", "t1", "--at", at, "--asset", asset, "--dur", "4s"]).bindings.$clip);
     ws = await connectWs(server);
     const content = async (branch) => JSON.stringify((await ws.call("snapshot.get", { projectId, branch })).project);
     const mainBefore = await content("main");
-    models = await startModelServer({ model: MODEL, respond: scripted });
+    models = await startModelServer({ model: MODEL, respond: scripted(clips) });
     await consoleRpc(server, "agent.local.set", { endpoint: models.baseUrl });
 
     const start = (prompt, extra = []) => {

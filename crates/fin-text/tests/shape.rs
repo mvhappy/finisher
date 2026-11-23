@@ -239,7 +239,13 @@ fn shape_boxes_equal_measure_boxes() {
         // Every glyph names a face the request lists, at the request's size, left to right,
         // on its line's baseline (combining marks: wherever the shaper moves them).
         for w in &s.words {
-            let line = &l.lines[w.word_box.line as usize];
+            // A word after `max_lines + 1` lines is not laid out: one past the last line, no
+            // glyphs (#225).
+            let Some(line) = l.lines.get(w.word_box.line as usize) else {
+                assert_eq!(w.word_box.line as usize, l.lines.len(), "{id}");
+                assert!(w.glyphs.is_empty(), "{id}: {w:?}");
+                continue;
+            };
             for g in &w.glyphs {
                 assert!(
                     r.faces

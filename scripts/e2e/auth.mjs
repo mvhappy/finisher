@@ -25,6 +25,7 @@ import { createServer } from "node:net";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeFixture } from "./fixture.mjs";
+import { addedIds } from "./ids.mjs";
 import { keyer } from "./diagnostics-lib.mjs";
 import {
   FIN,
@@ -107,8 +108,9 @@ export async function run() {
     const created = local(["project", "create", project, "--name", "Auth"], tmp);
     const projectId = created.project.projectId;
     await writeFixture(join(project, "clip.mp4"));
-    local(["asset", "add", "clip.mp4"]);
-    local(["clip", "insert", "--no-audio", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "2s"]);
+    // Ids carry the device tag (spec 4 §4.9.1): the asset's id is read from its add.
+    const [asset] = addedIds(local(["asset", "add", "clip.mp4"]), "asset");
+    local(["clip", "insert", "--no-audio", "--track", "t1", "--at", "0", "--asset", asset, "--dur", "2s"]);
     local(["marker", "add", "--at", "1s", "--label", "auth"]);
     const undone = local(["undo"]);
     const who = local(["whoami"]);
@@ -127,9 +129,13 @@ export async function run() {
     assertEqual([noTty.status, noTty.code], [7, "CONSOLE_NEEDS_TTY"], "a purge without a terminal");
     assertEqual((await storedEntries(server)).length > 0, true, "the journal holds entries before the purge");
     // Entries up to now (the install key stays: step 5 reads the journal by it; `all` ends the scenario).
-    const purged = await consoleRpc(server, "diagnostics.purge", { selector: { before: Date.now() + 1 } });
+    const purgeBefore = Date.now() + 1;
+    const purged = await consoleRpc(server, "diagnostics.purge", { selector: { before: purgeBefore } });
     log(`console purge with a challenge code: ${JSON.stringify(purged)}`);
-    assertEqual((await storedEntries(server)).length, 0, "the journal after the purge");
+    // A purge `before` selects by entry time (#358): what was written later stays, named here.
+    const kept = (await storedEntries(server)).map((e) => ({ kind: e.kind, source: e.source, ts: e.ts, about: e.payload?.key ?? e.payload?.command ?? e.payload?.kind }));
+    log(`kept after the purge: ${JSON.stringify(kept)}`);
+    assertEqual(kept.filter((e) => e.ts < purgeBefore), [], `the journal before ${purgeBefore} after the purge`);
     const denials = JSON.parse(consoleCli(sd, ["audit", "--json", "--kind", "auth.denied"]).stdout).entries;
     assertEqual(
       denials.filter((e) => e.code === "HUMAN_ONLY" && e.principalKind === "local").length >= 3,
@@ -394,8 +400,25 @@ export async function run() {
     const hits = secretHits(sources, needles);
     assertEqual(hits, [], "secrets found in logs, the journal or the audit export");
     log(`leak grep: ${needles.size} needles over ${sources.length} sources, no hit`);
+    // Read back on a connection proved before the purge, so no timing of a call made after it
+    // (whose window could roll before the export's flush) is in what is read (#358 review).
+    const lastReader = await proveConnection(server, "console");
+    sockets.push(lastReader);
+    // A job still in flight (the media capability probe, slow under load) records its end after
+    // the purge, which covers only what was recorded before it (#358): wait the jobs out first.
+    const busy = async () => (await socketCall(server, "jobs.list", { state: ["queued", "running"] })).jobs;
+    const waited = (await busy()).map((j) => j.kind);
+    for (const end = Date.now() + 60_000; (await busy()).length > 0; await sleep(50)) {
+      if (Date.now() > end) throw new Error(`jobs still in flight before purge --all: ${JSON.stringify((await busy()).map((j) => j.kind))}`);
+    }
+    if (waited.length > 0) log(`waited for ${JSON.stringify(waited)} before purge --all`);
+    const purgedAt = Date.now();
     const all = await consoleRpc(server, "diagnostics.purge", { selector: "all" });
-    assertEqual((await storedEntries(server)).length, 0, `the journal after purge --all (${JSON.stringify(all)})`);
+    // What is left, named (#358): its kind, source, time and what it is about.
+    const read = await lastReader.call("diagnostics.export", { filter: {}, content: true });
+    assertEqual(read._tag, "Success", `the export after purge --all: ${JSON.stringify(read)}`);
+    const left = read.value.lines.map((e) => ({ kind: e.kind, source: e.source, ts: e.ts, about: e.payload?.key ?? e.payload?.command ?? e.payload?.kind }));
+    assertEqual(left.length, 0, `the journal after purge --all at ${purgedAt} (${JSON.stringify(all)}): ${JSON.stringify(left)}`);
     log(`PASS in ${((Date.now() - started) / 1000).toFixed(1)}s`);
   } finally {
     for (const s of sockets) s.close();
