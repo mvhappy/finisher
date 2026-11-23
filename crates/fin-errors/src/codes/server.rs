@@ -54,5 +54,9 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "SETTINGS_INVALID", Unavailable),
     Entry::open(F, "SETTINGS_WRITE_FAILED", Unavailable),
     Entry::open(F, "TOO_MANY_WATCHES", Unavailable),
+    // A watcher fell too far behind its stream and was dropped. Not the agent's alone:
+    // `agent.watch`, `jobs.watch`, the hubs and the project events all raise it, each with its
+    // own details, so Task 4 gives it one shared details type for every stream.
+    Entry::open(F, "WATCH_LAGGING", Unavailable),
     Entry::open(F, "CLOCK_SUSPECT", Unavailable),
 ];

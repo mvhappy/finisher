@@ -3113,7 +3113,7 @@
         "additionalProperties": true,
         "type": "object"
       },
-      "feature": "agent"
+      "feature": "server"
     },
     {
       "class": "unavailable",

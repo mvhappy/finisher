@@ -8,7 +8,6 @@ const F: &str = "agent";
 
 pub const CODES: &[Entry] = &[
     Entry::open(F, "APPROVAL_PENDING", Pending),
-    Entry::open(F, "WATCH_LAGGING", Unavailable),
     // Agent sessions (7A-2 Task 6b): a session's token, money or wall-clock budget is used up
     // (`details.kind`, `used`, `limit`); a person raises it (`finisherd agent approve`).
     Entry::open(F, "BUDGET_EXCEEDED", Denied),
