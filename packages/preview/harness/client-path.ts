@@ -336,12 +336,31 @@ async function closeStep(): Promise<CloseReport> {
   return { errors: errorsNow(), skipped };
 }
 
-export const clientPath: ClientPath = {
+/**
+ * `fns` with each rejection an `Error`: a coded error (`FinErrorLike`) is a plain object, which
+ * `page.evaluate` reports as "Object"; its code, message and details are what the spec should show.
+ */
+function readable<T extends object>(fns: T): T {
+  const out: Record<string, unknown> = {};
+  for (const [name, fn] of Object.entries(fns) as Array<[string, (...a: unknown[]) => Promise<unknown>]>) {
+    out[name] = async (...args: unknown[]) => {
+      try {
+        return await fn(...args);
+      } catch (e) {
+        if (e instanceof Error) throw e;
+        throw new Error(`${name}: ${describe(e)} ${JSON.stringify((e as { details?: unknown } | null)?.details ?? {})}`);
+      }
+    };
+  }
+  return out as T;
+}
+
+export const clientPath: ClientPath = readable({
   connect: connectStep,
   open: openStep,
   subscribe: subscribeStep,
   commit: commitStep,
-  follow: (rev, o) => seen(rev, o?.patches !== false),
+  follow: (rev: number, o?: { patches?: boolean }) => seen(rev, o?.patches !== false),
   state: stateStep,
   frames: framesStep,
   epoch: async () => need(need(run, "connection").session, "session").epoch,
@@ -362,6 +381,6 @@ export const clientPath: ClientPath = {
     held = undefined;
     h?.release();
   },
-  resnapshot: (epoch) => waitFor(`a snapshot after epoch ${epoch}`, () => events.find((e) => e.type === "snapshot" && e.epoch > epoch)),
+  resnapshot: (epoch: number) => waitFor(`a snapshot after epoch ${epoch}`, () => events.find((e) => e.type === "snapshot" && e.epoch > epoch)),
   close: closeStep,
-};
+} satisfies ClientPath);
