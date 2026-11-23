@@ -284,16 +284,39 @@ fn a_twin_found_in_one_project_stops_the_others_and_a_rebuild() {
             .code,
         "SERVER_ID_SHARED"
     );
-    // The other project, open all along under the same id.
+    // Another open under this server data renews its id before the other project, open all
+    // along under the old id, looked: it still refuses (the marker is kept).
+    let q = Store::create_with(
+        &e.data("a"),
+        &e.root.join("Third"),
+        "Third",
+        fin_core::Rational::from_int(30),
+        None,
+        e.opts(),
+    )
+    .unwrap();
+    assert_ne!(q.server_id(), p.server_id());
     assert!(held_epoch(&p).is_some());
+    // An unexported write of the other project is not exported once the marker is seen.
+    let before = segments(&other).len();
     assert_eq!(
         try_commit(&mut p, "o2", vec![asset("/m/o2.mov")])
             .unwrap_err()
             .code,
         "SERVER_ID_SHARED"
     );
+    e.advance(5);
     e.poll(&mut p);
     assert_eq!(held_epoch(&p), None, "{:?}", p.lease_state());
+    assert_eq!(
+        segments(&other).len(),
+        before,
+        "nothing exported after detection"
+    );
+    assert_eq!(
+        fin_core::CoreError::from(p.set_collect(fin_store::CollectPolicy::Never).unwrap_err()).code,
+        "SERVER_ID_SHARED"
+    );
     // A rebuild replaces the database that recorded it: still refused.
     a.rebuild().unwrap();
     e.advance(30);

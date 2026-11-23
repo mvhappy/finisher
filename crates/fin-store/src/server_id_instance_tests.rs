@@ -213,15 +213,23 @@ fn a_shared_id_is_renewed_once_at_the_next_open() {
     assert_ne!(next.id, first.id);
     assert_eq!(next.renewed_reason, Some("sharedId"));
     assert!(next.renewed.unwrap().contains("another live server"));
-    assert!(!data.join(SHARED_FILE).exists(), "the marker is removed");
+    // The marker is kept for stores still open under the old id (#429 re-check).
+    assert!(marked_shared(&data, &first.id));
+    assert!(!marked_shared(&data, &next.id));
     let again = server_identity(&data).unwrap();
-    assert_eq!((again.id, again.renewed), (next.id, None));
+    assert_eq!((again.id.as_str(), again.renewed), (next.id.as_str(), None));
+    // A second twin of the new id is listed beside the first.
+    mark_shared(&data).unwrap();
+    assert!(marked_shared(&data, &first.id) && marked_shared(&data, &next.id));
+    assert_eq!(
+        server_identity(&data).unwrap().renewed_reason,
+        Some("sharedId")
+    );
 }
 
-/// A crash after the new id was written but before the marker went: the marker names an
-/// id that is no longer this server's, so it is dropped without a second renewal.
+/// A marker naming only an older id (the id was renewed since) renews nothing.
 #[test]
-fn a_marker_for_an_older_id_is_dropped_without_renewing() {
+fn a_marker_for_an_older_id_renews_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("data");
     server_identity(&data).unwrap();
@@ -230,7 +238,6 @@ fn a_marker_for_an_older_id_is_dropped_without_renewing() {
     fs::write(data.join(SERVER_ID_FILE), format!("{newer}\n")).unwrap();
     let i = server_identity(&data).unwrap();
     assert_eq!((i.id.as_str(), i.renewed), (newer, None));
-    assert!(!data.join(SHARED_FILE).exists());
     // Marking a server data without an id marks nothing.
     let fresh = tmp.path().join("fresh");
     mark_shared(&fresh).unwrap();
