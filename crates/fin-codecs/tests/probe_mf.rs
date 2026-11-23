@@ -31,6 +31,17 @@ fn skip(what: &str) {
     eprintln!("notice: {what}; skipped");
 }
 
+/// A listed hardware H.264 encoder MFT that does not open (AMD's on a hybrid host outside an
+/// interactive session, #493): the probe leaves it out, as designed, and the test accepts that
+/// with a notice; `FIN_REQUIRE_HW_ENCODER=1` (a reference host) makes it a failure.
+fn hw_encoder_did_not_open(what: &str) {
+    assert!(
+        std::env::var("FIN_REQUIRE_HW_ENCODER").as_deref() != Ok("1"),
+        "FIN_REQUIRE_HW_ENCODER=1 but {what}"
+    );
+    eprintln!("notice: {what}; accepted (FIN_REQUIRE_HW_ENCODER=1 fails instead)");
+}
+
 fn row(r: &probe::Report, codec: VideoCodec, depth: u8) -> &CodecCaps {
     (r.codecs.iter())
         .find(|c| c.codec == codec && c.bit_depth == Some(depth))
@@ -92,14 +103,29 @@ fn report_matches_this_machine() {
     let _h = hooks();
     let r = capabilities();
     print(&r);
-    assert!(r.excluded.is_empty(), "{:?}", r.excluded);
+    // The one exclusion a host may have: a hardware H.264 encoder MFT that does not open (#493).
+    let (unopened, excluded): (Vec<_>, Vec<_>) = r.excluded.iter().partition(|e| {
+        e.backend == "mf-hw" && e.codec == H264 && e.reason == ExclusionReason::OpenFailed
+    });
+    assert!(excluded.is_empty(), "{excluded:?}");
+    if !unopened.is_empty() {
+        hw_encoder_did_not_open(
+            "the hardware H.264 encoder MFT did not open; the probe left it out",
+        );
+    }
     assert!(r.dropped.is_empty(), "{:?}", r.dropped);
     assert!(!r.provisional);
     // H.264 decodes on Microsoft's MFT, on the GPU (DXVA), before anything else.
     let h264 = row(&r, H264, 8);
     assert_eq!(names(h264, Direction::Decode)[0], "mf-ms", "{h264:?}");
     assert_eq!(h264.decode, CapLevel::Hw);
-    assert_eq!(h264.encode, CapLevel::Hw);
+    // Encoded on the GPU, unless its MFT did not open: then Microsoft's, in software.
+    let want = if unopened.is_empty() {
+        CapLevel::Hw
+    } else {
+        CapLevel::Sw
+    };
+    assert_eq!(h264.encode, want, "{h264:?}");
     assert!(h264.guidance.is_empty(), "{h264:?}");
     // HEVC with the HEVC Video Extensions (hardware through DXVA), else their guidance.
     for depth in [8, 10] {
@@ -137,6 +163,9 @@ fn report_matches_this_machine() {
     // The adapter's hardware encoder MFT passed its clip; its adapter is in the report.
     let hw = (r.encoders.iter()).find(|e| e.backend == "mf-hw" && e.codec == H264);
     let Some(hw) = hw else {
+        if !unopened.is_empty() {
+            return; // left out above, and said so
+        }
         return skip("no hardware H.264 encoder MFT on this adapter");
     };
     assert!(hw.hw && hw.session_limit.is_some_and(|n| n >= 1), "{hw:?}");

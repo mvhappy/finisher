@@ -60,6 +60,15 @@ pub(crate) fn unavailable(codec: &str, gap: Option<Gap>, more: Value) -> CoreErr
 }
 
 /// `DECODE_FAILED {backend, frame, hresult}` (the `HRESULT` as a number, never its text).
+/// `MEDIA_CORRUPT {backend, reason: bitstream, frame}`: a sample [`Framing::well_formed`] refuses.
+pub(crate) fn corrupt_sample(backend: &str, frame: u64) -> CoreError {
+    CoreError::new(
+        "MEDIA_CORRUPT",
+        format!("packet {frame} is malformed: its NAL lengths run past it or it holds no NAL"),
+    )
+    .with_details(json!({ "backend": backend, "reason": "bitstream", "frame": frame }))
+}
+
 pub(crate) fn decode_failed(backend: &str, hr: i32, frame: u64) -> CoreError {
     CoreError::new(
         "DECODE_FAILED",
@@ -176,8 +185,8 @@ impl Framing {
     }
 
     /// The bytes to send for one packet: Annex B (parameter sets first on a keyframe) for a
-    /// length-prefixed track, the packet itself otherwise. `None` when a NAL length runs past
-    /// the packet (a corrupt sample).
+    /// length-prefixed track, the packet itself otherwise. `None` for a corrupt sample
+    /// ([`Framing::well_formed`]).
     pub(crate) fn packet(&self, data: &[u8], key: bool) -> Option<Vec<u8>> {
         if self.nal_len == 0 {
             return Some(data.to_vec());
@@ -186,16 +195,33 @@ impl Framing {
         if key {
             out.extend_from_slice(&self.sets);
         }
+        for nal in self.nals(data)? {
+            out.extend_from_slice(&START);
+            out.extend_from_slice(nal);
+        }
+        Some(out)
+    }
+
+    /// Whether a sample is one Media Foundation can be given: on a length-prefixed track, NAL
+    /// lengths that end inside it and at least one NAL with bytes. A sample of zero-length NALs
+    /// gives no picture and no error from the MFT, so it is refused here as corrupt (#493), as
+    /// VideoToolbox refuses one.
+    pub(crate) fn well_formed(&self, data: &[u8]) -> bool {
+        self.nal_len == 0 || self.nals(data).is_some()
+    }
+
+    /// The NALs of a length-prefixed sample; `None` when a length runs past it or none has bytes.
+    fn nals<'d>(&self, data: &'d [u8]) -> Option<Vec<&'d [u8]>> {
+        let mut nals = Vec::new();
         let mut at = 0usize;
         while at < data.len() {
             let head = data.get(at..at.checked_add(self.nal_len)?)?;
             let len = head.iter().fold(0usize, |n, &b| (n << 8) | b as usize);
             let nal = data.get(at + self.nal_len..(at + self.nal_len).checked_add(len)?)?;
-            out.extend_from_slice(&START);
-            out.extend_from_slice(nal);
+            nals.push(nal);
             at += self.nal_len + len;
         }
-        Some(out)
+        nals.iter().any(|n| !n.is_empty()).then_some(nals)
     }
 
     /// Whether a packet starts a run a decoder can begin at: an IDR (H.264), an IRAP (HEVC), a
@@ -347,6 +373,11 @@ mod tests {
         );
         // A NAL length past the packet is refused, not read past.
         assert_eq!(f.packet(&[0, 0, 0, 9, 0x41], false), None);
+        assert!(!f.well_formed(&[0, 0, 0, 9, 0x41]));
+        // A sample of zero-length NALs (the fixtures' stub) holds nothing to decode (#493).
+        assert!(!f.well_formed(&[0u8; 64]));
+        assert_eq!(f.packet(&[0u8; 64], true), None);
+        assert!(f.well_formed(&idr));
         assert!(f.is_key(&idr));
         assert!(!f.is_key(&[0, 0, 0, 1, 0x41]));
     }

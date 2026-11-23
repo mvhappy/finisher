@@ -192,13 +192,12 @@ fn media_probe_reports_the_decoder_and_commits_nothing() {
             "{doc}"
         );
         assert!(doc["firstFrame"]["width"].is_number(), "{doc}");
-    } else if cfg!(target_os = "macos") {
-        // VideoToolbox reads the stub's one-sample H.264 (6B-1 Task 8) and refuses its record.
+    } else if cfg!(any(target_os = "macos", windows)) {
+        // The OS decoder reads the stub's one-sample H.264 and refuses it: VideoToolbox its
+        // record (6B-1 Task 8), Media Foundation its sample of zero-length NALs (#493).
         assert_eq!(doc["failure"]["code"], "MEDIA_CORRUPT", "{doc}");
-        assert_eq!(
-            doc["failure"]["details"]["backend"], "videotoolbox",
-            "{doc}"
-        );
+        let backend = if cfg!(windows) { "mf-ms" } else { "videotoolbox" };
+        assert_eq!(doc["failure"]["details"]["backend"], backend, "{doc}");
     } else {
         // No H.264 decoder here (Linux: the codec plugin only, 6B-2 OD1): an answer, not an error.
         assert_eq!(doc["failure"]["code"], "CODEC_UNAVAILABLE", "{doc}");
@@ -430,7 +429,7 @@ fn media_proxy_waits_past_the_call_timeout() {
     let code = r.json["error"]["code"].as_str().unwrap_or("");
     assert_ne!(code, "SERVER_TIMEOUT", "{}", r.stdout);
     // The server's own answer: a proxy, none to plan (Linux), or the stub refused by the OS
-    // decoder that reads it (VideoToolbox: `MEDIA_CORRUPT`, 6B-1 Task 8).
+    // decoder that reads it (VideoToolbox and Media Foundation: `MEDIA_CORRUPT`, 6B-1 Task 8, #493).
     assert!(
         r.code == 0 || code == "CODEC_UNAVAILABLE" || code == "MEDIA_CORRUPT",
         "{}",
