@@ -9,7 +9,7 @@ use serde_json::json;
 use crate::apply::{ApplyMode, apply_tx_mode};
 use crate::error::CoreError;
 use crate::ids::{IdAlloc, IdKind, suffix};
-use crate::model::Project;
+use crate::model::{Project, SCHEMA_VERSION};
 use crate::ops::Op;
 use crate::tx::{Applied, Tx};
 
@@ -83,11 +83,19 @@ impl IdAlloc for BoundIds<'_> {
 /// `TIME_OVERFLOW`, and 4C's `NOT_ADJACENT`, `OVERWRITE_SPLITS_ITEM`, `SLIDE_BLOCKED`,
 /// `MOVE_INTO_ITSELF`, `TRANSITION_INVALID`), or
 /// `BINDINGS_MISMATCH` when the recorded bindings are not the ones the intent allocates.
+///
+/// An intent of a model newer than this code is never damage: it is `NEWER_FORMAT`
+/// ([`crate::upgrade::newer_format`], `class: "breaking"`: the intent carries no floor, and this
+/// strict path reads nothing it does not know).
 pub fn apply_committed(
     project: &Project,
     intent: &Tx,
     bindings: &BTreeMap<String, String>,
 ) -> Result<Applied, CoreError> {
+    if intent.schema_version > SCHEMA_VERSION {
+        let v = intent.schema_version;
+        return Err(crate::upgrade::newer_format("record", v, v, SCHEMA_VERSION));
+    }
     let failed = |cause: CoreError| {
         CoreError::new(
             "REPLAY_FAILED",

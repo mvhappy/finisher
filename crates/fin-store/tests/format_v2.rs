@@ -438,6 +438,7 @@ fn snapshot_reader_version_is_its_own() {
         seq: 3,
         tx_hash: format!("blake3:{}", "ab".repeat(32)),
         model_schema_version: 1,
+        min_model_schema_version: None,
         writer_id: "01JBZ8K3X4Y5Z6A7B8C9D0E1F3".into(),
         epoch: 1,
         genesis_hash: format!("blake3:{}", "0".repeat(64)),

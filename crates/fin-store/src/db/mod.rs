@@ -231,7 +231,18 @@ pub(crate) fn insert_snapshot(
     rev: u64,
     project: &Project,
 ) -> Result<(), StoreError> {
-    let json = serde_json::to_string(project)?;
+    // The floor rides in the row's JSON when it is below the version (arch D39); otherwise the
+    // project's own bytes, unchanged.
+    let json = match fin_core::upgrade::floor_for(project.schema_version) {
+        None => serde_json::to_string(project)?,
+        Some(floor) => {
+            let mut v = serde_json::to_value(project)?;
+            if let serde_json::Value::Object(map) = &mut v {
+                map.insert(fin_core::upgrade::SNAPSHOT_FLOOR_KEY.into(), floor.into());
+            }
+            serde_json::to_string(&v)?
+        }
+    };
     conn.execute(
         "INSERT INTO snapshots (branch, seq, json) VALUES (?1, ?2, ?3)",
         params![branch, to_i64(rev)?, json],

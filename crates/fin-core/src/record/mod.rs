@@ -158,6 +158,11 @@ pub struct Record {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub placements: Vec<crate::rebase::placement::Placement>,
     pub schema_version: u32,
+    /// The oldest model schema that reads this record (arch D39): absent while it equals
+    /// `schema_version`, so every record written up to the first additive step keeps its bytes
+    /// ([`crate::upgrade::floor_for`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_schema_version: Option<u32>,
     pub parent_hash: Option<String>,
     pub author: String,
     pub committed_at: i64,
@@ -204,6 +209,7 @@ impl Record {
             undrops: None,
             placements: Vec::new(),
             schema_version,
+            min_schema_version: crate::upgrade::floor_for(schema_version),
             parent_hash,
             author,
             committed_at,

@@ -595,6 +595,35 @@ fn a_record_with_a_newer_schema_is_newer_format_and_stops_there() {
     assert_eq!(b.read_only(), Some(ReadOnlyReason::NewerFormat));
 }
 
+/// Arch D39 (plan arch-schema9 Task 2): a record one version up whose floor is above this
+/// reader is "update needed", never damage: the branch stops before it `NEWER_FORMAT`, no
+/// error is reported, and nothing is set aside.
+#[test]
+fn a_newer_record_with_a_floor_above_the_reader_stops_the_branch_and_quarantines_nothing() {
+    let e = env();
+    let mut a = create(&e);
+    let mut b = server(&e, &a, "b");
+    commit(&mut a, "t1", vec![asset("/m/a.mov")]);
+    export(&mut a);
+    let prev = segments(&e.dir)[0].1.hash.clone();
+    let tip = rows(&a)[0].3.clone();
+    let rec = format!(
+        r#"{{"txId":"future","seq":2,"kind":"edit","schemaVersion":{},"minSchemaVersion":{},"parentHash":"{tip}","novel":[1]}}"#,
+        SCHEMA_VERSION + 1,
+        SCHEMA_VERSION + 1
+    );
+    plant(&e.dir, &header(&a, 0, 2, 2, Some(prev)), &[rec.as_bytes()]);
+    for _ in 0..2 {
+        let r = b.import().unwrap();
+        assert!(r.newer, "{r:?}");
+        assert_eq!(r.error, None, "skew is not damage");
+        assert_eq!(r.quarantined, 0);
+    }
+    assert!(quarantine(&b).is_empty());
+    assert_eq!(b.head(MAIN), 1);
+    assert_eq!(b.read_only(), Some(ReadOnlyReason::NewerFormat));
+}
+
 #[test]
 fn placeholder_hydrates_then_applies() {
     let e = env();

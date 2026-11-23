@@ -313,6 +313,7 @@ fn snapshot_new(
         seq,
         tx_hash,
         model_schema_version: project.schema_version,
+        min_model_schema_version: fin_core::upgrade::floor_for(project.schema_version),
         writer_id: ctx.writer_id.clone(),
         epoch: lease_epoch,
         genesis_hash: ctx.genesis.clone(),
@@ -342,9 +343,7 @@ pub(super) fn snapshot_matches(
     snap: &snapfile::Snapshot,
 ) -> Result<Result<(), String>, StoreError> {
     let ours = view::state_at(store, branch, snap.header.seq)?;
-    let theirs = serde_json::from_slice(&snap.body)
-        .ok()
-        .and_then(|v| fin_core::upcast_snapshot(v).ok());
+    let theirs = snapfile::body_value(snap).and_then(|v| fin_core::upcast_snapshot(v).ok());
     let at = crate::db::hash_at(&store.conn, branch, snap.header.seq)?;
     if theirs.as_ref() != Some(&ours) || at.as_deref() != Some(snap.header.tx_hash.as_str()) {
         return Ok(Err(format!(

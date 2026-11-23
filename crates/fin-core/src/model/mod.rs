@@ -43,6 +43,10 @@ pub use timeline::{
 /// (plan 7G Task 9, Decision 11).
 pub const SCHEMA_VERSION: u32 = 8;
 
+/// The oldest model schema that reads every value this code writes (arch D39): one above the
+/// last breaking step of the upgrade tables.
+pub use crate::upgrade::MIN_READER_SCHEMA;
+
 /// The resolution of a new project's timeline, and of a pre-4C project's (owner decision,
 /// plan 4C Decision 9): vertical 1080×1920.
 pub const DEFAULT_RESOLUTION: Resolution = Resolution {

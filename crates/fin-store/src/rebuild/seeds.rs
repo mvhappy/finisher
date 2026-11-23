@@ -55,9 +55,11 @@ pub(super) fn read(project_dir: &Path, project_id: &str, genesis_hash: &str) -> 
             {
                 continue;
             }
-            let Ok(value) = serde_json::from_slice(&snap.body) else {
+            let Some(value) = snapfile::body_value(&snap) else {
                 continue;
             };
+            // A newer snapshot (`NEWER_FORMAT`) is derived data: passed over like a damaged one,
+            // and the records replay instead (arch D39).
             let Ok(project) = fin_core::upcast_snapshot(value) else {
                 continue;
             };

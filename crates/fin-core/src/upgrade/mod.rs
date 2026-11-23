@@ -17,14 +17,16 @@
 //! [`record_v6`], frozen identities: each new field is absent at its default. Version 8 (the
 //! `asset.update` op; plan 7G Task 9) has [`snapshot_v7`] and [`record_v7`], frozen identities:
 //! a new op kind, and no model field. Adding version
-//! `n + 1` means bumping `SCHEMA_VERSION` and appending a `Step { from: n, .. }` to each
-//! table, with a golden test (frozen old shape in, expected new shape out).
+//! `n + 1` means bumping `SCHEMA_VERSION` and appending a `Step { from: n, class, .. }` to each
+//! table in [`steps`], with a golden test (frozen old shape in, expected new shape out). The
+//! class (arch D39) says whether older readers keep reading; [`steps`] holds the rule.
 //!
 //! Stored diffs (`txs.diff`) are not versioned themselves: [`upcast_diff`] reads their shape
 //! (plan 4C Decision 5, [`diff_v1`]).
 
 pub mod client_ops;
 mod diff_v1;
+mod floor;
 mod record_v1;
 mod record_v2;
 mod record_v3;
@@ -39,89 +41,18 @@ mod snapshot_v4;
 mod snapshot_v5;
 mod snapshot_v6;
 mod snapshot_v7;
+mod steps;
 
 use serde_json::{Value, json};
+
+pub use floor::{RECORD_FLOOR_KEY, SNAPSHOT_FLOOR_KEY, floor_for, newer_format};
+pub(crate) use steps::{CLIENT_TX_IDENTITY_FROM, RECORD_STEPS, SNAPSHOT_STEPS, Step};
+pub use steps::{MIN_READER_SCHEMA, StepClass, step_class};
 
 use crate::error::CoreError;
 use crate::model::{Project, SCHEMA_VERSION};
 use crate::record::{Record, RecordKind, decode_record, invalid_format};
 use crate::tx::Diff;
-
-/// Converts a value at schema version `from` to `from + 1`. The runner stamps the new version.
-pub(crate) struct Step {
-    pub(crate) from: u32,
-    pub(crate) run: fn(Value) -> Result<Value, CoreError>,
-}
-
-const RECORD_STEPS: &[Step] = &[
-    Step {
-        from: 1,
-        run: record_v1::run,
-    },
-    Step {
-        from: 2,
-        run: record_v2::run,
-    },
-    Step {
-        from: 3,
-        run: record_v3::run,
-    },
-    Step {
-        from: 4,
-        run: record_v4::run,
-    },
-    Step {
-        from: 5,
-        run: record_v5::run,
-    },
-    Step {
-        from: 6,
-        run: record_v6::run,
-    },
-    Step {
-        from: 7,
-        run: record_v7::run,
-    },
-];
-const SNAPSHOT_STEPS: &[Step] = &[
-    Step {
-        from: 1,
-        run: snapshot_v1::run,
-    },
-    Step {
-        from: 2,
-        run: snapshot_v2::run,
-    },
-    Step {
-        from: 3,
-        run: snapshot_v3::run,
-    },
-    Step {
-        from: 4,
-        run: snapshot_v4::run,
-    },
-    Step {
-        from: 5,
-        run: snapshot_v5::run,
-    },
-    Step {
-        from: 6,
-        run: snapshot_v6::run,
-    },
-    Step {
-        from: 7,
-        run: snapshot_v7::run,
-    },
-];
-
-/// The schema versions `n` whose step to `n + 1` is an identity for a *client* transaction:
-/// every client tx valid at `n` is valid, with the same meaning, at `n + 1` (CORE-3). 1 → 2 is
-/// not (`ops::normalize` upgrades it); 2 → 3 is, for clients (a client's keyframe ops keep
-/// their time form, spec §5.12), though the stored record step is not; 3 → 4 through 7 → 8 are
-/// identities for records and snapshots too (the module docs). A bump adds its `from` here, or
-/// leaves it out when the step changes what a client tx means (then such a tx is
-/// `SCHEMA_VERSION`, as is any version above the current one).
-const CLIENT_TX_IDENTITY_FROM: &[u32] = &[2, 3, 4, 5, 6, 7];
 
 /// Whether a client tx at `version` is accepted as one at `SCHEMA_VERSION`: it is older and
 /// every step from it up is declared an identity ([`CLIENT_TX_IDENTITY_FROM`]). A plugin's ops
@@ -132,10 +63,11 @@ pub fn client_tx_upgrades(version: u32) -> bool {
 }
 
 /// A record value of any known schema version, upgraded to `SCHEMA_VERSION`. Upgrading also
-/// stamps `intent.schemaVersion`, which follows the record's. Above `SCHEMA_VERSION`, or an
-/// unknown string `kind`, is `NEWER_FORMAT`; an older version with no step is `SCHEMA_VERSION`;
-/// a value that is not a record, or whose kind fields do not match its kind
-/// ([`Record::link`]), is `INVALID_FORMAT`.
+/// stamps `intent.schemaVersion`, which follows the record's. Above `SCHEMA_VERSION` is
+/// `NEWER_FORMAT` naming both versions and the class ([`newer_format`]); an unknown string
+/// `kind` is `NEWER_FORMAT` `class: "breaking"` (a record kind is structure of the log); an
+/// older version with no step is `SCHEMA_VERSION`; a value that is not a record, or whose kind
+/// fields do not match its kind ([`Record::link`]), is `INVALID_FORMAT`.
 pub fn upcast_record(v: Value) -> Result<Record, CoreError> {
     let v = upcast(v, RECORD_STEPS, SCHEMA_VERSION, "record")?;
     // An unknown kind was written by a newer Finisher; a non-string kind is damage.
@@ -146,7 +78,9 @@ pub fn upcast_record(v: Value) -> Result<Record, CoreError> {
             "NEWER_FORMAT",
             format!("record kind {name:?} is not known to this Finisher"),
         )
-        .with_details(json!({ "kind": "record", "recordKind": name }))
+        .with_details(json!({
+            "kind": "record", "recordKind": name, "class": "breaking", "supported": SCHEMA_VERSION
+        }))
         .with_fix("update Finisher to open this project"));
     }
     let record = decode_record(v)?;
@@ -201,12 +135,13 @@ pub(crate) fn upcast(
 ) -> Result<Value, CoreError> {
     let mut version = schema_version(&v, what)?;
     if version > target {
-        return Err(CoreError::new(
-            "NEWER_FORMAT",
-            format!("the {what} has schema version {version}; this Finisher reads up to {target}"),
-        )
-        .with_details(json!({ "kind": what, "schemaVersion": version, "supported": target }))
-        .with_fix("update Finisher to open this project"));
+        let key = if what == "snapshot" {
+            SNAPSHOT_FLOOR_KEY
+        } else {
+            RECORD_FLOOR_KEY
+        };
+        let floor = floor::read_floor(&v, key, version);
+        return Err(newer_format(what, version, floor, target));
     }
     while version < target {
         let Some(step) = steps.iter().find(|s| s.from == version) else {
@@ -280,10 +215,12 @@ mod tests {
     const STEPS: &[Step] = &[
         Step {
             from: 1,
+            class: StepClass::Breaking,
             run: v1_to_v2,
         },
         Step {
             from: 0,
+            class: StepClass::Breaking,
             run: v0_to_v1,
         },
     ];
