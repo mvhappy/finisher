@@ -315,3 +315,33 @@ export function psnrRgb(x, y) {
   }
   return sum === 0 ? Infinity : 10 * Math.log10((255 * 255 * n) / sum);
 }
+
+/** Job states after which a job does nothing more (`@finisher/contracts` `TERMINAL_JOB_STATES`). */
+const ENDED = ["succeeded", "failed", "cancelled", "interrupted"];
+
+/**
+ * Step 5's wait on a hardware encoder's export quality check (6E Task 31, #286): `{quality}` once
+ * the caps answer's `row` carries its `exportQuality`; `{error}` once the check's `job` (`fin job
+ * show`) ended without a verdict for the row (a failed, cancelled or interrupted job, or one whose
+ * check judged nothing: an open, encode, hang or decode error, `isVerdict` in finisherd); else
+ * `undefined` (still running, or a verdict the server has yet to record).
+ */
+export function qualityOutcome(row, job) {
+  if (row?.exportQuality !== undefined) return { quality: row.exportQuality };
+  if (job === undefined || !ENDED.includes(job.state)) return undefined;
+  const name = `${row.backend}'s ${row.codec} export quality check`;
+  if (job.state !== "succeeded") return { error: `${name} ended ${job.state}: ${JSON.stringify(job.error ?? null)}` };
+  const check = (job.result?.checks ?? []).find((c) => c.backend === row.backend && c.codec === row.codec);
+  if (check !== undefined && (check.pass || (check.failure !== "encode" && check.failure !== "decode"))) return undefined;
+  return { error: `${name} judged nothing: ${JSON.stringify(check ?? null)}` };
+}
+
+/**
+ * Step 5's own wait, `elapsedMs` into its scenario: up to 30 s before the scenario's deadline
+ * (`E2E_DEADLINE_MS`, 180 s by default; `scripts/e2e.mjs`), so the step's message prints before
+ * the watchdog kills the run; 0 (one poll) once that is past.
+ */
+export function qualityWaitMs(env = process.env, elapsedMs = 0) {
+  const deadline = Number(env.E2E_DEADLINE_MS ?? 180_000);
+  return Math.max(0, deadline - 30_000 - elapsedMs);
+}
