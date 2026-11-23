@@ -410,7 +410,9 @@ fn rename_relative(h: &File, dir: HANDLE, name: &[u16], replace: bool) -> io::Re
             Ok(())
         } else {
             // SAFETY: a plain conversion of a status code.
-            Err(io::Error::from_raw_os_error(unsafe { RtlNtStatusToDosError(status) } as i32))
+            Err(io::Error::from_raw_os_error(
+                unsafe { RtlNtStatusToDosError(status) } as i32,
+            ))
         };
     }
     // SAFETY: a valid handle and a buffer of `bytes` bytes holding a FILE_RENAME_INFO.

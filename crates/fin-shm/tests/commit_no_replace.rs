@@ -288,7 +288,11 @@ fn the_link_fallback_links_a_copy_never_the_jobs_file() {
     hooks::on_copy_chunk(|_| {});
     // Windows: a public-mode commit always copies, so the file takes the destination folder's
     // inherited ACL (`commit_output_with`; #489).
-    assert_eq!(flag.get(), cfg!(windows), "a replacing rename does not copy");
+    assert_eq!(
+        flag.get(),
+        cfg!(windows),
+        "a replacing rename does not copy"
+    );
 }
 
 /// A file system with neither a no-replace rename nor hard links (some SMB and FAT volumes):

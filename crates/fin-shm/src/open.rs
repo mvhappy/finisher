@@ -291,7 +291,16 @@ fn commit(from: &Path, to: &Path, cap: u64, plan: &Plan) -> Result<(), CoreError
     } else {
         Mode::Commit
     };
-    let src = open_checked(from, cap, mode)?;
+    let src = match open_checked(from, cap, mode) {
+        // A writer that shares writes but not deletes refuses `DELETE` (`busy`): an unconfined
+        // copy still reads it, as before #489, and the job's file stays for the caller's sweep.
+        Err(e)
+            if mode == Mode::CopyOut && plan.confine.is_none() && e.details["reason"] == "busy" =>
+        {
+            open_checked(from, cap, Mode::Read)?
+        }
+        r => r?,
+    };
     let (Some(_), Some(_)) = (to.parent(), to.file_name()) else {
         return Err(refusal(
             to,
