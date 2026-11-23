@@ -109,14 +109,13 @@ Decided (design review, 2026-11-23): option 1.
 
 Decided (design review, 2026-11-23): option 1.
 
-**`merge=union`.** Union keeps both sides' lines and never deletes one. It is safe only where all of these hold: one entry per line, no entry spans lines, order and duplicates do not matter or are repaired by a generator, and a gate compares the file with generated output (so a line a merge resurrects fails loudly and `pnpm regen` repairs it). That is exactly the generated mirrors and indexes of this plan:
+**`merge=union`.** Union keeps both sides' lines and never deletes one. It is safe only where all of these hold: one entry per line, no entry spans lines, order and duplicates do not matter or are repaired by a generator, and a gate compares the file with generated output (so a line a merge resurrects fails loudly and `pnpm regen` repairs it). That is the unordered generated mirrors and indexes of this plan (four files; the ordered `kinds_gen.rs` is not one of them):
 
 ```
 packages/contracts/src/generated/rpc-index.ts      merge=union
 apps/finisherd/src/generated/handlers-index.ts     merge=union
 crates/fin-core/src/events/names_rpc_gen.rs        merge=union
 crates/fin-core/src/events/names_jobs_gen.rs       merge=union
-crates/fin-media/src/jobs/kinds_gen.rs             merge=union
 ```
 
 It is NOT safe, and is not set, for:
@@ -128,7 +127,17 @@ It is NOT safe, and is not set, for:
 - `Cargo.toml` (the attribute is per file and would also union dependency tables), `Cargo.lock`, `pnpm-lock.yaml`, `.github/workflows/ci.yml`;
 - `packages/core-types/src/generated/index.ts` (multi-line declarations; Task 1 regenerates it instead).
 
-Decided (design review, 2026-11-23): union for the five files above only; every other generated file is resolved by regeneration (Task 1).
+Approved for the sibling plans, on the same conditions, and added by this plan's Task 2 (no one else edits `.gitattributes`):
+
+```
+crates/fin-core/src/events/names_cli_gen.rs        merge=union
+crates/fin-errors/tests/data/classes.txt           merge=union
+packages/contracts/registry-ledger.txt             merge=union
+```
+
+The two ledgers are append-only, one entry per line, rewritten sorted by their owner's `--write`; union cannot resurrect a line in a file no line ever leaves. That holds only while each has a history check against the merge base (the sibling plans own those checks); a ledger whose lines may change or go (the errors plan's shrinking `untyped.txt`) gets no union.
+
+Decided (design review, 2026-11-23): union for the four files above and these three only; every other generated file is resolved by regeneration (Task 1).
 
 ### Registry ownership
 
@@ -136,7 +145,7 @@ So that no two plans rewrite the same file:
 
 | Files | Owner | What the other plan does |
 |---|---|---|
-| `scripts/gen-registries.mjs`, `scripts/registries/*.mjs` (one emitter per registry), `scripts/check-registries.mjs`, `scripts/regen.mjs`, `.gitattributes` | this plan (Tasks 1, 2) | D51 and D54 each add one emitter file and one line to the emitter list; they do not edit another emitter |
+| `scripts/gen-registries.mjs`, `scripts/registries/*.mjs` (one emitter per registry), `scripts/check-registries.mjs`, `scripts/regen.mjs`, `.gitattributes` | this plan (Tasks 1, 2) | D51 and D54 each add one emitter file (discovered by directory listing) and edit none of these files; see the integration matrix below |
 | `packages/contracts/src/rpc.ts`, `scopes.ts`, `scopes-*.ts`, `*-rpcs.ts`, `diagnostics.ts` (`STREAM_RPCS`), `index.test.ts` (tag snapshot), `crates/fin-core/src/events/names_rpc.rs` | this plan (Tasks 2–4) | – |
 | `apps/finisherd/src/handlers.ts` and the `*rpc.ts` handler modules' export shape | this plan (Task 6) | – |
 | `crates/fin-media/src/jobs/mod.rs`, `crates/fin-node/src/jobhost/params.rs` (`MEDIA`), `crates/fin-workers/src/media/mod.rs` (dispatch), `crates/fin-core/src/events/names_jobs.rs`, `apps/finisherd/src/jobs/kinds/media.look.ts` (`registerMediaKinds`) | this plan (Tasks 7, 8) | – |
@@ -145,6 +154,22 @@ So that no two plans rewrite the same file:
 | `apps/finisherd/src/main.ts` | cell seams (D38/D55) | Task 8 changes one call (`registerMediaKinds`, line 203) and nothing else |
 
 If D51 or D54 has not started when Batch C opens, its registry stays as it is; this plan does not take it over (a second rewrite of the same tables costs more conflicts than it saves).
+
+Integration matrix (one owner per artefact; agreed with the coordinator, 2026-11-23):
+
+| Artefact | Owning PR | Sibling plans |
+|---|---|---|
+| `scripts/regen.mjs` (stages, exporter rows for core types, eval, the error catalogue and the command registry, the generated-set inventory, `--merge`, `--lock`) | this plan, Task 1 | add nothing; their exporter rows already exist and are skipped until their crate or script does |
+| `scripts/gen-registries.mjs`, `scripts/check-registries.mjs` (`REGISTRIES_DRIFT`) | this plan, Task 2 | add nothing |
+| `.gitattributes` (all seven approved union lines) | this plan, Task 2 | add nothing; a different line needs a change to this plan first |
+| `scripts/registries/{rpc-methods,contract-rpcs,handlers,media-kinds}.mjs` | this plan, Tasks 2, 3, 6, 7 | – |
+| `scripts/registries/error-codes.mjs` (index emitter for `codes/index_gen.rs`) | errors plan, the PR that replaces its hand-written `codes/mod.rs`, after Batch A | exactly this one file under `scripts/` |
+| `scripts/registries/fin-commands.mjs` (index emitter for `registry/index_gen.rs`, mirror emitter for `names_cli_gen.rs`) | commands plan, its Task 6, after Batch A | exactly this one file under `scripts/` |
+| `errors.json`, `generated/errors.ts`: content and the export example | errors plan | run by `regen.mjs` stage 2(c) and by `scripts/check-generated-types.mjs`' isolated `--out` run, which the errors plan extends with its own `GENERATORS` row |
+| `registry.json`, `fin-outputs.json`: content and `scripts/check-registry.mjs` | commands plan | run by `regen.mjs` stage 2(d) |
+| History checks: the class ledger (`crates/fin-errors/tests/data/classes.txt`), the name ledger (`packages/contracts/registry-ledger.txt`) | errors plan / commands plan, each under its own gate name | not part of `REGISTRIES_DRIFT`; `regen` rewrites a ledger only through its owner's `--write` |
+
+Review (Codex, 2026-11-23): finding 2 asked this plan to settle the sibling plans' own text (a hand-written-first index in the errors plan, its output split over two generators). Rejected as an edit here because those files are theirs; the matrix above is the binding rule they conform to.
 
 ---
 
@@ -155,18 +180,29 @@ If D51 or D54 has not started when Batch C opens, its registry stays as it is; t
 **Files.** New `scripts/regen.mjs`, `scripts/regen.test.mjs`; `package.json` (script `regen`); `AGENTS.md` (one rule line, owner question 2).
 
 **Open design points.**
-- *What it runs.* Decided (design review, 2026-11-23): in dependency order, each only if its inputs exist: (1) `packages/core-types/scripts/generate.mjs`, (2) `packages/eval/scripts/generate.mjs`, (3) `scripts/check-registry.mjs --write`, (4) `scripts/gen-registries.mjs --write` (from Task 2 on). The list is one array in `regen.mjs`; a later generator is one more row.
-- *Inside a merge.* Decided (design review, 2026-11-23): `pnpm regen --merge` refuses while any path outside the generated set is unmerged (`git diff --name-only --diff-filter=U`), because the generators compile the sources; otherwise it overwrites every generated file with fresh output and stages exactly those files. It never chooses a side by hand.
-- *`Cargo.lock`.* Options: (1) `--merge` takes the integration side of `Cargo.lock` and runs `cargo update --workspace --offline`, which re-resolves workspace members only and adds nothing newer than the lock already holds; then `pnpm check:crate-age` runs as for any dependency change; (2) leave the lock to hand resolution. Recommendation: 1, behind `--lock`, verified in Step 4 on a replayed merge before it becomes part of `--merge`. Decided (design review, 2026-11-23): 1, with that verification as the condition.
+- *What it runs: the one regeneration order.* Decided (design review, 2026-11-23; binding on the errors and commands plans). Each stage is written to disk before the next starts; a row is skipped when its input does not exist yet.
+  0. **Lock** (only with `--lock`): `Cargo.lock`, before any Cargo consumer.
+  1. **Source indexes** (`gen-registries.mjs --stage index --write`; file names and text only, nothing imported or compiled): `packages/contracts/src/generated/rpc-index.ts`, `apps/finisherd/src/generated/handlers-index.ts`, `crates/fin-media/src/jobs/kinds_gen.rs`, `crates/fin-core/src/events/names_jobs_gen.rs`, `crates/fin-errors/src/codes/index_gen.rs` (errors plan's emitter), `crates/fin/src/registry/index_gen.rs` (commands plan's emitter).
+  2. **Rust exporters**, in this order: (a) core types and JSON Schema, `packages/core-types/scripts/generate.mjs` (`fin-core.schema.json`, `core-types/src/generated/index.ts`, `contracts/src/generated/schemas.ts`); (b) `packages/eval/scripts/generate.mjs`; (c) the error catalogue export, `cargo run --locked -q -p fin-errors --example export_catalogue` (`packages/contracts/errors.json`, `contracts/src/generated/errors.ts`, its class ledger); (d) the `fin` command registry export, `node scripts/check-registry.mjs --write` (`packages/contracts/registry.json`, the commands plan's `fin-outputs.json` and name ledger).
+  3. **Mirrors** (`gen-registries.mjs --stage mirror --write`; may import the contracts barrel and read stage 2's JSON): `crates/fin-core/src/events/names_rpc_gen.rs` (from `FinRpcs`), `crates/fin-core/src/events/names_cli_gen.rs` (commands plan's emitter, from `registry.json`).
+  4. **Fixpoint check**: stages 1 and 3 are run again without `--write` and must produce no difference (`REGEN_NOT_A_FIXPOINT <path>` otherwise).
+  The mirrors of stage 3 are compiled into `fin-core`, which stage 2 builds. That is not a cycle only because **no exporter may read a mirror**: the schema export and `fin schema --registry` are functions of the Rust sources and the stage 1 indexes. Stage 4 proves it on every run, and the bootstrap of `--merge` (below) makes stage 2 compile when a mirror is missing or conflicted. A mirror that an exporter would need (the commands plan's `CLI_FLAGS`, whose source is clap's flags and not `registry.json`) must be exported by stage 2(d) into JSON first and mirrored in stage 3; it is never derived from a build that includes it.
+  The exporter rows and their declared outputs are one array in `regen.mjs`, written in Task 1 with all four rows; the sibling plans add no line to it.
+- *Inside a merge.* Decided (design review, 2026-11-23): `pnpm regen --merge` refuses while any path outside the generated set is unmerged (`git diff --name-only --diff-filter=U`), because stage 2 compiles the sources. The generated set is not a hand list: it is the union of every exporter's declared outputs and every emitter's outputs, so the sibling plans' files are in it the day their emitter or exporter row exists. Before stage 1 it restores each generated file that is unmerged, missing or carries conflict markers to a **bootstrap**: the `HEAD` version (`git show HEAD:<path>`, valid by construction), or for a file `HEAD` does not have, the emitter's empty form. That is what lets stage 2 compile `fin-core` and `fin` while their mirrors (`names_rpc_gen.rs`, `names_cli_gen.rs`) are not yet regenerated. It then runs the stages, and stages exactly the generated set. It never chooses a side by hand.
+- *`Cargo.lock`.* Options: (1) `--merge --lock` takes the integration side of `Cargo.lock`, runs `cargo update --workspace --offline`, then proves at run time that the result holds no package version absent from both parents' locks (Step 4), and runs before any Cargo consumer (stage 0); (2) leave the lock to hand resolution. Recommendation: 1, opt-in. Not decided here: owner question 3; until answered the lock is resolved by hand and `--merge` refuses while `Cargo.lock` is unmerged.
 
 **Steps.**
 - [ ] 1. Tests first, `scripts/regen.test.mjs` (fixture repositories built in a temp dir, generators replaced by stub scripts through a `--generators <file>` option, as `scripts/check-registry.mjs` takes `--generator`): `runs_generators_in_order`, `merge_refuses_with_unmerged_sources` (prints `REGEN_SOURCES_UNMERGED` and the paths), `merge_overwrites_and_stages_only_generated_files`, `failing_generator_stops_and_reports`. Run `node --test scripts/regen.test.mjs`; all fail with "Cannot find module regen.mjs".
 - [ ] 2. Implement `scripts/regen.mjs`; add `"regen": "node scripts/regen.mjs"` to `package.json`.
 - [ ] 3. Replay check: in a scratch worktree, repeat three historical merges in which `packages/core-types/src/generated/index.ts` conflicted (pick them with the method of "Measurement"), resolve the sources as the original merge did (`git checkout <merge> -- <source paths>`), run `pnpm regen --merge`, and confirm `git diff <merge> -- packages/core-types packages/contracts/registry.json` is empty.
-- [ ] 4. `Cargo.lock`: on a replayed merge in which it conflicted, run the `--lock` path and confirm the result equals the original merge's lock or differs only in workspace-member entries; if it pulls any registry version the original did not have, drop `--lock` and record that in the handoff.
+- [ ] 4. `Cargo.lock` (`--lock`, off by default, owner question 3): implement the run-time check `lock_adds_no_version` (after the re-resolve, every `(name, version, source)` in the result is in the lock of one of the two parents, `git show :2:Cargo.lock` and `:3:Cargo.lock`; otherwise restore the conflicted file, print `REGEN_LOCK_NEW_VERSION <name> <version>` and leave the lock to hand resolution). Test it in `regen.test.mjs` with a stub resolver that adds a version. A replayed merge is a smoke test only; the check, not the replay, is the guarantee.
 - [ ] 5. Spec: record "Design (2026-11-23, #230): generated files are regenerated, never merged by hand; `pnpm regen` runs every generator in order" in arch §23 under the generated-types drift gate.
 - [ ] 6. Verify: `node --test scripts/regen.test.mjs`; `pnpm test:gates`; `pnpm regen` on a clean tree leaves `git status` clean; `pnpm gates`.
 - [ ] 7. Commit `build(scripts): pnpm regen runs every generator and resolves generated files in a merge`.
+
+**Review fixes (Codex, 2026-11-23).**
+- Finding 1 (blocker, holds): the flat generator list ran the Rust exporters before the indexes they compile and let a mirror read a stale index. Replaced by the staged order above (0 lock, 1 source indexes, 2 exporters, 3 mirrors, 4 fixpoint), each stage on disk before the next, with a bootstrap for missing or conflicted generated files. Added tests in `scripts/regen.test.mjs`: `clean_regen_with_missing_indexes`, `changed_feature_list_reaches_the_mirror_in_one_run`, `merge_with_conflicted_generated_dependencies_bootstraps_from_head`, `exporter_reading_a_mirror_fails_the_fixpoint`.
+- Finding 7 (holds): the lock step is opt-in, checked at run time against both parents on every use, ordered before every Cargo consumer, and waits for owner question 3; a single replay is no longer the evidence.
 
 ---
 
@@ -177,21 +213,25 @@ If D51 or D54 has not started when Batch C opens, its registry stays as it is; t
 **Files.** New `scripts/gen-registries.mjs`, `scripts/registries/rpc-methods.mjs` (the first emitter), `scripts/check-registries.mjs`, tests for each; new generated `crates/fin-core/src/events/names_rpc_gen.rs`; `crates/fin-core/src/events/names_rpc.rs` (keeps the doc comment and `RPC_METHODS`, takes its entries from the generated file); `scripts/gates.mjs` (one row after `check-registry.mjs`, line 25); `.gitattributes`.
 
 **Open design points.**
-- *Emitter interface.* Decided (design review, 2026-11-23): an emitter is a module exporting `{ name, outputs(root): Promise<Array<{ path, text }>> }`; `gen-registries.mjs` holds the list of emitters, runs them, and with `--write` writes the outputs, else prints them as JSON for the gate. `check-registries.mjs` compares with the committed files and reports `REGISTRIES_DRIFT: <path> differs; run pnpm regen`, the pattern of `scripts/check-registry.mjs`.
+- *Emitter interface.* Decided (design review, 2026-11-23): an emitter is a file `scripts/registries/<name>.mjs` exporting `{ name, stage: "index" | "mirror", outputs(root): Promise<Array<{ path, text }>> }`. `gen-registries.mjs` discovers emitters by listing that directory (sorted), so adding a registry adds a file and edits nothing. An **index** emitter may read only file names and file text (no `import` of repository code, no build); a **mirror** emitter may import the contracts barrel or read exported JSON. `gen-registries.mjs --stage index|mirror --write` writes that stage's outputs to disk before returning; outputs are never collected across stages. `check-registries.mjs` runs both stages in order into a temp copy of the tree (the `--out` pattern of `scripts/check-generated-types.mjs:17-38`), compares with the committed files and reports `REGISTRIES_DRIFT: <path> differs; run pnpm regen`. Sibling history checks keep their own names and scripts (the errors plan's class ledger, the commands plan's name ledger); this gate checks drift only.
 - *Source of the tags.* Decided (design review, 2026-11-23): the emitter imports `packages/contracts/src/index.ts` under Node's type stripping (the way finisherd itself runs) and reads `FinRpcs.requests.keys()`. Rule 4 of arch §4 makes the Effect contract the definition of the RPC list, so the Rust table is the mirror.
 - *Shape of the Rust output.* Decided (design review, 2026-11-23): `names_rpc_gen.rs` is `pub(super) const RPC_METHOD_NAMES: &[&str] = &[` followed by one `"tag",` per line, sorted, and `];`; `names_rpc.rs` passes it to `NameTable::new`, so the compile-time name check (`names.rs:26`) still runs.
 - *Does the finisherd drift test stay?* Decided (design review, 2026-11-23): yes, both tests stay; they now prove the generator, at no cost.
 
 **Steps.**
 - [ ] 1. Pin: in `crates/fin-core/tests/events.rs` add `rpc_methods_pin` comparing `names::RPC_METHODS.entries()` with a literal copy of today's list (taken from `names_rpc.rs`). Run `cargo test -p fin-core --test events rpc_methods_pin`; it passes. Commit `test(fin-core): pin RPC_METHODS before generating it`.
-- [ ] 2. Tests first: `scripts/gen-registries.test.mjs` (`emits_sorted_one_per_line`, `output_is_stable_across_runs`, `unknown_flag_is_usage_error`) and `scripts/check-registries.test.mjs` (`clean_tree_passes`, `edited_generated_file_reports_drift`, `missing_generated_file_reports_drift`), each against a fixture root with a stub emitter. Run `pnpm test:gates`; they fail with "Cannot find module".
+- [ ] 2. Tests first: `scripts/gen-registries.test.mjs` (`emits_sorted_one_per_line`, `output_is_stable_across_runs`, `unknown_flag_is_usage_error`, `emitters_are_discovered_by_directory_listing`, `index_stage_is_written_before_the_mirror_stage_runs` (a stub mirror emitter reads the file a stub index emitter writes and must see the new text), `mirror_emitter_fails_cleanly_when_its_input_is_missing`) and `scripts/check-registries.test.mjs` (`clean_tree_passes`, `edited_generated_file_reports_drift`, `missing_generated_file_reports_drift`), each against a fixture root with a stub emitter. Run `pnpm test:gates`; they fail with "Cannot find module".
 - [ ] 3. Implement the generator, the emitter and the gate; generate `names_rpc_gen.rs`; rewrite `names_rpc.rs` to use it. `rpc_methods_pin` still passes with no change to the test.
-- [ ] 4. Add the gate row to `scripts/gates.mjs` and the generator to `scripts/regen.mjs`.
-- [ ] 5. `.gitattributes`: add the `merge=union` line for `names_rpc_gen.rs` with a comment naming the gate that makes it safe. Check: in a scratch worktree, two branches each add one tag to a contract feature and regenerate; merging them leaves no conflict in the generated file, and `node scripts/check-registries.mjs` passes or names the file (then `pnpm regen` fixes it).
+- [ ] 4. Add the gate row to `scripts/gates.mjs`; `scripts/regen.mjs` calls the generator once per stage (stages 1 and 3 of the order in Task 1).
+- [ ] 5. `.gitattributes`: add every line of the approved list in "Design" (this plan's four files and the three sibling files; a pattern for a path that does not exist yet is inert), each group with a comment naming the gate that makes it safe. Check: in a scratch worktree, two branches each add one tag to a contract feature and regenerate; merging them leaves no conflict in the generated file, and `node scripts/check-registries.mjs` passes or names the file (then `pnpm regen` fixes it).
 - [ ] 6. Delete `rpc_methods_pin` (the gate and the finisherd drift tests replace it).
 - [ ] 7. Spec: record "Design (2026-11-23, #230): a registry is a directory of feature modules and a generated index; rules 1–7" in arch §7 (Rust / TypeScript boundary), and "registry drift" in the gate list of arch §23.
 - [ ] 8. Verify: `pnpm test:gates`; `cargo test -p fin-core --test events`; `pnpm exec vitest run apps/finisherd/test/diagnostics.test.ts apps/finisherd/test/diagnostics-principals.test.ts`; `pnpm gates`.
 - [ ] 9. Commit `build(scripts): generate fin-core's RPC_METHODS from the contract, with a drift gate`.
+
+**Review fixes (Codex, 2026-11-23).**
+- Finding 1: emitters declare a stage; an index emitter imports nothing; stages are written separately (the tests added to Step 2).
+- Finding 2 (blocker, holds): one integration matrix ("Registry ownership"); emitters are discovered by directory listing so the sibling plans add one file and edit nothing of this plan's; `.gitattributes` carries the three sibling lines from this task on, and drift and history checks keep separate names.
 
 ---
 
@@ -199,26 +239,32 @@ If D51 or D54 has not started when Batch C opens, its registry stays as it is; t
 
 **Problem.** `FinRpcs` is one `RpcGroup.make` call with 132 inline `Rpc.make` entries and four spreads (`packages/contracts/src/rpc.ts:382-582`); `RPC_SCOPES` is one object with three spreads (`scopes.ts:228`, `:306`, `:409`, `:444`); `STREAM_RPCS` is a third list (`diagnostics.ts:21`); the tag snapshot is a fourth (`index.test.ts:35-224`). A feature that is already split still keeps its RPCs and its rules in two files (`media-rpcs.ts:13` and `scopes-media.ts`), and both central files still take a line per feature. `rpc.ts` is at 582 lines and `scopes.ts` at 445.
 
-**Files.** New `packages/contracts/src/rpc/{media,device,review,models,agent}.ts` (moved from `media-rpcs.ts`, `scopes-media.ts`, `device-rpcs.ts`, `review-rpcs.ts`, the `MODEL_RPCS`/`MODEL_RULES` parts of `analysis-models.ts`, `scopes-agent.ts`); new `packages/contracts/src/rpc/rule.ts` (the rule types, moved out of `scopes.ts` so feature modules import no value from it); new generated `packages/contracts/src/generated/rpc-index.ts`; new `scripts/registries/contract-rpcs.mjs`; edits to `rpc.ts`, `scopes.ts`, `diagnostics.ts`, `index.ts`, `index.test.ts`, `scopes.test.ts`.
+**Files.** New `packages/contracts/src/rpc/{media,device,review,models}.ts` (moved from `media-rpcs.ts`, `scopes-media.ts`, `device-rpcs.ts`, `review-rpcs.ts`, the `MODEL_RPCS`/`MODEL_RULES` parts of `analysis-models.ts`; none of these imports a value from `rpc.ts` today, so the move adds no cycle); new `packages/contracts/src/rpc/rule.ts` (the rule types, moved out of `scopes.ts` so feature modules import no value from it); new generated `packages/contracts/src/generated/rpc-index.ts`; new `scripts/registries/contract-rpcs.mjs`; edits to `rpc.ts`, `scopes.ts`, `diagnostics.ts`, `index.ts`, `index.test.ts`, `scopes.test.ts`.
 
 **Open design points.**
 - *Rule typing.* Today `RuleOf<T>` is defined through `FinRpcs` (`scopes.ts:133-136`), which is why `scopes-media.ts` may import only types from `scopes.ts`. Decided (design review, 2026-11-23): `rule.ts` defines `RuleFor<R extends Rpc.Any>` over one RPC's payload and `RulesFor<L extends ReadonlyArray<Rpc.Any>> = { readonly [R in L[number] as R["_tag"]]: RuleFor<R> }`; `RuleOf<T>` in `scopes.ts` becomes an alias through `FinRpcs`, so no caller changes.
 - *Moving at once or in steps.* Options: (1) the generated index composes the inline legacy lists and the feature modules, and Task 4 drains the inline lists feature by feature; (2) move all 132 entries in one PR. Recommendation: 1; it conflicts with nothing a running stream is doing, where option 2 conflicts with every branch that adds an RPC. Decided (design review, 2026-11-23): 1.
+- *Agent rules.* `AGENT_RPC_SCOPES` is typed over every `agent.*` tag (`scopes-agent.ts:24-26`) while the `agent.*` RPCs are still inline in `rpc.ts`, so a `rpc/agent.ts` whose `RULES` is `RulesFor<typeof RPCS>` cannot exist before its RPCs move. Decided (design review, 2026-11-23): Task 3 leaves `scopes-agent.ts` and its spread (`scopes.ts:409`) as they are; PR 4f moves the agent RPCs and their rules together.
 - *Order.* `FinRpcs.requests` is a map and every consumer sorts it (`apps/finisherd/src/handlers.ts:84`); `RPC_SCOPES` is read by key. Decided (design review, 2026-11-23): order is not observable; the index sorts features by name, and the pin compares sorted tags and the per-tag rule.
 - *The tag snapshot.* Options: (1) `index.test.ts` compares `FinRpcs` with the generated `names_rpc_gen.rs` list read from disk, so the reviewable list is the generated mirror and a new RPC edits no test; (2) keep the hand list. Recommendation: 1; a removed tag still shows as a deleted line in review. Decided (design review, 2026-11-23): 1, in the last step of this task, after the pin has held through the move.
 
 **Steps.**
-- [ ] 1. Pin, in a new `packages/contracts/src/rpc-pin.test.ts`: `rpc_tags_pin` (sorted tags equal a committed `rpc-pin.json`), `rpc_rules_pin` (per tag: `scopes`, `resolve`, `writes`, and the source text of `escalate` and of any other function field), `stream_rpcs_pin`. Generate `rpc-pin.json` from the unchanged code (`node packages/contracts/scripts/write-rpc-pin.ts`, a throwaway script committed with the pin). Run `pnpm exec vitest run packages/contracts/src/rpc-pin.test.ts`; it passes. Commit `test(contracts): pin the RPC tags, rules and streams before splitting them`.
+- [ ] 1. Pin, inside this PR only, in a new `packages/contracts/src/rpc-pin.test.ts`, for the tags of the four groups being moved (not the whole contract): `moved_tags_pin` (sorted), `moved_rules_pin` (per tag: `scopes`, `resolve`, `writes`, and the source text of `escalate` and of any other function field), `moved_streams_pin`; the fixture `rpc-pin.json` is written from the unchanged base by the test itself under `UPDATE_PIN=1`. Run `pnpm exec vitest run packages/contracts/src/rpc-pin.test.ts`; it passes. Commit `test(contracts): pin the split groups' tags, rules and streams before moving them`.
 - [ ] 2. Tests first: `scripts/registries/contract-rpcs.test.mjs` (`index_imports_every_module_sorted`, `module_without_RPCS_export_is_reported`, `adding_a_module_changes_only_the_index`). Run; they fail with "Cannot find module".
-- [ ] 3. Add `rpc/rule.ts`; move the five split features into `rpc/<feature>.ts` exporting `RPCS`, `RULES`, `STREAMS`; keep the old file names as one-line re-exports where other packages import them (`MEDIA_RPCS`, `DEVICE_RPCS`, `REVIEW_RPCS` are imported by `scopes.test.ts:3-5`).
-- [ ] 4. Implement the emitter; generate `rpc-index.ts` exporting `FEATURE_RPCS`, `FEATURE_RULES`, `FEATURE_STREAMS`. In `rpc.ts` replace the four spreads with `...FEATURE_RPCS`; in `scopes.ts` the three spreads with `...FEATURE_RULES`; in `diagnostics.ts` append `...FEATURE_STREAMS` and remove the streams the five features own.
+- [ ] 3. Add `rpc/rule.ts`; move the four split features (media, device, review, models) into `rpc/<feature>.ts` exporting `RPCS`, `RULES`, `STREAMS`; keep the old file names as one-line re-exports where other packages import them (`MEDIA_RPCS`, `DEVICE_RPCS`, `REVIEW_RPCS` are imported by `scopes.test.ts:3-5`).
+- [ ] 3a. Cold-import test, permanent, `packages/contracts/src/cold-import.test.ts`: `barrel_loads_in_a_fresh_process` and `each_feature_module_loads_first` spawn `node -e "await import(<path>)"` for `src/index.ts` and for every `src/rpc/*.ts` in turn (each as the first module loaded) and expect exit 0; plus `server_entry_imports` for `apps/finisherd/src/handlers.ts`. They catch an initialisation cycle that vitest's shared module graph can hide. The generator's own import (Task 2's mirror emitter) is the third entry point and is exercised by `pnpm regen`.
+- [ ] 4. Implement the emitter; generate `rpc-index.ts` exporting `FEATURE_RPCS`, `FEATURE_RULES`, `FEATURE_STREAMS`. In `rpc.ts` replace the four spreads with `...FEATURE_RPCS`; in `scopes.ts` the media and model spreads (`:306`, `:444`) with `...FEATURE_RULES` (the agent spread, `:409`, stays until PR 4f); in `diagnostics.ts` append `...FEATURE_STREAMS` and remove the streams the five features own.
 - [ ] 5. Run the pin, `pnpm exec vitest run packages/contracts`, `node scripts/check-typecheck.mjs`; all pass with no change to the pin.
-- [ ] 6. Replace the hand snapshot in `index.test.ts:35-224` with the comparison against `names_rpc_gen.rs`; add the `merge=union` line for `rpc-index.ts`.
+- [ ] 6. Replace the hand snapshot in `index.test.ts:35-224` with the comparison against `names_rpc_gen.rs`.
 - [ ] 7. Spec: record "Design (2026-11-23, #230): a contract feature module declares its RPCs, their rules and its streams together" in sub-project 5 spec, the section that defines `RPC_SCOPES` (find it with `grep -n RPC_SCOPES docs/specs/2026-11-07-sub-project-5-control-plane-design.md`).
 - [ ] 8. Verify: `pnpm exec vitest run packages/contracts`; `pnpm exec vitest run apps/finisherd/test/chain.test.ts apps/finisherd/test/diagnostics.test.ts apps/finisherd/test/agent-command-of.test.ts`; `pnpm gates`.
 - [ ] 9. Commit `refactor(contracts): feature modules for the split RPC groups, with a generated index`.
 
-The pin (`rpc-pin.test.ts`, `rpc-pin.json`, the throwaway script) stays until Task 4 ends, and is deleted by its last PR.
+**Review fixes (Codex, 2026-11-23).**
+- Finding 3 (blocker, holds for Task 4; checked: `media-rpcs.ts`, `device-rpcs.ts` and `review-rpcs.ts` import no value from `rpc.ts`, so this task adds no cycle): the cold-import tests of Step 3a guard it from here on, and `rpc/agent.ts` is no longer created here, because `AGENT_RPC_SCOPES` covers tags whose RPCs are still inline.
+- Finding 4 (holds): the pin covers only the moved groups and lives inside the PR.
+
+The pin is deleted in this PR's last commit. Task 4's PRs each carry their own, scoped to the tags they move: a repository-wide literal snapshot kept across several PRs would have to change with every RPC a concurrent stream lands, which is the conflict this plan removes.
 
 ---
 
@@ -226,7 +272,7 @@ The pin (`rpc-pin.test.ts`, `rpc-pin.json`, the throwaway script) stays until Ta
 
 **Problem.** After Task 3, 132 RPCs (`rpc.ts:383-578`) and their rules (`scopes.ts:229-443`) are still inline, so a new `auth.*`, `project.*`, `history.*`, `jobs.*`, `library.*`, `plugins.*` or `agent.*` RPC still edits both central files.
 
-**Files, per PR.** One new `packages/contracts/src/rpc/<feature>.ts`; deletions in `rpc.ts`, `scopes.ts`, `diagnostics.ts`; the regenerated index. Payload schemas stay where they are (`rpc.ts:1-380` and the domain files) and are imported by the feature module; moving them is not part of this plan.
+**Files, per PR.** One new `packages/contracts/src/rpc/<feature>.ts`; a leaf module for the feature's schemas (Step 0); deletions in `rpc.ts`, `scopes.ts`, `diagnostics.ts`; the regenerated index. **A feature module never imports a value from `rpc.ts`, `scopes.ts` or the barrel**: `rpc.ts` imports the generated index, which imports the feature module, and `rpc.ts` initialises its schemas (`ProjectCreatePayload`, `rpc.ts:244`) before `FinRpcs` (`:382`), so a feature calling `Rpc.make` on a value imported back from `rpc.ts` would read an uninitialised binding at load.
 
 **Order and when "streams are quiet" is required.** A drain PR conflicts only with a branch that adds or edits an RPC of the same feature while it is open; the fix on that branch is to move its line into the new file. So each feature needs only its own streams to be between merges, not the whole repository:
 
@@ -237,17 +283,22 @@ The pin (`rpc-pin.test.ts`, `rpc-pin.json`, the throwaway script) stays until Ta
 | 4c | `history`, `branch` | `2026-11-23-arch-seen-rev.md` (D41) if it changes history payloads |
 | 4d | `jobs`, `library` | P3b (`p3-448-pcm-import`) merged |
 | 4e | `plugins`, `registry` | P4 (`plug-451-artifact-schema`, `arch-186-plugin-command-identity`, `arch-313-artifact-kinds`) merged |
-| 4f | `agent` (the inline remainder), `training`, `rules`, `hooks`, `prompts` | 7G, 7H and 7E-2 between task merges; `2026-11-23-arch-subject.md` (D53/D44) |
+| 4f | `agent` (every `agent.*` RPC and all of `scopes-agent.ts`, in one PR, or two PRs each moving a named set of tags with exactly their rules), `training`, `rules`, `hooks`, `prompts` | 7G, 7H and 7E-2 between task merges; `2026-11-23-arch-subject.md` (D53/D44) |
 
-The exact prefix list per PR comes from `rpc-pin.json` (group its tags by first segment) when the PR starts.
+The exact prefix list per PR comes from `[...FinRpcs.requests.keys()]` grouped by first segment when the PR starts.
 
 **Steps (each PR).**
-- [ ] 1. Test first: add the feature's name to the `expected_features` list of `scripts/registries/contract-rpcs.test.mjs` case `index_lists_expected_features`; run; it fails because the module does not exist.
+- [ ] 0. Leaf move (its own commit, no behaviour change): move the feature's payload and answer schemas out of `rpc.ts` into a leaf module that imports nothing from `rpc.ts`, `scopes.ts` or the generated index (the feature's domain file where one exists, else `packages/contracts/src/rpc/<feature>.schemas.ts`); `rpc.ts` re-exports them, so every importer and the barrel's exports are unchanged. Commit `refactor(contracts): <feature> payload schemas in a leaf module`.
+- [ ] 1. Pin, inside this PR only: `rpc-pin.test.ts` for the tags being moved (their sorted names, each rule's `scopes`, `resolve`, `writes` and function sources, and which are streams), written from the PR's base with `UPDATE_PIN=1`. Test first for an addition to an existing module or a new one alike: `moved_tags_come_from_the_feature_module` (each pinned tag is in `rpc/<feature>.ts`'s `RPCS`) fails because they are still inline. Discovery itself is tested on a fixture directory (Task 3 Step 2), not on the real feature list.
 - [ ] 2. Move the feature's `Rpc.make` entries, rules and streams into `rpc/<feature>.ts`; `pnpm regen`.
 - [ ] 3. Run the pin (unchanged), `pnpm exec vitest run packages/contracts`, `node scripts/check-typecheck.mjs`.
 - [ ] 4. Verify: `pnpm exec vitest run apps/finisherd/test/chain.test.ts`; `pnpm gates`.
 - [ ] 5. Commit `refactor(contracts): move the <feature> RPCs into their feature module`.
-- [ ] Last PR only: delete `rpc-pin.test.ts`, `rpc-pin.json`, the throwaway script and the one-line re-export shims nobody imports; `FinRpcs` becomes `RpcGroup.make(...FEATURE_RPCS)`.
+
+**Review fixes (Codex, 2026-11-23).**
+- Finding 3: Step 0 moves a feature's schemas to a leaf module before its RPCs move, with the barrel's exports preserved; a feature module imports no value from `rpc.ts`; Task 3's cold-import tests run in every drain PR; the agent RPCs and rules move together in 4f.
+- Finding 4: no pin spans PRs; the red test checks the tags actually moved, for a new module or an addition to an existing one; discovery is tested on a fixture.
+- [ ] Last PR only: delete the one-line re-export shims nobody imports; `FinRpcs` becomes `RpcGroup.make(...FEATURE_RPCS)`.
 
 ---
 
@@ -284,16 +335,21 @@ Can run any time after Task 3; a feature whose contract module does not exist ye
 - *Module discovery.* Sixteen files match `rpc.ts` or `*-rpc.ts` today, and not all are `FinRpcs` handler tables (`agent/codex/rpc.ts` is the Codex app-server client; `agent/approvals-rpc.ts` and `analysis/models-rpc.ts` are parts of another module's table). Decided (design review, 2026-11-23): the emitter takes the files of that name pattern whose text has `export const rpcHandlers` or `export function rpcHandlers`, and ignores the rest; a module that forgets the export leaves its tags unhandled, which `FinRpcs.toLayer` already refuses at compile time.
 
 **Steps.**
-- [ ] 1. Pin: `apps/finisherd/test/handlers-pin.test.ts`, `every_rpc_has_one_handler` (build `HandlersLive` as `apps/finisherd/test/chain.test.ts` does and, for every tag of `FinRpcs`, send its `SAMPLE_PAYLOADS` entry unauthenticated: the answer is `UNAUTHENTICATED`, never an RPC defect or "not implemented"). Passes today. Commit `test(finisherd): pin that every RPC is handled before moving the handlers`.
+- [ ] 1. Pin, inside this PR only: `apps/finisherd/test/handlers-pin.test.ts`, `every_tag_answers_as_on_the_base`: build `HandlersLive` as `apps/finisherd/test/chain.test.ts` does and, for every tag of `FinRpcs`, send its `SAMPLE_PAYLOADS` entry with no credential; the outcome per tag (the error code, or `ok` for the public RPCs `server.hello` and `auth.prove`, `scopes.ts:229-230`) equals a JSON fixture written from the unchanged base by the same test with `UPDATE_PIN=1`. Passes. The existing behaviour suites (`chain.test.ts` and each feature's own tests) stay untouched and are the behaviour proof for guarded handlers. Commit `test(finisherd): pin every RPC's unauthenticated outcome before moving the handlers`. The pin is deleted in the PR's last commit.
 - [ ] 2. Tests first: `scripts/registries/handlers.test.mjs` (`index_imports_every_exporting_module_sorted`, `rpc_named_file_without_the_export_is_ignored`). Fail with "Cannot find module".
+- [ ] 2a. Tests first, permanent, `apps/finisherd/test/handlers-assembly.test.ts`: `handler_tags_are_disjoint_and_complete` (the generated index exports `HANDLER_MODULES`, a list of `[path, rpcHandlers]`; the keys of each module's table, taken before any spread, are pairwise disjoint and their union is exactly `FinRpcs`' tags) and `duplicate_tag_is_refused` (two stub modules with one tag in common make `assembleHandlers` throw, naming the tag and both paths). They fail: `HANDLER_MODULES` and `assembleHandlers` do not exist. `handlers.ts` calls `assembleHandlers(HANDLER_MODULES, ctx)`, never an object spread, so a duplicate cannot hide before `FinRpcs.toLayer`.
 - [ ] 3. Add `handler-ctx.ts`: move the service lookups and the helper closures out of `handlers.ts` unchanged. `handlers.ts` builds the context and keeps its inline handlers. Run the finisherd suite. Commit `refactor(finisherd): one HandlerCtx for the RPC handlers`.
-- [ ] 4. Add `rpcHandlers` to the fourteen existing modules; implement the emitter; `handlers.ts` spreads `featureHandlers(ctx)` in place of the fourteen spreads. Suite and pin pass. Commit `refactor(finisherd): generated index of the handler modules`.
+- [ ] 4. Add `rpcHandlers` to the fourteen existing modules; implement the emitter; `handlers.ts` calls `assembleHandlers(HANDLER_MODULES, ctx)` in place of the fourteen spreads. Suite and pin pass. Commit `refactor(finisherd): generated index of the handler modules`.
 - [ ] 5. Move the inline handlers out by feature, one commit each (`auth`, `server`, `project`, `history`, `media`, `diagnostics`), each followed by `pnpm regen` and the suite.
-- [ ] 6. Add the `merge=union` line for `handlers-index.ts`. `handlers.ts` is now the context call and `FinRpcs.toLayer(featureHandlers(ctx))`; confirm it is under 150 lines.
+- [ ] 6. Delete the Step 1 pin and its fixture. `handlers.ts` is now the context call and `FinRpcs.toLayer(assembleHandlers(HANDLER_MODULES, ctx))`; confirm it is under 150 lines.
 - [ ] 7. Spec: record "Design (2026-11-23, #230): a handler module exports `rpcHandlers(ctx)`; `handlers.ts` holds no handler" in sub-project 5 spec, beside the middleware chain (`grep -n withChain docs/specs/2026-11-07-sub-project-5-control-plane-design.md`).
 - [ ] 8. Verify: `pnpm --filter finisherd typecheck`; `pnpm exec vitest run apps/finisherd`; `node scripts/e2e.mjs basic auth`; `pnpm gates`.
 
-**Quiet requirement.** Steps 3 and 5 move code that many branches edit. Run Step 3 and Step 4 as one PR merged within a day; run each Step 5 move when the feature's stream is between merges (the table of Task 4 applies). A branch that conflicts resolves by re-applying its handler edit in the feature module.
+**Review fixes (Codex, 2026-11-23).**
+- Finding 5 (blocker, holds: `server.hello` and `auth.prove` are `public`, `scopes.ts:229-230`, so "every tag answers `UNAUTHENTICATED`" was false on the current tree, and an object spread hides a duplicate key): the pin records each tag's outcome from the base; ownership is checked per module before assembly; `assembleHandlers` refuses a duplicate, with a negative test.
+- Finding 7: sequenced after `sp7g-f21-plan-reach`.
+
+**Quiet requirement.** The task starts only after `sp7g-f21-plan-reach` has merged (it edits `handlers.ts` and `plugins/host/command-rpc.ts`). Steps 3 and 5 move code that many branches edit. Run Step 3 and Step 4 as one PR merged within a day; run each Step 5 move when the feature's stream is between merges (the table of Task 4 applies). A branch that conflicts resolves by re-applying its handler edit in the feature module.
 
 ---
 
@@ -304,21 +360,24 @@ Can run any time after Task 3; a feature whose contract module does not exist ye
 **Files.** `crates/fin-media/src/jobs/<kind>.rs` (each gains `pub const KIND: fin_jobs::KindParams` and, where it has one, its `validate` function moved from `params.rs`); new generated `crates/fin-media/src/jobs/kinds_gen.rs` (`pub const MEDIA_KINDS: &[KindParams]` and `pub fn schema_roots(g: &mut SchemaGenerator)`); new generated `crates/fin-core/src/events/names_jobs_gen.rs`; new `scripts/registries/media-kinds.mjs`; edits to `crates/fin-node/src/jobhost/params.rs` (`MEDIA` becomes `fin_media::jobs::MEDIA_KINDS`), `crates/fin-workers/src/media/mod.rs`, `names_jobs.rs`, `export_schema.rs`.
 
 **Open design points.**
-- *Can `fin-media` hold `KindParams`?* `KindParams` is `fin_jobs`' (`params.rs:4`); `fin_library::params::PARAMS` already holds its family's rows in its own crate (`params.rs:17`). First step of the task: confirm `fin-media` may depend on `fin-jobs` under `scripts/check-crate-deps.mjs` (run it with the edge added). If the gate refuses the edge, the descriptor is a `fin-media` type of the same four fields and `params.rs` converts. Decided (design review, 2026-11-23): follow the gate.
+- *Can `fin-media` hold `KindParams`?* `KindParams` is `fin_jobs`' (`params.rs:4`); `fin_library::params::PARAMS` already holds its family's rows in its own crate (`params.rs:17`). First step of the task: confirm `fin-media` may depend on `fin-jobs` under `scripts/check-crate-deps.mjs` (run it with the edge added). If the gate refuses the edge, the descriptor is a `fin-media` type of the same four fields and `params.rs` converts. Decided (design review, 2026-11-23): follow the gate. `fin-media` also builds for `wasm32-unknown-unknown` (`scripts/gates.mjs:68`): before adding the edge, run `cargo tree -p fin-media --target wasm32-unknown-unknown -e normal` with it and confirm `fin-jobs` brings nothing that fails that build (`cargo build -q -p fin-media -p fin-container --target wasm32-unknown-unknown`); if it does, the same fallback applies.
 - *Worker dispatch.* The arms take different arguments (`&mut self.state`, `self.warm`, none; `mod.rs:300-323`). Options: (1) keep the `match`, but match on each module's constants (`(look::KIND.kind, look::KIND.version)`), so a kind's name and version exist once and a version bump edits one file; (2) a generated dispatch table with a uniform `fn(job, ctx, &mut MediaFamily)` signature. Recommendation: 1 now; option 2 changes every `run` signature in a crate five streams are editing, for a file with 10 conflicts. Decided (design review, 2026-11-23): 1; the module and arm lines stay hand-written and the test below keeps them complete.
 - *`JOB_KINDS` mirror.* The table also holds the `test.*`, `library.*` and plugin kinds (`names_jobs.rs:15`). Decided (design review, 2026-11-23): the emitter writes only the `media.*` entries to `names_jobs_gen.rs` by reading the `kind: "<name>"` line of each descriptor (a fixed, one-line form the emitter requires and reports when absent: `MEDIA_KIND_FORM <path>`); `JOB_KINDS` concatenates the hand-kept other families with the generated part through a `const` helper, or, if `const` concatenation costs more than a line, the generated file holds the whole table with the non-media entries copied from a `names_jobs_static.txt` list. Pick in Step 3; the pin decides nothing either way.
-- *Test-only kinds.* `media.testMatteProducer` and `render_probe`/`escape` are `test-hooks` kinds (`mod.rs:307-318`). Decided (design review, 2026-11-23): the descriptor carries the same `#[cfg(feature = "test-hooks")]` as today's row, and the emitter copies a `// cfg: test-hooks` marker line into the generated table.
+- *Build-specific membership.* The four consumers do not hold the same set: `params.rs` lists `media.testMatteProducer` in `MEDIA` with no `cfg` (`:142-147`); the worker dispatches `escape::KIND`, `render_probe::KIND` and the matte producer under its own test overlay (`mod.rs:307-318`); `fin-media` has only a `testing` feature (`crates/fin-media/Cargo.toml:13`) and no `test-hooks`. A comment copied into a generated file cannot carry a Cargo feature. Decided (design review, 2026-11-23): the generated table holds exactly the kinds every build has; a kind that exists only under one crate's feature stays a hand-written row in that crate, under that crate's own `cfg`, appended to the generated table there. Step 1 inventories the four sets (node params with and without `test-hooks`; worker dispatch with and without its test feature; `JOB_KINDS`; the schema roots) into a table in the PR, and each has its own pin.
 
 **Steps.**
 - [ ] 1. Pin: `crates/fin-node/tests/kinds_pin.rs` (or a `#[cfg(test)]` module of `params.rs` if `job_kind_versions` is not reachable from an integration test), `job_kind_versions_pin`: the `(kind, version)` list, in order, equals a literal copy of today's, once with and once without `test-hooks`; and `crates/fin-core/tests/events.rs` `job_kinds_pin` for `JOB_KINDS.entries()`. Also save today's `packages/core-types/schema/fin-core.schema.json` as the schema pin (Step 5 compares with `git diff`). Both tests pass. Commit `test(fin-node): pin the job kinds and versions before moving their descriptors`.
-- [ ] 2. Tests first: `scripts/registries/media-kinds.test.mjs` (`lists_every_kind_module_sorted_by_name_then_pin_order`, `descriptor_without_one_line_kind_is_reported`, `cfg_marker_is_copied`); and in `crates/fin-workers/tests/media_look.rs` (or the smallest existing media test file with room) `every_media_kind_is_dispatched`: for each `fin_media::jobs::MEDIA_KINDS` entry, starting it with empty params answers a params error, never "unknown kind". Run; the script tests fail with "Cannot find module", the Rust test fails to compile (`MEDIA_KINDS` not found).
+- [ ] 2. Tests first: `scripts/registries/media-kinds.test.mjs` (`lists_every_kind_module_sorted_by_name_then_pin_order`, `descriptor_without_one_line_kind_is_reported`, `feature_only_kind_is_not_in_the_generated_table`); and `undispatched_kind_is_reported` (the emitter reads `crates/fin-workers/src/media/mod.rs` and reports `MEDIA_KIND_UNDISPATCHED <kind>` when no arm names `<module>::KIND`; membership is asserted directly, since several kinds accept empty params). Run; the script tests fail with "Cannot find module".
 - [ ] 3. Add `KIND` to each `fin-media/src/jobs/<kind>.rs`; move the `validate_*` functions beside them; implement the emitter; generate `kinds_gen.rs` and `names_jobs_gen.rs`.
 - [ ] 4. `params.rs` uses `MEDIA_KINDS`; `mod.rs` matches on the constants; `export_schema.rs` calls `fin_media::jobs::schema_roots(&mut g)` in place of its media lines.
 - [ ] 5. The order of `job_kind_versions` is observable (`jobKindVersions()` in `packages/fin-node/index.js:5`): if sorting by name changes it, the emitter takes the order from each descriptor's `ORDER` (rule 4) set to reproduce today's. Both pins pass unchanged; `pnpm regen` leaves `fin-core.schema.json` and `generated/index.ts` byte-identical (`git diff --exit-code packages/core-types`).
-- [ ] 6. Delete the two pins; add the `merge=union` lines for the two generated files.
+- [ ] 6. Delete the two pins; add the `merge=union` line for `names_jobs_gen.rs` only (a sorted set). `kinds_gen.rs` is ordered and gets no union: a conflict in it is resolved by `pnpm regen --merge`.
 - [ ] 7. Spec: record "Design (2026-11-23, #230): a media job kind is declared once, as a `KIND` descriptor in `fin-media`" in sub-project 6 spec §3.3 (job kinds; confirm the section number with `grep -n 'media.look' docs/specs/2026-11-07-sub-project-6-media-engine-design.md | head`).
 - [ ] 8. Verify: `cargo test -p fin-media -p fin-core`; `cargo test -p fin-node --features test-hooks`; `cargo test -p fin-workers --test media_look`; `pnpm exec vitest run packages/fin-node/test/jobhost.test.ts`; `pnpm gates` (includes `check-crate-deps`, `check-generated-types`, `check-registries`).
 - [ ] 9. Commit `refactor(fin-media): one descriptor per media job kind, with generated kind tables`.
+
+**Review fixes (Codex, 2026-11-23).**
+- Finding 6 (holds: `params.rs:142-147` lists the test matte producer with no `cfg`, the worker's test arms are its own overlay, `fin-media` has no `test-hooks` feature): the four consumer sets are inventoried and pinned separately; a feature-only kind stays a hand-written row in the crate that owns the feature; the copied `cfg` comment is dropped; the WASM build of `fin-media` is traced before the `fin-jobs` edge; dispatch membership is asserted directly by the emitter instead of an empty-params probe; `kinds_gen.rs` gets no union.
 
 **Quiet requirement.** L3 (6B-2, `sp6b2-*`; `svg-fonts`) and MD1 add or change media kinds. Land this between their task merges; a branch that adds a kind afterwards writes one descriptor and one dispatch arm.
 
@@ -401,13 +460,13 @@ Each review brief: the diff, the pin test and the statement "runtime behaviour i
 
 | Task | Creates | Edits |
 |---|---|---|
-| 1 | `scripts/regen.mjs`, `scripts/regen.test.mjs` | `package.json`, `AGENTS.md` |
-| 2 | `scripts/gen-registries.mjs`, `scripts/registries/rpc-methods.mjs`, `scripts/check-registries.mjs`, their tests, `crates/fin-core/src/events/names_rpc_gen.rs` | `crates/fin-core/src/events/names_rpc.rs`, `crates/fin-core/tests/events.rs`, `scripts/gates.mjs`, `scripts/regen.mjs`, `.gitattributes` |
-| 3 | `packages/contracts/src/rpc/{rule,media,device,review,models,agent}.ts`, `packages/contracts/src/generated/rpc-index.ts`, `scripts/registries/contract-rpcs.mjs` and test, `rpc-pin.test.ts`, `rpc-pin.json` | `packages/contracts/src/{rpc,scopes,diagnostics,index,media-rpcs,scopes-media,scopes-agent,device-rpcs,review-rpcs,analysis-models}.ts`, `index.test.ts`, `scopes.test.ts`, `.gitattributes` |
+| 1 | `scripts/regen.mjs`, `scripts/regen.test.mjs` | `package.json`; `AGENTS.md` only after owner question 2 |
+| 2 | `scripts/gen-registries.mjs`, `scripts/registries/rpc-methods.mjs`, `scripts/check-registries.mjs`, their tests, `crates/fin-core/src/events/names_rpc_gen.rs` | `crates/fin-core/src/events/names_rpc.rs`, `crates/fin-core/tests/events.rs`, `scripts/gates.mjs`, `scripts/regen.mjs`, `.gitattributes` (all seven lines, once) |
+| 3 | `packages/contracts/src/rpc/{rule,media,device,review,models}.ts`, `packages/contracts/src/generated/rpc-index.ts`, `scripts/registries/contract-rpcs.mjs` and test, a pin that lives only inside the PR | `packages/contracts/src/{rpc,scopes,diagnostics,index,media-rpcs,scopes-media,device-rpcs,review-rpcs,analysis-models}.ts`, `index.test.ts`, `scopes.test.ts`, `.gitattributes` |
 | 4 | `packages/contracts/src/rpc/<feature>.ts` | `packages/contracts/src/{rpc,scopes,diagnostics}.ts`, the generated index |
 | 5 | `apps/finisherd/test/support/payloads/*.ts` | `apps/finisherd/test/support/payloads.ts` |
-| 6 | `apps/finisherd/src/handler-ctx.ts`, `apps/finisherd/src/generated/handlers-index.ts`, the new `*-rpc.ts` modules (`auth/rpc.ts`, `project-rpc.ts`, `project-list-rpc.ts`, `history-rpc.ts`, `media/rpc.ts`, `diagnostics-rpc.ts`, `server-rpc.ts`), `scripts/registries/handlers.mjs` and test | `apps/finisherd/src/handlers.ts`, the fourteen handler modules, `.gitattributes` |
-| 7 | `crates/fin-media/src/jobs/kinds_gen.rs`, `crates/fin-core/src/events/names_jobs_gen.rs`, `scripts/registries/media-kinds.mjs` and test | `crates/fin-media/src/jobs/*.rs`, `crates/fin-node/src/jobhost/params.rs`, `crates/fin-workers/src/media/mod.rs`, `crates/fin-core/src/events/names_jobs.rs`, `crates/fin-store/examples/export_schema.rs`, `.gitattributes` |
+| 6 | `apps/finisherd/src/handler-ctx.ts`, `apps/finisherd/src/generated/handlers-index.ts`, the new `*-rpc.ts` modules (`auth/rpc.ts`, `project-rpc.ts`, `project-list-rpc.ts`, `history-rpc.ts`, `media/rpc.ts`, `diagnostics-rpc.ts`, `server-rpc.ts`), `scripts/registries/handlers.mjs` and test, `apps/finisherd/test/handlers-assembly.test.ts` | `apps/finisherd/src/handlers.ts`, the fourteen handler modules |
+| 7 | `crates/fin-media/src/jobs/kinds_gen.rs`, `crates/fin-core/src/events/names_jobs_gen.rs`, `scripts/registries/media-kinds.mjs` and test | `crates/fin-media/src/jobs/*.rs`, `crates/fin-node/src/jobhost/params.rs`, `crates/fin-workers/src/media/mod.rs`, `crates/fin-core/src/events/names_jobs.rs`, `crates/fin-store/examples/export_schema.rs` |
 | 8 | `apps/finisherd/src/jobs/kinds/media.register.ts`, `apps/finisherd/test/media-kinds-pin.test.ts` | `apps/finisherd/src/jobs/kinds/media.*.ts`, `apps/finisherd/src/main.ts` (one import) |
 | 9 | `crates/*/clippy-allow.json` | `scripts/check-clippy-config.mjs` and test; removes `scripts/clippy-allow.json` |
 | 10 | feature `.js`/`.d.ts` files, `packages/fin-node/test/exports-pin.test.ts` | `packages/fin-node/index.js`, `index.d.ts` |
@@ -416,7 +475,7 @@ Each review brief: the diff, the pin test and the statement "runtime behaviour i
 
 ## Collisions
 
-Checked on 2026-11-23 with `git diff --name-only home/sp4c-edit-breadth...home/<branch>` against the files of "File ownership".
+Checked on 2026-11-23 with `git diff --name-only home/sp4c-edit-breadth...home/<branch>` against the files of "File ownership". Review fix (Codex, 2026-11-23, finding 7): the first check missed `sp7g-f21-plan-reach`; it is two commits ahead and edits `handlers.ts`. `sp7g-b4-apply` and `sp7g-d10-place` are merged (0 ahead).
 
 | Stream / plan | Shared files | Sequencing |
 |---|---|---|
@@ -424,7 +483,8 @@ Checked on 2026-11-23 with `git diff --name-only home/sp4c-edit-breadth...home/<
 | P4 `arch-186-plugin-command-identity`, `arch-313-artifact-kinds` | none today; plugin RPCs later | merge before 4e |
 | P3b `p3-425-rows`, `p3-448-pcm-import`, `p3-449-fake-codex-home` | none today | `p3-448-pcm-import` before 4d and before Task 7 if it adds a kind |
 | A1 `arch-d40-schema9` | none today; its plan edits `apps/finisherd/src/jobs/kinds/` (hash fill), `crates/fin/src/commands/asset.rs`, generated types | Task 8 after its hash-fill kind lands, or A1 writes the kind in the new form; 4b after its RPC changes |
-| L2 7G (`sp7g-*`), 7H (`sp7h-*`), 7E-2 (`sp7e2-*`) | `packages/contracts/src/rpc.ts`, `scopes-agent.ts`, `apps/finisherd/src/handlers.ts`, `agent/rpc.ts`, `payloads.ts`, `names_rpc.rs` (all three have merged tasks that touched these; no open branch does today) | Task 2 and 3 any time; 4f and the `agent` move of Task 6 between their task merges |
+| L2 7G `sp7g-f21-plan-reach` (the only live 7G branch, verified 2026-11-23: `git rev-list --count` 2 ahead) | `apps/finisherd/src/handlers.ts`, `apps/finisherd/src/plugins/host/command-rpc.ts` (also `plugins/host/{command-run,hooks,processes,reach,rights}.ts`, `agent/reach.ts`) | Task 6 does not start until it has merged: `handler-ctx.ts` is cut from the `handlers.ts` that contains its change, and `command-rpc.ts` gets `rpcHandlers` after its edit. Tasks 1–5 do not touch its files |
+| L2 7H (`sp7h-*`), 7E-2 (`sp7e2-*`), later 7G tasks | `packages/contracts/src/rpc.ts`, `scopes-agent.ts`, `apps/finisherd/src/handlers.ts`, `agent/rpc.ts`, `payloads.ts`, `names_rpc.rs` (merged tasks of all three touched these; no other open branch does today) | Tasks 2 and 3 any time; 4f and the `agent` move of Task 6 between their task merges |
 | L3 6B-2 (`sp6b2-c-fix`, `sp6b2-w`), `svg-fonts` | `apps/finisherd/src/jobs/kinds/media.look.ts`, `media.previewFrames.ts`, `media.svgCheck.ts`, `scripts/clippy-allow.json`, `Cargo.toml`, `crates/fin/src/output_codes_media.rs` (D51's) | Tasks 7, 8 and 9 after `svg-fonts` and the open `sp6b2-*` branches merge |
 | `audio-master`, `beautify-*` | `.github/workflows/ci.yml`, `Cargo.toml` | none (this plan edits neither) |
 | AG1, MD1, S1 (branches unknown) | likely `handlers.ts`, `agent/rpc.ts`, `rpc.ts`, `scopes*.ts` (AG1); `fin-media/src/jobs`, `fin-workers/src/media/mod.rs`, `output_codes_media.rs` (MD1); `fin-store`, `export_schema.rs`, `project*` RPCs (S1) | as L2 for AG1; Task 7 around MD1; 4b around S1 |
@@ -438,11 +498,12 @@ Checked on 2026-11-23 with `git diff --name-only home/sp4c-edit-breadth...home/<
 
 ## Dependencies
 
-- **Can start now:** Tasks 1, 2, 3, 4a, 5, 9, 10. None waits for 7G, schema 9 or 6F.
+- **Can start now (draft; merge per owner question 1):** Tasks 1, 2, 3, 4a, 5, 9, 10. None waits for schema 9 or 6F; Task 6 alone waits for a 7G branch (below).
 - Task 4 needs Task 3; each drain PR waits for the streams in its row.
-- Task 6 needs Task 3 (so handler features line up with contract features) and Task 5 (the pin uses the payloads); its `agent` move waits for L2.
+- Task 6 needs Task 3 (so handler features line up with contract features) and Task 5 (the pin uses the payloads). It starts only after `sp7g-f21-plan-reach` has merged (the one live 7G branch, two commits ahead on 2026-11-23; it edits `apps/finisherd/src/handlers.ts` and `plugins/host/command-rpc.ts`); its `agent` move also waits for 7H and 7E-2 to be between merges.
 - Task 7 needs Task 2; waits for the open L3 branches. Task 8 needs nothing but lands after Task 7 to keep media review in one batch.
-- D51 and D54 need Task 2 (the generator and gate). D54's `registry.json` conflicts are already eased by Task 1.
+- D51 and D54 need Batch A merged (the generator, the gate, the staged order). Each may start its own Task 1 before that with a hand-written module list (`codes/mod.rs`, `registry.rs`); the hand-written list is replaced by the generated index in that plan's own PR after Batch A, never kept beside it.
+- **Drafting versus merging.** Every task may be drafted on its branch now. Nothing merges to the integration branch before owner question 1 is answered; `AGENTS.md` is not edited before question 2, and `--lock` stays off before question 3.
 
 ## Spec corrections
 
@@ -454,10 +515,10 @@ Checked on 2026-11-23 with `git diff --name-only home/sp4c-edit-breadth...home/<
 ## Owner questions
 
 1. **Timing.** Issue #230 says "Do it last, when the streams are quiet"; this effort ranks it first because it taxes every parallel stream. The measurement shows the open branches touch almost none of these files today.
-   1. Start Batches A and B now (tooling, the contract index for already-split features, the drains with no waiting stream); run the moves of Tasks 4, 6 and 7 feature by feature between each stream's merges.
+   1. Merge Batches A and B now (tooling, the contract index for already-split features, the drains with no waiting stream); run the moves of Tasks 4, 6 and 7 feature by feature between each stream's merges.
    2. Batch A now, everything else after L2 and L3 land.
    3. As the issue says: all of it last.
-   Recommendation: 1 — Batch A changes no source list and removes the two largest conflict sources at once; the per-feature moves need only their own feature to be quiet.
+   Until this is answered every task may be drafted on its branch and none merges. Recommendation: 1 — Batch A changes no source list and removes the two largest conflict sources at once; the per-feature moves need only their own feature to be quiet.
 
 2. **A rule in `AGENTS.md`.** Proposed lines: "A new RPC, job kind, error code or command goes in its feature module; never edit a generated index. After a merge, run `pnpm regen` instead of resolving generated files by hand."
    1. Add both when Tasks 1 and 2 land.
@@ -465,6 +526,6 @@ Checked on 2026-11-23 with `git diff --name-only home/sp4c-edit-breadth...home/<
    Recommendation: 1 — agents read `AGENTS.md` first, and the split only pays if new work follows it.
 
 3. **`Cargo.lock` in `pnpm regen --merge`.** Re-resolving the lock mechanically (`cargo update --workspace --offline` on the integration side) is convenient but touches the dependency rules.
-   1. Allow it when Task 1 Step 4 shows it adds no version the lock did not already hold; `pnpm check:crate-age` still runs.
+   1. Allow it as the opt-in `--lock`: every run proves that the result holds no package version absent from both parents' locks and otherwise leaves the lock conflicted for a person; `pnpm check:crate-age` still runs.
    2. Never; the lock is always resolved by hand.
-   Recommendation: 1 — it is the same result a careful hand resolution reaches, and the age check stays the gate.
+   Recommendation: 1 — the check runs on every merge, not once in a replay, and fails closed.
