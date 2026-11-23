@@ -1231,6 +1231,7 @@ dependencies = [
  "fin-media",
  "fin-opus-sys",
  "fin-svt-sys",
+ "fin-vpx-sys",
  "md-5",
  "objc2",
  "objc2-audio-toolbox",
@@ -1764,6 +1765,15 @@ dependencies = [
 
 [[package]]
 name = "fin-thorvg-sys"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "cc",
+ "serde_json",
+]
+
+[[package]]
+name = "fin-vpx-sys"
 version = "0.0.0"
 dependencies = [
  "blake3",
