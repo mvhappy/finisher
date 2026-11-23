@@ -136,6 +136,21 @@ describe("job files", () => {
     expect(readFileSync(join(dir, "w.bin"))).toEqual(Buffer.alloc(8));
   });
 
+  test("emptying_a_writable_directory_keeps_what_the_kind_declares_inside_it", async () => {
+    // Listed inner first: the outer directory is still emptied before them (#424 review).
+    const dir = tmp();
+    const files = [
+      { name: "out/a/f.bin", bytes: 4, mode: "readWrite" },
+      { name: "out/a/b/", mode: "write" },
+      { name: "out/a/", mode: "write" },
+    ] as const;
+    await createFiles(dir, files);
+    await writeFile(join(dir, "out", "a", "stale"), "x");
+    await createFiles(dir, files);
+    expect(readdirSync(join(dir, "out", "a")).sort()).toEqual(["b", "f.bin"]);
+    expect(statSync(join(dir, "out", "a", "f.bin")).size).toBe(4);
+  });
+
   test("job_dir_removed_after_failure", async () => {
     const t = await testEngine();
     const v = await t.runJob("test.files", { failOnAttempt: 1 }, { maxAttempts: 1 });

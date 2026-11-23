@@ -1,6 +1,9 @@
 // The job engine: submit and cold runs (5C-1 plan Task 9a, Decisions 26, 27, 42, 43).
+import { lstatSync } from "node:fs";
 import { FinError } from "@finisher/contracts";
 import { afterEach, describe, expect, test } from "vitest";
+import type { JobHostFactory } from "../../src/jobs/host.ts";
+import { recordingHost } from "../support/fake-host.ts";
 import { closeTestEngines, failure, OWNER, run, testClock, testEngine, until } from "../support/jobs.ts";
 import { sandboxEnv, unconfinedHost } from "../support/sandbox-env.ts";
 
@@ -234,5 +237,44 @@ describe("runs", () => {
     // Placed (not refused at spawn), then denied the fork.
     expect(v.state).toBe("failed");
     expect(v.error?.code).not.toBe("SANDBOX_UNAVAILABLE");
+  });
+
+  // A sized file inside a writable directory the kind also declares, listed before it: the
+  // directory is emptied first, so the file exists when its helper starts (a helper's file
+  // that is missing would be left out of its grant set; #424 review).
+  test("a_sized_file_inside_a_writable_directory_exists_when_its_helper_starts", async () => {
+    const kinds: Record<string, "file" | "directory" | "missing"> = {};
+    const real = recordingHost([]);
+    const jobHost: JobHostFactory = async (opts, onEvent) => {
+      const h = await real(opts, onEvent);
+      return {
+        ...h,
+        spawn: (g, r) => {
+          if (r.role === "helper") {
+            for (const { path } of r.grants ?? []) {
+              let st;
+              try {
+                st = lstatSync(path);
+              } catch {
+                kinds[path] = "missing";
+                continue;
+              }
+              kinds[path] = st.isFile() ? "file" : "directory";
+            }
+          }
+          return h.spawn(g, r);
+        },
+      };
+    };
+    const files = [
+      { name: "out/scratch/helper.bin", bytes: 4096, mode: "readWrite" as const },
+      { name: "out/scratch/", mode: "write" as const },
+    ];
+    const helpers = [{ kind: "codec" as const, id: "test", profile: "worker" as const, files: ["out/scratch/helper.bin"] }];
+    const t = await testEngine({ jobHost, testKinds: { overrides: { "test.helper": { files, helpers } } } });
+    const v = await t.runJob("test.helper", { helper: "ok" }, { maxAttempts: 1 });
+    const file = Object.keys(kinds).find((k) => k.endsWith("helper.bin"));
+    expect(file === undefined ? undefined : kinds[file]).toBe("file");
+    expect(v.state).toBe("succeeded");
   });
 });
