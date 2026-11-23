@@ -4,7 +4,7 @@
 use schemars::JsonSchema;
 use serde_json::{Value, json};
 
-use crate::registry_output::Output;
+use crate::registry_output::{Output, output_of};
 
 #[derive(Clone, Copy)]
 pub struct Command {
@@ -122,7 +122,7 @@ pub const COMMANDS: &[Command] = &[
         schema: none,
         id: None,
         aliases: &[],
-        output: Output::Untyped,
+        output: output_of::<crate::commands::schema::out::HelpOutput>(),
     },
     Command {
         name: "whoami",
@@ -135,7 +135,7 @@ pub const COMMANDS: &[Command] = &[
         schema: none,
         id: None,
         aliases: &[],
-        output: Output::Untyped,
+        output: output_of::<crate::commands::schema::out::WhoamiOutput>(),
     },
     Command {
         name: "schema",

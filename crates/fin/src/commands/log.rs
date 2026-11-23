@@ -152,3 +152,7 @@ fn show(backend: &dyn Backend, tx_id: &str) -> Result<Value, CoreError> {
     }
     Ok(json!({ "tx": tx }))
 }
+
+/// The declared outputs (arch D54, #325).
+#[path = "history_out.rs"]
+pub mod out;

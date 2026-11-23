@@ -280,3 +280,7 @@ mod tests {
         assert_eq!(look_size(Some("wide"), uhd).unwrap_err().code, "USAGE");
     }
 }
+
+/// The declared outputs (arch D54, #325).
+#[path = "read_out.rs"]
+pub mod out;

@@ -3,7 +3,7 @@
 
 use crate::commands::{inspect, log};
 use crate::registry::{Command, schema_of};
-use crate::registry_output::Output;
+use crate::registry_output::{Output, output_of};
 use crate::registry_rpcs::{Row, RpcUse, row, rpc};
 
 const fn read(
@@ -57,13 +57,16 @@ pub const INSPECT_COMMANDS: &[Command] = &[
         "stored effects, disabled too: item, id, kind, enabled, index, params",
         || schema_of::<inspect::EffectLsArgs>("effect.ls"),
     ),
-    read(
-        "log",
-        "history",
-        "[<txId>] [--before <rev>] [--limit <n>]",
-        "the branch's records, newest first (paged); one record's ops and changes",
-        || schema_of::<log::LogArgs>("log"),
-    ),
+    Command {
+        output: output_of::<log::out::LogOutput>(),
+        ..read(
+            "log",
+            "history",
+            "[<txId>] [--before <rev>] [--limit <n>]",
+            "the branch's records, newest first (paged); one record's ops and changes",
+            || schema_of::<log::LogArgs>("log"),
+        )
+    },
 ];
 
 const PB: &[&str] = &["projectId", "branch"];

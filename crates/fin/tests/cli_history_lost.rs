@@ -53,8 +53,29 @@ fn answer(frame: &Value) -> Value {
     }
 }
 
+/// What the store answers a write that committed one record (fin-store's `HistoryResult`,
+/// `MergeReport`, `BranchCreated`, or the record itself), so `fin`'s answer is of its
+/// declared type (arch D54).
+fn written(frame: &Value) -> Value {
+    let tx = frame["payload"]["txId"].clone();
+    let record = json!({ "rev": 1, "tx": { "txId": tx } });
+    match frame["tag"].as_str().unwrap_or("") {
+        "history.checkpoint" | "branch.set" => record,
+        "branch.create" => json!({
+            "branch": { "id": "01feature", "name": "feature", "display": "feature",
+                "parent": "main", "forkSeq": 0, "head": 0, "state": "active", "createdBy": "local" },
+            "record": record, "dryRun": false,
+        }),
+        "history.merge" => json!({
+            "mergeId": tx, "committed": [record], "merged": [], "skipped": [], "excluded": [],
+            "sourceState": "active", "dryRun": false, "placements": [],
+        }),
+        _ => json!({ "committed": [record], "undone": [], "dryRun": false, "placements": [] }),
+    }
+}
+
 /// A fake finisherd: drops the connection on the first `drops` writes, then answers writes
-/// with `{committed: []}`.
+/// as the store does ([`written`]).
 fn start(drops: usize) -> Fake {
     start_with(drops, false)
 }
@@ -120,7 +141,7 @@ fn serve(
                 }
                 return;
             }
-            ok(&frame, json!({ "committed": [] }))
+            ok(&frame, written(&frame))
         } else {
             answer(&frame)
         };
