@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { CredentialFile, Node, Run, Session } from "@finisher/contracts";
+import type { CredentialFile, Node, Principal, Run, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { BuiltinAdapter } from "../src/agent/builtin/loop.ts";
@@ -20,8 +20,8 @@ import { nodeLine } from "../src/agent/console.ts";
 import { credentialPath } from "../src/agent/credentials.ts";
 import type { FakeAdapter, FakeScript } from "../src/agent/fake.ts";
 import { OutcomeTracker } from "../src/agent/outcomes.ts";
-import { BranchLineage } from "../src/agent/reach.ts";
-import { type RollbackRegistry, Rollbacks } from "../src/agent/rollback.ts";
+import { BranchLineage, sessionAuthor } from "../src/agent/reach.ts";
+import { type RollbackRegistry, Rollbacks, rollbackGuard } from "../src/agent/rollback.ts";
 import { finError } from "../src/errors.ts";
 import { cataloguePricing, type ToolCall, type ToolOutcome } from "../src/agent/runtime-deps.ts";
 import { AgentStore } from "../src/agent/store.ts";
@@ -57,6 +57,32 @@ afterEach(async () => {
 
 let n = 0;
 const id = () => `01T${String(++n).padStart(23, "0")}`;
+
+/**
+ * The records the rollbacks write while `f` runs (the runtime's registry wrapped; dry runs left
+ * out), as stored: each one's author and `stack` (arch D44: the caller acting on the session's stack).
+ */
+async function recorded(local: NdjsonClient, projectId: string, f: () => Promise<unknown>) {
+  const reg = (srv().agents.runtime as unknown as { deps: { registry: RollbackRegistry } }).deps.registry;
+  const history = reg.history.bind(reg);
+  const written: string[] = [];
+  reg.history = (p, op, payload, m) => {
+    if (payload.dryRun !== true) written.push(payload.txId as string);
+    return history(p, op, payload, m);
+  };
+  try {
+    await f();
+  } finally {
+    reg.history = history;
+  }
+  const out: Array<{ author: string; stack: string | undefined }> = [];
+  // A write the engine refused (`NOTHING_TO_UNDO`) left no record.
+  for (const txId of written) {
+    const got = ok<{ tx: { author: string; stack?: string } } | null>(await local.call("tx.get", { projectId, txId }));
+    if (got !== null && "tx" in got) out.push({ author: got.tx.author, stack: got.tx.stack });
+  }
+  return out;
+}
 
 const msg = (text: string) => ({ type: "message", role: "assistant", blocks: [{ type: "text", text }] });
 /** One run: a tool call (the test's work for that session, run by `fakeTools`), then a reply; `stop` how the turn ends. */
@@ -216,17 +242,22 @@ describe("rollback through the runtime and the engine", () => {
     expect(await snapshot(local, projectId, s.root)).not.toEqual(s.afterRun1.root);
   });
 
-  test("the session's author writes the undo records and the session goes on: a later run, then a second rollback to 0", async () => {
+  test("the caller writes the undo records on the session's stack and the session goes on: a later run, then a second rollback to 0", async () => {
     const { local, projectId } = await boot([worker()]);
     const s = await threeRuns(local, projectId);
-    ok(await local.call("agent.session.rollback", { sessionId: s.session.id, toRun: 1 }));
+    const onStack = { author: "local:local", stack: sessionAuthor(s.session) };
+    const first = await recorded(local, projectId, async () => ok(await local.call("agent.session.rollback", { sessionId: s.session.id, toRun: 1 })));
+    expect(first).toEqual([onStack, onStack]);
     // Run 4 takes the next seq; the rolled-back runs stay.
     await runWith(local, s.session.id, async () => void (s.tx.F = await edit(s.client, projectId, s.root, 0)));
     expect(runs(s.session.id).map((r) => r.seq)).toEqual([1, 2, 3, 4]);
     expect(code(await local.call("agent.session.rollback", { sessionId: s.session.id, toRun: 2 }))).toBe("INVALID_REQUEST");
-    const r = ok<Rolled>(await local.call("agent.session.rollback", { sessionId: s.session.id, toRun: 0 }));
-    expect(r.undone).toEqual([s.tx.F, s.tx.A]);
-    expect(r.branches).toEqual([s.root]);
+    // The first rollback's undos left the session's stack: the second takes F and A only.
+    let r: Rolled | undefined;
+    const second = await recorded(local, projectId, async () => void (r = ok<Rolled>(await local.call("agent.session.rollback", { sessionId: s.session.id, toRun: 0 }))));
+    expect(second).toEqual([onStack]);
+    expect(r!.undone).toEqual([s.tx.F, s.tx.A]);
+    expect(r!.branches).toEqual([s.root]);
     const fresh = await idleRoot(local, projectId);
     // Back to where the session started: its root as a new session's root (same base).
     expect(await snapshot(local, projectId, s.root)).toEqual(await snapshot(local, projectId, fresh.session.rootBranch!));
@@ -250,10 +281,14 @@ describe("rollback through the runtime and the engine", () => {
     const head = (await heads(local, projectId)).get(tryId)!;
     ok(await commit(local, projectId, { ...tx(id(), head, [{ op: "item.delete", item: clip, mode: "ripple" }]), branch: tryId }));
     const before = { root: await snapshot(local, projectId, root), try: await snapshot(local, projectId, tryId) };
-    const e = await local.call("agent.session.rollback", { sessionId: s.session.id, toRun: 1 });
-    expect(code(e)).toBe("CONFLICT");
-    expect(details(e)).toMatchObject({ branch: tryId, redone: [root], toRun: 1, sessionId: s.session.id });
-    expect(details(e)?.redoFailed).toBeUndefined();
+    let e: Exit | undefined;
+    // The root's undo and its reversal (a redo): both the caller's, on the session's stack.
+    const written = await recorded(local, projectId, async () => void (e = await local.call("agent.session.rollback", { sessionId: s.session.id, toRun: 1 })));
+    const onStack = { author: "local:local", stack: sessionAuthor(s.session) };
+    expect(written).toEqual([onStack, onStack]);
+    expect(code(e!)).toBe("CONFLICT");
+    expect(details(e!)).toMatchObject({ branch: tryId, redone: [root], toRun: 1, sessionId: s.session.id });
+    expect(details(e!)?.redoFailed).toBeUndefined();
     expect(await snapshot(local, projectId, root)).toEqual(before.root);
     expect(await snapshot(local, projectId, tryId)).toEqual(before.try);
     // No outcome, no marks, the conversation as it was; the session can still run.
@@ -563,6 +598,62 @@ describe("who may roll back", () => {
     expect(code(e)).toBe("SCOPE_DENIED");
     expect(details(e)).toMatchObject({ reason: "noSession" });
     expect(srv().core.store.txsOfSession(s.session.id).flatMap((t) => srv().core.store.outcomes.of(t.txId))).toEqual([]);
+  });
+});
+
+describe("the rollback is recorded as the person acting (arch D44, #309)", () => {
+  /** A root session with run 1 (A) and run 2 (B) on its root. */
+  async function twoRuns(local: NdjsonClient, projectId: string) {
+    const s = await idleRoot(local, projectId);
+    const root = s.session.rootBranch!;
+    const tx: Record<string, string> = {};
+    await runWith(local, s.session.id, async () => void (tx.A = await edit(s.client, projectId, root, 0)));
+    const afterRun1 = await snapshot(local, projectId, root);
+    await runWith(local, s.session.id, async () => void (tx.B = await edit(s.client, projectId, root, 1)));
+    return { ...s, root, tx, afterRun1 };
+  }
+
+  test("the rollback's undo record carries the caller's author and stack of the session", async () => {
+    const { local, projectId } = await boot([worker()]);
+    const s = await twoRuns(local, projectId);
+    // A device (a person's phone) rolls back: the runtime's call, as the RPC makes it.
+    const device: Principal = { kind: "device", id: "01device00000000000000000a", scopes: [], projects: "*", branches: "*", human: true };
+    const meta = { actor: { kind: "device" }, guard: rollbackGuard([s.root], undefined) };
+    let undone: readonly string[] = [];
+    const records = await recorded(local, projectId, async () => void ({ undone } = await Effect.runPromise(srv().agents.runtime.rollback(s.session.id, 1, device, meta))));
+    expect(undone).toEqual([s.tx.B]);
+    expect(records).toEqual([{ author: `device:${device.id}`, stack: sessionAuthor(s.session) }]);
+    expect(await snapshot(local, projectId, s.root)).toEqual(s.afterRun1);
+    // The outcome still names the caller.
+    expect(srv().core.store.outcomes.of(s.tx.B!)).toEqual([expect.objectContaining({ verdict: "undone", via: "undo", details: { rollback: { toRun: 1, by: `device:${device.id}` } } })]);
+  });
+
+  test("a parent's rollback carries the parent session's author", async () => {
+    const { local, projectId } = await boot([PARENT, CHILD]);
+    const { session: parent } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
+    await until(() => get(parent.id).status === "running", "the parent runs");
+    const p = await clientOf(parent.id);
+    firstWork.push(async (sid) => void (await edit(await clientOf(sid), projectId, get(sid).rootBranch!, 0)));
+    const c1 = ok<{ session: Session }>(await p.call("agent.session.start", { projectId, role: "fixer", prompt: "brief" })).session;
+    const c1Client = await clientOf(c1.id);
+    await settled(c1.id, 1);
+    let b = "";
+    await runWith(p, c1.id, async () => void (b = await edit(c1Client, projectId, c1.rootBranch!, 1)));
+    const records = await recorded(local, projectId, async () => expect(ok<Rolled>(await p.call("agent.session.rollback", { sessionId: c1.id, toRun: 1 })).undone).toEqual([b]));
+    expect(records).toEqual([{ author: sessionAuthor(get(parent.id)), stack: sessionAuthor(c1) }]);
+  });
+
+  test("the person's own history.undo afterwards does not take the session's units", async () => {
+    const { local, projectId } = await boot([worker()]);
+    const s = await twoRuns(local, projectId);
+    ok(await local.call("agent.session.rollback", { sessionId: s.session.id, toRun: 1 }));
+    // The rollback's undo is on the session's redo stack, not the person's; A stays the session's.
+    expect(code(await local.call("history.redo", { projectId, txId: id(), author: "fin", branch: s.root }))).toBe("NOTHING_TO_REDO");
+    expect(code(await local.call("history.undo", { projectId, txId: id(), author: "fin", branch: s.root }))).toBe("NOTHING_TO_UNDO");
+    expect(await snapshot(local, projectId, s.root)).toEqual(s.afterRun1);
+    // The session's own redo still takes the rollback's undo back.
+    expect((await hist(s.client, "redo", projectId, s.root)).undone).toHaveLength(1);
+    expect(await snapshot(local, projectId, s.root)).not.toEqual(s.afterRun1);
   });
 });
 

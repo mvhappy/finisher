@@ -12,8 +12,10 @@
 //   took back what was there at the end of `toRun` (plain 4B redos, each checked by a dry run),
 //   then **one** 4B undo record (`undo` with `afterSeq`, the seq before the branch's first such
 //   row: every unit of the session's author made after it, as `undo --to` takes them after a
-//   checkpoint). All under the session's author, with a guard of the session's reach (its
-//   subtree less its live children's) and the caller's credential. A branch whose history cannot
+//   checkpoint). Each record is the caller's (`stampedAuthor ?? authorOf`: a person, or a parent
+//   session's author) acting on the session's stack (`stack`, arch D44: they pop and push its
+//   stacks as its own would), with a guard of the session's reach (its subtree less its live
+//   children's) and the caller's credential. A branch whose history cannot
 //   be taken back exactly with these (an undo a later edit cleared off the redo stack) is
 //   `CONFLICT {reason: notReversible, why, tx}` before any write. A branch with nothing left to
 //   undo (`NOTHING_TO_UNDO`: the later runs' undos and redos cancel out) is not written; an
@@ -41,6 +43,7 @@ import type { FinError, Harness, Principal, Run, Session, TxGetResult } from "@f
 import type { BranchView, WriteGuard } from "@finisher/core-types";
 import { Cause, Effect, Exit, Option } from "effect";
 import type { CallMeta } from "../diagnostics.ts";
+import { authorOf, stampedAuthor } from "../chain/policy.ts";
 import { finError } from "../errors.ts";
 import type { HistoryOp, HistoryPayload } from "../history.ts";
 import type { Capabilities, ProviderAdapter, ProviderSession } from "./adapter.ts";
@@ -215,11 +218,15 @@ export class Rollbacks {
 
   /** Each branch's plan written (redos, then one undo); on a failure what was written is reversed and it is answered. */
   async #write(s: Session, toRun: number, plans: ReadonlyArray<{ branch: string; plan: BranchPlan }>, by: Principal, meta: CallMeta): Promise<Step[]> {
-    const { registry, ids } = this.#d;
-    const author = sessionAuthor(s);
+    const { registry, ids, store } = this.#d;
+    // Arch D44: the caller acting (a parent session as its own author) on the session's stack.
+    // `stack` reaches the store only here: this call is the registry's, never a client's payload.
+    const parent = by.kind === "agent" ? store.get(by.id) : undefined;
+    const author = stampedAuthor(by, { authorOf: () => (parent === undefined ? undefined : sessionAuthor(parent)) }) ?? authorOf(by);
+    const stack = sessionAuthor(s);
     const history = async (op: "undo" | "redo", branch: string, extra: Record<string, unknown> = {}) => {
       const txId = ids.ulid();
-      const r = (await run(registry.history(s.projectId, op, { projectId: s.projectId, txId, author, branch, ...extra }, meta))) as HistoryOut;
+      const r = (await run(registry.history(s.projectId, op, { projectId: s.projectId, txId, author, stack, branch, ...extra }, meta))) as HistoryOut;
       return { txId, units: r.undone ?? [], origins: r.origins ?? [] };
     };
     const steps: Step[] = [];
