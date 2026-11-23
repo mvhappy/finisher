@@ -21,7 +21,7 @@
 use clap::Args;
 use fin_core::CoreError;
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::backend::Backend;
@@ -44,6 +44,156 @@ const LISTS: &[(&str, Option<&str>)] = &[
 #[derive(Debug, Clone, Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NoArgs {}
+
+/// `fin context`'s answer (arch D54 output, #325): the server's `agent.context` view
+/// (`AgentContextSuccess` in `@finisher/contracts`), with a person's branch and tries from
+/// `fin-config.json`, and `truncated` when [`fit`] left entries out. A session gets every part;
+/// a person the project, the branch and the tries.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ContextOutput {
+    #[serde(default)]
+    pub project: Option<ProjectRef>,
+    /// The branch the caller's commands act on by default.
+    #[serde(default)]
+    pub branch: Option<BranchHead>,
+    #[serde(default)]
+    pub session: Option<SessionView>,
+    #[serde(default)]
+    pub budget: Option<Budget>,
+    #[serde(default)]
+    pub approvals: Option<Approvals>,
+    #[serde(default)]
+    pub children: Option<Children>,
+    #[serde(default)]
+    pub notes: Option<Notes>,
+    /// The recorded tries' branch references, newest first.
+    #[serde(default)]
+    pub tries: Option<Vec<String>>,
+    #[serde(default)]
+    pub truncated: Option<Truncated>,
+}
+
+/// `fin budget`'s answer: the budget part (none for a person).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BudgetOutput {
+    #[serde(default)]
+    pub budget: Option<Budget>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRef {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BranchHead {
+    /// Its reference as people name it.
+    pub name: String,
+    pub head: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SessionView {
+    pub id: String,
+    pub mode: String,
+    pub role: String,
+    pub harness: String,
+    pub model: String,
+    #[serde(default)]
+    pub parent: Option<String>,
+}
+
+/// Each budget kind: `left` is `limit − used − reserved`, never below 0. No render minutes
+/// (OD10).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Budget {
+    pub tokens: BudgetLine,
+    pub money_micros: BudgetLine,
+    pub wall_ms: BudgetLine,
+    /// The current run's model calls against the per-run cap.
+    pub model_calls: BudgetLine,
+    pub tool_calls: BudgetLine,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BudgetLine {
+    pub limit: u64,
+    pub used: u64,
+    pub reserved: u64,
+    pub left: u64,
+}
+
+/// The session's own open cards: how many, and the newest.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Approvals {
+    pub open: u64,
+    pub newest: Vec<Card>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Card {
+    pub id: String,
+    pub kind: String,
+    #[serde(default)]
+    pub command: Option<String>,
+}
+
+/// The session's own children: how many, and the newest.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Children {
+    pub count: u64,
+    pub newest: Vec<Child>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Child {
+    pub id: String,
+    pub role: String,
+    pub status: String,
+}
+
+/// The session's notes: how many, and the newest (text at most 200 characters).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Notes {
+    pub count: u64,
+    pub newest: Vec<Note>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Note {
+    pub node: String,
+    /// Unix ms.
+    pub at: u64,
+    pub text: String,
+}
+
+/// How many entries [`fit`] left out of each list.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Truncated {
+    #[serde(default)]
+    pub notes: Option<u64>,
+    #[serde(default)]
+    pub approvals: Option<u64>,
+    #[serde(default)]
+    pub children: Option<u64>,
+    #[serde(default)]
+    pub tries: Option<u64>,
+}
 
 fn offline(operation: &str) -> CoreError {
     unavailable(json!({ "mode": "offline", "operation": operation }))
