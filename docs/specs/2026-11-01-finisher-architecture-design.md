@@ -321,6 +321,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 
 - **TypeScript (Effect 4)** owns gateway, contracts, auth, environments, agent runtime, jobs, library indexer, plugin host, hooks, review workflow, broadcast and settings. It has its own SQLite for non-edit state, on local disk.
 - **Model types are generated** into `@finisher/core-types`, and CI fails on drift.
+- **Design (2026-11-23, #230): a registry is a directory of feature modules and a generated index.** (1) One file per feature, named for the first segment of the names it registers (or a named sub-feature past the file-size limit). (2) Fixed export names per registry, `const` data only and no side effects at load, so the generator never parses bodies. (3) Exhaustiveness is checked inside the feature module by its own types. (4) Order is declared (`ORDER`, steps of 10, ties broken by feature name) where it is observable, else the index sorts by feature name. (5) The index is generated and committed by `scripts/gen-registries.mjs` from file names and text only; nobody edits it. (6) A flat list another language needs is a second generated file (a sorted, one-entry-per-line mirror) derived from the assembled registry, never hand-kept; the first is `fin-core`'s `RPC_METHODS` (`names_rpc_gen.rs`, from the contract's `FinRpcs`). (7) A new entry edits exactly one feature module per layer. Emitters are `scripts/registries/<name>.mjs`, discovered by listing; only unordered generated mirrors and indexes (and two append-only ledgers under their own history checks) carry `merge=union`.
 - **Decided (owner, 2026-11-19; D45):** the public plugin API is a curated, named re-export of `fin-core` types, never a wildcard, with a gate that fails when the public set changes without a recorded host-API feature (D39) or major; there is no second copy of the model. Not built: `fin-plugin-sdk` re-exports the whole `fin_core` crate.
 - **Boundary rules:**
   - TS touches project data only through `fin-node`. Small payloads go in, compact diffs come out.
@@ -928,7 +929,8 @@ Also reserved: `ui.action` (9) and `review.verdict` (10).
 
 - Actions pinned to commit SHAs.
 - Matrix: macOS arm64 (no Intel Macs), Windows x64, Linux x64 (arm64 where available).
-- **Gates:** build, tests, licence gate, cloud import-graph guard, file-size lint, generated-types drift, event-loop lint, performance and A/V budgets, sandbox escape tests.
+- **Gates:** build, tests, licence gate, cloud import-graph guard, file-size lint, generated-types drift, event-loop lint, performance and A/V budgets, sandbox escape tests, command-registry drift, registry-index drift.
+  - Registry-index drift (2026-11-23, #230): `scripts/check-registries.mjs` regenerates every registry index and mirror into a temp copy, index stage then mirror stage, and fails on any difference (`REGISTRIES_DRIFT`).
   - Design (2026-11-23, #230): generated files are regenerated, never merged by hand; `pnpm regen` runs every generator in order (source indexes, exporters, mirrors, then a fixpoint check), and `pnpm regen --merge` does so inside a conflicted merge and stages the generated set.
 - **Artifacts:** napi prebuilds (or the sidecar fallback), WASM build, signed and notarised release artifacts.
 

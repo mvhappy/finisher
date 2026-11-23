@@ -4,7 +4,7 @@ Goal: Task 1 of docs/superpowers/plans/2026-11-23-arch-registries.md (#230): `pn
 
 Status: implemented and verified; awaiting coordinator review (do not merge from here).
 
-Next step: coordinator review; Task 2 implements `gen-registries.mjs --list --stage <s>` (prints `[{path, empty}]` from emitters' static file lists), which regen calls for the generated set.
+Next step: coordinator review.
 
 Blockers/questions:
 - Coordinator: accept stage 4 rerunning stages 1-3 (not only 1 and 3), needed to catch an exporter reading a mirror.
