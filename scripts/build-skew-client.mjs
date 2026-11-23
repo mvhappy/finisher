@@ -166,7 +166,13 @@ export function buildSkewClient({ root, env = process.env, log = console.log }) 
   const dist = join(src, DIST);
   if (existsSync(marker)) {
     try {
-      verify(src, pin);
+      const sha = verify(src, pin);
+      let built = null;
+      try {
+        built = JSON.parse(readFileSync(marker, "utf8"));
+      } catch {}
+      if (built?.commit !== pin.commit || built?.distSha256 !== sha)
+        throw new Error(`SKEW_DIST_SHA: the cached ${DIST} of ${pin.commit.slice(0, 12)} changed since it was built; rebuild it`);
     } catch (e) {
       drop(root, src, out);
       throw e;
@@ -176,11 +182,19 @@ export function buildSkewClient({ root, env = process.env, log = console.log }) 
   }
   drop(root, src, out);
   freeDisk(out, env);
+  const interrupted = (signal) => {
+    drop(root, src, out);
+    process.exit(signal === "SIGINT" ? 130 : 143);
+  };
+  process.once("SIGINT", interrupted);
+  process.once("SIGTERM", interrupted);
   try {
     const add = git(root, ["worktree", "add", "--detach", src, pin.commit]);
     if (!add.ok) throw new Error(`SKEW_BUILD_FAILED: git worktree add: ${add.err}`);
     const child = { ...env, CARGO_TARGET_DIR: join(out, "target"), FIN_TOOLS_ROOT: env.FIN_TOOLS_ROOT ?? join(root, "target/tools") };
     delete child.FIN_WASM_DIR; // the old tree's dist/wasm, never a caller's override
+    delete child.RUSTUP_TOOLCHAIN; // the old tree's rust-toolchain.toml decides
+    for (const k of Object.keys(child)) if (k.startsWith("GIT_")) delete child[k]; // e.g. from a hook
     step(src, child, "pnpm", ["install", "--frozen-lockfile", "--offline"]);
     step(src, child, process.execPath, ["scripts/build-wasm.mjs"]);
     step(src, child, process.execPath, ["scripts/build-preview.mjs"]);
@@ -189,6 +203,9 @@ export function buildSkewClient({ root, env = process.env, log = console.log }) 
   } catch (e) {
     drop(root, src, out);
     throw e;
+  } finally {
+    process.off("SIGINT", interrupted);
+    process.off("SIGTERM", interrupted);
   }
   log(`build-skew-client: built ${dist}`);
   return dist;

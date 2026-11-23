@@ -18,6 +18,9 @@ import { report, rootArg } from "./walk.mjs";
 
 export const PIN = "third_party/skew-client.json";
 export const SCHEMA = "packages/core-types/schema/fin-core.schema.json";
+/** The first model schema a client existed at (6F, `7b9cdfade`). A constant here, not trusted from
+ * the pin: raising the pin's own `firstClientSchema` must not turn a null commit into a waiver. */
+export const FIRST_CLIENT_SCHEMA = 8;
 
 function git(root, args) {
   const r = spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 30 });
@@ -42,6 +45,8 @@ export function pinProblems(pin) {
     out.push(`commit must be null or a full 40-hex commit id (got ${JSON.stringify(pin.commit)})`);
   for (const k of ["schemaVersion", "firstClientSchema"])
     if (!Number.isInteger(pin[k]) || pin[k] < 1) out.push(`${k} must be a positive integer (got ${JSON.stringify(pin[k])})`);
+  if (Number.isInteger(pin.firstClientSchema) && pin.firstClientSchema !== FIRST_CLIENT_SCHEMA)
+    out.push(`firstClientSchema must be ${FIRST_CLIENT_SCHEMA} (got ${pin.firstClientSchema}); it is fixed by this gate, not by the pin`);
   if (Number.isInteger(pin.schemaVersion) && Number.isInteger(pin.firstClientSchema) && pin.schemaVersion < pin.firstClientSchema)
     out.push(`schemaVersion ${pin.schemaVersion} is below firstClientSchema ${pin.firstClientSchema}: no client existed there`);
   if ("distSha256" in pin && !(typeof pin.distSha256 === "string" && /^[0-9a-f]{64}$/.test(pin.distSha256)))

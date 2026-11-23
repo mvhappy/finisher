@@ -96,6 +96,14 @@ test("a null commit at a schema above firstClientSchema fails", () => {
   assert.match(r.out, /SKEW_PIN_STEP: .*firstClientSchema/);
 });
 
+test("raising the pin's own firstClientSchema is no waiver for a model bump", () => {
+  const { root } = history(8, 9);
+  pin(root, { schemaVersion: 9, firstClientSchema: 9 });
+  const r = gate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /SKEW_PIN_INVALID: .*firstClientSchema must be 8/);
+});
+
 test("non_ancestor_fails", () => {
   const { root } = history(8);
   git(root, "checkout", "-q", "-b", "side");

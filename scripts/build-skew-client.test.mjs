@@ -209,6 +209,18 @@ test("a cached build whose dist lost a seam export fails and is dropped", () => 
   assert.equal(worktrees(root).length, 1);
 });
 
+test("a cached dist changed after its build fails and is dropped", () => {
+  const { root, old } = repo();
+  const e = env();
+  assert.equal(run(root, e).code, 0);
+  const file = join(e.target, "skew-client", old, "src", WASM_JS);
+  writeFileSync(file, readFileSync(file, "utf8") + "\n// rebuilt from another tree\n");
+  const r = run(root, e);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /SKEW_DIST_SHA: the cached .* changed since it was built/);
+  assert.equal(existsSync(join(e.target, "skew-client", old)), false);
+});
+
 test("failed_build_leaves_no_worktree", () => {
   const { root, old } = repo();
   const e = env({ STUB_FAIL: "1" });
