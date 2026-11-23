@@ -1,0 +1,169 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { fixtureRoot, runGate } from "./gate-helpers.mjs";
+
+const SCHEMA = "packages/core-types/schema/fin-core.schema.json";
+const PIN = "third_party/skew-client.json";
+const SEAM = { "packages/preview/dist/wasm/fin_wasm.js": ["Session"] };
+const gate = (root) => runGate("./check-skew-pin.mjs", ["--root", root]);
+
+function git(root, ...args) {
+  const r = spawnSync(
+    "git",
+    ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args],
+    { cwd: root, encoding: "utf8" },
+  );
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout.trim();
+}
+
+function put(root, path, text) {
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  writeFileSync(join(root, path), text);
+}
+
+const schema = (root, v) => put(root, SCHEMA, JSON.stringify({ title: "x", "x-schemaVersion": v }, null, 2) + "\n");
+const pin = (root, p) =>
+  put(root, PIN, JSON.stringify({ commit: null, schemaVersion: 8, firstClientSchema: 8, seam: SEAM, ...p }, null, 2) + "\n");
+
+function commit(root, msg) {
+  git(root, "add", ".");
+  git(root, "commit", "-q", "-m", msg);
+  return git(root, "rev-parse", "HEAD");
+}
+
+/** A repository whose schema goes through `versions`, one commit each; returns the root and the
+ * commits in order. */
+function history(...versions) {
+  const root = fixtureRoot({ "README.md": "x\n" });
+  git(root, "init", "-q", "-b", "main");
+  const commits = versions.map((v, i) => {
+    schema(root, v);
+    return commit(root, `c${i}`);
+  });
+  return { root, commits };
+}
+
+test("a null pin passes while the tree is at firstClientSchema", () => {
+  const { root } = history(8);
+  pin(root, {});
+  const r = gate(root);
+  assert.equal(r.code, 0, r.out);
+});
+
+test("a pin one step behind at a commit of that schema passes", () => {
+  const { root, commits } = history(8, 9);
+  pin(root, { commit: commits[0] });
+  const r = gate(root);
+  assert.equal(r.code, 0, r.out);
+});
+
+test("two_steps_behind_fails", () => {
+  const { root, commits } = history(8, 9, 10);
+  pin(root, { commit: commits[0] });
+  const r = gate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /SKEW_PIN_STEP: .*schema 10.*pin.*8/);
+});
+
+test("one_step_with_null_commit_fails", () => {
+  const { root } = history(8, 9);
+  pin(root, {});
+  const r = gate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /SKEW_PIN_STEP: .*commit is null/);
+});
+
+test("equal_schema_with_commit_fails", () => {
+  const { root, commits } = history(8);
+  put(root, "later.txt", "l\n");
+  commit(root, "later");
+  pin(root, { commit: commits[0] });
+  const r = gate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /SKEW_PIN_STEP: .*schema 8.*one above/);
+});
+
+test("a null commit at a schema above firstClientSchema fails", () => {
+  const { root } = history(9);
+  pin(root, { schemaVersion: 9 });
+  const r = gate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /SKEW_PIN_STEP: .*firstClientSchema/);
+});
+
+test("raising the pin's own firstClientSchema is no waiver for a model bump", () => {
+  const { root } = history(8, 9);
+  pin(root, { schemaVersion: 9, firstClientSchema: 9 });
+  const r = gate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /SKEW_PIN_INVALID: .*firstClientSchema must be 8/);
+});
+
+test("non_ancestor_fails", () => {
+  const { root } = history(8);
+  git(root, "checkout", "-q", "-b", "side");
+  put(root, "side.txt", "s\n");
+  const side = commit(root, "side");
+  git(root, "checkout", "-q", "main");
+  schema(root, 9);
+  commit(root, "step");
+  pin(root, { commit: side });
+  const r = gate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /SKEW_PIN_NOT_ANCESTOR: .*not an ancestor of HEAD/);
+});
+
+test("an unknown commit fails", () => {
+  const { root } = history(8, 9);
+  pin(root, { commit: "0123456789abcdef0123456789abcdef01234567" });
+  const r = gate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /SKEW_PIN_NOT_ANCESTOR: .*not a commit/);
+});
+
+test("schema_at_commit_mismatch_fails", () => {
+  const { root, commits } = history(7, 9);
+  pin(root, { commit: commits[0] });
+  const r = gate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /SKEW_PIN_SCHEMA_AT_COMMIT: .*says 7.*pin says 8/);
+});
+
+test("shallow_history_is_refused_not_passed", () => {
+  const { root: origin, commits } = history(8, 9);
+  pin(origin, { commit: commits[0] });
+  commit(origin, "pin");
+  const dir = fixtureRoot({});
+  const r0 = spawnSync("git", ["clone", "-q", "--depth", "1", `file://${origin}`, join(dir, "c")], { encoding: "utf8" });
+  assert.equal(r0.status, 0, r0.stderr);
+  const r = gate(join(dir, "c"));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /SKEW_PIN_HISTORY_UNAVAILABLE: .*shallow/);
+});
+
+test("a malformed pin fails", () => {
+  const { root } = history(8);
+  for (const bad of [{ commit: "main" }, { schemaVersion: "8" }, { seam: {} }, { seam: { "../x.js": ["A"] } }]) {
+    pin(root, bad);
+    const r = gate(root);
+    assert.equal(r.code, 1, `${JSON.stringify(bad)}: ${r.out}`);
+    assert.match(r.out, /SKEW_PIN_INVALID: /);
+  }
+});
+
+test("a missing pin fails", () => {
+  const { root } = history(8);
+  const r = gate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /SKEW_PIN_INVALID: .*skew-client\.json/);
+});
+
+test("the committed pin passes", () => {
+  const r = gate(resolve(dirname(fileURLToPath(import.meta.url)), ".."));
+  assert.equal(r.code, 0, r.out);
+});
