@@ -2,14 +2,12 @@
 //! submodule `third_party/libvpx` into `OUT_DIR`, and the shim `shim/fin_vpx.c` (6B-2 plan
 //! Task 9; spec §6.4: built from source at a pinned tag, never a prebuilt download).
 //!
-//! **Linux x86_64 only** (6B-2 OD11: no libvpx on Windows; macOS decodes VP9 with
-//! VideoToolbox): on every other target this script compiles nothing and the crate is empty;
-//! `fin-codecs` takes it only under `cfg(target_os = "linux")` (`scripts/check-crate-deps.mjs`)
-//! and uses it only on x86_64. **Linux aarch64 is gated off** (6B-2 Batch C review, S3): no
-//! aarch64 Linux host, cross toolchain or CI job builds and tests it yet (#376, "libvpx
-//! VP9 decode on Linux aarch64"). Its configuration stays committed under
-//! `config/aarch64-unknown-linux-gnu/`, and the NEON branch below with it, so lifting the gate
-//! is widening the target check here and `BUILT` in `src/lib.rs`.
+//! **Linux x86_64 and aarch64 only**, the shipped Linux targets (6B-2 OD11: no libvpx on
+//! Windows; macOS decodes VP9 with VideoToolbox): on every other target this script compiles
+//! nothing and the crate is empty; `fin-codecs` takes it only under `cfg(target_os = "linux")`
+//! (`scripts/check-crate-deps.mjs`) and uses it on those two architectures (`BUILT` in
+//! `src/lib.rs` keeps the same rule). aarch64 is Neon C intrinsics only (#376: built with the
+//! aarch64 GNU cross toolchain and tested under qemu-user; no assembly).
 //!
 //! No configure, no make: libvpx's configuration for each shipped Linux target is committed
 //! under `config/<triple>/` by `scripts/gen-vpx-config.mjs` (the generated `vpx_config.h`,
@@ -51,7 +49,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=FIN_VPX_CHECK_ONLY");
     println!("cargo:rerun-if-env-changed=FIN_VPX_TSAN");
     let linux = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux");
-    if !linux || env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("x86_64") {
+    let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    if !linux || !matches!(arch.as_str(), "x86_64" | "aarch64") {
         return;
     }
     // `cargo check --target <linux triple>` from another host type-checks without compiling C.

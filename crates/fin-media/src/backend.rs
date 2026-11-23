@@ -250,7 +250,7 @@ pub static BACKENDS: &[BackendEntry] = &[
         decode: &[],
         encode: &[Av1],
     },
-    // libvpx's VP9 decoder (Linux x86_64, 6B-2 Task 9; gated off on aarch64).
+    // libvpx's VP9 decoder (Linux x86_64 and aarch64, 6B-2 Task 9, #376).
     BackendEntry {
         name: "libvpx",
         class: VendorClass::Software,

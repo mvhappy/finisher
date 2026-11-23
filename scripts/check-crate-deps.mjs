@@ -10,8 +10,7 @@
 //   AudioToolbox bindings only on macOS, `fin-aacenc-sys` and symphonia's `aac` feature only on
 //   Linux; no `rustfft` anywhere (6C Task 1).
 // - `fin-vpx-sys` (libvpx's VP9 decoder) only by `fin-codecs`/`fin-workers` and only on Linux
-//   (6B-2 OD11: no libvpx on Windows or macOS; on Linux aarch64 the crate is empty, libvpx being
-//   built for x86_64 only until aarch64 can be built and tested).
+//   (6B-2 OD11: no libvpx on Windows or macOS; built for Linux x86_64 and aarch64, #376).
 // - `fin-workers` takes `fin-fonts` with `default-features = false` and without `fetch`
 //   (workers never fetch).
 // - `fin-codecs`' platform codec crates are target-gated (6B-1 plan Global Constraints): the
