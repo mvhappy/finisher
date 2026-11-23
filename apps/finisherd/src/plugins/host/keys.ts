@@ -79,11 +79,30 @@ export function ensurePrivateDir(dir: string): void {
   if (process.platform !== "win32") chmodSync(dir, 0o700);
 }
 
+/**
+ * Windows reports a directory whose last handle is still closing (an exited process, a
+ * scanner) as EPERM, EBUSY or ENOTEMPTY for a moment: Node retries those (#497).
+ */
+const RM_RETRIES = { maxRetries: 5, retryDelay: 100 } as const;
+
 /** Empties `<serverData>/plugins/tmp/` at start: nothing a plugin left there reaches a new process. */
 export function sweepPluginTmp(serverData: string): void {
   const root = join(serverData, ...PLUGIN_TMP);
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, ...RM_RETRIES });
   ensurePrivateDir(root);
+}
+
+/**
+ * Removes a retired key's temp directory, retrying as {@link sweepPluginTmp} does; `false` when
+ * it stays (a process of the key still holds it): the next start's sweep removes it (#497).
+ */
+export function removeKeyTmp(dir: string): boolean {
+  try {
+    rmSync(dir, { recursive: true, force: true, ...RM_RETRIES });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
