@@ -23,7 +23,7 @@ import { constants as osConstants } from "node:os";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statfsSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { check, readPin } from "./check-skew-pin.mjs";
 import { rootArg } from "./walk.mjs";
 
@@ -87,20 +87,51 @@ function classBody(text, name) {
   return null;
 }
 
-/** Each `path: name` of `seam` that the tree at `src` does not carry. */
-export function seamMissing(src, seam) {
+/** Whether `cls` (a class, or any object) has `member` as a static, or on its prototype chain;
+ * by property descriptor, so a getter is found without being run. */
+function hasMember(cls, member) {
+  for (let o = cls; o !== null && o !== Function.prototype && o !== Object.prototype; o = Object.getPrototypeOf(o))
+    if (Object.getOwnPropertyDescriptor(o, member)) return true;
+  for (let o = cls.prototype ?? null; o !== null && o !== Object.prototype; o = Object.getPrototypeOf(o))
+    if (Object.getOwnPropertyDescriptor(o, member)) return true;
+  return false;
+}
+
+/** The text check of a `.ts` entry (interfaces and types have no runtime value). */
+function textHas(text, cls, member) {
+  if (!exportsName(text, cls)) return false;
+  if (!member) return true;
+  const body = classBody(text, cls);
+  return body !== null && new RegExp(`^\\s*(?:static\\s+)?(?:async\\s+)?(?:get\\s+|set\\s+)?\\*?${escape(member)}\\s*\\(`, "m").test(body);
+}
+
+/** Each `path: name` of `seam` that the tree at `src` does not carry. A `.js` entry is imported
+ * (wasm-bindgen's fin_wasm.js imports without running init; tsc's output has relative imports
+ * only) and checked on the module's exports; any other entry keeps the text check. */
+export async function seamMissing(src, seam) {
   const missing = [];
   for (const [path, names] of Object.entries(seam)) {
     const file = join(src, path);
     const text = existsSync(file) ? readFileSync(file, "utf8") : null;
+    let mod = null;
+    let why = text === null ? " (file missing)" : "";
+    if (text !== null && path.endsWith(".js")) {
+      try {
+        // The content hash keeps a re-check after a rebuild from reusing a cached module.
+        mod = await import(`${pathToFileURL(file).href}?sha=${createHash("sha256").update(text).digest("hex")}`);
+      } catch (e) {
+        why = ` (import failed: ${e?.message ?? e})`;
+      }
+    }
     for (const name of names) {
       const [cls, member] = name.split(".");
-      let ok = text !== null && exportsName(text, cls);
-      if (ok && member) {
-        const body = classBody(text, cls);
-        ok = body !== null && new RegExp(`^\\s*(?:static\\s+)?(?:async\\s+)?(?:get\\s+|set\\s+)?\\*?${escape(member)}\\s*\\(`, "m").test(body);
-      }
-      if (!ok) missing.push(`${path}: ${name}${text === null ? " (file missing)" : ""}`);
+      let ok;
+      if (text === null || why) ok = false;
+      else if (mod) {
+        const value = Object.hasOwn(mod, cls) ? mod[cls] : undefined;
+        ok = value !== undefined && (!member || ((typeof value === "function" || typeof value === "object") && value !== null && hasMember(value, member)));
+      } else ok = textHas(text, cls, member);
+      if (!ok) missing.push(`${path}: ${name}${why}`);
     }
   }
   return missing;
@@ -121,8 +152,8 @@ export function distSha256(dist) {
   return h.digest("hex");
 }
 
-function verify(src, pin) {
-  const missing = seamMissing(src, pin.seam);
+async function verify(src, pin) {
+  const missing = await seamMissing(src, pin.seam);
   if (missing.length)
     throw new Error(`SKEW_SEAM_MISSING: the build of ${pin.commit.slice(0, 12)} lacks the seam the skew rows drive: ${missing.join("; ")}`);
   const sha = distSha256(join(src, DIST));
@@ -163,7 +194,7 @@ function step(cwd, env, cmd, args) {
 }
 
 /** Builds (or re-checks) the pinned client; returns the dist path, or null for a null pin. */
-export function buildSkewClient({ root, env = process.env, log = console.log }) {
+export async function buildSkewClient({ root, env = process.env, log = console.log }) {
   const findings = check(root);
   if (findings.length) throw new Refusal(findings.join("\n"));
   const { pin } = readPin(root);
@@ -177,7 +208,7 @@ export function buildSkewClient({ root, env = process.env, log = console.log }) 
   const dist = join(src, DIST);
   if (existsSync(marker)) {
     try {
-      const sha = verify(src, pin);
+      const sha = await verify(src, pin);
       let built = null;
       try {
         built = JSON.parse(readFileSync(marker, "utf8"));
@@ -203,7 +234,7 @@ export function buildSkewClient({ root, env = process.env, log = console.log }) 
     step(src, child, "pnpm", ["install", "--frozen-lockfile", "--offline"]);
     step(src, child, process.execPath, ["scripts/build-wasm.mjs"]);
     step(src, child, process.execPath, ["scripts/build-preview.mjs"]);
-    const sha = verify(src, pin);
+    const sha = await verify(src, pin);
     writeFileSync(marker, JSON.stringify({ commit: pin.commit, distSha256: sha }, null, 2) + "\n");
   } catch (e) {
     drop(root, src, out);
@@ -228,7 +259,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = git(rootArg(), ["rev-parse", "--show-toplevel"]).out || rootArg();
   try {
     if (process.argv.includes("--clean")) clean({ root });
-    else buildSkewClient({ root });
+    else await buildSkewClient({ root });
   } catch (e) {
     console.log(e instanceof Refusal || /^SKEW_/.test(e.message) ? e.message : `SKEW_BUILD_FAILED: ${e.message}`);
     process.exitCode = e instanceof Interrupted ? 128 + (osConstants.signals[e.signal] ?? 0) : 1;
