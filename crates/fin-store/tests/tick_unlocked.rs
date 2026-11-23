@@ -373,4 +373,13 @@ fn a_restore_past_its_plan_stops_at_the_fence_once_the_id_is_shared() {
     hooks.release();
     tick.join().unwrap().unwrap().expect("the tick ran");
     assert!(!middle.exists(), "not re-written");
+    let left = std::fs::read_dir(e.dir.join(".finisher/segments/main"))
+        .unwrap()
+        .count();
+    assert_eq!(left, 2, "nothing else written either");
+    let restored = a
+        .call(|s| s.status().warnings)
+        .into_iter()
+        .any(|w| w.code == "SEGMENTS_MISSING" && w.message.contains("re-written"));
+    assert!(!restored, "no re-write is reported");
 }
