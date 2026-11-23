@@ -10,10 +10,9 @@ const INDEX = `
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 export const name = "stub-index";
-export const stage = "index";
 export const inputs = ["src/features"];
-export const files = [{ path: "gen/index.txt", empty: "" }];
-export async function outputs(root) {
+export const files = [{ path: "gen/index.txt", empty: "", stage: "index" }];
+export async function outputs(root, stage) {
   return [{ path: "gen/index.txt", text: readdirSync(join(root, "src/features")).sort().map((f) => f + "\\n").join("") }];
 }
 `;
@@ -21,10 +20,9 @@ const MIRROR = `
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 export const name = "stub-mirror";
-export const stage = "mirror";
 export const inputs = [];
-export const files = [{ path: "gen/mirror.txt", empty: "" }];
-export async function outputs(root) {
+export const files = [{ path: "gen/mirror.txt", empty: "", stage: "mirror" }];
+export async function outputs(root, stage) {
   return [{ path: "gen/mirror.txt", text: readFileSync(join(root, "gen/index.txt"), "utf8").toUpperCase() }];
 }
 `;
@@ -83,4 +81,11 @@ test("failing_emitter_is_reported_as_drift", () => {
   assert.equal(r.code, 1);
   assert.match(r.out, /REGISTRIES_DRIFT: the mirror stage failed/);
   assert.match(r.out, /GEN_REGISTRIES_EMITTER_FAILED stub-mirror/);
+});
+
+test("no_emitters_is_a_failure", () => {
+  const root = fixtureRoot({ "src/a.ts": "" });
+  const r = check(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /GEN_REGISTRIES_NO_EMITTERS/);
 });

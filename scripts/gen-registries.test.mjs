@@ -2,8 +2,10 @@
 // under their own `scripts/registries/`, plus the real `rpc-methods` emitter over a fake contract.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { fixtureRoot, runGate } from "./gate-helpers.mjs";
 
 const GEN = "./gen-registries.mjs";
@@ -16,10 +18,9 @@ const INDEX = `
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 export const name = "stub-index";
-export const stage = "index";
 export const inputs = ["src/features"];
-export const files = [{ path: "gen/index.txt", empty: "" }];
-export async function outputs(root) {
+export const files = [{ path: "gen/index.txt", empty: "", stage: "index" }];
+export async function outputs(root, stage) {
   return [{ path: "gen/index.txt", text: readdirSync(join(root, "src/features")).sort().map((f) => f + "\\n").join("") }];
 }
 `;
@@ -27,10 +28,9 @@ const MIRROR = `
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 export const name = "stub-mirror";
-export const stage = "mirror";
 export const inputs = [];
-export const files = [{ path: "gen/mirror.txt", empty: "" }];
-export async function outputs(root) {
+export const files = [{ path: "gen/mirror.txt", empty: "", stage: "mirror" }];
+export async function outputs(root, stage) {
   return [{ path: "gen/mirror.txt", text: "mirror of:\\n" + readFileSync(join(root, "gen/index.txt"), "utf8") }];
 }
 `;
@@ -106,7 +106,7 @@ test("emitters_are_discovered_by_directory_listing", () => {
 });
 
 test("list_prints_declared_files_without_running_the_emitter", () => {
-  const throwing = MIRROR.replace("export async function outputs(root) {", "export async function outputs(root) {\n  throw new Error('ran');");
+  const throwing = MIRROR.replace("export async function outputs(root, stage) {", "export async function outputs(root, stage) {\n  throw new Error('ran');");
   const root = fixtureRoot({ "scripts/registries/stub-index.mjs": INDEX, "scripts/registries/stub-mirror.mjs": throwing, ...contract([]) });
   const index = gen(root, "--list", "--stage", "index");
   assert.equal(index.code, 0, index.out);
@@ -168,4 +168,136 @@ test("two_emitters_declaring_one_file_are_refused", () => {
   const r = gen(root, "--list", "--stage", "index");
   assert.equal(r.code, 1);
   assert.match(r.out, /GEN_REGISTRIES_BAD_EMITTER .*gen\/index\.txt.*stub-index.*twin/);
+});
+
+// One emitter file with an index file and a mirror file (the commands plan's
+// `fin-commands.mjs`): each stage runs only its own file, and the mirror reads the new index.
+const BOTH = `
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+export const name = "stub-both";
+export const inputs = ["src/features"];
+export const files = [
+  { path: "gen/index.txt", empty: "", stage: "index" },
+  { path: "gen/mirror.txt", empty: "", stage: "mirror" },
+];
+export async function outputs(root, stage) {
+  if (stage === "index") return [{ path: "gen/index.txt", text: readdirSync(join(root, "src/features")).sort().join("\\n") + "\\n" }];
+  return [{ path: "gen/mirror.txt", text: "mirror of:\\n" + readFileSync(join(root, "gen/index.txt"), "utf8") }];
+}
+`;
+
+test("one_emitter_writes_an_index_and_a_mirror_in_order", () => {
+  const root = fixtureRoot({ "scripts/registries/both.mjs": BOTH, "src/features/a.ts": "", "src/features/b.ts": "", "gen/index.txt": "stale\n" });
+  const index = gen(root, "--stage", "index", "--write");
+  assert.equal(index.code, 0, index.out);
+  assert.equal(readFileSync(join(root, "gen/index.txt"), "utf8"), "a.ts\nb.ts\n");
+  assert.equal(existsSync(join(root, "gen/mirror.txt")), false, "the index stage writes no mirror");
+  const mirror = gen(root, "--stage", "mirror", "--write");
+  assert.equal(mirror.code, 0, mirror.out);
+  assert.equal(readFileSync(join(root, "gen/mirror.txt"), "utf8"), "mirror of:\na.ts\nb.ts\n");
+  assert.deepEqual(JSON.parse(gen(root, "--list", "--stage", "index").out), [{ path: "gen/index.txt", empty: "" }]);
+  assert.deepEqual(JSON.parse(gen(root, "--list", "--stage", "mirror").out), [{ path: "gen/mirror.txt", empty: "" }]);
+});
+
+test("output_declared_for_the_other_stage_is_refused", () => {
+  const eager = BOTH.replace('if (stage === "index") return [', 'if (stage === "index") return [{ path: "gen/mirror.txt", text: "" }, ');
+  const root = fixtureRoot({ "scripts/registries/both.mjs": eager, "src/features/a.ts": "" });
+  const r = gen(root, "--stage", "index", "--write");
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /GEN_REGISTRIES_UNDECLARED stub-both: gen\/mirror\.txt is not one of its index files/);
+  assert.equal(existsSync(join(root, "gen/index.txt")), false);
+});
+
+test("module_level_stage_is_refused", () => {
+  const old = INDEX.replace('export const name = "stub-index";', 'export const name = "stub-index";\nexport const stage = "index";');
+  const root = fixtureRoot({ "scripts/registries/old.mjs": old });
+  const r = gen(root, "--list", "--stage", "index");
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /GEN_REGISTRIES_BAD_EMITTER scripts\/registries\/old\.mjs: .*stage.* each of `files`/);
+});
+
+test("index_emitter_importing_repository_code_is_refused", () => {
+  const helper = { "scripts/registries/lib/helper.js": "export const x = 1;\n", "lib/package.json": "{}\n" };
+  const variants = [
+    ["a static import", 'import { x } from "./lib/helper.js";\n', "./lib/helper.js"],
+    ["a bare builtin", 'import "fs";\n', "fs"],
+    ["a top-level dynamic import", 'await import("./lib/helper.js");\n', "./lib/helper.js"],
+    ["a require", 'import { createRequire } from "node:module";\ncreateRequire(import.meta.url)("./lib/helper.js");\n', "./lib/helper.js"],
+  ];
+  for (const [what, line, spec] of variants) {
+    const root = fixtureRoot({ ...helper, "scripts/registries/bad.mjs": line + INDEX, "src/features/a.ts": "" });
+    for (const args of [["--stage", "index", "--write"], ["--list", "--stage", "index"], ["--list", "--stage", "mirror"]]) {
+      const r = gen(root, ...args);
+      assert.equal(r.code, 1, `${what}, ${args.join(" ")}: ${r.out}`);
+      assert.equal(r.out.trim(), `GEN_REGISTRIES_INDEX_IMPORT scripts/registries/bad.mjs ${spec}`, what);
+    }
+    assert.equal(existsSync(join(root, "gen/index.txt")), false, what);
+  }
+  // Inside outputs(root, "index") too, even when the emitter catches the refusal.
+  const lazy = INDEX.replace("export async function outputs(root, stage) {", 'export async function outputs(root, stage) {\n  try { await import("./lib/helper.js"); } catch {}');
+  const root = fixtureRoot({ ...helper, "scripts/registries/lazy.mjs": lazy, "src/features/a.ts": "" });
+  const r = gen(root, "--stage", "index", "--write");
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^GEN_REGISTRIES_INDEX_IMPORT scripts\/registries\/lazy\.mjs \.\/lib\/helper\.js$/m);
+  assert.equal(existsSync(join(root, "gen/index.txt")), false);
+});
+
+test("list_does_not_load_repository_code", () => {
+  // A conflicted barrel (the state `regen --merge` lists in before it bootstraps): loading it throws.
+  const conflicted = { ...contract(["a.one"]), "packages/contracts/src/index.ts": "<<<<<<< ours\nexport const FinRpcs = 1;\n=======\n>>>>>>> theirs\n" };
+  const root = fixtureRoot(conflicted);
+  const r = gen(root, "--list", "--stage", "mirror");
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(JSON.parse(r.out).map((f) => f.path), [RPC_GEN]);
+  assert.equal(gen(root, "--list", "--stage", "index").code, 0);
+  assert.equal(gen(root, "--stage", "index", "--write").code, 0, "the index stage runs no mirror emitter");
+});
+
+test("mirror_emitter_may_import_repository_code_inside_outputs", () => {
+  const mirror = MIRROR.replace(
+    "export async function outputs(root, stage) {",
+    'import { pathToFileURL } from "node:url";\nexport async function outputs(root, stage) {\n  const { x } = await import(pathToFileURL(join(root, "lib/helper.js")).href);\n  if (x !== 1) throw new Error("no helper");',
+  );
+  const root = fixtureRoot({ "scripts/registries/stub-mirror.mjs": mirror, "lib/helper.js": "export const x = 1;\n", "lib/package.json": '{ "type": "module" }\n', "gen/index.txt": "i\n" });
+  const r = gen(root, "--stage", "mirror", "--write");
+  assert.equal(r.code, 0, r.out);
+  assert.equal(readFileSync(join(root, "gen/mirror.txt"), "utf8"), "mirror of:\ni\n");
+});
+
+test("rpc_tag_must_match_the_rust_name_pattern", () => {
+  const ok = fixtureRoot(contract(["plugin.foo-bar", "history.cherryPick", "a_b/c.d"]));
+  const r = gen(ok, "--stage", "mirror", "--write");
+  assert.equal(r.code, 0, r.out);
+  assert.match(readFileSync(join(ok, RPC_GEN), "utf8"), /"plugin\.foo-bar",/);
+  for (const bad of ["Foo.bar", "a" + "b".repeat(64), "1x", "a b", ""]) {
+    const root = fixtureRoot(contract(["a.one", bad]));
+    const out = gen(root, "--stage", "mirror", "--write");
+    assert.equal(out.code, 1, `${JSON.stringify(bad)}: ${out.out}`);
+    assert.match(out.out, /GEN_REGISTRIES_EMITTER_FAILED rpc-methods: tag .* is no RPC name/);
+  }
+  assert.equal(("a" + "b".repeat(63)).length, 64, "64 characters is the longest name");
+  assert.equal(gen(fixtureRoot(contract(["a" + "b".repeat(63)])), "--stage", "mirror", "--write").code, 0);
+});
+
+test("default_root_is_the_repository_not_cwd", () => {
+  const script = fileURLToPath(new URL(GEN, import.meta.url));
+  const sub = fileURLToPath(new URL("../crates/", import.meta.url));
+  const r = spawnSync(process.execPath, [script, "--list", "--stage", "mirror"], { cwd: sub, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(JSON.parse(r.stdout).some((f) => f.path === RPC_GEN), r.stdout);
+});
+
+test("no_emitters_is_an_error", () => {
+  const missing = fixtureRoot({ "src/a.ts": "" });
+  const empty = fixtureRoot({ "scripts/registries/README.md": "", "scripts/registries/x.test.mjs": "" });
+  for (const root of [missing, empty]) {
+    for (const args of [["--stage", "index"], ["--list", "--stage", "mirror"]]) {
+      const r = gen(root, ...args);
+      assert.equal(r.code, 1, r.out);
+      assert.match(r.out, /^GEN_REGISTRIES_NO_EMITTERS /);
+    }
+  }
+  mkdirSync(join(missing, "scripts/registries"), { recursive: true });
+  assert.match(gen(missing, "--stage", "index").out, /GEN_REGISTRIES_NO_EMITTERS/);
 });

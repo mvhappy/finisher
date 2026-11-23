@@ -33,8 +33,12 @@ function stageInput(root, tmp, rel) {
 }
 
 export async function check(root) {
-  const emitters = await loadEmitters(join(root, "scripts/registries"));
-  if (!emitters.length) return [];
+  let emitters;
+  try {
+    emitters = await loadEmitters(join(root, "scripts/registries"));
+  } catch (e) {
+    return [`REGISTRIES_DRIFT: ${e.message}`];
+  }
   const tmp = mkdtempSync(join(tmpdir(), "fin-registries-"));
   try {
     for (const e of emitters) {
@@ -64,5 +68,6 @@ export async function check(root) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  report(await check(resolve(rootArg())));
+  // The repository holding this script unless `--root` says otherwise (not the cwd).
+  report(await check(resolve(process.argv.includes("--root") ? rootArg() : join(dirname(fileURLToPath(import.meta.url)), ".."))));
 }

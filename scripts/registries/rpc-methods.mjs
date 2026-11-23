@@ -2,17 +2,20 @@
 // `FinRpcs` (arch §4 rule 4: the Effect contract defines the RPC list; the Rust table mirrors it).
 // One tag per line, sorted, so `merge=union` can keep both sides of a merge and the drift gate
 // (`check-registries.mjs`) and `pnpm regen` repair the order. The barrel is imported only inside
-// `outputs`, so `--list` works while the contract does not load.
+// `outputs(root, "mirror")` (static imports are `node:` only; gen-registries.mjs enforces it), so
+// `--list` and the index stage work while the contract does not load.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 export const name = "rpc-methods";
-export const stage = "mirror";
 export const inputs = ["packages/contracts"];
 
 const PATH = "crates/fin-core/src/events/names_rpc_gen.rs";
 const BARREL = "packages/contracts/src/index.ts";
+// fin-core's `NAME_PATTERN` (crates/fin-core/src/events/class.rs), which `NameTable::new` checks
+// at compile time: a tag it refuses fails here with a message instead of in cargo.
+const NAME_PATTERN = /^[a-z][A-Za-z0-9_.\/-]{0,63}$/;
 
 export function render(tags) {
   return [
@@ -27,14 +30,15 @@ export function render(tags) {
   ].join("\n");
 }
 
-export const files = [{ path: PATH, empty: render([]) }];
+export const files = [{ path: PATH, empty: render([]), stage: "mirror" }];
 
-export async function outputs(root) {
+export async function outputs(root, stage) {
+  if (stage !== "mirror") return [];
   const barrel = join(root, BARREL);
   if (!existsSync(barrel)) throw new Error(`no ${BARREL} to read FinRpcs from`);
   const { FinRpcs } = await import(pathToFileURL(barrel).href);
   if (!FinRpcs?.requests?.keys) throw new Error(`${BARREL} exports no FinRpcs RPC group`);
   const tags = [...FinRpcs.requests.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  for (const t of tags) if (!/^[a-zA-Z0-9.]+$/.test(t)) throw new Error(`tag ${JSON.stringify(t)} is no RPC name`);
+  for (const t of tags) if (!NAME_PATTERN.test(t)) throw new Error(`tag ${JSON.stringify(t)} is no RPC name`);
   return [{ path: PATH, text: render(tags) }];
 }
