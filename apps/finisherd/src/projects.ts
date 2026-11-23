@@ -142,7 +142,6 @@ export interface ProjectRegistryShape {
   readonly indexedDirOf: (projectId: string) => string | undefined;
   readonly listing: () => { index: ProjectIndex; live: (id: string) => boolean } | undefined; // `project.list` (#318): `app.db`, engines open now
   readonly resolveBranch: (projectId: string, branch: string) => Effect.Effect<string, FinError>;
-  readonly locked: <A>(projectId: string, f: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>; // `f` under the commit lock: no commit or history write meanwhile (#388)
   /** @internal Tests only: how many live fan-out channels exist. */
   readonly hubCount: () => { ops: number; events: number };
   /** `f` on the project's engine (opened on demand), its JSON answer parsed; a panic evicts it (NODE-5: never `engineOf`). */
@@ -587,8 +586,7 @@ export function makeProjectRegistry(
       resolveBranch,
       on,
       ...branchReads(resolveBranch, on),
-      // A project closed while `f` waited is not this lock's: `f` would race the reopened engine's.
-      locked: (projectId, f) => withOpen(projectId, (p) => using(p, p.commitLock.withPermits(1)(Effect.suspend(() => (p.retired || byId.get(projectId) !== p ? Effect.fail(finError("ENGINE_CLOSED", "the project closed meanwhile", { projectId })) : f))))),
+
       hubCount: () => hubs.size,
       engineOf: (projectId) => byId.get(projectId)?.engine,
     } satisfies ProjectRegistryShape;

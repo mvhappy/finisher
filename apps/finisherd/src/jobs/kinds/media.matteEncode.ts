@@ -16,7 +16,7 @@
 //   removed once copied. `producer` must be a plain job id (`JOB_PARAMS_INVALID` otherwise), so
 //   the folder read and removed is always below `<server-data>/media/mattes/`. The staging is
 //   also removed when the job ends however it ends (`media/matte-staging.ts`).
-// - `onSucceeded`, one at a time per project (lookup, placement, commit and cleanup together):
+// - `onSucceeded`, one at a time per project (lookup, placement and commit together):
 //   the record already under `txId` is answered; otherwise `out/matte.mp4` goes into
 //   `assets/matte-<BLAKE3 of its bytes>.mp4` (content-addressed, as the architecture's assets
 //   are: the same bytes are one file and other bytes another name, so nothing is ever replaced)
@@ -29,10 +29,11 @@
 //   store (`credentials`), so a run recovered after a restart, whose process never saw the
 //   revocation, is refused too. The project is reopened from the index first when it is not
 //   open (a replay on a fresh server). A job without a caller is refused (`INTERNAL`): never an open
-//   guard. A failed commit (or one answered by another attempt's record) removes the file only
-//   when this run created it and no write reached the project since its placement, checked
-//   under the project's live commit lock (#388). A replay's earlier file, or one a write may
-//   have named meanwhile, is left for the orphan sweep (#363).
+//   guard. A failed commit (or one answered by another attempt's record) leaves its file in
+//   place (#388): the hook cannot prove no record names it (a record kept after its file went
+//   missing, one named and undone meanwhile, an import from another server sharing the folder,
+//   a path alias), and a removed file a redo names is lost work, a kept one only disk. An
+//   unreferenced matte file is the orphan sweep's (#363).
 // - **Identity** (`dedupe`, D3, #351): project, `txId`, branch, author and source, so a running
 //   job answers only a request of the key's whole scope. Another branch, author or source under
 //   the same `txId` runs its own producer and encode; whichever commits first binds the key, and
@@ -167,7 +168,7 @@ export function mediaTestMatteProducerKind(deps: { readonly serverData: string }
 
 export interface MatteKindDeps {
   readonly serverData: string;
-  readonly projects: Pick<ProjectRegistryShape, "ensure" | "onBranch" | "dirOf" | "snapshot" | "commit" | "txGet" | "branches" | "resolveBranch"> & Partial<Pick<ProjectRegistryShape, "locked">>;
+  readonly projects: Pick<ProjectRegistryShape, "ensure" | "onBranch" | "dirOf" | "snapshot" | "commit" | "txGet" | "branches" | "resolveBranch">;
   /** The durable auth store: a caller's credential must still be live (review B3). */
   readonly credentials?: { isLive(p: { readonly kind: string; readonly id: string }): boolean } | undefined;
   /** `<server-data>/jobs` (default: `join(serverData, "jobs")`). */
@@ -231,36 +232,6 @@ async function placeMatte(ctx: PrepareCtx<unknown>, dir: string, tmpName: string
   } finally {
     await unlink(tmp).catch(() => undefined);
   }
-}
-
-/** Every branch's head (archived ones too): a write to the project since changes it; `undefined` when unreadable. */
-function heads(deps: MatteKindDeps, projectId: string): Effect.Effect<string | undefined> {
-  return deps.projects.branches(projectId, true).pipe(
-    Effect.map(({ branches }) => JSON.stringify(branches.map((b) => [b.id, b.head, b.state]).sort())),
-    Effect.orElseSucceed(() => undefined),
-  );
-}
-
-/**
- * Removes `path` when `created` (this run made the file) and no write reached the project since
- * `before` (its heads read before the placement), checked with the unlink under the project's
- * live commit lock and never interrupted between the two (#388). A file nobody could have
- * named before it existed is then nobody's: no record, head or undone, names it, under any
- * spelling of its path. Any doubt keeps it (a write meanwhile, unreadable heads, no lock, a
- * closed engine): the orphan sweep's (#363).
- */
-function removeUnreferenced(deps: MatteKindDeps, projectId: string, dir: string, path: string, created: boolean, before: string | undefined): Effect.Effect<void> {
-  const locked = deps.projects.locked;
-  if (!created || before === undefined || locked === undefined) return Effect.void;
-  return Effect.uninterruptible(
-    locked(
-      projectId,
-      Effect.gen(function* () {
-        if ((yield* heads(deps, projectId)) !== before) return;
-        yield* Effect.promise(() => unlink(join(dir, path)).catch(() => undefined));
-      }),
-    ),
-  ).pipe(Effect.ignore);
 }
 
 interface AssetAddRecord {
@@ -359,12 +330,11 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
           if (logged !== undefined) return { ...result, asset: logged.asset, path: logged.path, rev: logged.rev, txId } satisfies MatteCommitted;
           const meta = matteCaller(ctx.host);
           if (meta === undefined) return yield* Effect.fail(noCaller());
-          const before = yield* heads(deps, p.projectId);
+          // Before anything is placed: a revoked caller leaves no file (#388: a placed one stays).
+          yield* liveCaller(deps, meta);
           const placed = yield* Effect.tryPromise({ try: () => placeMatte(ctx as PrepareCtx<unknown>, dir, ctx.job.id, matteFileCap(p)), catch: toFinError });
+          // Whatever fails from here, the file stays (#388): the orphan sweep's (#363).
           const { path } = placed;
-          // Whatever fails from here, a file this run made and nothing names goes. A replay's
-          // earlier file may be an undone record's: the sweep's (#363, #388).
-          const cleanup = removeUnreferenced(deps, p.projectId, dir, path, placed.created, before);
           return yield* Effect.gen(function* () {
             yield* liveCaller(deps, meta);
             const final = join(dir, path);
@@ -384,10 +354,8 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
             const committed = yield* deps.projects.commit(p.projectId, tx, undefined, meta);
             const answer = matteFromLog(committed, txId, p.author, argsHash);
             if (answer === undefined || "error" in answer) return yield* Effect.fail(answer?.error ?? finError("INTERNAL", "the commit answered no record", { txId }));
-            // Another attempt's record answered the commit: this attempt's file is nobody's.
-            if (answer.path !== path) yield* cleanup;
             return { ...result, asset: answer.asset, path: answer.path, rev: answer.rev, txId } satisfies MatteCommitted;
-          }).pipe(Effect.tapError(() => cleanup));
+          });
         }),
       ),
   };

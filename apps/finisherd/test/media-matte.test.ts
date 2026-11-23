@@ -149,7 +149,6 @@ async function project(serverData: string, journal = false) {
     commit: (_: string, tx: unknown, _g?: unknown, meta?: CallMeta) => on<never>(() => engine.commit(JSON.stringify(tx), undefined, meta === undefined ? undefined : JSON.stringify(meta))),
     txGet: (_: string, txId: string) => on<never>(() => engine.txGet(txId)),
     branches: (_: string, all: boolean) => on<BranchView[]>(() => engine.branches(all)).pipe(Effect.map((branches) => ({ branches }))),
-    locked: <A>(_: string, f: Effect.Effect<A, FinError>) => f,
   };
   return { engine, dir, registry, projectId: engine.projectId, source };
 }
@@ -392,11 +391,11 @@ const place = (file: string, bytes: Buffer | string) => {
 const matteFiles = (p: Project) => (existsSync(join(p.dir, "assets")) ? readdirSync(join(p.dir, "assets")).filter((n) => MATTE_FILE.test(n)) : []);
 
 describe("onSucceeded", () => {
-  test("a protected branch refuses the commit as the caller's: BRANCH_PROTECTED, the file it placed gone (review S2)", async () => {
+  test("a protected branch refuses the commit as the caller's: BRANCH_PROTECTED, the file it placed left for the sweep (review S2, #388)", async () => {
     const { p, file, run } = await hook({ txId: "txp1", host: host(caller(U(3), { denyBranches: ["main"] })) });
     expect((await run()).error?.code).toBe("BRANCH_PROTECTED");
     expect(await mattes(p)).toHaveLength(0);
-    expect(existsSync(file)).toBe(false);
+    expect(existsSync(file), "a failed commit removes nothing (#388)").toBe(true);
   }, 120_000);
 
   test("a record on main refuses a job of another branch before it places a file; a refused first job leaves the key unbound (D3, #351)", async () => {
@@ -493,7 +492,7 @@ describe("onSucceeded", () => {
     }, 120_000);
   });
 
-  describe("a failed commit's cleanup keeps a file any record may name (#388)", () => {
+  describe("a failed commit removes no file, which a record may name (#388)", () => {
     const protectedMain = () => host(caller(U(3), { denyBranches: ["main"] }));
     /** Adds the placed file to `p` as a media asset whose stored path is `spell(file)`. */
     const nameIt = async (p: Project, spell: (file: string) => string): Promise<void> => {
@@ -539,23 +538,6 @@ describe("onSucceeded", () => {
       expect(existsSync(file), "the undone record's file stays for a redo").toBe(true);
     }, 120_000);
 
-    test("the reference scan and the unlink run under the project's commit lock; without one the file is kept", async () => {
-      let inside = false;
-      const seen: boolean[] = [];
-      const serverData = mkdtempSync(join(work, "sd-"));
-      const p = await project(serverData);
-      const locked = <A>(_: string, f: Effect.Effect<A, FinError>) => Effect.sync(() => (inside = true)).pipe(Effect.andThen(f), Effect.ensuring(Effect.sync(() => (inside = false))));
-      const branches: Project["registry"]["branches"] = (id, all) => Effect.sync(() => seen.push(inside)).pipe(Effect.andThen(p.registry.branches(id, all)));
-      const a = await hook({ txId: "txl1", p, host: protectedMain(), projects: { locked, branches } });
-      expect((await a.run()).error?.code).toBe("BRANCH_PROTECTED");
-      // Read once before the placement, then again with the unlink, under the lock.
-      expect(seen).toEqual([false, true]);
-      expect(existsSync(a.file)).toBe(false);
-      const { locked: _, ...unlocked } = p.registry;
-      const b = await hook({ txId: "txl2", p: { ...p, registry: unlocked as Project["registry"] }, host: protectedMain() });
-      expect((await b.run()).error?.code).toBe("BRANCH_PROTECTED");
-      expect(existsSync(b.file), "no lock to check under: kept").toBe(true);
-    }, 120_000);
   });
 
   test("a job without a caller is refused, never committed under an open guard", async () => {
@@ -625,12 +607,11 @@ describe("onSucceeded", () => {
     expect(matteFiles(p)).toEqual([asset.path.slice("assets/".length)]);
   }, 120_000);
 
-  test("an attempt whose commit answers another attempt's record removes only its own new file (review B1)", async () => {
+  test("an attempt whose commit answers another attempt's record keeps its own file for the sweep (review B1, #388)", async () => {
     const other = { tx: { txId: "txe1", ops: [{ op: "asset.add", kind: "matte", path: "assets/matte-" + "0".repeat(64) + ".mp4" }] }, rev: 9, diff: { changes: [{ kind: "asset", change: "added", id: "aOther" }] } };
     const { p, file, run } = await hook({ txId: "txe1", projects: { commit: () => Effect.succeed(other as never) } });
     expect((await run()).value).toMatchObject({ asset: "aOther", rev: 9, path: other.tx.ops[0]!.path, txId: "txe1" });
-    expect(existsSync(file), "this attempt's unreferenced file is gone").toBe(false);
-    expect(matteFiles(p)).toEqual([]);
+    expect(existsSync(file), "this attempt's file stays for the sweep (#388)").toBe(true);
   }, 120_000);
 
   test("a txId another command committed is IDEM_KEY_REUSED", async () => {
