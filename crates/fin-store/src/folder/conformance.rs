@@ -11,7 +11,7 @@ use std::io::ErrorKind;
 
 use fin_core::CoreError;
 
-use super::{FolderKey, PublishError, ReadHow, SegmentStore, What};
+use super::{FolderKey, Listed, PublishError, ReadHow, SegmentStore, What};
 
 type Case = fn(&dyn SegmentStore);
 
@@ -110,8 +110,17 @@ fn put(s: &dyn SegmentStore, dir: &FolderKey, name: &str, bytes: &[u8]) -> Folde
     key
 }
 
+/// `dir`'s entries, each of which must be readable.
+fn listed(s: &dyn SegmentStore, dir: &FolderKey) -> Vec<Listed> {
+    s.list(dir)
+        .unwrap()
+        .into_iter()
+        .map(|e| e.unwrap())
+        .collect()
+}
+
 fn names(s: &dyn SegmentStore, dir: &FolderKey) -> Vec<String> {
-    s.list(dir).unwrap().into_iter().map(|l| l.name).collect()
+    listed(s, dir).into_iter().map(|l| l.name).collect()
 }
 
 fn put_once_never_replaces(s: &dyn SegmentStore) {
@@ -173,7 +182,7 @@ fn list_reports_files_dirs_len_and_names(s: &dyn SegmentStore) {
     s.make_dir(&root).unwrap();
     s.put_once(&child(&root, "loose.fseg"), b"loose").unwrap();
     s.put_once(&child(&root, "ä ü.json"), b"1").unwrap();
-    let got = s.list(&root).unwrap();
+    let got = listed(s, &root);
     let rows: Vec<(String, What, Option<u64>)> = got
         .iter()
         .map(|l| {
@@ -197,7 +206,7 @@ fn list_reports_files_dirs_len_and_names(s: &dyn SegmentStore) {
         assert_eq!(l.key.as_ref(), Some(&child(&root, &l.name)), "{l:?}");
         assert!(!l.placeholder, "{l:?}");
     }
-    let main = s.list(&seg("main")).unwrap();
+    let main = listed(s, &seg("main"));
     assert_eq!(main.len(), 1);
     assert_eq!((main[0].name.as_str(), main[0].len), ("b.fseg", 2));
     assert!(main[0].modified.is_some());
@@ -228,6 +237,7 @@ fn list_leaves_out_entries_removed_while_listing(s: &dyn SegmentStore) {
         });
         while !remover.is_finished() {
             for l in s.list(&dir).unwrap() {
+                let l = l.unwrap();
                 assert!(all.contains(&l.name), "{l:?}");
             }
         }

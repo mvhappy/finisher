@@ -391,7 +391,7 @@ fn keep_probe() -> bool {
     false
 }
 
-fn hooked_placeholder(path: &Path) -> bool {
+pub(crate) fn hooked_placeholder(path: &Path) -> bool {
     #[cfg(any(test, feature = "test-hooks"))]
     return HOOKED.with(|h| h.borrow().iter().any(|p| p == path));
     #[cfg(not(any(test, feature = "test-hooks")))]

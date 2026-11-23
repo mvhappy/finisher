@@ -9,6 +9,7 @@
 //! `devices/`, the folder itself, which may well be reached through a link) nothing is
 //! checked, as today.
 
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -57,6 +58,15 @@ impl LocalFolder {
         Ok(())
     }
 
+    /// [`Self::guard`], and for `.finisher` itself too: the scan checks it before and after
+    /// listing it.
+    fn guard_listing(&self, dir: &FolderKey) -> io::Result<()> {
+        if *dir == FolderKey::dot() {
+            return no_links(&self.path(dir));
+        }
+        self.guard(dir)
+    }
+
     /// `key`'s directory (link-checked) and its path, or `InvalidInput` for the root.
     fn parent_of(&self, key: &FolderKey) -> io::Result<(FolderKey, PathBuf)> {
         let dir = key
@@ -68,9 +78,15 @@ impl LocalFolder {
     }
 
     /// `meta` (not following a link) of `path` as a listed entry under `dir`.
-    fn listed(dir: &FolderKey, name: &std::ffi::OsStr, path: &Path, meta: &fs::Metadata) -> Listed {
+    fn listed(dir: &FolderKey, name: &OsStr, path: &Path, meta: &fs::Metadata) -> Listed {
         let key = name.to_str().and_then(|n| dir.child(n).ok());
         let ft = meta.file_type();
+        let placeholder = fsio::is_placeholder(path, meta) || crate::scan::hooked_placeholder(path);
+        // As the scan: identity only of a regular file that is not a placeholder (on Windows
+        // it opens the file, which would download a placeholder), in a reserved directory.
+        let identity = (ft.is_file() && !placeholder && reserved(dir))
+            .then(|| crate::scan::file_identity(path, meta))
+            .flatten();
         Listed {
             key,
             name: name.to_string_lossy().into_owned(),
@@ -83,8 +99,8 @@ impl LocalFolder {
             },
             len: meta.len(),
             modified: meta.modified().ok(),
-            identity: crate::scan::file_identity(path, meta),
-            placeholder: fsio::is_placeholder(path, meta),
+            identity,
+            placeholder,
         }
     }
 }
@@ -171,11 +187,14 @@ impl SegmentStore for LocalFolder {
         }
     }
 
-    /// The scan's listing (`scan/mod.rs` `list`): `no_links` before and after, a missing
-    /// directory (or a file) empty, an entry gone before its metadata is read left out, each
-    /// entry's own metadata (links not followed), sorted by name.
-    fn list(&self, dir: &FolderKey) -> io::Result<Vec<Listed>> {
-        self.guard(dir)?;
+    /// The scan's listing (`scan/mod.rs` `list`): `no_links` before and after (also of
+    /// `.finisher` itself), a missing directory (or a file) empty, an entry gone before its
+    /// metadata is read left out, each entry's own metadata (links not followed). Where the
+    /// scan fails on an unreadable entry, the entry is an `Err` here (trait docs); a failure
+    /// of the directory's iterator ends the listing. Sorted by the OS name, as the scan sorts
+    /// by path.
+    fn list(&self, dir: &FolderKey) -> io::Result<Vec<io::Result<Listed>>> {
+        self.guard_listing(dir)?;
         let path = self.path(dir);
         let rd = match fs::read_dir(&path) {
             Ok(rd) => rd,
@@ -189,18 +208,30 @@ impl SegmentStore for LocalFolder {
             }
             Err(e) => return Err(e),
         };
-        let mut v = Vec::new();
+        let mut failed = Vec::new();
+        let mut v: Vec<(OsString, Listed)> = Vec::new();
         for e in rd {
-            let e = e?;
+            let e = match e {
+                Ok(e) => e,
+                Err(e) => {
+                    failed.push(Err(e));
+                    break;
+                }
+            };
             match e.metadata() {
-                Ok(m) => v.push(Self::listed(dir, &e.file_name(), &e.path(), &m)),
+                Ok(m) => {
+                    let name = e.file_name();
+                    let l = Self::listed(dir, &name, &e.path(), &m);
+                    v.push((name, l));
+                }
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e),
+                Err(e) => failed.push(Err(e)),
             }
         }
-        self.guard(dir)?;
-        v.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(v)
+        self.guard_listing(dir)?;
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        failed.extend(v.into_iter().map(|(_, l)| Ok(l)));
+        Ok(failed)
     }
 
     /// `compact/finish.rs`: `no_links` of the directory, then `remove_file`.
@@ -245,13 +276,54 @@ impl SegmentStore for LocalFolder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::folder::{FolderKey, ReadHow, SegmentStore, What, conformance::conformance};
+    use crate::folder::{FolderKey, Listed, ReadHow, SegmentStore, What, conformance::conformance};
 
     fn temp_folder() -> (tempfile::TempDir, LocalFolder) {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("project");
         std::fs::create_dir(&root).unwrap();
         (tmp, LocalFolder::new(root, StorageKind::Local))
+    }
+
+    /// Every entry, which must be readable.
+    fn ok(entries: Vec<std::io::Result<Listed>>) -> Vec<Listed> {
+        entries.into_iter().map(|e| e.unwrap()).collect()
+    }
+
+    /// Identity (which on Windows opens the file) is only taken for a regular file that is
+    /// not a placeholder, in a reserved directory, as the scan takes it.
+    #[test]
+    fn identity_only_for_regular_files_that_are_not_placeholders() {
+        let (_tmp, f) = temp_folder();
+        let dir = FolderKey::segments("main").unwrap();
+        f.make_dir(&dir).unwrap();
+        for n in ["kept.fseg", "remote.fseg"] {
+            f.put_once(&dir.child(n).unwrap(), b"x").unwrap();
+        }
+        f.make_dir(&dir.child("sub").unwrap()).unwrap();
+        f.publish_replacing(&FolderKey::project_file(), b"{}", &mut || Ok(()))
+            .unwrap();
+        let remote = f.path(&dir.child("remote.fseg").unwrap());
+        crate::scan::mark_placeholder(&remote);
+        let got = ok(f.list(&dir).unwrap());
+        let stat = f.stat(&dir.child("remote.fseg").unwrap()).unwrap().unwrap();
+        crate::scan::clear_placeholders();
+        let rows: Vec<_> = got
+            .iter()
+            .map(|l| (l.name.as_str(), l.placeholder, l.identity.is_some()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("kept.fseg", false, cfg!(unix)),
+                ("remote.fseg", true, false),
+                ("sub", false, false),
+            ]
+        );
+        assert!(stat.placeholder && stat.identity.is_none(), "{stat:?}");
+        let root = ok(f.list(&FolderKey::root()).unwrap());
+        let file = root.iter().find(|l| l.what == What::File).unwrap();
+        assert_eq!(file.identity, None, "a file in the user's folder: {file:?}");
     }
 
     #[test]
@@ -295,7 +367,7 @@ mod tests {
         let probe = left.unwrap();
         assert_eq!(probe.parent(), Some(dir.clone()));
         assert!(crate::names::is_temp(probe.name().unwrap()));
-        assert_eq!(f.list(&dir).unwrap().len(), 1);
+        assert_eq!(ok(f.list(&dir).unwrap()).len(), 1);
         f.remove(&probe).unwrap();
         assert!(f.list(&dir).unwrap().is_empty());
     }
@@ -328,7 +400,7 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(got.what, What::Other);
-            let listed = f.list(&FolderKey::segments_root()).unwrap();
+            let listed = ok(f.list(&FolderKey::segments_root()).unwrap());
             assert_eq!(listed.len(), 1);
             assert_eq!(listed[0].what, What::Other);
         }
@@ -354,6 +426,44 @@ mod tests {
             let left: Vec<_> = std::fs::read_dir(&outside).unwrap().collect();
             assert_eq!(left.len(), 1, "only a.fseg, untouched");
             assert_eq!(std::fs::read(outside.join("a.fseg")).unwrap(), b"theirs");
+        }
+
+        /// `.finisher` itself is link-checked before and after it is listed, as the scan does;
+        /// making it is not checked (`open.rs`).
+        #[test]
+        fn a_linked_dot_is_refused_when_listed() {
+            let (tmp, f) = temp_folder();
+            let outside = tmp.path().join("outside");
+            std::fs::create_dir(&outside).unwrap();
+            symlink(&outside, f.path(&FolderKey::dot())).unwrap();
+            f.make_dir(&FolderKey::dot()).unwrap();
+            let e = f.list(&FolderKey::dot()).unwrap_err();
+            assert!(crate::reserved::is_linked(&e), "{e}");
+        }
+
+        /// An entry whose metadata cannot be read is an `Err` entry, before the readable ones;
+        /// the listing itself does not fail. (A directory without search permission: `lstat`
+        /// of its entries is refused.)
+        #[test]
+        fn an_unreadable_entry_is_an_err_entry() {
+            use std::os::unix::fs::PermissionsExt;
+            // SAFETY: no arguments, no side effects.
+            if unsafe { libc::geteuid() } == 0 {
+                return; // root reads anyway
+            }
+            let (_tmp, f) = temp_folder();
+            let dir = FolderKey::compaction();
+            f.make_dir(&dir).unwrap();
+            f.put_once(&dir.child("m.json").unwrap(), b"{}").unwrap();
+            let path = f.path(&dir);
+            let set = |mode| std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode));
+            set(0o444).unwrap();
+            let got = f.list(&dir);
+            set(0o755).unwrap();
+            let got = got.unwrap();
+            assert_eq!(got.len(), 1);
+            let e = got.into_iter().next().unwrap().unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied, "{e}");
         }
 
         /// Outside the reserved directories nothing is link-checked, as today: the project
@@ -387,8 +497,27 @@ mod tests {
             let dir = FolderKey::compaction();
             f.make_dir(&dir).unwrap();
             std::fs::write(f.path(&dir).join("a\\b"), b"x").unwrap();
-            let got = f.list(&dir).unwrap();
+            let got = ok(f.list(&dir).unwrap());
             assert_eq!((got[0].key.as_ref(), got[0].name.as_str()), (None, "a\\b"));
+        }
+
+        /// Sorted by the name as the OS spells it, not by its lossy form: `\u{fffe}` (bytes
+        /// EF BF BE) before the byte FF, although U+FFFD sorts before U+FFFE.
+        #[cfg(not(target_vendor = "apple"))]
+        #[test]
+        fn sorted_by_the_os_name() {
+            use std::os::unix::ffi::OsStrExt;
+            let (_tmp, f) = temp_folder();
+            let dir = FolderKey::compaction();
+            f.make_dir(&dir).unwrap();
+            for n in [&b"\xff"[..], "\u{fffe}".as_bytes()] {
+                std::fs::write(f.path(&dir).join(std::ffi::OsStr::from_bytes(n)), b"").unwrap();
+            }
+            let names: Vec<_> = ok(f.list(&dir).unwrap())
+                .into_iter()
+                .map(|l| l.name)
+                .collect();
+            assert_eq!(names, ["\u{fffe}", "\u{fffd}"]);
         }
 
         /// A name that is not UTF-8 is listed without a key, under its lossy name (APFS
@@ -402,7 +531,7 @@ mod tests {
             f.make_dir(&dir).unwrap();
             let name = std::ffi::OsStr::from_bytes(b"bad\xff.json");
             std::fs::write(f.path(&dir).join(name), b"x").unwrap();
-            let got = f.list(&dir).unwrap();
+            let got = ok(f.list(&dir).unwrap());
             assert_eq!(got.len(), 1);
             assert_eq!(got[0].key, None);
             assert_eq!(got[0].name, "bad\u{fffd}.json");

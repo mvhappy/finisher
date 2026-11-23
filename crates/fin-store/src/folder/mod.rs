@@ -65,9 +65,11 @@ pub struct Listed {
     pub len: u64,
     pub modified: Option<SystemTime>,
     /// Device and inode on Unix; volume serial and file id on Windows (the scan cache's
-    /// identity). `None`: unknown.
+    /// identity). Only for a regular file that is not a placeholder, in a reserved directory
+    /// (where the scan uses it; on Windows it opens the file). `None`: unknown or not asked.
     pub identity: Option<(u64, u128)>,
-    /// A cloud-sync placeholder whose data is not local (`fsio::is_placeholder`).
+    /// A cloud-sync placeholder whose data is not local (`fsio::is_placeholder`, or marked by
+    /// the scan's test hook).
     pub placeholder: bool,
 }
 
@@ -124,9 +126,12 @@ pub trait SegmentStore: Send + Sync + fmt::Debug {
     /// `key`'s entry, without following a link; `None` if it is missing.
     fn stat(&self, key: &FolderKey) -> io::Result<Option<Listed>>;
 
-    /// The entries directly in `dir`, sorted by name. A missing `dir` (or one that is a file)
-    /// lists empty; an entry that vanishes while it is listed is left out.
-    fn list(&self, dir: &FolderKey) -> io::Result<Vec<Listed>>;
+    /// The entries directly in `dir`. A missing `dir` (or one that is a file) lists empty; an
+    /// entry that vanishes while it is listed is left out. An entry that cannot be read is an
+    /// `Err` entry, so each caller keeps its own policy (the scan fails on the first, most
+    /// callers skip it): the `Err` entries first, in the order met (a failure of the listing
+    /// itself ends it), then the others sorted by name as the OS spells it.
+    fn list(&self, dir: &FolderKey) -> io::Result<Vec<io::Result<Listed>>>;
 
     /// Deletes the file `key`. `NotFound` if it is missing.
     fn remove(&self, key: &FolderKey) -> io::Result<()>;

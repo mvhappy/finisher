@@ -9,13 +9,20 @@ Arch D55 (#326) Tasks 1-2 of plan `docs/superpowers/plans/2026-11-23-arch-store-
 - Step 1.3 spec notes done (sub-project 4 §3, §4.9.6, §6; arch §5, §6.7).
 
 ## Next step
-- Step 2.4: Codex review of Tasks 1-2 (the trait against tables A-C, the gate's patterns), then merge into `sp4c-edit-breadth`.
+- Re-review of the Fable fixes (B1, B2, S2, S3, S5), then merge into `sp4c-edit-breadth`.
 
 ## Blockers/questions
-- `list` of a missing directory is empty (review fix: scan's rule), not NotFound as Step 2.1 named it; callers that error on a missing directory (recover/import_dir) must stat first in Task 4.
-- LocalFolder does not consult scan's test-only hide hook (`is_hidden`); Task 4 moves it with the scan.
-- Link checks run on the reserved dirs only (segments, snapshots, compaction); some call sites check fewer times (export/prepare, compact/pack read, devices): Tasks 3-4 compare per call site.
 - `check-clippy-config` gate fails on integration already (#549).
 
+## For Tasks 3-4 (recorded, not built)
+- S1: `project_file.rs:219`, `:237-241` touch the folder's parent, which a `FolderKey` cannot name.
+- S1: `is_dir()`/`exists()` on the root and `.finisher` follow links; `stat` does not.
+- S1: `recover/import_dir.rs:43-48` reads with a size cap; `read` has none.
+- S4: callers that fail on a missing dir today (`recover/import_dir.rs:25`; `compact/manifest.rs:136` on NotADirectory) need a `stat` first: `list` lists those empty.
+- `list` gives per-entry `Err`s: the scan fails on the first (as today), the other callers skip them.
+- LocalFolder consults `scan::hooked_placeholder` only; `hooked_pending_deletion`, `hooked_locked` and the hide hook (`is_hidden`) move with the scan.
+- Link checks: reserved dirs and `.finisher` for listing; some call sites check fewer times (export/prepare, compact/state, the compact/pack read): compare per call site.
+- Identity only for regular non-placeholder files in reserved dirs (the scan's use).
+
 ## Last verification
-- `cargo test -p fin-store folder`, `--test folder_io_gate`, `cargo clippy -p fin-store --all-targets -- -D warnings`, `cargo build -p fin-store-xhost`: pass (macOS).
+- After the Fable fixes: `cargo test -p fin-store folder`, `--test folder_io_gate`, `cargo clippy -p fin-store --all-targets -- -D warnings`, `cargo build -p fin-store-xhost`, `check-file-size`: pass (macOS).
