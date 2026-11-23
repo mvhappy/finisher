@@ -108,7 +108,7 @@ export function registryFor(deps: PlanDeps, req: PluginPlanRequest, installed: I
 
 /** Refusals before any plan is made: downgrades are a person's, bundled plugins update with the app. */
 export function precheck(req: PluginPlanRequest, by: Asker, installed: InstalledFull | undefined): FinError | undefined {
-  if (req.allowDowngrade === true && !by.human) {
+  if (req.allowDowngrade === true && !by.present) {
     return finError("HUMAN_ONLY", "only a person may plan a downgrade", { tag: "plugin.plan", reason: "downgrade", principal: by.kind, where: "console" }, "Only you, the owner of this Finisher server, can downgrade a plugin: use the Finisher app or the server's console.");
   }
   if (req.allowDowngrade === true && req.version === undefined) {
@@ -132,9 +132,9 @@ const tooMany = (by: Asker) =>
  * base. Every other installed or listed id is a look-alike candidate.
  *
  * A principal has at most `MAX_OPEN_PLANS` plans open (`internal` plans, an automatic update's
- * own, are not counted). A plan a non-human principal makes is returned for information only:
- * its row is stored as unusable and its staged files are deleted at once, so an agent cannot
- * fill the disk with staged packages nobody can install (review M2).
+ * own, are not counted). A plan made by anyone but a person present (`Asker.present`, #242) is
+ * returned for information only: its row is stored as unusable and its staged files are deleted
+ * at once, so an agent cannot fill the disk with staged packages nobody can install (review M2).
  */
 export function stagePlan(deps: PlanDeps, req: PluginPlanRequest, by: Asker, registry: string, internal = false): Effect.Effect<InstallPlan, FinError> {
   return Effect.gen(function* () {
@@ -167,20 +167,20 @@ export function stagePlan(deps: PlanDeps, req: PluginPlanRequest, by: Asker, reg
           action: plan.action,
           byKind: by.kind,
           byId: by.id,
-          human: by.human,
+          human: by.present,
           base,
           ...(tables.rootOf(registry) === undefined ? {} : { rootSha256: tables.rootOf(registry)! }),
-          unusable: !by.human,
+          unusable: !by.present,
           createdAt: deps.clock(),
           expiresAt: plan.expiresAt,
         }),
       catch: (e) => finError("INTERNAL", `the plan could not be recorded: ${String(e)}`),
     }).pipe(Effect.tapError(() => Effect.ignore(attempt(() => native.discardPlan(plan.planId)))));
     // Plans race each other (making one takes seconds, outside the lock): the cap holds after the fact.
-    if (!by.human || (!internal && tables.openPlans(by, deps.clock()) > MAX_OPEN_PLANS)) {
-      if (by.human) tables.deletePlan(plan.planId);
+    if (!by.present || (!internal && tables.openPlans(by, deps.clock()) > MAX_OPEN_PLANS)) {
+      if (by.present) tables.deletePlan(plan.planId);
       yield* Effect.ignore(attempt(() => native.discardPlan(plan.planId)));
-      if (by.human) return yield* Effect.fail(tooMany(by));
+      if (by.present) return yield* Effect.fail(tooMany(by));
     }
     return plan;
   });

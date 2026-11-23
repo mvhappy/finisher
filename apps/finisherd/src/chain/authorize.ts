@@ -32,6 +32,7 @@ import {
 } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { AgentOrigin } from "../connections.ts";
+import { personPresent } from "../principal.ts";
 import type { ChainHooks } from "./hooks.ts";
 import { agentProcess as agentProcessRefusal, consentUiOnly, humanOnly, outOfReach, pathNotAllowed, reachDenied, scopeDenied, wrongKind } from "./fixes.ts";
 import { canonicalPath, type ChainProjects, inside, libraryReach, type Resolved, rootsOf } from "./resolve.ts";
@@ -50,11 +51,11 @@ export type AgentProcess = () => AgentOrigin | undefined;
 function humanRefusal(tag: string, scope: Scope, principal: Principal, agentProcess: AgentProcess | undefined): FinError | undefined {
   if (!principal.human) return humanOnly(tag, scope, principal);
   const origin = agentProcess?.();
-  return origin === undefined ? undefined : agentProcessRefusal(tag, scope, principal, origin);
+  return personPresent(principal, () => origin) ? undefined : agentProcessRefusal(tag, scope, principal, origin!);
 }
 
-/** One walk per request, however many checks ask (AM-Q6). */
-function once(f: AgentProcess | undefined): AgentProcess | undefined {
+/** One walk per request, however many checks ask (AM-Q6); the chain shares it with the handler. */
+export function once(f: AgentProcess | undefined): AgentProcess | undefined {
   if (f === undefined) return undefined;
   let asked = false;
   let origin: AgentOrigin | undefined;
@@ -155,5 +156,5 @@ export function authorize(
 export function ticketRefused(principal: Principal, agentProcess?: AgentProcess): FinError | undefined {
   if (!principal.human) return undefined;
   const origin = agentProcess?.();
-  return origin === undefined ? undefined : agentProcessRefusal("auth.ticket", undefined, principal, origin);
+  return personPresent(principal, () => origin) ? undefined : agentProcessRefusal("auth.ticket", undefined, principal, origin!);
 }

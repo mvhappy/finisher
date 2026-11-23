@@ -107,7 +107,7 @@ fn captions_basic_styles_are_the_presets() {
     for name in ["bold", "clean", "punch"] {
         let file: serde_json::Value =
             serde_json::from_slice(&fs::read(dir.join(format!("{name}.json"))).unwrap()).unwrap();
-        let preset = fin_core::captions::preset(&format!("preset:{name}")).unwrap();
+        let preset = fin_core::captions::presets::preset(&format!("preset:{name}")).unwrap();
         let mut want = serde_json::to_value(preset).unwrap();
         want.as_object_mut().unwrap().remove("id");
         assert_eq!(file, want, "{name}.json drifted from preset:{name}");

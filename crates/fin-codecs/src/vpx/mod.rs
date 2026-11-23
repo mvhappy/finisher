@@ -1,6 +1,6 @@
-//! VP9 decoding with libvpx (6B-2 plan Task 9; spec §6.4), **Linux x86_64 only** (OD11: no
-//! libvpx on Windows, where D3D11VA and Media Foundation decode VP9; macOS has VideoToolbox;
-//! Linux aarch64 is gated off until it can be built and tested, see `fin-vpx-sys`).
+//! VP9 decoding with libvpx (6B-2 plan Task 9; spec §6.4), **Linux x86_64 and aarch64**
+//! (OD11: no libvpx on Windows, where D3D11VA and Media Foundation decode VP9; macOS has
+//! VideoToolbox; aarch64 since #376, see `fin-vpx-sys`).
 //!
 //! libvpx v1.17.0's VP9 decoder, built from the pinned submodule by `fin-vpx-sys` with high bit
 //! depth: profile 0 (8-bit 4:2:0) and profile 2 (10-bit 4:2:0) decode. Every frame of a packet

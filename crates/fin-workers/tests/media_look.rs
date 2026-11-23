@@ -1430,6 +1430,8 @@ fn warm_worker_retired_after_decoder_hang() {
     let mut p = spawn_with(&["media", "--warm"], &env);
     assert!(p.hello().warm);
     let job = fx.job(None);
+    // Mutated only where an OS decoder must be avoided (#512).
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(unused_mut))]
     let mut start = job.start(
         "media.look",
         serde_json::to_value(&params).unwrap(),
@@ -1441,6 +1443,14 @@ fn warm_worker_retired_after_decoder_hang() {
     if fin_codecs::apple::av1_decode_available() {
         start.job.extra = Some(serde_json::json!({
             "avoid": { "decoders": [{ "backend": "videotoolbox", "codec": "av1" }] }
+        }));
+    }
+    // So does Media Foundation's own decoder on Windows (`mf-ms`, class `os`) where AV1 is
+    // installed: without the avoid it decodes and the fake never hangs (#515).
+    #[cfg(windows)]
+    {
+        start.job.extra = Some(serde_json::json!({
+            "avoid": { "decoders": [{ "backend": "mf-ms", "codec": "av1" }] }
         }));
     }
     p.send(&HostMsg::Start(start));

@@ -328,3 +328,7 @@ pub fn storage(backend: &dyn Backend, g: &Globals, cmd: &ProjectCmd) -> Result<V
         }
     })
 }
+
+/// The declared outputs (arch D54, #325).
+#[path = "project_out.rs"]
+pub mod out;

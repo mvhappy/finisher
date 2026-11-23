@@ -507,3 +507,7 @@ fn plan_unlink(b: &mut Builder<'_>, a: &UnlinkArgs) -> Result<Value, CoreError> 
     )?;
     Ok(json!({ "group": group, "items": items }))
 }
+
+/// The declared outputs (arch D54, #325).
+#[path = "item_out.rs"]
+pub mod out;

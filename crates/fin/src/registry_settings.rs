@@ -1,11 +1,13 @@
 //! The 4C settings, caption, style, eval and fonts commands' registry entries (plan 4C Task
 //! 24), listed after the structural edits in [`crate::registry::commands`].
 
+use crate::commands::caption::out as s;
+use crate::commands::edit::out::WriteOutput;
 use crate::commands::{
     cache, caption, diagnostics, effect, eval, fonts, keyframe, mask, project, style, track,
 };
 use crate::registry::{Command, one_of, schema_of};
-use crate::registry_output::Output;
+use crate::registry_output::{Output, output_of};
 
 const fn cmd(
     name: &'static str,
@@ -30,6 +32,20 @@ const fn cmd(
     }
 }
 
+/// A composable write answering [`WriteOutput`] with `R` its `resolved` part.
+const fn edit<R: serde::de::DeserializeOwned + schemars::JsonSchema>(
+    name: &'static str,
+    group: &'static str,
+    args: &'static str,
+    summary: &'static str,
+    schema: fn() -> serde_json::Value,
+) -> Command {
+    Command {
+        output: output_of::<WriteOutput<R>>(),
+        ..cmd(name, group, args, summary, true, schema)
+    }
+}
+
 /// A command that is no project write but changes something (`mutates`, D4).
 const fn act(
     name: &'static str,
@@ -45,76 +61,67 @@ const fn act(
 }
 
 pub const SETTINGS_COMMANDS: &[Command] = &[
-    cmd(
+    edit::<s::ParamSet>(
         "param.set",
         "param",
         "<i> <path> (<value>|--reset)",
         "set an item setting (fin schema param --scope item; effects.<fx>.<p>, slots.<id>)",
-        true,
         || one_of(schema_of::<track::SetArgs>("param.set"), "value", "reset"),
     ),
-    cmd(
+    edit::<s::KeyframeSet>(
         "keyframe.set",
         "keyframe",
         "<i> <path> (--at <time> | --key <kfN> [--at <time>]) <value> [--interp hold|linear|ease|easeIn|easeOut|easeInOut|bezier:x1,y1,x2,y2]",
         "set a keyframe by time or id; --key with --at moves it (--at is item-relative; linear by default)",
-        true,
         || schema_of::<keyframe::SetArgs>("keyframe.set"),
     ),
-    cmd(
+    edit::<s::KeyframeRemove>(
         "keyframe.remove",
         "keyframe",
         "<i> <path> (--at <time> | --key <kfN>)",
         "remove a keyframe by time or id",
-        true,
         || schema_of::<keyframe::RemoveArgs>("keyframe.remove"),
     ),
-    cmd(
+    edit::<s::EffectAdd>(
         "effect.add",
         "effect",
         "<i> <colorAdjust|lut|blur|eq|compressor|gate|deEsser> [--index <n>] [--set p=v]...",
         "add an effect to an item; binds $fx",
-        true,
         || schema_of::<effect::AddArgs>("effect.add"),
     ),
-    cmd(
+    edit::<s::EffectRemove>(
         "effect.remove",
         "effect",
         "<i> <fxN>",
         "remove an effect",
-        true,
         || schema_of::<effect::RemoveArgs>("effect.remove"),
     ),
-    cmd(
+    edit::<s::EffectMove>(
         "effect.move",
         "effect",
         "<i> <fxN> --index <n>",
         "reorder an item's effects",
-        true,
         || schema_of::<effect::MoveArgs>("effect.move"),
     ),
-    cmd(
+    edit::<s::MaskSet>(
         "mask.set",
         "mask",
         "<i> --matte <aN> [--feather <px>] [--choke <px>] [--invert]",
         "set or replace an item's mask (a matte asset's luma; keyframes on its params stay)",
-        true,
         || schema_of::<mask::SetArgs>("mask.set"),
     ),
-    cmd(
+    edit::<s::MaskRemove>(
         "mask.remove",
         "mask",
         "<i>",
         "remove an item's mask, with the keyframes of its params",
-        true,
         || schema_of::<mask::RemoveArgs>("mask.remove"),
     ),
-    cmd(
+    edit::<s::CaptionImport>(
         "caption.import",
         "caption",
         "--track <t> (--words <file.json>|--srt <file>) --style <s> [--at <time>]",
         "import timed words or SRT as caption blocks in one tx; binds $cap1..; echoes SRT warnings",
-        true,
         || {
             one_of(
                 schema_of::<caption::ImportArgs>("caption.import"),
@@ -123,70 +130,66 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
             )
         },
     ),
-    cmd(
+    edit::<s::CaptionSetText>(
         "caption.set-text",
         "caption",
         "<capN> <text>",
         "replace a caption's text (words re-timed)",
-        true,
         || schema_of::<caption::SetTextArgs>("caption.set-text"),
     ),
-    cmd(
+    edit::<s::CaptionSplit>(
         "caption.split",
         "caption",
         "<capN> --word <n>",
         "cut a caption before word n (0-based); binds $cap",
-        true,
         || schema_of::<caption::SplitArgs>("caption.split"),
     ),
-    cmd(
+    edit::<s::CaptionMerge>(
         "caption.merge",
         "caption",
         "<capN> <capN>",
         "join two adjacent captions",
-        true,
         || schema_of::<caption::MergeArgs>("caption.merge"),
     ),
-    cmd(
+    edit::<s::CaptionStyle>(
         "caption.style",
         "caption",
         "<capN> <style> [--set p=v]... [--clear]",
         "restyle a caption; --set replaces its overrides, --clear drops them",
-        true,
         || schema_of::<caption::StyleArgs>("caption.style"),
     ),
-    cmd(
+    edit::<s::StyleAdd>(
         "style.add",
         "style",
         "--name <s> [--from <preset:x|stN|@pub/pack:name>] [--set p=v]...",
         "add a caption style (a copy of a pack's with --from @pub/pack:name); binds $style",
-        true,
         || schema_of::<style::AddArgs>("style.add"),
     ),
-    cmd(
+    edit::<s::StyleSet>(
         "style.set",
         "style",
         "<stN> <path> (<value>|--reset)",
         "set a style path (fin schema param --scope style)",
-        true,
         || one_of(schema_of::<track::SetArgs>("style.set"), "value", "reset"),
     ),
-    cmd(
+    edit::<s::StyleRemove>(
         "style.remove",
         "style",
         "<stN>",
         "remove an unused style",
-        true,
         || schema_of::<style::RemoveArgs>("style.remove"),
     ),
-    cmd(
-        "style.ls",
-        "style",
-        "",
-        "presets and project styles: font key, pinned, size, users",
-        false,
-        || schema_of::<project::NoArgs>("style.ls"),
-    ),
+    Command {
+        output: output_of::<s::StyleLsOutput>(),
+        ..cmd(
+            "style.ls",
+            "style",
+            "",
+            "presets and project styles: font key, pinned, size, users",
+            false,
+            || schema_of::<project::NoArgs>("style.ls"),
+        )
+    },
     cmd(
         "eval.frame",
         "eval",
