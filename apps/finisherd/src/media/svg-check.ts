@@ -567,7 +567,8 @@ function noChecks(): SvgChecks {
  * `inDir`): per SVG asset of the manifest, its pass for the faces the snapshot's project pins for
  * its families (`lookPass`, #275), starting the faced check it lacks with those faces' font files
  * (the manifest's font sources, `svg-faces.ts`); each one without a pass gets a check started from
- * its original (`ensure`), and its layer is skipped `svgUnchecked` this time. Without `checks` (a
+ * its original (`ensure`), and its layer is skipped `svgUnchecked` this time. Each fingerprint is
+ * listed and checked once, from the first of its assets' files not `changed` or backed off. Without `checks` (a
  * host with no media checks) the list is empty and no SVG is drawn.
  */
 export async function writeLookSvgChecks(inDir: string, checks: Pick<SvgChecks, "lookPass" | "ensure"> | undefined): Promise<void> {
@@ -579,15 +580,18 @@ export async function writeLookSvgChecks(inDir: string, checks: Pick<SvgChecks, 
       () => undefined,
     );
     const resolve = (families: ReadonlyArray<string>) => faceSources(facesFor(families, pins), manifest);
-    const seen = new Set<string>();
-    for (const a of manifest.assets) {
-      if (a.kind !== "svg" || seen.has(a.fingerprint)) continue;
-      seen.add(a.fingerprint);
-      const pass = await checks.lookPass(a.fingerprint, resolve);
+    // Each fingerprint once, with its assets' files in order: a check moves to the next file when
+    // one is changed or backed off (a drifted file never starves a healthy twin).
+    const files = new Map<string, string[]>();
+    for (const a of manifest.assets) if (a.kind === "svg") files.set(a.fingerprint, [...(files.get(a.fingerprint) ?? []), ...(a.original == null ? [] : [a.original.path])]);
+    for (const [fingerprint, paths] of files) {
+      const pass = await checks.lookPass(fingerprint, resolve);
       if (pass !== undefined) listed.push(pass.checked);
       const wants = pass === undefined ? undefined : pass.wants;
-      if (a.original == null || (pass !== undefined && wants === undefined)) continue;
-      void checks.ensure(a.fingerprint, a.original.path, undefined, wants);
+      if (pass !== undefined && wants === undefined) continue;
+      void (async () => {
+        for (const path of paths) if (!["changed", "backedOff"].includes((await checks.ensure(fingerprint, path, undefined, wants)).kind)) return;
+      })();
     }
   }
   const file: SvgChecksFile = { version: 1, checks: listed };

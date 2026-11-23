@@ -427,6 +427,32 @@ describe("a look's svg-checks.json with pinned fonts", () => {
       ["fp-new", "/p/a3", undefined, undefined],
     ]);
   });
+
+  test("a drifted file first and a healthy twin of its fingerprint second: the twin gets the faced check, the SVG listed once", async () => {
+    const inDir = mkdtempSync(join(work, "in-"));
+    const cache = mkdtempSync(join(work, "fonts-"));
+    const fontA = createHash("sha256").update("font a").digest("hex");
+    writeFileSync(join(cache, fontA), "font a");
+    const text = svg('<text font-family="Test Sans">k</text>');
+    const [one, two] = [write(text), write(text)];
+    const fp = await fingerprintOf(one);
+    const stage = async (from: string, to: string) => (copyFileSync(from, to), JSON.stringify({ kind: "svg", fingerprint: fp }));
+    const f = fakeChecks(undefined, { stage });
+    await f.checks.ensure(fp, one);
+    writeFileSync(one, svg('<text font-family="Test Sans">drifted</text>'));
+    const asset = (id: string, path: string) => ({ asset: id, kind: "svg", fingerprint: fp, original: { path, size: 1, mtimeNs: "0" }, proxies: [] });
+    writeFileSync(join(inDir, "manifest.json"), JSON.stringify({ version: 1, assets: [asset("a1", one), asset("a2", two)], fonts: { cache, files: [] }, pcm: [] }));
+    writeFileSync(join(inDir, "snapshot.json"), JSON.stringify({ branch: "main", rev: 1, project: { fonts: { pins: { "Test Sans|400|normal": pin("Test Sans", fontA) } } } }));
+    const faced = { fingerprint: fp, blake3: await stagedBlake3(two), faces: [{ sha256: fontA, face: 0 }] };
+    // Two looks: the drifted file is changed, then backed off; each time the twin is reached.
+    for (let look = 0; look < 2; look++) {
+      await writeLookSvgChecks(inDir, f.checks);
+      expect((JSON.parse(readFileSync(join(inDir, "svg-checks.json"), "utf8")) as SvgChecksFile).checks).toHaveLength(1);
+      await expect.poll(() => f.submitted.at(-1)).toEqual(faced);
+    }
+    expect(f.submitted).toHaveLength(2);
+    expect((JSON.parse(readFileSync(join(inDir, "svg-checks.json"), "utf8")) as SvgChecksFile).checks[0]?.faces).toEqual(faced.faces);
+  });
 });
 
 // Through a real test-hooks `fin-workers media`: the kind grants and copies each face's font file
