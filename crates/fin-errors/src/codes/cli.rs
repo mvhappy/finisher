@@ -28,7 +28,8 @@ pub struct CommandRetired {
     /// The command's current name.
     #[serde(rename = "use")]
     pub use_name: String,
-    /// The `batch` line or `apply` edit that named it (1-based).
+    /// The `batch` line that named it (1-based). In `apply` the error sits inside
+    /// `APPLY_INVALID` as `{command, use}`, the edit at `APPLY_INVALID.details.index`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u64>,
 }
