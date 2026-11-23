@@ -23,8 +23,14 @@ export const SCHEMA = "packages/core-types/schema/fin-core.schema.json";
  * the pin: raising the pin's own `firstClientSchema` must not turn a null commit into a waiver. */
 export const FIRST_CLIENT_SCHEMA = 8;
 
+/** `env` without GIT_* (GIT_DIR, GIT_INDEX_FILE, GIT_WORK_TREE, … set by a git hook), so a git
+ * call works on the repository its cwd names and nothing else. */
+export function withoutGitVars(env = process.env) {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith("GIT_")));
+}
+
 function git(root, args) {
-  const r = spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 30 });
+  const r = spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 30, env: withoutGitVars() });
   return { ok: r.status === 0, out: (r.stdout ?? "").trim(), err: (r.stderr ?? "").trim() };
 }
 

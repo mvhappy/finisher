@@ -16,7 +16,9 @@
 // export names (`Name`, or `Class.member` of an exported class), and the dist must hash to
 // `distSha256` when the pin records one. A second run only re-checks that. A failed build or
 // check removes the worktree and the commit's directory. `--clean` removes every skew-client
-// worktree and `<target>/skew-client/`. The CI pnpm store is seeded from the pin's lockfile
+// worktree and `<target>/skew-client/`. Every git call runs without the caller's GIT_* (a hook's
+// GIT_DIR / GIT_INDEX_FILE would redirect it). A kill of this process alone (not its build step)
+// leaves the worktree registered until the next run's drop() or `--clean` removes it. The CI pnpm store is seeded from the pin's lockfile
 // before the offline install (`pnpm fetch` in the old tree), which is CI's job, not this script's.
 import { spawnSync } from "node:child_process";
 import { constants as osConstants } from "node:os";
@@ -24,7 +26,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statfsSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { check, readPin } from "./check-skew-pin.mjs";
+import { check, readPin, withoutGitVars } from "./check-skew-pin.mjs";
 import { rootArg } from "./walk.mjs";
 
 export const DIST = "packages/preview/dist";
@@ -34,7 +36,7 @@ const MIN_FREE_GB = 25;
 class Refusal extends Error {}
 
 function git(root, args) {
-  const r = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+  const r = spawnSync("git", args, { cwd: root, encoding: "utf8", env: withoutGitVars() });
   return { ok: r.status === 0, out: (r.stdout ?? "").trim(), err: (r.stderr ?? "").trim() };
 }
 
@@ -227,10 +229,10 @@ export async function buildSkewClient({ root, env = process.env, log = console.l
   try {
     const add = git(root, ["worktree", "add", "--detach", src, pin.commit]);
     if (!add.ok) throw new Error(`SKEW_BUILD_FAILED: git worktree add: ${add.err}`);
-    const child = { ...env, CARGO_TARGET_DIR: join(out, "target"), FIN_TOOLS_ROOT: env.FIN_TOOLS_ROOT ?? join(root, "target/tools") };
+    // No GIT_* (e.g. from a hook): the old tree's git calls work on its own worktree.
+    const child = { ...withoutGitVars(env), CARGO_TARGET_DIR: join(out, "target"), FIN_TOOLS_ROOT: env.FIN_TOOLS_ROOT ?? join(root, "target/tools") };
     delete child.FIN_WASM_DIR; // the old tree's dist/wasm, never a caller's override
     delete child.RUSTUP_TOOLCHAIN; // the old tree's rust-toolchain.toml decides
-    for (const k of Object.keys(child)) if (k.startsWith("GIT_")) delete child[k]; // e.g. from a hook
     step(src, child, "pnpm", ["install", "--frozen-lockfile", "--offline"]);
     step(src, child, process.execPath, ["scripts/build-wasm.mjs"]);
     step(src, child, process.execPath, ["scripts/build-preview.mjs"]);

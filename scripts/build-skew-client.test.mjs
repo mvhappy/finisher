@@ -169,6 +169,20 @@ test("builds_into_target_subdir_only", () => {
   assert.equal(git(root, "status", "--porcelain"), "");
 });
 
+test("a hook's GIT_DIR / GIT_INDEX_FILE do not redirect the parent's git calls", () => {
+  const { root, old } = repo();
+  const other = repo().root;
+  const e = env({ GIT_DIR: join(other, ".git"), GIT_INDEX_FILE: join(other, ".git/index"), GIT_WORK_TREE: other });
+  const r = run(root, e);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(worktrees(root).length, 2);
+  assert.equal(worktrees(other).length, 1);
+  assert.ok(existsSync(join(e.target, "skew-client", old, "built.json")));
+  const clean = run(root, e, "--clean");
+  assert.equal(clean.code, 0, clean.out);
+  assert.equal(worktrees(root).length, 1);
+});
+
 test("the default profile dirs and a target inside the checkout are refused", () => {
   const { root } = repo();
   const cases = [

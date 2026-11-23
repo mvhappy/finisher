@@ -178,6 +178,17 @@ test("shallow_history_is_refused_not_passed", () => {
   assert.match(r.out, /SKEW_PIN_HISTORY_UNAVAILABLE: .*shallow/);
 });
 
+test("a hook's GIT_DIR / GIT_INDEX_FILE do not redirect the gate's git calls", () => {
+  const { root, commits } = history(8, 9);
+  pin(root, { commit: commits[0] });
+  const { root: other } = history(8);
+  const r = spawnSync(process.execPath, [fileURLToPath(new URL("./check-skew-pin.mjs", import.meta.url)), "--root", root], {
+    encoding: "utf8",
+    env: { ...process.env, GIT_DIR: join(other, ".git"), GIT_INDEX_FILE: join(other, ".git/index"), GIT_WORK_TREE: other },
+  });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+});
+
 test("a malformed pin fails", () => {
   const { root } = history(8);
   for (const bad of [{ commit: "main" }, { schemaVersion: "8" }, { seam: {} }, { seam: { "../x.js": ["A"] } }]) {
