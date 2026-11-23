@@ -330,3 +330,39 @@ test("history_drop_scopes_follow_protection (5E Decision 17)", () => {
   // `local` keeps both scopes (owner decision 5); an agent holds neither by default.
   for (const s of ["review.decide", "project.write"] as const) expect(defaultScopes("local")).toContain(s);
 });
+
+/** Whether a payload schema (any union member) has an optional top-level `branch`. */
+function optionalBranch(schema: unknown): boolean {
+  const s = schema as { fields?: Record<string, { ast?: { context?: { isOptional?: boolean } } }>; members?: unknown[] };
+  if (s.members !== undefined) return s.members.some(optionalBranch);
+  return s.fields?.["branch"]?.ast?.context?.isOptional === true;
+}
+
+test("branch_default_is_declared_where_a_call_may_omit_its_branch (#501)", () => {
+  const declared = Object.entries(RPC_SCOPES).flatMap(([tag, rule]) => ((rule as { branchDefault?: string }).branchDefault === undefined ? [] : [tag]));
+  const optional = [...FinRpcs.requests.keys()].filter((tag) => optionalBranch((FinRpcs.requests.get(tag) as unknown as { payloadSchema: unknown }).payloadSchema));
+  expect(declared.sort()).toEqual(optional.sort());
+  expect(declared.sort()).toEqual(
+    [
+      "asset.probe",
+      "eval.audio",
+      "eval.frame",
+      "fonts.url",
+      "media.frames",
+      "media.listen",
+      "media.look",
+      "media.pcm",
+      "media.previewFrames",
+      "media.probeDeep",
+      "media.proxy",
+      "media.proxy.status",
+      "media.render",
+      "media.svgVerdict",
+      "media.thumbs",
+      "media.url",
+      "media.waveform",
+      "plugin.command.run",
+    ].sort(),
+  );
+  for (const tag of declared) expect((RPC_SCOPES as Record<string, { branchDefault?: string }>)[tag]!.branchDefault, tag).toBe("main");
+});
