@@ -23,7 +23,7 @@ use ulid::Ulid;
 
 use crate::blobs::Blobs;
 use crate::consent::ConsentState;
-use crate::control::{Control, Data, Pending, SAMPLE_BYTES, gate_of, unpack};
+use crate::control::{Control, Data, Pending, SAMPLE_BYTES, Stamp, gate_of, unpack};
 use crate::files::FileMeta;
 use crate::handle::Drops;
 use crate::stats::Windows;
@@ -302,9 +302,15 @@ impl Writer {
         }
     }
 
-    /// An entry of the journal's own (stats, drops), under the consent in force now.
+    /// An entry of the journal's own (stats, drops), stamped with the consent the writer has
+    /// handled (a newer gate word's rev would put it ahead of its `consent.changed`, #521),
+    /// narrowed by the gate in [`Writer::write`].
     pub fn write_own(&mut self, source: Source, payload: AnyPayload, ts: u64) -> bool {
-        let stamp = unpack(self.sh.word.load(Acquire));
+        let stamp = Stamp {
+            purposes: self.state.purposes(),
+            rev: self.state.rev,
+            basis: self.state.basis,
+        };
         let bytes = encode::entry_bytes(None, &payload);
         self.write(Pending {
             ts,

@@ -244,5 +244,7 @@ No task edits `crates/fin-jobs`, `crates/fin-jobhost`, `crates/fin-sandbox`, `cr
 
 ## Owner questions
 
+**Decided (owner, 2026-11-23; D1 questions 13–14):** 1. Option 3: whether the open core ships a second materialiser is decided when sub-project 9 is planned; Tasks 1–7 do not change. 2. Option 1: `fin job bundle` is a follow-up issue under D34's consent rules (inputs are training-class content), filed when this plan lands and not built here.
+
 1. **Does the open core ever ship a second materialiser** (arch §6.7: "jobs can be routed to a paired workstation's worker pool (later)")? Options: (1) no: the open core ships the interface and the local implementation, a remote one exists only in a cell; (2) yes, later: a paired-workstation pool in the open core, its own sub-project; (3) decide when sub-project 9 is planned. **Recommendation: (3)**; nothing in Tasks 1–7 depends on it, and the seam is the same either way.
 2. **Should a job directory be attachable to a diagnostics report with its inputs** (a one-command `fin job bundle <id>` that copies `in/` and the inputs laid out for `--replay`)? Options: (1) yes, as a follow-up issue under D34's consent rules (inputs are user content: training-class consent, never diagnostics-class); (2) no: `--replay` stays a developer tool on directories people assemble by hand. **Recommendation: (1)**, filed and not built here: Task 3 makes it a file copy, and the consent class is the owner's to set.

@@ -10,7 +10,7 @@
 |---|---|---|---|---|
 | 1 | #316 | D48 | `arch-316-frozen-tables` | code, no format change |
 | 2 | #315 | D48 | `arch-315-stage-abi-contract` | design amendments + contract constants |
-| 3 | #314 | D47 | `arch-314-generator-member`, stacked on `arch-d40-schema9` | code, rides the 8 → 9 step (owner question 2) |
+| 3 | #314 | D47 | `arch-314-generator-member`, stacked on `arch-d40-schema9` | code, rides the 8 → 9 step (owner question 2: answered 1) |
 | 4 | #316 | D48 | `arch-316-caption-pins` | code, additive model step |
 | 5 | #314 | D47 | `arch-314-transition-kinds`, stacked on `arch-d40-schema9` | code, rides the 8 → 9 step (a type and one optional field; no stored byte changes) |
 | 6 | #314 | D47 | `arch-314-mask-list` | code, additive model step (model, ops, eval) |
@@ -33,7 +33,7 @@
 **Review batches.** Each batch ends with a Codex review of its branches against this plan and the cited spec sections; findings are fixed before the next batch starts.
 
 - **Batch 1 (start now):** Tasks 1, 2.
-- **Batch 2 (inside the schema 9 stream, after its Task 8 and before its Task 10; the insertion point is agreed with that stream before it starts Task 8):** Task 5, and Task 3 if owner question 2 is answered 1.
+- **Batch 2 (inside the schema 9 stream, after its Task 8 and before its Task 10; the insertion point is agreed with that stream before it starts Task 8):** Tasks 5 and 3 (owner questions answered 2026-11-23: both ride the 8 → 9 step).
 - **Batch 3 (after schema 9 merges into the integration branch, and after Task 1):** Task 4.
 - **Batch 4 (after 6F, #148, has landed the compositor files it holds):** Tasks 6 and 7, reviewed and landed together so no release holds masks that validate and do not render.
 
@@ -112,7 +112,7 @@
 
 ## Task 3 (#314, arch D47): the generator item kind as a structural member of schema 9
 
-*Runs only if owner question 2 is answered 1. Branch `arch-314-generator-member` from `arch-d40-schema9` (at `efad79fb2` its Tasks 1, 2 and 4 are built) after that branch's Task 8 and before its Task 10; merged into `arch-d40-schema9`, so schema 9 is published once. The insertion point is agreed with the schema 9 stream before it starts Task 8.*
+*Owner question 2 answered 1 (2026-11-23): this task runs. Branch `arch-314-generator-member` from `arch-d40-schema9` (at `efad79fb2` its Tasks 1, 2 and 4 are built) after that branch's Task 8 and before its Task 10; merged into `arch-d40-schema9`, so schema 9 is published once. The insertion point is agreed with the schema 9 stream before it starts Task 8.*
 
 **Problem.** `ItemBody` is a closed union of six kinds (`crates/fin-core/src/model/item.rs:36-71`), plans name them in `ItemKind` (`eval/plan.rs:36-43`), and ids have one prefix per item kind (`ids.rs:15-17`). A kind added after 9 cannot be an additive step (see "The persisted-format decision").
 
@@ -339,6 +339,8 @@ Shared by Tasks 3–6 and never edited in parallel: `ops/{defs,defs_items,dispat
 9. **Plan `2026-11-19-arch-plugins.md` Task 5 review note.** "additions only in reserved bytes": offsets 36 (`progress`) and 40 (`duration`) are reserved by name by Task 2, provisional until 8H; record them there.
 
 ## Owner questions
+
+**Decided (owner, 2026-11-23; D1 questions 1, 20, 21):** 1 (pack shader oracle). Option 2: a software-adapter GPU render (lavapipe or WARP) is the oracle for pack effects, transitions and generators at the T1/T5 tolerances; media decisions row 14 is amended when Task 7 lands. 2 (generator editing). Option 1: full editing, the structural member reserved in the 8 → 9 step (Task 3); with D1 question 1 the open transition kind and params (Task 5) ride the same step.
 
 1. **The oracle for pack shaders** (carried from #315; now also covers pack transitions and generators). Pack effects have no CPU reference twin, while T1 and T5 compare against the CPU reference (media decisions row 14) and plugins-first-class §4.1 promises cross-machine rendering within the media tolerances.
    1. Pack shaders untiered (weakens §4.1).

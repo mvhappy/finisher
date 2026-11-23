@@ -6,6 +6,7 @@
       },
       "composable": false,
       "group": "project",
+      "id": "project.create",
       "identity": [
         "dir",
         "name"
@@ -25,6 +26,7 @@
       },
       "composable": false,
       "group": "project",
+      "id": "project.open",
       "identity": [
         "dir"
       ],
@@ -41,6 +43,7 @@
       "argKinds": {},
       "composable": false,
       "group": "project",
+      "id": "project.status",
       "identity": [
         "projectId"
       ],
@@ -57,6 +60,7 @@
       "argKinds": {},
       "composable": false,
       "group": "project",
+      "id": "project.takeover",
       "identity": [
         "projectId"
       ],
@@ -73,6 +77,7 @@
       "argKinds": {},
       "composable": false,
       "group": "project",
+      "id": "project.verify",
       "identity": [
         "projectId"
       ],
@@ -89,6 +94,7 @@
       "argKinds": {},
       "composable": false,
       "group": "project",
+      "id": "project.rebuild",
       "identity": [
         "projectId"
       ],
@@ -105,6 +111,7 @@
       "argKinds": {},
       "composable": false,
       "group": "project",
+      "id": "project.compact",
       "identity": [
         "projectId"
       ],
@@ -123,6 +130,7 @@
       },
       "composable": false,
       "group": "project",
+      "id": "project.recover",
       "identity": [
         "projectId",
         "create",
@@ -142,6 +150,7 @@
       "argKinds": {},
       "composable": false,
       "group": "project",
+      "id": "project.acknowledge",
       "identity": [
         "projectId"
       ],
@@ -161,6 +170,7 @@
       "argKinds": {},
       "composable": false,
       "group": "read",
+      "id": "status",
       "identity": [
         "projectId"
       ],
@@ -179,6 +189,7 @@
       },
       "composable": false,
       "group": "read",
+      "id": "look",
       "identity": [
         "projectId",
         "branch",
@@ -198,6 +209,7 @@
       "argKinds": {},
       "composable": false,
       "group": "read",
+      "id": "listen",
       "identity": [
         "projectId",
         "branch",
@@ -220,6 +232,7 @@
       },
       "composable": false,
       "group": "read",
+      "id": "render",
       "identity": [
         "projectId",
         "branch",
@@ -245,6 +258,7 @@
       "argKinds": {},
       "composable": false,
       "group": "read",
+      "id": "view",
       "identity": [
         "projectId",
         "branch"
@@ -258,6 +272,7 @@
       "argKinds": {},
       "composable": false,
       "group": "branch",
+      "id": "branch.new",
       "identity": [
         "projectId",
         "from",
@@ -276,6 +291,7 @@
       "argKinds": {},
       "composable": false,
       "group": "branch",
+      "id": "branch.ls",
       "identity": [
         "projectId",
         "all"
@@ -293,6 +309,7 @@
       "argKinds": {},
       "composable": false,
       "group": "branch",
+      "id": "branch.rename",
       "identity": [
         "projectId",
         "branch",
@@ -316,6 +333,7 @@
       "argKinds": {},
       "composable": false,
       "group": "branch",
+      "id": "branch.archive",
       "identity": [
         "projectId",
         "branch",
@@ -339,6 +357,7 @@
       "argKinds": {},
       "composable": false,
       "group": "branch",
+      "id": "branch.default",
       "identity": [],
       "mutates": true,
       "name": "branch.default",
@@ -349,6 +368,7 @@
       "argKinds": {},
       "composable": false,
       "group": "history",
+      "id": "checkpoint",
       "identity": [
         "projectId",
         "branch",
@@ -367,6 +387,7 @@
       "argKinds": {},
       "composable": false,
       "group": "history",
+      "id": "undo",
       "identity": [
         "projectId",
         "branch",
@@ -385,6 +406,7 @@
       "argKinds": {},
       "composable": false,
       "group": "history",
+      "id": "redo",
       "identity": [
         "projectId",
         "branch"
@@ -402,6 +424,7 @@
       "argKinds": {},
       "composable": false,
       "group": "history",
+      "id": "merge",
       "identity": [
         "projectId",
         "from",
@@ -420,6 +443,7 @@
       "argKinds": {},
       "composable": false,
       "group": "history",
+      "id": "cherry-pick",
       "identity": [
         "projectId",
         "origin",
@@ -438,6 +462,7 @@
       "argKinds": {},
       "composable": false,
       "group": "history",
+      "id": "drop",
       "identity": [
         "projectId",
         "from",
@@ -458,6 +483,7 @@
       "argKinds": {},
       "composable": false,
       "group": "review",
+      "id": "review.request",
       "identity": [
         "projectId",
         "source",
@@ -476,6 +502,7 @@
       "argKinds": {},
       "composable": false,
       "group": "review",
+      "id": "review.ls",
       "identity": [
         "projectId",
         "state",
@@ -494,6 +521,7 @@
       "argKinds": {},
       "composable": false,
       "group": "review",
+      "id": "review.show",
       "identity": [
         "itemId"
       ],
@@ -510,6 +538,7 @@
       "argKinds": {},
       "composable": false,
       "group": "review",
+      "id": "review.refresh",
       "identity": [
         "itemId"
       ],
@@ -526,6 +555,7 @@
       "argKinds": {},
       "composable": false,
       "group": "review",
+      "id": "review.comment",
       "identity": [
         "itemId",
         "txId"
@@ -543,6 +573,7 @@
       "argKinds": {},
       "composable": false,
       "group": "review",
+      "id": "review.decide",
       "identity": [
         "itemId",
         "decisions.*.txId",
@@ -561,6 +592,7 @@
       "argKinds": {},
       "composable": false,
       "group": "review",
+      "id": "review.merge",
       "identity": [
         "itemId",
         "acceptPending"
@@ -578,6 +610,7 @@
       "argKinds": {},
       "composable": false,
       "group": "review",
+      "id": "review.close",
       "identity": [
         "itemId",
         "state"
@@ -595,6 +628,7 @@
       "argKinds": {},
       "composable": false,
       "group": "history",
+      "id": "revert",
       "identity": [
         "projectId",
         "mergeId",
@@ -613,6 +647,7 @@
       "argKinds": {},
       "composable": false,
       "group": "try",
+      "id": "try",
       "identity": [
         "projectId",
         "from",
@@ -631,6 +666,7 @@
       "argKinds": {},
       "composable": false,
       "group": "try",
+      "id": "try.keep",
       "identity": [
         "projectId",
         "from",
@@ -649,6 +685,7 @@
       "argKinds": {},
       "composable": false,
       "group": "try",
+      "id": "try.drop",
       "identity": [
         "projectId",
         "branch",
@@ -672,6 +709,7 @@
       },
       "composable": true,
       "group": "asset",
+      "id": "asset.add",
       "identity": [
         "projectId",
         "tx.branch",
@@ -693,6 +731,7 @@
       "argKinds": {},
       "composable": true,
       "group": "clip",
+      "id": "clip.insert",
       "identity": [
         "projectId",
         "tx.branch",
@@ -721,6 +760,7 @@
       "argKinds": {},
       "composable": true,
       "group": "clip",
+      "id": "clip.trim",
       "identity": [
         "projectId",
         "tx.branch",
@@ -748,6 +788,7 @@
       "argKinds": {},
       "composable": true,
       "group": "clip",
+      "id": "clip.delete",
       "identity": [
         "projectId",
         "tx.branch",
@@ -775,6 +816,7 @@
       "argKinds": {},
       "composable": true,
       "group": "image",
+      "id": "image.insert",
       "identity": [
         "projectId",
         "tx.branch",
@@ -797,6 +839,7 @@
       "argKinds": {},
       "composable": true,
       "group": "graphic",
+      "id": "graphic.insert",
       "identity": [
         "projectId",
         "tx.branch",
@@ -819,6 +862,7 @@
       "argKinds": {},
       "composable": true,
       "group": "item",
+      "id": "item.insert",
       "identity": [
         "projectId",
         "tx.branch",
@@ -841,6 +885,7 @@
       "argKinds": {},
       "composable": true,
       "group": "item",
+      "id": "item.move",
       "identity": [
         "projectId",
         "tx.branch",
@@ -862,6 +907,7 @@
       "argKinds": {},
       "composable": true,
       "group": "item",
+      "id": "item.split",
       "identity": [
         "projectId",
         "tx.branch",
@@ -883,6 +929,7 @@
       "argKinds": {},
       "composable": true,
       "group": "item",
+      "id": "item.delete",
       "identity": [
         "projectId",
         "tx.branch",
@@ -910,6 +957,7 @@
       "argKinds": {},
       "composable": true,
       "group": "item",
+      "id": "item.trim",
       "identity": [
         "projectId",
         "tx.branch",
@@ -937,6 +985,7 @@
       "argKinds": {},
       "composable": true,
       "group": "item",
+      "id": "item.slip",
       "identity": [
         "projectId",
         "tx.branch",
@@ -958,6 +1007,7 @@
       "argKinds": {},
       "composable": true,
       "group": "item",
+      "id": "item.slide",
       "identity": [
         "projectId",
         "tx.branch",
@@ -979,6 +1029,7 @@
       "argKinds": {},
       "composable": true,
       "group": "item",
+      "id": "item.link",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1000,6 +1051,7 @@
       "argKinds": {},
       "composable": true,
       "group": "item",
+      "id": "item.unlink",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1021,6 +1073,7 @@
       "argKinds": {},
       "composable": true,
       "group": "transition",
+      "id": "transition.set",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1042,6 +1095,7 @@
       "argKinds": {},
       "composable": true,
       "group": "transition",
+      "id": "transition.remove",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1063,6 +1117,7 @@
       "argKinds": {},
       "composable": true,
       "group": "track",
+      "id": "track.add",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1084,6 +1139,7 @@
       "argKinds": {},
       "composable": true,
       "group": "track",
+      "id": "track.remove",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1105,6 +1161,7 @@
       "argKinds": {},
       "composable": true,
       "group": "track",
+      "id": "track.move",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1126,6 +1183,7 @@
       "argKinds": {},
       "composable": true,
       "group": "track",
+      "id": "track.set",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1147,6 +1205,7 @@
       "argKinds": {},
       "composable": true,
       "group": "timeline",
+      "id": "timeline.add",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1168,6 +1227,7 @@
       "argKinds": {},
       "composable": true,
       "group": "timeline",
+      "id": "timeline.set",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1189,6 +1249,7 @@
       "argKinds": {},
       "composable": true,
       "group": "timeline",
+      "id": "timeline.remove",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1210,6 +1271,7 @@
       "argKinds": {},
       "composable": true,
       "group": "marker",
+      "id": "marker.add",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1231,6 +1293,7 @@
       "argKinds": {},
       "composable": true,
       "group": "marker",
+      "id": "marker.set",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1252,6 +1315,7 @@
       "argKinds": {},
       "composable": true,
       "group": "marker",
+      "id": "marker.remove",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1273,6 +1337,7 @@
       "argKinds": {},
       "composable": true,
       "group": "bin",
+      "id": "bin.add",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1294,6 +1359,7 @@
       "argKinds": {},
       "composable": true,
       "group": "bin",
+      "id": "bin.move",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1315,6 +1381,7 @@
       "argKinds": {},
       "composable": true,
       "group": "bin",
+      "id": "bin.remove",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1336,6 +1403,7 @@
       "argKinds": {},
       "composable": true,
       "group": "asset",
+      "id": "asset.move",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1357,6 +1425,7 @@
       "argKinds": {},
       "composable": true,
       "group": "asset",
+      "id": "asset.remove",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1378,6 +1447,7 @@
       "argKinds": {},
       "composable": false,
       "group": "asset",
+      "id": "asset.reprobe",
       "identity": [
         "projectId",
         "branch",
@@ -1402,6 +1472,7 @@
       "argKinds": {},
       "composable": true,
       "group": "param",
+      "id": "param.set",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1423,6 +1494,7 @@
       "argKinds": {},
       "composable": true,
       "group": "keyframe",
+      "id": "keyframe.set",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1444,6 +1516,7 @@
       "argKinds": {},
       "composable": true,
       "group": "keyframe",
+      "id": "keyframe.remove",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1465,6 +1538,7 @@
       "argKinds": {},
       "composable": true,
       "group": "effect",
+      "id": "effect.add",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1486,6 +1560,7 @@
       "argKinds": {},
       "composable": true,
       "group": "effect",
+      "id": "effect.remove",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1507,6 +1582,7 @@
       "argKinds": {},
       "composable": true,
       "group": "effect",
+      "id": "effect.move",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1528,6 +1604,7 @@
       "argKinds": {},
       "composable": true,
       "group": "mask",
+      "id": "mask.set",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1549,6 +1626,7 @@
       "argKinds": {},
       "composable": true,
       "group": "mask",
+      "id": "mask.remove",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1573,6 +1651,7 @@
       },
       "composable": true,
       "group": "caption",
+      "id": "caption.import",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1595,6 +1674,7 @@
       "argKinds": {},
       "composable": true,
       "group": "caption",
+      "id": "caption.set-text",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1616,6 +1696,7 @@
       "argKinds": {},
       "composable": true,
       "group": "caption",
+      "id": "caption.split",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1637,6 +1718,7 @@
       "argKinds": {},
       "composable": true,
       "group": "caption",
+      "id": "caption.merge",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1658,6 +1740,7 @@
       "argKinds": {},
       "composable": true,
       "group": "caption",
+      "id": "caption.style",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1679,6 +1762,7 @@
       "argKinds": {},
       "composable": true,
       "group": "style",
+      "id": "style.add",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1700,6 +1784,7 @@
       "argKinds": {},
       "composable": true,
       "group": "style",
+      "id": "style.set",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1721,6 +1806,7 @@
       "argKinds": {},
       "composable": true,
       "group": "style",
+      "id": "style.remove",
       "identity": [
         "projectId",
         "tx.branch",
@@ -1742,6 +1828,7 @@
       "argKinds": {},
       "composable": false,
       "group": "style",
+      "id": "style.ls",
       "identity": [],
       "mutates": false,
       "name": "style.ls",
@@ -1752,6 +1839,7 @@
       "argKinds": {},
       "composable": false,
       "group": "eval",
+      "id": "eval.frame",
       "identity": [
         "projectId",
         "branch",
@@ -1771,6 +1859,7 @@
       "argKinds": {},
       "composable": false,
       "group": "eval",
+      "id": "eval.audio",
       "identity": [
         "projectId",
         "branch",
@@ -1791,6 +1880,7 @@
       "argKinds": {},
       "composable": false,
       "group": "media",
+      "id": "media.caps",
       "identity": [],
       "mutates": false,
       "name": "media.caps",
@@ -1805,6 +1895,7 @@
       "argKinds": {},
       "composable": false,
       "group": "cache",
+      "id": "cache.status",
       "identity": [],
       "mutates": false,
       "name": "cache.status",
@@ -1819,6 +1910,7 @@
       "argKinds": {},
       "composable": false,
       "group": "cache",
+      "id": "cache.gc",
       "identity": [
         "toGiB"
       ],
@@ -1835,6 +1927,7 @@
       "argKinds": {},
       "composable": false,
       "group": "media",
+      "id": "media.probe",
       "identity": [
         "projectId",
         "branch",
@@ -1853,6 +1946,7 @@
       "argKinds": {},
       "composable": false,
       "group": "media",
+      "id": "media.proxy",
       "identity": [
         "projectId",
         "branch",
@@ -1873,6 +1967,7 @@
       "argKinds": {},
       "composable": false,
       "group": "media",
+      "id": "media.status",
       "identity": [
         "projectId",
         "branch",
@@ -1891,6 +1986,7 @@
       "argKinds": {},
       "composable": false,
       "group": "media",
+      "id": "media.thumbs",
       "identity": [
         "projectId",
         "branch",
@@ -1913,6 +2009,7 @@
       "argKinds": {},
       "composable": false,
       "group": "media",
+      "id": "media.pcm",
       "identity": [
         "projectId",
         "branch",
@@ -1932,6 +2029,7 @@
       "argKinds": {},
       "composable": false,
       "group": "media",
+      "id": "media.wave",
       "identity": [
         "projectId",
         "branch",
@@ -1950,6 +2048,7 @@
       "argKinds": {},
       "composable": false,
       "group": "fonts",
+      "id": "fonts.ls",
       "identity": [],
       "mutates": false,
       "name": "fonts.ls",
@@ -1964,6 +2063,7 @@
       "argKinds": {},
       "composable": false,
       "group": "fonts",
+      "id": "fonts.fetch",
       "identity": [
         "sha256",
         "entries",
@@ -1983,6 +2083,7 @@
       "argKinds": {},
       "composable": false,
       "group": "fonts",
+      "id": "fonts.status",
       "identity": [],
       "mutates": false,
       "name": "fonts.status",
@@ -1997,6 +2098,7 @@
       "argKinds": {},
       "composable": true,
       "group": "fonts",
+      "id": "fonts.pin",
       "identity": [
         "projectId",
         "tx.branch",
@@ -2018,6 +2120,7 @@
       "argKinds": {},
       "composable": true,
       "group": "fonts",
+      "id": "fonts.repin",
       "identity": [
         "projectId",
         "tx.branch",
@@ -2039,6 +2142,7 @@
       "argKinds": {},
       "composable": true,
       "group": "fonts",
+      "id": "fonts.unpin",
       "identity": [
         "projectId",
         "tx.branch",
@@ -2060,6 +2164,7 @@
       "argKinds": {},
       "composable": false,
       "group": "diagnostics",
+      "id": "diagnostics.show",
       "identity": [],
       "mutates": false,
       "name": "diagnostics.show",
@@ -2074,6 +2179,7 @@
       "argKinds": {},
       "composable": false,
       "group": "diagnostics",
+      "id": "diagnostics.export",
       "identity": [],
       "mutates": false,
       "name": "diagnostics.export",
@@ -2088,6 +2194,7 @@
       "argKinds": {},
       "composable": false,
       "group": "diagnostics",
+      "id": "diagnostics.purge",
       "identity": [
         "selector"
       ],
@@ -2104,6 +2211,7 @@
       "argKinds": {},
       "composable": false,
       "group": "diagnostics",
+      "id": "diagnostics.project",
       "identity": [
         "projectId"
       ],
@@ -2120,6 +2228,7 @@
       "argKinds": {},
       "composable": false,
       "group": "diagnostics",
+      "id": "diagnostics.consent",
       "identity": [],
       "mutates": true,
       "name": "diagnostics.consent",
@@ -2134,6 +2243,7 @@
       "argKinds": {},
       "composable": false,
       "group": "track",
+      "id": "track.ls",
       "identity": [
         "projectId",
         "branch"
@@ -2147,6 +2257,7 @@
       "argKinds": {},
       "composable": false,
       "group": "asset",
+      "id": "asset.ls",
       "identity": [
         "projectId",
         "branch"
@@ -2160,6 +2271,7 @@
       "argKinds": {},
       "composable": false,
       "group": "bin",
+      "id": "bin.ls",
       "identity": [
         "projectId",
         "branch"
@@ -2173,6 +2285,7 @@
       "argKinds": {},
       "composable": false,
       "group": "effect",
+      "id": "effect.ls",
       "identity": [
         "projectId",
         "branch"
@@ -2186,6 +2299,7 @@
       "argKinds": {},
       "composable": false,
       "group": "history",
+      "id": "log",
       "identity": [
         "projectId",
         "branch"
@@ -2203,6 +2317,7 @@
       "argKinds": {},
       "composable": false,
       "group": "plugin",
+      "id": "plugin.search",
       "identity": [
         "text",
         "kind",
@@ -2221,6 +2336,7 @@
       "argKinds": {},
       "composable": false,
       "group": "plugin",
+      "id": "plugin.info",
       "identity": [
         "id"
       ],
@@ -2237,6 +2353,7 @@
       "argKinds": {},
       "composable": false,
       "group": "plugin",
+      "id": "plugin.ls",
       "identity": [],
       "mutates": false,
       "name": "plugin.ls",
@@ -2251,6 +2368,7 @@
       "argKinds": {},
       "composable": false,
       "group": "plugin",
+      "id": "plugin.suggest",
       "identity": [
         "id"
       ],
@@ -2267,6 +2385,7 @@
       "argKinds": {},
       "composable": false,
       "group": "plugin",
+      "id": "plugin.install",
       "identity": [
         "id",
         "version",
@@ -2301,6 +2420,7 @@
       "argKinds": {},
       "composable": false,
       "group": "plugin",
+      "id": "plugin.update",
       "identity": [
         "id",
         "version",
@@ -2322,6 +2442,7 @@
       "argKinds": {},
       "composable": false,
       "group": "plugin",
+      "id": "plugin.rm",
       "identity": [
         "id"
       ],
@@ -2338,6 +2459,7 @@
       "argKinds": {},
       "composable": false,
       "group": "plugin",
+      "id": "plugin.enable",
       "identity": [
         "id"
       ],
@@ -2354,6 +2476,7 @@
       "argKinds": {},
       "composable": false,
       "group": "plugin",
+      "id": "plugin.disable",
       "identity": [
         "id"
       ],
@@ -2370,6 +2493,7 @@
       "argKinds": {},
       "composable": false,
       "group": "plugin",
+      "id": "plugin.commands",
       "identity": [],
       "mutates": false,
       "name": "plugin.commands",
@@ -2384,6 +2508,7 @@
       "argKinds": {},
       "composable": false,
       "group": "registry",
+      "id": "registry.ls",
       "identity": [],
       "mutates": false,
       "name": "registry.ls",
@@ -2398,6 +2523,7 @@
       "argKinds": {},
       "composable": false,
       "group": "registry",
+      "id": "registry.status",
       "identity": [
         "id"
       ],
@@ -2414,6 +2540,7 @@
       "argKinds": {},
       "composable": false,
       "group": "registry",
+      "id": "registry.refresh",
       "identity": [
         "id"
       ],
@@ -2433,6 +2560,7 @@
       },
       "composable": false,
       "group": "registry",
+      "id": "registry.add",
       "identity": [
         "cfg",
         "root"
@@ -2450,6 +2578,7 @@
       "argKinds": {},
       "composable": false,
       "group": "registry",
+      "id": "registry.rm",
       "identity": [
         "id"
       ],
@@ -2466,6 +2595,7 @@
       "argKinds": {},
       "composable": false,
       "group": "registry",
+      "id": "registry.forget",
       "identity": [
         "rootSha256"
       ],
@@ -2482,6 +2612,7 @@
       "argKinds": {},
       "composable": false,
       "group": "job",
+      "id": "job.ls",
       "identity": [
         "state",
         "kind",
@@ -2501,6 +2632,7 @@
       "argKinds": {},
       "composable": false,
       "group": "job",
+      "id": "job.show",
       "identity": [
         "job"
       ],
@@ -2517,6 +2649,7 @@
       "argKinds": {},
       "composable": false,
       "group": "job",
+      "id": "job.cancel",
       "identity": [
         "job"
       ],
@@ -2533,6 +2666,7 @@
       "argKinds": {},
       "composable": false,
       "group": "job",
+      "id": "job.pause",
       "identity": [
         "job"
       ],
@@ -2549,6 +2683,7 @@
       "argKinds": {},
       "composable": false,
       "group": "job",
+      "id": "job.resume",
       "identity": [
         "job"
       ],
@@ -2565,6 +2700,7 @@
       "argKinds": {},
       "composable": false,
       "group": "job",
+      "id": "wait",
       "identity": [
         "ids",
         "any"
@@ -2582,6 +2718,7 @@
       "argKinds": {},
       "composable": false,
       "group": "library",
+      "id": "library.ls",
       "identity": [],
       "mutates": false,
       "name": "library.ls",
@@ -2596,6 +2733,7 @@
       "argKinds": {},
       "composable": false,
       "group": "library",
+      "id": "library.status",
       "identity": [
         "id"
       ],
@@ -2612,6 +2750,7 @@
       "argKinds": {},
       "composable": false,
       "group": "library",
+      "id": "library.scan",
       "identity": [
         "id",
         "full",
@@ -2630,6 +2769,7 @@
       "argKinds": {},
       "composable": false,
       "group": "library",
+      "id": "library.files",
       "identity": [
         "id",
         "dir",
@@ -2649,6 +2789,7 @@
       "argKinds": {},
       "composable": false,
       "group": "library",
+      "id": "library.show",
       "identity": [
         "id",
         "path",
@@ -2667,6 +2808,7 @@
       "argKinds": {},
       "composable": false,
       "group": "library",
+      "id": "library.search",
       "identity": [
         "query",
         "libraries"
@@ -2684,6 +2826,7 @@
       "argKinds": {},
       "composable": false,
       "group": "library",
+      "id": "library.set",
       "identity": [
         "id"
       ],
@@ -2700,6 +2843,7 @@
       "argKinds": {},
       "composable": false,
       "group": "library",
+      "id": "search",
       "identity": [
         "query",
         "libraries"
@@ -2717,6 +2861,7 @@
       "argKinds": {},
       "composable": false,
       "group": "approval",
+      "id": "approval.wait",
       "identity": [
         "id"
       ],
@@ -2733,6 +2878,7 @@
       "argKinds": {},
       "composable": false,
       "group": "approval",
+      "id": "approval.ls",
       "identity": [
         "sessionId",
         "status"
@@ -2750,6 +2896,7 @@
       "argKinds": {},
       "composable": false,
       "group": "agent",
+      "id": "agent.spawn",
       "identity": [
         "role"
       ],
@@ -2766,6 +2913,7 @@
       "argKinds": {},
       "composable": false,
       "group": "agent",
+      "id": "agent.wait",
       "identity": [
         "ids"
       ],
@@ -2782,6 +2930,7 @@
       "argKinds": {},
       "composable": false,
       "group": "agent",
+      "id": "agent.ls",
       "identity": [],
       "mutates": false,
       "name": "agent.ls",
@@ -2796,6 +2945,7 @@
       "argKinds": {},
       "composable": false,
       "group": "agent",
+      "id": "agent.send",
       "identity": [
         "sessionId"
       ],
@@ -2812,6 +2962,7 @@
       "argKinds": {},
       "composable": false,
       "group": "agent",
+      "id": "agent.stop",
       "identity": [
         "sessionId"
       ],
@@ -2828,6 +2979,7 @@
       "argKinds": {},
       "composable": false,
       "group": "agent",
+      "id": "agent.rollback",
       "identity": [
         "sessionId"
       ],
@@ -2844,6 +2996,7 @@
       "argKinds": {},
       "composable": false,
       "group": "agent",
+      "id": "agent.resume",
       "identity": [
         "sessionId"
       ],
@@ -2860,6 +3013,7 @@
       "argKinds": {},
       "composable": false,
       "group": "agent",
+      "id": "agent.interrupt",
       "identity": [
         "sessionId"
       ],
@@ -2878,6 +3032,7 @@
       },
       "composable": false,
       "group": "batch",
+      "id": "apply",
       "identity": [
         "projectId",
         "tx.branch",
@@ -2903,6 +3058,7 @@
       },
       "composable": true,
       "group": "asset",
+      "id": "asset.update",
       "identity": [
         "projectId",
         "tx.branch",
@@ -2924,6 +3080,7 @@
       "argKinds": {},
       "composable": false,
       "group": "session",
+      "id": "context",
       "identity": [],
       "mutates": false,
       "name": "context",
@@ -2943,6 +3100,7 @@
       "argKinds": {},
       "composable": false,
       "group": "session",
+      "id": "budget",
       "identity": [],
       "mutates": false,
       "name": "budget",
@@ -2960,6 +3118,7 @@
       "argKinds": {},
       "composable": false,
       "group": "session",
+      "id": "note",
       "identity": [],
       "mutates": true,
       "name": "note",
@@ -2974,6 +3133,7 @@
       "argKinds": {},
       "composable": false,
       "group": "agent",
+      "id": "guide",
       "identity": [
         "topic"
       ],
@@ -2990,6 +3150,7 @@
       "argKinds": {},
       "composable": false,
       "group": "batch",
+      "id": "batch",
       "identity": [
         "projectId",
         "tx.branch",
@@ -3008,6 +3169,7 @@
       "argKinds": {},
       "composable": false,
       "group": "meta",
+      "id": "help",
       "identity": [],
       "mutates": false,
       "name": "help",
@@ -3018,6 +3180,7 @@
       "argKinds": {},
       "composable": false,
       "group": "meta",
+      "id": "whoami",
       "identity": [],
       "mutates": false,
       "name": "whoami",
@@ -3028,6 +3191,7 @@
       "argKinds": {},
       "composable": false,
       "group": "meta",
+      "id": "schema",
       "identity": [],
       "mutates": false,
       "name": "schema",
@@ -3038,6 +3202,7 @@
       "argKinds": {},
       "composable": false,
       "group": "meta",
+      "id": "schema.param",
       "identity": [],
       "mutates": false,
       "name": "schema.param",
@@ -3049,6 +3214,7 @@
       "composable": false,
       "dynamic": true,
       "group": "plugin-command",
+      "id": "plugin:<id>/<command>",
       "identity": [
         "projectId",
         "branch",
