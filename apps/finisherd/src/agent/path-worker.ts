@@ -2,15 +2,17 @@
 // the plan/Q3a write check (`path-job.ts`) run in one long-lived worker thread per finisherd, never
 // on the event loop, so a request path on a dead mount (an NFS server gone) cannot block finisherd.
 //
-// - **One job at a time**, in order. Each job's deadline (`GUARD_DEADLINE_MS`) runs from when it is
-//   asked (`run`): its wait in the queue, a worker's load and its run all count, on a monotonic
-//   clock. A reply that arrives past it is refused (denied), whatever the timer has done.
-//   `sandbox.ts` prewarms the worker when a session with a CLI home opens (`prewarm`).
+// - **One job at a time**, in order, on a monotonic clock. While a job waits for a worker to load
+//   (the first or a replacement) it is bounded by the start bound (`START_MS`); once the worker is
+//   ready, its own deadline (`GUARD_DEADLINE_MS`) runs from the later of when it was asked and when
+//   the worker became ready, over its wait in the queue and its run. A reply that arrives past it is
+//   refused (denied), whatever the timer has done. `permissions.ts` prewarms the worker when it is
+//   built and `sandbox.ts` when a session with a CLI home opens (`prewarm`).
 // - **Fail closed at the deadline**: the job is answered `DENIED` (the guard's `unresolvable`, the
 //   write outside). One that was running marks its worker stuck: it is told to `terminate()` (not
 //   awaited: a thread in a syscall that never returns cannot stop) and a fresh one loads at once.
 //   A slow but alive home is denied rather than allowed slowly. A worker that fails or exits
-//   denies its job; one that has not loaded within the deadline counts as stuck too, denies what
+//   denies its job; one that has not loaded within `START_MS` counts as stuck too, denies what
 //   waits for it, and is terminated (the next job starts another, bounded the same way).
 // - **The stuck cap**: while `STUCK_MAX` stuck workers have not exited, no worker is started and
 //   every job is denied at once; once one exits, jobs are run again.
@@ -33,6 +35,8 @@ import { DENIED, type PathAnswer, type PathJob, runPathJob } from "./path-job.ts
  * probe's 100 ms (`path-probe.ts`), so the bound is wide; past it the home is treated as dead.
  */
 export const GUARD_DEADLINE_MS = 1000;
+/** How long a worker may take to load (ms); a job waiting for the load is bounded by it instead of its deadline. */
+export const START_MS = 10_000;
 /** The stuck workers (past their deadline, not yet exited) at which every job is denied at once. */
 export const STUCK_MAX = 3;
 
@@ -44,7 +48,7 @@ export interface PathWorkerOptions {
   /** Passed to each thread (tests). */
   readonly workerData?: unknown;
   readonly deadlineMs?: number;
-  /** How long a worker may take to load before it counts as stuck; default the deadline (tests on a loaded host lengthen it). */
+  /** How long a worker may take to load before it counts as stuck (`START_MS`). */
   readonly startMs?: number;
   readonly stuckMax?: number;
   /** The monotonic clock deadlines are read on (ms; tests); default `performance.now`. */
@@ -54,8 +58,12 @@ export interface PathWorkerOptions {
 interface Asked {
   readonly job: PathJob;
   readonly resolve: (a: PathAnswer) => void;
-  /** On `now`: past it the job is denied. */
-  readonly deadline: number;
+  /** On `now`: when it was asked. */
+  readonly asked: number;
+  /** On `now`: past it the job is denied (the start bound while it waits for a load, module docs). */
+  deadline: number;
+  /** Waiting for a worker to load. */
+  loading: boolean;
   timer?: ReturnType<typeof setTimeout>;
   id?: number;
   done: boolean;
@@ -67,6 +75,8 @@ interface Thread {
   readonly loaded: Promise<boolean>;
   readonly settle: (ok: boolean) => void;
   readonly startTimer: ReturnType<typeof setTimeout>;
+  /** On `now`: when it was started. */
+  readonly spawned: number;
 }
 
 /** The client of the path worker (module docs). */
@@ -88,7 +98,7 @@ export class PathWorker {
     this.#entry = o.entry ?? ENTRY;
     this.#workerData = o.workerData;
     this.#deadlineMs = o.deadlineMs ?? GUARD_DEADLINE_MS;
-    this.#startMs = o.startMs ?? this.#deadlineMs;
+    this.#startMs = o.startMs ?? START_MS;
     this.#stuckMax = o.stuckMax ?? STUCK_MAX;
     this.#now = o.now ?? (() => performance.now());
   }
@@ -112,11 +122,39 @@ export class PathWorker {
   run(job: PathJob, platform?: NodeJS.Platform | PathEnv): Promise<PathAnswer> {
     if (typeof platform === "object") return Promise.resolve(runPathJob(job, platform));
     return new Promise((resolve) => {
-      const a: Asked = { job, resolve, deadline: this.#now() + this.#deadlineMs, done: false };
-      a.timer = setTimeout(() => this.#late(a), this.#deadlineMs);
+      const asked = this.#now();
+      const a: Asked = { job, resolve, asked, deadline: asked + this.#deadlineMs, loading: false, done: false };
+      this.#arm(a);
       this.#queue.push(a);
       this.#pump();
     });
+  }
+
+  /** (Re)starts `a`'s timer at its deadline. */
+  #arm(a: Asked): void {
+    clearTimeout(a.timer);
+    a.timer = setTimeout(() => this.#late(a), Math.max(0, a.deadline - this.#now()));
+  }
+
+  /** The queued jobs wait for `t` to load: the start bound holds for them (module docs). */
+  #loading(t: Thread): void {
+    for (const a of this.#queue) {
+      if (a.loading) continue;
+      a.loading = true;
+      a.deadline = Math.max(a.deadline, t.spawned + this.#startMs);
+      this.#arm(a);
+    }
+  }
+
+  /** `t` is ready: each job that waited for it gets its own deadline, from the later of its ask and now. */
+  #loaded(): void {
+    const now = this.#now();
+    for (const a of this.#queue) {
+      if (!a.loading) continue;
+      a.loading = false;
+      a.deadline = Math.max(a.asked, now) + this.#deadlineMs;
+      this.#arm(a);
+    }
   }
 
   #answer(a: Asked, answer: PathAnswer): void {
@@ -152,7 +190,7 @@ export class PathWorker {
       if (this.#thread === t && !t.ready) this.#abandon(t, false);
     }, this.#startMs);
     startTimer.unref();
-    const t: Thread = { w, ready: false, loaded, settle, startTimer };
+    const t: Thread = { w, ready: false, loaded, settle, startTimer, spawned: this.#now() };
     this.#thread = t;
     w.on("message", (m: { readonly ready?: true; readonly id?: number; readonly answer?: PathAnswer }) => {
       if (this.#thread !== t) return;
@@ -160,6 +198,7 @@ export class PathWorker {
         t.ready = true;
         clearTimeout(startTimer);
         settle(true);
+        this.#loaded();
         return this.#pump();
       }
       const c = this.#current;
@@ -224,7 +263,7 @@ export class PathWorker {
     } catch {
       return this.#denyQueue();
     }
-    if (!t.ready) return;
+    if (!t.ready) return this.#loading(t);
     const a = this.#queue.shift()!;
     if (this.#now() >= a.deadline) {
       this.#answer(a, DENIED);

@@ -20,8 +20,8 @@ path worker thread per finisherd with a 1 s deadline, failing closed, never on t
 - Exit: every in-flight worker job, stuck worker and running probe is reported to `exit-guard.ts`;
   at exit it runs later listeners, then SIGKILL. For #289 F2: a stuck probe's pending pool request
   keeps the loop alive, so an exit-0 drain (`runMain` without a signal) still hangs.
-- A cold worker's load counts against the 1 s deadline: without the sandbox's prewarm, the first
-  decisions of a busy host may deny. Synchronous work left around the worker: #530.
+- A job waiting for a load (first or replacement) is bounded by `START_MS` (10 s), then its 1 s
+  from ready; `providerPermissions` and the sandbox prewarm. Synchronous work left: #530.
 - `agent-path-rules-cap` line 63 (seen once at c77efd16d): its whole-JSON card is the probes'
   100 ms wait missed (`path-rules.ts` `spelled === null`), reproduced by a 200 ms clock jump;
   permissions.ts does not touch that path. Timing, pre-existing; the F2 move removes the wait.
@@ -31,6 +31,6 @@ path worker thread per finisherd with a 1 s deadline, failing closed, never on t
   (not the server's case: wiring passes them).
 
 ## Last verification
-- tsc (src+test), check-file-size, check-agent-spawn (+ node test 16/16), check-strip-types,
-  check-module-escapes, check-worker-spawn pass. vitest (globalSetup cli-homes only):
-  agent-path-worker 12/12; workspace-capture, path-probe, cli-home(-patch), sandbox-seams 65/65.
+- tsc (src+test), check-file-size, check-agent-spawn, check-strip-types, check-module-escapes,
+  check-worker-spawn pass. vitest (globalSetup cli-homes only): agent-path-worker 14/14 (2 runs);
+  workspace-capture, path-probe, cli-home(-patch), sandbox-seams, permissions 81/81.

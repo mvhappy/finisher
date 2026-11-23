@@ -255,6 +255,9 @@ export interface ProviderPermissions {
 
 /** Decides provider requests over the session's rule layers and mode (module docs). */
 export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
+  // The path worker loads now, so a first decision rarely waits for it (`path-worker.ts`); a test's
+  // `PathEnv` runs its jobs in-process and needs none.
+  if (typeof d.platform !== "object") void (d.paths ?? pathWorker()).prewarm();
   const explain = (s: Session, req: ProviderRequest) =>
     Effect.gen(function* () {
       const layered = yield* Effect.try({ try: () => d.rules.layers({ session: s }), catch: (e) => finError("INTERNAL", `command rules cannot be read: ${String(e)}`) });

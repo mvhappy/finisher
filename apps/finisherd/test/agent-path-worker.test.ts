@@ -13,9 +13,9 @@ import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { linkOrSkip } from "./support/link-or-skip.ts";
 import { resolveCliHome } from "../src/agent/cli-home-core.ts";
-import { type CliHomeRule, cliHomeRule } from "../src/agent/cli-home-rule.ts";
+import { type CliHomeRule, cliHomeRule, ruleFor } from "../src/agent/cli-home-rule.ts";
 import { hostEnv } from "../src/agent/cli-paths.ts";
-import type { PathJob } from "../src/agent/path-job.ts";
+import { guardJob, type PathJob } from "../src/agent/path-job.ts";
 import { GUARD_DEADLINE_MS, PathWorker, STUCK_MAX } from "../src/agent/path-worker.ts";
 import { type ProviderRequest, providerPermissions } from "../src/agent/permissions.ts";
 import type { RuleSource } from "../src/agent/rules.ts";
@@ -24,6 +24,7 @@ const HOST = process.platform;
 const FIFO_ENTRY = new URL("./support/path-worker-fifo.ts", import.meta.url);
 const ECHO_ENTRY = new URL("./support/path-worker-echo.ts", import.meta.url);
 const SILENT_ENTRY = new URL("./support/path-worker-silent.ts", import.meta.url);
+const LATE_ENTRY = new URL("./support/path-worker-late.ts", import.meta.url);
 const allowAll: Rule = { id: "r1", effect: "allow", command: "tool:*", layer: "local", source: "test", createdAt: 0 };
 const source: RuleSource = { layers: () => ({ rules: [allowAll], projects: new Map() }) };
 const session = { id: "S1", projectId: "P1", mode: "auto", role: "editor", provider: "claudeCode" } as unknown as Session;
@@ -199,6 +200,36 @@ describe.skipIf(HOST === "win32")("the path worker (#288)", () => {
     expect(await Effect.runPromise(perms.explain(session, ordinary(r)))).toMatchObject({ decision: "allow" });
   });
 
+  test("a job waiting for a worker's load is bounded by the start bound, then by its own deadline", async () => {
+    const r = await rule();
+    // A load (400 ms) far past the deadline (50 ms): the job waits under the start bound, and its
+    // 50 ms run from when the worker is ready.
+    const paths = client({ entry: LATE_ENTRY, workerData: { ms: 400 }, deadlineMs: 50 });
+    const t0 = Date.now();
+    const job = { workspace: { real: ws, given: ws }, platform: HOST, guard: guardJob(ruleFor(r, false), "Read", { file_path: join(ws, "a.txt") }) };
+    expect(await paths.run(job)).toEqual({ verdict: false });
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(390);
+    // The start bound still holds: a worker slower to load than it is stuck, its job denied.
+    const slower = client({ entry: LATE_ENTRY, workerData: { ms: 5_000 }, deadlineMs: 50, startMs: 300 });
+    const t1 = Date.now();
+    expect(await slower.run(job)).toEqual({ verdict: "unresolvable", inside: false });
+    expect(Date.now() - t1).toBeLessThan(2_000);
+  });
+
+  test("the permission engine prewarms the worker when it is built with a real platform", async () => {
+    const r = await rule();
+    const paths = client();
+    let warmed = 0;
+    const warm = paths.prewarm.bind(paths);
+    paths.prewarm = () => (warmed++, warm());
+    providerPermissions({ rules: source, dirOf: () => undefined, platform: hostEnv(), paths });
+    expect(warmed, "an injected PathEnv runs in-process: nothing to warm").toBe(0);
+    const perms = providerPermissions({ rules: source, dirOf: () => undefined, platform: HOST, paths });
+    expect(warmed).toBe(1);
+    expect(await warm()).toBe(true);
+    expect(await Effect.runPromise(perms.explain(session, ordinary(r)))).toMatchObject({ decision: "allow" });
+  });
+
   test("a worker that never says it is ready denies within the deadline, and is replaced", async () => {
     const r = await rule();
     const deadlineMs = 300;
@@ -213,19 +244,20 @@ describe.skipIf(HOST === "win32")("the path worker (#288)", () => {
     }
   });
 
-  test("two concurrent jobs past their deadline both deny, the queued one at its own deadline", async () => {
+  test("a queued job's wait counts: behind a slow job it is denied at its own deadline", async () => {
     const r = await rule();
-    const deadlineMs = 300;
+    // Each job sleeps 400 ms in the worker (`slow-*`); both are asked at once with a 600 ms deadline.
+    const deadlineMs = 600;
     const paths = client({ deadlineMs });
     const perms = providerPermissions({ rules: source, dirOf: () => undefined, platform: HOST, paths });
     expect(await paths.prewarm()).toBe(true);
     const t0 = Date.now();
     const at = (p: Promise<unknown>) => p.then((e) => ({ e, ms: Date.now() - t0 }));
-    const [a, b] = await Promise.all([at(Effect.runPromise(perms.explain(session, blocked(r, fifo())))), at(Effect.runPromise(perms.explain(session, ordinary(r))))]);
-    expect(a.e).toMatchObject({ decision: "deny", rule: "cliHome.unresolvable" });
+    const [a, b] = await Promise.all([at(Effect.runPromise(perms.explain(session, read(r, { file_path: join(tmp, "slow-a") })))), at(Effect.runPromise(perms.explain(session, read(r, { file_path: join(tmp, "slow-b") }))))]);
+    // The first answers in time; the second, 400 ms in the queue and 400 ms to run, is denied at 600 ms.
+    expect(a.e).not.toMatchObject({ rule: "cliHome.unresolvable" });
     expect(b.e).toMatchObject({ decision: "deny", rule: "cliHome.unresolvable" });
-    // The queued one waited behind the stuck one, never past its own deadline (asked at the same time).
-    expect(b.ms).toBeLessThan(deadlineMs + 250);
+    expect(b.ms).toBeLessThan(deadlineMs + 300);
   });
 
   test("a job carries the request's paths, never its content, to a thread with an empty environment", async () => {
