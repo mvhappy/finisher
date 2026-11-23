@@ -159,10 +159,10 @@ fn catch_up(sess: &mut Session, s: &Server) {
     }
 }
 
-/// Sends `tx_id` as the sender would: its send form, marked sent, then committed by the server.
+/// Sends `tx_id` as the sender would: marks it sent and has the server commit the form
+/// `mark_sent` returned.
 fn send(sess: &mut Session, s: &mut Server, tx_id: &str) {
-    let form = sess.send_form(tx_id).unwrap();
-    sess.mark_sent(tx_id).unwrap();
+    let form = sess.mark_sent(tx_id).unwrap();
     s.store
         .commit(form.tx)
         .unwrap_or_else(|e| panic!("{tx_id}: {e:?}"));
@@ -414,11 +414,13 @@ fn withdraw_recomputes_the_rest() {
 
     sess.withdraw("p1").unwrap();
     let ev = events(&mut sess);
-    assert_eq!(ev.as_array().unwrap().len(), 1, "{ev}");
-    assert_eq!(ev[0]["type"], "dropped");
-    assert_eq!(ev[0]["txId"], "p3");
-    assert_eq!(ev[0]["because"], "p1");
-    assert_eq!(ev[0]["error"]["code"], "NOT_FOUND");
+    assert_eq!(ev.as_array().unwrap().len(), 2, "{ev}");
+    // p2 survives, its bindings recomputed: rebased.
+    assert_eq!(ev[0], json!({"type": "rebased", "txId": "p2"}));
+    assert_eq!(ev[1]["type"], "dropped");
+    assert_eq!(ev[1]["txId"], "p3");
+    assert_eq!(ev[1]["because"], "p1");
+    assert_eq!(ev[1]["error"]["code"], "NOT_FOUND");
     assert_eq!(states(&sess), json!([["p2", "queued"]]));
     let want = predicted(sess.project(), vec![clip(&a1, "$d", 20, 1)]);
     assert_eq!(sess.speculative(), &want);
@@ -433,7 +435,202 @@ fn withdraw_recomputes_the_rest() {
     sess.mark_sent("p2").unwrap();
     let e = sess.withdraw("p2").unwrap_err();
     assert_eq!(e.code, "INVALID_REQUEST", "{e:?}");
+    // The message names the state as `details` does.
+    assert_eq!(e.details["state"], "sent");
+    assert!(e.message.contains("is sent;"), "{}", e.message);
     assert_eq!(states(&sess), json!([["p2", "sent"]]));
+}
+
+#[test]
+fn withdraw_rebases_only_later_ones() {
+    let s = server();
+    let mut sess = session(&s);
+    let a1 = s.id("a1");
+    for (tx, at) in [("p1", 12), ("p2", 20), ("p3", 24)] {
+        sess.propose(&proposal(tx, &[op(clip(&a1, "$c", at, 1))]))
+            .unwrap();
+    }
+    sess.withdraw("p2").unwrap();
+    assert_eq!(
+        events(&mut sess),
+        json!([{"type": "rebased", "txId": "p3"}])
+    );
+    sess.withdraw("p3").unwrap();
+    assert_eq!(events(&mut sess), json!([]), "nothing after it");
+    assert_eq!(states(&sess), json!([["p1", "queued"]]));
+}
+
+/// `INVALID_REQUEST` for a bare speculative id, its fix pointing at `{pending, placeholder}`;
+/// nothing queued.
+fn refused_speculative(sess: &mut Session, json: &str, id: &str) {
+    let before = states(sess);
+    let e = sess.propose(json).unwrap_err();
+    assert_eq!(e.code, "INVALID_REQUEST", "{e:?}");
+    assert_eq!(e.details["id"], id, "{e:?}");
+    let fix = e.fix.clone().unwrap_or_default();
+    assert!(
+        fix.contains("pending") && fix.contains("placeholder"),
+        "{fix}"
+    );
+    assert_eq!(states(sess), before);
+    assert_eq!(events(sess), json!([]));
+}
+
+#[test]
+fn bare_speculative_id_refused() {
+    let s = server();
+    let mut sess = session(&s);
+    let a1 = s.id("a1");
+    let out = sess
+        .propose(&proposal("p1", &[op(clip(&a1, "$c", 12, 2))]))
+        .unwrap();
+    let c = out.bindings["$c"].clone();
+    refused_speculative(&mut sess, &proposal("p2", &[op(trim(&c, 1))]), &c);
+    let e = sess
+        .propose(&proposal("p2", &[op(trim(&c, 1))]))
+        .unwrap_err();
+    assert_eq!(e.details["pending"], "p1");
+    assert_eq!(e.details["placeholder"], "$c");
+}
+
+#[test]
+fn bare_speculative_effect_id_in_path_refused() {
+    let s = server();
+    let mut sess = session(&s);
+    let c1 = s.id("c1");
+    let add = json!({"op": "effect.add", "item": c1, "id": "$f", "kind": "blur"});
+    let out = sess.propose(&proposal("p1", &[add])).unwrap();
+    let fx = out.bindings["$f"].clone();
+    let set = json!({"op": "param.set", "item": c1, "path": format!("effects.{fx}.enabled"), "value": false});
+    refused_speculative(&mut sess, &proposal("p2", &[set]), &fx);
+}
+
+/// The review's repro: p1 adds A, p2 adds B, p3 trims A by its bare id. Were p3 queued,
+/// withdrawing p1 would give B A's id, and p3 would trim B. It cannot be proposed.
+#[test]
+fn withdraw_cannot_retarget_a_bare_id() {
+    let s = server();
+    let mut sess = session(&s);
+    let a1 = s.id("a1");
+    let a = sess
+        .propose(&proposal("p1", &[op(clip(&a1, "$c", 12, 2))]))
+        .unwrap();
+    sess.propose(&proposal("p2", &[op(clip(&a1, "$d", 20, 1))]))
+        .unwrap();
+    let a = a.bindings["$c"].clone();
+    refused_speculative(&mut sess, &proposal("p3", &[op(trim(&a, 1))]), &a);
+    sess.withdraw("p1").unwrap();
+    assert_eq!(states(&sess), json!([["p2", "queued"]]));
+    assert_eq!(
+        sess.pending_bindings("p2").unwrap()["$d"],
+        a,
+        "B now has A's speculative id"
+    );
+}
+
+#[test]
+fn pending_mark_in_input_refused() {
+    let s = server();
+    let mut sess = session(&s);
+    let a1 = s.id("a1");
+    sess.propose(&proposal("p1", &[op(clip(&a1, "$c", 12, 2))]))
+        .unwrap();
+    // The reference sits in a label, the core's own mark (as a string) where an id stands.
+    let label = json!({"op": "marker.add", "id": "$m", "timeline": "tl1", "at": "1",
+        "label": {"pending": "p1", "placeholder": "$c"}});
+    let forged = op(trim("\u{1}pending\u{1}0", 1));
+    let e = sess.propose(&proposal("p2", &[label, forged])).unwrap_err();
+    assert_eq!(e.code, "INVALID_FORMAT", "{e:?}");
+    assert_eq!(states(&sess), json!([["p1", "queued"]]));
+}
+
+#[test]
+fn txid_resolved_or_pending_is_idempotent() {
+    let mut s = server();
+    let mut sess = session(&s);
+    let a1 = s.id("a1");
+    let p1 = proposal("p1", &[op(clip(&a1, "$c", 12, 2))]);
+    let first = sess.propose(&p1).unwrap();
+    // The same proposal again (a retry): the pending one, not a second.
+    assert_eq!(sess.propose(&p1).unwrap(), first);
+    assert_eq!(states(&sess), json!([["p1", "queued"]]));
+    let other = proposal("p1", &[op(clip(&a1, "$c", 20, 2))]);
+    assert_eq!(sess.propose(&other).unwrap_err().code, "IDEM_KEY_REUSED");
+
+    send(&mut sess, &mut s, "p1");
+    catch_up(&mut sess, &s);
+    sess.take_events();
+    // Resolved this session: refused, same ops or not.
+    for json in [&p1, &other] {
+        let e = sess.propose(json).unwrap_err();
+        assert_eq!(e.code, "IDEM_KEY_REUSED", "{e:?}");
+        assert_eq!(e.details["txId"], "p1");
+    }
+    assert_eq!(states(&sess), json!([]));
+}
+
+#[test]
+fn rows_carry_proposed_rev() {
+    let mut s = server();
+    let mut sess = session(&s);
+    let a1 = s.id("a1");
+    sess.propose(&proposal("p1", &[op(clip(&a1, "$c", 12, 2))]))
+        .unwrap();
+    s.foreign("f1", vec![clip(&a1, "$c", 20, 1)]);
+    catch_up(&mut sess, &s);
+    sess.propose(&proposal("p2", &[op(clip(&a1, "$c", 24, 1))]))
+        .unwrap();
+    let rows = serde_json::to_value(sess.pending()).unwrap();
+    assert_eq!(rows[0]["proposedRev"], 2);
+    assert_eq!(rows[1]["proposedRev"], 3);
+}
+
+#[test]
+fn queued_dropped_by_foreign_record() {
+    let mut s = server();
+    let mut sess = session(&s);
+    let c3 = s.id("c3");
+    sess.propose(&proposal("p1", &[op(trim(&c3, 1))])).unwrap();
+    s.foreign(
+        "f1",
+        vec![
+            serde_json::from_value(json!({"op": "item.delete", "item": c3, "mode": "ripple"}))
+                .unwrap(),
+        ],
+    );
+    catch_up(&mut sess, &s);
+    let ev = events(&mut sess);
+    assert_eq!(ev.as_array().unwrap().len(), 1, "{ev}");
+    assert_eq!(ev[0]["type"], "dropped");
+    assert_eq!(ev[0]["txId"], "p1");
+    assert_eq!(ev[0]["error"]["code"], "NOT_FOUND");
+    assert!(ev[0].get("because").is_none(), "{ev}");
+    assert_eq!(states(&sess), json!([]));
+    assert!(std::ptr::eq(sess.speculative(), sess.project()));
+}
+
+#[test]
+fn drop_cascades_from_a_dropped_predecessor() {
+    let mut s = server();
+    let mut sess = session(&s);
+    let a1 = s.id("a1");
+    // An insert at 4 s (between c1 and c2) and a trim of what it inserts; then a foreign 1 s
+    // ripple insert at 0 puts 4 s inside c1.
+    sess.propose(&proposal("p1", &[op(clip(&a1, "$c", 4, 1))]))
+        .unwrap();
+    let named = naming(op(trim("x", 1)), "item", "p1", "$c");
+    sess.propose(&proposal("p2", &[named])).unwrap();
+    s.foreign("f1", vec![clip(&a1, "$c", 0, 1)]);
+    catch_up(&mut sess, &s);
+    let ev = events(&mut sess);
+    assert_eq!(ev.as_array().unwrap().len(), 2, "{ev}");
+    assert_eq!(ev[0]["type"], "dropped");
+    assert_eq!(ev[0]["txId"], "p1");
+    assert!(ev[0].get("because").is_none(), "{ev}");
+    assert_eq!(ev[1]["type"], "dropped");
+    assert_eq!(ev[1]["txId"], "p2");
+    assert_eq!(ev[1]["because"], "p1");
+    assert_eq!(states(&sess), json!([]));
 }
 
 #[test]
@@ -516,9 +713,14 @@ fn send_form_frozen_after_mark_sent() {
     assert_eq!(moved.tx.base_rev, 3);
     assert_eq!(moved.tx.args_hash, first.tx.args_hash);
 
-    // Sent: every retry sends these bytes.
-    sess.mark_sent("p1").unwrap();
-    let frozen = serde_json::to_string(&sess.send_form("p1").unwrap()).unwrap();
+    // Sent: `mark_sent` returns the form to send, and every retry sends these bytes.
+    let sent = sess.mark_sent("p1").unwrap();
+    assert_eq!(sent.tx.base_rev, 3);
+    let frozen = serde_json::to_string(&sent).unwrap();
+    assert_eq!(
+        serde_json::to_string(&sess.send_form("p1").unwrap()).unwrap(),
+        frozen
+    );
     s.foreign("f2", vec![clip(&a1, "$c", 24, 1)]);
     catch_up(&mut sess, &s);
     assert_eq!(
@@ -536,8 +738,7 @@ fn failed_prediction() -> (Server, Session) {
     let a1 = s.id("a1");
     sess.propose(&proposal("p1", &[op(clip(&a1, "$c", 4, 1))]))
         .unwrap();
-    let form = sess.send_form("p1").unwrap();
-    sess.mark_sent("p1").unwrap();
+    let form = sess.mark_sent("p1").unwrap();
     let named = naming(op(trim("x", 1)), "item", "p1", "$c");
     sess.propose(&proposal("p2", &[named])).unwrap();
     s.foreign("f1", vec![clip(&a1, "$c", 0, 1)]);
@@ -595,4 +796,82 @@ fn own_record_after_failed_prediction_resolves() {
         serde_json::to_value(&form.tx.ops).unwrap()[0]["item"],
         json!(s.id("c5"))
     );
+}
+
+#[test]
+fn sent_unpredicted_recovers_to_sent() {
+    let mut s = server();
+    let mut sess = session(&s);
+    let a1 = s.id("a1");
+    sess.propose(&proposal("p1", &[op(clip(&a1, "$c", 4, 1))]))
+        .unwrap();
+    sess.mark_sent("p1").unwrap();
+    // A foreign 1 s ripple insert at 0 puts 4 s inside c1: the prediction fails.
+    s.foreign("f1", vec![clip(&a1, "$c", 0, 1)]);
+    catch_up(&mut sess, &s);
+    assert_eq!(states(&sess), json!([["p1", "sentUnpredicted"]]));
+    // Another shortens c1 by 1 s (ripple): 4 s is a cut again, and p1 predicts once more.
+    s.foreign("f2", vec![trim(&s.id("c1"), -1)]);
+    catch_up(&mut sess, &s);
+    assert_eq!(states(&sess), json!([["p1", "sent"]]));
+    let ev = events(&mut sess);
+    assert!(
+        ev.as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["type"] == "rebased"),
+        "{ev}"
+    );
+    assert!(sess.pending_bindings("p1").is_some(), "drawn again");
+    let committed = sess.project().clone();
+    assert_eq!(
+        sess.speculative(),
+        &predicted(&committed, vec![clip(&a1, "$c", 4, 1)])
+    );
+}
+
+#[test]
+fn gone_reference_dropped_behind_sent_unpredicted() {
+    let mut s = server();
+    let mut sess = session(&s);
+    let a1 = s.id("a1");
+    sess.propose(&proposal("p1", &[op(clip(&a1, "$c", 4, 1))]))
+        .unwrap();
+    sess.mark_sent("p1").unwrap();
+    sess.propose(&proposal("p2", &[op(clip(&a1, "$c", 20, 1))]))
+        .unwrap();
+    let named = naming(op(trim("x", 1)), "item", "p2", "$c");
+    sess.propose(&proposal("p3", &[named])).unwrap();
+    s.foreign("f1", vec![clip(&a1, "$c", 0, 1)]);
+    catch_up(&mut sess, &s);
+    assert_eq!(
+        states(&sess),
+        json!([
+            ["p1", "sentUnpredicted"],
+            ["p2", "queued"],
+            ["p3", "queued"]
+        ])
+    );
+    sess.take_events();
+    // p3 names an entity of a withdrawn tx: it can never apply, held or not.
+    sess.withdraw("p2").unwrap();
+    let ev = events(&mut sess);
+    let dropped: Vec<&Value> = ev
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["type"] == "dropped")
+        .collect();
+    assert_eq!(dropped.len(), 1, "{ev}");
+    assert_eq!(dropped[0]["txId"], "p3");
+    assert_eq!(dropped[0]["because"], "p2");
+    assert_eq!(states(&sess), json!([["p1", "sentUnpredicted"]]));
+}
+
+/// A session on a partial branch (gates plan Task 6) refuses `propose` with
+/// `NEWER_FORMAT {class: "additive"}`; [`Session::writable`] is a stub until then.
+#[test]
+#[ignore = "gates-plan Task 6: Session::writable()"]
+fn propose_on_partial_branch_refused() {
+    unimplemented!("open a session on a partial branch once gates-plan Task 6 lands");
 }

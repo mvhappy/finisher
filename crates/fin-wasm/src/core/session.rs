@@ -154,9 +154,11 @@ impl Session {
 
     /// Applies a client transaction (`{txId, author, branch, schemaVersion, ops}`) over the
     /// speculative state and queues it; returns its txId and speculative bindings. Errors are
-    /// [`Session::writable`]'s, `INVALID_FORMAT`, `IDEM_KEY_REUSED` (the txId is pending),
-    /// `NOT_FOUND` (a `{pending, placeholder}` naming nothing drawn) and the apply's own; nothing
-    /// is queued then.
+    /// [`Session::writable`]'s, `INVALID_FORMAT`, `IDEM_KEY_REUSED` (the txId is pending with
+    /// other ops, or resolved this session), `INVALID_REQUEST` (a bare speculative id: name it as
+    /// `{pending, placeholder}`), `NOT_FOUND` (a `{pending, placeholder}` naming nothing drawn) and
+    /// the apply's own; nothing is queued then. The same txId and ops as a pending tx (a retry)
+    /// return that one.
     pub fn propose(&mut self, tx_json: &str) -> Result<Proposed, CoreError> {
         self.writable()?;
         let m = self.measurer.as_deref();
@@ -185,9 +187,11 @@ impl Session {
             .send_form(tx_id, self.rev, self.generation.as_ref())
     }
 
-    /// Freezes the send form of the head of the queue: every retry sends those bytes.
-    pub fn mark_sent(&mut self, tx_id: &str) -> Result<(), CoreError> {
-        self.pending.mark_sent(tx_id, self.rev)
+    /// Freezes the send form of the head of the queue and returns it: the sender sends what this
+    /// returned, and every retry sends those bytes ([`Session::send_form`] returns them too).
+    pub fn mark_sent(&mut self, tx_id: &str) -> Result<SendForm, CoreError> {
+        self.pending
+            .mark_sent(tx_id, self.rev, self.generation.as_ref())
     }
 
     /// What happened to pending txs since the last call: `resolved`, `rebased`, `dropped`.

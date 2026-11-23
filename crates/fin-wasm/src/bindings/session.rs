@@ -149,7 +149,7 @@ impl Session {
         self.0.withdraw(tx_id).map_err(|e| throw(&e))
     }
 
-    /// The pending txs in queue order, as JSON `[{txId, state, argsHash}]`.
+    /// The pending txs in queue order, as JSON `[{txId, state, argsHash, proposedRev}]`.
     pub fn pending(&self) -> String {
         json_of(&self.0.pending())
     }
@@ -167,10 +167,12 @@ impl Session {
         Ok(json_of(&form))
     }
 
-    /// Freezes the send form of the head of the queue.
+    /// Freezes the send form of the head of the queue and returns it as JSON `{tx,
+    /// generation?}`: the sender sends what this returned (every retry the same bytes).
     #[wasm_bindgen(js_name = markSent)]
-    pub fn mark_sent(&mut self, tx_id: &str) -> Result<(), JsValue> {
-        self.0.mark_sent(tx_id).map_err(|e| throw(&e))
+    pub fn mark_sent(&mut self, tx_id: &str) -> Result<String, JsValue> {
+        let form = self.0.mark_sent(tx_id).map_err(|e| throw(&e))?;
+        Ok(json_of(&form))
     }
 
     /// What happened since the last call, as a JSON array of `resolved`, `rebased` and

@@ -13,28 +13,40 @@
 //! - **Names.** Speculative ids are bare `MemIds` ids and never leave the client. A pending
 //!   entity's stable name is `(txId, $placeholder)`: a later proposal names it as
 //!   `{"pending": txId, "placeholder": "$x"}` wherever an id stands ([`Op::refs_mut`]), and the
-//!   core writes the speculative id now and the real id once that tx resolved.
-//! - **States.** `queued`; `sent` (its send form is frozen: every retry sends those bytes);
+//!   core writes the speculative id now and the real id once that tx resolved. A bare speculative
+//!   id is refused ([`crate::core::pending_refs`]): it changes as the queue under it does.
+//! - **Idempotence.** A propose of a pending txId with the same `argsHash` (a retry) returns the
+//!   pending one; with another, or a txId resolved this session (the last [`RESOLVED_KEPT`]), it is
+//!   `IDEM_KEY_REUSED` (as the store's commit, Decision 26).
+//! - **States.** `queued`; `sent` (its send form is frozen: `mark_sent` returns it, and every
+//!   retry sends those bytes);
 //!   `sentUnpredicted` (a sent tx whose prediction failed: not drawn, not dropped, and the ones
 //!   after it are held rather than dropped, because the server may still commit it). One is sent
 //!   at a time: only the head of the queue has a send form before it is sent.
 //! - **Own records.** A record whose `txId` is pending replaces the prediction whatever it says
 //!   (`resolved {txId, rev, bindings}`, the record's real ids); every record recomputes the rest
-//!   (`rebased {txId}`). Until the rebase of Task 4, a queued tx is re-applied as proposed and
-//!   sent with `baseRev` the committed rev at that moment, so what is drawn is what is sent.
-//! - **Refusals.** A queued tx that no longer applies (or names an entity of one that is gone) is
-//!   removed: `dropped {txId, error, because?}`. A refused `propose` queues nothing.
+//!   (`rebased {txId}`), as a withdraw does the ones after it. Until the rebase of Task 4, a
+//!   queued tx is re-applied as proposed and sent with `baseRev` the committed rev at that
+//!   moment, so what is drawn is what is sent. Each keeps `proposedRev`, the committed rev it was
+//!   proposed at.
+//! - **Refusals.** A queued tx that no longer applies is removed: `dropped {txId, error,
+//!   because?}`; one that names an entity of a tx that is gone is removed even while held. A
+//!   refused `propose` queues nothing.
 //! - **In memory only.** Nothing here survives a reload (mobile decisions §1.4).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use fin_core::{
     ApplyEnv, ApplyMode, CoreError, MemIds, Op, Project, TextMeasurer, Tx, apply_tx_env,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
+use crate::core::pending_refs::{Drawn, Ref, Target, decode, invalid, not_found};
 use crate::core::session::Generation;
+
+/// How many txIds resolved this session are kept to refuse their reuse.
+pub const RESOLVED_KEPT: usize = 1024;
 
 /// Where a pending transaction is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -45,6 +57,17 @@ pub enum State {
     SentUnpredicted,
 }
 
+impl State {
+    /// The name `details` and the rows carry.
+    fn name(self) -> &'static str {
+        match self {
+            State::Queued => "queued",
+            State::Sent => "sent",
+            State::SentUnpredicted => "sentUnpredicted",
+        }
+    }
+}
+
 /// One row of [`Pending::rows`], in queue order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,9 +75,12 @@ pub struct Row {
     pub tx_id: String,
     pub state: State,
     pub args_hash: String,
+    /// The committed rev when it was proposed.
+    pub proposed_rev: u64,
 }
 
-/// What `propose` answers: the tx's id and its speculative bindings (placeholder to bare id).
+/// What `propose` answers: the tx's id and its speculative bindings (placeholder to bare id;
+/// none for a retried one not drawn now).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Proposed {
@@ -62,7 +88,7 @@ pub struct Proposed {
     pub bindings: BTreeMap<String, String>,
 }
 
-/// What the sender transmits: the tx and the snapshot's generation.
+/// What the sender transmits (what `mark_sent` returned): the tx and the snapshot's generation.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SendForm {
@@ -107,24 +133,6 @@ struct Proposal {
     ops: Vec<Value>,
 }
 
-/// What a reference to a pending entity points at now.
-#[derive(Debug, Clone)]
-enum Target {
-    Pending,
-    Real(String),
-    Gone,
-}
-
-/// `{pending, placeholder}` at `ops[op].refs_mut()[slot]`.
-#[derive(Debug, Clone)]
-struct Ref {
-    op: usize,
-    slot: usize,
-    tx_id: String,
-    placeholder: String,
-    target: Target,
-}
-
 #[derive(Debug)]
 struct Entry {
     tx_id: String,
@@ -135,6 +143,8 @@ struct Entry {
     ops: Vec<Op>,
     refs: Vec<Ref>,
     args_hash: String,
+    /// The committed rev at propose.
+    proposed_rev: u64,
     state: State,
     /// The send form, from `mark_sent` on.
     frozen: Option<Tx>,
@@ -164,6 +174,14 @@ impl Entry {
             tx_id: self.tx_id.clone(),
             state: self.state,
             args_hash: self.args_hash.clone(),
+            proposed_rev: self.proposed_rev,
+        }
+    }
+
+    fn proposed(&self) -> Proposed {
+        Proposed {
+            tx_id: self.tx_id.clone(),
+            bindings: self.bindings.clone().unwrap_or_default(),
         }
     }
 }
@@ -175,61 +193,24 @@ pub struct Pending {
     /// `None` while nothing is drawn: the speculative state is the committed one.
     speculative: Option<Project>,
     events: Vec<Event>,
-}
-
-/// The string a `{pending, placeholder}` object stands as between parsing and [`Op::refs_mut`];
-/// never kept, never sent.
-const MARK: &str = "\u{1}pending\u{1}";
-
-/// `INVALID_FORMAT` for a proposal that does not decode.
-fn invalid(reason: impl std::fmt::Display) -> CoreError {
-    CoreError::new(
-        "INVALID_FORMAT",
-        format!("the proposal does not decode: {reason}"),
-    )
-    .with_details(json!({ "what": "proposal", "reason": reason.to_string() }))
-    .with_fix("pass {txId, author, branch, schemaVersion, ops}, txId non-empty")
-}
-
-fn not_found(tx_id: &str, placeholder: Option<&str>, why: &str) -> CoreError {
-    CoreError::new("NOT_FOUND", format!("pending tx {tx_id} {why}"))
-        .with_details(json!({ "kind": "pending", "id": tx_id, "placeholder": placeholder }))
-        .with_fix("name an entity of a tx that is still pending, or its real id once resolved")
+    /// The txIds resolved this session, the last [`RESOLVED_KEPT`].
+    resolved: VecDeque<String>,
 }
 
 /// `INVALID_REQUEST` for a pending tx not in the state the call needs.
 fn wrong_state(tx_id: &str, state: State, need: &str) -> CoreError {
     CoreError::new(
         "INVALID_REQUEST",
-        format!("pending tx {tx_id} is {state:?}; this needs {need}"),
+        format!("pending tx {tx_id} is {}; this needs {need}", state.name()),
     )
-    .with_details(json!({ "txId": tx_id, "state": state, "need": need }))
+    .with_details(json!({ "txId": tx_id, "state": state.name(), "need": need }))
 }
 
-/// Replaces every `{pending, placeholder}` object under `v` with [`MARK`]`<n>`, pushing `n`'s
-/// pair onto `found`.
-fn mark(v: &mut Value, found: &mut Vec<(String, String)>) {
-    match v {
-        Value::Object(m) => {
-            if let Some(pair) = pending_pair(m) {
-                *v = Value::String(format!("{MARK}{}", found.len()));
-                found.push(pair);
-                return;
-            }
-            m.values_mut().for_each(|x| mark(x, found));
-        }
-        Value::Array(a) => a.iter_mut().for_each(|x| mark(x, found)),
-        _ => {}
-    }
-}
-
-fn pending_pair(m: &Map<String, Value>) -> Option<(String, String)> {
-    if m.len() != 2 {
-        return None;
-    }
-    let tx = m.get("pending")?.as_str()?;
-    let ph = m.get("placeholder")?.as_str()?;
-    Some((tx.to_string(), ph.to_string()))
+/// `IDEM_KEY_REUSED` for a txId already used for another command.
+fn reused(tx_id: &str, why: &str) -> CoreError {
+    CoreError::new("IDEM_KEY_REUSED", format!("tx {tx_id} {why}"))
+        .with_details(json!({ "txId": tx_id }))
+        .with_fix("give each proposal a new txId")
 }
 
 fn apply(
@@ -284,56 +265,24 @@ impl Pending {
         if p.tx_id.is_empty() {
             return Err(invalid("txId is empty"));
         }
-        if self.find(&p.tx_id).is_some() {
-            return Err(CoreError::new(
-                "IDEM_KEY_REUSED",
-                format!("tx {} is already pending", p.tx_id),
-            )
-            .with_details(json!({ "txId": p.tx_id }))
-            .with_fix("give each proposal a new txId"));
-        }
         let ops_json = serde_json::to_string(&p.ops).map_err(invalid)?;
         let args_hash = format!("blake3:{}", blake3::hash(ops_json.as_bytes()).to_hex());
-        let mut found = Vec::new();
-        let mut ops = Vec::with_capacity(p.ops.len());
-        for mut v in p.ops {
-            mark(&mut v, &mut found);
-            ops.push(serde_json::from_value::<Op>(v).map_err(invalid)?);
+        if self.resolved.contains(&p.tx_id) {
+            return Err(reused(&p.tx_id, "was already committed"));
         }
-        let mut refs = Vec::with_capacity(found.len());
-        for (i, op) in ops.iter_mut().enumerate() {
-            for (slot, r) in op.refs_mut().into_iter().enumerate() {
-                let n = r.strip_prefix(MARK).and_then(|n| n.parse::<usize>().ok());
-                let Some((tx_id, placeholder)) = n.and_then(|n| found.get(n)).cloned() else {
-                    continue;
-                };
-                let Some(b) = self.bindings(&tx_id) else {
-                    return Err(not_found(
-                        &tx_id,
-                        Some(&placeholder),
-                        "is not pending and drawn",
-                    ));
-                };
-                let Some(id) = b.get(&placeholder) else {
-                    return Err(not_found(
-                        &tx_id,
-                        Some(&placeholder),
-                        "binds no such placeholder",
-                    ));
-                };
-                r.clone_from(id);
-                refs.push(Ref {
-                    op: i,
-                    slot,
-                    tx_id,
-                    placeholder,
-                    target: Target::Pending,
-                });
+        if let Some(i) = self.find(&p.tx_id) {
+            let e = &self.entries[i];
+            if e.args_hash == args_hash {
+                return Ok(e.proposed());
             }
+            return Err(reused(&p.tx_id, "is already pending with other ops"));
         }
-        if refs.len() != found.len() {
-            return Err(invalid("a pending reference stands only where an id does"));
-        }
+        let drawn: Vec<Drawn<'_>> = self
+            .entries
+            .iter()
+            .filter_map(|e| Some((e.tx_id.as_str(), e.bindings.as_ref()?)))
+            .collect();
+        let (ops, refs) = decode(p.ops, &drawn)?;
         let mut e = Entry {
             tx_id: p.tx_id,
             author: p.author,
@@ -342,23 +291,22 @@ impl Pending {
             ops,
             refs,
             args_hash,
+            proposed_rev: rev,
             state: State::Queued,
             frozen: None,
             bindings: None,
         };
         let base = self.speculative.as_ref().unwrap_or(committed);
         let applied = apply(base, &e.tx(rev), m)?;
-        e.bindings = Some(applied.bindings.clone());
+        e.bindings = Some(applied.bindings);
         self.speculative = Some(applied.project);
-        let out = Proposed {
-            tx_id: e.tx_id.clone(),
-            bindings: applied.bindings,
-        };
+        let out = e.proposed();
         self.entries.push(e);
         Ok(out)
     }
 
-    /// Removes a queued tx the user undid before it was sent and recomputes the rest.
+    /// Removes a queued tx the user undid before it was sent and recomputes the rest; each one
+    /// after it that survives is `rebased` (its bindings may change).
     pub fn withdraw(
         &mut self,
         tx_id: &str,
@@ -374,7 +322,7 @@ impl Pending {
         }
         let gone = self.entries.remove(i);
         self.retarget(&gone.tx_id, |_| Target::Gone);
-        self.recompute(committed, rev, m, false);
+        self.recompute(committed, rev, m, i);
         Ok(())
     }
 
@@ -405,8 +353,14 @@ impl Pending {
         })
     }
 
-    /// Freezes the head's send form: every retry sends those bytes.
-    pub fn mark_sent(&mut self, tx_id: &str, rev: u64) -> Result<(), CoreError> {
+    /// Freezes the head's send form and returns it: the sender sends it, and every retry sends
+    /// those bytes.
+    pub fn mark_sent(
+        &mut self,
+        tx_id: &str,
+        rev: u64,
+        generation: Option<&Generation>,
+    ) -> Result<SendForm, CoreError> {
         let i = self
             .find(tx_id)
             .ok_or_else(|| not_found(tx_id, None, "is not pending"))?;
@@ -420,9 +374,12 @@ impl Pending {
         }
         let tx = e.tx(rev);
         let e = &mut self.entries[i];
-        e.frozen = Some(tx);
+        e.frozen = Some(tx.clone());
         e.state = State::Sent;
-        Ok(())
+        Ok(SendForm {
+            tx,
+            generation: generation.cloned(),
+        })
     }
 
     /// After the session applied the record `tx_id` at `rev` (bindings `real`): resolves the
@@ -443,13 +400,17 @@ impl Pending {
             self.retarget(&own.tx_id, |ph| {
                 real.get(ph).cloned().map_or(Target::Gone, Target::Real)
             });
+            if self.resolved.len() == RESOLVED_KEPT {
+                self.resolved.pop_front();
+            }
+            self.resolved.push_back(own.tx_id.clone());
             self.events.push(Event::Resolved {
                 tx_id: own.tx_id,
                 rev,
                 bindings: real.clone(),
             });
         }
-        self.recompute(committed, rev, m, true);
+        self.recompute(committed, rev, m, 0);
     }
 
     /// Points every reference to `tx_id`'s entities at `to(placeholder)`.
@@ -462,20 +423,25 @@ impl Pending {
     }
 
     /// Re-applies the queue in order over `committed`. A queued tx that fails is dropped, unless
-    /// a sent one before it is unpredicted (then it is held, not drawn); a sent one that fails is
-    /// `sentUnpredicted`. `rebased`: report each survivor as rebased.
+    /// a sent one before it is unpredicted (then it is held, not drawn) and it names nothing
+    /// gone; a sent one that fails is `sentUnpredicted`. Each survivor from index `rebased_from`
+    /// on is reported `rebased`.
     fn recompute(
         &mut self,
         committed: &Project,
         rev: u64,
         m: Option<&dyn TextMeasurer>,
-        rebased: bool,
+        rebased_from: usize,
     ) {
         let mut spec: Option<Project> = None;
         let mut held = false;
         let mut i = 0;
         while i < self.entries.len() {
             let base = spec.as_ref().unwrap_or(committed);
+            let gone = self.entries[i]
+                .refs
+                .iter()
+                .any(|r| matches!(r.target, Target::Gone));
             let outcome = match self.entries[i].frozen.clone() {
                 Some(tx) => apply(base, &tx, m).map_err(|e| Box::new((e, None))),
                 None => self.write_refs(i).and_then(|()| {
@@ -496,7 +462,7 @@ impl Pending {
                     e.state = State::SentUnpredicted;
                     held = true;
                 }
-                Err(_) if held => e.bindings = None,
+                Err(_) if held && !gone => e.bindings = None,
                 Err(loss) => {
                     let (error, because) = *loss;
                     let gone = self.entries.remove(i);
@@ -509,7 +475,7 @@ impl Pending {
                     continue;
                 }
             }
-            if rebased {
+            if i >= rebased_from {
                 let tx_id = self.entries[i].tx_id.clone();
                 self.events.push(Event::Rebased { tx_id });
             }
@@ -519,10 +485,14 @@ impl Pending {
     }
 
     /// Writes into entry `i`'s ops the id each of its references names now; the error names the
-    /// tx whose loss it is.
+    /// tx whose loss it is, a gone one first.
     fn write_refs(&mut self, i: usize) -> Result<(), Loss> {
         let (before, rest) = self.entries.split_at_mut(i);
         let e = &mut rest[0];
+        if let Some(r) = e.refs.iter().find(|r| matches!(r.target, Target::Gone)) {
+            let err = not_found(&r.tx_id, Some(&r.placeholder), "is gone");
+            return Err(Box::new((err, Some(r.tx_id.clone()))));
+        }
         for r in &e.refs {
             let id = match &r.target {
                 Target::Real(id) => id.clone(),
