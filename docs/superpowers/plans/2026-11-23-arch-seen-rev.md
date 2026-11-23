@@ -1,0 +1,722 @@
+# Arch D41: the seen-rev write contract — Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development
+> (recommended) or superpowers:executing-plans to implement this plan task by task. Steps use
+> checkbox (`- [ ]`) syntax for tracking. **Every task is test-first: write the failing tests,
+> run them and see them fail for the stated reason, then implement.**
+
+*Written 2026-11-23 (CET) for arch §2 row D41 (owner, 2026-11-19). Issues: #303 (the contract),
+#350 (an approval's ops remapped from an older base). Builds on stream B of
+`2026-11-19-arch-same-branch.md`, all landed on the integration branch: #304 (`65ea50f5e`,
+grants no longer hash `baseRev`), #305 (`7a325e05f`, a key is bound to its author), #339
+(`44c48fd7a`, `fin` learns its stamped author), #340 (`c16df95f9`, kind and branch in replays).
+Read for it: arch §6.3, §6.5, §9; sub-project 4 §3.2, §4.3; sub-project 7 §5.5, §7.3, §11.2;
+plugins-first-class §3.2; control-plane §9 (`ClientContext`).*
+
+**Scope.** One issue per task, each on its own branch from `sp4c-edit-breadth`, landed before
+the next of its batch starts.
+
+| Task | Issue | Arch row | Branch | Kind |
+|---|---|---|---|---|
+| 1 | #303 | D41, D39 | `arch-303-seen-rev-field` | code (record field, inert) |
+| 2 | #303 | D41 | `arch-303-seen-judge` | code (`fin-core`, pure) |
+| 3 | #303 | D41 | `arch-303-store-seen` | code (`fin-store` commit) |
+| 4 | #303 | D41 | `arch-303-read-cursor` | code (`finisherd`, contracts) |
+| 5 | #303 | D41 | `arch-303-plugin-seen` | code (plugin host) |
+| 6 | #350 | D41 | `arch-350-approval-seen` | code (tests, docs, one guard) |
+| 7 | #303 | D41 | `arch-303-fin-reads` | code (`fin` reads) |
+| 8 | #303 | D41 | `arch-303-fin-writes` | code (`fin` writes, refusal) |
+| 9 | #319 | D50, D41 | `arch-319-context-rev` | code (contract, small) |
+| 10 | #303, #350 | D41 | `arch-303-specs` | specs, issues |
+
+Not in this plan: the error catalogue mechanics (D51, `2026-11-23-arch-errors-and-commands.md`;
+this plan names the code, reasons and typed details it must register); the client's pending ops
+and how the app sends `seenRev` (D50, `2026-11-23-arch-client.md`); per-author review and
+rollback (D42, #307).
+
+**Global constraints.** `AGENTS.md`. Files at the 600-line cap get a new module, never more
+lines: `apps/finisherd/src/handlers.ts` (596), `crates/fin/src/commands/mod.rs` (596),
+`crates/fin/src/backend.rs` (586), `packages/contracts/src/rpc.ts` (582),
+`crates/fin/src/commands/plugin_cmd.rs` (577), `crates/fin-core/src/rebase/footprint.rs` (575),
+`crates/fin/src/commands/builder.rs` (566), `crates/fin/src/registry.rs` (554), and `crates/fin-store/src/lib.rs` (600: no new `mod` line
+there). TypeScript model
+types are regenerated (`pnpm --filter @finisher/core-types generate`), never hand-written. One
+`CARGO_TARGET_DIR` per worktree. Agent migrations are frozen once merged: the next free number
+is taken at landing time (0014 today).
+
+**The contract in one place** (each task builds a part; the reasons are in the tasks).
+
+- `Tx.seenRev?: u64`: the rev the write's author last read on that branch. Stored as stamped;
+  `baseRev` stays the head the tx was applied to.
+- A write with `seenRev` is judged over the **window** `(w, head]`, `w = min(seenRev, baseRev)`,
+  against the records there **by other authors**. A record of the same author is never judged.
+- The **footprint** is the existing one (`rebase::Footprint`, from each op and its own diff)
+  plus the timeline positions the op names. A write is refused when another author's record in
+  the window (a) changed, created or removed an entity ours changes, removes or puts back,
+  (b) removed an entity ours uses, or (c) moved a position ours names.
+- The refusal is `CONFLICT` (exit 4) with `details.seen` and, per conflict, `details.since`
+  (the other record's rev, author and the changes of it that met ours).
+- A write with `seenRev` is therefore never remapped over another author's change: the rebase
+  of `(baseRev, head]` only carries it over records that moved nothing it names.
+- A write without `seenRev` is rebased as today (a person's editor, pending ops, server-made
+  records). The server stamps `seenRev` on every `agent` and `mcp` write, from a cursor it
+  keeps; other clients send their own.
+
+---
+
+# Review batch 1: the record field and the judgment (Rust)
+
+## Task 1: `Tx.seenRev`, an optional record field (#303, arch D41, D39)
+
+**Problem.** `Tx` (`crates/fin-core/src/tx.rs:14-39`) has `baseRev` and no `seenRev`; sub-project
+4 §3.2 (line 122) decides an optional field "omitted when absent so records without it keep
+their bytes". `fin` sets `base_rev` from the snapshot it plans on
+(`crates/fin/src/commands/builder.rs:112`, `:404-415`).
+
+**Files.** `crates/fin-core/src/tx.rs`; every `Tx { .. }` literal (95 files hold `via: None`
+today: `rg -l 'via: None' crates`); `crates/fin-core/src/rebase/engine.rs` (the rebased tx keeps
+it, as `via`); `crates/fin-core/src/history/undo.rs:280` and the other history planners
+(`history/pick.rs`, `merge.rs`: a planned record has none); `crates/fin-core/src/strict.rs`
+(no change expected: a declared field is a known key; test it);
+`schema/fin-core.schema.json` and `packages/contracts/src/generated/` (regenerated);
+`crates/fin-core/tests/tx_fields.rs` (new).
+
+**Open design points.**
+1. *Which schema step.* (a) **Recommended: ride schema 9.** The field lands with no step of
+   its own, after `arch-d40-schema9` Task 8 (the 8 → 9 breaking step) and before any build at 9
+   leaves the development machines: every reader at 9 then knows it. (b) Its own additive step
+   9 → 10: by schema-9 plan Task 3 a reader at 9 that ignores a key marks the branch *partial*
+   and read-only for writes, a lock-out for a field apply never reads. (c) Land it at 8 now, as
+   `via` (`526181377`) and `argsHash` (`e501dc272`) were: an older 8 reader drops it silently
+   on a re-encode. Owner question 1 (it is a sequencing commitment).
+2. *Where the field lives.* (a) On `Tx`, beside `argsHash` and `via`: it travels with
+   `tx.commit` and is stored with the intent. (b) On `CommittedTx`: the wire would need a second
+   place. **Decided (design review, 2026-11-23): (a).**
+3. *Who keeps it.* **Decided (design review, 2026-11-23):** a rebase keeps it (the same write);
+   a record a history planner makes (undo, redo, rollback, merge, pick, revert) has none: it is
+   planned by the server at the head under the write lock and judged by the planners' own rules
+   over the whole span (sub-project 4 §4.3), which this plan does not change.
+
+**Steps.**
+- [ ] 1.1 Test first, `crates/fin-core/tests/tx_fields.rs`: `seen_rev_absent_keeps_bytes` (a
+  `Tx` without it encodes to the bytes of today's fixture), `seen_rev_round_trips`,
+  `seen_rev_is_a_known_field` (`check_tx_fields` accepts `seenRev`, still refuses `note`),
+  `rebase_keeps_seen_rev` (`rebase_tx`'s `Rebased.tx.seen_rev` equals the input's),
+  `undo_plan_has_no_seen_rev`. Run: they fail to compile (no field).
+- [ ] 1.2 Add `#[serde(default, skip_serializing_if = "Option::is_none")] pub seen_rev:
+  Option<u64>` with the doc comment of the contract; fix every literal (`seen_rev: None`).
+- [ ] 1.3 Regenerate the types; `apps/finisherd/test/agent-approvals.test.ts`'s unknown-field
+  case already sends `seenRev` (#304 decision 3): it must still pass (`TX_FIELDS` is a
+  whitelist, `apps/finisherd/src/agent/approvals.ts:114`).
+- [ ] 1.4 Spec: sub-project 4 §3.2 "Design (2026-11-23, #303): built as `Tx.seenRev`, first
+  written at schema 9, no step of its own; a rebase keeps it, a planned history record has
+  none."
+- [ ] 1.5 Verify: `cargo test -p fin-core --test tx_fields`, `cargo test --workspace`,
+  `cargo clippy --workspace --all-targets -- -D warnings`, `pnpm gates`,
+  `pnpm --filter finisherd test agent-approvals`.
+- [ ] 1.6 Commit `feat(core): Tx.seenRev, the rev a write's author last read (D41, #303)`.
+
+## Task 2: the seen-rev judgment in `fin-core` (#303, arch D41)
+
+**Problem.** The only judgment is the rebase's, over `(baseRev, head]`
+(`crates/fin-core/src/rebase/engine.rs:382-410`, `rebase_tx_env` filters `c.rev > tx.base_rev`).
+`fin` plans at the head, so that window is milliseconds and a write planned after another
+author's edit is never judged (sub-project 4 §4.3, line 1169). The rebase's rules are also
+narrower than D41's "anything in its footprint changed": `entity_conflict_in`
+(`rebase/footprint.rs:283-319`) refuses only a removal, the same edge or the same parameter,
+and positions are *mapped*, not refused (`engine.rs:206-241`;
+`crates/fin-core/tests/rebase_modes.rs:147` `stale_overwrite_maps_over_ripple_insert`).
+
+**Files.** `crates/fin-core/src/rebase/seen.rs` (new), `rebase/mod.rs` (the export),
+`crates/fin-core/tests/seen_rev.rs` (new). No change to `footprint.rs` or `engine.rs`.
+
+**Open design points.**
+1. *Entity rule.* (a) **Recommended: entity level.** Ours conflicts when another author's
+   record in the window touched (any `Touch`), created or removed an entity, or one nested in
+   it (`X/…`), that ours touches, removes or puts back. An entity ours only `uses` (an asset, a
+   track as a container, an ordered list) conflicts only when it was removed. Entities our own
+   earlier ops created and the ones ours `follows` are never judged, as in the rebase. (b) The
+   rebase's rules over the longer window (same edge or parameter only): a trim planned on a
+   clip another agent re-timed since passes unseen. Owner question 2 (how often agents are
+   refused is product behaviour).
+2. *Position rule.* (a) **Decided (design review, 2026-11-23):** every position an op names
+   (`Op::positions_mut`, `crates/fin-core/src/ops/dispatch.rs:62`) is walked through the
+   window's records with their `StepMap`s (`rebase/map.rs`): backwards from the base frame
+   through `(w, baseRev]` (`StepMap::invert` then `map`), forwards through `(baseRev, head]`.
+   A record of another author that moves the position, or deletes it, is a conflict; one of the
+   same author only moves the frame. This is what makes "refused, not remapped" hold and what
+   closes #350. (b) A track-level rule (any change on a track ours places on): two agents
+   appending to one track would refuse each other for nothing.
+3. *Relative addresses.* `fin` resolves `--at end` or `--after c3` at the head (D41: "right
+   for relative addresses"), and the op holds an absolute time. A ripple earlier on the track by
+   another author then refuses an append that did not care. (a) **Decided (design review,
+   2026-11-23): accept.** The server cannot tell the address kinds apart, a client's word on it
+   would be the hole #350 is, and the cost is one read and a retry. An append after another
+   append is not refused (no shift, no shared entity).
+4. *Reasons.* **Decided (design review, 2026-11-23):** `REMOVED`, `SAME_EDGE`, `SAME_PARAM`
+   where they describe it (existing, `rebase/conflict.rs:13-18`), else new
+   `CHANGED_SINCE_SEEN` (an entity) and `MOVED_SINCE_SEEN` (a position). `REMOVED` wins, then
+   the same edge or parameter, then the others; within one reason the earliest record is named.
+5. *Typed details.* **Decided (design review, 2026-11-23):** two `JsonSchema` structs in
+   `seen.rs`, generated to TypeScript and registered by the D51 plan:
+   `Since {rev: u64, author: String, changes: Vec<Change>, shifts: Vec<Shift>}` (the other
+   record's diff entries that met ours; `Change` and `Shift` are `tx.rs`'s) as
+   `Conflict.details.since`, and `SeenWindow {seenRev, baseRev, head, branch}` as the error's
+   `details.seen`. `Conflict.against_tx` stays the record's `txId`.
+
+**Interface (new).**
+```rust
+/// Records of the window in rev order, split at the tx's base.
+pub struct Window<'a> { pub before: &'a [CommittedTx], pub after: &'a [CommittedTx] }
+/// `own`: the tx's diff where it was applied (its base). `None`: nothing of another author
+/// in the window met the footprint.
+pub fn seen_conflicts(tx: &Tx, own: &Diff, window: &Window<'_>)
+    -> Result<Option<Conflicts>, CoreError>;
+```
+It uses `split_diff`, `footprint`, `committed_footprints` and `StepMap::from_diff` as they are.
+
+**Steps.**
+- [ ] 2.1 Test first, `crates/fin-core/tests/seen_rev.rs` (helpers as `rebase_modes.rs`'s
+  `commit`, with an author per record): `other_authors_param_change_of_a_trimmed_item`
+  (`CHANGED_SINCE_SEEN`, `since.author`, `since.changes` names the item and the path),
+  `same_edge_since_seen` (`SAME_EDGE`), `own_records_are_never_judged`,
+  `append_after_another_append_passes`, `overwrite_at_5s_after_a_ripple_insert_is_moved`
+  (the #350 case: `MOVED_SINCE_SEEN`, `since.shifts` holds the 3 s shift),
+  `shift_after_base_is_moved_too` (a record in `after`), `shift_behind_the_position_passes`,
+  `carved_neighbour_another_author_created` (ours' own diff names it), `used_asset_changed_passes`,
+  `created_by_our_earlier_op_is_ours`, `removed_wins_and_earliest_is_named`. Run: fail to compile.
+- [ ] 2.2 Implement `seen.rs` (one file, under 350 lines; the position walk and the entity
+  rule as two private functions). No store, no I/O.
+- [ ] 2.3 A property test in the same file: for random single-author histories the judgment is
+  always `None`; for a window with no other-author record it is `None`.
+- [ ] 2.4 Verify: `cargo test -p fin-core --test seen_rev`, `cargo test -p fin-core`,
+  `cargo clippy -p fin-core --all-targets -- -D warnings`.
+- [ ] 2.5 Commit `feat(core): the seen-rev judgment over a write's footprint (D41, #303)`.
+
+## Task 3: `Store::commit` refuses a write whose footprint changed since `seenRev` (#303)
+
+**Problem.** `plan` (`crates/fin-store/src/commit.rs:176-238`) rebases a stale tx over
+`lineage::records_since(txn, branch, tx.base_rev)` (`:216`) and applies a fresh one unjudged
+(`:222-226`). A `CONFLICT` names a txId (`rebase/conflict.rs:166-185`), never the author.
+
+**Files.** `crates/fin-store/src/commit.rs` (446 lines), `crates/fin-store/src/branch/seen.rs`
+(new, declared in `branch/mod.rs` beside `lineage`, whose `records_since` it calls: the window
+read, the cap, the author decoration), `crates/fin-store/tests/seen_rev.rs` (new);
+`crates/fin-node` only if the napi error path needs the new detail keys passed through (it
+serialises `CoreError.details` whole: check, no change expected).
+
+**Open design points.**
+1. *Records in `(seenRev, baseRev]`* (sub-project 4 §4.3 asks). **Decided (design review,
+   2026-11-23):** judged like the rest of the window: the plan saw them, the author did not.
+2. *`seenRev` above `baseRev`* (a read landed between a slow plan and its commit). **Decided:**
+   the window starts at `min(seenRev, baseRev)`; the stored `seenRev` is the one sent.
+   `seenRev` above the head is `BASE_REV_AHEAD` with `details.field: "seenRev"`.
+3. *A write without `seenRev`.* **Decided:** rebased as today; who must send one is the
+   server's rule (Task 4), not the store's.
+4. *Order.* **Decided:** after the dedupe, the read-only state, the fence, the generation and
+   `expectRev` (all as today), the tx is applied at its base (the real apply when it is the
+   head; the base state the rebase already loads, `lineage::state_near_head`, when stale), the
+   judgment runs on that diff, and only then the rebase. A tx that does not apply at its base
+   keeps today's path (`failed_at_base`). A dry run (`plan_commit_expecting`) judges too.
+5. *Window size.* A resumed session may hold a cursor thousands of records old, read under the
+   write lock. **Decided:** more than `SEEN_WINDOW_MAX = 4096` records in the window refuses
+   with `CONFLICT {reason: SEEN_TOO_OLD}` (no `againstTx`), fix "read the branch again".
+6. *Every conflict names its author.* **Decided:** the store adds `details.since {rev, author}`
+   to any `Conflict` that has an `against_tx` (the rebase's too), from the record it already
+   holds; D41's "names the other author" then holds whichever rule refused.
+7. *Below a fork.* **Decided:** the window follows the lineage, as `records_since` does; a
+   cursor is per branch id (Task 4), so a new branch starts with none.
+
+**Steps.**
+- [ ] 3.1 Test first, `crates/fin-store/tests/seen_rev.rs` (two authors on one branch, a real
+  store as `tests/idem_principal.rs`): `fresh_write_over_unseen_change_is_refused`
+  (`CONFLICT`, `details.seen {seenRev, baseRev, head, branch}`, `conflicts[0].details.since`
+  with the other author), `nothing_is_committed_or_allocated_on_refusal` (head and id
+  counters unchanged), `own_commits_between_do_not_refuse`, `no_seen_rev_rebases_as_before`,
+  `stale_tx_is_refused_not_remapped` (#350's case through the store: base before the ripple,
+  `seenRev` = base), `seen_rev_above_base_uses_the_base`, `seen_rev_above_head_is_base_rev_ahead`,
+  `window_past_the_cap_is_seen_too_old`, `dry_run_reports_the_same_conflict`,
+  `keyed_retry_of_a_committed_tx_answers_it_whatever_its_seen_rev`,
+  `rebase_conflict_names_the_author`, `stored_record_holds_seen_rev`. Run: fail (no judgment).
+- [ ] 3.2 `branch/seen.rs`: the window split at the base, the cap, the call to
+  `fin_core::rebase::seen_conflicts`, the decoration. `commit.rs::plan` calls it in the order
+  of point 4.
+- [ ] 3.3 Update `Store::commit`'s doc comment (the bullet list at `commit.rs:17-58`).
+- [ ] 3.4 Spec: sub-project 4 §4.3 "Design (2026-11-23, #303)": the window, both rules, the
+  reasons, the details, the cap, the order.
+- [ ] 3.5 Verify: `cargo test -p fin-store --test seen_rev`, `cargo test -p fin-store`,
+  `cargo test -p fin-node`, clippy as above.
+- [ ] 3.6 Commit `feat(store): a write is refused when its footprint changed since seenRev
+  (D41, #303)`.
+
+- [ ] **Batch 1 review:** Codex review of Tasks 1–3 against this plan and sub-project 4 §4.3;
+  fix findings on the task's branch before Batch 2 starts.
+
+---
+
+# Review batch 2: the server (TypeScript)
+
+## Task 4: read cursors and the stamp (#303, arch D41)
+
+**Problem.** Nothing records what an author has read. `fin` is one process per command;
+under an agent credential it keeps no file (`crates/fin/src/agent_session.rs:1-12`) and the
+server holds the session's branch state (`session_state`,
+`apps/finisherd/src/agent/store-tables.ts:133-145`). The chain already stamps what an agent
+must not choose: the author (`apps/finisherd/src/chain/chain.ts:87-95`, `:302-303`). `tx.commit`
+(`apps/finisherd/src/handlers.ts:413-418`) passes the tx on as sent.
+
+**Files.** `apps/finisherd/src/agent/read-cursors.ts` (new: the table's statements, `mark`,
+`cursorOf`, the summary), `apps/finisherd/src/control/migrations/agent/0014.ts` (new; the number
+free at landing) and its `index.ts`; `apps/finisherd/src/chain/seen.ts` (new: `stampSeen`),
+`chain/chain.ts` (one call beside `stampAuthor`); `apps/finisherd/src/branch-reads.ts` (the
+`branch.seen` handler, if it fits its role; else `apps/finisherd/src/branch-seen.ts`, new),
+`handlers.ts` (one row; it is at 596 lines, so the row replaces lines the same change moves
+out); `packages/contracts/src/branch-seen.ts` (new: payload and success), `rpc.ts` (one
+`Rpc.make`), `scopes.ts` (the rule); tests `apps/finisherd/test/read-cursors.test.ts`,
+`chain-seen.test.ts` (new), `packages/contracts/src/index.test.ts` (the tag list).
+
+**Open design points.**
+1. *Where an agent's cursor lives.* (a) **Recommended: in the server, per author, project and
+   branch.** `read_cursors (author, projectId, branch, rev, generation, PRIMARY KEY (author,
+   projectId, branch))`, `author` the stamped one (`stampedAuthor`,
+   `chain/policy.ts:76`), `branch` the id. It follows `session_state`, survives `fin`'s
+   one-process-per-command and a restart, is not in the sandbox, and gives the plugin host the
+   value with no new wire field (Task 5). (b) A file `fin` keeps per session: an agent's shell
+   can write it, and 7A decided `fin` keeps no file under an agent credential. (c) Per `fin`
+   process: a process reads or writes, never both, so the cursor would always be the head.
+   (d) Per session only (no branch): a read of one branch would cover a write to another.
+   **Decided (design review, 2026-11-23): (a).**
+2. *Whose cursor the server keeps.* **Decided:** the principals whose writes are made for a
+   credential, `agent` and `mcp` (`credentialOf`, `chain/chain.ts:79-81`): both reach the
+   project only through `fin`. A person's `fin`, the console, a device and the app keep their
+   own and send `tx.seenRev` (Task 8; D50 for the app).
+3. *How a read moves it.* (a) **Recommended: one RPC `branch.seen`**, called by `fin` for each
+   answer it shows (Task 7): payload `{projectId, branch, rev, generation?, from?}`, success
+   `{kept: boolean, previous?: number, others: [{rev, author, txId, ids: string[]}],
+   more: number}`. For a kept principal the cursor becomes `max(cursor, rev)` and `previous`
+   is the old one; for any other the server stores nothing and uses the caller's `from`.
+   `others` lists the records of other authors in `(previous, rev]` (at most 20, newest first,
+   each with at most 16 entity ids from its diff; `more` counts the rest). (b) A flag on
+   `snapshot.get`: `fin`'s planning snapshot is the same RPC and must not count, and reads
+   that go through `history.log` or `media.look` would each need the flag. (c) The server
+   infers reads from RPCs: it cannot tell what `fin` showed. **Decided: (a).**
+4. *Why a read answers what others changed.* A single cursor is honest only if moving it
+   tells the author what it skipped: a marker listing at rev 7 would otherwise "see" another
+   agent's trim at rev 6. `others` is that, bounded. **Decided:** built here, shown by Task 7.
+5. *The stamp.* **Decided:** for an `agent` or `mcp` principal the chain replaces
+   `tx.seenRev` on `tx.commit` (dry runs too) with the cursor of `(author, projectId, branch
+   id)`; a value the client sent is dropped, as its `author` and `via` are.
+6. *No cursor yet* (an author's first write on a branch). **Decided:** the stamp is the tx's
+   `baseRev` and the row is written with it. An author that has read nothing knows nothing
+   stale; the record still carries a `seenRev`, and the window still starts at its base, so
+   even a first write is never remapped over another author's change.
+7. *Rewinds.* **Decided:** the row holds the generation of its read. A cursor of another
+   generation than the commit's is not used: the write is refused `HISTORY_REWOUND` with
+   `details.seenRev` and the fix "read the branch again"; a `branch.seen` at the new
+   generation replaces the row.
+8. *What does not move it.* **Decided:** a write's answer, a dry run and a refusal. They show
+   the author its own change, not the branch; moving the cursor there would launder what
+   others did.
+9. *Scope and reach.* **Decided:** `branch.seen` needs `project.read` and resolves `branch`
+   like `snapshot.get`; `rev` above the head is `INVALID_REQUEST {field: rev}`.
+10. *Row lifetime.* **Decided:** rows of an ended session's author are deleted where the
+    session's other state is purged; no TTL.
+
+**Steps.**
+- [ ] 4.1 Test first, `read-cursors.test.ts`: `mark_is_monotonic`, `mark_answers_previous_and_
+  others` (two authors, the cap of 20 and `more`), `another_generation_replaces_the_row`,
+  `unkept_principal_stores_nothing_and_uses_from`, `rev_above_head_is_refused`. `chain-seen.test.ts`:
+  `agent_commit_is_stamped_from_the_cursor`, `client_sent_seen_rev_is_replaced`,
+  `first_write_is_stamped_with_its_base_and_seeds_the_row`, `person_commit_keeps_what_it_sent`,
+  `dry_run_is_stamped_too`, `stale_generation_is_history_rewound`. End to end in
+  `apps/finisherd/test/agent-session.test.ts`: two co-writer sessions, A reads, B trims the
+  clip, A's trim is `CONFLICT` naming B; A calls `branch.seen` and its retry commits. Run: fail
+  (no table, no RPC, no stamp).
+- [ ] 4.2 Migration, `read-cursors.ts`, the contract and the handler, `stampSeen` in the chain.
+- [ ] 4.3 `server.hello` announces the feature `tx.seenRev` beside `tx.commit.dryRun`
+  (`handlers.ts:85`), so a `fin` talking to an older server knows nothing is judged.
+- [ ] 4.4 Spec: sub-project 7 §5.5 and §5.1 "Design (2026-11-23, #303)": the cursor table, the
+  stamp, the first write, rewinds, `branch.seen`; sub-project 5 (the RPC and its scope row).
+- [ ] 4.5 Verify: `pnpm --filter finisherd test read-cursors chain-seen agent-session`,
+  `pnpm --filter @finisher/contracts test`, `pnpm --filter finisherd typecheck`, `pnpm gates`
+  (it runs the typecheck and generated-type checks).
+- [ ] 4.6 Commit `feat(agent): the server keeps each agent's read cursor and stamps seenRev
+  (D41, #303)`.
+
+## Task 5: plugin commands carry the invoker's `seenRev` (#303, arch D41)
+
+**Problem.** `plugin.command.run` pins the snapshot when the command starts
+(`apps/finisherd/src/plugins/host/command-run.ts:177`) and builds the tx with `baseRev:
+pin.rev` and the invoker as author (`:187`). The agent chose the command's arguments from what
+it read earlier; nothing judges that span (plugins-first-class §3.2, line 196). The payload
+(`packages/contracts/src/plugin-commands.ts:23-29`) has no rev.
+
+**Files.** `apps/finisherd/src/plugins/host/command-run.ts`, `command-rpc.ts` (the `seenOf`
+port beside `authorOf`, `:65`), `packages/contracts/src/plugin-commands.ts` (optional
+`seenRev`), `crates/fin-plugin-api` only if `PluginCommandRunRequest` is the generated twin of
+the payload (the file's `Same<>` check says so: add the field there and regenerate);
+`apps/finisherd/test/plugins-commands-server.test.ts`.
+
+**Open design points.**
+1. *How it reaches the host.* (a) **Decided (design review, 2026-11-23):** the host asks the
+   same cursor store as the chain (`seenOf(principal, projectId, branchId)`): an `agent` or
+   `mcp` invoker's is the server's, with Task 4's first-write rule against `pin.rev`; any other
+   invoker's is the payload's optional `seenRev` (a person's `fin` sends its own, Task 8), and
+   an agent's payload value is ignored. No new field for agents, nothing a plugin can set.
+   (b) A required payload field: an agent could choose it.
+2. *What the plugin sees.* **Decided:** nothing new. `CommandRun.rev` stays the pinned rev; the
+   plugin does not learn or set `seenRev`.
+3. *The outcome.* **Decided:** a seen-rev refusal is the existing `outcome: "conflict"`
+   (`command-run.ts:207`) with the `CONFLICT`'s details passed through, so `fin plugin run`
+   prints the same refusal as an edit (Task 8).
+
+**Steps.**
+- [ ] 5.1 Test first, `plugins-commands-server.test.ts`: `agent_invoked_command_is_judged_from_
+  its_cursor` (another author changed the item the command edits after the agent's read:
+  `conflict`, `since.author`), `own_cursor_at_head_commits`, `person_payload_seen_rev_is_used`,
+  `agent_payload_seen_rev_is_ignored`, `dry_run_reports_the_conflict`. Run: fail.
+- [ ] 5.2 The port, the field, the tx's `seenRev`.
+- [ ] 5.3 Spec: plugins-first-class §3.2 "Design (2026-11-23, #303)"; arch §6.3 line 219 loses
+  "Not built" for the `seenRev` half (the upcast half is D45's).
+- [ ] 5.4 Verify: `pnpm --filter finisherd test plugins-commands`, `cargo test -p
+  fin-plugin-api` if touched, `pnpm --filter finisherd typecheck`, `pnpm gates`.
+- [ ] 5.5 Commit `feat(plugins): a command's write carries its invoker's seenRev (D41, #303)`.
+
+## Task 6: an approval never covers a remapped write (#350, arch D41)
+
+**Problem.** Since #304 the approval hash holds `branch`, `schemaVersion` and `ops`
+(`apps/finisherd/src/agent/approvals.ts:114`), not `baseRev`. The base is the client's: the
+card's ops sent again with an older `baseRev` are rebased from there by the store
+(`crates/fin-store/src/commit.rs:213-219`) and land elsewhere than the card showed
+(`rebase_modes.rs:147`: an overwrite at 5 s lands at 8 s). Sub-project 7 §7.3 (line 481) records
+it as residual.
+
+**Why Tasks 3 and 4 close it.** Only an `agent` session opens a card (`approvals.ts:4-12`), and
+every agent write is stamped (Task 4). The window starts at `min(seenRev, baseRev)`, so an old
+base is judged from that base whatever the cursor says, and a position another author moved is
+a refusal, never a remap (Task 2 point 2). The grant consumed for the refused call is given
+back (`chain/chain.ts:334-335`, `restoreGrant`). What still rebases is a write over the same
+author's own records: the order of its own writes, which it could have sent in that order.
+
+**Files.** `apps/finisherd/test/agent-grants.test.ts`, `agent-approvals.test.ts`;
+`apps/finisherd/src/agent/approvals.ts` (module docs, lines 17-21, only); a guard only if step
+6.2 finds a path that is not stamped.
+
+**Open design points.**
+1. *What an approval covers.* (a) **Recommended: the ops as the card showed them, committed
+   unmapped.** The card shows ops, not state (#304 decision 1); after this task the store
+   commits those ops at those positions or refuses. (b) A specific timeline effect: record the
+   card's base and refuse a grant once anything on the tracks the ops touch changed since the
+   card, even when the agent has read it. Owner question 4.
+2. *Recording the card's base.* **Decided (design review, 2026-11-23): not recorded** under
+   1(a): no rule would read it. Under 1(b) it becomes a column of `approvals`, outside the hash.
+3. *Residual, stated.* An agent that reads after another author's ripple and sends the same
+   absolute ops again reuses its grant; they land where the card said, on content that moved.
+   The person approved those ops; §7.3 says so.
+
+**Steps.**
+- [ ] 6.1 Test first, `agent-grants.test.ts` beside `grant_is_once_and_exact`:
+  `granted_ops_at_an_older_base_are_refused_not_remapped` (ask at base N; another author's
+  ripple at N+1; allow; retry sent with `baseRev: N`: `CONFLICT`, `MOVED_SINCE_SEEN`, nothing
+  committed), `the_refused_retry_keeps_its_grant` (the same ops re-sent after a `branch.seen`
+  commit with no new card), `own_ripple_between_still_commits`. Run: the first fails today (it
+  commits at 8 s).
+- [ ] 6.2 Audit, recorded in the commit message: every RPC a rule asks on that carries a tx or
+  a rev (`tx.commit`, `plugin.command.run`) is stamped for `agent`/`mcp`; history writes carry
+  no client base (planned at the head under the lock).
+- [ ] 6.3 Module docs of `approvals.ts`: the residual sentence becomes the rule.
+- [ ] 6.4 Spec: sub-project 7 §7.3 "Design (2026-11-23, #350)": closed by the seen-rev
+  contract; what an approval covers; the residual of point 3.
+- [ ] 6.5 Verify: `pnpm --filter finisherd test agent-grants agent-approvals`,
+  `pnpm --filter finisherd typecheck`, `pnpm gates`.
+- [ ] 6.6 Commit `fix(agent): an approved write is committed as shown or refused (D41, #350)`.
+
+- [ ] **Batch 2 review:** Codex review of Tasks 4–6, with the question "can any agent-reachable
+  write be remapped over another author's change, or commit unstamped?".
+
+---
+
+# Review batch 3: `fin`
+
+## Task 7: every read returns its rev and moves the cursor (#303, arch D41)
+
+**Problem.** Most reads print `rev` already (`crates/fin/src/commands/view.rs:117`, `:148`,
+`:287`; `inspect.rs:139-142`), some do not: `look` and `listen` read a snapshot and drop its rev
+(`look.rs:141`, `listen.rs:151`), and no read tells anyone it was shown. `fin log` pages by
+`--before` and `--limit` (`log.rs:25-41`).
+
+**Files.** `crates/fin/src/seen.rs` (new: `SEES`, `saw`, the file cursor),
+`crates/fin/src/config.rs` (a `seen` section beside `defaultBranch`; 410 lines),
+`crates/fin/src/commands/view.rs`, `inspect.rs`, `look.rs`, `listen.rs`, `style.rs`, `fonts.rs`,
+`eval.rs`, `log.rs`, `history.rs` (one call each at the snapshot or answer site); tests
+`crates/fin/tests/cli_seen.rs` (new), `crates/fin/src/commands/tests.rs` only through its fake
+backend. `backend.rs` is not edited: `saw` calls `Backend::project_call("branch.seen", …)`.
+
+**Open design points.**
+1. *What a read is.* **Decided (design review, 2026-11-23):** a command whose answer reports
+   the branch's project state at a rev: model entities (`view`, `status`, the `ls` commands of
+   `inspect.rs`, `style ls`, `fonts`), its records (`log`, the `history` listings), or media
+   rendered from it (`look`, `listen`, `eval`). Not a read: a write's answer, `--dry-run` and
+   `apply`'s plan (they return the rev they were planned at as `baseRev` and show the author's
+   own change), `context` (where the caller is, with the head's rev but no state), library and
+   job commands, `render` (an export, not shown).
+2. *How the list is kept.* (a) **Decided:** `seen::SEES: &[&str]`, command names, with a drift
+   test against the registry, as `agent_paths::PATH_ARGS` and `flag_guard::NO_IDEM_KEY` are.
+   (b) A `sees` field on `registry::Command`: every row literal changes while the registries
+   plan (`2026-11-23-arch-registries.md`) and D54 reshape the row; that plan may fold `SEES`
+   into the row later.
+3. *Where the cursor is kept.* **Decided:** `saw` calls `branch.seen` with the branch id, the
+   rev, the snapshot's generation and the file cursor as `from`. `kept: true` (agent, MCP):
+   nothing is written. `kept: false`: `fin-config.json` gets `seen[projectId][branchId] = rev`
+   (max). Offline (`Backend::dry_run_only`): nothing.
+4. *What the read shows.* **Decided:** the answer gains `since: {rev, others, more}` when
+   `others` is not empty (records of other authors since the last read: rev, author, txId,
+   entity ids); absent otherwise. Lines output prints one line per record.
+5. *A failed mark.* **Decided:** the read still succeeds without `since`; the cursor stays
+   older, which refuses more, never less. A server without the `tx.seenRev` feature is not
+   called.
+6. *Paged reads.* **Decided:** a page marks the rev it was read at; `since` covers what the
+   page did not show.
+
+**Steps.**
+- [ ] 7.1 Test first, `cli_seen.rs` (the online harness of `cli_edit_online.rs`):
+  `every_read_in_sees_answers_rev` (table-driven over `SEES`), `sees_matches_the_registry`
+  (every name exists, no `write` command is listed), `look_and_listen_answer_rev`,
+  `a_read_marks_the_cursor` (the fake server records `branch.seen`), `since_lists_another_
+  authors_record`, `dry_run_does_not_mark`, `person_cursor_is_written_to_fin_config`,
+  `agent_credential_writes_no_file`, `mark_failure_keeps_the_read`. Run: fail.
+- [ ] 7.2 `seen.rs`, the config section, the call sites; `media.look` and `media.listen`
+  already read the head in the handler (`apps/finisherd/src/media/look.ts:4`): return that rev
+  in their success types if they do not (check; a contract addition, additive).
+- [ ] 7.3 `fin schema` output schemas and the view goldens (`crates/fin/tests/view_golden/`)
+  re-blessed for `since` being absent by default; the guide topic on concurrency (find it with
+  `rg headMoved crates/fin/src`) gains the read-then-write rule.
+- [ ] 7.4 Spec: sub-project 7 §11.2 "Design (2026-11-23, #303)": what a read is, `SEES`,
+  `since`, where the cursor lives.
+- [ ] 7.5 Verify: `cargo test -p fin --test cli_seen`, `cargo test -p fin`, clippy, `pnpm gates`
+  (the exported registry and schemas).
+- [ ] 7.6 Commit `feat(fin): reads answer their rev and move the read cursor (D41, #303)`.
+
+## Task 8: writes send `seenRev`; the refusal says who changed what (#303, arch D41)
+
+**Problem.** `Builder::tx` (`crates/fin/src/commands/builder.rs:404-415`) sends `base_rev` only;
+`fin plugin run` (`commands/plugin_cmd.rs`) sends no rev; `CONFLICT`'s fix texts
+(`crates/fin-core/src/rebase/conflict.rs:108-131`) do not know the new reasons.
+
+**Files.** `crates/fin/src/seen.rs` (`for_write`), `commands/builder.rs` (three lines in
+`finish_with`), `commands/mod.rs` is at the cap: the global flag goes into
+`crates/fin/src/commands/seen_flag.rs` (new, flattened into `Globals` only if `mod.rs` loses as
+many lines; else read from the environment variable `FIN_SEEN_REV`); `commands/plugin_cmd.rs`
+(one payload key, through a helper in `seen.rs`); `commands/fixes.rs`, `refusal.rs`;
+`crates/fin-core/src/rebase/conflict.rs` (`fix_for` arms, `reasons` constants);
+`crates/fin/src/output_codes.rs` (no new code: `CONFLICT` is listed at `:301`); tests
+`crates/fin/tests/cli_seen.rs`, `crates/fin/tests/plugin_command.rs`.
+
+**Open design points.**
+1. *Who sends it.* **Decided (design review, 2026-11-23):** under a kept principal `fin` sends
+   none (the server stamps); otherwise `fin` sends its file cursor when it has one. No cursor,
+   no `seenRev`: a script that never reads is rebased as today.
+2. *A person's `fin`.* (a) **Recommended: checked like an agent**, through the file cursor: a
+   person's script then cannot write over an agent's change it never read. (b) Agents only.
+   Owner question 3.
+3. *An explicit rev.* **Decided:** `--seen-rev <rev>` (or the variable, per the file-cap note)
+   overrides the file cursor for one command, for stateless scripts. Ignored under a kept
+   principal.
+4. *The refusal.* **Decided:** `fix_for(CHANGED_SINCE_SEEN | MOVED_SINCE_SEEN)`: "`<author>`
+   changed it since you last read (details.since); read the branch (fin view) and send the
+   edit again"; `SEEN_TOO_OLD`: "read the branch again (fin view)". Lines output prints the
+   author, the rev and each change. No automatic retry: the author has to look.
+5. *`fin apply` and `fin batch`.* **Decided:** one `seenRev` for the whole tx, as for any
+   write; `expect.rev` keeps its own meaning (`headMoved`).
+
+**Steps.**
+- [ ] 8.1 Test first, `cli_seen.rs`: `person_write_sends_the_file_cursor`,
+  `agent_write_sends_none`, `seen_rev_flag_overrides`, `refusal_names_author_and_change`
+  (exit 4, JSON and lines), `after_a_read_the_retry_commits`, `apply_sends_one_seen_rev`;
+  `plugin_command.rs`: `person_plugin_run_sends_seen_rev`. Run: fail.
+- [ ] 8.2 Implement; `fin-core`'s `reasons` gains the three constants if Task 2 kept them
+  private.
+- [ ] 8.3 The guide topic and `fin schema` error examples.
+- [ ] 8.4 Verify: `cargo test -p fin`, `cargo test -p fin-core`, clippy, `pnpm gates`.
+- [ ] 8.5 Commit `feat(fin): writes carry seenRev; a refusal names the author and the change
+  (D41, #303)`.
+
+- [ ] **Batch 3 review:** Codex review of Tasks 7–8; then a live check with two co-writer
+  sessions on one branch (the 7H harness if landed, else by hand): an unseen change refuses,
+  a read shows `since`, the retry commits.
+
+---
+
+# Review batch 4: the client context and the specs
+
+## Task 9: `ClientContext` gains `branch?` and `rev?` (#319, arch D50)
+
+**Decided here, not handed to the D50 plan:** the two fields are defined by this contract
+(owner decision 2026-11-20: "together with arch D41's seen-rev reads"). The app sending them is
+`2026-11-23-arch-client.md`'s.
+
+**Problem.** `ClientContext` (`packages/contracts/src/client-context.ts:25-30`) holds ids with no
+word on where they were read; the block the agent gets
+(`apps/finisherd/src/agent/client-context.ts`) cannot say the selection is older than the head.
+
+**Files.** `packages/contracts/src/client-context.ts`, `client-context.test.ts`;
+`apps/finisherd/src/agent/client-context.ts`, `apps/finisherd/test/agent-client-context.test.ts`.
+
+**Open design points.**
+1. *Shape.* **Decided (design review, 2026-11-23):** `branch?: ClientId` (a branch id) and
+   `rev?: number` (a non-negative integer), both optional, valid alone.
+2. *Meaning.* **Decided:** where the client read the ids. The rendered block states them, and
+   "the branch has moved since (head N)" when `rev` is below the head of that branch. They
+   never move the session's cursor (the agent has read nothing), and a `branch` outside the
+   session's reach is rendered as given, not resolved (ids in the block are unchecked already).
+
+**Steps.**
+- [ ] 9.1 Test first: contract accepts both, refuses a negative or fractional `rev` and an
+  over-long `branch`; the block names them and the moved head; the cursor table is untouched
+  after a prompt with a context. Run: fail.
+- [ ] 9.2 Implement; update the file's header comment.
+- [ ] 9.3 Spec: control-plane §9 (line 1445) "Design (2026-11-23, #319)".
+- [ ] 9.4 Verify: `pnpm --filter @finisher/contracts test client-context`,
+  `pnpm --filter finisherd test agent-client-context`, `pnpm --filter finisherd typecheck`,
+  `pnpm gates`.
+- [ ] 9.5 Commit `feat(contracts): ClientContext says where its ids were read (D50, #319)`.
+
+## Task 10: specs and issues (#303, #350)
+
+- [ ] 10.1 Arch §2 row D15's and D41's "not built" notes, §6.3 (line 211), §6.5 (line 241), §9
+  (line 430): "Design (2026-11-23, #303): built", each with one sentence and the pointer to
+  sub-project 4 §4.3.
+- [ ] 10.2 Sub-project 7 §19 table row "arch D41" (line 1197): built, with the task commits.
+- [ ] 10.3 The corrections of "Spec corrections" below.
+- [ ] 10.4 Close #303 and #350 citing the merge commits; file what Batch reviews left open.
+- [ ] 10.5 Verify: `pnpm gates`; commit `docs(specs): D41 as built (#303, #350)`.
+
+- [ ] **Batch 4 review:** Codex review of Task 9 and of the spec text against the code.
+
+---
+
+## File ownership
+
+| Task | Creates | Edits |
+|---|---|---|
+| 1 | `crates/fin-core/tests/tx_fields.rs` | `crates/fin-core/src/tx.rs`, `rebase/engine.rs`, `history/*.rs` (literals), every `Tx` literal in `crates/`, generated schema and types |
+| 2 | `crates/fin-core/src/rebase/seen.rs`, `crates/fin-core/tests/seen_rev.rs` | `crates/fin-core/src/rebase/mod.rs` |
+| 3 | `crates/fin-store/src/branch/seen.rs`, `crates/fin-store/tests/seen_rev.rs` | `crates/fin-store/src/commit.rs`, `branch/mod.rs` (the `mod`) |
+| 4 | `apps/finisherd/src/agent/read-cursors.ts`, `chain/seen.ts`, `control/migrations/agent/0014.ts`, `packages/contracts/src/branch-seen.ts`, two test files | `chain/chain.ts`, `handlers.ts`, `branch-reads.ts`, `control/migrations/agent/index.ts`, `packages/contracts/src/rpc.ts`, `scopes.ts`, `index.test.ts` |
+| 5 | — | `plugins/host/command-run.ts`, `command-rpc.ts`, `packages/contracts/src/plugin-commands.ts`, `plugins-commands-server.test.ts` |
+| 6 | — | `agent/approvals.ts` (docs), `agent-grants.test.ts`, `agent-approvals.test.ts` |
+| 7 | `crates/fin/src/seen.rs`, `crates/fin/tests/cli_seen.rs` | `crates/fin/src/config.rs`, the read commands listed, `main.rs` (the `mod`) |
+| 8 | `crates/fin/src/commands/seen_flag.rs` | `crates/fin/src/seen.rs`, `commands/builder.rs`, `plugin_cmd.rs`, `fixes.rs`, `refusal.rs`, `crates/fin-core/src/rebase/conflict.rs`, `cli_seen.rs`, `plugin_command.rs` |
+| 9 | — | the four `client-context` files |
+| 10 | — | the specs |
+
+## Dependencies
+
+- **Task 1 waits for** `arch-d40-schema9` Task 8 (the step to 9) under owner question 1(a).
+  Tasks 2 and 3 can be written against a local `seen_rev` field on the same stack, but land
+  after Task 1.
+- **Task 2 can start now** against the integration branch if it takes `seen_rev` as an
+  argument rather than a field until Task 1 lands (the interface above reads only `tx.ops` and
+  `tx.author`).
+- **Tasks 4 and 5 wait for** 7G's `sp7g-f21-plan-reach` (it edits `handlers.ts`,
+  `command-rpc.ts`, `command-run.ts`) and for `arch-186-plugin-command-identity`'s follow-ups
+  if any reopen `command-run.ts`.
+- **Tasks 7 and 8 wait for** 7G's open `fin` branches (`sp7g-b4-apply`) and for Task 4 (the
+  RPC). D54's output schemas (`2026-11-23-arch-errors-and-commands.md`) are not a prerequisite:
+  whichever lands second adds `since` and `rev` to the declared schemas.
+- **Task 9 can start now.**
+- 6F/#148, U2 stages 2–3 and D42's #307 are not prerequisites. #307 (per-author rollback)
+  reads `seenRev` nowhere.
+
+## Collisions
+
+- **`Tx` literals (Task 1)** touch 95 files across `fin-core`, `fin-store`, `fin-workers`,
+  `fin-eval`, `fin-node`, `fin-wasm`, `fin-probe` tests. Every running stream that adds a
+  `Tx { .. }` literal breaks at its next merge with a one-line fix (`seen_rev: None`). Land
+  Task 1 in one commit, announce it in the handoff, and merge it right after `arch-d40-schema9`
+  (which re-blesses the same fixtures). Streams most exposed: 7H (`sp7h-*`, eval replays), L3
+  media (`sp6b2-*`, `svg-fonts`, `audio-master`: `fin-workers` tests), S1 store and sync
+  (`crates/fin-store/tests/`), MD1.
+- **`arch-d40-schema9`**: `crates/fin-core/src/upgrade/`, `strict.rs`, fixtures. Task 1 edits
+  `strict.rs` only if its test fails; sequence after it.
+- **7G** (`sp7g-f21-plan-reach`, `sp7g-b4-apply`): `apps/finisherd/src/handlers.ts`,
+  `plugins/host/command-run.ts`, `command-rpc.ts`; `crates/fin/src/commands/apply.rs`,
+  `builder.rs`. Tasks 4, 5, 7, 8 after them.
+- **P4 plugins** (`plug-451-artifact-schema`, `arch-313-artifact-kinds`): `crates/fin-plugin-api`
+  (features, manifest). Task 5 touches it only for the generated request type; no shared file
+  today.
+- **AG1 agent safety** (branch unknown): likely `chain/chain.ts`, `agent/approvals.ts`,
+  `agent/rpc.ts`. Task 4 adds one call in `chain.ts`, Task 6 edits docs in `approvals.ts`:
+  rebase onto AG1 if it lands first.
+- **S1 store and sync** (branch unknown): likely `crates/fin-store/src/commit.rs`, `write.rs`,
+  `branch/lineage.rs`. Task 3 adds one call in `commit.rs::plan`; coordinate order by handoff.
+- **Agent migration number**: 0014 is free today; D42's #307, AG1 or 7E-2 may take it first.
+- **Parallel plans** (named as their brief named them; some are on disk under other names at
+  the time of writing, such as `2026-11-23-arch-errors.md` and `-arch-client-gates.md`: fix
+  the references when they settle). `-arch-errors-and-commands.md` (D51, D54): owns the catalogue and the
+  command registry row; this plan supplies `CONFLICT`'s new reasons (`CHANGED_SINCE_SEEN`,
+  `MOVED_SINCE_SEEN`, `SEEN_TOO_OLD`), `details.seen: SeenWindow`, `Conflict.details.since:
+  Since`, and `BASE_REV_AHEAD {field: "seenRev"}`; both touch `crates/fin/src/output_codes.rs`
+  and `registry.rs` (this plan reads them only). `-arch-registries.md` (XCUT-8): the RPC list,
+  scope rows and handler table Task 4 adds one row to; if it lands first, `branch.seen` is
+  registered in its per-feature module. `-arch-client.md` (D49, D50): pending ops must define
+  what the WASM core sends as `seenRev` and how it rebases on this refusal; it sends the
+  `ClientContext` fields of Task 9. `-arch-subject.md` (D53, D44): the cursor is keyed by the
+  stamped author; if a `subject` changes what an author string is, the key follows
+  `stampedAuthor`, and a person's undo of an agent's work is another author's record to that
+  agent (judged). `-arch-cell-seams.md`, `-arch-vocabularies.md`: no shared file.
+- W1, M1, P3b: no shared file found (`git diff --name-only` against the integration branch).
+
+## Spec corrections
+
+1. Sub-project 7 §11.2 (line 923): "7G builds this side … Design: where `fin` keeps a
+   session's `seenRev` between processes, and the conflict's details, in the 7G plan." The 7G
+   plan (`2026-11-17-sub-project-7g-workspace-and-full-fin.md`) has no such task. Proposed:
+   "Built by the arch D41 plan (`2026-11-23-arch-seen-rev.md`, Tasks 7–8); the cursor of an
+   agent session is kept by the server (§5.5)."
+2. Plugins-first-class §3.2 (line 196): "Design: how `seenRev` reaches `plugin.command.run`, in
+   the 7G plan." Proposed: "… in the arch D41 plan (Task 5): the host reads the invoker's
+   cursor; no payload field for agents."
+3. Sub-project 7 §5.5 (line 367): "a write carries only `baseRev` … (`crates/fin/src/backend.rs`)".
+   The base is set in `crates/fin/src/commands/builder.rs` (`Builder::tx`); `backend.rs` only
+   sends the tx. Proposed: cite both.
+4. Arch §2 row D41 and sub-project 4 §4.3: "the rev its author last read" does not say per
+   what. Proposed addition: "per branch".
+5. Sub-project 7 §11.2 lists `fin context` among the reads that return a rev. Under Task 7
+   point 1 it answers the head's rev but is not a read that moves the cursor. Proposed: "every
+   read returns its rev; the reads that show project state move the cursor".
+
+## Owner questions
+
+1. **Which schema step carries `seenRev`?**
+   1. Ride schema 9: land Task 1 right after the 8 → 9 step, before any build at 9 is released.
+   2. Its own additive step 9 → 10.
+   3. Land at 8 now, as `via` did.
+   *Recommend 1:* no step of its own and no reader that has to ignore it; under 2 a reader at 9
+   turns the branch partial and read-only for a field apply never reads.
+2. **How strict is the entity rule?**
+   1. Entity level: refused when another author changed the entity ours changes, in any way.
+   2. The rebase's rules over the longer window: only the same edge or parameter, or a removal.
+   *Recommend 1:* it is D41's "anything in its footprint changed"; the cost of a false refusal
+   is one read, the cost of a miss is a silent overwrite.
+3. **Is a person's `fin` checked too?**
+   1. Yes, through a cursor in `fin-config.json` and `--seen-rev`.
+   2. No, agents and MCP clients only.
+   *Recommend 1:* a script overwriting an agent's unseen change is the same loss; a script that
+   never reads has no cursor and is unaffected.
+4. **What does an approval cover?**
+   1. The ops as the card showed them, committed unmapped or refused; no base on the card.
+   2. A timeline effect: record the card's base and void the grant once anything on the touched
+      tracks changed since, even after the agent read it.
+   *Recommend 1:* the card shows ops, not state (#304); 2 brings back the re-asking under
+   co-writers that #304 removed.
+
+## Not verified while planning
+
+- Whether `media.look` and `media.listen` already return the rev they read (Task 7.2 checks).
+- Whether an MCP credential's `fin` reads `fin-config.json` today (`agent_session::session_id`
+  is `None` for it); under Task 4 point 2 the server keeps its cursor either way.
+- That no build at schema 8 or 9 has been released (owner question 1 depends on it).
+- The contents of the plans drafted in parallel (named above by file only) and the branch
+  names of AG1, MD1 and S1.
+- `crates/fin-node`'s error pass-through of new `details` keys (Task 3 checks).
