@@ -150,7 +150,14 @@ fn job_done_media_render_has_encoder() {
     );
     // The first source decoded, every frame of the range, the template's frame.
     assert_eq!(media["codec"], "av1", "{done}");
-    assert_eq!(media["backend"], "dav1d", "{done}");
+    // The worker's first AV1 decoder: dav1d, or Media Foundation's own on Windows when it
+    // decodes AV1 (#492).
+    let decoders: &[&str] = if cfg!(windows) {
+        &["mf-ms", "dav1d"]
+    } else {
+        &["dav1d"]
+    };
+    assert!(decoders.iter().any(|d| media["backend"] == *d), "{done}");
     assert_eq!(media["frames"], report["frames"], "{done}");
     assert_eq!(media["frames"], 15, "{done}");
     assert_eq!(media["resolution"], "sd", "{done}");

@@ -7,7 +7,9 @@
 //! `decode_pack_kind_dir` (#460: `f_aces/` is `fAces`); a name at the root or at the `@` levels
 //! that is not a kind's (or its plugin id's) is left alone, a `<kind>` name that does not
 //! decode too (an interim build's un-encoded `fAces/` among them). Never fails the open over a
-//! leftover.
+//! leftover. An adopted artifact's content is not validated: neither a built-in's fin-core type
+//! nor a pack kind's `artifactSchema` (#451; fin-node reads no manifest, and the artifact passed
+//! both at its commit), only its size, BLAKE3 and recipe.
 
 // The cache's own files under server data, never a library path.
 #![allow(clippy::disallowed_methods)]
