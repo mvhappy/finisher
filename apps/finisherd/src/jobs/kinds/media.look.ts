@@ -85,7 +85,7 @@ export interface MediaKindDeps {
   /** The GPU shader cache media workers read (spec 6 §26.7 answer 8); absent: none, and no `media.shaderCache`. */
   readonly shaderCache?: ShaderCache;
   /** `media.svgCheck`'s verdicts (6D Decision 13); absent: no `media.svgCheck`, and a look draws no SVG. */
-  readonly svgChecks?: Pick<SvgChecks, "staged" | "passing" | "ensure">;
+  readonly svgChecks?: Pick<SvgChecks, "staged" | "font" | "lookPass" | "ensure">;
   /** Tests shorten `media.svgCheck`'s limits. */
   readonly svgCheckLimits?: Pick<SvgCheckKindDeps, "timeoutS" | "memory">;
   /** `media.templateCheck`'s verdicts (6D Decisions 17, 27 and 29); absent: no `media.templateCheck`, and a look loads no template. */
@@ -263,7 +263,8 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
           join(deps.serverData, "fonts"),
           JSON.stringify(request),
         );
-        // The SVGs a look may draw: those with a passing `media.svgCheck` (6D Decision 13).
+        // The SVGs a look may draw: those with a passing `media.svgCheck` (6D Decision 13), each
+        // with the pass for the faces its project pins when one is kept (#275).
         yield* Effect.tryPromise({ try: () => writeLookSvgChecks(join(dirs.job, "in"), deps.svgChecks), catch: toFinError });
         // The templates it may load: those with a passing `media.templateCheck` of their bytes.
         yield* Effect.tryPromise({ try: () => writeLookTemplateChecks(join(dirs.job, "in"), deps.templateChecks), catch: toFinError });
@@ -366,7 +367,7 @@ export function registerMediaKinds(registry: KindRegistry, deps: MediaKindDeps):
   registry.registerKind(mediaCapabilitiesKind());
   registry.registerKind(mediaEncoderQualityKind());
   if (deps.shaderCache !== undefined) registry.registerKind(mediaShaderCacheKind(deps.shaderCache, deps.jobsRoot ?? join(deps.serverData, "jobs")));
-  if (deps.svgChecks !== undefined) registry.registerKind(mediaSvgCheckKind({ staged: deps.svgChecks.staged, ...deps.svgCheckLimits }));
+  if (deps.svgChecks !== undefined) registry.registerKind(mediaSvgCheckKind({ staged: deps.svgChecks.staged, font: deps.svgChecks.font, ...deps.svgCheckLimits }));
   if (deps.templateChecks !== undefined) registry.registerKind(mediaTemplateCheckKind({ staged: deps.templateChecks.staged, ...deps.templateCheckLimits }));
   const { onBranch } = deps.projects;
   const report = deps.proxy === undefined ? {} : { report: deps.proxy.report };

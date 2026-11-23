@@ -7,7 +7,9 @@
 //!   functions over a bump arena and imports nothing.
 //!
 //! Logic lives in [`core`], plain Rust tested natively; `bindings` and `worklet` are thin. It
-//! replays and evaluates, and never commits (the preview is read-only).
+//! replays the server's committed history and evaluates it, and holds the client's own edits as
+//! pending transactions over it until their records return (`core::pending`, #321, arch D50);
+//! it never commits: the server does.
 
 pub mod core;
 

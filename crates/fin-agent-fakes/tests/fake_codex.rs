@@ -308,7 +308,10 @@ fn fake_lists_planted_skills_and_hooks() {
             (
                 "x".to_string(),
                 "repo".to_string(),
-                work.join(".agents/skills/x/SKILL.md")
+                work.join(".agents")
+                    .join("skills")
+                    .join("x")
+                    .join("SKILL.md")
                     .to_str()
                     .unwrap()
                     .to_string()
@@ -316,7 +319,11 @@ fn fake_lists_planted_skills_and_hooks() {
             (
                 "y".to_string(),
                 "user".to_string(),
-                dir.path("home/.agents/skills/y/SKILL.md")
+                dir.path("home")
+                    .join(".agents")
+                    .join("skills")
+                    .join("y")
+                    .join("SKILL.md")
                     .to_str()
                     .unwrap()
                     .to_string()
@@ -325,7 +332,9 @@ fn fake_lists_planted_skills_and_hooks() {
                 "z".to_string(),
                 "user".to_string(),
                 dir.home()
-                    .join("skills/z/SKILL.md")
+                    .join("skills")
+                    .join("z")
+                    .join("SKILL.md")
                     .to_str()
                     .unwrap()
                     .to_string()

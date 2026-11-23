@@ -8,6 +8,7 @@
 //! 3. it is re-run on the evolving head with full policy. Any failure is a [`Conflict`].
 //!
 //! [`rebase_tx`] is the stale-commit entry: the frame is the tx applied at its base.
+//! [`seen_conflicts`] judges a write with `seenRev` over what its author had not read (`seen`).
 
 pub mod anchors;
 pub mod conflict;
@@ -17,6 +18,9 @@ pub mod map;
 pub mod placement;
 pub mod places;
 mod rerun;
+pub mod seen;
+mod seen_end;
+mod seen_pos;
 mod steps;
 
 pub use conflict::{Conflict, Conflicts, reasons};
@@ -27,5 +31,6 @@ pub use footprint::{
     Footprint, Touch, committed_footprints, committed_ops, entity_conflict, footprint, split_diff,
 };
 pub use map::{Assoc, MapResult, Mapping, Recover, StepMap, Unmapped};
+pub use seen::{SeenWindow, Since, Window, remap_conflict, seen_conflicts};
 pub(crate) use steps::Mirrored;
 pub use steps::{Prepared, Step, StepCache, StepUnit, steps_from, steps_with_units};

@@ -157,6 +157,66 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     }
   });
 
+  test("pending_json_contract", () => {
+    // #321 (arch D50): the JSON the pending-transaction calls take and give, under wasm.
+    const { golden, project, schemaVersion } = sessionGolden();
+    const s = wasm.Session.fromSnapshot(project, 7, JSON.stringify({ incarnation: "i", n: 2 }));
+    const marker = (at) => ({ op: "marker.add", id: "$m", timeline: golden.timeline, at, label: "x" });
+    const proposal = (txId, ops) => JSON.stringify({ txId, author: "test", branch: "main", schemaVersion, ops });
+    try {
+      for (const m of ["propose", "withdraw", "pending", "pendingBindings", "sendForm", "markSent", "takeEvents", "speculativeHash"]) {
+        assert.equal(typeof wasm.Session.prototype[m], "function", `Session.prototype.${m}`);
+      }
+      const committed = s.stateHash();
+      const out = JSON.parse(s.propose(proposal("p1", [marker("1")])));
+      assert.deepEqual(Object.keys(out).sort(), ["bindings", "txId"]);
+      assert.equal(out.txId, "p1");
+      const id = out.bindings.$m;
+      assert.equal(typeof id, "string");
+      assert.deepEqual(JSON.parse(s.pendingBindings("p1")), { $m: id });
+      assert.equal(s.pendingBindings("nope"), undefined);
+      const rows = JSON.parse(s.pending());
+      assert.equal(rows.length, 1);
+      assert.deepEqual({ ...rows[0], argsHash: undefined }, { txId: "p1", state: "queued", argsHash: undefined, proposedRev: 7 });
+      assert.match(rows[0].argsHash, /^blake3:[0-9a-f]{64}$/);
+      assert.equal(s.stateHash(), committed, "the state hash stays the committed one");
+      assert.notEqual(s.speculativeHash(), committed);
+      // A bare speculative id is refused with a structured error pointing at {pending, placeholder}.
+      const bad = thrown(() => s.propose(proposal("p2", [{ op: "marker.set", marker: id, path: "label", value: "y" }])));
+      assert.equal(bad.code, "INVALID_REQUEST");
+      assert.equal(typeof bad.message, "string");
+      assert.deepEqual(bad.details, { id, pending: "p1", placeholder: "$m" });
+      assert.match(bad.fix, /"pending": "p1", "placeholder": "\$m"/);
+      assert.equal(JSON.parse(s.pending()).length, 1, "nothing queued");
+      // The send form, and markSent returning those bytes.
+      const form = s.sendForm("p1");
+      const parsed = JSON.parse(form);
+      assert.equal(parsed.tx.txId, "p1");
+      assert.equal(parsed.tx.baseRev, 7);
+      assert.equal(parsed.tx.argsHash, rows[0].argsHash);
+      assert.deepEqual(parsed.tx.ops, [marker("1")], "placeholders are kept for the server to bind");
+      assert.deepEqual(parsed.generation, { incarnation: "i", n: 2 });
+      assert.equal(s.markSent("p1"), form);
+      assert.equal(s.sendForm("p1"), form);
+      assert.equal(JSON.parse(s.pending())[0].state, "sent");
+      assert.equal(thrown(() => s.markSent("p1")).code, "INVALID_REQUEST");
+      assert.deepEqual(JSON.parse(s.takeEvents()), []);
+      // Its own record resolves it.
+      // Replay checks the bindings against the ids the record allocates: the same id here.
+      const real = id;
+      const item = JSON.stringify({ rev: 8, tx: parsed.tx, diff: { changes: [], shifts: [] }, bindings: { $m: real } });
+      assert.equal(s.apply(item), 8);
+      assert.deepEqual(JSON.parse(s.takeEvents()), [{ type: "resolved", txId: "p1", rev: 8, bindings: { $m: real } }]);
+      assert.deepEqual(JSON.parse(s.takeEvents()), [], "drained once");
+      assert.deepEqual(JSON.parse(s.pending()), []);
+      assert.equal(s.speculativeHash(), s.stateHash());
+      assert.equal(thrown(() => s.propose(proposal("p1", [marker("1")]))).code, "IDEM_KEY_REUSED");
+      assert.equal(thrown(() => s.withdraw("p1")).code, "NOT_FOUND");
+    } finally {
+      s.free();
+    }
+  });
+
   test("revisions_stay_safe_integers", () => {
     const { project, schemaVersion } = sessionGolden();
     const MAX = Number.MAX_SAFE_INTEGER;

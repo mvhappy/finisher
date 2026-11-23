@@ -10,6 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Approval, CredentialFile, Node, Run, Session, WatchItem } from "@finisher/contracts";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { sandboxStatus } from "@finisher/fin-node";
+import { agentEnforced, sandboxEnv, unconfinedHost } from "./support/sandbox-env.ts";
 import type { FakeScript } from "../src/agent/fake.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
 import { addAsset, commit, confirmed, type Exit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
@@ -73,7 +75,20 @@ const start = (c: NdjsonClient, projectId: string, more: Record<string, unknown>
   c.call("agent.session.start", { projectId, harness: "fake", ...more });
 
 describe("agent session RPCs", () => {
+  test("with the agent row forced, a start answers no warning (twin, #425)", async ({ skip }) => {
+    sandboxEnv({ ready: "agent" });
+    agentEnforced(sandboxStatus(), "agent.session.start twin", skip);
+    await server.start();
+    const local = await server.local();
+    const projectId = await project(local);
+    const started = ok<{ session: Session; warnings?: { code: string }[] }>(await start(local, projectId, { prompt: "say hello" }));
+    expect(started.warnings ?? []).toEqual([]);
+    await until(local, started.session.id, "idle");
+  });
+
   test("start, prompt, steer, interrupt, resume, end, list, get, watch and delete", async () => {
+    // Pinned to an unconfined host: it reads the unsandboxed warning (its twin is above).
+    unconfinedHost();
     await server.start();
     const local = await server.local();
     const projectId = await project(local);

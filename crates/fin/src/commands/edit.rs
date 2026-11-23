@@ -110,3 +110,7 @@ impl Edit {
         }
     }
 }
+
+/// The declared outputs (arch D54, #325).
+#[path = "edit_out.rs"]
+pub mod out;

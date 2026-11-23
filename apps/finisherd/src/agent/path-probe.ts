@@ -21,7 +21,10 @@
 //   **Interim** (until the path worker, #288, replaces these probes): the queue is one FIFO per
 //   file system, so a small request behind a big healthy batch can spend its wait in the queue
 //   and fail closed. A mount that dies between the probe and the walk is the race that remains.
+// - **Exit**: a running probe is reported to the exit guard (`exit-guard.ts`): Node joins libuv's
+//   pool threads at exit and it may be blocked, so finisherd then exits by `SIGKILL` rather than hang.
 import type { PathEnv } from "./cli-kernel.ts";
+import { stuckSource } from "./exit-guard.ts";
 
 /** How long a decision waits for a request path's probe, from when it started. */
 export const PROBE_WAIT_MS = 100;
@@ -109,6 +112,10 @@ function settle(pool: Pool, p: Probe, ok: boolean): void {
   p.settle(ok);
 }
 
+/** Every probe running now, on every file system: the exit guard asks how many (`exit-guard.ts`). */
+const running = new Set<Probe>();
+const runningNow = (): number => running.size;
+
 /** Starts waiting probes while a slot is free (module docs); one past its deadline answers false unstarted. */
 function pump(pool: Pool, env: PathEnv): void {
   while (pool.running < PROBE_STUCK_MAX && pool.queue.length > 0) {
@@ -119,12 +126,16 @@ function pump(pool: Pool, env: PathEnv): void {
     }
     p.started = true;
     pool.running++;
+    // Running, it holds a pool thread that may never join at exit (`exit-guard.ts`).
+    running.add(p);
+    if (running.size === 1) stuckSource(runningNow);
     void kernelPathAsync(p.path, env)
       .then(
         () => undefined,
         () => undefined,
       )
       .then(() => {
+        running.delete(p);
         pool.running--;
         settle(pool, p, true);
         pump(pool, env);
