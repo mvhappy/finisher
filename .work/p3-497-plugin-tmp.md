@@ -1,16 +1,18 @@
 # p3-497-plugin-tmp
 
 ## Goal
-#497: a retired plugin key's temp that Windows still holds is retried, then left for the next sweep, never throwing.
+#497: a retired plugin key's temp that Windows still holds is left for the next sweep, never throwing.
 
 ## Status
-- keys.ts removeKeyTmp (rmSync with maxRetries) used by both drain paths; the start sweep retries too.
+- keys.ts: the start sweep retries; removeKeyTmp is one attempt that records a leftover;
+  keyTmpReady refuses a key whose temp is still held (PLUGIN_RUNTIME_UNAVAILABLE tmpInUse).
+- Codex re-review 2: no blockers.
 
 ## Next step
-- Windows vitest; review; land; close #497.
+- Land; close #497.
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- None yet.
+- Windows: plugins-key-tmp and plugin host suites 70 passed, tsc clean.
