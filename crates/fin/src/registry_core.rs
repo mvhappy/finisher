@@ -16,6 +16,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<project::CreateArgs>("project.create"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "project.open",
@@ -26,6 +28,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<project::OpenArgs>("project.open"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "project.status",
@@ -36,6 +40,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: false,
         composable: false,
         schema: || schema_of::<project::NoArgs>("project.status"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "project.takeover",
@@ -46,6 +52,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<project::TakeoverArgs>("project.takeover"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "project.verify",
@@ -56,6 +64,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: false,
         composable: false,
         schema: || schema_of::<project::NoArgs>("project.verify"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "project.rebuild",
@@ -66,6 +76,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<project::NoArgs>("project.rebuild"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "project.compact",
@@ -76,6 +88,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<project::NoArgs>("project.compact"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "project.recover",
@@ -86,6 +100,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<project::RecoverArgs>("project.recover"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "project.acknowledge",
@@ -102,6 +118,8 @@ pub const CORE_COMMANDS: &[Command] = &[
                 "salvage",
             )
         },
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "status",
@@ -112,6 +130,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: false,
         composable: false,
         schema: || schema_of::<view::StatusArgs>("status"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "look",
@@ -122,6 +142,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: false,
         composable: false,
         schema: || schema_of::<look::LookArgs>("look"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "listen",
@@ -132,6 +154,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: false,
         composable: false,
         schema: || schema_of::<listen::ListenArgs>("listen"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "render",
@@ -142,6 +166,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<render::RenderArgs>("render"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "view",
@@ -152,6 +178,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: false,
         composable: false,
         schema: || schema_of::<view::ViewArgs>("view"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "branch.new",
@@ -162,6 +190,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<branch::NewArgs>("branch.new"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "branch.ls",
@@ -172,6 +202,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: false,
         composable: false,
         schema: || schema_of::<branch::LsArgs>("branch.ls"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "branch.rename",
@@ -182,6 +214,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<branch::RenameArgs>("branch.rename"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "branch.archive",
@@ -192,6 +226,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<branch::ArchiveArgs>("branch.archive"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "branch.default",
@@ -202,6 +238,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<branch::DefaultArgs>("branch.default"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "checkpoint",
@@ -212,6 +250,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<history::CheckpointArgs>("checkpoint"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "undo",
@@ -222,6 +262,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<history::UndoArgs>("undo"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "redo",
@@ -232,6 +274,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<project::NoArgs>("redo"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "merge",
@@ -242,6 +286,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<history::MergeArgs>("merge"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "cherry-pick",
@@ -252,6 +298,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<history::CherryPickArgs>("cherry-pick"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "drop",
@@ -262,6 +310,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<drop::DropArgs>("drop"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "review.request",
@@ -272,6 +322,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<review::RequestArgs>("review.request"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "review.ls",
@@ -282,6 +334,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: false,
         composable: false,
         schema: || schema_of::<review::LsArgs>("review.ls"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "review.show",
@@ -292,6 +346,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: false,
         composable: false,
         schema: || schema_of::<review::IdArgs>("review.show"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "review.refresh",
@@ -302,6 +358,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<review::IdArgs>("review.refresh"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "review.comment",
@@ -312,6 +370,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<review::CommentArgs>("review.comment"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "review.decide",
@@ -322,6 +382,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<review::DecideArgs>("review.decide"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "review.merge",
@@ -332,6 +394,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<review::MergeArgs>("review.merge"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "review.close",
@@ -342,6 +406,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<review::CloseArgs>("review.close"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "revert",
@@ -352,6 +418,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<history::RevertArgs>("revert"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "try",
@@ -362,6 +430,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<try_cmd::NameArgs>("try"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "try.keep",
@@ -372,6 +442,8 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<try_cmd::NoArgs>("try.keep"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "try.drop",
@@ -382,5 +454,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<try_cmd::NoArgs>("try.drop"),
+        id: None,
+        aliases: &[],
     },
 ];

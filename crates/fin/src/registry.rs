@@ -1,9 +1,10 @@
-//! The one command registry: names, groups, usage lines, summaries and input schemas. The map,
-//! `fin help` and `fin schema` are all generated from it.
+//! The one command registry: ids, names, command aliases, groups, usage lines, summaries and
+//! input schemas. The map, `fin help` and `fin schema` are all generated from it.
 
 use schemars::JsonSchema;
 use serde_json::{Value, json};
 
+#[derive(Clone, Copy)]
 pub struct Command {
     /// Dotted name, e.g. "clip.insert" (also the `batch` cmd and op-style name).
     pub name: &'static str,
@@ -24,9 +25,20 @@ pub struct Command {
     pub composable: bool,
     /// JSON Schema of the command's input (the `args` object in `batch`).
     pub schema: fn() -> Value,
+    /// The stable id (arch D54): the command's first shipped name, frozen from the first
+    /// public release; `None` while it equals `name`. Before that release a rename is a plain
+    /// rename (name and id both change, no alias). The journal names a command by its id.
+    pub id: Option<&'static str>,
+    /// The command's old names, live or retired ([`crate::registry_alias`]); never in the map
+    /// or `fin help`. None may exist before the first public release (#541).
+    pub aliases: &'static [crate::registry_alias::Alias],
 }
 
 impl Command {
+    pub fn id(&self) -> &'static str {
+        self.id.unwrap_or(self.name)
+    }
+
     /// `fin clip insert --track <t> ...`
     pub fn usage(&self) -> String {
         let words = self.name.replace('.', " ");
@@ -89,6 +101,8 @@ pub const COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: batch_line,
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "help",
@@ -99,6 +113,8 @@ pub const COMMANDS: &[Command] = &[
         mutates: false,
         composable: false,
         schema: none,
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "whoami",
@@ -109,6 +125,8 @@ pub const COMMANDS: &[Command] = &[
         mutates: false,
         composable: false,
         schema: none,
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "schema",
@@ -119,6 +137,8 @@ pub const COMMANDS: &[Command] = &[
         mutates: false,
         composable: false,
         schema: none,
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "schema.param",
@@ -129,6 +149,8 @@ pub const COMMANDS: &[Command] = &[
         mutates: false,
         composable: false,
         schema: none,
+        id: None,
+        aliases: &[],
     },
 ];
 
@@ -136,6 +158,10 @@ pub const COMMANDS: &[Command] = &[
 /// commands, the 5C-2 job commands, the 5D library commands, the 7B approval commands, the 7G ones, then
 /// `batch`, `help` and `schema`.
 pub fn commands() -> impl Iterator<Item = &'static Command> {
+    rows().map(crate::registry_alias::fixture::with_aliases)
+}
+
+fn rows() -> impl Iterator<Item = &'static Command> {
     crate::registry_core::CORE_COMMANDS
         .iter()
         .chain(crate::registry_edit::EDIT_COMMANDS)

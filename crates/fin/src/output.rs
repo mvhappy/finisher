@@ -99,10 +99,26 @@ pub fn stream_line(line: &Value) {
     print(line);
 }
 
+static DEPRECATED: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
+
+/// The command ran through a live alias (arch D54): its success document carries `notice` as
+/// `deprecated`. Set before dispatch; a streamed answer carries none (no line changes shape).
+pub fn deprecated(notice: Value) {
+    *DEPRECATED.lock().unwrap_or_else(|e| e.into_inner()) = Some(notice);
+}
+
 /// Prints a success document and returns exit code 0.
 pub fn ok(doc: &Value) -> i32 {
     if !STREAMED.load(std::sync::atomic::Ordering::Relaxed) {
-        print(doc);
+        let notice = DEPRECATED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        match (notice, doc) {
+            (Some(n), Value::Object(map)) => {
+                let mut map = map.clone();
+                map.insert("deprecated".into(), n);
+                print(&Value::Object(map));
+            }
+            _ => print(doc),
+        }
     }
     OK
 }
