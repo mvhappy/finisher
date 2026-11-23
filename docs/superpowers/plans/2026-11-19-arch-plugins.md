@@ -487,3 +487,39 @@ Not in this stream: #313 (waits for 8C). #300 (host API feature ids) was deferre
 - Steps: 14.1 uses the codes of point 4; adds tests: over 16 problems truncated; a huge offending value absent from details; a description key missing from messages refused; a legacy manifest with the field `featureUndeclared`; the speech fixture still validates; a non-object still `rule: object`; updates fixtures `crates/fin-plugin-api/tests/artifact_kinds.rs`, `crates/fin-node/tests/analysis_cache.rs`, `apps/finisherd/test/analysis-api.test.ts`. 14.3 also updates plugins §3.4 (the id), §13 (new `rule`, `problems`), and the `commit.rs`/`adopt.rs` module docs.
 
 **Decided (code review, 2026-11-23): refuse, not replace.** A recommit whose cached copy (another BLAKE3) fails the schema passed is refused, `PLUGIN_OUTPUT_INVALID {reason: schema, rule: artifactSchema, cached: true, problems, truncated}`, with nothing changed and the new copy not kept. Replacing the entry deleted its files and row (with projects and pins) before the new copy was staged, so a staging failure lost them, and under WAL `synchronous=NORMAL` a power loss could leave the old row describing the new bytes, which the equal-digest shortcut would then answer. A schema change takes a new analyzer version, which re-keys (point 3), so a same-ref schema change is a plugin bug; the stale entry leaves by eviction or a purge. *Re-check (2026-11-23):* the equal-digest shortcut went too: a gc's row deletion may not be durable when a later commit's pair is, so after a power loss an old row can stand over new bytes; the cached file is always read and checked on a schema'd recommit (test `a_recommit_checks_the_cached_file_not_its_row`). The wider cache durability gaps found there are follow-up issues.
+
+---
+
+## Tasks 15 and 16: no absolute host path reaches a plugin (#439, arch D46)
+
+**Owner decision (2026-11-23, #439):** option (a) for both leaks, under the principle **"no absolute host path reaches a plugin, in protocol fields or model content"**. Leak 1 first: `HookProject.dir` becomes optional, sent to the command-hook layers and never to `plugin.hook` jobs. Leak 2: plugins get a redacted `project.snapshot` (relative paths kept, an absolute path replaced by its file name, media reached only by asset id), with a matching policy for `asset.add`/`asset.update` in plugin transactions. #312's named exception in the no-path schema test goes, and the principle is recorded in the plugins spec (D46).
+
+### Task 15: `HookProject.dir` never reaches a `plugin.hook` job (leak 1)
+
+**Branch.** `plug-439-hook-dir`.
+
+**Files.** `crates/fin-plugin-api/src/protocol/hook.rs` (`HookProject.dir: Option<String>`), `crates/fin-plugin-api/tests/handles.rs` (`EXCEPTIONS` emptied), `apps/finisherd/src/hooks/engine.ts` (`#chain` builds the request; command layers get `dir`), `apps/finisherd/src/plugins/host/hooks.ts` (`runJob` sends the request without `dir`), regenerated `@finisher/core-types`, the SDKs if they read `project.dir` (`crates/fin-plugin-sdk`, `packages/plugin-sdk`), `fin-plugin-test` fake host; tests `apps/finisherd/test/plugins-hooks.test.ts`, `hooks-engine.test.ts`, `hooks-context.test.ts`; specs: plugins §3.5/§24 (D46 principle), sub-project 7 hooks section (7F: command hooks keep `dir`).
+
+**Open design points** (recommendation first):
+
+1. **How the schema walk stays exception-free with an optional `dir`.** The walk checks plugin-facing types; an optional `dir` is still a property of `HookProject`. (a) *Recommended:* the plugin protocol's `HookRun.request` carries its own project type without `dir` (`HookRun.request: PluginHookRequest` whose `project: {id}`), while `HookRequest`/`HookProject` (with `dir`, now optional) stay the command-hook (7F) wire type, not walked as plugin-facing; the TS host maps one to the other in `runJob`. This is the owner's (a) in effect (one request built by the engine, `dir` left out for plugin jobs) with the type split needed for the gate. (b) Keep one `HookProject` with `dir: Option`, and make the walk check *instances* (the byte-level test that a `plugin.hook` job's stdin line holds no host path) instead of the schema for this field: the schema gate then has a property-level exception by another name. (c) Escalate: the owner chose (a) over (b) ("a separate `PluginHookRequest` type"), so if (a) here reads as (b), ask.
+2. **When `dir` is absent for a command hook.** *Recommended:* command layers always get it when the event has a project (today's behaviour, `dir ?? ""` becomes omitted when the folder is unknown); a plugin hook never.
+3. **Version.** *Recommended:* plugin protocol 1.0 minor-compatible change (a field a plugin may not rely on any more); `HOOK_PROTOCOL_VERSION` for command hooks unchanged. Record in first-class §3.14's changelog.
+
+**Steps.**
+- [ ] **15.1 Failing tests**: the schema walk with `EXCEPTIONS` empty; a `plugin.hook` job's request (params and the stdin line) has no `project.dir` while a command hook in the same chain receives it; SDK types decode a request without `dir`. Run: fail.
+- [ ] **15.2 Implement.** **15.3 Specs.** **15.4 Verify** (targeted): `cargo test -p fin-plugin-api -p fin-plugin-sdk -p fin-plugin-test`, plugin-sdk tests, finisherd hooks/plugins-hooks vitest, clippy, gates.
+
+### Task 16: plugins read a redacted project (leak 2)
+
+**Branch.** `plug-439-snapshot-paths`, after Task 15 lands.
+
+**Problem.** `project.snapshot` (`apps/finisherd/src/plugins/host/calls.ts`) pages the project's canonical JSON as is, so an asset's absolute `path` (media linked in place) reaches any plugin with `project:read`; `project.view` renders the same model. A plugin transaction may `asset.add`/`asset.update` with a path.
+
+**Open design points** (recommendation first):
+
+1. **What is redacted.** (a) *Recommended:* every `Asset.path` that is absolute (on the host's OS rules, both separators, drive letters and UNC) becomes its file name; relative paths (project-relative media) are kept; done on a copy of the model before paging, in one fin-core/fin-node function (`redact_for_plugin(model)`), so `project.view` renders the redacted model too. Any other absolute path in model content found by a test walk (fonts, captions sources, LUT files, templates) is redacted by the same rule.
+2. **Plugin `asset.add`/`asset.update`.** (a) *Recommended:* a plugin transaction may only add an asset by a project-relative path or by reference to an existing asset; an absolute path is `PLUGIN_TX_INVALID {reason: absolutePath}`; `asset.update` of `path` likewise; a redacted file name read back from a snapshot and written unchanged (a plugin round-tripping an asset) must not overwrite the real absolute path (a no-op for an unchanged redacted value, or the update refused). (b) Refuse every `path` change by plugins.
+3. **Snapshot identity.** The redacted snapshot is no longer the canonical JSON byte for byte: `rev` and the history generation stay the real ones; the snapshot's hash/digest (if a plugin can see one) is of the redacted bytes.
+
+**Steps.** Drafted after Task 15 with its design review.
