@@ -8,8 +8,10 @@
 //! - **Windows**: the adapter's user-mode driver version (DXGI's `CheckInterfaceSupport`, all
 //!   64 bits: `32.0.32015.7029`, by the binding's LUID) and the OS build with its update build
 //!   revision (`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion` `CurrentBuildNumber` and
-//!   `UBR`, #391), else, when the registry cannot be read, `mfplat.dll`'s file version (Media
-//!   Foundation's own, which a cumulative update that changes the inbox MFTs moves too).
+//!   `UBR`, #391), else, when the registry cannot be read, the system directory's `mfplat.dll`
+//!   file version (Media Foundation's own, which a cumulative update that changes the inbox MFTs
+//!   moves too). The calls are `mf/sys/os.rs`'s. An encoder bound to no adapter has no driver
+//!   to read (Media Foundation opens it on some default adapter, #392): `None`.
 //! - **macOS**: VideoToolbox ships with the OS: the OS build (`ProductBuildVersion`,
 //!   `fin_media::frames::gpu::os_build`) covers the driver.
 //! - **Linux**: the kernel's release and version (`/proc/sys/kernel`). VA-API encoders are not
@@ -21,9 +23,9 @@ use fin_media::jobs::env_id;
 
 use crate::AdapterBinding;
 
-/// The `envId` of an encoder bound to `adapter` (`None` for one bound to none) on this machine:
-/// [`env_id`] of its adapter's driver version and the OS build; `None` when either cannot be
-/// read.
+/// The `envId` of an encoder bound to `adapter` on this machine: [`env_id`] of its adapter's
+/// driver version (off Windows none: the OS build covers it) and the OS build; `None` when either
+/// cannot be read, and on Windows for an encoder bound to no adapter.
 pub fn quality_env(adapter: Option<AdapterBinding>) -> Option<String> {
     let driver = driver(adapter)?;
     Some(env_id(driver.as_deref(), &os_build()?))
@@ -33,10 +35,8 @@ pub fn quality_env(adapter: Option<AdapterBinding>) -> Option<String> {
 /// driver part), `None` when it cannot be read.
 #[cfg(windows)]
 fn driver(adapter: Option<AdapterBinding>) -> Option<Option<String>> {
-    let Some(a) = adapter else {
-        return Some(None);
-    };
-    win::umd_version(a.luid?).map(|v| Some(fin_media::jobs::umd_version(v)))
+    let v = crate::mf::sys::umd_version(adapter?.luid?)?;
+    Some(Some(fin_media::jobs::umd_version(v)))
 }
 
 #[cfg(not(windows))]
@@ -46,7 +46,7 @@ fn driver(_adapter: Option<AdapterBinding>) -> Option<Option<String>> {
 
 #[cfg(windows)]
 fn os_build() -> Option<String> {
-    win::os_build()
+    crate::mf::sys::os_build()
 }
 
 #[cfg(target_os = "macos")]
@@ -69,114 +69,28 @@ fn os_build() -> Option<String> {
     None
 }
 
-/// Windows' facts (`unsafe` FFI, each block with its `SAFETY:` comment).
-#[cfg(windows)]
-#[allow(unsafe_code)]
-mod win {
-    use windows::Win32::Graphics::Dxgi::IDXGIDevice;
-    use windows::Win32::Storage::FileSystem::{
-        GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
-    };
-    use windows::Win32::System::Registry::{
-        HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
-    };
-    use windows::core::{Interface, PCWSTR, w};
-
-    /// The full user-mode driver version of the adapter `luid` names.
-    pub(super) fn umd_version(luid: u64) -> Option<u64> {
-        let adapters = crate::mf::sys::adapters().ok()?;
-        let (a, _) = adapters.iter().find(|(_, i)| i.luid == luid)?;
-        // SAFETY: a live adapter; the IID is a constant. Fails for a driver without D3D10+.
-        let v = unsafe { a.CheckInterfaceSupport(&IDXGIDevice::IID) }.ok()?;
-        Some(v as u64)
-    }
-
-    const CURRENT_VERSION: PCWSTR = w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
-
-    /// The OS build and update revision (`22631.4317`), else Media Foundation's file version.
-    pub(super) fn os_build() -> Option<String> {
-        match (string(w!("CurrentBuildNumber")), dword(w!("UBR"))) {
-            (Some(build), Some(ubr)) => Some(format!("windows {build}.{ubr}")),
-            _ => mfplat_version().map(|v| format!("mfplat {v}")),
-        }
-    }
-
-    fn dword(name: PCWSTR) -> Option<u32> {
-        let mut value = 0u32;
-        let mut size = size_of::<u32>() as u32;
-        // SAFETY: a constant key and value name; `value` and `size` are live out-pointers, `size`
-        // the bytes `value` holds.
-        let r = unsafe {
-            RegGetValueW(
-                HKEY_LOCAL_MACHINE,
-                CURRENT_VERSION,
-                name,
-                RRF_RT_REG_DWORD,
-                None,
-                Some((&raw mut value).cast()),
-                Some(&raw mut size),
-            )
-        };
-        r.is_ok().then_some(value)
-    }
-
-    fn string(name: PCWSTR) -> Option<String> {
-        let mut buf = [0u16; 64];
-        let mut size = size_of_val(&buf) as u32;
-        // SAFETY: a constant key and value name; `buf` and `size` are live out-pointers, `size`
-        // the bytes `buf` holds (the call fails rather than overrun it, and ends the string with
-        // a NUL).
-        let r = unsafe {
-            RegGetValueW(
-                HKEY_LOCAL_MACHINE,
-                CURRENT_VERSION,
-                name,
-                RRF_RT_REG_SZ,
-                None,
-                Some(buf.as_mut_ptr().cast()),
-                Some(&raw mut size),
-            )
-        };
-        if r.is_err() {
-            return None;
-        }
-        let units = &buf[..(size as usize / 2).min(buf.len())];
-        let text = String::from_utf16(units).ok()?;
-        let text = text.trim_end_matches('\0').trim();
-        (!text.is_empty() && text.len() <= 32).then(|| text.to_string())
-    }
-
-    /// `mfplat.dll`'s file version (`10.0.22621.4317`), from its version resource.
-    fn mfplat_version() -> Option<String> {
-        let file = w!("mfplat.dll");
-        // SAFETY: a constant file name; no handle is asked for.
-        let len = unsafe { GetFileVersionInfoSizeW(file, None) };
-        if len == 0 {
-            return None;
-        }
-        let mut data = vec![0u8; len as usize];
-        // SAFETY: `data` is a live buffer of `len` bytes.
-        unsafe { GetFileVersionInfoW(file, None, len, data.as_mut_ptr().cast()) }.ok()?;
-        let mut info: *mut core::ffi::c_void = core::ptr::null_mut();
-        let mut size = 0u32;
-        // SAFETY: `data` holds the version resource just read; `info` and `size` are live
-        // out-pointers, and `info` points into `data` after the call.
-        let found =
-            unsafe { VerQueryValueW(data.as_ptr().cast(), w!("\\"), &raw mut info, &raw mut size) };
-        if !found.as_bool() || info.is_null() || (size as usize) < size_of::<VS_FIXEDFILEINFO>() {
-            return None;
-        }
-        // SAFETY: `info` points at a `VS_FIXEDFILEINFO` inside `data` (size checked above), which
-        // outlives this read; it is read unaligned.
-        let f = unsafe { info.cast::<VS_FIXEDFILEINFO>().read_unaligned() };
-        let v = (u64::from(f.dwFileVersionMS) << 32) | u64::from(f.dwFileVersionLS);
-        Some(fin_media::jobs::umd_version(v))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #392: Windows reads the driver by the binding's LUID; an encoder bound to none (or to an
+    /// adapter DXGI does not list) has no environment, so it is never qualified.
+    #[cfg(windows)]
+    #[test]
+    fn an_unbound_or_unknown_adapter_has_no_environment_on_windows() {
+        assert_eq!(quality_env(None), None);
+        let unknown = AdapterBinding {
+            id: fin_media::jobs::AdapterId {
+                vendor_id: 0x1002,
+                device_id: 0x7550,
+                driver_major: Some(32),
+            },
+            luid: Some(u64::MAX),
+        };
+        assert_eq!(quality_env(Some(unknown)), None);
+        // The OS build itself reads (registry, else mfplat.dll).
+        assert!(crate::mf::sys::os_build().is_some());
+    }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
