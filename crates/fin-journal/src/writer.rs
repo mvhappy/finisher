@@ -22,10 +22,10 @@ use serde_json::{Map, Value};
 use ulid::Ulid;
 
 use crate::blobs::Blobs;
-use crate::handle::Drops;
 use crate::consent::ConsentState;
 use crate::control::{Control, Data, Pending, SAMPLE_BYTES, gate_of, unpack};
 use crate::files::FileMeta;
+use crate::handle::Drops;
 use crate::stats::Windows;
 use crate::{JournalError, MAX_ENTRY_BYTES, Shared, encode};
 

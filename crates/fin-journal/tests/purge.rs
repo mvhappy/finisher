@@ -375,7 +375,10 @@ fn a_purge_comes_after_every_entry_queued_before_it() {
         let j = j.clone();
         std::thread::spawn(move || j.record(Source::FinNode, None, commit(1)))
     };
-    assert!(f.wait_send_parked(Duration::from_secs(10)), "A parks mid-send");
+    assert!(
+        f.wait_send_parked(Duration::from_secs(10)),
+        "A parks mid-send"
+    );
     // B is queued behind A and counted; its call returns before the purge is called.
     j.record(Source::FinNode, None, commit(2));
     let (calling, called) = std::sync::mpsc::channel();
@@ -393,7 +396,10 @@ fn a_purge_comes_after_every_entry_queued_before_it() {
     assert!(!purge.is_finished(), "the purge waits for A to be counted");
     let t = Instant::now();
     j.record(Source::FinNode, None, commit(3));
-    assert!(t.elapsed() < Duration::from_millis(100), "a sender never waits");
+    assert!(
+        t.elapsed() < Duration::from_millis(100),
+        "a sender never waits"
+    );
     j.faults().unwrap().release_send();
     a.join().unwrap();
     purge.join().unwrap();
