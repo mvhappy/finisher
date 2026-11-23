@@ -1,0 +1,58 @@
+//! The server feature's error codes (#323): seeded from the old exit tables, with the comments
+//! they stood under there; details `Open` until typed (errors plan Task 4).
+
+use crate::Class::*;
+use crate::Entry;
+
+const F: &str = "server";
+
+pub const CODES: &[Entry] = &[
+    Entry::open(F, "SERVER_DATA_UNSAFE", Validation),
+    // Server or project data off a known local filesystem (review #4, `fin_store::locality`).
+    Entry::open(F, "SERVER_DATA_NOT_LOCAL", Validation),
+    Entry::open(F, "IDEM_KEY_REUSED", Validation),
+    // A frame the server could not take: not JSON, an unknown RPC, a payload its schema refuses
+    // (5A Decision 13).
+    Entry::open(F, "INVALID_REQUEST", Validation),
+    Entry::open(F, "ALREADY_EXISTS", Validation),
+    // The secret store (7A Task 5): no key with that id; a value it will not store (empty,
+    // too long, not text); a store file that does not parse; a store folder or file that is not
+    // private (`details.reason`).
+    Entry::open(F, "SECRET_NOT_FOUND", Validation),
+    Entry::open(F, "SECRET_INVALID", Validation),
+    Entry::open(F, "SECRET_CORRUPT", Validation),
+    Entry::open(F, "SECRET_STORE_UNSAFE", Validation),
+    // `diagnostics.record` refused an event (plan D, Decision 33): seen only by direct callers.
+    Entry::open(F, "EVENT_KIND_UNKNOWN", Validation),
+    Entry::open(F, "EVENT_INVALID", Validation),
+    Entry::open(F, "EVENT_TOO_LARGE", Validation),
+    // Another live server uses this server's id: nothing is allocated until the next open
+    // renews it (spec 4 §4.9.1).
+    Entry::open(F, "SERVER_ID_SHARED", Conflict),
+    Entry::open(F, "FRAME_TOO_LARGE", Usage),
+    Entry::open(F, "SERVER_UNAVAILABLE", Unavailable),
+    Entry::open(F, "SERVER_RUNNING", Unavailable),
+    Entry::open(F, "SERVER_START_FAILED", Unavailable),
+    Entry::open(F, "SERVER_TIMEOUT", Unavailable),
+    Entry::open(F, "ENGINE_CLOSED", Unavailable),
+    Entry::open(F, "ENGINE_BUSY", Unavailable),
+    Entry::open(F, "SERVER_SHUTTING_DOWN", Unavailable),
+    Entry::open(F, "CANCELLED", Unavailable),
+    // The server's control database (`control.db`) was locked past its busy timeout.
+    Entry::open(F, "CONTROL_DB_BUSY", Unavailable),
+    // `fin fonts fetch` could not download a font (`details.reason`, `details.retryAt`); in
+    // other replies it is a warning, not an error.
+    Entry::open(F, "FONT_FETCH_FAILED", Unavailable),
+    // The font cache or catalog is unusable, so `fin fonts …` can fetch nothing until it is
+    // repaired; in other replies it is a warning that never blocks edits.
+    Entry::open(F, "FONTS_DAMAGED", Unavailable),
+    // `fin diagnostics …` (plan D, Decision 33): the journal is suspended or the server data is
+    // unwritable; `settings.json` does not parse (or its `privacy` section breaks the journal's
+    // rules) and a consent change would overwrite it; the consent change could not be written
+    // (the file is unchanged). Each `fix` names the reason.
+    Entry::open(F, "JOURNAL_UNAVAILABLE", Unavailable),
+    Entry::open(F, "SETTINGS_INVALID", Unavailable),
+    Entry::open(F, "SETTINGS_WRITE_FAILED", Unavailable),
+    Entry::open(F, "TOO_MANY_WATCHES", Unavailable),
+    Entry::open(F, "CLOCK_SUSPECT", Unavailable),
+];
