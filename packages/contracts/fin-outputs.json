@@ -1,5 +1,397 @@
 {
   "outputs": {
+    "branch.archive": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A committed record: `{rev, txId}`, plus `dryRun` when it was planned only (`checkpoint`,\n`branch rename`, `branch archive`).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "dryRun": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "txId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "rev",
+        "txId"
+      ],
+      "title": "branch.archive",
+      "type": "object"
+    },
+    "branch.default": {
+      "$defs": {
+        "BranchState": {
+          "enum": [
+            "active",
+            "archived",
+            "merged"
+          ],
+          "type": "string"
+        },
+        "BranchView": {
+          "description": "A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):\n`display` is the reference that names it (its name, or `<name>#<id>` for an archived\nbranch or the second holder of a duplicate name); `head` its head seq (its fork seq until\nits first record).",
+          "properties": {
+            "createdBy": {
+              "type": "string"
+            },
+            "display": {
+              "type": "string"
+            },
+            "forkSeq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "head": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "parent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "$ref": "#/$defs/BranchState"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "display",
+            "forkSeq",
+            "head",
+            "state",
+            "createdBy"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin branch default`: the default branch (`null`: `main`); `branch` when one was set\noutside an agent session.",
+      "properties": {
+        "branch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BranchView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "default": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "dryRun": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "title": "branch.default",
+      "type": "object"
+    },
+    "branch.ls": {
+      "$defs": {
+        "BranchState": {
+          "enum": [
+            "active",
+            "archived",
+            "merged"
+          ],
+          "type": "string"
+        },
+        "BranchView": {
+          "description": "A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):\n`display` is the reference that names it (its name, or `<name>#<id>` for an archived\nbranch or the second holder of a duplicate name); `head` its head seq (its fork seq until\nits first record).",
+          "properties": {
+            "createdBy": {
+              "type": "string"
+            },
+            "display": {
+              "type": "string"
+            },
+            "forkSeq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "head": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "parent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "$ref": "#/$defs/BranchState"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "display",
+            "forkSeq",
+            "head",
+            "state",
+            "createdBy"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin branch ls`.",
+      "properties": {
+        "branches": {
+          "items": {
+            "$ref": "#/$defs/BranchView"
+          },
+          "type": "array"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "branches"
+      ],
+      "title": "branch.ls",
+      "type": "object"
+    },
+    "branch.new": {
+      "$defs": {
+        "BranchState": {
+          "enum": [
+            "active",
+            "archived",
+            "merged"
+          ],
+          "type": "string"
+        },
+        "BranchView": {
+          "description": "A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):\n`display` is the reference that names it (its name, or `<name>#<id>` for an archived\nbranch or the second holder of a duplicate name); `head` its head seq (its fork seq until\nits first record).",
+          "properties": {
+            "createdBy": {
+              "type": "string"
+            },
+            "display": {
+              "type": "string"
+            },
+            "forkSeq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "head": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "parent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "$ref": "#/$defs/BranchState"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "display",
+            "forkSeq",
+            "head",
+            "state",
+            "createdBy"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin branch new` and `fin try`: the `branch` record on the parent, and the new branch.",
+      "properties": {
+        "branch": {
+          "$ref": "#/$defs/BranchView"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "dryRun": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "txId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "rev",
+        "txId",
+        "branch"
+      ],
+      "title": "branch.new",
+      "type": "object"
+    },
+    "branch.rename": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A committed record: `{rev, txId}`, plus `dryRun` when it was planned only (`checkpoint`,\n`branch rename`, `branch archive`).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "dryRun": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "txId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "rev",
+        "txId"
+      ],
+      "title": "branch.rename",
+      "type": "object"
+    },
     "budget": {
       "$defs": {
         "Budget": {
@@ -97,6 +489,132 @@
         }
       },
       "title": "budget",
+      "type": "object"
+    },
+    "checkpoint": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A committed record: `{rev, txId}`, plus `dryRun` when it was planned only (`checkpoint`,\n`branch rename`, `branch archive`).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "dryRun": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "txId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "rev",
+        "txId"
+      ],
+      "title": "checkpoint",
+      "type": "object"
+    },
+    "cherry-pick": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin cherry-pick`.",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "dryRun": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "noOp": {
+          "default": null,
+          "description": "Why nothing was committed (`ALREADY_PRESENT`, `ALREADY_REVERTED`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notice": {
+          "default": null,
+          "description": "One line on the relocated items, when one was relocated.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "placements": {
+          "description": "Where each item a ripple restore or move put back went (`fin_core`'s\n`Placement`), at most 20.",
+          "items": true,
+          "type": "array"
+        },
+        "placementsTotal": {
+          "default": null,
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "rev": {
+          "description": "The last record's rev; `null` when nothing was committed (`noOp` says why).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "placements"
+      ],
+      "title": "cherry-pick",
       "type": "object"
     },
     "context": {
@@ -522,10 +1040,5207 @@
       "title": "context",
       "type": "object"
     },
+    "drop": {
+      "$defs": {
+        "DropRecord": {
+          "description": "The `drop` record, with what it dropped (or undropped, `--undo`) from `from` for `into`.",
+          "properties": {
+            "dropped": {
+              "default": null,
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "dryRun": {
+              "default": null,
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "from": {
+              "type": "string"
+            },
+            "into": {
+              "type": "string"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            },
+            "undropped": {
+              "default": null,
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "rev",
+            "txId",
+            "from",
+            "into"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin drop`.",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "drop": {
+          "$ref": "#/$defs/DropRecord"
+        }
+      },
+      "required": [
+        "drop"
+      ],
+      "title": "drop",
+      "type": "object"
+    },
+    "help": {
+      "$defs": {
+        "HelpEntry": {
+          "description": "A command's usage line, summary, whether it writes and mutates, its input schema and the\narguments that name a client-side file (`argKinds`, `path`).",
+          "properties": {
+            "argKinds": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": null,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "input": {
+              "description": "The input JSON Schema (`fin schema <cmd>`)."
+            },
+            "mutates": {
+              "type": "boolean"
+            },
+            "name": {
+              "type": "string"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "usage": {
+              "type": "string"
+            },
+            "write": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "usage",
+            "summary",
+            "write",
+            "mutates",
+            "input"
+          ],
+          "type": "object"
+        },
+        "HelpGroup": {
+          "description": "`fin help <group>` (each command of the group) or `fin help <command>` (that one).",
+          "properties": {
+            "commands": {
+              "items": {
+                "$ref": "#/$defs/HelpEntry"
+              },
+              "type": "array"
+            },
+            "group": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "group",
+            "commands"
+          ],
+          "type": "object"
+        },
+        "MapOutput": {
+          "description": "The one-screen map: what `fin` is, its groups, each group's commands as typed after `fin`,\nand the conventions an agent needs, each a line of text.",
+          "properties": {
+            "commands": {
+              "description": "`<group>: <invocation>, <invocation>…`.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "error": {
+              "type": "string"
+            },
+            "exit": {
+              "type": "string"
+            },
+            "fin": {
+              "type": "string"
+            },
+            "globals": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "groups": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "modes": {
+              "type": "string"
+            },
+            "more": {
+              "type": "string"
+            },
+            "plugins": {
+              "type": "string"
+            },
+            "time": {
+              "type": "string"
+            },
+            "usage": {
+              "type": "string"
+            },
+            "write": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "fin",
+            "groups",
+            "commands",
+            "usage",
+            "globals",
+            "time",
+            "modes",
+            "write",
+            "error",
+            "exit",
+            "plugins",
+            "more"
+          ],
+          "type": "object"
+        },
+        "PluginHelp": {
+          "description": "`fin help @<pub>/<name>`: the plugin's commands as `fin plugin commands <id>` lists them\n(`source`: `server`, or `cache` offline).",
+          "properties": {
+            "commands": {
+              "description": "`fin plugin commands`' entries (typed with that command, #325 Task 4d).",
+              "items": true,
+              "type": "array"
+            },
+            "digest": {
+              "type": "string"
+            },
+            "plugin": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "digest",
+            "source",
+            "commands",
+            "plugin"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MapOutput",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/HelpGroup",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/PluginHelp",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            }
+          }
+        }
+      ],
+      "description": "`fin help`: the map (no topic), a group's or one command's entries, or (`fin help\n@<pub>/<name>`) a plugin's commands.",
+      "title": "help"
+    },
+    "listen": {
+      "$defs": {
+        "ListenLines": {
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/Rational"
+            },
+            "lines": {
+              "description": "The mix, each track and each note, one line each.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "timeline": {
+              "type": "string"
+            },
+            "to": {
+              "$ref": "#/$defs/Rational"
+            }
+          },
+          "required": [
+            "timeline",
+            "from",
+            "to",
+            "lines"
+          ],
+          "type": "object"
+        },
+        "ListenQueued": {
+          "description": "`from` and `to` when given.",
+          "properties": {
+            "from": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rational"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "job": {
+              "description": "The server's job view."
+            },
+            "timeline": {
+              "type": "string"
+            },
+            "to": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rational"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "timeline",
+            "job"
+          ],
+          "type": "object"
+        },
+        "ListenResult": {
+          "description": "`media.listen`'s result (`fin-media`'s `ListenResult`).",
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/Rational"
+            },
+            "mix": true,
+            "notes": {
+              "items": true,
+              "type": "array"
+            },
+            "rev": {
+              "description": "The branch rev measured.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "stats": true,
+            "timeline": {
+              "type": "string"
+            },
+            "to": {
+              "$ref": "#/$defs/Rational"
+            },
+            "tracks": {
+              "items": true,
+              "type": "array"
+            }
+          },
+          "required": [
+            "timeline",
+            "rev",
+            "from",
+            "to",
+            "mix",
+            "tracks",
+            "notes",
+            "stats"
+          ],
+          "type": "object"
+        },
+        "Rational": {
+          "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
+          "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ListenLines",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/ListenResult",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/ListenQueued",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            }
+          }
+        }
+      ],
+      "description": "`fin listen`: a line per measurement, the whole result (`--json`), or (`--no-wait`) the\njob measuring.",
+      "title": "listen"
+    },
+    "log": {
+      "$defs": {
+        "CountOrList": {
+          "anyOf": [
+            {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "items": true,
+              "type": "array"
+            }
+          ],
+          "description": "A count in a page of records, the list for one record."
+        },
+        "LogEntry": {
+          "description": "One record: in a page `ops` and `changes` are counts; for one record (`fin log <txId>`)\nthey are the lists (`fin_core`'s ops and changes), with `shifts` and `bindings`, each cut to\n20 with `<key>Total`. The record's link fields (`fin_core::record::Link`) are inlined,\n`kind` among them.",
+          "properties": {
+            "archived": {
+              "default": null,
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "author": {
+              "type": "string"
+            },
+            "bindings": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": null,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "bindingsTotal": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "branch": {
+              "type": "string"
+            },
+            "branchId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "changes": {
+              "$ref": "#/$defs/CountOrList"
+            },
+            "changesTotal": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "drops": {
+              "default": null,
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "dropsTotal": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "epoch": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "forkHash": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "forkSeq": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "from": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "description": "`edit`, or the link's kind (`undo`, `merge`, `branchSet`, …).",
+              "type": "string"
+            },
+            "mergeId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "ops": {
+              "$ref": "#/$defs/CountOrList"
+            },
+            "opsTotal": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "origin": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "originHash": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "recovers": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "redoes": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reverts": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "shifts": {
+              "default": null,
+              "items": true,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "shiftsTotal": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "txId": {
+              "type": "string"
+            },
+            "undoes": {
+              "default": null,
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "undoesTotal": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "undrops": {
+              "default": null,
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "undropsTotal": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "via": {
+              "default": null,
+              "description": "Who the record was written through (`fin_core`'s `Via`)."
+            }
+          },
+          "required": [
+            "rev",
+            "txId",
+            "kind",
+            "author",
+            "branch",
+            "ops",
+            "changes"
+          ],
+          "type": "object"
+        },
+        "LogPage": {
+          "description": "The branch's records, newest first; `next`: the command for the older page, `null` at the\nfirst record.",
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "head": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "next": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "records": {
+              "items": {
+                "$ref": "#/$defs/LogEntry"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "branch",
+            "head",
+            "records"
+          ],
+          "type": "object"
+        },
+        "LogRecord": {
+          "description": "`fin log <txId>`.",
+          "properties": {
+            "tx": {
+              "$ref": "#/$defs/LogEntry"
+            }
+          },
+          "required": [
+            "tx"
+          ],
+          "type": "object"
+        },
+        "LogSetAside": {
+          "description": "`fin log <txId>` of a record set aside.",
+          "properties": {
+            "setAside": {
+              "$ref": "#/$defs/SetAside"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "txId",
+            "setAside"
+          ],
+          "type": "object"
+        },
+        "SetAside": {
+          "description": "A record kept in quarantine ([`TxStatus::SetAside`](crate::TxStatus)). `reason`:\n`SUPERSEDED`, `DIVERGED_TAIL`, `SALVAGED`, `MISSING_FROM_FOLDER`, `STALE_EPOCH`,\n`MALFORMED`, `CONFLICT_COPY`, `ID_COLLISION`, `IMPORTED`; `origin`: `local`, `folder`,\n`foreign`, `salvage`.",
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "origin": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "txId",
+            "branch",
+            "reason",
+            "origin"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LogPage",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/LogRecord",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/LogSetAside",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            }
+          }
+        }
+      ],
+      "description": "`fin log`: a page of the branch's records, one record, or where one was set aside.",
+      "title": "log"
+    },
+    "look": {
+      "$defs": {
+        "LookDrawn": {
+          "description": "`media.look`'s result (`fin-media`'s `LookResult`).",
+          "properties": {
+            "adapter": {
+              "description": "The GPU adapter that drew them."
+            },
+            "at": {
+              "items": {
+                "$ref": "#/$defs/Rational"
+              },
+              "type": "array"
+            },
+            "frames": {
+              "description": "In `at` order: each frame's file, size, plan digest and source.",
+              "items": true,
+              "type": "array"
+            },
+            "skipped": {
+              "description": "The layers left out, and why.",
+              "items": true,
+              "type": "array"
+            },
+            "stats": true,
+            "timeline": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "timeline",
+            "at",
+            "frames",
+            "skipped",
+            "adapter",
+            "stats"
+          ],
+          "type": "object"
+        },
+        "LookQueued": {
+          "properties": {
+            "at": {
+              "items": {
+                "$ref": "#/$defs/Rational"
+              },
+              "type": "array"
+            },
+            "job": {
+              "description": "The server's job view."
+            },
+            "timeline": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "timeline",
+            "at",
+            "job"
+          ],
+          "type": "object"
+        },
+        "Rational": {
+          "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
+          "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LookDrawn",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/LookQueued",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            }
+          }
+        }
+      ],
+      "description": "`fin look`: the frames drawn, or (`--no-wait`) the job drawing them; `timeline` and `at`\nas resolved.",
+      "title": "look"
+    },
+    "merge": {
+      "$defs": {
+        "BranchState": {
+          "enum": [
+            "active",
+            "archived",
+            "merged"
+          ],
+          "type": "string"
+        },
+        "MergeSummary": {
+          "description": "A `MergeReport` (fin-store) less its committed records: `records` counts them, `rev` is the\nlast one's (`null` when none); each list cut to 20 with `<key>Total`.",
+          "properties": {
+            "dryRun": {
+              "type": "boolean"
+            },
+            "excluded": {
+              "items": true,
+              "type": "array"
+            },
+            "excludedTotal": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "mergeId": {
+              "type": "string"
+            },
+            "merged": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "mergedTotal": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "notIncluded": {
+              "default": null,
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "notIncludedTotal": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "notice": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "origins": {
+              "default": null,
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "placements": {
+              "items": true,
+              "type": "array"
+            },
+            "placementsTotal": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "records": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "skipped": {
+              "description": "Conflicts (`fin_core`'s `Conflict`) left on the source.",
+              "items": true,
+              "type": "array"
+            },
+            "skippedTotal": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "sourceState": {
+              "$ref": "#/$defs/BranchState"
+            }
+          },
+          "required": [
+            "mergeId",
+            "records",
+            "merged",
+            "skipped",
+            "excluded",
+            "sourceState",
+            "dryRun",
+            "placements"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin merge`: the store's merge report, its records summarised.",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "merge": {
+          "$ref": "#/$defs/MergeSummary"
+        }
+      },
+      "required": [
+        "merge"
+      ],
+      "title": "merge",
+      "type": "object"
+    },
     "plugin:<id>/<command>": {
       "description": "the plugin's own result, under the plugin's contract",
       "title": "plugin:<id>/<command>",
       "x-dynamic": true
+    },
+    "project.acknowledge": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin project acknowledge`.",
+      "properties": {
+        "acknowledged": {
+          "type": "boolean"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "acknowledged"
+      ],
+      "title": "project.acknowledge",
+      "type": "object"
+    },
+    "project.compact": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin project verify` (`VerifyReport`, every check passed) and `fin project compact`\n(`CompactReport`).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "report": true
+      },
+      "required": [
+        "report"
+      ],
+      "title": "project.compact",
+      "type": "object"
+    },
+    "project.create": {
+      "$defs": {
+        "CreateResolved": {
+          "description": "The folder (absolute), name and rate created with.",
+          "properties": {
+            "dir": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "rate": {
+              "$ref": "#/$defs/Rational"
+            }
+          },
+          "required": [
+            "dir",
+            "name",
+            "rate"
+          ],
+          "type": "object"
+        },
+        "Created": {
+          "properties": {
+            "project": {
+              "$ref": "#/$defs/ProjectRef"
+            },
+            "resolved": {
+              "$ref": "#/$defs/CreateResolved"
+            }
+          },
+          "required": [
+            "project",
+            "resolved"
+          ],
+          "type": "object"
+        },
+        "Planned": {
+          "description": "The new project's model (`fin_core::Project`, its id `$project`).",
+          "properties": {
+            "dryRun": {
+              "type": "boolean"
+            },
+            "project": true,
+            "resolved": {
+              "$ref": "#/$defs/CreateResolved"
+            }
+          },
+          "required": [
+            "dryRun",
+            "project",
+            "resolved"
+          ],
+          "type": "object"
+        },
+        "ProjectRef": {
+          "description": "A project the server holds, at its main branch's rev.",
+          "properties": {
+            "projectId": {
+              "type": "string"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "projectId",
+            "rev"
+          ],
+          "type": "object"
+        },
+        "Rational": {
+          "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
+          "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Created",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/Planned",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            }
+          }
+        }
+      ],
+      "description": "`fin project create`: the project made, or (`--dry-run`) the one it would make.",
+      "title": "project.create"
+    },
+    "project.open": {
+      "$defs": {
+        "OpenResolved": {
+          "properties": {
+            "dir": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "dir"
+          ],
+          "type": "object"
+        },
+        "ProjectRef": {
+          "description": "A project the server holds, at its main branch's rev.",
+          "properties": {
+            "projectId": {
+              "type": "string"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "projectId",
+            "rev"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin project open`.",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "project": {
+          "$ref": "#/$defs/ProjectRef"
+        },
+        "resolved": {
+          "$ref": "#/$defs/OpenResolved"
+        }
+      },
+      "required": [
+        "project",
+        "resolved"
+      ],
+      "title": "project.open",
+      "type": "object"
+    },
+    "project.rebuild": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin project rebuild`: the `RebuildReport`; `offline` when it ran in-process (no server).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "offline": {
+          "type": "boolean"
+        },
+        "report": true
+      },
+      "required": [
+        "report",
+        "offline"
+      ],
+      "title": "project.rebuild",
+      "type": "object"
+    },
+    "project.recover": {
+      "$defs": {
+        "BranchState": {
+          "enum": [
+            "active",
+            "archived",
+            "merged"
+          ],
+          "type": "string"
+        },
+        "BranchView": {
+          "description": "A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):\n`display` is the reference that names it (its name, or `<name>#<id>` for an archived\nbranch or the second holder of a duplicate name); `head` its head seq (its fork seq until\nits first record).",
+          "properties": {
+            "createdBy": {
+              "type": "string"
+            },
+            "display": {
+              "type": "string"
+            },
+            "forkSeq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "head": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "parent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "$ref": "#/$defs/BranchState"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "display",
+            "forkSeq",
+            "head",
+            "state",
+            "createdBy"
+          ],
+          "type": "object"
+        },
+        "Conflict": {
+          "description": "One op that cannot be carried to the head: which op of which tx, why (a reason code), the\nrecord to blame when there is one (else null), and what to do. A re-run failure keeps its\nerror's `details` (an `INVALID_RANGE`'s `min` and `max`, say); other conflicts have none.",
+          "properties": {
+            "againstTx": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "details": {
+              "description": "Boxed: rarely present, and it keeps `Result<_, Conflict>` small."
+            },
+            "fix": {
+              "type": "string"
+            },
+            "opIndex": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "txId",
+            "opIndex",
+            "reason",
+            "fix"
+          ],
+          "type": "object"
+        },
+        "RecoverGroup": {
+          "description": "One group of quarantined records ([`Store::recover_groups`](crate::Store::recover_groups)).\n\n- `id`: the first record's `txHash`, 12 hex digits (stable on every server);\n- `records_branch`: the branch the records were on;\n- `branch`, `fork_seq`, `fork_hash`: the fork `create` uses: an existing branch, the seq\n  and its record; or, with `fork_group`, the branch that group makes (`branch` its name,\n  `fork_hash` absent: its record is written then); none for a group that cannot be made\n  for want of a fork (`NO_COMMON_HISTORY`);\n- `records`, `reasons`: how many, and per quarantine reason; `origin`: the first row's;\n- `server`: the writer's server id (`unknown` when it cannot be told);\n- `first_committed_at`: unix ms; `name`: the branch `create` makes (empty for a group\n  that makes none: it has neither records with ops nor checkpoints, and its child groups\n  fork where it does);\n- `children`: the groups forking from it, or made by its `branch` records;\n- `recoverable`, `problems`: why `create` leaves it whole (fix each, or dismiss it);\n- `notes`: rows `create` leaves in quarantine while making the rest (`NAME_TAKEN`,\n  `BRANCH_NOT_FOUND`, …; they come back as a group of their own), and copies whose source\n  is not here (`SOURCE_NOT_FOUND`).",
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "children": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "firstCommittedAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "forkGroup": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "forkHash": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "forkSeq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "notes": {
+              "items": {
+                "$ref": "#/$defs/Conflict"
+              },
+              "type": "array"
+            },
+            "origin": {
+              "type": "string"
+            },
+            "problems": {
+              "items": {
+                "$ref": "#/$defs/Conflict"
+              },
+              "type": "array"
+            },
+            "reasons": {
+              "additionalProperties": {
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            "records": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "recordsBranch": {
+              "type": "string"
+            },
+            "recoverable": {
+              "type": "boolean"
+            },
+            "server": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "recordsBranch",
+            "branch",
+            "forkSeq",
+            "records",
+            "reasons",
+            "origin",
+            "server",
+            "firstCommittedAt",
+            "name",
+            "children",
+            "recoverable",
+            "problems",
+            "notes"
+          ],
+          "type": "object"
+        },
+        "SkippedFile": {
+          "description": "A file `import_dir` did not read: its path and why (`not a segment: …`, `another\nproject`, `too large: …`, `unreadable: …`).",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "reason"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin project recover`: fin-store's `RecoverReport` less its written records (`written`\ncounts them).",
+      "properties": {
+        "created": {
+          "items": {
+            "$ref": "#/$defs/BranchView"
+          },
+          "type": "array"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "dismissed": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "groups": {
+          "description": "The groups of set-aside records as found.",
+          "items": {
+            "$ref": "#/$defs/RecoverGroup"
+          },
+          "type": "array"
+        },
+        "imported": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "manual": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "skippedFiles": {
+          "items": {
+            "$ref": "#/$defs/SkippedFile"
+          },
+          "type": "array"
+        },
+        "written": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "groups",
+        "created",
+        "written",
+        "imported",
+        "skippedFiles",
+        "dismissed",
+        "dryRun"
+      ],
+      "title": "project.recover",
+      "type": "object"
+    },
+    "project.status": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin project status` and `fin project takeover`: the project's storage status\n(`ProjectStatusView`: lease, read-only reason, branches, export, quarantine, warnings, …).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "status": true
+      },
+      "required": [
+        "status"
+      ],
+      "title": "project.status",
+      "type": "object"
+    },
+    "project.takeover": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin project status` and `fin project takeover`: the project's storage status\n(`ProjectStatusView`: lease, read-only reason, branches, export, quarantine, warnings, …).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "status": true
+      },
+      "required": [
+        "status"
+      ],
+      "title": "project.takeover",
+      "type": "object"
+    },
+    "project.verify": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin project verify` (`VerifyReport`, every check passed) and `fin project compact`\n(`CompactReport`).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "report": true
+      },
+      "required": [
+        "report"
+      ],
+      "title": "project.verify",
+      "type": "object"
+    },
+    "redo": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin redo`: `redone`, the undo reversed.",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "dryRun": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "noOp": {
+          "default": null,
+          "description": "Why nothing was committed (`ALREADY_PRESENT`, `ALREADY_REVERTED`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notice": {
+          "default": null,
+          "description": "One line on the relocated items, when one was relocated.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "placements": {
+          "description": "Where each item a ripple restore or move put back went (`fin_core`'s\n`Placement`), at most 20.",
+          "items": true,
+          "type": "array"
+        },
+        "placementsTotal": {
+          "default": null,
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "redone": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "redoneTotal": {
+          "default": null,
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "rev": {
+          "description": "The last record's rev; `null` when nothing was committed (`noOp` says why).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "placements",
+        "redone"
+      ],
+      "title": "redo",
+      "type": "object"
+    },
+    "render": {
+      "$defs": {
+        "Picked": {
+          "description": "The template a render picked, and why.",
+          "properties": {
+            "aspect": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "template": {
+              "type": "string"
+            },
+            "wanted": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "template",
+            "why"
+          ],
+          "type": "object"
+        },
+        "Rational": {
+          "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
+          "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
+          "type": "string"
+        },
+        "RenderChecked": {
+          "description": "The preflight (`{refusals, warnings}`, none refused) and its lines.",
+          "properties": {
+            "lines": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "picked": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Picked"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "preflight": true
+          },
+          "required": [
+            "preflight",
+            "lines"
+          ],
+          "type": "object"
+        },
+        "RenderDone": {
+          "description": "The export written: the job's id, the file and the report's lines.",
+          "properties": {
+            "file": {
+              "description": "The report's `file` (`fin-media`'s `ExportFile`)."
+            },
+            "job": {
+              "type": "string"
+            },
+            "lines": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "picked": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Picked"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "job",
+            "file",
+            "lines"
+          ],
+          "type": "object"
+        },
+        "RenderQueued": {
+          "description": "`next`: the command that follows the job.",
+          "properties": {
+            "job": {
+              "description": "The server's job view."
+            },
+            "next": {
+              "type": "string"
+            },
+            "picked": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Picked"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "job",
+            "next"
+          ],
+          "type": "object"
+        },
+        "RenderReport": {
+          "description": "The export report (`fin-media`'s `ExportReport`, spec §9.3), as the worker made it.",
+          "properties": {
+            "audio": true,
+            "audioVersion": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "avOffsetSamples": {
+              "format": "double",
+              "type": "number"
+            },
+            "blake3": {
+              "type": "string"
+            },
+            "branch": {
+              "type": "string"
+            },
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "digests": true,
+            "duration": {
+              "$ref": "#/$defs/Rational"
+            },
+            "fellBack": {
+              "items": true,
+              "type": "array"
+            },
+            "file": true,
+            "frames": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "planSamples": {
+              "items": true,
+              "type": "array"
+            },
+            "purpose": {
+              "type": "string"
+            },
+            "range": true,
+            "rate": {
+              "$ref": "#/$defs/Rational"
+            },
+            "renderVersion": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "size": true,
+            "template": true,
+            "textEngine": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "verify": true,
+            "video": true,
+            "warnings": {
+              "items": true,
+              "type": "array"
+            }
+          },
+          "required": [
+            "file",
+            "bytes",
+            "blake3",
+            "duration",
+            "frames",
+            "rate",
+            "size",
+            "range",
+            "template",
+            "purpose",
+            "video",
+            "audio",
+            "avOffsetSamples",
+            "fellBack",
+            "verify",
+            "digests",
+            "warnings",
+            "renderVersion",
+            "audioVersion",
+            "planSamples",
+            "rev",
+            "branch"
+          ],
+          "type": "object"
+        },
+        "RenderTemplates": {
+          "properties": {
+            "lines": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "templates": {
+              "items": {
+                "$ref": "#/$defs/Template"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "templates",
+            "lines"
+          ],
+          "type": "object"
+        },
+        "RenderUnfollowed": {
+          "description": "The job runs on; this principal cannot follow it (it needs `jobs.read`).",
+          "properties": {
+            "job": {
+              "description": "The server's job view."
+            },
+            "next": {
+              "type": "string"
+            },
+            "notice": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "job",
+            "notice",
+            "next"
+          ],
+          "type": "object"
+        },
+        "Template": {
+          "description": "A format template (`media.templates`); `note` says why it is not supported here,\n`unsupported` is the refusal.",
+          "properties": {
+            "audio": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "note": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pack": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TemplatePack"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "supported": {
+              "type": "boolean"
+            },
+            "title": {
+              "type": "string"
+            },
+            "unsupported": {
+              "default": null
+            },
+            "version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "video": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "title",
+            "version",
+            "video",
+            "audio",
+            "supported"
+          ],
+          "type": "object"
+        },
+        "TemplatePack": {
+          "description": "The content pack serving a template.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "version"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RenderTemplates",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/RenderChecked",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/RenderQueued",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/RenderUnfollowed",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/RenderDone",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/RenderReport",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            }
+          }
+        }
+      ],
+      "description": "`fin render`: the templates (`--list-templates`), the preflight (`--check`, `--dry-run`),\nthe job (`--no-wait`, or a principal that cannot follow it), the file and its lines, or the\nwhole report (`--json`). `picked`: the template chosen when none was named.",
+      "title": "render"
+    },
+    "revert": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin revert`: `reverted`, the records reverted.",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "dryRun": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "noOp": {
+          "default": null,
+          "description": "Why nothing was committed (`ALREADY_PRESENT`, `ALREADY_REVERTED`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notice": {
+          "default": null,
+          "description": "One line on the relocated items, when one was relocated.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "placements": {
+          "description": "Where each item a ripple restore or move put back went (`fin_core`'s\n`Placement`), at most 20.",
+          "items": true,
+          "type": "array"
+        },
+        "placementsTotal": {
+          "default": null,
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "rev": {
+          "description": "The last record's rev; `null` when nothing was committed (`noOp` says why).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reverted": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "revertedTotal": {
+          "default": null,
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "placements",
+        "reverted"
+      ],
+      "title": "revert",
+      "type": "object"
+    },
+    "review.close": {
+      "$defs": {
+        "RequestedBy": {
+          "description": "Who asked: the principal (`kind:id`) and the actor the call carried.",
+          "properties": {
+            "actor": {
+              "default": null
+            },
+            "principal": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "principal"
+          ],
+          "type": "object"
+        },
+        "ReviewItem": {
+          "description": "One review item (`ReviewItemSchema`). `kind`: `branchReview`, `mergeConflict`,\n`pluginSuggestion`; `state`: `open`, `changesRequested`, `merged`, `rejected`, `dismissed`,\n`superseded`; `source`/`target`: branch ids.",
+          "properties": {
+            "author": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "closedAt": {
+              "default": null,
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "closedBy": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "createdAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "mergeId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "rederived": {
+              "type": "boolean"
+            },
+            "requestedBy": {
+              "$ref": "#/$defs/RequestedBy"
+            },
+            "snapshot": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Snapshot"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "source": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "type": "string"
+            },
+            "subject": {
+              "default": null,
+              "description": "A conflict list or `{pluginId}`."
+            },
+            "summary": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "target": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "updatedAt": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "kind",
+            "state",
+            "title",
+            "requestedBy",
+            "createdAt",
+            "updatedAt",
+            "rederived"
+          ],
+          "type": "object"
+        },
+        "Snapshot": {
+          "description": "The heads a change list was planned at; pass it back as `--expect`.",
+          "properties": {
+            "plannedAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "sourceHash": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sourceSeq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "targetHash": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "targetSeq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "sourceSeq",
+            "targetSeq",
+            "plannedAt"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin review close`.",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "item": {
+          "$ref": "#/$defs/ReviewItem"
+        }
+      },
+      "required": [
+        "item"
+      ],
+      "title": "review.close",
+      "type": "object"
+    },
+    "review.comment": {
+      "$defs": {
+        "Comment": {
+          "description": "A comment; `at`: a rational time on the timeline.",
+          "properties": {
+            "actor": {
+              "default": null
+            },
+            "at": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "body": {
+              "type": "string"
+            },
+            "createdAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "itemId": {
+              "type": "string"
+            },
+            "principal": {
+              "type": "string"
+            },
+            "txId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "itemId",
+            "principal",
+            "body",
+            "createdAt"
+          ],
+          "type": "object"
+        },
+        "CommentResolved": {
+          "properties": {
+            "at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "at"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin review comment`; `resolved.at`: `--at` as the canonical rational.",
+      "properties": {
+        "comment": {
+          "$ref": "#/$defs/Comment"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "resolved": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommentResolved"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "comment"
+      ],
+      "title": "review.comment",
+      "type": "object"
+    },
+    "review.decide": {
+      "$defs": {
+        "Comment": {
+          "description": "A comment; `at`: a rational time on the timeline.",
+          "properties": {
+            "actor": {
+              "default": null
+            },
+            "at": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "body": {
+              "type": "string"
+            },
+            "createdAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "itemId": {
+              "type": "string"
+            },
+            "principal": {
+              "type": "string"
+            },
+            "txId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "itemId",
+            "principal",
+            "body",
+            "createdAt"
+          ],
+          "type": "object"
+        },
+        "Conflict": {
+          "description": "One op that cannot be carried to the head: which op of which tx, why (a reason code), the\nrecord to blame when there is one (else null), and what to do. A re-run failure keeps its\nerror's `details` (an `INVALID_RANGE`'s `min` and `max`, say); other conflicts have none.",
+          "properties": {
+            "againstTx": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "details": {
+              "description": "Boxed: rarely present, and it keeps `Result<_, Conflict>` small."
+            },
+            "fix": {
+              "type": "string"
+            },
+            "opIndex": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "txId",
+            "opIndex",
+            "reason",
+            "fix"
+          ],
+          "type": "object"
+        },
+        "Decision": {
+          "description": "A decision on one origin transaction (`accept` or `reject`).",
+          "properties": {
+            "at": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "decidedBy": {
+              "type": "string"
+            },
+            "decision": {
+              "type": "string"
+            },
+            "reason": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "txId",
+            "decision",
+            "decidedBy",
+            "at"
+          ],
+          "type": "object"
+        },
+        "EntryStatus": {
+          "description": "What a merge does with a source record (the review's `status`).",
+          "oneOf": [
+            {
+              "const": "willMerge",
+              "description": "Copied by the merge.",
+              "type": "string"
+            },
+            {
+              "const": "alreadyPresent",
+              "description": "The target holds its origin root already (merged, picked, or its own).",
+              "type": "string"
+            },
+            {
+              "const": "dropped",
+              "description": "Its origin root is dropped for the target (`DROPPED`).",
+              "type": "string"
+            },
+            {
+              "const": "excluded",
+              "description": "Left out, not a conflict: `UNDOES_TARGET_RECORDS`, or `NOT_INCLUDED` by the merge's\nlimits (`reason` says which).",
+              "type": "string"
+            },
+            {
+              "const": "dependsOnSkipped",
+              "description": "A conflict: it depends on a record the merge does not copy (`DEPENDS_ON_SKIPPED`).",
+              "type": "string"
+            },
+            {
+              "const": "conflict",
+              "description": "A conflict of another reason (`reason`, `blame`).",
+              "type": "string"
+            }
+          ]
+        },
+        "Generation": {
+          "description": "A branch generation as a caller holds it: the database's incarnation and the branch's\nrewind count in it (module docs).",
+          "properties": {
+            "incarnation": {
+              "type": "string"
+            },
+            "n": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "incarnation",
+            "n"
+          ],
+          "type": "object"
+        },
+        "RecordKind": {
+          "description": "What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to\n`branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).",
+          "enum": [
+            "edit",
+            "undo",
+            "redo",
+            "merge",
+            "cherryPick",
+            "revert",
+            "checkpoint",
+            "branch",
+            "branchSet",
+            "drop"
+          ],
+          "type": "string"
+        },
+        "RequestedBy": {
+          "description": "Who asked: the principal (`kind:id`) and the actor the call carried.",
+          "properties": {
+            "actor": {
+              "default": null
+            },
+            "principal": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "principal"
+          ],
+          "type": "object"
+        },
+        "ReviewEntry": {
+          "description": "One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin\nroot (`origin`, what decisions and `include` name), its kind, record author, number of\nintent ops and commit time (unix ms), and what the merge does with it. `reason`: the\nconflict or exclusion reason (absent for `willMerge` and `alreadyPresent`); `blame`: the\nrecord a conflict is blamed on, when there is one. `actor`: the agent actor the server\nknows for the record (sub-project 7A's tracker), never set by the planner.",
+          "properties": {
+            "actor": true,
+            "author": {
+              "type": "string"
+            },
+            "blame": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "branch": {
+              "type": "string"
+            },
+            "committedAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "kind": {
+              "$ref": "#/$defs/RecordKind"
+            },
+            "opsCount": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "origin": {
+              "type": "string"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "seq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "status": {
+              "$ref": "#/$defs/EntryStatus"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "origin",
+            "txId",
+            "branch",
+            "seq",
+            "kind",
+            "author",
+            "opsCount",
+            "committedAt",
+            "status"
+          ],
+          "type": "object"
+        },
+        "ReviewHead": {
+          "description": "A branch head as a review plan saw it: the branch id, its head seq and the `txHash` of the\nrecord there (absent at a root's start), so a rewind to the same seq is told apart (plan 5E\nDecision 9); `generation`: the branch's generation, read in the plan's own transaction, so\na merge or drop of what the plan listed can pin it (`MergeReq`/`DropReq`\n`sourceGeneration`, #355). Always set by `review_plan`.",
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "generation": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Generation"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "hash": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "seq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "branch",
+            "seq"
+          ],
+          "type": "object"
+        },
+        "ReviewItem": {
+          "description": "One review item (`ReviewItemSchema`). `kind`: `branchReview`, `mergeConflict`,\n`pluginSuggestion`; `state`: `open`, `changesRequested`, `merged`, `rejected`, `dismissed`,\n`superseded`; `source`/`target`: branch ids.",
+          "properties": {
+            "author": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "closedAt": {
+              "default": null,
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "closedBy": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "createdAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "mergeId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "rederived": {
+              "type": "boolean"
+            },
+            "requestedBy": {
+              "$ref": "#/$defs/RequestedBy"
+            },
+            "snapshot": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Snapshot"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "source": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "type": "string"
+            },
+            "subject": {
+              "default": null,
+              "description": "A conflict list or `{pluginId}`."
+            },
+            "summary": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "target": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "updatedAt": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "kind",
+            "state",
+            "title",
+            "requestedBy",
+            "createdAt",
+            "updatedAt",
+            "rederived"
+          ],
+          "type": "object"
+        },
+        "ReviewPlan": {
+          "description": "[`Store::review_plan`](crate::Store::review_plan)'s answer (plan 5E Decision 7): what a\nmerge of `source` into `target` would do at these heads, one entry per candidate and per\nsource record the target already holds, oldest first; `conflicts`: the candidates that\nconflict (as a `skipConflicting` merge would skip them). At most\n[`REVIEW_PLAN_MAX`](crate::REVIEW_PLAN_MAX) entries and conflicts, the oldest:\n`truncated` when there were more.",
+          "properties": {
+            "conflicts": {
+              "items": {
+                "$ref": "#/$defs/Conflict"
+              },
+              "type": "array"
+            },
+            "entries": {
+              "items": {
+                "$ref": "#/$defs/ReviewEntry"
+              },
+              "type": "array"
+            },
+            "source": {
+              "$ref": "#/$defs/ReviewHead"
+            },
+            "target": {
+              "$ref": "#/$defs/ReviewHead"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "source",
+            "target",
+            "entries",
+            "conflicts",
+            "truncated"
+          ],
+          "type": "object"
+        },
+        "Snapshot": {
+          "description": "The heads a change list was planned at; pass it back as `--expect`.",
+          "properties": {
+            "plannedAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "sourceHash": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sourceSeq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "targetHash": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "targetSeq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "sourceSeq",
+            "targetSeq",
+            "plannedAt"
+          ],
+          "type": "object"
+        },
+        "Undropped": {
+          "description": "A drop another principal made that an accept cancelled.",
+          "properties": {
+            "dropTx": {
+              "type": "string"
+            },
+            "droppedBy": {
+              "type": "string"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "txId",
+            "dropTx",
+            "droppedBy"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin review show`, `refresh` and `decide`: the item, its change list (`plan`), the\ndecisions and comments so far; `stale`: either head moved since the snapshot. `undropped`\n(`decide` only): the drops its accepts cancelled.",
+      "properties": {
+        "comments": {
+          "items": {
+            "$ref": "#/$defs/Comment"
+          },
+          "type": "array"
+        },
+        "decisions": {
+          "items": {
+            "$ref": "#/$defs/Decision"
+          },
+          "type": "array"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "item": {
+          "$ref": "#/$defs/ReviewItem"
+        },
+        "plan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReviewPlan"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "undropped": {
+          "default": null,
+          "items": {
+            "$ref": "#/$defs/Undropped"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "item",
+        "stale",
+        "decisions",
+        "comments"
+      ],
+      "title": "review.decide",
+      "type": "object"
+    },
+    "review.ls": {
+      "$defs": {
+        "RequestedBy": {
+          "description": "Who asked: the principal (`kind:id`) and the actor the call carried.",
+          "properties": {
+            "actor": {
+              "default": null
+            },
+            "principal": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "principal"
+          ],
+          "type": "object"
+        },
+        "ReviewItem": {
+          "description": "One review item (`ReviewItemSchema`). `kind`: `branchReview`, `mergeConflict`,\n`pluginSuggestion`; `state`: `open`, `changesRequested`, `merged`, `rejected`, `dismissed`,\n`superseded`; `source`/`target`: branch ids.",
+          "properties": {
+            "author": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "closedAt": {
+              "default": null,
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "closedBy": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "createdAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "mergeId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "rederived": {
+              "type": "boolean"
+            },
+            "requestedBy": {
+              "$ref": "#/$defs/RequestedBy"
+            },
+            "snapshot": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Snapshot"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "source": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "type": "string"
+            },
+            "subject": {
+              "default": null,
+              "description": "A conflict list or `{pluginId}`."
+            },
+            "summary": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "target": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "updatedAt": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "kind",
+            "state",
+            "title",
+            "requestedBy",
+            "createdAt",
+            "updatedAt",
+            "rederived"
+          ],
+          "type": "object"
+        },
+        "Snapshot": {
+          "description": "The heads a change list was planned at; pass it back as `--expect`.",
+          "properties": {
+            "plannedAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "sourceHash": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sourceSeq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "targetHash": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "targetSeq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "sourceSeq",
+            "targetSeq",
+            "plannedAt"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin review ls`.",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ReviewItem"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "title": "review.ls",
+      "type": "object"
+    },
+    "review.merge": {
+      "$defs": {
+        "RequestedBy": {
+          "description": "Who asked: the principal (`kind:id`) and the actor the call carried.",
+          "properties": {
+            "actor": {
+              "default": null
+            },
+            "principal": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "principal"
+          ],
+          "type": "object"
+        },
+        "ReviewItem": {
+          "description": "One review item (`ReviewItemSchema`). `kind`: `branchReview`, `mergeConflict`,\n`pluginSuggestion`; `state`: `open`, `changesRequested`, `merged`, `rejected`, `dismissed`,\n`superseded`; `source`/`target`: branch ids.",
+          "properties": {
+            "author": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "closedAt": {
+              "default": null,
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "closedBy": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "createdAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "mergeId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "rederived": {
+              "type": "boolean"
+            },
+            "requestedBy": {
+              "$ref": "#/$defs/RequestedBy"
+            },
+            "snapshot": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Snapshot"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "source": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "type": "string"
+            },
+            "subject": {
+              "default": null,
+              "description": "A conflict list or `{pluginId}`."
+            },
+            "summary": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "target": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "updatedAt": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "kind",
+            "state",
+            "title",
+            "requestedBy",
+            "createdAt",
+            "updatedAt",
+            "rederived"
+          ],
+          "type": "object"
+        },
+        "Snapshot": {
+          "description": "The heads a change list was planned at; pass it back as `--expect`.",
+          "properties": {
+            "plannedAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "sourceHash": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sourceSeq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "targetHash": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "targetSeq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "sourceSeq",
+            "targetSeq",
+            "plannedAt"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin review merge`: the item, the merge, whether the target\nmoved since the snapshot and whether the source was archived.",
+      "properties": {
+        "archived": {
+          "type": "boolean"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "item": {
+          "$ref": "#/$defs/ReviewItem"
+        },
+        "merge": {
+          "description": "`fin-store`'s `MergeReport`: it refuses unknown keys, but its `committed` records hold\n`fin-core`'s ops, which take them, so it stays `Value`."
+        },
+        "targetMoved": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "item",
+        "merge",
+        "targetMoved",
+        "archived"
+      ],
+      "title": "review.merge",
+      "type": "object"
+    },
+    "review.refresh": {
+      "$defs": {
+        "Comment": {
+          "description": "A comment; `at`: a rational time on the timeline.",
+          "properties": {
+            "actor": {
+              "default": null
+            },
+            "at": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "body": {
+              "type": "string"
+            },
+            "createdAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "itemId": {
+              "type": "string"
+            },
+            "principal": {
+              "type": "string"
+            },
+            "txId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "itemId",
+            "principal",
+            "body",
+            "createdAt"
+          ],
+          "type": "object"
+        },
+        "Conflict": {
+          "description": "One op that cannot be carried to the head: which op of which tx, why (a reason code), the\nrecord to blame when there is one (else null), and what to do. A re-run failure keeps its\nerror's `details` (an `INVALID_RANGE`'s `min` and `max`, say); other conflicts have none.",
+          "properties": {
+            "againstTx": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "details": {
+              "description": "Boxed: rarely present, and it keeps `Result<_, Conflict>` small."
+            },
+            "fix": {
+              "type": "string"
+            },
+            "opIndex": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "txId",
+            "opIndex",
+            "reason",
+            "fix"
+          ],
+          "type": "object"
+        },
+        "Decision": {
+          "description": "A decision on one origin transaction (`accept` or `reject`).",
+          "properties": {
+            "at": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "decidedBy": {
+              "type": "string"
+            },
+            "decision": {
+              "type": "string"
+            },
+            "reason": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "txId",
+            "decision",
+            "decidedBy",
+            "at"
+          ],
+          "type": "object"
+        },
+        "EntryStatus": {
+          "description": "What a merge does with a source record (the review's `status`).",
+          "oneOf": [
+            {
+              "const": "willMerge",
+              "description": "Copied by the merge.",
+              "type": "string"
+            },
+            {
+              "const": "alreadyPresent",
+              "description": "The target holds its origin root already (merged, picked, or its own).",
+              "type": "string"
+            },
+            {
+              "const": "dropped",
+              "description": "Its origin root is dropped for the target (`DROPPED`).",
+              "type": "string"
+            },
+            {
+              "const": "excluded",
+              "description": "Left out, not a conflict: `UNDOES_TARGET_RECORDS`, or `NOT_INCLUDED` by the merge's\nlimits (`reason` says which).",
+              "type": "string"
+            },
+            {
+              "const": "dependsOnSkipped",
+              "description": "A conflict: it depends on a record the merge does not copy (`DEPENDS_ON_SKIPPED`).",
+              "type": "string"
+            },
+            {
+              "const": "conflict",
+              "description": "A conflict of another reason (`reason`, `blame`).",
+              "type": "string"
+            }
+          ]
+        },
+        "Generation": {
+          "description": "A branch generation as a caller holds it: the database's incarnation and the branch's\nrewind count in it (module docs).",
+          "properties": {
+            "incarnation": {
+              "type": "string"
+            },
+            "n": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "incarnation",
+            "n"
+          ],
+          "type": "object"
+        },
+        "RecordKind": {
+          "description": "What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to\n`branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).",
+          "enum": [
+            "edit",
+            "undo",
+            "redo",
+            "merge",
+            "cherryPick",
+            "revert",
+            "checkpoint",
+            "branch",
+            "branchSet",
+            "drop"
+          ],
+          "type": "string"
+        },
+        "RequestedBy": {
+          "description": "Who asked: the principal (`kind:id`) and the actor the call carried.",
+          "properties": {
+            "actor": {
+              "default": null
+            },
+            "principal": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "principal"
+          ],
+          "type": "object"
+        },
+        "ReviewEntry": {
+          "description": "One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin\nroot (`origin`, what decisions and `include` name), its kind, record author, number of\nintent ops and commit time (unix ms), and what the merge does with it. `reason`: the\nconflict or exclusion reason (absent for `willMerge` and `alreadyPresent`); `blame`: the\nrecord a conflict is blamed on, when there is one. `actor`: the agent actor the server\nknows for the record (sub-project 7A's tracker), never set by the planner.",
+          "properties": {
+            "actor": true,
+            "author": {
+              "type": "string"
+            },
+            "blame": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "branch": {
+              "type": "string"
+            },
+            "committedAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "kind": {
+              "$ref": "#/$defs/RecordKind"
+            },
+            "opsCount": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "origin": {
+              "type": "string"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "seq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "status": {
+              "$ref": "#/$defs/EntryStatus"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "origin",
+            "txId",
+            "branch",
+            "seq",
+            "kind",
+            "author",
+            "opsCount",
+            "committedAt",
+            "status"
+          ],
+          "type": "object"
+        },
+        "ReviewHead": {
+          "description": "A branch head as a review plan saw it: the branch id, its head seq and the `txHash` of the\nrecord there (absent at a root's start), so a rewind to the same seq is told apart (plan 5E\nDecision 9); `generation`: the branch's generation, read in the plan's own transaction, so\na merge or drop of what the plan listed can pin it (`MergeReq`/`DropReq`\n`sourceGeneration`, #355). Always set by `review_plan`.",
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "generation": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Generation"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "hash": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "seq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "branch",
+            "seq"
+          ],
+          "type": "object"
+        },
+        "ReviewItem": {
+          "description": "One review item (`ReviewItemSchema`). `kind`: `branchReview`, `mergeConflict`,\n`pluginSuggestion`; `state`: `open`, `changesRequested`, `merged`, `rejected`, `dismissed`,\n`superseded`; `source`/`target`: branch ids.",
+          "properties": {
+            "author": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "closedAt": {
+              "default": null,
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "closedBy": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "createdAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "mergeId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "rederived": {
+              "type": "boolean"
+            },
+            "requestedBy": {
+              "$ref": "#/$defs/RequestedBy"
+            },
+            "snapshot": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Snapshot"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "source": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "type": "string"
+            },
+            "subject": {
+              "default": null,
+              "description": "A conflict list or `{pluginId}`."
+            },
+            "summary": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "target": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "updatedAt": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "kind",
+            "state",
+            "title",
+            "requestedBy",
+            "createdAt",
+            "updatedAt",
+            "rederived"
+          ],
+          "type": "object"
+        },
+        "ReviewPlan": {
+          "description": "[`Store::review_plan`](crate::Store::review_plan)'s answer (plan 5E Decision 7): what a\nmerge of `source` into `target` would do at these heads, one entry per candidate and per\nsource record the target already holds, oldest first; `conflicts`: the candidates that\nconflict (as a `skipConflicting` merge would skip them). At most\n[`REVIEW_PLAN_MAX`](crate::REVIEW_PLAN_MAX) entries and conflicts, the oldest:\n`truncated` when there were more.",
+          "properties": {
+            "conflicts": {
+              "items": {
+                "$ref": "#/$defs/Conflict"
+              },
+              "type": "array"
+            },
+            "entries": {
+              "items": {
+                "$ref": "#/$defs/ReviewEntry"
+              },
+              "type": "array"
+            },
+            "source": {
+              "$ref": "#/$defs/ReviewHead"
+            },
+            "target": {
+              "$ref": "#/$defs/ReviewHead"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "source",
+            "target",
+            "entries",
+            "conflicts",
+            "truncated"
+          ],
+          "type": "object"
+        },
+        "Snapshot": {
+          "description": "The heads a change list was planned at; pass it back as `--expect`.",
+          "properties": {
+            "plannedAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "sourceHash": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sourceSeq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "targetHash": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "targetSeq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "sourceSeq",
+            "targetSeq",
+            "plannedAt"
+          ],
+          "type": "object"
+        },
+        "Undropped": {
+          "description": "A drop another principal made that an accept cancelled.",
+          "properties": {
+            "dropTx": {
+              "type": "string"
+            },
+            "droppedBy": {
+              "type": "string"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "txId",
+            "dropTx",
+            "droppedBy"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin review show`, `refresh` and `decide`: the item, its change list (`plan`), the\ndecisions and comments so far; `stale`: either head moved since the snapshot. `undropped`\n(`decide` only): the drops its accepts cancelled.",
+      "properties": {
+        "comments": {
+          "items": {
+            "$ref": "#/$defs/Comment"
+          },
+          "type": "array"
+        },
+        "decisions": {
+          "items": {
+            "$ref": "#/$defs/Decision"
+          },
+          "type": "array"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "item": {
+          "$ref": "#/$defs/ReviewItem"
+        },
+        "plan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReviewPlan"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "undropped": {
+          "default": null,
+          "items": {
+            "$ref": "#/$defs/Undropped"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "item",
+        "stale",
+        "decisions",
+        "comments"
+      ],
+      "title": "review.refresh",
+      "type": "object"
+    },
+    "review.request": {
+      "$defs": {
+        "RequestedBy": {
+          "description": "Who asked: the principal (`kind:id`) and the actor the call carried.",
+          "properties": {
+            "actor": {
+              "default": null
+            },
+            "principal": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "principal"
+          ],
+          "type": "object"
+        },
+        "ReviewItem": {
+          "description": "One review item (`ReviewItemSchema`). `kind`: `branchReview`, `mergeConflict`,\n`pluginSuggestion`; `state`: `open`, `changesRequested`, `merged`, `rejected`, `dismissed`,\n`superseded`; `source`/`target`: branch ids.",
+          "properties": {
+            "author": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "closedAt": {
+              "default": null,
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "closedBy": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "createdAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "mergeId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "rederived": {
+              "type": "boolean"
+            },
+            "requestedBy": {
+              "$ref": "#/$defs/RequestedBy"
+            },
+            "snapshot": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Snapshot"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "source": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "type": "string"
+            },
+            "subject": {
+              "default": null,
+              "description": "A conflict list or `{pluginId}`."
+            },
+            "summary": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "target": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "updatedAt": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "kind",
+            "state",
+            "title",
+            "requestedBy",
+            "createdAt",
+            "updatedAt",
+            "rederived"
+          ],
+          "type": "object"
+        },
+        "Snapshot": {
+          "description": "The heads a change list was planned at; pass it back as `--expect`.",
+          "properties": {
+            "plannedAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "sourceHash": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sourceSeq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "targetHash": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "targetSeq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "sourceSeq",
+            "targetSeq",
+            "plannedAt"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin review request`: the item, `existing` when the pair already had an open one.",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "existing": {
+          "type": "boolean"
+        },
+        "item": {
+          "$ref": "#/$defs/ReviewItem"
+        }
+      },
+      "required": [
+        "item",
+        "existing"
+      ],
+      "title": "review.request",
+      "type": "object"
+    },
+    "review.show": {
+      "$defs": {
+        "Comment": {
+          "description": "A comment; `at`: a rational time on the timeline.",
+          "properties": {
+            "actor": {
+              "default": null
+            },
+            "at": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "body": {
+              "type": "string"
+            },
+            "createdAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "itemId": {
+              "type": "string"
+            },
+            "principal": {
+              "type": "string"
+            },
+            "txId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "itemId",
+            "principal",
+            "body",
+            "createdAt"
+          ],
+          "type": "object"
+        },
+        "Conflict": {
+          "description": "One op that cannot be carried to the head: which op of which tx, why (a reason code), the\nrecord to blame when there is one (else null), and what to do. A re-run failure keeps its\nerror's `details` (an `INVALID_RANGE`'s `min` and `max`, say); other conflicts have none.",
+          "properties": {
+            "againstTx": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "details": {
+              "description": "Boxed: rarely present, and it keeps `Result<_, Conflict>` small."
+            },
+            "fix": {
+              "type": "string"
+            },
+            "opIndex": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "txId",
+            "opIndex",
+            "reason",
+            "fix"
+          ],
+          "type": "object"
+        },
+        "Decision": {
+          "description": "A decision on one origin transaction (`accept` or `reject`).",
+          "properties": {
+            "at": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "decidedBy": {
+              "type": "string"
+            },
+            "decision": {
+              "type": "string"
+            },
+            "reason": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "txId",
+            "decision",
+            "decidedBy",
+            "at"
+          ],
+          "type": "object"
+        },
+        "EntryStatus": {
+          "description": "What a merge does with a source record (the review's `status`).",
+          "oneOf": [
+            {
+              "const": "willMerge",
+              "description": "Copied by the merge.",
+              "type": "string"
+            },
+            {
+              "const": "alreadyPresent",
+              "description": "The target holds its origin root already (merged, picked, or its own).",
+              "type": "string"
+            },
+            {
+              "const": "dropped",
+              "description": "Its origin root is dropped for the target (`DROPPED`).",
+              "type": "string"
+            },
+            {
+              "const": "excluded",
+              "description": "Left out, not a conflict: `UNDOES_TARGET_RECORDS`, or `NOT_INCLUDED` by the merge's\nlimits (`reason` says which).",
+              "type": "string"
+            },
+            {
+              "const": "dependsOnSkipped",
+              "description": "A conflict: it depends on a record the merge does not copy (`DEPENDS_ON_SKIPPED`).",
+              "type": "string"
+            },
+            {
+              "const": "conflict",
+              "description": "A conflict of another reason (`reason`, `blame`).",
+              "type": "string"
+            }
+          ]
+        },
+        "Generation": {
+          "description": "A branch generation as a caller holds it: the database's incarnation and the branch's\nrewind count in it (module docs).",
+          "properties": {
+            "incarnation": {
+              "type": "string"
+            },
+            "n": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "incarnation",
+            "n"
+          ],
+          "type": "object"
+        },
+        "RecordKind": {
+          "description": "What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to\n`branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).",
+          "enum": [
+            "edit",
+            "undo",
+            "redo",
+            "merge",
+            "cherryPick",
+            "revert",
+            "checkpoint",
+            "branch",
+            "branchSet",
+            "drop"
+          ],
+          "type": "string"
+        },
+        "RequestedBy": {
+          "description": "Who asked: the principal (`kind:id`) and the actor the call carried.",
+          "properties": {
+            "actor": {
+              "default": null
+            },
+            "principal": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "principal"
+          ],
+          "type": "object"
+        },
+        "ReviewEntry": {
+          "description": "One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin\nroot (`origin`, what decisions and `include` name), its kind, record author, number of\nintent ops and commit time (unix ms), and what the merge does with it. `reason`: the\nconflict or exclusion reason (absent for `willMerge` and `alreadyPresent`); `blame`: the\nrecord a conflict is blamed on, when there is one. `actor`: the agent actor the server\nknows for the record (sub-project 7A's tracker), never set by the planner.",
+          "properties": {
+            "actor": true,
+            "author": {
+              "type": "string"
+            },
+            "blame": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "branch": {
+              "type": "string"
+            },
+            "committedAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "kind": {
+              "$ref": "#/$defs/RecordKind"
+            },
+            "opsCount": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "origin": {
+              "type": "string"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "seq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "status": {
+              "$ref": "#/$defs/EntryStatus"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "origin",
+            "txId",
+            "branch",
+            "seq",
+            "kind",
+            "author",
+            "opsCount",
+            "committedAt",
+            "status"
+          ],
+          "type": "object"
+        },
+        "ReviewHead": {
+          "description": "A branch head as a review plan saw it: the branch id, its head seq and the `txHash` of the\nrecord there (absent at a root's start), so a rewind to the same seq is told apart (plan 5E\nDecision 9); `generation`: the branch's generation, read in the plan's own transaction, so\na merge or drop of what the plan listed can pin it (`MergeReq`/`DropReq`\n`sourceGeneration`, #355). Always set by `review_plan`.",
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "generation": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Generation"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "hash": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "seq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "branch",
+            "seq"
+          ],
+          "type": "object"
+        },
+        "ReviewItem": {
+          "description": "One review item (`ReviewItemSchema`). `kind`: `branchReview`, `mergeConflict`,\n`pluginSuggestion`; `state`: `open`, `changesRequested`, `merged`, `rejected`, `dismissed`,\n`superseded`; `source`/`target`: branch ids.",
+          "properties": {
+            "author": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "closedAt": {
+              "default": null,
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "closedBy": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "createdAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "mergeId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "rederived": {
+              "type": "boolean"
+            },
+            "requestedBy": {
+              "$ref": "#/$defs/RequestedBy"
+            },
+            "snapshot": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Snapshot"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "source": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "type": "string"
+            },
+            "subject": {
+              "default": null,
+              "description": "A conflict list or `{pluginId}`."
+            },
+            "summary": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "target": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "updatedAt": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "kind",
+            "state",
+            "title",
+            "requestedBy",
+            "createdAt",
+            "updatedAt",
+            "rederived"
+          ],
+          "type": "object"
+        },
+        "ReviewPlan": {
+          "description": "[`Store::review_plan`](crate::Store::review_plan)'s answer (plan 5E Decision 7): what a\nmerge of `source` into `target` would do at these heads, one entry per candidate and per\nsource record the target already holds, oldest first; `conflicts`: the candidates that\nconflict (as a `skipConflicting` merge would skip them). At most\n[`REVIEW_PLAN_MAX`](crate::REVIEW_PLAN_MAX) entries and conflicts, the oldest:\n`truncated` when there were more.",
+          "properties": {
+            "conflicts": {
+              "items": {
+                "$ref": "#/$defs/Conflict"
+              },
+              "type": "array"
+            },
+            "entries": {
+              "items": {
+                "$ref": "#/$defs/ReviewEntry"
+              },
+              "type": "array"
+            },
+            "source": {
+              "$ref": "#/$defs/ReviewHead"
+            },
+            "target": {
+              "$ref": "#/$defs/ReviewHead"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "source",
+            "target",
+            "entries",
+            "conflicts",
+            "truncated"
+          ],
+          "type": "object"
+        },
+        "Snapshot": {
+          "description": "The heads a change list was planned at; pass it back as `--expect`.",
+          "properties": {
+            "plannedAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "sourceHash": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sourceSeq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "targetHash": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "targetSeq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "sourceSeq",
+            "targetSeq",
+            "plannedAt"
+          ],
+          "type": "object"
+        },
+        "Undropped": {
+          "description": "A drop another principal made that an accept cancelled.",
+          "properties": {
+            "dropTx": {
+              "type": "string"
+            },
+            "droppedBy": {
+              "type": "string"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "txId",
+            "dropTx",
+            "droppedBy"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin review show`, `refresh` and `decide`: the item, its change list (`plan`), the\ndecisions and comments so far; `stale`: either head moved since the snapshot. `undropped`\n(`decide` only): the drops its accepts cancelled.",
+      "properties": {
+        "comments": {
+          "items": {
+            "$ref": "#/$defs/Comment"
+          },
+          "type": "array"
+        },
+        "decisions": {
+          "items": {
+            "$ref": "#/$defs/Decision"
+          },
+          "type": "array"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "item": {
+          "$ref": "#/$defs/ReviewItem"
+        },
+        "plan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReviewPlan"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "undropped": {
+          "default": null,
+          "items": {
+            "$ref": "#/$defs/Undropped"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "item",
+        "stale",
+        "decisions",
+        "comments"
+      ],
+      "title": "review.show",
+      "type": "object"
     },
     "status": {
       "$defs": {
@@ -957,6 +6672,902 @@
         "fonts"
       ],
       "title": "status",
+      "type": "object"
+    },
+    "try": {
+      "$defs": {
+        "BranchState": {
+          "enum": [
+            "active",
+            "archived",
+            "merged"
+          ],
+          "type": "string"
+        },
+        "BranchView": {
+          "description": "A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):\n`display` is the reference that names it (its name, or `<name>#<id>` for an archived\nbranch or the second holder of a duplicate name); `head` its head seq (its fork seq until\nits first record).",
+          "properties": {
+            "createdBy": {
+              "type": "string"
+            },
+            "display": {
+              "type": "string"
+            },
+            "forkSeq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "head": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "parent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "$ref": "#/$defs/BranchState"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "display",
+            "forkSeq",
+            "head",
+            "state",
+            "createdBy"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin branch new` and `fin try`: the `branch` record on the parent, and the new branch.",
+      "properties": {
+        "branch": {
+          "$ref": "#/$defs/BranchView"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "dryRun": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "txId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "rev",
+        "txId",
+        "branch"
+      ],
+      "title": "try",
+      "type": "object"
+    },
+    "try.drop": {
+      "$defs": {
+        "BranchState": {
+          "enum": [
+            "active",
+            "archived",
+            "merged"
+          ],
+          "type": "string"
+        },
+        "BranchView": {
+          "description": "A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):\n`display` is the reference that names it (its name, or `<name>#<id>` for an archived\nbranch or the second holder of a duplicate name); `head` its head seq (its fork seq until\nits first record).",
+          "properties": {
+            "createdBy": {
+              "type": "string"
+            },
+            "display": {
+              "type": "string"
+            },
+            "forkSeq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "head": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "parent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "$ref": "#/$defs/BranchState"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "display",
+            "forkSeq",
+            "head",
+            "state",
+            "createdBy"
+          ],
+          "type": "object"
+        },
+        "TryArchived": {
+          "properties": {
+            "branch": {
+              "$ref": "#/$defs/BranchView"
+            },
+            "defaultKept": {
+              "default": null,
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "dryRun": {
+              "default": null,
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "switchedTo": {
+              "type": "string"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rev",
+            "txId",
+            "branch",
+            "switchedTo"
+          ],
+          "type": "object"
+        },
+        "TryCleared": {
+          "properties": {
+            "cleared": {
+              "type": "string"
+            },
+            "defaultKept": {
+              "default": null,
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "switchedTo": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cleared",
+            "switchedTo"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TryArchived",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/TryCleared",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            }
+          }
+        }
+      ],
+      "description": "`fin try drop`: the archive record and the archived branch, or (`cleared`) a try branch\nthat no longer exists forgotten.",
+      "title": "try.drop"
+    },
+    "try.keep": {
+      "$defs": {
+        "BranchState": {
+          "enum": [
+            "active",
+            "archived",
+            "merged"
+          ],
+          "type": "string"
+        },
+        "MergeSummary": {
+          "description": "A `MergeReport` (fin-store) less its committed records: `records` counts them, `rev` is the\nlast one's (`null` when none); each list cut to 20 with `<key>Total`.",
+          "properties": {
+            "dryRun": {
+              "type": "boolean"
+            },
+            "excluded": {
+              "items": true,
+              "type": "array"
+            },
+            "excludedTotal": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "mergeId": {
+              "type": "string"
+            },
+            "merged": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "mergedTotal": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "notIncluded": {
+              "default": null,
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "notIncludedTotal": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "notice": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "origins": {
+              "default": null,
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "placements": {
+              "items": true,
+              "type": "array"
+            },
+            "placementsTotal": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "records": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "skipped": {
+              "description": "Conflicts (`fin_core`'s `Conflict`) left on the source.",
+              "items": true,
+              "type": "array"
+            },
+            "skippedTotal": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "sourceState": {
+              "$ref": "#/$defs/BranchState"
+            }
+          },
+          "required": [
+            "mergeId",
+            "records",
+            "merged",
+            "skipped",
+            "excluded",
+            "sourceState",
+            "dryRun",
+            "placements"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin try keep`: the merge into the branch the try came from, and the default now.",
+      "properties": {
+        "defaultKept": {
+          "default": null,
+          "description": "The default stayed elsewhere (it had moved off the try).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "merge": {
+          "$ref": "#/$defs/MergeSummary"
+        },
+        "switchedTo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "merge",
+        "switchedTo"
+      ],
+      "title": "try.keep",
+      "type": "object"
+    },
+    "undo": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin undo`: `undone`, the units undone (at most 20).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "dryRun": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "noOp": {
+          "default": null,
+          "description": "Why nothing was committed (`ALREADY_PRESENT`, `ALREADY_REVERTED`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notice": {
+          "default": null,
+          "description": "One line on the relocated items, when one was relocated.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "placements": {
+          "description": "Where each item a ripple restore or move put back went (`fin_core`'s\n`Placement`), at most 20.",
+          "items": true,
+          "type": "array"
+        },
+        "placementsTotal": {
+          "default": null,
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "rev": {
+          "description": "The last record's rev; `null` when nothing was committed (`noOp` says why).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "txId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "undone": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "undoneTotal": {
+          "default": null,
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "placements",
+        "undone"
+      ],
+      "title": "undo",
+      "type": "object"
+    },
+    "view": {
+      "$defs": {
+        "Elided": {
+          "description": "What a budget step left out: `items` lines (`detail`, `text`, `merge`, …), or a timeline's\n`tail` from `offset`, with `next` (the `fin view` that shows it) or, when none can,\n`next: null` and `blocked`.",
+          "properties": {
+            "blocked": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "from": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rational"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "header": {
+              "default": null,
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "items": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "next": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "offset": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "step": {
+              "type": "string"
+            },
+            "timeline": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "to": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rational"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "step",
+            "items"
+          ],
+          "type": "object"
+        },
+        "Rational": {
+          "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
+          "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
+          "type": "string"
+        },
+        "ViewRange": {
+          "description": "`--range` resolved; an open end is `null`.",
+          "properties": {
+            "from": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rational"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "to": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rational"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "ViewResolved": {
+          "properties": {
+            "budget": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "detail": {
+              "default": null,
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "full": {
+              "default": null,
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "offset": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "range": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ViewRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "track": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin view`: the screenplay lines that fit the budget, what was left out (`elided`) and\nthe token counts; `resolved` echoes the flags given.",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "elided": {
+          "items": {
+            "$ref": "#/$defs/Elided"
+          },
+          "type": "array"
+        },
+        "lineTokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "lines": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "resolved": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ViewResolved"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "responseTokens": {
+          "description": "`ceil(chars / 4)` of this document.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "timeline": {
+          "description": "`--timeline` as given (`null`: every timeline).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "rev",
+        "lines",
+        "elided",
+        "lineTokens",
+        "responseTokens"
+      ],
+      "title": "view",
+      "type": "object"
+    },
+    "whoami": {
+      "$defs": {
+        "AllOrList": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Every"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "description": "`\"*\"` (every one) or a list of ids."
+        },
+        "Every": {
+          "description": "`\"*\"`: every one, and no other string.",
+          "enum": [
+            "*"
+          ],
+          "type": "string"
+        },
+        "Principal": {
+          "description": "A principal (`@finisher/contracts`' `PrincipalSchema`): `kind` (`human`, `agent`, `mcp`,\n`local`, `console`, `anonymous`, …), its scopes and the projects and branches it may reach.",
+          "properties": {
+            "branches": {
+              "$ref": "#/$defs/AllOrList"
+            },
+            "human": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "projects": {
+              "$ref": "#/$defs/AllOrList"
+            },
+            "scopes": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "scopes",
+            "projects",
+            "branches",
+            "human"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin whoami`: the principal this fin proves as (the server's, or `anonymous` without a\ncredential); `retried` when the handshake needed its one retry (`keyStale`).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "principal": {
+          "$ref": "#/$defs/Principal"
+        },
+        "retried": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "principal"
+      ],
+      "title": "whoami",
       "type": "object"
     }
   },

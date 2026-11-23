@@ -560,10 +560,20 @@ fn view(state: &str, result: Option<Value>) -> Value {
     v
 }
 
+/// A whole `ExportReport` (fin-media), as `fin render --json` prints it (arch D54).
 fn report() -> Value {
     json!({ "report": { "file": { "external": false, "path": "workspace/shared/exports/tl1-av1-web.mp4" },
         "bytes": 1000, "frames": 15, "duration": "1/2", "rate": "30", "size": { "width": 160, "height": 90 },
-        "template": { "name": "av1-web", "version": 1 }, "warnings": [] } })
+        "template": { "name": "av1-web", "version": 1 }, "warnings": [],
+        "blake3": "0".repeat(64), "range": { "from": "0", "to": "1/2" }, "purpose": "export",
+        "video": { "codec": "av1", "profile": "main", "encoder": "svt-av1", "class": "software", "hw": false, "bitrate": 2000000 },
+        "audio": { "codec": "opus", "encoder": "libopus", "bitrate": 160000, "rate": 48000, "channels": 2, "priming": 312,
+            "loudness": { "before": { "range": 0 }, "after": { "range": 0 }, "target": { "integrated": -14, "truePeak": -1 },
+                "ceiling": -1, "gainDb": 0, "limited": false } },
+        "avOffsetSamples": 0, "fellBack": [],
+        "verify": { "frames": 15, "samples": 24000, "first": { "psnr": 50.0, "ssim": 0.99 }, "last": { "psnr": 50.0, "ssim": 0.99 } },
+        "digests": { "plan": "0".repeat(64), "render": "0".repeat(64), "mix": "0".repeat(64) },
+        "renderVersion": 4, "audioVersion": 5, "planSamples": [], "rev": 3, "branch": "main" } })
 }
 
 impl Fake {

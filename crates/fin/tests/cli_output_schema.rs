@@ -155,17 +155,153 @@ enum By {
     Person,
     /// An agent session of that project.
     Session,
+    /// A person's step a later row needs (an edit, say), of any command: not counted as
+    /// exercising its id.
+    Setup,
 }
 
-/// Every typed output and the invocations that exercise it, switch on. Each command's own
-/// tests exercise the rest of its shapes (`cli_context.rs`, `cli_view.rs`, …), since the
-/// switch is on for every CLI test.
+/// An insert of 1 s of the project's asset (`$a1`) at the end of `t1` (a [`By::Setup`] step;
+/// `--idem-key` names it).
+macro_rules! insert {
+    ($($pre:literal),*) => {
+        &[$($pre,)* "clip", "insert", "--track", "t1", "--at", "end", "--asset", "$a1", "--dur", "1s"]
+    };
+}
+
+/// Every typed output and the invocations that exercise it, switch on, run in order against
+/// one project. An argument `@/…` (`@` and a JSON pointer) is that string of the previous row's answer (a
+/// server-made id); `$a1` is the project's asset (its id carries the device tag). Each command's own tests exercise the rest of its shapes (`cli_context.rs`,
+/// `cli_view.rs`, …), since the switch is on for every CLI test.
 const EXERCISED: &[(&str, By, &[&str])] = &[
     ("status", By::Person, &["status"]),
     ("context", By::Person, &["context"]),
     ("context", By::Session, &["context"]),
     ("budget", By::Person, &["budget"]),
     ("budget", By::Session, &["budget"]),
+    // meta
+    ("whoami", By::Person, &["whoami"]),
+    ("help", By::Person, &["help"]),
+    ("help", By::Person, &["help", "review"]),
+    // project
+    ("project.status", By::Person, &["project", "status"]),
+    ("project.verify", By::Person, &["project", "verify"]),
+    ("project.compact", By::Person, &["project", "compact"]),
+    ("project.recover", By::Person, &["project", "recover"]),
+    ("project.takeover", By::Person, &["project", "takeover"]),
+    (
+        "project.acknowledge",
+        By::Person,
+        &["project", "acknowledge", "--rewind", "1"],
+    ),
+    ("project.rebuild", By::Person, &["project", "rebuild"]),
+    ("project.open", By::Person, &["project", "open", "."]),
+    (
+        "project.create",
+        By::Person,
+        &["project", "create", "../film2", "--name", "Film2"],
+    ),
+    // read (`render --check` needs a source this machine decodes: `cli_render.rs` has one)
+    ("render", By::Person, &["render", "--list-templates"]),
+    ("clip.insert", By::Setup, insert!("--idem-key", "e1")),
+    ("view", By::Person, &["view"]),
+    ("look", By::Person, &["look", "--at", "0s"]),
+    ("listen", By::Person, &["listen"]),
+    // history
+    ("checkpoint", By::Person, &["checkpoint", "c1"]),
+    ("undo", By::Person, &["undo"]),
+    ("redo", By::Person, &["redo"]),
+    ("branch.new", By::Person, &["branch", "new", "b2"]),
+    (
+        "clip.insert",
+        By::Setup,
+        insert!("--branch", "b2", "--idem-key", "e2"),
+    ),
+    (
+        "clip.insert",
+        By::Setup,
+        insert!("--branch", "b2", "--idem-key", "e3"),
+    ),
+    (
+        "clip.insert",
+        By::Setup,
+        insert!("--branch", "b2", "--idem-key", "e4"),
+    ),
+    ("cherry-pick", By::Person, &["cherry-pick", "e2"]),
+    ("drop", By::Person, &["drop", "e3", "--from", "b2"]),
+    ("merge", By::Person, &["merge", "b2"]),
+    ("revert", By::Person, &["revert", "@/merge/mergeId"]),
+    ("log", By::Person, &["log"]),
+    ("log", By::Person, &["log", "e2"]),
+    // branch
+    ("branch.ls", By::Person, &["branch", "ls", "--all"]),
+    (
+        "branch.rename",
+        By::Person,
+        &["branch", "rename", "b2", "b3"],
+    ),
+    ("branch.default", By::Person, &["branch", "default", "b3"]),
+    (
+        "branch.default",
+        By::Person,
+        &["branch", "default", "--clear"],
+    ),
+    ("branch.archive", By::Person, &["branch", "archive", "b3"]),
+    // review
+    ("branch.new", By::Person, &["branch", "new", "r1"]),
+    (
+        "clip.insert",
+        By::Setup,
+        insert!("--branch", "r1", "--idem-key", "r1e"),
+    ),
+    (
+        "review.request",
+        By::Person,
+        &["--branch", "r1", "review", "request", "--title", "R1"],
+    ),
+    ("review.show", By::Person, &["review", "show", "@/item/id"]),
+    (
+        "review.refresh",
+        By::Person,
+        &["review", "refresh", "@/item/id"],
+    ),
+    (
+        "review.comment",
+        By::Person,
+        &["review", "comment", "@/item/id", "looks good"],
+    ),
+    (
+        "review.decide",
+        By::Person,
+        &["review", "decide", "@/comment/itemId", "--accept", "r1e"],
+    ),
+    (
+        "review.merge",
+        By::Person,
+        &["review", "merge", "@/item/id"],
+    ),
+    ("review.ls", By::Person, &["review", "ls"]),
+    ("branch.new", By::Person, &["branch", "new", "r2"]),
+    (
+        "clip.insert",
+        By::Setup,
+        insert!("--branch", "r2", "--idem-key", "r2e"),
+    ),
+    (
+        "review.request",
+        By::Person,
+        &["--branch", "r2", "review", "request", "--title", "R2"],
+    ),
+    (
+        "review.close",
+        By::Person,
+        &["review", "close", "@/item/id", "--dismissed"],
+    ),
+    // try (last: it moves the default branch)
+    ("try", By::Person, &["try", "t1"]),
+    ("clip.insert", By::Setup, insert!("--idem-key", "t1e")),
+    ("try.keep", By::Person, &["try", "keep"]),
+    ("try", By::Person, &["try", "t2"]),
+    ("try.drop", By::Person, &["try", "drop"]),
 ];
 
 #[test]
@@ -179,7 +315,10 @@ fn every_typed_output_is_exercised() {
         .filter(|(_, s)| s.get("x-dynamic").is_none())
         .map(|(k, _)| k.as_str())
         .collect();
-    let listed: BTreeSet<&str> = EXERCISED.iter().map(|(id, _, _)| *id).collect();
+    let listed: BTreeSet<&str> = (EXERCISED.iter())
+        .filter(|(_, by, _)| !matches!(by, By::Setup))
+        .map(|(id, _, _)| *id)
+        .collect();
     let missing: Vec<&&str> = typed.difference(&listed).collect();
     assert!(
         missing.is_empty(),
@@ -197,12 +336,31 @@ fn exercised_invocations_pass_their_check() {
     let (dir, project) = host.project();
     let s = host.open(&project, "draft");
     let ws = host.workspace(&dir, &s);
+    let a1 = ok(host.fin(&dir, &["status"]))["assets"][0]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut last = Value::Null;
     for (id, by, args) in EXERCISED {
+        let args: Vec<String> = (args.iter())
+            .map(
+                |a| match a.strip_prefix('@').filter(|at| at.starts_with('/')) {
+                    _ if *a == "$a1" => a1.clone(),
+                    Some(at) => last.pointer(at).and_then(Value::as_str).map_or_else(
+                        || panic!("{id} {args:?}: no string at {at} in {last}"),
+                        str::to_string,
+                    ),
+                    None => a.to_string(),
+                },
+            )
+            .collect();
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let run = match by {
-            By::Person => host.fin(&dir, args),
-            By::Session => host.agent(&s, &ws, args),
+            By::Person | By::Setup => host.fin(&dir, &args),
+            By::Session => host.agent(&s, &ws, &args),
         };
         assert_eq!(run.code, 0, "{id} {args:?}: {}", run.stdout);
+        last = run.json;
     }
 }
 
