@@ -30,8 +30,9 @@
 //   revocation, is refused too. The project is reopened from the index first when it is not
 //   open (a replay on a fresh server). A job without a caller is refused (`INTERNAL`): never an open
 //   guard. A failed commit (or one answered by another attempt's record) removes the file only
-//   when this job created it (this run, or on a replay the run that died) and no asset on any
-//   branch names it.
+//   when this run created it and, under the project's commit lock, no asset on any branch names
+//   it by any spelling of its path (#388). A replay's earlier file is left for the orphan sweep
+//   (#363): only this run knows its file had no record.
 // - **Identity** (`dedupe`, D3, #351): project, `txId`, branch, author and source, so a running
 //   job answers only a request of the key's whole scope. Another branch, author or source under
 //   the same `txId` runs its own producer and encode; whichever commits first binds the key, and
@@ -42,7 +43,7 @@
 // - Pools: SVT-AV1 is a software encoder, so `cpu` (spec §3.3's `gpu, hwenc` is for the OS matte
 //   encoders that follow 6B-1 on macOS and Windows).
 import { lstat, mkdir, open, rm, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { CommittedTx, MatteEncodeParams, MatteEncodeResult, TestMatteProducerParams, TestMatteProducerResult } from "@finisher/core-types";
 import { blake3Hex, placeContentOnce, probe, probeAsMatte } from "@finisher/fin-node";
@@ -166,7 +167,7 @@ export function mediaTestMatteProducerKind(deps: { readonly serverData: string }
 
 export interface MatteKindDeps {
   readonly serverData: string;
-  readonly projects: Pick<ProjectRegistryShape, "ensure" | "onBranch" | "dirOf" | "snapshot" | "commit" | "txGet" | "branches" | "resolveBranch">;
+  readonly projects: Pick<ProjectRegistryShape, "ensure" | "onBranch" | "dirOf" | "snapshot" | "commit" | "txGet" | "branches" | "resolveBranch"> & Partial<Pick<ProjectRegistryShape, "locked">>;
   /** The durable auth store: a caller's credential must still be live (review B3). */
   readonly credentials?: { isLive(p: { readonly kind: string; readonly id: string }): boolean } | undefined;
   /** `<server-data>/jobs` (default: `join(serverData, "jobs")`). */
@@ -233,20 +234,26 @@ async function placeMatte(ctx: PrepareCtx<unknown>, dir: string, tmpName: string
 }
 
 /**
- * Removes `path` when `created` and no asset on any branch (archived ones too) names it; any
- * doubt (a branch that cannot be read) keeps it.
+ * Removes `path` when `created` (this run made the file) and, under the project's commit lock,
+ * no asset on any branch (archived ones too) names it, its stored path resolved against the
+ * project's folder (#388). Any doubt keeps it: a branch that cannot be read, no commit lock.
  */
 function removeUnreferenced(deps: MatteKindDeps, projectId: string, dir: string, path: string, created: boolean): Effect.Effect<void> {
-  if (!created) return Effect.void;
-  return Effect.gen(function* () {
-    const { branches } = yield* deps.projects.branches(projectId, true);
-    for (const b of branches) {
-      const snap = yield* deps.projects.snapshot(projectId, b.id);
-      const assets = (snap.project as { assets?: Record<string, { path?: unknown }> } | null)?.assets ?? {};
-      if (Object.values(assets).some((a) => a.path === path)) return;
-    }
-    yield* Effect.promise(() => unlink(join(dir, path)).catch(() => undefined));
-  }).pipe(Effect.ignore);
+  const locked = deps.projects.locked;
+  if (!created || locked === undefined) return Effect.void;
+  const file = resolve(dir, path);
+  return locked(
+    projectId,
+    Effect.gen(function* () {
+      const { branches } = yield* deps.projects.branches(projectId, true);
+      for (const b of branches) {
+        const snap = yield* deps.projects.snapshot(projectId, b.id);
+        const assets = (snap.project as { assets?: Record<string, { path?: unknown }> } | null)?.assets ?? {};
+        if (Object.values(assets).some((a) => typeof a.path === "string" && resolve(dir, a.path) === file)) return;
+      }
+      yield* Effect.promise(() => unlink(file).catch(() => undefined));
+    }),
+  ).pipe(Effect.ignore);
 }
 
 interface AssetAddRecord {
@@ -347,9 +354,9 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
           if (meta === undefined) return yield* Effect.fail(noCaller());
           const placed = yield* Effect.tryPromise({ try: () => placeMatte(ctx as PrepareCtx<unknown>, dir, ctx.job.id, matteFileCap(p)), catch: toFinError });
           const { path } = placed;
-          // Whatever fails from here, a file this job made and nothing names goes: this run's, or
-          // on a replay (`rerun`) the earlier run's, which died before its commit.
-          const cleanup = removeUnreferenced(deps, p.projectId, dir, path, placed.created || ctx.rerun);
+          // Whatever fails from here, a file this run made and nothing names goes. A replay's
+          // earlier file may be an undone record's: the sweep's (#363, #388).
+          const cleanup = removeUnreferenced(deps, p.projectId, dir, path, placed.created);
           return yield* Effect.gen(function* () {
             yield* liveCaller(deps, meta);
             const final = join(dir, path);
