@@ -1,6 +1,7 @@
 // The principals this server binds in 5A (spec §3.2). `agent` and `mcp` come from credentials
 // (Task 9); `device` (5B) and `plugin` (8) are reserved.
 import { defaultScopes, type Principal } from "@finisher/contracts";
+import type { AgentOrigin } from "./connections.ts";
 
 export type { Principal } from "@finisher/contracts";
 
@@ -36,4 +37,14 @@ export const CONSOLE: Principal = Object.freeze({
 
 export function isProved(p: Principal): boolean {
   return p.kind !== "anonymous";
+}
+
+/**
+ * Whether a person is present (arch D53, #242): a person's principal whose connection's peer
+ * process is neither an agent session's CLI's descendant nor a peer that cannot be cleared
+ * (`Connections.agentOriginOf`, AM-Q6). Fails closed: an origin not cleared is not present.
+ * The chain's human-only rule and every person check outside it ask this, never `human` alone.
+ */
+export function personPresent(p: { readonly human: boolean }, origin: (() => AgentOrigin | undefined) | undefined): boolean {
+  return p.human && origin?.() === undefined;
 }

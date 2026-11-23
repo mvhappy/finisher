@@ -189,6 +189,7 @@ PARAM_TYPE	validation
 PARAM_UNKNOWN	validation
 PATH_AMBIGUOUS	validation
 PATH_NOT_ALLOWED	denied
+PENDING_FULL	unavailable
 PLAN_EXPIRED	validation
 PLAN_MISMATCH	validation
 PLUGINS_UNCONFINED	unavailable

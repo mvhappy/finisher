@@ -45,9 +45,6 @@ pub enum Gap {
     /// H.264 and HEVC decode on Linux: Finisher has no decoder of its own for them (6B-2 OD1);
     /// the codec plugin decodes them.
     H26xPluginLinux,
-    /// VP9 decode on a Linux build without libvpx (aarch64, gated off until libvpx is built and
-    /// tested there; 6B-2 Batch C review): the codec plugin decodes VP9.
-    Vp9PluginLinux,
 }
 
 /// Every gap, in declaration order.
@@ -65,7 +62,6 @@ pub const GAPS: &[Gap] = &[
     Gap::OsAacLater,
     Gap::HeAacPluginLinux,
     Gap::H26xPluginLinux,
-    Gap::Vp9PluginLinux,
 ];
 
 /// One row of the table.
@@ -186,13 +182,6 @@ pub const fn row(gap: Gap) -> GuidanceRow {
             None,
             DECODE,
             "Finisher has no built-in H.264 or HEVC decoder on Linux: the codec plugin decodes them",
-        ),
-        Gap::Vp9PluginLinux => r(
-            C::CodecPlugin,
-            None,
-            DECODE,
-            "this Linux build has no VP9 decoder on this processor (libvpx is built for x86_64 \
-             only for now): the codec plugin decodes VP9, or transcode the source to AV1",
         ),
     }
 }
