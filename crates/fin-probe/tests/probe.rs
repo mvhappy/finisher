@@ -36,7 +36,7 @@ fn probes_generated_fixture() {
     let a = p.audio.unwrap();
     assert_eq!((a.sample_rate, a.channels), (48_000, 2));
     assert_eq!(p.size, std::fs::metadata(&path).unwrap().len());
-    assert!(p.fingerprint.starts_with("fp1:"));
+    assert!(p.fingerprint.starts_with("fp2:"));
 }
 
 #[test]

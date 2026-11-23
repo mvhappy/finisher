@@ -123,7 +123,7 @@ fn probe_aiff_flac_caf_ogg() {
         let p = probe(&write(dir.path(), name, &bytes)).unwrap_or_else(|e| panic!("{name}: {e:?}"));
         eprintln!("{name}: {:?} {:?}", p.duration, p.audio);
         media(&p, rate, channels, frames);
-        assert!(p.fingerprint.starts_with("fp1:"), "{name}");
+        assert!(p.fingerprint.starts_with("fp2:"), "{name}");
     }
 }
 
