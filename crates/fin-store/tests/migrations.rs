@@ -379,13 +379,49 @@ fn refused(sql: &str) -> Vec<fin_core::CoreError> {
         .collect()
 }
 
+/// Arch D39 (plan arch-schema9 Task 4): a newer database whose `minReaderVersion` this code
+/// meets opens as it is (its newer tables are ones this code does not read): never migrated,
+/// backed up or re-stamped.
 #[test]
-fn newer_db_is_refused() {
-    for e in refused("PRAGMA user_version = 99") {
+fn newer_db_with_a_readable_floor_opens_untouched() {
+    for newer in [DB_VERSION + 1, 99] {
+        let (_tmp, data, dir, db) = fresh();
+        Connection::open(&db)
+            .unwrap()
+            .execute_batch(&format!("PRAGMA user_version = {newer}"))
+            .unwrap();
+        let s = Store::open(&data, &dir).unwrap();
+        drop(s);
+        let c = read_only(&db);
+        assert_eq!(pragma(&c, "user_version"), i64::from(newer));
+        assert_eq!(meta(&c, "minReaderVersion"), Some(DB_VERSION.to_string()));
+        assert_eq!(meta(&c, "formatVersion"), Some(DB_VERSION.to_string()));
+        assert!(backup_names(&db.parent().unwrap().join("backups")).is_empty());
+    }
+}
+
+/// A newer database whose floor is above this code is `DB_TOO_NEW` naming both, untouched.
+#[test]
+fn newer_db_with_a_floor_above_is_refused() {
+    let up = DB_VERSION + 1;
+    for e in refused(&format!(
+        "PRAGMA user_version = {up}; UPDATE meta SET value = '{up}' WHERE key = 'minReaderVersion'"
+    )) {
         assert_eq!(e.code, "DB_TOO_NEW");
-        assert_eq!(e.details["dbVersion"], 99);
+        assert_eq!(e.details["dbVersion"], up);
+        assert_eq!(e.details["minReaderVersion"], up);
         assert_eq!(e.details["supported"], DB_VERSION);
         assert!(e.fix.is_some());
+    }
+    // No floor at all: the floor is the version.
+    for e in refused(&format!(
+        "PRAGMA user_version = {up}; DELETE FROM meta WHERE key = 'minReaderVersion'"
+    )) {
+        assert_eq!(e.code, "DB_TOO_NEW");
+        assert_eq!(
+            (&e.details["dbVersion"], &e.details["minReaderVersion"]),
+            (&up.into(), &up.into())
+        );
     }
 }
 
@@ -394,6 +430,8 @@ fn min_reader_too_new_is_refused() {
     for e in refused("UPDATE meta SET value = '99' WHERE key = 'minReaderVersion'") {
         assert_eq!(e.code, "DB_TOO_NEW");
         assert_eq!(e.details["minReaderVersion"], 99);
+        assert_eq!(e.details["dbVersion"], DB_VERSION);
+        assert_eq!(e.details["supported"], DB_VERSION);
     }
 }
 
@@ -450,7 +488,10 @@ fn refusal_sees_uncheckpointed_wal() {
     let (_tmp, data, dir, db) = fresh();
     let holder = Connection::open(&db).unwrap();
     holder
-        .execute_batch("PRAGMA wal_autocheckpoint = 0; PRAGMA user_version = 99;")
+        .execute_batch(
+            "PRAGMA wal_autocheckpoint = 0; PRAGMA user_version = 99;
+             UPDATE meta SET value = '99' WHERE key = 'minReaderVersion';",
+        )
         .unwrap();
     assert!(db.with_file_name("project.fdb-wal").exists());
     assert_eq!(code(Store::open(&data, &dir)), "DB_TOO_NEW");
@@ -678,7 +719,9 @@ fn check_handles_awkward_paths() {
         .to_path_buf();
     Connection::open(&db)
         .unwrap()
-        .execute_batch("PRAGMA user_version = 99")
+        .execute_batch(
+            "PRAGMA user_version = 99; UPDATE meta SET value = '99' WHERE key = 'minReaderVersion'",
+        )
         .unwrap();
     assert_eq!(sidecars(&db), Vec::<String>::new());
     assert_eq!(code(Store::open(&data, &dir)), "DB_TOO_NEW");
@@ -879,9 +922,10 @@ fn bump_only_from(from: u32) {
 }
 
 /// A database with U2's per-namespace counters says `user_version` 11 and `minReaderVersion`
-/// "11"; a reader at version N refuses a database above N on either (`DB_TOO_NEW`, untouched),
-/// so a reader without them (N = 10) refuses it. Shown here one version up, through the
-/// refusal helper: this reader (N = 11) refuses version 12 on either key.
+/// "11", so a reader without them (N = 10) refuses it (`DB_TOO_NEW`, untouched). Shown here one
+/// version up, through the refusal helper: this reader (N = 11) refuses a breaking version 12.
+/// Since arch D39 the floor decides, not the version: a version 12 at floor 11 opens
+/// (`newer_db_with_a_readable_floor_opens_untouched`).
 #[test]
 fn db_v11_is_refused_by_a_v10_reader() {
     let (_tmp, _data, _dir, db) = fresh();
@@ -890,14 +934,17 @@ fn db_v11_is_refused_by_a_v10_reader() {
     assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("11"));
     drop(conn);
     assert_eq!(DB_VERSION, 11);
-    for e in refused("PRAGMA user_version = 12") {
+    for e in refused(
+        "PRAGMA user_version = 12; UPDATE meta SET value = '12' WHERE key = 'minReaderVersion'",
+    ) {
         assert_eq!(e.code, "DB_TOO_NEW");
         assert_eq!(
             (
                 e.details["dbVersion"].clone(),
+                e.details["minReaderVersion"].clone(),
                 e.details["supported"].clone()
             ),
-            (12.into(), 11.into())
+            (12.into(), 12.into(), 11.into())
         );
     }
     for e in refused("UPDATE meta SET value = '12' WHERE key = 'minReaderVersion'") {
