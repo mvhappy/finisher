@@ -2,8 +2,9 @@
 // started as a child process, and payload builders. Used by the tests and the fixture capture.
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { SCHEMA_VERSION } from "@finisher/core-types";
 import { b64u, canonicalEndpoint, helloProof, nonce, proveMac, sameMac } from "../../src/auth/crypto.ts";
 import { authDir, readKeyFile } from "../../src/auth/keys.ts";
 
@@ -151,19 +152,27 @@ export async function commit(c: NdjsonClient, projectId: string, t: Record<strin
 }
 
 export function tx(txId: string, baseRev: number, ops: unknown[]): Record<string, unknown> {
-  return { txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops };
+  return { txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops };
 }
 
-/** `path`: a principal with roots (an agent) adds only inside its project's folder (readiness audit CTRL-9). */
-export function addAsset(placeholder = "$a", path = "/media/a.mov"): Record<string, unknown> {
+/** The linked folder an `addAsset` of an absolute path names its file below (no server maps it). */
+export const ELSEWHERE_FOLDER = "01jf00000000000000000e1se1";
+
+/**
+ * An `asset.add` of a made-up video file (arch D40: a location, an `fp2` fingerprint). `path`
+ * relative: below the project folder (a principal with roots, an agent, adds only inside it:
+ * readiness audit CTRL-9); absolute: below a linked folder elsewhere (`ELSEWHERE_FOLDER`).
+ */
+export function addAsset(placeholder = "$a", path = "media/a.mov"): Record<string, unknown> {
+  const location = isAbsolute(path) ? { root: { kind: "folder", id: ELSEWHERE_FOLDER }, path: basename(path) } : { root: { kind: "project" }, path };
   return {
     op: "asset.add",
     id: placeholder,
-    path,
+    location,
     duration: "600",
     video: { width: 1920, height: 1080, rate: "30" },
     audio: null,
-    fingerprint: "fp",
+    fingerprint: `fp2:${"0".repeat(64)}`,
   };
 }
 
