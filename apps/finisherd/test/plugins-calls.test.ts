@@ -21,7 +21,7 @@ import { JobEventSinkTag, memorySink } from "../src/jobs/events.ts";
 import type { CallCtx, KindSpec } from "../src/jobs/kinds.ts";
 import { finError } from "../src/errors.ts";
 import { buildJobEngine } from "../src/jobs/layer.ts";
-import { type CallDeps, PAGE_BYTES } from "../src/plugins/host/calls.ts";
+import { type CallDeps, PAGE_BYTES, storeRead } from "../src/plugins/host/calls.ts";
 import { mapPluginError, pluginProgram } from "../src/plugins/host/family.ts";
 import { bareKey, keyTmpDir, principalClass, sessionRoots } from "../src/plugins/host/keys.ts";
 import { LOG_PER_SECOND, makePluginLog, scrubLogText } from "../src/plugins/host/log.ts";
@@ -245,6 +245,21 @@ describe("host calls", () => {
         expect(x?.error?.details).toMatchObject({ projectId: "p1" });
         expect(JSON.stringify(x)).not.toContain("Secret");
       }
+    }
+    // Free-form details (a migration's decode error under `reason`) go; literals stay.
+    r.world.fail = finError("INVALID_FORMAT", "x", { reason: "bad field at /;Secret/tx.json", projectId: "p1" });
+    const [bad] = await replies(r, [{ method: "project.snapshot" }]);
+    expect(bad?.error).toMatchObject({ code: "INVALID_FORMAT", details: { projectId: "p1" } });
+    expect(JSON.stringify(bad)).not.toContain("Secret");
+    r.world.fail = finError("ENGINE_BUSY", "busy", { operation: "rebuild", sinceMs: 1200, reason: "engineBusy", retryable: true });
+    const [busy] = await replies(r, [{ method: "project.snapshot" }]);
+    expect(busy?.error?.details).toEqual({ operation: "rebuild", sinceMs: 1200, reason: "engineBusy", retryable: true });
+    delete r.world.fail;
+    // A store read that throws (a session row that does not decode) or dies is `INTERNAL`, opaque.
+    for (const read of [() => { throw new SyntaxError("Unexpected token in /;Secret/row"); }, () => Effect.die(new Error("at /;Secret"))]) {
+      const e = await Effect.runPromise(Effect.flip(storeRead(read as () => Effect.Effect<never, FinError>)));
+      expect(e?.code).toBe("INTERNAL");
+      expect(JSON.stringify({ m: e?.message, d: e?.details })).not.toContain("Secret");
     }
   });
 

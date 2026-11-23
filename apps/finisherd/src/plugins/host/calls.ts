@@ -90,19 +90,33 @@ function heldOfJob(job: JobView): string | undefined {
   return typeof s === "string" ? s : undefined;
 }
 
-/** Keys of a store or registry error a plugin may see: ids and flags, never a location. */
-const OPAQUE_KEYS = ["projectId", "branch", "branchId", "rev", "reason", "retryable"];
+/** Keys of a store or registry error a plugin may see: ids, literals and flags. */
+const OPAQUE_KEYS = ["projectId", "branch", "branchId", "rev", "reason", "retryable", "operation", "sinceMs"];
+/** A string a plugin may see in such an error: an id or a literal (`engineBusy`), never free text. */
+const LITERAL = /^[A-Za-z0-9_.#@-]{1,128}$/;
 
 /**
  * A store or registry read's refusal as a plugin sees it (#439): its code, fixed words and the
- * details that are ids or flags. Those errors are not this module's words and can name a
- * project's folder (`PROJECT_NOT_FOUND {dir}`, "no finisher.project.json in …"), which no
- * pattern can find in every spelling.
+ * details that are ids, literals or flags. Those errors are not this module's words and can name
+ * a project's folder (`PROJECT_NOT_FOUND {dir}`, "no finisher.project.json in …", a migration's
+ * decode error under `reason`), which no pattern can find in every spelling.
  */
 export function opaque(e: FinError): FinError {
   const d = e.details !== null && typeof e.details === "object" ? (e.details as Record<string, unknown>) : {};
-  const kept = Object.fromEntries(OPAQUE_KEYS.flatMap((k) => (["string", "number", "boolean"].includes(typeof d[k]) ? [[k, d[k]]] : [])));
+  const ok = (v: unknown) => typeof v === "number" || typeof v === "boolean" || (typeof v === "string" && LITERAL.test(v));
+  const kept = Object.fromEntries(OPAQUE_KEYS.flatMap((k) => (ok(d[k]) ? [[k, d[k]]] : [])));
   return finError(e.code, scrubbedMessage(e.code), kept);
+}
+
+/**
+ * A store or registry read for a plugin's call: a refusal is `opaque`, and a throw or a defect
+ * (a stored row that does not decode: its message can quote the row) is an opaque `INTERNAL`.
+ */
+export function storeRead<A>(read: () => Effect.Effect<A, FinError>): Effect.Effect<A, FinError> {
+  return Effect.suspend(read).pipe(
+    Effect.mapError(opaque),
+    Effect.catchDefect(() => Effect.fail(opaque(finError("INTERNAL", "a store read failed")))),
+  );
 }
 
 export function retired(): FinError {
@@ -167,7 +181,7 @@ export function makeHostCalls(h: HostCallsDeps) {
         pins.set(job.id, p);
       }
       if (p === undefined) {
-        p = Effect.runPromise(Effect.map(Effect.mapError(deps.snapshot(project, branch), opaque), pinOf));
+        p = Effect.runPromise(Effect.map(storeRead(() => deps.snapshot(project, branch)), pinOf));
         pins.set(job.id, p);
         // A failed read is not kept: the next call reads again.
         p.catch(() => pins.get(job.id) === p && pins.delete(job.id));
@@ -246,7 +260,7 @@ export function makeHostCalls(h: HostCallsDeps) {
       const narrowed = narrowRights(ctx.rights, deps.live(ctx.owner));
       if (narrowed instanceof FinError) return yield* Effect.fail(narrowed);
       const m = method as ServedMethod;
-      const reach: ReachDeps = { ...deps.reach, subtree: (...a) => Effect.mapError(deps.reach.subtree(...a), opaque) };
+      const reach: ReachDeps = { ...deps.reach, subtree: (...a) => storeRead(() => deps.reach.subtree(...a)) };
       const branch = yield* authorizeMethod(narrowed, m, { project: projectOfJob(job), branch: branchOfJob(job) }, reach);
       return yield* act(deps, ctx, m, decoded.params as Record<string, unknown>, branch ?? branchOfJob(job));
     });
