@@ -12,9 +12,11 @@
 //!   [`qualified_only`] to the software encoders (those the host's chooser took as software,
 //!   `RenderParams::software`: the probe row's `hw`, as the preflight read it) and the hardware
 //!   ones it listed as qualified (`RenderParams::qualified`), whose check this worker can vouch
-//!   for: its own [`QUALITY_CHECK_VERSION`] and the encoder's GPU (the plan's adapter must be
-//!   the encoder's own: both absent, or the same ids). A listed one whose check does not match
-//!   is `PLAN_MISMATCH {reason: encoderQuality}`; an unlisted one is never opened; a
+//!   for: its own [`QUALITY_CHECK_VERSION`], the encoder's GPU (the plan's adapter must be the
+//!   encoder's own: both absent, or the same ids) and its environment (the plan's `envId` must
+//!   be `fin_codecs::quality_env` of the encoder's adapter, read now: a driver or OS update
+//!   since the check, #285). A listed one whose check does not match is `PLAN_MISMATCH
+//!   {reason: encoderQuality, stale}`; an unlisted one is never opened; a
 //!   `software` template keeps none. Qualified hardware is tried first, so a hung one falls
 //!   back to software (Decision 5).
 //! - **Software held** (6E Batch J review): a backend the plan takes as software that prefers
@@ -125,13 +127,14 @@ pub fn export_config(
 }
 
 /// `caps` with the encoders an export of `codec` may open (module docs): every software one,
-/// and each hardware one that `qualified` lists with this worker's check version and the
-/// encoder's own GPU; none when `software_only`. Hardware is the plan's: a `gpu`-class encoder,
+/// and each hardware one that `qualified` lists with this worker's check version, the
+/// encoder's own GPU and its environment as read now; none when `software_only`. Hardware is the plan's: a `gpu`-class encoder,
 /// or one the host's chooser did not take as software (`software`, from the same probe row's
 /// `hw` the preflight read); without the plan's list, the backend's own `hw()`. One the plan
 /// takes as software whose own `hw()` is true is replaced by its software-held variant
 /// (`EncoderBackend::software`), and dropped without one.
-/// `PLAN_MISMATCH {reason: encoderQuality, backend}` for a listed one whose check does not match.
+/// `PLAN_MISMATCH {reason: encoderQuality, backend, stale}` for a listed one whose check does not
+/// match (`stale`: `checkVersion`, `adapter` or `environment`, the first that differs).
 pub fn qualified_only(
     caps: &ProbeResult,
     codec: VideoCodec,
@@ -153,7 +156,19 @@ pub fn qualified_only(
         };
         let gpu = e.adapter().map(|a| (a.id.vendor_id, a.id.device_id));
         let checked = q.adapter.map(|a| (a.vendor_id, a.device_id));
-        if q.check_version != QUALITY_CHECK_VERSION || checked != gpu {
+        // The environment is read now (#285): an absent digest, the plan's or this machine's,
+        // vouches for nothing.
+        let stale = if q.check_version != QUALITY_CHECK_VERSION {
+            Some("checkVersion")
+        } else if checked != gpu {
+            Some("adapter")
+        } else if q.env_id.is_none() || q.env_id != fin_codecs::quality_env(e.adapter()) {
+            Some("environment")
+        } else {
+            None
+        };
+        if let Some(stale) = stale {
+            // The digests stay out of the error (it is journaled).
             return Err(CoreError::new(
                 "PLAN_MISMATCH",
                 format!(
@@ -165,6 +180,7 @@ pub fn qualified_only(
                 "backend": name,
                 "checkVersion": q.check_version,
                 "workerCheckVersion": QUALITY_CHECK_VERSION,
+                "stale": stale,
             }))
             .with_fix("run `fin media caps --requalify`, then `fin render` again"));
         }

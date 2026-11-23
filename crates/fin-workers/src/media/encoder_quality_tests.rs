@@ -102,6 +102,7 @@ fn row(backend: &str, class: VendorClass, codec: VideoCodec, hw: bool) -> Encode
             device_id: 0x7550,
             driver_major: Some(32),
         }),
+        env_id: Some("0123456789abcdef".into()),
         export_quality: None,
     }
 }
@@ -115,6 +116,8 @@ fn qualify_passes_a_good_encoder() {
     let c = check(&mf_hw(), &Fake::PassThrough, &SMALL);
     assert!(c.pass, "{c:?}");
     assert_eq!(c.failure, None);
+    // The environment the check ran under: the row's (#285).
+    assert_eq!(c.env_id.as_deref(), Some("0123456789abcdef"));
     assert_eq!(c.frames, SMALL.frames);
     let worst = c.worst.unwrap();
     assert_eq!(

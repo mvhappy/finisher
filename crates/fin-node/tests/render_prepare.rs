@@ -877,6 +877,7 @@ fn av1_caps_with_gpu(pass: bool) -> fin_media::jobs::MediaCapabilities {
             device_id: 0x7550,
             driver_major: None,
         }),
+        env_id: hw.then(|| "0123456789abcdef".to_string()),
         export_quality: quality,
     };
     MediaCapabilities {
@@ -962,6 +963,8 @@ fn prepare_lists_the_qualified_encoders() {
     assert_eq!(got.software.as_deref(), Some(&["svt-av1".to_string()][..]));
     let written = json_of(&dir, "params.json");
     assert_eq!(written["qualified"][0]["backend"], "mf-hw");
+    // The row's environment, which the worker recomputes before it opens the encoder (#285).
+    assert_eq!(written["qualified"][0]["envId"], "0123456789abcdef");
     assert_eq!(written["software"], json!(["svt-av1"]));
     assert_eq!(
         serde_json::to_value(&got).unwrap()["qualified"][0]["checkVersion"],

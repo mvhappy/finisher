@@ -394,6 +394,8 @@ pub(crate) fn check(row: &EncoderCaps, coder: &dyn Coder, spec: &Spec) -> Encode
         class: row.class,
         codec: row.codec,
         adapter: row.adapter,
+        // What the check ran under: this worker's probe row's (#285).
+        env_id: row.env_id.clone(),
         pass: v.pass,
         worst: v.worst,
         fps: v.fps,

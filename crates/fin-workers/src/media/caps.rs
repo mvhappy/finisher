@@ -287,6 +287,9 @@ mod tests {
         let mut r = answer(&report, Some(gpu), WorkerSandbox::Landlock);
         // A future backend reporting its friendly name, and guidance text with a path in it.
         r.encoders[0].backend = "Intel® Quick Sync Video H.264 Encoder MFT".into();
+        // A hardware row's quality environment (#285): a digest the server keys by, never
+        // journaled.
+        r.encoders[0].env_id = Some("feedfacecafe0123".into());
         r.codecs[0].guidance.push(Guidance {
             code: GuidanceCode::GpuDriver,
             batch: None,
@@ -301,6 +304,8 @@ mod tests {
             "MFT",
             "Drivers",
             "install",
+            "feedfacecafe0123",
+            "envId",
             env!("CARGO_PKG_VERSION"),
         ] {
             assert!(!text.contains(banned), "{banned}: {text}");
