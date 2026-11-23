@@ -292,10 +292,14 @@ fn commit(from: &Path, to: &Path, cap: u64, plan: &Plan) -> Result<(), CoreError
         Mode::Commit
     };
     let src = match open_checked(from, cap, mode) {
-        // A writer that shares writes but not deletes refuses `DELETE` (`busy`): an unconfined
-        // copy still reads it, as before #489, and the job's file stays for the caller's sweep.
+        // A writer that shares writes but not deletes refuses `DELETE` (`busy`), and so does an
+        // ACL that grants reading but not deleting (`io`, access denied): an unconfined copy still
+        // reads it, as before #489, and the job's file stays for the caller's sweep.
         Err(e)
-            if mode == Mode::CopyOut && plan.confine.is_none() && e.details["reason"] == "busy" =>
+            if mode == Mode::CopyOut
+                && plan.confine.is_none()
+                && (e.details["reason"] == "busy"
+                    || (e.details["reason"] == "io" && e.details["cause"] == "5")) =>
         {
             open_checked(from, cap, Mode::Read)?
         }
