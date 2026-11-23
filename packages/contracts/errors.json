@@ -27,6 +27,42 @@
         "use"
       ],
       "type": "object"
+    },
+    "PendingFull": {
+      "additionalProperties": false,
+      "description": "`PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of\npending transactions would pass a bound (`fin-wasm` `core::pending`: 64 transactions, 1 MiB\nof op JSON). It drains as the server answers: propose again then.",
+      "properties": {
+        "have": {
+          "description": "What the queue would hold with the proposal.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limit": {
+          "description": "The bound.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "what": {
+          "$ref": "#/$defs/PendingFullWhat",
+          "description": "What is counted: `transactions`, or `bytes` of op JSON as proposed."
+        }
+      },
+      "required": [
+        "limit",
+        "have",
+        "what"
+      ],
+      "type": "object"
+    },
+    "PendingFullWhat": {
+      "description": "What [`PendingFull`] counts.",
+      "enum": [
+        "transactions",
+        "bytes"
+      ],
+      "type": "string"
     }
   },
   "codes": [
@@ -1747,6 +1783,14 @@
         "type": "object"
       },
       "feature": "auth"
+    },
+    {
+      "class": "unavailable",
+      "code": "PENDING_FULL",
+      "details": {
+        "$ref": "#/$defs/PendingFull"
+      },
+      "feature": "core"
     },
     {
       "class": "validation",

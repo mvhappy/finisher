@@ -202,6 +202,7 @@ export const ERROR_CLASS = {
   PARAM_UNKNOWN: "validation",
   PATH_AMBIGUOUS: "validation",
   PATH_NOT_ALLOWED: "denied",
+  PENDING_FULL: "unavailable",
   PLAN_EXPIRED: "validation",
   PLAN_MISMATCH: "validation",
   PLUGINS_UNCONFINED: "unavailable",
@@ -369,6 +370,14 @@ export const ERROR_CLASS = {
 
 /** Every code of the catalogue. */
 export type ErrorCode = keyof typeof ERROR_CLASS;
+
+/**
+ * What [`PendingFull`] counts.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PendingFullWhat".
+ */
+export type PendingFullWhat = "transactions" | "bytes";
 
 /**
  * Each code's details, by code (an untyped code's are any object).
@@ -945,6 +954,7 @@ export interface ErrorDetails {
   PATH_NOT_ALLOWED: {
     [k: string]: unknown;
   };
+  PENDING_FULL: PendingFull;
   PLAN_EXPIRED: {
     [k: string]: unknown;
   };
@@ -1457,6 +1467,28 @@ export interface CommandRetired {
    */
   use: string;
 }
+/**
+ * `PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of
+ * pending transactions would pass a bound (`fin-wasm` `core::pending`: 64 transactions, 1 MiB
+ * of op JSON). It drains as the server answers: propose again then.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PendingFull".
+ */
+export interface PendingFull {
+  /**
+   * What the queue would hold with the proposal.
+   */
+  have: number;
+  /**
+   * The bound.
+   */
+  limit: number;
+  /**
+   * What is counted: `transactions`, or `bytes` of op JSON as proposed.
+   */
+  what: "transactions" | "bytes";
+}
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 /** A value Rust has validated, passed through: `Schema.Unknown` typed as its generated type. */
@@ -1468,3 +1500,11 @@ export const CommandRetiredSchema = Schema.Struct({
   use: Schema.String,
 });
 export const commandRetiredMatches: Same<typeof CommandRetiredSchema.Type, CommandRetired> = true;
+export const PendingFullWhatSchema = Schema.Literals(["transactions", "bytes"]);
+export const pendingFullWhatMatches: Same<typeof PendingFullWhatSchema.Type, PendingFullWhat> = true;
+export const PendingFullSchema = Schema.Struct({
+  have: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  what: PendingFullWhatSchema,
+});
+export const pendingFullMatches: Same<typeof PendingFullSchema.Type, PendingFull> = true;

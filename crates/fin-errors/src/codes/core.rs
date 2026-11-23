@@ -1,8 +1,11 @@
 //! The core feature's error codes (#323): seeded from the old exit tables, with the comments
 //! they stood under there; details `Open` until typed (errors plan Task 4).
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
 use crate::Class::*;
-use crate::Entry;
+use crate::{Details, Entry};
 
 const F: &str = "core";
 
@@ -95,4 +98,31 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "NEIGHBOURS_GONE", Conflict),
     // Anything a row does not name, and every bug (spec §19).
     Entry::open(F, "INTERNAL", Internal),
+    Entry::typed::<PendingFull>(F, Unavailable),
 ];
+
+/// `PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of
+/// pending transactions would pass a bound (`fin-wasm` `core::pending`: 64 transactions, 1 MiB
+/// of op JSON). It drains as the server answers: propose again then.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PendingFull {
+    /// The bound.
+    pub limit: u64,
+    /// What the queue would hold with the proposal.
+    pub have: u64,
+    /// What is counted: `transactions`, or `bytes` of op JSON as proposed.
+    pub what: PendingFullWhat,
+}
+
+/// What [`PendingFull`] counts.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum PendingFullWhat {
+    Transactions,
+    Bytes,
+}
+
+impl Details for PendingFull {
+    const CODE: &'static str = "PENDING_FULL";
+}
