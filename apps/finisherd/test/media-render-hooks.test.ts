@@ -71,7 +71,8 @@ async function boot(hooks: unknown[]): Promise<Booted> {
   const n = ++boots;
   const dir = join(tmp, `P${n}`);
   const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir, name: "P", rate: "30" })).projectId;
-  const media = join(tmp, `clip${n}.mp4`);
+  // Inside the project folder (arch D40: a location below it; no linked folder is mapped here).
+  const media = join(dir, "clip.mp4");
   copyFileSync(clip, media);
   const fingerprint = (JSON.parse(await probe(media)) as { fingerprint: string }).fingerprint;
   ok(
@@ -80,7 +81,7 @@ async function boot(hooks: unknown[]): Promise<Booted> {
       projectId,
       tx("01T00000000000000000000001", 0, [
         { op: "timeline.set", timeline: "tl1", path: "resolution", value: [160, 90] },
-        { op: "asset.add", id: "$a1", path: media, duration: "1/2", video: { width: 160, height: 90, rate: "30" }, fingerprint },
+        { op: "asset.add", id: "$a1", location: { root: { kind: "project" }, path: "clip.mp4" }, duration: "1/2", video: { width: 160, height: 90, rate: "30" }, fingerprint },
         { op: "clip.insert", id: "$c1", track: "t1", at: "0", asset: "$a1", sourceIn: "0", duration: "1/2" },
       ]),
     ),
