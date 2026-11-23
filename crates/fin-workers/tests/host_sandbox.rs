@@ -310,8 +310,12 @@ fn a_worker_cannot_start_a_process() {
     assert_eq!(h.hello(p).self_sandbox.as_deref(), Some("worker"));
     let refused = spawn_job(&s, &mut h, p);
     assert_eq!(refused["error"]["code"], "IO_ERROR", "{refused}");
+    // The creation step itself (`fork`), not an `exec` after a process was made.
     let msg = refused["error"]["message"].as_str().unwrap();
-    assert!(msg.contains("Operation not permitted"), "{refused}");
+    assert!(
+        msg.starts_with("fork: ") && msg.ends_with("(os error 1)"),
+        "{refused}"
+    );
 }
 
 /// A spawner whose child-side step fails, as `landlock_restrict_self` or the seccomp install
@@ -423,16 +427,23 @@ fn a_helper_cannot_start_a_process() {
     unsafe { libc::kill(grandchild as i32, libc::SIGKILL) };
     drop(h);
     std::fs::write(&mine, vec![0; 256]).unwrap();
-    // Under the profile its spawn is refused (one process): it fails and writes nothing.
+    // Under the profile its process creation itself is refused (one process, `EPERM` from the
+    // seccomp filter): its error, which the helper also writes to stderr (the host does not
+    // name the job on `attach`, so the `error` message is a protocol error to it), names the
+    // `fork` step, so an `exec` that failed after a process was made would not pass.
     let mut h = s.host(Decision::Apply);
     let g = h.group();
     let p = h.spawn(g, s.helper_req("spawn")).expect("spawns");
     assert_eq!(h.hello(p).self_sandbox.as_deref(), Some("worker"));
     s.attach(&h, p, &[("out/mine.bin", FileMode::Write)]);
-    // Exit 1 is the helper runtime's for a failed `run` (78 would be a profile not applied);
-    // the host does not name the job on `attach`, so the error message itself is a protocol
-    // error to it.
+    // Exit 1 is the helper runtime's for a failed `run` (78 would be a profile not applied).
     let exit = h.exit(p);
     assert_eq!(exit.code, Some(1), "{exit:?}");
+    assert!(
+        exit.stderr_tail
+            .lines()
+            .any(|l| l.starts_with("test helper: fork: ") && l.ends_with("(os error 1)")),
+        "{exit:?}"
+    );
     assert_eq!(helper_pids(&mine), None);
 }
