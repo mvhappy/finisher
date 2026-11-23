@@ -20,7 +20,7 @@ import type { CallMeta } from "../src/diagnostics.ts";
 import { Credentials } from "../src/auth/credentials.ts";
 import { Audit } from "../src/control/audit.ts";
 import { openControlStore } from "../src/control/db.ts";
-import { toFinError } from "../src/errors.ts";
+import { finError, toFinError } from "../src/errors.ts";
 import { CONSOLE } from "../src/principal.ts";
 import { makeKindRegistry } from "../src/jobs/kinds.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
@@ -149,6 +149,7 @@ async function project(serverData: string, journal = false) {
     commit: (_: string, tx: unknown, _g?: unknown, meta?: CallMeta) => on<never>(() => engine.commit(JSON.stringify(tx), undefined, meta === undefined ? undefined : JSON.stringify(meta))),
     txGet: (_: string, txId: string) => on<never>(() => engine.txGet(txId)),
     branches: (_: string, all: boolean) => on<BranchView[]>(() => engine.branches(all)).pipe(Effect.map((branches) => ({ branches }))),
+    locked: <A>(_: string, f: Effect.Effect<A, FinError>) => f,
   };
   return { engine, dir, registry, projectId: engine.projectId, source };
 }
@@ -489,6 +490,57 @@ describe("onSucceeded", () => {
       expect((await replay.run()).error).toMatchObject({ code: "IDEM_KEY_REUSED", details: { txId: "txu2", rev: first.rev } });
       expect(opened).toBe(0);
       expect(existsSync(file)).toBe(true);
+    }, 120_000);
+  });
+
+  describe("a failed commit's cleanup keeps a file any record may name (#388)", () => {
+    const protectedMain = () => host(caller(U(3), { denyBranches: ["main"] }));
+    /** Adds the placed file to `p` as a media asset whose stored path is `spell(file)`. */
+    const nameIt = async (p: Project, spell: (file: string) => string): Promise<void> => {
+      const file = join(p.dir, "assets", matteFiles(p)[0]!);
+      const pr = JSON.parse(await probe(file)) as { fingerprint: string; duration: string; video: unknown };
+      const head = JSON.parse(await p.engine.snapshot("main")) as { rev: number };
+      const op = { op: "asset.add", id: "$b", path: spell(file), kind: "media", fingerprint: pr.fingerprint, duration: pr.duration, video: pr.video };
+      await p.engine.commit(JSON.stringify({ txId: "named", author: "test", branch: "main", baseRev: head.rev, schemaVersion: 7, ops: [op] }));
+    };
+
+    test.each([
+      ["an absolute path", (f: string) => f],
+      ["a ./ path", (f: string) => `./assets/${f.slice(f.lastIndexOf("/") + 1)}`],
+    ])("a file an asset names by %s is kept", async (_, spell) => {
+      const p = await project(mkdtempSync(join(work, "sd-")));
+      // Another write names the placed file, then this job's commit fails.
+      const commit: Project["registry"]["commit"] = () => Effect.promise(() => nameIt(p, spell)).pipe(Effect.andThen(Effect.fail(finError("CONFLICT", "the head moved"))));
+      const { file, run } = await hook({ txId: "txn1", p, projects: { commit } });
+      expect((await run()).error?.code).toBe("CONFLICT");
+      expect(existsSync(file), "an asset names the file").toBe(true);
+    }, 120_000);
+
+    test("a replay's failed commit keeps the same bytes' file, whose record was undone", async () => {
+      const { p, run, file } = await hook({ txId: "txr1", author: "test" });
+      await run();
+      await p.engine.undo(JSON.stringify({ txId: "u3", author: "test", branch: "main" }));
+      expect(await mattes(p), "the matte is undone on main").toHaveLength(0);
+      const replay = await hook({ txId: "txr2", p, rerun: true, job: "jr", author: "test", host: protectedMain() });
+      expect((await replay.run()).error?.code).toBe("BRANCH_PROTECTED");
+      expect(existsSync(file), "the undone record's file stays for a redo").toBe(true);
+    }, 120_000);
+
+    test("the reference scan and the unlink run under the project's commit lock; without one the file is kept", async () => {
+      let inside = false;
+      const seen: boolean[] = [];
+      const serverData = mkdtempSync(join(work, "sd-"));
+      const p = await project(serverData);
+      const locked = <A>(_: string, f: Effect.Effect<A, FinError>) => Effect.sync(() => (inside = true)).pipe(Effect.andThen(f), Effect.ensuring(Effect.sync(() => (inside = false))));
+      const branches: Project["registry"]["branches"] = (id, all) => Effect.sync(() => seen.push(inside)).pipe(Effect.andThen(p.registry.branches(id, all)));
+      const a = await hook({ txId: "txl1", p, host: protectedMain(), projects: { locked, branches } });
+      expect((await a.run()).error?.code).toBe("BRANCH_PROTECTED");
+      expect(seen).toEqual([true]);
+      expect(existsSync(a.file)).toBe(false);
+      const { locked: _, ...unlocked } = p.registry;
+      const b = await hook({ txId: "txl2", p: { ...p, registry: unlocked as Project["registry"] }, host: protectedMain() });
+      expect((await b.run()).error?.code).toBe("BRANCH_PROTECTED");
+      expect(existsSync(b.file), "no lock to check under: kept").toBe(true);
     }, 120_000);
   });
 
