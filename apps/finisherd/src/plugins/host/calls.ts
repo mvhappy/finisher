@@ -28,7 +28,7 @@ import type { NetFetch, NetRead } from "@finisher/core-types";
 import { decodePluginCall, pluginProjectView, pluginRedactProject } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
-import { scrubErrorForPlugin } from "../scrub.ts";
+import { scrubbedMessage } from "../scrub.ts";
 import { type CallCtx, type OnCall, projectOfJob } from "../../jobs/kinds.ts";
 import { bareKey } from "./keys.ts";
 import type { Egress } from "./egress.ts";
@@ -88,6 +88,21 @@ export function pinOf(s: { readonly rev: number; readonly project: unknown; read
 function heldOfJob(job: JobView): string | undefined {
   const s = (job.params as { snapshot?: unknown } | null)?.snapshot;
   return typeof s === "string" ? s : undefined;
+}
+
+/** Keys of a store or registry error a plugin may see: ids and flags, never a location. */
+const OPAQUE_KEYS = ["projectId", "branch", "branchId", "rev", "reason", "retryable"];
+
+/**
+ * A store or registry read's refusal as a plugin sees it (#439): its code, fixed words and the
+ * details that are ids or flags. Those errors are not this module's words and can name a
+ * project's folder (`PROJECT_NOT_FOUND {dir}`, "no finisher.project.json in …"), which no
+ * pattern can find in every spelling.
+ */
+export function opaque(e: FinError): FinError {
+  const d = e.details !== null && typeof e.details === "object" ? (e.details as Record<string, unknown>) : {};
+  const kept = Object.fromEntries(OPAQUE_KEYS.flatMap((k) => (["string", "number", "boolean"].includes(typeof d[k]) ? [[k, d[k]]] : [])));
+  return finError(e.code, scrubbedMessage(e.code), kept);
 }
 
 export function retired(): FinError {
@@ -152,7 +167,7 @@ export function makeHostCalls(h: HostCallsDeps) {
         pins.set(job.id, p);
       }
       if (p === undefined) {
-        p = Effect.runPromise(Effect.map(deps.snapshot(project, branch), pinOf));
+        p = Effect.runPromise(Effect.map(Effect.mapError(deps.snapshot(project, branch), opaque), pinOf));
         pins.set(job.id, p);
         // A failed read is not kept: the next call reads again.
         p.catch(() => pins.get(job.id) === p && pins.delete(job.id));
@@ -231,11 +246,10 @@ export function makeHostCalls(h: HostCallsDeps) {
       const narrowed = narrowRights(ctx.rights, deps.live(ctx.owner));
       if (narrowed instanceof FinError) return yield* Effect.fail(narrowed);
       const m = method as ServedMethod;
-      const branch = yield* authorizeMethod(narrowed, m, { project: projectOfJob(job), branch: branchOfJob(job) }, deps.reach);
+      const reach: ReachDeps = { ...deps.reach, subtree: (...a) => Effect.mapError(deps.reach.subtree(...a), opaque) };
+      const branch = yield* authorizeMethod(narrowed, m, { project: projectOfJob(job), branch: branchOfJob(job) }, reach);
       return yield* act(deps, ctx, m, decoded.params as Record<string, unknown>, branch ?? branchOfJob(job));
-      // A refusal names no host location to the plugin (#439): a store or registry error can
-      // name the project's folder (`PROJECT_NOT_FOUND {dir}`).
-    }).pipe(Effect.mapError(scrubErrorForPlugin));
+    });
 
   /** JSON bytes of `v`; 0 when it does not serialise (a count never fails a call). */
   const size = (v: unknown): number => {

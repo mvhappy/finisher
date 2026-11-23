@@ -5,12 +5,12 @@
 
 mod common;
 
-use common::{av_asset, project, secs, tx};
+use common::{av_asset, project, secs, tx, with_clips};
 use fin_core::plugin_paths::{check_plugin_ops, host_absolute, redact_for_plugin, redacted_path};
 use std::collections::BTreeMap;
 
 use fin_core::{
-    AssetUpdate, CaptionBlock, CaptionSource, InsertMode, ItemBody, ItemInsert, MemIds, Op,
+    AssetUpdate, CaptionBlock, CaptionSource, InsertMode, ItemBody, ItemInsert, Mask, MemIds, Op,
     Project, Track, TrackKind, Word, apply_internal, apply_tx,
 };
 use schemars::SchemaGenerator;
@@ -167,6 +167,32 @@ fn a_caption_source_naming_a_host_path_reads_as_its_file_name() {
     assert_eq!(artifacts, ["transcript.json", refd]);
 }
 
+#[test]
+fn a_legacy_matte_naming_a_host_path_reads_as_its_file_name() {
+    // `Mask.matte` keeps a free string from before schema 7 (re-review 2, B1).
+    let mut p = with_clips(&[2, 2]);
+    let items = &mut p.timelines[0].tracks[0].items;
+    items[0].common.mask = Some(Mask {
+        matte: "/Volumes/Private/matte.mov".into(),
+        feather: 0.0,
+        choke: 0.0,
+        invert: false,
+    });
+    items[1].common.mask = Some(Mask {
+        matte: "as7".into(),
+        feather: 0.0,
+        choke: 0.0,
+        invert: false,
+    });
+    let seen = redact_for_plugin(&p);
+    let mattes: Vec<_> = seen.timelines[0].tracks[0]
+        .items
+        .iter()
+        .map(|i| i.common.mask.as_ref().unwrap().matte.clone())
+        .collect();
+    assert_eq!(mattes, ["matte.mov", "as7"]);
+}
+
 /// `asset.add` of a media asset `id` at `path`.
 fn add(id: &str, path: &str) -> Op {
     let mut op = av_asset(id, secs(10));
@@ -315,7 +341,7 @@ fn two_absolute_assets_of_one_file_name_each_keep_their_own_path() {
 fn path_like(name: &str) -> bool {
     const NAMES: &[&str] = &[
         "path", "paths", "dir", "dirs", "file", "files", "folder", "url", "uri", "lib", "src",
-        "location", "filename", "artifact", "source", "href", "root", "origin",
+        "location", "filename", "artifact", "source", "href", "root", "origin", "matte",
     ];
     let lower = name.to_ascii_lowercase();
     NAMES.contains(&lower.as_str())
@@ -381,6 +407,7 @@ fn asset_path_is_the_only_path_in_the_model() {
         ("CaptionSource", "artifact"),
         ("FontPin", "source"),
         ("Item", "source"),
+        ("Mask", "matte"),
     ];
     assert_eq!(path_props(&defs), pairs(&model));
     // The walk finds what it looks for.
@@ -414,7 +441,7 @@ fn asset_add_and_update_are_the_only_ops_writing_a_file_path() {
         ("TrackSet", "path"),
     ];
     // A caption's transcript ref (`CaptionSource`, held as `source` by the ops that write a
-    // caption) and a font pin's catalog or asset id: what a plugin writes there is its own
+    // caption), a mask's matte asset id and a font pin's catalog or asset id: what a plugin writes there is its own
     // value, read back redacted, never a file the host opens for it.
     let refs = [
         ("CaptionSetWords", "source"),
@@ -422,6 +449,7 @@ fn asset_add_and_update_are_the_only_ops_writing_a_file_path() {
         ("FontPin", "source"),
         ("Item", "source"),
         ("ItemInsert", "source"),
+        ("Mask", "matte"),
     ];
     let mut want = pairs(&files);
     want.extend(pairs(&members));

@@ -235,8 +235,9 @@ describe("host calls", () => {
 
   test("host_errors_name_no_host_path: a read that fails names no folder to the plugin (#439)", async () => {
     const r = await rig();
-    // Any root a plugin may not see: a Unicode first part, one part, a drive-relative one.
-    for (const dir of ["/home/someone/Secret Project/p", "/Secret私用/Project", "/SecretProject", "C:SecretProject"]) {
+    // A store error's words never reach the plugin, whatever the folder's spelling: its code
+    // and ids only (`opaque`).
+    for (const dir of ["/home/someone/Secret Project/p", "/Secret私用/Project", "/SecretProject", "C:SecretProject", "/;Secret"]) {
       r.world.fail = finError("PROJECT_NOT_FOUND", `the folder ${dir} holds another project`, { projectId: "p1", dir, note: `at ${dir}` }, `open ${dir} again`);
       const [snap, view] = await replies(r, [{ method: "project.snapshot" }, { method: "project.view" }]);
       for (const x of [snap, view]) {

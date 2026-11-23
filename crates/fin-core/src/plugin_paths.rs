@@ -2,8 +2,8 @@
 //! what a plugin reads of the model and what its transactions may write as an asset's path.
 //!
 //! - [`redact_for_plugin`]: the project a plugin reads (`project.snapshot`, `project.view`),
-//!   with every host-absolute `Asset.path` (and caption `source.artifact`, a free string before
-//!   8C) replaced by its file name; a relative path (media inside the project) is kept. Media is
+//!   with every host-absolute `Asset.path` (and caption `source.artifact` and `mask.matte`, free
+//!   strings in older projects) replaced by its file name; a relative path (media inside the project) is kept. Media is
 //!   reached by asset id, never by path. They are the only paths the model holds (a schema walk
 //!   in `tests/plugin_paths.rs` keeps it so).
 //! - [`check_plugin_ops`]: a plugin transaction's prepass before fin-core applies it.
@@ -82,8 +82,9 @@ pub fn redacted_path(path: &str) -> Cow<'_, str> {
     Cow::Owned(name.to_owned())
 }
 
-/// `project` as a plugin reads it: each host-absolute `Asset.path` and caption
-/// `source.artifact` (an `ar:` ref since 8C, a free string before it) is its file name.
+/// `project` as a plugin reads it: each host-absolute `Asset.path`, caption `source.artifact`
+/// (an `ar:` ref since 8C, a free string before it) and `mask.matte` (an asset id since schema
+/// 7, a free string before it) is its file name.
 pub fn redact_for_plugin(project: &Project) -> Project {
     let mut seen = project.clone();
     for asset in seen.assets.values_mut() {
@@ -95,6 +96,10 @@ pub fn redact_for_plugin(project: &Project) -> Project {
         .flat_map(|t| &mut t.tracks)
         .flat_map(|t| &mut t.items);
     for item in items {
+        // A matte is an asset id since schema 7; an older free string stays as written.
+        if let Some(mask) = &mut item.common.mask {
+            redact(&mut mask.matte);
+        }
         if let ItemBody::Caption { block } = &mut item.body
             && let Some(source) = &mut block.source
         {

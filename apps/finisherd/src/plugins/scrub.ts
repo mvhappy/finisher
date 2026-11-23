@@ -50,9 +50,6 @@ export function stripPaths(text: string): string {
  */
 const PLUGIN_PATH = /(^|[\s"'(=:,`[])(?:[/\\][^\s"',;)\]]+|[A-Za-z]:[^\s"',;)\]]+)/;
 
-/** Whether `text` names a location a plugin may not see. */
-export const hasPluginPath = (text: string): boolean => hasPath(text) || PLUGIN_PATH.test(text);
-
 /** `text` as a plugin's log or a reply to a plugin may hold it: every location is `<path>`. */
 export function stripPluginPaths(text: string): string {
   return stripPaths(text).replace(new RegExp(PLUGIN_PATH.source, "g"), "$1<path>");
@@ -86,11 +83,5 @@ export function scrubParts(e: { readonly code: string; readonly message: string;
 
 export function scrubError(e: FinError): FinError {
   const p = scrubParts(e);
-  return finError(p.code, p.message, p.details, p.fix);
-}
-
-/** `e` as a plugin may see it (#439): no location by the stricter rule (`hasPluginPath`). */
-export function scrubErrorForPlugin(e: FinError): FinError {
-  const p = scrubParts(e, hasPluginPath);
   return finError(p.code, p.message, p.details, p.fix);
 }
