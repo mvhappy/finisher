@@ -133,11 +133,11 @@ describe("job kinds", () => {
     expect(r.kind("test.warm")).toMatchObject({ warm: true, defaultPriority: "interactive" });
     expect(r.kind("test.files")?.files).toEqual([
       { name: "in/data.txt", mode: "read" },
-      { name: "out.bin", bytes: 4096, mode: "write" },
-      { name: "out/", mode: "write" },
+      { name: "out/out.bin", bytes: 4096, mode: "write" },
+      { name: "out/scratch/", mode: "write" },
     ]);
     expect(resolveOrFn(r.kind("test.spawn")!.files!, { out: "pids.json" })).toEqual([{ name: "pids.json", bytes: 4096, mode: "write" }]);
-    expect(r.kind("test.helper")?.helpers).toEqual([{ kind: "codec", id: "test", profile: "worker", files: ["helper.bin"] }]);
+    expect(r.kind("test.helper")?.helpers).toEqual([{ kind: "codec", id: "test", profile: "worker", files: ["out/helper.bin"] }]);
     expect(r.family("testplugin")?.profile).toBe("plugin");
     const program = r.family("testplugin")?.program;
     expect(program).toMatchObject({ args: ["testplugin"] });

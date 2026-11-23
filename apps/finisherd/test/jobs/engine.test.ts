@@ -2,6 +2,7 @@
 import { FinError } from "@finisher/contracts";
 import { afterEach, describe, expect, test } from "vitest";
 import { closeTestEngines, failure, OWNER, run, testClock, testEngine, until } from "../support/jobs.ts";
+import { sandboxEnv, unconfinedHost } from "../support/sandbox-env.ts";
 
 afterEach(closeTestEngines);
 
@@ -134,6 +135,8 @@ describe("runs", () => {
   });
 
   test("job_done_and_worker_exit_emitted", async () => {
+    // Asserts an unconfined worker (`sandboxed: false`); the confined twin is below (7C plan Task 19, #424).
+    unconfinedHost();
     const t = await testEngine();
     const v = await t.runJob("test.crash", { items: ["a", "b"], how: "exit" });
     expect(t.sink.done).toHaveLength(1);
@@ -203,11 +206,31 @@ describe("runs", () => {
   });
 
   test("workers_reports_caps_and_pools", async () => {
+    // Asserts an unconfined host; the confined twin is below (7C plan Task 19, #424).
+    unconfinedHost();
     const t = await testEngine({ cores: 3 });
     const w = t.engine.workers();
     expect(w.caps.sandboxed).toBe(false);
     expect(w.pools.find((p) => p.name === "cpu")).toEqual({ name: "cpu", size: 2, used: 0, stuck: false });
     expect(w.warm).toEqual([]);
     await run(t.engine.warm("test"));
+  });
+
+  // The confined twins (7C plan Task 19, #424): with the worker row forced on Linux the host and
+  // every worker report themselves sandboxed, and a kind that forks is refused its second process.
+  test.runIf(process.platform === "linux")("under_the_worker_row_workers_are_sandboxed", async () => {
+    sandboxEnv({ ready: "worker,plugin" });
+    const t = await testEngine();
+    expect(t.engine.workers().caps.sandboxed).toBe(true);
+    const v = await t.runJob("test.crash", { items: ["a"], how: "exit" });
+    expect(v.state).toBe("succeeded");
+    expect(t.sink.exits[0]).toMatchObject({ role: "worker", family: "test", reason: "done", sandboxed: true });
+  });
+
+  test.runIf(process.platform === "linux")("under_the_worker_row_a_fork_is_refused", async () => {
+    sandboxEnv({ ready: "worker,plugin" });
+    const t = await testEngine();
+    const v = await t.runJob("test.spawn", { detach: "none", out: "out/pids.json" });
+    expect(v.state).toBe("failed");
   });
 });

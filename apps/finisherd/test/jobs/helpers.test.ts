@@ -25,7 +25,7 @@ describe("helpers", () => {
     const kinds = sent.map((s) => s.msg.t);
     expect(kinds.indexOf("attach")).toBeLessThan(kinds.indexOf("start"));
     const start = sent.find((s) => s.msg.t === "start")?.msg;
-    expect(start?.t === "start" ? start.helpers : undefined).toEqual([{ id: "test", kind: "codec", files: ["helper.bin"] }]);
+    expect(start?.t === "start" ? start.helpers : undefined).toEqual([{ id: "test", kind: "codec", files: ["out/helper.bin"] }]);
     expect(t.sink.done[0]).toMatchObject({ helpers: 1 });
   });
 
@@ -38,8 +38,8 @@ describe("helpers", () => {
         overrides: {
           "test.helper": {
             files: [
-              { name: "helper.bin", bytes: 4096, mode: "readWrite" },
-              { name: "worker-only.bin", bytes: 16, mode: "write" },
+              { name: "out/helper.bin", bytes: 4096, mode: "readWrite" },
+              { name: "out/worker-only.bin", bytes: 16, mode: "write" },
             ],
           },
         },
@@ -47,9 +47,9 @@ describe("helpers", () => {
     });
     expect((await t.runJob("test.helper", { helper: "ok" })).state).toBe("succeeded");
     const attach = sent.find((s) => s.msg.t === "attach")?.msg;
-    expect(attach?.t === "attach" ? attach.files?.map((f) => f.name) : undefined).toEqual(["helper.bin"]);
+    expect(attach?.t === "attach" ? attach.files?.map((f) => f.name) : undefined).toEqual(["out/helper.bin"]);
     const start = sent.find((s) => s.msg.t === "start")?.msg;
-    expect(start?.t === "start" ? start.files?.map((f) => f.name) : undefined).toEqual(["helper.bin", "worker-only.bin"]);
+    expect(start?.t === "start" ? start.files?.map((f) => f.name) : undefined).toEqual(["out/helper.bin", "out/worker-only.bin"]);
     // Its grants: its own temp directory and its own file; not the job directory (9b review L4).
     const helper = reqs.find((r) => r.role === "helper");
     expect(helper?.grants?.map((g) => g.mode)).toEqual(["readWrite", "readWrite"]);
@@ -73,7 +73,7 @@ describe("helpers", () => {
           "test.helper": {
             onSucceeded: (ctx) =>
               Effect.promise(async () => {
-                const fh = await ctx.open("helper.bin");
+                const fh = await ctx.open("out/helper.bin");
                 try {
                   pids = JSON.parse((await fh.readFile("utf8")).replace(/\0+$/, "")) as typeof pids;
                 } finally {

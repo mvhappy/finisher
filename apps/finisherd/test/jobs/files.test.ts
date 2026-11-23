@@ -37,12 +37,12 @@ describe("job files", () => {
             onSucceeded: (ctx) =>
               Effect.sync(() => {
                 const dir = join(t.serverData, "jobs", ctx.job.id);
-                seen.size = statSync(join(dir, "out.bin")).size;
+                seen.size = statSync(join(dir, "out", "out.bin")).size;
                 if (!win) {
                   seen.dir = mode(dir);
                   seen.tmp = mode(join(dir, "tmp"));
                   seen.out = mode(join(dir, "out"));
-                  seen.bin = mode(join(dir, "out.bin"));
+                  seen.bin = mode(join(dir, "out", "out.bin"));
                 }
               }),
           },
@@ -54,7 +54,7 @@ describe("job files", () => {
     const files = (v.result as { files: Array<{ name: string; bytes: number }> }).files;
     expect(files).toEqual([
       expect.objectContaining({ name: "in/data.txt", mode: "read", bytes: "prepared by test.files\n".length }),
-      expect.objectContaining({ name: "out.bin", mode: "write", bytes: 4096 }),
+      expect.objectContaining({ name: "out/out.bin", mode: "write", bytes: 4096 }),
     ]);
     expect(seen.size).toBe(4096);
     // Windows: the directory inherits the jobs root's owner-only DACL (`ensurePrivateDir`).
