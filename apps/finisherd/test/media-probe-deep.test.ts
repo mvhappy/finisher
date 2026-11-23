@@ -140,12 +140,12 @@ describe("the job", () => {
     expect(v.state, JSON.stringify(v.error)).toBe("succeeded");
     const r = v.result as ProbeDeepResult;
     // The worker's first AV1 decoder (6B-1 Task 8): VideoToolbox (NV12) on a Mac that decodes
-    // AV1, else dav1d (I420).
+    // AV1, Media Foundation's own (NV12) on Windows when it does (#492), else dav1d (I420).
     expect(r).toMatchObject({ asset: p.ids.a1, fingerprint: "fp-a1", codec: "av1", decodable: true });
-    const vt = r.backend === "videotoolbox";
-    expect(r).toMatchObject(vt ? { class: "os", hw: true } : { backend: "dav1d", class: "software", hw: false });
-    if (vt) expect(process.platform).toBe("darwin");
-    expect(r.firstFrame).toEqual({ width: 160, height: 90, format: vt ? "nv12" : "i420" });
+    const os = { videotoolbox: "darwin", "mf-ms": "win32" }[r.backend as string];
+    expect(r).toMatchObject(r.backend === "videotoolbox" ? { class: "os", hw: true } : os !== undefined ? { class: "os" } : { backend: "dav1d", class: "software", hw: false });
+    if (os !== undefined) expect(process.platform).toBe(os);
+    expect(r.firstFrame).toEqual({ width: 160, height: 90, format: os !== undefined ? "nv12" : "i420" });
     expect(r.hdr).toBeUndefined();
   }, 120_000);
 
