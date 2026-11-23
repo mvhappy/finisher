@@ -150,13 +150,87 @@ fn exported_schemas_never_close_an_object() {
     assert!(!closed(&all), "{all}");
 }
 
+/// An object, or a union (`anyOf`/`oneOf`, schemars' untagged enum) whose every branch is one,
+/// a `$ref` branch resolved in `$defs`: a document that may carry `deprecated`.
+fn is_object_document(schema: &Value) -> bool {
+    let object = |b: &Value| {
+        let b = match b["$ref"].as_str().and_then(|r| r.strip_prefix("#/$defs/")) {
+            Some(name) => &schema["$defs"][name],
+            None => b,
+        };
+        b["type"] == "object"
+    };
+    if schema["type"] == "object" {
+        return true;
+    }
+    let branches = schema["anyOf"].as_array().or(schema["oneOf"].as_array());
+    branches.is_some_and(|bs| !bs.is_empty() && bs.iter().all(object))
+}
+
 #[test]
 fn every_success_document_is_an_object() {
     for c in commands() {
         if let Output::Document(s) = c.output {
-            assert_eq!((s.schema)()["type"], "object", "{}", c.id());
+            assert!(is_object_document(&(s.schema)()), "{}", c.id());
         }
     }
+}
+
+/// A command with several shapes (`--dry-run`, `--no-wait`) declares an untagged enum.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+enum Several {
+    Done(Sample),
+    Queued {
+        #[serde(rename = "jobId")]
+        job_id: String,
+    },
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+enum NotAllObjects {
+    Done(Sample),
+    Name(String),
+}
+
+#[test]
+fn a_union_of_objects_is_an_object_document() {
+    let several = (shape(output_of::<Several>()).schema)();
+    assert!(several.get("properties").is_none(), "{several}");
+    assert!(is_object_document(&several), "{several}");
+    let mixed = (shape(output_of::<NotAllObjects>()).schema)();
+    assert!(!is_object_document(&mixed), "{mixed}");
+}
+
+#[test]
+fn a_union_document_declares_deprecated_on_every_object_branch() {
+    let schema = (shape(output_of::<Several>()).schema)();
+    let branches = schema["anyOf"].as_array().or(schema["oneOf"].as_array());
+    let branches = branches.unwrap_or_else(|| panic!("a union: {schema}"));
+    assert_eq!(branches.len(), 2, "{schema}");
+    for b in branches {
+        let notice = &b["properties"]["deprecated"];
+        assert_eq!(notice["required"], json!(["command", "use"]), "{schema}");
+    }
+    // A shared definition is left alone: it may be used where no notice can appear.
+    assert!(
+        schema["$defs"]["Sample"]["properties"]
+            .get("deprecated")
+            .is_none(),
+        "{schema}"
+    );
+    let s = shape(output_of::<Several>());
+    let notice = json!({ "command": "lane.add", "use": "track.add" });
+    assert_eq!(
+        (s.check)(&json!({ "jobId": "j", "deprecated": notice })),
+        Ok(())
+    );
+    assert_eq!(
+        (s.check)(&json!({ "id": "a", "deprecated": notice })),
+        Ok(())
+    );
+    assert!((s.check)(&json!({ "jobId": "j", "extra": 1 })).is_err());
 }
 
 #[test]

@@ -324,7 +324,7 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
     // `--dry-run` and `--idem-key` only where the command honours them (D3, CLI-1).
     flag_guard::check(&cli.globals, name.as_deref())?;
     // What the command declares it answers, checked in tests (arch D54).
-    output::begin(name.as_deref());
+    output::begin(name.as_deref())?;
     agent_env::apply(&mut cli.globals, name.as_deref())?;
     follow::set(&cli.globals);
     let g = &cli.globals;

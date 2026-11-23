@@ -129,10 +129,29 @@ fn checking() -> bool {
 }
 
 /// Before dispatch: the command `name` (a registry name) is running, so its answer is checked
-/// against its declared output while the check is on.
-pub fn begin(name: Option<&str>) {
-    if let Some(c) = name.and_then(crate::registry::find) {
-        begin_with(c.id(), c.output);
+/// against its declared output while the check is on. Under the check a command with no
+/// registry row is `INTERNAL`: its answer would otherwise go unchecked.
+pub fn begin(name: Option<&str>) -> Result<(), CoreError> {
+    if let Some((id, declared)) = declaration(name, checking())? {
+        begin_with(id, declared);
+    }
+    Ok(())
+}
+
+/// The id and declared output [`begin`] records for `name`, if any.
+fn declaration(
+    name: Option<&str>,
+    checking: bool,
+) -> Result<Option<(&'static str, Output)>, CoreError> {
+    let Some(name) = name else { return Ok(None) };
+    match crate::registry::find(name) {
+        Some(c) => Ok(Some((c.id(), c.output))),
+        None if checking => Err(internal(
+            "the running command has no registry row, so its output cannot be checked",
+            json!({ "command": name }),
+        )
+        .with_fix("give the command a registry row with its declared output (arch D54)")),
+        None => Ok(None),
     }
 }
 

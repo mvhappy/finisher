@@ -106,11 +106,42 @@ fn document_schema<T: JsonSchema>() -> Value {
             json!("Present when the command ran through a live alias (arch D54)."),
         );
     }
-    if let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut) {
-        props.insert("deprecated".into(), notice);
+    if schema.get("properties").is_some() || schema["type"] == "object" {
+        declare(&mut schema, notice);
+    } else {
+        // A command with several shapes is an untagged enum: `anyOf` (or `oneOf`) with no
+        // top-level `properties`. Every object branch declares the notice; a `$ref` branch gets
+        // it beside the `$ref`, leaving the shared definition as it is.
+        let defs = schema.get("$defs").cloned().unwrap_or(Value::Null);
+        for key in ["anyOf", "oneOf"] {
+            let Some(branches) = schema.get_mut(key).and_then(Value::as_array_mut) else {
+                continue;
+            };
+            for b in branches {
+                let target = match b.get("$ref").and_then(Value::as_str) {
+                    Some(r) => r.strip_prefix("#/$defs/").map(|n| &defs[n]),
+                    None => Some(&*b),
+                };
+                if target.is_some_and(|t| t["type"] == "object") {
+                    declare(b, notice.clone());
+                }
+            }
+        }
     }
     open(&mut schema);
     schema
+}
+
+/// `deprecated` among `schema`'s properties (the map made if missing).
+fn declare(schema: &mut Value, notice: Value) {
+    if let Some(m) = schema.as_object_mut()
+        && let Some(props) = m
+            .entry("properties")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+    {
+        props.insert("deprecated".into(), notice);
+    }
 }
 
 fn line_schema<T: JsonSchema>() -> Value {
