@@ -1,7 +1,7 @@
 // The chain's refusals (spec §3.5, §4.4, §4.6). Every fix addresses the person reading it, in
 // words: no command line, no backticks (a fix handed to an injected agent must not be a
 // runnable instruction). Human-only refusals say where the person can do it (`details.where`).
-import type { FinError, Principal, Scope } from "@finisher/contracts";
+import { type FinError, type Principal, RULE_WHO, type RuleWho, type Scope } from "@finisher/contracts";
 import type { AgentOrigin } from "../connections.ts";
 import { finError } from "../errors.ts";
 
@@ -65,10 +65,11 @@ export function scopeDenied(tag: string, missing: ReadonlyArray<Scope>, principa
 
 /**
  * `SCOPE_DENIED` (reason `principalKind`) for a call only some kinds of principal may make
- * (`RpcRule.kinds`), whatever scopes the caller holds: a session's own state is its credential's,
- * and in 7A people start and drive sessions.
+ * (`RpcRule.only`, arch D53), whatever scopes the caller holds: a session's own state is its
+ * credential's, and in 7A people start and drive sessions. `allowed` lists the predicate's kinds.
  */
-export function wrongKind(tag: string, principal: Principal, allowed: ReadonlyArray<string>): FinError {
+export function wrongKind(tag: string, principal: Principal, who: RuleWho): FinError {
+  const allowed = RULE_WHO[who].kinds;
   return finError(
     "SCOPE_DENIED",
     `${tag} is not available to a ${principal.kind} principal`,
