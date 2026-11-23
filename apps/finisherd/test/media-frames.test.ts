@@ -318,7 +318,7 @@ describe("the GPU identity", () => {
     const { driverId: _, ...old } = ADAPTER;
     // The cache serves a new object each ask (`annotate`), as here.
     const copies = (f: ReturnType<typeof fakes>, report: () => unknown) => makeFramesService({ ...f.deps, capabilities: () => Effect.succeed(structuredClone(report())) });
-    let cached: unknown = REPORT(old);
+    const cached: unknown = REPORT(old);
     const f = fakes();
     const svc = copies(f, () => cached);
     await run(svc.request(OWNER, REQ));
@@ -332,12 +332,72 @@ describe("the GPU identity", () => {
     await fail(gSvc.request(OWNER, REQ));
     expect(await fail(gSvc.request(OWNER, REQ))).toMatchObject({ code: "GPU_UNAVAILABLE", details: { reason: "driverUnknown" } });
     expect(g.reprobes()).toBe(1);
-    // A cached answer naming another GPU is the service's again (and re-probed if it has no driver either).
-    cached = REPORT(ADAPTER);
-    await run(svc.request(OWNER, { ...REQ, maxSide: 32 }));
+    // A cached answer without a driver that names another GPU sets the kept probe aside: probed again.
     gCached = REPORT({ ...old, name: "another adapter" });
     await fail(gSvc.request(OWNER, REQ));
-    expect([f.reprobes(), g.reprobes()]).toEqual([1, 2]);
+    expect(g.reprobes()).toBe(2);
+  });
+
+  test("a cached answer naming another GPU sets the kept re-probe aside: its own identity, or a probe of its own", async () => {
+    const { driverId: _, ...old } = ADAPTER;
+    const probed = ["1111111111111111", "2222222222222222"];
+    let reprobes = 0;
+    let cached: unknown = REPORT(old);
+    const f = fakes();
+    const svc = makeFramesService({
+      ...f.deps,
+      capabilities: () => Effect.succeed(structuredClone(cached)),
+      reprobe: () => Effect.succeed(REPORT({ ...ADAPTER, driverId: probed[reprobes++] })),
+    });
+    await run(svc.request(OWNER, REQ));
+    // Another GPU, with a driver: the cache's own identity, not the kept probe's.
+    cached = REPORT({ ...ADAPTER, name: "another adapter", driverId: "fedcba9876543210" });
+    await run(svc.request(OWNER, REQ));
+    // Another GPU without a driver: probed again, and that probe's identity keys.
+    cached = REPORT({ ...old, name: "a third adapter" });
+    await run(svc.request(OWNER, REQ));
+    await run(svc.request(OWNER, { ...REQ, maxSide: 48 }));
+    expect(reprobes).toBe(2);
+    expect(f.submitted.map((p) => p.gpu.driverId)).toEqual(["1111111111111111", "fedcba9876543210", "2222222222222222", "2222222222222222"]);
+  });
+
+  test("a provisional re-probe is not kept: it serves its request and the next one probes again", async () => {
+    const { driverId: _, ...old } = ADAPTER;
+    const f = fakes({ report: REPORT(old), reprobed: { ...REPORT(), provisional: true } });
+    await run(f.service.request(OWNER, REQ));
+    await run(f.service.request(OWNER, REQ));
+    expect(f.reprobes()).toBe(2);
+    expect(f.submitted.map((p) => p.gpu.driverId)).toEqual(["0123456789abcdef", "0123456789abcdef"]);
+  });
+
+  test("concurrent requests share one re-probe", async () => {
+    const { driverId: _, ...old } = ADAPTER;
+    let reprobes = 0;
+    const f = fakes({ report: REPORT(old) });
+    const svc = makeFramesService({
+      ...f.deps,
+      reprobe: () =>
+        Effect.promise(async () => {
+          reprobes++;
+          await new Promise((r) => setTimeout(r, 50));
+          return REPORT();
+        }),
+    });
+    await Promise.all([run(svc.request(OWNER, REQ)), run(svc.request(OWNER, { ...REQ, maxSide: 48 })), run(svc.request(OWNER, { ...REQ, maxSide: 32 }))]);
+    expect(reprobes).toBe(1);
+    expect(f.submitted).toHaveLength(3);
+    // A failed shared probe fails each waiter and is not kept.
+    let n = 0;
+    const g = fakes({ report: REPORT(old) });
+    const failing = makeFramesService({
+      ...g.deps,
+      reprobe: () =>
+        Effect.promise(() => new Promise((r) => setTimeout(r, 50))).pipe(Effect.andThen(() => (++n === 1 ? Effect.fail(finError("WAIT_TIMEOUT", "still running", { job: "c1" })) : Effect.succeed(REPORT())))),
+    });
+    const both = await Promise.all([fail(failing.request(OWNER, REQ)), fail(failing.request(OWNER, { ...REQ, maxSide: 48 }))]);
+    expect(both.map((e) => e.code)).toEqual(["WAIT_TIMEOUT", "WAIT_TIMEOUT"]);
+    await run(failing.request(OWNER, REQ));
+    expect(n).toBe(2);
   });
 
   test("a failed re-probe is not kept: the next request probes again", async () => {

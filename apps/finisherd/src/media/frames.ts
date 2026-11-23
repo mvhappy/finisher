@@ -12,7 +12,7 @@
 //   recorded) is re-probed first (`reprobe`), and still none is `GPU_UNAVAILABLE {reason:
 //   driverUnknown}`. The probe's answer stands in for the cached one while the cache names the
 //   same GPU (#254: the shared cache never replaces a final answer, so it is kept here); a failed
-//   probe is not kept. The key is `mediaFramesPlan`'s (fin-media's `plan_frames`): it carries the
+//   or provisional probe is not kept, and concurrent requests share one probe. The key is `mediaFramesPlan`'s (fin-media's `plan_frames`): it carries the
 //   identity and the decoder class the report names first for the codec, so another GPU or driver
 //   is another entry.
 // - **A cache hit** answers at once (`serve` records that the entry serves the project and pins it
@@ -29,13 +29,14 @@ import { isAbsolute, join } from "node:path";
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { FeedGpu, FramesParams, FramesPlan, FramesRange, FramesResult, FramesSample, GpuAdapter, MediaInfo, VideoCodec } from "@finisher/core-types";
 import { type MediaCache, mediaFeedGpu, mediaFramesCheck, mediaFramesPlan, probe as probeFile } from "@finisher/fin-node";
-import { Effect } from "effect";
+import { Effect, Exit } from "effect";
 import { attempt, finError } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_CAPABILITIES } from "../jobs/kinds/media.capabilities.ts";
 import { MEDIA_FRAMES } from "../jobs/kinds/media.frames.ts";
 import { decodersOf } from "../jobs/kinds/media.proxy.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
+import { provisional } from "./caps.ts";
 import { checkFeedEntry } from "./frames-entry.ts";
 import { PROXY_WAIT_MS, scrubPath } from "./proxy.ts";
 
@@ -198,6 +199,26 @@ export function makeFramesService(deps: FramesServiceDeps): FramesService {
   /** A re-probe's answer, standing in for the cached answer whose GPU (by content: the cache
    * serves a new object each ask) named no driver, until the cache names another GPU (#254). */
   let reprobed: { readonly stale: string; readonly report: unknown } | undefined;
+  /** The re-probe in flight for a cached GPU, shared by the requests that ask meanwhile (one
+   * `media.capabilities` job); dropped once it ends. */
+  let probing: { readonly stale: string; readonly exit: Promise<Exit.Exit<unknown, FinError>> } | undefined;
+  const reprobe = (owner: JobOwner, stale: string): Effect.Effect<unknown, FinError> =>
+    Effect.gen(function* () {
+      let p = probing?.stale === stale ? probing : undefined;
+      if (p === undefined) {
+        const mine = { stale, exit: Effect.runPromiseExit(deps.reprobe(owner)) };
+        probing = p = mine;
+        void mine.exit.then(() => {
+          if (probing === mine) probing = undefined;
+        });
+      }
+      const shared = p.exit;
+      const exit = yield* Effect.promise(() => shared);
+      if (Exit.isFailure(exit)) return yield* Effect.failCause(exit.cause);
+      // A failed or provisional probe is not kept: the next request asks again.
+      if (!provisional(exit.value)) reprobed = { stale, report: exit.value };
+      return exit.value;
+    });
 
   /** The report's GPU as a feed identity, re-probed once when it has no driver identity. */
   const identity = (owner: JobOwner) =>
@@ -208,12 +229,7 @@ export function makeFramesService(deps: FramesServiceDeps): FramesService {
       let feed = g.driverId == null ? null : yield* attempt(async () => mediaFeedGpu(g!));
       if (feed === null) {
         const stale = JSON.stringify(g);
-        if (reprobed?.stale !== stale) {
-          // A failed probe is not kept: the next request asks again.
-          const fresh = yield* deps.reprobe(owner);
-          reprobed = { stale, report: fresh };
-        }
-        report = reprobed.report;
+        report = reprobed?.stale === stale ? reprobed.report : yield* reprobe(owner, stale);
         g = gpuOf(report);
         feed = g?.driverId == null ? null : yield* attempt(async () => mediaFeedGpu(g!));
       }
