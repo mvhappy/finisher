@@ -9,8 +9,11 @@
 //! row) runs [`fill`]: one replay from the branch's start (rev 0, or its fork) through `S`
 //! that writes the diffs and those snapshots, and drops the seed's own snapshot row when it
 //! is not at a multiple of [`SNAPSHOT_EVERY`] and holds the replayed state. The database is
-//! then exactly what a full replay would have built (tested). A seed whose state differs
-//! from the replay keeps its row; `Store::verify` reports it (`replay_matches_live`).
+//! then exactly what a full replay would have built (tested). [`fill`] compares the seed
+//! with the replay at `S` whether or not `S` is a multiple of [`SNAPSHOT_EVERY`]: a seed
+//! whose state differs keeps its row, and `meta` `seedDiffers.<branch>` = `S` records it,
+//! shown as the status warning `SEED_DIFFERS` until a rebuild (#384); `Store::verify`
+//! reports it too (`replay_matches_live`).
 
 use rusqlite::{Connection, params};
 
@@ -33,6 +36,44 @@ pub(crate) fn pending(conn: &Connection, branch: &str) -> Result<Option<u64>, St
 /// Records that the diffs of `branch` through `seq` are not stored.
 pub(crate) fn set_pending(conn: &Connection, branch: &str, seq: u64) -> Result<(), StoreError> {
     db::set_meta(conn, &pending_key(branch), &seq.to_string())
+}
+
+/// `meta` key: the seq of `branch`'s seed that differs from the log's replay (#384).
+fn differs_key(branch: &str) -> String {
+    format!("seedDiffers.{branch}")
+}
+
+/// Every `meta` row of `prefix` as `branch → seq`.
+fn by_branch(
+    conn: &Connection,
+    prefix: &str,
+) -> Result<std::collections::BTreeMap<String, u64>, StoreError> {
+    let mut st = conn.prepare("SELECT key, value FROM meta WHERE substr(key, 1, ?2) = ?1")?;
+    let rows = st.query_map(params![prefix, prefix.len() as i64], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })?;
+    let mut out = std::collections::BTreeMap::new();
+    for row in rows {
+        let (k, v) = row?;
+        if let (Some(b), Ok(seq)) = (k.strip_prefix(prefix), v.parse()) {
+            out.insert(b.to_string(), seq);
+        }
+    }
+    Ok(out)
+}
+
+/// The seeds [`fill`] found to differ from the replay, by branch.
+pub(crate) fn seeds_differ(
+    conn: &Connection,
+) -> Result<std::collections::BTreeMap<String, u64>, StoreError> {
+    by_branch(conn, "seedDiffers.")
+}
+
+/// The branches whose diffs a seeded rebuild has not computed yet, with the seed's seq.
+pub(crate) fn pending_all(
+    conn: &Connection,
+) -> Result<std::collections::BTreeMap<String, u64>, StoreError> {
+    by_branch(conn, "diffsPending.")
 }
 
 /// How many rows [`fill`] reads at a time: the replay holds one page of records (and the
@@ -86,16 +127,23 @@ pub(crate) fn fill_paged(conn: &Connection, branch: &str, page: u64) -> Result<(
             }
             after = last;
         }
-        // The seed's own snapshot goes, never a branch's fork snapshot (Decision 14): a
-        // child seeded at its fork seq has no rows to replay, and that row is its start.
-        if through > start
-            && !through.is_multiple_of(SNAPSHOT_EVERY)
-            && db::snapshot_at(conn, branch, through)?.as_ref() == Some(&project)
-        {
-            conn.execute(
-                "DELETE FROM snapshots WHERE branch = ?1 AND seq = ?2",
-                params![branch, to_i64(through)?],
-            )?;
+        // The seed is compared with the replay, on a multiple of SNAPSHOT_EVERY too (#384).
+        // A matching seed's own snapshot goes off a multiple, never a branch's fork snapshot
+        // (Decision 14): a child seeded at its fork seq has no rows to replay, and that row
+        // is its start. A differing seed keeps its row and is recorded.
+        if through > start {
+            match db::snapshot_at(conn, branch, through)? {
+                Some(seed) if seed != project => {
+                    db::set_meta(conn, &differs_key(branch), &through.to_string())?;
+                }
+                Some(_) if !through.is_multiple_of(SNAPSHOT_EVERY) => {
+                    conn.execute(
+                        "DELETE FROM snapshots WHERE branch = ?1 AND seq = ?2",
+                        params![branch, to_i64(through)?],
+                    )?;
+                }
+                _ => {}
+            }
         }
         conn.execute(
             "DELETE FROM meta WHERE key = ?1",
