@@ -825,3 +825,49 @@ fn an_undo_naming_a_stack_acts_on_it_and_a_follower_agrees() {
             .is_err()
     );
 }
+
+/// A txId retry names the same stack (#309): the person's undo on a session's stack answers its
+/// record to a retry on that stack; a retry on the person's own stack, or another session's, is
+/// another command and is refused, and nothing more is undone.
+#[test]
+fn a_retry_on_another_stack_is_a_reused_key() {
+    let e = env();
+    let mut s = project(&e);
+    let t = is::tag(&s);
+    edit(&mut s, "e1", "fin", vec![delete(&t, "c2")]);
+    edit(&mut s, "b1", BOB, vec![insert(&t, "$w", 0, 5)]);
+    let on_bob = HistoryReq {
+        stack: Some(BOB.into()),
+        ..req("rb", "device:d1", MAIN)
+    };
+    let first = s.undo(on_bob.clone()).unwrap();
+    assert_eq!(first.undone, ["b1"]);
+    let before = rows(&s);
+    assert_eq!(s.undo(on_bob).unwrap(), first);
+    for stack in [None, Some("owner"), Some(CAROL)] {
+        let err = code(
+            s.undo(HistoryReq {
+                stack: stack.map(Into::into),
+                ..req("rb", "device:d1", MAIN)
+            })
+            .unwrap_err(),
+        );
+        assert_eq!(
+            (
+                err.code.as_str(),
+                err.details["stack"].as_str(),
+                err.details["requestedStack"].as_str()
+            ),
+            ("IDEM_KEY_REUSED", Some(BOB), stack.or(Some("owner"))),
+            "{stack:?}"
+        );
+        assert_eq!(rows(&s), before, "{stack:?}");
+    }
+    // A person's own undo retried on the owner's stack, named or not, is the same command.
+    let own = undo(&mut s, "u1", "fin");
+    let named = HistoryReq {
+        stack: Some("owner".into()),
+        ..req("u1", "fin", MAIN)
+    };
+    assert_eq!(s.undo(named).unwrap(), own);
+}

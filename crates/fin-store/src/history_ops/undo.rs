@@ -172,6 +172,7 @@ impl Store {
                             {
                                 let bound = existing.tx.branch.clone();
                                 let args = r.args_hash.as_deref();
+                                let existing = same_stack(r, existing)?;
                                 same_scope(
                                     &self.conn, &r.author, args, &r.branch, &bound, existing,
                                 )?
@@ -186,6 +187,38 @@ impl Store {
             }
         }
     }
+}
+
+/// `existing`, unless its record acts on another stack than `r` names (#309): a retry on the
+/// author's own stack of a key a rollback wrote on a session's is another command
+/// (`IDEM_KEY_REUSED`, `details {txId, rev, stack, requestedStack}`).
+fn same_stack(r: &HistoryReq, existing: CommittedTx) -> Result<CommittedTx, StoreError> {
+    let requested = r.key()?;
+    if existing.tx.stack == requested.written_for(&r.author) {
+        return Ok(existing);
+    }
+    // An undo or redo record (the only kinds asked here): `StackKey::of_record`.
+    let theirs = existing
+        .tx
+        .stack
+        .as_deref()
+        .and_then(StackKey::parse)
+        .unwrap_or_else(|| stack_key(&existing.tx.author));
+    Err(CoreError::new(
+        "IDEM_KEY_REUSED",
+        format!(
+            "txId {} already committed on the stack {theirs} at rev {}",
+            existing.tx.tx_id, existing.rev
+        ),
+    )
+    .with_details(json!({
+        "txId": existing.tx.tx_id,
+        "rev": existing.rev,
+        "stack": theirs.to_string(),
+        "requestedStack": requested.to_string(),
+    }))
+    .with_fix("use a new idempotency key (txId): this one acted on another stack")
+    .into())
 }
 
 /// The answer: the record and where its items went back (a retry: as the record stored them).
