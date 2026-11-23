@@ -304,8 +304,8 @@ describe("media diagnostics (Task 14)", () => {
     expect(event).toMatchObject({
       codecs: expect.arrayContaining([expect.objectContaining({ codec: "av1", profile: "main", bitDepth: 10, decode: expect.stringMatching(/^(sw|hw)$/) })]),
       encoders: expect.arrayContaining([expect.objectContaining({ backend: "svt-av1", class: "software", codec: "av1" })]),
-      // AAC-LC: Linux's own (6C), AudioToolbox on macOS (6C Task 15); Windows waits for 6C Task 16.
-      audio: expect.arrayContaining([expect.objectContaining({ codec: "aac", decode: process.platform === "win32" ? "none" : "sw" })]),
+      // AAC-LC: Linux's own (6C), AudioToolbox on macOS (6C Task 15), Media Foundation on Windows (#492).
+      audio: expect.arrayContaining([expect.objectContaining({ codec: "aac", decode: "sw" })]),
     });
     const gpu = first.gpu;
     if (gpu != null) {

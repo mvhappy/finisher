@@ -1144,6 +1144,7 @@ dependencies = [
  "base64 0.23.1",
  "blake3",
  "clap",
+ "dunce",
  "fin",
  "fin-core",
  "fin-plugin-api",
@@ -1347,6 +1348,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "tempfile",
+ "windows-sys 0.61.2",
  "zip",
 ]
 
@@ -1457,6 +1459,7 @@ version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
+ "dunce",
  "fin-container",
  "fin-core",
  "fin-fetch",
