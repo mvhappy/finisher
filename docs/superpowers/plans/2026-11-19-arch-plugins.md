@@ -602,4 +602,5 @@ Tests added: sorted/deduped `platforms`; parity search vs plan for a package sig
 - [x] **19.1 Failing test**: `tests/analysis_cache.rs` `an_unreadable_entry_is_cache_io_and_keeps_its_row` (Unix; skipped as root): commit and get `CACHE_IO`, open `CACHE_IO`, the row and its project back once readable.
 - [x] **19.2 Implement**: `store.rs` `file_present`/`present -> Result`, callers (`commit`, `live`, `adopt.rs`) propagate.
 - [x] **19.3 Spec**: plugins §8.1 "Recipes and caching", "Design (2026-11-23, #510)".
-- [ ] **19.4 Verify**: `cargo test -p fin-node`, clippy.
+- [x] **19.4 Verify**: `cargo test -p fin-node`, clippy.
+- Review (Fable, fresh context; Codex at its usage limit): blocker `ENOTDIR` (a kind name that is a file) failed every open: absent with `NotFound`; `ELOOP` too; the placement's last `is_file` and the listing's unknown file type fixed; tests moved to `tests/analysis_cache_io.rs` (fixture shared in `tests/analysis_support`). Follow-up #538: adoption deletes a row-less pair on any read error.

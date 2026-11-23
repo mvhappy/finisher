@@ -120,18 +120,24 @@ pub fn check_holder(holder: &str) -> Result<(), CoreError> {
     }
 }
 
-fn is_file(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
-}
-
-/// Whether `path` is a regular file: only `NotFound` reads as absent; any other failure (a
-/// folder that lost its search permission) is the error, so nothing is taken for gone (#510).
-fn file_present(path: &Path) -> std::io::Result<bool> {
+/// Whether `path` is a regular file: absent when it is `NotFound` or a name on its path is no
+/// folder (`ENOTDIR`, `ELOOP`: the adoption deletes such a name); any other failure (a folder
+/// that lost its search permission) is the error, so nothing is taken for gone (#510).
+pub(super) fn file_present(path: &Path) -> std::io::Result<bool> {
     match std::fs::symlink_metadata(path) {
         Ok(m) => Ok(m.is_file()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) if gone(&e) => Ok(false),
         Err(e) => Err(e),
     }
+}
+
+fn gone(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    #[cfg(unix)]
+    let looped = e.raw_os_error() == Some(libc::ELOOP);
+    #[cfg(not(unix))]
+    let looped = false;
+    matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) || looped
 }
 
 /// Removes a file, a link or a directory without following a link.
@@ -311,7 +317,7 @@ impl Cache {
             let _ = std::fs::remove_file(&staged_meta);
             let _ = std::fs::remove_file(&staged);
             // A meta placed without its artifact (the second rename failed) goes too.
-            if !is_file(&self.file_of(&a.artifact)) {
+            if file_present(&self.file_of(&a.artifact)).is_ok_and(|f| !f) {
                 let _ = std::fs::remove_file(self.meta_of(&a.artifact));
             }
             return Err(io(format!("cannot move an artifact into the cache: {e}")));
@@ -392,7 +398,7 @@ impl Cache {
 
     /// The entry `artifact`, its last use set to now. With `project`, only when the artifact
     /// serves it. `None` for a malformed ref, no entry, or an entry whose files went (its row is
-    /// dropped then).
+    /// dropped then); `CACHE_IO` when they cannot be read, the row kept (#510).
     pub fn get(
         &mut self,
         artifact: &str,
