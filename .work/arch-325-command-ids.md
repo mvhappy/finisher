@@ -12,8 +12,8 @@ Goal: D54 Task 1 (#325): stable command ids, command aliases and resolution, as 
 ## Blockers/questions
 - `COMMAND_RETIRED` needs its fin-errors row and classes.txt line once arch-323-error-catalogue (D51 Task 1) lands; whichever merges second adds it.
 
-## Last verification (2026-11-23)
-- `cargo test -p fin registry`; `--test cli_alias --test cli_schema_registry --test cli_batch --test cli_apply --test cli_guide` (FIN_REQUIRE_SERVER=1); `cargo test -p fin diag`, `lines`; `cargo test -p fin-core names`: pass.
-- `cargo clippy -p fin --all-targets -- -D warnings`: clean. `cargo fmt --check`: clean.
-- `node --test scripts/check-registry.test.mjs`, `node scripts/check-registry.mjs`: pass.
-- vitest `packages/contracts` (102), finisherd `console.test.ts` (26), `agent-command-of.test.ts`: pass.
+## Last verification (2026-11-23, after merging sp4c-edit-breadth)
+- `cargo test -p fin registry`; `--test cli_alias --test cli_schema_registry --test cli_batch --test cli_apply --test cli_guide` (FIN_REQUIRE_SERVER=1): pass.
+- `cargo clippy -p fin --all-targets -- -D warnings`: clean.
+- `node --test scripts/check-registry.test.mjs` (7), `node scripts/check-registry.mjs`: pass.
+- `node scripts/gates.mjs` (33 GB free after cleaning this lane's target dir): 49 of 50; `check-clippy-config` fails on fin-node analysis tests from the integration branch (#549), not this branch.
