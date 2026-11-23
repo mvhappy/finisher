@@ -190,7 +190,7 @@ describe("the run folder and the server", () => {
     roots.push(root);
     const opts = (runDir: string): DriveOptions => ({ root, runId: "x", runDir, tasks: loaded(tasksDir, [FORMAT]), harnesses: [fakeHarness()], fin: FIN, finEval: FIN_EVAL, env: { FIN_MEDIA_FIXTURES: cache } });
     mkdirSync(join(root, "outside"));
-    symlinkSync(join(root, "outside"), join(root, "archive", "link"));
+    symlinkSync(join(root, "outside"), join(root, "archive", "link"), process.platform === "win32" ? "junction" : "dir");
     for (const dir of [join(root, "runs", "x"), join(root, "archive", "..", "runs", "x"), join(root, "archive", "link", "x"), join(root, "archive"), root]) {
       await expect(drive(opts(dir)), dir).rejects.toMatchObject({ code: "EVAL_RUN_DIR" });
     }

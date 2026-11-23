@@ -1,6 +1,7 @@
-//! Whether this host can run a package by its host API (arch D39, #300): the one check behind
-//! the validator's `PLUGIN_HOST_API {range, host, missing?}` and registry search's
-//! `Listing.incompatible` (#428), so the two never disagree.
+//! Whether this host can run a package by its host API (arch D39, #300) and by its platforms
+//! (#481): the one check behind the validator's `PLUGIN_HOST_API {range, host, missing?}` and
+//! `PLUGIN_PLATFORM {platforms, platform}`, and registry search's `Listing.incompatible` (#428)
+//! and `Listing.platformExcluded`, so the two never disagree.
 
 use std::collections::BTreeSet;
 
@@ -9,6 +10,7 @@ use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 
 use crate::features::FeatureId;
+use crate::manifest::{Platform, PluginKind};
 
 /// Why this host would refuse a package: exactly `PLUGIN_HOST_API`'s details.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -78,5 +80,49 @@ pub fn incompatible(
         range: range.to_string(),
         host: host_api.to_string(),
         missing,
+    })
+}
+
+/// Why this host's platform would refuse a package: exactly `PLUGIN_PLATFORM`'s plan-time details.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlatformExcluded {
+    /// The package's platforms, sorted by spelling, once each.
+    pub platforms: Vec<Platform>,
+    /// This host's platform.
+    pub platform: Platform,
+}
+
+impl PlatformExcluded {
+    /// `PLUGIN_PLATFORM`'s message.
+    pub fn message(&self) -> String {
+        let platforms: Vec<&str> = self.platforms.iter().map(|p| p.as_str()).collect();
+        format!(
+            "the plugin runs on {}, not {}",
+            platforms.join(", "),
+            self.platform.as_str()
+        )
+    }
+}
+
+/// Why a host on `host` would refuse a `kind` package listing `platforms`, or `None` when it
+/// would not: only a code package with a non-empty list is checked, and a host whose platform
+/// is unknown (`None`) refuses nothing. `platforms` comes back sorted by spelling and once each,
+/// so a manifest's order and a signed list's give the same answer.
+pub fn platform_excluded(
+    kind: PluginKind,
+    platforms: &[Platform],
+    host: Option<Platform>,
+) -> Option<PlatformExcluded> {
+    let host = host?;
+    if kind != PluginKind::Code || platforms.is_empty() || platforms.contains(&host) {
+        return None;
+    }
+    let mut sorted = platforms.to_vec();
+    sorted.sort_by_key(|p| p.as_str());
+    sorted.dedup();
+    Some(PlatformExcluded {
+        platforms: sorted,
+        platform: host,
     })
 }

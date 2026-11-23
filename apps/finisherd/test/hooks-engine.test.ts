@@ -543,9 +543,10 @@ describe("the kept index and shutdown (review of Task 4)", () => {
     const home = homedir();
     user(f, [hook("leak", "UserPrompt", ctx(`config at ${join(f.serverData, "settings.json")}, keys in ${join(home, ".ssh", "id_ed25519")}, project ${join(f.dir, "src", "a.ts")}`)), hook("leak-block", "PreCommand", block(`refused: ${join(f.serverData, "auth", "x.key")} is locked`))]);
     const out = await fire(engine(f), "UserPrompt");
-    // A path in the project stays useful, relative to it; a look-alike sibling folder is not the project.
+    // A path in the project stays useful, relative to it, in the hook's own spelling (`src\a.ts` on
+    // Windows: only the project's folder is cut, #496); a look-alike sibling folder is not the project.
     // (A root's path goes up to a space or a quote, its comma with it, as in failure notices.)
-    expect(out.context).toBe("config at <path> keys in <path> project src/a.ts");
+    expect(out.context).toBe(`config at <path> keys in <path> project ${join("src", "a.ts")}`);
     const blocked = await fire(engine(f), "PreCommand");
     expect(blocked.blocked).toMatchObject({ hook: "leak-block", reason: "refused: <path> is locked" });
     user(f, [hook("near", "UserPrompt", ctx(`root ${f.dir} and ${f.dir}2/b and \`${join(home, "x", "y")}\` and [${join(f.serverData, "z")}]`))]);
@@ -564,6 +565,31 @@ describe("the kept index and shutdown (review of Task 4)", () => {
     if (process.platform === "win32") {
       const win = "C:\\Users\\Jane Doe\\AppData\\Roaming\\Finisher";
       expect(stripRoots(`\\\\?\\${win}\\x.mjs is protected; also c:/users/jane doe/appdata/roaming/finisher/y`, [win])).toBe("<path> is protected; also <path>");
+    }
+  });
+
+  test("strip_paths_keep_json: a Windows path in JSON-escaped text leaves the text JSON (#496)", () => {
+    // A `--report stdin` hook's context: the request (JSON) as a JSON string, so its paths are escaped twice.
+    for (const p of ["C:\\Users\\x\\proj", "\\\\?\\C:\\proj\\a.ts", "\\\\srv\\share\\p", "C:\\proj\\", "C:\\", "\\\\?\\C:\\"]) {
+      const once = JSON.stringify({ dir: p, after: 1 });
+      const twice = JSON.stringify({ stdin: once });
+      expect(JSON.parse(stripRoots(once, []))).toEqual({ dir: "<path>", after: 1 });
+      expect(JSON.parse((JSON.parse(stripRoots(twice, [])) as { stdin: string }).stdin)).toEqual({ dir: "<path>", after: 1 });
+    }
+    // A root with a space goes whole in JSON text too, escaped once or twice (review of #496).
+    const home = "C:\\Users\\Jane Doe";
+    const once = JSON.stringify({ dir: `${home}\\.ssh\\id`, after: 1 });
+    expect(JSON.parse(stripRoots(once, [home]))).toEqual({ dir: "<path>", after: 1 });
+    const twice = JSON.stringify({ stdin: once });
+    expect(JSON.parse((JSON.parse(stripRoots(twice, [home])) as { stdin: string }).stdin)).toEqual({ dir: "<path>", after: 1 });
+    // A share with a space, spelled verbatim (`\\?\UNC\…`).
+    const share = "\\\\srv\\share\\Jane Doe";
+    const unc = JSON.stringify({ dir: "\\\\?\\UNC\\srv\\share\\Jane Doe\\.ssh\\id", after: 1 });
+    expect(JSON.parse(stripRoots(unc, [share]))).toEqual({ dir: "<path>", after: 1 });
+    // A drive with no separator before a quote is no path, and the quote's escape stays.
+    for (const m of ['Open "C:"', 'at "\\\\?"', 'at "\\\\srv"']) {
+      const text = JSON.stringify({ m });
+      expect(JSON.parse(stripRoots(text, [])), m).toEqual({ m });
     }
   });
 });

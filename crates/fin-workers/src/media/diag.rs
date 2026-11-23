@@ -400,7 +400,6 @@ fn guidance_entry(g: &Guidance) -> GuidanceEntry {
             GuidanceCode::LaterBatch => EventGuidance::LaterBatch,
         },
         batch: g.batch.map(|b| match b {
-            Batch::B6b2 => GuidanceBatch::B6b2,
             Batch::B6c => GuidanceBatch::B6c,
             Batch::B6d => GuidanceBatch::B6d,
             Batch::B6e => GuidanceBatch::B6e,

@@ -34,8 +34,8 @@ pub(crate) enum Mode {
     /// Read-only, for the move out of `out/` (Windows: with `DELETE`, refusing a file another
     /// handle can still write).
     Commit,
-    /// Read-only, for a confined commit's copy out of `out/`: shares writes as `Read` does, with
-    /// `DELETE` on Windows so the source can be removed after the copy.
+    /// Read-only, for a commit's copy out of `out/`: shares writes as `Read` does, with `DELETE`
+    /// on Windows so the source can be removed after the copy.
     CopyOut,
 }
 
@@ -283,13 +283,28 @@ impl Plan<'_> {
 }
 
 fn commit(from: &Path, to: &Path, cap: u64, plan: &Plan) -> Result<(), CoreError> {
-    // A copy reads a file a writer may hold open (Windows: `Commit` refuses that as `busy`).
-    let mode = match (plan.copy, plan.confine.is_some()) {
-        (true, true) => Mode::CopyOut,
-        (true, false) => Mode::Read,
-        (false, _) => Mode::Commit,
+    // A copy reads a file a writer may hold open (Windows: `Commit` refuses that as `busy`), and
+    // on Windows needs `DELETE` to remove it once copied: a public-mode commit there always
+    // copies, and without it the job's file stayed behind (#489).
+    let mode = if plan.copy {
+        Mode::CopyOut
+    } else {
+        Mode::Commit
     };
-    let src = open_checked(from, cap, mode)?;
+    let src = match open_checked(from, cap, mode) {
+        // A writer that shares writes but not deletes refuses `DELETE` (`busy`), and so does an
+        // ACL that grants reading but not deleting (`io`, access denied): an unconfined copy still
+        // reads it, as before #489, and the job's file stays for the caller's sweep.
+        Err(e)
+            if mode == Mode::CopyOut
+                && plan.confine.is_none()
+                && (e.details["reason"] == "busy"
+                    || (e.details["reason"] == "io" && e.details["cause"] == "5")) =>
+        {
+            open_checked(from, cap, Mode::Read)?
+        }
+        r => r?,
+    };
     let (Some(_), Some(_)) = (to.parent(), to.file_name()) else {
         return Err(refusal(
             to,

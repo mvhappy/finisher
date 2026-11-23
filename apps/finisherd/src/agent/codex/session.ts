@@ -17,7 +17,9 @@
 //   own allow (auto mode, or a known-safe command in manual mode) is a `harnessDecision` before
 //   it. The guardian's reviews (`harnessDecision {by: "guardian"}`) are recorded with it. A
 //   non-empty stdin write (`item/commandExecution/terminalInteraction`) is judged when it
-//   arrives; `item/fileChange/patchUpdated` adds to the item's changes (`CodexItems`).
+//   arrives; `item/fileChange/patchUpdated` adds to the item's changes (`CodexItems`) once handled
+//   (`#forwarded`, async): one not yet handled when the runtime answers passes the answer's check
+//   (S1, `permissions.ts`: best effort); the backstop's `patchChanged` (S2) is the guard.
 // - **Turns** (Decision 13): `startTurn` emits `turnStarted` and sends `turn/start {threadId,
 //   input: [facts?, text]}`; the turn ends at `turn/completed` for one of the run's turn ids
 //   (`map.ts` `turnEnd`). The budget gate is asked once per Codex turn (7D Task 9).
@@ -58,8 +60,8 @@ export const STDIN_GRACE_MS = 2_000;
 export const CLOSE_GRACE_MS = 2_000;
 /** How long a killed instance may take to be gone before `close` reports it still running. */
 export const CLOSE_EXIT_WAIT_MS = 5_000;
-/** How long a server request waits for the notifications before it to be handled. */
-const CATCH_UP_MS = 30_000;
+/** How long a server request waits for the notifications before it to be handled (`catchUpMs`). */
+export const CATCH_UP_MS = 30_000;
 /** The stray call's fix (AM-4). */
 export const UNAPPROVED_FIX =
   "a rule or hook in your Codex configuration (~/.codex/rules, a trusted project's rules) let Codex run a call itself, or Codex ran a call Finisher refused or did not launch it with; remove that rule from your configuration, then resume the session";
@@ -87,6 +89,8 @@ export interface CodexInstanceOptions {
   readonly gate?: CallGate;
   readonly projection?: () => ProjectedUsage;
   readonly interruptWaitMs?: number;
+  /** Default `CATCH_UP_MS` (tests). */
+  readonly catchUpMs?: number;
   readonly stdinGraceMs?: number;
   readonly closeGraceMs?: number;
   readonly exitWaitMs?: number;
@@ -203,7 +207,7 @@ export class CodexInstance implements CliInstance {
         const before = this.#received;
         return Effect.andThen(
           Effect.promise(async () => {
-            const caught = await this.#until(() => this.#handled >= before || this.#gone() !== null, CATCH_UP_MS);
+            const caught = await this.#until(() => this.#handled >= before || this.#gone() !== null, this.#o.catchUpMs ?? CATCH_UP_MS);
             const method = r.method === "unknown" ? r.name : r.method;
             if (!caught) this.notice({ type: "notice", name: "requestCatchUpTimeout", details: { harness: "codex", method: method.slice(0, 64) } });
           }),
