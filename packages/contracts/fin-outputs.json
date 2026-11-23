@@ -19307,6 +19307,136 @@
           ],
           "type": "object"
         },
+        "Conflict": {
+          "description": "One op that cannot be carried to the head: which op of which tx, why (a reason code), the\nrecord to blame when there is one (else null), and what to do. A re-run failure keeps its\nerror's `details` (an `INVALID_RANGE`'s `min` and `max`, say); other conflicts have none.",
+          "properties": {
+            "againstTx": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "details": {
+              "description": "Boxed: rarely present, and it keeps `Result<_, Conflict>` small."
+            },
+            "fix": {
+              "type": "string"
+            },
+            "opIndex": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "txId",
+            "opIndex",
+            "reason",
+            "fix"
+          ],
+          "type": "object"
+        },
+        "RecoverGroup": {
+          "description": "One group of quarantined records ([`Store::recover_groups`](crate::Store::recover_groups)).\n\n- `id`: the first record's `txHash`, 12 hex digits (stable on every server);\n- `records_branch`: the branch the records were on;\n- `branch`, `fork_seq`, `fork_hash`: the fork `create` uses: an existing branch, the seq\n  and its record; or, with `fork_group`, the branch that group makes (`branch` its name,\n  `fork_hash` absent: its record is written then); none for a group that cannot be made\n  for want of a fork (`NO_COMMON_HISTORY`);\n- `records`, `reasons`: how many, and per quarantine reason; `origin`: the first row's;\n- `server`: the writer's server id (`unknown` when it cannot be told);\n- `first_committed_at`: unix ms; `name`: the branch `create` makes (empty for a group\n  that makes none: it has neither records with ops nor checkpoints, and its child groups\n  fork where it does);\n- `children`: the groups forking from it, or made by its `branch` records;\n- `recoverable`, `problems`: why `create` leaves it whole (fix each, or dismiss it);\n- `notes`: rows `create` leaves in quarantine while making the rest (`NAME_TAKEN`,\n  `BRANCH_NOT_FOUND`, …; they come back as a group of their own), and copies whose source\n  is not here (`SOURCE_NOT_FOUND`).",
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "children": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "firstCommittedAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "forkGroup": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "forkHash": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "forkSeq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "notes": {
+              "items": {
+                "$ref": "#/$defs/Conflict"
+              },
+              "type": "array"
+            },
+            "origin": {
+              "type": "string"
+            },
+            "problems": {
+              "items": {
+                "$ref": "#/$defs/Conflict"
+              },
+              "type": "array"
+            },
+            "reasons": {
+              "additionalProperties": {
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            "records": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "recordsBranch": {
+              "type": "string"
+            },
+            "recoverable": {
+              "type": "boolean"
+            },
+            "server": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "recordsBranch",
+            "branch",
+            "forkSeq",
+            "records",
+            "reasons",
+            "origin",
+            "server",
+            "firstCommittedAt",
+            "name",
+            "children",
+            "recoverable",
+            "problems",
+            "notes"
+          ],
+          "type": "object"
+        },
         "SkippedFile": {
           "description": "A file `import_dir` did not read: its path and why (`not a segment: …`, `another\nproject`, `too large: …`, `unreadable: …`).",
           "properties": {
@@ -19360,8 +19490,10 @@
           "type": "boolean"
         },
         "groups": {
-          "description": "The groups of set-aside records as found (`RecoverGroup`).",
-          "items": true,
+          "description": "The groups of set-aside records as found.",
+          "items": {
+            "$ref": "#/$defs/RecoverGroup"
+          },
           "type": "array"
         },
         "imported": {
@@ -20523,6 +20655,41 @@
           ],
           "type": "object"
         },
+        "Conflict": {
+          "description": "One op that cannot be carried to the head: which op of which tx, why (a reason code), the\nrecord to blame when there is one (else null), and what to do. A re-run failure keeps its\nerror's `details` (an `INVALID_RANGE`'s `min` and `max`, say); other conflicts have none.",
+          "properties": {
+            "againstTx": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "details": {
+              "description": "Boxed: rarely present, and it keeps `Result<_, Conflict>` small."
+            },
+            "fix": {
+              "type": "string"
+            },
+            "opIndex": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "txId",
+            "opIndex",
+            "reason",
+            "fix"
+          ],
+          "type": "object"
+        },
         "Decision": {
           "description": "A decision on one origin transaction (`accept` or `reject`).",
           "properties": {
@@ -20555,6 +20722,75 @@
           ],
           "type": "object"
         },
+        "EntryStatus": {
+          "description": "What a merge does with a source record (the review's `status`).",
+          "oneOf": [
+            {
+              "const": "willMerge",
+              "description": "Copied by the merge.",
+              "type": "string"
+            },
+            {
+              "const": "alreadyPresent",
+              "description": "The target holds its origin root already (merged, picked, or its own).",
+              "type": "string"
+            },
+            {
+              "const": "dropped",
+              "description": "Its origin root is dropped for the target (`DROPPED`).",
+              "type": "string"
+            },
+            {
+              "const": "excluded",
+              "description": "Left out, not a conflict: `UNDOES_TARGET_RECORDS`, or `NOT_INCLUDED` by the merge's\nlimits (`reason` says which).",
+              "type": "string"
+            },
+            {
+              "const": "dependsOnSkipped",
+              "description": "A conflict: it depends on a record the merge does not copy (`DEPENDS_ON_SKIPPED`).",
+              "type": "string"
+            },
+            {
+              "const": "conflict",
+              "description": "A conflict of another reason (`reason`, `blame`).",
+              "type": "string"
+            }
+          ]
+        },
+        "Generation": {
+          "description": "A branch generation as a caller holds it: the database's incarnation and the branch's\nrewind count in it (module docs).",
+          "properties": {
+            "incarnation": {
+              "type": "string"
+            },
+            "n": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "incarnation",
+            "n"
+          ],
+          "type": "object"
+        },
+        "RecordKind": {
+          "description": "What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to\n`branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).",
+          "enum": [
+            "edit",
+            "undo",
+            "redo",
+            "merge",
+            "cherryPick",
+            "revert",
+            "checkpoint",
+            "branch",
+            "branchSet",
+            "drop"
+          ],
+          "type": "string"
+        },
         "RequestedBy": {
           "description": "Who asked: the principal (`kind:id`) and the actor the call carried.",
           "properties": {
@@ -20567,6 +20803,102 @@
           },
           "required": [
             "principal"
+          ],
+          "type": "object"
+        },
+        "ReviewEntry": {
+          "description": "One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin\nroot (`origin`, what decisions and `include` name), its kind, record author, number of\nintent ops and commit time (unix ms), and what the merge does with it. `reason`: the\nconflict or exclusion reason (absent for `willMerge` and `alreadyPresent`); `blame`: the\nrecord a conflict is blamed on, when there is one. `actor`: the agent actor the server\nknows for the record (sub-project 7A's tracker), never set by the planner.",
+          "properties": {
+            "actor": true,
+            "author": {
+              "type": "string"
+            },
+            "blame": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "branch": {
+              "type": "string"
+            },
+            "committedAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "kind": {
+              "$ref": "#/$defs/RecordKind"
+            },
+            "opsCount": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "origin": {
+              "type": "string"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "seq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "status": {
+              "$ref": "#/$defs/EntryStatus"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "origin",
+            "txId",
+            "branch",
+            "seq",
+            "kind",
+            "author",
+            "opsCount",
+            "committedAt",
+            "status"
+          ],
+          "type": "object"
+        },
+        "ReviewHead": {
+          "description": "A branch head as a review plan saw it: the branch id, its head seq and the `txHash` of the\nrecord there (absent at a root's start), so a rewind to the same seq is told apart (plan 5E\nDecision 9); `generation`: the branch's generation, read in the plan's own transaction, so\na merge or drop of what the plan listed can pin it (`MergeReq`/`DropReq`\n`sourceGeneration`, #355). Always set by `review_plan`.",
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "generation": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Generation"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "hash": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "seq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "branch",
+            "seq"
           ],
           "type": "object"
         },
@@ -20681,6 +21013,40 @@
           ],
           "type": "object"
         },
+        "ReviewPlan": {
+          "description": "[`Store::review_plan`](crate::Store::review_plan)'s answer (plan 5E Decision 7): what a\nmerge of `source` into `target` would do at these heads, one entry per candidate and per\nsource record the target already holds, oldest first; `conflicts`: the candidates that\nconflict (as a `skipConflicting` merge would skip them). At most\n[`REVIEW_PLAN_MAX`](crate::REVIEW_PLAN_MAX) entries and conflicts, the oldest:\n`truncated` when there were more.",
+          "properties": {
+            "conflicts": {
+              "items": {
+                "$ref": "#/$defs/Conflict"
+              },
+              "type": "array"
+            },
+            "entries": {
+              "items": {
+                "$ref": "#/$defs/ReviewEntry"
+              },
+              "type": "array"
+            },
+            "source": {
+              "$ref": "#/$defs/ReviewHead"
+            },
+            "target": {
+              "$ref": "#/$defs/ReviewHead"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "source",
+            "target",
+            "entries",
+            "conflicts",
+            "truncated"
+          ],
+          "type": "object"
+        },
         "Snapshot": {
           "description": "The heads a change list was planned at; pass it back as `--expect`.",
           "properties": {
@@ -20742,7 +21108,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin review show`, `refresh` and `decide`: the item, its change list (`plan`, fin-store's\n`ReviewPlan`), the decisions and comments so far; `stale`: either head moved since the\nsnapshot. `undropped` (`decide` only): the drops its accepts cancelled.",
+      "description": "`fin review show`, `refresh` and `decide`: the item, its change list (`plan`), the\ndecisions and comments so far; `stale`: either head moved since the snapshot. `undropped`\n(`decide` only): the drops its accepts cancelled.",
       "properties": {
         "comments": {
           "items": {
@@ -20778,6 +21144,14 @@
           "$ref": "#/$defs/ReviewItem"
         },
         "plan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReviewPlan"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "default": null
         },
         "stale": {
@@ -21174,7 +21548,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin review merge`: the item, the merge (fin-store's `MergeReport`), whether the target\nmoved since the snapshot and whether the source was archived.",
+      "description": "`fin review merge`: the item, the merge, whether the target\nmoved since the snapshot and whether the source was archived.",
       "properties": {
         "archived": {
           "type": "boolean"
@@ -21200,7 +21574,9 @@
         "item": {
           "$ref": "#/$defs/ReviewItem"
         },
-        "merge": true,
+        "merge": {
+          "description": "`fin-store`'s `MergeReport`: it refuses unknown keys, but its `committed` records hold\n`fin-core`'s ops, which take them, so it stays `Value`."
+        },
         "targetMoved": {
           "type": "boolean"
         }
@@ -21262,6 +21638,41 @@
           ],
           "type": "object"
         },
+        "Conflict": {
+          "description": "One op that cannot be carried to the head: which op of which tx, why (a reason code), the\nrecord to blame when there is one (else null), and what to do. A re-run failure keeps its\nerror's `details` (an `INVALID_RANGE`'s `min` and `max`, say); other conflicts have none.",
+          "properties": {
+            "againstTx": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "details": {
+              "description": "Boxed: rarely present, and it keeps `Result<_, Conflict>` small."
+            },
+            "fix": {
+              "type": "string"
+            },
+            "opIndex": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "txId",
+            "opIndex",
+            "reason",
+            "fix"
+          ],
+          "type": "object"
+        },
         "Decision": {
           "description": "A decision on one origin transaction (`accept` or `reject`).",
           "properties": {
@@ -21294,6 +21705,75 @@
           ],
           "type": "object"
         },
+        "EntryStatus": {
+          "description": "What a merge does with a source record (the review's `status`).",
+          "oneOf": [
+            {
+              "const": "willMerge",
+              "description": "Copied by the merge.",
+              "type": "string"
+            },
+            {
+              "const": "alreadyPresent",
+              "description": "The target holds its origin root already (merged, picked, or its own).",
+              "type": "string"
+            },
+            {
+              "const": "dropped",
+              "description": "Its origin root is dropped for the target (`DROPPED`).",
+              "type": "string"
+            },
+            {
+              "const": "excluded",
+              "description": "Left out, not a conflict: `UNDOES_TARGET_RECORDS`, or `NOT_INCLUDED` by the merge's\nlimits (`reason` says which).",
+              "type": "string"
+            },
+            {
+              "const": "dependsOnSkipped",
+              "description": "A conflict: it depends on a record the merge does not copy (`DEPENDS_ON_SKIPPED`).",
+              "type": "string"
+            },
+            {
+              "const": "conflict",
+              "description": "A conflict of another reason (`reason`, `blame`).",
+              "type": "string"
+            }
+          ]
+        },
+        "Generation": {
+          "description": "A branch generation as a caller holds it: the database's incarnation and the branch's\nrewind count in it (module docs).",
+          "properties": {
+            "incarnation": {
+              "type": "string"
+            },
+            "n": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "incarnation",
+            "n"
+          ],
+          "type": "object"
+        },
+        "RecordKind": {
+          "description": "What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to\n`branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).",
+          "enum": [
+            "edit",
+            "undo",
+            "redo",
+            "merge",
+            "cherryPick",
+            "revert",
+            "checkpoint",
+            "branch",
+            "branchSet",
+            "drop"
+          ],
+          "type": "string"
+        },
         "RequestedBy": {
           "description": "Who asked: the principal (`kind:id`) and the actor the call carried.",
           "properties": {
@@ -21306,6 +21786,102 @@
           },
           "required": [
             "principal"
+          ],
+          "type": "object"
+        },
+        "ReviewEntry": {
+          "description": "One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin\nroot (`origin`, what decisions and `include` name), its kind, record author, number of\nintent ops and commit time (unix ms), and what the merge does with it. `reason`: the\nconflict or exclusion reason (absent for `willMerge` and `alreadyPresent`); `blame`: the\nrecord a conflict is blamed on, when there is one. `actor`: the agent actor the server\nknows for the record (sub-project 7A's tracker), never set by the planner.",
+          "properties": {
+            "actor": true,
+            "author": {
+              "type": "string"
+            },
+            "blame": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "branch": {
+              "type": "string"
+            },
+            "committedAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "kind": {
+              "$ref": "#/$defs/RecordKind"
+            },
+            "opsCount": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "origin": {
+              "type": "string"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "seq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "status": {
+              "$ref": "#/$defs/EntryStatus"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "origin",
+            "txId",
+            "branch",
+            "seq",
+            "kind",
+            "author",
+            "opsCount",
+            "committedAt",
+            "status"
+          ],
+          "type": "object"
+        },
+        "ReviewHead": {
+          "description": "A branch head as a review plan saw it: the branch id, its head seq and the `txHash` of the\nrecord there (absent at a root's start), so a rewind to the same seq is told apart (plan 5E\nDecision 9); `generation`: the branch's generation, read in the plan's own transaction, so\na merge or drop of what the plan listed can pin it (`MergeReq`/`DropReq`\n`sourceGeneration`, #355). Always set by `review_plan`.",
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "generation": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Generation"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "hash": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "seq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "branch",
+            "seq"
           ],
           "type": "object"
         },
@@ -21420,6 +21996,40 @@
           ],
           "type": "object"
         },
+        "ReviewPlan": {
+          "description": "[`Store::review_plan`](crate::Store::review_plan)'s answer (plan 5E Decision 7): what a\nmerge of `source` into `target` would do at these heads, one entry per candidate and per\nsource record the target already holds, oldest first; `conflicts`: the candidates that\nconflict (as a `skipConflicting` merge would skip them). At most\n[`REVIEW_PLAN_MAX`](crate::REVIEW_PLAN_MAX) entries and conflicts, the oldest:\n`truncated` when there were more.",
+          "properties": {
+            "conflicts": {
+              "items": {
+                "$ref": "#/$defs/Conflict"
+              },
+              "type": "array"
+            },
+            "entries": {
+              "items": {
+                "$ref": "#/$defs/ReviewEntry"
+              },
+              "type": "array"
+            },
+            "source": {
+              "$ref": "#/$defs/ReviewHead"
+            },
+            "target": {
+              "$ref": "#/$defs/ReviewHead"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "source",
+            "target",
+            "entries",
+            "conflicts",
+            "truncated"
+          ],
+          "type": "object"
+        },
         "Snapshot": {
           "description": "The heads a change list was planned at; pass it back as `--expect`.",
           "properties": {
@@ -21481,7 +22091,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin review show`, `refresh` and `decide`: the item, its change list (`plan`, fin-store's\n`ReviewPlan`), the decisions and comments so far; `stale`: either head moved since the\nsnapshot. `undropped` (`decide` only): the drops its accepts cancelled.",
+      "description": "`fin review show`, `refresh` and `decide`: the item, its change list (`plan`), the\ndecisions and comments so far; `stale`: either head moved since the snapshot. `undropped`\n(`decide` only): the drops its accepts cancelled.",
       "properties": {
         "comments": {
           "items": {
@@ -21517,6 +22127,14 @@
           "$ref": "#/$defs/ReviewItem"
         },
         "plan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReviewPlan"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "default": null
         },
         "stale": {
@@ -21793,6 +22411,41 @@
           ],
           "type": "object"
         },
+        "Conflict": {
+          "description": "One op that cannot be carried to the head: which op of which tx, why (a reason code), the\nrecord to blame when there is one (else null), and what to do. A re-run failure keeps its\nerror's `details` (an `INVALID_RANGE`'s `min` and `max`, say); other conflicts have none.",
+          "properties": {
+            "againstTx": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "details": {
+              "description": "Boxed: rarely present, and it keeps `Result<_, Conflict>` small."
+            },
+            "fix": {
+              "type": "string"
+            },
+            "opIndex": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "txId",
+            "opIndex",
+            "reason",
+            "fix"
+          ],
+          "type": "object"
+        },
         "Decision": {
           "description": "A decision on one origin transaction (`accept` or `reject`).",
           "properties": {
@@ -21825,6 +22478,75 @@
           ],
           "type": "object"
         },
+        "EntryStatus": {
+          "description": "What a merge does with a source record (the review's `status`).",
+          "oneOf": [
+            {
+              "const": "willMerge",
+              "description": "Copied by the merge.",
+              "type": "string"
+            },
+            {
+              "const": "alreadyPresent",
+              "description": "The target holds its origin root already (merged, picked, or its own).",
+              "type": "string"
+            },
+            {
+              "const": "dropped",
+              "description": "Its origin root is dropped for the target (`DROPPED`).",
+              "type": "string"
+            },
+            {
+              "const": "excluded",
+              "description": "Left out, not a conflict: `UNDOES_TARGET_RECORDS`, or `NOT_INCLUDED` by the merge's\nlimits (`reason` says which).",
+              "type": "string"
+            },
+            {
+              "const": "dependsOnSkipped",
+              "description": "A conflict: it depends on a record the merge does not copy (`DEPENDS_ON_SKIPPED`).",
+              "type": "string"
+            },
+            {
+              "const": "conflict",
+              "description": "A conflict of another reason (`reason`, `blame`).",
+              "type": "string"
+            }
+          ]
+        },
+        "Generation": {
+          "description": "A branch generation as a caller holds it: the database's incarnation and the branch's\nrewind count in it (module docs).",
+          "properties": {
+            "incarnation": {
+              "type": "string"
+            },
+            "n": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "incarnation",
+            "n"
+          ],
+          "type": "object"
+        },
+        "RecordKind": {
+          "description": "What a record does (spec §4.2). Sub-project 4A writes only edits; 4B adds the rest up to\n`branchSet`; 5E adds `drop` (durable rejections, sub-project 5 spec §8.3).",
+          "enum": [
+            "edit",
+            "undo",
+            "redo",
+            "merge",
+            "cherryPick",
+            "revert",
+            "checkpoint",
+            "branch",
+            "branchSet",
+            "drop"
+          ],
+          "type": "string"
+        },
         "RequestedBy": {
           "description": "Who asked: the principal (`kind:id`) and the actor the call carried.",
           "properties": {
@@ -21837,6 +22559,102 @@
           },
           "required": [
             "principal"
+          ],
+          "type": "object"
+        },
+        "ReviewEntry": {
+          "description": "One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin\nroot (`origin`, what decisions and `include` name), its kind, record author, number of\nintent ops and commit time (unix ms), and what the merge does with it. `reason`: the\nconflict or exclusion reason (absent for `willMerge` and `alreadyPresent`); `blame`: the\nrecord a conflict is blamed on, when there is one. `actor`: the agent actor the server\nknows for the record (sub-project 7A's tracker), never set by the planner.",
+          "properties": {
+            "actor": true,
+            "author": {
+              "type": "string"
+            },
+            "blame": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "branch": {
+              "type": "string"
+            },
+            "committedAt": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "kind": {
+              "$ref": "#/$defs/RecordKind"
+            },
+            "opsCount": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "origin": {
+              "type": "string"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "seq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "status": {
+              "$ref": "#/$defs/EntryStatus"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "origin",
+            "txId",
+            "branch",
+            "seq",
+            "kind",
+            "author",
+            "opsCount",
+            "committedAt",
+            "status"
+          ],
+          "type": "object"
+        },
+        "ReviewHead": {
+          "description": "A branch head as a review plan saw it: the branch id, its head seq and the `txHash` of the\nrecord there (absent at a root's start), so a rewind to the same seq is told apart (plan 5E\nDecision 9); `generation`: the branch's generation, read in the plan's own transaction, so\na merge or drop of what the plan listed can pin it (`MergeReq`/`DropReq`\n`sourceGeneration`, #355). Always set by `review_plan`.",
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "generation": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Generation"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "hash": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "seq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "branch",
+            "seq"
           ],
           "type": "object"
         },
@@ -21951,6 +22769,40 @@
           ],
           "type": "object"
         },
+        "ReviewPlan": {
+          "description": "[`Store::review_plan`](crate::Store::review_plan)'s answer (plan 5E Decision 7): what a\nmerge of `source` into `target` would do at these heads, one entry per candidate and per\nsource record the target already holds, oldest first; `conflicts`: the candidates that\nconflict (as a `skipConflicting` merge would skip them). At most\n[`REVIEW_PLAN_MAX`](crate::REVIEW_PLAN_MAX) entries and conflicts, the oldest:\n`truncated` when there were more.",
+          "properties": {
+            "conflicts": {
+              "items": {
+                "$ref": "#/$defs/Conflict"
+              },
+              "type": "array"
+            },
+            "entries": {
+              "items": {
+                "$ref": "#/$defs/ReviewEntry"
+              },
+              "type": "array"
+            },
+            "source": {
+              "$ref": "#/$defs/ReviewHead"
+            },
+            "target": {
+              "$ref": "#/$defs/ReviewHead"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "source",
+            "target",
+            "entries",
+            "conflicts",
+            "truncated"
+          ],
+          "type": "object"
+        },
         "Snapshot": {
           "description": "The heads a change list was planned at; pass it back as `--expect`.",
           "properties": {
@@ -22012,7 +22864,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin review show`, `refresh` and `decide`: the item, its change list (`plan`, fin-store's\n`ReviewPlan`), the decisions and comments so far; `stale`: either head moved since the\nsnapshot. `undropped` (`decide` only): the drops its accepts cancelled.",
+      "description": "`fin review show`, `refresh` and `decide`: the item, its change list (`plan`), the\ndecisions and comments so far; `stale`: either head moved since the snapshot. `undropped`\n(`decide` only): the drops its accepts cancelled.",
       "properties": {
         "comments": {
           "items": {
@@ -22048,6 +22900,14 @@
           "$ref": "#/$defs/ReviewItem"
         },
         "plan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReviewPlan"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "default": null
         },
         "stale": {
@@ -25880,7 +26740,7 @@
         "AllOrList": {
           "anyOf": [
             {
-              "type": "string"
+              "$ref": "#/$defs/Every"
             },
             {
               "items": {
@@ -25890,6 +26750,13 @@
             }
           ],
           "description": "`\"*\"` (every one) or a list of ids."
+        },
+        "Every": {
+          "description": "`\"*\"`: every one, and no other string.",
+          "enum": [
+            "*"
+          ],
+          "type": "string"
         },
         "Principal": {
           "description": "A principal (`@finisher/contracts`' `PrincipalSchema`): `kind` (`human`, `agent`, `mcp`,\n`local`, `console`, `anonymous`, …), its scopes and the projects and branches it may reach.",

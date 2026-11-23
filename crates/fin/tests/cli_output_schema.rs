@@ -171,9 +171,9 @@ macro_rules! insert {
 }
 
 /// Every typed output and the invocations that exercise it, switch on, run in order against
-/// one project. An argument `@<JSON pointer>` is that string of the previous row's answer (a
-/// server-made id); `%<name>` is the id the latest answer binding `$<name>` minted;
-/// `$a1` is the project's asset (its id carries the device tag). Each command's own tests exercise the rest of its shapes (`cli_context.rs`,
+/// one project. An argument `@/…` (`@` and a JSON pointer) is that string of the previous
+/// row's answer (a server-made id); `%<name>` is the id the latest answer binding `$<name>`
+/// minted; `$a1` is the project's asset (its id carries the device tag). Each command's own tests exercise the rest of its shapes (`cli_context.rs`,
 /// `cli_view.rs`, …), since the switch is on for every CLI test.
 const EXERCISED: &[(&str, By, &[&str])] = &[
     ("status", By::Person, &["status"]),
@@ -623,20 +623,25 @@ fn exercised_invocations_pass_their_check() {
     let mut bound = serde_json::Map::new();
     for (id, by, args) in EXERCISED {
         let args: Vec<String> = (args.iter())
-            .map(|a| match (a.strip_prefix('@'), a.strip_prefix('%')) {
-                _ if *a == "$a1" => a1.clone(),
-                (Some(at), _) => last.pointer(at).and_then(Value::as_str).map_or_else(
-                    || panic!("{id} {args:?}: no string at {at} in {last}"),
-                    str::to_string,
-                ),
-                (_, Some(name)) => bound
-                    .get(&format!("${name}"))
-                    .and_then(Value::as_str)
-                    .map_or_else(
-                        || panic!("{id} {args:?}: nothing bound ${name} yet: {bound:?}"),
+            .map(|a| {
+                let at = a.strip_prefix('@').filter(|at| at.starts_with('/'));
+                let name = (a.strip_prefix('%'))
+                    .filter(|n| n.starts_with(|c: char| c.is_ascii_lowercase()));
+                match (at, name) {
+                    _ if *a == "$a1" => a1.clone(),
+                    (Some(at), _) => last.pointer(at).and_then(Value::as_str).map_or_else(
+                        || panic!("{id} {args:?}: no string at {at} in {last}"),
                         str::to_string,
                     ),
-                _ => a.to_string(),
+                    (_, Some(name)) => bound
+                        .get(&format!("${name}"))
+                        .and_then(Value::as_str)
+                        .map_or_else(
+                            || panic!("{id} {args:?}: nothing bound ${name} yet: {bound:?}"),
+                            str::to_string,
+                        ),
+                    _ => a.to_string(),
+                }
             })
             .collect();
         let args: Vec<&str> = args.iter().map(String::as_str).collect();

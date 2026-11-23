@@ -1,7 +1,9 @@
 //! The `read` group's answers (arch D54 outputs, #325 Task 4a): `look`, `listen`, `render`
 //! and `view` (`status` is [`super::view::StatusOutput`]). The parts a worker or the server
 //! makes are their values as sent (`fin-media`'s `LookResult`, `ListenResult` and
-//! `ExportReport`, the server's job view), named in each field's documentation.
+//! `ExportReport`, the server's job view), named in each field's documentation. A report's
+//! `file` is `fin-media`'s `ExportFile`, which refuses unknown keys; `fin` does not depend on
+//! `fin-media`, so it stays `Value` here.
 
 use fin_core::Rational;
 use schemars::JsonSchema;

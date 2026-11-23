@@ -128,19 +128,30 @@ fn all_closed(v: &Value, at: &str, out: &mut Vec<String>) {
     }
 }
 
+/// Definitions that take unknown keys although an output names them: another crate's own
+/// types inside a strict store type, which the output uses whole (#325 review B1).
+const OPEN_DEFS: &[&str] = &[
+    // `fin_core`'s, in `fin-store`'s `RecoverGroup` and `ReviewPlan`.
+    "/$defs/Conflict",
+    // `fin-store`'s, in its `ReviewPlan`'s heads.
+    "/$defs/Generation",
+];
+
 #[test]
 fn every_output_type_refuses_unknown_keys() {
+    let mut open = Vec::new();
     for c in commands() {
         if let Output::Document(s) | Output::Lines(s) = c.output {
-            let mut open = Vec::new();
-            all_closed(&(s.raw)(), "", &mut open);
-            assert!(
-                open.is_empty(),
-                "{}: these objects take unknown keys (add #[serde(deny_unknown_fields)]): {open:?}",
-                c.id()
-            );
+            let mut here = Vec::new();
+            all_closed(&(s.raw)(), "", &mut here);
+            here.retain(|at| !OPEN_DEFS.contains(&at.as_str()));
+            open.extend(here.into_iter().map(|at| format!("{}: {at}", c.id())));
         }
     }
+    assert!(
+        open.is_empty(),
+        "these objects take unknown keys (add #[serde(deny_unknown_fields)]): {open:#?}"
+    );
 }
 
 #[test]
@@ -308,4 +319,28 @@ fn the_untyped_list_is_sorted_without_duplicates() {
     sorted.sort_unstable();
     sorted.dedup();
     assert_eq!(lines, sorted);
+}
+
+/// A part that is a store type refusing unknown keys is that type, not a `Value` (#325
+/// review B1): its schema is exported and the check holds the store's fields.
+#[test]
+fn strict_store_parts_are_their_types() {
+    for (id, def) in [
+        ("project.recover", "RecoverGroup"),
+        ("review.show", "ReviewPlan"),
+    ] {
+        let s = schema_of_output(crate::registry::find(id).unwrap());
+        assert!(s["$defs"].get(def).is_some(), "{id} lacks {def}: {s}");
+    }
+}
+
+/// A principal's `projects` and `branches` are `"*"` or a list (`PrincipalSchema`), no other
+/// string (#325 review O1).
+#[test]
+fn all_or_list_takes_only_the_star() {
+    use crate::commands::schema::out::AllOrList;
+    assert!(serde_json::from_value::<AllOrList>(json!("*")).is_ok());
+    assert!(serde_json::from_value::<AllOrList>(json!(["p1"])).is_ok());
+    assert!(serde_json::from_value::<AllOrList>(json!("p1")).is_err());
+    assert!(serde_json::from_value::<AllOrList>(json!("")).is_err());
 }

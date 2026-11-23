@@ -1,9 +1,11 @@
 //! The `project` group's answers (arch D54 outputs, #325 Task 4a), as [`super::project`]
-//! builds them. The storage reports are the store's own (`fin-store`'s `ProjectStatusView`,
-//! `VerifyReport`, `RebuildReport`, `CompactReport`), passed on as sent.
+//! builds them. The storage reports are the store's own, passed on as sent: `fin-store`'s
+//! `ProjectStatusView`, `VerifyReport`, `RebuildReport` and `CompactReport` take unknown keys,
+//! so they stay `Value`; a recover's `BranchView`, `RecoverGroup` and `SkippedFile` refuse
+//! them, so they are those types.
 
 use fin_core::Rational;
-use fin_store::wire::{BranchView, SkippedFile};
+use fin_store::wire::{BranchView, RecoverGroup, SkippedFile};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -92,8 +94,8 @@ pub struct RebuildOutput {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RecoverOutput {
-    /// The groups of set-aside records as found (`RecoverGroup`).
-    pub groups: Vec<Value>,
+    /// The groups of set-aside records as found.
+    pub groups: Vec<RecoverGroup>,
     pub created: Vec<BranchView>,
     pub written: usize,
     pub imported: usize,
