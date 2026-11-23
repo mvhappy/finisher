@@ -500,3 +500,7 @@ mod tests {
         }
     }
 }
+
+/// The declared outputs (arch D54, #325).
+#[path = "diagnostics_out.rs"]
+pub mod out;

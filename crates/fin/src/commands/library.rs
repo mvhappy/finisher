@@ -309,3 +309,7 @@ mod tests {
         assert!(!is_absolute("clips/a.mov") && !is_absolute("a.mov"));
     }
 }
+
+/// The declared outputs (arch D54, #325).
+#[path = "library_out.rs"]
+pub mod out;

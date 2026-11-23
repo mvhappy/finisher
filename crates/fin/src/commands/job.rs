@@ -329,3 +329,7 @@ mod tests {
         }
     }
 }
+
+/// The declared outputs (arch D54, #325).
+#[path = "job_out.rs"]
+pub mod out;

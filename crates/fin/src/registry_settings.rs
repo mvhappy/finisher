@@ -7,7 +7,7 @@ use crate::commands::{
     cache, caption, diagnostics, effect, eval, fonts, keyframe, mask, project, style, track,
 };
 use crate::registry::{Command, one_of, schema_of};
-use crate::registry_output::{Output, output_of};
+use crate::registry_output::{Output, lines_of, output_of};
 
 const fn cmd(
     name: &'static str,
@@ -190,175 +190,229 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
             || schema_of::<project::NoArgs>("style.ls"),
         )
     },
-    cmd(
-        "eval.frame",
-        "eval",
-        "--at <time>",
-        "frame plan at a time (server only; captions measured from pinned fonts)",
-        false,
-        || schema_of::<eval::FrameArgs>("eval.frame"),
-    ),
-    cmd(
-        "eval.audio",
-        "eval",
-        "--range <a..b>",
-        "audio plan over a range (server only)",
-        false,
-        || schema_of::<eval::AudioArgs>("eval.audio"),
-    ),
-    cmd(
-        "media.caps",
-        "media",
-        "",
-        "codecs, GPU and worker versions of this machine's media worker (server only)",
-        false,
-        || schema_of::<project::NoArgs>("media.caps"),
-    ),
-    cmd(
-        "cache.status",
-        "cache",
-        "",
-        "the server's media cache: size against its cap, entries, pins, by recipe (server only)",
-        false,
-        || schema_of::<project::NoArgs>("cache.status"),
-    ),
-    act(
-        "cache.gc",
-        "cache",
-        "[--to <GiB>]",
-        "evict unpinned media cache entries down to the cap or lower (human-only: the server refuses fin, HUMAN_ONLY exit 7)",
-        || schema_of::<cache::GcArgs>("cache.gc"),
-    ),
-    cmd(
-        "media.probe",
-        "media",
-        "<asset>",
-        "decode an asset's first frame: backend, class, in-band HDR (server only; commits nothing)",
-        false,
-        || schema_of::<crate::commands::media_probe::ProbeArgs>("media.probe"),
-    ),
-    cmd(
-        "media.proxy",
-        "media",
-        "<asset> [--tier 540|1080] [--codec h264|av1] [--no-wait]",
-        "make or find a video asset's proxy (server only; H.264 without a hardware encoder: CODEC_UNAVAILABLE exit 5)",
-        false,
-        || schema_of::<crate::commands::media_proxy::ProxyArgs>("media.proxy"),
-    ),
-    cmd(
-        "media.status",
-        "media",
-        "<asset>",
-        "each proxy tier of an asset: ready, making (its job), failed or none (server only)",
-        false,
-        || schema_of::<crate::commands::media_proxy::StatusArgs>("media.status"),
-    ),
-    cmd(
-        "media.thumbs",
-        "media",
-        "<asset> --at <t>[,<t>…] [--max-side <px>] | --strip [--tile-height <px>] [--no-wait]",
-        "thumbnails at source times, or the filmstrip, of a video asset (server only)",
-        false,
-        || schema_of::<crate::commands::media_thumbs::ThumbsArgs>("media.thumbs"),
-    ),
-    cmd(
-        "media.pcm",
-        "media",
-        "<asset> [--recipe pcm48|pcm16m] [--no-wait]",
-        "make or find an asset's PCM feed: pcm48 (48 kHz, mono kept mono) or pcm16m (16 kHz mono) (server only)",
-        false,
-        || schema_of::<crate::commands::media_pcm::PcmArgs>("media.pcm"),
-    ),
-    cmd(
-        "media.wave",
-        "media",
-        "<asset> [--no-wait]",
-        "make or find an asset's waveform peaks (5 levels of min/max pairs) and print their cache key (server only)",
-        false,
-        || schema_of::<crate::commands::media_wave::WaveArgs>("media.wave"),
-    ),
-    cmd(
-        "fonts.ls",
-        "fonts",
-        "[--catalog|--cached|--pinned] [--detail]",
-        "catalog entries with cached/pinned flags; --pinned: this project's pins",
-        false,
-        || schema_of::<fonts::LsArgs>("fonts.ls"),
-    ),
-    act(
-        "fonts.fetch",
-        "fonts",
-        "<key|entry|sha256> | --pinned",
-        "download now and wait (progress on stderr; FONT_FETCH_FAILED exit 5)",
-        || schema_of::<fonts::FetchArgs>("fonts.fetch"),
-    ),
-    cmd(
-        "fonts.status",
-        "fonts",
-        "",
-        "every font file's state on this server",
-        false,
-        || schema_of::<project::NoArgs>("fonts.status"),
-    ),
-    cmd(
+    Command {
+        output: output_of::<eval::out::EvalFrameOutput>(),
+        ..cmd(
+            "eval.frame",
+            "eval",
+            "--at <time>",
+            "frame plan at a time (server only; captions measured from pinned fonts)",
+            false,
+            || schema_of::<eval::FrameArgs>("eval.frame"),
+        )
+    },
+    Command {
+        output: output_of::<eval::out::EvalAudioOutput>(),
+        ..cmd(
+            "eval.audio",
+            "eval",
+            "--range <a..b>",
+            "audio plan over a range (server only)",
+            false,
+            || schema_of::<eval::AudioArgs>("eval.audio"),
+        )
+    },
+    Command {
+        output: output_of::<crate::commands::media_caps::out::CapsOutput>(),
+        ..cmd(
+            "media.caps",
+            "media",
+            "",
+            "codecs, GPU and worker versions of this machine's media worker (server only)",
+            false,
+            || schema_of::<project::NoArgs>("media.caps"),
+        )
+    },
+    Command {
+        output: output_of::<cache::out::CacheStatusOutput>(),
+        ..cmd(
+            "cache.status",
+            "cache",
+            "",
+            "the server's media cache: size against its cap, entries, pins, by recipe (server only)",
+            false,
+            || schema_of::<project::NoArgs>("cache.status"),
+        )
+    },
+    Command {
+        output: output_of::<cache::out::CacheGcOutput>(),
+        ..act(
+            "cache.gc",
+            "cache",
+            "[--to <GiB>]",
+            "evict unpinned media cache entries down to the cap or lower (human-only: the server refuses fin, HUMAN_ONLY exit 7)",
+            || schema_of::<cache::GcArgs>("cache.gc"),
+        )
+    },
+    Command {
+        output: output_of::<crate::commands::media_caps::out::ProbeOutput>(),
+        ..cmd(
+            "media.probe",
+            "media",
+            "<asset>",
+            "decode an asset's first frame: backend, class, in-band HDR (server only; commits nothing)",
+            false,
+            || schema_of::<crate::commands::media_probe::ProbeArgs>("media.probe"),
+        )
+    },
+    Command {
+        output: output_of::<crate::commands::media_caps::out::ProxyOutput>(),
+        ..cmd(
+            "media.proxy",
+            "media",
+            "<asset> [--tier 540|1080] [--codec h264|av1] [--no-wait]",
+            "make or find a video asset's proxy (server only; H.264 without a hardware encoder: CODEC_UNAVAILABLE exit 5)",
+            false,
+            || schema_of::<crate::commands::media_proxy::ProxyArgs>("media.proxy"),
+        )
+    },
+    Command {
+        output: output_of::<crate::commands::media_caps::out::StatusOutput>(),
+        ..cmd(
+            "media.status",
+            "media",
+            "<asset>",
+            "each proxy tier of an asset: ready, making (its job), failed or none (server only)",
+            false,
+            || schema_of::<crate::commands::media_proxy::StatusArgs>("media.status"),
+        )
+    },
+    Command {
+        output: output_of::<crate::commands::media_caps::out::ThumbsOutput>(),
+        ..cmd(
+            "media.thumbs",
+            "media",
+            "<asset> --at <t>[,<t>…] [--max-side <px>] | --strip [--tile-height <px>] [--no-wait]",
+            "thumbnails at source times, or the filmstrip, of a video asset (server only)",
+            false,
+            || schema_of::<crate::commands::media_thumbs::ThumbsArgs>("media.thumbs"),
+        )
+    },
+    Command {
+        output: output_of::<crate::commands::media_caps::out::PcmOutput>(),
+        ..cmd(
+            "media.pcm",
+            "media",
+            "<asset> [--recipe pcm48|pcm16m] [--no-wait]",
+            "make or find an asset's PCM feed: pcm48 (48 kHz, mono kept mono) or pcm16m (16 kHz mono) (server only)",
+            false,
+            || schema_of::<crate::commands::media_pcm::PcmArgs>("media.pcm"),
+        )
+    },
+    Command {
+        output: output_of::<crate::commands::media_caps::out::WaveOutput>(),
+        ..cmd(
+            "media.wave",
+            "media",
+            "<asset> [--no-wait]",
+            "make or find an asset's waveform peaks (5 levels of min/max pairs) and print their cache key (server only)",
+            false,
+            || schema_of::<crate::commands::media_wave::WaveArgs>("media.wave"),
+        )
+    },
+    Command {
+        output: output_of::<fonts::out::FontsLsOutput>(),
+        ..cmd(
+            "fonts.ls",
+            "fonts",
+            "[--catalog|--cached|--pinned] [--detail]",
+            "catalog entries with cached/pinned flags; --pinned: this project's pins",
+            false,
+            || schema_of::<fonts::LsArgs>("fonts.ls"),
+        )
+    },
+    Command {
+        output: output_of::<fonts::out::FontsFetchOutput>(),
+        ..act(
+            "fonts.fetch",
+            "fonts",
+            "<key|entry|sha256> | --pinned",
+            "download now and wait (progress on stderr; FONT_FETCH_FAILED exit 5)",
+            || schema_of::<fonts::FetchArgs>("fonts.fetch"),
+        )
+    },
+    Command {
+        output: output_of::<fonts::out::FontsStatusOutput>(),
+        ..cmd(
+            "fonts.status",
+            "fonts",
+            "",
+            "every font file's state on this server",
+            false,
+            || schema_of::<project::NoArgs>("fonts.status"),
+        )
+    },
+    edit::<fonts::out::FontsPin>(
         "fonts.pin",
         "fonts",
         "<family> [--weight <n>] [--italic] [--asset <aN>] [--fallback <n>]",
         "pin a catalog face (or a font asset's) by SHA-256",
-        true,
         || schema_of::<fonts::PinArgs>("fonts.pin"),
     ),
-    cmd(
+    edit::<fonts::out::FontsRepin>(
         "fonts.repin",
         "fonts",
         "<key> [--catalog-version <v>]",
         "move a catalog pin to this server's catalog file",
-        true,
         || schema_of::<fonts::RepinArgs>("fonts.repin"),
     ),
-    cmd(
+    edit::<fonts::out::FontsUnpin>(
         "fonts.unpin",
         "fonts",
         "<key>",
         "remove an unused pin (FONT_IN_USE lists users)",
-        true,
         || schema_of::<fonts::UnpinArgs>("fonts.unpin"),
     ),
-    cmd(
-        "diagnostics.show",
-        "diagnostics",
-        "",
-        "the consent and its basis, files, sizes, counts per kind, project flags, drops",
-        false,
-        || schema_of::<diagnostics::ShowArgs>("diagnostics.show"),
-    ),
-    cmd(
-        "diagnostics.export",
-        "diagnostics",
-        "[--since <date>] [--project <id>] [--kind <k>]... [--limit <n>] [--as-upload diagnostics|training]",
-        "JSONL of the recorded entries, newest last (--as-upload: what an uploader would get); an error after some lines is the last line",
-        false,
-        || schema_of::<diagnostics::ExportArgs>("diagnostics.export"),
-    ),
-    act(
-        "diagnostics.purge",
-        "diagnostics",
-        "(--all|--project <id>|--before <date>)",
-        "delete recorded entries (and their blobs); --all also deletes the key",
-        || schema_of::<diagnostics::PurgeArgs>("diagnostics.purge"),
-    ),
-    act(
-        "diagnostics.project",
-        "diagnostics",
-        "never|default [--project <dir|id>]",
-        "never: record nothing about the project (its entries are purged); default: follow settings",
-        || schema_of::<diagnostics::ProjectArgs>("diagnostics.project"),
-    ),
-    act(
-        "diagnostics.consent",
-        "diagnostics",
-        "<diagnostics|training> <on|off|unset> (training: off|unset only)",
-        "set what is recorded; opting in to training is a person's choice, not a command's",
-        || schema_of::<diagnostics::ConsentArgs>("diagnostics.consent"),
-    ),
+    Command {
+        output: output_of::<diagnostics::out::DiagnosticsShowOutput>(),
+        ..cmd(
+            "diagnostics.show",
+            "diagnostics",
+            "",
+            "the consent and its basis, files, sizes, counts per kind, project flags, drops",
+            false,
+            || schema_of::<diagnostics::ShowArgs>("diagnostics.show"),
+        )
+    },
+    Command {
+        output: lines_of::<diagnostics::out::ExportLine>(),
+        ..cmd(
+            "diagnostics.export",
+            "diagnostics",
+            "[--since <date>] [--project <id>] [--kind <k>]... [--limit <n>] [--as-upload diagnostics|training]",
+            "JSONL of the recorded entries, newest last (--as-upload: what an uploader would get); an error after some lines is the last line",
+            false,
+            || schema_of::<diagnostics::ExportArgs>("diagnostics.export"),
+        )
+    },
+    Command {
+        output: output_of::<diagnostics::out::DiagnosticsPurgeOutput>(),
+        ..act(
+            "diagnostics.purge",
+            "diagnostics",
+            "(--all|--project <id>|--before <date>)",
+            "delete recorded entries (and their blobs); --all also deletes the key",
+            || schema_of::<diagnostics::PurgeArgs>("diagnostics.purge"),
+        )
+    },
+    Command {
+        output: output_of::<diagnostics::out::DiagnosticsProjectOutput>(),
+        ..act(
+            "diagnostics.project",
+            "diagnostics",
+            "never|default [--project <dir|id>]",
+            "never: record nothing about the project (its entries are purged); default: follow settings",
+            || schema_of::<diagnostics::ProjectArgs>("diagnostics.project"),
+        )
+    },
+    Command {
+        output: output_of::<diagnostics::out::ConsentState>(),
+        ..act(
+            "diagnostics.consent",
+            "diagnostics",
+            "<diagnostics|training> <on|off|unset> (training: off|unset only)",
+            "set what is recorded; opting in to training is a person's choice, not a command's",
+            || schema_of::<diagnostics::ConsentArgs>("diagnostics.consent"),
+        )
+    },
 ];

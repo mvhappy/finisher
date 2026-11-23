@@ -6,7 +6,7 @@ use crate::commands::library::{self as lib, RefArgs};
 use crate::commands::library_set::SetArgs;
 use crate::commands::{project, search};
 use crate::registry::{Command, schema_of};
-use crate::registry_output::Output;
+use crate::registry_output::{Output, output_of};
 
 const fn cmd(
     name: &'static str,
@@ -45,60 +45,84 @@ const fn act(
 }
 
 pub const LIBRARY_COMMANDS: &[Command] = &[
-    cmd(
-        "library.ls",
-        "library",
-        "",
-        "the server's libraries: state, counts, warnings",
-        || schema_of::<project::NoArgs>("library.ls"),
-    ),
-    cmd(
-        "library.status",
-        "library",
-        "<lib>",
-        "one library: scans running, stage progress, watch (a library is an id or a name)",
-        || schema_of::<RefArgs>("library.status"),
-    ),
-    act(
-        "library.scan",
-        "library",
-        "<lib> [--full] [--dir <path>]…",
-        "queue a scan and return its job (fin wait <job>); LIBRARY_PAUSED/OFFLINE say why",
-        || schema_of::<lib::ScanArgs>("library.scan"),
-    ),
-    cmd(
-        "library.files",
-        "library",
-        "<lib> [<dir>] [--state <s>] [--kind <k>] [--limit <n>] [--cursor <c>]",
-        "one folder's subfolders and files; next is the next page's cursor",
-        || schema_of::<lib::FilesArgs>("library.files"),
-    ),
-    cmd(
-        "library.show",
-        "library",
-        "<lib> (<path> | --id <fileId>)",
-        "one file with probe and stages; twins are PATH_AMBIGUOUS (use --id)",
-        || schema_of::<lib::ShowArgs>("library.show"),
-    ),
-    cmd(
-        "library.search",
-        "library",
-        "[<query>] [--lib <lib>]… [--kind <k>] [--min-duration <t>] [--max-duration <t>] [--min-width <px>] [--min-height <px>] [--since <date>] [--state <s>] [--limit <n>] [--cursor <c>]",
-        "names and folders across libraries, ranked; --cursor takes next",
-        || schema_of::<search::SearchArgs>("library.search"),
-    ),
-    act(
-        "library.set",
-        "library",
-        "<lib> [--name <n>] [--include <g>]… [--exclude <g>]… [--kinds all|<k>,…] [--poll demand|<s>] [--full daily|weekly|manual] [--pause|--resume]",
-        "change a library's filters, kinds, schedule or pause (--hydrate, --bandwidth, --alias, --accept-*: human-only, HUMAN_ONLY exit 7)",
-        || schema_of::<SetArgs>("library.set"),
-    ),
-    cmd(
-        "search",
-        "library",
-        "<query> [--lib <lib>]… [--kind <k>] [--min-duration <t>] [--since <date>] [--limit <n>] [--cursor <c>]",
-        "fin library search: names and folders across libraries, ranked",
-        || schema_of::<search::SearchArgs>("search"),
-    ),
+    Command {
+        output: output_of::<lib::out::LsOutput>(),
+        ..cmd(
+            "library.ls",
+            "library",
+            "",
+            "the server's libraries: state, counts, warnings",
+            || schema_of::<project::NoArgs>("library.ls"),
+        )
+    },
+    Command {
+        output: output_of::<lib::out::StatusOutput>(),
+        ..cmd(
+            "library.status",
+            "library",
+            "<lib>",
+            "one library: scans running, stage progress, watch (a library is an id or a name)",
+            || schema_of::<RefArgs>("library.status"),
+        )
+    },
+    Command {
+        output: output_of::<lib::out::ScanOutput>(),
+        ..act(
+            "library.scan",
+            "library",
+            "<lib> [--full] [--dir <path>]…",
+            "queue a scan and return its job (fin wait <job>); LIBRARY_PAUSED/OFFLINE say why",
+            || schema_of::<lib::ScanArgs>("library.scan"),
+        )
+    },
+    Command {
+        output: output_of::<lib::out::FilesOutput>(),
+        ..cmd(
+            "library.files",
+            "library",
+            "<lib> [<dir>] [--state <s>] [--kind <k>] [--limit <n>] [--cursor <c>]",
+            "one folder's subfolders and files; next is the next page's cursor",
+            || schema_of::<lib::FilesArgs>("library.files"),
+        )
+    },
+    Command {
+        output: output_of::<lib::out::ShowOutput>(),
+        ..cmd(
+            "library.show",
+            "library",
+            "<lib> (<path> | --id <fileId>)",
+            "one file with probe and stages; twins are PATH_AMBIGUOUS (use --id)",
+            || schema_of::<lib::ShowArgs>("library.show"),
+        )
+    },
+    Command {
+        output: output_of::<lib::out::SearchOutput>(),
+        ..cmd(
+            "library.search",
+            "library",
+            "[<query>] [--lib <lib>]… [--kind <k>] [--min-duration <t>] [--max-duration <t>] [--min-width <px>] [--min-height <px>] [--since <date>] [--state <s>] [--limit <n>] [--cursor <c>]",
+            "names and folders across libraries, ranked; --cursor takes next",
+            || schema_of::<search::SearchArgs>("library.search"),
+        )
+    },
+    Command {
+        output: output_of::<lib::out::SetOutput>(),
+        ..act(
+            "library.set",
+            "library",
+            "<lib> [--name <n>] [--include <g>]… [--exclude <g>]… [--kinds all|<k>,…] [--poll demand|<s>] [--full daily|weekly|manual] [--pause|--resume]",
+            "change a library's filters, kinds, schedule or pause (--hydrate, --bandwidth, --alias, --accept-*: human-only, HUMAN_ONLY exit 7)",
+            || schema_of::<SetArgs>("library.set"),
+        )
+    },
+    Command {
+        output: output_of::<lib::out::SearchOutput>(),
+        ..cmd(
+            "search",
+            "library",
+            "<query> [--lib <lib>]… [--kind <k>] [--min-duration <t>] [--since <date>] [--limit <n>] [--cursor <c>]",
+            "fin library search: names and folders across libraries, ranked",
+            || schema_of::<search::SearchArgs>("search"),
+        )
+    },
 ];

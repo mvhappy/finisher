@@ -57,3 +57,7 @@ pub fn run(backend: &dyn Backend, cmd: &CacheCmd) -> Result<Value, CoreError> {
     }
     backend.server_call(method, payload)
 }
+
+/// The declared outputs (arch D54, #325).
+#[path = "cache_out.rs"]
+pub mod out;

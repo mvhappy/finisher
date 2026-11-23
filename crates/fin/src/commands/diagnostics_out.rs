@@ -1,0 +1,181 @@
+//! The `diagnostics` group's answers (arch D54 outputs, #325 Task 4c), as the server's
+//! journal sends them: `fin-journal`'s `DiagnosticsReport`, `ConsentState`, `PurgeReport` and
+//! `ExportPage` lines (`fin_core`'s `Envelope`), and `fin-store`'s `collect` answer. `fin` does
+//! not depend on `fin-journal`, and `fin_core`'s envelope parts take unknown keys, so these
+//! mirror them closed; the enums and id strings are `fin_core`'s own. `purge` and `consent`
+//! are human-only (`HUMAN_ONLY` to `fin`): their types are what a person's call answers.
+
+use std::collections::BTreeMap;
+
+use fin_core::events::{
+    ActorKind, Basis, BranchId, CollectPolicy, Hashed, IdRef, KindName, ProjectId, Purposes,
+    Source, Ulid,
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// `fin diagnostics show`: `DiagnosticsReport` (the consent, the journal's status flattened,
+/// counts per kind and every known project's flag), with `env` copied up from the consent.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiagnosticsShowOutput {
+    pub consent: ConsentState,
+    /// `suspended` is an error (`JOURNAL_UNAVAILABLE`), never an answer.
+    pub state: JournalState,
+    /// Why the writer is suspended while the journal is off (`JOURNAL_UNWRITABLE`, …).
+    #[serde(default)]
+    pub code: Option<String>,
+    pub files: u64,
+    pub bytes: u64,
+    pub blobs: u64,
+    pub blob_bytes: u64,
+    pub dropped: u64,
+    pub skipped_unknown_project: u64,
+    /// The oldest and newest entries' `ts` (ms since the epoch).
+    #[serde(default)]
+    pub oldest: Option<u64>,
+    #[serde(default)]
+    pub newest: Option<u64>,
+    pub kinds: BTreeMap<String, u64>,
+    pub projects: BTreeMap<String, ProjectPolicy>,
+    /// `consent.env`, repeated.
+    pub env: Purposes,
+}
+
+/// The journal's state in an answer (`fin-journal`'s `JournalState` but `suspended`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum JournalState {
+    Off,
+    On,
+}
+
+/// A project's flag as the journal knows it (`fin-journal`'s `ProjectPolicy`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum ProjectPolicy {
+    Default,
+    Never,
+    Unknown,
+}
+
+/// `fin diagnostics consent` (and `show`'s `consent`): `fin-journal`'s `ConsentState`, the
+/// consent in force; `env` the purposes an environment override decides.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConsentState {
+    pub diagnostics: ConsentSwitch,
+    pub training: TrainingState,
+    pub basis: Basis,
+    pub rev: u64,
+    pub env: Purposes,
+    pub do_not_track: bool,
+}
+
+/// Diagnostics' switch (`fin-journal`'s `Switch`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum ConsentSwitch {
+    On,
+    Off,
+}
+
+/// Training's state (`fin-journal`'s `TrainingState`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum TrainingState {
+    On,
+    Off,
+    Undecided,
+}
+
+/// `fin diagnostics purge`: the two stores' `PurgeReport`s summed, and each store's.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiagnosticsPurgeOutput {
+    pub removed: u64,
+    pub files: u64,
+    pub blobs: u64,
+    pub stores: PurgeStores,
+}
+
+/// Each store's part of a purge (a failed part is the purge's error, never an answer).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PurgeStores {
+    pub agent_traces: PurgeReport,
+    pub diagnostics: PurgeReport,
+}
+
+/// What one store's purge removed (`fin-journal`'s `PurgeReport`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PurgeReport {
+    pub removed: u64,
+    pub files: u64,
+    pub blobs: u64,
+}
+
+/// `fin diagnostics project`: the project and its flag now.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DiagnosticsProjectOutput {
+    pub project: String,
+    pub collect: CollectPolicy,
+}
+
+/// One line of `fin diagnostics export` (JSONL): one stored entry, `fin_core`'s `Envelope`.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExportLine {
+    pub v: u16,
+    pub id: Ulid,
+    pub ts: u64,
+    pub session: Ulid,
+    pub source: Source,
+    pub kind: KindName,
+    pub kv: u16,
+    pub consent: ConsentStamp,
+    #[serde(default)]
+    pub ctx: Option<EntryCtx>,
+    /// The kind's payload (`Envelope.payload` is a `Value`, its schema `AnyPayload`'s), its
+    /// content fields removed for `fin`.
+    pub payload: Value,
+}
+
+/// The consent an entry was written under (`fin_core`'s `ConsentStamp`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConsentStamp {
+    pub rev: u64,
+    pub purposes: Purposes,
+    pub basis: Basis,
+}
+
+/// What an entry is about (`fin_core`'s `Ctx`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EntryCtx {
+    #[serde(default)]
+    pub project: Option<ProjectId>,
+    #[serde(default)]
+    pub branch: Option<BranchId>,
+    #[serde(default)]
+    pub tx_id: Option<IdRef>,
+    #[serde(default)]
+    pub author: Option<Hashed>,
+    #[serde(default)]
+    pub actor: Option<EntryActor>,
+}
+
+/// Who caused an entry (`fin_core`'s `Actor`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EntryActor {
+    pub kind: ActorKind,
+    #[serde(default)]
+    pub session: Option<IdRef>,
+    #[serde(default)]
+    pub call: Option<IdRef>,
+}

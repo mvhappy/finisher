@@ -199,10 +199,9 @@ steps! {
     StyleAdd StyleAddCmd "style.add" => s::StyleAdd,
     StyleSet StyleSetCmd "style.set" => s::StyleSet,
     StyleRemove StyleRemoveCmd "style.remove" => s::StyleRemove,
-    // The font pins' parts are the `fonts` group's (#325 Task 4c).
-    FontsPin FontsPinCmd "fonts.pin" => Value,
-    FontsRepin FontsRepinCmd "fonts.repin" => Value,
-    FontsUnpin FontsUnpinCmd "fonts.unpin" => Value,
+    FontsPin FontsPinCmd "fonts.pin" => super::super::fonts::out::FontsPin,
+    FontsRepin FontsRepinCmd "fonts.repin" => super::super::fonts::out::FontsRepin,
+    FontsUnpin FontsUnpinCmd "fonts.unpin" => super::super::fonts::out::FontsUnpin,
 }
 
 /// `fin asset reprobe`: the server's probe of the asset's file (`video` and `audio`,

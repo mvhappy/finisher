@@ -90,3 +90,7 @@ pub fn run(backend: &dyn Backend, globals: &Globals, cmd: &EvalCmd) -> Result<Va
 #[cfg(test)]
 #[path = "eval_tests.rs"]
 mod tests;
+
+/// The declared outputs (arch D54, #325).
+#[path = "eval_out.rs"]
+pub mod out;
