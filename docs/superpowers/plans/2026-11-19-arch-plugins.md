@@ -590,3 +590,17 @@ Spec 7 §7.2 bullet after #342 (Fable wording, in review report) + #342 parenthe
 
 **Decided (design review, 2026-11-23)** (Fable): 1 (a) a separate `Listing.platformExcluded?: {platforms, platform}` beside `incompatible` (exactly `PLUGIN_HOST_API`'s details, unchanged); a listing may carry both. 2 `fin_plugin_api::platform_excluded(kind, platforms, host) -> Option<PlatformExcluded>` in `compat.rs` with `message()`, used by `compatibility` and search; not excluded: non-code, empty list, unknown host; `platforms` sorted by spelling (`as_str`) and deduplicated, so plan and search agree whatever the signed or manifest order. 3 `HostCaps.platform: Option<Platform>` from `registry::host::platform()`. 4 `latest` only, unchanged. 5 `platform` (this host's) carried in the mark and added to `PLUGIN_PLATFORM`'s plan-time details (additive, D39; the key the enable-time refusal already uses); console line `  not installable here: runs on … (this host …)` after the host-API line. 6 Node range out of scope (needs a signed-metadata decision; issue filed). 7 additive; no feature id, no first-class §3.14 entry; plugins spec §5.3 and §13. Escalate: no.
 Tests added: sorted/deduped `platforms`; parity search vs plan for a package signed with a different order; `compatibility` details `{platforms, platform}`; content pack with platforms not marked; `HostCaps.platform: None` marks nothing; fin-node napi publishes for a platform other than the running one; console lines through `safe()`.
+
+---
+
+## Task 19: an analysis-cache entry whose metadata cannot be read is not missing (#510)
+
+**Branch.** `plug-510-cache-metadata`, from integration.
+
+**Problem.** `crates/fin-node/src/analysis/store.rs` `present` mapped every `symlink_metadata` error to "missing": with a kind folder that lost search permission (EACCES), commit, `get`/`find` and the open's adoption deleted the row (cascading to its projects and pins). **Fix as filed** (no open design point): only `NotFound` (or not a regular file) is missing; any other error is `CACHE_IO` and nothing changes. An unreadable kind folder already failed the open (its listing), before and after.
+
+- [x] **19.1 Failing test**: `tests/analysis_cache_io.rs` `an_unreadable_entry_is_cache_io_and_keeps_its_row` (and the ENOTDIR and ELOOP repairs) (Unix; skipped as root): commit and get `CACHE_IO`, open `CACHE_IO`, the row and its project back once readable.
+- [x] **19.2 Implement**: `store.rs` `file_present`/`present -> Result`, callers (`commit`, `live`, `adopt.rs`) propagate.
+- [x] **19.3 Spec**: plugins §8.1 "Recipes and caching", "Design (2026-11-23, #510)".
+- [x] **19.4 Verify**: `cargo test -p fin-node`, clippy.
+- Review (Fable, fresh context; Codex at its usage limit): blocker `ENOTDIR` (a kind name that is a file) failed every open: absent with `NotFound`; `ELOOP` too; the placement's last `is_file` and the listing's unknown file type fixed; tests moved to `tests/analysis_cache_io.rs` (fixture shared in `tests/analysis_support`). Follow-up #538: adoption deletes a row-less pair on any read error (and a kind name linked to an unreadable folder fails the open). Re-review (Fable, fresh): approve; a listing entry gone between `read_dir` and its type is skipped.

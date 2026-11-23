@@ -120,8 +120,24 @@ pub fn check_holder(holder: &str) -> Result<(), CoreError> {
     }
 }
 
-fn is_file(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+/// Whether `path` is a regular file: absent when it is `NotFound` or a name on its path is no
+/// folder (`ENOTDIR`, `ELOOP`: the adoption deletes such a name); any other failure (a folder
+/// that lost its search permission) is the error, so nothing is taken for gone (#510).
+pub(super) fn file_present(path: &Path) -> std::io::Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) => Ok(m.is_file()),
+        Err(e) if gone(&e) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+pub(super) fn gone(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    #[cfg(unix)]
+    let looped = e.raw_os_error() == Some(libc::ELOOP);
+    #[cfg(not(unix))]
+    let looped = false;
+    matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) || looped
 }
 
 /// Removes a file, a link or a directory without following a link.
@@ -218,8 +234,18 @@ impl Cache {
         kind_dir(&self.root, &artifact.kind).join(format!("{}.meta.json", artifact.hex16))
     }
 
-    pub(super) fn present(&self, artifact: &ArtifactRef) -> bool {
-        is_file(&self.file_of(artifact)) && is_file(&self.meta_of(artifact))
+    /// Whether both files of `artifact` are there; an error that is not gone (`file_present`) is
+    /// `CACHE_IO`, and the caller changes nothing (#510: a row is deleted only for files gone).
+    pub(super) fn present(&self, artifact: &ArtifactRef) -> Result<bool, CoreError> {
+        let check = |p: PathBuf| {
+            file_present(&p).map_err(|e| {
+                io(format!(
+                    "cannot read a cached artifact's metadata ({}): {e}",
+                    artifact
+                ))
+            })
+        };
+        Ok(check(self.file_of(artifact))? && check(self.meta_of(artifact))?)
     }
 
     /// Commits one artifact of a job that has exited (`commit.rs`; module docs). An existing
@@ -235,7 +261,7 @@ impl Cache {
         let bytes = super::commit::checked_copy(a, schema.as_ref(), hook)?;
         let id = a.artifact.to_string();
         if self.index.contains(&id)? {
-            if self.present(&a.artifact) {
+            if self.present(&a.artifact)? {
                 if let Some(refused) = self.cached_refusal(a, &id, schema.as_ref())? {
                     return Err(refused);
                 }
@@ -291,7 +317,7 @@ impl Cache {
             let _ = std::fs::remove_file(&staged_meta);
             let _ = std::fs::remove_file(&staged);
             // A meta placed without its artifact (the second rename failed) goes too.
-            if !is_file(&self.file_of(&a.artifact)) {
+            if file_present(&self.file_of(&a.artifact)).is_ok_and(|f| !f) {
                 let _ = std::fs::remove_file(self.meta_of(&a.artifact));
             }
             return Err(io(format!("cannot move an artifact into the cache: {e}")));
@@ -372,7 +398,7 @@ impl Cache {
 
     /// The entry `artifact`, its last use set to now. With `project`, only when the artifact
     /// serves it. `None` for a malformed ref, no entry, or an entry whose files went (its row is
-    /// dropped then).
+    /// dropped then); `CACHE_IO` when they cannot be read, the row kept (#510).
     pub fn get(
         &mut self,
         artifact: &str,
@@ -395,7 +421,7 @@ impl Cache {
 
     /// Touches a found entry, or drops its row when its files went.
     fn live(&mut self, r: &ArtifactRef, entry: &mut Entry) -> Result<Option<Entry>, CoreError> {
-        if !self.present(r) {
+        if !self.present(r)? {
             self.index.delete(&entry.artifact.to_string())?;
             return Ok(None);
         }
