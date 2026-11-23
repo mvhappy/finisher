@@ -14,7 +14,7 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import { type Principal, type ProviderInfo, ruleOf, type Session } from "@finisher/contracts";
+import { type CredentialFile, type Principal, type ProviderInfo, ruleOf, type Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
@@ -273,7 +273,7 @@ describe("the account hash", () => {
     }
   });
 
-  withFake("providers_fresh_is_a_persons (#474 review): an agent's {fresh: true} reads the cache; it cannot make the server run the CLIs at will", async () => {
+  withFake("providers_fresh_is_a_persons (#474 review): an agent's or an MCP client's {fresh: true} reads the cache; it cannot make the server run the CLIs at will", async () => {
     const { dir, bin } = installFake("cli", { account: LABEL_A });
     const serverData = join(tmp, "server-data");
     mkdirSync(serverData, { recursive: true, mode: 0o700 });
@@ -287,8 +287,12 @@ describe("the account hash", () => {
       const line = async (c: typeof local, payload: object) => ok<{ providers: ProviderInfo[] }>(await c.call("agent.providers", payload)).providers.find((p) => p.harness === "claudeCode")!;
       expect(await line(local, {})).toMatchObject({ signedIn: true, authMethod: "claude.ai" });
       writeFileSync(join(dir, "script.json"), JSON.stringify({ auth: { authMethod: "console" } }));
-      // The agent's `fresh` is ignored: it reads detection's cache, as `{}` does.
+      // The agent's `fresh` is ignored: it reads detection's cache, as `{}` does. An MCP client's too.
       expect((await line(agent, { fresh: true })).authMethod).toBe("claude.ai");
+      const minted = ok<{ file: CredentialFile }>(await confirmed(await server.console(), "auth.credential.mint", { kind: "mcp", label: "m" })).file;
+      const mcp = await server.proveAs(minted);
+      ok(mcp.exit);
+      expect((await line(mcp.client, { fresh: true })).authMethod).toBe("claude.ai");
       expect((await line(local, {})).authMethod).toBe("claude.ai");
       // A person's still asks again.
       expect((await line(local, { fresh: true })).authMethod).toBe("console");

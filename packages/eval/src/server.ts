@@ -51,7 +51,7 @@
 //   checkout relative to it, one under the home folder as `~/…` (`portablePath`), and resolve it
 //   on read (`resolvePortable`).
 import { type ChildProcess, spawn } from "node:child_process";
-import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -172,7 +172,12 @@ export const evalManagedSettings = (): Record<string, unknown> => ({ agents: { r
  * the driver writes it again before every session start and when it attaches to a running server.
  */
 export function armNoChildren(dataDir: string): void {
-  writeFileSync(join(dataDir, "managed-settings.json"), `${JSON.stringify(evalManagedSettings(), null, 2)}\n`);
+  // Written beside it and renamed over it: a decision never reads a half-written file, and a link a
+  // session put in its place is replaced, not followed.
+  const file = join(dataDir, "managed-settings.json");
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(evalManagedSettings(), null, 2)}\n`);
+  renameSync(tmp, file);
 }
 
 /** The agent CLIs an eval server can run: the harness names of `agents.<name>`. */

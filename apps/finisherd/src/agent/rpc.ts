@@ -41,6 +41,9 @@ import type { AgentRuntimeParts } from "./wiring.ts";
 type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 type Options = { readonly headers: unknown; readonly client: { readonly id: number } };
 
+/** The credential kinds whose `agent.providers {fresh}` reads the cache (#474 review). */
+const NO_FRESH: ReadonlySet<string> = new Set(["agent", "mcp"]);
+
 export interface AgentRpcDeps {
   /** `handlers.ts`' `guard`: defects become `INTERNAL`, the call is timed into `rpc.stats`. */
   readonly guard: Guard;
@@ -213,13 +216,13 @@ export function agentHandlers(deps: AgentRpcDeps) {
       ).pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
     // `agent.approval.list|wait|answer` (7B Task 5: waits, answers by kind, `remember`).
     ...approvalHandlers({ guard, store, lookup: agents.lookup, runtime, approvals: agents.approvals, principalOf: by }),
-    // `fresh` (#474): the CLIs are asked again, not read from detection's 30 s cache. Only a
-    // person's: an agent's is ignored, so it cannot make the server run the CLIs at will.
+    // `fresh` (#474): the CLIs are asked again, not read from detection's 30 s cache. Not an agent's
+    // or an MCP client's (both read the cache), so neither can make the server run the CLIs at will.
     "agent.providers": (req: { fresh?: boolean }, options: Options) =>
       guard(
         "agent.providers",
         Effect.suspend(() => {
-          if (req.fresh === true && by(options).kind !== "agent") {
+          if (req.fresh === true && !NO_FRESH.has(by(options).kind)) {
             invalidateClaudeDetection();
             invalidateCodexDetection();
           }
