@@ -165,46 +165,74 @@ describe.skipIf(HOST === "win32")("the path worker (#288)", () => {
     expect(await Effect.runPromise(perms.explain(session, read(r, { file_path: join(home, ".claude", "settings.json") })))).toMatchObject({ decision: "deny", rule: "cliHome" });
   });
 
+  /** Runs `lines` (an ES module) in a child node, which exits when it has nothing left to do. */
+  async function child(name: string, lines: readonly string[]) {
+    const file = join(tmp, `${name}.mjs`);
+    writeFileSync(file, lines.join("\n"));
+    const p = spawn(process.execPath, [file], { stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    let err = "";
+    p.stdout.on("data", (d: Buffer) => (out += d.toString()));
+    p.stderr.on("data", (d: Buffer) => (err += d.toString()));
+    const ended = await new Promise<{ code: number | null; signal: NodeJS.Signals | null } | "hung">((resolve) => {
+      const t = setTimeout(() => resolve("hung"), 15_000);
+      p.once("exit", (code, signal) => {
+        clearTimeout(t);
+        resolve({ code, signal });
+      });
+    });
+    if (ended === "hung") p.kill("SIGKILL");
+    expect(ended, err).not.toBe("hung");
+    return { ended, out, err };
+  }
+  const src = (p: string) => JSON.stringify(new URL(`../src/agent/${p}`, import.meta.url).href);
+
   test("a process holding a stuck worker exits", async () => {
     const f = fifo();
-    // A child that asks one job (blocked on the FIFO, or not) and then has nothing left to do.
-    const child = async (block: boolean) => {
-      const file = join(tmp, `child-${block}.mjs`);
-      const input = { file_path: "a.txt", ...(block ? { block: f } : {}) };
-      writeFileSync(
-        file,
-        [
-          `import { PathWorker } from ${JSON.stringify(new URL("../src/agent/path-worker.ts", import.meta.url).href)};`,
-          `const w = new PathWorker({ entry: new URL(${JSON.stringify(FIFO_ENTRY.href)}), deadlineMs: 100 });`,
-          `const rule = { home: ${JSON.stringify(home)}, roots: [], prefixes: [], read: [], write: [], credentials: [], credentialDirs: [] };`,
-          `const a = await w.run({ workspace: ${JSON.stringify(ws)}, platform: process.platform, guard: { rule, tool: "Read", input: ${JSON.stringify(input)} } });`,
-          `process.stdout.write(JSON.stringify({ answer: a, stuck: w.stuck }));`,
-          `process.exitCode = 3;`,
-        ].join("\n"),
-      );
-      const p = spawn(process.execPath, [file], { stdio: ["ignore", "pipe", "pipe"] });
-      let out = "";
-      let err = "";
-      p.stdout.on("data", (d: Buffer) => (out += d.toString()));
-      p.stderr.on("data", (d: Buffer) => (err += d.toString()));
-      const ended = await new Promise<{ code: number | null; signal: NodeJS.Signals | null } | "hung">((resolve) => {
-        const t = setTimeout(() => resolve("hung"), 15_000);
-        p.once("exit", (code, signal) => {
-          clearTimeout(t);
-          resolve({ code, signal });
-        });
-      });
-      if (ended === "hung") p.kill("SIGKILL");
-      expect(ended, err).not.toBe("hung");
-      return { ended, answer: JSON.parse(out) as unknown, err };
-    };
+    // A child that asks one job (blocked on the FIFO, or not) and then has nothing left to do; an
+    // `exit` listener registered after the guard's still runs, with the intended code.
+    const run = (block: boolean) =>
+      child(`worker-${block}`, [
+        `import { writeSync } from "node:fs";`,
+        `import { PathWorker } from ${src("path-worker.ts")};`,
+        `const w = new PathWorker({ entry: new URL(${JSON.stringify(FIFO_ENTRY.href)}), deadlineMs: 100 });`,
+        `const rule = { home: ${JSON.stringify(home)}, roots: [], prefixes: [], read: [], write: [], credentials: [], credentialDirs: [] };`,
+        `const input = ${JSON.stringify({ file_path: "a.txt", ...(block ? { block: f } : {}) })};`,
+        `const a = await w.run({ workspace: ${JSON.stringify(ws)}, platform: process.platform, guard: { rule, tool: "Read", input } });`,
+        `writeSync(1, JSON.stringify({ answer: a, stuck: w.stuck }) + "\\n");`,
+        `process.on("exit", (c) => writeSync(1, "later listener " + c + "\\n"));`,
+        `process.exitCode = 3;`,
+      ]);
     // An idle worker never holds the process: it exits with its own code.
-    expect(await child(false)).toMatchObject({ ended: { code: 3, signal: null }, answer: { answer: { verdict: false }, stuck: 0 } });
+    const idle = await run(false);
+    expect(idle.ended).toEqual({ code: 3, signal: null });
+    expect(JSON.parse(idle.out.split("\n")[0]!)).toMatchObject({ answer: { verdict: false }, stuck: 0 });
     // Node joins every worker thread at exit, so a stuck one would hold the process forever: it
-    // ends by SIGKILL instead, and says why.
-    const stuck = await child(true);
-    expect(stuck.answer).toEqual({ answer: { verdict: "unresolvable", inside: false }, stuck: 1 });
+    // ends by SIGKILL instead, after the later listeners, and says which code it meant.
+    const stuck = await run(true);
+    const [first, later] = stuck.out.split("\n");
+    expect(JSON.parse(first!)).toEqual({ answer: { verdict: "unresolvable", inside: false }, stuck: 1 });
+    expect(later).toBe("later listener 3");
     expect(stuck.ended).toEqual({ code: null, signal: "SIGKILL" });
-    expect(stuck.err).toContain("stuck");
+    expect(stuck.err).toContain("instead of exit code 3");
   }, 45_000);
+
+  test("a process holding a stuck path probe exits by SIGKILL, not a hang", async () => {
+    const f = fifo();
+    // The probe's `realpath` sits in a libuv pool thread's `open` of the FIFO, which Node joins at
+    // exit. Its pending request also keeps the loop alive, so the child exits as finisherd does on a
+    // signal or a failure (`runMain`: `process.exit(code)`); a drained loop never comes (`.work`).
+    const r = await child("probe", [
+      `import { writeSync } from "node:fs";`,
+      `import { open } from "node:fs/promises";`,
+      `import { hostEnv } from ${src("cli-paths.ts")};`,
+      `import { answered } from ${src("path-probe.ts")};`,
+      `const env = { ...hostEnv(), realpathAsync: async (p) => { await (await open(${JSON.stringify(f)}, "r")).close(); return p; } };`,
+      `writeSync(1, JSON.stringify({ answered: await answered([${JSON.stringify(join(ws, "a.txt"))}], env) }));`,
+      `process.exit(3);`,
+    ]);
+    expect(JSON.parse(r.out)).toEqual({ answered: false });
+    expect(r.ended).toEqual({ code: null, signal: "SIGKILL" });
+    expect(r.err).toContain("instead of exit code 3");
+  }, 30_000);
 });

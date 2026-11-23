@@ -13,15 +13,13 @@
 //   every job is denied at once; once one exits, jobs are run again.
 // - **Shutdown**: a worker is `unref()`ed once loaded (only a job waiting for it to load holds the
 //   loop, as a running job's deadline timer does), so an idle or stuck one never keeps finisherd's
-//   loop alive. That is not enough for a stuck one: Node joins every worker thread when the process
-//   exits (`process.exit` included), and a thread blocked in a syscall never joins. So while any
-//   worker is stuck, the process's `exit` event ends it with `SIGKILL` (its own pid), after a line
-//   on stderr: the exit status is then the signal's, not the code finisherd chose, and the `exit`
-//   listeners registered after this one do not run.
+//   loop alive. That is not enough for a stuck one, which Node's exit would wait for forever: it is
+//   counted by the exit guard (`exit-guard.ts`), which ends the process by `SIGKILL` instead.
 // - **In-process**: a job on a test's virtual file system (a `PathEnv` object, which cannot be
 //   cloned to a thread) runs synchronously on the caller's thread, exactly as before.
 import { Worker } from "node:worker_threads";
 import type { PathEnv } from "./cli-kernel.ts";
+import { stuckBegan, stuckEnded } from "./exit-guard.ts";
 import { DENIED, type PathAnswer, type PathJob, runPathJob } from "./path-job.ts";
 
 /**
@@ -47,19 +45,6 @@ export interface PathWorkerOptions {
 interface Queued {
   readonly job: PathJob;
   readonly resolve: (a: PathAnswer) => void;
-}
-
-/** Stuck workers in this process, for the exit handler (module docs). */
-let stuckInProcess = 0;
-let exitHooked = false;
-function hookExit(): void {
-  if (exitHooked) return;
-  exitHooked = true;
-  process.on("exit", () => {
-    if (stuckInProcess === 0) return;
-    process.stderr.write(`finisherd: ${stuckInProcess} path worker(s) are stuck in the file system (a mount that does not answer?); exiting by SIGKILL\n`);
-    process.kill(process.pid, "SIGKILL");
-  });
 }
 
 /** The client of the path worker (module docs). */
@@ -132,7 +117,7 @@ export class PathWorker {
 
   /** `w` failed or exited: a stuck one frees its slot; the live one denies its job and is replaced on the next. */
   #gone(w: Worker): void {
-    if (this.#stuck.delete(w)) stuckInProcess--;
+    if (this.#stuck.delete(w)) stuckEnded();
     if (w === this.#worker) {
       const loaded = this.#ready;
       this.#worker = undefined;
@@ -157,8 +142,7 @@ export class PathWorker {
     this.#worker = undefined;
     this.#ready = false;
     this.#stuck.add(w);
-    stuckInProcess++;
-    hookExit();
+    stuckBegan();
     c.q.resolve(DENIED);
     void w.terminate().catch(() => undefined);
     // `terminate()` holds the loop while the thread has not stopped: let go of it again.

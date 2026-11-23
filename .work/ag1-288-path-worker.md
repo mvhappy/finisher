@@ -16,15 +16,19 @@ path worker thread per finisherd with a 1 s deadline, failing closed, never on t
 - Later, out of scope here: #289 F3 and the final F2 (move `path-probe.ts`'s probes into the worker).
 
 ## Blockers/questions
-- Exit: Node joins worker threads at exit, so `unref()` alone cannot let a process with a stuck
-  worker exit; while one is stuck the `exit` event ends finisherd by SIGKILL (exit status lost).
-  Confirm with the design reviewer. The existing `path-probe.ts` pool probes have the same hang.
+- Exit (design review: keep): a stuck worker or probe is counted by `exit-guard.ts`; the `exit`
+  event runs later listeners, then SIGKILL (137). For #289 F2: a stuck probe's pending pool
+  request keeps the loop alive, so an exit-0 drain (`runMain` without a signal) still hangs;
+  only `process.exit` reaches the guard. Moving the probes into the worker fixes it.
+- `agent-path-rules-cap` line 63 (seen once at c77efd16d): its whole-JSON card is the probes'
+  100 ms wait missed (`path-rules.ts` `spelled === null`), reproduced by a 200 ms clock jump;
+  permissions.ts does not touch that path. Timing, pre-existing; the F2 move removes the wait.
 - The CLI-home spy (`agent-claude-account.test.ts`) no longer sees the guard's calls through
   `providerPermissions` (they run in the worker thread).
 - `serverWideRoots` still lists `workspace/` on the main thread when no `sessionRoots` are given
   (not the server's case: wiring passes them).
 
 ## Last verification
-- tsc (apps/finisherd, src+test), check-file-size, check-agent-spawn (+ its node test),
-  check-strip-types, check-module-escapes: pass. vitest agent-path-worker.test.ts 6/6 (4 runs,
-  globalSetup cli-homes only).
+- tsc (apps/finisherd, src+test), check-file-size, check-agent-spawn (+ its node test 16/16),
+  check-strip-types, check-module-escapes: pass. vitest (globalSetup cli-homes only):
+  agent-path-worker 7/7 (2 runs), agent-sandbox-seams, agent-path-rules-cap (7 runs) pass.
