@@ -177,7 +177,7 @@ export function makeCommandRun(d: CommandRunDeps) {
       const branch = yield* d.projects.resolveBranch(req.projectId, req.branch ?? "main");
       // A plan session's rights reach its base alone (`subtree: false`, #21): another branch is
       // refused before its snapshot is read or the plugin learns of it. (A session's subtree is
-      // the chain's to check, before this runs.)
+      // checked only at the plugin's host reads and its commit, after the job starts: #532.)
       if (rights.branch?.subtree === false && branch !== rights.branch.root) return yield* Effect.fail(branchNotAllowed("plugin.command.run", req.branch ?? "main"));
       const snap = yield* d.projects.snapshot(req.projectId, branch);
       const pin = pinOf(snap);
