@@ -45,13 +45,14 @@ fn login_shell(command: &str) -> (String, [String; 3]) {
 
 /// The Git Bash the CLI uses on Windows, looked up as `finisherd`'s detection does
 /// (`apps/finisherd/src/agent/claude/git-bash.ts` `findGitBash`): `CLAUDE_CODE_GIT_BASH_PATH`
-/// when set (an absolute path to an existing `bash.exe`, else none at all), otherwise the
+/// when set (a rooted path to an existing `bash.exe`, as `win32.isAbsolute` also takes a
+/// drive-relative root such as `\\tools\\…`; else none at all), otherwise the
 /// `bin\\bash.exe` of the Git for Windows install whose `git.exe` is on `PATH` (never a bare
 /// `bash.exe` from `PATH`, which may be WSL's). None found: [`NO_GIT_BASH`], which no process can
 /// start, so the call's result is an error, as the CLI's would be.
 fn git_bash() -> String {
     let is_bash = |p: &Path| {
-        p.is_absolute()
+        p.has_root()
             && p.file_name()
                 .is_some_and(|n| n.eq_ignore_ascii_case("bash.exe"))
             && p.is_file()
@@ -66,7 +67,7 @@ fn git_bash() -> String {
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
     for dir in std::env::split_paths(&path) {
-        if !dir.is_absolute() || !dir.join("git.exe").is_file() {
+        if !dir.has_root() || !dir.join("git.exe").is_file() {
             continue;
         }
         let leaf = dir
@@ -94,7 +95,7 @@ fn git_bash() -> String {
 }
 
 /// What [`git_bash`] answers without one: a name no file can have (`<`, `>` and `:`), so its
-/// start fails and says why.
+/// start fails (`program not found`, as a start of a missing Git Bash would).
 const NO_GIT_BASH: &str = "<no Git Bash: install Git for Windows or set CLAUDE_CODE_GIT_BASH_PATH>";
 
 impl Runner {
