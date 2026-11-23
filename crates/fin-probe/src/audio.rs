@@ -19,8 +19,8 @@
 //!   the reader decodes, re-syncs, consumed tag frames and LAME delay included;
 //! - a FLAC, AIFF or CAF file that states no length (STREAMINFO's 0 samples): its packets.
 //!
-//! The reader borrows the probe's handle, which bounds every read by the file's length; a
-//! panic in a reader is caught by the caller (`MEDIA_CORRUPT`, as for MP4).
+//! Every read goes through the probe's handle, ended at the length captured with the file's
+//! metadata (a file that grows meanwhile reads as it was); a panic in a reader is caught by the caller (`MEDIA_CORRUPT`, as for MP4).
 
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -111,32 +111,67 @@ pub(crate) fn sniff(head: &[u8]) -> Option<AudioKind> {
     }
 }
 
-/// The probe's handle as symphonia's source: every read goes to the borrowed handle, bounded by
-/// its length.
-struct Src<'a, R> {
+/// The probe's handle, ended at the length captured with its metadata: a file that grows after
+/// the capture reads as it was (its size and fingerprint describe those bytes), so an appended
+/// stream neither lengthens the duration nor stretches a scan.
+struct Bounded<'a, R> {
     r: &'a mut R,
     len: u64,
+    pos: u64,
 }
 
-impl<R: Read> Read for Src<'_, R> {
+impl<'a, R: Seek> Bounded<'a, R> {
+    fn new(r: &'a mut R, len: u64) -> io::Result<Self> {
+        r.seek(SeekFrom::Start(0))?;
+        Ok(Bounded { r, len, pos: 0 })
+    }
+}
+
+impl<R: Read> Read for Bounded<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.r.read(buf)
+        let left = usize::try_from(self.len.saturating_sub(self.pos)).unwrap_or(usize::MAX);
+        let want = buf.len().min(left);
+        let n = self.r.read(&mut buf[..want])?;
+        self.pos += n as u64;
+        Ok(n)
     }
 }
 
-impl<R: Seek> Seek for Src<'_, R> {
+impl<R: Seek> Seek for Bounded<'_, R> {
     fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
-        self.r.seek(to)
+        let target = match to {
+            SeekFrom::Start(n) => Some(n),
+            SeekFrom::End(d) => self.len.checked_add_signed(d),
+            SeekFrom::Current(d) => self.pos.checked_add_signed(d),
+        }
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "seek before the start"))?;
+        self.pos = self.r.seek(SeekFrom::Start(target))?;
+        Ok(self.pos)
     }
 }
 
-impl<R: Read + Seek + Send + Sync> MediaSource for Src<'_, R> {
+/// The bounded handle as symphonia's source.
+struct Src<'a, 'b, R>(&'a mut Bounded<'b, R>);
+
+impl<R: Read> Read for Src<'_, '_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl<R: Seek> Seek for Src<'_, '_, R> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.0.seek(to)
+    }
+}
+
+impl<R: Read + Seek + Send + Sync> MediaSource for Src<'_, '_, R> {
     fn is_seekable(&self) -> bool {
         true
     }
 
     fn byte_len(&self) -> Option<u64> {
-        Some(self.len)
+        Some(self.0.len)
     }
 }
 
@@ -175,6 +210,7 @@ pub(crate) fn probe<R: Read + Seek + Send + Sync>(
     path: &Path,
     kind: AudioKind,
 ) -> Result<Probe, CoreError> {
+    let file = &mut Bounded::new(file, size).map_err(|e| io_error(path, &e))?;
     if kind == AudioKind::Ogg && !ogg_ends_on_eos(file, size, path)? {
         return Err(corrupt(
             path,
@@ -193,10 +229,7 @@ pub(crate) fn probe<R: Read + Seek + Send + Sync>(
     };
     file.seek(SeekFrom::Start(0))
         .map_err(|e| io_error(path, &e))?;
-    let src = Src {
-        r: &mut *file,
-        len: size,
-    };
+    let src = Src(&mut *file);
     let mss = MediaSourceStream::new(Box::new(src), MediaSourceStreamOptions::default());
     let mut format = symphonia::default::get_probe()
         .probe(
@@ -421,6 +454,33 @@ mod tests {
         // A UTF-16 BOM is not a frame (Layer I bits), nor is a Layer II frame.
         assert_eq!(sniff(&[0xFF, 0xFE, 0x41, 0x00]), None);
         assert_eq!(sniff(&[0xFF, 0xFD, 0x90, 0x44]), None);
+    }
+
+    /// The bounded handle ends at the captured length: reads clamp there, seeks resolve against
+    /// it (from the end, from the current position, past it and back), and a seek before the
+    /// start or past `u64::MAX` is refused.
+    #[test]
+    fn bounded_ends_at_the_captured_length() {
+        let mut raw = io::Cursor::new((0u8..20).collect::<Vec<u8>>());
+        let mut b = Bounded::new(&mut raw, 10).unwrap();
+        let mut buf = [0u8; 8];
+        assert_eq!(b.read(&mut buf).unwrap(), 8);
+        assert_eq!(b.read(&mut buf).unwrap(), 2);
+        assert_eq!(&buf[..2], &[8, 9]);
+        assert_eq!(b.read(&mut buf).unwrap(), 0);
+        assert_eq!(b.seek(SeekFrom::End(-3)).unwrap(), 7);
+        let mut all = Vec::new();
+        b.read_to_end(&mut all).unwrap();
+        assert_eq!(all, [7, 8, 9]);
+        assert_eq!(b.seek(SeekFrom::Start(15)).unwrap(), 15);
+        assert_eq!(b.read(&mut buf).unwrap(), 0);
+        assert_eq!(b.seek(SeekFrom::Current(-10)).unwrap(), 5);
+        assert_eq!(b.read(&mut buf[..1]).unwrap(), 1);
+        assert_eq!(buf[0], 5);
+        assert!(b.seek(SeekFrom::End(-11)).is_err());
+        assert!(b.seek(SeekFrom::Current(-7)).is_err());
+        b.seek(SeekFrom::Start(u64::MAX)).unwrap();
+        assert!(b.seek(SeekFrom::Current(1)).is_err());
     }
 
     #[test]
