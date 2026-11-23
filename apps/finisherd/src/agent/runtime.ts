@@ -261,6 +261,7 @@ export class Runtime extends RuntimeEngine {
             ...(under === undefined ? {} : { under }),
             ...(req.title === undefined ? {} : { title: req.title }),
             ...(trigger === undefined ? {} : { trigger }),
+            ...(req.eval === undefined ? {} : { trigger: "eval" as const, eval: { runId: req.eval.runId, taskId: req.eval.taskId, variant: req.eval.variant } }),
             ...(plan.tools === undefined ? {} : { tools: plan.tools }),
           },
           by,
