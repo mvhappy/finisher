@@ -4,9 +4,9 @@
 // grant table (`aclGrants`, before the native spawn), which fin-node spells as a spawner's
 // refusal (`spawner refused: SANDBOX_UNAVAILABLE: the plugin profile: …`); on Linux and macOS
 // it is the spawn's own `prepare`. Either way a cold and a warm start fail `SANDBOX_UNAVAILABLE
-// {profile: plugin}` and the journal's `plugin.exit` says `sandbox`. The home is a temporary one
-// (`HOME`, or `USERPROFILE` on Windows, read when the job host starts), so no real personal
-// folder is touched. Where the profile is not enforced the case is skipped, and it fails under
+// {profile: plugin}`, naming the package (`storeDir`), and the exit event's cause is `sandbox`.
+// The home is a temporary one (`HOME`, or `USERPROFILE` on Windows, read when the job host
+// starts), so no real personal folder is touched. Where the profile is not enforced the case is skipped, and it fails under
 // `FIN_REQUIRE_SANDBOX=1` (or `FIN_REQUIRE_LANDLOCK=1` on Linux).
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -80,7 +80,7 @@ async function engine(warm: boolean): Promise<{ t: TestEngine; submit: () => Pro
 
 describe("a plugin whose sandbox refuses its start (#461)", () => {
   for (const warm of [false, true]) {
-    test(`a ${warm ? "warm" : "cold"} start of a developer package in a personal folder: SANDBOX_UNAVAILABLE {profile: plugin}, plugin.exit says sandbox`, async ({ skip }) => {
+    test(`a ${warm ? "warm" : "cold"} start of a developer package in a personal folder: SANDBOX_UNAVAILABLE {profile: plugin}, its exit's cause is sandbox`, async ({ skip }) => {
       const { t, submit } = await engine(warm);
       const profile = t.engine.workers().caps.profiles.plugin;
       if (profile !== "enforced") {
@@ -90,7 +90,10 @@ describe("a plugin whose sandbox refuses its start (#461)", () => {
       const v = await submit();
       expect(v.state, JSON.stringify(v)).toBe("failed");
       expect(v.error).toMatchObject({ code: "SANDBOX_UNAVAILABLE", details: { profile: "plugin" } });
-      if (process.platform === "win32") expect((v.error?.details as { need?: string }).need).toMatch(/^spawner refused: SANDBOX_UNAVAILABLE: the plugin profile/);
+      const need = (v.error?.details as { need?: string }).need;
+      // The package's own refusal, not another reason the profile could give.
+      expect(need).toMatch(/storeDir/);
+      if (process.platform === "win32") expect(need).toMatch(/^spawner refused: SANDBOX_UNAVAILABLE: the plugin profile/);
       // The process never started; its exit carries the sandbox cause to the journal.
       expect(t.sink.exits.find((e) => e.pluginId === ID)).toMatchObject({ reason: "spawnFailed", cause: "sandbox" });
     });
