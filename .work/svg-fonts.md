@@ -5,6 +5,7 @@ SVG pinned fonts in looks: #130 (text bound with the faces before shaping) and #
 `media.svgCheck` convert with the same pinned faces; `FONT_UNPINNED` as a drawn part skip).
 
 ## Status
+- Integration merged (6b04f7eb1); clippy-allow.json conflict kept both entries.
 - #130 (954dc35c8) and #275's worker half (68689a6d0) built and verified after the merge of
   sp4c-edit-breadth (4ee6de2d5); #275 host half built (`media/svg-faces.ts`, `svg-check.ts`).
 - Owner decisions built (4b308a89a): `facesRefused` and `faceMissing` not retryable; a file
@@ -18,7 +19,7 @@ SVG pinned fonts in looks: #130 (text bound with the faces before shaping) and #
 - File issues for the spec's new residuals (marker non-text content per placement, huge arcs).
 
 ## Blockers/questions
-- None open.
+- Codex (codex_o) usage limit until 15:34 CET 2026-11-23: re-review retries then.
 
 ## Last verification
 - cargo test fin-graphics (103), fin-workers media_svgs+media_svg_check (22), fin-media (235);
