@@ -19234,6 +19234,17 @@
     "project.open": {
       "$defs": {
         "OpenResolved": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OpenedDir"
+            },
+            {
+              "$ref": "#/$defs/OpenedId"
+            }
+          ],
+          "description": "The folder opened, or (`--id`) the project id the server opened (#341)."
+        },
+        "OpenedDir": {
           "properties": {
             "dir": {
               "type": "string"
@@ -19241,6 +19252,17 @@
           },
           "required": [
             "dir"
+          ],
+          "type": "object"
+        },
+        "OpenedId": {
+          "properties": {
+            "projectId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
           ],
           "type": "object"
         },
