@@ -502,7 +502,8 @@ describe("client", () => {
     expect(files.length).toBeGreaterThan(1);
     for (const d of files) {
       const path = join(d.parentPath, d.name);
-      if (path.includes("/generated/")) continue;
+      // Compared with `/` whatever the host (Windows joins with `\`).
+      if (path.replaceAll("\\", "/").includes("/generated/")) continue;
       // comments may name a refused method (rpc.ts's header does); code may not
       const text = readFileSync(path, "utf8")
         .replace(/\/\*[\s\S]*?\*\//g, "")
