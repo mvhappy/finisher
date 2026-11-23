@@ -63,12 +63,12 @@ const UNUSABLE: readonly { name: string; write: (adapter: Adapter) => void; skip
   },
 ];
 
-/** A CLI that records it was run (`ran`, a file next to it) and answers nothing usable. */
+/** A CLI that records it was run (`ran`, a file next to it) and answers nothing usable; where that write is refused it prints `refused` and still exits 0. */
 function marker(name: string): { bin: string; ran: string } {
   const bin = join(bins, `${name}-bin`);
   mkdirSync(bin, { recursive: true });
   const ran = join(bin, "ran");
-  writeFileSync(join(bin, name), `#!/bin/sh\necho "$@" >> '${ran}'\n`, { mode: 0o755 });
+  writeFileSync(join(bin, name), `#!/bin/sh\necho "$@" 2>/dev/null >> '${ran}' || echo refused\n`, { mode: 0o755 });
   return { bin, ran };
 }
 
@@ -130,9 +130,9 @@ describe.skipIf(!POSIX).each(ADAPTERS)("%s fails closed", (adapter) => {
     sandboxEnv({ ready: "agent" });
     agentEnforced(sandboxStatus(), `${adapter} detection twin`, skip);
     const { info, ran } = chain();
-    // It ran (detected; its `--version` failed: the marker's write was refused, so the shell
-    // exited non-zero) and wrote nothing.
-    expect(await info[adapter]()).toMatchObject({ harness: adapter, enabled: true, detected: true, problem: { code: "PROVIDER_PROTOCOL", message: expect.stringContaining("--version failed") } });
+    // It ran (its `--version` exited 0 and printed `refused`, which is no version; a launcher
+    // that could not start it would fail the run instead) and wrote nothing.
+    expect(await info[adapter]()).toMatchObject({ harness: adapter, enabled: true, detected: true, problem: { code: "PROVIDER_PROTOCOL", message: expect.stringContaining("--version did not print") } });
     expect(existsSync(ran[adapter])).toBe(false);
   });
 });

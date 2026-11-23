@@ -98,7 +98,7 @@ fn status_and_the_spawner_agree() {
 fn ready_holds_the_rows_whose_suites_passed() {
     // Task 16 adds rows as each OS's escape suite passes on the validation hosts: `plugin` on
     // Linux (kernel 7.0) and macOS (27), which qualify by the owner's decision of 2026-11-22
-    // (#189), and Windows 11 once #444 was fixed; `worker` on Linux (#424); `agent` and `hook`
+    // (#189), and Windows 11 once #444 was fixed; `worker` on Linux (#424);
     // `hook` on Linux (#425: its sets pass, a hook's start p95 is within #190's 100 ms); `agent`
     // waits for O11 (#236, #551).
     assert_eq!(

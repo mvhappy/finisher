@@ -1496,8 +1496,8 @@ Plan `docs/superpowers/plans/2026-11-08-sub-project-7c-os-sandbox.md`, Tasks 1�
 - **Claude Code with `CLAUDE_CONFIG_DIR`:** the CLI process and every other spawn of the session run under the launcher, the CLI's home granted to the CLI process (§8.6.3);
 - **Claude Code on the default home (O5):** the CLI process and its `Bash` stay `direct` (`cliUnconfined: "O5"`), only the session's other spawns launch; the session's warning is `SANDBOX_DISABLED {reason: cliHomeNotGranted, question: O5}`;
 - **detection's host sandbox** runs the CLI's `--version` and `auth status` under the launcher (with the home grant as above);
-- **command hooks** (the `hook` row): every user and project command hook starts under the launcher, with no network and no home access but its grants, with no opt-out;
-- **kernels below 6.2** (no usable Landlock) answer `SANDBOX_UNAVAILABLE` for CLI sessions and hooks instead of running them unconfined.
+- **command hooks** (the `hook` row): every user and project command hook starts under the launcher, with no network, the project read-only, nothing of the home or server data but its grants (`node` is `finisherd`'s own, a bare name is looked up in the toolchain base only, a path program is granted as that one file), with no opt-out. A hook that fails there follows its event's failure rule (§9): a `PreCommand` guard that needs the network, the home or an interpreter's files under the home (a venv's `python`: the binary is granted, its standard library is not) now fails and the command is allowed with a `failed` notice, unless it sets `onTimeout: block`, while `PreMerge` and `PreRender` block;
+- **kernels below 6.2** (no usable Landlock) answer `SANDBOX_UNAVAILABLE` for CLI sessions (once the `agent` row lands) and for each hook, instead of running them unconfined as before: such a hook fails, so a `PreCommand` hook is skipped with the command allowed and every merge or render with a hook is blocked; `server.status` carries the warning.
 
 ### 25.4 Residual risks
 
