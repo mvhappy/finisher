@@ -42,7 +42,7 @@ export function buildPreview({ root = repoRoot() } = {}) {
  * The harness page (6F Task 20): `harness.ts` and the page modules it loads (`client-path.ts`,
  * #317) compiled beside `index.html` and the smoke fixtures. A page module imports `src/`'s
  * modules as its neighbours (`./rpc/…`, `rootDirs`), so the harness program holds both halves; it
- * is emitted into a scratch folder and only `harness/**/*.js` is kept: `dist/` already has `src/`'s.
+ * is emitted into a scratch folder and only the `.js` files under `harness/` (any depth) are kept: `dist/` already has `src/`'s.
  */
 export function buildHarness({ root, pkg, dist }) {
   const out = mkdtempSync(join(tmpdir(), "fin-harness-build-"));
