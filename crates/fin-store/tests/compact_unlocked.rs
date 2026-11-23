@@ -414,3 +414,56 @@ fn phase_one_writes_its_packs_without_the_lock() {
     assert_eq!(packs(&e.dir), 1);
     assert_verifies(&a);
 }
+
+/// A pack write parked before its fence when another project of the server id finds a twin
+/// is not written: the fence checks the marker too (#523).
+#[test]
+fn phase_one_stops_at_the_fence_once_the_id_is_shared() {
+    let e = env();
+    let mut a = e.create("a");
+    a.set_test_lease(1, true);
+    a.set_compaction_grace_for_test(GRACE);
+    let n = fin_store::COMPACT_TRIGGER + 1;
+    for i in 0..n {
+        commit(
+            &mut a,
+            &format!("t{i}"),
+            vec![asset(&format!("/m/{i}.mov"))],
+        );
+        a.poll_now_for_test();
+        a.tick_with(e.clock.now(), LIGHT).unwrap();
+        e.clock.advance(Duration::from_secs(31));
+        a.poll_now_for_test();
+        a.tick_with(e.clock.now(), LIGHT).unwrap();
+    }
+    let id = a.server_id().to_string();
+    let a = Shared::new(a);
+    let hooks = a.call(|s| s.tick_hooks());
+    hooks.hang(TickPoint::CompactWrite);
+    let tick = spawn_tick(&e, &a);
+    hooks.wait_hung();
+    std::fs::write(e.data("a").join("server-id.shared"), format!("{id}\n")).unwrap();
+    hooks.release();
+    let r = compacted(tick);
+    assert_eq!(r.packs_written, 0, "{r:?}");
+    assert_eq!((packs(&e.dir), manifests(&e.dir)), (0, 0));
+}
+
+/// #558: another project of the server id finding a twin while deletes are held stops them:
+/// the delete's fences check the marker too (#523: the unlocked full check and the one with
+/// the store), with no lease or `io_gen` change.
+#[test]
+fn a_twin_found_while_deletes_are_held_stops_them() {
+    let e = env();
+    let a = manifest_past_grace(&e, 3);
+    let id = a.call(|s| s.server_id().to_string());
+    let hooks = a.call(|s| s.tick_hooks());
+    hooks.hang(TickPoint::CompactDelete);
+    let tick = spawn_tick(&e, &a);
+    hooks.wait_hung();
+    fs::write(e.data("a").join("server-id.shared"), format!("{id}\n")).unwrap();
+    hooks.release();
+    let r = compacted(tick);
+    assert_eq!(r.deleted, 0, "{r:?}");
+    assert_eq!((originals(&e.dir), manifests(&e.dir)), (3, 1));
+}

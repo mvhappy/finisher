@@ -7,9 +7,15 @@
   "exports": {
     ".": "./src/index.ts",
     "./registry": "./src/registry.ts",
+    "./tool-names": "./src/tool-names.ts",
     "./budgets": "./src/budgets.ts",
     "./limits": "./src/limits.ts",
-    "./images": "./src/images.ts"
+    "./images": "./src/images.ts",
+    "./errors": "./src/error-catalogue.ts",
+    "./errors.json": "./errors.json"
+  },
+  "scripts": {
+    "test": "vitest run"
   },
   "dependencies": {
     "@finisher/core-types": "workspace:*",

@@ -319,7 +319,13 @@ fn fake_bundled_skills_unless_disabled() {
             "skill-installer"
         ]
     );
-    let p = dir.home().join("skills/.system/imagegen/SKILL.md");
+    // Spelled as the platform joins it (#519).
+    let p = dir
+        .home()
+        .join("skills")
+        .join(".system")
+        .join("imagegen")
+        .join("SKILL.md");
     assert_eq!(system[0]["path"], p.to_str().unwrap());
     assert!(
         p.is_file(),
@@ -421,7 +427,9 @@ fn fake_discovery_never_leaves_the_fixture_root() {
     // A HOME inside the fixture is read, as the real binary reads `$HOME/.agents/skills`.
     dir.write("fixture/home/.agents/skills/y/SKILL.md", &skill("y"));
     let mut cmd = command(&dir, None, &D4_ARGS, &[("FAKE_CODEX_ROOT", root)]);
+    // `USERPROFILE` too: the real binary (and the fake) reads it first on Windows (#519).
     cmd.env("HOME", fixture.join("home"))
+        .env("USERPROFILE", fixture.join("home"))
         .env("CODEX_HOME", &codex_home)
         .current_dir(&work);
     let mut c = Client::spawn(cmd);

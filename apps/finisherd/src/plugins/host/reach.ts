@@ -3,7 +3,8 @@
 //   `PROJECT_NOT_FOUND`, the same answer as an unknown one, so ids never leak.
 // - **Branches:** `project.snapshot` and `project.view` read only the call's branch; for an
 //   `agent` invoker (rights with `branch`) it must lie in its session's subtree, less its live
-//   children's (7A-2's `BranchReach`), else `BRANCH_NOT_ALLOWED`. Other invokers read any
+//   children's (7A-2's `BranchReach`), else `BRANCH_NOT_ALLOWED`; a `plan` session's is its
+//   base branch alone (Gitea #21). Other invokers read any
 //   branch of a project in reach (as their own reads do).
 // - **Libraries:** a library-scoped read resolves only through a project in reach that
 //   references the library, or a library the rights reach (`LIBRARY_NOT_FOUND` otherwise).
@@ -24,11 +25,16 @@ const TAG = "plugin.call";
  */
 export type SubtreeOf = (principal: { readonly kind: string; readonly id: string }, root: string, projectId: string, branch: string) => Effect.Effect<string, FinError>;
 
-/** 7A-2's branch reach as `SubtreeOf`: the session must still exist, in this project, under the same root. */
-export function agentSubtree(sessions: Pick<SessionSource, "get">, reach: Pick<BranchReach, "inSubtree">): SubtreeOf {
+/**
+ * 7A-2's branch reach as `SubtreeOf`: the session must still exist, in this project, under the
+ * same root; a `plan` session (no root) reaches its base branch alone, whatever the rights claim.
+ */
+export function agentSubtree(sessions: Pick<SessionSource, "get">, reach: Pick<BranchReach, "inSubtree" | "isBase">): SubtreeOf {
   return (principal, root, projectId, branch) => {
     const s: Session | undefined = principal.kind === "agent" ? sessions.get(principal.id) : undefined;
-    if (s === undefined || s.projectId !== projectId || s.rootBranch !== root) return Effect.fail(branchNotAllowed(TAG, branch));
+    if (s === undefined || s.projectId !== projectId) return Effect.fail(branchNotAllowed(TAG, branch));
+    if (s.rootBranch === undefined && s.mode === "plan" && s.base.branch === root) return reach.isBase(s, branch, TAG);
+    if (s.rootBranch !== root) return Effect.fail(branchNotAllowed(TAG, branch));
     return reach.inSubtree(s, branch, TAG);
   };
 }
@@ -60,7 +66,7 @@ export function checkBranch(rights: JobRights, projectId: string, branch: string
   const limit = rights.branch;
   if (limit == null) return rights.principal.kind === "agent" ? Effect.fail(branchNotAllowed(TAG, branch)) : Effect.succeed(branch);
   const inside = deps.subtree(rights.principal, limit.root, projectId, branch);
-  // `subtree: false` (never built today) would be the root alone.
+  // `subtree: false` (a plan session's read-only base, `rightsFor`) is the root alone.
   return limit.subtree ? inside : Effect.flatMap(inside, (id) => (id === limit.root ? Effect.succeed(id) : Effect.fail(branchNotAllowed(TAG, branch))));
 }
 

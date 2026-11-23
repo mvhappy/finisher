@@ -580,7 +580,46 @@ fn stored(e: &Env) -> (Store, String) {
 }
 
 /// Every file below `root` with its bytes, except SQLite's shared-memory index (a reader
-/// updates its read marks: not data).
+/// updates its read marks: not data). A file an open connection holds under a byte-range lock
+/// (SQLite's database on Windows: `ERROR_LOCK_VIOLATION`, 33) is read through a mapped view,
+/// which the lock does not refuse (#516).
+#[cfg(windows)]
+fn mapped(p: &Path) -> Vec<u8> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Memory::{
+        CreateFileMappingW, FILE_MAP_READ, MapViewOfFile, PAGE_READONLY, UnmapViewOfFile,
+    };
+    let f = fs::File::open(p).unwrap();
+    let len = usize::try_from(f.metadata().unwrap().len()).unwrap();
+    if len == 0 {
+        return Vec::new();
+    }
+    // SAFETY: a readable file handle; the bytes are copied out before the view and the mapping
+    // are closed.
+    unsafe {
+        let m = CreateFileMappingW(
+            f.as_raw_handle() as _,
+            std::ptr::null(),
+            PAGE_READONLY,
+            0,
+            0,
+            std::ptr::null(),
+        );
+        assert!(!m.is_null(), "{p:?}: {}", std::io::Error::last_os_error());
+        let v = MapViewOfFile(m, FILE_MAP_READ, 0, 0, len);
+        assert!(
+            !v.Value.is_null(),
+            "{p:?}: {}",
+            std::io::Error::last_os_error()
+        );
+        let bytes = std::slice::from_raw_parts(v.Value as *const u8, len).to_vec();
+        UnmapViewOfFile(v);
+        CloseHandle(m);
+        bytes
+    }
+}
+
 fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut out = BTreeMap::new();
     let mut stack = vec![root.to_path_buf()];
@@ -590,7 +629,12 @@ fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
             if p.is_dir() {
                 stack.push(p);
             } else if !p.to_string_lossy().ends_with("-shm") {
-                out.insert(p.clone(), fs::read(&p).unwrap());
+                let bytes = match fs::read(&p) {
+                    #[cfg(windows)]
+                    Err(e) if e.raw_os_error() == Some(33) => mapped(&p),
+                    r => r.unwrap(),
+                };
+                out.insert(p.clone(), bytes);
             }
         }
     }

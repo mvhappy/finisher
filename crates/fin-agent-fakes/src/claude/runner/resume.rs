@@ -82,6 +82,7 @@ impl Runner {
                     "content": "Error: the tool was stopped while running"}]},
                 "tool_result_meta": [{"id": id, "non_execution_kind": "user-rejected"}]});
             self.emit_script_line(&line);
+            self.observed.push("interruptSteps", json!("stoppedResult"));
         }
         if !open.is_empty() {
             let text: Value = json!({"type": "user", "session_id": self.session_id, "parent_tool_use_id": null,

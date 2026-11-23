@@ -139,7 +139,7 @@ rqrr = { version = "0.11", default-features = false }
 dunce = "1"
 
 # `tests/pipe_server.rs` (5A Task 11): restricted tokens, an AppContainer child, the pipe's
-# descriptor read back.
+# descriptor read back; `tests/render_facts.rs` reads a locked database through a mapped view.
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61", features = [
     "Wdk_Storage_FileSystem",
@@ -150,6 +150,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
+    "Win32_System_Memory",
     "Win32_System_Pipes",
     "Win32_System_Threading",
 ] }
