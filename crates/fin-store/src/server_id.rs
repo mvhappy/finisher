@@ -217,18 +217,14 @@ pub fn server_identity(server_data: &Path) -> Result<ServerIdentity, StoreError>
 /// marker lists every id found shared, one per line, rewritten atomically under the
 /// `server-id.lock` and never removed: a store still open under an old id (another project
 /// of this server data, or a database rebuilt) keeps finding its id there after another open
-/// renewed it (#429 re-check). No id yet, no marker.
-pub(crate) fn mark_shared(server_data: &Path) -> Result<(), StoreError> {
-    let path = server_data.join(SERVER_ID_FILE);
-    if !path.exists() {
+/// renewed it (#429 re-check). `id` is the id the detecting store runs under, not the one
+/// on disk now (another open may have renewed it since: the fresh id is not shared). No
+/// id file yet, no marker.
+pub(crate) fn mark_shared(server_data: &Path, id: &str) -> Result<(), StoreError> {
+    if !server_data.join(SERVER_ID_FILE).exists() {
         return Ok(());
     }
     let _lock = lock(server_data)?;
-    let id = match read(&path) {
-        Ok(id) => id,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(StoreError::io(&path)(e)),
-    };
     let marker = server_data.join(SHARED_FILE);
     let mut ids = fs::read_to_string(&marker).unwrap_or_default();
     if ids.lines().any(|l| l.trim() == id) {

@@ -207,7 +207,7 @@ fn a_shared_id_is_renewed_once_at_the_next_open() {
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("data");
     let first = server_identity(&data).unwrap();
-    mark_shared(&data).unwrap();
+    mark_shared(&data, &first.id).unwrap();
     assert!(data.join(SHARED_FILE).exists());
     let next = server_identity(&data).unwrap();
     assert_ne!(next.id, first.id);
@@ -219,7 +219,7 @@ fn a_shared_id_is_renewed_once_at_the_next_open() {
     let again = server_identity(&data).unwrap();
     assert_eq!((again.id.as_str(), again.renewed), (next.id.as_str(), None));
     // A second twin of the new id is listed beside the first.
-    mark_shared(&data).unwrap();
+    mark_shared(&data, &next.id).unwrap();
     assert!(marked_shared(&data, &first.id) && marked_shared(&data, &next.id));
     assert_eq!(
         server_identity(&data).unwrap().renewed_reason,
@@ -227,20 +227,24 @@ fn a_shared_id_is_renewed_once_at_the_next_open() {
     );
 }
 
-/// A marker naming only an older id (the id was renewed since) renews nothing.
+/// A marker naming only an older id (the id was renewed since) renews nothing; a twin found
+/// under the old id after the renewal marks the old id, never the fresh one.
 #[test]
 fn a_marker_for_an_older_id_renews_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("data");
-    server_identity(&data).unwrap();
-    mark_shared(&data).unwrap();
+    let old = server_identity(&data).unwrap();
+    mark_shared(&data, &old.id).unwrap();
     let newer = "01m6kvqb80p491nh8nfcg5bx1s";
     fs::write(data.join(SERVER_ID_FILE), format!("{newer}\n")).unwrap();
     let i = server_identity(&data).unwrap();
     assert_eq!((i.id.as_str(), i.renewed), (newer, None));
+    mark_shared(&data, &old.id).unwrap();
+    assert!(!marked_shared(&data, newer));
+    assert_eq!(server_identity(&data).unwrap().renewed, None);
     // Marking a server data without an id marks nothing.
     let fresh = tmp.path().join("fresh");
-    mark_shared(&fresh).unwrap();
+    mark_shared(&fresh, &old.id).unwrap();
     assert!(!fresh.join(SHARED_FILE).exists());
 }
 
@@ -249,7 +253,7 @@ fn racing_opens_of_a_shared_id_mint_once() {
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("data");
     let first = server_identity(&data).unwrap();
-    mark_shared(&data).unwrap();
+    mark_shared(&data, &first.id).unwrap();
     let barrier = std::sync::Barrier::new(8);
     let results: Vec<ServerIdentity> = std::thread::scope(|s| {
         let handles: Vec<_> = (0..8)

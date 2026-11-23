@@ -184,6 +184,11 @@ pub(crate) struct ExportState {
 /// server's to export on its next open (the restart shortcut), and others wait out staleness
 /// as before.
 pub(crate) fn close(store: &mut Store, now: Instant) -> Result<ExportReport, StoreError> {
+    // A twin exports nothing and releases nothing (spec 4 §4.9.1, `crate::devices::twin`).
+    if store.shared_refusal().is_some() {
+        store.drop_shared();
+        return Ok(ExportReport::default());
+    }
     let report = export_pending(store, now, true)?;
     let flushed =
         report.error.is_none() && pending_branches(&store.conn).is_ok_and(|b| b.is_empty());
@@ -213,6 +218,20 @@ pub(crate) fn export_with<A: StoreAccess>(
     force: bool,
 ) -> Result<Option<ExportReport>, StoreError> {
     let mut report = ExportReport::default();
+    // A twin found (here, or by another project of this server id since the tick began)
+    // exports nothing: the lease is dropped first (spec 4 §4.9.1).
+    let Some(shared) = access.with(|s| {
+        let shared = s.shared_refusal().is_some();
+        if shared {
+            s.drop_shared();
+        }
+        shared
+    }) else {
+        return Ok(None);
+    };
+    if shared {
+        return Ok(Some(report));
+    }
     // Segments the chain waits for that vanished from the folder go back first (SYNC-2).
     let Some(()) = restore::restore_with(access, now)? else {
         return Ok(None);

@@ -313,7 +313,7 @@ fn twin(conn: &Connection, d: &Device<'_>, me: &str, tag: &str) -> Result<(), St
         at: d.now,
     };
     set_meta(conn, SHARED, &serde_json::to_string(&s)?)?;
-    crate::server_id::mark_shared(d.server_data)?;
+    crate::server_id::mark_shared(d.server_data, d.server_id)?;
     Err(shared_error(tag))
 }
 

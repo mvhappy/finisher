@@ -270,6 +270,8 @@ fn a_twin_found_in_one_project_stops_the_others_and_a_rebuild() {
     )
     .unwrap();
     commit(&mut p, "o1", vec![asset("/m/o.mov")]);
+    // The first poll starts the export delay: o1 is due once the clock moves (review).
+    e.poll(&mut p);
     let mut a = e.create("a");
     commit(&mut a, "x1", vec![asset("/m/a.mov")]);
     let path = devices(&e.dir).join(&claim_files(&e.dir)[0]);
