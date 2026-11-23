@@ -6,8 +6,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Approval, FinError, Principal, Rule, Session } from "@finisher/contracts";
-import { Effect } from "effect";
+import { type Approval, type FinError, type Principal, type Rule, RuleCommand, type Session } from "@finisher/contracts";
+import { Effect, Schema } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { Audit } from "../src/control/audit.ts";
 import { finError } from "../src/errors.ts";
@@ -29,6 +29,7 @@ import { AgentStore } from "../src/agent/store.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { fixedGateway } from "../src/secrets/gateway.ts";
 import { makeRuntime, META, PEOPLE } from "./support/runtime-doubles.ts";
+import { virtualFs } from "./support/virtual-fs.ts";
 
 const KEY = Buffer.alloc(32, 3);
 const PERSON: Principal = { kind: "console", id: "owner", scopes: [], projects: "*", branches: "*", human: true };
@@ -103,7 +104,7 @@ const workspaceOf = (s: Session) => join(proj, "workspace", s.id);
 
 /** No host path in `text`: the test dir as given or as the OS resolves it (`realpathSync.native`), raw or JSON-escaped. */
 function expectNoLeak(text: string): void {
-  for (const d of new Set([dir, realpathSync.native(dir)])) {
+  for (const d of new Set([dir, realpathSync.native(dir)].flatMap((x) => [x, x.replaceAll("\\", "/")]))) {
     expect(text).not.toContain(d);
     expect(text).not.toContain(JSON.stringify(d).slice(1, -1));
   }
@@ -299,7 +300,9 @@ describe("built-in workspace tools under the path rules", () => {
     expect(store.approvals(h.s.id)).toHaveLength(1);
     // The remembered rule names the path the rules decided on (what lifts), the card the relative one.
     const remembered = ruleStore.applicable("P1", h.s.id).find((r) => r.effect === "allow")!;
-    expect(remembered.command).toBe(`tool:workspace_read(${join(realpathSync.native(workspaceOf(h.s)), "f1.txt")})`);
+    // On Windows the rules spell it with `/` (`path-rules.ts` `targetOf`, #485).
+    const decided = join(realpathSync.native(workspaceOf(h.s)), "f1.txt");
+    expect(remembered.command).toBe(`tool:workspace_read(${process.platform === "win32" ? decided.replaceAll("\\", "/") : decided})`);
   });
   test("a path meets the rules as the tool opens it: backslashes and `.` segments are no way around them", async () => {
     const rules = [rule("subkeys", "deny", "tool:Read(sub/*.key)"), rule("akey", "deny", "tool:Read(a.key)"), rule("subwrites", "deny", "tool:Write(sub/*)")];
@@ -547,7 +550,7 @@ describe("ruledWorkspaceTools waiting on a card", () => {
     expect(out).toMatchObject({ ok: true });
     expect(runs).toHaveLength(2);
   });
-  test("an abort whose run's close already expired the card is SESSION_INTERRUPTED, and the call withdraws nothing", async () => {
+  test("an abort that finds its card expired is SESSION_INTERRUPTED; the withdraw is harmless (only an open row changes)", async () => {
     const ac = new AbortController();
     const r = rig({
       wait: () => Effect.sync(() => {
@@ -558,7 +561,7 @@ describe("ruledWorkspaceTools waiting on a card", () => {
     });
     const out = await r.tools.run(CALL, ac.signal);
     expect(out).toMatchObject({ ok: false, output: { error: { code: "SESSION_INTERRUPTED" } } });
-    expect(r.withdrawn).toEqual([]);
+    expect(r.withdrawn).toEqual(["A1"]);
   });
 
   test("an INTERNAL error reaches the model by its code and a fixed message, never its text", async () => {
@@ -588,6 +591,35 @@ describe("ruledWorkspaceTools waiting on a card", () => {
     expect(second).toMatchObject({ ok: true });
     expect(r.withdrawn).toEqual([]);
   });
+  test("an abort withdraws a card already past its expiresAt (its row is still open until then)", async () => {
+    const ac = new AbortController();
+    const r = rig({ wait: () => Effect.sync(() => (ac.abort(), "pending" as const)), status: () => "expired" });
+    const out = await r.tools.run(CALL, ac.signal);
+    expect(out).toMatchObject({ ok: false, output: { error: { code: "SESSION_INTERRUPTED" } } });
+    expect(r.withdrawn).toEqual(["A1"]);
+  });
+
+  test("on Windows a segment ending in `.` is PATH_NOT_ALLOWED: Win32 would open the name without it", async () => {
+    const ran: ToolCall[] = [];
+    const tools = (platform: NodeJS.Platform) =>
+      ruledWorkspaceTools({ run: async (c) => (ran.push(c), { ok: true, output: {} }) }, {
+        permissions: { explain: () => Effect.succeed({ decision: "allow" as const, reason: "sandbox" as const, command: "tool:workspace_read" }) },
+        approvals: () => undefined,
+        session: () => S,
+        key: KEY,
+        consume: () => {},
+        withdraw: () => {},
+        status: () => "pending",
+        platform,
+      });
+    for (const path of ["x.key.", "sub./a.key", "sub/x.key..."]) {
+      await expect(tools("win32").run({ ...CALL, input: { path } }, new AbortController().signal), path).rejects.toMatchObject({ code: "PATH_NOT_ALLOWED", details: { reason: "trailingDot" } });
+    }
+    expect(ran).toHaveLength(0);
+    // A POSIX name may end in `.`.
+    await expect(tools("linux").run({ ...CALL, input: { path: "x.key." } }, new AbortController().signal)).resolves.toMatchObject({ ok: true });
+  });
+
   function pendingFin() {
     const runs: ToolCall[] = [];
     const pending = { ok: false, output: { exit: 8, stdout: { error: { code: "APPROVAL_PENDING", details: { approval: "A1" } } } } };
@@ -618,15 +650,18 @@ describe("ruledWorkspaceTools waiting on a card", () => {
 });
 
 describe("workspace card names", () => {
-  test("on Windows a card name uses `/`, and the remembered rule the native path it was decided on", () => {
+  test("on Windows a card name uses `/`, and the remembered rule the `/` spelling the rules decide on", () => {
     const ws = "C:\\Users\\RUNNER~1\\proj\\workspace\\S1";
-    const decided = `tool:workspace_write(${ws}\\drafts\\cut.md)`;
+    const slashed = ws.replaceAll("\\", "/");
+    const decided = `tool:workspace_write(${slashed}/drafts/cut.md)`;
     expect(relativeName(decided, ws, ws, "win32")).toEqual({ command: "tool:workspace_write(./drafts/cut.md)", workspace: "real" });
     expect(decidedName("tool:workspace_write(./drafts/cut.md)", "real", ws, "win32", ws)).toBe(decided);
+    // A `\`-spelled name (not what the rules give) names the same card.
+    expect(relativeName(`tool:workspace_write(${ws}\\drafts\\cut.md)`, ws, ws, "win32")).toEqual({ command: "tool:workspace_write(./drafts/cut.md)", workspace: "real" });
     // The file system folds case: another spelling of the workspace still names the card.
     expect(relativeName(`tool:workspace_read(c:\\users\\runner~1\\PROJ\\workspace\\s1\\x.txt)`, ws, ws, "win32")).toEqual({ command: "tool:workspace_read(./x.txt)", workspace: "real" });
     expect(relativeName(`tool:workspace_read(${ws})`, ws, ws, "win32")).toEqual({ command: "tool:workspace_read(.)", workspace: "real" });
-    expect(decidedName("tool:workspace_read(.)", "real", ws, "win32", ws)).toBe(`tool:workspace_read(${ws})`);
+    expect(decidedName("tool:workspace_read(.)", "real", ws, "win32", ws)).toBe(`tool:workspace_read(${slashed})`);
     // Outside the workspace: no card name of it.
     expect(relativeName("tool:workspace_read(C:\\Windows\\x)", ws, ws, "win32")).toBeUndefined();
   });
@@ -635,5 +670,24 @@ describe("workspace card names", () => {
     const ws = "/srv/proj/workspace/S1";
     expect(relativeName(`tool:workspace_read(${ws}/~/x.txt)`, ws, ws, "linux")).toEqual({ command: "tool:workspace_read(./~/x.txt)", workspace: "real" });
     expect(decidedName("tool:workspace_read(./~/x.txt)", "real", ws, "linux", ws)).toBe(`tool:workspace_read(${ws}/~/x.txt)`);
+  });
+  test("on Windows the name the rules decide on round-trips: card name, then the remembered rule, a RuleCommand", async () => {
+    // The given workspace has an 8.3 name (`RUNNER~1`); the rules resolve it to the long one.
+    const env = virtualFs("win32", { "C:\\Users\\runneradmin\\proj\\workspace\\S1\\drafts\\cut.md": "file", "C:\\Users\\RUNNER~1": { link: "C:\\Users\\runneradmin" } });
+    const given = "C:\\Users\\RUNNER~1\\proj\\workspace\\S1";
+    const real = env.realpath(given);
+    expect(real).toBe("C:\\Users\\runneradmin\\proj\\workspace\\S1");
+    const permissions = providerPermissions({ rules: source([rule("drafts", "ask", "tool:Write(./drafts/*)")]), dirOf: () => "C:\\Users\\RUNNER~1\\proj", home: "C:\\Users\\runneradmin", platform: env });
+    const S1 = { id: "S1", projectId: "P1", mode: "draft", role: "editor" } as unknown as Session;
+    const x = await Effect.runPromise(permissions.explain(S1, { tool: "workspace_write", input: { path: "./drafts/cut.md", content: "x" } }));
+    expect(x).toMatchObject({ decision: "ask", rule: "drafts", command: "tool:workspace_write(C:/Users/runneradmin/proj/workspace/S1/drafts/cut.md)" });
+    const card = relativeName(x.command, given, real, "win32");
+    expect(card).toEqual({ command: "tool:workspace_write(./drafts/cut.md)", workspace: "real" });
+    const back = decidedName(card!.command, "real", given, "win32", real);
+    expect(back).toBe(x.command);
+    expect(Schema.is(RuleCommand)(back!)).toBe(true);
+    // The given (8.3) root names the card too, and its remembered rule keeps that root's spelling.
+    expect(relativeName("tool:workspace_write(C:/Users/RUNNER~1/proj/workspace/S1/drafts/cut.md)", given, real, "win32")).toEqual({ command: "tool:workspace_write(./drafts/cut.md)", workspace: "given" });
+    expect(decidedName("tool:workspace_write(./drafts/cut.md)", "given", given, "win32", real)).toBe("tool:workspace_write(C:/Users/RUNNER~1/proj/workspace/S1/drafts/cut.md)");
   });
 });

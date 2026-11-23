@@ -14,7 +14,8 @@
 //   resolve it against the workspace and expand nothing: the tool's `~/x` is its folder `~`,
 //   which the rules would read as the home. An absolute path, `..`, or
 //   a path or folder name with white space around it (the rules trim it, the tool does not, so
-//   `"a.key "` is another file) is `PATH_NOT_ALLOWED` before any rule or card.
+//   `"a.key "` is another file), or on Windows a name ending in `.` (Win32 strips it, so
+//   `x.key.` opens `x.key`), is `PATH_NOT_ALLOWED` before any rule or card.
 // - **deny:** the call does not run; its tool result is `RULE_DENIED` (exit 7: do not retry),
 //   whose message is the provider requests' `denyMessage` (the rule and its layer, or the mode)
 //   and whose details name the reason, rule and layer. No host path reaches the model or the
@@ -33,8 +34,9 @@
 //     call looks at its card itself every `WAIT_POLL_MS` (`status`) and tries the wait again, so
 //     every card is waited on until it is answered or expires.
 //   - **Ended without an answer:** an abort (`SESSION_INTERRUPTED`) or a wait that fails for any
-//     other reason leaves the card; the last identical call to leave it withdraws it while it is
-//     still open (`withdraw`: expired, so no answerable card is left behind), and a failed
+//     other reason leaves the card; the last identical call to leave it withdraws it (`withdraw`:
+//     an open row is expired, a settled one stays as it is, so no answerable card is left
+//     behind), and a failed
 //     wait's result says the call may be retried. A card the run's close expired is the close's:
 //     the call ends `SESSION_INTERRUPTED`.
 //   - **No card:** one that cannot be opened (no approvals, no run, `APPROVAL_LIMIT`), or rules
@@ -78,6 +80,8 @@ export interface WorkspaceRulesDeps {
   readonly status: (approvalId: string) => WaitOutcome;
   /** One wait on a card (default `WAIT_SLICE_MS`). */
   readonly slice?: number;
+  /** The OS whose file names the paths are (default this process's): Windows strips a trailing `.`. */
+  readonly platform?: NodeJS.Platform;
 }
 
 /** `RULE_DENIED` as a tool result (exit 7), in the provider requests' words. */
@@ -104,6 +108,9 @@ const FIELDS: Readonly<Record<string, readonly string[]>> = {
   workspace_list: ["path"],
 };
 
+const trailingDot = (path: string) =>
+  finError("PATH_NOT_ALLOWED", `${JSON.stringify(path)}: on Windows a file or folder name ending in "." is refused`, { path, reason: "trailingDot" }, "name the path without a trailing dot");
+
 const whitespace = (path: string) =>
   finError("PATH_NOT_ALLOWED", `${JSON.stringify(path)}: a path or folder name with leading or trailing white space is refused`, { path, reason: "whitespace" }, "name the path without spaces around it or its folder names");
 
@@ -112,10 +119,11 @@ const whitespace = (path: string) =>
  * (a decoy `file_path` would be the path the rules decide on), its `path` spelled as the tool
  * opens it (`workspace-tools.ts` `segments`: `\` is a separator on every OS, `.` and empty
  * segments dropped), `.` for the workspace itself. An absolute path, `..`, or a path or segment
- * with white space around it (the rules trim, the tool does not) throws `PATH_NOT_ALLOWED`; an
+ * with white space around it (the rules trim, the tool does not), or on Windows a name ending
+ * in `.` (Win32 strips it) throws `PATH_NOT_ALLOWED`; an
  * input that is no object throws `USAGE`, as the tool would.
  */
-function asOpened(call: ToolCall): ToolCall {
+function asOpened(call: ToolCall, platform: NodeJS.Platform): ToolCall {
   const input = call.input ?? {};
   if (typeof input !== "object" || Array.isArray(input)) throw finError("USAGE", `${call.tool} takes an object`, {});
   const given = input as Record<string, unknown>;
@@ -125,6 +133,8 @@ function asOpened(call: ToolCall): ToolCall {
   const path = own.path;
   if (path === undefined && call.tool === "workspace_list") return { ...call, input: own };
   if (typeof path === "string" && (path !== path.trim() || path.split(/[\\/]+/).some((p) => p !== p.trim()))) throw whitespace(path);
+  // Win32 strips a name's trailing `.` (and spaces, refused above): `x.key.` opens `x.key`.
+  if (platform === "win32" && typeof path === "string" && path.split(/[\\/]+/).some((p) => p.endsWith(".") && p !== "." && p !== "..")) throw trailingDot(path);
   let parts: string[];
   try {
     parts = segments(path);
@@ -146,7 +156,7 @@ export function ruledWorkspaceTools(exec: ToolExecutor, d: WorkspaceRulesDeps): 
     run: async (call: ToolCall, signal: AbortSignal) => {
       if (!isWorkspaceTool(call.tool)) return exec.run(call, signal);
       // The path as the tool will open it (module docs): a refused one is refused before any rule.
-      const c = asOpened(call);
+      const c = asOpened(call, d.platform ?? process.platform);
       const s = d.session(c.sessionId);
       if (s === undefined) return ruleDenied({ reason: "noSession" });
       const decided = await Effect.runPromiseExit(d.permissions.explain(s, { tool: c.tool, input: c.input }));
@@ -199,8 +209,8 @@ async function asked(d: WorkspaceRulesDeps, waiters: Map<string, number>, s: Ses
     if (Exit.isFailure(opened)) return retryable(errorOf(opened), "No card was opened: retry this call once fewer approvals are open.");
     if (opened.value === undefined) return retryable(finError("SESSION_INTERRUPTED", "the run ended before a card was opened", { reason: "noRun" }), "The run ended before a card was opened: retry this call in the next run.");
     const id = opened.value.id;
-    // An open card is withdrawn; one the run's close (or an answer) already settled is left.
-    const o = await waitOn(d, approvals, id, signal, () => void (leave() && d.status(id) === "pending" && d.withdraw(id)));
+    // Withdrawn (only an open row changes: one the run's close or an answer settled stays as it is).
+    const o = await waitOn(d, approvals, id, signal, () => void (leave() && d.withdraw(id)));
     if (typeof o !== "string") return o;
     // A card the run's close expired: the call was interrupted, not denied.
     if (o === "expired" && (signal.aborted || runClosed(d.session(s.id)))) return interrupted();

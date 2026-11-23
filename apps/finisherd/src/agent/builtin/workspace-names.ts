@@ -8,12 +8,13 @@
 // - `relativeName` turns the decided name into the card's: a path at or under the workspace's
 //   real path (`real`, as `realpathSync.native` resolves it, the rules' view) or its configured
 //   spelling (`given`, `<project>/workspace/<session>`), compared as the file system folds names
-//   (`foldFor`), becomes relative, spelled as the tool's input is (`./a/b`, with `/` on every
+//   (`foldFor`; on Windows both sides with `/`, as the rules spell names), becomes relative, spelled as the tool's input is (`./a/b`, with `/` on every
 //   OS, `.` for the workspace itself, so a folder `~` never reads as the home); a name with no absolute path stays as it
 //   is (nothing to hide); one whose path lies outside both is `undefined` (the caller names the
 //   request by its own input and offers no remember).
-// - `decidedName` is its inverse, for `remember.ts`: the workspace root joined back on (in the
-//   platform's own separators), so the
+// - `decidedName` is its inverse, for `remember.ts`: the workspace root joined back on, spelled
+//   as the rules spell a name (on Windows with `/`, `path-rules.ts` `targetOf`, #485, which
+//   `RuleCommand` accepts), so the
 //   remembered rule is exactly the decided name the card was made from. The real root is
 //   resolved again at remember time; a workspace whose links changed since remembers a rule
 //   that lifts nothing (the next call asks again: fail safe).
@@ -32,8 +33,12 @@ const pathsOf = (platform: NodeJS.Platform) => (platform === "win32" ? win32 : p
  * `path` relative to `root`, spelled as the tool's input is (`./a/b` with `/` on every OS, `.`
  * for the root itself), or undefined when it lies outside; compared as the file system folds names.
  */
-function under(path: string, root: string, platform: NodeJS.Platform): string | undefined {
-  const { sep } = pathsOf(platform);
+function under(given: string, at: string, platform: NodeJS.Platform): string | undefined {
+  // Windows: compared and sliced with `/` on both sides, as the rules spell a name (`targetOf`, #485).
+  const slash = (x: string) => (platform === "win32" ? x.replaceAll("\\", "/") : x);
+  const sep = platform === "win32" ? "/" : pathsOf(platform).sep;
+  const path = slash(given);
+  const root = slash(at);
   const fold = foldFor(platform);
   const base = root.endsWith(sep) && root.length > 1 ? root.slice(0, -1) : root;
   if (fold(path) === fold(base) || fold(path) === fold(`${base}${sep}`)) return ".";
@@ -62,12 +67,15 @@ export function relativeName(command: string, given: string, real = realWorkspac
   return undefined;
 }
 
-/** The decided name a card named `command` relative to `root` was made from, in the platform's own separators (module docs). */
+/** The decided name a card named `command` relative to `root` was made from, spelled as the rules spell it (module docs). */
 export function decidedName(command: string, root: WorkspaceRoot, given: string, platform: NodeJS.Platform = process.platform, real?: string): string | undefined {
-  const { sep, isAbsolute } = pathsOf(platform);
+  const { isAbsolute } = pathsOf(platform);
+  // Windows: `/`, as the rules spell a name (`targetOf`, #485) and `RuleCommand` accepts.
+  const sep = platform === "win32" ? "/" : pathsOf(platform).sep;
   const m = NAME.exec(command);
   if (m === null || isAbsolute(m[2]!)) return undefined;
-  const base = root === "real" ? (real ?? realWorkspace(given)) : given;
+  const raw = root === "real" ? (real ?? realWorkspace(given)) : given;
+  const base = platform === "win32" ? raw.replaceAll("\\", "/") : raw;
   const trimmed = base.endsWith(sep) && base.length > 1 ? base.slice(0, -1) : base;
   const rel = m[2]!.startsWith("./") ? m[2]!.slice(2) : m[2]!;
   return `${m[1]}(${rel === "." ? trimmed : `${trimmed}${sep}${rel.split("/").join(sep)}`})`;
