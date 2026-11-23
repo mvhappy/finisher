@@ -52,19 +52,37 @@ export function rootStripper(roots: readonly string[]): (text: string) => string
 }
 
 /**
- * `text` with each path run opened by a bracket, a quote or a backtick replaced by `<path>` up to
- * its closer on the line, spaces and all (`open(/x/My Project/a.mov)`, #531); an opener without
- * its closer is left to the whitespace rules. Over-removes: for logs, not for what a plugin reads.
+ * `text` with each path run opened by a bracket, a brace, a quote or a backtick replaced by
+ * `<path>` up to its closer on the line, spaces and all (`open(/x/My Project/a.mov)`, #531),
+ * one level of brackets inside it too (`Trip (2024)`); an opener without its closer is left to
+ * the whitespace rules. A JSON-escaped quote (`\\"`) closes only a run it opened, so JSON text
+ * stays JSON. Linear: a bracket's run stops at the next opener of its kind. Over-removes: for
+ * logs, not for what a plugin reads.
  */
 export function stripDelimitedPaths(text: string): string {
-  return text.replace(DELIMITED, (m) => `${m[0]}<path>${m.at(-1)}`);
+  return text.replace(DELIMITED, (m) => (m.startsWith('\\"') ? '\\"<path>\\"' : `${m[0]}<path>${m.at(-1)}`));
 }
 
-const PATH_START = String.raw`(?:file:|[A-Za-z]:[\\/]|[\\/])`;
+// A `\\` that escapes a quote (`\\"` in JSON text) starts no path.
+const PATH_START = String.raw`(?:file:/|[A-Za-z]:[\\/]|\/|\\(?!["']))`;
+const bracketed = (o: string, c: string): string => {
+  const [eo, ec] = [escapeRe(o), escapeRe(c)];
+  const plain = `[^${eo}${ec}\\n]`;
+  return `${eo}${PATH_START}(?:${plain}|${eo}${plain}*${ec})*${ec}`;
+};
+const quoted = (q: string): string => `${q}${PATH_START}(?:[^${q}\\\\\\n]|\\\\\\\\|\\\\(?!${q}))*${q}`;
 const DELIMITED = new RegExp(
-  [["(", ")"], ["<", ">"], ["[", "]"], ['"', '"'], ["'", "'"], ["`", "`"]]
-    .map(([o, c]) => `${escapeRe(o as string)}${PATH_START}[^${escapeRe(c as string)}\\n]*${escapeRe(c as string)}`)
-    .join("|"),
+  [
+    // JSON-escaped quotes first: `\"…\"`, whose run may hold `\\` pairs.
+    String.raw`\\"${PATH_START}(?:[^"\\\n]|\\\\)*\\"`,
+    bracketed("(", ")"),
+    bracketed("<", ">"),
+    bracketed("[", "]"),
+    bracketed("{", "}"),
+    quoted('"'),
+    quoted("'"),
+    quoted("`"),
+  ].join("|"),
   "g",
 );
 
@@ -81,7 +99,7 @@ export function stripPaths(text: string): string {
  * that starts at a root (`/`, `\`, after a label's `:` too: `file:/x`, `asset:/x`), one part or
  * many, any script, or a drive (`C:x`, `C:\x`).
  */
-const PLUGIN_PATH = /(^|[\s"'(<=:,`[])(?:[/\\][^\s"',;)\]]+|[A-Za-z]:[^\s"',;)\]]+)/;
+const PLUGIN_PATH = /(^|[\s"'(<{=:,`[])(?:[/\\][^\s"',;)\]]+|[A-Za-z]:[^\s"',;)\]]+)/;
 
 /**
  * `text` as a plugin's log or a reply to a plugin may hold it: every location is `<path>`.

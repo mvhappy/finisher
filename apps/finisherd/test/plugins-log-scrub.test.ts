@@ -17,12 +17,21 @@ describe("plugin log scrub (#531)", () => {
     expect(stripDelimitedPaths(`read "C:\\Users\\Jane Doe\\a.mov" now`)).toBe(`read "<path>" now`);
     expect(stripDelimitedPaths("at `/srv/My Share/x` then")).toBe("at `<path>` then");
     expect(stripDelimitedPaths("see ('file:///a%20b/My Docs/c.mov')")).toBe("see ('<path>')");
+    expect(stripDelimitedPaths("a {/x/My Folder/b.mov} c")).toBe("a {<path>} c");
+    // One level of brackets inside the run (`Trip (2024)`, `Program Files (x86)`).
+    expect(scrubLogText("open(/Users/jane/Movies/Trip (2024)/a.mov) failed")).toBe("open(<path>) failed");
+    // A JSON-escaped quote closes only the run it opened: the text stays JSON.
+    const json = JSON.stringify({ stdin: JSON.stringify({ dir: "/x/My Project", n: 1 }) });
+    const out = scrubLogText(json);
+    expect(JSON.parse(JSON.parse(out).stdin)).toEqual({ dir: "<path>", n: 1 });
     // Not a path inside: kept.
-    expect(stripDelimitedPaths("a (note: b) and [1/2] and 'it is'")).toBe("a (note: b) and [1/2] and 'it is'");
+    expect(stripDelimitedPaths("a (note: b) and [1/2] and 'it is' (file: none)")).toBe("a (note: b) and [1/2] and 'it is' (file: none)");
   });
 
   test("an unclosed opener falls back to the whitespace rule", () => {
     expect(scrubLogText("open(/x/My Project/a.mov")).toBe("open(<path> Project/a.mov");
+    // Residual (spec §3.6): a path that does not start right after its opener.
+    expect(scrubLogText("open(path=/x/My Project/a.mov)")).toBe("open(path=<path> Project/a.mov)");
   });
 
   test("the host's roots go whole, spaces and all", () => {
@@ -30,8 +39,13 @@ describe("plugin log scrub (#531)", () => {
     expect(scrubLogText(`open ${home}/My Project/a.mov`)).not.toContain(home);
     expect(scrubLogText(`tmp ${tmpdir()}/x y/z`)).not.toContain(tmpdir());
     const data = "/srv/Finisher Data";
-    addLogRoots([data]);
-    expect(scrubLogText(`at file://${encodeURI(data)}/plugins/p/index.mjs:2:7 and ${data}/x`)).toBe("at <path> and <path>");
+    const remove = addLogRoots([data]);
+    try {
+      expect(scrubLogText(`at file://${encodeURI(data)}/plugins/p/index.mjs:2:7 and ${data}/x`)).toBe("at <path> and <path>");
+    } finally {
+      remove();
+    }
+    expect(scrubLogText(`${data}/x`)).toBe("<path> Data/x");
   });
 
   test("Windows verbatim and UNC forms", () => {
@@ -43,13 +57,15 @@ describe("plugin log scrub (#531)", () => {
     expect(scrubLogText("key=/a b")).toBe("key=<path> b");
   });
 
-  test("a cut stays well formed and a line of openers is not quadratic", () => {
+  test("a cut stays well formed and openers without closers are linear", () => {
     const s = scrubLogText(`(${"/é".repeat(3000)}`);
     expect(Buffer.byteLength(s)).toBeLessThanOrEqual(4096);
     expect(s.includes("\uFFFD")).toBe(false);
-    const t0 = performance.now();
-    scrubLogText("(/".repeat(2048));
-    scrubLogText("(".repeat(4096));
-    expect(performance.now() - t0).toBeLessThan(500);
+    // 64 Ki units: a quadratic scan takes seconds here, a linear one milliseconds.
+    for (const unit of ["(/", "</", "[C:\\", "{/", '"/', "\\\"/", "(/(/a)", "`/"]) {
+      const t0 = performance.now();
+      stripDelimitedPaths(unit.repeat(Math.ceil(65536 / unit.length)));
+      expect(performance.now() - t0, unit).toBeLessThan(250);
+    }
   });
 });

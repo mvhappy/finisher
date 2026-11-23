@@ -34,12 +34,19 @@ const bothForms = (dir: string): string[] => {
 let logRoots: string[] = [...bothForms(homedir()), ...bothForms(tmpdir())];
 let stripLogRoots = rootStripper(logRoots);
 
-/** Adds folders no log line names (the server's data folder), beside the home and the temp folder. */
-export function addLogRoots(dirs: readonly string[]): void {
-  const more = dirs.flatMap(bothForms).filter((d) => !logRoots.includes(d));
-  if (more.length === 0) return;
+/**
+ * Adds folders no log line names (the server's data folder), beside the home and the temp
+ * folder; answers a function that takes them out again (a host that stops, a test).
+ */
+export function addLogRoots(dirs: readonly string[]): () => void {
+  const more = [...new Set(dirs.flatMap(bothForms))].filter((d) => !logRoots.includes(d));
+  if (more.length === 0) return () => {};
   logRoots = [...logRoots, ...more];
   stripLogRoots = rootStripper(logRoots);
+  return () => {
+    logRoots = logRoots.filter((d) => !more.includes(d));
+    stripLogRoots = rootStripper(logRoots);
+  };
 }
 
 /** `text` scrubbed and cut to `max` UTF-8 bytes (an ellipsis marks a cut). */
