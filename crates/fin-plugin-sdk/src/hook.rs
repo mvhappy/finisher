@@ -1,10 +1,12 @@
 //! A hook handler's call ([`HookCall`]): a `plugin.hook` v1 job (7F Decision 20) names the
-//! manifest's handler and carries the event's [`HookRequest`]; the handler answers a
+//! manifest's handler and carries the event's [`HookRequest`] (the project by id, no folder:
+//! #439); the handler answers a
 //! [`HookReply`] (`allow`, `block {reason}` or `context {text}`: there is no `modify`, spec
 //! §9.1).
 
-use fin_plugin_api::protocol::{HookRequest, HookRun, PluginError};
+use fin_plugin_api::protocol::{HookRun, PluginError};
 
+use crate::HookRequest;
 use crate::command::protocol;
 
 /// One hook job: the handler's name in the manifest (`contributes.hooks[].handler`) and the

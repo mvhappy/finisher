@@ -16,8 +16,11 @@ import { type ListenerPolicy, loopbackPolicy } from "../src/http/policy.ts";
 import { mediaWiring } from "../src/media/wiring.ts";
 import { makeTicketedWebSocketServer } from "../src/upgrade.ts";
 import { startServer, type RunningServer } from "./support/ndjson-client.ts";
+import { DIR_LINK } from "./support/link-or-skip.ts";
 
 let tmp: string;
+let fileLinks = true;
+let warned = false;
 let dir: string;
 let server: RunningServer | undefined;
 const scopes: Scope.Closeable[] = [];
@@ -37,9 +40,19 @@ beforeEach(() => {
   writeFileSync(join(tmp, "secret.js"), "SECRET outside the harness");
   mkdirSync(join(tmp, "outside"));
   writeFileSync(join(tmp, "outside", "x.js"), "SECRET outside the harness");
-  symlinkSync(join(tmp, "secret.js"), join(dir, "escape.js"));
-  symlinkSync(join(tmp, "outside"), join(dir, "linked"));
-  symlinkSync(join(dir, "harness.js"), join(dir, "alias.js"));
+  symlinkSync(join(tmp, "outside"), join(dir, "linked"), DIR_LINK);
+  fileLinks = true;
+  try {
+    symlinkSync(join(tmp, "secret.js"), join(dir, "escape.js"));
+    symlinkSync(join(dir, "harness.js"), join(dir, "alias.js"));
+  } catch (e) {
+    // A file symlink on Windows needs SeCreateSymbolicLinkPrivilege (elevation or Developer Mode);
+    // a non-elevated run leaves out the checks that need one.
+    if (process.platform !== "win32" || (e as NodeJS.ErrnoException).code !== "EPERM") throw e;
+    fileLinks = false;
+    if (!warned) console.warn("harness-route.test: cannot create file symlinks here (non-elevated Windows); skipping the file-link checks");
+    warned = true;
+  }
 });
 
 afterEach(async () => {
@@ -198,7 +211,7 @@ describe("the preview harness route", () => {
       expect(head.headers["content-length"], path).toBe(String(Buffer.byteLength(body, "latin1")));
     }
     // A link inside the folder to a file inside it is that file.
-    expect((await get("/harness/alias.js")).body.toString()).toBe("export const x = 1;\n");
+    if (fileLinks) expect((await get("/harness/alias.js")).body.toString()).toBe("export const x = 1;\n");
     // Only reads, and only for the listener's own Host and Origin (DNS rebinding).
     expect((await get("/harness/index.html", {}, "POST")).status).toBe(405);
     expect((await get("/harness/index.html", { host: "evil.example.test" })).status).toBe(403);
@@ -287,7 +300,7 @@ describe("the preview harness route", () => {
       "/harness/harness.js%00.js",
       "/harness/%2fetc%2fpasswd.js",
       `/harness/${encodeURIComponent(join(tmp, "secret.js"))}`,
-      "/harness/escape.js",
+      ...(fileLinks ? ["/harness/escape.js"] : []),
       "/harness/linked/x.js",
       "/harness/%E0%A4%A.js",
       "/harness/wasm",

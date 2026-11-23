@@ -9276,10 +9276,10 @@
       ]
     },
     "HookProject": {
-      "description": "The project an event belongs to.",
+      "description": "The project an event belongs to, as a command hook reads it.",
       "properties": {
         "dir": {
-          "description": "The project folder (read-only to the hook).",
+          "description": "The project folder (read-only to the hook). The host always sends it to a command hook\n(one whose project is not open on the server does not run); never to a plugin\n([`PluginHookProject`]).",
           "type": "string"
         },
         "id": {
@@ -9287,8 +9287,7 @@
         }
       },
       "required": [
-        "id",
-        "dir"
+        "id"
       ],
       "type": "object"
     },
@@ -9346,7 +9345,7 @@
       ]
     },
     "HookRequest": {
-      "description": "What a hook reads: one JSON line on stdin, then EOF (Decision 9).",
+      "description": "What a command hook reads: one JSON line on stdin, then EOF (Decision 9).",
       "properties": {
         "event": {
           "$ref": "#/$defs/HookEvent"
@@ -9391,7 +9390,7 @@
           "type": "string"
         },
         "request": {
-          "$ref": "#/$defs/HookRequest"
+          "$ref": "#/$defs/PluginHookRequest"
         }
       },
       "required": [
@@ -18520,6 +18519,57 @@
         "handle",
         "path",
         "mode"
+      ],
+      "type": "object"
+    },
+    "PluginHookProject": {
+      "description": "The project an event belongs to, as a plugin handler reads it: its id, never its folder\n(#439). An older host's `dir` is ignored.",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "PluginHookRequest": {
+      "description": "What a plugin handler reads (a [`HookRun`]'s request): [`HookRequest`] whose project is a\n[`PluginHookProject`], without the folder (#439).",
+      "properties": {
+        "event": {
+          "$ref": "#/$defs/HookEvent"
+        },
+        "payload": {
+          "description": "The event's payload (over the job envelope's limit: `{payloadOmitted: true, bytes}`)."
+        },
+        "project": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/PluginHookProject"
+            }
+          ],
+          "description": "As [`HookRequest::project`], without its folder."
+        },
+        "session": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/HookSession"
+            }
+          ],
+          "description": "As [`HookRequest::session`]."
+        },
+        "v": {
+          "description": "[`HOOK_PROTOCOL_VERSION`].",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "event",
+        "v",
+        "payload"
       ],
       "type": "object"
     },
