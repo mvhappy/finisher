@@ -87,12 +87,19 @@ pub(super) fn restore_with<A: StoreAccess>(
     let Some(planned) = access.with(|s| plan(s, now)) else {
         return Ok(None);
     };
-    let Some((fence, jobs)) = planned? else {
+    let Some((fence, twin, jobs)) = planned? else {
         return Ok(Some(()));
+    };
+    #[cfg(any(test, feature = "test-hooks"))]
+    let Some(hooks) = access.with(|s| s.phase.hooks.clone()) else {
+        return Ok(None);
     };
     let mut done = vec![];
     for job in jobs {
-        if fence.check().is_err() {
+        #[cfg(any(test, feature = "test-hooks"))]
+        hooks.at(crate::tick::hooks::TickPoint::RestoreWrite);
+        // The fence: the lease, and no twin marked since (#523).
+        if fence.check().is_err() || twin.marked() {
             break;
         }
         if write(&job) {
@@ -109,7 +116,10 @@ pub(super) fn restore_with<A: StoreAccess>(
 
 /// Under the lock: the segments to write, with the fence to write them behind; `None` when
 /// there is nothing to do or this store may not write.
-fn plan(store: &mut Store, now: Instant) -> Result<Option<(Fence, Vec<Job>)>, StoreError> {
+fn plan(
+    store: &mut Store,
+    now: Instant,
+) -> Result<Option<(Fence, crate::devices::TwinMark, Vec<Job>)>, StoreError> {
     let writable = matches!(store.read_only(), None | Some(ReadOnlyReason::CatchingUp));
     if !writable || !store.holding() {
         return Ok(None);
@@ -143,7 +153,7 @@ fn plan(store: &mut Store, now: Instant) -> Result<Option<(Fence, Vec<Job>)>, St
             }
         }
     }
-    Ok((!jobs.is_empty()).then(|| (store.export.lease.fence(), jobs)))
+    Ok((!jobs.is_empty()).then(|| (store.export.lease.fence(), store.twin_mark(), jobs)))
 }
 
 /// A lost file as the database knows it: its own `segments` row, or, for an original a

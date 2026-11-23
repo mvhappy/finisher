@@ -25,6 +25,7 @@ pub mod devices;
 mod diffs;
 mod drops_index;
 mod export;
+pub mod folder;
 pub mod fsio;
 mod guard;
 mod history;
@@ -53,6 +54,7 @@ pub mod server_id;
 pub mod snapfile;
 mod status;
 pub mod storage_kind;
+mod store_debug;
 mod tick;
 mod verify;
 pub mod wire;
@@ -296,16 +298,6 @@ pub struct Store {
     /// Test hook ([`Store::before_next_commit_for_test`]).
     #[cfg(any(test, feature = "test-hooks"))]
     before_commit: Option<Box<dyn FnOnce() + Send>>,
-}
-
-impl std::fmt::Debug for Store {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Store")
-            .field("project_id", &self.project_id)
-            .field("db_path", &self.db_path)
-            .field("project_dir", &self.project_dir)
-            .finish()
-    }
 }
 
 impl Store {

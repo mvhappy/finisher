@@ -6,7 +6,7 @@
 
 use std::io::Cursor;
 
-use fin_container::{Mp4Options, Mp4Writer, VideoTrackConfig};
+use fin_container::{CodecConfig, Mp4Options, Mp4Writer, VideoTrackConfig};
 use fin_core::{CoreError, Rational};
 use fin_media::backend::EncodePurpose;
 use fin_media::jobs::Profile;
@@ -169,6 +169,31 @@ pub fn pattern_frame(spec: &ClipSpec, i: u32) -> RawFrame {
     RawFrame::p010(spec.size, y, uv)
 }
 
+/// Frame `i` of a texture zooming in about the centre, 1 % a frame (I420, 8-bit): camera-like
+/// motion SVT-AV1 codes as global motion at preset 4 and below (6B-2 Task 12's global motion
+/// clip, issue #280).
+pub fn zooming_frame(spec: &ClipSpec, i: u32) -> RawFrame {
+    let (w, h) = (spec.size.width as usize, spec.size.height as usize);
+    let scale = 1.0 + 0.01 * f64::from(i);
+    let (cx, cy) = (w as f64 / 2.0, h as f64 / 2.0);
+    let at = |x: usize, y: usize| -> f64 {
+        let (x, y) = ((x as f64 - cx) / scale + cx, (y as f64 - cy) / scale + cy);
+        (x * 0.21).sin() * (y * 0.17).cos() * 60.0 + (x * 0.05 + y * 0.07).sin() * 50.0
+    };
+    let sample = |v: f64, mid: f64, amp: f64| (mid + v * amp).clamp(16.0, 235.0) as u8;
+    let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+    let y = (0..h * w)
+        .map(|k| sample(at(k % w, k / w), 128.0, 1.0))
+        .collect();
+    let u = (0..ch * cw)
+        .map(|k| sample(at(2 * (k % cw), 2 * (k / cw)), 128.0, 0.4))
+        .collect();
+    let v = (0..ch * cw)
+        .map(|k| sample(at(2 * (k % cw) + 1, 2 * (k / cw)), 128.0, -0.3))
+        .collect();
+    RawFrame::i420(spec.size, y, u, v)
+}
+
 /// Encodes `spec.frames` pattern frames (`pattern(i, …)` carries frame id `i`) as
 /// `spec.codec` and muxes them: AV1 with SVT-AV1, H.264 and HEVC with the OS encoder.
 pub fn pattern_clip(spec: &ClipSpec) -> Result<Vec<u8>, CoreError> {
@@ -185,6 +210,17 @@ pub fn pattern_clip_with(
         &fixture_config(spec, spec.codec),
         &fixture_backends(spec.codec),
     )?;
+    let packets = encode_all(&mut enc, spec.frames, picture)?;
+    mux(spec, enc.config()?, &packets)
+}
+
+/// `spec.frames` packets of `config` (in decode order, each with the index of the frame it
+/// shows as its pts) muxed into MP4 at `spec`'s timing, rotation, colour and edits.
+fn mux(
+    spec: &ClipSpec,
+    config: CodecConfig,
+    packets: &[EncodedPacket],
+) -> Result<Vec<u8>, CoreError> {
     let (timescale, tick) = timing(spec.rate);
     let mut pts = Vec::with_capacity(spec.frames as usize + 1);
     let mut t = 0i64;
@@ -197,10 +233,9 @@ pub fn pattern_clip_with(
                 1
             };
     }
-    let packets = encode_all(&mut enc, spec.frames, picture)?;
     let mut w = Mp4Writer::new(Cursor::new(Vec::new()), Mp4Options::default())?;
     let track = w.add_video(VideoTrackConfig {
-        config: enc.config()?,
+        config,
         coded: spec.size,
         timescale,
         rotation: spec.rotation,
@@ -252,8 +287,27 @@ pub fn av1_packets(spec: &ClipSpec, knobs: SvtKnobs) -> Result<Vec<EncodedPacket
 pub fn av1_packets_with(
     spec: &ClipSpec,
     knobs: SvtKnobs,
-    mut picture: impl FnMut(u32) -> RawFrame,
+    picture: impl FnMut(u32) -> RawFrame,
 ) -> Result<Vec<EncodedPacket>, CoreError> {
+    av1_encode(spec, knobs, picture).map(|(_, p)| p)
+}
+
+/// [`av1_packets_with`] muxed into MP4 (as [`pattern_clip`]): a clip with the testing-only
+/// [`SvtKnobs`] for readers (6B-2 Task 12's T3 rows: 10-bit, film grain, global motion).
+pub fn av1_clip_with(
+    spec: &ClipSpec,
+    knobs: SvtKnobs,
+    picture: impl FnMut(u32) -> RawFrame,
+) -> Result<Vec<u8>, CoreError> {
+    let (config, packets) = av1_encode(spec, knobs, picture)?;
+    mux(spec, config, &packets)
+}
+
+fn av1_encode(
+    spec: &ClipSpec,
+    knobs: SvtKnobs,
+    mut picture: impl FnMut(u32) -> RawFrame,
+) -> Result<(CodecConfig, Vec<EncodedPacket>), CoreError> {
     if spec.codec != VideoCodec::Av1 {
         return Err(CoreError::new(
             "CODEC_UNAVAILABLE",
@@ -283,5 +337,5 @@ pub fn av1_packets_with(
     while let Some(p) = enc.receive()? {
         packets.push(p);
     }
-    Ok(packets)
+    Ok((enc.config(), packets))
 }

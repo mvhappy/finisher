@@ -1309,6 +1309,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fin-errors"
+version = "0.0.0"
+dependencies = [
+ "fin-core",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "fin-eval"
 version = "0.0.0"
 dependencies = [
@@ -1367,6 +1377,7 @@ dependencies = [
  "image-webp",
  "imagesize",
  "kamadak-exif",
+ "kurbo",
  "memchr",
  "png",
  "resvg",
@@ -1374,6 +1385,8 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "simplecss",
+ "skrifa 0.44.0",
+ "svgtypes",
  "usvg",
  "zune-jpeg",
 ]

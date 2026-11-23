@@ -77,7 +77,7 @@ pub fn test_kerned() -> Vec<u8> {
     )]);
     let gpos = Gpos::new(scripts, features, LookupList::new(vec![lookup]));
     let gpos = dump_table(&gpos).expect("a valid GPOS");
-    assemble_with(&KERN, None, None, &[(b"GPOS", &gpos)])
+    assemble_with(&KERN, None, None, None, &[(b"GPOS", &gpos)])
 }
 
 pub fn test_arabic() -> Vec<u8> {

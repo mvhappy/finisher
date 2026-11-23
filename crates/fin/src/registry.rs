@@ -1,13 +1,12 @@
-//! The one command registry: names, groups, usage lines, summaries and input schemas. The map,
-//! `fin help` and `fin schema` are all generated from it.
+//! The one command registry: ids, names, command aliases, groups, usage lines, summaries, input
+//! schemas and declared outputs. The map, `fin help` and `fin schema` are all generated from it.
 
 use schemars::JsonSchema;
 use serde_json::{Value, json};
 
-use crate::commands::{
-    branch, drop, history, listen, look, project, render, review, try_cmd, view,
-};
+use crate::registry_output::Output;
 
+#[derive(Clone, Copy)]
 pub struct Command {
     /// Dotted name, e.g. "clip.insert" (also the `batch` cmd and op-style name).
     pub name: &'static str,
@@ -28,9 +27,30 @@ pub struct Command {
     pub composable: bool,
     /// JSON Schema of the command's input (the `args` object in `batch`).
     pub schema: fn() -> Value,
+    /// The stable id (arch D54): the command's first shipped name, frozen from the first
+    /// public release; `None` while it equals `name`. Before that release a rename is a plain
+    /// rename (name and id both change, no alias). The journal names a command by its id.
+    pub id: Option<&'static str>,
+    /// The command's old names, live or retired ([`crate::registry_alias`]); never in the map
+    /// or `fin help`. None may exist before the first public release (#541).
+    pub aliases: &'static [crate::registry_alias::Alias],
+    /// What the command answers on success ([`crate::registry_output`]): checked against what
+    /// it prints in every CLI test; `Untyped` only while listed in
+    /// `tests/data/untyped-outputs.txt`.
+    pub output: crate::registry_output::Output,
 }
 
 impl Command {
+    pub fn id(&self) -> &'static str {
+        self.id.unwrap_or(self.name)
+    }
+
+    /// The command's tool name for a model API or an MCP client (arch D54, agent spec §4.3):
+    /// its id with `.` → `_`, so a rename never changes it (`registry_names_tests.rs`).
+    pub fn tool_name(&self) -> String {
+        self.id().replace('.', "_")
+    }
+
     /// `fin clip insert --track <t> ...`
     pub fn usage(&self) -> String {
         let words = self.name.replace('.', " ");
@@ -85,382 +105,6 @@ pub(crate) fn batch_line() -> Value {
 
 pub const COMMANDS: &[Command] = &[
     Command {
-        name: "project.create",
-        group: "project",
-        args: "<dir> --name <s> [--rate <fps>=30]",
-        summary: "create a project (video t1, audio t2)",
-        write: true,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<project::CreateArgs>("project.create"),
-    },
-    Command {
-        name: "project.open",
-        group: "project",
-        args: "<dir> [--relocate]",
-        summary: "register a project folder with the server (not a write; no --dry-run)",
-        write: false,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<project::OpenArgs>("project.open"),
-    },
-    Command {
-        name: "project.status",
-        group: "project",
-        args: "",
-        summary: "storage: lease, read-only reason, branches, export, warnings",
-        write: false,
-        mutates: false,
-        composable: false,
-        schema: || schema_of::<project::NoArgs>("project.status"),
-    },
-    Command {
-        name: "project.takeover",
-        group: "project",
-        args: "[--confirm]",
-        summary: "take the lease from a stopped server (--confirm on sync folders)",
-        write: false,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<project::TakeoverArgs>("project.takeover"),
-    },
-    Command {
-        name: "project.verify",
-        group: "project",
-        args: "",
-        summary: "check the database and folder, change nothing (VERIFY_FAILED, exit 3)",
-        write: false,
-        mutates: false,
-        composable: false,
-        schema: || schema_of::<project::NoArgs>("project.verify"),
-    },
-    Command {
-        name: "project.rebuild",
-        group: "project",
-        args: "",
-        summary: "rebuild the database from the folder (works with no server)",
-        write: false,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<project::NoArgs>("project.rebuild"),
-    },
-    Command {
-        name: "project.compact",
-        group: "project",
-        args: "",
-        summary: "pack old segment files now (history is kept)",
-        write: false,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<project::NoArgs>("project.compact"),
-    },
-    Command {
-        name: "project.recover",
-        group: "project",
-        args: "[--create <group|all>] [--import <dir>] [--dismiss <group>]",
-        summary: "list set-aside record groups; --create makes recovered-* branches; --import reads moved-out .fseg files; --dismiss drops an unrecoverable group",
-        write: true,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<project::RecoverArgs>("project.recover"),
-    },
-    Command {
-        name: "project.acknowledge",
-        group: "project",
-        args: "(--rewind <n>|--salvage <copy>)",
-        summary: "clear a REWOUND or SALVAGE_INCOMPLETE warning",
-        write: false,
-        mutates: true,
-        composable: false,
-        schema: || {
-            one_of(
-                schema_of::<project::AcknowledgeArgs>("project.acknowledge"),
-                "rewind",
-                "salvage",
-            )
-        },
-    },
-    Command {
-        name: "status",
-        group: "read",
-        args: "",
-        summary: "summary: branch, head, lease, read-only, exports, branches, timelines, fonts, warnings (lists cut at 20, *Next names the ls)",
-        write: false,
-        mutates: false,
-        composable: false,
-        schema: || schema_of::<view::StatusArgs>("status"),
-    },
-    Command {
-        name: "look",
-        group: "read",
-        args: "--at <t>[,<t>…] [--out <dir>] [--size WxH] [--no-wait]",
-        summary: "PNG frames of a timeline at times (server only; layers left out are in skipped)",
-        write: false,
-        mutates: false,
-        composable: false,
-        schema: || schema_of::<look::LookArgs>("look"),
-    },
-    Command {
-        name: "listen",
-        group: "read",
-        args: "[--from <t>] [--to <t>] [--json] [--no-wait]",
-        summary: "loudness, peaks, clipping, silences and loudest moments of a range, per track and for the mix (server only)",
-        write: false,
-        mutates: false,
-        composable: false,
-        schema: || schema_of::<listen::ListenArgs>("listen"),
-    },
-    Command {
-        name: "render",
-        group: "read",
-        args: "[--template <name>] [--from <t>] [--to <t>] [--out <file>] [--overwrite] [--qa] [--check] [--json] [--no-wait] | --list-templates",
-        summary: "export a range to an MP4 through a format template, following the job (server only; Ctrl-C cancels)",
-        write: false,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<render::RenderArgs>("render"),
-    },
-    Command {
-        name: "view",
-        group: "read",
-        args: "[--track <t>] [--range <a..b>] [--budget <tokens> | --full] [--offset <n>] [--detail]",
-        summary: "screenplay lines of every timeline (or --timeline's); default a 4000-token page (elided tail next), --budget fits",
-        write: false,
-        mutates: false,
-        composable: false,
-        schema: || schema_of::<view::ViewArgs>("view"),
-    },
-    Command {
-        name: "branch.new",
-        group: "branch",
-        args: "<name> [--from <b>[@<seq|checkpoint>]]",
-        summary: "fork a branch (default: current branch at its head)",
-        write: true,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<branch::NewArgs>("branch.new"),
-    },
-    Command {
-        name: "branch.ls",
-        group: "branch",
-        args: "[--all]",
-        summary: "list branches (--all: archived too)",
-        write: false,
-        mutates: false,
-        composable: false,
-        schema: || schema_of::<branch::LsArgs>("branch.ls"),
-    },
-    Command {
-        name: "branch.rename",
-        group: "branch",
-        args: "<old> <new>",
-        summary: "rename a branch",
-        write: true,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<branch::RenameArgs>("branch.rename"),
-    },
-    Command {
-        name: "branch.archive",
-        group: "branch",
-        args: "<b> [--restore [--as <new>]]",
-        summary: "archive a branch, or restore it",
-        write: true,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<branch::ArchiveArgs>("branch.archive"),
-    },
-    Command {
-        name: "branch.default",
-        group: "branch",
-        args: "[<b>|--clear]",
-        summary: "show/set/clear the branch used without --branch",
-        write: false,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<branch::DefaultArgs>("branch.default"),
-    },
-    Command {
-        name: "checkpoint",
-        group: "history",
-        args: "<name>",
-        summary: "name the branch head",
-        write: true,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<history::CheckpointArgs>("checkpoint"),
-    },
-    Command {
-        name: "undo",
-        group: "history",
-        args: "[--to <checkpoint>]",
-        summary: "undo your last edit as $FIN_AUTHOR (default fin), or all since a checkpoint",
-        write: true,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<history::UndoArgs>("undo"),
-    },
-    Command {
-        name: "redo",
-        group: "history",
-        args: "",
-        summary: "redo your last undo",
-        write: true,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<project::NoArgs>("redo"),
-    },
-    Command {
-        name: "merge",
-        group: "history",
-        args: "<branch> [--into <b>] [--skip-conflicting] [--include <txId>…] [--up-to <seq>] [--conflicts-from <n>]",
-        summary: "merge a branch (CONFLICT lists 20 conflicts; conflictsNext pages)",
-        write: true,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<history::MergeArgs>("merge"),
-    },
-    Command {
-        name: "cherry-pick",
-        group: "history",
-        args: "<txId> [--into <b>]",
-        summary: "copy one record onto a branch",
-        write: true,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<history::CherryPickArgs>("cherry-pick"),
-    },
-    Command {
-        name: "drop",
-        group: "history",
-        args: "<txId>… --from <b> [--into <b>] [--undo]",
-        summary: "keep a rejected change out of every merge into a branch (--undo brings it back)",
-        write: true,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<drop::DropArgs>("drop"),
-    },
-    Command {
-        name: "review.request",
-        group: "review",
-        args: "[--branch <b>] [--into <b>] --title <t> [--summary <s>]",
-        summary: "ask for a review of a branch (the open one comes back when there is one)",
-        write: true,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<review::RequestArgs>("review.request"),
-    },
-    Command {
-        name: "review.ls",
-        group: "review",
-        args: "[--state <s>] [--kind <k>]",
-        summary: "the project's review items",
-        write: false,
-        mutates: false,
-        composable: false,
-        schema: || schema_of::<review::LsArgs>("review.ls"),
-    },
-    Command {
-        name: "review.show",
-        group: "review",
-        args: "<id>",
-        summary: "an item with its change list, decisions and comments (stale says a head moved)",
-        write: false,
-        mutates: false,
-        composable: false,
-        schema: || schema_of::<review::IdArgs>("review.show"),
-    },
-    Command {
-        name: "review.refresh",
-        group: "review",
-        args: "<id>",
-        summary: "re-plan the change list at the current heads; decisions stay",
-        write: true,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<review::IdArgs>("review.refresh"),
-    },
-    Command {
-        name: "review.comment",
-        group: "review",
-        args: "<id> <text> [--tx <txId>] [--at <t>]",
-        summary: "comment on an item, or on one of its transactions",
-        write: true,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<review::CommentArgs>("review.comment"),
-    },
-    Command {
-        name: "review.decide",
-        group: "review",
-        args: "<id> (--accept <txId>,… | --reject <txId>,… | --pending <txId>,…) [--reason <r>] [--request-changes] [--expect <json>]",
-        summary: "mark transactions; a rejection drops it from every merge, accepting a dropped one lifts the drop (undropped lists drops of others cancelled; CONFLICT droppedByOther when another reviewer dropped it; REVIEW_STALE on an --expect mismatch or dropUnknown)",
-        write: true,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<review::DecideArgs>("review.decide"),
-    },
-    Command {
-        name: "review.merge",
-        group: "review",
-        args: "<id> [--accept-pending] [--expect <json>] [--idem-key <k>]",
-        summary: "merge only what was reviewed; a moved target merges and says targetMoved. REVIEW_UNDECIDED (exit 3): pending (a count) under requireReview, or nothingAccepted; REVIEW_STALE (exit 4): --expect mismatch, replan (with --accept-pending), truncated, or txIds acceptedDropped/rejectedUndropped (the branch changed under the review: decide again). --idem-key applies to merge only",
-        write: true,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<review::MergeArgs>("review.merge"),
-    },
-    Command {
-        name: "review.close",
-        group: "review",
-        args: "<id> --rejected|--dismissed",
-        summary: "close an item without merging it",
-        write: true,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<review::CloseArgs>("review.close"),
-    },
-    Command {
-        name: "revert",
-        group: "history",
-        args: "<mergeId>",
-        summary: "undo a merge on the branch",
-        write: true,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<history::RevertArgs>("revert"),
-    },
-    Command {
-        name: "try",
-        group: "try",
-        args: "[name]",
-        summary: "fork a try branch and switch to it",
-        write: true,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<try_cmd::NameArgs>("try"),
-    },
-    Command {
-        name: "try.keep",
-        group: "try",
-        args: "",
-        summary: "merge the try branch back and switch back",
-        write: true,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<try_cmd::NoArgs>("try.keep"),
-    },
-    Command {
-        name: "try.drop",
-        group: "try",
-        args: "",
-        summary: "archive the try branch and switch back",
-        write: true,
-        mutates: true,
-        composable: false,
-        schema: || schema_of::<try_cmd::NoArgs>("try.drop"),
-    },
-    Command {
         name: "batch",
         group: "batch",
         args: "< JSONL {\"cmd\":\"clip.insert\",\"args\":{...}}",
@@ -469,6 +113,9 @@ pub const COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: batch_line,
+        id: None,
+        aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "help",
@@ -479,6 +126,9 @@ pub const COMMANDS: &[Command] = &[
         mutates: false,
         composable: false,
         schema: none,
+        id: None,
+        aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "whoami",
@@ -489,6 +139,9 @@ pub const COMMANDS: &[Command] = &[
         mutates: false,
         composable: false,
         schema: none,
+        id: None,
+        aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "schema",
@@ -499,6 +152,9 @@ pub const COMMANDS: &[Command] = &[
         mutates: false,
         composable: false,
         schema: none,
+        id: None,
+        aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "schema.param",
@@ -509,19 +165,23 @@ pub const COMMANDS: &[Command] = &[
         mutates: false,
         composable: false,
         schema: none,
+        id: None,
+        aliases: &[],
+        output: Output::Untyped,
     },
 ];
-
-/// Groups listed after the edit commands.
-const LAST: &[&str] = &["batch", "meta"];
 
 /// Every command: the 4B ones, then the 4C edits and settings, the 8A plugin and registry
 /// commands, the 5C-2 job commands, the 5D library commands, the 7B approval commands, the 7G ones, then
 /// `batch`, `help` and `schema`.
 pub fn commands() -> impl Iterator<Item = &'static Command> {
-    let head = COMMANDS.iter().filter(|c| !LAST.contains(&c.group));
-    let tail = COMMANDS.iter().filter(|c| LAST.contains(&c.group));
-    head.chain(crate::registry_edit::EDIT_COMMANDS)
+    rows().map(crate::registry_alias::fixture::with_aliases)
+}
+
+fn rows() -> impl Iterator<Item = &'static Command> {
+    crate::registry_core::CORE_COMMANDS
+        .iter()
+        .chain(crate::registry_edit::EDIT_COMMANDS)
         .chain(crate::registry_settings::SETTINGS_COMMANDS)
         .chain(crate::registry_inspect::INSPECT_COMMANDS)
         .chain(crate::registry_plugins::PLUGIN_COMMANDS)
@@ -530,7 +190,7 @@ pub fn commands() -> impl Iterator<Item = &'static Command> {
         .chain(crate::registry_plugins::APPROVAL_COMMANDS)
         .chain(crate::registry_plugins::AGENT_COMMANDS)
         .chain(crate::registry_agent::AGENT7G_COMMANDS)
-        .chain(tail)
+        .chain(COMMANDS)
 }
 
 /// Group names in registry order, without duplicates.
@@ -552,3 +212,7 @@ pub fn find(name: &str) -> Option<&'static Command> {
 pub fn names() -> Vec<&'static str> {
     commands().map(|c| c.name).collect()
 }
+
+#[cfg(test)]
+#[path = "registry_names_tests.rs"]
+mod names_tests;

@@ -258,7 +258,7 @@ pub fn plugin_command_outcome(
                 ))
             })?;
             let project = decode_project(&project_json)?;
-            // No absolute host path from a plugin; a redacted name written back is the real
+            // No path outside the project from a plugin; a redacted name written back is the real
             // path again (#439), before the ops apply, so the tx, diff and inverse hold it.
             if let Err(e) = check_plugin_ops(&project, &mut ops) {
                 return Ok(json!({ "ok": false, "invalid": e }).to_string());
