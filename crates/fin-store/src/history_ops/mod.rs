@@ -158,7 +158,8 @@ impl<'a> SqlLog<'a> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT t.seq, t.tx_id, t.kind,
                     json_extract(CAST(t.record_bytes AS TEXT), '$.intent.author'),
-                    l.tx_id IS NOT NULL, l.merge_id, l.targets
+                    l.tx_id IS NOT NULL, l.merge_id, l.targets,
+                    json_extract(CAST(t.record_bytes AS TEXT), '$.intent.stack')
              FROM txs t LEFT JOIN record_links l ON l.tx_id = t.tx_id
              WHERE t.branch = ?1 AND t.seq > ?2 AND t.seq <= ?3 ORDER BY t.seq",
         )?;
@@ -168,6 +169,7 @@ impl<'a> SqlLog<'a> {
             String,
             Option<String>,
             bool,
+            Option<String>,
             Option<String>,
             Option<String>,
         );
@@ -186,11 +188,12 @@ impl<'a> SqlLog<'a> {
                     r.get(4)?,
                     r.get(5)?,
                     r.get(6)?,
+                    r.get(7)?,
                 ))
             })?
             .collect::<Result<_, _>>()?;
         let mut out = Vec::with_capacity(rows.len());
-        for (seq, tx_id, kind, author, linked, merge_id, targets) in rows {
+        for (seq, tx_id, kind, author, linked, merge_id, targets, stack) in rows {
             let seq = to_u64(seq)?;
             let kind: RecordKind = serde_json::from_value(serde_json::Value::String(kind))?;
             let needs_link = matches!(
@@ -214,6 +217,7 @@ impl<'a> SqlLog<'a> {
                 seq,
                 tx_id,
                 kind,
+                key: fin_core::history::StackKey::of_record(kind, &author, stack.as_deref()),
                 author,
                 merge_id,
                 undoes,
