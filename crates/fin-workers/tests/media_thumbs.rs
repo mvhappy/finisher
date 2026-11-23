@@ -410,7 +410,8 @@ fn crash_keeps_done_items() {
     }
     let c = clip(&spec(12, Size::new(320, 180)));
     // The test hook kills the worker after it acknowledged its second item.
-    let fp = "test-crash-after-2-fp";
+    // `CrashAfter(2)` (`src/media/fp_faults.rs`).
+    let fp = "fp2:7e57fa1706020000000000000000000000000000000000000000000000000000";
     let times: Vec<_> = (0..5).map(|i| r(i, 10)).collect();
     let p = params(fp, times_mode(times, 320));
     let job = job_for(fp, Some(&c.path));

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import type { FinError, Principal, Probe } from "@finisher/contracts";
 import { type AssetLocation, type CommittedTx, SCHEMA_VERSION } from "@finisher/core-types";
-import { Engine, probe } from "@finisher/fin-node";
+import { blake3Hex, Engine, probe } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
@@ -202,6 +202,15 @@ describe("asset.probe answers the location (arch-schema9 Task 9.3)", () => {
     // The probe was not consumed by that commit: the right location still vets.
     const d = await commit(CONSOLE, [add(p, "$b")]);
     expect(vetted.get(engine.projectId, d.bindings.$b!)).toMatchObject({ path: file });
+  });
+
+  test("probe_answers_the_content_hash_and_the_asset_keeps_it", async () => {
+    // Plan arch-schema9 Task 9 point 2: a file of at most 256 MiB is hashed at probe, whole.
+    const p = await probeAs(CONSOLE, png(join(dir, "media", "h.png")));
+    expect(p.contentHash).toBe(`blake3:${blake3Hex(PNG)}`);
+    const c = await commit(CONSOLE, [{ ...add(p), contentHash: p.contentHash }]);
+    const assets = (JSON.parse(await engine.snapshot("main")) as { project: { assets: Record<string, { contentHash?: string }> } }).project.assets;
+    expect(assets[c.bindings.$a!]!.contentHash).toBe(p.contentHash);
   });
 });
 

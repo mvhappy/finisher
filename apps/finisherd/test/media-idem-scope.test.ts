@@ -58,7 +58,7 @@ describe("a key's scope in the server's replays", () => {
   });
 
   test("matteFromLog: the author, then the kind, before the command's own shape; the record's branch for the caller", () => {
-    const op = { op: "asset.add", kind: "matte", path: `assets/matte-${"a".repeat(64)}.mp4` };
+    const op = { op: "asset.add", kind: "matte", location: { root: { kind: "project" }, path: `assets/matte-${"a".repeat(64)}.mp4` } };
     const matte = (over: Record<string, unknown> = {}) => record({ tx: { txId: "k", author: "ann", branch: "br2", ops: [op] }, diff: { changes: [] }, ...over });
     const theirs = matteFromLog(matte(), "k", "bob");
     expect(theirs !== undefined && "error" in theirs && theirs.error.details).toMatchObject({ author: "ann", requestedAuthor: "bob" });

@@ -11,7 +11,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realp
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FinError, type JobView, type Principal, requiredScopes, type Session } from "@finisher/contracts";
-import type { FormatTemplate, PreflightReport, RenderParams, RenderResult } from "@finisher/core-types";
+import { type FormatTemplate, type PreflightReport, type RenderParams, type RenderResult, SCHEMA_VERSION } from "@finisher/core-types";
 import { Engine, probe, templateFind } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
@@ -49,7 +49,9 @@ afterEach(async () => {
 
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
-const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
+const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
+/** The linked folder the clip outside the project is named below (arch D40). */
+const CLIP_FOLDER = "01jf000000000000000000c1p1";
 
 const first = (name: string): FormatTemplate => {
   const t = templateFind(name);
@@ -65,6 +67,8 @@ interface Project {
   readonly asset: string;
   /** The model's fingerprint of `a1`. */
   readonly fingerprint: string;
+  /** The `Roots` JSON its locations resolve under (fin-node's). */
+  readonly roots: string;
 }
 
 /** A project whose `tl1` (`size`, 30 fps) holds its own copy of the AV1 clip (outside the folder) over `[0, 1/2)`. */
@@ -79,11 +83,13 @@ async function project(serverData: string, o: { size?: [number, number] } = {}):
   const fingerprint = (JSON.parse(await probe(media)) as { fingerprint: string }).fingerprint;
   const ops: unknown[] = [
     { op: "timeline.set", timeline: "tl1", path: "resolution", value: o.size ?? [160, 90] },
-    { op: "asset.add", id: "$a1", path: media, duration: "1/2", video: { width: 160, height: 90, rate: "30" }, fingerprint },
+    { op: "asset.add", id: "$a1", location: { root: { kind: "folder", id: CLIP_FOLDER }, path: "clip.mp4" }, duration: "1/2", video: { width: 160, height: 90, rate: "30" }, fingerprint },
     { op: "clip.insert", id: "$c1", track: "t1", at: "0", asset: "$a1", sourceIn: "0", duration: "1/2" },
   ];
   const added = JSON.parse(await engine.commit(tx("t1", 0, ops))) as { bindings: Record<string, string> };
-  return { engine, dir, id: engine.projectId, media, fingerprint, asset: added.bindings.$a1! };
+  const roots = JSON.stringify({ project: dir, libraries: {}, folders: { [CLIP_FOLDER]: parent } });
+  await engine.setRoots(roots);
+  return { engine, dir, id: engine.projectId, media, fingerprint, roots, asset: added.bindings.$a1! };
 }
 
 interface Fired {
@@ -104,8 +110,8 @@ function depsOf(serverData: string, p: Project, engine: RenderRpcDeps["engine"],
       ensure: (id) => (id === p.id ? Effect.void : Effect.fail(toFinError(new Error("unknown project")))),
       resolveBranch: (_id, b) => Effect.succeed(b),
       snapshot: (_id, b) => Effect.promise(async () => JSON.parse(await p.engine.snapshot(b)) as { rev: number; project: unknown; generation: { incarnation: string; n: number } }),
-      onBranch: <A>(projectId: string, branch: string, f: (engine: Engine, branch: string) => Promise<string>) =>
-        projectId !== p.id ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(p.engine, branch)) as A, catch: toFinError }),
+      onBranch: <A>(projectId: string, branch: string, f: (engine: Engine, branch: string, roots: string) => Promise<string>) =>
+        projectId !== p.id ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(p.engine, branch, p.roots)) as A, catch: toFinError }),
       dirOf: (id) => (id === p.id ? p.dir : undefined),
     },
     engine,

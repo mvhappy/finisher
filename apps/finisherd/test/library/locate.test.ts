@@ -8,7 +8,7 @@ import { addLibrary, scanLibrary } from "../../src/library/admin.ts";
 import type { FileRow } from "../../src/library/catalog/core/queries.ts";
 import { foldKey, relUnder } from "../../src/library/locate.ts";
 import { exec } from "../../src/library/service.ts";
-import { PNG_1X1, overlay, tree } from "./support/kinds.ts";
+import { distinctPng, PNG_1X1, overlay, tree } from "./support/kinds.ts";
 import { closeLiveRigs, liveRig, liveRoots } from "./support/live.ts";
 
 afterEach(closeLiveRigs, 60_000);
@@ -46,7 +46,8 @@ describe("locate", () => {
   test("locate_by_path_alias_fp_hash", { timeout: 90_000 }, async () => {
     const root = join(liveRoots(), "lib");
     tree(root, { sub: ["a.png", "b.png"] });
-    utimesSync(join(root, "sub", "b.png"), 1_700_000_100, 1_700_000_100);
+    // Bytes of its own (fp2 reads no mtime, arch D40): `b` is told from `a` by its fingerprint.
+    writeFileSync(join(root, "sub", "b.png"), distinctPng("b"));
     const rig = await liveRig();
     const { library, job } = await addLibrary(rig.svc, { root, aliases: ["/mnt/media", "\\\\server\\media"] }, ACTOR);
     expect((await rig.t.wait(job!.id, WAIT)).state).toBe("succeeded");
@@ -85,7 +86,7 @@ describe("locate", () => {
     }
     // A file gone from its path: the path still answers its missing row; its moved copy wins by fingerprint.
     const b = rows.find((r) => r.nameNfc === "b.png") as FileRow;
-    writeFileSync(join(root, "b-moved.png"), PNG_1X1);
+    writeFileSync(join(root, "b-moved.png"), distinctPng("b"));
     utimesSync(join(root, "b-moved.png"), 1_700_000_100, 1_700_000_100);
     rmSync(join(root, "sub", "b.png"));
     const scan = await scanLibrary(rig.svc, lib, { full: true });

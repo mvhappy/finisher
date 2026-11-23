@@ -65,9 +65,9 @@ async function setup(clip: string = media) {
   const cache = await openCache(serverData);
   let caps: ReturnType<typeof mediaCapabilities> | undefined;
   const unknown = () => Effect.fail(toFinError(new Error("unknown project")));
-  const onBranch = <A>(projectId: string, branch: string, f: (e: Engine, b: string) => Promise<string>) => {
+  const onBranch = <A>(projectId: string, branch: string, f: (e: Engine, b: string, roots: string) => Promise<string>) => {
     const x = byId(projectId);
-    return x === undefined ? unknown() : Effect.tryPromise({ try: async () => JSON.parse(await f(x.engine, branch)) as A, catch: toFinError });
+    return x === undefined ? unknown() : Effect.tryPromise({ try: async () => JSON.parse(await f(x.engine, branch, JSON.stringify(x.roots))) as A, catch: toFinError });
   };
   const projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf" | "onBranch"> = {
     onBranch,
@@ -75,7 +75,7 @@ async function setup(clip: string = media) {
       const x = byId(projectId);
       return x === undefined
         ? unknown()
-        : Effect.tryPromise({ try: async () => JSON.parse(await x.engine.prepareMediaJob(branch, timeline, [...at], inputDir, { fontCache: fontCache ?? null, paramsJson: paramsJson ?? null })), catch: toFinError });
+        : Effect.tryPromise({ try: async () => JSON.parse(await x.engine.prepareMediaJob(JSON.stringify(x.roots), branch, timeline, [...at], inputDir, { fontCache: fontCache ?? null, paramsJson: paramsJson ?? null })), catch: toFinError });
     },
     dirOf: (projectId) => byId(projectId)?.dir,
   };
@@ -86,6 +86,8 @@ async function setup(clip: string = media) {
     resolveBranch: (_: string, b: string) => Effect.succeed(b),
     snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await p.engine.snapshot(b)) as { rev: number; project: unknown; generation: { incarnation: string; n: number } }, catch: toFinError }),
     dirOf: projects.dirOf,
+    // The clip is outside the projects, below a linked folder their roots map (arch D40).
+    rootsOf: (projectId: string) => byId(projectId)?.roots,
   };
   const proxies = makeProxyService({ registry, engine: t.engine, capabilities: caps, cache: () => cache });
   const params = (over: Partial<LookParams> = {}): LookParams => ({ timeline: "tl1", at: ["0", "1/10"] as never, size: { width: 80, height: 45 }, outName: "look", projectId: p.engine.projectId, branch: "main", rev: 1, ...over });
@@ -175,7 +177,7 @@ describe("a look reads the proxy the cache holds", () => {
     const key = await proxied(s);
     if (key === undefined) return;
     const wiring = mediaWiring({ cache: s.cache } as unknown as MediaCacheService, { onDrop: () => {} }, () => {});
-    wiring.start(s.t.engine, { registerStage: () => {}, registry: { list: () => [] } } as never, s.registry as never);
+    wiring.start(s.t.engine, { registerStage: () => {}, registry: { list: () => [], onRootsChanged: () => () => undefined } } as never, s.registry as never);
     const v = await s.look();
     if (resultOf(v) === undefined) return;
     await vi.waitFor(async () => expect(await s.cache.pinsOf(key)).toEqual([]), { timeout: 10_000 });

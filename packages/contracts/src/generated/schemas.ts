@@ -422,6 +422,7 @@ export const VideoInfoSchema = Schema.Struct({
 export const videoInfoMatches: Same<typeof VideoInfoSchema.Type, T.VideoInfo> = true;
 export const ProbeSchema = Schema.Struct({
   audio: Schema.optionalKey(AudioInfoSchema),
+  contentHash: Schema.optionalKey(Schema.String),
   duration: Schema.optionalKey(RationalSchema),
   fingerprint: Schema.String,
   font: Schema.optionalKey(FontFileSchema),

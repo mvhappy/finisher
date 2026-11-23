@@ -440,11 +440,11 @@ impl Maker<'_> {
     }
 }
 
-/// Test builds only: a fingerprint starting `test-crash-` aborts the worker when it opens the
-/// source (the engine's isolation then poisons the item).
+/// Test builds only: a fingerprint naming `Crash` (`fp_faults`) aborts the worker when it opens
+/// the source (the engine's isolation then poisons the item).
 #[cfg(feature = "test-hooks")]
 fn test_crash(fp: &str) {
-    if fp.starts_with("test-crash-") && !fp.starts_with("test-crash-after-") {
+    if super::fp_faults::fault_of(fp) == Some(super::fp_faults::FpFault::Crash) {
         std::process::abort();
     }
 }
@@ -452,15 +452,13 @@ fn test_crash(fp: &str) {
 #[cfg(not(feature = "test-hooks"))]
 fn test_crash(_: &str) {}
 
-/// Test builds only: `test-crash-after-<n>-…` aborts the worker once `n` items of a run that
-/// makes every item are acknowledged (what a retry must not repeat).
+/// Test builds only: `CrashAfter(n)` (`fp_faults`) aborts the worker once `n` items of a run
+/// that makes every item are acknowledged (what a retry must not repeat).
 #[cfg(feature = "test-hooks")]
 fn test_crash_after(fp: &str, first_run: bool, made: u32) {
-    let n = fp
-        .strip_prefix("test-crash-after-")
-        .and_then(|r| r.split('-').next())
-        .and_then(|n| n.parse::<u32>().ok());
-    if first_run && n == Some(made) {
+    if first_run
+        && super::fp_faults::fault_of(fp) == Some(super::fp_faults::FpFault::CrashAfter(made))
+    {
         std::process::abort();
     }
 }

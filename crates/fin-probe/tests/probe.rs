@@ -233,3 +233,62 @@ fn probe_json_is_the_serde_form() {
     assert_eq!(v["audio"]["sampleRate"], 48_000);
     assert_eq!(serde_json::from_value::<Probe>(v).unwrap(), p);
 }
+
+/// Arch D40 (plan arch-schema9 Task 9): `asset.probe`'s entries hash a file of at most
+/// `CONTENT_HASH_MAX_BYTES` whole, through the handle that probed it; the other entries never.
+#[test]
+fn asset_probe_hashes_a_small_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.png");
+    fin_probe::fixtures::write_png(&path, 4, 4);
+    let bytes = std::fs::read(&path).unwrap();
+    let want = format!("blake3:{}", blake3::hash(&bytes).to_hex());
+    let max = Some(fin_probe::CONTENT_HASH_MAX_BYTES);
+    let p = fin_probe::probe_svg(None, &path, None, max).unwrap();
+    assert_eq!(p.content_hash.as_deref(), Some(want.as_str()));
+    let beneath = fin_probe::probe_svg(Some(dir.path()), &path, None, max).unwrap();
+    assert_eq!(beneath.content_hash.as_deref(), Some(want.as_str()));
+    let with = fin_probe::probe_with_svg(&path, |p| std::fs::File::open(p), None, max).unwrap();
+    assert_eq!(with.content_hash.as_deref(), Some(want.as_str()));
+    // In the answer as `contentHash`; the plain probe (and the library's scan) hashes nothing.
+    assert_eq!(
+        serde_json::to_value(&p).unwrap()["contentHash"],
+        want.as_str()
+    );
+    let plain = probe(&path).unwrap();
+    assert_eq!(plain.content_hash, None);
+    assert!(
+        serde_json::to_value(&plain)
+            .unwrap()
+            .get("contentHash")
+            .is_none()
+    );
+    assert_eq!(
+        Probe {
+            content_hash: None,
+            ..p
+        },
+        plain
+    );
+    // The limit is inclusive.
+    let size = bytes.len() as u64;
+    let at = |max: u64| fin_probe::probe_svg(None, &path, None, Some(max)).unwrap();
+    assert_eq!(at(size).content_hash.as_deref(), Some(want.as_str()));
+    assert_eq!(at(size - 1).content_hash, None);
+}
+
+#[test]
+fn asset_probe_leaves_a_file_over_the_limit_unhashed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("big.png");
+    fin_probe::fixtures::write_png(&path, 4, 4);
+    // Sparse: 256 MiB and a byte, read only where the fingerprint samples it.
+    let f = std::fs::File::options().write(true).open(&path).unwrap();
+    f.set_len(fin_probe::CONTENT_HASH_MAX_BYTES + 1).unwrap();
+    drop(f);
+    let p =
+        fin_probe::probe_svg(None, &path, None, Some(fin_probe::CONTENT_HASH_MAX_BYTES)).unwrap();
+    assert_eq!(p.kind, fin_core::AssetKind::Image);
+    assert_eq!(p.size, fin_probe::CONTENT_HASH_MAX_BYTES + 1);
+    assert_eq!(p.content_hash, None);
+}

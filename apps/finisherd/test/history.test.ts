@@ -340,10 +340,19 @@ describe("undo per person through the chain (arch D44, #309)", () => {
     await project();
     const c = chained();
     await run(r.commit(projectId, { ...tx("s1", 2, [edit(10)]), author: SESSION }));
-    const commit = await c.answer(1, "tx.commit", { projectId, tx: { ...tx("x1", 3, [edit(20)]), author: SESSION } });
-    expect(commit.err).toMatchObject({ code: "INVALID_REQUEST", details: { field: "author", reason: "reservedAuthor", author: SESSION } });
-    const undo = await c.answer(1, "history.undo", { projectId, txId: "x2", author: SESSION, branch: "main" });
-    expect(undo.err).toMatchObject({ code: "INVALID_REQUEST", details: { field: "author", reason: "reservedAuthor" } });
+    // Every write that takes an author refuses the session's, before anything is planned.
+    const writes: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
+      ["tx.commit", { projectId, tx: { ...tx("x1", 3, [edit(20)]), author: SESSION } }],
+      ["history.undo", { projectId, txId: "x2", author: SESSION, branch: "main" }],
+      ["history.redo", { projectId, txId: "x4", author: SESSION, branch: "main" }],
+      ["history.merge", { projectId, txId: "x5", author: SESSION, from: "main", into: "main" }],
+      ["history.cherryPick", { projectId, txId: "x6", author: SESSION, origin: "s1", into: "main" }],
+      ["history.revert", { projectId, txId: "x7", author: SESSION, mergeId: "m1", branch: "main" }],
+    ];
+    for (const [rpc, payload] of writes) {
+      const refused = await c.answer(1, rpc, payload);
+      expect(refused.err, rpc).toMatchObject({ code: "INVALID_REQUEST", details: { field: "author", reason: "reservedAuthor", author: SESSION } });
+    }
     for (const author of ["mcp:01m", "plugin:p", "policy:autoMerge", "system:x"]) {
       const refused = await c.answer(1, "tx.commit", { projectId, tx: { ...tx("x3", 3, [edit(20)]), author } });
       expect(refused.err?.code, author).toBe("INVALID_REQUEST");

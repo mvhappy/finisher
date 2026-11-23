@@ -30,7 +30,7 @@ import type { ProjectRegistryShape } from "../src/projects.ts";
 import { currentSandboxStatus, sandboxWarnings } from "../src/sandbox/status.ts";
 import { recordingHost } from "./support/fake-host.ts";
 import { closeTestEngines, testEngine } from "./support/jobs.ts";
-import { lookProject, makeAv1Fixture } from "./support/media.ts";
+import { fakeFp2, lookProject, makeAv1Fixture } from "./support/media.ts";
 import { libraryExpect } from "./support/library-expect.ts";
 import { closeCaches, openCache } from "./support/media-caches.ts";
 
@@ -95,9 +95,9 @@ async function setup(opts: { status?: "disabled"; proxyReads?: (extra: unknown) 
   const run = <A>(f: () => Promise<string>) => Effect.tryPromise({ try: async () => JSON.parse(await f()) as A, catch: toFinError });
   const unknown = () => Effect.fail(toFinError(new Error("unknown project")));
   const projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf" | "onBranch"> = {
-    onBranch: (id, branch, f) => (id === pid ? run(() => f(p.engine, branch)) : unknown()),
+    onBranch: (id, branch, f) => (id === pid ? run(() => f(p.engine, branch, JSON.stringify(p.roots))) : unknown()),
     prepareMediaJob: (id, branch, timeline, at, inputDir, fontCache, paramsJson) =>
-      id === pid ? run(() => p.engine.prepareMediaJob(branch, timeline, [...at], inputDir, { fontCache: fontCache ?? null, paramsJson: paramsJson ?? null })) : unknown(),
+      id === pid ? run(() => p.engine.prepareMediaJob(JSON.stringify(p.roots), branch, timeline, [...at], inputDir, { fontCache: fontCache ?? null, paramsJson: paramsJson ?? null })) : unknown(),
     dirOf: (id) => (id === pid ? dir : undefined),
   };
   const reqs: JobSpawnRequest[] = [];
@@ -159,7 +159,7 @@ function libraryFile(s: Awaited<ReturnType<typeof setup>>): { params: ProxyParam
     display: "shots/clip.mp4",
     expect: libraryExpect(file),
     hydrate: false,
-    fp: "fp-lib",
+    fp: fakeFp2("lib"),
     size: Number(st.size),
     kind: "media",
     probe: { media: { video: { codec: "av1", display: { width: 160, height: 90 } } } },
@@ -190,12 +190,12 @@ describe.runIf(LINUX)("media workers under the worker profile", () => {
     const proxyJob = s.reqs.find((r) => (r.grants ?? []).some((g) => g.path === join(r.cwd, "in", "manifest.json")) && readsOf(r).includes(s.clip));
     expect(readsOf(proxyJob).sort()).toEqual([join(proxyJob!.cwd, "in", "manifest.json"), s.clip].sort());
     // Thumbnails and the deep probe: the same.
-    const planned = mediaThumbsPlan({ fingerprint: "fp-a1", mode: { thumbs: { times: ["0", "1/10"], maxSide: 64 } }, sourceCodec: "av1", decoders: ["dav1d"] });
-    const thumbs: ThumbsParams = { fingerprint: "fp-a1", asset: s.asset, mode: planned.mode, decoderClass: planned.decoderClass, key: planned.key, projectId: s.pid, branch: "main" };
+    const planned = mediaThumbsPlan({ fingerprint: fakeFp2("a1"), mode: { thumbs: { times: ["0", "1/10"], maxSide: 64 } }, sourceCodec: "av1", decoders: ["dav1d"] });
+    const thumbs: ThumbsParams = { fingerprint: fakeFp2("a1"), asset: s.asset, mode: planned.mode, decoderClass: planned.decoderClass, key: planned.key, projectId: s.pid, branch: "main" };
     const th = await s.t.runJob("media.thumbs", thumbs, project);
     if (!ok(th, "media.thumbs")) return;
     expect(readsOf(s.spawnOf(th))).toEqual([join(job(th), "in", "manifest.json"), s.clip]);
-    const deep = await s.t.runJob("media.probeDeep", { asset: s.asset, fingerprint: "fp-a1", projectId: s.pid, branch: "main" }, project);
+    const deep = await s.t.runJob("media.probeDeep", { asset: s.asset, fingerprint: fakeFp2("a1"), projectId: s.pid, branch: "main" }, project);
     expect(deep.state, JSON.stringify(deep.error)).toBe("succeeded");
     expect(readsOf(s.spawnOf(deep))).toEqual([join(job(deep), "in", "manifest.json"), s.clip]);
     // Every spawn under the profile.

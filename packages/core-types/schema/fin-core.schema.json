@@ -19538,6 +19538,10 @@
         "audio": {
           "$ref": "#/$defs/AudioInfo"
         },
+        "contentHash": {
+          "description": "`blake3:` + 64 hex of the whole file, read through the probe's own handle: filled by\n`asset.probe`'s entries ([`probe_svg`], [`probe_with_svg`] with a `hash_max`) for a file\nof at most [`CONTENT_HASH_MAX_BYTES`] (arch D40, plan arch-schema9 Task 9; a larger file\nis hashed later, Task 11). `asset.add` carries it as the asset's `contentHash`.",
+          "type": "string"
+        },
         "duration": {
           "allOf": [
             {

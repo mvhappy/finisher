@@ -80,6 +80,8 @@ mod encoder_quality;
 #[cfg(feature = "test-hooks")]
 mod escape;
 mod fonts;
+#[cfg(feature = "test-hooks")]
+mod fp_faults;
 mod frames;
 mod images;
 mod inputs;
