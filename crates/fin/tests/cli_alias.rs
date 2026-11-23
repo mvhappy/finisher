@@ -149,8 +149,11 @@ fn a_retired_alias_in_a_batch_or_an_apply_spec_is_refused_at_its_line() {
 fn schema_of_an_alias_is_the_current_command_s() {
     let current = ok(offline(&["schema", "track.add"]));
     for words in [&["schema", "lane.add"][..], &["schema", "lane", "add"][..]] {
-        let alias = ok(offline(words));
-        assert_eq!(alias["deprecated"], notice(), "{alias}");
+        let mut alias = ok(offline(words));
+        // JSON Schema 2020-12's `deprecated` is a boolean annotation; the notice is `x-deprecated`.
+        assert_eq!(alias["deprecated"], true, "{alias}");
+        assert_eq!(alias["x-deprecated"], notice(), "{alias}");
+        alias.as_object_mut().unwrap().remove("x-deprecated");
         assert_eq!(without_notice(alias), current);
     }
     assert_error(&offline(&["schema", "track.create"]), 2, "COMMAND_RETIRED");

@@ -2,8 +2,9 @@
 //! command and the answer says so (`deprecated: {command, use}`); a **retired** one is refused
 //! with the new words (`COMMAND_RETIRED`, exit 2) and stays a row for ever, so its name is never
 //! given to another command and old `deny`/`ask` rules keep matching it. Whether an alias is live
-//! is the row's state, never the clock: at release cut every alias live in the previous release
-//! tag flips to `Retired` by a code change (#541 checks it). Before the first public release a
+//! is the row's state, never the clock: at a **major** release cut every alias live in the latest
+//! release tag before the cut flips to `Retired` by a code change (#541 checks it); a minor or
+//! patch cut changes no alias state. Before the first public release a
 //! rename is a plain rename and no alias exists (`ALIAS_BEFORE_FIRST_RELEASE`).
 //!
 //! One resolver serves the command line (argv is rewritten **before clap**, since a rename may

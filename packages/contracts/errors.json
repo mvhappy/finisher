@@ -1,0 +1,3220 @@
+{
+  "$defs": {
+    "CommandRetired": {
+      "additionalProperties": false,
+      "description": "`COMMAND_RETIRED` (arch D54, #325): a retired command alias, on the command line, in a\n`batch` line or in an `apply` edit (there inside `APPLY_INVALID`).",
+      "properties": {
+        "command": {
+          "description": "The retired alias as written.",
+          "type": "string"
+        },
+        "line": {
+          "description": "The `batch` line or `apply` edit that named it (1-based).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "use": {
+          "description": "The command's current name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "use"
+      ],
+      "type": "object"
+    }
+  },
+  "codes": [
+    {
+      "class": "conflict",
+      "code": "ACCOUNT_CONFIRM_STALE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "usage",
+      "code": "AGENT_ARGS",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "validation",
+      "code": "ALREADY_EXISTS",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "validation",
+      "code": "ALREADY_LINKED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "APPLY_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "denied",
+      "code": "APPROVAL_DENIED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "conflict",
+      "code": "APPROVAL_EXPIRED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "conflict",
+      "code": "APPROVAL_LIMIT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "validation",
+      "code": "APPROVAL_NOT_FOUND",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "pending",
+      "code": "APPROVAL_PENDING",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "denied",
+      "code": "APPROVAL_REQUIRED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "auth"
+    },
+    {
+      "class": "validation",
+      "code": "ASSET_CHANGED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "validation",
+      "code": "ASSET_IN_USE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "validation",
+      "code": "ASSET_NOT_FOUND",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "validation",
+      "code": "ASSET_TOO_LARGE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "validation",
+      "code": "ASSET_TYPE_UNSUPPORTED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "validation",
+      "code": "ASSET_UNREADABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "validation",
+      "code": "ASSET_UPDATE_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "validation",
+      "code": "AUDIO_EFFECT_UNAVAILABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "conflict",
+      "code": "AUTO_MERGE_UNAVAILABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "conflict",
+      "code": "BASE_REV_AHEAD",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "BINDINGS_MISMATCH",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "BIN_CYCLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "BIN_NOT_EMPTY",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "BRANCH_AMBIGUOUS",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "BRANCH_ARCHIVED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "conflict",
+      "code": "BRANCH_IN_USE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "denied",
+      "code": "BRANCH_NOT_ALLOWED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "auth"
+    },
+    {
+      "class": "validation",
+      "code": "BRANCH_NOT_FOUND",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "denied",
+      "code": "BRANCH_PROTECTED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "auth"
+    },
+    {
+      "class": "denied",
+      "code": "BUDGET_EXCEEDED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "CACHE_IO",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "unavailable",
+      "code": "CANCELLED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "validation",
+      "code": "CAPTIONS_UNMEASURED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "validation",
+      "code": "CAPTION_OVERFLOW",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "CAPTION_TOO_LONG",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "CATALOGUE_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "CATALOG_NOT_OPEN",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "unavailable",
+      "code": "CATALOG_TOO_NEW",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "unavailable",
+      "code": "CATALOG_UNAVAILABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "validation",
+      "code": "CLIP_EMPTY",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "CLIP_NEGATIVE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "CLIP_OVERLAP",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "unavailable",
+      "code": "CLOCK_SUSPECT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "unavailable",
+      "code": "CODEC_UNAVAILABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "usage",
+      "code": "COMMAND_RETIRED",
+      "details": {
+        "$ref": "#/$defs/CommandRetired"
+      },
+      "feature": "cli"
+    },
+    {
+      "class": "denied",
+      "code": "CONFIRMATION_REQUIRED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "cli"
+    },
+    {
+      "class": "conflict",
+      "code": "CONFLICT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "usage",
+      "code": "CONSENT_UI_ONLY",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "auth"
+    },
+    {
+      "class": "denied",
+      "code": "CONSOLE_NEEDS_TTY",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "cli"
+    },
+    {
+      "class": "unavailable",
+      "code": "CONTROL_DB_BUSY",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "denied",
+      "code": "COPYLEFT_NOT_ACCEPTED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "denied",
+      "code": "CREDENTIAL_EXPIRED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "auth"
+    },
+    {
+      "class": "conflict",
+      "code": "CREDENTIAL_LIMIT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "auth"
+    },
+    {
+      "class": "denied",
+      "code": "CREDENTIAL_REVOKED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "auth"
+    },
+    {
+      "class": "validation",
+      "code": "CURSOR_EXPIRED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "validation",
+      "code": "CURSOR_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "validation",
+      "code": "DB_CORRUPT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "unavailable",
+      "code": "DB_IN_USE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "DB_TOO_NEW",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "unavailable",
+      "code": "DECODER_HUNG",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "denied",
+      "code": "DEPTH_EXCEEDED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "conflict",
+      "code": "DEVICE_LIMIT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "devices"
+    },
+    {
+      "class": "denied",
+      "code": "DEVICE_REVOKED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "devices"
+    },
+    {
+      "class": "unavailable",
+      "code": "DIR_EMPTY_SUSPECT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "denied",
+      "code": "DPOP_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "devices"
+    },
+    {
+      "class": "denied",
+      "code": "DPOP_NONCE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "devices"
+    },
+    {
+      "class": "validation",
+      "code": "DUPLICATE_ID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "DUPLICATE_PLACEHOLDER",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "denied",
+      "code": "EGRESS_DENIED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "denied",
+      "code": "EGRESS_NOT_HTTPS",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "denied",
+      "code": "EGRESS_PRIVATE_ADDRESS",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "unavailable",
+      "code": "EGRESS_RATE_LIMITED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "unavailable",
+      "code": "EGRESS_TIMEOUT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "EGRESS_TOO_LARGE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "unavailable",
+      "code": "EGRESS_UNREACHABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "unavailable",
+      "code": "ENCODER_HUNG",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "unavailable",
+      "code": "ENCODE_FAILED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "unavailable",
+      "code": "ENGINE_BUSY",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "unavailable",
+      "code": "ENGINE_CLOSED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "unavailable",
+      "code": "ENUMERATION_FALLBACK",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "denied",
+      "code": "ENV_MOVED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "devices"
+    },
+    {
+      "class": "validation",
+      "code": "EVENT_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "validation",
+      "code": "EVENT_KIND_UNKNOWN",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "validation",
+      "code": "EVENT_TOO_LARGE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "validation",
+      "code": "EXPORT_DESTINATION",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "unavailable",
+      "code": "EXPORT_TEMPLATE_UNSUPPORTED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "conflict",
+      "code": "FILE_CHANGED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "conflict",
+      "code": "FILE_CLOUD_ONLY",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "validation",
+      "code": "FILE_NOT_FOUND",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "validation",
+      "code": "FILE_TOO_LARGE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "FONTS_DAMAGED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "validation",
+      "code": "FONT_CATALOG_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "unavailable",
+      "code": "FONT_FETCH_FAILED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "validation",
+      "code": "FONT_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "FONT_IN_USE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "FONT_NOT_IN_CATALOG",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "FONT_PINNED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "FORMAT_TEMPLATE_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "usage",
+      "code": "FRAME_TOO_LARGE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "validation",
+      "code": "GENESIS_MISMATCH",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "unavailable",
+      "code": "GPU_DEVICE_LOST",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "unavailable",
+      "code": "GPU_OUT_OF_MEMORY",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "unavailable",
+      "code": "GPU_UNAVAILABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "validation",
+      "code": "GUIDE_TOPIC_UNKNOWN",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "cli"
+    },
+    {
+      "class": "validation",
+      "code": "HARNESS_UNKNOWN",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "conflict",
+      "code": "HELPER_FAILED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "conflict",
+      "code": "HISTORY_REWOUND",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "denied",
+      "code": "HOOK_BLOCKED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "HOOK_TIMEOUT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "denied",
+      "code": "HOST_REFUSED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "devices"
+    },
+    {
+      "class": "denied",
+      "code": "HUMAN_ONLY",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "auth"
+    },
+    {
+      "class": "validation",
+      "code": "IDEM_KEY_REUSED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "validation",
+      "code": "IDENTITY_MISMATCH",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "devices"
+    },
+    {
+      "class": "validation",
+      "code": "INSERT_INSIDE_CLIP",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "internal",
+      "code": "INTERNAL",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "INVALID_FORMAT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "INVALID_ID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "INVALID_NAME",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "INVALID_OP",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "INVALID_PATH",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "INVALID_RANGE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "INVALID_REQUEST",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "validation",
+      "code": "INVALID_TIME",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "JOBHOST_STATE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "conflict",
+      "code": "JOB_CANCELLED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "conflict",
+      "code": "JOB_FAILED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "conflict",
+      "code": "JOB_INTERRUPTED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "validation",
+      "code": "JOB_KIND_UNKNOWN",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "validation",
+      "code": "JOB_NOT_FOUND",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "validation",
+      "code": "JOB_PARAMS_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "unavailable",
+      "code": "JOB_QUEUE_FULL",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "conflict",
+      "code": "JOB_STALLED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "conflict",
+      "code": "JOB_TIMEOUT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "unavailable",
+      "code": "JOURNAL_UNAVAILABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "validation",
+      "code": "KEYFRAME_EXISTS",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "LAYER_UNAVAILABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "conflict",
+      "code": "LEASE_LOST",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "conflict",
+      "code": "LEASE_TAKEOVER_REFUSED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "LIBRARY_METADATA_ONLY",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "validation",
+      "code": "LIBRARY_NAME_TAKEN",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "validation",
+      "code": "LIBRARY_NOT_FOUND",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "unavailable",
+      "code": "LIBRARY_OFFLINE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "validation",
+      "code": "LIBRARY_OVERLAP",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "unavailable",
+      "code": "LIBRARY_PAUSED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "validation",
+      "code": "LIBRARY_ROOT_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "unavailable",
+      "code": "LIBRARY_ROOT_UNREADABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "validation",
+      "code": "LINK_LEGS_OVERLAP",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "LISTEN_NEEDS_TLS",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "devices"
+    },
+    {
+      "class": "validation",
+      "code": "LUT_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "usage",
+      "code": "MANIFEST_TOO_LARGE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "MATTE_MISSING",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "unavailable",
+      "code": "MATTE_PRODUCER_UNAVAILABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "unavailable",
+      "code": "MEDIA_BUSY",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "validation",
+      "code": "MEDIA_CORRUPT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "validation",
+      "code": "MEDIA_LIMIT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "unavailable",
+      "code": "MODEL_CONTEXT_EXCEEDED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "MODEL_DOWNLOAD_FAILED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "analysis"
+    },
+    {
+      "class": "conflict",
+      "code": "MODEL_HASH_MISMATCH",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "analysis"
+    },
+    {
+      "class": "unavailable",
+      "code": "MODEL_IN_USE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "analysis"
+    },
+    {
+      "class": "unavailable",
+      "code": "MODEL_MISSING",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "analysis"
+    },
+    {
+      "class": "validation",
+      "code": "MODEL_UNKNOWN",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "denied",
+      "code": "MODE_FORBIDS",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "validation",
+      "code": "MODE_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "validation",
+      "code": "MOVE_INTO_ITSELF",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "NAME_COLLISION",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "validation",
+      "code": "NAME_TAKEN",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "conflict",
+      "code": "NEIGHBOURS_GONE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "NESTED_CYCLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "NESTED_TOO_LARGE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "NEWER_FORMAT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "NOTHING_TO_REDO",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "NOTHING_TO_UNDO",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "NOT_ADJACENT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "NOT_A_PROJECT_DB",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "NOT_FOUND",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "ORIGINALS_MISSING",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "denied",
+      "code": "ORIGIN_REFUSED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "devices"
+    },
+    {
+      "class": "validation",
+      "code": "OVERWRITE_SPLITS_ITEM",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "PACKAGE_TOO_LARGE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "PACKAGE_UNSAFE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "PAIRING_EXPIRED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "devices"
+    },
+    {
+      "class": "unavailable",
+      "code": "PAIRING_RATE_LIMITED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "devices"
+    },
+    {
+      "class": "denied",
+      "code": "PAIRING_REJECTED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "devices"
+    },
+    {
+      "class": "conflict",
+      "code": "PAIRING_USED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "devices"
+    },
+    {
+      "class": "validation",
+      "code": "PARAM_ANIMATED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "PARAM_NOT_ANIMATABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "PARAM_TYPE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "PARAM_UNKNOWN",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "PATH_AMBIGUOUS",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "denied",
+      "code": "PATH_NOT_ALLOWED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "auth"
+    },
+    {
+      "class": "validation",
+      "code": "PLAN_EXPIRED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "PLAN_MISMATCH",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "unavailable",
+      "code": "PLUGINS_UNCONFINED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "validation",
+      "code": "PLUGIN_ALREADY_INSTALLED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "unavailable",
+      "code": "PLUGIN_AUTHORITY_RETIRED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "PLUGIN_BUNDLED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "denied",
+      "code": "PLUGIN_BUNDLED_MISMATCH",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "PLUGIN_COMMAND_ARGS",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "conflict",
+      "code": "PLUGIN_COMMAND_FAILED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "PLUGIN_CONTRIBUTION_UNSUPPORTED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "conflict",
+      "code": "PLUGIN_CRASHED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "unavailable",
+      "code": "PLUGIN_CRASH_LOOP",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "unavailable",
+      "code": "PLUGIN_DISABLED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "PLUGIN_DOWNGRADE_REFUSED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "PLUGIN_HOST_API",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "PLUGIN_MANIFEST_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "PLUGIN_NODE_VERSION",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "PLUGIN_NOT_FOUND",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "PLUGIN_NOT_INSTALLED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "conflict",
+      "code": "PLUGIN_OUTPUT_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "denied",
+      "code": "PLUGIN_PERMISSION_DENIED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "PLUGIN_PLATFORM",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "conflict",
+      "code": "PLUGIN_PROTOCOL",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "denied",
+      "code": "PLUGIN_REVOKED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "unavailable",
+      "code": "PLUGIN_RUNTIME_UNAVAILABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "conflict",
+      "code": "PLUGIN_TIMEOUT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "PLUGIN_TX_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "conflict",
+      "code": "POISON_ITEM",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "unavailable",
+      "code": "POLICY_BUSY",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "review"
+    },
+    {
+      "class": "unavailable",
+      "code": "PRICING_UNKNOWN",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "validation",
+      "code": "PROJECT_COPY",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "PROJECT_DB_MISMATCH",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "PROJECT_DB_MISSING",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "PROJECT_DIR_UNWRITABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "PROJECT_EXISTS",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "unavailable",
+      "code": "PROJECT_HOOKS_UNTRUSTED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "validation",
+      "code": "PROJECT_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "PROJECT_NOT_FOUND",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "PROJECT_ORIGINAL_UNREACHABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "conflict",
+      "code": "PROJECT_READ_ONLY",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "unavailable",
+      "code": "PROVIDER_ACCOUNT_CHANGED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "PROVIDER_AUTH",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "PROVIDER_EXITED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "PROVIDER_OVERLOADED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "PROVIDER_PROTOCOL",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "PROVIDER_RATE_LIMITED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "PROVIDER_UNAVAILABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "PROVIDER_VERSION",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "PROXY_UNAVAILABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "unavailable",
+      "code": "REBUILD_DEFERRED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "REBUILD_WOULD_LOSE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "RECORD_TOO_LARGE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "usage",
+      "code": "REGISTRY_AMBIGUOUS",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "registry"
+    },
+    {
+      "class": "conflict",
+      "code": "REGISTRY_EXISTS",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "registry"
+    },
+    {
+      "class": "validation",
+      "code": "REGISTRY_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "registry"
+    },
+    {
+      "class": "validation",
+      "code": "REGISTRY_NOT_FOUND",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "registry"
+    },
+    {
+      "class": "unavailable",
+      "code": "REGISTRY_STALE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "registry"
+    },
+    {
+      "class": "unavailable",
+      "code": "REGISTRY_UNREACHABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "registry"
+    },
+    {
+      "class": "denied",
+      "code": "REGISTRY_UNTRUSTED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "registry"
+    },
+    {
+      "class": "validation",
+      "code": "REPLAY_FAILED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "unavailable",
+      "code": "RESOURCE_STUCK",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "conflict",
+      "code": "REVIEW_CLOSED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "review"
+    },
+    {
+      "class": "conflict",
+      "code": "REVIEW_HAS_CONFLICTS",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "review"
+    },
+    {
+      "class": "conflict",
+      "code": "REVIEW_LIMIT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "review"
+    },
+    {
+      "class": "validation",
+      "code": "REVIEW_NOT_FOUND",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "review"
+    },
+    {
+      "class": "conflict",
+      "code": "REVIEW_STALE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "review"
+    },
+    {
+      "class": "validation",
+      "code": "REVIEW_UNDECIDED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "review"
+    },
+    {
+      "class": "validation",
+      "code": "REV_UNAVAILABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "validation",
+      "code": "ROLE_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "validation",
+      "code": "ROLE_UNKNOWN",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "ROOT_EMPTY_SUSPECT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "unavailable",
+      "code": "ROOT_TIMEOUT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "unavailable",
+      "code": "ROOT_UNMOUNTED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "unavailable",
+      "code": "ROOT_UNREACHABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "unavailable",
+      "code": "ROOT_VOLUME_CHANGED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "denied",
+      "code": "RULE_DENIED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "SANDBOX_DISABLED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "SANDBOX_SOCKETS_EXPOSED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "SANDBOX_UNAVAILABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "validation",
+      "code": "SAVED_PROMPT_UNKNOWN",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "validation",
+      "code": "SCHEMA_VERSION",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "denied",
+      "code": "SCOPE_DENIED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "auth"
+    },
+    {
+      "class": "validation",
+      "code": "SEARCH_QUERY_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "validation",
+      "code": "SECRETS_KEY_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "devices"
+    },
+    {
+      "class": "validation",
+      "code": "SECRET_CORRUPT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "validation",
+      "code": "SECRET_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "denied",
+      "code": "SECRET_MISSING",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "SECRET_NOT_FOUND",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "unavailable",
+      "code": "SECRET_STORE_BUSY",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "SECRET_STORE_UNAVAILABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "validation",
+      "code": "SECRET_STORE_UNSAFE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "conflict",
+      "code": "SEGMENT_COLLISION",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "SERVER_DATA_NOT_LOCAL",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "validation",
+      "code": "SERVER_DATA_UNSAFE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "conflict",
+      "code": "SERVER_ID_SHARED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "unavailable",
+      "code": "SERVER_RUNNING",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "unavailable",
+      "code": "SERVER_SHUTTING_DOWN",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "unavailable",
+      "code": "SERVER_START_FAILED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "unavailable",
+      "code": "SERVER_TIMEOUT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "unavailable",
+      "code": "SERVER_UNAVAILABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "denied",
+      "code": "SERVER_UNTRUSTED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "auth"
+    },
+    {
+      "class": "conflict",
+      "code": "SESSION_BUSY",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "conflict",
+      "code": "SESSION_ENDED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "SESSION_INTERRUPTED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "validation",
+      "code": "SESSION_NOT_FOUND",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "SETTINGS_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "unavailable",
+      "code": "SETTINGS_WRITE_FAILED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "unavailable",
+      "code": "SHM_REFUSED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "validation",
+      "code": "SLIDE_BLOCKED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "SLOT_UNKNOWN",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "SRT_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "STYLE_IN_USE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "SVG_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "unavailable",
+      "code": "SVG_UNCHECKED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "validation",
+      "code": "SVG_UNSAFE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "validation",
+      "code": "TEMPLATE_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "unavailable",
+      "code": "TEMPLATE_UNCHECKED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "denied",
+      "code": "THIRD_PARTY_CODE_NOT_ACCEPTED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "denied",
+      "code": "TICKET_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "devices"
+    },
+    {
+      "class": "unavailable",
+      "code": "TICKET_LIMIT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "devices"
+    },
+    {
+      "class": "validation",
+      "code": "TIMELINE_NESTED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "TIMELINE_NOT_EMPTY",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "TIME_OVERFLOW",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "TLS_FILES_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "devices"
+    },
+    {
+      "class": "denied",
+      "code": "TLS_PIN_MISMATCH",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "devices"
+    },
+    {
+      "class": "denied",
+      "code": "TOKEN_EXPIRED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "devices"
+    },
+    {
+      "class": "unavailable",
+      "code": "TOKEN_RATE_LIMITED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "devices"
+    },
+    {
+      "class": "unavailable",
+      "code": "TOOL_TIMEOUT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "TOO_MANY_PLANS",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "unavailable",
+      "code": "TOO_MANY_SUGGESTIONS",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "unavailable",
+      "code": "TOO_MANY_WATCHES",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "validation",
+      "code": "TRACK_KIND_MISMATCH",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "TRACK_LOCKED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "TRACK_NOT_EMPTY",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "TRANSITION_EXISTS",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "TRANSITION_INVALID",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "TRANSITION_NO_HANDLES",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "denied",
+      "code": "TUF_DELEGATION",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "registry"
+    },
+    {
+      "class": "denied",
+      "code": "TUF_EXPIRED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "registry"
+    },
+    {
+      "class": "denied",
+      "code": "TUF_ROLLBACK",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "registry"
+    },
+    {
+      "class": "denied",
+      "code": "TUF_SIGNATURE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "registry"
+    },
+    {
+      "class": "denied",
+      "code": "TUF_TARGET_MISMATCH",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "registry"
+    },
+    {
+      "class": "denied",
+      "code": "TUF_THRESHOLD",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "registry"
+    },
+    {
+      "class": "conflict",
+      "code": "TX_SET_ASIDE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "usage",
+      "code": "TX_TOO_LARGE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "denied",
+      "code": "UNAUTHENTICATED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "auth"
+    },
+    {
+      "class": "validation",
+      "code": "UNBOUND_PLACEHOLDER",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
+      "class": "validation",
+      "code": "UNSUPPORTED_CONTAINER",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "validation",
+      "code": "UNSUPPORTED_HASH",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "UNSUPPORTED_TRANSFORM",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "usage",
+      "code": "USAGE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "cli"
+    },
+    {
+      "class": "validation",
+      "code": "VERIFY_FAILED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "store"
+    },
+    {
+      "class": "unavailable",
+      "code": "WAIT_TIMEOUT",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "cli"
+    },
+    {
+      "class": "unavailable",
+      "code": "WATCH_DEGRADED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "unavailable",
+      "code": "WATCH_ERROR",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "unavailable",
+      "code": "WATCH_LAGGING",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
+      "class": "unavailable",
+      "code": "WATCH_OVERFLOW",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "library"
+    },
+    {
+      "class": "conflict",
+      "code": "WORKER_CRASHED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "conflict",
+      "code": "WORKER_HUNG",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "unavailable",
+      "code": "WORKER_OOM",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "unavailable",
+      "code": "WORKER_PROTOCOL_MISMATCH",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "unavailable",
+      "code": "WORKER_UNAVAILABLE",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "conflict",
+      "code": "WORKSPACE_FULL",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "agent"
+    }
+  ],
+  "version": 1
+}
