@@ -351,10 +351,7 @@ impl Online {
         let project_id = self.project_ref()?;
         let payload = crate::probed::probe_payload(&project_id, text, as_kind, branch);
         let p: Probed = self.call_as("asset.probe", payload)?;
-        Ok(Probed {
-            path: text.to_string(),
-            ..p
-        })
+        Ok(p.for_sent(text))
     }
 }
 

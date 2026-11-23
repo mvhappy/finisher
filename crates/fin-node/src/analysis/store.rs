@@ -5,9 +5,11 @@
 //! Layout: `<kind>/<hex16>.json` (the artifact's bytes exactly as the analyzer wrote them, so its
 //! BLAKE3 is the entry's `contentBlake3`), `<kind>/<hex16>.meta.json` ([`Meta`], the host's own
 //! record of the recipe), `index.db` ([`super::index`]) and `.tmp-*` staging files. `<kind>/` is
-//! a built-in's name or a pack kind's `@<publisher>/<name>/<kind>/` ([`kind_dir`], #313); a
-//! pack's kind is an opaque entry whether or not its pack is installed (listed, counted, served
-//! by ref, evicted).
+//! a built-in's name or a pack kind's `@<publisher>/<name>/<kind>/` ([`kind_dir`], #313), each
+//! uppercase `X` of a pack's `<kind>` written `_x` (`@acme/vision:fAces` is
+//! `@acme/vision/f_aces/`, #460: two spellings of a kind are two directories on a
+//! case-insensitive file system too); a pack's kind is an opaque entry whether or not its pack
+//! is installed (listed, counted, served by ref, evicted).
 //!
 //! - **Commits** ([`Cache::commit`]) run the checks of `commit.rs` on the plugin's file, then
 //!   write the copy and its meta to staging, rename the meta and then the artifact into place,
@@ -24,7 +26,9 @@
 //! - **Adoption at open:** staging files go; a row whose files are gone is dropped; a pair of
 //!   files without a row is adopted when its meta parses, its recipe recomputes its name and the
 //!   artifact's size and BLAKE3 match (serving no project until a commit or `serve` names one);
-//!   anything else under a kind's directory is deleted.
+//!   anything else under a kind's directory is deleted. A name at the root or the `@` levels
+//!   that is no kind's directory (a `<kind>` name that does not decode among them) is left
+//!   alone (`adopt.rs`).
 
 // The cache's own files and the jobs' outputs under server data, never a library path.
 #![allow(clippy::disallowed_methods)]
@@ -134,12 +138,13 @@ pub(super) fn hex16(s: &str) -> bool {
 }
 
 /// The directory of `kind`'s entries under the cache `root`: `<kind>/` for a built-in,
-/// `@<publisher>/<name>/<kind>/` for a pack's (`ArtifactKind::dir_segments`: no `:` in any
-/// segment). The one place a kind becomes a path.
+/// `@<publisher>/<name>/<kind>/` for a pack's, `<kind>`'s uppercase `X` written `_x`
+/// (`ArtifactKind::dir_segments`: no `:` in any segment, no uppercase in a pack's `<kind>`,
+/// #460). The one place a kind becomes a path.
 pub fn kind_dir(root: &Path, kind: &ArtifactKind) -> PathBuf {
     let mut dir = root.to_path_buf();
     for segment in kind.dir_segments() {
-        dir.push(segment);
+        dir.push(&*segment);
     }
     dir
 }

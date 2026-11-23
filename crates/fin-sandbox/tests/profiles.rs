@@ -790,6 +790,18 @@ fn inputs_schema_is_generated() {
     }))
     .unwrap();
     assert!(worker(&w).is_ok());
+    // A helper's scope (plan 7C Task 19): camelCase, unknown fields refused.
+    let helper = serde_json::json!({
+        "tmp": abs("data/jobs/j1/helpers/h1/tmp"), "serverData": abs("data"),
+        "scope": {"kind": "helper", "jobDir": abs("data/jobs/j1"),
+            "helperDir": abs("data/jobs/j1/helpers/h1"), "read": [abs("data/jobs/j1/in/a")],
+            "write": [abs("data/jobs/j1/out/b")]}
+    });
+    let h: WorkerInput = serde_json::from_value(helper.clone()).unwrap();
+    assert!(matches!(h.scope, WorkerScope::Helper { ref read, .. } if read.len() == 1));
+    let mut extra = helper;
+    extra["scope"]["jobRoot"] = serde_json::json!(true);
+    assert!(serde_json::from_value::<WorkerInput>(extra).is_err());
 }
 
 /// A host sandbox's input (plan 7D Task 3b): `host-<ulid>`, plan mode, no shared folder.

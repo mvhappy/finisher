@@ -19,6 +19,11 @@ pub(super) fn examples(words: &str, srt: &str) -> Vec<(&'static str, Value, Vec<
             "asset|add|/m/new.mp4",
         ),
         ex(
+            "asset.update",
+            json!({ "asset": "a5", "path": "/m/a5-v2.mp4" }),
+            "asset|update|a5|/m/a5-v2.mp4",
+        ),
+        ex(
             "clip.insert",
             json!({ "track": "t1", "at": "after:c2", "asset": "a1", "in": "1s", "dur": "2s",
                                   "mode": "overwrite", "audioTrack": "t4" }),
