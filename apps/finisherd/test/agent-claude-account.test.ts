@@ -31,7 +31,7 @@ import { exitCodeOf } from "../src/console/exit-codes.ts";
 import { runConsole } from "../src/console/main.ts";
 import type { Prompt } from "../src/console/prompt.ts";
 import { type SandboxStatus, setSandboxStatusSource } from "../src/sandbox/status.ts";
-import { AgentServer } from "./support/agent-server.ts";
+import { AgentServer, open } from "./support/agent-server.ts";
 import { chainHarness, codeOf, errorOf } from "./support/chain-harness.ts";
 import { addAsset, commit, confirmed, ok, tx } from "./support/ndjson-client.ts";
 import { person } from "./support/person.ts";
@@ -268,6 +268,30 @@ describe("the account hash", () => {
       expect(fresh).toMatchObject({ signedIn: true, authMethod: "console" });
       // The fresh answer is what the cache keeps now (a start right after it reads the same).
       expect((await line({})).authMethod).toBe("console");
+    } finally {
+      await server.stop();
+    }
+  });
+
+  withFake("providers_fresh_is_a_persons (#474 review): an agent's {fresh: true} reads the cache; it cannot make the server run the CLIs at will", async () => {
+    const { dir, bin } = installFake("cli", { account: LABEL_A });
+    const serverData = join(tmp, "server-data");
+    mkdirSync(serverData, { recursive: true, mode: 0o700 });
+    writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: true, path: bin } } }));
+    const server = new AgentServer(serverData);
+    await server.start();
+    try {
+      const local = await server.local();
+      const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
+      const agent = await server.agent((await open(server.core, local, projectId)).credentialPath);
+      const line = async (c: typeof local, payload: object) => ok<{ providers: ProviderInfo[] }>(await c.call("agent.providers", payload)).providers.find((p) => p.harness === "claudeCode")!;
+      expect(await line(local, {})).toMatchObject({ signedIn: true, authMethod: "claude.ai" });
+      writeFileSync(join(dir, "script.json"), JSON.stringify({ auth: { authMethod: "console" } }));
+      // The agent's `fresh` is ignored: it reads detection's cache, as `{}` does.
+      expect((await line(agent, { fresh: true })).authMethod).toBe("claude.ai");
+      expect((await line(local, {})).authMethod).toBe("claude.ai");
+      // A person's still asks again.
+      expect((await line(local, { fresh: true })).authMethod).toBe("console");
     } finally {
       await server.stop();
     }

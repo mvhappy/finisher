@@ -201,12 +201,13 @@ export function agentHandlers(deps: AgentRpcDeps) {
       ).pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
     // `agent.approval.list|wait|answer` (7B Task 5: waits, answers by kind, `remember`).
     ...approvalHandlers({ guard, store, lookup: agents.lookup, runtime, approvals: agents.approvals, principalOf: by }),
-    // `fresh` (#474): the CLIs are asked again, not read from detection's 30 s cache.
+    // `fresh` (#474): the CLIs are asked again, not read from detection's 30 s cache. Only a
+    // person's: an agent's is ignored, so it cannot make the server run the CLIs at will.
     "agent.providers": (req: { fresh?: boolean }, options: Options) =>
       guard(
         "agent.providers",
         Effect.suspend(() => {
-          if (req.fresh === true) {
+          if (req.fresh === true && by(options).kind !== "agent") {
             invalidateClaudeDetection();
             invalidateCodexDetection();
           }
