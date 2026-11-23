@@ -100,10 +100,10 @@ mod win {
             )
         };
         if ok != 0 && id.VolumeSerialNumber != 0 && id.FileId.Identifier.iter().any(|b| *b != 0) {
-            // The serial is 64 bits here but 32 in the older call: keep the low half so both agree.
             return Some((
-                id.VolumeSerialNumber as u32,
+                id.VolumeSerialNumber,
                 u128::from_le_bytes(id.FileId.Identifier),
+                true,
             ));
         }
         // SAFETY: as above, for the older call.
