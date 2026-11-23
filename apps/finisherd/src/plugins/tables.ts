@@ -185,6 +185,7 @@ export class PluginTables {
       ),
       deletePlan: p("DELETE FROM plugin_plans WHERE id = ?"),
       expiredPlans: p("DELETE FROM plugin_plans WHERE expiresAt <= ?"),
+      allPlans: p("DELETE FROM plugin_plans RETURNING id"),
       openPlans: p("SELECT COUNT(*) AS n FROM plugin_plans WHERE byKind = ? AND byId = ? AND expiresAt > ?"),
     };
   }
@@ -314,6 +315,11 @@ export class PluginTables {
   /** Deletes the plans expired at `now`; returns how many. */
   deleteExpiredPlans(now: number): number {
     return Number(this.#s.expiredPlans!.run(now).changes);
+  }
+
+  /** Deletes every plan (the start's sweep); returns their ids. */
+  deleteAllPlans(): string[] {
+    return (this.#s.allPlans!.all() as Array<{ id: string }>).map((r) => r.id);
   }
 
   /** How many plans `by` has that have not expired at `now` (usable or not). */

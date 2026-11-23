@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FinError, type Principal, requiredScopes, SCOPES, type Scope } from "@finisher/contracts";
 import { Registry, testHooks } from "@finisher/fin-node";
-import { Effect, Exit } from "effect";
+import { Effect, Exit, Layer } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { checkScopes } from "../src/chain/authorize.ts";
 import { withChain } from "../src/chain/chain.ts";
@@ -25,6 +25,16 @@ import { MAX_SUGGESTIONS, pluginSuggestions } from "../src/reviews/suggestions.t
 import { PluginTables } from "../src/plugins/tables.ts";
 import { SAMPLE_PAYLOADS } from "./support/payloads.ts";
 import { currentSandboxStatus } from "../src/sandbox/status.ts";
+import type { Lineage } from "../src/agent/cli-lineage.ts";
+import { registry as registryCommand } from "../src/console/registry.ts";
+import type { ConsoleConnection } from "../src/console/client.ts";
+import { parseArgs } from "../src/console/format.ts";
+import { AuditTag } from "../src/control/audit.ts";
+import { ControlStoreTag } from "../src/control/db.ts";
+import { Fonts, type FontsShape } from "../src/fonts.ts";
+import { layerPlugins, PluginsTag } from "../src/plugins/registries.ts";
+import type { RegistryListResult } from "@finisher/contracts";
+import { person } from "./support/person.ts";
 
 /** Whether this host confines plugins (7C's `plugin` profile in `READY` and enforced, sp8b Task 16). */
 const CONFINED = currentSandboxStatus().plugin.kind === "enforced";
@@ -473,18 +483,103 @@ describe("a person present", () => {
     ["agentSession", 400, { session: "S1" }],
     ["unclearedPeer", 600, { unverified: "peerGone" }],
   ] as const;
-  function chainedAt(s: Service, pid: number) {
+  const LINEAGE: Lineage = {
+    match: (p) => (p === 600 ? { unverified: "peerGone" } : p === 400 ? { session: "S1", pid: 200, start: "t:20" } : undefined),
+    lives: (m) => m.session === "S1",
+  };
+  function chainedAt(s: Service, pid: number, lineage: Lineage = LINEAGE) {
     const connections = new Connections("socket", () => "/sd/run/fin.sock");
     connections.attach(1, { close() {}, closeAfterReply() {}, terminate() {} });
     Object.assign(connections.get(1)!, { principal: { ...CONSOLE_P, scopes: [...SCOPES] }, peer: { pid }, peerStart: `${pid}0` });
-    connections.useLineage({
-      match: (p) => (p === 600 ? { unverified: "peerGone" } : p === 400 ? { session: "S1", pid: 200, start: "t:20" } : undefined),
-      lives: (m) => m.session === "S1",
-    });
+    connections.useLineage(lineage);
     const projects = { isOpen: () => false, dirOf: () => undefined, resolveBranch: () => Effect.succeed("main"), branches: () => Effect.succeed([]) };
     const h = withChain(s.h, { connections, projects, audit: s.audit }) as unknown as Record<string, (p: unknown, o: unknown) => Effect.Effect<InstallPlan, FinError>>;
     return (tag: string, payload: unknown) => h[tag]!(payload, { client: { id: 1 }, headers: {} });
   }
+  /** `finisherd registry refresh` (the console command) over a chained connection from `pid`. */
+  async function consoleRefresh(s: Service, pid: number): Promise<{ code: number; out: string[] }> {
+    const call = chainedAt(s, pid);
+    const out: string[] = [];
+    const connection = {
+      call: async (tag: string, payload: unknown) => {
+        const exit = await Effect.runPromiseExit(call(tag, payload) as Effect.Effect<unknown, FinError>);
+        return Exit.isSuccess(exit) ? { ok: true as const, value: exit.value } : { ok: false as const, error: (Exit.findErrorOption(exit) as { value: FinError }).value };
+      },
+      stream: () => { throw new Error("no streams here"); },
+      close: async () => {},
+    };
+    const code = await registryCommand({
+      args: parseArgs(["refresh"]),
+      serverData,
+      prompt: person(),
+      output: { out: (t) => void out.push(t), err: (t) => void out.push(t) },
+      connect: async () => connection as unknown as ConsoleConnection,
+    });
+    return { code, out };
+  }
+
+  test("a plan stored before a start is discarded at start: an older build's maker rule stored it", async () => {
+    const s = await setup({ packages: ["@acme/pack@1.0.0"] });
+    // What an older build stored for a console principal in an agent's process: `human = 1`, usable.
+    const old = (await run(s.life.plan({ id: "@acme/pack" }, CONSOLE))).plan;
+    expect(s.tables.plan(old.planId)).toMatchObject({ human: true, unusable: false });
+    expect(existsSync(join(serverData, "plugins", "staging", old.planId))).toBe(true);
+    // The server starts again (`layerPlugins`): the plan, unexpired, is gone with its staged files.
+    const fonts = { setExtraCatalogs: () => Effect.succeed([]) } as unknown as FontsShape;
+    const bundledRoot = join(tmp, "no-bundled");
+    mkdirSync(bundledRoot);
+    const started = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const p = yield* PluginsTag;
+          return p.lifecycle;
+        }).pipe(Effect.provide(layerPlugins(serverData, { clock: () => now, bundledRoot }).pipe(Layer.provide(Layer.mergeAll(Layer.succeed(ControlStoreTag, control), Layer.succeed(AuditTag, s.audit), Layer.succeed(Fonts, fonts)))))),
+      ),
+    );
+    expect(s.tables.plan(old.planId)).toBeUndefined();
+    expect(existsSync(join(serverData, "plugins", "staging", old.planId))).toBe(false);
+    const e = await failure(started.install({ planId: old.planId, digest: old.digest }, CONSOLE));
+    expect([e?.code, (e?.details as { reason?: string }).reason]).toEqual(["PLAN_EXPIRED", "missing"]);
+    // A person's plan made after the start applies; the periodic sweep keeps it while it lives.
+    const s2 = service();
+    const mine = (await run(s2.life.plan({ id: "@acme/pack" }, CONSOLE))).plan;
+    await run(s2.life.sweep());
+    expect((await run(s2.life.install({ planId: mine.planId, digest: mine.digest }, CONSOLE))).plugin).toMatchObject({ id: "@acme/pack" });
+  });
+
+  test("registry reads and the error scrubber never ask where the peer comes from", async () => {
+    const s = await setup({ packages: ["@acme/pack@1.0.0"] });
+    let asked = 0;
+    const throwing: Lineage = {
+      match: () => {
+        asked++;
+        throw new Error("lineage asked");
+      },
+      lives: () => true,
+    };
+    const call = chainedAt(s, 500, throwing);
+    const list = (await run(call("registry.list", {}))) as unknown as RegistryListResult;
+    expect(list.registries.map((r) => r.id)).toEqual(["team"]);
+    // An unrelated plugin RPC that fails is scrubbed (or not) on `human`, without a lineage lookup.
+    expect(await codeOf(call("registry.status", { id: "nope" }))).toBe("REGISTRY_NOT_FOUND");
+    expect(await codeOf(call("plugin.info", { id: "@acme/none" }))).toBeDefined();
+    expect(asked).toBe(0);
+  });
+
+  test("finisherd registry refresh auto-updates an opted-in pack only for a person present", async () => {
+    const s = await setup({ packages: ["@acme/pack@1.0.0"] });
+    await install(s, "@acme/pack", { autoUpdate: true });
+    publish(s.reg, { packages: ["@acme/pack@1.1.0"] });
+    // A console whose peer cannot be cleared refreshes, but updates nothing by itself.
+    const uncleared = await consoleRefresh(s, 600);
+    expect(uncleared.code).toBe(0);
+    expect(uncleared.out).toEqual(["team: refreshed, 1 plugins"]);
+    expect(s.tables.installedOne("@acme/pack")?.version).toBe("1.0.0");
+    // A console cleared as a person's own process does.
+    const cleared = await consoleRefresh(s, 500);
+    expect(cleared.out).toContain("Updated @acme/pack 1.0.0 → 1.1.0 automatically (it widens nothing).");
+    expect(s.tables.installedOne("@acme/pack")?.version).toBe("1.1.0");
+  });
 
   test("a console principal cannot plan a downgrade", async () => {
     const s = await setup({ packages: ["@acme/pack@1.0.0", "@acme/pack@1.1.0"] });

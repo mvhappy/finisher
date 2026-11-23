@@ -46,11 +46,22 @@ export interface PluginRpcDeps {
 /**
  * Who a handler serves (the chain's principal; `anonymous` outside the chain: fail closed), and
  * whether a person is present: not from an agent session's process or a peer not cleared (#242).
+ * `present` is read lazily, once: only the planner, approval and automatic updates ask it, so a
+ * registry read or the error scrubber never looks at the peer's process (#242 review).
  */
 const askerOf = (options: object): Asker => {
   const c = chainOf(options);
   const p = c?.principal ?? ANONYMOUS;
-  return { kind: p.kind, id: p.id, human: p.human, present: personPresent(p, c?.origin) };
+  let present: boolean | undefined;
+  return {
+    kind: p.kind,
+    id: p.id,
+    human: p.human,
+    get present() {
+      present ??= personPresent(p, c?.origin);
+      return present;
+    },
+  };
 };
 
 /** Whether `by` may see where a registry lives, or where an error happened: a person. */

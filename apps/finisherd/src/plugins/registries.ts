@@ -33,7 +33,10 @@ export interface Asker {
   readonly kind: string;
   readonly id: string;
   readonly human: boolean;
-  /** A person is present at the call (`personPresent`, #242): the planner's person checks ask this. */
+  /**
+   * A person is present at the call (`personPresent`, #242): the planner's person checks ask
+   * this. A handler's asker reads it lazily (a getter), so never spread one before it is needed.
+   */
   readonly present: boolean;
 }
 
@@ -265,7 +268,9 @@ export const layerPlugins = (serverData: string, { clock = Date.now, sweepMs = 6
       yield* Effect.catch(plugins.syncBundled(), (e) => Effect.logWarning(`finisherd: bundled plugins could not be checked: ${e.code}`));
       // The enabled packs' font catalogs join the server's before anything is served.
       yield* plugins.content.sync();
-      yield* Effect.ignore(plugins.lifecycle.sweep());
+      // Every plan a previous process stored goes, unexpired or not (#242 review): an older
+      // build stored a plan as a person's under an older maker rule, and a row cannot tell.
+      yield* Effect.ignore(plugins.lifecycle.sweep({ atStart: true }));
       yield* Effect.acquireRelease(
         Effect.sync(() => {
           const timer = setInterval(() => void Effect.runPromise(Effect.ignore(plugins.lifecycle.sweep())), sweepMs);

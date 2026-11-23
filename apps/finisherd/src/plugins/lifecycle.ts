@@ -420,9 +420,23 @@ export function makeLifecycle(deps: LifecycleDeps) {
         yield* Effect.ignore(attempt(() => native.discardPlan(row.id)));
         return { discarded: true as const };
       }),
-    /** Deletes expired plans' rows and fin-registry's expired staging; returns how many. */
-    sweep: (): Effect.Effect<number, FinError> =>
-      Effect.map(attempt(() => native.sweep()), (n) => n + tables.deleteExpiredPlans(clock())),
+    /**
+     * Deletes expired plans' rows and fin-registry's expired staging; returns how many. At start
+     * (`atStart`) every plan goes with its staged files: one a previous process stored may have
+     * been recorded as a person's under an older build's rule (#242 review); a plan lives ten
+     * minutes, so a restart only asks for a new one.
+     */
+    sweep: ({ atStart = false }: { readonly atStart?: boolean } = {}): Effect.Effect<number, FinError> =>
+      Effect.gen(function* () {
+        let n = 0;
+        if (atStart) {
+          for (const id of tables.deleteAllPlans()) {
+            yield* Effect.ignore(attempt(() => native.discardPlan(id)));
+            n++;
+          }
+        }
+        return n + (yield* attempt(() => native.sweep())) + tables.deleteExpiredPlans(clock());
+      }),
   };
 }
 
