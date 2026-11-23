@@ -346,6 +346,14 @@ fn n_edition_falls_back_to_dav1d() {
 }
 
 fn assert_typed(e: &CoreError) {
+    // A sample whose NAL lengths run past it, or that holds no NAL, is refused before the MFT
+    // sees it (#493): `MEDIA_CORRUPT {reason: bitstream}`.
+    if e.code == "MEDIA_CORRUPT" {
+        assert_eq!(e.details["reason"], "bitstream", "{e:?}");
+        assert_eq!(e.details["backend"], "mf-ms");
+        assert!(e.details["frame"].is_u64(), "{e:?}");
+        return;
+    }
     assert_eq!(e.code, "DECODE_FAILED", "{e:?}");
     assert_eq!(e.details["backend"], "mf-ms");
     assert!(
@@ -354,8 +362,9 @@ fn assert_typed(e: &CoreError) {
     );
 }
 
-/// Truncated, bit-flipped and empty packets: each is a typed `DECODE_FAILED` or a concealed
-/// frame, never a panic or a hang; the decoder decodes the stream again after them; a malformed
+/// Truncated, bit-flipped and empty packets: each is a typed `DECODE_FAILED`, a
+/// `MEDIA_CORRUPT {reason: bitstream}` (a length-prefixed sample that does not frame, #493) or a
+/// concealed frame, never a panic or a hang; the decoder decodes the stream again after them; a malformed
 /// `avcC` is `MEDIA_CORRUPT`.
 #[test]
 fn corrupt_input_is_typed() {

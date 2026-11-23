@@ -73,13 +73,13 @@ fn look_renders_times_and_reports_what_it_skipped() {
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
     }
-    // Information, not a failure: exit 0 with the H.264 clip left out of every frame.
+    // Information, not a failure: exit 0 with the H.264 clip left out of every frame: no
+    // decoder here (Linux), or the OS decoder's refusal of the stub (Windows, #493).
     let skipped = doc["skipped"].as_array().unwrap();
     assert_eq!(skipped.len(), 3, "{doc}");
+    let why = if cfg!(windows) { "MEDIA_CORRUPT" } else { "CODEC_UNAVAILABLE" };
     assert!(
-        skipped
-            .iter()
-            .all(|s| s["code"] == "CODEC_UNAVAILABLE" && s["item"] == c1),
+        skipped.iter().all(|s| s["code"] == why && s["item"] == c1),
         "{doc}"
     );
     assert!(doc["adapter"]["software"].is_boolean());
