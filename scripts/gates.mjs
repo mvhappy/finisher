@@ -23,6 +23,8 @@ export const steps = [
   ["node", ["scripts/check-generated-types.mjs"]],
   // The exported command registry (7B Decision 1): regenerated with `fin schema --registry`.
   ["node", ["scripts/check-registry.mjs"]],
+  // Registry indexes and mirrors (#230): `scripts/registries/*.mjs` regenerated into a temp copy.
+  ["node", ["scripts/check-registries.mjs"]],
   ["node", ["scripts/check-typecheck.mjs"]],
   // The contracts' runtime envelope schemas against the generated Rust types.
   ["node", ["scripts/check-envelopes.mjs"]],

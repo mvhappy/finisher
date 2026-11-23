@@ -22,6 +22,7 @@ mod names_details;
 pub mod names_jobs;
 pub mod names_media;
 pub mod names_rpc;
+mod names_rpc_gen;
 pub mod payloads;
 mod plugin_names;
 pub mod redact;
