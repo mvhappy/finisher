@@ -3,7 +3,7 @@
 //! install key and the consent the settings resolved to.
 
 use std::path::PathBuf;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::Ordering::{Relaxed, SeqCst};
 use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::mpsc::{self, Sender, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
@@ -42,10 +42,9 @@ pub(crate) struct Shared {
     pub(crate) inflight: AtomicUsize,
     /// Data messages queued so far (the writer counts those it handled).
     pub(crate) sent: AtomicU64,
-    /// Held shared by a sender from its enqueue through counting it in `sent`, and taken
-    /// exclusively to read `sent` for a control message ([`Handle::seen`]): a count never
-    /// misses a message queued before it (#455).
-    pub(crate) sending: RwLock<()>,
+    /// Senders between their enqueue and counting it in `sent` (#455): a control message
+    /// reads `sent` only once none is ([`Handle::seen`]). Senders never wait for it.
+    pub(crate) sending: AtomicUsize,
     /// Drops not yet reported, as one boundary (#455), and all drops.
     pub(crate) drops: Mutex<Drops>,
     pub(crate) dropped_total: AtomicU64,
@@ -147,6 +146,9 @@ pub(crate) struct Handle {
     pub(crate) waker: std::thread::Thread,
 }
 
+/// How long [`Handle::seen`] waits for senders between their enqueue and their count.
+pub(crate) const SEEN_WAIT: Duration = Duration::from_secs(1);
+
 /// Data in flight past which a sender wakes the writer (its flush size): below it, data waits
 /// for the writer's own timer.
 pub(crate) const WAKE_BYTES: usize = 64 * 1024;
@@ -182,12 +184,13 @@ impl Handle {
     /// `try_send`, counting what is queued so a control message knows what came before it:
     /// the enqueue and the count are one step for [`Handle::seen`] (#455).
     pub(crate) fn send_raw(&self, d: Data) -> bool {
-        let _sending = self.sh.sending.read().unwrap_or_else(|e| e.into_inner());
+        self.sh.sending.fetch_add(1, SeqCst);
         let ok = self.data.try_send(d).is_ok();
         if ok {
             self.sh.faults.mid_send();
-            self.sh.sent.fetch_add(1, Relaxed);
+            self.sh.sent.fetch_add(1, SeqCst);
         }
+        self.sh.sending.fetch_sub(1, SeqCst);
         ok
     }
 
@@ -199,11 +202,18 @@ impl Handle {
 
     /// The data messages queued so far: a control message sent with this count is handled
     /// after them and before anything queued later.
-    /// It waits for a sender between its enqueue and its count, so a message queued before
-    /// is never handled after the control message (#455).
+    ///
+    /// It first waits (up to [`SEEN_WAIT`], yielding) until no sender is between its enqueue
+    /// and its count (#455): every message in the channel then is counted, so the first `sent`
+    /// handled hold every message queued before this call, and one queued before is never
+    /// handled after the control message. Senders never wait; only the control caller does,
+    /// and past the bound (senders that never pause) it counts what it sees, as before.
     pub(crate) fn seen(&self) -> u64 {
-        let _counting = self.sh.sending.write().unwrap_or_else(|e| e.into_inner());
-        self.sh.sent.load(Relaxed)
+        let start = std::time::Instant::now();
+        while self.sh.sending.load(SeqCst) != 0 && start.elapsed() < SEEN_WAIT {
+            std::thread::yield_now();
+        }
+        self.sh.sent.load(SeqCst)
     }
 
     /// [`Handle::control`] with a count read earlier (a consent change reads it before it

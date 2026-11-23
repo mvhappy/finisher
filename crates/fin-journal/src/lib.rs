@@ -154,7 +154,7 @@ impl Journal {
             })),
             inflight: AtomicUsize::new(0),
             sent: AtomicU64::new(0),
-            sending: std::sync::RwLock::new(()),
+            sending: AtomicUsize::new(0),
             drops: Mutex::new(Default::default()),
             dropped_total: AtomicU64::new(0),
             skipped_unknown: AtomicU64::new(0),
