@@ -17,7 +17,7 @@ import { MEDIA_WAVEFORM, mediaWaveformKind, waveDedupe } from "../src/jobs/kinds
 import { BATCH_MEMORY } from "../src/media/memory.ts";
 import { makePcmService } from "../src/media/pcm.ts";
 import { makeWaveService } from "../src/media/wave.ts";
-import { fakeFp2, inProject, projectLocation, testRoots } from "./support/media.ts";
+import { fakeFp2, inProject, projectLocation, testFaultFp, testRoots } from "./support/media.ts";
 import { closeCaches, openCache } from "./support/media-caches.ts";
 import { closeTestEngines, testEngine } from "./support/jobs.ts";
 
@@ -134,7 +134,7 @@ async function project(serverData: string, fp: string, onTrack: boolean): Promis
   const engine = await Engine.create(serverData, dir, "Wave", "30");
   engines.push(engine);
   dirs.set(engine.projectId, dir);
-  // Inside the project folder: granted whatever its made-up (or `test-*`) fingerprint.
+  // Inside the project folder: granted whatever its made-up (or `testFaultFp`) fingerprint.
   await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", location: projectLocation(inProject(dir, stereo)), duration: "3", audio: { sampleRate: 44100, channels: 2 }, fingerprint: fp }]));
   if (onTrack) {
     const snap = JSON.parse(await engine.snapshot("main")) as { rev: number; project: { timelines: Array<{ id: string }>; assets: object } };
@@ -236,8 +236,8 @@ describe("the job and the RPC", () => {
 
 describe("a crashing worker", () => {
   test("a crash mid-job is retried and committed, not poisoned", async () => {
-    // Test builds of the worker abort on the first attempt of `test-crashonce-…`.
-    const fp = "test-crashonce-a1";
+    // Test builds of the worker abort on the first attempt of a `crashOnce` fingerprint.
+    const fp = testFaultFp("crashOnce", "a1");
     const { t, cache, wave, pid, asset } = await setup(false, fp);
     const w = mediaWavePlan({ fingerprint: fp, decoderClass: pcmPlan(fp).decoderClass });
     const p = params({ fingerprint: fp, key: w.key, asset, projectId: pid, branch: "main" });

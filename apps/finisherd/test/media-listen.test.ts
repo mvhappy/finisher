@@ -19,7 +19,7 @@ import { BATCH_MEMORY } from "../src/media/memory.ts";
 import { makePcmService } from "../src/media/pcm.ts";
 import type { MediaCacheService } from "../src/media/cache.ts";
 import { mediaWiring } from "../src/media/wiring.ts";
-import { fakeFp2, inProject, projectLocation, testRoots } from "./support/media.ts";
+import { fakeFp2, inProject, projectLocation, testFaultFp, testRoots } from "./support/media.ts";
 import { closeCaches, openCache } from "./support/media-caches.ts";
 import { closeTestEngines, testEngine } from "./support/jobs.ts";
 
@@ -185,7 +185,7 @@ describe("the job's pins end with the job (the wiring's hook, review S4)", () =>
   }
 
   test("released when it succeeds", async () => {
-    const s = await pinned("test-slow-tone");
+    const s = await pinned(testFaultFp("slow", "tone"));
     const v = await s.submit();
     await vi.waitFor(async () => expect(await s.jobPins()).toEqual([`job:${v.id}`]), { timeout: 30_000, interval: 20 });
     expect((await s.t.wait(v.id, 120_000)).state).toBe("succeeded");
@@ -193,7 +193,7 @@ describe("the job's pins end with the job (the wiring's hook, review S4)", () =>
   }, 240_000);
 
   test("released when it is cancelled", async () => {
-    const s = await pinned("test-slow-tone");
+    const s = await pinned(testFaultFp("slow", "tone"));
     const v = await s.submit();
     await vi.waitFor(async () => expect(await s.jobPins()).toEqual([`job:${v.id}`]), { timeout: 30_000, interval: 20 });
     await run(s.t.engine.cancel(v.id));
@@ -202,8 +202,8 @@ describe("the job's pins end with the job (the wiring's hook, review S4)", () =>
   }, 240_000);
 
   test("released when it fails", async () => {
-    // Test builds of the worker abort on a `test-crash-` fingerprint after the first block.
-    const s = await pinned("test-crash-tone");
+    // Test builds of the worker abort on a `crash` fingerprint after the first block.
+    const s = await pinned(testFaultFp("crash", "tone"));
     const v = await s.submit();
     const done = await s.t.wait(v.id, 120_000);
     expect(done.state, JSON.stringify(done)).toBe("failed");

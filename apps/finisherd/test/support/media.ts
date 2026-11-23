@@ -64,6 +64,14 @@ export function inProject(dir: string, file: string): string {
 
 /** A made-up `fp2` fingerprint named by `seed` (a file a fixture never reads by content). */
 export const fakeFp2 = (seed: string): string => `fp2:${blake3Hex(Buffer.from(seed))}`;
+/** The faults a test build of the worker reads from a fingerprint (`crates/fin-workers/src/media/fp_faults.rs`). */
+const FAULT_CODES = { slow: "01", crash: "02", crashOnce: "03", crashAck: "04", crashAlways: "05", crashAfter: "06" } as const;
+/**
+ * A made-up `fp2` fingerprint naming `fault` to a test build of the worker (hosts clear its
+ * environment): `fp2:7e57fa17` + the fault's code + `n` (2 hex each) + 52 hex of `seed`.
+ */
+export const testFaultFp = (fault: keyof typeof FAULT_CODES, seed: string, n = 0): string =>
+  `fp2:7e57fa17${FAULT_CODES[fault]}${n.toString(16).padStart(2, "0")}${blake3Hex(Buffer.from(seed)).slice(0, 52)}`;
 /** The fixtures' made-up fingerprints of `a1` and `a2` (granted inside the project whatever the file holds). */
 export const FP_A1 = fakeFp2("a1");
 export const FP_A2 = fakeFp2("a2");

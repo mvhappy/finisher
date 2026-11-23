@@ -460,7 +460,8 @@ fn crash_in_chunk_retries_only_that_chunk() {
     }
     // 1024 × 576 rgb8 is 1,769,472 bytes: 9 frames a chunk, 20 frames in 3 chunks.
     let c = clip(20, Size::new(1024, 576));
-    let fp = "test-crash-after-1-fp";
+    // `CrashAfter(1)` (`src/media/fp_faults.rs`).
+    let fp = "fp2:7e57fa1706010000000000000000000000000000000000000000000000000000";
     let p = params(
         fp,
         &c,

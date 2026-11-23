@@ -26,7 +26,7 @@ import { makeProjectRegistry } from "../src/projects.ts";
 import { PROXY540_STAGE, proxy540Stage } from "../src/media/stages.ts";
 import type { StageFile } from "../src/library/api.ts";
 import { closeTestEngines, testEngine, until } from "./support/jobs.ts";
-import { fakeFp2, inProject, makeAv1Fixture, projectLocation, testRoots } from "./support/media.ts";
+import { fakeFp2, inProject, makeAv1Fixture, projectLocation, testFaultFp, testRoots } from "./support/media.ts";
 import { libraryExpect } from "./support/library-expect.ts";
 import { closeCaches, openCache } from "./support/media-caches.ts";
 
@@ -251,7 +251,7 @@ const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ t
 
 /** A project with asset `a1` (fingerprint `fp`) on the clip, and `a2` audio-only. */
 // The clip is copied into the project folder: a relative original is granted whatever its
-// made-up (or `test-crash-*`) fingerprint (6E Task 7b re-check).
+// made-up (or `testFaultFp`) fingerprint (6E Task 7b re-check).
 async function project(serverData: string, fp: string): Promise<{ engine: Engine; dir: string; ids: { a1: string; a2: string } }> {
   const dir = join(mkdtempSync(join(work, "proj-")), "p");
   const engine = await Engine.create(serverData, dir, "Proxy", "30");
@@ -366,8 +366,8 @@ describe("the job and the RPCs", () => {
   }, 180_000);
 
   test("poison_remembered_until_fingerprint_changes", async () => {
-    // Test builds of the worker abort on a fingerprint starting `test-crash-`.
-    const fp = "test-crash-a1";
+    // Test builds of the worker abort on a `crash` fingerprint (`testFaultFp`).
+    const fp = testFaultFp("crash", "a1");
     const { t, pid, report, ids } = await setup(fp);
     const p = liveParams(report, { fingerprint: fp, projectId: pid, asset: ids.a1 });
     const first = await t.runJob(MEDIA_PROXY, p, { project: pid });
@@ -377,7 +377,7 @@ describe("the job and the RPCs", () => {
     const again = await t.submit(MEDIA_PROXY, p, { project: pid });
     expect(again.id).toBe(first.id);
     // Another fingerprint (the content changed) is another key, and runs.
-    const fp2 = "test-crash-a2";
+    const fp2 = testFaultFp("crash", "a2");
     const other = await t.submit(MEDIA_PROXY, liveParams(report, { fingerprint: fp2, projectId: pid, asset: ids.a1 }), { project: pid });
     expect(other.id).not.toBe(first.id);
     await t.wait(other.id, 120_000);

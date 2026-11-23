@@ -25,7 +25,7 @@ import { MEDIA_SYSTEM_OWNER } from "../src/media/proxy.ts";
 import { mediaWiring } from "../src/media/wiring.ts";
 import { makeProjectRegistry } from "../src/projects.ts";
 import { libraryExpect } from "./support/library-expect.ts";
-import { fakeFp2, inProject, projectLocation, testRoots } from "./support/media.ts";
+import { fakeFp2, inProject, projectLocation, testFaultFp, testRoots } from "./support/media.ts";
 import { closeCaches, openCache } from "./support/media-caches.ts";
 import { closeTestEngines, testEngine, until } from "./support/jobs.ts";
 
@@ -164,7 +164,7 @@ async function project(serverData: string, fp: string, path = stereo, duration =
   const engine = await Engine.create(serverData, dir, "Pcm", "30");
   engines.push(engine);
   dirs.set(engine.projectId, dir);
-  // Inside the project folder: granted whatever its made-up (or `test-*`) fingerprint.
+  // Inside the project folder: granted whatever its made-up (or `testFaultFp`) fingerprint.
   await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", location: projectLocation(inProject(dir, path)), duration, audio: { sampleRate: 48000, channels: 2 }, fingerprint: fp }]));
   return engine;
 }
@@ -234,8 +234,8 @@ describe("the job and the RPC", () => {
   }, 180_000);
 
   test("daemon_death_retry_is_byte_identical", async () => {
-    // Test builds of the worker wait 300 ms after each chunk for a fingerprint `test-slow-…`.
-    const fp = "test-slow-a1";
+    // Test builds of the worker wait 300 ms after each chunk for a `slow` fingerprint.
+    const fp = testFaultFp("slow", "a1");
     const clean = await setup(fp);
     const want = await run(clean.pcm.request(OWNER, { projectId: clean.pid, asset: clean.asset }));
     const wantMeta = (await clean.cache.lookup(want.key)) as EntryMeta;
@@ -272,8 +272,8 @@ describe("a worker that dies", () => {
 
   test("worker_death_retry_is_byte_identical: a crash mid-decode is retried from sample 0, not poisoned", async () => {
     const want = await cleanFiles();
-    // Test builds of the worker abort after chunk 2 on the first attempt of `test-crashonce-…`.
-    const fp = "test-crashonce-a1";
+    // Test builds of the worker abort after chunk 2 on the first attempt of a `crashOnce` fingerprint.
+    const fp = testFaultFp("crashOnce", "a1");
     const { t, cache, pcm, pid, asset } = await setup(fp);
     const p = params({ fingerprint: fp, asset, projectId: pid, branch: "main" });
     const v = await t.runJob(MEDIA_PCM, p, { project: pid });
@@ -288,7 +288,7 @@ describe("a worker that dies", () => {
   test("an item acknowledged before the worker died is committed, not run again or poisoned", async () => {
     const want = await cleanFiles();
     // Aborts right after answering the item, on the first attempt.
-    const fp = "test-crashack-a1";
+    const fp = testFaultFp("crashAck", "a1");
     const { t, cache, pid, asset } = await setup(fp);
     const p = params({ fingerprint: fp, asset, projectId: pid, branch: "main" });
     const v = await t.runJob(MEDIA_PCM, p, { project: pid });
@@ -299,7 +299,7 @@ describe("a worker that dies", () => {
   }, 240_000);
 
   test("a source that crashes every attempt is poisoned once the attempts are spent", async () => {
-    const fp = "test-crashalways-a1";
+    const fp = testFaultFp("crashAlways", "a1");
     const { t, pid, asset } = await setup(fp);
     const p = params({ fingerprint: fp, asset, projectId: pid, branch: "main" });
     const v = await t.runJob(MEDIA_PCM, p, { project: pid });
@@ -448,16 +448,17 @@ describe("a client request while the first use makes the feed", () => {
     );
   }
 
+  const SLOW_JOIN = testFaultFp("slow", "join");
   test("joins the background job: one job, one decode", async () => {
-    // Test builds of the worker wait 300 ms after each chunk for a fingerprint `test-slow-…`.
-    const { t, cache, engine, pcm, pid, asset } = await setup("test-slow-join");
+    // Test builds of the worker wait 300 ms after each chunk for a `slow` fingerprint.
+    const { t, cache, engine, pcm, pid, asset } = await setup(SLOW_JOIN);
     await onAudioTrack(engine, asset);
     await pcm.used(pid);
     const jobs = () => t.engine.list({}).jobs.filter((j) => j.kind === MEDIA_PCM);
     expect(jobs().map((j) => j.owner)).toEqual([MEDIA_SYSTEM_OWNER]);
     // A running job is joined (a queued one would be taken over at normal priority).
     await until(() => jobs()[0]!.state === "running", 60_000);
-    const key = plan("test-slow-join").key;
+    const key = plan(SLOW_JOIN).key;
     // Still being made by the server's own job: no job of the caller's is submitted.
     expect(await run(pcm.request(OWNER, { projectId: pid, asset, wait: false }))).toEqual({ asset, recipe: "pcm48", key, state: "making" });
     const a = await run(pcm.request(OWNER, { projectId: pid, asset }));
