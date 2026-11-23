@@ -230,7 +230,9 @@ describe("runs", () => {
   test.runIf(process.platform === "linux")("under_the_worker_row_a_fork_is_refused", async () => {
     sandboxEnv({ ready: "worker,plugin" });
     const t = await testEngine();
-    const v = await t.runJob("test.spawn", { detach: "none", out: "out/pids.json" });
+    const v = await t.runJob("test.spawn", { detach: "none", out: "out/pids.json" }, { maxAttempts: 1 });
+    // Placed (not refused at spawn), then denied the fork.
     expect(v.state).toBe("failed");
+    expect(v.error?.code).not.toBe("SANDBOX_UNAVAILABLE");
   });
 });

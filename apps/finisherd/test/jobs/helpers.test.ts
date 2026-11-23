@@ -7,6 +7,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import type { CallCtx } from "../../src/jobs/kinds.ts";
 import { recordingHost } from "../support/fake-host.ts";
 import { closeTestEngines, processGone, testEngine, until } from "../support/jobs.ts";
+import { unconfinedHost } from "../support/sandbox-env.ts";
 
 afterEach(closeTestEngines);
 
@@ -66,6 +67,8 @@ describe("helpers", () => {
   });
 
   test.skipIf(process.platform === "win32")("helpers_die_with_the_job", async () => {
+    // The helper starts a grandchild; the worker profile allows one process (7C plan Task 19, #424).
+    unconfinedHost();
     let pids: { worker: number; mid: number; grandchild: number } | undefined;
     const t = await testEngine({
       testKinds: {
