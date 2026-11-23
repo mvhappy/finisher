@@ -604,3 +604,66 @@ Tests added: sorted/deduped `platforms`; parity search vs plan for a package sig
 - [x] **19.3 Spec**: plugins §8.1 "Recipes and caching", "Design (2026-11-23, #510)".
 - [x] **19.4 Verify**: `cargo test -p fin-node`, clippy.
 - Review (Fable, fresh context; Codex at its usage limit): blocker `ENOTDIR` (a kind name that is a file) failed every open: absent with `NotFound`; `ELOOP` too; the placement's last `is_file` and the listing's unknown file type fixed; tests moved to `tests/analysis_cache_io.rs` (fixture shared in `tests/analysis_support`). Follow-up #538: adoption deletes a row-less pair on any read error (and a kind name linked to an unreadable folder fails the open). Re-review (Fable, fresh): approve; a listing entry gone between `read_dir` and its type is skipped.
+
+---
+
+## Tasks 21 and 22: paths that escape the project, and hook payloads (#439 follow-up, #511; arch D46)
+
+**Owner decisions (2026-11-23).** (1) #439: a relative asset path whose `..` segments escape the project is treated like an absolute one: redacted to its file name in what a plugin reads, refused in a plugin's `asset.add`/`asset.update`. (2) #511 option (a): absolute path strings in plugin-bound hook payloads are redacted to their file name by the same rule, including paths that escape the project; a plugin guard can no longer inspect import locations.
+
+### Task 21: `..` that escapes the project (#439 follow-up)
+
+**Branch.** `plug-439-escaping-paths`, from integration (after leak 2, bb6ad5a3f).
+
+**Where.** `crates/fin-core/src/plugin_paths.rs`: `host_absolute` is "the one rule" (its doc says tightening `..` changes only it); `redacted_path`, `redact_for_plugin` (asset paths, caption sources, mattes), `check_plugin_ops`.
+
+**Open design points** (recommendation first):
+1. **The rule.** (a) *Recommended:* a path escapes when, reading its segments split on `/` and `\` left to right (empty and `.` skipped), `..` takes the depth below 0 at any point (`../a`, `a/../../b`, `..`); `a/../b` does not escape. Applied after the absolute check, by one function `outside_project(path) = host_absolute(path) || escapes(path)` that replaces `host_absolute` at every call site of the redaction and the prepass (`host_absolute` stays for what it names). (b) Only a leading `..`. (c) Any `..` segment at all.
+2. **The redacted name** of an escaping path: its last segment that is neither empty, `.` nor `..` (`../x/a.mov` → `a.mov`; `..` or `../..` → empty). The refusal stays `PLUGIN_TX_INVALID {reason: absolutePath, op}` (owner: "treated like an absolute one"); no new reason.
+3. **The round trip** (`asset.update` writing back the redacted name keeps the real path): unchanged, it now also covers an escaping real path.
+
+**Steps.** 21.1 failing tests in `crates/fin-core/tests/plugin_paths.rs` (rows move from RELATIVE to the redacted table: `../x/a.mov` → `a.mov`, `a/../../b.mov` → `b.mov`; kept: `a/../b.mov`, `media/a.mov`; prepass refuses an escaping add, round-trip keeps an escaping real path); 21.2 implement; 21.3 spec plugins §3.5 (the #439 note: `..` decided), first-class §3.14 changelog line; 21.4 verify (fin-core plugin_paths, fin-node, finisherd plugins calls/commands). Close #439 on landing.
+
+**Decided (design review, 2026-11-23)** (Fable): 1 (a) `outside_project = host_absolute || escapes`, replacing `host_absolute` at every redaction and prepass site; `host_absolute` private; lexical only. 2 one name rule for every form: the last segment that, past a drive's or scheme's `:`, is not empty, `.` or `..` (fixes `/a/b/..` reading `..`); refusal unchanged `absolutePath`, message and fix reworded ("outside the project"). 3 the round trip covers an escaping real path. Escalate: no.
+- [x] 21.1-21.3 done (tests: rows moved and added, idempotence and never-outside invariants, an escaping twin); 21.4 verify.
+
+### Task 22: hook payloads a plugin receives (#511)
+
+**Branch.** `plug-511-hook-payloads`, after Task 21.
+
+**Where.** `apps/finisherd/src/hooks/engine.ts` `forPlugin` (builds `PluginHookRequest` from `HookRequest`: project by id, `payload: req.payload` as sent) → `plugins/host/hooks.ts` `sized` → the `plugin.hook` job. Payloads: `PreCommand`/`PostCommand` `{rpc, command, commands, payload}` with the RPC payload as sent (`project.open {dir}`, a person's `asset.add {path}` in `tx.ops`), and the other events' payloads (7F hooks spec).
+
+**Open design points** (recommendation first):
+1. **Where the rule runs.** (a) *Recommended:* one fin-core function `redact_value(&mut serde_json::Value)` in `plugin_paths.rs` (every string value that is outside the project by Task 21's rule becomes its redacted name; object keys untouched), exposed through fin-node (`pluginRedactPaths(json) -> json`), called in `forPlugin` (or `sized`) before the size check. One rule, Rust-owned, as leak 2. (b) A TS port of the rule: two implementations to keep equal.
+2. **Which strings.** (a) *Recommended:* every string value anywhere in the payload, whatever its key: a field name does not tell a path (the RPC payloads are many and change); consequence: a non-path string that looks absolute (a URL `https://…`, a caption text `/shrug`, `C:` notes) is redacted too, since the rule's URL and drive forms are absolute. (b) Only values under known path keys (`path`, `dir`, `out`, `file`, …): misses new fields. (c) (a) minus URLs with a host (`https://example.com/x`): keeps web URLs, but a `file://host/share` URL is a host path.
+3. **Keys.** Not redacted (object keys are schema field names, or ids: map keys of a model are ids, not paths).
+4. **Command hooks** (the person's own scripts) are unchanged: they get `project.dir` and the payload as sent (owner decisions 7F).
+5. **Size.** Redaction runs before `sized`, so the size check counts what the plugin receives.
+
+**Decided (design review, 2026-11-23)** (Fable): 1 (a) in Rust (`fin_core::plugin_paths::redact_value`, fin-node `pluginRedactPaths`), applied in `plugins/host/hooks.ts` once per event (memoised per payload object), before the size check; a redaction failure fails the handler `unavailable` (a guard blocks), never sends the payload as is; key order not kept. 2 **owner question** (asked on #511): every string value by the one rule (recommended) shortens non-path strings too (a prompt starting with `/`, a caption word `A:`, web URLs) and lets an agent hide text from a content guard; alternatives exempt free-text fields or keep http(s) URLs. Built as (a), not merged until answered. 3 keys kept. 4 command hooks unchanged. 5 size after redaction. Residual (issue): paths inside longer text.
+
+**Steps.** 22.1 failing tests: fin-core `redact_value` (nested objects/arrays, keys kept, numbers kept, an escaping relative path, a URL); finisherd hooks-engine/plugin-hooks test: a `PreCommand` for `project.open {dir: <abs>}` and `tx.commit` with `asset.add {path: <abs>}` reaches the plugin handler with file names only; a command hook still gets them. 22.2 implement (fin-core, fin-node napi + d.ts, `forPlugin`). 22.3 spec: 7F hooks spec's plugin-handler payload note, plugins §3.5 (#511 decided), first-class §3.14 changelog. 22.4 verify. Close #511.
+
+---
+
+## Task 20: an index row cannot outlive a power loss over a later commit's files (#509)
+
+**Branch.** `plug-509-index-durable`, from integration.
+
+**Problem (as filed, #451 review).** The analysis cache index is SQLite WAL with `synchronous=NORMAL` (`crates/fin-node/src/analysis/index.rs:124-129`): a committed transaction is durable only at the next WAL sync/checkpoint. gc (`store.rs` `evict`) removes a ref's files, then deletes its row; the commit path (`store.rs` ~272) and `live` (~419) also delete a row whose files went. A later commit of the same ref writes and syncs a new pair (meta first, then artifact; `sync_dir`) and inserts its row. On a power loss before the delete is durable, WAL keeps a prefix of transactions, so the delete and the later insert are lost together and the **old row comes back** (old `content_blake3`, `bytes`, `created_at`, projects, pins) over the **new files**. Adoption at open (`adopt.rs`) verifies only files without a row; an indexed ref is trusted. #451 reads the file for the schema check, but `get`/`fileOf` answer the row, and a recommit with the old digest answers `existed: true`.
+
+**Open design points** (recommendation first):
+
+1. **Where it is fixed.** (a) *Recommended:* at open, for each indexed row, read its `meta.json` (small, `META_CAP`) and compare it with the row (`content_blake3`, `bytes`, `created_at`); a mismatch means the row is not the files': drop the row and let the adoption that follows verify the pair (BLAKE3 of the file against the meta) and index it from the meta (projects and pins of the lost commit are lost with it; a lost insert loses them today too). Covers every lost-write order (a lost delete, a lost insert, a lost update), at the cost of one small read per entry at open. (b) `synchronous=FULL` for the whole index connection: every transaction durable before it returns, so a delete is never lost behind a later insert; costs an fsync per `get` (`touch` updates `last_use_at`) and per commit. (c) `FULL` only around deletes (gc, the two "files went" deletes), switched per statement: smaller cost, but every future delete site must remember it. (d) The commit replaces a row whose meta on disk disagrees (the issue's third option): fixes recommits only, not `get`/`fileOf`.
+2. **Mismatch handling.** With (a): drop and re-adopt (recommended), or keep the row and rewrite its digest fields from the verified meta (keeps projects/pins that belong to the old commit: wrong owners).
+3. **Cost bound.** With (a): the cache holds at most what its cap allows (entries are ≥ a few KB); reading every meta at open is O(entries) small reads; if needed later, only rows whose `meta.json` mtime is newer than the index file's last checkpoint.
+4. **Test.** A power loss cannot be simulated through SQLite; the test reproduces its result: commit A (projects p1), copy the index files aside (the "durable" state), gc A, commit A again with different bytes, close, restore the old index files, open: the row matches the new files (or is re-adopted), `get` answers the new digest, a recommit with the old digest is not `existed: true` with stale data.
+
+**Steps.**
+- [x] **20.1 Failing test**: `tests/analysis_cache_durability.rs` `a_lost_delete_cannot_stand_over_a_recommit` (the shared `tests/analysis_support` fixture; the `Faults::before_place` hook copies `index.db` alone at placement).
+- [x] **20.2 Implement**: `index.rs` `Index::sync` (`wal_checkpoint(FULL)`), `store.rs` commit calls it before staging.
+- [x] **20.3 Spec**: plugins §8.1 "Recipes and caching", "Design (2026-11-23, #509)".
+- [x] **20.4 Verify**: `cargo test -p fin-node`, clippy.
+- Review (Fable, fresh context): no blockers; taken: a test of the commit's own delete (pins the sync after it; fails with the sync moved above `contains`), the folder sync's failure fails the commit before the row; recorded: an outside reader makes a fresh commit fail busy.
+
+**Decided (design review, 2026-11-23)** (Fable): new option (e), replacing the open points: the commit makes the index durable before it places files (`Index::sync()`, `PRAGMA wal_checkpoint(FULL)`, a busy or failed result `CACHE_IO {reason: index}`, nothing staged), called right after the `contains` block and before staging; the open is unchanged. WAL recovery keeps a prefix of the transactions since its last sync, so at the sync the durable index has no row for the ref, and a power loss leaves either no row (adoption verifies the pair) or the row of the commit that placed these files. Covers gc, `live` and the commit's own "files went" deletes without touching them. Cost: one checkpoint per fresh commit; recommit, get/find and open pay nothing. (a) rejected: O(entries) meta reads at every open, inexact without `created_at`; (b) an fsync per get; (c) subsumed; (d) recommits only. Not healed: a row resurrected before this change or an index restored from a backup (regenerable, evictable). Test: a test fault `Faults::before_place` (after the sync, before the first rename) copies `index.db` alone aside; `a_lost_delete_cannot_stand_over_a_recommit`: commit A (X, [p1]), drop; reopen, gc(Some(0)); commit A (Y, [p2]) with the fault copying index.db; drop; restore the copy, remove -wal/-shm; open: adopted 1, dropped 0; get(A) has Y's digest/bytes; get(A, p1) None; projects empty; recommit X answers existed with Y's entry. Spec: Fable's wording (plugins §8.1, after #510). Follow-up: the media cache index uses the same pragma (crates/fin-node/src/media/cache/index.rs:106): check its gc/recommit order. Escalate: no.
