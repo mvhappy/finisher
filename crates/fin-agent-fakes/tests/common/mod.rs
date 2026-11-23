@@ -33,7 +33,9 @@ impl Dir {
             .as_nanos();
         let p = std::env::temp_dir().join(format!("fake-claude-{tag}-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&p).unwrap();
-        Dir(p)
+        // Resolved (#262): macOS's temp dir is a link (`/var` -> `/private/var`), and the fake, as
+        // the CLI, sees its working directory resolved, so expectations start from the real path.
+        Dir(std::fs::canonicalize(&p).unwrap())
     }
     pub fn path(&self, name: &str) -> PathBuf {
         self.0.join(name)
