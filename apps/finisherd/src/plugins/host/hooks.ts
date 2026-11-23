@@ -22,7 +22,8 @@
 // - **The run:** a `plugin.hook` v1 job (`jobs/kinds/plugin.hook.ts`) owned by the event's
 //   principal, `via` the plugin, its rights the principal ∩ the grants (`rights.ts`; an agent's
 //   branch reach its session's subtree; `systemInvoker` for system events), on the key's warm
-//   process; params `HookRun {handler, request}` (a payload over `PLUGIN_HOOK_PAYLOAD_BYTES` sent
+//   process; params `HookRun {handler, request}` (`PluginHookRequest`: the project by id, never its
+//   folder, #439; a payload over `PLUGIN_HOOK_PAYLOAD_BYTES` sent
 //   as `{payloadOmitted, bytes}`, so the job's start fits the envelope's 1 MiB line). Cancelled at
 //   the manifest's `timeoutS` counted from the submit (a `timeout` failure), or when the server
 //   stops. Its host calls pin no branch: `project.snapshot`/`project.view` are refused (the
@@ -38,7 +39,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type FinError, HOOK_CLASSES, HOOK_LIMITS, type HookEvent, type JobView } from "@finisher/contracts";
-import type { HookContribution, HookRequest, JobRights, Permission } from "@finisher/core-types";
+import type { HookContribution, JobRights, Permission, PluginHookRequest } from "@finisher/core-types";
 import { Effect } from "effect";
 import type { JobEngine } from "../../jobs/api.ts";
 import { HOOK_KIND } from "../../jobs/kinds/plugin.hook.ts";
@@ -123,7 +124,7 @@ export function jobFailure(e: { readonly code: string; readonly details?: unknow
 }
 
 /** `req` with a payload too large for one envelope line replaced, as a command hook's stdin does. */
-function sized(req: HookRequest): HookRequest {
+function sized(req: PluginHookRequest): PluginHookRequest {
   const bytes = Buffer.byteLength(JSON.stringify(req.payload ?? null));
   return bytes > PLUGIN_HOOK_PAYLOAD_BYTES ? { ...req, payload: { payloadOmitted: true, bytes } } : req;
 }
@@ -188,7 +189,7 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
     return reaches(rights.projects, at.projectId) ? undefined : "the event's project is out of the invoker's reach";
   };
 
-  const runJob = async (e: NonNullable<typeof engine>, h: ConfiguredHook, row: InstalledFull, timeoutS: number, req: HookRequest, at: HookAt, rights: JobRights, signal?: AbortSignal): Promise<HookRun> => {
+  const runJob = async (e: NonNullable<typeof engine>, h: ConfiguredHook, row: InstalledFull, timeoutS: number, req: PluginHookRequest, at: HookAt, rights: JobRights, signal?: AbortSignal): Promise<HookRun> => {
     let job: JobView;
     try {
       job = await Effect.runPromise(

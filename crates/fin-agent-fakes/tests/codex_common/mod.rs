@@ -46,7 +46,12 @@ impl Dir {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let p = std::env::temp_dir().join(format!("fake-codex-{tag}-{}-{n}", std::process::id()));
+        // And a counter: macOS's clock counts microseconds, so two tests starting together could
+        // get one dir, and the first to finish would remove the other's.
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let k = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let p =
+            std::env::temp_dir().join(format!("fake-codex-{tag}-{}-{n}-{k}", std::process::id()));
         for d in ["codex-home", "home", "work"] {
             std::fs::create_dir_all(p.join(d)).unwrap();
         }

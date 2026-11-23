@@ -1,6 +1,9 @@
 //! Hooks (sub-project 7 spec §9; 7F plan Decisions 1 and 2): the events, the request a hook
 //! reads and the reply it gives. One source for command hooks (stdin and stdout of a hook
-//! process) and plugin handlers (a `plugin.hook` v1 job's params and result).
+//! process) and plugin handlers (a `plugin.hook` v1 job's params and result). A command hook
+//! reads [`HookRequest`], whose project carries its folder; a plugin handler reads
+//! [`PluginHookRequest`], the same request without it (no absolute host path reaches a plugin:
+//! plugins spec D46, owner decision 2026-11-23, #439), mapped by its `From`.
 //!
 //! A reply is `allow`, `block {reason}` or `context {text}`: there is no `modify` (spec §9.1,
 //! §1.6: cut from v1), so a `modify` reply does not decode and counts as a failed hook. The
@@ -255,16 +258,27 @@ pub struct HookSession {
     pub root_branch: Option<String>,
 }
 
-/// The project an event belongs to.
+/// The project an event belongs to, as a command hook reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HookProject {
     pub id: String,
-    /// The project folder (read-only to the hook).
-    pub dir: String,
+    /// The project folder (read-only to the hook). The host always sends it to a command hook
+    /// (one whose project is not open on the server does not run); never to a plugin
+    /// ([`PluginHookProject`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
 }
 
-/// What a hook reads: one JSON line on stdin, then EOF (Decision 9).
+/// The project an event belongs to, as a plugin handler reads it: its id, never its folder
+/// (#439). An older host's `dir` is ignored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginHookProject {
+    pub id: String,
+}
+
+/// What a command hook reads: one JSON line on stdin, then EOF (Decision 9).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HookRequest {
@@ -301,10 +315,42 @@ impl HookRequest {
     }
 }
 
+/// What a plugin handler reads (a [`HookRun`]'s request): [`HookRequest`] whose project is a
+/// [`PluginHookProject`], without the folder (#439).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginHookRequest {
+    pub event: HookEvent,
+    /// [`HOOK_PROTOCOL_VERSION`].
+    pub v: u32,
+    /// As [`HookRequest::session`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<HookSession>,
+    /// As [`HookRequest::project`], without its folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<PluginHookProject>,
+    /// The event's payload (over the job envelope's limit: `{payloadOmitted: true, bytes}`).
+    pub payload: Value,
+}
+
+/// The one mapping from a command hook's request to a plugin's: `project.dir` dropped, nothing
+/// else changed.
+impl From<HookRequest> for PluginHookRequest {
+    fn from(r: HookRequest) -> Self {
+        PluginHookRequest {
+            event: r.event,
+            v: r.v,
+            session: r.session,
+            project: r.project.map(|p| PluginHookProject { id: p.id }),
+            payload: r.payload,
+        }
+    }
+}
+
 /// A `plugin.hook` v1 job's params: the manifest handler to call with the request.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HookRun {
     pub handler: String,
-    pub request: HookRequest,
+    pub request: PluginHookRequest,
 }
