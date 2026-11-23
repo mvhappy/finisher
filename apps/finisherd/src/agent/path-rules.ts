@@ -405,9 +405,10 @@ function rawOf(tool: string, input: unknown): { readonly raw: readonly unknown[]
   const base = field(input, read.field);
   const pattern = tool === "Glob" ? field(input, "pattern") : undefined;
   if (typeof pattern !== "string") return { raw: [base], targets: 1 };
-  // The pattern's literal part, under the search's root when relative (`globRoot`'s, roughly: a probe).
+  // The pattern's literal part, under the search's root when relative (`globRoot`'s, roughly: a
+  // probe); a blank root is the workspace, so the literal stays relative and is probed under it.
   const literal = pattern.trim().slice(0, pattern.trim().search(/[*?[\]{}]|$/));
-  const rooted = typeof base === "string" && !literal.startsWith("~") && !/^([\\/]|[A-Za-z]:)/.test(literal) ? `${base.trim()}/${literal}` : literal;
+  const rooted = typeof base === "string" && base.trim() !== "" && !literal.startsWith("~") && !/^([\\/]|[A-Za-z]:)/.test(literal) ? `${base.trim()}/${literal}` : literal;
   return { raw: [base, rooted], targets: 1 };
 }
 

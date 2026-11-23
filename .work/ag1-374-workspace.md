@@ -18,5 +18,5 @@ workspace captured at sandbox open (real path plus configured spelling), not a p
 - `provider-requests.ts` (another stream's file) gained one field and one forwarded spread.
 
 ## Last verification
-- `tsc` clean; agent-workspace-capture.test.ts 12/12 (3 new fail without the fixes);
+- `tsc` clean; agent-workspace-capture.test.ts 13/13 (4 new fail without the fixes);
   check-file-size, check-agent-spawn, check-commit-messages pass.

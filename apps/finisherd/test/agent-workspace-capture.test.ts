@@ -206,11 +206,11 @@ describe.skipIf(process.platform === "win32")("#374 review: the fallback and the
 });
 
 describe("#374 review: a captured workspace on a mount that stops answering", () => {
-  /** A file system whose workspace mount `/m` hangs off the loop, counting every synchronous call under it. */
-  function hungWorkspace() {
-    const base = virtualFs("linux", { "/m/ws/a.txt": "file", "/p/workspace": "dir", "/h": "dir" });
+  /** A file system whose mount at `mount` (default the workspace's, `/m`) hangs off the loop, counting every synchronous call under it. */
+  function hungWorkspace(mount = "/m") {
+    const base = virtualFs("linux", { "/m/ws/a.txt": "file", "/m/ws/remote/b.txt": "file", "/p/workspace": "dir", "/h": "dir" });
     const sync: string[] = [];
-    const under = (p: string) => p === "/m" || p.startsWith("/m/");
+    const under = (p: string) => p === mount || p.startsWith(`${mount}/`);
     const env: PathEnv = {
       ...base,
       realpath: (p) => (under(p) && sync.push(`realpath ${p}`), base.realpath(p)),
@@ -229,6 +229,18 @@ describe("#374 review: a captured workspace on a mount that stops answering", ()
     for (const [tool, input] of [["Grep", { pattern: "x" }], ["Glob", { pattern: "**/*" }], ["LS", {}], ["Grep", { pattern: "x", path: "" }]] as const) {
       // The probe never answers: the search does not normalise and meets the rule (fail closed).
       expect((await Effect.runPromise(perms.explain(session(), { tool, input, workspace: ws }))).decision, `${tool} ${JSON.stringify(input)}`).toBe("deny");
+    }
+    expect(sync).toEqual([]);
+  });
+
+  test("a Glob with a blank `path` probes its pattern root under the workspace: a nested mount there is never walked on the loop", async () => {
+    // The workspace answers; `remote/` inside it is another mount, which hangs.
+    const { env, sync } = hungWorkspace("/m/ws/remote");
+    const ws: SessionWorkspace = { real: "/m/ws", given: "/p/workspace/S1" };
+    const perms = providerPermissions({ rules: source([rule("f", "deny", "tool:Read(password*)")]), dirOf: () => "/p", home: "/h", platform: env });
+    for (const path of ["", "  "]) {
+      const why = await Effect.runPromise(perms.explain(session(), { tool: "Glob", input: { path, pattern: "remote/*.txt" }, workspace: ws }));
+      expect(why.decision, JSON.stringify(path)).toBe("deny");
     }
     expect(sync).toEqual([]);
   });
