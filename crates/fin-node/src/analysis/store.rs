@@ -312,12 +312,10 @@ impl Cache {
     /// another schema is the plugin's bug; the stale entry leaves by eviction or a purge. No
     /// schema (a built-in kind): its content was checked by its fin-core type at its commit.
     ///
-    /// The same BLAKE3 as the copy just checked passes without reading the cached file: a row's
-    /// digest describes the bytes written under it, since a cached file is only ever written
-    /// (and synced) before its row is inserted, nothing rewrites an indexed pair, and the
-    /// adoption verifies every unindexed pair before giving it a row. Otherwise the cached
-    /// file is read (at most `MAX_ARTIFACT_BYTES`) and checked; one that cannot be read is
-    /// `CACHE_IO` (the host's own file), nothing changed either.
+    /// The cached file itself is read (at most `MAX_ARTIFACT_BYTES`) and checked, never trusted
+    /// from its row's digest: after a power loss an index row may outlive a gc and describe
+    /// bytes a later commit wrote (WAL `synchronous=NORMAL`; review of #451). One that cannot
+    /// be read is `CACHE_IO` (the host's own file), nothing changed either.
     fn cached_refusal(
         &self,
         a: &CommitArgs,
@@ -330,9 +328,6 @@ impl Cache {
         let Some(entry) = self.index.get(id)? else {
             return Ok(None);
         };
-        if entry.content_blake3 == a.content_blake3 {
-            return Ok(None);
-        }
         let mut bytes = Vec::new();
         std::fs::File::open(self.file_of(&a.artifact))
             .and_then(|f| f.take(MAX_ARTIFACT_BYTES + 1).read_to_end(&mut bytes))

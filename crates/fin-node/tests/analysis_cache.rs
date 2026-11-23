@@ -1122,6 +1122,28 @@ fn a_recommit_never_answers_a_cached_copy_outside_the_schema_passed() {
     assert_eq!(fs::read(cache.file_of(&first.entry.artifact)).unwrap(), old);
 }
 
+/// A row whose digest equals the incoming copy's is not trusted for the schema: after a power
+/// loss an index row may outlive a gc and stand over bytes a later commit wrote (review of
+/// #451). Simulated by rewriting the cached file under its row.
+#[test]
+fn a_recommit_checks_the_cached_file_not_its_row() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    let old = br#"{"x":1}"#;
+    let mut a = pack_job(&fx, "j1", &faces(), &r, old);
+    a.schema = Some(x_of("integer"));
+    let first = cache.commit(&a).unwrap();
+    let file = cache.file_of(&first.entry.artifact);
+    fs::write(&file, br#"{"x":"face"}"#).unwrap();
+    let mut b = pack_job(&fx, "j2", &faces(), &r, old);
+    b.schema = Some(x_of("integer"));
+    let e = cache.commit(&b).unwrap_err();
+    assert_eq!(e.details["rule"], "artifactSchema");
+    assert_eq!(e.details["cached"], true);
+    assert_eq!(fs::read(&file).unwrap(), br#"{"x":"face"}"#);
+}
+
 #[test]
 fn a_bad_file_name_is_refused_briefly() {
     let fx = Fx::new();
