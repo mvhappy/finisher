@@ -5,6 +5,8 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { sandboxStatus } from "@finisher/fin-node";
+import { agentEnforced, sandboxEnv, unconfinedHost } from "./support/sandbox-env.ts";
 import { AgentServer, code, open, readCredential } from "./support/agent-server.ts";
 import { addAsset, commit, ok, tx } from "./support/ndjson-client.ts";
 import type { NdjsonClient } from "./support/ndjson-client.ts";
@@ -78,9 +80,19 @@ describe("agent review fixes (server)", () => {
   });
 
   test("server.status carries the unsandboxed agent tools warning", async () => {
+    unconfinedHost();
     await server.start();
     const local = await server.local();
     const status = ok<{ warnings: Array<{ code: string; details: Record<string, unknown> }> }>(await local.call("server.status", {}));
     expect(status.warnings).toContainEqual(expect.objectContaining({ code: "SANDBOX_DISABLED", details: expect.objectContaining({ profile: "agent" }) }));
+  });
+
+  test("with the agent row forced, server.status carries no agent warning (twin, #425)", async ({ skip }) => {
+    sandboxEnv({ ready: "agent" });
+    agentEnforced(sandboxStatus(), "server.status twin", skip);
+    await server.start();
+    const local = await server.local();
+    const status = ok<{ warnings: Array<{ code: string; details: Record<string, unknown> }> }>(await local.call("server.status", {}));
+    expect(status.warnings.filter((w) => w.details?.profile === "agent")).toEqual([]);
   });
 });

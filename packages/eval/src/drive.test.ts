@@ -2,7 +2,8 @@
 // harness and the local preset against the loopback fake model server, on tiny synthetic tasks
 // (`drive.fixtures.ts`). No test leaves loopback.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
-import { join, sep } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { basename, join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { readAttempts } from "./attempts.ts";
@@ -178,10 +179,25 @@ describe("a run on the fake harness and the local preset", () => {
     expect(json(join(keyDir(runDir, "fake:tiny-format:1"), "task.json"))).toEqual(FORMAT);
   }, 180_000);
 
-  it("the eval tag stays off the start payload until Task 6", () => {
-    // Task 6: flip EVAL_TAG_SUPPORTED and assert the session's `eval` tag and `trigger: eval` here.
-    expect(EVAL_TAG_SUPPORTED).toBe(false);
-  });
+  it("every eval session is tagged: trigger eval and {runId, taskId, variant} on the server's own record (Task 6)", async () => {
+    expect(EVAL_TAG_SUPPORTED).toBe(true);
+    const second: EvalTask = { ...FORMAT, id: "tiny-format-two" };
+    const { runDir, results } = await runOf([FORMAT, second], [fakeHarness()], { finBlake3: "0123456789abcdef" });
+    expect(results.map((r) => [r.key, r.variant, r.score.status])).toEqual([
+      ["fake:tiny-format:1", "fake:oracle+fin=0123456789ab", "ok"],
+      ["fake:tiny-format-two:1", "fake:oracle+fin=0123456789ab", "ok"],
+    ]);
+    const db = new DatabaseSync(join(runDir, "server", "control.db"), { readOnly: true });
+    try {
+      const rows = db.prepare("SELECT title, trigger, eval FROM sessions ORDER BY title").all() as Array<{ title: string; trigger: string; eval: string }>;
+      expect(rows.map((r) => [r.title, r.trigger, JSON.parse(r.eval)])).toEqual([
+        ["eval tiny-format", "eval", { runId: basename(runDir), taskId: "tiny-format", variant: "fake:oracle+fin=0123456789ab" }],
+        ["eval tiny-format-two", "eval", { runId: basename(runDir), taskId: "tiny-format-two", variant: "fake:oracle+fin=0123456789ab" }],
+      ]);
+    } finally {
+      db.close();
+    }
+  }, 180_000);
 });
 
 describe("the run folder and the server", () => {

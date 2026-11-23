@@ -73,13 +73,21 @@ fn look_renders_times_and_reports_what_it_skipped() {
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
     }
-    // Information, not a failure: exit 0 with the H.264 clip left out of every frame.
+    // Information, not a failure: exit 0 with the H.264 clip left out of every frame: no
+    // decoder here (Linux), or the OS decoder's refusal of the stub (Windows, #493).
     let skipped = doc["skipped"].as_array().unwrap();
     assert_eq!(skipped.len(), 3, "{doc}");
+    // (A Windows N edition without the Media Feature Pack has no H.264 decoder either.)
+    let n_edition = skipped
+        .iter()
+        .all(|s| s["details"]["guidance"] == "mediaFeaturePack");
+    let why = if cfg!(windows) && !n_edition {
+        "MEDIA_CORRUPT"
+    } else {
+        "CODEC_UNAVAILABLE"
+    };
     assert!(
-        skipped
-            .iter()
-            .all(|s| s["code"] == "CODEC_UNAVAILABLE" && s["item"] == c1),
+        skipped.iter().all(|s| s["code"] == why && s["item"] == c1),
         "{doc}"
     );
     assert!(doc["adapter"]["software"].is_boolean());
@@ -192,13 +200,19 @@ fn media_probe_reports_the_decoder_and_commits_nothing() {
             "{doc}"
         );
         assert!(doc["firstFrame"]["width"].is_number(), "{doc}");
-    } else if cfg!(target_os = "macos") {
-        // VideoToolbox reads the stub's one-sample H.264 (6B-1 Task 8) and refuses its record.
+    } else if cfg!(windows) && doc["failure"]["details"]["guidance"] == "mediaFeaturePack" {
+        // An N edition without the Media Feature Pack: no H.264 decoder at all.
+        assert_eq!(doc["failure"]["code"], "CODEC_UNAVAILABLE", "{doc}");
+    } else if cfg!(any(target_os = "macos", windows)) {
+        // The OS decoder reads the stub's one-sample H.264 and refuses it: VideoToolbox its
+        // record (6B-1 Task 8), Media Foundation its sample of zero-length NALs (#493).
         assert_eq!(doc["failure"]["code"], "MEDIA_CORRUPT", "{doc}");
-        assert_eq!(
-            doc["failure"]["details"]["backend"], "videotoolbox",
-            "{doc}"
-        );
+        let backend = if cfg!(windows) {
+            "mf-ms"
+        } else {
+            "videotoolbox"
+        };
+        assert_eq!(doc["failure"]["details"]["backend"], backend, "{doc}");
     } else {
         // No H.264 decoder here (Linux: the codec plugin only, 6B-2 OD1): an answer, not an error.
         assert_eq!(doc["failure"]["code"], "CODEC_UNAVAILABLE", "{doc}");
@@ -430,7 +444,7 @@ fn media_proxy_waits_past_the_call_timeout() {
     let code = r.json["error"]["code"].as_str().unwrap_or("");
     assert_ne!(code, "SERVER_TIMEOUT", "{}", r.stdout);
     // The server's own answer: a proxy, none to plan (Linux), or the stub refused by the OS
-    // decoder that reads it (VideoToolbox: `MEDIA_CORRUPT`, 6B-1 Task 8).
+    // decoder that reads it (VideoToolbox and Media Foundation: `MEDIA_CORRUPT`, 6B-1 Task 8, #493).
     assert!(
         r.code == 0 || code == "CODEC_UNAVAILABLE" || code == "MEDIA_CORRUPT",
         "{}",

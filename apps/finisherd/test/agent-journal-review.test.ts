@@ -307,3 +307,24 @@ describe("saved prompts", () => {
     }
   });
 });
+
+describe("eval sessions (plan 7H Task 6)", () => {
+  test("journal_trigger_eval: the journaled agent.session carries trigger eval and none of the tag", async () => {
+    const s = stores(TRAINING);
+    const tag = { runId: "2026-11-23-a1", taskId: "title-card", variant: "fake:oracle" };
+    const ss = session({ trigger: "eval", eval: tag });
+    const j = newJournal(s, s.traces, { ...EMPTY_STORE, get: () => ss });
+    j.session(ss.id, ss, "started", null);
+    j.session(ss.id, ss, "ended", null);
+    await flush(s);
+    for (const sub of ["events", "agent-traces"] as const) {
+      const es = of(agentEntries(dir, sub), "agent.session");
+      expect(es.map((e) => [e.payload.phase, e.payload.trigger]), sub).toEqual([["started", "eval"], ["ended", "eval"]]);
+      // Not content: the entries name the trigger, never the run, the task or the variant.
+      for (const e of es) {
+        expect(hasContent(e), sub).toBe(false);
+        for (const v of Object.values(tag)) expect(JSON.stringify(e), sub).not.toContain(v);
+      }
+    }
+  });
+});

@@ -36,12 +36,21 @@
 //   never the probe's sampled fingerprint), so concurrent probes of the same bytes share one check
 //   and two files that only share a fingerprint do not. The worker refuses an input whose BLAKE3 is
 //   not `params.blake3` (`JOB_INPUT_INVALID`). v2: v1's params had no `blake3`.
-import { open } from "node:fs/promises";
+// - Faces (#275): `params.faces` (optional, so v2 still) names the pinned faces the text is
+//   converted with; each font file is granted as `in/fonts/<sha256>` and `prepare` copies it from
+//   the file the checks hold for it (`SvgChecks.font`: the font cache's, or a font asset's; a
+//   regular file, opened without blocking, at most `MAX_FONT_FILE_BYTES`); the worker refuses
+//   bytes not of that SHA-256. A faced check's identity adds its faces, so it never joins a
+//   faceless one of the same bytes (whose identity is unchanged).
+import { constants } from "node:fs";
+import { type FileHandle, open } from "node:fs/promises";
 import type { SvgCheckParams, SvgCheckResult } from "@finisher/core-types";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
 import type { KindSpec, MemoryRule } from "../kinds.ts";
 import { mediaJournal } from "./media.journal.ts";
+import { MAX_FONT_FILE_BYTES } from "../../media/font-stage.ts";
+import { facesKey } from "../../media/svg-faces.ts";
 
 export const MEDIA_SVG_CHECK = "media.svgCheck";
 /** The kind's version: part of a verdict's key (`media/svg-check.ts`). 2: params carry `blake3` (6D Decision 29). */
@@ -59,6 +68,8 @@ export const SVG_CHECK_MAX_BYTES = 256 * 1024 * 1024;
 export interface SvgCheckKindDeps {
   /** The staged bytes of a check of the bytes whose BLAKE3 is `blake3` (`SvgChecks.staged`). */
   readonly staged: (blake3: string) => string | undefined;
+  /** The file of a queued check's font whose SHA-256 is `sha256` (`SvgChecks.font`); absent: none (a faced check fails `JOB_INPUT_INVALID`). */
+  readonly font?: (sha256: string) => string | undefined;
   /** Tests shorten the limits. */
   readonly timeoutS?: number;
   readonly memory?: MemoryRule;
@@ -77,9 +88,9 @@ export function mediaSvgCheckKind(deps: SvgCheckKindDeps): KindSpec<SvgCheckPara
     qos: "normal",
     timeoutS: deps.timeoutS ?? SVG_CHECK_TIMEOUT_S,
     maxAttempts: 1,
-    files: [{ name: "in/svg.svg", mode: "read" }],
+    files: (p) => [{ name: "in/svg.svg", mode: "read" as const }, ...[...new Set((p.faces ?? []).map((f) => f.sha256))].sort().map((sha) => ({ name: `in/fonts/${sha}`, mode: "read" as const }))],
     memory: deps.memory ?? SVG_CHECK_MEMORY,
-    dedupe: (p) => JSON.stringify([MEDIA_SVG_CHECK, p.blake3]),
+    dedupe: (p) => JSON.stringify(p.faces === undefined || p.faces.length === 0 ? [MEDIA_SVG_CHECK, p.blake3] : [MEDIA_SVG_CHECK, p.blake3, facesKey(p.faces)]),
     journal: mediaJournal,
     prepare: (ctx) =>
       Effect.tryPromise({
@@ -88,27 +99,41 @@ export function mediaSvgCheckKind(deps: SvgCheckKindDeps): KindSpec<SvgCheckPara
           if (from === undefined) {
             throw finError("JOB_INPUT_INVALID", "the SVG to check is no longer staged", { file: "in/svg.svg" }, "probe the SVG again");
           }
-          const src = await open(from, "r");
-          try {
-            const size = (await src.stat()).size;
-            if (size > SVG_CHECK_MAX_BYTES) throw finError("JOB_INPUT_INVALID", "the staged SVG is too large", { file: "in/svg.svg", size });
-            const dst = await ctx.open("in/svg.svg", "w");
-            try {
-              const buf = Buffer.alloc(Math.min(size, 1 << 20) || 1);
-              for (let at = 0; at < size; ) {
-                const { bytesRead } = await src.read(buf, 0, Math.min(buf.length, size - at), at);
-                if (bytesRead === 0) break;
-                await dst.write(buf, 0, bytesRead);
-                at += bytesRead;
-              }
-            } finally {
-              await dst.close();
-            }
-          } finally {
-            await src.close();
+          await copyInto(await open(from, "r"), "in/svg.svg", SVG_CHECK_MAX_BYTES, (name) => ctx.open(name, "w"));
+          for (const sha of new Set((ctx.job.params.faces ?? []).map((f) => f.sha256))) {
+            const name = `in/fonts/${sha}`;
+            const font = deps.font?.(sha);
+            if (font === undefined) throw finError("JOB_INPUT_INVALID", "a font file the check names is not held for it", { file: name }, "look again");
+            // Not waiting on a FIFO; the handle's own stat says it is a regular file.
+            const src = await open(font, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+            await copyInto(src, name, MAX_FONT_FILE_BYTES, (n) => ctx.open(n, "w"));
           }
         },
         catch: toFinError,
       }),
   };
+}
+
+/** Copies the regular file `src` (closed after) of at most `max` bytes into the job file `name`. */
+async function copyInto(src: FileHandle, name: string, max: number, create: (name: string) => Promise<FileHandle>): Promise<void> {
+  try {
+    const st = await src.stat();
+    if (!st.isFile()) throw finError("JOB_INPUT_INVALID", "an input to check is not a regular file", { file: name });
+    const size = st.size;
+    if (size > max) throw finError("JOB_INPUT_INVALID", "an input to check is too large", { file: name, size });
+    const dst = await create(name);
+    try {
+      const buf = Buffer.alloc(Math.min(size, 1 << 20) || 1);
+      for (let at = 0; at < size; ) {
+        const { bytesRead } = await src.read(buf, 0, Math.min(buf.length, size - at), at);
+        if (bytesRead === 0) break;
+        await dst.write(buf, 0, bytesRead);
+        at += bytesRead;
+      }
+    } finally {
+      await dst.close();
+    }
+  } finally {
+    await src.close();
+  }
 }
