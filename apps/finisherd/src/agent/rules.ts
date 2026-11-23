@@ -239,7 +239,11 @@ export class RuleSet {
     return undefined;
   }
 
-  /** Whether a remembered allow of exactly `command` lifts `ask` (`evaluate`'s rule): never a deny or a managed ask. */
+  /**
+   * Whether a remembered allow of exactly `command` lifts `ask` (`evaluate`'s rule): never a deny or a managed ask.
+   * Only the remembered rule's spelling is resolved, not `command`'s: pass a current name or a non-registry target
+   * (its one caller, `path-rules.ts`, passes `tool:` names).
+   */
   lifts(ask: Rule, command: string, session: Session | undefined): boolean {
     return ask.effect === "ask" && this.#lifted(ask, this.#covered([command], session));
   }
