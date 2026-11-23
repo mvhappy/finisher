@@ -1,7 +1,8 @@
 // Codex's `apply_patch` meets the CLI-home guard (#479, plan 7E Task 11; spec §7.4): every path
-// of a `fileChange` item, each change's `path` and each `move_path`, is judged as a write, so an
-// approved (or guardian-approved) patch never writes the Codex home (`~/.codex/rules`), confined
-// or not, in every mode and whatever an allow rule says.
+// of a `fileChange` item, each change's `path` and each `move_path`, is judged as a write, so a
+// patch request Finisher is asked about never writes the Codex home (`~/.codex/rules`), confined
+// or not, in every mode and whatever an allow rule says. (A patch Codex's own guardian approves
+// never reaches Finisher: spec 7 §8.6.4 trade-off 11, accepted.)
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -63,8 +64,19 @@ describe("apply_patch and the Codex home (#479)", () => {
       ]) {
         expect(v(input), `${unconfined} ${JSON.stringify(input)}`).not.toBe(false);
       }
-      // No changes, or a path that is not a string: denied, never passed.
-      for (const input of [{}, patch(), patch({ kind: { type: "add" } }), patch(update("a.txt", 7 as unknown as string))]) {
+      // No changes, a path that is not a string, or one Codex writes under another name than
+      // `spell` would judge (review #479 B1: Codex trims nothing and expands no `~`): denied.
+      for (const input of [
+        {},
+        patch(),
+        patch({ kind: { type: "add" } }),
+        patch(update("a.txt", 7 as unknown as string)),
+        patch(update("a.txt\uFEFF")),
+        patch(update(" a.txt")),
+        patch(update("a.txt", "b.txt ")),
+        patch(update("~/x")),
+        patch(update("a.txt", "~")),
+      ]) {
         expect(v(input), `${unconfined} ${JSON.stringify(input)}`).toBe("unresolvable");
       }
     }
@@ -82,6 +94,8 @@ describe("apply_patch and the Codex home (#479)", () => {
         expect(await decide(patch(update(join(codex, "rules", "default.rules")))), `${mode} ${unconfined}`).toMatchObject({ decision: "deny", reason: "cliHome", layer: "managed" });
         expect(await decide(patch(update(join(ws, "a.txt"), join(codex, "rules", "default.rules")))), `${mode} ${unconfined}`).toMatchObject({ decision: "deny", reason: "cliHome" });
         expect((await decide(patch(update(join(ws, "a.txt"))))).reason, `${mode} ${unconfined}`).not.toBe("cliHome");
+        // A trailing U+FEFF names another file than the one `trim()` would judge (review #479 B1).
+        expect(await decide(patch(update(`${join(ws, "a.txt")}\uFEFF`))), `${mode} ${unconfined}`).toMatchObject({ decision: "deny" });
       }
     }
   });
