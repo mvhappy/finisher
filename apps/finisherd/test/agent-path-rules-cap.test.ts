@@ -2,14 +2,17 @@
 // `MAX_TARGETS` targets, or an oversized one, is still spelled and matched path by path, so it
 // meets only the rules its paths meet, but nothing about it is lifted; past `TARGETS_HARD_MAX`
 // it fails closed. A rule whose folder never answered holds for every request (#289 review).
-// Virtual I/O throughout: the probes' 100 ms wait never decides a policy assertion here.
+// Virtual I/O and a controlled probe clock throughout: the request probes' 100 ms wait never
+// passes during a test, so it never decides a policy assertion here.
 import type { Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { PathEnv } from "../src/agent/cli-paths.ts";
-import { MAX_TARGETS, TARGETS_HARD_MAX } from "../src/agent/path-rules.ts";
+import { useProbeClock } from "../src/agent/path-probe.ts";
+import { MAX_TARGETS, RESOLVE_TTL_MS, TARGETS_HARD_MAX } from "../src/agent/path-rules.ts";
 import { providerPermissions, type ProviderRequest, TOOL_TEXT_MAX } from "../src/agent/permissions.ts";
 import type { RuleSource } from "../src/agent/rules.ts";
+import { flush, manualProbeClock } from "./support/probe-clock.ts";
 import { virtualFs } from "./support/virtual-fs.ts";
 
 const PROJ = "/v/proj";
@@ -23,6 +26,34 @@ function fs(hung = false): PathEnv {
   if (!hung) return base;
   return { ...base, realpathAsync: async (p) => (p === "/v/alias" || p.startsWith("/v/alias/") ? new Promise<string>(() => {}) : base.realpath(p)) };
 }
+
+/** The link's lookups wait until `release()`; `hang()` makes the next ones wait again. */
+function fsCtl() {
+  const base = fs();
+  let hung = true;
+  const waiting: (() => void)[] = [];
+  const env: PathEnv = {
+    ...base,
+    realpathAsync: async (p) => (hung && (p === "/v/alias" || p.startsWith("/v/alias/")) ? new Promise<string>((done) => waiting.push(() => done(base.realpath(p)))) : base.realpath(p)),
+  };
+  return {
+    env,
+    release: () => {
+      hung = false;
+      for (const go of waiting.splice(0)) go();
+    },
+    hang: () => {
+      hung = true;
+    },
+  };
+}
+
+// The request probes' clock stands still: their wait never passes (their virtual I/O always answers).
+let restoreClock: () => void;
+beforeEach(() => {
+  restoreClock = useProbeClock(manualProbeClock().clock);
+});
+afterEach(() => restoreClock());
 
 const session = { id: "S1", projectId: "P1", mode: "draft", role: "editor", harness: "codex" } as unknown as Session;
 const rule = (id: string, effect: Rule["effect"], command: string): Rule => ({ id, effect, command, layer: "user", source: "test", createdAt: 0 });
@@ -100,6 +131,18 @@ describe("an oversized input's path rules are matched by its paths, under either
     });
   }
 
+  test("an oversized Grep keeps the text fallback for its own rules, which may match the query", async () => {
+    // The query passes TOOL_TEXT_MAX; the search is rooted at the workspace.
+    const grep = (query: string): ProviderRequest => ({ tool: "Grep", input: { pattern: query } });
+    const big = grep(`release notes/archive ${"x".repeat(TOOL_TEXT_MAX)}`);
+    const archive = () => rule("archive", "deny", "tool:Grep(release notes/archive*)");
+    // Under 1 MiB it matches the query's text; over it, the tool-name fallback denies it.
+    expect(await explain(source([archive()]), grep("release notes/archive 2026"))).toMatchObject({ decision: "deny", rule: "archive" });
+    expect(await explain(source([archive()]), big)).toMatchObject({ decision: "deny", reason: "rule", rule: "archive" });
+    // An unrelated read-family path rule is matched by the search's root: the size ask stands.
+    expect(await explain(source([rule("else", "deny", "tool:Read(/v/elsewhere/*)")]), big)).toMatchObject({ decision: "ask", reason: "size", rule: "tool.oversized" });
+  });
+
   test("a bare rule naming the tool still decides an oversized input by its name", async () => {
     expect(await explain(source([rule("bare", "deny", "tool:apply_patch")]), big())).toMatchObject({ decision: "deny", rule: "bare" });
   });
@@ -127,5 +170,32 @@ describe("a rule whose folder never answered holds for every request (#289 revie
     expect(await explain(source([alias("ask")], remembered), req, fs(true))).toMatchObject({ decision: "ask", reason: "rule", rule: "alias", command: "tool:Write(/v/dir/x.txt)", remember: false });
     // Answered, the remembered allow lifts it.
     expect(await explain(source([alias("ask")], remembered), req, fs())).toMatchObject({ decision: "allow" });
+  });
+
+  test("recovery on the same file system: the answer clears the blanket hold; a timed-out refresh keeps the previous answer", async () => {
+    const { env, release, hang } = fsCtl();
+    const rules = () => source([alias("deny")]);
+    const outside = patch([...files(16), "/v/dir/x.txt"]);
+    // Never answered: every request meets the rule.
+    expect(await explain(rules(), patch(files(17)), env)).toMatchObject({ decision: "deny", rule: "alias" });
+    // The original lookup answers: the next request is matched by the folder's real path.
+    release();
+    await flush();
+    expect(await explain(rules(), patch(files(17)), env)).toMatchObject({ decision: "allow" });
+    expect(await explain(rules(), outside, env)).toMatchObject({ decision: "deny", rule: "alias" });
+    // Past its TTL the refresh hangs: the previous answer stands meanwhile, and after the new one.
+    hang();
+    const real = Date.now.bind(Date);
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => real() + RESOLVE_TTL_MS);
+    try {
+      expect(await explain(rules(), patch(files(17)), env)).toMatchObject({ decision: "allow" });
+      expect(await explain(rules(), outside, env)).toMatchObject({ decision: "deny", rule: "alias" });
+      release();
+      await flush();
+      expect(await explain(rules(), patch(files(17)), env)).toMatchObject({ decision: "allow" });
+      expect(await explain(rules(), outside, env)).toMatchObject({ decision: "deny", rule: "alias" });
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

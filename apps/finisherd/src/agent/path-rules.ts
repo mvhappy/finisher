@@ -146,15 +146,25 @@ function split(command: string): { readonly tool: string; readonly path: string 
   return open < 0 ? undefined : { tool: command.slice(0, open), path: command.slice(open + 1, -1) };
 }
 
-/**
- * Whether `command` is a path rule of `tool`'s family (module docs, "Families"), decided by
- * `pathRuleHit`: an oversized input is matched by its paths under it too (`permissions.ts` `naming`).
- */
+/** Whether `command` is a path rule of `tool`'s family (module docs, "Families"), decided by `pathRuleHit`. */
 export function isPathRule(command: string, tool: string, writes: ReadonlySet<string>): boolean {
   const family = familyOf(tool, writes);
   const parts = split(command);
   if (family === undefined || parts === undefined) return false;
   return parts.tool.includes("*") ? family.some((t) => globMatch(parts.tool, `tool:${t}`)) : family.includes(parts.tool.slice("tool:".length));
+}
+
+/** The file tools whose rules also match a text that is no path (Grep's query, Glob's pattern; spec §7.4). */
+const TEXT_MATCHED: ReadonlySet<string> = new Set(["Grep", "Glob"]);
+
+/**
+ * Whether every text a rule of `tool` can match is a path (the write family, `apply_patch`, Read,
+ * LS, `workspace_read|list`): an oversized input of it is decided by its path rules through
+ * `pathRuleHit`, not by their tool name (`permissions.ts` `naming`, #289). A Grep or Glob rule
+ * may match the query, so it stays in that fallback.
+ */
+export function pathOnly(tool: string, writes: ReadonlySet<string>): boolean {
+  return familyOf(tool, writes) !== undefined && !TEXT_MATCHED.has(tool);
 }
 
 /** The family of `tool`, or undefined when it is no file tool. */
