@@ -972,7 +972,7 @@ Also reserved: `ui.action` (9) and `review.verdict` (10).
 - (c) The standalone signed Node bundle with the `runAsNode` fuse off.
 - (d) WebGPU coverage on a real Linux desktop (AMD, X11).
 
-**Client contract gates before sub-project 9** (owner decision 2026-11-19, D49): 6F lands first, then a headless run of the real client path (connect, open, subscribe, edit, preview frame) and a skew test with a client one schema version behind the server. Both are gates. Design: the harness for both, in the plan that precedes sub-project 9.
+**Client contract gates before sub-project 9** (owner decision 2026-11-19, D49): 6F lands first, then a headless run of the real client path (connect, open, subscribe, edit, preview frame) and a skew test with a client one schema version behind the server. Both are gates. Design: the harness for both, in the plan that precedes sub-project 9. Design (2026-11-23, #317): the N−1 client is a build of a pinned commit (`third_party/skew-client.json`); a gate fails a model bump that does not move the pin.
 
 **U2 stage 1** (Batch U part 2, sub-project 4 §4.9.6) carries D40's asset identity and location and the persisted-format parts of D47 (the mask list, generator items) where they fit its bump (v9; model v8 lands first as planned). D55's traits land in U2 stages 2–3; D54 is built by 7G.
 

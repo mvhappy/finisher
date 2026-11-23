@@ -15,6 +15,8 @@ export const steps = [
   ["node", ["scripts/check-eval-floats.mjs"]],
   // An A0 hash never moves without an AUDIO_VERSION bump (6C Task 11), over the whole history.
   ["node", ["scripts/check-a0-history.mjs"]],
+  // The N-1 client pin moves with every model schema step (arch D49, #317): build-skew-client.mjs builds it.
+  ["node", ["scripts/check-skew-pin.mjs"]],
   // Conventional Commits subjects and no `wip` commit in the commits not yet landed (audit XCUT-12, D7).
   ["node", ["scripts/check-commit-messages.mjs"]],
   ["node", ["scripts/check-wasm-deps.mjs"]],
