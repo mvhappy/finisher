@@ -233,14 +233,10 @@ export function makePluginHost(d: PluginHostDeps) {
       for (const key of [...keys]) {
         if (!ofKey(key) || still.has(key)) continue;
         keys.delete(key);
-        // Windows may hold it a moment longer (a closing handle): retried without blocking.
-        const dir = keyTmpDir(d.serverData, key);
-        let gone = removeKeyTmp(dir);
-        for (let i = 1; !gone && i <= 5; i++) {
-          yield* Effect.sleep(100 * i);
-          gone = removeKeyTmp(dir);
-        }
-        if (!gone) serverLog("warning", "a retired plugin key's temporary directory is still in use; it is removed before the key runs again");
+        // One attempt, in the same step as the liveness check above (no sleep a re-enable could
+        // come through): Windows may still hold it (a closing handle), and then it is a leftover
+        // that `keyTmpReady` removes before the key runs again (#497).
+        if (!removeKeyTmp(keyTmpDir(d.serverData, key))) serverLog("warning", "a retired plugin key's temporary directory is still in use; it is removed before the key runs again");
       }
     });
 
