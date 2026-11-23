@@ -124,8 +124,8 @@ describe.runIf(process.platform !== "win32")("the Unix socket's peer", () => {
   }
 
   test("a peer in another PID namespace is marked, not dropped", async () => {
-    // #252: SO_PEERCRED reports pid 0 for a peer outside finisherd's PID namespace (another
-    // container); fin-node refuses it as "no peer process". Either way the connection says so.
+    // #252: SO_PEERCRED reports pid 0 for a Linux peer whose pid is invisible from finisherd's
+    // PID namespace; fin-node refuses it as "no peer process". Either way the connection says so.
     expect(await peerVia(() => 0)).toEqual({ otherNamespace: true });
     const zero = () => {
       throw new Error("the socket's peer cannot be read: the socket has no peer process");

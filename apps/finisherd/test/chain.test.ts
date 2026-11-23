@@ -831,8 +831,8 @@ describe("agent processes", () => {
   });
 
   test("a peer in another PID namespace has its own reason and fix", async () => {
-    // #252: SO_PEERCRED reports pid 0 for a peer outside finisherd's PID namespace (another
-    // container, `transport.ts`): refused, named apart from a local connection with no peer,
+    // #252: SO_PEERCRED reports pid 0 for a Linux peer whose pid is invisible from finisherd's
+    // PID namespace (`transport.ts`): refused, named apart from a local connection with no peer,
     // and its fix does not send the person back to the app they are already using.
     const h = rig(CONSOLE, undefined, "socket");
     Object.assign(h.connections.get(1)!, { peer: { otherNamespace: true }, peerStart: null });
@@ -840,15 +840,15 @@ describe("agent processes", () => {
     expect(code(exit)).toBe("HUMAN_ONLY");
     expect(details(exit)).toMatchObject({ reason: "agentProcess", cause: "otherNamespace" });
     expect(details(exit).session).toBeUndefined();
-    expect(error(exit).message).toMatch(/another container or PID namespace/);
+    expect(error(exit).message).toMatch(/pid is invisible from the server's PID namespace/);
     expect(error(exit).fix).toBe(
-      "This connection comes from a process in another container or PID namespace, so Finisher cannot tell whether an agent started it; connect from the host's own Finisher app or console.",
+      "This connection comes from a process whose pid the Finisher server cannot see (another PID namespace, such as a container), so Finisher cannot tell whether an agent started it; connect from a Finisher app or console in the server's own namespace.",
     );
     expect(h.seen).toEqual([]);
     expect(h.walks()).toBe(0);
     const ticket = ticketRefused(CONSOLE, () => ({ unverified: "otherNamespace" }));
     expect(ticket?.details).toMatchObject({ tag: "auth.ticket", cause: "otherNamespace" });
-    expect(ticket?.fix).toMatch(/^This connection comes from a process in another container or PID namespace/);
+    expect(ticket?.fix).toMatch(/^This connection comes from a process whose pid the Finisher server cannot see/);
     // Every other origin keeps the agent-process fix.
     const noPeer = rig(CONSOLE, undefined, "socket");
     const other = await noPeer.call("agent.approval.answer", answer(noPeer));

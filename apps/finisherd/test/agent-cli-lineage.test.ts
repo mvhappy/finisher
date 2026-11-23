@@ -103,7 +103,7 @@ describe("agentProcessOf", () => {
     expect(t.walked()).toBeLessThanOrEqual(MAX_WALK);
     expect(agentProcessOf(1000 + MAX_WALK + 4, t.deps)).toBeUndefined();
     // A loop in a corrupt table ends too, the same way.
-    const loop = table({ ...TREE, 10: { ppid: 11, start: 5n }, 11: { ppid: 10, start: 5n } }, [CLI]);
+    const loop = table({ 10: { ppid: 11, start: 5n }, 11: { ppid: 10, start: 5n } }, [CLI]);
     expect(agentMatchOf(10, loop.deps)).toEqual({ unverified: "walkTooDeep" });
     // With no session recorded, nothing is walked and nothing is refused.
     const none = table(deep, []);
@@ -139,18 +139,14 @@ describe("agentProcessOf", () => {
     expect(agentMatchOf(10, table(loop, [CLI], { own: "pid:[1]", children: { 200: "pid:[43]" } }).deps)).toEqual({ unverified: "walkTooDeep" });
   });
 
-  test("records whose process died refuse nothing", () => {
-    // #252: `liveRecords` lists a record until the sweep removes it; a record whose process
-    // ended (gone, or its pid another process now) does not make an unverified peer refused.
+  test("a record whose process died still refuses an unverifiable peer", () => {
+    // Review of #252: a descendant can outlive its CLI, so a record left on disk keeps a peer
+    // the walk cannot clear refused until the sweep removes it (fail closed).
     const dead = [{ session: "S9", pid: 900, start: "t:90" }];
-    expect(agentMatchOf(999, table(TREE, dead).deps)).toBeUndefined();
-    expect(agentMatchOf(500, table(TREE, [{ ...CLI, start: "t:19" }]).deps, null)).toBeUndefined();
-    const deep: Record<number, Proc> = { ...TREE };
-    for (let i = 0; i < MAX_WALK + 5; i++) deep[1000 + i] = { ppid: i === 0 ? 1 : 1000 + i - 1, start: 100n + BigInt(i) };
-    expect(agentMatchOf(1000 + MAX_WALK + 4, table(deep, dead).deps)).toBeUndefined();
-    // One live record among dead ones is enough to refuse.
-    expect(agentMatchOf(999, table(TREE, [...dead, CLI]).deps)).toEqual({ unverified: "peerGone" });
-    expect(agentMatchOf(1000 + MAX_WALK + 4, table(deep, [...dead, CLI]).deps)).toEqual({ unverified: "walkTooDeep" });
+    expect(agentMatchOf(999, table(TREE, dead).deps)).toEqual({ unverified: "peerGone" });
+    expect(agentMatchOf(500, table(TREE, [{ ...CLI, start: "t:19" }]).deps, null)).toEqual({ unverified: "peerGone" });
+    // A peer the walk clears is still cleared.
+    expect(agentMatchOf(500, table(TREE, dead).deps, 50n)).toBeUndefined();
   });
 
   test("reparented_parent_is_followed", () => {

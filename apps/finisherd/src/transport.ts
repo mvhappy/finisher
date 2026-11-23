@@ -3,8 +3,9 @@
 //
 // Residual (AM-Q6, #252): a local peer is named by its pid and the start read at accept, so a
 // pid reused between the client's `connect` and that read (on Windows the pipe's pending queue
-// widens the gap) is taken for the new process; closing it needs a pidfd (`SO_PEERPIDFD`, Linux
-// 6.5+) or an audit token (`LOCAL_PEERTOKEN`, macOS) through fin-node, not built.
+// widens the gap) is taken for the new process. On Linux 6.5+ a pidfd (`SO_PEERPIDFD`, through
+// fin-node, not built) would close it; on macOS it stays open (`LOCAL_PEERTOKEN` looks up the
+// socket's stored pid at query time, so a recycled pid yields the new process's token).
 import { chmodSync, existsSync, realpathSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { basename, dirname, join } from "node:path";
@@ -87,13 +88,17 @@ function resolvedSocketPath(path: string): string {
   }
 }
 
-/** fin-node's `unixPeerPid` error for a peer whose pid the kernel reports as 0 (`peer.rs` `positive`). */
+/**
+ * fin-node's `unixPeerPid` error for a peer whose pid the kernel reports as 0 (`peer.rs`
+ * `positive`). Matched by its text: prefer a structured native result when the fin-node binding
+ * next changes.
+ */
 const NO_PEER_PROCESS = /no peer process/;
 
 /**
  * The pid of the process that connected `conn` (SO_PEERCRED, LOCAL_PEERPID); none when it cannot
- * be read. `"otherNamespace"`: the kernel reported pid 0, which SO_PEERCRED does for a peer
- * outside `finisherd`'s PID namespace (another container), #252.
+ * be read. `"otherNamespace"`: the kernel reported pid 0, which SO_PEERCRED does for a Linux
+ * peer whose pid is invisible from `finisherd`'s PID namespace, #252.
  */
 function peerPidOf(conn: unknown, read: (fd: number) => number): number | "otherNamespace" | undefined {
   const fd = (conn as { _handle?: { fd?: unknown } } | undefined)?._handle?.fd;

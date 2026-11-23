@@ -86,8 +86,8 @@ export interface Peer {
   /** When the peer process started, read at accept (fin-node's `processStartTime`; AM-Q6). */
   readonly start?: string;
   /**
-   * The kernel reported pid 0 for a Unix socket's peer: it runs outside `finisherd`'s PID
-   * namespace (another container), so it has no pid here (`transport.ts`, #252).
+   * The kernel reported pid 0 for a Unix socket's peer: a Linux peer whose pid is invisible from
+   * `finisherd`'s PID namespace, so it has no pid here (`transport.ts`, #252).
    */
   readonly otherNamespace?: true;
 }
