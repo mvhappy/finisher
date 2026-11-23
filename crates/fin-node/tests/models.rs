@@ -402,6 +402,13 @@ fn replacement_by_rename_detected() {
         .unwrap()
         .set_modified(mtime)
         .unwrap();
+    // Windows renames over no read-only file: the replacer clears the bit first (#499).
+    #[cfg(windows)]
+    {
+        let mut perms = fs::metadata(&file).unwrap().permissions();
+        perms.set_readonly(false);
+        fs::set_permissions(&file, perms).unwrap();
+    }
     fs::rename(&swap, &file).unwrap();
     store::set_writable(&dir, false).unwrap();
     assert_ne!(
