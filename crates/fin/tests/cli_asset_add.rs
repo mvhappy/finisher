@@ -230,9 +230,12 @@ fn asset_update_links_project_file() {
     let path = dir.join("media").join("b.mp4").display().to_string();
     assert_eq!(u["resolved"]["path"], path.as_str(), "{u}");
     assert!(u["resolved"]["placed"].is_null(), "{u}");
+    // The record names the file below the project folder (arch D40): `asset ls` lists its location.
+    let listed = asset(ok(fin(&server.sd, &dir, &["asset", "ls"])), &id);
+    assert_eq!(listed["path"], "media/b.mp4", "{listed}");
     assert_eq!(
-        asset(ok(fin(&server.sd, &dir, &["asset", "ls"])), &id)["path"],
-        path.as_str()
+        listed["location"],
+        json!({ "root": { "kind": "project" }, "path": "media/b.mp4" })
     );
     assert!(assets_dir(&dir).is_empty());
 }
