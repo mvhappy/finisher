@@ -28,7 +28,6 @@ mod words;
 
 pub use artifact::ArtifactRef;
 pub use cache::{AnalysisCacheStatus, AnalysisCommitted, AnalysisEntry, AnalysisGcResult};
-pub(crate) use kind::PLUGIN_ID_PATTERN;
 pub use kind::{
     ArtifactKind, BuiltinArtifactKind, RESERVED_DEVICE_NAMES, decode_pack_kind_dir,
     encode_pack_kind_dir, is_device_name, pack_kind_name_ok, plugin_id_ok,

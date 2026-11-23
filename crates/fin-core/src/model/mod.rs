@@ -37,7 +37,8 @@ pub use item::{
     Keyframe, Mask, ParamValue, Transform,
 };
 pub use kind_name::{
-    KindName, KindNameParts, MAX_KIND_NAME_BYTES, kind_name_ok, kind_name_pattern, parse_kind_name,
+    KindName, KindNameParts, MAX_KIND_NAME_BYTES, kind_name_ok, kind_name_pattern,
+    kind_name_strict, parse_kind_name,
 };
 pub use timeline::{
     Bin, Curve, Marker, Resolution, Timeline, Track, TrackKind, Transition, TransitionKind,

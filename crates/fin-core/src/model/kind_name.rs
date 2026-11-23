@@ -1,16 +1,21 @@
 //! A kind name (arch D47, plugins spec §10.4): a built-in's bare name or a pack's
-//! publisher-qualified one, the grammar effect kinds already use. A generator item's
-//! `generator` (schema 9, #314) and a transition's kind (plan arch-vocabularies Task 5) are
-//! kind names.
+//! publisher-qualified one. A generator item's `generator` (schema 9, #314) and a transition's
+//! kind (plan arch-vocabularies Task 5) are kind names.
 //!
-//! - **Bare**: `[a-z][A-Za-z0-9]{0,63}` ([`pack_kind_name_ok`]). Which bare names exist is the
-//!   field's own table (built-in transitions; no built-in generator yet): any bare name of the
-//!   grammar decodes, so a name a later release adds is kept by an older reader.
-//! - **Qualified**: `@<publisher>/<name>:<kind>`, the plugin id in `fin-plugin-api`'s grammar
-//!   ([`plugin_id_ok`]) and `<kind>` as a bare name.
+//! Readers decode a **wider** grammar than manifests mint, so a name a later release (or a
+//! pack's manifest rule) allows is kept by an older reader instead of failing the record:
 //!
-//! The grammar is checked when a value decodes, so a stored kind name is always well formed.
-//! Whether a pack's kind may be used (its pin, 8H) is policy, the using op's.
+//! - **Bare**: a kind segment, `[A-Za-z][A-Za-z0-9_-]{0,63}`. Which bare names exist is the
+//!   field's own table (built-in transitions; no built-in generator yet).
+//! - **Qualified**: `@<publisher>/<name>:<kind>`, the publisher `[a-z0-9][a-z0-9-]{0,38}`, the
+//!   name `[a-z0-9][a-z0-9-]{0,63}` and `<kind>` a kind segment.
+//!
+//! [`kind_name_strict`] is the rule names are minted under: a bare `<kind>` of the effect and
+//! artifact kinds' grammar ([`pack_kind_name_ok`]) and a plugin id of `fin-plugin-api`'s
+//! ([`plugin_id_ok`]). 8H's manifest and pin validation uses it; nothing that decodes does.
+//!
+//! The wide grammar is checked when a value decodes, so a stored kind name is always well
+//! formed. Whether a pack's kind may be used (its pin, 8H) is policy, the using op's.
 
 use std::borrow::Cow;
 use std::fmt;
@@ -18,7 +23,7 @@ use std::fmt;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::analysis::{PLUGIN_ID_PATTERN, pack_kind_name_ok, plugin_id_ok};
+use crate::analysis::{pack_kind_name_ok, plugin_id_ok};
 
 /// The longest kind name, in bytes: a qualified one at its longest (`@` 39 `/` 64 `:` 64).
 pub const MAX_KIND_NAME_BYTES: usize = 1 + 39 + 1 + 64 + 1 + 64;
@@ -32,39 +37,82 @@ pub enum KindNameParts<'a> {
     Qualified { plugin: &'a str, kind: &'a str },
 }
 
-/// The parts of `s` when it is a kind name; the rule it breaks otherwise.
+/// The longest kind segment (a bare name, or the `<kind>` of a qualified one), in bytes.
+const MAX_SEGMENT_BYTES: usize = 64;
+
+/// A kind segment: `[A-Za-z][A-Za-z0-9_-]{0,63}`.
+fn segment_ok(s: &str) -> bool {
+    let mut b = s.bytes();
+    s.len() <= MAX_SEGMENT_BYTES
+        && b.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && b.all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+}
+
+/// A lowercase plugin-id part, `[a-z0-9][a-z0-9-]{0,max-1}`.
+fn id_part_ok(s: &str, max: usize) -> bool {
+    let mut b = s.bytes();
+    s.len() <= max
+        && b.next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && b.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+}
+
+/// The parts of `s` when it is a kind name (the wide grammar, module docs); the rule it
+/// breaks otherwise.
 pub fn parse_kind_name(s: &str) -> Result<KindNameParts<'_>, String> {
-    if !s.starts_with('@') {
-        return if pack_kind_name_ok(s) {
+    if s.len() > MAX_KIND_NAME_BYTES {
+        return Err(format!(
+            "a kind name is at most {MAX_KIND_NAME_BYTES} bytes, not {}",
+            s.len()
+        ));
+    }
+    let Some(qualified) = s.strip_prefix('@') else {
+        return if segment_ok(s) {
             Ok(KindNameParts::Bare(s))
         } else {
             Err(format!(
-                "{s:?} is not a kind name ([a-z][A-Za-z0-9]{{0,63}}, or @<publisher>/<name>:<kind>)"
+                "{s:?} is not a kind name ([A-Za-z][A-Za-z0-9_-]{{0,63}}, or \
+                 @<publisher>/<name>:<kind>)"
             ))
         };
-    }
+    };
     let Some((plugin, kind)) = s.split_once(':') else {
         return Err(format!(
             "{s:?}: a qualified kind is @<publisher>/<name>:<kind>"
         ));
     };
-    if !plugin_id_ok(plugin) {
-        return Err(format!("{s:?}: {plugin:?} is not a plugin id"));
+    let id_ok = qualified
+        .split_once(':')
+        .and_then(|(id, _)| id.split_once('/'))
+        .is_some_and(|(publisher, name)| id_part_ok(publisher, 39) && id_part_ok(name, 64));
+    if !id_ok {
+        return Err(format!("{s:?}: {plugin:?} is not @<publisher>/<name>"));
     }
-    if !pack_kind_name_ok(kind) {
-        return Err(format!("{s:?}: a kind is [a-z][A-Za-z0-9]{{0,63}}"));
+    if !segment_ok(kind) {
+        return Err(format!("{s:?}: a kind is [A-Za-z][A-Za-z0-9_-]{{0,63}}"));
     }
     Ok(KindNameParts::Qualified { plugin, kind })
 }
 
-/// Whether `s` is a kind name.
+/// Whether `s` is a kind name (the wide grammar readers decode).
 pub fn kind_name_ok(s: &str) -> bool {
     parse_kind_name(s).is_ok()
 }
 
-/// The pattern of a kind name, anchored.
+/// Whether `s` is a kind name in the strict form names are minted under: a bare
+/// `[a-z][A-Za-z0-9]{0,63}` ([`pack_kind_name_ok`]), or a plugin id ([`plugin_id_ok`]) and a
+/// bare `<kind>`. 8H's manifest and pin validation uses it; readers use [`parse_kind_name`].
+pub fn kind_name_strict(s: &str) -> bool {
+    match s.split_once(':') {
+        None => pack_kind_name_ok(s),
+        Some((plugin, kind)) => plugin_id_ok(plugin) && pack_kind_name_ok(kind),
+    }
+}
+
+/// The pattern of a kind name (the wide grammar), anchored.
 pub fn kind_name_pattern() -> String {
-    format!("^([a-z][A-Za-z0-9]{{0,63}}|{PLUGIN_ID_PATTERN}:[a-z][A-Za-z0-9]{{0,63}})$")
+    "^([A-Za-z][A-Za-z0-9_-]{0,63}|@[a-z0-9][a-z0-9-]{0,38}/[a-z0-9][a-z0-9-]{0,63}:[A-Za-z][A-Za-z0-9_-]{0,63})$"
+        .to_string()
 }
 
 /// A kind name (module docs), checked when made or decoded; on the wire its string.
@@ -161,19 +209,45 @@ mod tests {
     }
 
     #[test]
+    fn the_wide_grammar_decodes_and_round_trips() {
+        for good in [
+            "@acme/fx:Glow",
+            "Glow",
+            "glow_2",
+            "@acme/con:x",
+            "a-b",
+            "@0/0:Z",
+        ] {
+            let k: KindName = serde_json::from_value(serde_json::json!(good))
+                .unwrap_or_else(|e| panic!("{good:?}: {e}"));
+            assert_eq!(serde_json::to_string(&k).unwrap(), format!("{good:?}"));
+        }
+    }
+
+    #[test]
     fn names_outside_the_grammar_are_refused() {
+        let long_segment = "g".repeat(65);
+        let too_long = format!("@{}/{}:{}", "p".repeat(39), "n".repeat(64), "k".repeat(65));
+        assert_eq!(too_long.len(), MAX_KIND_NAME_BYTES + 1);
         for bad in [
             "",
-            "Glow",
+            "9x",
+            "a.b",
+            "a:b",
+            "a/b",
+            "a@b",
+            "_a",
             "Glow!",
-            "glow-1",
             "@a:b",
             "@acme/fx",
             "@acme/fx:",
-            "@acme/fx:Glow",
             "@Acme/fx:glow",
-            "@acme/con:glow",
-            &"g".repeat(65),
+            "@acme/fx:a.b",
+            "@acme/fx:a:b",
+            "@-x/fx:glow",
+            "@acme/fx/y:glow",
+            &long_segment,
+            &too_long,
         ] {
             assert!(parse_kind_name(bad).is_err(), "{bad:?}");
             assert!(serde_json::from_value::<KindName>(serde_json::json!(bad)).is_err());
@@ -181,11 +255,24 @@ mod tests {
     }
 
     #[test]
-    fn the_pattern_matches_the_parser_on_samples() {
-        let re = kind_name_pattern();
-        // The pattern is the bare form, or the analysis kinds' plugin id plus `:<kind>`.
-        assert!(re.starts_with("^([a-z][A-Za-z0-9]{0,63}|@"));
-        assert!(re.ends_with(":[a-z][A-Za-z0-9]{0,63})$"));
+    fn the_strict_form_is_the_minting_rule() {
+        assert!(kind_name_strict("noise"));
+        assert!(kind_name_strict("@acme/fx:softGlow"));
+        for wide in ["Glow", "glow_2", "@acme/con:x", "@acme/fx:Glow"] {
+            assert!(kind_name_ok(wide), "{wide:?}");
+            assert!(!kind_name_strict(wide), "{wide:?}");
+        }
+    }
+
+    #[test]
+    fn the_pattern_is_the_wide_grammar() {
+        // The two alternatives `parse_kind_name` checks: a kind segment, or a plugin id's
+        // lowercase parts and `:<kind segment>`.
+        assert_eq!(
+            kind_name_pattern(),
+            "^([A-Za-z][A-Za-z0-9_-]{0,63}|@[a-z0-9][a-z0-9-]{0,38}/[a-z0-9][a-z0-9-]{0,63}:\
+             [A-Za-z][A-Za-z0-9_-]{0,63})$"
+        );
     }
 
     #[test]

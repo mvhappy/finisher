@@ -3,8 +3,8 @@
 //! project-wide effect counter; the effect is addressed as `(item, effect)` (`<item>/<fx>`,
 //! Decision 10), since a split copies effects with their ids.
 //!
-//! An `at` past the end is structural (`INVALID_RANGE`); an unknown kind is policy
-//! (`PARAM_UNKNOWN`); for a known kind each param must be one of its (structural) with a value
+//! An `at` past the end is structural (`INVALID_RANGE`); an unknown kind is client policy
+//! (`PARAM_UNKNOWN`; internal applies and replay take it, values shape-checked only); for a known kind each param must be one of its (structural) with a value
 //! of its shape (structural) and range (policy). `enabled` is not a param: added effects are
 //! enabled (`param.set effects.<fx>.enabled` turns one off). The change is the effect's
 //! `added`, plus the item's `effects` order when `at` is given; the inverse is `effect.remove`.
@@ -72,7 +72,9 @@ fn checked_params(
     bindings: &Bindings,
 ) -> Result<BTreeMap<String, ParamValue>, CoreError> {
     let known = params::effect_kinds().contains(&a.kind.as_str());
-    if !known && bindings.policy() {
+    // An unknown (pack) kind has no spec until 8H: refused from a client only, so replay and
+    // internal applies (undo, merge copies, a later schema's records) keep it.
+    if !known && bindings.policy() && !bindings.internal() {
         params::find(&ScopeOf::Effect { kind: &a.kind }, "")?;
     }
     let mut out = BTreeMap::new();

@@ -9,7 +9,10 @@
 //! - The path must be a registry path of the item (structural, as `param.set`'s) that keyframes
 //!   may animate (`PARAM_NOT_ANIMATABLE`, policy); the value has the spec's shape (structural)
 //!   and range (policy); bézier `x1`/`x2` lie in `[0, 1]` and `y1`/`y2` in `[-100, 100]`
-//!   (policy) and every number is finite (structural).
+//!   (policy) and every number is finite (structural). `params.<name>` of a generator has no
+//!   spec until 8H: from a client it is `INVALID_OP {reason: notYet}`; replay and internal
+//!   applies check only its shape ([`crate::ops::util::kind_params`]), as for a param of an
+//!   effect of a kind with no spec (a pack's; `PARAM_UNKNOWN` from a client).
 //! - `at` lies in `[0, duration]` when a client sends it (policy). Stored times outside are
 //!   kept (a start trim moves keyframes past the item's start, Decision 13), so inverses and
 //!   replays apply them as they are; evaluation clamps.
@@ -31,6 +34,7 @@ use crate::ids::{IdAlloc, IdKind};
 use crate::model::{Interp, ItemBody, Keyframe, ParamValue, Project};
 use crate::ops::param_set::entity;
 use crate::ops::util::keys::{key_param, keyframe_exists, time_form};
+use crate::ops::util::kind_params::{self, generator_gate, pack_effect_param};
 use crate::ops::util::param_check::{about_item, check_value};
 use crate::ops::util::paths::resolve_path;
 use crate::ops::util::{
@@ -141,6 +145,15 @@ pub(crate) fn checked(
         ItemBody::Graphic { asset: a, .. } => asset(project, a)?.lottie.as_ref(),
         _ => None,
     };
+    if generator_gate(it, path, bindings)?.is_some() || pack_effect_param(it, path, bindings) {
+        // No spec until 8H (`ops::util::kind_params`): the shape only; any param animates.
+        kind_params::check_value(project, path, &mut value)?;
+        if bindings.policy() {
+            check_interp(path, &interp)?;
+            check_unlocked(track, Some(id), bindings)?;
+        }
+        return Ok((value, interp));
+    }
     let scope = ScopeOf::Item { item: it, template };
     let spec = params::find(&scope, path).map_err(|e| about_item(e, id))?;
     check_value(project, spec, path, &mut value, bindings).map_err(|e| about_item(e, id))?;
