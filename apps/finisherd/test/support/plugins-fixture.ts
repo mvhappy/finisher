@@ -15,12 +15,12 @@ import { pluginHandlers } from "../../src/plugins/rpc.ts";
 import { PluginTables } from "../../src/plugins/tables.ts";
 
 export const hooks = testHooks!;
-export type Who = { readonly kind: string; readonly id: string; readonly human: boolean };
-export const CONSOLE: Who = { kind: "console", id: "console", human: true };
-export const DEVICE: Who = { kind: "device", id: "01device00000000000000000a", human: true };
-export const LOCAL: Who = { kind: "local", id: "local", human: false };
-export const AGENT: Who = { kind: "agent", id: "01agent000000000000000000a", human: false };
-export const MCP: Who = { kind: "mcp", id: "01mcp00000000000000000000a", human: false };
+export type Who = { readonly kind: string; readonly id: string; readonly human: boolean; readonly present: boolean };
+export const CONSOLE: Who = { kind: "console", id: "console", human: true, present: true };
+export const DEVICE: Who = { kind: "device", id: "01device00000000000000000a", human: true, present: true };
+export const LOCAL: Who = { kind: "local", id: "local", human: false, present: false };
+export const AGENT: Who = { kind: "agent", id: "01agent000000000000000000a", human: false, present: false };
+export const MCP: Who = { kind: "mcp", id: "01mcp00000000000000000000a", human: false, present: false };
 export const MINUTE = 60_000;
 
 export const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
@@ -29,7 +29,7 @@ export async function failure(e: Effect.Effect<unknown, FinError>): Promise<FinE
   return Exit.isSuccess(exit) ? undefined : (Exit.findErrorOption(exit) as { value?: FinError }).value;
 }
 export const codeOf = async (e: Effect.Effect<unknown, FinError>) => (await failure(e))?.code;
-export const as = (p: Who, scopes: ReadonlyArray<Scope> = []) => ({ headers: {}, guard: { denyBranches: [] }, principal: { ...p, scopes, projects: "*", branches: "*" } });
+export const as = (p: Who, scopes: ReadonlyArray<Scope> = []) => ({ headers: {}, guard: { denyBranches: [] }, principal: { ...p, scopes, projects: "*", branches: "*" }, origin: () => undefined });
 
 export interface Built {
   readonly dir: string;
