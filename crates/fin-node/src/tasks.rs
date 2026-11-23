@@ -593,7 +593,3 @@ impl Task for StoreTask {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "tasks_tests.rs"]
-mod tests;

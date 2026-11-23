@@ -327,6 +327,15 @@ describe("undo per person through the chain (arch D44, #309)", () => {
     expect("stack" in u.committed[0]!.tx).toBe(false);
   });
 
+  test("the native boundary refuses a tx naming stack or subject (fin-node parse_tx)", async () => {
+    await project();
+    for (const [key, value] of [["stack", SESSION], ["stack", "owner"], ["subject", "owner"]] as const) {
+      const err = await failure(r.commit(projectId, { ...tx("n1", 2, [edit(10)]), [key]: value }));
+      expect(err, key).toMatchObject({ code: "INVALID_OP", details: { path: key } });
+    }
+    expect((await run(r.snapshot(projectId, "main"))).rev).toBe(2);
+  });
+
   test("a local caller sending a live session's exact author is refused reservedAuthor, and the session's stack is unchanged", async () => {
     await project();
     const c = chained();
