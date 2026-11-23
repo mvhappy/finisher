@@ -22,10 +22,10 @@ export function spawnCapture(root, argv) {
   return spawnSync(cmd === "node" ? process.execPath : cmd, args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 }
 
-const SIGNALS = { SIGINT: 2, SIGTERM: 15 };
+const SIGNALS = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 };
 const state = { child: null, signal: null };
 
-/** On SIGINT/SIGTERM: remember it and stop the generator that runs (our own child, by its PID);
+/** On SIGHUP/SIGINT/SIGTERM: remember it and stop the generator that runs (our own child, by its PID);
  * the run then fails with REGEN_INTERRUPTED and its failure path restores what it changed. */
 export function trapSignals() {
   const on = (signal) => {

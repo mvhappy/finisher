@@ -2,13 +2,14 @@
 
 Goal: Task 1 of docs/superpowers/plans/2026-11-23-arch-registries.md (#230): `pnpm regen` runs every generator in the staged order, also inside a conflicted merge (`--merge`, opt-in `--lock`).
 
-Status: second review fixes in (lock seeded from integration + no-downgrade check, REGEN_NOT_REGENERATED, REGEN_USE_MERGE, restore on failure/signal, row-level lock check, stage sort, REGEN_MARKERS_STAGED); re-check pending. Do not merge from here.
+Status: third review fixes in (integration merged: error-catalogue row runs; lost-upgrade lock rule, REGEN_TREE_DIRTY, REGEN_NO_MERGE, code checked before --list, NOT_REGENERATED over both passes, SIGHUP, Windows signal skip); re-check pending. Do not merge from here.
 
-Next step: re-check of the second review fixes; then coordinator merges with `xcut-230-generator` (stacked; may touch the stage-1/3 wiring). Task 2 implements `gen-registries.mjs --list --stage <s>` (prints `[{path, empty}]`).
+Next step: re-check of the third review fixes; then coordinator merges with `xcut-230-generator` (stacked; may touch the stage-1/3 wiring). Task 2 implements `gen-registries.mjs --list --stage <s>` (prints `[{path, empty}]`).
 
 Blockers/questions:
 - Coordinator: accept stage 4 rerunning stages 1-3 (not only 1 and 3), needed to catch an exporter reading a mirror.
-- Coordinator: error-catalogue row runs `packages/core-types/scripts/generate-errors.mjs` (the errors plan's exporter), not the bare cargo example.
+- Coordinator: error-catalogue row runs `generate-errors.mjs` (errors.json, errors.ts only); the class ledger is its own row, `cargo run --locked -p fin-errors --example export_catalogue -- --ledger` (the landed exporter does not write classes.txt).
+- Coordinator: `.gitattributes` has no `merge=union` for the two ledgers yet (plan Task 1 lists them; outside this fix's files).
 - Coordinator: REGEN_LOCK_CHANGED also applies without `--merge` (a plain `pnpm regen` whose cargo would rewrite a stale Cargo.lock fails and puts it back).
 
-Last verification (2026-11-23): regen.test.mjs 36/36 (the 12 new tests fail on the previous regen.mjs, except the integration-into-feature-direction guard); `node scripts/regen.mjs` on a clean tree exit 0, status clean; gates.mjs 50/50. Replay (scratch worktree, branch regen): 351797dc, 6059efa5, 0a6fed16 `--merge` exit 0, `git diff <merge> -- packages/core-types packages/contracts/registry.json` empty; 60b17575 `--merge --lock` (FIN_GATE_BASE=its first parent) exit 0, Cargo.lock identical to the real merge (568 packages, no version differences).
+Last verification (2026-11-24): regen.test.mjs 45/45 (the 9 new tests failed on the previous code); `node scripts/regen.mjs` on a clean tree (error-catalogue and class-ledger rows active, builds fin-errors) exit 0, status clean; gates.mjs 53/53.

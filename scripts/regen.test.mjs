@@ -24,12 +24,15 @@ const REGEN = fileURLToPath(new URL("./regen.mjs", import.meta.url));
 // STUB_BACKSLASH=1: list-mirror prints its path with a Windows separator.
 // STUB_FAIL=<role> makes that role exit 3.
 // STUB_LOCK_PIN="<name> <version>": the lock role also sets that package to that version (a resolver
-// that moves a package back). STUB_SLEEP=<role>: that role waits 60 s after logging (signal tests).
+// that moves a package back). STUB_SLEEP=<role>: that role writes its PID to sleep.pid and waits 60 s
+// after logging (signal tests). STUB_IF_CHANGED=1: every role skips a write that changes nothing (as
+// `gen-registries.mjs --write` keeps `_gen.rs` untouched so cargo does not rebuild).
 const GEN = String.raw`
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 const role = process.argv[2];
 appendFileSync("log.txt", role + "\n");
 if (process.env.STUB_FAIL === role) { console.error("stub " + role + " broke"); process.exit(3); }
+if (process.env.STUB_SLEEP === role) writeFileSync("sleep.pid", String(process.pid));
 if (process.env.STUB_SLEEP === role) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000);
 const compiled = (p) => {
   if (!existsSync(p)) { console.error("compile: " + p + " is missing"); process.exit(4); }
@@ -37,7 +40,7 @@ const compiled = (p) => {
   if (/^<{7} /m.test(t)) { console.error("compile: " + p + " has conflict markers"); process.exit(4); }
   return t;
 };
-const put = (p, t) => { mkdirSync(p.split("/").slice(0, -1).join("/"), { recursive: true }); writeFileSync(p, t); };
+const put = (p, t) => { if (process.env.STUB_IF_CHANGED && existsSync(p) && readFileSync(p, "utf8") === t) return; mkdirSync(p.split("/").slice(0, -1).join("/"), { recursive: true }); writeFileSync(p, t); };
 const pkg = (n, v) => "[[package]]\nname = \"" + n + "\"\nversion = \"" + v + "\"\nsource = \"registry+https://example.invalid/index\"\n";
 if (role === "index") put("gen/index.txt", readdirSync("src/features").sort().map((f) => f + "\n").join(""));
 if (role === "export") {
@@ -135,7 +138,7 @@ function repo({ generated = true } = {}) {
   const root = fixtureRoot({
     "gen.mjs": GEN,
     "gens.mjs": GENERATORS,
-    ".gitignore": "log.txt\n.git-empty-config\ngens.mjs\n",
+    ".gitignore": "log.txt\nsleep.pid\n.git-empty-config\ngens.mjs\n",
     "src/features/a.txt": "a\n",
     "notes.txt": "notes\n",
     "Cargo.lock": LOCK_BASE,
@@ -245,16 +248,14 @@ test("merge_refuses_with_unmerged_sources", () => {
 
 test("merge_overwrites_and_stages_only_generated_files", () => {
   const root = conflictedMerge();
-  writeFileSync(join(root, "notes.txt"), "edited, not staged\n");
   assert.deepEqual(unmerged(root), ["gen/index.txt", "gen/mirror.txt", "out/schema.json"]);
   const r = regen(root, ["--merge"]);
   assert.equal(r.code, 0, r.out);
   assert.deepEqual(unmerged(root), []);
   assert.equal(read(root, "gen/index.txt"), "a.txt\nb.txt\nc.txt\n");
   assert.equal(read(root, "gen/mirror.txt"), "m:a.txt\nm:b.txt\nm:c.txt\n");
-  // Staged: the merge's source (b, from feat) and the generated files; never notes.txt.
+  // Staged: the merge's source (b, from feat) and the generated files.
   assert.deepEqual(staged(root), ["gen/index.txt", "gen/mirror.txt", "out/schema.json", "src/features/b.txt"]);
-  assert.match(git(root, "status", "--porcelain", "notes.txt").stdout, /^ M notes\.txt/);
 });
 
 test("merge_with_conflicted_generated_dependencies_bootstraps_from_head", () => {
@@ -298,7 +299,7 @@ test("lock_adds_no_version", () => {
   assert.ok(!r.log.includes("export"), "no Cargo consumer runs");
 });
 
-test("the default rows: stage order, the four exporters, gen-registries per stage", async () => {
+test("the default rows: stage order, the exporters, gen-registries per stage", async () => {
   const { ROWS, LOCK } = await import("./regen.mjs");
   const stages = ROWS.map((r) => r.stage);
   assert.deepEqual(stages, [...stages].sort((a, b) => a - b));
@@ -308,6 +309,7 @@ test("the default rows: stage order, the four exporters, gen-registries per stag
       "node packages/core-types/scripts/generate.mjs",
       "node packages/eval/scripts/generate.mjs",
       "node packages/core-types/scripts/generate-errors.mjs",
+      "cargo run",
       "node scripts/check-registry.mjs",
     ],
   );
@@ -454,6 +456,17 @@ test("the default rows mark the two ledgers", async () => {
   assert.deepEqual(ledgers, ["crates/fin-errors/tests/data/classes.txt", "packages/contracts/registry-ledger.txt"]);
 });
 
+test("the error catalogue rows declare what the landed exporter and ledger writer write", async () => {
+  const { ROWS } = await import("./regen.mjs");
+  const catalogue = ROWS.find((r) => r.name === "error catalogue");
+  assert.deepEqual(catalogue.outputs, ["packages/contracts/errors.json", "packages/contracts/src/generated/errors.ts"]);
+  const ledger = ROWS.find((r) => r.name === "error class ledger");
+  assert.equal(ledger.stage, 2);
+  assert.ok(ROWS.indexOf(ledger) === ROWS.indexOf(catalogue) + 1);
+  assert.deepEqual(ledger.run, ["cargo", "run", "--locked", "-q", "-p", "fin-errors", "--example", "export_catalogue", "--", "--ledger"]);
+  assert.deepEqual(ledger.outputs, [{ path: "crates/fin-errors/tests/data/classes.txt", ledger: true }]);
+});
+
 // Second review fixes (2026-11-23).
 
 /** Rewrites the (git-ignored) generator table: `edit` maps the default rows to new ones. */
@@ -465,7 +478,7 @@ function setRows(root, edit) {
 /** Integration (`main`) bumps foo 1.0.0 -> `mainFoo` in Cargo.lock, the feature branch adds bar
  * (and moves foo to `featFoo` when given); `into` is the branch checked out for the merge. The
  * lock is `-merge` in the fixture so the two edits conflict; the feature lists conflict too. */
-function lockMerge({ into, mainFoo = "1.0.1", featFoo = null }) {
+function lockMerge({ into, mainFoo = "1.0.1", featFoo = null, mainExtra = "" }) {
   const root = repo();
   writeFileSync(join(root, ".gitattributes"), "Cargo.lock -merge\n");
   writeFileSync(join(root, "Cargo.lock"), `${LOCK_BASE}\n${cargoPkg("foo", "1.0.0")}`);
@@ -479,7 +492,7 @@ function lockMerge({ into, mainFoo = "1.0.1", featFoo = null }) {
   git(root, "commit", "-q", "-m", "feat");
   git(root, "switch", "-q", "main");
   writeFileSync(join(root, "src/features/c.txt"), "c\n");
-  writeFileSync(join(root, "Cargo.lock"), `${LOCK_BASE}\n${cargoPkg("foo", mainFoo)}`);
+  writeFileSync(join(root, "Cargo.lock"), `${LOCK_BASE}\n${cargoPkg("foo", mainFoo)}${mainExtra ? `\n${mainExtra}` : ""}`);
   generate(root);
   git(root, "add", "-A");
   git(root, "commit", "-q", "-m", "main");
@@ -623,27 +636,125 @@ test("markers_in_the_index_are_refused", () => {
   assert.deepEqual(r.log.filter((l) => !l.startsWith("list-")), [], "nothing runs");
 });
 
-test("a signal restores the lock and the generated files", async () => {
-  const root = conflictedMerge(LOCK_EDIT);
-  const conflicted = read(root, "Cargo.lock");
-  const before = generatedFiles(root);
-  rmSync(join(root, "log.txt"), { force: true });
-  const child = spawn(process.execPath, [REGEN, "--root", root, "--generators", join(root, "gens.mjs"), "--merge", "--lock"], {
-    cwd: root,
-    env: { ...gitEnv(root), FIN_GATE_BASE: "main", FIN_GATE_HEAD: "", STUB_SLEEP: "export" },
-    stdio: ["ignore", "pipe", "pipe"],
+for (const signal of ["SIGTERM", "SIGHUP"]) {
+  // Windows: child.kill() terminates without running the handlers.
+  test(`a signal restores the lock and the generated files (${signal})`, { skip: process.platform === "win32" }, async () => {
+    const root = conflictedMerge(LOCK_EDIT);
+    const conflicted = read(root, "Cargo.lock");
+    const before = generatedFiles(root);
+    rmSync(join(root, "log.txt"), { force: true });
+    const child = spawn(process.execPath, [REGEN, "--root", root, "--generators", join(root, "gens.mjs"), "--merge", "--lock"], {
+      cwd: root,
+      env: { ...gitEnv(root), FIN_GATE_BASE: "main", FIN_GATE_HEAD: "", STUB_SLEEP: "export" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    // `exit`, not `close`: a stub regen failed to stop would hold the pipes open for 60 s.
+    const exited = new Promise((r) => child.on("exit", (c, s) => r(c ?? s)));
+    const closed = new Promise((r) => child.on("close", r));
+    try {
+      let out = "";
+      child.stdout.on("data", (d) => (out += d));
+      child.stderr.on("data", (d) => (out += d));
+      const sleeping = () => existsSync(join(root, "sleep.pid"));
+      for (let i = 0; i < 200 && !sleeping(); i++) await new Promise((r) => setTimeout(r, 50));
+      assert.ok(sleeping(), "the exporter started");
+      child.kill(signal);
+      const code = await exited;
+      await Promise.race([closed, new Promise((r) => setTimeout(r, 5000))]); // regen's own output
+      assert.notEqual(code, 0, out);
+      assert.match(out, new RegExp(`REGEN_INTERRUPTED ${signal}`));
+      assert.equal(read(root, "Cargo.lock"), conflicted);
+      assert.deepEqual(generatedFiles(root), before);
+      assert.ok(unmerged(root).includes("Cargo.lock"));
+    } finally {
+      // Our own processes, by PID: regen, and the stub it started (in case regen did not stop it).
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      const pid = existsSync(join(root, "sleep.pid")) ? Number(read(root, "sleep.pid")) : 0;
+      if (pid) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // already gone
+        }
+      }
+      await closed;
+    }
   });
-  let out = "";
-  child.stdout.on("data", (d) => (out += d));
-  child.stderr.on("data", (d) => (out += d));
-  const logged = () => existsSync(join(root, "log.txt")) && read(root, "log.txt").includes("export");
-  for (let i = 0; i < 200 && !logged(); i++) await new Promise((r) => setTimeout(r, 50));
-  assert.ok(logged(), "the exporter started");
-  child.kill("SIGTERM");
-  const code = await new Promise((r) => child.on("close", (c, s) => r(c ?? s)));
-  assert.notEqual(code, 0, out);
-  assert.match(out, /REGEN_INTERRUPTED SIGTERM/);
-  assert.equal(read(root, "Cargo.lock"), conflicted);
+}
+
+// Third review fixes (2026-11-24).
+
+for (const into of ["feat", "main"]) {
+  test(`lock_refuses_a_lost_upgrade_beside_a_second_version (merging ${into === "feat" ? "integration into a feature" : "a feature into integration"})`, () => {
+    // base foo 1.0.0; feat moves it to 1.0.1 and adds bar; main keeps 1.0.0 and adds a user of foo 2.0.0.
+    // The stub keeps the seed: foo 1.0.0 and 2.0.0, and 1.0.0 is a version feat moved away from.
+    const root = lockMerge({ into, mainFoo: "1.0.0", mainExtra: cargoPkg("foo", "2.0.0"), featFoo: "1.0.1" });
+    const conflicted = read(root, "Cargo.lock");
+    const r = regen(root, ["--merge", "--lock"]);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /REGEN_LOCK_DOWNGRADE foo 1\.0\.0/);
+    assert.equal(read(root, "Cargo.lock"), conflicted);
+    assert.ok(unmerged(root).includes("Cargo.lock"));
+  });
+}
+
+test("downgrades: a version one parent moved away from may not stay because the other holds it", async () => {
+  const { downgrades, lockPackages } = await import("./regen/lock.mjs");
+  const lock = (...vs) => lockPackages(vs.map((v) => cargoPkg("windows-sys", v)).join("\n"));
+  const parents = { base: lock("0.52.0", "0.59.0"), ours: lock("0.52.0", "0.59.0", "0.60.0"), theirs: lock("0.52.0", "0.59.1") };
+  assert.deepEqual(downgrades(lock("0.52.0", "0.59.0", "0.60.0"), parents).map((l) => l.split(" (")[0]), ["REGEN_LOCK_DOWNGRADE windows-sys 0.59.0"]);
+  assert.deepEqual(downgrades(lock("0.52.0", "0.59.1", "0.60.0"), parents), []);
+  // Swapped parents: the same verdict.
+  const swapped = { ...parents, ours: parents.theirs, theirs: parents.ours };
+  assert.equal(downgrades(lock("0.52.0", "0.59.0", "0.60.0"), swapped).length, 1);
+});
+
+test("merge_refuses_a_dirty_tree", () => {
+  // An untracked source would reach the staged index without being in the merge commit.
+  const root = conflictedMerge();
+  writeFileSync(join(root, "src/features/z.txt"), "z\n");
+  const before = generatedFiles(root);
+  const r = regen(root, ["--merge"]);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /REGEN_TREE_DIRTY[\s\S]*src\/features\/z\.txt/);
+  assert.deepEqual(r.log.filter((l) => !l.startsWith("list-")), [], "nothing runs");
   assert.deepEqual(generatedFiles(root), before);
-  assert.ok(unmerged(root).includes("Cargo.lock"));
+  assert.deepEqual(unmerged(root), ["gen/index.txt", "gen/mirror.txt", "out/schema.json"], "nothing staged");
+  // An unstaged edit of a tracked file, too; staged it is part of the merge.
+  rmSync(join(root, "src/features/z.txt"));
+  writeFileSync(join(root, "notes.txt"), "edited\n");
+  const r2 = regen(root, ["--merge"]);
+  assert.equal(r2.code, 1, r2.out);
+  assert.match(r2.out, /REGEN_TREE_DIRTY[\s\S]*notes\.txt/);
+  git(root, "add", "notes.txt");
+  const r3 = regen(root, ["--merge"]);
+  assert.equal(r3.code, 0, r3.out);
+  assert.equal(read(root, "gen/index.txt"), "a.txt\nb.txt\nc.txt\n");
+});
+
+test("write_if_changed_generators_count_as_regenerated", () => {
+  // The fixpoint pass writes nothing (every output is already current): the first pass's writes count.
+  const root = conflictedMerge();
+  const r = regen(root, ["--merge"], { STUB_IF_CHANGED: "1" });
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(unmerged(root), []);
+  assert.equal(read(root, "gen/mirror.txt"), "m:a.txt\nm:b.txt\nm:c.txt\n");
+});
+
+test("merge_without_a_merge_in_progress_refuses", () => {
+  const root = repo();
+  const r = regen(root, ["--merge"]);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /REGEN_NO_MERGE/);
+  assert.deepEqual(r.log, [], "nothing runs, not even --list");
+});
+
+test("a conflicted generator is an unmerged source, not a failing generator", () => {
+  const root = conflictedMerge({ "gen.mjs": [`${GEN}// main\n`, `${GEN}// feat\n`] });
+  assert.ok(unmerged(root).includes("gen.mjs"));
+  const r = regen(root, ["--merge"]);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /REGEN_SOURCES_UNMERGED[\s\S]*gen\.mjs/);
+  assert.doesNotMatch(r.out, /REGEN_GENERATOR_FAILED/);
+  assert.deepEqual(r.log, [], "no --list runs");
 });

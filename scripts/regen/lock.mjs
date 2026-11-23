@@ -10,9 +10,11 @@
 //  - lock_adds_no_version: every `(name, version, source)` is in one parent's lock
 //    (REGEN_LOCK_NEW_VERSION);
 //  - no downgrade: for every `(name, source)` a parent changed from the merge base (`:1:`), the
-//    result holds no version that parent moved away from, and when both parents moved it
-//    differently, its newest version is at least the higher of theirs (REGEN_LOCK_DOWNGRADE). A
-//    package the result no longer holds at all is a removal, not a downgrade.
+//    result holds no version that either parent moved away from (in the base, not in that parent),
+//    even when the other parent still holds it (a second user of another version on one side must
+//    not keep the other side's upgraded one back); when both parents moved it differently, its
+//    newest version is at least the higher of theirs (REGEN_LOCK_DOWNGRADE). A genuine need for
+//    the old version is resolved by hand. A package the result no longer holds at all is a removal.
 // Any failure puts the conflicted lock back, still unmerged, for hand resolution.
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -86,12 +88,10 @@ export function downgrades(result, { base, ours, theirs }) {
     const moved = [o, t].filter((p) => !sameSet(p, b));
     if (!moved.length) continue;
     const name = k.split(" ")[0];
-    const dropped = (p) => [...b].filter((v) => !p.has(v));
-    if (moved.length === 1 || sameSet(o, t)) {
-      for (const v of dropped(moved[0])) if (r.has(v)) bad.push(`REGEN_LOCK_DOWNGRADE ${name} ${v} (a parent moved it to ${[...moved[0]].join(", ") || "nothing"})`);
-      continue;
+    for (const [who, p] of [["ours", o], ["theirs", t]]) {
+      for (const v of b) if (!p.has(v) && r.has(v)) bad.push(`REGEN_LOCK_DOWNGRADE ${name} ${v} (${who} moved it to ${[...p].join(", ") || "nothing"})`);
     }
-    for (const v of dropped(o).filter((v) => !t.has(v))) if (r.has(v)) bad.push(`REGEN_LOCK_DOWNGRADE ${name} ${v} (both parents moved it)`);
+    if (moved.length === 1 || sameSet(o, t)) continue;
     const want = newest([newest(o), newest(t)].filter(Boolean));
     const top = newest(r);
     if (want && compareVersions(top, want) < 0) bad.push(`REGEN_LOCK_DOWNGRADE ${name} ${top} (a parent locks ${want})`);
