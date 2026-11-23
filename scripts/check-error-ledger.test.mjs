@@ -38,24 +38,61 @@ test("a newly Open code is ERROR_NEWLY_UNTYPED; a base without untyped.txt allow
 });
 
 test("a listed break allows exactly the change it names", () => {
-  const head = { classes: classes("CONFLICT\tunavailable"), untyped: "CONFLICT\nSCOPE_DENIED\n" };
-  const breaks = [
-    { code: "CONFLICT", from: "conflict", to: "unavailable", issue: "#999" },
-    { code: "SCOPE_DENIED", from: "denied", to: "removed", issue: "#999" },
-  ];
+  const head = { classes: classes("CONFLICT\tunavailable", "SCOPE_DENIED\tdenied"), untyped: "CONFLICT\nSCOPE_DENIED\n" };
+  const breaks = [{ code: "CONFLICT", from: "conflict", to: "unavailable", issue: "#999" }];
   assert.deepEqual(compare(base, head, breaks), []);
   const wrong = [{ code: "CONFLICT", from: "conflict", to: "internal", issue: "#999" }];
-  assert.deepEqual(codes(compare(base, head, wrong)), ["ERROR_CLASS_CHANGED", "ERROR_CODE_REMOVED"]);
+  assert.deepEqual(codes(compare(base, head, wrong)), ["ERROR_CLASS_CHANGED"]);
   const typedBefore = { classes: classes("CONFLICT\tconflict", "SCOPE_DENIED\tdenied"), untyped: "SCOPE_DENIED\n" };
   assert.deepEqual(codes(compare(typedBefore, base, [])), ["ERROR_NEWLY_UNTYPED"]);
   assert.deepEqual(compare(typedBefore, base, [{ code: "CONFLICT", from: "typed", to: "untyped", issue: "#999" }]), []);
 });
 
-test("a malformed breaks file throws", () => {
+test("a removed code is ERROR_CODE_REMOVED whatever the breaks file lists: it stays as a retired row", () => {
+  const head = { classes: classes("CONFLICT\tconflict"), untyped: "CONFLICT\n" };
+  const listed = [
+    { code: "SCOPE_DENIED", from: "denied", to: "removed", issue: "#999" },
+    { code: "SCOPE_DENIED", from: "denied", to: "conflict", issue: "#999" },
+  ];
+  assert.deepEqual(codes(compare(base, head, listed)), ["ERROR_CODE_REMOVED"]);
+  assert.throws(() => parseBreaks('{"breaks": [{"code": "SCOPE_DENIED", "from": "denied", "to": "removed", "issue": "#1"}]}'), /ERROR_LEDGER_BREAKS_INVALID.*to/);
+});
+
+test("a typed-to-untyped break excuses only a code of the base ledger, never a brand-new code", () => {
+  const head = { classes: classes("CONFLICT\tconflict", "NEW_CODE\tvalidation", "SCOPE_DENIED\tdenied"), untyped: "CONFLICT\nNEW_CODE\nSCOPE_DENIED\n" };
+  const breaks = [{ code: "NEW_CODE", from: "typed", to: "untyped", issue: "#999" }];
+  assert.deepEqual(codes(compare(base, head, breaks)), ["ERROR_NEWLY_UNTYPED"]);
+  assert.match(compare(base, head, breaks)[0], /NEW_CODE/);
+});
+
+test("a code on two head ledger lines is ERROR_LEDGER_DUPLICATE, in either order and as an identical line", () => {
+  for (const rows of [
+    ["CONFLICT\tinternal", "CONFLICT\tconflict", "SCOPE_DENIED\tdenied"],
+    ["CONFLICT\tconflict", "CONFLICT\tinternal", "SCOPE_DENIED\tdenied"],
+    ["CONFLICT\tconflict", "CONFLICT\tconflict", "SCOPE_DENIED\tdenied"],
+  ]) {
+    assert.deepEqual(codes(compare(base, { ...base, classes: classes(...rows) }, [])), ["ERROR_LEDGER_DUPLICATE"], rows.join(" "));
+  }
+  const fresh = { ...base, classes: classes("CONFLICT\tconflict", "NEW_CODE\tvalidation", "NEW_CODE\tusage", "SCOPE_DENIED\tdenied") };
+  assert.deepEqual(codes(compare(base, fresh, [])), ["ERROR_LEDGER_DUPLICATE"]);
+});
+
+test("a malformed breaks file throws ERROR_LEDGER_BREAKS_INVALID", () => {
   assert.deepEqual(parseBreaks('{"breaks": []}'), []);
-  assert.throws(() => parseBreaks("{}"), /breaks/);
-  assert.throws(() => parseBreaks('{"breaks": [{"code": "CONFLICT", "from": "conflict", "to": "unavailable"}]}'), /issue/);
-  assert.throws(() => parseBreaks('{"breaks": [{"code": "CONFLICT", "from": "conflict", "to": "sometimes", "issue": "#1"}]}'), /to/);
+  const invalid = (text, re) => assert.throws(() => parseBreaks(text), (e) => /^ERROR_LEDGER_BREAKS_INVALID: /.test(e.message) && re.test(e.message), text);
+  invalid("{", /JSON/);
+  invalid("null", /breaks/);
+  invalid("{}", /breaks/);
+  invalid('{"breaks": [null]}', /code/);
+  invalid('{"breaks": [{"code": "CONFLICT", "from": "conflict", "to": "unavailable"}]}', /issue/);
+  invalid('{"breaks": [{"code": "CONFLICT", "from": "conflict", "to": "sometimes", "issue": "#1"}]}', /to/);
+  invalid('{"breaks": [{"code": "CONFLICT", "from": "untyped", "to": "typed", "issue": "#1"}]}', /from/);
+  for (const code of ["conflict", "9CONFLICT", "CONF-LICT", " CONFLICT", "CONFLICT\n"]) {
+    invalid(JSON.stringify({ breaks: [{ code, from: "conflict", to: "internal", issue: "#1" }] }), /code/);
+  }
+  const entry = { code: "CONFLICT", from: "conflict", to: "internal", issue: "#1" };
+  invalid(JSON.stringify({ breaks: [entry, { ...entry, issue: "#2" }] }), /duplicate/);
+  assert.equal(parseBreaks(JSON.stringify({ breaks: [entry, { ...entry, to: "unavailable" }] })).length, 2);
 });
 
 const LEDGER = "crates/fin-errors/tests/data/classes.txt";
@@ -80,4 +117,16 @@ test("the gate reads the ledger at the merge base and at the head", () => {
   assert.equal(r.status, 1);
   assert.match(r.stderr, /ERROR_CLASS_CHANGED: CONFLICT/);
   assert.equal(runGate("./check-error-ledger.mjs", ["--root", fixtureRoot({})]).code, 1, "outside git it fails loudly");
+});
+
+test("the gate reports a malformed breaks file as ERROR_LEDGER_BREAKS_INVALID, without a stack trace", () => {
+  const root = fixtureRoot({ [LEDGER]: base.classes, "crates/fin-errors/tests/data/untyped.txt": base.untyped, "scripts/error-ledger-breaks.json": '{"breaks": [{"code": "CONFLICT"}]}\n' });
+  git(root, "init", "-q");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "test: base");
+  const env = { ...process.env, FIN_GATE_BASE: git(root, "rev-parse", "HEAD"), FIN_GATE_HEAD: "" };
+  const r = spawnSync(process.execPath, [join(import.meta.dirname, "check-error-ledger.mjs"), "--root", root], { encoding: "utf8", env });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /^ERROR_LEDGER_BREAKS_INVALID: scripts\/error-ledger-breaks\.json breaks\[0\]: "from"/);
+  assert.doesNotMatch(r.stderr, /\n\s+at /);
 });
