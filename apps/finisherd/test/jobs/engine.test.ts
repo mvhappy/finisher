@@ -222,18 +222,18 @@ describe("runs", () => {
 
   // The confined twins (7C plan Task 19, #424): with the worker row forced on Linux the host and
   // every worker report themselves sandboxed, and a kind that forks is refused its second process.
-  test.runIf(process.platform === "linux")("under_the_worker_row_workers_are_sandboxed", async () => {
+  test.runIf(process.platform === "linux")("under_the_worker_row_workers_are_sandboxed", async (ctx) => {
     sandboxEnv({ ready: "worker,plugin" });
     const t = await testEngine();
     // A host whose Landlock is off reports the row disabled: skipped there (#424 review).
-    if (!workerEnforced(t.engine.workers().caps, "under_the_worker_row_workers_are_sandboxed")) return;
+    workerEnforced(t.engine.workers().caps, "under_the_worker_row_workers_are_sandboxed", ctx.skip);
     expect(t.engine.workers().caps.sandboxed).toBe(true);
     const v = await t.runJob("test.crash", { items: ["a"], how: "exit" });
     expect(v.state).toBe("succeeded");
     expect(t.sink.exits[0]).toMatchObject({ role: "worker", family: "test", reason: "done", sandboxed: true });
   });
 
-  test.runIf(process.platform === "linux")("under_the_worker_row_a_fork_is_refused", async () => {
+  test.runIf(process.platform === "linux")("under_the_worker_row_a_fork_is_refused", async (ctx) => {
     // Control: unconfined, the same job makes its processes (the denial below is the profile's).
     const status = process.env.FIN_TEST_SANDBOX_STATUS;
     unconfinedHost();
@@ -255,7 +255,7 @@ describe("runs", () => {
     else process.env.FIN_TEST_SANDBOX_STATUS = status;
     sandboxEnv({ ready: "worker,plugin" });
     const t = await testEngine();
-    if (!workerEnforced(t.engine.workers().caps, "under_the_worker_row_a_fork_is_refused")) return;
+    workerEnforced(t.engine.workers().caps, "under_the_worker_row_a_fork_is_refused", ctx.skip);
     const v = await t.runJob("test.spawn", { detach: "none", out: "out/pids.json" }, { maxAttempts: 1 });
     // Placed (not refused at spawn), then denied the process creation itself: the error names
     // the `fork` step and EPERM, so an `exec` that failed after a fork would not pass.

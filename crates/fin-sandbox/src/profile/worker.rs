@@ -162,6 +162,17 @@ mod tests {
     }
 
     #[test]
+    fn seatbelts_rule_builder_refuses_a_policy_with_file_roots() {
+        // Every Seatbelt path is a subpath, wider than one file: the shared rule builder (used
+        // by `profile`, `render_for` and `restrict_self` alike) refuses file roots (#424 review).
+        let p = worker_on(Os::Linux, &helper(&["in/a"], &["out/b"])).unwrap();
+        assert!(!p.files.is_empty());
+        let resolve = |p: &std::path::Path, _| Ok(p.to_path_buf());
+        let e = crate::macos::sbpl::render_for(&p, &resolve, None).unwrap_err();
+        assert!(e.to_string().contains("not mapped on macOS"), "{e}");
+    }
+
+    #[test]
     fn a_helper_reads_and_writes_only_its_files() {
         let p = worker_on(Os::Linux, &helper(&["in/a"], &["out/b", "out/c/d"])).unwrap();
         let j = |s: &str| PathBuf::from(format!("{JOB}/{s}"));

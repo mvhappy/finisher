@@ -25,10 +25,10 @@ export const unconfinedHost = (): void => sandboxEnv({ status: "disabled" });
 
 /**
  * Whether this host enforces the worker profile (the worker row forced on and Landlock working).
- * Else the test is skipped, and fails under `FIN_REQUIRE_LANDLOCK=1` (as `warm-sandbox.test.ts`).
+ * Else the test is skipped (reported as skipped, never as a pass), and fails under `FIN_REQUIRE_LANDLOCK=1` (as `warm-sandbox.test.ts`).
  */
-export function workerEnforced(caps: { readonly profiles: { readonly worker: string } }, name: string): boolean {
-  if (caps.profiles.worker === "enforced") return true;
+export function workerEnforced(caps: { readonly profiles: { readonly worker: string } }, name: string, skip: (note?: string) => void): void {
+  if (caps.profiles.worker === "enforced") return;
   expect(process.env.FIN_REQUIRE_LANDLOCK === "1", `${name}: FIN_REQUIRE_LANDLOCK=1 but the worker profile is ${caps.profiles.worker}`).toBe(false);
-  return false;
+  skip(`the worker profile is ${caps.profiles.worker} on this host`);
 }
