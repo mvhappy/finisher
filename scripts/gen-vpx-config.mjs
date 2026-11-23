@@ -67,7 +67,7 @@ export const TARGETS = {
     extra: ["--enable-runtime-cpu-detect"],
     arch: "x64",
     cross: "x86_64-linux-gnu-",
-    simd: ["HAVE_SSE2", "HAVE_SSSE3", "HAVE_SSE4_1", "HAVE_AVX2"],
+    simd: ["HAVE_SSE2", "HAVE_SSE3", "HAVE_SSSE3", "HAVE_SSE4_1", "HAVE_AVX", "HAVE_AVX2", "HAVE_AVX512"],
   },
   "aarch64-unknown-linux-gnu": {
     vpx: "arm64-linux-gcc",

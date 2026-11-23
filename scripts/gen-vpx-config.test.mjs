@@ -57,7 +57,7 @@ test("configure runs with the target's own compiler: a cross prefix off its arch
   assert.deepEqual(seen, ["aarch64-linux-gnu-gcc"]);
 });
 
-test("each committed configuration has its target's SIMD: Neon on aarch64, SSE2 to AVX2 on x86_64", () => {
+test("each committed configuration has its target's SIMD: Neon on aarch64, SSE2 to AVX-512 on x86_64", () => {
   for (const [triple, t] of Object.entries(TARGETS)) {
     const h = readFileSync(join(ROOT, OUT, triple, "vpx_config.h"), "utf8");
     assert.ok(t.simd.length > 0, triple);
