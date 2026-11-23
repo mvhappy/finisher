@@ -86,6 +86,9 @@ fn commit(p: &Project, ops: Vec<Op>) -> Project {
         schema_version: fin_core::SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     };
     apply_tx(p, &tx, &mut MemIds::after(p)).unwrap().project
@@ -284,6 +287,9 @@ fn undo_of_an_import_with_planned_pins_is_exact() {
         schema_version: fin_core::SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     };
     let a = apply_tx(&before, &tx, &mut MemIds::after(&before)).unwrap();

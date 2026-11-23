@@ -117,6 +117,9 @@ pub fn command_outcome(
         ops,
         args_hash: None,
         via: Some(Box::new(f.via)),
+        seen_rev: None,
+        stack: None,
+        subject: None,
     };
     Ok(
         match apply_tx(&project, &tx, &mut MemIds::after(&project)) {

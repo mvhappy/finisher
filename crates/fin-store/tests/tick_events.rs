@@ -199,6 +199,9 @@ fn a_due_compaction_runs_one_step_at_a_time() {
             schema_version: fin_core::SCHEMA_VERSION,
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
             ops: vec![asset(&format!("/m/{}.mov", i + 1))],
         };
         a.commit(tx).unwrap();
