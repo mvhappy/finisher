@@ -466,6 +466,7 @@ Each row on **macOS arm64**, **Windows 11 x64** and **Linux x64** (kernel ≥ 6.
 **Already measured** (7C Task 16 / 8B Task 16 runs, merges `b15301527`, `40842ba01`, `1461151ed`):
 - *Row 1:* Linux full set green but #433 (ENOENT vs EACCES on a host that allows user namespaces); macOS 27 fin-sandbox, plugin tests and e2e `plugin-code` green; Windows 11 (non-elevated): fin-sandbox suites green, plugin tests 1 failure (#445, predates 8B Task 16); no full Windows or macOS `pnpm test`/`e2e` run in this round.
 - *Rows 3, 4, 7:* covered by the plugin suites on all three OSes (`plugins-host-family`: the allow-listed environment, `only_stdio_inherited` and the open-files limit, Node's denied flags; `plugins-runtime-lifecycle`: crash loop, disable, update while running) — green on Linux, macOS and (row off) Windows.
+- *Row 5, system resolver (#450, 2026-11-23):* `system_resolver_localhost_is_private` passes on macOS 27.0.1 (`dscacheutil` answers ::1 and 127.0.0.1) and Windows 11 build 26300, `plugins-egress.test.ts` 19/19 on each at integration `5a0450028`; with Linux the cell is done on all three. Still owed: the IPv6-only public origin (needs IPv6 internet).
 - *Row 8:* "where enforced" was the test-hooks row: the plugin escape suite and `plugins-confinement` pass on Linux and macOS with it; since 2026-11-22 `plugin` is in `READY` on all three, and Windows passes with it (#444).
 
 **Steps.**
