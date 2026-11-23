@@ -26,9 +26,12 @@
 //! - **A kind this build does not draw** (a pack's `@publisher/name:kind`, or a later
 //!   release's bare name; arch D47, #314) is a plain cut at the window's midpoint until 8H
 //!   draws it through the stage ABI: [`weight`] is 0 or 1, so no transition opens, and the
-//!   walk reports both sides `LAYER_UNAVAILABLE {reason: notYet, transition, transitionKind}`. A transition whose lower side comes while another is open is not
-//!   one: its layers draw as without a transition (eval never nests windows: a track shows at
-//!   most one at a time).
+//!   walk reports each side it places `LAYER_UNAVAILABLE {reason: notYet, transition,
+//!   transitionKind}` (unless the side has a skip of its own; a built-in kind with parameters
+//!   draws as the built-in and ignores them).
+//! - **Nesting.** A transition whose lower side comes while another is open is not one: its
+//!   layers draw as without a transition (eval never nests windows: a track shows at most one
+//!   at a time).
 
 use fin_core::TransitionKind;
 use fin_core::eval::Layer;

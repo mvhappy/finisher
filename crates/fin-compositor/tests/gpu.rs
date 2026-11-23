@@ -950,3 +950,22 @@ fn transition_blend_stacks_within_t1_gpu() {
         gpu.info()
     );
 }
+
+/// Design D: a built-in with parameters draws as the built-in on the GPU too.
+#[test]
+fn a_builtin_transition_with_params_draws_as_the_builtin_gpu() {
+    use common::transitions::{SIZE, a_to_b, rasters};
+    let Some(gpu) = gpu() else { return };
+    let mut c = Compositor::new(&gpu);
+    let plain = a_to_b("dissolve", "linear", 0.5);
+    let mut with = plain.clone();
+    for l in &mut with.layers {
+        let t = l.transition.as_mut().unwrap();
+        t.params
+            .insert("softness".into(), fin_core::ParamValue::Number(0.5));
+    }
+    let a = c.render(&gpu, &plain, &mut rasters(), SIZE).unwrap();
+    let b = c.render(&gpu, &with, &mut rasters(), SIZE).unwrap();
+    assert!(b.skipped.is_empty(), "{:?}", b.skipped);
+    assert!(a.rgba8 == b.rgba8);
+}

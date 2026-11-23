@@ -1,6 +1,6 @@
 //! Source pixels for a layer, and the layer walk both compositors share.
 
-use fin_core::eval::{FramePlan, ItemKind, Layer, TransitionState};
+use fin_core::eval::{FramePlan, ItemKind, Layer};
 use fin_core::{Rational, Resolution};
 use fin_media::{ColourTags, HdrInfo, PixelFormat, Rotation, Size};
 use serde_json::{Value, json};
@@ -349,9 +349,9 @@ fn levels<'a, E>(
             level.out,
         );
         level.next += 1;
-        if let Some(t) = &l.transition {
-            transition_skipped(l, t, drawing && step.onto.is_some(), st);
-        }
+        // The layer's own skips start here: a transition skip is pushed only when it has none.
+        let before = st.skips.len();
+        let side = (drawing && step.onto.is_some(), before);
         if step.open && drawing {
             level.open = true;
             draw(Draw::Open)?;
@@ -366,7 +366,9 @@ fn levels<'a, E>(
                 frame,
                 out: at,
             };
-            if let Some(next) = enter(l, at_level, plan, out, st) {
+            let entered = enter(l, at_level, plan, out, st);
+            transition_skipped(l, side, st);
+            if let Some(next) = entered {
                 let opened = next.group.as_ref().expect("a group level");
                 if next.drawing {
                     draw(Draw::Push(&opened.group))?;
@@ -386,6 +388,7 @@ fn levels<'a, E>(
                 out: at,
             };
             layer(l, at_level, st, draw)?;
+            transition_skipped(l, side, st);
         }
         if let (true, Some(c)) = (drawing, step.close) {
             close(stack, c, draw)?;
@@ -396,9 +399,17 @@ fn levels<'a, E>(
 
 /// A side of a transition of a kind this build does not draw (arch D47, #314: a pack's, until
 /// 8H): `LAYER_UNAVAILABLE {reason: notYet, transition, transitionKind}`, `drawn` when the
-/// side shows (the cut at the midpoint, [`crate::transition`]).
-fn transition_skipped(l: &Layer, t: &TransitionState, drawn: bool, st: &mut State<'_>) {
-    if t.kind.builtin().is_some() {
+/// side shows (the cut at the midpoint, [`crate::transition`]). Pushed after the layer's walk,
+/// and only when the layer has a placement and the walk gave it no `drawn: false` skip of its
+/// own (skips from index `before` on): a layer not drawn keeps exactly one skip, its reason.
+fn transition_skipped(l: &Layer, (drawn, before): (bool, usize), st: &mut State<'_>) {
+    let Some(t) = &l.transition else {
+        return;
+    };
+    let own = st.skips[before..]
+        .iter()
+        .any(|s| !s.drawn && s.item == l.item);
+    if t.kind.builtin().is_some() || own || never_placed(l) {
         return;
     }
     let details = json!({ "reason": "notYet", "transition": t.id, "transitionKind": t.kind });
