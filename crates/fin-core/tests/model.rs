@@ -534,3 +534,30 @@ fn schema_requires_details_and_keeps_rational_refs() {
         assert_eq!(f["$ref"], "#/$defs/Rational", "{def}.{field}");
     }
 }
+
+#[test]
+fn effect_record_takes_a_qualified_kind_and_an_asset_param() {
+    // Arch D48, #315: a pack effect needs no model change. `kind` is a string, so a qualified
+    // `@publisher/name:kind` fits; an asset input is an asset-typed parameter, found by `ids`
+    // (so `asset.remove` guards and id remaps see it) with no `Effect.inputs` field.
+    let mut i = item("c1", every_kind()[0].body.clone(), Common::default());
+    i.common.effects = vec![Effect {
+        id: "fx1".into(),
+        kind: "@acme/looks:glow".into(),
+        enabled: true,
+        params: BTreeMap::from([
+            ("field".into(), ParamValue::Asset { asset: "a3".into() }),
+            ("radius".into(), ParamValue::Number(2.0)),
+        ]),
+    }];
+    let json = serde_json::to_string(&i).unwrap();
+    assert!(
+        json.contains(r#"{"id":"fx1","kind":"@acme/looks:glow","params":{"field":{"asset":"a3"},"radius":2.0}}"#),
+        "{json}"
+    );
+    let back: Item = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, i);
+    assert_eq!(serde_json::to_string(&back).unwrap(), json);
+    assert!(back.ids().contains(&"a3"), "{:?}", back.ids());
+    assert!(back.ids().contains(&"fx1"));
+}
