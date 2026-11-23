@@ -1383,7 +1383,7 @@ What in the built tasks waits on them:
 
 Each row on **macOS arm64** (an M1/M2 and an M3 or later), **Windows 11 x64** with a discrete GPU (and an Intel iGPU machine), **Linux x64** (kernel ≥ 6.2, Landlock enabled, an Intel iGPU), a **Linux host with Landlock disabled**, the software adapters and the **D31-minimum machine** (§14). Numbers go to `archive/sp6/6b1-validation.md` by role; durable conclusions to §26.5. 6B-1 is done when every row passes or has an accepted, recorded exception. Rows 2–7 need Tasks 4–8.
 
-- [ ] 1. `FIN_REQUIRE_SERVER=1 cargo test --workspace`, `pnpm test`, `pnpm gates`, `pnpm e2e` (all scenarios) green, with `FIN_REQUIRE_PLATFORM_CODECS=1` on the macOS and Windows hosts.
+- [ ] 1. `FIN_REQUIRE_SERVER=1 cargo test --workspace`, `pnpm test`, `pnpm gates`, `pnpm e2e` (all scenarios) green, with `FIN_REQUIRE_PLATFORM_CODECS=1` on the macOS and Windows hosts (and `FIN_REQUIRE_HW_ENCODER=1` on a Windows host whose hardware H.264 encoder MFT must open, #493).
 - [ ] 2. T3 across OSes: the per-fixture YUV hashes of H.264 and AV1 fixtures agree between VideoToolbox, MF (hardware and Microsoft's MFT) and dav1d; a backend that differs is excluded and recorded.
 - [ ] 3. The proxy floor (PSNR ≥ 32 dB, SSIM ≥ 0.90; owner, 2026-11-14, §26.7 answer 1) and speed of each proxy encoder: VideoToolbox, each hardware MFT, Microsoft's MFT, SVT-AV1 (§14: `540` hardware ≥ 10× real time, ≥ 4× on the D31-minimum; SVT-AV1 4 threads ≥ 5×, ≥ 2×).
 - [ ] 4. Microsoft's H.264 MFT at 1080p30 on the 60 s reel's frames (§14's provisional export rows) and its T5 quality at the template bitrate; replace "provisional" with the measurement or record the miss as a 6E risk.
