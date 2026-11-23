@@ -469,9 +469,9 @@ Not in this stream: #313 (waits for 8C). #300 (host API feature ids) was deferre
 6. **Public contract.** The manifest gains one required-for-pack-kinds field (pre-release; no pack kind is published, #313 landed 2026-11-22). Changelog line in first-class §3.14.
 
 **Steps.**
-- [ ] **14.1 Failing tests**: install: a pack-kind analyzer without `artifactSchema` is `PLUGIN_MANIFEST_INVALID {reason: artifactSchemaMissing}`; a built-in kind with one is `artifactSchemaBuiltin`; a schema outside the subset is refused with the subset's reason; two analyzers of one kind with different kv or schema are `artifactSchemaMismatch`; a manifest with `requires` using the field without `field:analyzers[].artifactSchema` is `featureUndeclared`. Commit: a pack-kind commit without a schema is refused; with one, a copy that does not validate is `ANALYSIS_ARTIFACT_INVALID {rule: schema, problems}` and nothing is written; a valid one commits; a built-in commit with a schema is refused. TS: the napi commit passes `schema`. Run: fail.
-- [ ] **14.2 Implement**; regenerate TS types.
-- [ ] **14.3 Specs.**
+- [x] **14.1 Failing tests**: install: a pack-kind analyzer without `artifactSchema` is `PLUGIN_MANIFEST_INVALID {reason: artifactSchemaMissing}`; a built-in kind with one is `artifactSchemaBuiltin`; a schema outside the subset is refused with the subset's reason; two analyzers of one kind with different kv or schema are `artifactSchemaMismatch`; a manifest with `requires` using the field without `field:analyzers[].artifactSchema` is `featureUndeclared`. Commit: a pack-kind commit without a schema is refused; with one, a copy that does not validate is `ANALYSIS_ARTIFACT_INVALID {rule: schema, problems}` and nothing is written; a valid one commits; a built-in commit with a schema is refused. TS: the napi commit passes `schema`. Run: fail.
+- [x] **14.2 Implement**; regenerate TS types.
+- [x] **14.3 Specs.**
 - [ ] **14.4 Verify**: `cargo test -p fin-plugin-api -p fin-node -p fin-plugin-cli -p fin-plugin-test`, the finisherd analysis tests, clippy, gates; full set before landing.
 
 **Decided (design review, 2026-11-23)** (Fable; overrides the recommendations above where they differ; escalate: no — the one manifest break affects only manifests valid since #313 on integration, nothing published or served; #452 untouched):
