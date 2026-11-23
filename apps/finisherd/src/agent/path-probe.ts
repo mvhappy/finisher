@@ -191,7 +191,8 @@ function allInTime(probes: readonly Probe[]): Promise<boolean> {
       for (const p of probes) if (!accepted.has(p) && (next === undefined || p.at < next.at)) next = p;
       if (next === undefined) return;
       const due = next;
-      cancel = clock.after(Math.max(0, due.at + PROBE_WAIT_MS - clock.now()), () => (accepted.has(due) ? arm() : finish(false)));
+      // A timer may wake early (Node's does, by about a millisecond): only the clock says the deadline passed.
+      cancel = clock.after(Math.max(0, due.at + PROBE_WAIT_MS - clock.now()), () => (accepted.has(due) || !expired(due, clock.now()) ? arm() : finish(false)));
     };
     for (const p of probes) {
       void p.done.then((ok) => {

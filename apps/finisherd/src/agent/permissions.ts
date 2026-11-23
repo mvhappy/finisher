@@ -20,10 +20,12 @@
 //   push a command past a `*…*` rule). An input whose text passes `TOOL_TEXT_MAX` (1 MiB) is
 //   not matched by its text and is never allowed: denied when a `deny` rule names the tool (its
 //   pattern before `(` matches `tool:<Tool>`), else asked (the `ask` rule that names the tool,
-//   else the server's `tool.oversized`). A path rule of a tool whose rules match only paths
-//   (`pathOnly`: the write family, `apply_patch`, Read, LS), naming the tool or its family, is
-//   matched by the input's paths instead (`path-rules.ts` "The cap", #289); a Grep or Glob rule
-//   may match the query, so it keeps the fallback.
+//   else the server's `tool.oversized`). **A stated limit** (#289): a path rule naming the tool
+//   itself (`tool:apply_patch(~/.ssh/**)`) is one of those rules too, so it decides an oversized
+//   input by the tool's name, not by its paths (it fails closed: such a rule's argument may match
+//   the text, as Grep's query or a patch's diffs do). A family spelling that does not name the
+//   tool (`tool:Write(…)` for `apply_patch`) is matched by the input's paths (`path-rules.ts`
+//   "The cap").
 // - **The shell's names** (plan 7D/7E auto modes AM-7; 7D Task 20, Gitea #175): Claude Code's
 //   `Bash` and Codex's own `shell` are one shell for the rules, so a request of either is
 //   evaluated under both tool names: a rule written for `tool:Bash(...)` holds for Codex's
@@ -98,7 +100,7 @@ import { cliHomeVerdict, insideAsOpened, patchPaths } from "./cli-paths.ts";
 import { inventory } from "./cli-inventory.ts";
 import { overlapOf } from "./cli-overlap.ts";
 import { globMatch } from "./glob.ts";
-import { isPathRule, pathOnly, pathRuleHit, RequestPaths } from "./path-rules.ts";
+import { pathRuleHit, RequestPaths } from "./path-rules.ts";
 import { exactlyRememberable } from "./remember.ts";
 import { HARNESS_ASK_RULE, harnessLift, type Layer, NOTHING_RESOLVED, type RuleSource, RuleSet } from "./rules.ts";
 
@@ -197,15 +199,11 @@ export function namesTool(command: string, tool: string): boolean {
 
 /**
  * The rules an input past `TOOL_TEXT_MAX` is decided by (module docs): the deny and ask rules
- * that name the tool, as rules of its plain name (`RuleSet` keeps their scope); a file tool's
- * path rules are left to `pathRuleHit`, which matches the input's paths, where its rules match
- * only paths (`pathOnly`).
+ * that name the tool, as rules of its plain name (`RuleSet` keeps their scope).
  */
 function naming(rules: readonly Rule[], tool: string): Rule[] {
   const names = aliasesOf(tool);
-  return rules
-    .filter((r) => (r.effect === "deny" || r.effect === "ask") && !(pathOnly(tool, WRITE_TOOLS) && isPathRule(r.command, tool, WRITE_TOOLS)) && names.some((t) => namesTool(r.command, t)))
-    .map((r) => ({ ...r, command: `tool:${tool}` }));
+  return rules.filter((r) => (r.effect === "deny" || r.effect === "ask") && names.some((t) => namesTool(r.command, t))).map((r) => ({ ...r, command: `tool:${tool}` }));
 }
 
 /** Whether `path` (absolute, or relative to the workspace) lies inside `workspace`. */

@@ -62,7 +62,9 @@
 //   still spelled and matched against the path rules, so a 17-file `apply_patch` in the workspace
 //   meets only the rules its paths meet, but nothing about it is lifted (`targets` is null, a hit
 //   says `remember: false`), since a remembered lift is held to the cap too. Past
-//   `TARGETS_HARD_MAX` (1024) the request is one that does not normalise (fail closed).
+//   `TARGETS_HARD_MAX` (1024) the request is one that does not normalise (fail closed). An
+//   oversized input meets a rule naming its tool itself by that name first (`permissions.ts`
+//   "Length", a stated limit); only its family spellings reach this matching.
 //   **Interim limit** (until the path worker, #288): every distinct path is probed first, at
 //   most `PROBE_STUCK_MAX` at a time within one `PROBE_WAIT_MS` wait (`path-probe.ts`), so a
 //   request naming several hundred distinct paths can miss that wait under load and then fails
@@ -147,24 +149,11 @@ function split(command: string): { readonly tool: string; readonly path: string 
 }
 
 /** Whether `command` is a path rule of `tool`'s family (module docs, "Families"), decided by `pathRuleHit`. */
-export function isPathRule(command: string, tool: string, writes: ReadonlySet<string>): boolean {
+function isPathRule(command: string, tool: string, writes: ReadonlySet<string>): boolean {
   const family = familyOf(tool, writes);
   const parts = split(command);
   if (family === undefined || parts === undefined) return false;
   return parts.tool.includes("*") ? family.some((t) => globMatch(parts.tool, `tool:${t}`)) : family.includes(parts.tool.slice("tool:".length));
-}
-
-/** The file tools whose rules also match a text that is no path (Grep's query, Glob's pattern; spec §7.4). */
-const TEXT_MATCHED: ReadonlySet<string> = new Set(["Grep", "Glob"]);
-
-/**
- * Whether every text a rule of `tool` can match is a path (the write family, `apply_patch`, Read,
- * LS, `workspace_read|list`): an oversized input of it is decided by its path rules through
- * `pathRuleHit`, not by their tool name (`permissions.ts` `naming`, #289). A Grep or Glob rule
- * may match the query, so it stays in that fallback.
- */
-export function pathOnly(tool: string, writes: ReadonlySet<string>): boolean {
-  return familyOf(tool, writes) !== undefined && !TEXT_MATCHED.has(tool);
 }
 
 /** The family of `tool`, or undefined when it is no file tool. */
