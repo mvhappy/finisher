@@ -148,15 +148,23 @@ async function readProviders(root: string, harnesses: readonly Harness[], fin: s
     Object.assign(agents, h.agents?.() ?? {});
   }
   let server: EvalServer | undefined;
+  let failed: { readonly e: unknown } | undefined;
   try {
     server = await startServer({ dataDir: join(dir, "server"), settings: { finPath: fin, agents }, env, realClis });
     return (await consoleCall<{ providers: ProviderInfo[] }>(server, "agent.providers", {}, false)).providers;
+  } catch (e) {
+    failed = { e };
+    throw e;
   } finally {
     try {
       if (server !== undefined) await stopServer(server);
       // A checkout too deep for a socket keeps the server data in a `fin-eval-*` folder outside
       // `archive/`, linked from `<dir>/server`: that folder goes too, also after a failed start.
       await removeServerData(dir);
+    } catch (cleanup) {
+      // The cleanup's failure never hides why the preflight failed: it is added to that error.
+      if (failed === undefined) throw cleanup;
+      if (failed.e instanceof Error) failed.e.message += `\n(the preflight server's cleanup failed too: ${cleanup instanceof Error ? cleanup.message : String(cleanup)})`;
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

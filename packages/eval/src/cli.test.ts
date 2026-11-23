@@ -130,10 +130,13 @@ describe("pnpm eval report", () => {
       expect(main(["report", "run-b", "--root"], bare, { root: elsewhere })).toBe(1);
       expect(bare.errs.join("\n")).toContain("--root needs a checkout");
       expect(bare.errs.join("\n")).toContain("[--root <checkout>]");
-      // An option is not a value: `--root --bogus` (and `--against --bogus`) is refused, not a path.
+      // An option is not a value: `--root --bogus` or `--root -x` (and `--against`'s) is refused, not a path.
       for (const [args, msg] of [
         [["report", "run-b", "--root", "--bogus"], "--root needs a checkout"],
         [["report", "--root", root, "run-b", "--against", "--bogus"], "--against needs a run id"],
+        // A single-dash value is an option too, never a path or a run id.
+        [["report", "run-b", "--root", "-x"], "--root needs a checkout"],
+        [["report", "--root", root, "run-b", "--against", "-x"], "--against needs a run id"],
       ] as const) {
         const o2 = out();
         expect(main([...args], o2, { root: elsewhere }), args.join(" ")).toBe(1);
