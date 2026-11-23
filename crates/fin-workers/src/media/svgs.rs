@@ -17,8 +17,9 @@
 //! only, and rasterised at the ladder size of its effective scale (`fit` base box × transform
 //! scale × `out / timeline`; Decision 3). Rasters are cached by (checked BLAKE3, raster size,
 //! faces) in [`State`], a faced one reused only while its faces are all still pinned and their
-//! bytes here, as a cold conversion finds them (#130 re-review, R3); the parsed tree is not (Decision 14: parsing is cheap, the raster is
-//! what is kept).
+//! bytes here, as a cold conversion finds them (#130 re-review, R3: a stat of each face's file,
+//! its bytes kept by `fonts.rs` while it is unchanged); the parsed tree is not (Decision 14:
+//! parsing is cheap, the raster is what is kept).
 //!
 //! **Fonts** (#275). The frame context carries the project's pins (`Ctx::project`) and the
 //! bytes of its font files (`Ctx::fonts`, the worker's font cache and the manifest's font
@@ -137,12 +138,7 @@ pub(super) fn faces_of(fonts: &dyn FontBytes, named: &[SvgFace]) -> Faces {
 /// them, never did; the text then draws nothing, as the faceless pass of the same bytes, which
 /// the check passed first).
 fn look_faces(fonts: &dyn FontBytes, named: &[SvgFace], project: &Project) -> Faces {
-    let pins = &project.fonts.pins;
-    let pinned = named.iter().all(|f| {
-        pins.values()
-            .any(|p| p.sha256 == f.sha256 && p.face == f.face)
-    });
-    if !pinned {
+    if !all_pinned(named, project) {
         return Faces::none();
     }
     let faces = faces_of(fonts, named);
@@ -151,6 +147,15 @@ fn look_faces(fonts: &dyn FontBytes, named: &[SvgFace], project: &Project) -> Fa
     } else {
         Faces::none()
     }
+}
+
+/// Whether `project` pins every face of `named`.
+fn all_pinned(named: &[SvgFace], project: &Project) -> bool {
+    let pins = &project.fonts.pins;
+    named.iter().all(|f| {
+        pins.values()
+            .any(|p| p.sha256 == f.sha256 && p.face == f.face)
+    })
 }
 
 /// **The one conversion and raster** of an SVG, after [`prepare`] ran on the same bytes with
@@ -357,10 +362,9 @@ pub(super) fn picture<'a>(
     // Both caches are keyed by the checked bytes' BLAKE3, so whatever they hold was drawn from
     // the bytes this job's check names.
     let key = check.blake3.as_str();
-    // What this frame converts with, as a cold conversion finds it, every frame: a cached raster
-    // is drawn only while all of its faces are still pinned and here (#130 re-review, R3: a font
-    // file removed between jobs or frames is drawn no more).
-    let faces = look_faces(ctx.fonts.bytes(), &named, ctx.project);
+    // What this frame converts with, as a cold conversion finds it ([`look_faces`]), made only
+    // when something is converted.
+    let mut faces: Option<Faces> = None;
     // The intrinsic size: kept, else from this read's pre-pass (with the faces: the raster is
     // drawn from the same read).
     let mut read_now: Option<Vec<u8>> = None;
@@ -368,7 +372,8 @@ pub(super) fn picture<'a>(
         Some(&(_, size)) => size,
         None => {
             let bytes = read_checked(asset, ctx, key, &src.asset)?;
-            let size = prepare(&bytes, &faces).map_err(issue)?.size;
+            let f = faces.insert(look_faces(ctx.fonts.bytes(), &named, ctx.project));
+            let size = prepare(&bytes, f).map_err(issue)?.size;
             if s.intrinsic.len() == SIZES_KEPT {
                 s.intrinsic.remove(0);
             }
@@ -383,14 +388,28 @@ pub(super) fn picture<'a>(
         size.width.min(check.raster.width),
         size.height.min(check.raster.height),
     );
-    // A cached raster of these bytes and size, drawn with every face named, all still here.
-    let whole = faces.loaded().len() == named.len();
-    let cached = s.rasters.iter().position(|r| {
-        r.blake3 == key && r.size == size && r.named == named && whole && r.faces == faces.loaded()
-    });
+    // A cached raster of these bytes and size, drawn with every face named, while all of them
+    // are still pinned and their bytes here (#130 re-review, R3: a font file removed or replaced
+    // between jobs or frames is drawn no more). Their bytes are the ones it was drawn with (the
+    // same SHA-256), so a conversion now would load the same faces; the font sources give kept
+    // bytes after a stat of their file (`fonts.rs`), so a hit reads and parses no font.
+    let here = || {
+        all_pinned(&named, ctx.project)
+            && named
+                .iter()
+                .all(|f| ctx.fonts.bytes().get(&f.sha256).is_some())
+    };
+    let cached = s
+        .rasters
+        .iter()
+        .position(|r| {
+            r.blake3 == key && r.size == size && r.named == named && r.faces.len() == named.len()
+        })
+        .filter(|_| here());
     let raster = match cached {
         Some(i) => s.rasters.remove(i),
         None => {
+            let faces = faces.unwrap_or_else(|| look_faces(ctx.fonts.bytes(), &named, ctx.project));
             let bytes = match read_now {
                 Some(read) => read,
                 None => {

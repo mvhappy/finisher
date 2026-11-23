@@ -145,8 +145,10 @@ fn a_cached_raster_needs_its_faces_still_there() {
     let (white, skips) = drawn(&mut warm, &ctx, &l);
     assert!(white > 1000, "{white}");
     assert!(skips.is_empty(), "{skips:?}");
-    // Drawn again from the cache while the face is there.
+    // Drawn again from the cache while the face is there, reading no font file.
+    let read = fonts.files_read();
     assert_eq!(drawn(&mut warm, &ctx, &l), (white, Vec::new()));
+    assert_eq!(fonts.files_read(), read, "a warm hit reads no font file");
     std::fs::remove_file(cache.join(&sha256)).unwrap();
     let cold = drawn(&mut State::default(), &ctx, &l);
     assert_eq!(cold.0, 0);
