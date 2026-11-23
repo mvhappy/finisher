@@ -5,3 +5,26 @@ page, its runner and the rows land with 6F Task 20. Browser rows skip with a not
 API is missing; `FIN_REQUIRE_BROWSER_GPU=1` and `FIN_REQUIRE_HW_DECODE=1` make them fail.
 
 Playwright and its browsers are test tooling, never shipped. Test data is generated in code.
+
+## The client-path run (#317, arch D49)
+
+`specs/client-path.spec.ts` is the headless run of the real client path: a page that uses only
+the shipped pieces (`rpc/ws-client.ts`, `PreviewSession`, the wasm `Session`) connects over a
+ticketed WebSocket, creates a project without a folder and opens it by id, follows it
+(`ops.subscribe` and `patches.subscribe`), commits three edits of its own while `fin` makes a
+fourth, checks its state hash against a fresh snapshot and its frame plans against
+`media.previewFrames`, and survives a dropped socket (`fin undo` and one more `fin` edit made
+while it is away, one more after it is back). The steps are `gate-steps.json`'s, run in its
+order; the spec fails unless every one ran. Nothing in it skips: a step that cannot run fails.
+Stage 2 (a drawn frame) comes with 6F Task 16.
+
+- The page side is `client-path.ts` (`window.__harness.clientPath`, loaded on its first call);
+  the fixture project is `project.ts` (a video track and a generated clip, by RPC as `fin`
+  talks); `fixtures.ts` gives the server a project root of the run's own and runs `fin`.
+- It needs the wasm and preview builds (`pnpm --filter @finisher/preview build`), `fin` and
+  fin-node with its media worker built (`cargo build --release -p fin`,
+  `pnpm --filter @finisher/fin-node build`) and a GPU adapter for the frame job (SwiftShader or
+  lavapipe on Linux). The clip is made by `fin-codecs`' `make_fixture` (`cargo run`).
+- Run it: `pnpm --filter @finisher/preview harness client-path` (Chromium and both Electron
+  shells; add `--project chromium` for one). With a `--` before the filter, pnpm hands it to
+  Playwright after its own `--` and every spec runs.

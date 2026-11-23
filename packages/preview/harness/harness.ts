@@ -1,7 +1,9 @@
 // The harness page's script (6F Task 20): a small API on `window.__harness` that the Playwright
 // specs call through `page.evaluate`, and nothing else. It is test tooling and never shipped.
-// Later tasks add their own namespaces beside the smoke ones. No imports: it is served as is, and
-// every URL here is relative to the document (6F Decision 30).
+// Later tasks add their own namespaces beside the smoke ones, each in its own module loaded on its
+// first call (so a page that never calls one fetches nothing of it). No static imports: every URL
+// here is relative to the document (6F Decision 30).
+import type { ClientPath } from "./client-path.ts";
 
 /** WebGPU as far as the smoke rows use it (no `@webgpu/types` dependency). */
 interface GpuAdapterInfo {
@@ -78,6 +80,8 @@ export interface Harness {
   audioWorklet(): Promise<WorkletReport>;
   /** `isConfigSupported` answers, recorded as hints and never asserted. */
   codecHints(): Promise<Record<string, boolean | string>>;
+  /** The client-path run's page side (#317, arch D49): `client-path.ts`. */
+  clientPath: ClientPath;
 }
 
 declare global {
@@ -271,4 +275,22 @@ async function codecHints(): Promise<Record<string, boolean | string>> {
   return hints;
 }
 
-window.__harness = { isolation, smokeModules, webgpu, av1Decode, audioWorklet, codecHints };
+/** The namespace `load` gives, its methods forwarded: it is loaded on the first call. */
+function lazy<T extends object>(load: () => Promise<T>): T {
+  let loaded: Promise<T> | undefined;
+  return new Proxy({} as T, {
+    get: (_, name) =>
+      typeof name !== "string"
+        ? undefined
+        : async (...args: unknown[]) => {
+            const ns = (await (loaded ??= load())) as Record<string, (...a: unknown[]) => Promise<unknown>>;
+            const method = ns[name];
+            if (typeof method !== "function") throw new Error(`no such harness method: ${name}`);
+            return method(...args);
+          },
+  });
+}
+
+const clientPath = lazy(() => import("./client-path.ts").then((m) => m.clientPath));
+
+window.__harness = { isolation, smokeModules, webgpu, av1Decode, audioWorklet, codecHints, clientPath };

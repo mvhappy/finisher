@@ -1,12 +1,9 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "module": "ES2022",
-    "moduleResolution": "Bundler",
     "noEmit": false,
-    "allowImportingTsExtensions": false,
-    "outDir": "dist",
-    "rootDir": "harness",
+    "rootDir": ".",
+    "rewriteRelativeImportExtensions": true,
     "declaration": false,
     "sourceMap": false,
     "types": []

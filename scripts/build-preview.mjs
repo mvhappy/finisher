@@ -4,7 +4,8 @@
 // (dist/wasm/); Task 20 adds the harness page (index.html, harness.js, smoke/) at the root of dist/, which
 // `finisherd --preview-harness` serves at /harness/; Tasks 17 and 21 add the vendored dotlottie-web.
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -37,10 +38,21 @@ export function buildPreview({ root = repoRoot() } = {}) {
   return dist;
 }
 
-/** The harness page (6F Task 20): `harness.ts` compiled beside `index.html` and the smoke fixtures. */
+/**
+ * The harness page (6F Task 20): `harness.ts` and the page modules it loads (`client-path.ts`,
+ * #317) compiled beside `index.html` and the smoke fixtures. A page module imports `src/`'s
+ * modules as its neighbours (`./rpc/…`, `rootDirs`), so the harness program holds both halves; it
+ * is emitted into a scratch folder and only `harness/*.js` is kept: `dist/` already has `src/`'s.
+ */
 export function buildHarness({ root, pkg, dist }) {
-  const tsc = spawnSync("pnpm", ["exec", "tsc", "-p", join(pkg, "tsconfig.harness.json")], { stdio: "inherit", cwd: root, shell: process.platform === "win32" });
-  if (tsc.status !== 0) throw new Error("tsc failed (harness)");
+  const out = mkdtempSync(join(tmpdir(), "fin-harness-build-"));
+  try {
+    const tsc = spawnSync("pnpm", ["exec", "tsc", "-p", join(pkg, "tsconfig.harness.json"), "--outDir", out], { stdio: "inherit", cwd: root, shell: process.platform === "win32" });
+    if (tsc.status !== 0) throw new Error("tsc failed (harness)");
+    for (const e of readdirSync(join(out, "harness"), { withFileTypes: true })) if (e.isFile() && e.name.endsWith(".js")) cpSync(join(out, "harness", e.name), join(dist, e.name));
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
   cpSync(join(pkg, "harness/index.html"), join(dist, "index.html"));
   cpSync(join(pkg, "harness/smoke"), join(dist, "smoke"), { recursive: true });
 }

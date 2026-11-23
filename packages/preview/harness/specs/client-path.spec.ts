@@ -97,7 +97,7 @@ const STEP: Record<string, (ctx: Ctx) => Promise<void>> = {
     expect(head.rev).toBe(trimmed.rev + 1);
     const followed = await page.evaluate((rev) => window.__harness.clientPath.follow(rev), head.rev);
     expect(followed.applied).toEqual({ epoch: 1, rev: head.rev });
-    expect(followed.patch.upserts).toContainEqual({ kind: "item", id: item });
+    expect(followed.patch?.upserts).toContainEqual({ kind: "item", id: item });
     ctx.asset = asset;
     ctx.item = item;
   },
