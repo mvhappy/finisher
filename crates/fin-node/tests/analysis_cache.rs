@@ -32,6 +32,7 @@ use fin_core::analysis::{
     ArtifactKind, ArtifactRef, BuiltinArtifactKind, FeedRef, Provider, Recipe, RecipeInput,
     RecipeSpec, RuntimeClass,
 };
+use fin_plugin_api::schema_subset::SchemaSubset;
 use serde_json::json;
 use store::{Cache, Clock};
 
@@ -103,6 +104,7 @@ fn args(out_dir: PathBuf, recipe: &Recipe, bytes: &[u8]) -> CommitArgs {
         recipe: recipe.clone(),
         duration_ms: DURATION_MS,
         projects: Vec::new(),
+        schema: None,
     }
 }
 
@@ -763,10 +765,35 @@ fn faces() -> ArtifactKind {
     ArtifactKind::parse(FACES).unwrap()
 }
 
-/// The commit arguments of `bytes` as an artifact of the pack kind `kind`.
+/// The pack kind's format (its analyzer's `artifactSchema`, #451): `{faces?: [{atMs, label?}], pad?}`.
+fn faces_schema() -> SchemaSubset {
+    SchemaSubset::new(json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "pad": { "type": "string" },
+            "faces": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["atMs"],
+                    "properties": {
+                        "atMs": { "type": "integer", "minimum": 0 },
+                        "label": { "type": "string", "enum": ["face"] }
+                    }
+                }
+            }
+        }
+    }))
+}
+
+/// The commit arguments of `bytes` as an artifact of the pack kind `kind`, in the format
+/// [`faces_schema`].
 fn pack_job(fx: &Fx, job: &str, kind: &ArtifactKind, recipe: &Recipe, bytes: &[u8]) -> CommitArgs {
     let mut a = fx.job(job, recipe, bytes);
     a.artifact = recipe.artifact_ref(kind.clone());
+    a.schema = Some(faces_schema());
     a
 }
 
@@ -838,20 +865,24 @@ fn a_pack_kind_lands_under_its_plugin_and_is_found_and_counted() {
 }
 
 #[test]
-fn a_pack_kind_commit_checks_only_size_and_an_object() {
+fn a_pack_kind_commit_checks_size_an_object_and_its_schema() {
     let fx = Fx::new();
     let (mut cache, _) = fx.open(None);
     let r = recipe("fp:1", 1);
-    // Any JSON object passes: no fin-core type exists for a pack's kind (#451).
-    for (i, ok) in [&br#"{}"#[..], br#"{"x":[1,2],"y":{"z":null}}"#]
-        .iter()
-        .enumerate()
+    // A JSON object in the analyzer's format passes (#451).
+    for (i, ok) in [
+        &br#"{}"#[..],
+        br#"{"faces":[{"atMs":0},{"atMs":5,"label":"face"}]}"#,
+    ]
+    .iter()
+    .enumerate()
     {
         let r = recipe("fp:ok", i as u64);
         cache
             .commit(&pack_job(&fx, "ok", &faces(), &r, ok))
             .unwrap();
     }
+    // Not an object: `rule: object`, checked before the schema.
     for (what, bytes) in [
         ("an array", b"[1]".to_vec()),
         ("a string", b"\"x\"".to_vec()),
@@ -864,6 +895,7 @@ fn a_pack_kind_commit_checks_only_size_and_an_object() {
             .commit(&pack_job(&fx, "j1", &faces(), &r, &bytes))
             .unwrap_err();
         assert_eq!(reason(&e), "schema", "{what}");
+        assert_eq!(e.details["rule"], "object", "{what}");
     }
     // Over 64 MiB is `size`, as for any kind.
     let mut a = pack_job(&fx, "j2", &faces(), &r, b"{}");
@@ -874,6 +906,254 @@ fn a_pack_kind_commit_checks_only_size_and_an_object() {
     let mut a = fx.job("j3", &r, b"{}");
     a.artifact = r.artifact_ref(BuiltinArtifactKind::Scenes);
     assert_eq!(reason(&cache.commit(&a).unwrap_err()), "schema");
+}
+
+#[test]
+fn a_pack_kind_copy_outside_its_schema_is_refused_with_its_problems() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    let bytes = br#"{"faces":[{"atMs":-1},{"label":"x","atMs":1}],"other":1}"#;
+    let e = cache
+        .commit(&pack_job(&fx, "j1", &faces(), &r, bytes))
+        .unwrap_err();
+    assert_eq!(reason(&e), "schema");
+    assert_eq!(e.details["rule"], "artifactSchema");
+    assert_eq!(e.details["truncated"], false);
+    assert_eq!(
+        e.details["problems"],
+        json!([
+            { "path": "/faces/0/atMs", "reason": "minimum" },
+            { "path": "/faces/1/label", "reason": "enum" },
+            { "path": "/other", "reason": "additionalProperties" },
+        ])
+    );
+    // Nothing was written.
+    assert_eq!(cache.status().unwrap().entries, 0);
+    assert!(names_in(&fx.root().join("@acme")).is_empty());
+    // Over 16 problems: the first 16, sorted by path, and `truncated`.
+    let many = json!({ "faces": vec![json!({ "atMs": "x" }); 100] });
+    let bytes = serde_json::to_vec(&many).unwrap();
+    let e = cache
+        .commit(&pack_job(&fx, "j2", &faces(), &r, &bytes))
+        .unwrap_err();
+    assert_eq!(e.details["rule"], "artifactSchema");
+    assert_eq!(e.details["truncated"], true);
+    let problems = e.details["problems"].as_array().unwrap();
+    assert_eq!(problems.len(), 16);
+    assert!(
+        problems
+            .iter()
+            .all(|p| p["reason"] == "type" && p.as_object().unwrap().len() == 2)
+    );
+    // A huge offending value is in neither the details nor the message; a long path is cut.
+    let huge = "q".repeat(1 << 20);
+    let long_key = "k".repeat(4096);
+    let mut v = json!({ "faces": [{ "atMs": 1, "label": huge }] });
+    v[long_key.as_str()] = json!(1);
+    let bytes = serde_json::to_vec(&v).unwrap();
+    let e = cache
+        .commit(&pack_job(&fx, "j3", &faces(), &r, &bytes))
+        .unwrap_err();
+    let details = e.details.to_string();
+    assert!(!details.contains("qqqq"), "{} bytes", details.len());
+    assert!(!e.message.contains("qqqq"));
+    assert!(details.len() < 2048, "{} bytes", details.len());
+    let problems = e.details["problems"].as_array().unwrap();
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    assert_eq!(problems[0]["path"], "/faces/0/label");
+    let cut = problems[1]["path"].as_str().unwrap();
+    assert!(cut.len() <= 256 && cut.starts_with("/kkk"), "{}", cut.len());
+    // A cut that would land inside a character stops before it.
+    let mut v = json!({});
+    v["é".repeat(1000).as_str()] = json!(1);
+    let bytes = serde_json::to_vec(&v).unwrap();
+    let e = cache
+        .commit(&pack_job(&fx, "j4", &faces(), &r, &bytes))
+        .unwrap_err();
+    assert_eq!(
+        e.details["problems"][0]["path"].as_str().unwrap().len(),
+        255
+    );
+    assert_eq!(cache.status().unwrap().entries, 0);
+}
+
+#[test]
+fn a_recommit_is_checked_against_the_schema_passed() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    let bytes = br#"{"faces":[{"atMs":1}]}"#;
+    let done = cache
+        .commit(&pack_job(&fx, "j1", &faces(), &r, bytes))
+        .unwrap();
+    assert!(!done.existed);
+    // The same ref again with a schema the copy does not match: refused, the entry kept.
+    let mut a = pack_job(&fx, "j2", &faces(), &r, bytes);
+    a.schema = Some(SchemaSubset::new(json!({
+        "type": "object", "additionalProperties": false, "properties": {}
+    })));
+    let e = cache.commit(&a).unwrap_err();
+    assert_eq!(e.details["rule"], "artifactSchema");
+    assert!(
+        cache
+            .get(&done.entry.artifact.to_string(), None)
+            .unwrap()
+            .is_some()
+    );
+    let again = cache
+        .commit(&pack_job(&fx, "j3", &faces(), &r, bytes))
+        .unwrap();
+    assert!(again.existed);
+}
+
+#[test]
+fn the_schema_argument_is_the_hosts_and_checked_first() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    let host = |e: CoreError| {
+        assert_eq!(e.code, "INVALID_REQUEST", "{e:?}");
+        assert_eq!(e.details["reason"], "artifactSchema", "{e:?}");
+        assert_eq!(e.details["cache"], "analysis");
+    };
+    // A pack kind without one; the plugin's file is not touched (it is not even there).
+    let mut a = pack_job(&fx, "j1", &faces(), &r, b"{}");
+    a.schema = None;
+    a.file = "missing.json".into();
+    host(cache.commit(&a).unwrap_err());
+    // A built-in kind with one.
+    let mut a = fx.job("j2", &r, &transcript_bytes(1));
+    a.schema = Some(faces_schema());
+    host(cache.commit(&a).unwrap_err());
+    // A schema outside the subset.
+    for bad in [
+        json!({ "type": "object" }),
+        json!({ "type": "array", "items": { "type": "string" } }),
+        json!({ "type": "object", "additionalProperties": false, "$ref": "#" }),
+    ] {
+        let mut a = pack_job(&fx, "j3", &faces(), &r, b"{}");
+        a.schema = Some(SchemaSubset::new(bad.clone()));
+        a.file = "missing.json".into();
+        host(cache.commit(&a).unwrap_err());
+    }
+    assert_eq!(cache.status().unwrap().entries, 0);
+    // The napi argument carries it as `schema`.
+    let a: CommitArgs = serde_json::from_value(json!({
+        "outDir": "/x", "file": "a.json", "bytes": 2, "contentBlake3": "c",
+        "artifact": r.artifact_ref(faces()).to_string(), "recipe": r, "durationMs": 1,
+        "schema": { "type": "object", "additionalProperties": false }
+    }))
+    .unwrap();
+    assert!(a.schema.is_some());
+    // A present `null` does not parse (a built-in's commit cannot carry the key).
+    let napi = |schema: serde_json::Value| {
+        serde_json::from_value::<CommitArgs>(json!({
+            "outDir": "/x", "file": "a.json", "bytes": 2, "contentBlake3": "c",
+            "artifact": r.artifact_ref(BuiltinArtifactKind::Transcript).to_string(),
+            "recipe": r, "durationMs": 1, "schema": schema
+        }))
+    };
+    assert!(napi(serde_json::Value::Null).is_err());
+}
+
+/// A schema of one property `x` of type `ty`.
+fn x_of(ty: &str) -> SchemaSubset {
+    SchemaSubset::new(json!({
+        "type": "object", "additionalProperties": false, "required": ["x"],
+        "properties": { "x": { "type": ty } }
+    }))
+}
+
+#[test]
+fn a_recommit_never_answers_a_cached_copy_outside_the_schema_passed() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    let old = br#"{"x":1}"#;
+    let mut a = pack_job(&fx, "j1", &faces(), &r, old);
+    a.schema = Some(x_of("integer"));
+    a.projects = vec!["p1".into()];
+    let first = cache.commit(&a).unwrap();
+    assert!(!first.existed);
+    let id = first.entry.artifact.to_string();
+    assert!(cache.pin(&id, "job:7").unwrap());
+    let meta = fs::read(
+        fx.root()
+            .join("@acme/vision/faces")
+            .join(format!("{}.meta.json", first.entry.artifact.hex16)),
+    )
+    .unwrap();
+    // The same ref, another copy under another schema (a plugin bug: a schema change takes a
+    // new analyzer version, which re-keys): the cached `{"x":1}` fails it, so the commit is
+    // refused and nothing changes; the new copy is not kept.
+    let mut b = pack_job(&fx, "j2", &faces(), &r, br#"{"x":"face"}"#);
+    b.schema = Some(x_of("string"));
+    b.projects = vec!["p2".into()];
+    let e = cache.commit(&b).unwrap_err();
+    assert_eq!(reason(&e), "schema");
+    assert_eq!(e.details["rule"], "artifactSchema");
+    assert_eq!(e.details["cached"], true);
+    assert_eq!(e.details["truncated"], false);
+    assert_eq!(
+        e.details["problems"],
+        json!([{ "path": "/x", "reason": "type" }])
+    );
+    assert_eq!(fs::read(cache.file_of(&first.entry.artifact)).unwrap(), old);
+    assert_eq!(
+        fs::read(
+            fx.root()
+                .join("@acme/vision/faces")
+                .join(format!("{}.meta.json", first.entry.artifact.hex16))
+        )
+        .unwrap(),
+        meta
+    );
+    let entry = cache.get(&id, None).unwrap().unwrap();
+    assert_eq!(entry.content_blake3, first.entry.content_blake3);
+    assert_eq!(cache.projects_of(&id).unwrap(), ["p1"]);
+    assert_eq!(cache.pins_of(&id).unwrap(), ["job:7"]);
+    assert_eq!(cache.status().unwrap().entries, 1);
+    // A different copy the cached one also satisfies: the cached entry is answered.
+    let mut c = pack_job(&fx, "j3", &faces(), &r, br#"{"x":2}"#);
+    c.schema = Some(x_of("integer"));
+    let again = cache.commit(&c).unwrap();
+    assert!(again.existed);
+    assert_eq!(fs::read(cache.file_of(&first.entry.artifact)).unwrap(), old);
+}
+
+/// A row whose digest equals the incoming copy's is not trusted for the schema: after a power
+/// loss an index row may outlive a gc and stand over bytes a later commit wrote (review of
+/// #451). Simulated by rewriting the cached file under its row.
+#[test]
+fn a_recommit_checks_the_cached_file_not_its_row() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    let old = br#"{"x":1}"#;
+    let mut a = pack_job(&fx, "j1", &faces(), &r, old);
+    a.schema = Some(x_of("integer"));
+    let first = cache.commit(&a).unwrap();
+    let file = cache.file_of(&first.entry.artifact);
+    fs::write(&file, br#"{"x":"face"}"#).unwrap();
+    let mut b = pack_job(&fx, "j2", &faces(), &r, old);
+    b.schema = Some(x_of("integer"));
+    let e = cache.commit(&b).unwrap_err();
+    assert_eq!(e.details["rule"], "artifactSchema");
+    assert_eq!(e.details["cached"], true);
+    assert_eq!(fs::read(&file).unwrap(), br#"{"x":"face"}"#);
+}
+
+#[test]
+fn a_bad_file_name_is_refused_briefly() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    let mut a = fx.job("j1", &r, &transcript_bytes(1));
+    a.file = "A".repeat(1 << 20);
+    let e = cache.commit(&a).unwrap_err();
+    assert_eq!(e.details["rule"], "file");
+    assert!(e.message.len() < 256, "{}", e.message.len());
 }
 
 #[test]
@@ -993,8 +1273,8 @@ fn two_spellings_of_a_pack_kind_with_one_hex16_are_two_entries() {
     let fx = Fx::new();
     let mixed = ArtifactKind::parse("@acme/vision:fAces").unwrap();
     let r = recipe("fp:1", 1);
-    let lower_bytes = br#"{"faces":[1]}"#.to_vec();
-    let mixed_bytes = br#"{"faces":[2]}"#.to_vec();
+    let lower_bytes = br#"{"faces":[{"atMs":1}]}"#.to_vec();
+    let mixed_bytes = br#"{"faces":[{"atMs":2}]}"#.to_vec();
     let (lower, upper) = {
         let (mut cache, _) = fx.open(None);
         let a = cache

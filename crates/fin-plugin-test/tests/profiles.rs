@@ -431,6 +431,11 @@ fn hook_profile_runs_each_declared_handler() {
         r.hooks[6].request.get("session").is_none(),
         "JobDone has no session"
     );
+    // A handler's request names the project without its folder (#439): no host path.
+    for h in &r.hooks {
+        let project = h.request["project"].as_object().unwrap();
+        assert_eq!(project.keys().collect::<Vec<_>>(), ["id"], "{}", h.handler);
+    }
     // A host call inside a hook is answered and recorded under its handler.
     assert!(
         r.calls

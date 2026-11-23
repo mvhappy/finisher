@@ -1,6 +1,6 @@
 //! Analyzers (pl §4.2; plan 8C Task 4): ids, versions, the artifact format, inputs, the
 //! params' schema and defaults, languages and media, resources, models and the library stage,
-//! and which artifact kinds it may make and read (#313).
+//! which artifact kinds it may make and read (#313), and a pack kind's `artifactSchema` (#451).
 //!
 //! Checked whenever a manifest lists analyzers, consumable or not, so a package is told every
 //! problem at once; a host that does not consume the kind still refuses it by presence
@@ -54,6 +54,7 @@ fn known_kv(kind: &ArtifactKind) -> Option<u32> {
 
 pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) {
     artifact_kinds(m, out);
+    artifact_schemas(m, out);
     let declared: BTreeSet<&str> = m.models.iter().map(|x| x.id.as_str()).collect();
     let mut ids = BTreeSet::new();
     for (i, a) in m.contributes.analyzers.iter().enumerate() {
@@ -191,6 +192,94 @@ fn artifact_kinds(m: &Manifest, out: &mut Vec<Invalid>) {
             if let Some((reason, why)) = problem {
                 out.push(Invalid::manifest(&path, reason, why).with("kind", kind.to_string()));
             }
+        }
+    }
+}
+
+/// Each analyzer's `artifactSchema` (#451): a pack kind's format is declared on the analyzer
+/// making it (`artifactSchemaMissing` without one), a built-in's is fin-core's
+/// (`artifactSchemaBuiltin`), it is inside 8B's subset and its compile budget (`artifactSchema`,
+/// with the subset's `at` and `problem`), and the manifest's analyzers making one kind declare
+/// the same `kv` and an equal schema (`artifactSchemaMismatch`, on the later one).
+fn artifact_schemas(m: &Manifest, out: &mut Vec<Invalid>) {
+    // Kind → the first analyzer's (kv, schema).
+    let mut first: BTreeMap<&ArtifactKind, (u32, &SchemaSubset)> = BTreeMap::new();
+    for (i, a) in m.contributes.analyzers.iter().enumerate() {
+        let at = format!("/contributes/analyzers/{i}/artifactSchema");
+        let kind = a.artifact.to_string();
+        let schema = match (&a.artifact_schema, a.artifact.pack().is_some()) {
+            (None, false) => continue,
+            (None, true) => {
+                out.push(
+                    Invalid::manifest(
+                        &at,
+                        "artifactSchemaMissing",
+                        format!(
+                            "analyzer {}: {kind} is a pack's kind: declare its artifactSchema",
+                            a.id
+                        ),
+                    )
+                    .with("kind", kind),
+                );
+                continue;
+            }
+            (Some(_), false) => {
+                out.push(
+                    Invalid::manifest(
+                        &at,
+                        "artifactSchemaBuiltin",
+                        format!(
+                            "analyzer {}: {kind} is built in; its format is the host's",
+                            a.id
+                        ),
+                    )
+                    .with("kind", kind),
+                );
+                continue;
+            }
+            (Some(s), true) => s,
+        };
+        if let Err(e) = schema.check() {
+            out.push(
+                Invalid::manifest(
+                    &at,
+                    "artifactSchema",
+                    format!(
+                        "analyzer {}: artifact schema at {:?}: {}",
+                        a.id, e.at, e.message
+                    ),
+                )
+                .with("at", e.at)
+                .with("problem", e.problem),
+            );
+            continue;
+        }
+        match first.get(&a.artifact) {
+            None => {
+                first.insert(&a.artifact, (a.kv, schema));
+            }
+            Some((kv, s)) if *kv != a.kv || *s != schema => {
+                let (field, what) = if *kv != a.kv {
+                    (
+                        "kv",
+                        format!("kv {} where an earlier analyzer declares {kv}", a.kv),
+                    )
+                } else {
+                    (
+                        "artifactSchema",
+                        "another schema than an earlier analyzer".to_string(),
+                    )
+                };
+                out.push(
+                    Invalid::manifest(
+                        &format!("/contributes/analyzers/{i}/{field}"),
+                        "artifactSchemaMismatch",
+                        format!("analyzer {}: makes {kind} with {what}", a.id),
+                    )
+                    .with("kind", kind),
+                );
+            }
+            Some(_) => {}
         }
     }
 }

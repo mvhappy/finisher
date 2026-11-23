@@ -1,13 +1,13 @@
 // Local roots' watches (plan 5D Decision 30): the indexer thread's `Watches` (raw names, quiet
 // time, dot-files, overflow to a whole-library poll) and, over a real engine, a hint that
 // becomes a targeted scan after 2 s of quiet, and a failing watch that degrades the library.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { addLibrary } from "../../src/library/admin.ts";
 import { exec } from "../../src/library/service.ts";
-import { type WatchEvent, Watches, dotPath, splitRaw, watchNeed } from "../../src/library/watch.ts";
+import { type WatchEvent, Watches, dotPath, eventTarget, splitRaw, watchNeed } from "../../src/library/watch.ts";
 import { until } from "../support/jobs.ts";
 import { grid, tree } from "./support/kinds.ts";
 import { closeLiveRigs, liveRig, liveRoots } from "./support/live.ts";
@@ -37,6 +37,24 @@ function counted() {
 }
 
 const b64 = (s: string) => Buffer.from(s).toString("base64");
+
+/**
+ * The catalog's `known` (the indexer's `knownPrefix`) over the directories `dirs` (paths with
+ * `/`, parents included): the deepest prefix of `parts` that is one of them, as base64.
+ */
+const knownOf =
+  (dirs: ReadonlyArray<string>) =>
+  (_lib: string, parts: ReadonlyArray<Uint8Array>): string[] => {
+    const set = new Set(dirs);
+    const out: string[] = [];
+    const names: string[] = [];
+    for (const p of parts) {
+      names.push(Buffer.from(p).toString());
+      if (!set.has(names.join("/"))) break;
+      out.push(b64(names.at(-1)!));
+    }
+    return out;
+  };
 const temps: string[] = [];
 afterEach(async () => {
   await closeLiveRigs();
@@ -89,7 +107,8 @@ describe("Watches", () => {
     for (const d of ["a", "b/c", "b/d", "b/e", "b/f", ".cache/deep"]) mkdirSync(join(root, d), { recursive: true });
     const events: WatchEvent[] = [];
     const { time, armed, timers } = counted();
-    const w = new Watches((e) => events.push(e), { quietMs: 400, maxDirs: 3, timers, known: (_lib, parts) => parts.map((p) => Buffer.from(p).toString("base64")) });
+    const known = knownOf(["a", "b", "b/c", "b/d", "b/e", "b/f", ".cache", ".cache/deep"]);
+    const w = new Watches((e) => events.push(e), { quietMs: 400, maxDirs: 3, timers, known });
     expect(w.watch("01lib", root)).toEqual({ ok: true });
     try {
       await settleCounted(w, "01lib", join(root, "a"), armed, time, events);
@@ -174,7 +193,7 @@ describe("Watches", () => {
     expect(dotPath(Buffer.from("a/.x"))).toBe(true);
     expect(dotPath(Buffer.from("a/b.mov"))).toBe(false);
     const events: WatchEvent[] = [];
-    const w = new Watches((e) => events.push(e), { quietMs: 200, native: false, known: (_lib, parts) => parts.map((p) => Buffer.from(p).toString("base64")) });
+    const w = new Watches((e) => events.push(e), { quietMs: 200, native: false, known: knownOf(["a", ".git", "settle"]) });
     expect(w.watch("01lib", root)).toEqual({ ok: true });
     try {
       await settle(w, events, "01lib", join(root, "settle"));
@@ -187,6 +206,52 @@ describe("Watches", () => {
       expect(events.find((e) => named(e, "a"))).toMatchObject({ type: "watch", all: false });
       expect(events.flatMap((e) => (e.type === "watch" ? e.dirs.map((d) => d.components) : []))).not.toContainEqual([b64(".git")]);
       expect(events.every((e) => e.type === "watch" && !e.all)).toBe(true);
+    } finally {
+      w.closeAll();
+    }
+  });
+
+  test("event_target_routes_a_windows_change_of_a_live_directory_to_it_and_nothing_else", () => {
+    // #206 and its review: on Windows a `change` names the directory itself only when the
+    // catalog holds that exact path as a live directory; a historical row (the directory was
+    // deleted and a file now sits at its path) or any other event rescans the parent.
+    const enc = (p: string) => p.split("/").map((c) => new Uint8Array(Buffer.from(c, "utf8")));
+    const b = (p: string) => p.split("/").map(b64);
+    const known = (_lib: string, parts: ReadonlyArray<Uint8Array>) => parts.slice(0, 2).map((x) => Buffer.from(x).toString("base64"));
+    const live = (_lib: string, parts: ReadonlyArray<Uint8Array>) => Buffer.from(parts[parts.length - 1] as Uint8Array).toString() !== "clip.mov";
+    const at = (windows: boolean, type: string, path: string) => eventTarget("01lib", type, enc(path), { known, live, windows });
+    expect(at(true, "change", "parent/dir")).toEqual({ own: b("parent/dir") });
+    // `parent/clip.mov` was a directory, is `missing` now, and a file stands there.
+    expect(at(true, "change", "parent/clip.mov")).toEqual({ parent: enc("parent") });
+    expect(at(true, "rename", "parent/dir")).toEqual({ parent: enc("parent") });
+    expect(at(false, "change", "parent/dir")).toEqual({ parent: enc("parent") });
+    // Deeper than the catalog knows: the parent, as before.
+    expect(at(true, "change", "parent/dir/new")).toEqual({ parent: enc("parent/dir") });
+  });
+
+  test("a_known_directory_change_rescans_it_and_its_rename_the_parent", async () => {
+    // `ReadDirectoryChangesW` reports a directory whose contents or times changed as a `change`
+    // of that directory: on Windows it is rescanned itself, not its parent (#206). A rename of a
+    // known directory (it is gone from there) rescans the parent everywhere.
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "fin-watch-")));
+    temps.push(root);
+    for (const d of ["a", "b/c", "settle"]) mkdirSync(join(root, d), { recursive: true });
+    const events: WatchEvent[] = [];
+    const w = new Watches((e) => events.push(e), { quietMs: 200, native: false, known: knownOf(["a", "b", "b/c", "settle"]) });
+    expect(w.watch("01lib", root)).toEqual({ ok: true });
+    try {
+      await settle(w, events, "01lib", join(root, "settle"));
+      renameSync(join(root, "b", "c"), join(root, "b", "c2"));
+      await until(() => events.length > 0, WAIT);
+      expect(events[0]).toMatchObject({ type: "watch", all: false, dirs: [{ components: [b64("b")] }] });
+      // The rule is Windows' (Node's recursive watch reports no change of a directory itself
+      // on Linux, where the native watch is used anyway; macOS keeps the parent).
+      if (process.platform !== "win32") return;
+      events.length = 0;
+      const later = new Date(Date.now() + 60_000);
+      utimesSync(join(root, "a"), later, later);
+      await until(() => events.length > 0, WAIT);
+      expect(events[0]).toMatchObject({ type: "watch", all: false, dirs: [{ components: [b64("a")] }] });
     } finally {
       w.closeAll();
     }
