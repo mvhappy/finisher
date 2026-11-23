@@ -419,17 +419,23 @@ pub(super) fn write<A: StoreAccess>(
             Some(name)
         }
         Some(SnapPlan::New { seq, tx_hash }) => {
-            let project = with!(access, |s| -> Result<Option<_>, StoreError> {
+            let project = with!(access, |s| -> Result<Option<Option<_>>, StoreError> {
                 if !planned.fresh(s) {
                     return Ok(None);
                 }
-                view::state_at(s, branch, seq).map(Some)
+                // No `.fsnap` of a partial state (arch D39, `crate::partial`).
+                if crate::partial::mark(&s.conn, branch)?.is_some_and(|m| m.covers(seq)) {
+                    return Ok(Some(None));
+                }
+                view::state_at(s, branch, seq).map(|p| Some(Some(p)))
             })?;
             let Some(project) = project else {
                 return Ok(Some(Step::Overtaken));
             };
             // Encoded and hashed without the store; none above the cap.
-            match snapshot_new(&plan.ctx, branch, (seq, tx_hash), &project, lease_epoch) {
+            let new = project
+                .and_then(|p| snapshot_new(&plan.ctx, branch, (seq, tx_hash), &p, lease_epoch));
+            match new {
                 None => None,
                 Some((name, bytes, hash)) => {
                     let dir = dot.join("snapshots").join(branch);

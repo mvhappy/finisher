@@ -130,6 +130,7 @@ pub use {marker_add::MarkerAdd, marker_remove::MarkerRemove, marker_set::MarkerS
 pub use {style_add::StyleAdd, style_remove::StyleRemove, style_set::StyleSet};
 
 /// `$name` placeholders bound during one transaction, in op order.
+#[derive(Clone)]
 pub(crate) struct Bindings {
     pub(crate) map: BTreeMap<String, String>,
     /// Literal ids may name new entities (internal and replay).

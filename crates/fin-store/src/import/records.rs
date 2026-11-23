@@ -3,7 +3,8 @@
 
 use std::collections::HashMap;
 
-use fin_core::{CommittedTx, CoreError, apply_committed};
+use fin_core::upgrade::Partial;
+use fin_core::{CommittedTx, CoreError};
 use rusqlite::params;
 use serde::Deserialize;
 use serde_json::json;
@@ -15,6 +16,7 @@ use crate::chain::{Resolution, SegRef};
 use crate::db::{self, SNAPSHOT_EVERY, hash_bytes, to_i64};
 
 use crate::names::{SegmentName, hash12};
+use crate::partial::Mark;
 use crate::{Head, StoreError};
 
 pub(super) enum Stop {
@@ -125,6 +127,16 @@ pub(super) fn read(
     bytes: &[u8],
     meta: &crate::chain::RecMeta,
 ) -> Result<fin_core::Record, Stop> {
+    read_partial(branch, slice, bytes, meta).map(|(r, _)| r)
+}
+
+/// [`read`], and what the record's tolerant read left out (arch D39, `crate::partial`).
+fn read_partial(
+    branch: &str,
+    slice: &SegRef,
+    bytes: &[u8],
+    meta: &crate::chain::RecMeta,
+) -> Result<(fin_core::Record, Option<Partial>), Stop> {
     let with = |mut e: CoreError| {
         if let serde_json::Value::Object(map) = &mut e.details {
             map.insert("seq".into(), json!(meta.seq));
@@ -132,7 +144,7 @@ pub(super) fn read(
         }
         e
     };
-    let record = match db::parse_record(Some(meta.seq), bytes) {
+    let (record, partial) = match db::parse_record_partial(Some(meta.seq), bytes) {
         Ok(r) => r,
         Err(e) if e.code == "NEWER_FORMAT" => return Err(Stop::Newer),
         Err(e) => return Err(Stop::Failed(with(e))),
@@ -150,10 +162,14 @@ pub(super) fn read(
                                   "recordBranch": record.intent.branch })),
         )));
     }
-    Ok(record)
+    Ok((record, partial))
 }
 
-/// Upcasts, replays and stores one record.
+/// Upcasts, replays and stores one record; returns the state after it, the committed tx and
+/// the branch's partial mark after it (arch D39, `crate::partial`). A newer record is read and
+/// replayed tolerantly. One whose known ops do not all apply on a lineage that is not partial
+/// yet, with nothing left out by its read, would leave the state wrong with nothing to say so
+/// (damage, or a step classified additive that is not): it stops the branch `NEWER_FORMAT`.
 pub(super) fn one(
     ctx: &mut Ctx,
     branch: &str,
@@ -161,7 +177,7 @@ pub(super) fn one(
     slice: &SegRef,
     bytes: &[u8],
     meta: &crate::chain::RecMeta,
-) -> Result<(fin_core::Project, CommittedTx), Stop> {
+) -> Result<(fin_core::Project, CommittedTx, Option<Mark>), Stop> {
     let txn = ctx.txn;
     let with = |mut e: CoreError| {
         if let serde_json::Value::Object(map) = &mut e.details {
@@ -170,9 +186,15 @@ pub(super) fn one(
         }
         e
     };
-    let record = read(branch, slice, bytes, meta)?;
-    let applied = apply_committed(&h.project, &record.intent, &record.bindings)
-        .map_err(|e| Stop::Failed(with(e)))?;
+    let (record, read_left) = read_partial(branch, slice, bytes, meta)?;
+    let (applied, skipped) =
+        db::apply_record(&h.project, &record).map_err(|e| Stop::Failed(with(e)))?;
+    if skipped > 0 && read_left.is_none() && h.partial.is_none() {
+        return Err(Stop::Newer);
+    }
+    let partial = h
+        .partial
+        .or(db::left_out(read_left, &record, skipped).map(Mark::from));
     let version = serde_json::from_slice::<Version>(bytes)
         .map(|v| v.schema_version)
         .unwrap_or(record.schema_version);
@@ -187,7 +209,8 @@ pub(super) fn one(
         slice.header().epoch,
     )?;
     super::branches::fold(ctx, branch, meta.seq, &record, &meta.tx_hash, &h.project)?;
-    if meta.seq.is_multiple_of(SNAPSHOT_EVERY) {
+    // No state-derived output from a partial state (`crate::partial`).
+    if meta.seq.is_multiple_of(SNAPSHOT_EVERY) && partial.is_none() {
         txn.execute(
             "DELETE FROM snapshots WHERE branch = ?1 AND seq = ?2",
             params![branch, to_i64(meta.seq)?],
@@ -203,7 +226,7 @@ pub(super) fn one(
         diff: applied.diff,
         bindings: record.bindings,
     };
-    Ok((applied.project, tx))
+    Ok((applied.project, tx, partial))
 }
 
 /// Records `s` in `segments` if its last record is in the DB with the same hash.

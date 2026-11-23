@@ -256,6 +256,7 @@ impl Store {
                 rev: 0,
                 tip: None,
                 project,
+                partial: None,
             },
         )]);
         let mut store = Store::new(

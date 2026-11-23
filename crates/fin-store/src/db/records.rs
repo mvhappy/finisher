@@ -2,9 +2,10 @@
 
 use std::collections::BTreeMap;
 
+use fin_core::upgrade::{Partial, read_record};
 use fin_core::{
-    Applied, CommittedTx, CoreError, Diff, Link, Op, Project, Record, RecordKind, Tx,
-    apply_committed, encode_record, resolve_ops, upcast_diff, upcast_record,
+    Applied, CommittedTx, CoreError, Diff, Link, Op, Project, Record, RecordKind, SCHEMA_VERSION,
+    Tx, apply_committed, apply_committed_tolerant, encode_record, resolve_ops, upcast_diff,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
@@ -318,10 +319,19 @@ fn committed_from_row(row: &Row<'_>) -> rusqlite::Result<(i64, Vec<u8>, String)>
 }
 
 /// Bytes to a [`Record`]: not JSON, or not a record, is `INVALID_FORMAT` with
-/// `details {kind: "record", reason}`, plus `seq` when the row is known.
+/// `details {kind: "record", reason}`, plus `seq` when the row is known. A record one model
+/// version up whose floor this code meets is read tolerantly ([`parse_record_partial`]).
 pub(crate) fn parse_record(seq: Option<u64>, bytes: &[u8]) -> Result<Record, CoreError> {
-    parse_record_with_diff(seq, bytes, None)
-        .map(|(r, _)| r)
+    parse_record_partial(seq, bytes).map(|(r, _)| r)
+}
+
+/// [`parse_record`], and what its tolerant read left out (arch D39, `crate::partial`).
+pub(crate) fn parse_record_partial(
+    seq: Option<u64>,
+    bytes: &[u8],
+) -> Result<(Record, Option<Partial>), CoreError> {
+    parse_record_full(seq, bytes, None)
+        .map(|(r, p, _)| (r, p))
         .map_err(CoreError::from)
 }
 
@@ -332,6 +342,14 @@ pub(crate) fn parse_record_with_diff(
     bytes: &[u8],
     diff: Option<&str>,
 ) -> Result<(Record, Option<Diff>), StoreError> {
+    parse_record_full(seq, bytes, diff).map(|(r, _, d)| (r, d))
+}
+
+fn parse_record_full(
+    seq: Option<u64>,
+    bytes: &[u8],
+    diff: Option<&str>,
+) -> Result<(Record, Option<Partial>, Option<Diff>), StoreError> {
     let with_seq = |mut e: CoreError| {
         if let (Some(seq), Value::Object(map)) = (seq, &mut e.details) {
             map.insert("seq".into(), serde_json::json!(seq));
@@ -355,7 +373,8 @@ pub(crate) fn parse_record_with_diff(
             })
         })
         .transpose()?;
-    Ok((upcast_record(value).map_err(with_seq)?, diff))
+    let (record, partial) = read_record(value).map_err(with_seq)?;
+    Ok((record, partial, diff))
 }
 
 /// A row's `txs.diff` in the current shape, for its record's raw JSON `record` (plan 4C
@@ -449,7 +468,41 @@ pub(crate) fn txs_in(
 /// not a record (or newer than this Finisher), are the error of [`parse_record`].
 pub fn replay_record(project: &Project, bytes: &[u8]) -> Result<Applied, StoreError> {
     let record = parse_record(None, bytes)?;
-    Ok(apply_committed(project, &record.intent, &record.bindings)?)
+    Ok(apply_record(project, &record)?.0)
+}
+
+/// `record` replayed on `project`: [`apply_committed`] at or below this model version; above
+/// it (a record [`read_record`] read tolerantly), [`apply_committed_tolerant`], whose skipped
+/// ops are counted.
+pub(crate) fn apply_record(
+    project: &Project,
+    record: &Record,
+) -> Result<(Applied, usize), CoreError> {
+    if record.schema_version > SCHEMA_VERSION {
+        apply_committed_tolerant(project, &record.intent, &record.bindings)
+    } else {
+        apply_committed(project, &record.intent, &record.bindings).map(|a| (a, 0))
+    }
+}
+
+/// What a record's tolerant read and replay left out together: `partial` (its read), plus the
+/// `skipped` ops that did not apply.
+pub(crate) fn left_out(
+    partial: Option<Partial>,
+    record: &Record,
+    skipped: usize,
+) -> Option<Partial> {
+    if skipped == 0 {
+        return partial;
+    }
+    let mut p = partial.unwrap_or(Partial {
+        seq: record.seq,
+        schema_version: record.schema_version,
+        skipped_ops: 0,
+        ignored_keys: 0,
+    });
+    p.skipped_ops += skipped;
+    Some(p)
 }
 
 /// [`replay_record`] for the row `(seq, tx_id)` of `branch`. The record must be the row's own:
@@ -468,9 +521,19 @@ pub(crate) fn replay_row(
 pub(crate) fn replay_row_record(
     project: &Project,
     branch: &str,
-    (seq, tx_id, bytes): &RecordRow,
+    row: &RecordRow,
 ) -> Result<(Applied, Record), StoreError> {
-    let record = parse_record(Some(*seq), bytes)?;
+    replay_row_partial(project, branch, row).map(|(a, r, _)| (a, r))
+}
+
+/// [`replay_row_record`], and what the record's tolerant read and replay left out
+/// ([`left_out`]).
+pub(crate) fn replay_row_partial(
+    project: &Project,
+    branch: &str,
+    (seq, tx_id, bytes): &RecordRow,
+) -> Result<(Applied, Record, Option<Partial>), StoreError> {
+    let (record, partial) = parse_record_partial(Some(*seq), bytes)?;
     if record.seq != *seq || record.tx_id != *tx_id || record.intent.branch != branch {
         return Err(CoreError::new(
             "REPLAY_FAILED",
@@ -484,11 +547,12 @@ pub(crate) fn replay_row_record(
         .with_fix("the stored history is damaged; restore the project from a backup")
         .into());
     }
-    let applied = apply_committed(project, &record.intent, &record.bindings).map_err(|mut e| {
+    let (applied, skipped) = apply_record(project, &record).map_err(|mut e| {
         if let serde_json::Value::Object(map) = &mut e.details {
             map.insert("seq".into(), serde_json::json!(seq));
         }
         StoreError::from(e)
     })?;
-    Ok((applied, record))
+    let partial = left_out(partial, &record, skipped);
+    Ok((applied, record, partial))
 }

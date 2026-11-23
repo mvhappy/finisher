@@ -172,6 +172,18 @@ impl Store {
             &self.server_id,
             crate::devices_now(),
         ));
+        // A branch this Finisher reads only in part is read-only here (arch D39).
+        for branch in db::branches(&self.conn).unwrap_or_default() {
+            if let Some(mark) = self.partial_of(&branch) {
+                let e = fin_core::CoreError::from(mark.refusal(&branch));
+                warnings.push(Warning {
+                    code: e.code,
+                    message: e.message,
+                    details: Some(e.details),
+                    fix: e.fix,
+                });
+            }
+        }
         warnings
     }
 }

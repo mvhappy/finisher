@@ -65,6 +65,8 @@ pub(crate) fn fill_paged(conn: &Connection, branch: &str, page: u64) -> Result<(
         };
         let mut update = conn
             .prepare("UPDATE txs SET diff = ?3 WHERE branch = ?1 AND seq = ?2 AND diff = 'null'")?;
+        // No snapshot of a partial state (arch D39, `crate::partial`).
+        let partial = crate::partial::mark(conn, branch)?;
         let mut after = start;
         while after < through {
             let last = after.saturating_add(page).min(through);
@@ -79,6 +81,7 @@ pub(crate) fn fill_paged(conn: &Connection, branch: &str, page: u64) -> Result<(
                 ])?;
                 project = applied.project;
                 if row.0.is_multiple_of(SNAPSHOT_EVERY)
+                    && !partial.is_some_and(|m| m.covers(row.0))
                     && db::snapshot_at(conn, branch, row.0)?.is_none()
                 {
                     db::insert_snapshot(conn, branch, row.0, &project)?;

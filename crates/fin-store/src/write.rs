@@ -171,6 +171,11 @@ impl WriteCtx<'_> {
             .into());
         }
         let head = self.head(&d.branch)?;
+        // Older code writes after an additive step only while it has understood every record
+        // of the branch (arch D39, owner decision 2026-11-23; `crate::partial`).
+        if let Some(mark) = &head.partial {
+            return Err(mark.refusal(&d.branch));
+        }
         debug_assert_eq!(
             d.intent.base_rev, head.rev,
             "a draft's intent is applied at the head"
@@ -206,6 +211,7 @@ impl WriteCtx<'_> {
                 rev: seq,
                 tip: Some(tip),
                 project: d.project,
+                partial: None,
             },
         );
         Ok(CommittedTx {

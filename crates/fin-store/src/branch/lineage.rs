@@ -163,19 +163,7 @@ fn latest_snapshot(
     seg: &LineageSeg,
     seq: u64,
 ) -> Result<Option<(u64, Project)>, StoreError> {
-    let row: Option<(i64, String)> = conn
-        .query_row(
-            "SELECT seq, json FROM snapshots WHERE branch = ?1 AND seq >= ?2 AND seq <= ?3
-             ORDER BY seq DESC LIMIT 1",
-            params![seg.branch, to_i64(seg.after)?, to_i64(seq)?],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    row.map(|(s, json)| {
-        let project = fin_core::upcast_snapshot(serde_json::from_str(&json)?)?;
-        Ok((to_u64(s)?, project))
-    })
-    .transpose()
+    db::latest_snapshot_in(conn, &seg.branch, seg.after, seq)
 }
 
 /// The state of `branch` after `seq`, given its head `head` at `head_rev`: rewound from the

@@ -251,6 +251,22 @@ impl<'e> Applier<'e> {
         Ok(self.own_diff(changes_before, before))
     }
 
+    /// [`Applier::op`], or nothing at all: an op that fails leaves the applier as it was
+    /// (the tolerant replay of a newer record skips it, arch D39). Whether it applied.
+    pub(crate) fn try_op(&mut self, index: usize, op: &Op, ids: &mut dyn IdAlloc) -> bool {
+        let saved = (
+            self.project.clone(),
+            self.bindings.clone(),
+            self.diff.clone(),
+            self.restores.clone(),
+        );
+        if self.op(index, op, ids).is_ok() {
+            return true;
+        }
+        (self.project, self.bindings, self.diff, self.restores) = saved;
+        false
+    }
+
     /// Reserves every placeholder `ops` (the whole transaction) names, so a key placeholder the
     /// applier generates for a time-form insert never is one the client uses later.
     pub(crate) fn reserve(&mut self, ops: &[Op]) {

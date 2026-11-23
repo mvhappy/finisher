@@ -331,6 +331,18 @@ fn rebuild_ignores_offchain_snapshot() {
 /// damage): the rebuild replays the records, which it can read, and nothing is set aside.
 #[test]
 fn rebuild_passes_over_a_newer_snapshot() {
+    passes_over_a_newer_snapshot(SCHEMA_VERSION + 1);
+}
+
+/// Arch D39 (plan arch-schema9 Task 3): one whose floor this reader meets is passed over too.
+/// A seed becomes a DB snapshot, and none is written from a state this reader may have read
+/// only in part; the records replay instead, and their tolerant read marks what it left out.
+#[test]
+fn rebuild_passes_over_a_newer_snapshot_with_a_readable_floor() {
+    passes_over_a_newer_snapshot(SCHEMA_VERSION);
+}
+
+fn passes_over_a_newer_snapshot(floor: u32) {
     let e = env();
     let mut a = e.create("a");
     commits(&mut a, 4);
@@ -340,7 +352,7 @@ fn rebuild_passes_over_a_newer_snapshot() {
     let id = a.project_id().to_string();
     let hash4 = tx_hash_at(a.db_path(), 4);
     a.close().unwrap();
-    write_snapshot_with(&e.dir, &id, 4, &hash4, &newer, Some(SCHEMA_VERSION + 1));
+    write_snapshot_with(&e.dir, &id, 4, &hash4, &newer, Some(floor));
 
     let b = e.open("b");
     assert_eq!(b.last_rebuild().unwrap().seeded_from_snapshot, None);

@@ -53,7 +53,7 @@ pub use record::{
     Link, MAX_DROP_IDS, MIN_READER, RECORD_FORMAT, Record, RecordKind, encode_record, kind_name,
     record_format, resolve_ops,
 };
-pub use replay::{BoundIds, apply_committed};
+pub use replay::{BoundIds, apply_committed, apply_committed_tolerant};
 pub use schema::{json_schema, json_schema_with};
 pub use strict::{check_op_fields, check_ops_fields, check_tx_fields};
 pub use time::{Rational, check_canonical_times, frame_duration, ntsc_rate, parse_time};

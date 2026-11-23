@@ -42,12 +42,14 @@ mod snapshot_v5;
 mod snapshot_v6;
 mod snapshot_v7;
 mod steps;
+mod tolerant;
 
 use serde_json::{Value, json};
 
 pub use floor::{RECORD_FLOOR_KEY, SNAPSHOT_FLOOR_KEY, floor_for, newer_format};
 pub(crate) use steps::{CLIENT_TX_IDENTITY_FROM, RECORD_STEPS, SNAPSHOT_STEPS, Step};
 pub use steps::{MIN_READER_SCHEMA, StepClass, step_class};
+pub use tolerant::{Partial, read_record, read_snapshot};
 
 use crate::error::CoreError;
 use crate::model::{Project, SCHEMA_VERSION};
@@ -70,7 +72,17 @@ pub fn client_tx_upgrades(version: u32) -> bool {
 /// fields do not match its kind ([`Record::link`]), is `INVALID_FORMAT`.
 pub fn upcast_record(v: Value) -> Result<Record, CoreError> {
     let v = upcast(v, RECORD_STEPS, SCHEMA_VERSION, "record")?;
-    // An unknown kind was written by a newer Finisher; a non-string kind is damage.
+    known_kind(&v)?;
+    let record = decode_record(v)?;
+    // The kind fields must match the kind (`INVALID_FORMAT`).
+    record.link()?;
+    Ok(record)
+}
+
+/// `NEWER_FORMAT` (`class: "breaking"`) for a record whose string `kind` this code does not
+/// know: written by a newer Finisher, and a record kind is structure of the log. A non-string
+/// kind is left to decoding (damage).
+fn known_kind(v: &Value) -> Result<(), CoreError> {
     if let Some(kind @ Value::String(name)) = v.get("kind")
         && serde_json::from_value::<RecordKind>(kind.clone()).is_err()
     {
@@ -83,10 +95,7 @@ pub fn upcast_record(v: Value) -> Result<Record, CoreError> {
         }))
         .with_fix("update Finisher to open this project"));
     }
-    let record = decode_record(v)?;
-    // The kind fields must match the kind (`INVALID_FORMAT`).
-    record.link()?;
-    Ok(record)
+    Ok(())
 }
 
 /// A snapshot (model state) value of any known schema version, upgraded to `SCHEMA_VERSION`.

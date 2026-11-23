@@ -12,7 +12,7 @@
 
 use std::path::Path;
 
-use fin_core::{CoreError, Project, upcast_snapshot};
+use fin_core::{CoreError, Project};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 use crate::StoreError;
@@ -269,23 +269,50 @@ pub(crate) fn latest_rev(conn: &Connection, branch: &str) -> Result<Option<u64>,
     rev.map(to_u64).transpose()
 }
 
-/// The newest snapshot of `branch`.
+/// The newest snapshot of `branch` this code reads ([`decode_snapshot`]: a newer one that
+/// does not decode is passed over for the one before it).
 pub(crate) fn latest_snapshot(
     conn: &Connection,
     branch: &str,
 ) -> Result<Option<(u64, Project)>, StoreError> {
-    let row: Option<(i64, String)> = conn
-        .query_row(
-            "SELECT seq, json FROM snapshots WHERE branch = ?1 ORDER BY seq DESC LIMIT 1",
-            params![branch],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    row.map(|(rev, json)| {
-        let value: serde_json::Value = serde_json::from_str(&json)?;
-        Ok((to_u64(rev)?, upcast_snapshot(value)?))
-    })
-    .transpose()
+    latest_snapshot_in(conn, branch, 0, u64::MAX)
+}
+
+/// The newest snapshot of `branch` with `from <= seq <= through` that this code reads
+/// ([`latest_snapshot`]).
+pub(crate) fn latest_snapshot_in(
+    conn: &Connection,
+    branch: &str,
+    from: u64,
+    through: u64,
+) -> Result<Option<(u64, Project)>, StoreError> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT seq, json FROM snapshots WHERE branch = ?1 AND seq >= ?2 AND seq <= ?3
+         ORDER BY seq DESC",
+    )?;
+    let through = i64::try_from(through).unwrap_or(i64::MAX);
+    let mut rows = stmt.query(params![branch, to_i64(from)?, through])?;
+    while let Some(row) = rows.next()? {
+        let (rev, json): (i64, String) = (row.get(0)?, row.get(1)?);
+        if let Some(project) = decode_snapshot(&json)? {
+            return Ok(Some((to_u64(rev)?, project)));
+        }
+    }
+    Ok(None)
+}
+
+/// A snapshot row's JSON as a project: through `fin_core::upgrade::read_snapshot`, so one a
+/// model version up whose floor this code meets decodes leniently (what it dropped marks the
+/// branch partial, `crate::partial`). `None` for such a snapshot that does not decode at all
+/// (an unknown enum member): derived data, passed over like a missing one (arch D39). Every
+/// other failure is the error it is.
+pub(crate) fn decode_snapshot(json: &str) -> Result<Option<Project>, StoreError> {
+    let value: serde_json::Value = serde_json::from_str(json)?;
+    match fin_core::upgrade::read_snapshot(value) {
+        Ok((project, _)) => Ok(Some(project)),
+        Err(e) if e.code == "NEWER_FORMAT" && e.details["class"] == "additive" => Ok(None),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// The highest commit (or import) epoch of any record, 0 for none.
@@ -307,8 +334,7 @@ pub(crate) fn snapshot_at(
             |r| r.get(0),
         )
         .optional()?;
-    json.map(|j| Ok(upcast_snapshot(serde_json::from_str(&j)?)?))
-        .transpose()
+    Ok(json.map(|j| decode_snapshot(&j)).transpose()?.flatten())
 }
 
 /// Hash of the newest record on `branch`: the `parent_hash` of the next one (`None` for the

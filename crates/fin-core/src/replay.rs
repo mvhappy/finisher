@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::json;
 
-use crate::apply::{ApplyMode, apply_tx_mode};
+use crate::apply::{Applier, ApplyEnv, ApplyMode, apply_tx_mode};
 use crate::error::CoreError;
 use crate::ids::{IdAlloc, IdKind, suffix};
 use crate::model::{Project, SCHEMA_VERSION};
@@ -119,4 +119,35 @@ pub fn apply_committed(
         ));
     }
     Ok(applied)
+}
+
+/// The tolerant replay of a record newer than this code whose floor it meets (arch D39, plan
+/// arch-schema9 Task 3), read by [`crate::upgrade::read_record`]: `intent`'s ops (the ones that
+/// decoded) apply in order, each with its own recorded bindings; an op that does not apply is
+/// skipped, leaving the state as it was before it. The recorded bindings are trusted: no
+/// `BINDINGS_MISMATCH` comparison is made. Returns the result and how many ops were skipped.
+///
+/// Sound only for an additive step, where a new op writes only new members (the rule in
+/// `upgrade::steps`); the caller holds a branch read-only once anything was skipped.
+pub fn apply_committed_tolerant(
+    project: &Project,
+    intent: &Tx,
+    bindings: &BTreeMap<String, String>,
+) -> Result<(Applied, usize), CoreError> {
+    let mut run = Applier::new(
+        project,
+        SCHEMA_VERSION,
+        ApplyMode::Replay,
+        ApplyEnv::default(),
+    )?;
+    run.reserve(&intent.ops);
+    let mut skipped = 0;
+    for (i, op) in intent.ops.iter().enumerate() {
+        let applied = BoundIds::new(std::slice::from_ref(op), bindings)
+            .is_ok_and(|mut ids| run.try_op(i, op, &mut ids));
+        if !applied {
+            skipped += 1;
+        }
+    }
+    Ok((run.finish()?, skipped))
 }

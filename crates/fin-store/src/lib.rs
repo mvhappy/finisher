@@ -27,6 +27,7 @@ mod drops_index;
 mod export;
 pub mod fsio;
 mod guard;
+mod heads;
 mod history;
 mod history_ops;
 pub mod identity;
@@ -40,6 +41,7 @@ pub mod names;
 mod newer;
 mod open;
 pub mod orphans;
+mod partial;
 mod patches_at;
 mod paths;
 mod project_at;
@@ -63,6 +65,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use fin_core::{CommittedTx, CoreError, Project};
+pub(crate) use heads::{Head, refresh};
 use serde_json::json;
 
 pub use backup::{BackupCancel, BackupOutcome, DailyBackup};
@@ -218,16 +221,6 @@ pub enum TxStatus {
     },
     /// Not known here.
     Unknown,
-}
-
-/// A branch head, cached in memory.
-#[derive(Debug, Clone)]
-pub(crate) struct Head {
-    rev: u64,
-    /// `txHash` of the row at `rev` (`None` at a branch's start). An import can replace rows
-    /// with as many others (a diverged tail), so the rev alone does not identify a head.
-    tip: Option<String>,
-    project: Project,
 }
 
 /// The op log of one project. Not `Sync`; callers serialise access (one writer per project).
@@ -550,44 +543,6 @@ impl Store {
     pub fn fail_next_commit_after_apply(&mut self) {
         self.fail_after_apply = true;
     }
-}
-
-/// Brings the cached head of `branch` up to the newest rev in the database: replays the txs
-/// committed since the cached rev, or loads the latest snapshot plus its tail when there is no
-/// usable cache. The cache is usable only while the row at its rev still has the hash it was
-/// built from: an import (here or through another `Store` on the same database) may have
-/// replaced rows. A branch at its fork has no row there: its tip is the fork hash
-/// ([`branch::lineage::hash_at`]). Drops the cache entry when the branch does not exist.
-pub(crate) fn refresh(
-    conn: &rusqlite::Connection,
-    heads: &mut HashMap<String, Head>,
-    branch: &str,
-) -> Result<(), StoreError> {
-    let Some(latest) = db::latest_rev(conn, branch)? else {
-        heads.remove(branch);
-        return Ok(());
-    };
-    if let Some(head) = heads.get_mut(branch)
-        && head.rev <= latest
-        && branch::lineage::hash_at(conn, branch, head.rev)? == head.tip
-    {
-        for row in db::record_rows(conn, branch, head.rev)? {
-            head.project = db::replay_row(&head.project, branch, &row)?.project;
-            head.rev = row.0;
-            head.tip = Some(db::hash_bytes(&row.2));
-        }
-        return Ok(());
-    }
-    let (mut rev, mut project) =
-        db::latest_snapshot(conn, branch)?.ok_or_else(|| branch_not_found(branch))?;
-    let mut tip = branch::lineage::hash_at(conn, branch, rev)?;
-    for row in db::record_rows(conn, branch, rev)? {
-        project = db::replay_row(&project, branch, &row)?.project;
-        rev = row.0;
-        tip = Some(db::hash_bytes(&row.2));
-    }
-    heads.insert(branch.to_string(), Head { rev, tip, project });
-    Ok(())
 }
 
 pub(crate) fn branch_not_found(branch: &str) -> CoreError {

@@ -89,7 +89,8 @@ fn newer_record_with_a_floor_above_the_reader_is_breaking() {
 }
 
 /// A floor at or below the reader: an additive step. The strict read still refuses it, as
-/// `NEWER_FORMAT` with `class: "additive"`; the tolerant read (plan Task 3) takes it from here.
+/// `NEWER_FORMAT` with `class: "additive"`; the tolerant read
+/// (`fin_core::upgrade::read_record`, plan Task 3) takes it from here.
 #[test]
 fn newer_record_with_a_floor_at_the_reader_is_additive() {
     let mut v = record_value();

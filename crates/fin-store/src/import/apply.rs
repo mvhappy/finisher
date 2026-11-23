@@ -230,17 +230,20 @@ pub(super) fn branch(
                         )?;
                         db::insert_snapshot(txn, branch, seed.seq, &h.project)?;
                         crate::diffs::set_pending(txn, branch, seed.seq)?;
+                        // The records stored unreplayed may have left something out.
+                        h.partial = crate::partial::mark(txn, branch)?;
                         ctx.seeded = Some(seed.seq);
                     }
                     changed = true;
                     continue;
                 }
                 match one(ctx, branch, &h, slice, bytes, meta) {
-                    Ok((project, tx)) => {
+                    Ok((project, tx, partial)) => {
                         h = Head {
                             rev: meta.seq,
                             tip: Some(meta.tx_hash.clone()),
                             project,
+                            partial,
                         };
                         tip_hash = Some(meta.tx_hash.clone());
                         applied.push(tx);
