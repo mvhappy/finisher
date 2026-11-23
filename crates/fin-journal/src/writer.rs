@@ -321,7 +321,7 @@ impl Writer {
     pub fn report_drops(&mut self, force: bool) {
         if self.suspended.is_some()
             || self.gate().is_empty()
-            || self.sh.lock_drops().count == 0
+            || self.sh.pending_drops().count == 0
             || (!force
                 && self
                     .last_drops
