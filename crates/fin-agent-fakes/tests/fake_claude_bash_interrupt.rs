@@ -36,22 +36,53 @@ fn started_at(pid: &str) -> Option<String> {
     (out.status.success() && !s.is_empty()).then_some(s)
 }
 
-/// The command's pid; killed on drop if it is still that process (its start time unchanged),
-/// also when an assertion failed.
+/// A pidfd for `pid` (Linux), opened while the process is the fake's unreaped child, so it names
+/// that process and no later one with the same pid.
+#[cfg(target_os = "linux")]
+fn pidfd(pid: &str) -> Option<std::os::fd::OwnedFd> {
+    use std::os::fd::FromRawFd;
+    let pid: libc::pid_t = pid.parse().ok()?;
+    // SAFETY: pidfd_open takes a pid and flags and returns a new descriptor or -1.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    // SAFETY: a non-negative result is a descriptor this process now owns.
+    (fd >= 0).then(|| unsafe { std::os::fd::OwnedFd::from_raw_fd(fd as i32) })
+}
+
+/// The command's process, killed on drop (also when an assertion failed). On Linux through a
+/// pidfd, which cannot reach another process. Elsewhere, or without pidfds, by pid when its
+/// start time is still the recorded one, checked just before the kill: a pid reused within the
+/// same second between that check and the kill is the residual window.
 struct Workload {
     pid: String,
+    #[cfg(target_os = "linux")]
+    fd: Option<std::os::fd::OwnedFd>,
     start: Option<String>,
 }
 
 impl Drop for Workload {
     fn drop(&mut self) {
+        #[cfg(target_os = "linux")]
+        if let Some(fd) = &self.fd {
+            use std::os::fd::AsRawFd;
+            // SAFETY: the descriptor is open; a null info pointer and no flags are allowed.
+            unsafe {
+                libc::syscall(
+                    libc::SYS_pidfd_send_signal,
+                    fd.as_raw_fd(),
+                    libc::SIGKILL,
+                    std::ptr::null::<libc::siginfo_t>(),
+                    0,
+                );
+            }
+            return;
+        }
         if self.start.is_some() && started_at(&self.pid) == self.start {
             let _ = Command::new("kill").args(["-KILL", &self.pid]).status();
         }
     }
 }
 
-/// The command's pid, once the shell wrote it.
+/// The command's process, once the shell wrote its pid: its cleanup is armed at once.
 fn workload(dir: &Dir) -> Workload {
     let p = dir.path("pid");
     let end = Instant::now() + Duration::from_secs(20);
@@ -60,8 +91,12 @@ fn workload(dir: &Dir) -> Workload {
             && s.ends_with('\n')
         {
             let pid = s.trim().to_string();
-            let start = started_at(&pid);
-            return Workload { pid, start };
+            return Workload {
+                #[cfg(target_os = "linux")]
+                fd: pidfd(&pid),
+                start: started_at(&pid),
+                pid,
+            };
         }
         assert!(Instant::now() < end, "the shell never started");
         std::thread::sleep(Duration::from_millis(20));
@@ -105,7 +140,7 @@ fn stopped_result(f: &Fake) -> Value {
 
 /// After the stopped result: the CLI's interrupt note, then (unless `exited`) the turn's
 /// `result`; nothing else but control answers.
-fn assert_after_stopped(f: &Fake, result: bool) {
+fn assert_after_stopped(f: &mut Fake, result: bool) {
     let rest: Vec<Value> = if result {
         let mut out = vec![];
         loop {
@@ -128,15 +163,24 @@ fn assert_after_stopped(f: &Fake, result: bool) {
     );
     if result {
         assert_eq!(rest[1]["subtype"], "error_during_execution");
+        // Every line after it, unfiltered, once stdin's end lets the fake finish: no second one.
+        f.stdin.take();
+        let more = f.drain();
+        assert!(
+            more.iter().all(|l| l["type"] != "result"),
+            "a second result: {more:?}"
+        );
     }
 }
 
+/// Starts the turn; the workload's cleanup is armed before any line is checked.
 fn started(f: &mut Fake, dir: &Dir) -> Workload {
     f.user("go");
+    let w = workload(dir);
     assert_eq!(f.read()["subtype"], "init");
     assert_eq!(f.read()["type"], "assistant");
     assert_eq!(f.read()["request"]["tool_use_id"], "toolu_I");
-    workload(dir)
+    w
 }
 
 fn assert_stopped(v: &Value) {
@@ -160,7 +204,7 @@ fn fake_bash_interrupt_stops_the_shell_before_its_result() {
         "the shell is gone when its result is written"
     );
     assert_stopped(&stopped);
-    assert_after_stopped(&f, true);
+    assert_after_stopped(&mut f, true);
     // The order as the fake took the steps, recorded as each happened.
     assert_eq!(
         observed(&dir)["interruptSteps"],
@@ -189,7 +233,7 @@ fn fake_bash_sigint_after_stdin_eof_is_acted_on_at_once() {
     let t0 = Instant::now();
     sigint(&f);
     assert_stopped(&stopped_result(&f));
-    assert_after_stopped(&f, true);
+    assert_after_stopped(&mut f, true);
     assert_eq!(f.child.wait().unwrap().code(), Some(130));
     assert!(
         t0.elapsed() < Duration::from_secs(10),
@@ -215,7 +259,7 @@ fn fake_bash_sigint_exit_without_result() {
     sigint(&f);
     assert_stopped(&stopped_result(&f));
     assert_eq!(f.child.wait().unwrap().code(), Some(130));
-    assert_after_stopped(&f, false);
+    assert_after_stopped(&mut f, false);
     assert!(!alive(&w.pid));
     assert_eq!(
         observed(&dir)["interruptSteps"],

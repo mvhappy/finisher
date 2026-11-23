@@ -22,6 +22,7 @@ when the CLI exits without a result; session.ts at 600 lines; fake Bash interrup
 
 ## Last verification
 - vitest (scratch config): agent-claude-session, agent-claude-map, agent-claude-auto: all pass.
-- cargo test -p fin-agent-fakes (all its tests): pass, no `sleep` left; clippy -D warnings clean.
+- cargo test -p fin-agent-fakes: 143 pass, no `sleep` left (also after a forced failure);
+  clippy -D warnings clean. Workload cleanup: pidfd on Linux, start-time check elsewhere.
 - tsc -p apps/finisherd; gates: file-size, cloud-imports, commit-messages, rust-fmt,
   module-escapes, agent-spawn, ci-tests, test-hooks: ok.
