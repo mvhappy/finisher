@@ -105,19 +105,19 @@ fn bob(path: &str, edit_at: Rational, v: f64) -> MemLog {
     log.commit(
         "main",
         "tx-bob-1",
-        "bob",
+        BOB,
         vec![trim("c1", Edge::Start, half())],
     );
     log.commit(
         "main",
         "tx-bob-edit",
-        "bob",
+        BOB,
         vec![key("c1", path, edit_at, v)],
     );
     log.commit(
         "main",
         "tx-bob-2",
-        "bob",
+        BOB,
         vec![trim("c1", Edge::Start, half())],
     );
     log
@@ -208,13 +208,13 @@ fn concurrent_inserts_at_one_time_conflict() {
     log.commit(
         "main",
         "tx-bob-1",
-        "bob",
+        BOB,
         vec![trim("c1", Edge::Start, half())],
     );
     log.commit(
         "main",
         "tx-bob-ins",
-        "bob",
+        BOB,
         vec![key("c1", OPACITY, r("7/2"), 0.5)],
     );
     let e = log
@@ -259,7 +259,7 @@ fn stale_move_onto_a_filled_time_conflicts() {
     log.commit(
         "main",
         "tx-bob-ins",
-        "bob",
+        BOB,
         vec![key("c1", OPACITY, secs(4), 0.5)],
     );
     let e = log
@@ -295,7 +295,7 @@ fn merged_inserts_at_one_time_conflict() {
     log.commit(
         "main",
         "tx-bob",
-        "bob",
+        BOB,
         vec![key("c1", OPACITY, secs(4), 0.5)],
     );
     let e = log.merge("b", "main", "alice", "mg-1", false).unwrap_err();
@@ -314,7 +314,7 @@ fn merged_inserts_at_one_time_conflict() {
     log.commit(
         "main",
         "tx-bob",
-        "bob",
+        BOB,
         vec![key("c1", OPACITY, secs(4), 0.5)],
     );
     log.merge("b", "main", "alice", "mg-1", false).unwrap();
@@ -595,7 +595,7 @@ fn undo_of_a_removal_restores_the_id_or_conflicts() {
     log.commit(
         "main",
         "tx-trim",
-        "bob",
+        BOB,
         vec![trim("c1", Edge::Start, half())],
     );
     log.undo("main", "alice", "tx-undo").unwrap();
@@ -616,7 +616,7 @@ fn undo_of_a_removal_restores_the_id_or_conflicts() {
     log.commit(
         "main",
         "tx-ins",
-        "bob",
+        BOB,
         vec![key("c1", OPACITY, secs(2), 0.5)],
     );
     let e = log.undo("main", "alice", "tx-undo").unwrap_err();
@@ -721,7 +721,7 @@ proptest! {
                     key_id("c1", path, &ids0[*k].0, None, *v)
                 }
             };
-            log.commit("main", &format!("tx-bob-{i}"), "bob", vec![op]);
+            log.commit("main", &format!("tx-bob-{i}"), BOB, vec![op]);
         }
         let at = ids0[target].1;
         let op = if remove { unkey("c1", path, at) } else { key("c1", path, at, 0.25) };

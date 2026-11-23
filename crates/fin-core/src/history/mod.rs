@@ -4,8 +4,9 @@
 //! ([`Planned`]); the store appends it through its one write path. Nothing here does I/O, so
 //! the planners run in memory in the property tests and build for WASM.
 //!
-//! - [`undo`]: the per-author undo and redo stacks derived from a branch's own records
-//!   ([`derive_stacks`]), and the `undo` / `redo` planners.
+//! - [`undo`]: the undo and redo stacks derived from a branch's own records
+//!   ([`derive_stacks`]), and the `undo` / `redo` planners; [`mod@stack_key`]: whose stack
+//!   a record is on ([`StackKey`]: the owner's, or one agent's).
 //! - [`checkpoint`]: `undo --to <checkpoint>` ([`plan_undo_to`]), one undo record for every
 //!   unit after a checkpoint.
 //! - [`merge`] and [`candidates`]: the merge planner ([`plan_merge`]) and which source records
@@ -28,6 +29,7 @@ pub mod merged;
 pub mod origin;
 pub mod pick;
 pub mod review;
+pub mod stack_key;
 pub mod undo;
 pub mod work;
 
@@ -49,6 +51,7 @@ pub use merged::{left_to_merge, lineage_in};
 pub use origin::{Roots, root, root_of, target_roots};
 pub use pick::{plan_cherry_pick, plan_revert};
 pub use review::{EntryStatus, ReviewEntry};
+pub use stack_key::{RESERVED_AUTHOR_KINDS, StackKey, is_reserved_author, stack_key};
 pub use undo::{StackRec, Stacks, UnitEntry, UnitSource, derive_stacks, plan_redo, plan_undo};
 
 /// One stored record with its place in the log and its diff (the store's `txs` row).

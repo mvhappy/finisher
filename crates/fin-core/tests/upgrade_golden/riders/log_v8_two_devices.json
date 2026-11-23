@@ -1,0 +1,82 @@
+[
+  {
+    "author": "fin",
+    "bindings": {},
+    "committedAt": 1700000000001,
+    "intent": {
+      "author": "fin",
+      "baseRev": 0,
+      "branch": "main",
+      "ops": [
+        {
+          "item": "c1",
+          "op": "param.set",
+          "path": "opacity",
+          "value": 0.5
+        }
+      ],
+      "schemaVersion": 8,
+      "txId": "01JC0000000000000000000091"
+    },
+    "inverse": [
+      {
+        "item": "c1",
+        "op": "param.set",
+        "path": "opacity"
+      }
+    ],
+    "kind": "edit",
+    "parentHash": null,
+    "resolved": [
+      {
+        "item": "c1",
+        "op": "param.set",
+        "path": "opacity",
+        "value": 0.5
+      }
+    ],
+    "schemaVersion": 8,
+    "seq": 1,
+    "txId": "01JC0000000000000000000091"
+  },
+  {
+    "author": "device:d1",
+    "bindings": {},
+    "committedAt": 1700000000002,
+    "intent": {
+      "author": "device:d1",
+      "baseRev": 1,
+      "branch": "main",
+      "ops": [
+        {
+          "item": "c2",
+          "op": "param.set",
+          "path": "opacity",
+          "value": 0.25
+        }
+      ],
+      "schemaVersion": 8,
+      "txId": "01JC0000000000000000000092"
+    },
+    "inverse": [
+      {
+        "item": "c2",
+        "op": "param.set",
+        "path": "opacity"
+      }
+    ],
+    "kind": "edit",
+    "parentHash": null,
+    "resolved": [
+      {
+        "item": "c2",
+        "op": "param.set",
+        "path": "opacity",
+        "value": 0.25
+      }
+    ],
+    "schemaVersion": 8,
+    "seq": 2,
+    "txId": "01JC0000000000000000000092"
+  }
+]

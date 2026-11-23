@@ -609,12 +609,7 @@ fn stale_effect_restore_after_start_trim() {
     let p = busy();
     let mut log = MemLog::new(p);
     log.commit("main", "tx-r", "alice", vec![remove("c1", "fx1")]);
-    log.commit(
-        "main",
-        "tx-t",
-        "bob",
-        vec![trim("c1", Edge::Start, secs(1))],
-    );
+    log.commit("main", "tx-t", BOB, vec![trim("c1", Edge::Start, secs(1))]);
     log.undo("main", "alice", "tx-u").unwrap();
     let got = log.state("main");
     assert_eq!(effect_ids(&got, "c1"), ["fx1", "fx2"]);
@@ -839,7 +834,7 @@ fn undo_of_effect_remove_after_another_removal() {
     for first in [remove("c1", "fx3"), mv("c1", "fx3", 0)] {
         let mut log = MemLog::new(p.clone());
         log.commit("main", "tx-a", "alice", vec![first.clone()]);
-        log.commit("main", "tx-b", "bob", vec![remove("c1", "fx1")]);
+        log.commit("main", "tx-b", BOB, vec![remove("c1", "fx1")]);
         log.undo("main", "alice", "tx-u").unwrap();
         assert_eq!(
             effect_ids(&log.state("main"), "c1"),
@@ -851,7 +846,7 @@ fn undo_of_effect_remove_after_another_removal() {
     // The case the old index got wrong: Alice removes fx2, Bob removes fx1, Alice undoes.
     let mut log = MemLog::new(p.clone());
     log.commit("main", "tx-a", "alice", vec![remove("c1", "fx2")]);
-    log.commit("main", "tx-b", "bob", vec![remove("c1", "fx1")]);
+    log.commit("main", "tx-b", BOB, vec![remove("c1", "fx1")]);
     log.undo("main", "alice", "tx-u").unwrap();
     assert_eq!(effect_ids(&log.state("main"), "c1"), ["fx2", "fx3"]);
     replays(&log, &p, 3);

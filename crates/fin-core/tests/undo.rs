@@ -6,7 +6,7 @@ mod common;
 
 use common::memlog::MemLog;
 use common::*;
-use fin_core::history::{UnitEntry, UnitSource};
+use fin_core::history::{StackKey, StackRec, UnitEntry, UnitSource, is_reserved_author, stack_key};
 use fin_core::{CoreError, Edge, Link, Op, Project, Rational};
 
 /// `c1` [0,10), `c2` [10,20), `c3` [20,30) on `t1`, asset `a1` (100 s).
@@ -54,11 +54,11 @@ fn stack_simulation_table() {
     use Act::*;
     let table: &[(Act, &[&str], &[&str])] = &[
         (Edit("e1", "alice"), &["e1"], &[]),
-        (Edit("b1", "bob"), &["e1"], &[]),
+        (Edit("b1", BOB), &["e1"], &[]),
         (Edit("e2", "alice"), &["e1", "e2"], &[]),
         (Checkpoint("k1", "alice"), &["e1", "e2"], &[]),
         (Undo("u1", "alice"), &["e1"], &["u1"]),
-        (Edit("b2", "bob"), &["e1"], &["u1"]),
+        (Edit("b2", BOB), &["e1"], &["u1"]),
         (Undo("u2", "alice"), &[], &["u1", "u2"]),
         // r1 redoes u2 (which undid e1) and is a unit of its own.
         (Redo("r1", "alice"), &["r1"], &["u1"]),
@@ -91,7 +91,7 @@ fn stack_simulation_table() {
             "row {i}: {act:?}"
         );
     }
-    let bob = log.stacks("main", "bob");
+    let bob = log.stacks("main", BOB);
     assert_eq!((ids(&bob.undo), ids(&bob.redo)), (vec!["b1", "b2"], vec![]));
     // The undo of r2's predecessor named the redo record as its unit.
     let u3 = fin_core::history::LogView::find(&log, "u3")
@@ -113,8 +113,8 @@ fn new_edit_clears_redo() {
     edit(&mut log, "main", "e2", "alice");
     log.undo("main", "alice", "u1").unwrap();
     assert_eq!(ids(&log.stacks("main", "alice").redo), ["u1"]);
-    // Another author's edit leaves alice's redo stack alone; her own clears it.
-    edit(&mut log, "main", "b1", "bob");
+    // An agent's edit leaves alice's redo stack alone; her own clears it.
+    edit(&mut log, "main", "b1", BOB);
     assert_eq!(ids(&log.stacks("main", "alice").redo), ["u1"]);
     edit(&mut log, "main", "e3", "alice");
     let s = log.stacks("main", "alice");
@@ -243,7 +243,7 @@ fn undo_maps_over_later_insert_before_it() {
     log.commit("main", "e1", "alice", vec![delete("c2")]);
     // Bob inserts 5 s at 0: everything after moves by 5.
     let w = insert("$w", "t1", secs(0), "a1", secs(0), secs(5));
-    log.commit("main", "b1", "bob", vec![w]);
+    log.commit("main", "b1", BOB, vec![w]);
     let u = log.undo("main", "alice", "u1").unwrap();
     let Op::ItemRestore(r) = &u.record.intent.ops[0] else {
         panic!("{:?}", u.record.intent.ops)
@@ -268,8 +268,8 @@ fn undo_of_undone_pair_is_exact_via_mirrors() {
     // again: Z's delete and its undo are a mirrored pair, so Y's position (Z's start edge)
     // comes back through it instead of being pushed after the restored Z.
     log.commit("main", "e1", "alice", vec![delete("c2")]);
-    log.commit("main", "b1", "bob", vec![delete("c3")]);
-    log.undo("main", "bob", "bu").unwrap();
+    log.commit("main", "b1", BOB, vec![delete("c3")]);
+    log.undo("main", BOB, "bu").unwrap();
     log.undo("main", "alice", "u1").unwrap();
     assert_eq!(log.state("main"), genesis());
 }
@@ -293,7 +293,7 @@ fn undo_conflicts_when_another_author_removed_the_clip() {
     let mut log = log();
     let trim = trim("c2", Edge::End, secs(-2));
     log.commit("main", "e1", "alice", vec![trim]);
-    log.commit("main", "b1", "bob", vec![delete("c2")]);
+    log.commit("main", "b1", BOB, vec![delete("c2")]);
     let before = log.head_seq("main");
     let err = code(log.undo("main", "alice", "u1"));
     assert_eq!(err.code, "CONFLICT");
@@ -314,7 +314,7 @@ fn nothing_to_undo_below_the_fork_or_for_another_author() {
     let err = code(log.undo("br1", "alice", "u1"));
     assert_eq!(err.code, "NOTHING_TO_UNDO");
     assert_eq!(err.details["branch"], "br1");
-    assert_eq!(code(log.undo("main", "bob", "u1")).code, "NOTHING_TO_UNDO");
+    assert_eq!(code(log.undo("main", BOB, "u1")).code, "NOTHING_TO_UNDO");
     assert_eq!(
         code(log.redo("main", "alice", "r1")).code,
         "NOTHING_TO_REDO"
@@ -335,7 +335,7 @@ fn stale_edit_over_an_undo_pair_is_mirrored() {
     log.commit("main", "e1", "alice", vec![delete("c3")]);
     log.undo("main", "alice", "u1").unwrap();
     let w = insert("$w", "t1", secs(20), "a1", secs(0), secs(5));
-    log.commit_at("main", "b1", "bob", 0, vec![w]).unwrap();
+    log.commit_at("main", "b1", BOB, 0, vec![w]).unwrap();
     assert_eq!(
         starts(&log.state("main"), 0),
         [
@@ -406,10 +406,10 @@ fn undo_to_checkpoint_one_record_newest_first() {
 /// around bob's insert at 0. Returns the checkpoint's seq.
 fn interleaved(log: &mut MemLog) -> u64 {
     log.commit("main", "e0", "alice", vec![delete("c3")]);
-    let cp = log.checkpoint("main", "k1", "bob", "v1");
+    let cp = log.checkpoint("main", "k1", BOB, "v1");
     log.commit("main", "e1", "alice", vec![delete("c2")]);
     let w = insert("$w", "t1", secs(0), "a1", secs(0), secs(5));
-    log.commit("main", "b1", "bob", vec![w]);
+    log.commit("main", "b1", BOB, vec![w]);
     log.commit("main", "e2", "alice", vec![delete("c1")]);
     edit(log, "main", "e3", "alice");
     cp
@@ -431,7 +431,7 @@ fn undo_to_checkpoint_skips_other_authors_and_rebases_over_them() {
         ]
     );
     assert_well_formed(&log.state("main"));
-    assert_eq!(ids(&log.stacks("main", "bob").undo), ["b1"]);
+    assert_eq!(ids(&log.stacks("main", BOB).undo), ["b1"]);
     assert_eq!(ids(&log.stacks("main", "alice").undo), ["e0"]);
 }
 
@@ -535,7 +535,7 @@ fn undo_to_conflict_is_all_or_nothing() {
     log.commit("main", "e1", "alice", vec![trim("c2")]);
     log.commit("main", "e2", "alice", vec![trim("c3")]);
     edit(&mut log, "main", "e3", "alice");
-    log.commit("main", "b1", "bob", vec![delete("c2"), delete("c3")]);
+    log.commit("main", "b1", BOB, vec![delete("c2"), delete("c3")]);
     let before = log.head_seq("main");
     let err = code(log.undo_to("main", "alice", cp, "ut"));
     assert_eq!(err.code, "CONFLICT");
@@ -571,7 +571,7 @@ fn undo_to_before_fork_undoes_all_own() {
     log.fork("br1", "main", 2);
     let at_fork = log.state("br1");
     log.commit("br1", "f1", "alice", vec![delete("c1")]);
-    edit(&mut log, "br1", "g1", "bob");
+    edit(&mut log, "br1", "g1", BOB);
     log.commit("br1", "f2", "alice", vec![delete("c2")]);
     let u = log.undo_to("br1", "alice", cp, "ut").unwrap();
     assert_eq!(undoes(&u), ["f2", "f1"]);
@@ -591,8 +591,8 @@ fn undo_to_before_fork_undoes_all_own() {
 fn undo_to_takes_a_merge_unit_whole() {
     let mut log = log();
     log.fork("br1", "main", 0);
-    log.commit("br1", "f1", "bob", vec![delete("c1")]);
-    log.commit("br1", "f2", "bob", vec![delete("c2")]);
+    log.commit("br1", "f1", BOB, vec![delete("c1")]);
+    log.commit("br1", "f2", BOB, vec![delete("c2")]);
     let cp = log.checkpoint("main", "k1", "alice", "v1");
     log.commit("main", "e1", "alice", vec![delete("c3")]);
     log.merge("br1", "main", "alice", "m", false).unwrap();
@@ -613,7 +613,7 @@ fn stale_edit_over_an_undo_to_is_mirrored() {
     log.commit("main", "e2", "alice", vec![delete("c1")]);
     log.undo_to("main", "alice", cp, "ut").unwrap();
     let w = insert("$w", "t1", secs(20), "a1", secs(0), secs(5));
-    log.commit_at("main", "b1", "bob", cp, vec![w]).unwrap();
+    log.commit_at("main", "b1", BOB, cp, vec![w]).unwrap();
     assert_eq!(
         starts(&log.state("main"), 0),
         [
@@ -665,7 +665,7 @@ fn stale_edit_over_an_undo_to_with_a_redo_unit_pairs_each_unit() {
     assert_eq!(parts[0], Some(at("e2")), "{parts:?}");
     for log in [&mut one, &mut many] {
         let w = insert("$w", "t1", secs(0), "a1", secs(0), secs(5));
-        log.commit_at("main", "b1", "bob", e1, vec![w]).unwrap();
+        log.commit_at("main", "b1", BOB, e1, vec![w]).unwrap();
     }
     assert_eq!(one.state("main"), many.state("main"));
 }
@@ -755,10 +755,209 @@ fn stale_edit_between_undo_to_units_is_the_undos_in_a_row() {
         let e1 = two_units(&mut one, true);
         two_units(&mut many, false);
         let a = one
-            .commit_at("main", "b1", "bob", e1, ops.clone())
+            .commit_at("main", "b1", BOB, e1, ops.clone())
             .map(|_| ());
-        let b = many.commit_at("main", "b1", "bob", e1, ops).map(|_| ());
+        let b = many.commit_at("main", "b1", BOB, e1, ops).map(|_| ());
         assert_eq!(a.map_err(|e| e.code), b.map_err(|e| e.code), "case {n}");
         assert_eq!(one.state("main"), many.state("main"), "case {n}");
     }
+}
+
+// Undo per person (arch D44, #309): one stack for every person author, agents apart.
+
+const SESSION: &str = "agent:editor:s1";
+
+#[test]
+fn stack_key_table() {
+    for a in [
+        "fin",
+        "alice",
+        "device:d1",
+        "agent",
+        "agentx:y",
+        "Agent:x",
+        "",
+        "owner",
+    ] {
+        assert_eq!(stack_key(a), StackKey::Owner, "{a:?}");
+    }
+    for a in [
+        SESSION,
+        "mcp:m1",
+        "policy:autoMerge",
+        "plugin:p@1",
+        "system:reprobe",
+        "agent:",
+    ] {
+        assert_eq!(stack_key(a), StackKey::Own(a.into()), "{a:?}");
+        assert!(is_reserved_author(a), "{a:?}");
+    }
+    assert!(!is_reserved_author("device:d1") && !is_reserved_author("fin"));
+    // Written as `owner` or as the author, and read back.
+    assert_eq!(StackKey::Owner.to_string(), "owner");
+    assert_eq!(StackKey::Own(SESSION.into()).to_string(), SESSION);
+    for k in [StackKey::Owner, StackKey::Own(SESSION.into())] {
+        assert_eq!(StackKey::parse(&k.to_string()), Some(k));
+    }
+    for bad in ["", "fin", "device:d1", "Owner", "alice"] {
+        assert_eq!(StackKey::parse(bad), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn two_person_authors_share_one_stack() {
+    let mut log = log();
+    edit(&mut log, "main", "e1", "fin");
+    edit(&mut log, "main", "e2", "device:d1");
+    assert_eq!(ids(&log.stacks("main", "fin").undo), ["e1", "e2"]);
+    assert_eq!(log.stacks("main", "fin"), log.stacks("main", "device:d1"));
+    let u1 = log.undo("main", "device:d1", "u1").unwrap();
+    assert_eq!(undoes(&u1), ["e2"]);
+    let u2 = log.undo("main", "device:d1", "u2").unwrap();
+    assert_eq!(undoes(&u2), ["e1"]);
+    assert_eq!(log.state("main"), genesis());
+    for u in [&u1, &u2] {
+        assert_eq!(u.record.intent.author, "device:d1");
+        assert_eq!(
+            u.record.intent.stack, None,
+            "the author's own stack is not written"
+        );
+    }
+    // `fin` redoes the device's last undo: one stack.
+    let r = log.redo("main", "fin", "r1").unwrap();
+    assert_eq!(r.record.redoes.as_deref(), Some("u2"));
+}
+
+#[test]
+fn an_edit_by_the_other_device_clears_the_redo_stack() {
+    let mut log = log();
+    edit(&mut log, "main", "e1", "fin");
+    log.undo("main", "fin", "u1").unwrap();
+    assert_eq!(ids(&log.stacks("main", "fin").redo), ["u1"]);
+    edit(&mut log, "main", "e2", "device:d1");
+    let err = code(log.redo("main", "fin", "r1"));
+    assert_eq!(err.code, "NOTHING_TO_REDO");
+    assert_eq!(err.details["stack"], "owner");
+    assert_eq!(err.details["author"], "fin");
+}
+
+#[test]
+fn an_agents_units_are_apart_from_the_owners() {
+    let mut log = log();
+    edit(&mut log, "main", "e1", "fin");
+    edit(&mut log, "main", "a1", SESSION);
+    edit(&mut log, "main", "e2", "device:d1");
+    assert_eq!(ids(&log.stacks("main", "fin").undo), ["e1", "e2"]);
+    assert_eq!(ids(&log.stacks("main", SESSION).undo), ["a1"]);
+    assert!(log.stacks("main", "agent:editor:s2").undo.is_empty());
+    let u = log.undo("main", SESSION, "ua").unwrap();
+    assert_eq!(undoes(&u), ["a1"]);
+    assert_eq!(
+        code(log.undo("main", SESSION, "ua2")).code,
+        "NOTHING_TO_UNDO"
+    );
+    let u = log.undo("main", "fin", "uf").unwrap();
+    assert_eq!(undoes(&u), ["e2"]);
+    // The owner's undo leaves the session's redo stack alone, and the other way round.
+    assert_eq!(ids(&log.stacks("main", SESSION).redo), ["ua"]);
+    assert_eq!(ids(&log.stacks("main", "fin").redo), ["uf"]);
+    let err = code(log.undo("main", "agent:editor:s2", "ux"));
+    assert_eq!(err.details["stack"], "agent:editor:s2");
+}
+
+#[test]
+fn an_undo_of_a_sessions_stack_under_a_persons_author() {
+    let mut log = log();
+    edit(&mut log, "main", "e1", "fin");
+    edit(&mut log, "main", "a1", SESSION);
+    edit(&mut log, "main", "a2", SESSION);
+    let session = StackKey::Own(SESSION.into());
+    let u = log.undo_as("main", &session, "fin", "ru").unwrap();
+    assert_eq!(undoes(&u), ["a2"]);
+    assert_eq!(u.record.intent.author, "fin");
+    assert_eq!(u.record.intent.stack.as_deref(), Some(SESSION));
+    let s = log.stacks("main", SESSION);
+    assert_eq!((ids(&s.undo), ids(&s.redo)), (vec!["a1"], vec!["ru"]));
+    let owner = log.stacks("main", "fin");
+    assert_eq!((ids(&owner.undo), ids(&owner.redo)), (vec!["e1"], vec![]));
+    // The session redoes it under its own author; that record names no stack.
+    let r = log.redo("main", SESSION, "rr").unwrap();
+    assert_eq!(r.record.redoes.as_deref(), Some("ru"));
+    assert_eq!(r.record.intent.stack, None);
+    // A redo by a person on the session's stack names it too.
+    log.undo("main", SESSION, "ua").unwrap();
+    let r = log.redo_as("main", &session, "device:d1", "rp").unwrap();
+    assert_eq!(r.record.intent.stack.as_deref(), Some(SESSION));
+    assert_eq!(ids(&log.stacks("main", SESSION).undo), ["a1", "rp"]);
+    assert_eq!(ids(&log.stacks("main", "fin").undo), ["e1"]);
+}
+
+#[test]
+fn an_undo_to_of_a_sessions_stack_names_it() {
+    let mut log = log();
+    let cp = log.checkpoint("main", "k1", "fin", "v1");
+    edit(&mut log, "main", "e1", "fin");
+    edit(&mut log, "main", "a1", SESSION);
+    edit(&mut log, "main", "a2", SESSION);
+    let session = StackKey::Own(SESSION.into());
+    let u = log.undo_to_as("main", &session, "fin", cp, "ut").unwrap();
+    assert_eq!(undoes(&u), ["a2", "a1"]);
+    assert_eq!(u.record.intent.stack.as_deref(), Some(SESSION));
+    assert_eq!(ids(&log.stacks("main", SESSION).redo), ["ut"]);
+    // On the author's own stack, nothing is written.
+    let u = log.undo_to("main", "device:d1", cp, "uo").unwrap();
+    assert_eq!(
+        (undoes(&u), u.record.intent.stack.as_deref()),
+        (vec!["e1"], None)
+    );
+}
+
+#[test]
+fn a_merge_a_pick_and_a_revert_by_a_device_are_owner_units() {
+    let mut log = log();
+    log.fork("br", "main", 0);
+    edit(&mut log, "br", "b1", SESSION);
+    edit(&mut log, "br", "b2", SESSION);
+    edit(&mut log, "main", "e1", "fin");
+    log.pick("b1", "main", "device:d1", "p1").unwrap().unwrap();
+    log.merge("br", "main", "device:d1", "m1", false).unwrap();
+    log.revert("m1", "main", "device:d2", "v1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        ids(&log.stacks("main", "fin").undo),
+        ["e1", "p1", "m1", "v1"]
+    );
+    assert!(log.stacks("main", SESSION).undo.is_empty());
+}
+
+#[test]
+fn a_record_without_stack_serialises_as_before() {
+    let mut log = log();
+    edit(&mut log, "main", "e1", "fin");
+    let u = log.undo("main", "device:d1", "u1").unwrap();
+    let s = serde_json::to_string(&u.record.intent).unwrap();
+    assert!(!s.contains("stack"), "{s}");
+    let r = log.redo("main", "fin", "r1").unwrap();
+    let s = serde_json::to_string(&r.record).unwrap();
+    assert!(!s.contains("\"stack\""), "{s}");
+}
+
+#[test]
+fn a_records_stack_key() {
+    let mut log = log();
+    edit(&mut log, "main", "a1", SESSION);
+    let session = StackKey::Own(SESSION.into());
+    log.undo_as("main", &session, "fin", "ru").unwrap();
+    let of = |tx: &str| StackRec::of(&rec(&log, tx)).key;
+    assert_eq!(of("a1"), session);
+    assert_eq!(of("ru"), session, "an undo record's stack");
+    // `stack` on an edit says nothing: an edit is its author's unit.
+    let mut r = rec(&log, "a1");
+    r.record.intent.stack = Some("owner".into());
+    assert_eq!(StackRec::of(&r).key, session);
+    // An unreadable `stack` on an undo is ignored: the record is its author's.
+    let mut r = rec(&log, "ru");
+    r.record.intent.stack = Some("device:d1".into());
+    assert_eq!(StackRec::of(&r).key, StackKey::Owner);
 }

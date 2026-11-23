@@ -32,7 +32,7 @@ fn undo_of_move_keeps_a_later_trim() {
     let mut log = MemLog::new(with_clips(&[2, 2, 2]));
     let to_t2 = move_to("c1", "t2", secs(0), InsertMode::Ripple);
     log.commit("main", "m1", "alice", vec![to_t2]);
-    log.commit("main", "t1", "bob", vec![trim("c1", Edge::End, frames(-9))]);
+    log.commit("main", "t1", BOB, vec![trim("c1", Edge::End, frames(-9))]);
     let Err(e) = log.undo("main", "alice", "u1") else {
         panic!("no conflict: t1 {:?}", spans_on(&log.state("main"), 0));
     };
@@ -52,7 +52,7 @@ fn undo_of_move_after_a_split_keeps_the_split() {
         offset: secs(1),
         id: "$x".into(),
     };
-    log.commit("main", "s1", "bob", vec![split.into()]);
+    log.commit("main", "s1", BOB, vec![split.into()]);
     let Err(e) = log.undo("main", "alice", "u1") else {
         let p = log.state("main");
         panic!(
@@ -78,7 +78,7 @@ fn undo_of_move_after_a_later_move_or_param_is_same_param() {
         let mut log = MemLog::new(with_clips(&[2, 2, 2]));
         let to_t2 = move_to("c1", "t2", secs(0), InsertMode::Ripple);
         log.commit("main", "m1", "alice", vec![to_t2]);
-        log.commit("main", "b1", "bob", vec![later.clone()]);
+        log.commit("main", "b1", BOB, vec![later.clone()]);
         let before = log.state("main");
         let e = log.undo("main", "alice", "u1").expect_err("a conflict");
         assert_eq!(e.details["reason"], "SAME_PARAM", "{later:?}: {e:?}");
@@ -94,8 +94,8 @@ fn undo_of_move_after_an_undone_trim_applies() {
     let mut log = MemLog::new(with_clips(&[2, 2, 2]));
     let to_t2 = move_to("c1", "t2", secs(0), InsertMode::Ripple);
     log.commit("main", "m1", "alice", vec![to_t2]);
-    log.commit("main", "t1", "bob", vec![trim("c1", Edge::End, frames(-9))]);
-    log.undo("main", "bob", "u0").unwrap();
+    log.commit("main", "t1", BOB, vec![trim("c1", Edge::End, frames(-9))]);
+    log.undo("main", BOB, "u0").unwrap();
     log.undo("main", "alice", "u1").unwrap();
     let p = log.state("main");
     assert_eq!(
@@ -123,8 +123,8 @@ fn merged_delete_and_restore_keeps_a_target_trim() {
         "alice",
         vec![trim("c1", Edge::End, frames(-9))],
     );
-    log.commit("br1", "d1", "bob", vec![delete("c1")]);
-    log.undo("br1", "bob", "u1").unwrap();
+    log.commit("br1", "d1", BOB, vec![delete("c1")]);
+    log.undo("br1", BOB, "u1").unwrap();
     let before = log.state("main");
     let e = log
         .merge("br1", "main", "carol", "m1", false)

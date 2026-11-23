@@ -10,7 +10,7 @@ use common::*;
 use fin_core::history::work;
 use fin_core::{Edge, Rational};
 
-/// `undo --to` a checkpoint before `n` units of carol's, each followed by an edit of dave's
+/// `undo --to` a checkpoint before `n` units of carol's, each followed by an edit of an agent's
 /// on another track: the work it took.
 fn undo_to_work(n: usize) -> work::Counts {
     let mut log = MemLog::new(with_clips(&[10]));
@@ -24,7 +24,7 @@ fn undo_to_work(n: usize) -> work::Counts {
         );
         let at = secs(i64::try_from(i).unwrap());
         let ins = insert("$d", "t2", at, "a1", Rational::zero(), secs(1));
-        log.commit("main", &format!("o{i}"), "dave", vec![ins]);
+        log.commit("main", &format!("o{i}"), BOB, vec![ins]);
     }
     work::reset();
     let rec = log.undo_to("main", "carol", cp, "to").unwrap();
@@ -38,7 +38,7 @@ fn undo_to_work(n: usize) -> work::Counts {
 fn undo_to_decodes_and_prepares_each_record_once() {
     let n = 40;
     let w = undo_to_work(n);
-    // The 2n records after the checkpoint (carol's and dave's), each decoded once, and a few
+    // The 2n records after the checkpoint (carol's and the agent's), each decoded once, and a few
     // reads of each unit's own record (its split-undo marks, `absorbs`).
     assert!(w.decodes <= 2 * n + 3 * n, "{w:?}");
     // Those records' steps, and the n undos planned on the way, each prepared once.

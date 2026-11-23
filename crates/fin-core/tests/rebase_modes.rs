@@ -215,7 +215,7 @@ fn undo_of_overwrite_conflicts_with_later_insert() {
     log.commit(
         "main",
         "b1",
-        "bob",
+        BOB,
         vec![insert("$y", "t1", secs(5), "a1", secs(0), secs(2))],
     );
     let before = log.state("main");
@@ -259,7 +259,7 @@ fn undo_of_split_after_neighbour_extend_conflicts() {
     log.commit(
         "main",
         "b1",
-        "bob",
+        BOB,
         vec![trim_in("c2", Edge::Start, secs(-2), TrimMode::Overwrite)],
     );
     assert_eq!(
@@ -299,7 +299,7 @@ fn undo_of_an_overwrite_mirrors_its_record() {
         .commit_at(
             "main",
             "b1",
-            "bob",
+            BOB,
             0,
             vec![trim_in("c1", Edge::End, secs(-1), TrimMode::Overwrite)],
         )
@@ -346,13 +346,13 @@ fn partial_undo_to_cuts_at_inverse_op_boundaries() {
     log.commit_at(
         "main",
         "b1",
-        "bob",
+        BOB,
         base,
         vec![overwrite("$y", secs(6), secs(4))],
     )
     .unwrap();
     let mut fresh = MemLog::new(at_base);
-    fresh.commit("main", "b1", "bob", vec![overwrite("$y", secs(6), secs(4))]);
+    fresh.commit("main", "b1", BOB, vec![overwrite("$y", secs(6), secs(4))]);
     let want: Vec<_> = spans(&fresh.state("main"))
         .into_iter()
         .map(|(_, start, d)| (start, d))

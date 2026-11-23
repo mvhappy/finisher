@@ -156,7 +156,7 @@ fn restore_meets_removal_of_an_asset_its_item_names() {
             // Bob removes c1: a2 (a3) is unused. Alice then removes the asset, and bob's undo
             // (the restore, written at the record before hers) is rebased over her removal.
             let mut log = MemLog::new(p.clone());
-            log.commit("main", "s1", "bob", vec![removal.clone()]);
+            log.commit("main", "s1", BOB, vec![removal.clone()]);
             log.commit(
                 "main",
                 "a1",
@@ -165,7 +165,7 @@ fn restore_meets_removal_of_an_asset_its_item_names() {
             );
             let before = log.state("main");
             let e = log
-                .undo("main", "bob", "u1")
+                .undo("main", BOB, "u1")
                 .expect_err(&format!("{name} of an item naming {asset} applied"));
             assert_eq!(
                 blame(&e),
@@ -175,8 +175,8 @@ fn restore_meets_removal_of_an_asset_its_item_names() {
             assert_eq!(log.state("main"), before, "{name} {asset}");
             // Without her removal, the undo is the restore.
             let mut log = MemLog::new(p.clone());
-            log.commit("main", "s1", "bob", vec![removal]);
-            let u = log.undo("main", "bob", "u1").unwrap();
+            log.commit("main", "s1", BOB, vec![removal]);
+            let u = log.undo("main", BOB, "u1").unwrap();
             assert!(u.record.resolved.iter().any(|o| o.name() == name), "{name}");
             assert_eq!(log.state("main"), p, "{name} {asset}");
         }

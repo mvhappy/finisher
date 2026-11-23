@@ -1,11 +1,12 @@
 //! Determinism of undo and redo under the left-neighbour rule (owner decision 4 of
-//! 2026-11-09; SP4 §4.3 *Placement of restored items*): alice makes ripple deletes and moves
-//! while bob and carol ripple-move and delete the clips around them; then alice undoes as far
-//! as she can (m undos) and redoes m times. Each redo gives back exactly the timeline from
-//! before the undo it reverses, so the last gives the timeline from before the undos, also
-//! when the neighbours were moved or removed (relocated restores included). Other authors act
-//! only before the undos: a redo reads its anchors right after its undo, which the head equals
-//! while nothing else came between.
+//! 2026-11-09; SP4 §4.3 *Placement of restored items*): two person authors (alice and a
+//! device, one stack: the owner's, arch D44) and an agent session ripple-delete and ripple-move
+//! clips around one another; then, per stack, its authors undo as far as they can (m undos)
+//! and redo m times, the owner's undos by alice and its redos by the device. Each redo gives
+//! back exactly the timeline from before the undo it reverses, so the last gives the timeline
+//! from before the undos, also when the neighbours were moved or removed (relocated restores
+//! included). Nobody else acts during a stack's undos and redos: a redo reads its anchors
+//! right after its undo, which the head equals while nothing else came between.
 
 mod common;
 
@@ -31,7 +32,10 @@ fn act() -> impl Strategy<Value = Act> {
     ]
 }
 
-const WHO: [&str; 3] = ["alice", "bob", "carol"];
+const WHO: [&str; 3] = ["alice", "device:d1", BOB];
+
+/// Per stack: who undoes and who redoes.
+const CYCLES: [(&str, &str); 2] = [("alice", "device:d1"), (BOB, BOB)];
 
 proptest! {
     #![proptest_config(prop_config(256))]
@@ -62,20 +66,28 @@ proptest! {
             // A move into the item itself is refused; the script skips it.
             let _ = log.try_commit("main", &format!("e{i}"), WHO[who], vec![op]);
         }
-        // m undos, as far as alice can go (a conflict or an empty stack stops them).
-        let mut before = vec![log.state("main")];
-        let mut m = 0;
-        while log.undo("main", "alice", &format!("u{m}")).is_ok() {
-            m += 1;
-            before.push(log.state("main"));
-            assert_well_formed(&log.state("main"));
-        }
-        // m redos: redo j reverses undo m - j, so it gives back the state before that undo.
-        for j in 0..m {
-            log.redo("main", "alice", &format!("r{j}"))
-                .map_err(|e| TestCaseError::fail(format!("redo {j}: {e:?}")))?;
-            let want = &before[m - 1 - j];
-            prop_assert_eq!(&log.state("main").timelines, &want.timelines, "after redo {}", j);
+        for (s, (undoer, redoer)) in CYCLES.into_iter().enumerate() {
+            // m undos, as far as the stack goes (a conflict or an empty stack stops them).
+            let mut before = vec![log.state("main")];
+            let mut m = 0;
+            while log.undo("main", undoer, &format!("u{s}-{m}")).is_ok() {
+                m += 1;
+                before.push(log.state("main"));
+                assert_well_formed(&log.state("main"));
+            }
+            // m redos: redo j reverses undo m - j, so it gives back the state before that undo.
+            for j in 0..m {
+                log.redo("main", redoer, &format!("r{s}-{j}"))
+                    .map_err(|e| TestCaseError::fail(format!("{undoer} redo {j}: {e:?}")))?;
+                let want = &before[m - 1 - j];
+                prop_assert_eq!(
+                    &log.state("main").timelines,
+                    &want.timelines,
+                    "{} after redo {}",
+                    undoer,
+                    j
+                );
+            }
         }
     }
 }

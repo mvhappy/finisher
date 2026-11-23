@@ -1,8 +1,9 @@
 //! `undo --to` is the undos in a row (plan 4B Task 15 review): after any history of edits by
-//! two authors, undos, redos and checkpoints, one `undo --to` record names the units that the
-//! same number of plain undos take, leaves the same state, is reversed by one redo as they
-//! are by as many redos, and a stale edit based anywhere in the history (between two of its
-//! units too) lands as it does over the plain undos.
+//! two person authors and an agent ([`WHO`]: the persons share the owner's stack, arch D44),
+//! undos, redos and checkpoints, one `undo --to` record on either stack names the units that
+//! the same number of plain undos take, leaves the same state, is reversed by one redo as
+//! they are by as many redos, and a stale edit based anywhere in the history (between two of
+//! its units too) lands as it does over the plain undos.
 
 mod common;
 
@@ -55,12 +56,16 @@ fn genesis_with_transitions() -> Project {
     apply(&p, cuts).project
 }
 
+/// The authors: two persons (one stack, the owner's) and an agent session (its own).
+const WHO: [&str; 3] = ["alice", "device:d1", BOB];
+
 #[derive(Debug, Clone, Copy)]
 enum Act {
-    /// Author (0 alice, 1 bob), kind (0 delete, 1 insert, 2 trim), which clip or edge.
+    /// Author ([`WHO`]), kind (0 delete, 1 insert, 2 trim), which clip or edge.
     Edit(u8, u8, usize),
-    Undo,
-    Redo,
+    /// An undo or a redo by an author ([`WHO`]) on its stack.
+    Undo(u8),
+    Redo(u8),
     Checkpoint,
 }
 
@@ -71,9 +76,9 @@ fn act() -> impl Strategy<Value = Act> {
 /// Edits of kinds `0..kinds` ([`ops_for`]).
 fn acts_of(kinds: u8) -> impl Strategy<Value = Act> {
     prop_oneof![
-        3 => (0u8..2, 0u8..kinds, 0usize..6).prop_map(|(a, k, i)| Act::Edit(a, k, i)),
-        2 => Just(Act::Undo),
-        1 => Just(Act::Redo),
+        3 => (0u8..3, 0u8..kinds, 0usize..6).prop_map(|(a, k, i)| Act::Edit(a, k, i)),
+        2 => (0u8..3).prop_map(Act::Undo),
+        1 => (0u8..3).prop_map(Act::Redo),
         1 => Just(Act::Checkpoint),
     ]
 }
@@ -202,8 +207,7 @@ fn ops_for(p: &Project, kind: u8, k: usize) -> Option<Vec<Op>> {
         .then_some(ops)
 }
 
-/// Runs `acts` (alice undoes and redoes; refusals are skipped); returns the checkpoint seqs,
-/// 0 first.
+/// Runs `acts` (refusals are skipped); returns the checkpoint seqs, 0 first.
 fn build(log: &mut MemLog, acts: &[Act]) -> Vec<u64> {
     let mut cps = vec![0];
     for (n, a) in acts.iter().enumerate() {
@@ -211,12 +215,11 @@ fn build(log: &mut MemLog, acts: &[Act]) -> Vec<u64> {
         match *a {
             Act::Edit(au, kind, k) => {
                 if let Some(ops) = ops_for(&log.state("main"), kind, k) {
-                    let author = if au == 0 { "alice" } else { "bob" };
-                    log.commit("main", &id, author, ops);
+                    log.commit("main", &id, WHO[usize::from(au)], ops);
                 }
             }
-            Act::Undo => drop(log.undo("main", "alice", &id)),
-            Act::Redo => drop(log.redo("main", "alice", &id)),
+            Act::Undo(a) => drop(log.undo("main", WHO[usize::from(a)], &id)),
+            Act::Redo(a) => drop(log.redo("main", WHO[usize::from(a)], &id)),
             Act::Checkpoint => cps.push(log.checkpoint("main", &id, "alice", &format!("v{n}"))),
         }
     }
@@ -227,12 +230,13 @@ fn outcome<T>(r: Result<T, fin_core::CoreError>) -> Result<(), String> {
     r.map(|_| ()).map_err(|e| e.code)
 }
 
-/// One `undo --to` against the undos in a row it stands for (see the module docs), from
-/// `genesis`; stale edits of kinds `0..kinds`.
+/// One `undo --to` by `WHO[by]` against the undos in a row it stands for (see the module
+/// docs), from `genesis`; stale edits of kinds `0..kinds`.
 #[allow(clippy::too_many_arguments)]
 fn undo_to_vs_undos(
     genesis: fn() -> Project,
     acts: &[Act],
+    by: usize,
     cpi: usize,
     redo: bool,
     tail_bob: bool,
@@ -245,26 +249,27 @@ fn undo_to_vs_undos(
     build(&mut many, acts);
     let cp = cps[cpi % cps.len()];
     let pre = one.head_seq("main");
-    let Ok(u) = one.undo_to("main", "alice", cp, "ut") else {
+    let by = WHO[by];
+    let Ok(u) = one.undo_to("main", by, cp, "ut") else {
         return Ok(());
     };
     let names = u.record.undoes.clone().unwrap();
     for (i, n) in names.iter().enumerate() {
-        let r = many.undo("main", "alice", &format!("ua{i}"));
+        let r = many.undo("main", by, &format!("ua{i}"));
         prop_assert!(r.is_ok(), "undo {i} in a row failed: {:?}", r.err());
         prop_assert_eq!(r.unwrap().record.undoes.unwrap(), vec![n.clone()]);
     }
     prop_assert_eq!(one.state("main"), many.state("main"), "after undo");
     if redo {
-        one.redo("main", "alice", "rr").unwrap();
+        one.redo("main", by, "rr").unwrap();
         for i in 0..names.len() {
-            many.redo("main", "alice", &format!("ra{i}")).unwrap();
+            many.redo("main", by, &format!("ra{i}")).unwrap();
         }
         prop_assert_eq!(one.state("main"), many.state("main"), "after redo");
     }
     if tail_bob && let Some(op) = op_for(&one.state("main"), 1, sk) {
-        one.commit("main", "tb", "bob", vec![op.clone()]);
-        many.commit("main", "tb", "bob", vec![op]);
+        one.commit("main", "tb", BOB, vec![op.clone()]);
+        many.commit("main", "tb", BOB, vec![op]);
     }
     // A stale edit by carol at any base up to the history before the `undo --to`.
     let base = base_pick % (pre + 1);
@@ -289,6 +294,7 @@ proptest! {
     #[test]
     fn undo_to_matches_undos_in_a_row_for_stale_edits(
         acts in prop::collection::vec(act(), 1..12),
+        by in 0usize..3,
         cpi in 0usize..4,
         redo in any::<bool>(),
         tail_bob in any::<bool>(),
@@ -296,7 +302,7 @@ proptest! {
         skind in 0u8..3,
         sk in 0usize..6,
     ) {
-        undo_to_vs_undos(genesis, &acts, cpi, redo, tail_bob, base_pick, skind, sk)?;
+        undo_to_vs_undos(genesis, &acts, by, cpi, redo, tail_bob, base_pick, skind, sk)?;
     }
 }
 
@@ -309,6 +315,7 @@ proptest! {
     #[test]
     fn undo_to_matches_undos_in_a_row_over_multi_op_inverses(
         acts in prop::collection::vec(acts_of(8), 1..12),
+        by in 0usize..3,
         cpi in 0usize..4,
         redo in any::<bool>(),
         tail_bob in any::<bool>(),
@@ -316,7 +323,7 @@ proptest! {
         skind in 0u8..8,
         sk in 0usize..6,
     ) {
-        undo_to_vs_undos(genesis, &acts, cpi, redo, tail_bob, base_pick, skind, sk)?;
+        undo_to_vs_undos(genesis, &acts, by, cpi, redo, tail_bob, base_pick, skind, sk)?;
     }
 }
 
@@ -329,6 +336,7 @@ proptest! {
     #[test]
     fn undo_to_matches_undos_in_a_row_with_transitions(
         acts in prop::collection::vec(acts_of(11), 1..12),
+        by in 0usize..3,
         cpi in 0usize..4,
         redo in any::<bool>(),
         tail_bob in any::<bool>(),
@@ -337,7 +345,7 @@ proptest! {
         sk in 0usize..6,
     ) {
         undo_to_vs_undos(
-            genesis_with_transitions, &acts, cpi, redo, tail_bob, base_pick, skind, sk,
+            genesis_with_transitions, &acts, by, cpi, redo, tail_bob, base_pick, skind, sk,
         )?;
     }
 }
@@ -347,19 +355,20 @@ proptest! {
 
 #[derive(Debug, Clone)]
 enum Act4 {
-    /// An edit by alice (`false`) or bob: abstract 4C ops realised at the head.
-    Edit(bool, Vec<G>),
-    Undo,
-    Redo,
+    /// An edit by an author ([`WHO`]): abstract 4C ops realised at the head.
+    Edit(u8, Vec<G>),
+    /// An undo or a redo by an author ([`WHO`]) on its stack.
+    Undo(u8),
+    Redo(u8),
     Checkpoint,
 }
 
 fn act4() -> impl Strategy<Value = Act4> {
     prop_oneof![
-        4 => (any::<bool>(), prop::collection::vec(g_edit(), 1..4))
-            .prop_map(|(bob, gs)| Act4::Edit(bob, gs)),
-        2 => Just(Act4::Undo),
-        1 => Just(Act4::Redo),
+        4 => (0u8..3, prop::collection::vec(g_edit(), 1..4))
+            .prop_map(|(a, gs)| Act4::Edit(a, gs)),
+        2 => (0u8..3).prop_map(Act4::Undo),
+        1 => (0u8..3).prop_map(Act4::Redo),
         1 => Just(Act4::Checkpoint),
     ]
 }
@@ -376,25 +385,25 @@ fn build4(log: &mut MemLog, acts: &[Act4]) -> Vec<u64> {
     for (n, a) in acts.iter().enumerate() {
         let id = format!("p{n}");
         match a {
-            Act4::Edit(bob, gs) => {
+            Act4::Edit(a, gs) => {
                 if let Some(ops) = realise4(&log.state("main"), gs) {
-                    let author = if *bob { "bob" } else { "alice" };
-                    log.commit("main", &id, author, ops);
+                    log.commit("main", &id, WHO[usize::from(*a)], ops);
                 }
             }
-            Act4::Undo => drop(log.undo("main", "alice", &id)),
-            Act4::Redo => drop(log.redo("main", "alice", &id)),
+            Act4::Undo(a) => drop(log.undo("main", WHO[usize::from(*a)], &id)),
+            Act4::Redo(a) => drop(log.redo("main", WHO[usize::from(*a)], &id)),
             Act4::Checkpoint => cps.push(log.checkpoint("main", &id, "alice", &format!("v{n}"))),
         }
     }
     cps
 }
 
-/// One `undo --to` against the undos in a row over 4C edits from [`base4c`] (see the module
-/// docs), then a stale 4C edit at `base_pick`.
+/// One `undo --to` by `WHO[by]` against the undos in a row over 4C edits from [`base4c`] (see
+/// the module docs), then a stale 4C edit at `base_pick`.
 fn undo_to_vs_undos_4c(
     shape: &Shape,
     acts: &[Act4],
+    by: usize,
     cpi: usize,
     redo: bool,
     base_pick: u64,
@@ -406,20 +415,21 @@ fn undo_to_vs_undos_4c(
     build4(&mut many, acts);
     let cp = cps[cpi % cps.len()];
     let pre = one.head_seq("main");
-    let Ok(u) = one.undo_to("main", "alice", cp, "ut") else {
+    let by = WHO[by];
+    let Ok(u) = one.undo_to("main", by, cp, "ut") else {
         return Ok(());
     };
     let names = u.record.undoes.clone().unwrap();
     for (i, n) in names.iter().enumerate() {
-        let r = many.undo("main", "alice", &format!("ua{i}"));
+        let r = many.undo("main", by, &format!("ua{i}"));
         prop_assert!(r.is_ok(), "undo {i} in a row failed: {:?}", r.err());
         prop_assert_eq!(r.unwrap().record.undoes.unwrap(), vec![n.clone()]);
     }
     prop_assert_eq!(one.state("main"), many.state("main"), "after undo");
     if redo {
-        one.redo("main", "alice", "rr").unwrap();
+        one.redo("main", by, "rr").unwrap();
         for i in 0..names.len() {
-            many.redo("main", "alice", &format!("ra{i}")).unwrap();
+            many.redo("main", by, &format!("ra{i}")).unwrap();
         }
         prop_assert_eq!(one.state("main"), many.state("main"), "after redo");
     }
@@ -449,12 +459,13 @@ proptest! {
     fn undo_to_matches_undos_in_a_row_for_every_4c_edit(
         shape in shape(),
         acts in prop::collection::vec(act4(), 1..10),
+        by in 0usize..3,
         cpi in 0usize..4,
         redo in any::<bool>(),
         base_pick in 0u64..64,
         stale in prop::collection::vec(g_edit(), 1..3),
     ) {
-        undo_to_vs_undos_4c(&shape, &acts, cpi, redo, base_pick, &stale)?;
+        undo_to_vs_undos_4c(&shape, &acts, by, cpi, redo, base_pick, &stale)?;
     }
 }
 
@@ -476,13 +487,13 @@ fn undo_to_with_a_no_op_unit_before_the_stale_base_mirrors_the_rest() {
     };
     let acts = [
         Act4::Edit(
-            false,
+            0,
             vec![G::FontPin {
                 which: 3,
                 fallback: None,
             }],
         ),
-        Act4::Edit(false, vec![G::Slide { t: 2, k: 0, n: 1 }]),
+        Act4::Edit(0, vec![G::Slide { t: 2, k: 0, n: 1 }]),
     ];
     let stale = [G::Move {
         t: 2,
@@ -492,5 +503,5 @@ fn undo_to_with_a_no_op_unit_before_the_stale_base_mirrors_the_rest() {
         off: -6,
         overwrite: true,
     }];
-    undo_to_vs_undos_4c(&shape, &acts, 0, false, 55, &stale).unwrap();
+    undo_to_vs_undos_4c(&shape, &acts, 0, 0, false, 55, &stale).unwrap();
 }

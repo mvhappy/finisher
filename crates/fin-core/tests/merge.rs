@@ -200,7 +200,7 @@ fn candidate_steps_mirror_restores_inside_positions() {
     log.commit("br1", "e1", "alice", vec![x, y]);
     log.commit("br1", "e2", "alice", vec![ins(35, 1)]);
     // Bob inserts W (2 s) at 0 on main: everything moves by 2.
-    log.commit("main", "t1", "bob", vec![ins(0, 2)]);
+    log.commit("main", "t1", BOB, vec![ins(0, 2)]);
 
     let source = path(&log, "br1", 0);
     let target = path(&log, "main", 0);
@@ -257,7 +257,7 @@ fn skipped_insert_makes_dependent_depends_on_skipped() {
     log.commit("br1", "e2", "alice", vec![trim_x]);
     log.commit("br1", "e3", "alice", vec![delete("c1")]);
     // main deletes c3: e1 cannot apply.
-    log.commit("main", "t1", "bob", vec![delete("c3")]);
+    log.commit("main", "t1", BOB, vec![delete("c3")]);
     let before = log.state("main");
 
     let err = log.merge("br1", "main", "alice", "m", false).unwrap_err();
@@ -298,8 +298,8 @@ fn skipped_insert_makes_dependent_depends_on_skipped() {
 fn merge_copies_keep_ids_and_take_merging_author() {
     let mut log = log();
     log.fork("br1", "main", 0);
-    log.commit("br1", "e1", "bob", vec![ins(30, 1)]);
-    log.commit("main", "t1", "alice", vec![ins(30, 2)]);
+    log.commit("br1", "e1", BOB, vec![ins(30, 1)]);
+    log.commit("main", "t1", BOB, vec![ins(30, 2)]);
     let e1 = log.find("e1").unwrap().unwrap();
     let plan = log.merge("br1", "main", "carol", "mg", false).unwrap();
     let copy = log.find("mg-1").unwrap().unwrap();
@@ -363,7 +363,7 @@ fn duplicate_id_is_already_present_or_id_collision() {
 
     // ID_COLLISION: another server handed out the same id on main (Decision 33).
     let mut log = log_two_servers();
-    let err = log.merge("br1", "main", "bob", "m", false).unwrap_err();
+    let err = log.merge("br1", "main", BOB, "m", false).unwrap_err();
     assert_eq!(err.details["conflicts"][0]["reason"], reasons::ID_COLLISION);
 }
 
@@ -371,7 +371,7 @@ fn duplicate_id_is_already_present_or_id_collision() {
 fn log_two_servers() -> MemLog {
     let mut log = log();
     log.fork("br1", "main", 0);
-    log.commit("br1", "e1", "bob", vec![ins(30, 1)]);
+    log.commit("br1", "e1", BOB, vec![ins(30, 1)]);
     log.ids = MemIds::after(&genesis());
     log.commit("main", "t1", "alice", vec![ins(40, 1)]);
     log
@@ -383,14 +383,14 @@ fn stale_edit_over_undone_merge_unit_is_mirrored() {
     // insert at c3's start lands before c3, as at the head.
     let mut log = log();
     log.fork("br1", "main", 0);
-    log.commit("br1", "e1", "bob", vec![delete("c3")]);
-    log.commit("br1", "e2", "bob", vec![av_asset("$b", secs(50))]);
+    log.commit("br1", "e1", BOB, vec![delete("c3")]);
+    log.commit("br1", "e2", BOB, vec![av_asset("$b", secs(50))]);
     log.merge("br1", "main", "alice", "m", false).unwrap();
     let u = log.undo("main", "alice", "u1").unwrap();
     assert_eq!(u.record.undoes, Some(vec!["m".to_string()]));
     assert_eq!(log.state("main"), genesis());
     let w = insert("$w", "t1", secs(20), "a1", secs(0), secs(5));
-    log.commit_at("main", "b1", "bob", 0, vec![w]).unwrap();
+    log.commit_at("main", "b1", BOB, 0, vec![w]).unwrap();
     assert_eq!(
         ids_of(&log.state("main")),
         at(&[("c1", 0), ("c2", 10), ("c4", 20), ("c3", 25)])
@@ -402,8 +402,8 @@ fn merge_both_directions_converges() {
     let mut log = log();
     log.fork("br1", "main", 0);
     log.commit("main", "t1", "alice", vec![delete("c1")]);
-    log.commit("br1", "e1", "bob", vec![ins(30, 1)]);
-    log.merge("main", "br1", "bob", "m1", false).unwrap();
+    log.commit("br1", "e1", BOB, vec![ins(30, 1)]);
+    log.merge("main", "br1", BOB, "m1", false).unwrap();
     edit(&mut log, "br1", "e2");
     let plan = log.merge("br1", "main", "alice", "m2", false).unwrap();
     assert_eq!(
@@ -420,7 +420,7 @@ fn merge_both_directions_converges() {
             .is_empty()
     );
     assert!(
-        log.merge("main", "br1", "bob", "m4", false)
+        log.merge("main", "br1", BOB, "m4", false)
             .unwrap()
             .planned
             .is_empty()
@@ -441,7 +441,7 @@ fn transitive_merge_brings_the_sources_merged_records() {
     let mut log = log();
     log.fork("br1", "main", 0);
     log.fork("br2", "main", 0);
-    log.commit("br2", "e1", "bob", vec![ins(30, 5)]); // c4
+    log.commit("br2", "e1", BOB, vec![ins(30, 5)]); // c4
     log.merge("br2", "br1", "alice", "ma", false).unwrap();
     log.commit("br1", "e2", "alice", vec![trim_end("c4", -1)]);
     log.commit("br1", "e3", "alice", vec![ins(0, 1)]);
@@ -453,7 +453,7 @@ fn transitive_merge_brings_the_sources_merged_records() {
     assert_eq!(fin_core::history::root_of(&log, &copy).unwrap(), "e1");
     // br2 → main now: e1 is there (by root), nothing to merge.
     assert!(
-        log.merge("br2", "main", "bob", "mc", false)
+        log.merge("br2", "main", BOB, "mc", false)
             .unwrap()
             .planned
             .is_empty()
@@ -466,7 +466,7 @@ fn transitive_merge_carries_an_undo_of_a_merge() {
     let mut log = log();
     log.fork("br1", "main", 0);
     log.fork("br2", "main", 0);
-    log.commit("br2", "e1", "bob", vec![ins(30, 5)]);
+    log.commit("br2", "e1", BOB, vec![ins(30, 5)]);
     log.merge("br2", "br1", "alice", "ma", false).unwrap();
     log.undo("br1", "alice", "u1").unwrap();
     log.commit("br1", "e3", "alice", vec![ins(0, 1)]);
@@ -483,7 +483,7 @@ fn same_root_picks_on_both_sides_merge_cleanly() {
     let mut log = log();
     log.fork("br1", "main", 0);
     log.fork("br2", "main", 0);
-    log.commit("br1", "e1", "bob", vec![ins(30, 5)]); // c4
+    log.commit("br1", "e1", BOB, vec![ins(30, 5)]); // c4
     let e1 = log.find("e1").unwrap().unwrap();
     let pick = |f: &str| Link::CherryPick {
         origin: "e1".into(),
@@ -491,10 +491,10 @@ fn same_root_picks_on_both_sides_merge_cleanly() {
         origin_hash: None,
         recovers: None,
     };
-    log.copy("br2", "cp2", "bob", pick("br1"), &e1);
-    log.copy("main", "cpm", "bob", pick("br1"), &e1);
-    log.commit("br2", "e2", "bob", vec![trim_end("c4", -1)]);
-    let plan = log.merge("br2", "main", "bob", "m", false).unwrap();
+    log.copy("br2", "cp2", BOB, pick("br1"), &e1);
+    log.copy("main", "cpm", BOB, pick("br1"), &e1);
+    log.commit("br2", "e2", BOB, vec![trim_end("c4", -1)]);
+    let plan = log.merge("br2", "main", BOB, "m", false).unwrap();
     assert_eq!(
         plan.merged,
         ["e2"],
@@ -510,7 +510,7 @@ fn try_keep_after_updating_from_main() {
     log.fork("br1", "main", 0);
     log.commit("br1", "b1", "alice", vec![ins(30, 1)]); // c4
     log.fork("t", "br1", 1);
-    log.commit("main", "m1", "bob", vec![ins(0, 2)]); // c5
+    log.commit("main", "m1", BOB, vec![ins(0, 2)]); // c5
     log.merge("main", "t", "alice", "up", false).unwrap();
     log.commit("t", "t1", "alice", vec![trim_end("c5", -1)]);
     let plan = log.merge("t", "br1", "alice", "keep", false).unwrap();
@@ -527,7 +527,7 @@ fn dependent_of_an_excluded_undo_depends_on_skipped() {
     // x8: br1 undoes its merge of main's delete (excluded) and trims the clip it brought back.
     let mut log = log();
     log.fork("br1", "main", 0);
-    log.commit("main", "t1", "bob", vec![delete("c3")]);
+    log.commit("main", "t1", BOB, vec![delete("c3")]);
     log.merge("main", "br1", "alice", "mt", false).unwrap();
     log.undo("br1", "alice", "u1").unwrap();
     log.commit("br1", "e2", "alice", vec![trim_end("c3", -1)]);
@@ -553,7 +553,7 @@ fn pick_of_a_copy_of_a_target_record_is_present() {
     let mut log = log();
     log.fork("br1", "main", 0);
     log.fork("br2", "main", 0);
-    log.commit("main", "t1", "bob", vec![ins(30, 5)]);
+    log.commit("main", "t1", BOB, vec![ins(30, 5)]);
     log.merge("main", "br1", "alice", "mt", false).unwrap();
     let c = log.find("mt-1").unwrap().unwrap();
     let pick = Link::CherryPick {
@@ -562,9 +562,9 @@ fn pick_of_a_copy_of_a_target_record_is_present() {
         origin_hash: None,
         recovers: None,
     };
-    log.copy("br2", "cp", "bob", pick, &c);
-    log.commit("br2", "e2", "bob", vec![trim_end("c4", -2)]);
-    let plan = log.merge("br2", "main", "bob", "m", false).unwrap();
+    log.copy("br2", "cp", BOB, pick, &c);
+    log.commit("br2", "e2", BOB, vec![trim_end("c4", -2)]);
+    let plan = log.merge("br2", "main", BOB, "m", false).unwrap();
     assert_eq!(plan.merged, ["e2"]);
     assert_eq!(log.state("main"), log.state("br2"));
 }
@@ -593,11 +593,11 @@ fn undo_of_a_skipped_record_depends_on_skipped() {
             Some("s1".into()),
         ),
     ];
-    let err = log.merge("br1", "main", "bob", "m", false).unwrap_err();
+    let err = log.merge("br1", "main", BOB, "m", false).unwrap_err();
     let all: Vec<fin_core::Conflict> =
         serde_json::from_value(err.details["conflicts"].clone()).unwrap();
     assert_eq!(reasons_of(&all), want);
-    let plan = log.merge("br1", "main", "bob", "m", true).unwrap();
+    let plan = log.merge("br1", "main", BOB, "m", true).unwrap();
     assert!(plan.merged.is_empty());
     assert_eq!(reasons_of(&plan.conflicts), want);
     assert_eq!(ids_of(&log.state("main")), at(&[("c1", 0), ("c3", 10)]));
