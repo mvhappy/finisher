@@ -175,6 +175,21 @@ describe("plugin search", () => {
     expect(lines[1]).toBe("  not installable here: requires call:media.pcm, call:x[2J, which this host lacks (host API ^1.0, this host 1.6.0)");
   });
 
+  // #481: a platform the plan refuses (`platformExcluded`, the `PLUGIN_PLATFORM` details): its
+  // own line, after the host API's when both apply.
+  test("listing_lines_mark_a_platform_this_host_is_not", () => {
+    const base: Listing = { registryId: "team", id: "@acme/tool", latest: "1.0.0", versions: ["1.0.0"], kind: "code", license: "MIT" };
+    expect(listingLines({ ...base, platformExcluded: { platforms: ["darwin-arm64", "linux-x64"], platform: "win32-x64" } })).toEqual([
+      "@acme/tool 1.0.0  code  MIT  registry team",
+      "  not installable here: runs on darwin-arm64, linux-x64 (this host win32-x64)",
+    ]);
+    const both = listingLines({ ...base, incompatible: { range: "^2.0", host: "1.6.0" }, platformExcluded: { platforms: ["darwin-arm64"], platform: "linux-x64" } });
+    expect(both.slice(1)).toEqual(["  not installable here: needs host API ^2.0 (this host 1.6.0)", "  not installable here: runs on darwin-arm64 (this host linux-x64)"]);
+    // Hostile spellings go through `safe()`.
+    const odd = listingLines({ ...base, platformExcluded: { platforms: ["x\u001b[2J" as never], platform: "y\u001b[2J" as never } });
+    expect(odd[1]).toBe("  not installable here: runs on x[2J (this host y[2J)");
+  });
+
   test("search_marks_and_json_passes_incompatible_through", { timeout: 60_000 }, async () => {
     await start();
     const reg = registry({
