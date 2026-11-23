@@ -166,6 +166,26 @@ impl Store {
                 ),
             );
         }
+        if let Ok(seeds) = crate::diffs::seeds_differ(&self.conn)
+            && !seeds.is_empty()
+        {
+            warnings.push(Warning {
+                code: "SEED_DIFFERS".into(),
+                message: format!(
+                    "the folder snapshot this database was rebuilt from differs from the log's replay ({}): reads of the history it covers may disagree",
+                    seeds
+                        .iter()
+                        .map(|(b, s)| format!("{b} at seq {s}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                details: Some(serde_json::json!({ "seqs": seeds })),
+                fix: Some(
+                    "move that snapshot out of .finisher/snapshots/<branch>/ and run fin project rebuild; fin project verify shows the difference"
+                        .into(),
+                ),
+            });
+        }
         warnings.extend(crate::devices::warnings(
             &self.conn,
             &self.project_id,

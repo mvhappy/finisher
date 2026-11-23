@@ -98,11 +98,18 @@ describe("paths in the run folder", () => {
     expect(resolvePortable("/abs/old", "/co")).toBe("/abs/old");
   });
 
-  it("dangling_link_is_gone: a server link whose target is gone is refused by name, not EEXIST", () => {
+  it("dangling_link_is_gone: a server link whose target is gone is refused by name, not EEXIST", (ctx) => {
     const { root } = makeRoot([]);
     roots.push(root);
     const link = join(root, "archive", "server");
-    symlinkSync(join(root, "missing-target"), link, "dir");
+    try {
+      symlinkSync(join(root, "missing-target"), link, "dir");
+    } catch (e) {
+      // A symlink on Windows needs SeCreateSymbolicLinkPrivilege (elevation or Developer Mode), and a
+      // dangling junction is no stand-in for one: a non-elevated run skips this case.
+      if (process.platform === "win32" && (e as NodeJS.ErrnoException).code === "EPERM") ctx.skip("no symlink privilege on this host (EPERM)");
+      throw e;
+    }
     expect(() => shortServerData(link)).toThrow(expect.objectContaining({ code: "EVAL_SERVER", message: expect.stringContaining("is gone: start a new run") }));
   });
 });
