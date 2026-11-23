@@ -4,4 +4,4 @@
 - Status: implemented test-first (subagent, checked); Codex review and full set running.
 - Next step: act on review; land.
 - Blockers/questions: none.
-- Last verification: fin-core analysis 37 ok; fin-node analysis_cache 27 ok; clippy, fmt, file-size, generated types ok; analysis-api vitest 12/12.
+- Last verification: cargo test --workspace ok; clippy ok; pnpm test 6410 passed, 2 errors #397; gates 49/50 (#456); e2e ok.
