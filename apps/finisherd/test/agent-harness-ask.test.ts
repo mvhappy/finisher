@@ -490,11 +490,11 @@ describe("a file tool's cards and lifts name its resolved path (review B-1 of 87
     mkdirSync(join(dir, "data"));
     settingsRules("settings.json", [{ id: "data", effect: "ask", command: `tool:Read(${cardPath(join(dir, "data"))}/*)` }]);
     symlinkSync(join(dir, "missing"), join(ws(), "dangling"), DIR_LINK);
-    const raw = join(ws(), "dangling", "x");
+    // Sent with `/` (as a Windows card spells it), so the text's own name is exactly the card's.
+    const raw = cardPath(join(ws(), "dangling", "x"));
     const card = await explain(read(raw));
     expect(card).toMatchObject({ decision: "ask", reason: "rule", rule: "data", command: `tool:Read(${raw})` });
-    // (Windows: the text keeps its `\`, which no rule holds; its `/` spelling is remembered instead.)
-    rememberCard(cardPath(card.command));
+    rememberCard(card.command);
     expect(await explain(read(raw))).toMatchObject({ decision: "ask", reason: "rule", rule: "data" });
   });
 });
@@ -597,18 +597,18 @@ describe("the never-lift guards of the bare and harness routes (N-2 of the 317f7
 
   test("a bare ask tool:Read: a path that does not normalise is never lifted by its text's remembered allow", async () => {
     bare();
-    const raw = dangling();
+    const raw = cardPath(dangling());
     const card = await explain(read(raw));
     expect(card).toMatchObject({ decision: "ask", reason: "rule", rule: "bare", command: `tool:Read(${raw})`, remember: false });
-    rememberCard(cardPath(card.command));
+    rememberCard(card.command);
     expect(await explain(read(raw))).toMatchObject({ decision: "ask", reason: "rule", rule: "bare", remember: false });
   });
 
   test("harness.ask: a path that does not normalise is never lifted by its text's remembered allow", async () => {
-    const raw = dangling();
+    const raw = cardPath(dangling());
     const card = await explain(cli("Read", { file_path: raw }));
     expect(card).toMatchObject({ ...HARNESS_ASK, command: `tool:Read(${raw})`, remember: false });
-    rememberCard(cardPath(card.command));
+    rememberCard(card.command);
     expect(await explain(cli("Read", { file_path: raw }))).toMatchObject({ ...HARNESS_ASK, remember: false });
   });
 });

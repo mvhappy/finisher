@@ -4,7 +4,7 @@
 // frames, correlates, fails pending requests at EOF and sends only the allow-listed methods.
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { FinError } from "@finisher/contracts";
@@ -499,11 +499,12 @@ describe("client", () => {
     const refused = new Set<string>(CLIENT_REQUEST_METHODS.filter((m) => !ALLOWED_METHODS.has(m)));
     const hits: string[] = [];
     const files = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((d) => d.isFile() && /\.ts$/.test(d.name));
-    expect(files.length).toBeGreaterThan(1);
-    for (const d of files) {
+    // Generated files are left out by their place under the adapter's folder, never by the
+    // checkout's own path (which may hold a `generated` folder), on either separator.
+    const own = files.filter((d) => !relative(dir, join(d.parentPath, d.name)).split(/[\\/]/).includes("generated"));
+    expect(own.length).toBeGreaterThan(1);
+    for (const d of own) {
       const path = join(d.parentPath, d.name);
-      // Compared with `/` whatever the host (Windows joins with `\`).
-      if (path.replaceAll("\\", "/").includes("/generated/")) continue;
       // comments may name a refused method (rpc.ts's header does); code may not
       const text = readFileSync(path, "utf8")
         .replace(/\/\*[\s\S]*?\*\//g, "")
