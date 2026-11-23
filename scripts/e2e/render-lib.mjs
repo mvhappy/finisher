@@ -336,8 +336,12 @@ export function qualityOutcome(row, job) {
   return { error: `${name} judged nothing: ${JSON.stringify(check ?? null)}` };
 }
 
-/** Step 5's own wait: 30 s before the scenario's deadline (`E2E_DEADLINE_MS`, 180 s by default), at most half of a short one. */
-export function qualityWaitMs(env = process.env) {
+/**
+ * Step 5's own wait, `elapsedMs` into its scenario: up to 30 s before the scenario's deadline
+ * (`E2E_DEADLINE_MS`, 180 s by default; `scripts/e2e.mjs`), so the step's message prints before
+ * the watchdog kills the run; 0 (one poll) once that is past.
+ */
+export function qualityWaitMs(env = process.env, elapsedMs = 0) {
   const deadline = Number(env.E2E_DEADLINE_MS ?? 180_000);
-  return Math.max(deadline - 30_000, deadline / 2);
+  return Math.max(0, deadline - 30_000 - elapsedMs);
 }

@@ -152,9 +152,10 @@ async function h264Export(sd, project, jobs, tmp) {
  * the check `finisherd` starts on its own. A software VideoToolbox session (`hw: false`, a VM)
  * needs no check. A failed check fails the step, and so does a check job that ends without a
  * verdict (a worker crash, an open, encode, hang or decode error) at once, with the job's error
- * (#286); the step's own wait ends before the scenario's deadline, so its message prints.
+ * (#286): the job `--requalify` names, a new one or the one already running. The step's own
+ * wait ends before the scenario's deadline (counted from `started`), so its message prints.
  */
-async function requalified(sd, tmp) {
+async function requalified(sd, tmp, started) {
   const vt = (caps) => (caps.encoders ?? []).find((e) => e.backend === "videotoolbox" && e.codec === "h264");
   const asked = fin(sd, tmp, ["media", "caps", "--requalify"]);
   const row = vt(asked);
@@ -169,7 +170,7 @@ async function requalified(sd, tmp) {
     return qualityOutcome(last, job === undefined ? undefined : fin(sd, tmp, ["job", "show", job]));
   };
   // Out of time: the last answer's VideoToolbox row says why (no result yet, or none kept).
-  const done = await waitFor("VideoToolbox's export quality check", outcome, qualityWaitMs(), () => `; the last answer's VideoToolbox row: ${JSON.stringify(last)}`, 2_000);
+  const done = await waitFor("VideoToolbox's export quality check", outcome, qualityWaitMs(process.env, Date.now() - started), () => `; the last answer's VideoToolbox row: ${JSON.stringify(last)}`, 2_000);
   need(done.error === undefined, done.error);
   const q = done.quality;
   need(q.pass, `VideoToolbox failed this machine's export quality check: ${JSON.stringify(q)}`);
@@ -312,7 +313,7 @@ export async function run() {
 
     const h264 = await timed(5, "fin render --template social-9x16-1080p: the H.264 export on macOS, supported on Windows (#234), else refused", async () => {
       const mode = platformTemplateMode(process.platform);
-      if (process.platform === "darwin") await requalified(sd, tmp);
+      if (process.platform === "darwin") await requalified(sd, tmp, started);
       const r = fr(["render", "--template", "social-9x16-1080p", "--check"]);
       if (mode === "export" || (mode === "either" && r.status === 0)) {
         need(r.status === 0, `FIN_REQUIRE_PLATFORM_CODECS=1: the H.264 export (Batch G) is refused here: ${r.text}`);

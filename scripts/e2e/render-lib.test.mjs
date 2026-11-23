@@ -224,8 +224,8 @@ test("qualityOutcome: a verdict on the row ends the wait; a check job that ended
   const judged = { state: "succeeded", result: { checks: [{ ...vt, pass: false, failure: "psnr" }] } };
   assert.equal(qualityOutcome(vt, judged), undefined);
   // Ended with nothing judged (an open, encode, hang or decode error): its error at once.
-  const nothing = { state: "succeeded", result: { checks: [{ ...vt, pass: false, failure: "encode", error: "ENCODE_FAILED" }] } };
-  assert.match(qualityOutcome(vt, nothing).error, /judged nothing.*"failure":"encode".*ENCODE_FAILED/);
+  const nothing = { state: "succeeded", result: { checks: [{ ...vt, pass: false, failure: "encode", code: "ENCODER_HUNG" }] } };
+  assert.match(qualityOutcome(vt, nothing).error, /judged nothing.*"failure":"encode".*"code":"ENCODER_HUNG"/);
   const none = { state: "succeeded", result: { checks: [] } };
   assert.match(qualityOutcome(vt, none).error, /judged nothing/);
   for (const state of ["failed", "cancelled", "interrupted"]) {
@@ -234,8 +234,10 @@ test("qualityOutcome: a verdict on the row ends the wait; a check job that ended
   }
 });
 
-test("qualityWaitMs: the step's own wait ends before the scenario's deadline (#286)", () => {
-  assert.equal(qualityWaitMs({}), 150_000);
-  assert.equal(qualityWaitMs({ E2E_DEADLINE_MS: "600000" }), 570_000);
-  assert.equal(qualityWaitMs({ E2E_DEADLINE_MS: "20000" }), 10_000);
+test("qualityWaitMs: the step's own wait ends 30 s before the scenario's deadline, counted from its start (#286)", () => {
+  assert.equal(qualityWaitMs({}, 0), 150_000);
+  assert.equal(qualityWaitMs({}, 40_000), 110_000);
+  assert.equal(qualityWaitMs({ E2E_DEADLINE_MS: "600000" }, 100_000), 470_000);
+  // Past the reserve already: one poll, never a wait past the deadline.
+  assert.equal(qualityWaitMs({}, 170_000), 0);
 });
