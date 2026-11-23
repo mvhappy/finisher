@@ -138,11 +138,12 @@ fn parsed(line: &str) -> (String, Vec<String>) {
 
 #[test]
 fn registry_names_are_in_core_tables() {
+    // The journal names a command by its id (arch D54), which outlives a rename.
     for c in crate::registry::commands() {
         assert!(
-            CLI_COMMANDS.get(c.name).is_some(),
+            CLI_COMMANDS.get(c.id()).is_some(),
             "{} is not in CLI_COMMANDS",
-            c.name
+            c.id()
         );
     }
     fn walk(c: &Command, out: &mut BTreeSet<String>) {

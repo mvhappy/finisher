@@ -1,0 +1,964 @@
+{
+  "outputs": {
+    "budget": {
+      "$defs": {
+        "Budget": {
+          "description": "Each budget kind: `left` is `limit − used − reserved`, never below 0. No render minutes\n(OD10).",
+          "properties": {
+            "modelCalls": {
+              "$ref": "#/$defs/BudgetLine",
+              "description": "The current run's model calls against the per-run cap."
+            },
+            "moneyMicros": {
+              "$ref": "#/$defs/BudgetLine"
+            },
+            "tokens": {
+              "$ref": "#/$defs/BudgetLine"
+            },
+            "toolCalls": {
+              "$ref": "#/$defs/BudgetLine"
+            },
+            "wallMs": {
+              "$ref": "#/$defs/BudgetLine"
+            }
+          },
+          "required": [
+            "tokens",
+            "moneyMicros",
+            "wallMs",
+            "modelCalls",
+            "toolCalls"
+          ],
+          "type": "object"
+        },
+        "BudgetLine": {
+          "properties": {
+            "left": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "limit": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reserved": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "used": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "limit",
+            "used",
+            "reserved",
+            "left"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin budget`'s answer: the budget part (none for a person).",
+      "properties": {
+        "budget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Budget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        }
+      },
+      "title": "budget",
+      "type": "object"
+    },
+    "context": {
+      "$defs": {
+        "Approvals": {
+          "description": "The session's own open cards: how many, and the newest.",
+          "properties": {
+            "newest": {
+              "items": {
+                "$ref": "#/$defs/Card"
+              },
+              "type": "array"
+            },
+            "open": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "open",
+            "newest"
+          ],
+          "type": "object"
+        },
+        "BranchHead": {
+          "properties": {
+            "head": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "description": "Its reference as people name it.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "head"
+          ],
+          "type": "object"
+        },
+        "Budget": {
+          "description": "Each budget kind: `left` is `limit − used − reserved`, never below 0. No render minutes\n(OD10).",
+          "properties": {
+            "modelCalls": {
+              "$ref": "#/$defs/BudgetLine",
+              "description": "The current run's model calls against the per-run cap."
+            },
+            "moneyMicros": {
+              "$ref": "#/$defs/BudgetLine"
+            },
+            "tokens": {
+              "$ref": "#/$defs/BudgetLine"
+            },
+            "toolCalls": {
+              "$ref": "#/$defs/BudgetLine"
+            },
+            "wallMs": {
+              "$ref": "#/$defs/BudgetLine"
+            }
+          },
+          "required": [
+            "tokens",
+            "moneyMicros",
+            "wallMs",
+            "modelCalls",
+            "toolCalls"
+          ],
+          "type": "object"
+        },
+        "BudgetLine": {
+          "properties": {
+            "left": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "limit": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reserved": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "used": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "limit",
+            "used",
+            "reserved",
+            "left"
+          ],
+          "type": "object"
+        },
+        "Card": {
+          "properties": {
+            "command": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind"
+          ],
+          "type": "object"
+        },
+        "Child": {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "role": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "role",
+            "status"
+          ],
+          "type": "object"
+        },
+        "Children": {
+          "description": "The session's own children: how many, and the newest.",
+          "properties": {
+            "count": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "newest": {
+              "items": {
+                "$ref": "#/$defs/Child"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "count",
+            "newest"
+          ],
+          "type": "object"
+        },
+        "Note": {
+          "properties": {
+            "at": {
+              "description": "Unix ms.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "node": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "node",
+            "at",
+            "text"
+          ],
+          "type": "object"
+        },
+        "Notes": {
+          "description": "The session's notes: how many, and the newest (text at most 200 characters).",
+          "properties": {
+            "count": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "newest": {
+              "items": {
+                "$ref": "#/$defs/Note"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "count",
+            "newest"
+          ],
+          "type": "object"
+        },
+        "ProjectRef": {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "type": "object"
+        },
+        "SessionView": {
+          "properties": {
+            "harness": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "mode": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "parent": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "role": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "mode",
+            "role",
+            "harness",
+            "model"
+          ],
+          "type": "object"
+        },
+        "Truncated": {
+          "description": "How many entries [`fit`] left out of each list.",
+          "properties": {
+            "approvals": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "children": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "notes": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "tries": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin context`'s answer (arch D54 output, #325): the server's `agent.context` view\n(`AgentContextSuccess` in `@finisher/contracts`), with a person's branch and tries from\n`fin-config.json`, and `truncated` when [`fit`] left entries out. A session gets every part;\na person the project, the branch and the tries.",
+      "properties": {
+        "approvals": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Approvals"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "branch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BranchHead"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The branch the caller's commands act on by default."
+        },
+        "budget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Budget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "children": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Children"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Notes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "project": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProjectRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tries": {
+          "default": null,
+          "description": "The recorded tries' branch references, newest first.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "truncated": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Truncated"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "context",
+      "type": "object"
+    },
+    "plugin:<id>/<command>": {
+      "description": "the plugin's own result, under the plugin's contract",
+      "title": "plugin:<id>/<command>",
+      "x-dynamic": true
+    },
+    "status": {
+      "$defs": {
+        "BranchRef": {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "type": "object"
+        },
+        "FontsSummary": {
+          "description": "The pinned fonts' state: `missing`, `fetching` and `failed` with a server.",
+          "properties": {
+            "failed": {
+              "default": null,
+              "items": true,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "failedNext": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "failedTotal": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "fetching": {
+              "default": null,
+              "items": true,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "fetchingNext": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "fetchingTotal": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "missing": {
+              "default": null,
+              "items": true,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "missingNext": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "missingTotal": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "unmeasured": {
+              "description": "Caption items laid out without measured glyphs, and why.",
+              "items": {
+                "$ref": "#/$defs/Unmeasured"
+              },
+              "type": "array"
+            },
+            "unmeasuredTotal": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "unmeasured"
+          ],
+          "type": "object"
+        },
+        "ProjectRef": {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "type": "object"
+        },
+        "Rational": {
+          "description": "Exact rational seconds in canonical form: \"n/d\" in lowest terms with d > 1, or \"n\" when d is 1; no leading zeros, no \"+\", no \"-0\". The pattern checks the shape; lowest terms is checked by the parser.",
+          "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
+          "type": "string"
+        },
+        "StatusWarning": {
+          "description": "One of the server's status warnings.",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "details": {
+              "default": null
+            },
+            "fix": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "TimelineSummary": {
+          "properties": {
+            "end": {
+              "$ref": "#/$defs/Rational"
+            },
+            "id": {
+              "type": "string"
+            },
+            "markers": {
+              "description": "How many markers.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "rate": {
+              "$ref": "#/$defs/Rational"
+            },
+            "resolution": {
+              "description": "`<width>x<height>`.",
+              "type": "string"
+            },
+            "tracks": {
+              "items": {
+                "$ref": "#/$defs/TrackSummary"
+              },
+              "type": "array"
+            },
+            "tracksNext": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tracksTotal": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "rate",
+            "resolution",
+            "end",
+            "markers",
+            "tracks"
+          ],
+          "type": "object"
+        },
+        "TrackKind": {
+          "enum": [
+            "video",
+            "audio",
+            "caption"
+          ],
+          "type": "string"
+        },
+        "TrackSummary": {
+          "properties": {
+            "end": {
+              "$ref": "#/$defs/Rational"
+            },
+            "id": {
+              "type": "string"
+            },
+            "items": {
+              "description": "How many items.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "$ref": "#/$defs/TrackKind"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "kind",
+            "items",
+            "end"
+          ],
+          "type": "object"
+        },
+        "Unmeasured": {
+          "properties": {
+            "item": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "item",
+            "reason"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin status`'s answer (arch D54 output, #325). With a server: the lease, read-only state,\nlast export, unmerged branches and warnings too; offline (`FIN_OFFLINE_SNAPSHOT`, a dry\nrun): `server: false` and only the snapshot's parts. A list cut to\n[`inspect::SUMMARY_CAP`] says `<key>Total` and, where a command lists the rest, `<key>Next`.\n`lease`, `readOnly` and the font entries are the server's `project.status` parts as it\nsends them (`ProjectStatusView` in `@finisher/contracts`).",
+      "properties": {
+        "assets": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "assetsNext": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "assetsTotal": {
+          "default": null,
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "branch": {
+          "description": "The branch's reference as people name it.",
+          "type": "string"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "fonts": {
+          "$ref": "#/$defs/FontsSummary"
+        },
+        "head": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "lastExport": {
+          "default": null,
+          "description": "Unix ms of the last export, when one ran.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "lease": {
+          "default": null
+        },
+        "project": {
+          "$ref": "#/$defs/ProjectRef"
+        },
+        "readOnly": {
+          "default": null
+        },
+        "rev": {
+          "description": "The snapshot read.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "server": {
+          "default": null,
+          "description": "`false` offline; absent with a server.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "timelines": {
+          "items": {
+            "$ref": "#/$defs/TimelineSummary"
+          },
+          "type": "array"
+        },
+        "timelinesTotal": {
+          "default": null,
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "unmergedBranches": {
+          "default": null,
+          "items": {
+            "$ref": "#/$defs/BranchRef"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "unmergedBranchesNext": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unmergedBranchesTotal": {
+          "default": null,
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "warnings": {
+          "default": null,
+          "items": {
+            "$ref": "#/$defs/StatusWarning"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "warningsTotal": {
+          "default": null,
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "branch",
+        "head",
+        "rev",
+        "timelines",
+        "assets",
+        "fonts"
+      ],
+      "title": "status",
+      "type": "object"
+    }
+  },
+  "version": 1
+}

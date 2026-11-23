@@ -25,6 +25,7 @@ use super::Write;
 use super::builder::with_detail;
 use crate::output::{internal, usage};
 use crate::registry;
+use crate::registry_alias::{self, Resolved};
 
 /// The outer call's flags (`--project`, `--branch`, `--idem-key`, `--dry-run`): they belong to
 /// the whole transaction, so a line refuses them.
@@ -122,11 +123,24 @@ fn not_composable(line: usize, cmd: &str) -> CoreError {
     )
 }
 
-/// A parsed line: its write and the timeline it names (`timeline`, as `fin --timeline <tl>`).
+/// A parsed line: its write, the timeline it names (`timeline`, as `fin --timeline <tl>`), the
+/// current name of its command and, when the line named it by a live alias, the notice (D54).
 #[derive(Debug, Clone)]
 pub struct Line {
     pub step: Write,
     pub timeline: Option<String>,
+    pub cmd: &'static str,
+    pub deprecated: Option<Value>,
+}
+
+/// A planned line's result: `{<key>: n, cmd, resolved}`, `cmd` the current name, with the
+/// line's `deprecated` notice when it named an alias.
+pub fn result(key: &str, n: usize, line: &Line, resolved: Value) -> Value {
+    let mut v = json!({ key: n, "cmd": line.cmd, "resolved": resolved });
+    if let Some(d) = &line.deprecated {
+        v["deprecated"] = d.clone();
+    }
+    v
 }
 
 /// Plans a parsed line into `b` (`n`: its number, for placeholders): with the line's timeline
@@ -149,13 +163,25 @@ pub fn parse(
     args: &Value,
     project: Option<&Path>,
 ) -> Result<Line, CoreError> {
-    let Some(entry) = registry::find(cmd) else {
-        return Err(usage(
-            format!("line {line}: no command {cmd:?}"),
-            json!({ "line": line, "cmd": cmd, "alternatives": composable() }),
-            "name a command of `fin schema batch`, e.g. clip.insert",
-        ));
+    let (entry, deprecated) = match registry_alias::resolve(cmd) {
+        Resolved::Current(c) => (c, None),
+        Resolved::Alias(c, a) => (c, Some(registry_alias::notice(c, a))),
+        Resolved::Retired(c, a) => {
+            return Err(with_detail(
+                registry_alias::retired(c, a),
+                "line",
+                json!(line),
+            ));
+        }
+        Resolved::Unknown => {
+            return Err(usage(
+                format!("line {line}: no command {cmd:?}"),
+                json!({ "line": line, "cmd": cmd, "alternatives": composable() }),
+                "name a command of `fin schema batch`, e.g. clip.insert",
+            ));
+        }
     };
+    let cmd = entry.name;
     if !entry.composable {
         return Err(not_composable(line, cmd));
     }
@@ -190,6 +216,8 @@ pub fn parse(
         Some(Ok(step)) => Ok(Line {
             step,
             timeline: cli.globals.timeline,
+            cmd,
+            deprecated,
         }),
         _ => Err(not_composable(line, cmd)),
     }
