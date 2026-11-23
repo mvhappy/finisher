@@ -38,7 +38,7 @@ import type { AgentRuntimeParts } from "../../src/agent/wiring.ts";
 import type { AgentListener } from "../../src/agent/listener.ts";
 import { toFinError } from "../../src/errors.ts";
 import { serve, StderrLogger } from "../../src/main.ts";
-import { open } from "./agent-open.ts";
+import { open, useRegistry } from "./agent-open.ts";
 import { connectProved, type NdjsonClient, type ServerInfo } from "./ndjson-client.ts";
 
 const { values } = parseArgs({ options: { "server-data": { type: "string" }, requests: { type: "string" }, "fake-scripts": { type: "string" } } });
@@ -186,7 +186,10 @@ await Effect.runPromise(
     serverData,
     onAgentCore: (c) => (core = c),
     ...(fakeScripts === undefined ? {} : { agents: { fakeScripts } }),
-    onAgentRuntime: (a) => (agents = a),
+    onAgentRuntime: (a) => {
+      agents = a;
+      if (core !== undefined) useRegistry(core, a);
+    },
     onAgentListener: (l) => (listener = l),
     onReady: (i) => (info = i as ServerInfo),
   }).pipe(Effect.provide(StderrLogger)),

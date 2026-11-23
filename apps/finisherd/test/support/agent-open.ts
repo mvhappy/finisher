@@ -1,17 +1,32 @@
 // Opening an agent session as the `local` starter (7A Task 7), with the root branch created
-// over RPC as the runtime does through the registry. No vitest here: the agent session host
+// through the project registry as the runtime does (`registryBranchOps`, the starter's actor).
+// Not over RPC: the branch's author is the session's, and the chain refuses a reserved author
+// from a person's principal (arch D44, #309). No vitest here: the agent session host
 // (`agent-session-host.ts`, which `fin`'s Rust tests run) uses it too.
 import type { Mode } from "@finisher/contracts";
 import type { BranchView } from "@finisher/core-types";
 import { Effect } from "effect";
 import type { AgentCore } from "../../src/agent/core.ts";
-import { openSession, type SessionBranchOps } from "../../src/agent/credentials.ts";
+import { type BranchRegistry, openSession, registryBranchOps, type SessionBranchOps } from "../../src/agent/credentials.ts";
+import type { RuntimeDeps } from "../../src/agent/runtime-deps.ts";
+import type { AgentRuntimeParts } from "../../src/agent/wiring.ts";
+import { actorFor } from "../../src/diagnostics.ts";
 import { toFinError } from "../../src/errors.ts";
 import { LOCAL } from "../../src/principal.ts";
 import type { NdjsonClient } from "./ndjson-client.ts";
 
-/** `SessionBranchOps` over RPC, as `c` (the starter). */
-export function rpcBranchOps(c: NdjsonClient): SessionBranchOps {
+const REGISTRIES = new WeakMap<AgentCore, BranchRegistry>();
+
+/** Makes `core`'s session roots go through the project registry its runtime was built over. */
+export function useRegistry(core: AgentCore, agents: AgentRuntimeParts): void {
+  REGISTRIES.set(core, (agents.runtime as unknown as { readonly deps: RuntimeDeps }).deps.registry);
+}
+
+/**
+ * `SessionBranchOps` over RPC, as `c` (the starter); a session's root branch through the
+ * registry `core`'s host registered ([`useRegistry`]), as `local`.
+ */
+export function rpcBranchOps(c: NdjsonClient, core?: AgentCore): SessionBranchOps {
   const call = <A>(tag: string, payload: unknown) =>
     Effect.flatMap(Effect.promise(() => c.call(tag, payload)), (e) => (e.ok ? Effect.succeed(e.value as A) : Effect.fail(toFinError(Object.assign(new Error(e.error.message), { ...e.error, finNode: true })))));
   const branches = (projectId: string) => Effect.map(call<{ branches: BranchView[] }>("branch.list", { projectId, all: true }), (r) => r.branches);
@@ -22,7 +37,11 @@ export function rpcBranchOps(c: NdjsonClient): SessionBranchOps {
         const b = bs.find((x) => x.id === ref || x.name === ref || x.display === ref);
         return b === undefined ? Effect.fail(toFinError(Object.assign(new Error("no branch"), { code: "BRANCH_NOT_FOUND", finNode: true }))) : Effect.succeed(b.id);
       }),
-    createBranch: (projectId, req) => Effect.map(call<{ branch: BranchView }>("branch.create", { projectId, ...req }), (r) => r.branch),
+    createBranch: (projectId, req) => {
+      const registry = core === undefined ? undefined : REGISTRIES.get(core);
+      if (registry !== undefined) return registryBranchOps(registry, actorFor(LOCAL, {})).createBranch(projectId, req);
+      return Effect.map(call<{ branch: BranchView }>("branch.create", { projectId, ...req }), (r) => r.branch);
+    },
     archiveBranch: (projectId, req) => call("branch.set", { projectId, ...req, archived: true }),
   };
 }
@@ -44,7 +63,7 @@ export interface OpenOptions {
 export async function open(core: AgentCore, starter: NdjsonClient, projectId: string, o: OpenOptions = {}) {
   return Effect.runPromise(
     openSession(
-      { creds: core.credentials, store: core.store, ops: rpcBranchOps(starter), ids: core.ids },
+      { creds: core.credentials, store: core.store, ops: rpcBranchOps(starter, core), ids: core.ids },
       {
         projectId,
         ...(o.harness === "fake"

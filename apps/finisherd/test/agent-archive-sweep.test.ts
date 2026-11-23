@@ -134,7 +134,7 @@ describe("a joiner's failed open (#367)", () => {
     const core = server.core;
     const checked: string[] = [];
     const creds = credsWith(async () => undefined, (s) => void checked.push(s.id));
-    expect((await Effect.runPromise(Effect.flip(openSession({ creds, store: core.store, ops: rpcBranchOps(local), ids: core.ids }, madeReq(projectId), LOCAL)))).message).toBe("the mint was refused");
+    expect((await Effect.runPromise(Effect.flip(openSession({ creds, store: core.store, ops: rpcBranchOps(local, core), ids: core.ids }, madeReq(projectId), LOCAL)))).message).toBe("the mint was refused");
     const ended = core.store.list({}).sessions.find((s) => s.statusReason === "INTERNAL")!;
     expect(ended.status).toBe("ended");
     // Its branch stays, as on any end.
