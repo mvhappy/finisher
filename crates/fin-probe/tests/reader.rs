@@ -190,3 +190,100 @@ fn probe_reader_ends_at_the_captured_length() {
         Some(Rational::new(321 * 1152, 48_000).unwrap())
     );
 }
+
+/// `probe_reader` over `bytes` with `meta.size = size`, and over exactly `bytes[..size]`: the two
+/// must agree (a reader longer than its captured size is probed as the captured bytes, #469).
+fn assert_reads_as_cut(path: &Path, bytes: &[u8], size: usize) {
+    let meta = FileMeta {
+        size: size as u64,
+        mtime_ns: 0,
+    };
+    let want = probe_reader(Cursor::new(bytes[..size].to_vec()), meta, path);
+    let got = probe_reader(Cursor::new(bytes.to_vec()), meta, path);
+    assert_eq!(got.fingerprint, want.fingerprint, "{}", path.display());
+    match (&want.probe, &got.probe) {
+        (Ok(a), Ok(b)) => assert_eq!(a, b, "{}", path.display()),
+        (Err(a), Err(b)) => assert_eq!(
+            (&a.code, &a.details),
+            (&b.code, &b.details),
+            "{}",
+            path.display()
+        ),
+        (a, b) => panic!("{}: {a:?} (cut) vs {b:?} (longer)", path.display()),
+    }
+}
+
+/// A size of 0 is the empty file whatever the reader holds past it: the sniff never sees the
+/// bytes after the captured length.
+#[test]
+fn size_zero_probes_as_the_empty_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let empty = dir.path().join("empty.dat");
+    std::fs::write(&empty, b"").unwrap();
+    let want = probe(&empty).unwrap_err();
+    let png = dir.path().join("a.png");
+    write_png(&png, 64, 36);
+    let cube = dir.path().join("a.cube");
+    write_cube(&cube, 4);
+    for path in [&png, &cube] {
+        let bytes = std::fs::read(path).unwrap();
+        assert_reads_as_cut(path, &bytes, 0);
+        let meta = FileMeta {
+            size: 0,
+            mtime_ns: 0,
+        };
+        let got = probe_reader(Cursor::new(bytes), meta, path)
+            .probe
+            .unwrap_err();
+        assert_eq!(got.code, want.code, "{}", path.display());
+        assert_eq!(
+            got.details["reason"],
+            want.details["reason"],
+            "{}",
+            path.display()
+        );
+    }
+}
+
+/// Text is judged from its first `size` bytes only: white space whose SVG follows past the
+/// captured length is not an SVG, and a `.cube` followed by junk past it is still a `.cube`.
+#[test]
+fn text_is_read_to_the_captured_length() {
+    let dir = tempfile::tempdir().unwrap();
+    let svg = dir.path().join("a.svg");
+    write_svg(&svg, 100, 50);
+    let mut spaced = b"   \n".to_vec();
+    spaced.extend(std::fs::read(&svg).unwrap());
+    assert_reads_as_cut(&svg, &spaced, 4);
+    let cube = dir.path().join("a.cube");
+    write_cube(&cube, 4);
+    let mut junk = std::fs::read(&cube).unwrap();
+    let size = junk.len();
+    junk.extend(b"not a cube line\n");
+    assert_reads_as_cut(&cube, &junk, size);
+    let meta = FileMeta {
+        size: size as u64,
+        mtime_ns: 0,
+    };
+    let got = probe_reader(Cursor::new(junk), meta, &cube).probe.unwrap();
+    assert!(got.lut.is_some(), "{got:?}");
+}
+
+/// Every fixture kind cut by its captured size probes as the cut file would, whatever follows.
+#[test]
+fn every_kind_ends_at_the_captured_length() {
+    let dir = tempfile::tempdir().unwrap();
+    let all = fixtures(dir.path());
+    let mut cut = 0;
+    for path in all {
+        let bytes = std::fs::read(&path).unwrap();
+        if bytes.len() < 24 {
+            continue;
+        }
+        for size in [12, 16, bytes.len() / 2, bytes.len() - 1] {
+            assert_reads_as_cut(&path, &bytes, size);
+        }
+        cut += 1;
+    }
+    assert!(cut >= 14, "{cut}");
+}
