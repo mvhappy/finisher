@@ -1,8 +1,8 @@
-//! File probe and fast file fingerprint used to register assets. The kind comes from the
-//! file's first bytes, never its name: MP4/MOV/M4A, WebM/MKV, WAV and the audio containers
-//! AIFF/AIFC, CAF, FLAC, Ogg and MP3 (`media`; `audio.rs`, symphonia's readers), PNG/JPEG/WebP
-//! (`image`), SVG (`svg`), dotLottie (`lottieTemplate`), TTF/OTF/TTC (`font`) and `.cube`
-//! (`lut`).
+//! File probe and fast file fingerprint (`fingerprint.rs`) used to register assets. The kind
+//! comes from the file's first bytes, never its name: MP4/MOV/M4A, WebM/MKV, WAV and the audio
+//! containers AIFF/AIFC, CAF, FLAC, Ogg and MP3 (`media`; `audio.rs`, symphonia's readers),
+//! PNG/JPEG/WebP (`image`), SVG (`svg`), dotLottie (`lottieTemplate`), TTF/OTF/TTC (`font`) and
+//! `.cube` (`lut`).
 //!
 //! Every entry reads through one handle: [`probe_reader`] over any `Read + Seek + Send + Sync` (the
 //! fingerprint first, so a file that fails to probe keeps it), [`probe_with`] over a file the
@@ -10,13 +10,14 @@
 //! `fin_library::open_for_read`** (plan 5D Decision 20): its callers use [`probe_with`] or
 //! [`probe_reader`], never [`probe`] or [`fingerprint`].
 
-use std::fs::{File, Metadata};
+use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 
 mod audio;
 pub mod create;
+mod fingerprint;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
 mod font;
@@ -38,6 +39,10 @@ use fin_core::{
     Rational, VideoInfo,
 };
 use fin_media::MediaInfo;
+pub use fingerprint::{
+    FileMeta, content_hash_reader, fingerprint, fingerprint_matches, fingerprint_reader,
+    fp1_reader, fp2_reader,
+};
 pub use gate::{
     HeldPermit, PERMIT_WAIT, PROBE_PERMITS, container_parses_peak, hold_permit_for_test,
     set_permit_wait_for_test,
@@ -60,10 +65,6 @@ pub use table::video_table;
 /// HE-AAC (MP4, CAF) reports the decoder's rate and channels; an AAC CAF whose `pakt` does not
 /// fit its packets, or two, cut or early `pakt`s, is `MEDIA_CORRUPT`.
 pub const PROBE_VERSION: u32 = 9;
-
-const SAMPLE: u64 = 64 * 1024;
-/// Files smaller than this are hashed whole instead of as head/middle/tail samples.
-const WHOLE_FILE_LIMIT: u64 = 3 * SAMPLE;
 
 /// What the server needs to register an asset: its kind and that kind's fields (the
 /// `asset.add` fields, plan 4C Task 7). Its serde form is what `asset.probe` answers
@@ -267,24 +268,6 @@ fn probe_text<R: Read + Seek>(
         lut::probe(text, path)
     } else {
         Err(unsupported(path, "unknown file type"))
-    }
-}
-
-/// What a reader's identity is: its length and modification time, the two the fingerprint
-/// folds in. For a file, [`FileMeta::of`] its metadata.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FileMeta {
-    pub size: u64,
-    /// Nanoseconds since the Unix epoch (negative before it); 0 when unavailable.
-    pub mtime_ns: i64,
-}
-
-impl FileMeta {
-    pub fn of(meta: &Metadata) -> FileMeta {
-        FileMeta {
-            size: meta.len(),
-            mtime_ns: mtime_ns(meta),
-        }
     }
 }
 
@@ -549,52 +532,4 @@ fn parse<R: Read + Seek>(file: &mut R, path: &Path) -> Result<Probe, CoreError> 
         media: Some(info),
         ..Probe::of(AssetKind::Media)
     })
-}
-
-/// `"fp1:" + hex(blake3(size || mtime_ns || head || middle || tail))`, byte layout:
-/// - `size`: file length, `u64` little-endian (8 bytes);
-/// - `mtime_ns`: modification time as nanoseconds since the Unix epoch, `i64` little-endian
-///   (8 bytes), saturating to `i64::MIN/MAX`, 0 if unavailable;
-/// - `head`: bytes `[0, 64 KiB)`; `middle`: 64 KiB starting at `size/2 - 32 KiB`; `tail`: the
-///   last 64 KiB.
-///
-/// Files under 192 KiB are hashed whole (once) in place of head/middle/tail. Opened as by
-/// [`probe`]: without blocking, and only a regular file (else `InvalidInput`).
-pub fn fingerprint(path: &Path) -> io::Result<String> {
-    let (mut file, meta) = open::open(path)?;
-    fingerprint_reader(&mut file, FileMeta::of(&meta))
-}
-
-fn mtime_ns(meta: &Metadata) -> i64 {
-    let ns = |d: std::time::Duration| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX);
-    match meta
-        .modified()
-        .map(|t| t.duration_since(std::time::UNIX_EPOCH))
-    {
-        Ok(Ok(d)) => ns(d),
-        Ok(Err(e)) => ns(e.duration()).saturating_neg(),
-        Err(_) => 0,
-    }
-}
-
-/// [`fingerprint`] of a reader of `meta.size` bytes: the same layout, read through `r`.
-pub fn fingerprint_reader<R: Read + Seek>(mut r: R, meta: FileMeta) -> io::Result<String> {
-    let size = meta.size;
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(&size.to_le_bytes());
-    hasher.update(&meta.mtime_ns.to_le_bytes());
-    r.seek(SeekFrom::Start(0))?;
-    if size < WHOLE_FILE_LIMIT {
-        let mut all = Vec::with_capacity(size as usize);
-        (&mut r).take(size).read_to_end(&mut all)?;
-        hasher.update(&all);
-    } else {
-        let mut buf = vec![0u8; SAMPLE as usize];
-        for offset in [0, size / 2 - SAMPLE / 2, size - SAMPLE] {
-            r.seek(SeekFrom::Start(offset))?;
-            r.read_exact(&mut buf)?;
-            hasher.update(&buf);
-        }
-    }
-    Ok(format!("fp1:{}", hasher.finalize().to_hex()))
 }

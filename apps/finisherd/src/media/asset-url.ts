@@ -12,9 +12,10 @@
 // is `stat`ed, links followed as fin-probe follows them, and anything but a regular file is
 // refused without being opened (opening a serial device or a FIFO has effects of its own). It is
 // then opened once, without blocking, and the handle's own stat (the authoritative one) must say
-// a regular, non-empty file. Its fingerprint is taken in place as fin-probe takes it (`fp1:` +
-// BLAKE3 of the size, the mtime and the bytes, sampled past 192 KiB) and must be the model's
-// before a byte is copied, so a path that is not the model's file costs one sampled read and
+// a regular, non-empty file. Its fingerprint is checked in place as fin-probe checks it
+// (`fingerprintMatches`, by the stored value's tag: `fp1:` or `fp2:` BLAKE3 of the size, for
+// `fp1` the mtime, and the bytes, sampled past 192 KiB; `blake3:` the whole file, only up to the
+// cap, so one over it answers `ASSET_CHANGED`) and must match the model's before a byte is copied, so a path that is not the model's file costs one sampled read and
 // answers as fast whatever it names. The model's own file past the cap is `ASSET_TOO_LARGE
 // {asset, max}`. Else its bytes are copied through that handle into a private `.tmp` file under
 // `<server-data>/media/asset-urls/`, the handle's size, mtime, ctime, inode and device must be
@@ -147,15 +148,21 @@ const refusing = <A>(p: Promise<A>, what = ""): Promise<A> =>
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** The tags of fin-probe's sampled fingerprints. */
+export type SampledTag = "fp1" | "fp2";
+/** A stored fingerprint: a known tag and 64 lower-case hex digits. */
+const STORED = /^(fp1|fp2|blake3):[0-9a-f]{64}$/;
+
 /**
- * fin-probe's `fingerprint_reader` (`crates/fin-probe/src/lib.rs`) of `size` bytes read through
- * `fh`, with `mtimeNs`: `fp1:` + BLAKE3 of the size and mtime (little-endian `u64` and `i64`),
- * then the whole file under 192 KiB, else 64 KiB at its start, its middle and its end.
+ * fin-probe's sampled fingerprint (`crates/fin-probe/src/fingerprint.rs`) of `size` bytes read
+ * through `fh`: `<tag>:` + BLAKE3 of the size (little-endian `u64`), for `fp1` then the mtime
+ * (little-endian `i64`; `fp2` has none), then the whole file under 192 KiB, else 64 KiB at its
+ * start, its middle and its end. A file shorter than `size` is refused (`shrank`).
  */
-export async function fastFingerprintOf(fh: FileHandle, size: bigint, mtimeNs: bigint): Promise<string> {
-  const head = Buffer.alloc(16);
+export async function sampledFingerprintOf(fh: FileHandle, size: bigint, mtimeNs: bigint, tag: SampledTag): Promise<string> {
+  const head = Buffer.alloc(tag === "fp1" ? 16 : 8);
   head.writeBigUInt64LE(size, 0);
-  head.writeBigInt64LE(mtimeNs, 8);
+  if (tag === "fp1") head.writeBigInt64LE(mtimeNs, 8);
   const n = Number(size);
   const spans: Array<[number, number]> = n < WHOLE_FILE_LIMIT ? [[0, n]] : [0, Math.floor(n / 2) - SAMPLE / 2, n - SAMPLE].map((at) => [at, SAMPLE]);
   const parts: Buffer[] = [head];
@@ -165,7 +172,33 @@ export async function fastFingerprintOf(fh: FileHandle, size: bigint, mtimeNs: b
     if (bytesRead !== len) throw new Refused("shrank");
     parts.push(b);
   }
-  return `fp1:${blake3Hex(Buffer.concat(parts))}`;
+  return `${tag}:${blake3Hex(Buffer.concat(parts))}`;
+}
+
+/** `blake3:` + the BLAKE3 of the `size` bytes `fh` holds (read whole: callers bound `size`). */
+export async function contentHashOf(fh: FileHandle, size: bigint): Promise<string> {
+  const all = Buffer.alloc(Number(size));
+  for (let at = 0; at < all.length; ) {
+    const { bytesRead } = await fh.read(all, at, all.length - at, at);
+    if (bytesRead === 0) throw new Refused("shrank");
+    at += bytesRead;
+  }
+  return `blake3:${blake3Hex(all)}`;
+}
+
+/**
+ * fin-probe's `fingerprint_matches`: whether the `size` bytes `fh` holds are the content
+ * `expected` names, checked with the algorithm its tag names (`fp2`, `fp1` with `mtimeNs`, or
+ * the whole file's BLAKE3 for `blake3:`). Another tag or a malformed value never matches and
+ * reads nothing. The whole file is read into memory, so a `blake3:` value over `maxWholeBytes`
+ * (default `MAX_ASSET_URL_BYTES`) is not read and does not match.
+ */
+export async function fingerprintMatches(expected: string, fh: FileHandle, size: bigint, mtimeNs: bigint, opts: { readonly maxWholeBytes?: number } = {}): Promise<boolean> {
+  const m = STORED.exec(expected);
+  if (m === null) return false;
+  const tag = m[1]!;
+  if (tag === "blake3") return size <= BigInt(opts.maxWholeBytes ?? MAX_ASSET_URL_BYTES) && (await contentHashOf(fh, size)) === expected;
+  return (await sampledFingerprintOf(fh, size, mtimeNs, tag as SampledTag)) === expected;
 }
 
 type Ident = { size: bigint; mtimeNs: bigint; ctimeNs: bigint; ino: bigint; dev: bigint };
@@ -294,10 +327,10 @@ export function makeAssetUrls(deps: AssetUrlsDeps): AssetUrls {
         const ms = waited();
         return failed((a) => timedOut(a, ms));
       }
-      // An empty file's fingerprint is its size and mtime alone: nothing a crafted path could not know.
+      // An empty file's fingerprint is its size (and mtime) alone: nothing a crafted path could not know.
       if (before.size === 0n) throw new Refused("empty");
       // The model's file, or not a byte copied (nor the time a copy takes spent).
-      if ((await step(refusing(fastFingerprintOf(src, before.size, before.mtimeNs)))) !== fingerprint) throw new Refused("fingerprint");
+      if (!(await step(refusing(fingerprintMatches(fingerprint, src, before.size, before.mtimeNs, { maxWholeBytes: max }))))) throw new Refused("fingerprint");
       checked = true;
       if (before.size > BigInt(max)) return failed((a) => tooLarge(a, max));
       const out = await openStage(tmp);
@@ -321,7 +354,7 @@ export function makeAssetUrls(deps: AssetUrlsDeps): AssetUrls {
         if (at !== size) throw new Refused("shrank");
         if (!sameFile(before, await step(refusing(src.stat({ bigint: true }))))) throw new Refused("changedWhileCopied");
         // The fingerprint of exactly the bytes that will be served.
-        if ((await step(fastFingerprintOf(out, before.size, before.mtimeNs))) !== fingerprint) throw new Refused("fingerprint");
+        if (!(await step(fingerprintMatches(fingerprint, out, before.size, before.mtimeNs, { maxWholeBytes: max })))) throw new Refused("fingerprint");
       } finally {
         await out.close();
       }
