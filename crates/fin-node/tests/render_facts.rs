@@ -580,7 +580,9 @@ fn stored(e: &Env) -> (Store, String) {
 }
 
 /// Every file below `root` with its bytes, except SQLite's shared-memory index (a reader
-/// updates its read marks: not data).
+/// updates its read marks: not data). A file an open connection holds under a byte-range lock
+/// (SQLite's database on Windows: `ERROR_LOCK_VIOLATION`, 33) stands as its length and mtime,
+/// which a write still changes (#516).
 fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut out = BTreeMap::new();
     let mut stack = vec![root.to_path_buf()];
@@ -590,7 +592,14 @@ fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
             if p.is_dir() {
                 stack.push(p);
             } else if !p.to_string_lossy().ends_with("-shm") {
-                out.insert(p.clone(), fs::read(&p).unwrap());
+                let bytes = match fs::read(&p) {
+                    Err(e) if cfg!(windows) && e.raw_os_error() == Some(33) => {
+                        let m = fs::metadata(&p).unwrap();
+                        format!("locked {} {:?}", m.len(), m.modified().unwrap()).into_bytes()
+                    }
+                    r => r.unwrap(),
+                };
+                out.insert(p.clone(), bytes);
             }
         }
     }
