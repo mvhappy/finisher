@@ -45,6 +45,12 @@ impl Command {
         self.id.unwrap_or(self.name)
     }
 
+    /// The command's tool name for a model API or an MCP client (arch D54, agent spec §4.3):
+    /// its id with `.` → `_`, so a rename never changes it (`registry_names_tests.rs`).
+    pub fn tool_name(&self) -> String {
+        self.id().replace('.', "_")
+    }
+
     /// `fin clip insert --track <t> ...`
     pub fn usage(&self) -> String {
         let words = self.name.replace('.', " ");
@@ -206,3 +212,7 @@ pub fn find(name: &str) -> Option<&'static Command> {
 pub fn names() -> Vec<&'static str> {
     commands().map(|c| c.name).collect()
 }
+
+#[cfg(test)]
+#[path = "registry_names_tests.rs"]
+mod names_tests;
