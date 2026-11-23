@@ -240,7 +240,11 @@ export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyA
     const handler = Object.hasOwn(hooks, run.handler) ? hooks[run.handler] : undefined;
     if (handler === undefined) throw protocolError(`this plugin has no hook handler ${JSON.stringify(run.handler)}`, { reason: "unknownHook", handler: run.handler });
     const host = new Host(ctx, undefined, j.abort.signal, (m, p) => call(j, m, p), new JobFiles(roots, ctx.handles, start.files));
-    return void finish(j, { value: toHookOut(await handler(req, host)) });
+    // The project by id only, whatever the host sent: an older host's `project.dir` never
+    // reaches a handler (#439).
+    const project = (req as { project?: { id?: unknown } }).project;
+    const own: HookRequest = { ...req, ...(project === undefined || project === null ? {} : { project: { id: String(project.id) } }) };
+    return void finish(j, { value: toHookOut(await handler(own, host)) });
   }
 
   function onStart(start: PluginStart): void {

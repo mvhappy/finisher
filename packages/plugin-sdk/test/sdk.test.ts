@@ -572,6 +572,12 @@ describe("hook handlers (7F Task 9)", () => {
     expect(Object.keys(def.hooks ?? {})).toEqual(["typed"]);
   });
 
+  test("an_old_hosts_dir_never_reaches_the_handler: the project is projected to its id at run time (#439)", async () => {
+    const h = host(hooked, "--warm");
+    const legacy = { ...request("PreCommand", {}), project: { id: "p1", dir: "/synthetic/project" } };
+    expect(await h.run(hookJob("project", legacy))).toMatchObject({ t: "result", value: { reply: "context", text: '{"id":"p1"}' } });
+  });
+
   test("modify_reply_cannot_be_returned", async () => {
     // The types: a hook answers allow, block or context, never modify (spec §9.1).
     const def: PluginDefinition = {

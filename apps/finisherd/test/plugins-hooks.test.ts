@@ -437,7 +437,7 @@ describe("timeouts and rights", () => {
     const log = join(tmp, "cmd.log");
     const folder = join(tmp, "P");
     const b = await boot(
-      { hooks: [{ event: "PreCommand", handler: "look" }], grants: [observe("PreCommand")], handlers: { look: { lineHolds: ['"dir":', folder] } } },
+      { hooks: [{ event: "PreCommand", handler: "look" }], grants: [observe("PreCommand")], handlers: { look: { lineHolds: ['"dir":', JSON.stringify(folder).slice(1, -1)] } } },
       [userHook("cmd", "PreCommand", ["--append", log])],
     );
     const { session, a } = await started(b);
@@ -450,7 +450,7 @@ describe("timeouts and rights", () => {
     const [job] = await hookJobs(b);
     expect((job!.params as { request: PluginHookRequest }).request.project).toEqual({ id: b.projectId });
     expect(JSON.stringify(job!.params)).not.toContain('"dir":');
-    expect(JSON.stringify(job!.params)).not.toContain(folder);
+    expect(JSON.stringify(job!.params)).not.toContain(JSON.stringify(folder).slice(1, -1));
     // Nor the `start` line the plugin read on its stdin.
     const steered = await until(() => nodes(session.id).find((x) => x.kind === "userMessage" && payloadOf(x).trigger === "hook"), "the steer");
     expect(String(payloadOf(steered).text)).toContain("[false,false]");
