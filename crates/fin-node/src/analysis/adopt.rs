@@ -56,7 +56,11 @@ impl Cache {
             }
         }
         for id in self.index.refs()? {
-            let present = ArtifactRef::parse(&id).is_ok_and(|r| self.present(&r));
+            // A row whose files cannot be read is not gone: the open fails, nothing changed (#510).
+            let present = match ArtifactRef::parse(&id) {
+                Ok(r) => self.present(&r)?,
+                Err(_) => false,
+            };
             if !present {
                 self.index.delete(&id)?;
                 out.dropped += 1;

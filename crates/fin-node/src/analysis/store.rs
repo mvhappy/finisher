@@ -124,6 +124,16 @@ fn is_file(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
 }
 
+/// Whether `path` is a regular file: only `NotFound` reads as absent; any other failure (a
+/// folder that lost its search permission) is the error, so nothing is taken for gone (#510).
+fn file_present(path: &Path) -> std::io::Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) => Ok(m.is_file()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// Removes a file, a link or a directory without following a link.
 pub(super) fn remove_any(path: &Path) -> std::io::Result<()> {
     match std::fs::symlink_metadata(path) {
@@ -218,8 +228,18 @@ impl Cache {
         kind_dir(&self.root, &artifact.kind).join(format!("{}.meta.json", artifact.hex16))
     }
 
-    pub(super) fn present(&self, artifact: &ArtifactRef) -> bool {
-        is_file(&self.file_of(artifact)) && is_file(&self.meta_of(artifact))
+    /// Whether both files of `artifact` are there; an error that is not `NotFound` is
+    /// `CACHE_IO`, and the caller changes nothing (#510: a row is deleted only for files gone).
+    pub(super) fn present(&self, artifact: &ArtifactRef) -> Result<bool, CoreError> {
+        let check = |p: PathBuf| {
+            file_present(&p).map_err(|e| {
+                io(format!(
+                    "cannot read a cached artifact's metadata ({}): {e}",
+                    artifact
+                ))
+            })
+        };
+        Ok(check(self.file_of(artifact))? && check(self.meta_of(artifact))?)
     }
 
     /// Commits one artifact of a job that has exited (`commit.rs`; module docs). An existing
@@ -235,7 +255,7 @@ impl Cache {
         let bytes = super::commit::checked_copy(a, schema.as_ref(), hook)?;
         let id = a.artifact.to_string();
         if self.index.contains(&id)? {
-            if self.present(&a.artifact) {
+            if self.present(&a.artifact)? {
                 if let Some(refused) = self.cached_refusal(a, &id, schema.as_ref())? {
                     return Err(refused);
                 }
@@ -395,7 +415,7 @@ impl Cache {
 
     /// Touches a found entry, or drops its row when its files went.
     fn live(&mut self, r: &ArtifactRef, entry: &mut Entry) -> Result<Option<Entry>, CoreError> {
-        if !self.present(r) {
+        if !self.present(r)? {
             self.index.delete(&entry.artifact.to_string())?;
             return Ok(None);
         }

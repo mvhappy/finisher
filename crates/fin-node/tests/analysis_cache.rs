@@ -1440,3 +1440,41 @@ fn a_v1_index_with_builtin_rows_opens_unchanged() {
     drop(cache);
     assert_eq!(rows(&db), before);
 }
+
+/// #510: a cached file whose metadata cannot be read (its kind folder lost search permission) is
+/// not missing: commit, get and opening are `CACHE_IO`, and its row (projects, pins) stays.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_entry_is_cache_io_and_keeps_its_row() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    let mut a = fx.job("j1", &r, &transcript_bytes(3));
+    a.projects = vec!["p1".into()];
+    cache.commit(&a).unwrap();
+    let id = r.artifact_ref(BuiltinArtifactKind::Transcript).to_string();
+    let dir = fx.root().join("transcript");
+    let mode = |m: u32| fs::set_permissions(&dir, fs::Permissions::from_mode(m)).unwrap();
+    mode(0o000);
+    if fs::symlink_metadata(cache.file_of(&r.artifact_ref(BuiltinArtifactKind::Transcript))).is_ok()
+    {
+        mode(0o755);
+        return; // root reads past the mode: nothing to test.
+    }
+    for e in [
+        cache.commit(&a).unwrap_err(),
+        cache.get(&id, Some("p1")).unwrap_err(),
+    ] {
+        assert_eq!(e.code, "CACHE_IO", "{e:?}");
+    }
+    drop(cache);
+    let e = Cache::open(&fx.data, None, Some(fx.clock())).err().unwrap();
+    assert_eq!(e.code, "CACHE_IO", "{e:?}");
+    mode(0o755);
+    let (mut cache, _) = fx.open(None);
+    assert_eq!(
+        cache.get(&id, Some("p1")).unwrap().unwrap().fingerprint,
+        "fp:1"
+    );
+}
