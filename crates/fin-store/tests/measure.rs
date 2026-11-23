@@ -292,10 +292,16 @@ fn commits_and_history_recheck_overflow() {
     commit(&mut s, "t1", fake_setup(&t));
     commit(&mut s, "t2", vec![set_text(&c, LONG)]);
     commit(&mut s, "t3", vec![set_text(&c, "ok")]);
-    // Another author makes the text 200 px: "ok" still fits, the long word would not.
+    // Another author (an agent session, arch D44) makes the text 200 px: "ok" still fits, the long word would not.
     let head = s.head(MAIN);
-    s.commit(tx_as(&s, "t4", "b", head, vec![size(&t, 200.0)]))
-        .unwrap();
+    s.commit(tx_as(
+        &s,
+        "t4",
+        "agent:editor:b",
+        head,
+        vec![size(&t, 200.0)],
+    ))
+    .unwrap();
     // A stale commit written before t4: fits at its base, not at the head.
     let stale = s.commit(tx_as(&s, "t5", "test", head, vec![set_text(&c, LONG)]));
     assert_eq!(conflict(stale.unwrap_err()), "CAPTION_OVERFLOW");
@@ -303,6 +309,7 @@ fn commits_and_history_recheck_overflow() {
     let undo = s.undo(HistoryReq {
         tx_id: "u1".into(),
         author: "test".into(),
+        stack: None,
         branch: MAIN.into(),
         to: None,
         after_seq: None,

@@ -486,7 +486,7 @@ fn undo_too_short_names_items() {
         vec![media_update("a1", "/media/v2.mov", secs(200)).into()],
     );
     // Bob grows c1 to [0, 150): past the old file's 100 s.
-    log.commit("main", "g1", "bob", vec![trim("c1", Edge::End, secs(146))]);
+    log.commit("main", "g1", BOB, vec![trim("c1", Edge::End, secs(146))]);
     let e = log.undo("main", "alice", "z1").unwrap_err();
     assert_eq!(conflict_reason(&e), "ASSET_UPDATE_INVALID", "{e:?}");
     let inner = &e.details["conflicts"][0]["details"];
@@ -993,7 +993,7 @@ fn update_font_pin_without_face_refused() {
     // Bob pins Inter 900 of the new file; Alice's undo would need it in the old one.
     let mut log = MemLog::new(p.clone());
     log.commit("main", "u1", "alice", vec![font_update(file_b()).into()]);
-    log.commit("main", "p1", "bob", vec![pin_op(pin_on(&file_b(), 2))]);
+    log.commit("main", "p1", BOB, vec![pin_op(pin_on(&file_b(), 2))]);
     let e = log.undo("main", "alice", "z1").unwrap_err();
     assert_eq!(conflict_reason(&e), "ASSET_UPDATE_INVALID", "{e:?}");
     let inner = &e.details["conflicts"][0]["details"];
@@ -1006,7 +1006,7 @@ fn update_font_pin_without_face_refused() {
     // Bob pins Inter 400 of the new file instead: Alice's undo moves it to face 1 of the old.
     let mut log = MemLog::new(p);
     log.commit("main", "u1", "alice", vec![font_update(file_b()).into()]);
-    log.commit("main", "p1", "bob", vec![pin_op(pin_on(&file_b(), 0))]);
+    log.commit("main", "p1", BOB, vec![pin_op(pin_on(&file_b(), 0))]);
     log.undo("main", "alice", "z1").unwrap();
     let s = log.state("main");
     assert_eq!(s.fonts.pins["Inter|400|normal"], pin_on(&file_a(), 1));
@@ -1040,7 +1040,7 @@ fn moved_pin_conflicts_with_repin() {
 
     let mut log = MemLog::new(p);
     log.fork("br", "main", 0);
-    log.commit("br", "u1", "bob", vec![update]);
+    log.commit("br", "u1", BOB, vec![update]);
     let plan = log.merge("br", "main", "carol", "m1", false).unwrap();
     assert_eq!(plan.merged, ["u1"]);
     assert_eq!(log.state("main").fonts.pins[KEY], pin_on(&file_b(), 1));
@@ -1101,7 +1101,7 @@ fn update_keeps_streams() {
     log.commit(
         "main",
         "i1",
-        "bob",
+        BOB,
         vec![insert("$x", "t2", secs(0), "a1", secs(0), secs(4))],
     );
     let e = log.undo("main", "alice", "z1").unwrap_err();
@@ -1201,7 +1201,7 @@ fn merge_and_cherry_pick_carry_update() {
     log.commit(
         "br",
         "u1",
-        "bob",
+        BOB,
         vec![media_update("a1", "/media/v2.mov", secs(60)).into()],
     );
     let plan = log.merge("br", "main", "carol", "m1", false).unwrap();
@@ -1213,7 +1213,7 @@ fn merge_and_cherry_pick_carry_update() {
     log.commit(
         "br2",
         "u2",
-        "bob",
+        BOB,
         vec![media_update("a1", "/media/v3.mov", secs(30)).into()],
     );
     let picked = log.pick("u2", "main", "dave", "k1").unwrap();
@@ -1241,7 +1241,7 @@ fn merge_into_moved_main_refuses_too_short() {
     log.commit(
         "br",
         "u1",
-        "bob",
+        BOB,
         vec![media_update("a1", "/media/v2.mov", secs(30)).into()],
     );
     log.commit("main", "g1", "alice", vec![trim("c1", Edge::End, secs(36))]);

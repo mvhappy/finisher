@@ -309,7 +309,9 @@ fn assert_matches_4c(store: &Store, expected: &serde_json::Value, what: &str) {
                 .unwrap(),
             "{what}: {branch} project"
         );
-        let stacks = store.undo_stacks(branch, "fixture").unwrap();
+        let stacks = store
+            .undo_stacks(branch, &fin_core::history::stack_key("fixture"))
+            .unwrap();
         assert_eq!(
             serde_json::to_value(&stacks).unwrap(),
             expected["stacks"][branch],

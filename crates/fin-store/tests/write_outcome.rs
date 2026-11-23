@@ -89,6 +89,7 @@ fn history(tx_id: &str, branch: &str, dry_run: bool) -> HistoryReq {
     HistoryReq {
         tx_id: tx_id.into(),
         author: "test".into(),
+        stack: None,
         branch: branch.into(),
         dry_run,
         args_hash: None,

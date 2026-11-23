@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use fin_core::history::{
-    Lineage, LogRec, LogView, MergePlan, Planned, StackRec, Stacks, derive_stacks,
-    plan_cherry_pick, plan_merge, plan_redo, plan_revert, plan_undo, plan_undo_to,
+    Lineage, LogRec, LogView, MergePlan, Planned, StackKey, StackRec, Stacks, derive_stacks,
+    plan_cherry_pick, plan_merge, plan_redo, plan_revert, plan_undo, plan_undo_to, stack_key,
 };
 use fin_core::layout::TextMeasurer;
 use fin_core::rebase::placement::{Placement, WhenLost};
@@ -194,16 +194,40 @@ impl MemLog {
         self.push(b, p.link, p.intent, p.applied)
     }
 
+    /// An undo by `author` on its own stack (`stack_key(author)`).
     pub fn undo(&mut self, b: &str, author: &str, tx_id: &str) -> Result<LogRec, CoreError> {
+        self.undo_as(b, &stack_key(author), author, tx_id)
+    }
+
+    /// An undo of `stack`'s top unit, written by `author`.
+    pub fn undo_as(
+        &mut self,
+        b: &str,
+        stack: &StackKey,
+        author: &str,
+        tx_id: &str,
+    ) -> Result<LogRec, CoreError> {
         let mut ids = self.ids.clone();
-        let p = plan_undo(self, b, author, tx_id, &mut ids)?;
+        let p = plan_undo(self, b, stack, author, tx_id, &mut ids)?;
         self.ids = ids;
         Ok(self.append(b, p))
     }
 
+    /// A redo by `author` on its own stack.
     pub fn redo(&mut self, b: &str, author: &str, tx_id: &str) -> Result<LogRec, CoreError> {
+        self.redo_as(b, &stack_key(author), author, tx_id)
+    }
+
+    /// A redo of `stack`'s top undo, written by `author`.
+    pub fn redo_as(
+        &mut self,
+        b: &str,
+        stack: &StackKey,
+        author: &str,
+        tx_id: &str,
+    ) -> Result<LogRec, CoreError> {
         let mut ids = self.ids.clone();
-        let p = plan_redo(self, b, author, tx_id, &mut ids)?;
+        let p = plan_redo(self, b, stack, author, tx_id, &mut ids)?;
         self.ids = ids;
         Ok(self.append(b, p))
     }
@@ -239,7 +263,8 @@ impl MemLog {
         rec.record.from = None;
     }
 
-    /// `undo --to` the checkpoint at `checkpoint_seq` on `b`, appended.
+    /// `undo --to` the checkpoint at `checkpoint_seq` on `b` by `author` on its own stack,
+    /// appended.
     pub fn undo_to(
         &mut self,
         b: &str,
@@ -247,8 +272,20 @@ impl MemLog {
         checkpoint_seq: u64,
         tx_id: &str,
     ) -> Result<LogRec, CoreError> {
+        self.undo_to_as(b, &stack_key(author), author, checkpoint_seq, tx_id)
+    }
+
+    /// `undo --to` on `stack`, written by `author`, appended.
+    pub fn undo_to_as(
+        &mut self,
+        b: &str,
+        stack: &StackKey,
+        author: &str,
+        checkpoint_seq: u64,
+        tx_id: &str,
+    ) -> Result<LogRec, CoreError> {
         let mut ids = self.ids.clone();
-        let p = plan_undo_to(self, b, author, checkpoint_seq, tx_id, &mut ids)?;
+        let p = plan_undo_to(self, b, stack, author, checkpoint_seq, tx_id, &mut ids)?;
         self.ids = ids;
         Ok(self.append(b, p))
     }
@@ -319,10 +356,15 @@ impl MemLog {
         self.push(b, link, tx, applied)
     }
 
+    /// The stacks `author` acts on (`stack_key(author)`).
     pub fn stacks(&self, b: &str, author: &str) -> Stacks {
+        self.stacks_of(b, &stack_key(author))
+    }
+
+    pub fn stacks_of(&self, b: &str, key: &StackKey) -> Stacks {
         let br = &self.branches[b];
         let own: Vec<StackRec> = br.recs.iter().map(StackRec::of).collect();
-        derive_stacks(&own, author, &self.merged_away(b).unwrap())
+        derive_stacks(&own, key, &self.merged_away(b).unwrap())
     }
 
     fn tx(&self, b: &str, tx_id: &str, author: &str, base: u64, ops: Vec<Op>) -> Tx {
@@ -367,6 +409,31 @@ impl MemLog {
             record,
             diff: applied.diff,
         };
+        self.insert(b, rec, applied.project)
+    }
+
+    /// A stored `record` (an upgraded one, say) appended at the head of `b` as it is, its
+    /// `resolved` ops replayed for the state after it. Ids are allocated after that state, so
+    /// this is for a log of one branch.
+    pub fn import(&mut self, b: &str, record: Record) -> LogRec {
+        assert_eq!(record.seq, self.head_seq(b) + 1, "imported in seq order");
+        let tx = Tx {
+            ops: record.resolved.clone(),
+            ..record.intent.clone()
+        };
+        let applied = apply_tx_mode(&self.state(b), &tx, &mut self.ids, ApplyMode::Internal)
+            .unwrap_or_else(|e| panic!("{}: {e:?}", record.tx_id));
+        self.ids = MemIds::after(&applied.project);
+        let rec = LogRec {
+            branch: b.into(),
+            seq: record.seq,
+            record,
+            diff: applied.diff,
+        };
+        self.insert(b, rec, applied.project)
+    }
+
+    fn insert(&mut self, b: &str, rec: LogRec, project: Project) -> LogRec {
         let br = self.branches.get_mut(b).unwrap();
         let at = (b.to_string(), br.recs.len());
         if let Some(m) = &rec.record.merge_id {
@@ -380,7 +447,7 @@ impl MemLog {
             .or_insert(at.clone());
         *first = first.clone().min(at);
         br.recs.push(rec.clone());
-        br.states.push(applied.project);
+        br.states.push(project);
         rec
     }
 }

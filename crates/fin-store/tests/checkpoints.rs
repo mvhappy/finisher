@@ -15,6 +15,13 @@ use integration_support as is;
 use rusqlite::Connection;
 use tempfile::TempDir;
 
+use fin_core::history::stack_key;
+
+/// Another writer than the person `alice`: an agent session, a stack of its own (arch D44). The
+/// project's setup is written by the system, on no person's stack.
+const BOB: &str = "agent:editor:bob";
+const SETUP: &str = "system:setup";
+
 fn secs(n: i64) -> Rational {
     Rational::from_int(n)
 }
@@ -99,6 +106,7 @@ fn req(id: &str, author: &str, branch: &str, to: Option<&str>) -> HistoryReq {
     HistoryReq {
         tx_id: id.into(),
         author: author.into(),
+        stack: None,
         branch: branch.into(),
         dry_run: false,
         args_hash: None,
@@ -166,14 +174,14 @@ fn rows(s: &Store) -> Vec<String> {
 /// store's tag).
 fn setup(s: &mut Store) {
     let a = is::asset("/media/a.mov");
-    edit(s, MAIN, "s1", "setup", vec![a]);
+    edit(s, MAIN, "s1", SETUP, vec![a]);
     let t = is::tag(s);
     let clips = vec![
         insert(&t, "$x", 0, 10),
         insert(&t, "$y", 10, 10),
         insert(&t, "$z", 20, 10),
     ];
-    edit(s, MAIN, "s2", "setup", clips);
+    edit(s, MAIN, "s2", SETUP, clips);
 }
 
 struct Env {
@@ -218,7 +226,10 @@ fn checkpoint_record_has_no_ops_and_is_skipped_by_stacks() {
     let Env { _tmp, mut s } = project();
     let t = is::tag(&s);
     edit(&mut s, MAIN, "e1", "alice", vec![delete(&t, "c2")]);
-    let before = (state(&s, MAIN), s.undo_stacks(MAIN, "alice").unwrap());
+    let before = (
+        state(&s, MAIN),
+        s.undo_stacks(MAIN, &stack_key("alice")).unwrap(),
+    );
     let c = checkpoint(&mut s, "k1", MAIN, "v1");
     assert_eq!(c.rev, 4);
     assert!(c.tx.ops.is_empty());
@@ -232,7 +243,10 @@ fn checkpoint_record_has_no_ops_and_is_skipped_by_stacks() {
     );
     assert_eq!(s.head(MAIN), 4);
     assert_eq!(
-        (state(&s, MAIN), s.undo_stacks(MAIN, "alice").unwrap()),
+        (
+            state(&s, MAIN),
+            s.undo_stacks(MAIN, &stack_key("alice")).unwrap()
+        ),
         before
     );
     // A plain undo walks past it to e1.
@@ -248,7 +262,7 @@ fn checkpoint_record_has_no_ops_and_is_skipped_by_stacks() {
         .unwrap()
         .branch
         .id;
-    edit(&mut s, &br, "f1", "bob", vec![delete(&t, "c1")]);
+    edit(&mut s, &br, "f1", BOB, vec![delete(&t, "c1")]);
     let m = MergeReq {
         tx_id: "m".into(),
         author: "carol".into(),
@@ -467,7 +481,7 @@ fn undo_to_checkpoint_one_record_newest_first() {
     checkpoint(&mut s, "k1", MAIN, "v1");
     let at_cp = state(&s, MAIN);
     let e1 = edit(&mut s, MAIN, "e1", "alice", vec![delete(&t, "c1")]);
-    edit(&mut s, MAIN, "b1", "bob", vec![insert(&t, "$w", 0, 5)]);
+    edit(&mut s, MAIN, "b1", BOB, vec![insert(&t, "$w", 0, 5)]);
     let e2 = edit(&mut s, MAIN, "e2", "alice", vec![trim(&t, "c2", -2)]);
     let head = s.head(MAIN);
     let r = undo_to(&mut s, "ut", MAIN, "v1");
@@ -491,10 +505,13 @@ fn undo_to_checkpoint_one_record_newest_first() {
         at(&t, &[("c4", 0), ("c1", 5), ("c2", 15)])
     );
     assert_eq!(starts(&at_cp), at(&t, &[("c1", 0), ("c2", 10)]));
-    let stacks = s.undo_stacks(MAIN, "alice").unwrap();
+    let stacks = s.undo_stacks(MAIN, &stack_key("alice")).unwrap();
     assert_eq!(stacks.undo.len(), 1, "e0 is before the checkpoint");
     assert_eq!(stacks.redo[0].id, "ut");
-    assert_eq!(s.undo_stacks(MAIN, "bob").unwrap().undo[0].id, "b1");
+    assert_eq!(
+        s.undo_stacks(MAIN, &stack_key(BOB)).unwrap().undo[0].id,
+        "b1"
+    );
     assert!(rows(&s).contains(&"ut:undo::[\"e2\",\"e1\"]".to_string()));
     assert_eq!(s.ops_since(MAIN, head).unwrap(), r.committed);
 }
@@ -535,7 +552,7 @@ fn undo_to_conflict_is_all_or_nothing() {
         &mut s,
         MAIN,
         "b1",
-        "bob",
+        BOB,
         vec![delete(&t, "c2"), delete(&t, "c3")],
     );
     let before = rows(&s);
@@ -712,7 +729,7 @@ fn checkpoint_and_undo_to_retry_same_tx_id() {
         .unwrap()
         .branch
         .id;
-    edit(&mut s, &br, "f1", "bob", vec![insert(&t, "$w", 0, 5)]);
+    edit(&mut s, &br, "f1", BOB, vec![insert(&t, "$w", 0, 5)]);
     s.merge(MergeReq {
         tx_id: "m".into(),
         author: "carol".into(),
@@ -741,7 +758,7 @@ fn checkpoints_follow_and_rebuild() {
     let t = is::tag(&a);
     checkpoint(&mut a, "k1", MAIN, "v1");
     edit(&mut a, MAIN, "e1", "alice", vec![delete(&t, "c1")]);
-    edit(&mut a, MAIN, "b1", "bob", vec![insert(&t, "$w", 0, 5)]);
+    edit(&mut a, MAIN, "b1", BOB, vec![insert(&t, "$w", 0, 5)]);
     let br = a
         .create_branch(create(MAIN, Some(At::Checkpoint("v1".into())), "old", "b2"))
         .unwrap()
@@ -764,8 +781,8 @@ fn checkpoints_follow_and_rebuild() {
     }
     assert_eq!(f.find_checkpoint(&br, "v1").unwrap().0, br);
     assert_eq!(
-        f.undo_stacks(MAIN, "alice").unwrap(),
-        a.undo_stacks(MAIN, "alice").unwrap()
+        f.undo_stacks(MAIN, &stack_key("alice")).unwrap(),
+        a.undo_stacks(MAIN, &stack_key("alice")).unwrap()
     );
     assert_verifies(&f);
     let want = rows(&f);
@@ -786,7 +803,7 @@ fn undo_after_seq_one_record_newest_first() {
     let t = is::tag(&s);
     let e0 = edit(&mut s, MAIN, "e0", "alice", vec![delete(&t, "c3")]);
     edit(&mut s, MAIN, "e1", "alice", vec![delete(&t, "c1")]);
-    edit(&mut s, MAIN, "b1", "bob", vec![insert(&t, "$w", 0, 5)]);
+    edit(&mut s, MAIN, "b1", BOB, vec![insert(&t, "$w", 0, 5)]);
     edit(&mut s, MAIN, "e2", "alice", vec![trim(&t, "c2", -2)]);
     let after = |id: &str, seq: u64| HistoryReq {
         after_seq: Some(seq),

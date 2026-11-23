@@ -91,6 +91,20 @@ const UNDECIDABLE: ReadonlySet<EntryStatus> = new Set<EntryStatus>(["alreadyPres
 /** Whether an entry is still open: neither on the target already nor dropped for it. */
 export const isOpenEntry = (e: { readonly status: EntryStatus }): boolean => !UNDECIDABLE.has(e.status);
 
+/**
+ * A plan entry with the record's `stack` (#309): fin-core's `ReviewEntry` has the member, and it
+ * arrives in `@finisher/core-types` with the next type regeneration, which makes this
+ * intersection redundant.
+ */
+export type Entry = ReviewEntry & { readonly stack?: string };
+
+/**
+ * Whose an entry is for review scope: the undo stack it acts on (`stack`, set only on an undo or
+ * redo record written on another stack than its author's: a rollback), else its author. A
+ * rollback's undo of a session's edits is the session's, whoever wrote it (#309).
+ */
+export const ownerOf = (e: Entry): string => e.stack ?? e.author;
+
 /** A session's record author, `agent:<role>:<sessionId>` (`sessionAuthor`), not a credential's `agent:<id>`. */
 export const SESSION_AUTHOR = /^agent:[^:]+:[^:]+$/;
 
@@ -116,8 +130,9 @@ export interface Scope {
  * An item's scope in `plan` (#307): author-less, the whole branch; an author's, the whole branch
  * while no entry of the source branch itself is another session's (a person's record, a
  * credential's, a merge copy and an ancestor's record do not count) and `recorded` (the
- * sessions that wrote the root) names no other session, else strictly the entries whose
- * `author` is the item's. Readers call it through `Planner.scope`.
+ * sessions that wrote the root) names no other session, else strictly the entries whose owner
+ * (`ownerOf`: the stack an undo or redo acts on, else the author) is the item's: a rollback's
+ * undo on the session's stack is the session's (#309). Readers call it through `Planner.scope`.
  */
 export function scopeOf(item: { readonly author?: string | undefined }, plan: ReviewPlan, recorded: ReadonlyArray<string> = []): Scope {
   const author = item.author;
@@ -126,9 +141,9 @@ export function scopeOf(item: { readonly author?: string | undefined }, plan: Re
   const strict =
     author !== undefined &&
     (plan.truncated ||
-      plan.entries.some((e) => e.branch === plan.source.branch && e.author !== author && SESSION_AUTHOR.test(e.author)) ||
+      plan.entries.some((e) => e.branch === plan.source.branch && ownerOf(e) !== author && SESSION_AUTHOR.test(ownerOf(e))) ||
       recorded.some((id) => id !== own));
-  const covers = strict ? (e: ReviewEntry) => e.author === author : () => true;
+  const covers = strict ? (e: ReviewEntry) => ownerOf(e) === author : () => true;
   const all = new Map<string, boolean>();
   for (const e of plan.entries) all.set(e.origin, (all.get(e.origin) ?? true) && covers(e));
   return { whole: !strict, covers, origins: new Set([...all].filter(([, mine]) => mine).map(([o]) => o)) };
@@ -166,7 +181,7 @@ export function sameSnapshot(a: Snapshot, b: Snapshot): boolean {
 }
 
 /**
- * The origins of `origins` that `plan` (a fresh one) holds an entry of another author for: a
+ * The origins of `origins` that `plan` (a fresh one) holds an entry of another owner for (`ownerOf`): a
  * rewind remade the source under an origin an author's item listed (#307). Empty for an
  * author-less item.
  */
@@ -174,7 +189,7 @@ export function foreignOrigins(item: { readonly author?: string | undefined }, p
   if (item.author === undefined) return [];
   const want = new Set(origins);
   const out = new Set<string>();
-  for (const e of plan.entries) if (want.has(e.origin) && e.author !== item.author) out.add(e.origin);
+  for (const e of plan.entries) if (want.has(e.origin) && ownerOf(e) !== item.author) out.add(e.origin);
   return [...out].sort();
 }
 
