@@ -8,7 +8,10 @@
 //   `PROBE_LEDGER_TTL_MS`): `asset.probe` notes `(projectId, canonical path, fingerprint,
 //   principal)` and the file's identity after a probe that passed the chain's reach check; the
 //   commit consumes it. A probe for another project, by another principal, of another
-//   fingerprint or older than 10 minutes vets nothing.
+//   fingerprint or older than 10 minutes vets nothing. With the server's roots (`roots`), the
+//   entry also holds the root the file is under (`media/roots.ts`, arch-schema9 Task 7): a new
+//   linked folder stays pending in it, and the commit that consumes the entry registers it
+//   (`linked-folders.ts`); an entry that expires or is never consumed drops its pending id.
 // - **A row is written** when a client's `tx.commit` (the handler after the commit) holds an
 //   `asset.add`, or an `asset.update` (7G Task 9), whose canonical path and fingerprint match a
 //   ledger entry of the committing principal for that project. Such an op without a match drops
@@ -26,10 +29,10 @@ import type { Principal } from "@finisher/contracts";
 import type { CommittedTx } from "@finisher/core-types";
 import { Effect } from "effect";
 import { canonicalPath } from "../chain/resolve.ts";
-import { registerChain } from "../control/migrations.ts";
-import { media0001 } from "../control/migrations/media/0001.ts";
-
-registerChain("media", [media0001], { formatVersion: 1, minReaderVersion: 1 });
+// The `media` chain registers there (its migration 0002 is the linked folders).
+import "./linked-folders.ts";
+import type { LinkedFolders, PendingFolder } from "./linked-folders.ts";
+import { chooseRoot, type RootChoice, type RootSources } from "./roots.ts";
 
 /** How long a probe can be consumed by a commit: 10 minutes. */
 export const PROBE_LEDGER_TTL_MS = 10 * 60_000;
@@ -78,10 +81,13 @@ export function vettedBy(p: Pick<Principal, "kind"> | undefined): VettedBy | und
 
 const principalKey = (p: Pick<Principal, "kind" | "id">): string => `${p.kind}:${p.id}`;
 
-interface Probed {
+/** A probe the ledger holds. */
+export interface Probed {
   readonly key: string;
   readonly fileId: FileId;
   readonly at: number;
+  /** The root the file is under, when the server's roots were given. */
+  readonly root?: RootChoice;
 }
 
 /** `asset.probe`'s recent probes, consumed by the commit that adds what was probed. */
@@ -101,24 +107,32 @@ export class ProbeLedger {
     return JSON.stringify([projectId, path, fingerprint, principal]);
   }
 
-  note(projectId: string, path: string, fingerprint: string, principal: Pick<Principal, "kind" | "id">, fileId: FileId): void {
+  note(projectId: string, path: string, fingerprint: string, principal: Pick<Principal, "kind" | "id">, fileId: FileId, root?: RootChoice): void {
     this.#prune();
     const key = ProbeLedger.key(projectId, path, fingerprint, principalKey(principal));
     this.#entries.delete(key);
-    this.#entries.set(key, { key, fileId, at: this.clock() });
+    this.#entries.set(key, { key, fileId, at: this.clock(), ...(root === undefined ? {} : { root }) });
     for (const k of this.#entries.keys()) {
       if (this.#entries.size <= this.max) break;
       this.#entries.delete(k);
     }
   }
 
-  /** The probed file's identity, once: the entry is consumed. */
-  take(projectId: string, path: string, fingerprint: string, principal: Pick<Principal, "kind" | "id">): FileId | undefined {
+  /** The probe, once: the entry is consumed. */
+  take(projectId: string, path: string, fingerprint: string, principal: Pick<Principal, "kind" | "id">): Probed | undefined {
     this.#prune();
     const key = ProbeLedger.key(projectId, path, fingerprint, principalKey(principal));
     const e = this.#entries.get(key);
     this.#entries.delete(key);
-    return e?.fileId;
+    return e;
+  }
+
+  /** The linked folders live entries chose and no commit registered yet, each once. */
+  pending(): PendingFolder[] {
+    this.#prune();
+    const out = new Map<string, PendingFolder>();
+    for (const e of this.#entries.values()) if (e.root?.kind === "folder" && e.root.pending !== undefined) out.set(e.root.pending.id, e.root.pending);
+    return [...out.values()];
   }
 
   get size(): number {
@@ -173,12 +187,18 @@ export interface VettedOptions {
   readonly clock?: () => number;
   readonly ledger?: ProbeLedger;
   readonly log?: (message: string) => void;
+  /** Where a consumed probe's pending folder is registered. */
+  readonly folders?: LinkedFolders;
+  /** The project's folder and the libraries, for the root of a probed file (with `folders`). */
+  readonly roots?: (projectId: string) => Pick<RootSources, "project" | "libraries"> | undefined;
 }
 
 export class VettedOriginals {
   readonly ledger: ProbeLedger;
   readonly #clock: () => number;
   readonly #log: (message: string) => void;
+  readonly #folders: LinkedFolders | undefined;
+  readonly #roots: VettedOptions["roots"];
   readonly #get: StatementSync;
   readonly #list: StatementSync;
   readonly #put: StatementSync;
@@ -188,6 +208,8 @@ export class VettedOriginals {
     this.#clock = opts.clock ?? Date.now;
     this.ledger = opts.ledger ?? new ProbeLedger(this.#clock);
     this.#log = opts.log ?? (() => undefined);
+    this.#folders = opts.folders;
+    this.#roots = opts.roots;
     this.#get = db.prepare("SELECT * FROM vetted_originals WHERE projectId = ? AND asset = ?");
     this.#list = db.prepare("SELECT * FROM vetted_originals WHERE projectId = ? ORDER BY asset");
     this.#put = db.prepare(
@@ -217,13 +239,32 @@ export class VettedOriginals {
     this.#write({ projectId, asset, ...to, vettedAt: this.#clock(), how: "refresh", declined: this.get(projectId, asset)?.declined ?? [] });
   }
 
-  /** `asset.probe` succeeded for `principal`: the probe joins the ledger (a regular file only). */
-  noteProbe(principal: Principal | undefined, projectId: string, path: string, fingerprint: string): Effect.Effect<void> {
-    if (principal === undefined || vettedBy(principal) === undefined) return Effect.void;
+  /**
+   * `asset.probe` succeeded for `principal`: the probe joins the ledger (a regular file only),
+   * with the root the file is under when the server's roots are known (module docs), which it
+   * answers. A file name no location can hold chooses no root (logged).
+   */
+  noteProbe(principal: Principal | undefined, projectId: string, path: string, fingerprint: string): Effect.Effect<RootChoice | undefined> {
+    if (principal === undefined || vettedBy(principal) === undefined) return Effect.succeed(undefined);
     return Effect.promise(async () => {
       const fileId = await fileIdOf(path);
-      if (fileId !== undefined) this.ledger.note(projectId, path, fingerprint, principal, fileId);
+      if (fileId === undefined) return undefined;
+      const root = await this.#rootOf(projectId, path);
+      this.ledger.note(projectId, path, fingerprint, principal, fileId, root);
+      return root;
     });
+  }
+
+  async #rootOf(projectId: string, path: string): Promise<RootChoice | undefined> {
+    const known = this.#roots?.(projectId);
+    if (known === undefined || this.#folders === undefined) return undefined;
+    try {
+      const [file, project] = await Promise.all([canonicalPath(path), canonicalPath(known.project)]);
+      return chooseRoot(file, { project, libraries: known.libraries, folders: this.#folders.list(), pending: this.ledger.pending() });
+    } catch (e) {
+      this.#log(`media: no root was chosen for a probed file: ${e instanceof Error ? e.message : String(e)}`);
+      return undefined;
+    }
   }
 
   /**
@@ -252,7 +293,7 @@ export class VettedOriginals {
 
   async #vet(projectId: string, principal: Principal | undefined, c: CommittedTx, dir: string | undefined): Promise<void> {
     const by = vettedBy(principal);
-    const taken = new Map<string, FileId | undefined>();
+    const taken = new Map<string, Probed | undefined>();
     for (const op of c.tx.ops as unknown[]) {
       const kind = field(op, "op");
       if (typeof kind !== "string" || !VETTED_OPS.has(kind)) continue;
@@ -270,15 +311,16 @@ export class VettedOriginals {
       // One probe vets every op of the tx naming that file (a batch adding it twice).
       const key = JSON.stringify([canonical, fingerprint]);
       if (!taken.has(key)) taken.set(key, this.ledger.take(projectId, canonical, fingerprint, principal));
-      const fileId = taken.get(key);
-      if (fileId === undefined) {
+      const probed = taken.get(key);
+      if (probed === undefined) {
         // A replayed `txId` returns its committed tx again after its probe was used: the row it
         // vetted (same path, same fingerprint) stays; any other unprobed op drops the row.
         const had = this.get(projectId, asset);
         if (had === undefined || had.path !== canonical || had.fingerprint !== fingerprint) this.drop(projectId, asset);
         continue;
       }
-      this.#write({ projectId, asset, path: canonical, fileId, fingerprint, vettedAt: this.#clock(), by, how: "probe", declined: this.get(projectId, asset)?.declined ?? [] });
+      this.#write({ projectId, asset, path: canonical, fileId: probed.fileId, fingerprint, vettedAt: this.#clock(), by, how: "probe", declined: this.get(projectId, asset)?.declined ?? [] });
+      if (probed.root?.kind === "folder" && probed.root.pending !== undefined) this.#folders?.register(probed.root.pending, principal);
     }
   }
 

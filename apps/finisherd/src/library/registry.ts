@@ -9,6 +9,9 @@
 //   with another root by `rootKey` prefix in either direction (`LIBRARY_OVERLAP`);
 // - names are unique case-insensitively (`LIBRARY_NAME_TAKEN`); a name left out is the root's
 //   folder name, numbered when taken;
+// - an `id` given (arch D40, plan arch-schema9 Task 7: records name a library by id, so a second
+//   server adds the same library under it) is a ULID in either case, kept lower-case, refused
+//   when another library has it (`LIBRARY_ID_TAKEN`); left out, one is minted;
 // - audit rows (`library.add|remove|set`) carry `{libraryId, storage, fields}`, never a name,
 //   root, alias or path; `set` audits only the human-only fields (Decision 47, 49).
 import { FinError } from "@finisher/contracts";
@@ -20,7 +23,7 @@ import type { Audit } from "../control/audit.ts";
 import type { ControlStore } from "../control/db.ts";
 import { registerChain } from "../control/migrations.ts";
 import { libraries0001 } from "../control/migrations/libraries/0001.ts";
-import { ulid } from "../control/ulid.ts";
+import { isUlid, ulid } from "../control/ulid.ts";
 import { attempt, finError, toFinError } from "../errors.ts";
 import { COLUMNS, type DbRow, effectiveStorage, parseRow } from "./registry-rows.ts";
 
@@ -93,6 +96,8 @@ export interface LibraryRow {
 
 export interface NewLibrary {
   readonly root: string;
+  /** The id records name the library by (another server's); minted when left out. */
+  readonly id?: string;
   readonly name?: string;
   readonly storage?: LibraryStorage;
   readonly include?: ReadonlyArray<string>;
@@ -232,7 +237,13 @@ export function keyContains(outer: string, inner: string): boolean {
   return inner === outer || (inner.startsWith(outer) && (outer.endsWith("/") || inner[outer.length] === "/"));
 }
 
+function cleanId(v: unknown): string {
+  if (typeof v !== "string" || !isUlid(v)) throw invalid("id", "must be a ULID");
+  return v.toLowerCase();
+}
+
 function validateNew(input: NewLibrary) {
+  const id = input.id === undefined ? undefined : cleanId(input.id);
   const override = input.storage === undefined ? undefined : cleanOverride(input.storage);
   const name = input.name === undefined ? undefined : cleanName(input.name);
   const exclude = input.exclude === undefined ? [] : textList("exclude", input.exclude, 256, 512);
@@ -242,7 +253,7 @@ function validateNew(input: NewLibrary) {
   const bandwidth = input.bandwidthMiBs === undefined ? undefined : cleanBandwidth(input.bandwidthMiBs);
   const hydrate = input.hydrate === undefined ? false : cleanFlag("hydrate", input.hydrate);
   if (input.scan !== undefined) cleanScan(input.scan, defaultScan("local"));
-  return { override, name, exclude, include, kinds, aliases, bandwidth, hydrate };
+  return { id, override, name, exclude, include, kinds, aliases, bandwidth, hydrate };
 }
 
 export class Registry {
@@ -315,8 +326,9 @@ export class Registry {
     const { storage } = effectiveStorage(canon.storage, f.override);
     const scan = cleanScan(input.scan ?? {}, defaultScan(storage));
     const now = this.#clock();
-    const id = ulid(now);
+    const id = f.id ?? ulid(now);
     const row = this.#store.tx(() => {
+      if (f.id !== undefined && this.get(id) !== undefined) throw finError("LIBRARY_ID_TAKEN", "a library with this id exists", { id });
       for (const other of this.list()) {
         if (keyContains(other.rootKey, canon.rootKey) || keyContains(canon.rootKey, other.rootKey)) {
           throw finError("LIBRARY_OVERLAP", "the folder overlaps another library", { libraryId: other.id });

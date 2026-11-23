@@ -78,6 +78,12 @@ const LibraryRef = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength
 /** `library.add` (`library.admin`, human-only): a root the owner names. Starts the first full scan. */
 export const LibraryAddPayload = Schema.Struct({
   root: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096)),
+  /**
+   * The id records name the library by (arch D40, plan arch-schema9 Task 7): another server's
+   * library mapped here under its id. A ULID in either case, kept lower-case; taken is
+   * `LIBRARY_ID_TAKEN`. Left out, the server mints one.
+   */
+  id: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64))),
   name: Schema.optional(Schema.String),
   storage: Schema.optional(LibraryStorageSchema),
   include: Schema.optional(Schema.Array(Schema.String)),

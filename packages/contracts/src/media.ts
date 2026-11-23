@@ -298,3 +298,19 @@ export const MediaSvgVerdictSuccess = Schema.Struct({
   raster: Schema.optional(Schema.Struct({ width: Schema.Number, height: Schema.Number })),
   code: Schema.optional(Schema.String),
 });
+
+/**
+ * `media.folder.map` (arch D40, plan arch-schema9 Task 7): maps a linked folder, by the id the
+ * records name it with, to a folder on this server, or moves a known one there (every asset
+ * under it follows). The id is a ULID in either case, kept lower-case; the root an existing
+ * folder, stored canonical. A linked folder is not scanned or indexed and grants nothing.
+ * Not in `FinRpcs` yet: it joins with its name in `fin-core`'s RPC table.
+ */
+export const MediaFolderMapPayload = Schema.Struct({
+  id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
+  root: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096)),
+  challenge: ChallengeField,
+});
+export type MediaFolderMapRequest = typeof MediaFolderMapPayload.Type;
+export const MediaFolderMapSuccess = Schema.Struct({ folder: Schema.Struct({ id: Schema.String, root: Schema.String }) });
+export type MediaFolderMapResult = typeof MediaFolderMapSuccess.Type;

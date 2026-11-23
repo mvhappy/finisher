@@ -17,6 +17,7 @@ import { AgentStore } from "../src/agent/store.ts";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { type ControlStore, controlDbPath, openControlStore } from "../src/control/db.ts";
 import { assetProbe } from "../src/handlers-asset.ts";
+import { LinkedFolders } from "../src/media/linked-folders.ts";
 import { mediaWiring } from "../src/media/wiring.ts";
 import { lastUnconfinedSessionAt, PROBE_LEDGER_TTL_MS, UnconfinedSessions, VettedOriginals } from "../src/media/vetted.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
@@ -70,6 +71,49 @@ async function commit(principal: Principal, ops: unknown[]): Promise<CommittedTx
   return c;
 }
 const add = (p: Probe, path: string, id = "$a") => ({ op: "asset.add", id, kind: "image", path, fingerprint: p.fingerprint, image: p.image });
+
+describe("the pending linked folder (arch-schema9 Task 7.2)", () => {
+  let folders: LinkedFolders;
+  beforeEach(() => {
+    folders = new LinkedFolders(control.db, () => now);
+    vetted = new VettedOriginals(control.db, { clock: () => now, folders, roots: () => ({ project: dir, libraries: [] }) });
+  });
+
+  test("the_commit_that_consumes_the_probe_writes_the_folder", async () => {
+    const take = png(join(work, "home", "shoot", "take.png"));
+    const p = await probeAs(CONSOLE, take);
+    expect(folders.list()).toEqual([]);
+    // A second probe below the same folder, before any commit, shares its pending id.
+    const sibling = png(join(work, "home", "shoot", "sub", "b.png"));
+    const chosen = await Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, sibling, p.fingerprint));
+    const first = vetted.ledger.pending();
+    expect(first).toEqual([{ id: first[0]!.id, root: join(work, "home", "shoot") }]);
+    expect(chosen).toEqual({ kind: "folder", id: first[0]!.id, path: "sub/b.png", pending: first[0] });
+    // A commit by another principal consumes nothing.
+    await commit(LOCAL, [add(p, take)]);
+    expect(folders.list()).toEqual([]);
+    await commit(CONSOLE, [add(p, take, "$b")]);
+    expect(folders.list()).toEqual([{ id: first[0]!.id, root: join(work, "home", "shoot"), rootKey: join(work, "home", "shoot"), createdAt: now, createdBy: "console:console" }]);
+    // Registered: a later probe below it names it without a pending folder.
+    expect(await Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, take, p.fingerprint))).toEqual({ kind: "folder", id: first[0]!.id, path: "take.png" });
+    // Inside the project folder: no folder at all.
+    const inside = png(join(dir, "media", "c.png"));
+    expect(await Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, inside, p.fingerprint))).toEqual({ kind: "project", path: "media/c.png" });
+  });
+
+  test("an_unconsumed_probe_leaves_no_row", async () => {
+    const take = png(join(work, "away", "take.png"));
+    const p = await probeAs(CONSOLE, take);
+    expect(vetted.ledger.pending()).toHaveLength(1);
+    now += PROBE_LEDGER_TTL_MS + 1;
+    expect(vetted.ledger.pending()).toEqual([]);
+    await commit(CONSOLE, [add(p, take)]);
+    expect(folders.list()).toEqual([]);
+    // Without the server's roots (`roots` unset) a probe chooses nothing.
+    const plain = new VettedOriginals(control.db, { clock: () => now, folders });
+    expect(await Effect.runPromise(plain.noteProbe(CONSOLE, engine.projectId, take, p.fingerprint))).toBeUndefined();
+  });
+});
 
 describe("the vetted-originals record (6E Task 25)", () => {
   test("vetted_after_probe_and_add", async () => {

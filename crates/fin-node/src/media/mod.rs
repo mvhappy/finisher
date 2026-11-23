@@ -54,6 +54,7 @@ pub mod proxy;
 pub mod render;
 pub mod render_facts;
 mod render_inputs;
+mod roots;
 pub mod thumbs;
 
 use std::path::{Path, PathBuf};

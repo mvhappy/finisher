@@ -1,0 +1,137 @@
+// The linked folders (arch D40, plan arch-schema9 Task 7, owner decision 1 of 2026-11-23): the
+// roots of files outside the project and every library, in `control.db` chain `media`
+// (`linked_folders`, migration 0002), never in a project. A record names one as
+// `{root: {kind: "folder", id}, path}`; this server maps the id to a folder of its own.
+//
+// - **Registered** when a client's commit consumes the probe that chose a new folder
+//   (`register`, from `vetted.ts`): the probe ledger holds the pending id until then, and an
+//   unconsumed one is dropped with its entry. Registering an id already here keeps its row.
+// - **Mapped** by the owner (`map`, `media.folder.map {id, root}`): another server's id under
+//   this server's folder, or a known id at a new folder, which relinks every asset under it
+//   at once. The id is a ULID in either case, kept lower-case; the root an existing directory,
+//   canonical.
+// - A linked folder is not scanned, indexed or searchable, and grants nothing by itself: reach
+//   stays the vetted-originals rule (6E Task 25). `LIBRARY_OVERLAP` does not apply to it: a
+//   library may be added around or inside one later, and the rows stay as they are.
+import { stat } from "node:fs/promises";
+import { isAbsolute, win32 } from "node:path";
+import type { DatabaseSync, StatementSync } from "node:sqlite";
+import type { FinError, MediaFolderMapRequest, MediaFolderMapResult } from "@finisher/contracts";
+import { Effect } from "effect";
+import { canonicalPath } from "../chain/resolve.ts";
+import { registerChain } from "../control/migrations.ts";
+import { media0001 } from "../control/migrations/media/0001.ts";
+import { media0002 } from "../control/migrations/media/0002.ts";
+import { isUlid } from "../control/ulid.ts";
+import { finError, toFinError } from "../errors.ts";
+
+registerChain("media", [media0001, media0002], { formatVersion: 2, minReaderVersion: 1 });
+
+export interface LinkedFolder {
+  readonly id: string;
+  /** Canonical and absolute (user content: never journaled or audited). */
+  readonly root: string;
+  readonly rootKey: string;
+  readonly createdAt: number;
+  /** `<principal kind>:<id>`. */
+  readonly createdBy: string;
+}
+
+/** A folder a probe chose, written when a commit consumes the probe. */
+export interface PendingFolder {
+  readonly id: string;
+  readonly root: string;
+}
+
+/** Who registers or maps a folder (`Principal`'s kind and id). */
+export interface FolderActor {
+  readonly kind: string;
+  readonly id: string;
+}
+
+const WIN = process.platform === "win32";
+
+/** A root's lookup key: NFC, `/` separators, no trailing one; case-folded on Windows. */
+export function folderKeyOf(root: string): string {
+  const unified = (WIN ? root.replace(/\\/g, "/") : root).normalize("NFC");
+  const key = unified.length > 1 ? unified.replace(/\/+$/, "") : unified;
+  return WIN ? key.toLowerCase() : key;
+}
+
+const invalid = (field: string, reason: string, why: string): FinError =>
+  finError("INVALID_REQUEST", `${field}: ${why}`, { field, reason }, field === "id" ? "Give the folder's id as the record names it." : "Give an existing folder by its absolute path.");
+
+/** `id` lower-cased when it is a ULID, else `INVALID_REQUEST {field: "id", reason: "notUlid"}`. */
+export function folderIdOf(id: unknown): string {
+  if (typeof id !== "string" || !isUlid(id)) throw invalid("id", "notUlid", "must be a ULID");
+  return id.toLowerCase();
+}
+
+/** The canonical folder at `root`, else `INVALID_REQUEST {field: "root", reason}`. */
+async function canonicalFolder(root: unknown): Promise<string> {
+  if (typeof root !== "string" || root.includes("\0") || !(isAbsolute(root) || win32.isAbsolute(root))) throw invalid("root", "relative", "must be an absolute path");
+  const real = await canonicalPath(root);
+  const st = await stat(real).catch(() => undefined);
+  if (st === undefined) throw invalid("root", "notFound", "there is no such folder");
+  if (!st.isDirectory()) throw invalid("root", "notDirectory", "must be a folder");
+  return real;
+}
+
+const COLUMNS = "id, root, rootKey, createdAt, createdBy";
+
+export class LinkedFolders {
+  readonly #clock: () => number;
+  readonly #get: StatementSync;
+  readonly #list: StatementSync;
+  readonly #insert: StatementSync;
+  readonly #remap: StatementSync;
+
+  constructor(db: DatabaseSync, clock: () => number = Date.now) {
+    this.#clock = clock;
+    this.#get = db.prepare(`SELECT ${COLUMNS} FROM linked_folders WHERE id = ?`);
+    this.#list = db.prepare(`SELECT ${COLUMNS} FROM linked_folders ORDER BY createdAt, id`);
+    this.#insert = db.prepare(`INSERT INTO linked_folders (${COLUMNS}) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`);
+    this.#remap = db.prepare("UPDATE linked_folders SET root = ?, rootKey = ? WHERE id = ?");
+  }
+
+  get(id: string): LinkedFolder | undefined {
+    const r = this.#get.get(id) as LinkedFolder | undefined;
+    return r === undefined ? undefined : { ...r };
+  }
+
+  /** Oldest first (a tie between two folders at one root goes to the older). */
+  list(): LinkedFolder[] {
+    return (this.#list.all() as unknown as LinkedFolder[]).map((r) => ({ ...r }));
+  }
+
+  /** A consumed probe's pending folder: written once; an id already here keeps its row. */
+  register(f: PendingFolder, by: FolderActor): void {
+    this.#insert.run(f.id, f.root, folderKeyOf(f.root), this.#clock(), `${by.kind}:${by.id}`);
+  }
+
+  /**
+   * `media.folder.map {id, root}`: maps `id` to the folder at `root` on this server, adding the
+   * row or moving a known one (every asset under it follows). `INVALID_REQUEST {field, reason}`
+   * for an id that is not a ULID or a root that is not an existing folder.
+   */
+  map(req: { readonly id: unknown; readonly root: unknown }, by: FolderActor): Effect.Effect<LinkedFolder, FinError> {
+    return Effect.tryPromise({
+      try: async () => {
+        const id = folderIdOf(req.id);
+        const root = await canonicalFolder(req.root);
+        if (this.get(id) === undefined) this.register({ id, root }, by);
+        else this.#remap.run(root, folderKeyOf(root), id);
+        return this.get(id)!;
+      },
+      catch: toFinError,
+    });
+  }
+}
+
+/**
+ * `media.folder.map`'s handler (owner-only, as `library.add`): the folder as mapped. Not wired
+ * into `FinRpcs` yet; contracts' `MediaFolderMapPayload` says when it is.
+ */
+export function mediaFolderMap(folders: LinkedFolders, req: MediaFolderMapRequest, by: FolderActor): Effect.Effect<MediaFolderMapResult, FinError> {
+  return Effect.map(folders.map(req, by), (f) => ({ folder: { id: f.id, root: f.root } }));
+}

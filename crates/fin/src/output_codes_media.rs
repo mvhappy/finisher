@@ -18,6 +18,9 @@ pub(super) const MEDIA_VALIDATION_CODES: &[&str] = &[
     // An asset's content changed between a request and the job that serves it (6B-1 Task 11:
     // `media.probeDeep`'s fingerprint check).
     "ASSET_CHANGED",
+    // A location naming a library or linked folder this server has no folder for (arch D40,
+    // plan arch-schema9 Task 7): offline until mapped under that id, or relinked by fingerprint.
+    "ASSET_ROOT_UNMAPPED",
     // A look's or export's destination is not writable or lies inside `.finisher/` or
     // `assets/` (spec §17): the request names it.
     "EXPORT_DESTINATION",

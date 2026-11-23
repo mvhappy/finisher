@@ -1,0 +1,186 @@
+// The roots a record names (arch D40, plan arch-schema9 Task 7): which root an added file is
+// under (the deepest of the project folder, a library and a linked folder, else a new linked
+// folder at its parent directory), the `linked_folders` rows of `control.db` chain `media`, and
+// the `Roots` JSON fin-node resolves a location with.
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FinError } from "@finisher/contracts";
+import { Effect } from "effect";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { type ControlStore, openControlStore } from "../src/control/db.ts";
+import { CONTROL_CHAINS } from "../src/control/migrations.ts";
+import { isUlid } from "../src/control/ulid.ts";
+import { Registry } from "../src/library/registry.ts";
+import { LinkedFolders, mediaFolderMap } from "../src/media/linked-folders.ts";
+import { chooseRoot, locationPathProblem, type RootSources, rootsOf } from "../src/media/roots.ts";
+
+const WIN = process.platform === "win32";
+let base: string;
+let store: ControlStore;
+let folders: LinkedFolders;
+let now = 1_000_000;
+const by = { kind: "local", id: "console" };
+
+beforeEach(() => {
+  base = realpathSync(mkdtempSync(join(tmpdir(), "fin-roots-")));
+  mkdirSync(join(base, "data"));
+  now = 1_000_000;
+  store = openControlStore(join(base, "data"), { serverId: "sid", checkpoint: false });
+  folders = new LinkedFolders(store.db, () => now);
+});
+
+afterEach(async () => {
+  await store.close();
+  rmSync(base, { recursive: true, force: true });
+});
+
+const file = (...parts: string[]): string => {
+  const p = join(base, ...parts);
+  mkdirSync(join(p, ".."), { recursive: true });
+  writeFileSync(p, "x");
+  return p;
+};
+const LIB = "01jd0000000000000000000001";
+const sources = (over: Partial<RootSources> = {}): RootSources => ({
+  project: join(base, "film"),
+  libraries: [{ id: LIB, root: join(base, "lib") }],
+  folders: folders.list(),
+  ...over,
+});
+let minted = 0;
+const mint = (): string => `01jf00000000000000000000${String(++minted).padStart(2, "0")}`;
+
+describe("the root an added file is under (Task 7.1)", () => {
+  test("media_chain_step_2_adds_linked_folders", () => {
+    expect(CONTROL_CHAINS.get("media")).toMatchObject({ formatVersion: 2, minReaderVersion: 1 });
+    const cols = (store.db.prepare("PRAGMA table_info(linked_folders)").all() as Array<{ name: string }>).map((c) => c.name);
+    expect(cols).toEqual(["id", "root", "rootKey", "createdAt", "createdBy"]);
+  });
+
+  test("inside_the_project_or_a_library", () => {
+    expect(chooseRoot(file("film", "media", "a.png"), sources(), mint)).toEqual({ kind: "project", path: "media/a.png" });
+    expect(chooseRoot(file("lib", "day1", "a.mov"), sources(), mint)).toEqual({ kind: "library", id: LIB, path: "day1/a.mov" });
+  });
+
+  test("outside_both_a_new_folder_then_reused_for_a_sibling_and_a_subfolder", () => {
+    const first = chooseRoot(file("home", "shoot", "take.mov"), sources(), mint);
+    if (first.kind !== "folder" || first.pending === undefined) throw new Error("a new folder");
+    expect(first).toEqual({ kind: "folder", id: first.pending.id, path: "take.mov", pending: { id: first.id, root: join(base, "home", "shoot") } });
+    // Nothing is written by the choice: the row comes when a commit consumes the probe.
+    expect(folders.list()).toEqual([]);
+    // Before the commit, a second probe below the same folder reuses the pending id.
+    expect(chooseRoot(file("home", "shoot", "b.mov"), sources({ pending: [first.pending] }), mint)).toEqual({ kind: "folder", id: first.id, path: "b.mov", pending: first.pending });
+    folders.register(first.pending, by);
+    expect(folders.list()).toEqual([{ id: first.id, root: join(base, "home", "shoot"), rootKey: join(base, "home", "shoot"), createdAt: now, createdBy: "local:console" }]);
+    expect(chooseRoot(file("home", "shoot", "b.mov"), sources(), mint)).toEqual({ kind: "folder", id: first.id, path: "b.mov" });
+    expect(chooseRoot(file("home", "shoot", "sub", "c.mov"), sources(), mint)).toEqual({ kind: "folder", id: first.id, path: "sub/c.mov" });
+    // A file above it gets a folder of its own; the deeper one keeps its files.
+    const above = chooseRoot(file("home", "d.mov"), sources(), mint);
+    expect(above).toMatchObject({ kind: "folder", path: "d.mov", pending: { root: join(base, "home") } });
+    if (above.kind !== "folder" || above.pending === undefined) throw new Error("a new folder");
+    folders.register(above.pending, by);
+    expect(chooseRoot(file("home", "shoot", "e.mov"), sources(), mint)).toEqual({ kind: "folder", id: first.id, path: "e.mov" });
+    expect(chooseRoot(file("home", "other", "f.mov"), sources(), mint)).toEqual({ kind: "folder", id: above.id, path: "other/f.mov" });
+  });
+
+  test("the_deepest_root_wins_and_a_tie_goes_project_library_folder", () => {
+    // A project inside a library, a library inside a project folder.
+    const inLib = sources({ project: join(base, "lib", "film") });
+    expect(chooseRoot(file("lib", "film", "a.png"), inLib, mint)).toEqual({ kind: "project", path: "a.png" });
+    expect(chooseRoot(file("lib", "b.png"), inLib, mint)).toEqual({ kind: "library", id: LIB, path: "b.png" });
+    const libInProject = sources({ libraries: [{ id: LIB, root: join(base, "film", "footage") }] });
+    expect(chooseRoot(file("film", "footage", "c.mov"), libInProject, mint)).toEqual({ kind: "library", id: LIB, path: "c.mov" });
+    // Ties.
+    const same = join(base, "same");
+    const tie = sources({ project: same, libraries: [{ id: LIB, root: same }], folders: [{ id: "01jf0000000000000000000099", root: same }] });
+    expect(chooseRoot(file("same", "d.mov"), tie, mint)).toEqual({ kind: "project", path: "d.mov" });
+    expect(chooseRoot(file("same", "d.mov"), { ...tie, project: join(base, "film") }, mint)).toEqual({ kind: "library", id: LIB, path: "d.mov" });
+  });
+
+  test("a_folder_inside_a_library_added_later_keeps_its_rows", async () => {
+    const shoot = chooseRoot(file("vol", "shoot", "take.mov"), sources(), mint);
+    if (shoot.kind !== "folder" || shoot.pending === undefined) throw new Error("a new folder");
+    folders.register(shoot.pending, by);
+    const before = folders.list();
+    // A library around the linked folder is not an overlap.
+    const registry = new Registry(store, { serverData: join(base, "data") });
+    const lib = await Effect.runPromise(registry.add({ root: join(base, "vol") }, by));
+    expect(folders.list()).toEqual(before);
+    const withLib = sources({ libraries: registry.list() });
+    expect(chooseRoot(file("vol", "shoot", "next.mov"), withLib, mint)).toEqual({ kind: "folder", id: shoot.id, path: "next.mov" });
+    expect(chooseRoot(file("vol", "other.mov"), withLib, mint)).toEqual({ kind: "library", id: lib.id, path: "other.mov" });
+  });
+
+  test("a_path_the_grammar_refuses_falls_back_to_a_folder_at_the_parent", () => {
+    expect(locationPathProblem("a/b.mov")).toBeUndefined();
+    expect(locationPathProblem("é/ß.mov")).toBeUndefined();
+    for (const [p, why] of [["", "empty"], ["a\\b", "backslash"], ["a\u0007b", "control"], ["/a", "absolute"], ["C:a", "drivePrefix"], ["a//b", "emptyComponent"], ["a/../b", "dotComponent"], ["x".repeat(4097), "tooLong"]] as const) {
+      expect(locationPathProblem(p), p).toBe(why);
+    }
+    if (WIN) return;
+    // A folder name with a `\` (legal on Linux and macOS) below the project folder.
+    const c = chooseRoot(file("film", "a\\b", "c.mov"), sources(), mint);
+    expect(c).toMatchObject({ kind: "folder", path: "c.mov", pending: { root: join(base, "film", "a\\b") } });
+    // A file name the grammar refuses has no location at all.
+    let e: unknown;
+    try {
+      chooseRoot(file("film", "bad\u0007.mov"), sources(), mint);
+    } catch (x) {
+      e = x;
+    }
+    expect(e).toBeInstanceOf(FinError);
+    expect(e).toMatchObject({ code: "INVALID_REQUEST", details: { field: "path", reason: "control" } });
+  });
+
+  test("roots_json_for_fin_node", () => {
+    folders.register({ id: "01jf0000000000000000000001", root: join(base, "shoot") }, by);
+    expect(rootsOf({ project: "/p", libraries: [{ id: LIB, root: "/l" }], folders: folders.list() })).toEqual({
+      project: "/p",
+      libraries: { [LIB]: "/l" },
+      folders: { "01jf0000000000000000000001": join(base, "shoot") },
+    });
+  });
+});
+
+describe("linked folders (Task 7.3: media.folder.map)", () => {
+  const run = <A>(e: Effect.Effect<A, FinError>): Promise<A> => Effect.runPromise(e);
+  const failure = (e: Effect.Effect<unknown, FinError>): Promise<FinError> => Effect.runPromise(Effect.flip(e));
+
+  test("maps_an_id_and_remaps_it_as_a_unit", async () => {
+    const id = "01JF0000000000000000000007";
+    const shoot = join(base, "here", "shoot");
+    mkdirSync(shoot, { recursive: true });
+    // Another machine's id, given in either case, kept lower-case.
+    expect(await run(folders.map({ id, root: shoot }, by))).toEqual({ id: id.toLowerCase(), root: shoot, rootKey: shoot, createdAt: now, createdBy: "local:console" });
+    const moved = join(base, "moved");
+    mkdirSync(moved);
+    now += 5;
+    expect(await run(folders.map({ id: id.toLowerCase(), root: moved }, by))).toMatchObject({ id: id.toLowerCase(), root: moved, createdAt: 1_000_000 });
+    expect(folders.list().map((f) => f.root)).toEqual([moved]);
+    // The handler answers the folder as mapped.
+    expect(await run(mediaFolderMap(folders, { id, root: shoot }, by))).toEqual({ folder: { id: id.toLowerCase(), root: shoot } });
+    expect(await run(mediaFolderMap(folders, { id, root: moved }, by))).toEqual({ folder: { id: id.toLowerCase(), root: moved } });
+    // Mints nothing on its own: a probe's pending folder of the same id is kept as mapped.
+    folders.register({ id: id.toLowerCase(), root: shoot }, by);
+    expect(folders.get(id.toLowerCase())?.root).toBe(moved);
+  });
+
+  test("refuses_what_cannot_be_a_folder", async () => {
+    const f = file("x.mov");
+    for (const [req, field, reason] of [
+      [{ id: "nope", root: base }, "id", "notUlid"],
+      [{ id: "01jf0000000000000000000001", root: "rel/dir" }, "root", "relative"],
+      [{ id: "01jf0000000000000000000001", root: join(base, "missing") }, "root", "notFound"],
+      [{ id: "01jf0000000000000000000001", root: f }, "root", "notDirectory"],
+    ] as const) {
+      expect(await failure(folders.map(req, by)), `${field} ${reason}`).toMatchObject({ code: "INVALID_REQUEST", details: { field, reason } });
+    }
+    expect(folders.list()).toEqual([]);
+  });
+
+  test("a_new_id_is_a_lowercase_ulid", () => {
+    const c = chooseRoot(file("away", "a.mov"), sources());
+    expect(c.kind === "folder" && isUlid(c.id) && c.id === c.id.toLowerCase()).toBe(true);
+  });
+});

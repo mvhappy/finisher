@@ -8,6 +8,13 @@ fn reserved_7g_codes_exit_3() {
     assert_eq!(exit_code("GUIDE_TOPIC_UNKNOWN"), 3);
 }
 
+/// Arch-schema9 Task 7: a library id taken, a root not mapped here.
+#[test]
+fn root_codes_exit_3() {
+    assert_eq!(exit_code("LIBRARY_ID_TAKEN"), 3);
+    assert_eq!(exit_code("ASSET_ROOT_UNMAPPED"), 3);
+}
+
 #[test]
 fn exit_codes_follow_the_contract() {
     assert_eq!(exit_code("USAGE"), 2);
