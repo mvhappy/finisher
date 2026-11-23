@@ -374,3 +374,7 @@ mod tests {
         assert_eq!(find(&views, "x#br1_zzzz").unwrap()["id"], "br1_zzzz");
     }
 }
+
+/// The declared outputs (arch D54, #325).
+#[path = "branch_out.rs"]
+pub mod out;

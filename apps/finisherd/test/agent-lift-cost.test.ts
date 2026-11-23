@@ -4,13 +4,14 @@
 // path whose resolution does not answer in time (a dead mount) is never walked on the event loop.
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import type { Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { hostEnv, type PathEnv } from "../src/agent/cli-paths.ts";
 import { providerPermissions, type ProviderRequest, TOOL_TEXT_MAX } from "../src/agent/permissions.ts";
 import type { RuleSource } from "../src/agent/rules.ts";
+import { cardPath } from "./support/card-path.ts";
 
 let root: string;
 let proj: string;
@@ -38,7 +39,7 @@ const source = (rules: Rule[], remembered: readonly string[] = []): RuleSource =
 function spied(dead?: string) {
   const host = hostEnv();
   const calls = { sync: 0, async: 0, deadSync: [] as string[] };
-  const isDead = (p: string) => dead !== undefined && (p === dead || p.startsWith(`${dead}/`));
+  const isDead = (p: string) => dead !== undefined && (p === dead || p.startsWith(`${dead}${sep}`));
   const sync = <T>(f: (p: string) => T) => (p: string) => {
     calls.sync++;
     if (isDead(p)) calls.deadSync.push(p);
@@ -84,14 +85,14 @@ describe("a file tool's targets are resolved only when an ask is reached (N-3)",
     expect(await explain(source([]), big, env)).toMatchObject({ decision: "ask", reason: "size", rule: "tool.oversized" });
     expect(await explain(source([rule("bare", "ask", "tool:Read")]), big, env)).toMatchObject({ decision: "ask", reason: "rule", rule: "bare", command: "tool:Read" });
     const patch = { tool: "apply_patch", input: { changes: [{ path: join(ws, "out", "a.txt"), kind: { type: "add" }, diff: "x".repeat(TOOL_TEXT_MAX) }] }, finalAsk: true };
-    expect(await explain(source([], [`tool:apply_patch(${join(ws, "out", "a.txt")})`]), patch, env)).toMatchObject({ decision: "ask", reason: "size" });
+    expect(await explain(source([], [`tool:apply_patch(${cardPath(join(ws, "out", "a.txt"))})`]), patch, env)).toMatchObject({ decision: "ask", reason: "size" });
     expect(calls).toEqual({ sync: 0, async: 0, deadSync: [] });
   });
 
   test("the paths are resolved once per decision, however many asks consult them", async () => {
     const req = { tool: "Read", input: { file_path: join(ws, "notes.md") } };
     const bare = rule("bare", "ask", "tool:Read");
-    const path = rule("path", "ask", `tool:Read(${ws}/*)`);
+    const path = rule("path", "ask", `tool:Read(${cardPath(ws)}/*)`);
     const one = spied();
     expect(await explain(source([bare]), req, one.env)).toMatchObject({ decision: "ask", rule: "bare" });
     const both = spied();
@@ -107,7 +108,7 @@ describe("at most MAX_TARGETS targets are lifted (N-3)", () => {
     input: { changes: Array.from({ length: n }, (_, i) => ({ path: join(ws, "out", `p${i}.txt`), kind: { type: "add" }, diff: "" })) },
     finalAsk: true,
   });
-  const all = (n: number) => Array.from({ length: n }, (_, i) => `tool:apply_patch(${join(ws, "out", `p${i}.txt`)})`);
+  const all = (n: number) => Array.from({ length: n }, (_, i) => `tool:apply_patch(${cardPath(join(ws, "out", `p${i}.txt`))})`);
 
   test("16 remembered targets lift harness.ask; 17 never do, and the card offers no remember", async () => {
     const { env } = spied();
@@ -127,7 +128,7 @@ describe("a dead mount never blocks the event loop (N-3)", () => {
   test("a target whose resolution does not answer in time is not walked, and is never lifted", async () => {
     const dead = join(root, "dead");
     const { env, calls } = spied(dead);
-    const name = `tool:Read(${join(dead, "x")})`;
+    const name = `tool:Read(${cardPath(join(dead, "x"))})`;
     const req = { tool: "Read", input: { file_path: join(dead, "x") }, finalAsk: true };
     const t0 = performance.now();
     expect(await explain(source([], [name]), req, env)).toMatchObject({ decision: "ask", reason: "harness", remember: false });

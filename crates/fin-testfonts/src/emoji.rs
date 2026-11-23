@@ -98,5 +98,11 @@ pub fn test_emoji_strikes(strikes: &[(&[u8], EmojiStrike)]) -> Vec<u8> {
         put32(&mut cblc, &[at, 0, len]);
     }
 
-    assemble_with(&SPEC, None, None, &[(b"CBLC", &cblc), (b"CBDT", &cbdt)])
+    assemble_with(
+        &SPEC,
+        None,
+        None,
+        None,
+        &[(b"CBLC", &cblc), (b"CBDT", &cbdt)],
+    )
 }

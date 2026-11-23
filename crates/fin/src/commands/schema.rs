@@ -222,3 +222,7 @@ pub fn params(scope: Option<&str>, path: Option<&str>) -> Result<Value, CoreErro
         .collect();
     Ok(json!({ "count": list.len(), "params": list }))
 }
+
+/// The declared outputs (arch D54, #325).
+#[path = "meta_out.rs"]
+pub mod out;

@@ -164,7 +164,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     const marker = (at) => ({ op: "marker.add", id: "$m", timeline: golden.timeline, at, label: "x" });
     const proposal = (txId, ops) => JSON.stringify({ txId, author: "test", branch: "main", schemaVersion, ops });
     try {
-      for (const m of ["propose", "withdraw", "pending", "pendingBindings", "sendForm", "markSent", "takeEvents", "speculativeHash"]) {
+      for (const m of ["propose", "withdraw", "pending", "pendingBindings", "sendForm", "markSent", "reject", "takeEvents", "speculativeHash"]) {
         assert.equal(typeof wasm.Session.prototype[m], "function", `Session.prototype.${m}`);
       }
       const committed = s.stateHash();
@@ -212,6 +212,18 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
       assert.equal(s.speculativeHash(), s.stateHash());
       assert.equal(thrown(() => s.propose(proposal("p1", [marker("1")]))).code, "IDEM_KEY_REUSED");
       assert.equal(thrown(() => s.withdraw("p1")).code, "NOT_FOUND");
+      // #321 Task 4: the server's refusal of the sent one drops it; a queued one is not sent.
+      s.propose(proposal("p3", [marker("2")]));
+      s.markSent("p3");
+      s.propose(proposal("p4", [marker("3")]));
+      assert.equal(thrown(() => s.reject("p4", JSON.stringify({ code: "X", message: "m", details: {} }))).code, "INVALID_REQUEST");
+      assert.equal(thrown(() => s.reject("p3", "not json")).code, "INVALID_FORMAT");
+      const refusal = { code: "POLICY_DENIED", message: "refused", details: { why: "test" } };
+      assert.equal(s.reject("p3", JSON.stringify(refusal)), undefined);
+      const events = JSON.parse(s.takeEvents());
+      assert.deepEqual(events[0], { type: "dropped", txId: "p3", error: refusal });
+      assert.deepEqual(events[1], { type: "rebased", txId: "p4" });
+      assert.deepEqual(JSON.parse(s.pending()).map((r) => [r.txId, r.state]), [["p4", "queued"]]);
     } finally {
       s.free();
     }

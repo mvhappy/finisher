@@ -28,7 +28,7 @@ import { Effect } from "effect";
 import { chainOf } from "../chain/chain.ts";
 import type { Audit, AuditInput } from "../control/audit.ts";
 import { requireAbsolute } from "../paths.ts";
-import { ANONYMOUS } from "../principal.ts";
+import { ANONYMOUS, personPresent } from "../principal.ts";
 import { scrubError, scrubParts } from "./scrub.ts";
 import type { Installed, Revoked } from "./lifecycle.ts";
 import { type Asker, isVerifyFailure, type PluginsShape } from "./registries.ts";
@@ -43,10 +43,26 @@ export interface PluginRpcDeps {
   readonly guard: Guard;
 }
 
-/** Who a handler serves (the chain's principal; `anonymous` outside the chain: fail closed). */
+/**
+ * Who a handler serves (the chain's principal; `anonymous` outside the chain: fail closed), and
+ * whether a person is present: not from an agent session's process or a peer not cleared (#242).
+ * `present` is read lazily, once: only the planner, approval and automatic updates ask it, so a
+ * registry read or the error scrubber never looks at the peer's process (#242 review).
+ */
 const askerOf = (options: object): Asker => {
-  const p = chainOf(options)?.principal ?? ANONYMOUS;
-  return { kind: p.kind, id: p.id, human: p.human };
+  const c = chainOf(options);
+  const p = c?.principal ?? ANONYMOUS;
+  let present: boolean | undefined;
+  return {
+    kind: p.kind,
+    id: p.id,
+    human: p.human,
+    get present() {
+      // No chain origin (a call outside the chain): not present, fail closed (#242 review).
+      present ??= c?.origin !== undefined && personPresent(p, c.origin);
+      return present;
+    },
+  };
 };
 
 /** Whether `by` may see where a registry lives, or where an error happened: a person. */

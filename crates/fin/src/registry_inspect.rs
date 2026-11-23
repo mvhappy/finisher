@@ -3,7 +3,7 @@
 
 use crate::commands::{inspect, log};
 use crate::registry::{Command, schema_of};
-use crate::registry_output::Output;
+use crate::registry_output::{Output, output_of};
 use crate::registry_rpcs::{Row, RpcUse, row, rpc};
 
 const fn read(
@@ -29,41 +29,56 @@ const fn read(
 }
 
 pub const INSPECT_COMMANDS: &[Command] = &[
-    read(
-        "track.ls",
-        "track",
-        "[--offset <n>] [--limit <n>]",
-        "tracks of --timeline (default all): id, name, kind, index, items, end, flags",
-        || schema_of::<inspect::TrackLsArgs>("track.ls"),
-    ),
-    read(
-        "asset.ls",
-        "asset",
-        "[--bin <bN>] [--offset <n>] [--limit <n>]",
-        "assets: id, kind, path, bin, duration",
-        || schema_of::<inspect::AssetLsArgs>("asset.ls"),
-    ),
-    read(
-        "bin.ls",
-        "bin",
-        "[--offset <n>] [--limit <n>]",
-        "bins as a tree: id, name, parent, path, bins and assets held",
-        || schema_of::<inspect::BinLsArgs>("bin.ls"),
-    ),
-    read(
-        "effect.ls",
-        "effect",
-        "[<i>] [--offset <n>] [--limit <n>]",
-        "stored effects, disabled too: item, id, kind, enabled, index, params",
-        || schema_of::<inspect::EffectLsArgs>("effect.ls"),
-    ),
-    read(
-        "log",
-        "history",
-        "[<txId>] [--before <rev>] [--limit <n>]",
-        "the branch's records, newest first (paged); one record's ops and changes",
-        || schema_of::<log::LogArgs>("log"),
-    ),
+    Command {
+        output: output_of::<inspect::out::TrackLsOutput>(),
+        ..read(
+            "track.ls",
+            "track",
+            "[--offset <n>] [--limit <n>]",
+            "tracks of --timeline (default all): id, name, kind, index, items, end, flags",
+            || schema_of::<inspect::TrackLsArgs>("track.ls"),
+        )
+    },
+    Command {
+        output: output_of::<inspect::out::AssetLsOutput>(),
+        ..read(
+            "asset.ls",
+            "asset",
+            "[--bin <bN>] [--offset <n>] [--limit <n>]",
+            "assets: id, kind, path, bin, duration",
+            || schema_of::<inspect::AssetLsArgs>("asset.ls"),
+        )
+    },
+    Command {
+        output: output_of::<inspect::out::BinLsOutput>(),
+        ..read(
+            "bin.ls",
+            "bin",
+            "[--offset <n>] [--limit <n>]",
+            "bins as a tree: id, name, parent, path, bins and assets held",
+            || schema_of::<inspect::BinLsArgs>("bin.ls"),
+        )
+    },
+    Command {
+        output: output_of::<inspect::out::EffectLsOutput>(),
+        ..read(
+            "effect.ls",
+            "effect",
+            "[<i>] [--offset <n>] [--limit <n>]",
+            "stored effects, disabled too: item, id, kind, enabled, index, params",
+            || schema_of::<inspect::EffectLsArgs>("effect.ls"),
+        )
+    },
+    Command {
+        output: output_of::<log::out::LogOutput>(),
+        ..read(
+            "log",
+            "history",
+            "[<txId>] [--before <rev>] [--limit <n>]",
+            "the branch's records, newest first (paged); one record's ops and changes",
+            || schema_of::<log::LogArgs>("log"),
+        )
+    },
 ];
 
 const PB: &[&str] = &["projectId", "branch"];

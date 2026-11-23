@@ -539,5 +539,11 @@ fn layer<E>(
             quads::draw(l, at, onto, &res, st, draw)?;
         }
     }
+    // What its picture left out (an SVG's unpinned text), as part skips of the drawn layer.
+    let notes = st.nesting.src.notes(l);
+    st.skips.extend(notes.into_iter().map(|i| Skipped {
+        drawn: true,
+        ..skipped(l, &i.code, i.details)
+    }));
     Ok(())
 }

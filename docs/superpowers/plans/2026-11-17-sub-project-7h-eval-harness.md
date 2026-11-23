@@ -276,8 +276,10 @@ Each batch is reviewed as one unit by a fresh reviewer before the next merges; f
 
 **Files:** Modify `packages/contracts/src/agent.ts` (≤ +8: `Session.trigger` adds `eval`; `Session.eval?` and start payload `eval?: {runId, taskId, variant}`), the agent store (one `agent` migration for the tag), the start handler (refuse `eval` from `agent` or `device` principals: `SCOPE_DENIED {reason: evalTag}`), the journal's `agent.session` emission, tests.
 
-- [ ] **Failing tests:** `eval_tag_from_console_recorded`, `eval_tag_from_agent_refused`, `journal_trigger_eval`, `eval_tag_is_not_content`.
-- [ ] Implement; gates, e2e → PASS. **Commit** `feat(agent): eval trigger on sessions`.
+- [x] **Failing tests:** `eval_tag_from_console_recorded`, `eval_tag_from_agent_refused`, `journal_trigger_eval`, `eval_tag_is_not_content`.
+- [x] Implement; gates, e2e → PASS. **Commit** `feat(agent): eval trigger on sessions`.
+
+*As built (Task 6, 2026-11-23):* the tag is contracts `EvalTag`, three bounded tokens (`runId` as `packages/eval`'s run id, `taskId` as a task id, `variant` printable ASCII without spaces, ≤ 128), so it cannot carry text (another key is dropped, as RPC payloads drop unknown keys: they are not refused); agent migration 0014 adds `sessions.eval` (JSON) beside 0009's `trigger`; only `console` and `local` may set it (an allow-list, so `agent`, `device` and any later kind are refused with `SCOPE_DENIED {reason: evalTag}`); the journal's `agent.session` carries `trigger: eval` and not the tag; `EVAL_TAG_SUPPORTED` is true. Tests: `apps/finisherd/test/agent-eval-tag.test.ts`, `agent-journal-review.test.ts`, `packages/eval/src/drive.test.ts`.
 
 ### Task 7: The eval server and the run driver, on the fake harness — tier: opus — branch `sp7h-t7-runner`
 

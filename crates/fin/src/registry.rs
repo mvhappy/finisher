@@ -4,7 +4,7 @@
 use schemars::JsonSchema;
 use serde_json::{Value, json};
 
-use crate::registry_output::Output;
+use crate::registry_output::{Output, output_of};
 
 #[derive(Clone, Copy)]
 pub struct Command {
@@ -43,6 +43,12 @@ pub struct Command {
 impl Command {
     pub fn id(&self) -> &'static str {
         self.id.unwrap_or(self.name)
+    }
+
+    /// The command's tool name for a model API or an MCP client (arch D54, agent spec §4.3):
+    /// its id with `.` → `_`, so a rename never changes it (`registry_names_tests.rs`).
+    pub fn tool_name(&self) -> String {
+        self.id().replace('.', "_")
     }
 
     /// `fin clip insert --track <t> ...`
@@ -109,7 +115,7 @@ pub const COMMANDS: &[Command] = &[
         schema: batch_line,
         id: None,
         aliases: &[],
-        output: Output::Untyped,
+        output: output_of::<crate::commands::edit::out::BatchOutput>(),
     },
     Command {
         name: "help",
@@ -122,7 +128,7 @@ pub const COMMANDS: &[Command] = &[
         schema: none,
         id: None,
         aliases: &[],
-        output: Output::Untyped,
+        output: output_of::<crate::commands::schema::out::HelpOutput>(),
     },
     Command {
         name: "whoami",
@@ -135,7 +141,7 @@ pub const COMMANDS: &[Command] = &[
         schema: none,
         id: None,
         aliases: &[],
-        output: Output::Untyped,
+        output: output_of::<crate::commands::schema::out::WhoamiOutput>(),
     },
     Command {
         name: "schema",
@@ -206,3 +212,7 @@ pub fn find(name: &str) -> Option<&'static Command> {
 pub fn names() -> Vec<&'static str> {
     commands().map(|c| c.name).collect()
 }
+
+#[cfg(test)]
+#[path = "registry_names_tests.rs"]
+mod names_tests;

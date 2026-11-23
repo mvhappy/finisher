@@ -276,15 +276,16 @@ pub fn entity_conflict(
     theirs: &[(&str, Footprint)],
 ) -> Option<(&'static str, String)> {
     let theirs: Vec<(&str, &Footprint)> = theirs.iter().map(|(t, f)| (*t, f)).collect();
-    entity_conflict_in(ours, own, &theirs)
+    entity_conflict_in(ours, own, &theirs).map(|(r, t)| (r, t.to_string()))
 }
 
-/// [`entity_conflict`] over borrowed footprints (the engine's, shared between rebases).
-pub(crate) fn entity_conflict_in(
+/// [`entity_conflict`] over borrowed footprints (the engine's, shared between rebases), each
+/// tagged with what names its record (a txId, or an index): the tag of the one to blame.
+pub(crate) fn entity_conflict_in<T: Copy>(
     ours: &Footprint,
     own: &BTreeSet<String>,
-    theirs: &[(&str, &Footprint)],
-) -> Option<(&'static str, String)> {
+    theirs: &[(T, &Footprint)],
+) -> Option<(&'static str, T)> {
     // Entities ours needs, each with the record that removed it last (None once re-created).
     let mut needed: Vec<(&str, Option<usize>)> = ours
         .touches
@@ -315,7 +316,7 @@ pub(crate) fn entity_conflict_in(
     removed
         .map(|i| (reasons::REMOVED, i))
         .or(same)
-        .map(|(reason, i)| (reason, theirs[i].0.to_string()))
+        .map(|(reason, i)| (reason, theirs[i].0))
 }
 
 /// `SAME_EDGE` or `SAME_PARAM` when both touch the same edge or parameter of one entity.
@@ -344,14 +345,13 @@ fn change_reason(t: &Touch) -> Option<&'static str> {
 
 /// The first intervening record (of `theirs`, in order) that changed an entity `ours` puts
 /// back whole ([`Footprint::overwrites`]), one nested in it or what lies on it ([`changed`]),
-/// with the txId to blame: `SAME_EDGE` when it moved an edge of any put-back entity, else
-/// `SAME_PARAM`. Entities in
-/// `own` are never judged (module docs).
-pub(crate) fn overwrite_conflict(
+/// with the tag of the one to blame: `SAME_EDGE` when it moved an edge of any put-back entity,
+/// else `SAME_PARAM`. Entities in `own` are never judged (module docs).
+pub(crate) fn overwrite_conflict<T: Copy>(
     ours: &Footprint,
     own: &BTreeSet<String>,
-    theirs: &[(&str, &Footprint)],
-) -> Option<(&'static str, String)> {
+    theirs: &[(T, &Footprint)],
+) -> Option<(&'static str, T)> {
     let put_back: Vec<&str> = ours
         .overwrites
         .iter()
@@ -372,7 +372,7 @@ pub(crate) fn overwrite_conflict(
         } else {
             return None;
         };
-        Some((reason, tx.to_string()))
+        Some((reason, *tx))
     })
 }
 
