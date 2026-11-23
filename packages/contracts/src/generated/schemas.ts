@@ -267,7 +267,7 @@ export const hookHarnessMatches: Same<typeof HookHarnessSchema.Type, T.HookHarne
 export const HookModeSchema = Schema.Union([AgentModeSchema, Schema.String]);
 export const hookModeMatches: Same<typeof HookModeSchema.Type, T.HookMode> = true;
 export const HookProjectSchema = Schema.Struct({
-  dir: Schema.String,
+  dir: Schema.optionalKey(Schema.String),
   id: Schema.String,
 });
 export const hookProjectMatches: Same<typeof HookProjectSchema.Type, T.HookProject> = true;

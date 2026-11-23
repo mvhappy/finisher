@@ -16,8 +16,8 @@ use fin_jobs::{
 };
 use fin_plugin_api::protocol::{
     COMMAND_KIND, COMMAND_KIND_VERSION, CallLimits, CommandRun, HOOK_KIND, HOOK_KIND_VERSION,
-    HandleAccess, HandleInfo, HandleKind, HookRequest, HookRun, MAX_MESSAGE_BYTES, PluginContext,
-    PluginRefFull,
+    HandleAccess, HandleInfo, HandleKind, HookRun, MAX_MESSAGE_BYTES, PluginContext,
+    PluginHookRequest, PluginRefFull,
 };
 use fin_plugin_api::schema_subset::CompiledArgs;
 use serde_json::{Value, json};
@@ -69,7 +69,7 @@ pub enum JobBody<'a> {
         args: Value,
     },
     /// A `plugin.hook` v1 job calling the handler [`Job::command`] names.
-    Hook { request: HookRequest },
+    Hook { request: PluginHookRequest },
 }
 
 /// One command or hook job to run.

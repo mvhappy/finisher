@@ -6,7 +6,7 @@
 use fin_core::events::payloads::{AgentMode, Harness};
 use fin_plugin_api::protocol::hook::{
     HOOK_PROTOCOL_VERSION, HookClass, HookEvent, HookProject, HookReply, HookRequest, HookRun,
-    HookSession,
+    HookSession, PluginHookProject, PluginHookRequest,
 };
 use serde_json::{Value, json};
 
@@ -163,7 +163,7 @@ fn request_v_is_1() {
         }),
         Some(HookProject {
             id: "01J00000000000000000000001".into(),
-            dir: "/projects/demo".into(),
+            dir: Some("/projects/demo".into()),
         }),
         json!({"rpc": "item.trim"}),
     );
@@ -193,7 +193,7 @@ fn request_v_is_1() {
         None,
         Some(HookProject {
             id: "p".into(),
-            dir: "/p".into(),
+            dir: Some("/p".into()),
         }),
         Value::Null,
     );
@@ -218,15 +218,68 @@ fn request_v_is_1() {
     );
     assert_eq!(serde_json::from_value::<HookRequest>(v).unwrap(), server);
 
-    // A plugin handler's job params carry the same request.
+    // A plugin handler's job params carry the same request, without the folder (#439).
     let run = HookRun {
         handler: "onPreCommand".into(),
-        request: req.clone(),
+        request: req.clone().into(),
     };
     let v = serde_json::to_value(&run).unwrap();
     assert_eq!(v["handler"], "onPreCommand");
     assert_eq!(v["request"]["v"], 1);
     assert_eq!(serde_json::from_value::<HookRun>(v).unwrap(), run);
+}
+
+#[test]
+fn a_plugin_request_is_the_command_request_without_dir() {
+    // Owner decision 2026-11-23 (#439): no absolute host path reaches a plugin. The plugin's
+    // request is the command hook's with `project.dir` dropped, and nothing else changed.
+    let session = HookSession {
+        id: "s1".into(),
+        role: "editor".into(),
+        mode: AgentMode::Draft.into(),
+        harness: Harness::Fake.into(),
+        root_branch: Some("main".into()),
+    };
+    let project = HookProject {
+        id: "p1".into(),
+        dir: Some("/projects/demo".into()),
+    };
+    let cmd = HookRequest::new(
+        HookEvent::PreCommand,
+        Some(session),
+        Some(project),
+        json!({"rpc": "item.trim", "n": [1, 2]}),
+    );
+    let mut want = serde_json::to_value(&cmd).unwrap();
+    assert_eq!(want["project"]["dir"], "/projects/demo");
+    want["project"].as_object_mut().unwrap().remove("dir");
+    let plugin = PluginHookRequest::from(cmd.clone());
+    assert_eq!(serde_json::to_value(&plugin).unwrap(), want);
+    assert_eq!(plugin.project, Some(PluginHookProject { id: "p1".into() }));
+    // A server-scoped request maps to one without a project.
+    let server = HookRequest::new(HookEvent::JobDone, None, None, Value::Null);
+    let v = serde_json::to_value(PluginHookRequest::from(server.clone())).unwrap();
+    assert_eq!(v, serde_json::to_value(&server).unwrap());
+    assert!(v.get("project").is_none(), "{v}");
+
+    // A command hook's request decodes with and without `dir`; without, none is written back.
+    let with: HookRequest = serde_json::from_value(
+        json!({"event": "PreCommand", "v": 1, "project": {"id": "p1", "dir": "/d"}, "payload": {}}),
+    )
+    .unwrap();
+    assert_eq!(with.project.unwrap().dir.as_deref(), Some("/d"));
+    let bare = json!({"event": "PreCommand", "v": 1, "project": {"id": "p1"}, "payload": {}});
+    let without: HookRequest = serde_json::from_value(bare.clone()).unwrap();
+    assert_eq!(without.project.as_ref().unwrap().dir, None);
+    assert_eq!(serde_json::to_value(&without).unwrap(), bare);
+
+    // A plugin ignores an older host's `dir`: decoded, never kept or written back.
+    let old: PluginHookRequest = serde_json::from_value(
+        json!({"event": "PreCommand", "v": 1, "project": {"id": "p1", "dir": "/d"}, "payload": {}}),
+    )
+    .unwrap();
+    assert_eq!(old.project, Some(PluginHookProject { id: "p1".into() }));
+    assert_eq!(serde_json::to_value(&old).unwrap(), bare);
 }
 
 #[test]

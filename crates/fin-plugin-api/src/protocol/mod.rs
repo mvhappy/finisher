@@ -8,7 +8,8 @@
 //! - [`CommandRun`] and [`CommandOut`] ([`command`]): the params and result of a
 //!   `plugin.command` v1 job (spec §3.6's `command.run`);
 //! - [`hook`]: the hook events, [`HookRequest`] and [`HookReply`] (7F), shared by command hooks
-//!   and a `plugin.hook` v1 job's params ([`HookRun`]) and result;
+//!   and a `plugin.hook` v1 job's params ([`HookRun`], whose request is [`PluginHookRequest`]:
+//!   no project folder, #439) and result;
 //! - [`calls`]: the plugin → host calls (`call {id, method, params}` → `reply`) of host API 1.1,
 //!   and [`calls_analysis`]: 8C's (`media.pcm`, `analysis.get|find`, `job.submit`);
 //! - [`AnalyzeRun`] and [`AnalyzeResult`] ([`analyze`]): an `analyze` v1 job's params and
@@ -48,7 +49,8 @@ pub use handles::{FileRef, Handle, HandleAccess, HandleInfo, HandleKind};
 pub use hook::{
     DEFAULT_HOOK_TIMEOUT_S, HOOK_KIND, HOOK_KIND_VERSION, HookClass, HookEvent, HookHarness,
     HookMode, HookOnTimeout, HookOut, HookProject, HookReply, HookRequest, HookRun, HookSession,
-    MAX_BLOCK_REASON_BYTES, MAX_CONTEXT_TEXT_BYTES, MAX_HOOK_TIMEOUT_S, ReplyTooLarge,
+    MAX_BLOCK_REASON_BYTES, MAX_CONTEXT_TEXT_BYTES, MAX_HOOK_TIMEOUT_S, PluginHookProject,
+    PluginHookRequest, ReplyTooLarge,
 };
 pub use rights::{JobRights, PluginScope, Reach, ReachAll, RightsBranch, RightsPrincipal};
 pub use rpc::{
