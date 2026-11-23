@@ -24,7 +24,7 @@ use crate::{ProjectStatus, ServedTx, StoreEvent};
 )]
 #[allow(
     clippy::large_enum_variant,
-    reason = "Tx grew by its optional schema 9 members (seenRev, stack, subject); boxing would churn call sites other streams own"
+    reason = "Tx carries optional schema 9 members (seenRev, stack, subject); these values are built once and moved, so boxing buys nothing"
 )]
 pub enum EngineEvent {
     /// A record imported from the folder, as the follow stream serves it ([`ServedTx`]: a

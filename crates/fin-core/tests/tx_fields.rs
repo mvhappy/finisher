@@ -1,7 +1,8 @@
 //! `Tx.seenRev`, `Tx.stack` and `Tx.subject` (arch D41 #303, D44 #309): optional record
 //! fields first written at schema 9. A tx without them keeps its bytes (the pinned record of
-//! `tx_via.rs` too); a rebase keeps `seenRev` (the same write); a record a history planner
-//! makes has none of them; the strict field check knows them.
+//! `tx_via.rs` too); a rebase keeps all three (the same write); a record a history planner
+//! makes (undo, redo, undo-to, pick, merge, revert) has none of them; the strict field check
+//! knows them.
 
 mod common;
 
@@ -119,12 +120,18 @@ fn rebase_keeps_seen_rev() {
     stale.tx_id = "tx-b".into();
     stale.author = "alice".into();
     stale.seen_rev = Some(0);
+    stale.stack = Some("agent:editor:s1".into());
+    stale.subject = Some("owner".into());
     let r = rebase_tx(&base, &head, &stale, &[c1], &mut MemIds::after(&head)).unwrap();
     assert_eq!(r.tx.base_rev, 1, "rebased to the head");
     assert_eq!(
-        r.tx.seen_rev,
-        Some(0),
-        "the same write keeps what its author read"
+        (
+            r.tx.seen_rev,
+            r.tx.stack.as_deref(),
+            r.tx.subject.as_deref()
+        ),
+        (Some(0), Some("agent:editor:s1"), Some("owner")),
+        "the same write keeps what its author read, its stack and its subject"
     );
 }
 
@@ -175,6 +182,28 @@ fn merge_plan_has_no_seen_rev() {
     for p in &plan.planned {
         assert_planned(&p.intent);
     }
+}
+
+#[test]
+fn revert_plan_has_no_seen_rev() {
+    let mut log = stamped_branch();
+    log.merge("br1", "main", "dave", "m1", false).unwrap();
+    let v = log.revert("m1", "main", "dave", "v1").unwrap().unwrap();
+    assert_planned(&v.record.intent);
+}
+
+#[test]
+fn undo_to_plan_has_no_seen_rev() {
+    let mut log = MemLog::new(with_clips(&[10, 10]));
+    let cp = log.checkpoint("main", "cp", "alice", "before");
+    log.try_commit_with("main", "e1", "alice", vec![delete("c1")], |t| {
+        t.seen_rev = Some(cp);
+        t.stack = Some("agent:editor:s1".into());
+        t.subject = Some("owner".into());
+    })
+    .unwrap();
+    let u = log.undo_to("main", "alice", cp, "u1").unwrap();
+    assert_planned(&u.record.intent);
 }
 
 /// `check_tx_fields` on `input`, decoded and encoded again as fin-node's `parse_tx` does.
