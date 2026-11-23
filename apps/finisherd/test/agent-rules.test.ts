@@ -518,7 +518,10 @@ describe("rules on a server", () => {
       const first = settingsRules(path, "user", "settings.json");
       expect(first.map((r) => r.id)).toEqual(["u1"]);
       expect(settingsRules(path, "user", "settings.json")).toBe(first);
-      // The same size and mtime: its ctime (which no one can put back) still moves.
+      // The same size and mtime: its ctime (which no one can put back) still moves. NTFS stamps
+      // times at the system clock's tick (about 1 ms or coarser), so on Windows a tick passes
+      // first, as one always has after a real read (only `Date` is faked here; #495).
+      if (process.platform === "win32") for (const t0 = performance.now(); performance.now() - t0 < 20; );
       write("u2");
       expect(settingsRules(path, "user", "settings.json").map((r) => r.id)).toEqual(["u2"]);
     } finally {

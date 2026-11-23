@@ -11,7 +11,11 @@
 //   (less what this thread's other watches reserved and a 10% margin): one that does not fit
 //   is never started (`WATCH_LIMIT`, the library is polled).
 // - **macOS and Windows:** Node's recursive `fs.watch` (FSEvents, `ReadDirectoryChangesW`),
-//   with dot paths ignored.
+//   with dot paths ignored. An event names an entry, and its directory is rescanned. On Windows
+//   a `change` that names a directory the catalog knows (`ReadDirectoryChangesW` reports one
+//   whose contents changed) rescans that directory itself, not its parent (#206). Whether it is
+//   a directory comes from the catalog, never from the filesystem (no `stat` under a root from
+//   here).
 //
 // Any failure, at start or later (`ENOSPC`, `EACCES`, a removed root, an overflowed budget),
 // degrades the library to 5-minute polls with `WATCH_DEGRADED`; a watch never runs partially.
@@ -39,12 +43,35 @@ export interface WatchOptions {
    * directory is reached through its known parent.
    */
   readonly known: (lib: string, components: ReadonlyArray<Uint8Array>) => ReadonlyArray<string>;
+  /**
+   * Whether the catalog holds `components` itself as a live directory (not `missing` or
+   * `excluded`): a Windows `change` names such a directory (#206). Default: any known one.
+   */
+  readonly live?: (lib: string, components: ReadonlyArray<Uint8Array>) => boolean;
   /** `fs.inotify.max_user_watches` (tests); `undefined`: not Linux or unreadable. */
   readonly maxUserWatches?: () => number | undefined;
   /** Use the native watcher (default: on Linux). */
   readonly native?: boolean;
   /** The quiet-time timer (tests move it by hand); `after` answers its cancel. */
   readonly timers?: { after(ms: number, f: () => void): () => void };
+}
+
+/**
+ * Where an `fs.watch` event naming `parts` points (#206): on Windows a `change` of a directory the
+ * catalog holds live (its contents or times changed) is that directory itself; anything else is
+ * the entry's parent directory (the watcher then rescans its deepest known ancestor).
+ */
+export function eventTarget(
+  lib: string,
+  type: string,
+  parts: ReadonlyArray<Uint8Array>,
+  o: { readonly known: WatchOptions["known"]; readonly live?: WatchOptions["live"]; readonly windows: boolean },
+): { readonly own: ReadonlyArray<string> } | { readonly parent: ReadonlyArray<Uint8Array> } {
+  if (o.windows && type === "change") {
+    const own = o.known(lib, parts);
+    if (own.length === parts.length && (o.live?.(lib, parts) ?? true)) return { own };
+  }
+  return { parent: parts.slice(0, -1) };
 }
 
 interface Watch {
@@ -58,6 +85,8 @@ interface Watch {
   timer: (() => void) | undefined;
 }
 
+/** `ReadDirectoryChangesW` reports a directory whose contents changed (#206). */
+const WINDOWS = process.platform === "win32";
 const SLASH = 0x2f;
 const BACKSLASH = 0x5c;
 const DOT = 0x2e;
@@ -101,6 +130,7 @@ export class Watches {
   readonly #quietMs: number;
   readonly #maxDirs: number;
   readonly #known: WatchOptions["known"];
+  readonly #live: WatchOptions["live"];
   readonly #maxUser: () => number | undefined;
   readonly #native: boolean;
   readonly #after: (ms: number, f: () => void) => () => void;
@@ -111,6 +141,7 @@ export class Watches {
     this.#quietMs = opts.quietMs ?? WATCH_QUIET_MS;
     this.#maxDirs = opts.maxDirs ?? WATCH_MAX_DIRS;
     this.#known = opts.known;
+    this.#live = opts.live;
     this.#native = opts.native ?? process.platform === "linux";
     this.#maxUser = opts.maxUserWatches ?? readMaxUserWatches;
     this.#after = opts.timers?.after.bind(opts.timers) ?? realAfter;
@@ -153,8 +184,8 @@ export class Watches {
     let w: Watch | undefined;
     let watcher: FSWatcher;
     try {
-      watcher = fsWatch(root, { recursive: true, encoding: "buffer", persistent: true, ignore: dotPath }, (_type, name) => {
-        if (w !== undefined) this.#named(lib, w, name as Buffer | string | null);
+      watcher = fsWatch(root, { recursive: true, encoding: "buffer", persistent: true, ignore: dotPath }, (type, name) => {
+        if (w !== undefined) this.#named(lib, w, type, name as Buffer | string | null);
       });
     } catch (e) {
       return { ok: false, reason: codeOf(e) };
@@ -217,21 +248,31 @@ export class Watches {
     this.#arm(lib, w);
   }
 
-  /** An `fs.watch` event: the directory of the entry it names. */
-  #named(lib: string, w: Watch, name: Buffer | string | null): void {
+  /**
+   * An `fs.watch` event: the directory of the entry it names, or, on Windows, for a `change` of
+   * a directory the catalog knows (its contents changed), that directory. A `rename` of one
+   * (gone, moved, replaced) still rescans its parent.
+   */
+  #named(lib: string, w: Watch, type: string, name: Buffer | string | null): void {
     if (this.#watches.get(lib) !== w) return;
     if (name === null) w.all = true;
     else if (!w.all) {
       const parts = splitRaw(typeof name === "string" ? Buffer.from(name, "utf8") : name);
       if (parts.length === 0 || parts.some((p) => p[0] === DOT)) return;
-      this.#addDir(lib, w, parts.slice(0, -1));
+      const t = eventTarget(lib, type, parts, { known: this.#known, ...(this.#live === undefined ? {} : { live: this.#live }), windows: WINDOWS });
+      if ("own" in t) this.#addKnown(w, t.own);
+      else this.#addDir(lib, w, t.parent);
     }
     this.#arm(lib, w);
   }
 
   #addDir(lib: string, w: Watch, parts: ReadonlyArray<Uint8Array>): void {
     if (parts.some((p) => p[0] === DOT)) return;
-    const dir = this.#known(lib, parts);
+    this.#addKnown(w, this.#known(lib, parts));
+  }
+
+  /** Adds `dir` (base64 components the catalog knows). */
+  #addKnown(w: Watch, dir: ReadonlyArray<string>): void {
     w.dirs.set(dir.join("/"), dir);
     if (w.dirs.size > this.#maxDirs) {
       w.all = true;

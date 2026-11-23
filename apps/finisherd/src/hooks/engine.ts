@@ -60,7 +60,8 @@
 //   keeps `hookId: <handler>` with `layer: plugin` and `pluginId`. It has no `spec`: `principals`
 //   is `agent`, no `match`, the manifest's `timeoutS` and `onTimeout` (absent: blocking events
 //   fail closed). A handler that does not receive the event (`notReceived`) is
-//   skipped like a hook that no longer applies.
+//   skipped like a hook that no longer applies. It reads `forPlugin(req)`: the project by id,
+//   never its folder (#439); a command hook always gets `project.dir` (it does not run without).
 // - **Sandbox warning:** a hook that runs unconfined (`direct`) is logged once per server start
 //   (`server.status` lists the `hook` profile's warning all along).
 // - **Closing** (`close`, at server stop): the queue is dropped, running processes are killed
@@ -75,7 +76,7 @@
 import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { type FinError, HOOK_CLASSES, HOOK_LIMITS, type HookEvent, type HookLayer, type Session } from "@finisher/contracts";
-import type { HookRequest, HookSession } from "@finisher/core-types";
+import type { HookRequest, HookSession, PluginHookRequest } from "@finisher/core-types";
 import { Effect } from "effect";
 import { RACY_MS } from "../agent/file-cache.ts";
 import { globMatch } from "../agent/glob.ts";
@@ -147,7 +148,7 @@ export interface SessionNotices {
  * `plugin.hook` job; `signal` aborts when the server stops (the job is cancelled).
  */
 export interface PluginHookPort {
-  run(h: ConfiguredHook, req: HookRequest, at: HookAt, signal?: AbortSignal): Promise<HookRun>;
+  run(h: ConfiguredHook, req: PluginHookRequest, at: HookAt, signal?: AbortSignal): Promise<HookRun>;
   /** Changes whenever the enabled plugins' hook rows do (called at every dispatch: cheap). */
   digest(): string;
 }
@@ -250,6 +251,18 @@ const relativeTo = (t: string, dir: string): string => {
   }
   return out;
 };
+
+/**
+ * A plugin handler's request (fin-plugin-api's `From<HookRequest>`): the command hook's with
+ * `project.dir` dropped, built field by field (a spread would carry `dir` through structural typing).
+ */
+export const forPlugin = (req: HookRequest): PluginHookRequest => ({
+  event: req.event,
+  v: req.v,
+  ...(req.session === undefined ? {} : { session: req.session }),
+  ...(req.project === undefined ? {} : { project: { id: req.project.id } }),
+  payload: req.payload,
+});
 
 const sessionOf = (s: Session): HookSession => ({ id: s.id, role: s.role, mode: s.mode, harness: s.harness, ...(s.rootBranch === undefined ? {} : { rootBranch: s.rootBranch }) });
 
@@ -413,7 +426,8 @@ class Engine implements HookEngineImpl {
     const cls = HOOK_CLASSES[event];
     const counters = this.#counters[event];
     const dir = at.projectId === undefined ? undefined : this.#d.config.dirOf(at.projectId);
-    const project = at.projectId === undefined ? {} : { project: { id: at.projectId, dir: dir ?? "" } };
+    // No folder when the project is not open here: a command hook then does not run (`#start`).
+    const project = at.projectId === undefined ? {} : { project: { id: at.projectId, ...(dir === undefined ? {} : { dir }) } };
     const req: HookRequest = { event, v: 1, ...(at.session === undefined ? {} : { session: sessionOf(at.session) }), ...project, payload };
     const texts: string[] = [];
     const ids: string[] = [];
@@ -497,7 +511,7 @@ class Engine implements HookEngineImpl {
   }
 
   #start(h: ConfiguredHook, req: HookRequest, at: HookAt, dir: string | undefined): Promise<HookRun | undefined> {
-    if (!isCommandHook(h)) return this.#d.plugins?.run(h, req, at, this.#stopping.signal) ?? Promise.resolve(undefined);
+    if (!isCommandHook(h)) return this.#d.plugins?.run(h, forPlugin(req), at, this.#stopping.signal) ?? Promise.resolve(undefined);
     const projectId = at.projectId;
     if (projectId === undefined && h.spec?.fin === true) return Promise.resolve({ kind: "unavailable", detail: "a fin hook needs the event's project for its credential" } satisfies HookFailure);
     if (projectId !== undefined && dir === undefined) return Promise.resolve({ kind: "unavailable", detail: "the project is not open on this server" } satisfies HookFailure);
