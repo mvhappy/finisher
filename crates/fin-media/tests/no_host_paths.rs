@@ -1,11 +1,23 @@
-//! A ratchet on host paths in media job types (#327, arch D38).
+//! A ratchet on host paths in media job types (#327, arch D38; plan
+//! `2026-11-23-arch-job-inputs.md` Task 1).
 //!
 //! Walks the JSON Schemas of the documents a media worker reads (`in/snapshot.json`,
-//! `in/manifest.json`) and of every media kind's params and result types, and collects each
-//! string property whose name says it is a place on a machine (`path`, `dir`, `root`, `cache`,
-//! `file`, `out`, `outDir`) or whose description says it is absolute. The set must equal the two
-//! lists below: a new field fails the test, and so does an entry that no longer exists, so the
-//! #327 tasks delete entries as they go.
+//! `in/manifest.json`) and of every media kind's params, results and side documents, and collects
+//! each string property whose name says it is a place on a machine ([`path_like`]) or whose
+//! description says it is absolute. The set must equal the lists below: a new field fails the
+//! test, and so does an entry that no longer exists, so the #327 tasks delete entries as they go.
+//! [`every_media_job_type_is_walked`] keeps the roots in step with `fin_media::jobs`.
+//!
+//! Not reachable from here: the waveform's `in/pcm.json {key, dir}` (a private `PcmRef` in
+//! `fin-workers` `media/wave.rs`, inventory row 6a), `start.job.extra.reads` (TypeScript, row 7)
+//! and `fin-jobs`' `FileGrant`/`Dirs` (placement, row 9). Task 2 gives `in/pcm.json` a
+//! `fin-media` type, which then belongs among the roots.
+//!
+//! Lists that later branches must update: Tasks 2–5 empty [`WORKER_KNOWN`]; schema 9
+//! (`arch-d40-schema9`) changes `Asset.path` into a location and must update
+//! [`SCHEMA_REPLACED`]. Plan Task 2 keeps `ManifestFonts.cache` as `Option<InputName>` (the
+//! `fonts` input): a name, not a path, which this walk still flags by its name, so Task 2 decides
+//! whether it moves to a list of its own or is renamed.
 
 use std::collections::BTreeSet;
 
@@ -13,13 +25,9 @@ use fin_media::jobs::*;
 use schemars::{JsonSchema, Schema, schema_for};
 use serde_json::{Map, Value};
 
-/// Fields a worker document may still hold until #327's batch B (inventory rows 1–6b), and
-/// answers a worker or the host gives that name a file, which are not job inputs (media spec
-/// §3.2).
+/// Host paths a worker document still holds until #327's batch B (inventory rows 1–6b): what
+/// Tasks 2–5 must empty.
 const WORKER_KNOWN: &[&str] = &[
-    // #327 input: `in/snapshot.json`'s stored path (a schema-8 path verbatim; blanked by the
-    // worker's snapshot projection for `legacy` locations).
-    "Asset.path",
     // #327 input: the original's absolute path (rows 1 and 5).
     "OriginalFile.path",
     // #327 input: a media-cache proxy entry's directory (row 2).
@@ -31,17 +39,28 @@ const WORKER_KNOWN: &[&str] = &[
     // #327 input: a library's canonical root, in `ProxyParams.file` and `PcmParams.file`
     // (rows 6 and 6b).
     "ProxyLibraryFile.root",
-    // answer, not an input: the export's project-relative path in the report.
+];
+
+/// The model's stored path in `in/snapshot.json`: Tasks 2–5 blank its absolute (`legacy`) values
+/// in the worker's projection and keep the field, which is value-checked by
+/// `no_worker_document_holds_a_host_path` (Task 4). Schema 9 replaces it by a location whose
+/// relative path is legitimate, and updates this entry.
+const SCHEMA_REPLACED: &[&str] = &["Asset.path"];
+
+/// Answers a worker or the host gives that name a file: not job inputs (media spec §3.2), allowed
+/// for good.
+const ANSWERS: &[&str] = &[
+    // The export's project-relative path in the report.
     "ExportFile.path",
-    // answer, not an input: relative to `out/`, then the frame's final path in the stored result.
+    // Relative to `out/`, then the frame's final path in the stored result.
     "LookFrame.file",
-    // answer, not an input: the file in the frame's cache entry.
+    // The file in the frame's cache entry.
     "PreviewFrame.file",
-    // answer, not an input: the plan's file name in its cache entry.
+    // The plan's file name in its cache entry.
     "PreviewFramePlan.file",
-    // answer, not an input: a sprite's file in the filmstrip entry.
+    // A sprite's file in the filmstrip entry.
     "StripSprite.file",
-    // answer, not an input: a thumbnail's file in its entry.
+    // A thumbnail's file in its entry.
     "ThumbItem.file",
 ];
 
@@ -54,8 +73,34 @@ const HOST_ONLY: &[&str] = &[
     "RenderParams.out",
 ];
 
-/// Names a string property must not have unless listed.
-const NAMES: &[&str] = &["path", "dir", "root", "cache", "file", "out", "outDir"];
+/// Words that name a place on a machine: a property is flagged when its name is one of them or
+/// ends with one at a camelCase or snake_case boundary (`srcPath`, `font_dir`), any case, plural
+/// or not; never a word that merely ends so (`profile`).
+const SUFFIXES: &[&str] = &["path", "dir", "root", "file", "folder"];
+
+/// Names flagged only as a whole word (any case).
+const EXACT: &[&str] = &["out", "outdir", "cache"];
+
+fn path_like(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    if EXACT.contains(&lower.as_str()) {
+        return true;
+    }
+    SUFFIXES.iter().any(|w| {
+        [w.to_string(), format!("{w}s")].iter().any(|w| {
+            if lower == *w {
+                return true;
+            }
+            let Some(cut) = name.len().checked_sub(w.len()).filter(|&c| c > 0) else {
+                return false;
+            };
+            lower.ends_with(w.as_str())
+                && name.is_char_boundary(cut)
+                && (name[cut..].starts_with(|c: char| c.is_uppercase())
+                    || name[..cut].ends_with('_'))
+        })
+    })
+}
 
 fn schemas() -> Vec<Schema> {
     fn s<T: JsonSchema>() -> Schema {
@@ -131,12 +176,17 @@ fn resolve<'a>(v: &'a Value, defs: &'a Map<String, Value>) -> &'a Value {
     }
 }
 
-/// A string, a nullable string, a string through a reference or a union, or a list of them.
+/// A string, a nullable string, a string through a reference or a union, or a list, tuple or map
+/// of them; never a string of a closed set.
 fn is_string(v: &Value, defs: &Map<String, Value>, depth: u8) -> bool {
     if depth > 8 {
         return false;
     }
     let v = resolve(v, defs);
+    // A closed set of values (`enum`, `const`: `JobMedia.copyPath`) names no place.
+    if v.get("enum").is_some() || v.get("const").is_some() {
+        return false;
+    }
     let types: Vec<&str> = match v.get("type") {
         Some(Value::String(t)) => vec![t.as_str()],
         Some(Value::Array(ts)) => ts.iter().filter_map(Value::as_str).collect(),
@@ -145,10 +195,18 @@ fn is_string(v: &Value, defs: &Map<String, Value>, depth: u8) -> bool {
     if types.contains(&"string") {
         return true;
     }
-    if types.contains(&"array")
-        && let Some(items) = v.get("items")
-    {
-        return is_string(items, defs, depth + 1);
+    if types.contains(&"array") {
+        let tuple = v.get("prefixItems").and_then(Value::as_array);
+        if tuple.is_some_and(|xs| xs.iter().any(|x| is_string(x, defs, depth + 1))) {
+            return true;
+        }
+        if let Some(items) = v.get("items") {
+            return is_string(items, defs, depth + 1);
+        }
+    }
+    // A map of strings (`BTreeMap<String, String>`).
+    if let Some(values) = v.get("additionalProperties").filter(|a| a.is_object()) {
+        return is_string(values, defs, depth + 1);
     }
     ["anyOf", "oneOf", "allOf"].iter().any(|k| {
         v.get(*k)
@@ -166,20 +224,34 @@ fn description(v: &Value, defs: &Map<String, Value>) -> String {
     format!("{own} {target}").to_lowercase()
 }
 
-/// Every flagged `Type.field` in `v`'s properties and in those of its variants.
+/// Every flagged `Type.field` in `v`'s properties and in those of its variants, flattened parts
+/// (`allOf`), and the inline objects under them (map values, list and tuple items; a referenced
+/// type is walked under its own name).
 fn walk(ty: &str, v: &Value, defs: &Map<String, Value>, out: &mut BTreeSet<String>) {
+    walk_in(ty, v, defs, out, 0);
+}
+
+fn walk_in(ty: &str, v: &Value, defs: &Map<String, Value>, out: &mut BTreeSet<String>, depth: u8) {
+    if depth > 8 || v.get("$ref").is_some() {
+        return;
+    }
     if let Some(props) = v.get("properties").and_then(Value::as_object) {
         for (name, p) in props {
-            let flagged =
-                NAMES.contains(&name.as_str()) || description(p, defs).contains("absolute");
+            let flagged = path_like(name) || description(p, defs).contains("absolute");
             if flagged && is_string(p, defs, 0) {
                 out.insert(format!("{ty}.{name}"));
             }
+            walk_in(&format!("{ty}.{name}"), p, defs, out, depth + 1);
         }
     }
-    for k in ["anyOf", "oneOf", "allOf"] {
+    for k in ["anyOf", "oneOf", "allOf", "prefixItems"] {
         for x in v.get(k).and_then(Value::as_array).into_iter().flatten() {
-            walk(ty, x, defs, out);
+            walk_in(ty, x, defs, out, depth + 1);
+        }
+    }
+    for k in ["items", "additionalProperties"] {
+        if let Some(x) = v.get(k).filter(|x| x.is_object()) {
+            walk_in(ty, x, defs, out, depth + 1);
         }
     }
 }
@@ -205,14 +277,15 @@ fn found() -> BTreeSet<String> {
 #[test]
 fn media_job_types_name_no_new_host_path() {
     let found = found();
-    let listed: BTreeSet<String> = WORKER_KNOWN
+    let lists = [WORKER_KNOWN, SCHEMA_REPLACED, ANSWERS, HOST_ONLY];
+    let listed: BTreeSet<String> = lists
         .iter()
-        .chain(HOST_ONLY)
+        .flat_map(|l| l.iter())
         .map(|s| s.to_string())
         .collect();
     assert_eq!(
         listed.len(),
-        WORKER_KNOWN.len() + HOST_ONLY.len(),
+        lists.iter().map(|l| l.len()).sum::<usize>(),
         "an entry is listed twice"
     );
     let new: Vec<_> = found.difference(&listed).collect();
@@ -224,6 +297,8 @@ fn media_job_types_name_no_new_host_path() {
 }
 
 /// Shapes the walk must see, so that a schema form it misses cannot make the ratchet pass empty.
+/// A field typed `#[schemars(with = "Value")]` (`ProxyLibraryFile.rel`, `.expect`) is opaque to
+/// the walk: its schema says nothing, so only its name can flag it.
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 #[serde(rename_all = "camelCase")]
@@ -237,6 +312,20 @@ struct Probe {
     either: ProbeEnum,
     size: u64,
     name: String,
+    // Suffixes, any case, and plurals; never a word that merely ends so (`profile`).
+    src_path: String,
+    font_dir: Option<String>,
+    paths: Vec<String>,
+    folder: String,
+    profile: String,
+    copy_path: ProbeLabel,
+    // A map of strings under a path-like name, and maps and tuples holding a flagged field.
+    files: std::collections::BTreeMap<String, String>,
+    by_name: std::collections::BTreeMap<String, ProbeInner>,
+    pair_root: (u32, String),
+    untagged: ProbeUntagged,
+    #[serde(flatten)]
+    flat: ProbeFlat,
 }
 
 #[derive(JsonSchema)]
@@ -254,6 +343,32 @@ enum ProbeEnum {
     B { cache: Option<String> },
 }
 
+#[derive(JsonSchema)]
+#[allow(dead_code)]
+#[serde(untagged, rename_all = "camelCase")]
+enum ProbeUntagged {
+    A {
+        #[serde(rename = "lutFile")]
+        lut_file: String,
+    },
+    B(u32),
+}
+
+#[derive(JsonSchema)]
+#[allow(dead_code)]
+#[serde(rename_all = "camelCase")]
+enum ProbeLabel {
+    ZeroCopy,
+    Readback,
+}
+
+#[derive(JsonSchema)]
+#[allow(dead_code)]
+#[serde(rename_all = "camelCase")]
+struct ProbeFlat {
+    cache_root: String,
+}
+
 #[test]
 fn the_walk_sees_every_schema_shape() {
     let root = schema_for!(Probe);
@@ -269,11 +384,124 @@ fn the_walk_sees_every_schema_shape() {
         "Probe.outDir",
         "Probe.root",
         "Probe.somewhere",
+        "Probe.srcPath",
+        "Probe.fontDir",
+        "Probe.paths",
+        "Probe.folder",
+        "Probe.files",
+        "Probe.pairRoot",
+        "Probe.cacheRoot",
         "ProbeInner.dir",
         "ProbeEnum.file",
         "ProbeEnum.cache",
+        "ProbeUntagged.lutFile",
     ]
     .map(String::from)
     .into();
-    assert_eq!(out, want);
+    assert_eq!(
+        out,
+        want,
+        "\n{}",
+        serde_json::to_string_pretty(root).unwrap()
+    );
+}
+
+/// Every module of `fin_media::jobs`, as `mod.rs` declares them.
+const MODULES: &[(&str, &str)] = &[
+    ("caps", include_str!("../src/jobs/caps.rs")),
+    (
+        "encoder_quality",
+        include_str!("../src/jobs/encoder_quality.rs"),
+    ),
+    ("frames", include_str!("../src/jobs/frames.rs")),
+    ("listen", include_str!("../src/jobs/listen.rs")),
+    ("look", include_str!("../src/jobs/look.rs")),
+    ("manifest", include_str!("../src/jobs/manifest.rs")),
+    ("matte", include_str!("../src/jobs/matte.rs")),
+    ("pcm", include_str!("../src/jobs/pcm.rs")),
+    (
+        "preview_frames",
+        include_str!("../src/jobs/preview_frames.rs"),
+    ),
+    ("probe", include_str!("../src/jobs/probe.rs")),
+    ("proxy", include_str!("../src/jobs/proxy.rs")),
+    ("render", include_str!("../src/jobs/render.rs")),
+    (
+        "render_report",
+        include_str!("../src/jobs/render_report.rs"),
+    ),
+    ("shader_cache", include_str!("../src/jobs/shader_cache.rs")),
+    ("svg_check", include_str!("../src/jobs/svg_check.rs")),
+    (
+        "template_check",
+        include_str!("../src/jobs/template_check.rs"),
+    ),
+    ("thumbs", include_str!("../src/jobs/thumbs.rs")),
+    ("wave", include_str!("../src/jobs/wave.rs")),
+];
+
+/// `JsonSchema` types of `fin_media::jobs` that no root reaches, on purpose.
+const NOT_WALKED: &[&str] = &[];
+
+/// The public `JsonSchema` types each module defines (a derive line, then `pub struct|enum`).
+fn schema_types(src: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut derive = false;
+    for line in src.lines().map(str::trim) {
+        if line.starts_with("#[derive(") {
+            derive = line.contains("JsonSchema");
+        } else if let Some(rest) = line
+            .strip_prefix("pub struct ")
+            .or_else(|| line.strip_prefix("pub enum "))
+        {
+            if derive {
+                let name: String = rest
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                out.push(name);
+            }
+            derive = false;
+        } else if !line.starts_with("#[") && !line.starts_with("///") && !line.starts_with("//") {
+            derive = false;
+        }
+    }
+    out
+}
+
+#[test]
+fn every_media_job_type_is_walked() {
+    let mods: BTreeSet<String> = include_str!("../src/jobs/mod.rs")
+        .lines()
+        .filter_map(|l| {
+            let l = l.trim().strip_prefix("pub ").unwrap_or(l.trim());
+            l.strip_prefix("mod ")?.strip_suffix(';').map(str::to_owned)
+        })
+        .collect();
+    let listed: BTreeSet<String> = MODULES.iter().map(|(m, _)| m.to_string()).collect();
+    assert_eq!(mods, listed, "a jobs module is not read here");
+    let mut reached = BTreeSet::new();
+    for schema in schemas() {
+        let v = schema.as_value();
+        reached.extend(v.get("title").and_then(Value::as_str).map(str::to_owned));
+        if let Some(defs) = v.get("$defs").and_then(Value::as_object) {
+            reached.extend(defs.keys().cloned());
+        }
+    }
+    let unreached: Vec<String> = MODULES
+        .iter()
+        .flat_map(|(m, src)| {
+            schema_types(src)
+                .into_iter()
+                .map(move |t| format!("{m}::{t}"))
+        })
+        .filter(|t| {
+            let name = t.rsplit("::").next().unwrap();
+            !reached.contains(name) && !NOT_WALKED.contains(&name)
+        })
+        .collect();
+    assert!(
+        unreached.is_empty(),
+        "add these to `schemas()` or `NOT_WALKED`: {unreached:?}"
+    );
 }
