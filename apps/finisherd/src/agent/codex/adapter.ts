@@ -17,6 +17,8 @@
 // backstop (AM-4); the instance's first events carry `notice {permissionMode}`, AM-8's
 // `notice {codexSandbox}` where the probe found Codex's sandbox unusable, and in auto mode with
 // `tool:*` rules `notice {rulesAdvisory}` (such rules apply only to what Codex escalates). The
+// user's own exec-policy `allow` rules (`exec-rules.ts`, #290), read before each process starts,
+// refuse a manual-mode process and give an auto-mode instance `notice {execPolicyAdvisory}` once. The
 // app server runs on the user's own Codex home (Task 9R: `SpawnOptions.cliHome`), which its
 // `initialize` must name (`codexHomeSpellings`).
 //
@@ -41,6 +43,7 @@ import { aliveProcesses, forgetProcess, recordProcess } from "../provider-pid.ts
 import type { SandboxedChild, SessionSandbox, SessionSandboxDeps } from "../sandbox.ts";
 import { codexGuardian, codexSettings } from "../settings.ts";
 import { CODEX_CAPABILITIES, type CodexDetection, detectCodex } from "./detect.ts";
+import { detectAllowRules, execPolicyAdvisory, execPolicyRefusal, ruleDirsOf } from "./exec-rules.ts";
 import { handshake } from "./handshake.ts";
 import { type CodexLaunch, type CodexMode, type CodexTools, codexLaunch, threadResumeParams } from "./launch.ts";
 import { SIGNIN_FIX, TotalDeltaUsage } from "./map.ts";
@@ -155,10 +158,12 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
         const state = resumed && deps.nodes !== undefined ? resumeState(yield* Effect.promise(async () => deps.nodes!(spec.sessionId))) : undefined;
         const note = interruptedNote(state?.interrupted ?? []);
         const instance = ids.ulid();
+        // `notice {execPolicyAdvisory}` once per instance, whichever process gives it.
+        const told = { execPolicy: false };
         // The `fin` index, so a command's window derives its hashes at its announcement (AM-5).
         if (deps.attribution !== undefined) yield* Effect.promise(() => deps.attribution!.ready());
         const start = ({ resume, sink, rerun }: { readonly resume: boolean; readonly sink: EventSink; readonly rerun: (id: string) => boolean }) =>
-          Effect.map(startProcess(spec, box, instance, sink, rerun, threadId, !resumed && !resume), (r) => {
+          Effect.map(startProcess(spec, box, instance, told, sink, rerun, threadId, !resumed && !resume), (r) => {
             threadId = r.threadId;
             return r.instance;
           });
@@ -176,7 +181,7 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
    * through the session sandbox (recorded in `provider.pid`), the handshake and the check. A
    * refused process is killed before the failure. `thread` resumes that thread; null starts one.
    */
-  function startProcess(spec: SessionSpec, box: SessionSandbox, instance: string, sink: EventSink, rerun: (id: string) => boolean, thread: string | null, newSession: boolean) {
+  function startProcess(spec: SessionSpec, box: SessionSandbox, instance: string, told: { execPolicy: boolean }, sink: EventSink, rerun: (id: string) => boolean, thread: string | null, newSession: boolean) {
     return Effect.gen(function* () {
       const s = deps.sessions.get(spec.sessionId);
       if (s === undefined) return yield* Effect.fail(finError("SESSION_NOT_FOUND", "no such session", { sessionId: spec.sessionId }));
@@ -202,6 +207,10 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       const home = yield* attempt(() => resolveCliHome("codex", os, deps.sandbox.parent ?? process.env));
       if (home === undefined) return yield* Effect.fail(finError("INTERNAL", "Codex has no home on this server", { harness: "codex" }));
       const codexHome = codexHomeSpellings(home);
+      // #290: the user's exec-policy allows run commands unasked; manual mode refuses them.
+      const allows = yield* Effect.promise(() => detectAllowRules(home.dir, ruleDirsOf(box.workspace)));
+      if (allows.total > 0 && mode === "manual") return yield* Effect.fail(execPolicyRefusal(allows));
+      const advise = allows.total > 0 && !told.execPolicy;
       const toolRules = mode === "auto" && deps.toolRules !== undefined ? yield* Effect.promise(async () => deps.toolRules!(s.id)) : 0;
       // The bundled directory holds exactly the pin's kept files (`codex`, `rg`: Task 2's gate), and
       // Codex looks for `rg` beside itself: the directory is read, nothing else of the install.
@@ -211,6 +220,7 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       const notices: ProviderEvent[] = [
         ...codexInstanceNotices({ mode, codexSandbox: plan.codexSandbox }),
         ...(toolRules > 0 ? [{ type: "notice", name: "rulesAdvisory", details: { harness: "codex", count: toolRules, message: "in auto mode, tool rules apply only to calls Codex escalates" } } satisfies ProviderEvent] : []),
+        ...(advise ? [execPolicyAdvisory(allows)] : []),
         ...plan.tools.dropped.map((tool): ProviderEvent => ({ type: "notice", name: "toolDropped", details: { harness: "codex", tool } })),
       ];
       const rpc = codexRpc({ stdin: child.stdin, stdout: child.stdout });
@@ -249,6 +259,8 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       const failed = i.verify(facts, threadId);
       if (failed !== null) return yield* refuse(failed);
       named = threadId;
+      // The notice reached the runtime with the instance's first events.
+      if (advise) told.execPolicy = true;
       if (models.length > 0) deps.models.recordInstanceModels(d.version, d.accountHash ?? UNKNOWN_ACCOUNT, models);
       if (found.initPending === true) {
         const key = { version: d.version, flagsHash: codexProbeFlagsHash(os, mode), os, finServer: found.finServer };
