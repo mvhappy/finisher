@@ -26,7 +26,7 @@ import { makeMediaHttp } from "../src/media/http.ts";
 import { LOCAL } from "../src/principal.ts";
 import { makeTicketedWebSocketServer } from "../src/upgrade.ts";
 import { fastFingerprint } from "./support/media.ts";
-import { symlinkOrSkip } from "./support/link-or-skip.ts";
+import { symlinkOrSkip, tryFileLink } from "./support/link-or-skip.ts";
 
 const WIN = process.platform === "win32";
 
@@ -357,8 +357,8 @@ describe("asset URLs", () => {
     const lut = join(r.dir, FILES.lut!.path);
     writeFileSync(join(tmp, "elsewhere.cube"), CUBE);
     rmSync(lut);
-    symlinkOrSkip(join(tmp, "elsewhere.cube"), lut, false);
-    answers.push(await answer("lut"));
+    // (A host without the file-symlink privilege leaves it gone, which the next case covers.)
+    if (tryFileLink(join(tmp, "elsewhere.cube"), lut)) answers.push(await answer("lut"));
     // Gone.
     rmSync(join(r.dir, FILES.mat!.path));
     answers.push(await answer("mat"));
@@ -366,10 +366,12 @@ describe("asset URLs", () => {
     rmSync(join(r.dir, FILES.lot!.path));
     mkdirSync(join(r.dir, FILES.lot!.path));
     answers.push(await answer("lot"));
-    // A FIFO (never blocks), and an empty file.
-    rmSync(join(r.dir, FILES.bigsvg!.path));
-    execFileSync("mkfifo", [join(r.dir, FILES.bigsvg!.path)]);
-    answers.push(await answer("bigsvg"));
+    // A FIFO (never blocks; Windows makes none, #499), and an empty file.
+    if (!WIN) {
+      rmSync(join(r.dir, FILES.bigsvg!.path));
+      execFileSync("mkfifo", [join(r.dir, FILES.bigsvg!.path)]);
+      answers.push(await answer("bigsvg"));
+    }
     writeFileSync(join(r.dir, FILES.img!.path), "");
     answers.push(await answer("img"));
     // Unreadable (not as root, who reads anything).
@@ -399,11 +401,14 @@ describe("asset URLs", () => {
     // original is read again): no regular file, the one answer.
     r.clock.now += CAP_TTL_MS + 1;
     rmSync(join(tmp, "real.png"));
-    execFileSync("mkfifo", [join(tmp, "real.png")]);
-    const fifo = await r.fail(LOCAL, r.ids.img!);
-    expect(fifo.code).toBe("ASSET_CHANGED");
-    expect(fifo.details).toEqual({ asset: r.ids.img });
-    rmSync(join(tmp, "real.png"));
+    // Windows makes no FIFO (#499): the folder alone there.
+    if (!WIN) {
+      execFileSync("mkfifo", [join(tmp, "real.png")]);
+      const fifo = await r.fail(LOCAL, r.ids.img!);
+      expect(fifo.code).toBe("ASSET_CHANGED");
+      expect(fifo.details).toEqual({ asset: r.ids.img });
+      rmSync(join(tmp, "real.png"));
+    }
     mkdirSync(join(tmp, "real.png"));
     expect((await r.fail(LOCAL, r.ids.img!)).code).toBe("ASSET_CHANGED");
   });

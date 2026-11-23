@@ -1144,6 +1144,7 @@ dependencies = [
  "base64 0.23.1",
  "blake3",
  "clap",
+ "dunce",
  "fin",
  "fin-core",
  "fin-plugin-api",
@@ -1456,6 +1457,7 @@ version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
+ "dunce",
  "fin-container",
  "fin-core",
  "fin-fetch",

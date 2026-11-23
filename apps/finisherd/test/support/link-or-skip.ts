@@ -34,3 +34,14 @@ export function symlinkOrSkip(target: string, at: string, dir: boolean, note: st
     throw e;
   }
 }
+
+/** A file symlink at `at`, or `false` where the host may not make one (Windows without the privilege, `EPERM`): for a case that checks more than the link. */
+export function tryFileLink(target: string, at: string): boolean {
+  try {
+    symlinkSync(target, at, "file");
+    return true;
+  } catch (e) {
+    if (process.platform === "win32" && (e as NodeJS.ErrnoException).code === "EPERM") return false;
+    throw e;
+  }
+}

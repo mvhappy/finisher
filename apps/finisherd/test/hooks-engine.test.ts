@@ -547,12 +547,18 @@ describe("the kept index and shutdown (review of Task 4)", () => {
 
   test("strip_paths_keep_json: a Windows path in JSON-escaped text leaves the text JSON (#496)", () => {
     // A `--report stdin` hook's context: the request (JSON) as a JSON string, so its paths are escaped twice.
-    for (const p of ["C:\\Users\\x\\proj", "\\\\?\\C:\\proj\\a.ts", "\\\\srv\\share\\p", "C:\\proj\\"]) {
+    for (const p of ["C:\\Users\\x\\proj", "\\\\?\\C:\\proj\\a.ts", "\\\\srv\\share\\p", "C:\\proj\\", "C:\\", "\\\\?\\C:\\"]) {
       const once = JSON.stringify({ dir: p, after: 1 });
       const twice = JSON.stringify({ stdin: once });
       expect(JSON.parse(stripRoots(once, []))).toEqual({ dir: "<path>", after: 1 });
       expect(JSON.parse((JSON.parse(stripRoots(twice, [])) as { stdin: string }).stdin)).toEqual({ dir: "<path>", after: 1 });
     }
+    // A root with a space goes whole in JSON text too, escaped once or twice (review of #496).
+    const home = "C:\\Users\\Jane Doe";
+    const once = JSON.stringify({ dir: `${home}\\.ssh\\id`, after: 1 });
+    expect(JSON.parse(stripRoots(once, [home]))).toEqual({ dir: "<path>", after: 1 });
+    const twice = JSON.stringify({ stdin: once });
+    expect(JSON.parse((JSON.parse(stripRoots(twice, [home])) as { stdin: string }).stdin)).toEqual({ dir: "<path>", after: 1 });
   });
 });
 

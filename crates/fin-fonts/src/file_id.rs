@@ -10,11 +10,24 @@ use std::time::SystemTime;
 
 #[cfg(unix)]
 pub(crate) type FileId = (u64, u64);
-/// `None`: the file system does not say (FAT, some redirectors); length and mtime still count.
+/// `None`: the file system does not say (FAT, some redirectors), and nothing is reused on it
+/// unhashed ([`usable`]). The serial in full, and which call answered (`true`: the 128-bit
+/// `FileIdInfo`), so ids of the two kinds never compare equal.
 #[cfg(windows)]
-pub(crate) type FileId = Option<(u32, u128)>;
+pub(crate) type FileId = Option<(u64, u128, bool)>;
 #[cfg(not(any(unix, windows)))]
 pub(crate) type FileId = Option<SystemTime>;
+
+/// Whether `id` names the file: a verification is reused only under one (review of #495).
+#[cfg(unix)]
+pub(crate) fn usable(_id: &FileId) -> bool {
+    true
+}
+
+#[cfg(not(unix))]
+pub(crate) fn usable(id: &FileId) -> bool {
+    id.is_some()
+}
 
 /// The identity of the file open as `file` (`meta` is its metadata).
 #[cfg(unix)]
@@ -98,7 +111,10 @@ mod win {
         // SAFETY: the handle is open; `info` is writable.
         let ok = unsafe { GetFileInformationByHandle(h, &mut info) };
         let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
-        (ok != 0 && info.dwVolumeSerialNumber != 0 && index != 0)
-            .then_some((info.dwVolumeSerialNumber, u128::from(index)))
+        (ok != 0 && info.dwVolumeSerialNumber != 0 && index != 0).then_some((
+            u64::from(info.dwVolumeSerialNumber),
+            u128::from(index),
+            false,
+        ))
     }
 }

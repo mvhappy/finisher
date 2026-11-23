@@ -47,7 +47,12 @@ fn guard<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// What a verification is kept under; `None` (nothing kept, the next use hashes) without an
+/// mtime or a file id ([`file_id::usable`]).
 fn stamp(meta: &fs::Metadata, id: FileId) -> Option<Stamp> {
+    if !file_id::usable(&id) {
+        return None;
+    }
     Some((meta.len(), meta.modified().ok()?, id))
 }
 

@@ -10,10 +10,10 @@ import { finError } from "../errors.ts";
 /**
  * After a start, a space, a quote, a backtick or `(=:,[`: a `file:` URL, an absolute POSIX path of
  * two or more parts, a drive path, a `\\?\` path or a UNC path inside a text. A Windows path stops
- * short of a `\` that escapes a quote (`\"` in JSON text, #496), taking `\\` as a pair (and a
- * prefix's backslashes escaped), so a path in JSON-escaped text leaves the text JSON.
+ * short of a `\` that escapes a quote (`\"` in JSON text, #496), taking `\\` as a pair (a prefix's
+ * separator too: `"C:\\"`), so a path in JSON-escaped text leaves the text JSON.
  */
-const PATH_LIKE = /(?:^|[\s"'(=:,`[])(?:file:\/\/[^\s"']*|\/[\w.@~+-]+(?:\/[\w.@~+-]*)+|[A-Za-z]:[\\/](?:[^\s"'\\]|\\\\|\\(?!["']))*|(?:\\\\)+\?\\+(?:[^\s"'\\]|\\\\|\\(?!["']))*|(?:\\\\)+[\w.$-]+\\+(?:[^\s"'\\]|\\\\|\\(?!["']))*)/;
+const PATH_LIKE = /(?:^|[\s"'(=:,`[])(?:file:\/\/[^\s"']*|\/[\w.@~+-]+(?:\/[\w.@~+-]*)+|[A-Za-z]:(?:\\\\|[\\/])(?:[^\s"'\\]|\\\\|\\(?!["']))*|(?:\\\\)+\?(?:\\\\|\\)(?:[^\s"'\\]|\\\\|\\(?!["']))*|(?:\\\\)+[\w.$-]+(?:\\\\|\\)(?:[^\s"'\\]|\\\\|\\(?!["']))*)/;
 /** Detail keys that hold locations whatever their value looks like. */
 const PATH_KEYS = new Set(["path", "dir", "file", "archive", "registryPath", "folder"]);
 
@@ -32,7 +32,10 @@ export function stripRoots(text: string, roots: readonly string[]): string {
   for (const r of roots) {
     if (r.length < 2) continue;
     const slash = r.replaceAll("\\", "/");
-    for (const f of [r, slash, `\\\\?\\${r}`, `file://${slash.startsWith("/") ? "" : "/"}${slash}`, pathToFileURL(r).href]) forms.add(f);
+    // As JSON spells a Windows root once and twice (a hook's context holds JSON in JSON, #496).
+    const once = r.replaceAll("\\", "\\\\");
+    const twice = once.replaceAll("\\", "\\\\");
+    for (const f of [r, slash, `\\\\?\\${r}`, `file://${slash.startsWith("/") ? "" : "/"}${slash}`, pathToFileURL(r).href, once, twice]) forms.add(f);
   }
   let out = text;
   // What follows a root up to a space, a quote, a backtick or `]`, and short of an escaped quote (`\"` in JSON text; `\\` is a pair).
