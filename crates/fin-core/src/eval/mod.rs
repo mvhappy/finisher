@@ -38,7 +38,7 @@ pub use plan::{
     PlanCrop, PlanTransform, PlanValue, Role, SourceRef, TransitionState, Unmeasured,
     UnmeasuredReason, WordPlan,
 };
-pub use range::{RangeItem, RangeRefs, UnmeasuredCaption, references};
+pub use range::{RangeItem, RangeRefs, RangeTransition, UnmeasuredCaption, references};
 
 use serde_json::json;
 

@@ -347,6 +347,41 @@ fn references_transition_handles() {
     assert!(plan.layers.iter().any(|l| l.item == "c1"));
 }
 
+/// Arch D47 review (design E): the range lists each transition this build does not draw (a
+/// pack's) whose window meets it, once, so an export preflight refuses it; built-ins are left
+/// out, and a range with none serialises as before (no `transitions` key).
+#[test]
+fn references_list_pack_transitions_in_range() {
+    let clips = vec![
+        clip("c1", secs(0), secs(0), secs(10)),
+        clip("c2", secs(10), secs(10), secs(10)),
+        clip("c3", secs(20), secs(20), secs(10)),
+    ];
+    let mut tl = timeline("tl1", vec![track("v1", TrackKind::Video, clips)]);
+    let pack = |id: &str, a: &str, b: &str| {
+        let mut t = crossfade(id, a, b, secs(2), fin_core::Curve::Linear);
+        t.kind = fin_core::TransitionKindName::parse("@acme/fx:Wipe").unwrap();
+        t
+    };
+    tl.tracks[0].transitions = vec![
+        crossfade("tr1", "c1", "c2", secs(2), fin_core::Curve::Linear),
+        pack("tr2", "c2", "c3"),
+    ];
+    let p = project_with(vec![tl]);
+    let all = refs(&p, secs(0), secs(30));
+    assert_eq!(
+        serde_json::to_value(&all.transitions).unwrap(),
+        serde_json::json!([{ "id": "tr2", "kind": "@acme/fx:Wipe", "between": ["c2", "c3"] }]),
+        "the pack transition once, the built-in left out"
+    );
+    // Its window is [19, 21): a range ending at 19 or starting at 21 does not meet it.
+    assert!(refs(&p, secs(0), secs(19)).transitions.is_empty());
+    assert!(refs(&p, secs(21), secs(30)).transitions.is_empty());
+    assert_eq!(refs(&p, r("41/2"), secs(30)).transitions.len(), 1);
+    let none = serde_json::to_value(refs(&p, secs(0), secs(5))).unwrap();
+    assert!(none.get("transitions").is_none(), "{none}");
+}
+
 #[test]
 fn references_collect_mask_matte() {
     let mut p = project_with(Vec::new());

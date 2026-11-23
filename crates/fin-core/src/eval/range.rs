@@ -23,6 +23,9 @@
 //!
 //! `items` lists each item once, in the order met (drawn first, then sounded), with the
 //! assets it reaches itself (a nested item's are its own effects', not its timeline's).
+//! `transitions` lists each drawn track's transition of a kind this build does not draw (a
+//! pack's, arch D47) whose window meets the range, so an export preflight refuses it before
+//! the worker would skip its sides.
 
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
@@ -38,9 +41,11 @@ use crate::eval::frame::{MAX_NESTING, kind_of, nested_cycle};
 use crate::eval::plan::{ItemKind, PlanValue, Unmeasured, UnmeasuredReason};
 use crate::eval::resolve::Resolver;
 use crate::eval::timeline_of;
-use crate::eval::transition::{TrackIndex, extent};
+use crate::eval::transition::{TrackIndex, Window, extent};
 use crate::layout::TextMeasurer;
-use crate::model::{CaptionBlock, Item, ItemBody, Project, Resolution, Timeline, TrackKind};
+use crate::model::{
+    CaptionBlock, Item, ItemBody, Project, Resolution, Timeline, TrackKind, TransitionKindName,
+};
 use crate::time::Rational;
 
 /// How many items a range may meet inside nested timelines, at every level, in all: a timeline
@@ -58,6 +63,21 @@ pub struct RangeRefs {
     /// The caption blocks in the range that do not measure, in the order met.
     pub unmeasured: Vec<UnmeasuredCaption>,
     pub items: Vec<RangeItem>,
+    /// The transitions of a kind this build does not draw (a pack's, arch D47, until 8H) whose
+    /// window meets the range, through nested timelines, in the order met; built-ins are left
+    /// out. Omitted when empty, so a range without one keeps its bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transitions: Vec<RangeTransition>,
+}
+
+/// A transition in the range that this build does not draw: its id, kind and cut.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RangeTransition {
+    pub id: String,
+    pub kind: TransitionKindName,
+    /// The outgoing item, then the incoming one.
+    pub between: [String; 2],
 }
 
 /// A caption block in the range without a layout: why, and the font keys concerned.
@@ -190,6 +210,9 @@ impl<'a> Walk<'a> {
             for i in index.candidates(lo, hi, false) {
                 let item = &index.track.items[i];
                 let (into, out) = index.roles(i);
+                for w in [into, out].into_iter().flatten() {
+                    self.transition(index, w, lo, hi);
+                }
                 let (start, end) = extent(item, into, out)?;
                 let (a, b) = (start.max(lo), end.min(hi));
                 if a >= b {
@@ -313,6 +336,21 @@ impl<'a> Walk<'a> {
             }
             self.record(&a.item, ItemKind::Clip, assets);
         }
+    }
+
+    /// A transition window of `index`'s track: listed once when this build does not draw its
+    /// kind and the window meets `[lo, hi)`.
+    fn transition(&mut self, index: &TrackIndex<'a>, w: &Window, lo: Rational, hi: Rational) {
+        let listed = self.refs.transitions.iter().any(|t| t.id == w.id);
+        if w.kind.builtin().is_some() || listed || w.end <= lo || hi <= w.start {
+            return;
+        }
+        let items = &index.track.items;
+        self.refs.transitions.push(RangeTransition {
+            id: w.id.clone(),
+            kind: w.kind.clone(),
+            between: [items[w.out].id.clone(), items[w.into].id.clone()],
+        });
     }
 
     /// `id` reaches `assets`: added to the range's, and to the item's row (made on first sight).
