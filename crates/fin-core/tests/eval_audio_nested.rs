@@ -441,7 +441,10 @@ fn nested_fade_offsets_source_in_and_mid_item_range() {
     let (f, x) = (&full.items[0], &part.items[0]);
     assert_eq!((f.from, f.to, f.source_from), (secs(2), secs(8), secs(3)));
     assert_eq!((x.from, x.to, x.source_from), (r("5/2"), secs(8), r("7/2")));
-    assert_eq!(edges(x), ["5/2", "3", "7", "8"].map(r));
+    // The range keeps the full plan's pieces, the first from the nested item's start (audit
+    // RENDER-9).
+    assert_eq!(edges(x), ["2", "3", "7", "8"].map(r));
+    assert_eq!(x.gain, f.gain);
     for t in times(2.5, 8.0, 110) {
         let fade_in = ((t - 1.0) / 2.0).min(1.0);
         let fade_out = if t < 7.0 { 1.0 } else { 1.0 - (t - 7.0) / 2.0 };

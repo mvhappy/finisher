@@ -10,6 +10,8 @@
 //! is no difference. Then the two lists must match, value for value within [`EPS`]. Effects are
 //! not compared here (`effect` is its own kind of change). An eased gain curve re-cut by a split
 //! may differ in form though not in sound; such a split outside the range shows as a difference.
+//! A plan's segments are whole pieces and may reach past their item's span (audit RENDER-9);
+//! atoms are cut only within the span, each read from the piece that holds it.
 
 use fin_core::eval::{AudioItem, CurveTerm, ShapeKind, eval_audio};
 use fin_core::{Curve, Interp, Project, Rational};

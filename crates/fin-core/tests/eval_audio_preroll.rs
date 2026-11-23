@@ -81,8 +81,12 @@ fn far_from_the_origin_it_starts_on_the_grid() {
             .checked_div(grid)
             .unwrap();
         assert_eq!(k.den(), 1, "from {from}: not on the grid");
-        // Its effects are planned from there; gain and pan from the range.
-        assert_eq!((it.from, it.gain[0].from), (r(from), r(from)));
+        // Its effects are planned from there; gain and pan keep the item's whole pieces
+        // (audit RENDER-9).
+        assert_eq!(
+            (it.from, it.gain[0].from, it.pan[0].from),
+            (r(from), secs(2), secs(2))
+        );
     }
     // From 6.5 s the pre-roll starts 4 s past the origin, exactly 375 grains: at 6 s.
     assert_eq!(items(&p, "13/2", "22")[0].pre_roll, pre("2", "5", "6"));

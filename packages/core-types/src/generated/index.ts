@@ -6136,7 +6136,9 @@ export interface ParamSegment {
 }
 /**
  * One item's part of the range: it plays `asset` from `sourceFrom` at `speed` over the
- * timeline span `[from, to)`. `gain` and `pan` cover that span without gaps, in order. An
+ * timeline span `[from, to)`. `gain` and `pan` cover that span without gaps, in order, with
+ * the pieces of the item's whole evaluation: where the range clips the item, the first may
+ * start before `from` and the last end after `to` (read them only within the span). An
  * item of a nested timeline lists the nested items it sounds through in `via`, outermost
  * first (its `item` and `track` are its own, on the nested timeline). `effects` are its
  * enabled effects with their numbers as segments over the same span.

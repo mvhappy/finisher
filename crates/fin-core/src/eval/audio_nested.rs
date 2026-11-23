@@ -7,7 +7,8 @@
 //! - **Pieces.** Each gain segment is split at the nested item's gain keyframes and at its shape
 //!   windows' edges, each pan segment at its pan keyframes. A piece keeps its segment's values;
 //!   its `u`, its shapes' `p` and its terms' `u` are the segment's, remapped linearly to the
-//!   piece (the segment's progress at the piece's ends), so the piece reads the same curve.
+//!   piece (the segment's progress at the piece's ends, [`GainSegment::within`]), so the piece
+//!   reads the same curve.
 //! - **Gain** adds in dB: the track gain and a constant piece of the nested item's gain are
 //!   added to the segment's `db` (as the track gain always was); a varying piece is appended to
 //!   `add` as a [`CurveTerm`] (exact: one `interp`/`u` cannot hold two eased curves).
@@ -70,21 +71,7 @@ impl Outer {
         for s in &x.gain {
             for w in breakpoints(s.from, s.to, edges.iter().copied()).windows(2) {
                 let (p, q) = (w[0], w[1]);
-                let at = remap_at(s.from, s.to, p, q);
-                let mut piece = GainSegment {
-                    from: p,
-                    to: q,
-                    db: s.db,
-                    interp: s.interp,
-                    u: at(s.u),
-                    shapes: (s.shapes.iter())
-                        .map(|sh| Shape {
-                            p: at(sh.p),
-                            ..sh.clone()
-                        })
-                        .collect(),
-                    add: terms_at(&s.add, &at),
-                };
+                let mut piece = s.within(p, q);
                 compose(
                     &mut piece.db,
                     &mut piece.add,
@@ -100,20 +87,49 @@ impl Outer {
         for s in &x.pan {
             for w in breakpoints(s.from, s.to, self.pan.cuts().iter().copied()).windows(2) {
                 let (p, q) = (w[0], w[1]);
-                let at = remap_at(s.from, s.to, p, q);
-                let mut piece = PanSegment {
-                    from: p,
-                    to: q,
-                    pan: s.pan,
-                    interp: s.interp,
-                    u: at(s.u),
-                    add: terms_at(&s.add, &at),
-                };
+                let mut piece = s.within(p, q);
                 compose(&mut piece.pan, &mut piece.add, self.pan.piece(p, q), 0.0);
                 pan.push(piece);
             }
         }
         x.pan = pan;
+    }
+}
+
+impl GainSegment {
+    /// The segment's piece over `[p, q)` (within its own `[from, to)`), reading the same
+    /// curve: its `u`, its shapes' `p` and its terms' `u` remapped linearly to the piece.
+    pub fn within(&self, p: Rational, q: Rational) -> GainSegment {
+        let at = remap_at(self.from, self.to, p, q);
+        GainSegment {
+            from: p,
+            to: q,
+            db: self.db,
+            interp: self.interp,
+            u: at(self.u),
+            shapes: (self.shapes.iter())
+                .map(|sh| Shape {
+                    p: at(sh.p),
+                    ..sh.clone()
+                })
+                .collect(),
+            add: terms_at(&self.add, &at),
+        }
+    }
+}
+
+impl PanSegment {
+    /// The segment's piece over `[p, q)`, read like [`GainSegment::within`].
+    pub fn within(&self, p: Rational, q: Rational) -> PanSegment {
+        let at = remap_at(self.from, self.to, p, q);
+        PanSegment {
+            from: p,
+            to: q,
+            pan: self.pan,
+            interp: self.interp,
+            u: at(self.u),
+            add: terms_at(&self.add, &at),
+        }
     }
 }
 

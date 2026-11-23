@@ -303,10 +303,16 @@ impl Cx<'_> {
                 continue;
             }
             pieces += 1;
+            // A segment is a whole piece and may reach past the range (audit RENDER-9): read
+            // its piece over the item's span there.
             for seg in &it.gain {
-                let level = peak_db(seg);
+                let (from, to) = (seg.from.max(it.from), seg.to.min(it.to));
+                if from >= to {
+                    continue;
+                }
+                let level = peak_db(&seg.within(from, to));
                 if loudest.as_ref().is_none_or(|(l, _, _)| level > *l) {
-                    loudest = Some((level, it.item.clone(), seg.from));
+                    loudest = Some((level, it.item.clone(), from));
                 }
             }
         }
