@@ -8,7 +8,7 @@ import { relative, isAbsolute } from "node:path";
 import { CLIENT_PROTOCOL } from "../../src/rpc/wire.ts";
 import type {} from "../harness.ts";
 import { expect, type Opened, type RunningHarness, test } from "../fixtures.ts";
-import { headOf, makeProxies, seedProject, type Seeded } from "../project.ts";
+import { CLIP, headOf, makeProxies, seedProject, type Seeded } from "../project.ts";
 
 const STEPS = (JSON.parse(readFileSync(new URL("../gate-steps.json", import.meta.url), "utf8")) as Record<string, string[]>)["specs/client-path.spec.ts"]!;
 
@@ -80,8 +80,8 @@ const STEP: Record<string, (ctx: Ctx) => Promise<void>> = {
     expect(asset).toBeDefined();
     expect(added.patch.upserts).toContainEqual({ kind: "asset", id: asset });
     const inserted = await page.evaluate(
-      ({ track, asset }) => window.__harness.clientPath.commit([{ op: "item.insert", id: "$c", track, at: "0", duration: "2/5", mode: "overwrite", kind: "clip", asset, sourceIn: "0" }]),
-      { track: s.track, asset },
+      ({ track, asset, duration }) => window.__harness.clientPath.commit([{ op: "item.insert", id: "$c", track, at: "0", duration, mode: "overwrite", kind: "clip", asset, sourceIn: "0" }]),
+      { track: s.track, asset, duration: CLIP.duration },
     );
     expect(inserted.rev).toBe(added.rev + 1);
     const item = inserted.bindings["$c"]!;

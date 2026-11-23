@@ -24,7 +24,10 @@ Stage 2 (a drawn frame) comes with 6F Task 16.
 - It needs the wasm and preview builds (`pnpm --filter @finisher/preview build`), `fin` and
   fin-node with its media worker built (`cargo build --release -p fin`,
   `pnpm --filter @finisher/fin-node build`) and a GPU adapter for the frame job (SwiftShader or
-  lavapipe on Linux). The clip is made by `fin-codecs`' `make_fixture` (`cargo run`).
+  lavapipe on Linux). The run uses the release `fin` of `CARGO_TARGET_DIR` (else `target/`)
+  only, never a debug build. The clip is made by `fin-codecs`' `make_fixture`, run with
+  `cargo run --release`: build it first (`cargo build --release -p fin-codecs --features testing
+  --example make_fixture`), as a cold build can outlast the test's 420 s.
 - Run it: `pnpm --filter @finisher/preview harness client-path` (Chromium and both Electron
   shells; add `--project chromium` for one). With a `--` before the filter, pnpm hands it to
   Playwright after its own `--` and every spec runs.

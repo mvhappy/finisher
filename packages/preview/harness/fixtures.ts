@@ -6,14 +6,14 @@
 // built `fin` against this server and `call` makes one RPC as `fin` does (the fixture project of
 // `project.ts`, #317).
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron, chromium, type ElectronApplication, expect, type Page, test as base } from "@playwright/test";
-import { debugBin } from "../../../apps/finisherd/test/support/debug-bin.ts";
 import { swappedElectron } from "../../../scripts/fetch-electron-ffmpeg.mjs";
+import { FIN_BUILD, finBinary, finEnv, makeRunRoot } from "./run-env.ts";
 
 export type Shell = "chromium" | "electron" | "electron-open-codecs";
 export interface HarnessOptions {
@@ -33,7 +33,7 @@ export interface RunningHarness {
   ticket(): Promise<string>;
   /** One RPC over the server's socket, as `fin` makes it; its value, or a throw with the error. */
   call<T = unknown>(tag: string, payload: unknown): Promise<T>;
-  /** Runs the checkout's `fin` (`debugBin`, as the server tests resolve it) against this server; its JSON answer, or a throw. */
+  /** Runs the checkout's release `fin` (`finBinary`) against this server, its environment scrubbed (`finEnv`); its JSON answer, or a throw. */
   fin(args: readonly string[], opts?: { cwd?: string }): unknown;
 }
 
@@ -57,11 +57,7 @@ export function displayArgs(platform = process.platform, env = process.env): str
 async function startHarness(): Promise<Started> {
   if (!existsSync(join(dist, "harness.js"))) throw new Error(`${dist}/harness.js is missing: run \`pnpm --filter @finisher/preview build\` (it builds the harness page too)`);
   if (!existsSync(join(dist, "wasm", "fin_wasm_bg.wasm"))) throw new Error(`${dist}/wasm is missing: run \`pnpm --filter @finisher/preview build\` (Task 3's wasm builds)`);
-  const root = mkdtempSync(join(process.env.FIN_PREVIEW_TARGET ?? tmpdir(), "fin-harness-"));
-  const serverData = join(root, "server-data");
-  const projectRoot = join(root, "projects");
-  mkdirSync(serverData, { mode: 0o700 });
-  mkdirSync(projectRoot);
+  const { root, serverData, projectRoot } = makeRunRoot(process.env.FIN_PREVIEW_TARGET ?? tmpdir());
   // The server's settings: its first (only) project root is the run's own folder.
   writeFileSync(join(serverData, "settings.json"), JSON.stringify({ server: { projectRoots: [projectRoot] } }));
   try {
@@ -74,11 +70,9 @@ async function startHarness(): Promise<Started> {
 
 /** `fin`'s answer: its one JSON document on stdout; a non-zero exit throws with what it said. */
 function runFin(serverData: string, args: readonly string[], cwd: string): unknown {
-  const exe = debugBin("fin");
-  if (!existsSync(exe)) throw new Error(`${exe} is missing: build it with \`cargo build -p fin\` (the client-path run needs it)`);
-  const env: Record<string, string | undefined> = { ...process.env, FIN_SERVER_DATA: serverData };
-  delete env.FIN_SERVER;
-  const r = spawnSync(exe, args, { cwd, env, encoding: "utf8", timeout: 120_000 });
+  const exe = finBinary(repo);
+  if (!existsSync(exe)) throw new Error(`${exe} is missing: build it with \`${FIN_BUILD}\` (the client-path run needs it)`);
+  const r = spawnSync(exe, args, { cwd, env: finEnv(serverData), encoding: "utf8", timeout: 120_000 });
   if (r.error) throw r.error;
   if (r.status !== 0) throw new Error(`fin ${args.join(" ")} exited ${r.status}: ${r.stdout}${r.stderr}`);
   return JSON.parse(r.stdout);

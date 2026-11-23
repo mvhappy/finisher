@@ -279,8 +279,9 @@ async function codecHints(): Promise<Record<string, boolean | string>> {
 function lazy<T extends object>(load: () => Promise<T>): T {
   let loaded: Promise<T> | undefined;
   return new Proxy({} as T, {
+    // Not a thenable (`await` / Playwright's result wrapping probe `then`) nor JSON-shaped.
     get: (_, name) =>
-      typeof name !== "string"
+      typeof name !== "string" || name === "then" || name === "toJSON"
         ? undefined
         : async (...args: unknown[]) => {
             const ns = (await (loaded ??= load())) as Record<string, (...a: unknown[]) => Promise<unknown>>;
