@@ -426,7 +426,7 @@ fn the_planned_decoder_class_is_the_one_opened() {
 
 #[test]
 fn h264_without_a_hardware_encoder_is_codec_unavailable() {
-    // Linux has no H.264 encoder until 6B-2 (D13: Finisher ships none of its own).
+    // Linux has no H.264 encoder (D13: Finisher ships none of its own; 6B-2 OD1).
     if cfg!(not(target_os = "linux")) {
         return;
     }

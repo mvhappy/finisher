@@ -126,6 +126,88 @@ pub(crate) fn dir_identity(_p: &Path) -> Option<String> {
     None
 }
 
+/// What the server id's clone check reads of the server-data directory (spec 4 §4.9.1,
+/// #408): [`dir_identity`], the birth time (`born`: ns since the epoch, Linux `statx`
+/// `btime`) and the filesystem id (`fs`: Linux `statfs` `f_fsid`). A re-attached volume or a
+/// renumbering reboot keeps the birth time, and on ext4 and Btrfs (derived from the
+/// filesystem UUID, and the subvolume) the filesystem id; a copy (`cp -a`, `rsync -a`) gets a
+/// new birth time, and a copy onto another volume or a Btrfs snapshot another filesystem
+/// id. On XFS the filesystem id follows the device number. Each `None` off Linux and where
+/// the filesystem does not say.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct DirOrigin {
+    pub dir: Option<String>,
+    pub born: Option<String>,
+    pub fs: Option<String>,
+}
+
+/// [`DirOrigin`] of `p` (the test hook's value when set).
+pub(crate) fn dir_origin(p: &Path) -> DirOrigin {
+    #[cfg(any(test, feature = "test-hooks"))]
+    if let Some(d) = DIR.with(|d| d.borrow().clone()) {
+        return d;
+    }
+    DirOrigin {
+        dir: dir_identity(p),
+        born: dir_born(p),
+        fs: dir_fs(p),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn dir_born(p: &Path) -> Option<String> {
+    // `created` fails where statx gives no birth time.
+    let t = std::fs::metadata(p).ok()?.created().ok()?;
+    let ns = t.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+    (ns != 0).then(|| ns.to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn dir_fs(p: &Path) -> Option<String> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(p.as_os_str().as_bytes()).ok()?;
+    // SAFETY: an all-zero `statfs` is a valid value of that plain struct.
+    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `c` is a NUL-terminated path and `st` is writable for the call.
+    if unsafe { libc::statfs(c.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    // SAFETY: `fsid_t` is two `c_int`s (its fields are private in `libc`).
+    let v: [libc::c_int; 2] = unsafe { std::mem::transmute(st.f_fsid) };
+    (v != [0, 0]).then(|| format!("{:08x}{:08x}", v[0] as u32, v[1] as u32))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn dir_born(_p: &Path) -> Option<String> {
+    None
+}
+
+#[cfg(not(target_os = "linux"))]
+fn dir_fs(_p: &Path) -> Option<String> {
+    None
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+thread_local! {
+    static DIR: std::cell::RefCell<Option<DirOrigin>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Test hook: on this thread, the server id's clone check reads directory identity `dir`
+/// (`unix:<dev>:<ino>`), birth time `born` and filesystem id `fs` for any server data;
+/// `None` for `dir` clears the hook.
+#[cfg(any(test, feature = "test-hooks"))]
+#[doc(hidden)]
+pub fn set_dir_identity_for_test(dir: Option<&str>, born: Option<&str>, fs: Option<&str>) {
+    let o = |v: Option<&str>| v.map(str::to_string);
+    DIR.with(|d| {
+        *d.borrow_mut() = dir.map(|_| DirOrigin {
+            dir: o(dir),
+            born: o(born),
+            fs: o(fs),
+        })
+    });
+}
+
 #[cfg(any(test, feature = "test-hooks"))]
 thread_local! {
     static MACHINE: std::cell::RefCell<Option<Option<String>>> = const { std::cell::RefCell::new(None) };
@@ -322,6 +404,24 @@ mod tests {
     use super::*;
 
     const HEX: &str = "4f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8";
+
+    /// #408: a directory's birth time is stable, and a copy has another one.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_copied_directory_has_another_birth_time() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = tmp.path().join("a");
+        std::fs::create_dir(&a).unwrap();
+        set_dir_identity_for_test(None, None, None);
+        let Some(born) = dir_born(&a) else {
+            return; // a filesystem without birth times
+        };
+        assert_eq!(dir_born(&a), Some(born.clone()), "stable");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let b = tmp.path().join("b");
+        std::fs::create_dir(&b).unwrap();
+        assert_ne!(dir_born(&b), Some(born));
+    }
 
     /// cgroup v1 as Docker, Kubernetes and systemd-managed Docker write it.
     #[test]

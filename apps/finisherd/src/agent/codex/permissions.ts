@@ -27,6 +27,11 @@
 //     did not show: a new path, or another kind or diff for a shown one) is declined though the
 //     runtime allowed it, with `notice {providerRequestRefused, reason: "patchChangedWhileAsked"}`
 //     (fail closed: the user allowed what the card showed, not what Codex would now write).
+//     **S1, best effort**: it reads the changes the session has handled, and the session handles
+//     notifications asynchronously (`session.ts` `#forwarded`), so a `patchUpdated` read but not
+//     yet handled when the runtime answers passes it. **S2 is the guard**: the backstop's
+//     `patchChanged` (`backstop.ts`) judges the item's completion against what the allowed card
+//     showed and stops the instance, after Codex wrote the change.
 //   - Codex's `reason` on a request is its `escalation {type: "codexReason", reason}`, on the
 //     card's subject (as the Claude port's).
 //   - `humanCommand` (it needs the `requiredHumanApproval` capability Finisher does not declare),
