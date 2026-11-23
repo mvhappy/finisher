@@ -204,14 +204,16 @@ impl Framing {
 
     /// Whether a sample is one Media Foundation can be given: on a length-prefixed track, NAL
     /// lengths that end inside it and at least one NAL with bytes. A sample of zero-length NALs
-    /// gives no picture and no error from the MFT, so it is refused here as corrupt (#493), as
-    /// VideoToolbox refuses one.
+    /// (the CLI fixtures' stub) gives no picture and no error from the MFT, so it is refused here
+    /// as corrupt (#493; VideoToolbox refuses the same stub at open, for its record). An empty
+    /// sample (some muxers write one for a dropped frame) is passed on as before.
     pub(crate) fn well_formed(&self, data: &[u8]) -> bool {
         self.nal_len == 0 || self.each_nal(data, |_| {}).is_some()
     }
 
     /// Calls `f` with each NAL of a length-prefixed sample, without collecting them (a sample of
-    /// one-byte zero lengths holds many). `None` when a length runs past it or none has bytes.
+    /// one-byte zero lengths holds many). `None` when a length runs past it, or when the sample
+    /// has bytes and no NAL holds any.
     fn each_nal<'d>(&self, data: &'d [u8], mut f: impl FnMut(&'d [u8])) -> Option<()> {
         let (mut at, mut any) = (0usize, false);
         while at < data.len() {
@@ -222,7 +224,7 @@ impl Framing {
             f(nal);
             at += self.nal_len + len;
         }
-        any.then_some(())
+        (any || data.is_empty()).then_some(())
     }
 
     /// Whether a packet starts a run a decoder can begin at: an IDR (H.264), an IRAP (HEVC), a
@@ -378,6 +380,8 @@ mod tests {
         // A sample of zero-length NALs (the fixtures' stub) holds nothing to decode (#493).
         assert!(!f.well_formed(&[0u8; 64]));
         assert_eq!(f.packet(&[0u8; 64], true), None);
+        // An empty sample (a muxer's dropped frame) is passed on, as before.
+        assert!(f.well_formed(&[]));
         assert!(f.well_formed(&idr));
         assert!(f.is_key(&idr));
         assert!(!f.is_key(&[0, 0, 0, 1, 0x41]));

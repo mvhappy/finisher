@@ -415,8 +415,8 @@ fn corrupt_input_is_typed() {
     let Some(file) = sdr(Kind::H264, 3) else {
         return;
     };
-    // A sample of zero-length NALs (the CLI fixtures' stub): refused before the MFT sees it, as
-    // packet 0 since the flush (#493), where the MFT would take it and give no frame.
+    // A sample of zero-length NALs (the CLI fixtures' stub): refused before the MFT sees it,
+    // frame 0 being the first packet since the flush (#493); the MFT would take it silently.
     let (_, t) = track(&file);
     let mut dec = open_decoder(&DecoderConfig::new(&t), &platform()).unwrap();
     dec.flush().unwrap();
