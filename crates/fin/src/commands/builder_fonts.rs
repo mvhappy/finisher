@@ -1,8 +1,35 @@
-//! `Builder`'s font echoes (plan 4C Decision 35): which txs are sent to `fonts.plan`, and
-//! where `resolved.fonts` goes in the answer.
+//! `Builder`'s font planning and echoes (plan 4C Decision 35): which txs are sent to
+//! `fonts.plan`, and where `resolved.fonts` goes in the answer.
 
-use fin_core::{ItemBody, Op};
+use fin_core::{CoreError, ItemBody, Op};
 use serde_json::{Value, json};
+
+use super::Builder;
+
+impl Builder<'_> {
+    /// The `font.pin` ops the server plans for this tx (Decision 35), and what
+    /// `resolved.fonts` says. Nothing for a tx without caption text or styles, or for a
+    /// lenient build that already failed locally (a retry: its commit holds its pins);
+    /// offline, nothing is planned and `measured` is false.
+    pub(super) fn plan_fonts(&self) -> Result<(Vec<Op>, Option<Value>), CoreError> {
+        let failed = self.deferred.is_some() || self.unplanned.is_some();
+        if !needs_fonts(&self.ops) || failed || self.replay.is_some() {
+            return Ok((Vec::new(), None));
+        }
+        if self.backend.dry_run_only() {
+            return Ok((
+                Vec::new(),
+                Some(json!({ "planned": [], "measured": false })),
+            ));
+        }
+        let plan = self.backend.fonts_plan(&self.branch, &self.ops)?;
+        let planned: Vec<Value> = plan.ops.iter().map(pin_echo).collect();
+        Ok((
+            plan.ops,
+            Some(json!({ "planned": planned, "notes": plan.notes })),
+        ))
+    }
+}
 
 /// Whether `ops` may need font pins (plan 4C Decision 35): caption text or styles. Other ops
 /// add no face and no script, so they are not sent to `fonts.plan`.

@@ -121,6 +121,10 @@ fn caption() -> Op {
 
 /// Plans one caption insert (pushed directly: `fin caption` commands arrive with Task 24).
 fn write_caption(backend: &Planning, globals: &Globals) -> Result<Value, CoreError> {
+    write_caption_on(backend, globals)
+}
+
+fn write_caption_on(backend: &dyn Backend, globals: &Globals) -> Result<Value, CoreError> {
     let mut b = Builder::new(backend, globals)?;
     b.inputs
         .push(json!({ "cmd": "caption.add", "args": { "text": "Hi" } }));
@@ -498,5 +502,114 @@ fn keyed_caption_import_retry_echoes_the_commit() {
             doc["bindings"].get(item.as_str().unwrap()).is_some(),
             "{doc}"
         );
+    }
+}
+
+/// Planning's project (caption track t3) at rev 1 whose key commits while this attempt plans:
+/// `tx.get` answers `Unknown` once, then `committed`; `fonts.plan` and the server's dry-run
+/// plan fail as they would against the state that commit made.
+struct FontsRace {
+    committed: CommittedTx,
+    asked: RefCell<usize>,
+    /// `fonts.plan` fails (else it plans nothing, and the dry-run plan is what fails).
+    fonts_fail: bool,
+}
+
+impl Backend for FontsRace {
+    fn snapshot(&self, branch: &str) -> Result<Snapshot, CoreError> {
+        planning(false, Vec::new()).snapshot(branch)
+    }
+    fn commit(
+        &self,
+        _tx: &Tx,
+        _generation: Option<&Value>,
+        _opts: &crate::backend::CommitOpts,
+    ) -> Result<CommittedTx, CoreError> {
+        unreachable!("a committed key is never sent again")
+    }
+    fn plan_commit(
+        &self,
+        _tx: &Tx,
+        _generation: Option<&Value>,
+        _opts: &crate::backend::CommitOpts,
+    ) -> Result<Option<CommittedTx>, CoreError> {
+        Err(CoreError::new("OVERLAP", "the dry run's plan failed"))
+    }
+    fn tx_get(&self, _tx_id: &str) -> Result<TxLookup, CoreError> {
+        *self.asked.borrow_mut() += 1;
+        Ok(match *self.asked.borrow() {
+            1 => TxLookup::Unknown,
+            _ => TxLookup::Committed(Box::new(self.committed.clone())),
+        })
+    }
+    fn project_call(&self, _tag: &str, _payload: Value) -> Result<Value, CoreError> {
+        Err(CoreError::new("SERVER_UNAVAILABLE", "no listing"))
+    }
+    fn rebuild(&self) -> Result<(Value, bool), CoreError> {
+        unreachable!()
+    }
+    fn probe(&self, _path: &Path) -> Result<Probed, CoreError> {
+        unreachable!()
+    }
+    fn create_project(
+        &self,
+        _dir: &Path,
+        _name: &str,
+        _rate: Rational,
+        _idem: Option<&str>,
+    ) -> Result<Value, CoreError> {
+        unreachable!()
+    }
+    fn open_project(&self, _dir: &Path, _relocate: bool) -> Result<Value, CoreError> {
+        unreachable!()
+    }
+    fn fonts_plan(&self, _branch: &str, _ops: &[Op]) -> Result<FontPlan, CoreError> {
+        match self.fonts_fail {
+            true => Err(CoreError::new("OVERLAP", "fonts.plan failed")),
+            false => Ok(FontPlan::default()),
+        }
+    }
+}
+
+/// A keyed write whose `fonts.plan` fails (a commit) or whose server dry-run plan fails (a
+/// `--dry-run`, which plans no pins offline only) looks its key up again: committed
+/// meanwhile, that commit is the answer, not the failure (#386).
+#[test]
+fn keyed_fonts_plan_or_dry_plan_error_looks_again() {
+    let hash = args_hash(&[json!({ "cmd": "caption.add", "args": { "text": "Hi" } })]);
+    let committed: CommittedTx = serde_json::from_value(json!({
+        "rev": 2,
+        "tx": { "txId": "k", "author": author(), "branch": "main", "baseRev": 1,
+                "schemaVersion": fin_core::SCHEMA_VERSION, "argsHash": hash,
+                "ops": [caption()] },
+        "bindings": { "$cap": "cap1" },
+        "diff": { "changes": [], "shifts": [] },
+    }))
+    .unwrap();
+    for (dry_run, fonts_fail) in [(false, true), (true, true), (true, false)] {
+        let race = || FontsRace {
+            committed: committed.clone(),
+            asked: RefCell::default(),
+            fonts_fail,
+        };
+        // Unkeyed, the failure is the answer.
+        let plain = Globals {
+            dry_run,
+            ..Globals::default()
+        };
+        let e = write_caption_on(&race(), &plain).unwrap_err();
+        assert_eq!(e.code, "OVERLAP", "dry {dry_run}: {e:?}");
+        let backend = race();
+        let globals = Globals {
+            idem_key: Some("k".into()),
+            dry_run,
+            ..Globals::default()
+        };
+        let doc = write_caption_on(&backend, &globals)
+            .unwrap_or_else(|e| panic!("dry {dry_run}, fonts {fonts_fail}: {e:?}"));
+        assert_eq!(doc["rev"], 2, "{doc}");
+        assert_eq!(doc["txId"], "k", "{doc}");
+        assert!(doc.get("dryRun").is_none(), "{doc}");
+        assert_eq!(*backend.asked.borrow(), 2);
     }
 }

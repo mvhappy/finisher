@@ -92,7 +92,7 @@ pub fn rename_json(value: &mut Value, names: &BTreeMap<String, String>) {
 mod expect;
 #[path = "builder_fonts.rs"]
 mod fonts_echo;
-use fonts_echo::{batch_fonts, needs_fonts, pin_echo, with_fonts};
+use fonts_echo::{batch_fonts, with_fonts};
 
 pub(super) fn with_detail(mut e: CoreError, key: &str, value: Value) -> CoreError {
     if let Some(map) = e.details.as_object_mut() {
@@ -232,6 +232,15 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// A keyed run's failure after planning (`fonts.plan`, the server's dry-run plan): the
+    /// commit its key made meanwhile, which is then the answer (#386), else `e`.
+    fn answer_or(&mut self, e: CoreError) -> Result<CommittedTx, CoreError> {
+        match self.look_again()? {
+            true => Ok(self.replay.take().expect("adopted")),
+            false => Err(e),
+        }
+    }
+
     /// The first failure a lenient build held: an op's validation error or a step that could
     /// not be planned, whichever came first.
     fn first_held(&self) -> Option<&CoreError> {
@@ -310,29 +319,6 @@ impl<'a> Builder<'a> {
             self.push(op)?;
         }
         Ok(names)
-    }
-
-    /// The `font.pin` ops the server plans for this tx (Decision 35), and what
-    /// `resolved.fonts` says. Nothing for a tx without caption text or styles, or for a
-    /// lenient build that already failed locally (a retry: its commit holds its pins);
-    /// offline, nothing is planned and `measured` is false.
-    fn plan_fonts(&self) -> Result<(Vec<Op>, Option<Value>), CoreError> {
-        let failed = self.deferred.is_some() || self.unplanned.is_some();
-        if !needs_fonts(&self.ops) || failed || self.replay.is_some() {
-            return Ok((Vec::new(), None));
-        }
-        if self.backend.dry_run_only() {
-            return Ok((
-                Vec::new(),
-                Some(json!({ "planned": [], "measured": false })),
-            ));
-        }
-        let plan = self.backend.fonts_plan(&self.branch, &self.ops)?;
-        let planned: Vec<Value> = plan.ops.iter().map(pin_echo).collect();
-        Ok((
-            plan.ops,
-            Some(json!({ "planned": planned, "notes": plan.notes })),
-        ))
     }
 
     /// The id a reference names in the working copy: placeholders bound by earlier steps map to
@@ -450,20 +436,28 @@ impl<'a> Builder<'a> {
         }
         // A retry (`--idem-key`) whose key committed (spec §3.11: also for a `--dry-run`, which
         // then answers that commit, without `dryRun`): that commit, with the pins it was
-        // planned with, is the answer, as [`Builder::look_up`] found it.
-        let earlier = self.replay.take();
-        let replayed = earlier.is_some();
+        // planned with, is the answer, as [`Builder::look_up`] found it, or a failure of
+        // `fonts.plan` or the dry run's plan finds it ([`Builder::answer_or`]).
+        let mut earlier = self.replay.take();
         let mut fonts = None;
         if earlier.is_none() {
-            let (pins, echo) = self.plan_fonts().map_err(|e| self.at_line(e, 0))?;
-            fonts = echo;
-            tx.ops.splice(0..0, pins);
+            match self.plan_fonts() {
+                Ok((pins, echo)) => {
+                    fonts = echo;
+                    tx.ops.splice(0..0, pins);
+                }
+                Err(e) => earlier = Some(self.answer_or(self.at_line(e, 0))?),
+            }
         }
         let pins = tx.ops.len() - self.ops.len();
         let resolved = with_fonts(resolved, &fonts);
         if dry && earlier.is_none() {
-            return self.dry_answer(&tx, pins, resolved, fonts, &opts);
+            match self.dry_answer(&tx, pins, resolved.clone(), fonts.clone(), &opts) {
+                Ok(doc) => return Ok(doc),
+                Err(e) => earlier = Some(self.answer_or(e)?),
+            }
         }
+        let replayed = earlier.is_some();
         let generation = self.base.generation.as_ref();
         // Whether the answer is the commit this attempt just sent (so on its branch).
         let mut fresh = earlier.is_none();
