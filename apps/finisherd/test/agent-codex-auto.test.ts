@@ -297,23 +297,34 @@ describe("the interrupt ends Codex's command", () => {
     const setsid = process.platform === "darwin" ? `perl -MPOSIX -e 'POSIX::setsid() > 0 or die; exec "/bin/sh", "-c", $ARGV[0]' '${away}'` : `setsid sh -c '${away}'`;
     const r = await codexServer(ctx, turn({ command: { command: `${setsid} >/dev/null 2>&1 </dev/null & while [ ! -s orphan.pid ]; do sleep 0.05; done`, run: true, itemId: "c10" } }, { say: "done" }));
     const s = await start(r);
-    const settled = await settle(r, s.id);
     const pidFile = join(ctx.tmp, "P", "workspace", s.id, "orphan.pid");
-    const pid = existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8").trim()) : 0;
-    const begun = pid > 0 ? processStart(pid) : null;
+    // The orphan as first seen (its pid and start time), read once its file is there.
+    let seen: { pid: number; start: string | null } | undefined;
+    const orphan = () => {
+      if (seen === undefined && existsSync(pidFile)) {
+        const pid = Number(readFileSync(pidFile, "utf8").trim());
+        if (pid > 0) seen = { pid, start: processStart(pid) };
+      }
+      return seen;
+    };
     // Signalable, not a zombie, and still the orphan (not a recycled pid).
     const alive = () => {
+      const o = orphan();
+      if (o === undefined || o.start === null) return false;
       try {
-        process.kill(pid, 0);
+        process.kill(o.pid, 0);
       } catch {
         return false;
       }
-      return begun !== null && processStart(pid) === begun;
+      return processStart(o.pid) === o.start;
     };
-    // Registered before any assertion: a failing one still kills the orphan.
+    // Registered before `settle`: a rejected settle or any failing assertion still kills it (the
+    // cleanups run in `afterEach`, before the temp root and its pid file are removed).
     ctx.cleanups.push(async () => {
-      if (pid > 0 && alive()) process.kill(pid, "SIGKILL");
+      if (alive()) process.kill(orphan()!.pid, "SIGKILL");
     });
+    const settled = await settle(r, s.id);
+    const pid = orphan()?.pid ?? 0;
     expect(settled.status, JSON.stringify(errors(nodes(s.id)))).toBe("idle");
     expect(pid).toBeGreaterThan(0);
     // Its command ended and its group with it; the orphan is still there until the close.

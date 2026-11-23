@@ -37,7 +37,8 @@
 // carries a marker of its own (`FIN_SANDBOX_SCOPE`, random per opened sandbox, never per session),
 // which every process it starts inherits, Codex's own commands too (`shell_environment_policy.set`
 // is the sandbox's `env`), and on Linux the scope's close, after the group kills, kills by pid
-// every process still carrying it (`sandbox/marked-sweep.ts`, issue #478; the marker is no secret
+// every process still carrying it, in finisherd's own pid namespace only (`sandbox/marked-sweep.ts`,
+// issue #478; the marker is no secret
 // and grants nothing, see there). **Residual:** on macOS direct mode keeps the escape (`ps -E`
 // mixes argv into the environment; a structured read, `KERN_PROCARGS2` through fin-node, would
 // close it); a process that drops its environment (`env -i`, an `execve` with a new one) is

@@ -1,20 +1,25 @@
 // The marked sweep (issue #478, `sandbox/marked-sweep.ts`): at a sandbox's close, the processes
 // still carrying its marker are killed by pid, each re-checked first; another sandbox's, the
 // unmarked, a recycled pid, `finisherd` and its ancestors are spared; the sweep keeps its deadline
-// (no signal after it) and a read that fails for want of descriptors is scanned again, never read
-// as "no marker". Linux only. The unit cases inject the process table, the re-check and the kill;
+// (no signal after it; a hit the scan's share confirmed still gets its signal) and a read that
+// fails for want of descriptors is scanned again, never read as "no marker". Linux only, in
+// finisherd's own pid namespace. The unit cases inject the process table, the re-check and the kill;
 // the last one runs real processes.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, onTestFinished, test } from "vitest";
 import { assertSessionEnv } from "../src/agent/sandbox-env.ts";
-import { type Marked, SCOPE_ENV, type Scan, scanMarked, selfAndAncestors, startOf, sweepMarked } from "../src/sandbox/marked-sweep.ts";
+import { type Marked, procIsOurs, SCAN_SHARE, SCOPE_ENV, type Scan, scanMarked, selfAndAncestors, startOf, sweepMarked } from "../src/sandbox/marked-sweep.ts";
 import { processStart } from "../src/sandbox/process-start.ts";
 
 const LINUX = process.platform === "linux";
 const marker = () => randomBytes(16).toString("hex");
-const done = (hits: Marked[]): Scan => ({ hits, complete: true });
+const done = async (hits: Marked[]): Promise<Scan> => ({ hits, complete: true });
+/** Linux, its `/proc` taken as finisherd's own (the namespace check has its own case). */
+const LIN = { platform: "linux" as const, ownProc: () => true };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Holds the thread for `ms` (a slow synchronous read). */
 const busy = (ms: number) => {
@@ -30,7 +35,7 @@ function table(rows: Record<number, { marker?: string; start: string }>) {
   return {
     killed,
     deps: {
-      platform: "linux" as const,
+      ...LIN,
       scan: (m: string) =>
         done(
           Object.entries(rows)
@@ -72,7 +77,7 @@ describe("the marked sweep", () => {
     const killed: number[] = [];
     const all = [...self.pids, 30];
     await sweepMarked(m, {
-      platform: "linux",
+      ...LIN,
       scan: () => done(all.filter((p) => !killed.includes(p)).map((pid) => ({ pid, start: "s" }))),
       recheck: () => true,
       spared: () => self,
@@ -101,34 +106,80 @@ describe("the marked sweep", () => {
     const m = marker();
     let scans = 0;
     // A process that keeps reappearing (it never dies) ends the sweep after five scans.
-    await sweepMarked(m, { platform: "linux", scan: () => (scans++, done([{ pid: 40, start: "s" }])), recheck: () => true, spared: SAFE, kill: () => {} });
+    await sweepMarked(m, { ...LIN, scan: () => (scans++, done([{ pid: 40, start: "s" }])), recheck: () => true, spared: SAFE, kill: () => {} });
     expect(scans).toBe(5);
     const calls: number[] = [];
     const never = { scan: () => done([{ pid: 41, start: "s" }]), recheck: () => true, spared: SAFE, kill: (p: number) => void calls.push(p) };
-    expect(await sweepMarked("not-a-marker", { platform: "linux", ...never })).toEqual([]);
+    expect(await sweepMarked("not-a-marker", { ...LIN, ...never })).toEqual([]);
     for (const platform of ["darwin", "win32"] as const) {
       expect(await sweepMarked(m, { platform, ...never })).toEqual([]);
-      expect(scanMarked(m, platform, { list: () => [41], read: () => `${SCOPE_ENV}=${m}`, start: () => "s" })).toEqual({ hits: [], complete: true });
+      expect(await scanMarked(m, platform, { list: () => [41], read: () => `${SCOPE_ENV}=${m}`, start: () => "s" })).toEqual({ hits: [], complete: true });
     }
     expect(calls).toEqual([]);
   });
 
-  test("a slow read keeps the hits before it and reports the scan incomplete", () => {
+  test("a slow read keeps the hits before it and reports the scan incomplete", async () => {
     const m = marker();
     const killed: number[] = [];
     // A killed process is gone from the table.
     const deps = { list: () => [60, 61, 62], read: (pid: number) => (pid === 61 ? (busy(80), "") : pid === 60 && !killed.includes(60) ? `${SCOPE_ENV}=${m}` : ""), start: () => "s" };
-    expect(scanMarked(m, "linux", { ...deps, deadline: Date.now() + 40 })).toEqual({ hits: [{ pid: 60, start: "s" }], complete: false });
+    expect(await scanMarked(m, "linux", { ...deps, deadline: Date.now() + 40 })).toEqual({ hits: [{ pid: 60, start: "s" }], complete: false });
     // Within a budget that has room, the marked pid is killed.
-    return (async () => {
-      await sweepMarked(m, { platform: "linux", scan: (mm, deadline) => scanMarked(mm, "linux", { ...deps, deadline }), recheck: () => true, spared: SAFE, kill: (p) => void killed.push(p), budgetMs: 1_000 });
-      expect(killed).toEqual([60]);
-    })();
+    await sweepMarked(m, { ...LIN, scan: (mm, deadline) => scanMarked(mm, "linux", { ...deps, deadline }), recheck: () => true, spared: SAFE, kill: (p) => void killed.push(p), budgetMs: 1_000 });
+    expect(killed).toEqual([60]);
+  });
+
+  test("a hit within the scan's share is still killed after a slow read ends the scan", async () => {
+    const m = marker();
+    const killed: number[] = [];
+    const budgetMs = 200;
+    // The read of 81 outlasts the scan's share (120 ms) but not the budget: 80 still gets its signal.
+    const deps = { list: () => [80, 81, 82], read: (pid: number) => (pid === 81 ? (busy(SCAN_SHARE * budgetMs + 10), "") : pid === 80 && !killed.includes(80) ? `${SCOPE_ENV}=${m}` : ""), start: () => "s" };
+    await sweepMarked(m, { ...LIN, scan: (mm, deadline) => scanMarked(mm, "linux", { ...deps, deadline }), recheck: () => true, spared: SAFE, kill: (p) => void killed.push(p), budgetMs });
+    expect(killed).toEqual([80]);
+  });
+
+  test("a scan that ends after its deadline is incomplete; the scan yields between reads", async () => {
+    const m = marker();
+    // The last read ends past the deadline: no "complete" from a late scan.
+    expect(await scanMarked(m, "linux", { list: () => [90], read: () => (busy(40), ""), start: () => "s", deadline: Date.now() + 20 })).toEqual({ hits: [], complete: false });
+    // A timer due during a long scan fires before the scan ends: the scan yields to the event loop.
+    let fired = false;
+    setTimeout(() => (fired = true), 0);
+    let firedDuring = false;
+    const pids = Array.from({ length: 64 * 20 }, (_, n) => 1000 + n);
+    const last = pids.at(-1)!;
+    await scanMarked(m, "linux", {
+      list: () => pids,
+      read: (pid) => {
+        if (fired && pid < last) firedDuring = true;
+        if (pid % 64 === 0) busy(2);
+        return "";
+      },
+      start: () => "s",
+    });
+    expect(firedDuring).toBe(true);
+  });
+
+  test("a /proc of another pid namespace is never scanned", async () => {
+    const root = mkdtempSync(join(tmpdir(), "marked-proc-"));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    // Its `self` names another pid than finisherd's.
+    symlinkSync(String(process.pid + 1), join(root, "self"));
+    mkdirSync(join(root, String(process.pid)));
+    expect(procIsOurs(root)).toBe(false);
+    // Unreadable: not ours either.
+    expect(procIsOurs(join(root, "missing"))).toBe(false);
+    if (LINUX) expect(procIsOurs()).toBe(true);
+    let scans = 0;
+    const calls: number[] = [];
+    const got = await sweepMarked(marker(), { platform: "linux", root, scan: async () => (scans++, { hits: [{ pid: 95, start: "s" }], complete: true }), recheck: () => true, spared: SAFE, kill: (p) => void calls.push(p) });
+    expect([got, scans, calls]).toEqual([[], 0, []]);
   });
 
   test("a re-check that overruns the budget sends no signal", async () => {
     const calls: number[] = [];
-    await sweepMarked(marker(), { platform: "linux", scan: () => done([{ pid: 70, start: "s" }]), recheck: () => (busy(70), true), spared: SAFE, kill: (p) => void calls.push(p), budgetMs: 30 });
+    await sweepMarked(marker(), { ...LIN, scan: () => done([{ pid: 70, start: "s" }]), recheck: () => (busy(70), true), spared: SAFE, kill: (p) => void calls.push(p), budgetMs: 30 });
     expect(calls).toEqual([]);
   });
 
@@ -148,17 +199,22 @@ describe("the marked sweep", () => {
         read: (pid: number) => (pid === 51 && !killed.includes(51) ? (fails("environ"), `A=1\0${SCOPE_ENV}=${m}\0`) : ""),
         start: (pid: number) => (pid === 51 ? (fails("stat"), "s") : "s"),
       };
-      expect(scanMarked(m, "linux", deps), at).toEqual({ hits: [], complete: false });
+      expect(await scanMarked(m, "linux", deps), at).toEqual({ hits: [], complete: false });
       first = true;
-      await sweepMarked(m, { platform: "linux", scan: (mm, deadline) => scanMarked(mm, "linux", { ...deps, deadline }), recheck: () => true, spared: SAFE, kill: (p) => void killed.push(p) });
+      await sweepMarked(m, { ...LIN, scan: (mm, deadline) => scanMarked(mm, "linux", { ...deps, deadline }), recheck: () => true, spared: SAFE, kill: (p) => void killed.push(p) });
       expect(killed, at).toEqual([51]);
     }
+    // `stat` refused once `environ` matched (`EACCES` too) is scanned again; `environ` refused is a skip.
+    const eacces = () => {
+      throw errno("EACCES");
+    };
+    expect(await scanMarked(m, "linux", { list: () => [53], read: () => `${SCOPE_ENV}=${m}`, start: eacces })).toEqual({ hits: [], complete: false });
     // Gone or another user's is no reason to scan again.
     for (const code of ["ENOENT", "ESRCH", "EACCES"]) {
       const read = () => {
         throw errno(code);
       };
-      expect(scanMarked(m, "linux", { list: () => [52], read, start: () => "s" })).toEqual({ hits: [], complete: true });
+      expect(await scanMarked(m, "linux", { list: () => [52], read, start: () => "s" })).toEqual({ hits: [], complete: true });
     }
   });
 
@@ -213,11 +269,11 @@ describe.runIf(LINUX)("the marked sweep on Linux", () => {
     const spared = await setsidSleep({ [SCOPE_ENV]: theirs });
     expect(alive(hit.pid, hit.start) && alive(spared.pid, spared.start)).toBe(true);
     expect(startOf(hit.pid)).toBe(hit.start);
-    expect(scanMarked(mine).hits.map((m) => m.pid)).toEqual([hit.pid]);
+    expect((await scanMarked(mine)).hits.map((m) => m.pid)).toEqual([hit.pid]);
     expect(await sweepMarked(mine)).toEqual([hit.pid]);
     for (let n = 0; n < 250 && alive(hit.pid, hit.start); n++) await wait(20);
     expect(alive(hit.pid, hit.start)).toBe(false);
     expect(alive(spared.pid, spared.start)).toBe(true);
-    expect(scanMarked(mine).hits).toEqual([]);
+    expect((await scanMarked(mine)).hits).toEqual([]);
   });
 });
