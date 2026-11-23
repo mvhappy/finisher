@@ -1,0 +1,19 @@
+{
+  "commit": null,
+  "schemaVersion": 8,
+  "firstClientSchema": 8,
+  "seam": {
+    "packages/preview/src/session/rpc.ts": ["PreviewRpc"],
+    "packages/preview/src/session/snapshot.ts": ["SessionHandle"],
+    "packages/preview/dist/session/snapshot.js": ["PreviewSession"],
+    "packages/preview/dist/wasm/fin_wasm.js": [
+      "Session",
+      "Session.fromSnapshot",
+      "Session.apply",
+      "Session.rev",
+      "Session.generation",
+      "Session.frameHash",
+      "Session.stateHash"
+    ]
+  }
+}

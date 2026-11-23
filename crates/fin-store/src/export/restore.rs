@@ -90,8 +90,14 @@ pub(super) fn restore_with<A: StoreAccess>(
     let Some((fence, twin, jobs)) = planned? else {
         return Ok(Some(()));
     };
+    #[cfg(any(test, feature = "test-hooks"))]
+    let Some(hooks) = access.with(|s| s.phase.hooks.clone()) else {
+        return Ok(None);
+    };
     let mut done = vec![];
     for job in jobs {
+        #[cfg(any(test, feature = "test-hooks"))]
+        hooks.at(crate::tick::hooks::TickPoint::RestoreWrite);
         // The fence: the lease, and no twin marked since (#523).
         if fence.check().is_err() || twin.marked() {
             break;

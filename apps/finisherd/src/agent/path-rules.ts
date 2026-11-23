@@ -37,10 +37,11 @@
 // - **Lifts:** a remembered allow lifts a path rule's `ask` as `RuleSet` lifts a text rule's: a
 //   proven remembered allow of exactly the card's command, for the session's project; never a
 //   `deny`, never a managed ask. The card and the lift key name the path the kernel resolves the
-//   hit to (`tool:<Tool>(<real path>)`), never the link's spelling, so retargeting a link never
-//   carries a lift to another file (review S-A blocker). A hit whose `..` walk resolves elsewhere
-//   than its normalised path is named by that walk (the file at risk) and never lifted, and a
-//   path that does not normalise is never lifted. `RequestPaths.targets` gives the same names to
+//   hit to (`tool:<Tool>(<real path>)`; on Windows spelled with `/`, which `RuleCommand` takes,
+//   #485), never the link's spelling, so retargeting a link never carries a lift to another file
+//   (review S-A blocker). A hit whose `..` walk resolves elsewhere than its normalised path is
+//   named by that walk (the file at risk) and never lifted, and a path that does not normalise
+//   is never lifted. `RequestPaths.targets` gives the same names to
 //   a file tool's bare and text rules and to `harness.ask` (`permissions.ts`). A request
 //   with several targets (`apply_patch`) is lifted only when every target that hits the rule is
 //   lifted by its own remembered allow; its card names the first one that is not (review S1).
@@ -140,7 +141,8 @@ export interface PathRuleHit {
   readonly rule: Rule;
   /**
    * The card's name: `tool:<Tool>(<target>)`, the target the kernel reaches (its real path, or its
-   * `..` walk where that differs), or `tool:<Tool>(<text>)` when the path does not normalise.
+   * `..` walk where that differs; on Windows spelled with `/`), or `tool:<Tool>(<text>)` when the
+   * path does not normalise.
    */
   readonly command: string;
   /** An ask no remembered allow can lift (module docs, "Lifts"): its card offers no remember. */
@@ -367,10 +369,13 @@ function cwdOf(ctx: PathRuleContext, env: PathEnv): { readonly cwd: string | und
 /**
  * The file a view puts at risk, and whether a remembered allow of it may lift an ask (module
  * docs, "Lifts"): its `..` walk where that reaches another file than its normalised path (the
- * file anything opening the text unnormalised reaches; never lifted), else its real path.
+ * file anything opening the text unnormalised reaches; never lifted), else its real path. On
+ * Windows its `\` are spelled `/`.
  */
-function targetOf(v: Spelled): { readonly path: string; readonly liftable: boolean } {
-  return v.walked !== undefined && v.walked !== v.real ? { path: v.walked, liftable: false } : { path: v.real, liftable: true };
+function targetOf(v: Spelled, env: PathEnv): { readonly path: string; readonly liftable: boolean } {
+  const t = v.walked !== undefined && v.walked !== v.real ? { path: v.walked, liftable: false } : { path: v.real, liftable: true };
+  // Windows: spelled with `/` (no Windows file name holds one), which `RuleCommand` accepts and a rule can remember (#485).
+  return env.platform === "win32" ? { ...t, path: t.path.replaceAll("\\", "/") } : t;
 }
 
 /**
@@ -482,7 +487,7 @@ export class RequestPaths {
     const { spelled } = await this.spelling();
     if (spelled === null || spelled.capped === true) return null;
     return spelled.targets.map((views) => {
-      const t = targetOf(views[0]!);
+      const t = targetOf(views[0]!, envOf(this.#ctx.platform));
       return { name: `tool:${this.#tool}(${t.path})`, liftable: t.liftable };
     });
   }
@@ -527,7 +532,7 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
     } else if (lexical[i]!.folder !== undefined && real.get(lexical[i]!.folder!) === undefined) {
       // A folder that never answered (module docs, "Cost"): the match is uncertain, so the rule holds, never lifted.
       const first = spelled.targets[0]?.[0];
-      command = `tool:${tool}(${first === undefined ? ctx.text : targetOf(first).path})`;
+      command = `tool:${tool}(${first === undefined ? ctx.text : targetOf(first, env).path})`;
       lifted = false;
       never = true;
     } else {
@@ -539,7 +544,7 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
         const unplaced = spelled.search && !resolved && l.anywhere !== undefined;
         const hit = unplaced ? views[0] : views.find((v) => [v.cli, v.real, ...(v.walked === undefined ? [] : [v.walked])].some((x) => reaches(p, fold(x), spelled.search, env)));
         if (hit === undefined) continue;
-        const t = targetOf(hit);
+        const t = targetOf(hit, env);
         const named = `tool:${tool}(${t.path})`;
         never ||= !t.liftable;
         const covered = !never && set.lifts(r, named, s);
