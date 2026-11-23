@@ -224,9 +224,7 @@ impl Cache {
 
     /// Commits one artifact of a job that has exited (`commit.rs`; module docs). An existing
     /// entry is answered (`existed: true`) unless, for a pack kind, its cached copy fails the
-    /// schema passed (`cached_fails`): the new copy then replaces it as a fresh commit,
-    /// carrying its projects and pins (#451). An old file that cannot be removed now fails the
-    /// commit as `CACHE_IO` with nothing changed.
+    /// schema passed (`cached_refusal`): the commit is then refused and nothing changes (#451).
     pub fn commit(&mut self, a: &CommitArgs) -> Result<Committed, CoreError> {
         let schema = check_args(a)?;
         let projects = check_projects(&a.projects)?;
@@ -236,10 +234,11 @@ impl Cache {
         let hook = None;
         let bytes = super::commit::checked_copy(a, schema.as_ref(), hook)?;
         let id = a.artifact.to_string();
-        // The projects and pins of an entry replaced below, carried to the new one.
-        let mut carried = None;
         if self.index.contains(&id)? {
-            if self.present(&a.artifact) && !self.cached_fails(a, &id, schema.as_ref())? {
+            if self.present(&a.artifact) {
+                if let Some(refused) = self.cached_refusal(a, &id, schema.as_ref())? {
+                    return Err(refused);
+                }
                 self.index.add_projects(&id, &projects)?;
                 self.index.touch(&id, self.now())?;
                 let entry = self.index.get(&id)?.ok_or_else(|| {
@@ -249,18 +248,6 @@ impl Cache {
                     entry,
                     existed: true,
                 });
-            }
-            if self.present(&a.artifact) {
-                // The cached copy fails the schema passed: the new copy (which passed it)
-                // replaces it. The artifact first (`evict`'s order); one that cannot go now
-                // (Windows: a file still open) fails the commit with nothing changed.
-                carried = Some((self.index.projects_of(&id)?, self.index.pinned(&id)?));
-                remove_any(&self.file_of(&a.artifact)).map_err(|e| {
-                    io(format!(
-                        "cannot replace a cached artifact outside its schema: {e}"
-                    ))
-                })?;
-                let _ = remove_any(&self.meta_of(&a.artifact));
             }
             self.index.delete(&id)?;
         }
@@ -311,12 +298,6 @@ impl Cache {
         }
         sync_dir(&dir);
         self.index.insert(&entry, &projects)?;
-        if let Some((old_projects, pins)) = carried {
-            self.index.add_projects(&id, &old_projects)?;
-            for holder in pins {
-                self.index.pin(&id, &holder)?;
-            }
-        }
         self.evict(self.cap, Some(&id))?;
         Ok(Committed {
             entry,
@@ -324,33 +305,49 @@ impl Cache {
         })
     }
 
-    /// Whether the cached copy of `id` fails `schema`, the one a recommit passes (#451): a
-    /// recommit never answers an entry outside it. The same BLAKE3 as the copy just checked
-    /// passes; otherwise the cached file is read (at most `MAX_ARTIFACT_BYTES`) and checked. No
+    /// The refusal of a recommit whose cached copy of `id` fails `schema`, the one passed with
+    /// it (#451): `PLUGIN_OUTPUT_INVALID {reason: schema, rule: artifactSchema, cached: true,
+    /// problems, truncated}`, nothing changed and the new copy not kept. A schema change takes
+    /// a new analyzer version, which re-keys (#451 decision 3), so a ref committed again under
+    /// another schema is the plugin's bug; the stale entry leaves by eviction or a purge. No
     /// schema (a built-in kind): its content was checked by its fin-core type at its commit.
-    fn cached_fails(
+    ///
+    /// The same BLAKE3 as the copy just checked passes without reading the cached file: a row's
+    /// digest describes the bytes written under it, since a cached file is only ever written
+    /// (and synced) before its row is inserted, nothing rewrites an indexed pair, and the
+    /// adoption verifies every unindexed pair before giving it a row. Otherwise the cached
+    /// file is read (at most `MAX_ARTIFACT_BYTES`) and checked; one that cannot be read is
+    /// `CACHE_IO` (the host's own file), nothing changed either.
+    fn cached_refusal(
         &self,
         a: &CommitArgs,
         id: &str,
         schema: Option<&CompiledArgs>,
-    ) -> Result<bool, CoreError> {
+    ) -> Result<Option<CoreError>, CoreError> {
         let Some(schema) = schema else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(entry) = self.index.get(id)? else {
-            return Ok(false);
+            return Ok(None);
         };
         if entry.content_blake3 == a.content_blake3 {
-            return Ok(false);
+            return Ok(None);
         }
         let mut bytes = Vec::new();
-        let read = std::fs::File::open(self.file_of(&a.artifact))
-            .and_then(|f| f.take(MAX_ARTIFACT_BYTES + 1).read_to_end(&mut bytes));
-        // A cached file that cannot be read is no answer either: it is replaced.
-        if read.is_err() {
-            return Ok(true);
-        }
-        Ok(parse_content(&a.artifact.kind, &bytes, entry.duration_ms, Some(schema)).is_err())
+        std::fs::File::open(self.file_of(&a.artifact))
+            .and_then(|f| f.take(MAX_ARTIFACT_BYTES + 1).read_to_end(&mut bytes))
+            .map_err(|e| io(format!("cannot read a cached artifact to check it: {e}")))?;
+        let Err(mut e) = parse_content(&a.artifact.kind, &bytes, entry.duration_ms, Some(schema))
+        else {
+            return Ok(None);
+        };
+        e.message = format!(
+            "the cached {id} does not match the schema passed with it again (a schema change \
+             takes a new analyzer version): {}",
+            e.message
+        );
+        e.details["cached"] = json!(true);
+        Ok(Some(e))
     }
 
     /// Writes `bytes` to a new staging file `.tmp-<pid>-<n>-<hex16>.<ext>` (made `O_EXCL`, no

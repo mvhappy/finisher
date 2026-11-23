@@ -1070,41 +1070,56 @@ fn a_recommit_never_answers_a_cached_copy_outside_the_schema_passed() {
     let fx = Fx::new();
     let (mut cache, _) = fx.open(None);
     let r = recipe("fp:1", 1);
-    let mut a = pack_job(&fx, "j1", &faces(), &r, br#"{"x":1}"#);
+    let old = br#"{"x":1}"#;
+    let mut a = pack_job(&fx, "j1", &faces(), &r, old);
     a.schema = Some(x_of("integer"));
     a.projects = vec!["p1".into()];
     let first = cache.commit(&a).unwrap();
     assert!(!first.existed);
     let id = first.entry.artifact.to_string();
     assert!(cache.pin(&id, "job:7").unwrap());
-    // The same ref, another copy under another schema: the cached `{"x":1}` fails it, so the new
-    // valid copy replaces it (a fresh commit), keeping the entry's projects and pins.
-    let new = br#"{"x":"face"}"#;
-    let mut b = pack_job(&fx, "j2", &faces(), &r, new);
+    let meta = fs::read(
+        fx.root()
+            .join("@acme/vision/faces")
+            .join(format!("{}.meta.json", first.entry.artifact.hex16)),
+    )
+    .unwrap();
+    // The same ref, another copy under another schema (a plugin bug: a schema change takes a
+    // new analyzer version, which re-keys): the cached `{"x":1}` fails it, so the commit is
+    // refused and nothing changes; the new copy is not kept.
+    let mut b = pack_job(&fx, "j2", &faces(), &r, br#"{"x":"face"}"#);
     b.schema = Some(x_of("string"));
     b.projects = vec!["p2".into()];
-    let second = cache.commit(&b).unwrap();
-    assert!(!second.existed);
-    assert_eq!(second.entry.artifact, first.entry.artifact);
-    assert_eq!(second.entry.content_blake3, b.content_blake3);
-    assert_eq!(fs::read(cache.file_of(&first.entry.artifact)).unwrap(), new);
-    assert_eq!(cache.status().unwrap().entries, 1);
-    assert_eq!(cache.projects_of(&id).unwrap(), ["p1", "p2"]);
+    let e = cache.commit(&b).unwrap_err();
+    assert_eq!(reason(&e), "schema");
+    assert_eq!(e.details["rule"], "artifactSchema");
+    assert_eq!(e.details["cached"], true);
+    assert_eq!(e.details["truncated"], false);
+    assert_eq!(
+        e.details["problems"],
+        json!([{ "path": "/x", "reason": "type" }])
+    );
+    assert_eq!(fs::read(cache.file_of(&first.entry.artifact)).unwrap(), old);
+    assert_eq!(
+        fs::read(
+            fx.root()
+                .join("@acme/vision/faces")
+                .join(format!("{}.meta.json", first.entry.artifact.hex16))
+        )
+        .unwrap(),
+        meta
+    );
+    let entry = cache.get(&id, None).unwrap().unwrap();
+    assert_eq!(entry.content_blake3, first.entry.content_blake3);
+    assert_eq!(cache.projects_of(&id).unwrap(), ["p1"]);
     assert_eq!(cache.pins_of(&id).unwrap(), ["job:7"]);
+    assert_eq!(cache.status().unwrap().entries, 1);
     // A different copy the cached one also satisfies: the cached entry is answered.
-    let mut c = pack_job(&fx, "j3", &faces(), &r, br#"{"x":"other"}"#);
-    c.schema = Some(x_of("string"));
-    let third = cache.commit(&c).unwrap();
-    assert!(third.existed);
-    assert_eq!(fs::read(cache.file_of(&first.entry.artifact)).unwrap(), new);
-    // The adoption at the next open accepts the replaced pair (its meta was rewritten).
-    drop(cache);
-    let root = fx.root();
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = fs::remove_file(root.join(format!("index.db{suffix}")));
-    }
-    let (_, adopted) = fx.open(None);
-    assert_eq!(adopted.adopted, 1, "{adopted:?}");
+    let mut c = pack_job(&fx, "j3", &faces(), &r, br#"{"x":2}"#);
+    c.schema = Some(x_of("integer"));
+    let again = cache.commit(&c).unwrap();
+    assert!(again.existed);
+    assert_eq!(fs::read(cache.file_of(&first.entry.artifact)).unwrap(), old);
 }
 
 #[test]

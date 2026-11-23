@@ -71,7 +71,7 @@ export interface AnalysisCommitArgs {
  * full name, served by ref and evicted whether or not the pack is installed, and an entry adopted
  * at open is not validated. Every call runs in order on the cache's own thread. Errors:
  * `PLUGIN_OUTPUT_INVALID {reason: link | notRegular | linked | size | truncated | schema, rule?,
- * problems?, truncated?, cause?}` (a commit's refusal of the plugin's output, never retried; `notRegular` also covers an
+ * problems?, truncated?, cached?, cause?}` (a commit's refusal of the plugin's output, never retried; `notRegular` also covers an
  * output the host cannot open or read, any I/O failure on the plugin's own file, `EACCES` and
  * `EMFILE` included, with the OS error as `cause`: attributed to the plugin and never retried;
  * neither the details nor the message name a host path), `CACHE_IO {reason: io | index}` (the host's staging, rename or index),
@@ -93,8 +93,9 @@ export declare class AnalysisCache {
    * checks, exactly the declared size, a positional-read copy, its BLAKE3, the copy parsed and
    * validated, then renamed into place and indexed; evicts down to the cap. The same ref again is
    * checked the same way and answers the existing entry (`existed: true`), adding the projects,
-   * unless the cached copy of a pack kind fails the `schema` passed: the new copy then replaces
-   * it (`existed: false`, its projects and pins kept; #451).
+   * unless the cached copy of a pack kind fails the `schema` passed: the commit is then refused
+   * (`PLUGIN_OUTPUT_INVALID {reason: schema, rule: artifactSchema, cached: true, problems,
+   * truncated}`) with nothing changed (#451).
    */
   commit(args: AnalysisCommitArgs): Promise<AnalysisCommitted>;
   /** The entry, its last use set to now; `null` when there is none or, with `projectId`, when it does not serve it. */

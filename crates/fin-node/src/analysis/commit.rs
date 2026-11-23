@@ -36,9 +36,9 @@
 //!   [`MAX_PROBLEM_PATH`] bytes, and `truncated`; no message per problem, since it would carry the
 //!   plugin's values). A recommit of an existing ref is checked the same way, against the schema
 //!   passed with it, and never answers a cached copy outside that schema: a cached copy with
-//!   another BLAKE3 is read and checked, and one that fails is replaced by the new copy
-//!   (`existed: false`, the entry's projects and pins carried; `store.rs`). A present `null`
-//!   `schema` does not parse.
+//!   another BLAKE3 is read and checked, and one that fails refuses the commit
+//!   (`rule: artifactSchema, cached: true`) with nothing changed and the new copy not kept
+//!   (`store.rs`). A present `null` `schema` does not parse.
 //!
 //! The details carry `reason` (and `rule` or `cause` where named), never a path. A bad `out/`
 //! (not absolute, with `.` or `..`) is the host's own mistake, `INVALID_REQUEST`, as is a pack
