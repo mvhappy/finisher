@@ -17,6 +17,12 @@
 //! `pcm48` hit is a relocated `media.listen` run over the envelope with the binding the second
 //! root's materialiser would write. Task 6 adds the render's font and cache hits as their kinds
 //! gain them.
+//!
+//! The look and render cases skip without a GPU adapter (`gpu_or_skip`; `FIN_REQUIRE_GPU=1`
+//! fails instead), so Task 6 un-ignores them only on a lane that requires a GPU, or they pass
+//! there untested. The `in/inputs.local.json` documents written here are literal JSON whose
+//! `"type"` tags (`present`, `presentDir`) are a guess at design point 3's shape: Task 2's typed
+//! `InputBinding` replaces them.
 // Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
@@ -662,8 +668,9 @@ fn a_missing_moved_input_is_originals_missing() {
     assert_eq!(code, Some(1), "{answer}");
     let e = &answer["error"];
     assert_eq!(e["code"], "ORIGINALS_MISSING", "{answer}");
-    // The one input not moved, found missing where the moved directory binds it (the reason a
-    // file not found has today: `notFound`), never refused for where it was.
+    // The one input not moved, found missing where the moved directory binds it, never refused
+    // for where it was. `notFound` is what `open_cache.rs` reports for a file not found today;
+    // plan Step 3.1 says `missing` for an absent input: Task 3 settles it and this follows.
     assert_eq!(
         e["details"]["assets"],
         json!([{ "asset": id, "reason": "notFound" }]),
@@ -730,16 +737,20 @@ fn the_moved_directory_names_no_path_of_the_first_root() {
     }];
     let params = serde_json::to_value(root.look_params(false)).unwrap();
     let moved = root.relocate(&manifest, &params, None);
-    let roots = [
-        base.to_str().unwrap().to_owned(),
-        proxy_root.path().to_str().unwrap().to_owned(),
-    ];
+    let roots = [base, proxy_root.path().to_path_buf()];
+    // Each document's string values, parsed (an escaped Windows path never matches the raw
+    // text). This proves only what this file writes: the proof for `fin-node`'s documents is
+    // Task 4's value test, `no_worker_document_holds_a_host_path`.
     let named: Vec<String> = files_under(&moved.job.join("in"))
         .into_iter()
         .filter(|p| p.file_name().is_some_and(|n| n != "inputs.local.json"))
         .filter(|p| {
-            let text = String::from_utf8_lossy(&std::fs::read(p).unwrap()).into_owned();
-            roots.iter().any(|r| text.contains(r.as_str()))
+            let doc: Value = serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap();
+            let mut strings = Vec::new();
+            strings_of(&doc, &mut strings);
+            strings
+                .iter()
+                .any(|v| roots.iter().any(|r| Path::new(v).starts_with(r)))
         })
         .map(|p| p.strip_prefix(&moved.job).unwrap().display().to_string())
         .collect();
@@ -748,4 +759,14 @@ fn the_moved_directory_names_no_path_of_the_first_root() {
         "these moved files name a path of the first root (today: the manifest's originals, font \
          file and proxy directory, and the snapshot's stored asset paths): {named:?}"
     );
+}
+
+/// Every string value in `v`.
+fn strings_of(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::String(s) => out.push(s.clone()),
+        Value::Array(xs) => xs.iter().for_each(|x| strings_of(x, out)),
+        Value::Object(m) => m.values().for_each(|x| strings_of(x, out)),
+        _ => {}
+    }
 }

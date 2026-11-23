@@ -5,16 +5,19 @@
 paths in media job types, write Task 6's relocation gate now (Step 1.6), ignored.
 
 ## Status
-- `fin-media` `tests/no_host_paths.rs`: WORKER_KNOWN 12 (6 inputs, 6 answers), HOST_ONLY 2.
+- `fin-media` `tests/no_host_paths.rs`: WORKER_KNOWN 5, SCHEMA_REPLACED 1 (`Asset.path`),
+  ANSWERS 6, HOST_ONLY 2; Fable review fixes applied.
 - Specs: cp §6.4, media §3.1, §3.2, §4.2, arch §5 materialiser row ("designed, #327").
 - `fin-workers` `tests/media_relocate.rs`: 7 cases, `#[ignore = "#327: passes after batch B"]`.
 - Not reachable by the ratchet walk: the waveform's `in/pcm.json` (private `PcmRef` in
   fin-workers `media/wave.rs`), `start.job.extra.reads` (TS), fin-jobs `FileGrant`/`Dirs`.
 
 ## Next step
-- Review (Codex) of the test and the design notes (Step 1.5); then land batch A.
+- Land batch A (Fable review done, fixes applied).
 
 ## Blockers/questions
+- Task 2: `ManifestFonts.cache` stays (`Option<InputName>`), so the ratchet keeps flagging it by
+  name: Task 2 moves the entry to a list of its own or renames the field, not a plain delete.
 - Gate cases that today's API cannot express: a render reads no proxy or pcm48 and draws no
   caption (LAYER_UNAVAILABLE notYet); replay runs look/render only, so pcm48 is a listen over
   the envelope. Task 6 extends the render case when its kind gains them.
