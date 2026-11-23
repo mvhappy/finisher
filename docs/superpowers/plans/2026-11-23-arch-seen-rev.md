@@ -851,6 +851,8 @@ never move the session's read cursor.
 
 ## Owner questions
 
+**Decided (owner, 2026-11-23; D1 questions 1, 6–8):** 1. Option 1: `Tx.seenRev` rides the breaking 8 → 9 step (Task 1 on one rider branch with the subject plan's Task 6, stacked on `arch-d40-schema9` before its Task 8). 2. Option 1, the entity rule. 3. Option 1: a person's `fin` is checked too, through the cursor in `fin-config.json` and `--seen-rev`. 4. Option 1: an approval covers the ops as the card showed them; a retry is refused, not remapped.
+
 1. **Which schema step carries `seenRev`?**
    1. Ride schema 9: land Task 1 on the schema-9 stack, merged with the 8 → 9 step as one
       publication (review fix: "right after" leaves 9 readers that drop the field silently).

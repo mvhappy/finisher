@@ -1,0 +1,1433 @@
+/* eslint-disable */
+/**
+ * Generated from fin-errors' rows (crates/fin-errors/src/codes/) by
+ * packages/core-types/scripts/generate-errors.mjs. Do not edit by hand: change the rows and run
+ * `pnpm --filter @finisher/core-types generate:errors`.
+ */
+
+export type ErrorClass = "usage" | "validation" | "conflict" | "unavailable" | "internal" | "denied" | "pending";
+
+/** Each code's class (its catalogue row): what a caller does about it, and `fin`'s exit. */
+export const ERROR_CLASS = {
+  ACCOUNT_CONFIRM_STALE: "conflict",
+  AGENT_ARGS: "usage",
+  ALREADY_EXISTS: "validation",
+  ALREADY_LINKED: "validation",
+  APPLY_INVALID: "validation",
+  APPROVAL_DENIED: "denied",
+  APPROVAL_EXPIRED: "conflict",
+  APPROVAL_LIMIT: "conflict",
+  APPROVAL_NOT_FOUND: "validation",
+  APPROVAL_PENDING: "pending",
+  APPROVAL_REQUIRED: "denied",
+  ASSET_CHANGED: "validation",
+  ASSET_IN_USE: "validation",
+  ASSET_NOT_FOUND: "validation",
+  ASSET_TOO_LARGE: "validation",
+  ASSET_TYPE_UNSUPPORTED: "validation",
+  ASSET_UNREADABLE: "validation",
+  ASSET_UPDATE_INVALID: "validation",
+  AUDIO_EFFECT_UNAVAILABLE: "validation",
+  AUTO_MERGE_UNAVAILABLE: "conflict",
+  BASE_REV_AHEAD: "conflict",
+  BINDINGS_MISMATCH: "validation",
+  BIN_CYCLE: "validation",
+  BIN_NOT_EMPTY: "validation",
+  BRANCH_AMBIGUOUS: "validation",
+  BRANCH_ARCHIVED: "validation",
+  BRANCH_IN_USE: "conflict",
+  BRANCH_NOT_ALLOWED: "denied",
+  BRANCH_NOT_FOUND: "validation",
+  BRANCH_PROTECTED: "denied",
+  BUDGET_EXCEEDED: "denied",
+  CACHE_IO: "unavailable",
+  CANCELLED: "unavailable",
+  CAPTIONS_UNMEASURED: "validation",
+  CAPTION_OVERFLOW: "validation",
+  CAPTION_TOO_LONG: "validation",
+  CATALOGUE_INVALID: "validation",
+  CATALOG_NOT_OPEN: "unavailable",
+  CATALOG_TOO_NEW: "unavailable",
+  CATALOG_UNAVAILABLE: "unavailable",
+  CLIP_EMPTY: "validation",
+  CLIP_NEGATIVE: "validation",
+  CLIP_OVERLAP: "validation",
+  CLOCK_SUSPECT: "unavailable",
+  CODEC_UNAVAILABLE: "unavailable",
+  CONFIRMATION_REQUIRED: "denied",
+  CONFLICT: "conflict",
+  CONSENT_UI_ONLY: "usage",
+  CONSOLE_NEEDS_TTY: "denied",
+  CONTROL_DB_BUSY: "unavailable",
+  COPYLEFT_NOT_ACCEPTED: "denied",
+  CREDENTIAL_EXPIRED: "denied",
+  CREDENTIAL_LIMIT: "conflict",
+  CREDENTIAL_REVOKED: "denied",
+  CURSOR_EXPIRED: "validation",
+  CURSOR_INVALID: "validation",
+  DB_CORRUPT: "validation",
+  DB_IN_USE: "unavailable",
+  DB_TOO_NEW: "validation",
+  DECODER_HUNG: "unavailable",
+  DEPTH_EXCEEDED: "denied",
+  DEVICE_LIMIT: "conflict",
+  DEVICE_REVOKED: "denied",
+  DIR_EMPTY_SUSPECT: "unavailable",
+  DPOP_INVALID: "denied",
+  DPOP_NONCE: "denied",
+  DUPLICATE_ID: "validation",
+  DUPLICATE_PLACEHOLDER: "validation",
+  EGRESS_DENIED: "denied",
+  EGRESS_NOT_HTTPS: "denied",
+  EGRESS_PRIVATE_ADDRESS: "denied",
+  EGRESS_RATE_LIMITED: "unavailable",
+  EGRESS_TIMEOUT: "unavailable",
+  EGRESS_TOO_LARGE: "validation",
+  EGRESS_UNREACHABLE: "unavailable",
+  ENCODER_HUNG: "unavailable",
+  ENCODE_FAILED: "unavailable",
+  ENGINE_BUSY: "unavailable",
+  ENGINE_CLOSED: "unavailable",
+  ENUMERATION_FALLBACK: "unavailable",
+  ENV_MOVED: "denied",
+  EVENT_INVALID: "validation",
+  EVENT_KIND_UNKNOWN: "validation",
+  EVENT_TOO_LARGE: "validation",
+  EXPORT_DESTINATION: "validation",
+  EXPORT_TEMPLATE_UNSUPPORTED: "unavailable",
+  FILE_CHANGED: "conflict",
+  FILE_CLOUD_ONLY: "conflict",
+  FILE_NOT_FOUND: "validation",
+  FILE_TOO_LARGE: "validation",
+  FONTS_DAMAGED: "unavailable",
+  FONT_CATALOG_INVALID: "validation",
+  FONT_FETCH_FAILED: "unavailable",
+  FONT_INVALID: "validation",
+  FONT_IN_USE: "validation",
+  FONT_NOT_IN_CATALOG: "validation",
+  FONT_PINNED: "validation",
+  FORMAT_TEMPLATE_INVALID: "validation",
+  FRAME_TOO_LARGE: "usage",
+  GENESIS_MISMATCH: "validation",
+  GPU_DEVICE_LOST: "unavailable",
+  GPU_OUT_OF_MEMORY: "unavailable",
+  GPU_UNAVAILABLE: "unavailable",
+  GUIDE_TOPIC_UNKNOWN: "validation",
+  HARNESS_UNKNOWN: "validation",
+  HELPER_FAILED: "conflict",
+  HISTORY_REWOUND: "conflict",
+  HOOK_BLOCKED: "denied",
+  HOOK_TIMEOUT: "unavailable",
+  HOST_REFUSED: "denied",
+  HUMAN_ONLY: "denied",
+  IDEM_KEY_REUSED: "validation",
+  IDENTITY_MISMATCH: "validation",
+  INSERT_INSIDE_CLIP: "validation",
+  INTERNAL: "internal",
+  INVALID_FORMAT: "validation",
+  INVALID_ID: "validation",
+  INVALID_NAME: "validation",
+  INVALID_OP: "validation",
+  INVALID_PATH: "validation",
+  INVALID_RANGE: "validation",
+  INVALID_REQUEST: "validation",
+  INVALID_TIME: "validation",
+  JOBHOST_STATE: "validation",
+  JOB_CANCELLED: "conflict",
+  JOB_FAILED: "conflict",
+  JOB_INTERRUPTED: "conflict",
+  JOB_KIND_UNKNOWN: "validation",
+  JOB_NOT_FOUND: "validation",
+  JOB_PARAMS_INVALID: "validation",
+  JOB_QUEUE_FULL: "unavailable",
+  JOB_STALLED: "conflict",
+  JOB_TIMEOUT: "conflict",
+  JOURNAL_UNAVAILABLE: "unavailable",
+  KEYFRAME_EXISTS: "validation",
+  LAYER_UNAVAILABLE: "validation",
+  LEASE_LOST: "conflict",
+  LEASE_TAKEOVER_REFUSED: "conflict",
+  LIBRARY_METADATA_ONLY: "validation",
+  LIBRARY_NAME_TAKEN: "validation",
+  LIBRARY_NOT_FOUND: "validation",
+  LIBRARY_OFFLINE: "unavailable",
+  LIBRARY_OVERLAP: "validation",
+  LIBRARY_PAUSED: "unavailable",
+  LIBRARY_ROOT_INVALID: "validation",
+  LIBRARY_ROOT_UNREADABLE: "unavailable",
+  LINK_LEGS_OVERLAP: "validation",
+  LISTEN_NEEDS_TLS: "validation",
+  LUT_INVALID: "validation",
+  MANIFEST_TOO_LARGE: "usage",
+  MATTE_MISSING: "validation",
+  MATTE_PRODUCER_UNAVAILABLE: "unavailable",
+  MEDIA_BUSY: "unavailable",
+  MEDIA_CORRUPT: "validation",
+  MEDIA_LIMIT: "validation",
+  MODEL_CONTEXT_EXCEEDED: "unavailable",
+  MODEL_DOWNLOAD_FAILED: "unavailable",
+  MODEL_HASH_MISMATCH: "conflict",
+  MODEL_IN_USE: "unavailable",
+  MODEL_MISSING: "unavailable",
+  MODEL_UNKNOWN: "validation",
+  MODE_FORBIDS: "denied",
+  MODE_INVALID: "validation",
+  MOVE_INTO_ITSELF: "validation",
+  NAME_COLLISION: "validation",
+  NAME_TAKEN: "validation",
+  NEIGHBOURS_GONE: "conflict",
+  NESTED_CYCLE: "validation",
+  NESTED_TOO_LARGE: "validation",
+  NEWER_FORMAT: "validation",
+  NOTHING_TO_REDO: "validation",
+  NOTHING_TO_UNDO: "validation",
+  NOT_ADJACENT: "validation",
+  NOT_A_PROJECT_DB: "validation",
+  NOT_FOUND: "validation",
+  ORIGINALS_MISSING: "validation",
+  ORIGIN_REFUSED: "denied",
+  OVERWRITE_SPLITS_ITEM: "validation",
+  PACKAGE_TOO_LARGE: "validation",
+  PACKAGE_UNSAFE: "validation",
+  PAIRING_EXPIRED: "validation",
+  PAIRING_RATE_LIMITED: "unavailable",
+  PAIRING_REJECTED: "denied",
+  PAIRING_USED: "conflict",
+  PARAM_ANIMATED: "validation",
+  PARAM_NOT_ANIMATABLE: "validation",
+  PARAM_TYPE: "validation",
+  PARAM_UNKNOWN: "validation",
+  PATH_AMBIGUOUS: "validation",
+  PATH_NOT_ALLOWED: "denied",
+  PLAN_EXPIRED: "validation",
+  PLAN_MISMATCH: "validation",
+  PLUGINS_UNCONFINED: "unavailable",
+  PLUGIN_ALREADY_INSTALLED: "validation",
+  PLUGIN_AUTHORITY_RETIRED: "unavailable",
+  PLUGIN_BUNDLED: "validation",
+  PLUGIN_BUNDLED_MISMATCH: "denied",
+  PLUGIN_COMMAND_ARGS: "validation",
+  PLUGIN_COMMAND_FAILED: "conflict",
+  PLUGIN_CONTRIBUTION_UNSUPPORTED: "validation",
+  PLUGIN_CRASHED: "conflict",
+  PLUGIN_CRASH_LOOP: "unavailable",
+  PLUGIN_DISABLED: "unavailable",
+  PLUGIN_DOWNGRADE_REFUSED: "validation",
+  PLUGIN_HOST_API: "validation",
+  PLUGIN_MANIFEST_INVALID: "validation",
+  PLUGIN_NODE_VERSION: "validation",
+  PLUGIN_NOT_FOUND: "validation",
+  PLUGIN_NOT_INSTALLED: "validation",
+  PLUGIN_OUTPUT_INVALID: "conflict",
+  PLUGIN_PERMISSION_DENIED: "denied",
+  PLUGIN_PLATFORM: "validation",
+  PLUGIN_PROTOCOL: "conflict",
+  PLUGIN_REVOKED: "denied",
+  PLUGIN_RUNTIME_UNAVAILABLE: "unavailable",
+  PLUGIN_TIMEOUT: "conflict",
+  PLUGIN_TX_INVALID: "validation",
+  POISON_ITEM: "conflict",
+  POLICY_BUSY: "unavailable",
+  PRICING_UNKNOWN: "unavailable",
+  PROJECT_COPY: "validation",
+  PROJECT_DB_MISMATCH: "validation",
+  PROJECT_DB_MISSING: "validation",
+  PROJECT_DIR_UNWRITABLE: "validation",
+  PROJECT_EXISTS: "validation",
+  PROJECT_HOOKS_UNTRUSTED: "unavailable",
+  PROJECT_INVALID: "validation",
+  PROJECT_NOT_FOUND: "validation",
+  PROJECT_ORIGINAL_UNREACHABLE: "validation",
+  PROJECT_READ_ONLY: "conflict",
+  PROVIDER_ACCOUNT_CHANGED: "unavailable",
+  PROVIDER_AUTH: "unavailable",
+  PROVIDER_EXITED: "unavailable",
+  PROVIDER_OVERLOADED: "unavailable",
+  PROVIDER_PROTOCOL: "unavailable",
+  PROVIDER_RATE_LIMITED: "unavailable",
+  PROVIDER_UNAVAILABLE: "unavailable",
+  PROVIDER_VERSION: "unavailable",
+  PROXY_UNAVAILABLE: "unavailable",
+  REBUILD_DEFERRED: "unavailable",
+  REBUILD_WOULD_LOSE: "validation",
+  RECORD_TOO_LARGE: "validation",
+  REGISTRY_AMBIGUOUS: "usage",
+  REGISTRY_EXISTS: "conflict",
+  REGISTRY_INVALID: "validation",
+  REGISTRY_NOT_FOUND: "validation",
+  REGISTRY_STALE: "unavailable",
+  REGISTRY_UNREACHABLE: "unavailable",
+  REGISTRY_UNTRUSTED: "denied",
+  REPLAY_FAILED: "validation",
+  RESOURCE_STUCK: "unavailable",
+  REVIEW_CLOSED: "conflict",
+  REVIEW_HAS_CONFLICTS: "conflict",
+  REVIEW_LIMIT: "conflict",
+  REVIEW_NOT_FOUND: "validation",
+  REVIEW_STALE: "conflict",
+  REVIEW_UNDECIDED: "validation",
+  REV_UNAVAILABLE: "validation",
+  ROLE_INVALID: "validation",
+  ROLE_UNKNOWN: "validation",
+  ROOT_EMPTY_SUSPECT: "unavailable",
+  ROOT_TIMEOUT: "unavailable",
+  ROOT_UNMOUNTED: "unavailable",
+  ROOT_UNREACHABLE: "unavailable",
+  ROOT_VOLUME_CHANGED: "unavailable",
+  RULE_DENIED: "denied",
+  SANDBOX_DISABLED: "unavailable",
+  SANDBOX_SOCKETS_EXPOSED: "unavailable",
+  SANDBOX_UNAVAILABLE: "unavailable",
+  SAVED_PROMPT_UNKNOWN: "validation",
+  SCHEMA_VERSION: "validation",
+  SCOPE_DENIED: "denied",
+  SEARCH_QUERY_INVALID: "validation",
+  SECRETS_KEY_INVALID: "validation",
+  SECRET_CORRUPT: "validation",
+  SECRET_INVALID: "validation",
+  SECRET_MISSING: "denied",
+  SECRET_NOT_FOUND: "validation",
+  SECRET_STORE_BUSY: "unavailable",
+  SECRET_STORE_UNAVAILABLE: "unavailable",
+  SECRET_STORE_UNSAFE: "validation",
+  SEGMENT_COLLISION: "conflict",
+  SERVER_DATA_NOT_LOCAL: "validation",
+  SERVER_DATA_UNSAFE: "validation",
+  SERVER_ID_SHARED: "conflict",
+  SERVER_RUNNING: "unavailable",
+  SERVER_SHUTTING_DOWN: "unavailable",
+  SERVER_START_FAILED: "unavailable",
+  SERVER_TIMEOUT: "unavailable",
+  SERVER_UNAVAILABLE: "unavailable",
+  SERVER_UNTRUSTED: "denied",
+  SESSION_BUSY: "conflict",
+  SESSION_ENDED: "conflict",
+  SESSION_INTERRUPTED: "unavailable",
+  SESSION_NOT_FOUND: "validation",
+  SETTINGS_INVALID: "unavailable",
+  SETTINGS_WRITE_FAILED: "unavailable",
+  SHM_REFUSED: "unavailable",
+  SLIDE_BLOCKED: "validation",
+  SLOT_UNKNOWN: "validation",
+  SRT_INVALID: "validation",
+  STYLE_IN_USE: "validation",
+  SVG_INVALID: "validation",
+  SVG_UNCHECKED: "unavailable",
+  SVG_UNSAFE: "validation",
+  TEMPLATE_INVALID: "validation",
+  TEMPLATE_UNCHECKED: "unavailable",
+  THIRD_PARTY_CODE_NOT_ACCEPTED: "denied",
+  TICKET_INVALID: "denied",
+  TICKET_LIMIT: "unavailable",
+  TIMELINE_NESTED: "validation",
+  TIMELINE_NOT_EMPTY: "validation",
+  TIME_OVERFLOW: "validation",
+  TLS_FILES_INVALID: "validation",
+  TLS_PIN_MISMATCH: "denied",
+  TOKEN_EXPIRED: "denied",
+  TOKEN_RATE_LIMITED: "unavailable",
+  TOOL_TIMEOUT: "unavailable",
+  TOO_MANY_PLANS: "unavailable",
+  TOO_MANY_SUGGESTIONS: "unavailable",
+  TOO_MANY_WATCHES: "unavailable",
+  TRACK_KIND_MISMATCH: "validation",
+  TRACK_LOCKED: "validation",
+  TRACK_NOT_EMPTY: "validation",
+  TRANSITION_EXISTS: "validation",
+  TRANSITION_INVALID: "validation",
+  TRANSITION_NO_HANDLES: "validation",
+  TUF_DELEGATION: "denied",
+  TUF_EXPIRED: "denied",
+  TUF_ROLLBACK: "denied",
+  TUF_SIGNATURE: "denied",
+  TUF_TARGET_MISMATCH: "denied",
+  TUF_THRESHOLD: "denied",
+  TX_SET_ASIDE: "conflict",
+  TX_TOO_LARGE: "usage",
+  UNAUTHENTICATED: "denied",
+  UNBOUND_PLACEHOLDER: "validation",
+  UNSUPPORTED_CONTAINER: "validation",
+  UNSUPPORTED_HASH: "validation",
+  UNSUPPORTED_TRANSFORM: "validation",
+  USAGE: "usage",
+  VERIFY_FAILED: "validation",
+  WAIT_TIMEOUT: "unavailable",
+  WATCH_DEGRADED: "unavailable",
+  WATCH_ERROR: "unavailable",
+  WATCH_LAGGING: "unavailable",
+  WATCH_OVERFLOW: "unavailable",
+  WORKER_CRASHED: "conflict",
+  WORKER_HUNG: "conflict",
+  WORKER_OOM: "unavailable",
+  WORKER_PROTOCOL_MISMATCH: "unavailable",
+  WORKER_UNAVAILABLE: "unavailable",
+  WORKSPACE_FULL: "conflict",
+} as const satisfies Record<string, ErrorClass>;
+
+/** Every code of the catalogue. */
+export type ErrorCode = keyof typeof ERROR_CLASS;
+
+/**
+ * Each code's details, by code (an untyped code's are any object).
+ */
+export interface ErrorDetails {
+  ACCOUNT_CONFIRM_STALE: {
+    [k: string]: unknown;
+  };
+  AGENT_ARGS: {
+    [k: string]: unknown;
+  };
+  ALREADY_EXISTS: {
+    [k: string]: unknown;
+  };
+  ALREADY_LINKED: {
+    [k: string]: unknown;
+  };
+  APPLY_INVALID: {
+    [k: string]: unknown;
+  };
+  APPROVAL_DENIED: {
+    [k: string]: unknown;
+  };
+  APPROVAL_EXPIRED: {
+    [k: string]: unknown;
+  };
+  APPROVAL_LIMIT: {
+    [k: string]: unknown;
+  };
+  APPROVAL_NOT_FOUND: {
+    [k: string]: unknown;
+  };
+  APPROVAL_PENDING: {
+    [k: string]: unknown;
+  };
+  APPROVAL_REQUIRED: {
+    [k: string]: unknown;
+  };
+  ASSET_CHANGED: {
+    [k: string]: unknown;
+  };
+  ASSET_IN_USE: {
+    [k: string]: unknown;
+  };
+  ASSET_NOT_FOUND: {
+    [k: string]: unknown;
+  };
+  ASSET_TOO_LARGE: {
+    [k: string]: unknown;
+  };
+  ASSET_TYPE_UNSUPPORTED: {
+    [k: string]: unknown;
+  };
+  ASSET_UNREADABLE: {
+    [k: string]: unknown;
+  };
+  ASSET_UPDATE_INVALID: {
+    [k: string]: unknown;
+  };
+  AUDIO_EFFECT_UNAVAILABLE: {
+    [k: string]: unknown;
+  };
+  AUTO_MERGE_UNAVAILABLE: {
+    [k: string]: unknown;
+  };
+  BASE_REV_AHEAD: {
+    [k: string]: unknown;
+  };
+  BINDINGS_MISMATCH: {
+    [k: string]: unknown;
+  };
+  BIN_CYCLE: {
+    [k: string]: unknown;
+  };
+  BIN_NOT_EMPTY: {
+    [k: string]: unknown;
+  };
+  BRANCH_AMBIGUOUS: {
+    [k: string]: unknown;
+  };
+  BRANCH_ARCHIVED: {
+    [k: string]: unknown;
+  };
+  BRANCH_IN_USE: {
+    [k: string]: unknown;
+  };
+  BRANCH_NOT_ALLOWED: {
+    [k: string]: unknown;
+  };
+  BRANCH_NOT_FOUND: {
+    [k: string]: unknown;
+  };
+  BRANCH_PROTECTED: {
+    [k: string]: unknown;
+  };
+  BUDGET_EXCEEDED: {
+    [k: string]: unknown;
+  };
+  CACHE_IO: {
+    [k: string]: unknown;
+  };
+  CANCELLED: {
+    [k: string]: unknown;
+  };
+  CAPTIONS_UNMEASURED: {
+    [k: string]: unknown;
+  };
+  CAPTION_OVERFLOW: {
+    [k: string]: unknown;
+  };
+  CAPTION_TOO_LONG: {
+    [k: string]: unknown;
+  };
+  CATALOGUE_INVALID: {
+    [k: string]: unknown;
+  };
+  CATALOG_NOT_OPEN: {
+    [k: string]: unknown;
+  };
+  CATALOG_TOO_NEW: {
+    [k: string]: unknown;
+  };
+  CATALOG_UNAVAILABLE: {
+    [k: string]: unknown;
+  };
+  CLIP_EMPTY: {
+    [k: string]: unknown;
+  };
+  CLIP_NEGATIVE: {
+    [k: string]: unknown;
+  };
+  CLIP_OVERLAP: {
+    [k: string]: unknown;
+  };
+  CLOCK_SUSPECT: {
+    [k: string]: unknown;
+  };
+  CODEC_UNAVAILABLE: {
+    [k: string]: unknown;
+  };
+  CONFIRMATION_REQUIRED: {
+    [k: string]: unknown;
+  };
+  CONFLICT: {
+    [k: string]: unknown;
+  };
+  CONSENT_UI_ONLY: {
+    [k: string]: unknown;
+  };
+  CONSOLE_NEEDS_TTY: {
+    [k: string]: unknown;
+  };
+  CONTROL_DB_BUSY: {
+    [k: string]: unknown;
+  };
+  COPYLEFT_NOT_ACCEPTED: {
+    [k: string]: unknown;
+  };
+  CREDENTIAL_EXPIRED: {
+    [k: string]: unknown;
+  };
+  CREDENTIAL_LIMIT: {
+    [k: string]: unknown;
+  };
+  CREDENTIAL_REVOKED: {
+    [k: string]: unknown;
+  };
+  CURSOR_EXPIRED: {
+    [k: string]: unknown;
+  };
+  CURSOR_INVALID: {
+    [k: string]: unknown;
+  };
+  DB_CORRUPT: {
+    [k: string]: unknown;
+  };
+  DB_IN_USE: {
+    [k: string]: unknown;
+  };
+  DB_TOO_NEW: {
+    [k: string]: unknown;
+  };
+  DECODER_HUNG: {
+    [k: string]: unknown;
+  };
+  DEPTH_EXCEEDED: {
+    [k: string]: unknown;
+  };
+  DEVICE_LIMIT: {
+    [k: string]: unknown;
+  };
+  DEVICE_REVOKED: {
+    [k: string]: unknown;
+  };
+  DIR_EMPTY_SUSPECT: {
+    [k: string]: unknown;
+  };
+  DPOP_INVALID: {
+    [k: string]: unknown;
+  };
+  DPOP_NONCE: {
+    [k: string]: unknown;
+  };
+  DUPLICATE_ID: {
+    [k: string]: unknown;
+  };
+  DUPLICATE_PLACEHOLDER: {
+    [k: string]: unknown;
+  };
+  EGRESS_DENIED: {
+    [k: string]: unknown;
+  };
+  EGRESS_NOT_HTTPS: {
+    [k: string]: unknown;
+  };
+  EGRESS_PRIVATE_ADDRESS: {
+    [k: string]: unknown;
+  };
+  EGRESS_RATE_LIMITED: {
+    [k: string]: unknown;
+  };
+  EGRESS_TIMEOUT: {
+    [k: string]: unknown;
+  };
+  EGRESS_TOO_LARGE: {
+    [k: string]: unknown;
+  };
+  EGRESS_UNREACHABLE: {
+    [k: string]: unknown;
+  };
+  ENCODER_HUNG: {
+    [k: string]: unknown;
+  };
+  ENCODE_FAILED: {
+    [k: string]: unknown;
+  };
+  ENGINE_BUSY: {
+    [k: string]: unknown;
+  };
+  ENGINE_CLOSED: {
+    [k: string]: unknown;
+  };
+  ENUMERATION_FALLBACK: {
+    [k: string]: unknown;
+  };
+  ENV_MOVED: {
+    [k: string]: unknown;
+  };
+  EVENT_INVALID: {
+    [k: string]: unknown;
+  };
+  EVENT_KIND_UNKNOWN: {
+    [k: string]: unknown;
+  };
+  EVENT_TOO_LARGE: {
+    [k: string]: unknown;
+  };
+  EXPORT_DESTINATION: {
+    [k: string]: unknown;
+  };
+  EXPORT_TEMPLATE_UNSUPPORTED: {
+    [k: string]: unknown;
+  };
+  FILE_CHANGED: {
+    [k: string]: unknown;
+  };
+  FILE_CLOUD_ONLY: {
+    [k: string]: unknown;
+  };
+  FILE_NOT_FOUND: {
+    [k: string]: unknown;
+  };
+  FILE_TOO_LARGE: {
+    [k: string]: unknown;
+  };
+  FONTS_DAMAGED: {
+    [k: string]: unknown;
+  };
+  FONT_CATALOG_INVALID: {
+    [k: string]: unknown;
+  };
+  FONT_FETCH_FAILED: {
+    [k: string]: unknown;
+  };
+  FONT_INVALID: {
+    [k: string]: unknown;
+  };
+  FONT_IN_USE: {
+    [k: string]: unknown;
+  };
+  FONT_NOT_IN_CATALOG: {
+    [k: string]: unknown;
+  };
+  FONT_PINNED: {
+    [k: string]: unknown;
+  };
+  FORMAT_TEMPLATE_INVALID: {
+    [k: string]: unknown;
+  };
+  FRAME_TOO_LARGE: {
+    [k: string]: unknown;
+  };
+  GENESIS_MISMATCH: {
+    [k: string]: unknown;
+  };
+  GPU_DEVICE_LOST: {
+    [k: string]: unknown;
+  };
+  GPU_OUT_OF_MEMORY: {
+    [k: string]: unknown;
+  };
+  GPU_UNAVAILABLE: {
+    [k: string]: unknown;
+  };
+  GUIDE_TOPIC_UNKNOWN: {
+    [k: string]: unknown;
+  };
+  HARNESS_UNKNOWN: {
+    [k: string]: unknown;
+  };
+  HELPER_FAILED: {
+    [k: string]: unknown;
+  };
+  HISTORY_REWOUND: {
+    [k: string]: unknown;
+  };
+  HOOK_BLOCKED: {
+    [k: string]: unknown;
+  };
+  HOOK_TIMEOUT: {
+    [k: string]: unknown;
+  };
+  HOST_REFUSED: {
+    [k: string]: unknown;
+  };
+  HUMAN_ONLY: {
+    [k: string]: unknown;
+  };
+  IDEM_KEY_REUSED: {
+    [k: string]: unknown;
+  };
+  IDENTITY_MISMATCH: {
+    [k: string]: unknown;
+  };
+  INSERT_INSIDE_CLIP: {
+    [k: string]: unknown;
+  };
+  INTERNAL: {
+    [k: string]: unknown;
+  };
+  INVALID_FORMAT: {
+    [k: string]: unknown;
+  };
+  INVALID_ID: {
+    [k: string]: unknown;
+  };
+  INVALID_NAME: {
+    [k: string]: unknown;
+  };
+  INVALID_OP: {
+    [k: string]: unknown;
+  };
+  INVALID_PATH: {
+    [k: string]: unknown;
+  };
+  INVALID_RANGE: {
+    [k: string]: unknown;
+  };
+  INVALID_REQUEST: {
+    [k: string]: unknown;
+  };
+  INVALID_TIME: {
+    [k: string]: unknown;
+  };
+  JOBHOST_STATE: {
+    [k: string]: unknown;
+  };
+  JOB_CANCELLED: {
+    [k: string]: unknown;
+  };
+  JOB_FAILED: {
+    [k: string]: unknown;
+  };
+  JOB_INTERRUPTED: {
+    [k: string]: unknown;
+  };
+  JOB_KIND_UNKNOWN: {
+    [k: string]: unknown;
+  };
+  JOB_NOT_FOUND: {
+    [k: string]: unknown;
+  };
+  JOB_PARAMS_INVALID: {
+    [k: string]: unknown;
+  };
+  JOB_QUEUE_FULL: {
+    [k: string]: unknown;
+  };
+  JOB_STALLED: {
+    [k: string]: unknown;
+  };
+  JOB_TIMEOUT: {
+    [k: string]: unknown;
+  };
+  JOURNAL_UNAVAILABLE: {
+    [k: string]: unknown;
+  };
+  KEYFRAME_EXISTS: {
+    [k: string]: unknown;
+  };
+  LAYER_UNAVAILABLE: {
+    [k: string]: unknown;
+  };
+  LEASE_LOST: {
+    [k: string]: unknown;
+  };
+  LEASE_TAKEOVER_REFUSED: {
+    [k: string]: unknown;
+  };
+  LIBRARY_METADATA_ONLY: {
+    [k: string]: unknown;
+  };
+  LIBRARY_NAME_TAKEN: {
+    [k: string]: unknown;
+  };
+  LIBRARY_NOT_FOUND: {
+    [k: string]: unknown;
+  };
+  LIBRARY_OFFLINE: {
+    [k: string]: unknown;
+  };
+  LIBRARY_OVERLAP: {
+    [k: string]: unknown;
+  };
+  LIBRARY_PAUSED: {
+    [k: string]: unknown;
+  };
+  LIBRARY_ROOT_INVALID: {
+    [k: string]: unknown;
+  };
+  LIBRARY_ROOT_UNREADABLE: {
+    [k: string]: unknown;
+  };
+  LINK_LEGS_OVERLAP: {
+    [k: string]: unknown;
+  };
+  LISTEN_NEEDS_TLS: {
+    [k: string]: unknown;
+  };
+  LUT_INVALID: {
+    [k: string]: unknown;
+  };
+  MANIFEST_TOO_LARGE: {
+    [k: string]: unknown;
+  };
+  MATTE_MISSING: {
+    [k: string]: unknown;
+  };
+  MATTE_PRODUCER_UNAVAILABLE: {
+    [k: string]: unknown;
+  };
+  MEDIA_BUSY: {
+    [k: string]: unknown;
+  };
+  MEDIA_CORRUPT: {
+    [k: string]: unknown;
+  };
+  MEDIA_LIMIT: {
+    [k: string]: unknown;
+  };
+  MODEL_CONTEXT_EXCEEDED: {
+    [k: string]: unknown;
+  };
+  MODEL_DOWNLOAD_FAILED: {
+    [k: string]: unknown;
+  };
+  MODEL_HASH_MISMATCH: {
+    [k: string]: unknown;
+  };
+  MODEL_IN_USE: {
+    [k: string]: unknown;
+  };
+  MODEL_MISSING: {
+    [k: string]: unknown;
+  };
+  MODEL_UNKNOWN: {
+    [k: string]: unknown;
+  };
+  MODE_FORBIDS: {
+    [k: string]: unknown;
+  };
+  MODE_INVALID: {
+    [k: string]: unknown;
+  };
+  MOVE_INTO_ITSELF: {
+    [k: string]: unknown;
+  };
+  NAME_COLLISION: {
+    [k: string]: unknown;
+  };
+  NAME_TAKEN: {
+    [k: string]: unknown;
+  };
+  NEIGHBOURS_GONE: {
+    [k: string]: unknown;
+  };
+  NESTED_CYCLE: {
+    [k: string]: unknown;
+  };
+  NESTED_TOO_LARGE: {
+    [k: string]: unknown;
+  };
+  NEWER_FORMAT: {
+    [k: string]: unknown;
+  };
+  NOTHING_TO_REDO: {
+    [k: string]: unknown;
+  };
+  NOTHING_TO_UNDO: {
+    [k: string]: unknown;
+  };
+  NOT_ADJACENT: {
+    [k: string]: unknown;
+  };
+  NOT_A_PROJECT_DB: {
+    [k: string]: unknown;
+  };
+  NOT_FOUND: {
+    [k: string]: unknown;
+  };
+  ORIGINALS_MISSING: {
+    [k: string]: unknown;
+  };
+  ORIGIN_REFUSED: {
+    [k: string]: unknown;
+  };
+  OVERWRITE_SPLITS_ITEM: {
+    [k: string]: unknown;
+  };
+  PACKAGE_TOO_LARGE: {
+    [k: string]: unknown;
+  };
+  PACKAGE_UNSAFE: {
+    [k: string]: unknown;
+  };
+  PAIRING_EXPIRED: {
+    [k: string]: unknown;
+  };
+  PAIRING_RATE_LIMITED: {
+    [k: string]: unknown;
+  };
+  PAIRING_REJECTED: {
+    [k: string]: unknown;
+  };
+  PAIRING_USED: {
+    [k: string]: unknown;
+  };
+  PARAM_ANIMATED: {
+    [k: string]: unknown;
+  };
+  PARAM_NOT_ANIMATABLE: {
+    [k: string]: unknown;
+  };
+  PARAM_TYPE: {
+    [k: string]: unknown;
+  };
+  PARAM_UNKNOWN: {
+    [k: string]: unknown;
+  };
+  PATH_AMBIGUOUS: {
+    [k: string]: unknown;
+  };
+  PATH_NOT_ALLOWED: {
+    [k: string]: unknown;
+  };
+  PLAN_EXPIRED: {
+    [k: string]: unknown;
+  };
+  PLAN_MISMATCH: {
+    [k: string]: unknown;
+  };
+  PLUGINS_UNCONFINED: {
+    [k: string]: unknown;
+  };
+  PLUGIN_ALREADY_INSTALLED: {
+    [k: string]: unknown;
+  };
+  PLUGIN_AUTHORITY_RETIRED: {
+    [k: string]: unknown;
+  };
+  PLUGIN_BUNDLED: {
+    [k: string]: unknown;
+  };
+  PLUGIN_BUNDLED_MISMATCH: {
+    [k: string]: unknown;
+  };
+  PLUGIN_COMMAND_ARGS: {
+    [k: string]: unknown;
+  };
+  PLUGIN_COMMAND_FAILED: {
+    [k: string]: unknown;
+  };
+  PLUGIN_CONTRIBUTION_UNSUPPORTED: {
+    [k: string]: unknown;
+  };
+  PLUGIN_CRASHED: {
+    [k: string]: unknown;
+  };
+  PLUGIN_CRASH_LOOP: {
+    [k: string]: unknown;
+  };
+  PLUGIN_DISABLED: {
+    [k: string]: unknown;
+  };
+  PLUGIN_DOWNGRADE_REFUSED: {
+    [k: string]: unknown;
+  };
+  PLUGIN_HOST_API: {
+    [k: string]: unknown;
+  };
+  PLUGIN_MANIFEST_INVALID: {
+    [k: string]: unknown;
+  };
+  PLUGIN_NODE_VERSION: {
+    [k: string]: unknown;
+  };
+  PLUGIN_NOT_FOUND: {
+    [k: string]: unknown;
+  };
+  PLUGIN_NOT_INSTALLED: {
+    [k: string]: unknown;
+  };
+  PLUGIN_OUTPUT_INVALID: {
+    [k: string]: unknown;
+  };
+  PLUGIN_PERMISSION_DENIED: {
+    [k: string]: unknown;
+  };
+  PLUGIN_PLATFORM: {
+    [k: string]: unknown;
+  };
+  PLUGIN_PROTOCOL: {
+    [k: string]: unknown;
+  };
+  PLUGIN_REVOKED: {
+    [k: string]: unknown;
+  };
+  PLUGIN_RUNTIME_UNAVAILABLE: {
+    [k: string]: unknown;
+  };
+  PLUGIN_TIMEOUT: {
+    [k: string]: unknown;
+  };
+  PLUGIN_TX_INVALID: {
+    [k: string]: unknown;
+  };
+  POISON_ITEM: {
+    [k: string]: unknown;
+  };
+  POLICY_BUSY: {
+    [k: string]: unknown;
+  };
+  PRICING_UNKNOWN: {
+    [k: string]: unknown;
+  };
+  PROJECT_COPY: {
+    [k: string]: unknown;
+  };
+  PROJECT_DB_MISMATCH: {
+    [k: string]: unknown;
+  };
+  PROJECT_DB_MISSING: {
+    [k: string]: unknown;
+  };
+  PROJECT_DIR_UNWRITABLE: {
+    [k: string]: unknown;
+  };
+  PROJECT_EXISTS: {
+    [k: string]: unknown;
+  };
+  PROJECT_HOOKS_UNTRUSTED: {
+    [k: string]: unknown;
+  };
+  PROJECT_INVALID: {
+    [k: string]: unknown;
+  };
+  PROJECT_NOT_FOUND: {
+    [k: string]: unknown;
+  };
+  PROJECT_ORIGINAL_UNREACHABLE: {
+    [k: string]: unknown;
+  };
+  PROJECT_READ_ONLY: {
+    [k: string]: unknown;
+  };
+  PROVIDER_ACCOUNT_CHANGED: {
+    [k: string]: unknown;
+  };
+  PROVIDER_AUTH: {
+    [k: string]: unknown;
+  };
+  PROVIDER_EXITED: {
+    [k: string]: unknown;
+  };
+  PROVIDER_OVERLOADED: {
+    [k: string]: unknown;
+  };
+  PROVIDER_PROTOCOL: {
+    [k: string]: unknown;
+  };
+  PROVIDER_RATE_LIMITED: {
+    [k: string]: unknown;
+  };
+  PROVIDER_UNAVAILABLE: {
+    [k: string]: unknown;
+  };
+  PROVIDER_VERSION: {
+    [k: string]: unknown;
+  };
+  PROXY_UNAVAILABLE: {
+    [k: string]: unknown;
+  };
+  REBUILD_DEFERRED: {
+    [k: string]: unknown;
+  };
+  REBUILD_WOULD_LOSE: {
+    [k: string]: unknown;
+  };
+  RECORD_TOO_LARGE: {
+    [k: string]: unknown;
+  };
+  REGISTRY_AMBIGUOUS: {
+    [k: string]: unknown;
+  };
+  REGISTRY_EXISTS: {
+    [k: string]: unknown;
+  };
+  REGISTRY_INVALID: {
+    [k: string]: unknown;
+  };
+  REGISTRY_NOT_FOUND: {
+    [k: string]: unknown;
+  };
+  REGISTRY_STALE: {
+    [k: string]: unknown;
+  };
+  REGISTRY_UNREACHABLE: {
+    [k: string]: unknown;
+  };
+  REGISTRY_UNTRUSTED: {
+    [k: string]: unknown;
+  };
+  REPLAY_FAILED: {
+    [k: string]: unknown;
+  };
+  RESOURCE_STUCK: {
+    [k: string]: unknown;
+  };
+  REVIEW_CLOSED: {
+    [k: string]: unknown;
+  };
+  REVIEW_HAS_CONFLICTS: {
+    [k: string]: unknown;
+  };
+  REVIEW_LIMIT: {
+    [k: string]: unknown;
+  };
+  REVIEW_NOT_FOUND: {
+    [k: string]: unknown;
+  };
+  REVIEW_STALE: {
+    [k: string]: unknown;
+  };
+  REVIEW_UNDECIDED: {
+    [k: string]: unknown;
+  };
+  REV_UNAVAILABLE: {
+    [k: string]: unknown;
+  };
+  ROLE_INVALID: {
+    [k: string]: unknown;
+  };
+  ROLE_UNKNOWN: {
+    [k: string]: unknown;
+  };
+  ROOT_EMPTY_SUSPECT: {
+    [k: string]: unknown;
+  };
+  ROOT_TIMEOUT: {
+    [k: string]: unknown;
+  };
+  ROOT_UNMOUNTED: {
+    [k: string]: unknown;
+  };
+  ROOT_UNREACHABLE: {
+    [k: string]: unknown;
+  };
+  ROOT_VOLUME_CHANGED: {
+    [k: string]: unknown;
+  };
+  RULE_DENIED: {
+    [k: string]: unknown;
+  };
+  SANDBOX_DISABLED: {
+    [k: string]: unknown;
+  };
+  SANDBOX_SOCKETS_EXPOSED: {
+    [k: string]: unknown;
+  };
+  SANDBOX_UNAVAILABLE: {
+    [k: string]: unknown;
+  };
+  SAVED_PROMPT_UNKNOWN: {
+    [k: string]: unknown;
+  };
+  SCHEMA_VERSION: {
+    [k: string]: unknown;
+  };
+  SCOPE_DENIED: {
+    [k: string]: unknown;
+  };
+  SEARCH_QUERY_INVALID: {
+    [k: string]: unknown;
+  };
+  SECRETS_KEY_INVALID: {
+    [k: string]: unknown;
+  };
+  SECRET_CORRUPT: {
+    [k: string]: unknown;
+  };
+  SECRET_INVALID: {
+    [k: string]: unknown;
+  };
+  SECRET_MISSING: {
+    [k: string]: unknown;
+  };
+  SECRET_NOT_FOUND: {
+    [k: string]: unknown;
+  };
+  SECRET_STORE_BUSY: {
+    [k: string]: unknown;
+  };
+  SECRET_STORE_UNAVAILABLE: {
+    [k: string]: unknown;
+  };
+  SECRET_STORE_UNSAFE: {
+    [k: string]: unknown;
+  };
+  SEGMENT_COLLISION: {
+    [k: string]: unknown;
+  };
+  SERVER_DATA_NOT_LOCAL: {
+    [k: string]: unknown;
+  };
+  SERVER_DATA_UNSAFE: {
+    [k: string]: unknown;
+  };
+  SERVER_ID_SHARED: {
+    [k: string]: unknown;
+  };
+  SERVER_RUNNING: {
+    [k: string]: unknown;
+  };
+  SERVER_SHUTTING_DOWN: {
+    [k: string]: unknown;
+  };
+  SERVER_START_FAILED: {
+    [k: string]: unknown;
+  };
+  SERVER_TIMEOUT: {
+    [k: string]: unknown;
+  };
+  SERVER_UNAVAILABLE: {
+    [k: string]: unknown;
+  };
+  SERVER_UNTRUSTED: {
+    [k: string]: unknown;
+  };
+  SESSION_BUSY: {
+    [k: string]: unknown;
+  };
+  SESSION_ENDED: {
+    [k: string]: unknown;
+  };
+  SESSION_INTERRUPTED: {
+    [k: string]: unknown;
+  };
+  SESSION_NOT_FOUND: {
+    [k: string]: unknown;
+  };
+  SETTINGS_INVALID: {
+    [k: string]: unknown;
+  };
+  SETTINGS_WRITE_FAILED: {
+    [k: string]: unknown;
+  };
+  SHM_REFUSED: {
+    [k: string]: unknown;
+  };
+  SLIDE_BLOCKED: {
+    [k: string]: unknown;
+  };
+  SLOT_UNKNOWN: {
+    [k: string]: unknown;
+  };
+  SRT_INVALID: {
+    [k: string]: unknown;
+  };
+  STYLE_IN_USE: {
+    [k: string]: unknown;
+  };
+  SVG_INVALID: {
+    [k: string]: unknown;
+  };
+  SVG_UNCHECKED: {
+    [k: string]: unknown;
+  };
+  SVG_UNSAFE: {
+    [k: string]: unknown;
+  };
+  TEMPLATE_INVALID: {
+    [k: string]: unknown;
+  };
+  TEMPLATE_UNCHECKED: {
+    [k: string]: unknown;
+  };
+  THIRD_PARTY_CODE_NOT_ACCEPTED: {
+    [k: string]: unknown;
+  };
+  TICKET_INVALID: {
+    [k: string]: unknown;
+  };
+  TICKET_LIMIT: {
+    [k: string]: unknown;
+  };
+  TIMELINE_NESTED: {
+    [k: string]: unknown;
+  };
+  TIMELINE_NOT_EMPTY: {
+    [k: string]: unknown;
+  };
+  TIME_OVERFLOW: {
+    [k: string]: unknown;
+  };
+  TLS_FILES_INVALID: {
+    [k: string]: unknown;
+  };
+  TLS_PIN_MISMATCH: {
+    [k: string]: unknown;
+  };
+  TOKEN_EXPIRED: {
+    [k: string]: unknown;
+  };
+  TOKEN_RATE_LIMITED: {
+    [k: string]: unknown;
+  };
+  TOOL_TIMEOUT: {
+    [k: string]: unknown;
+  };
+  TOO_MANY_PLANS: {
+    [k: string]: unknown;
+  };
+  TOO_MANY_SUGGESTIONS: {
+    [k: string]: unknown;
+  };
+  TOO_MANY_WATCHES: {
+    [k: string]: unknown;
+  };
+  TRACK_KIND_MISMATCH: {
+    [k: string]: unknown;
+  };
+  TRACK_LOCKED: {
+    [k: string]: unknown;
+  };
+  TRACK_NOT_EMPTY: {
+    [k: string]: unknown;
+  };
+  TRANSITION_EXISTS: {
+    [k: string]: unknown;
+  };
+  TRANSITION_INVALID: {
+    [k: string]: unknown;
+  };
+  TRANSITION_NO_HANDLES: {
+    [k: string]: unknown;
+  };
+  TUF_DELEGATION: {
+    [k: string]: unknown;
+  };
+  TUF_EXPIRED: {
+    [k: string]: unknown;
+  };
+  TUF_ROLLBACK: {
+    [k: string]: unknown;
+  };
+  TUF_SIGNATURE: {
+    [k: string]: unknown;
+  };
+  TUF_TARGET_MISMATCH: {
+    [k: string]: unknown;
+  };
+  TUF_THRESHOLD: {
+    [k: string]: unknown;
+  };
+  TX_SET_ASIDE: {
+    [k: string]: unknown;
+  };
+  TX_TOO_LARGE: {
+    [k: string]: unknown;
+  };
+  UNAUTHENTICATED: {
+    [k: string]: unknown;
+  };
+  UNBOUND_PLACEHOLDER: {
+    [k: string]: unknown;
+  };
+  UNSUPPORTED_CONTAINER: {
+    [k: string]: unknown;
+  };
+  UNSUPPORTED_HASH: {
+    [k: string]: unknown;
+  };
+  UNSUPPORTED_TRANSFORM: {
+    [k: string]: unknown;
+  };
+  USAGE: {
+    [k: string]: unknown;
+  };
+  VERIFY_FAILED: {
+    [k: string]: unknown;
+  };
+  WAIT_TIMEOUT: {
+    [k: string]: unknown;
+  };
+  WATCH_DEGRADED: {
+    [k: string]: unknown;
+  };
+  WATCH_ERROR: {
+    [k: string]: unknown;
+  };
+  WATCH_LAGGING: {
+    [k: string]: unknown;
+  };
+  WATCH_OVERFLOW: {
+    [k: string]: unknown;
+  };
+  WORKER_CRASHED: {
+    [k: string]: unknown;
+  };
+  WORKER_HUNG: {
+    [k: string]: unknown;
+  };
+  WORKER_OOM: {
+    [k: string]: unknown;
+  };
+  WORKER_PROTOCOL_MISMATCH: {
+    [k: string]: unknown;
+  };
+  WORKER_UNAVAILABLE: {
+    [k: string]: unknown;
+  };
+  WORKSPACE_FULL: {
+    [k: string]: unknown;
+  };
+}
