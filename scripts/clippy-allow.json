@@ -226,5 +226,9 @@
   {
     "path": "crates/fin-workers/src/media/render_verify_test.rs",
     "reason": "Unit tests write an export into a temporary job directory, read it back and overwrite it by path; never a library path."
+  },
+  {
+    "path": "crates/fin-graphics/tests/svg_text_bound.rs",
+    "reason": "A measuring test reads an optional real font by the path FIN_SVG_MEASURE_FONT names (a developer's fixture); never a library path."
   }
 ]
