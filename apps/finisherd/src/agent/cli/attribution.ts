@@ -36,7 +36,7 @@
 //   none is left open across one.
 import type { Attribution } from "@finisher/core-types";
 import { blake3Hex } from "@finisher/fin-node";
-import type { FinCommand, FinFlag, FinIndex } from "../builtin/fin-tool.ts";
+import { commandWords, type FinCommand, type FinFlag, type FinIndex } from "../builtin/fin-tool.ts";
 import { shellToolsOf } from "../permissions.ts";
 import type { RuntimeJournal } from "../runtime-deps.ts";
 import { finRuns } from "./shell-words.ts";
@@ -80,8 +80,8 @@ const findFlag = (flags: ReadonlyArray<FinFlag>, word: string): { flag: FinFlag;
  * is derived and the call is opaque.
  */
 export function parsedArgs(argv: ReadonlyArray<string>, index: CommandIndex): ParsedArgs | undefined {
-  const byName = new Map(index.commands.map((c) => [c.name, c]));
-  const prefixes = new Set(index.commands.flatMap((c) => c.name.split(".").slice(0, -1).map((_, n, w) => w.slice(0, n + 1).join("."))));
+  // An alias's words are read as its command (arch D54): `fin` hashes the current name.
+  const { byName, prefixes } = commandWords(index.commands);
   // The command words (their positions), skipping the global flags and their values.
   const wordAt = new Set<number>();
   const words: string[] = [];

@@ -40,6 +40,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 pub use claims::{Claim, ClaimSet};
+pub(crate) use twin::TwinMark;
 
 use crate::counters::{NAMESPACE_TAG, log_tags};
 use crate::db::{meta, set_meta};
