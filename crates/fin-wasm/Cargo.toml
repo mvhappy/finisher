@@ -73,6 +73,9 @@ fin-store = { path = "../fin-store" }
 fin-fonts = { path = "../fin-fonts", default-features = false }
 fin-testfonts = { path = "../fin-testfonts" }
 tempfile = "3"
+# The pending-ops properties (`tests/pending_props.rs`); already in the tree through fin-core's
+# tests, the same version and features.
+proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
 
 [[example]]
 # Writes the A0 corpus's plans and sources for the Node run of the worklet module, and checks

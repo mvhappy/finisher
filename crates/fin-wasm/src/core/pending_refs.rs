@@ -2,7 +2,8 @@
 //!
 //! - `{"pending": txId, "placeholder": "$x"}` stands where an id does ([`Op::refs_mut`]) and
 //!   names an entity of an earlier pending tx; it is decoded here into a [`Ref`] and that tx's
-//!   speculative id written in its place.
+//!   namespaced placeholder written in its place: the queue is rebased as one transaction (the
+//!   concat), where each tx's placeholders carry its ordinal ([`crate::core::pending_names`]).
 //! - A bare speculative id is refused wherever an op names an id: in its id slots and in the
 //!   effect segment of its parameter paths ([`Op::try_for_each_ref`]). Speculative ids are
 //!   recomputed whenever the queue under them changes (a withdraw, a drop, a foreign record), so a
@@ -18,26 +19,29 @@ use std::collections::BTreeMap;
 use fin_core::{CoreError, Op};
 use serde_json::{Map, Value, json};
 
+use crate::core::pending_names::ns;
+
 /// What a reference to a pending entity points at now.
 #[derive(Debug, Clone)]
 pub(crate) enum Target {
+    /// The earlier tx is pending: the reference holds its namespaced placeholder
+    /// ([`crate::core::pending_names::ns`]).
     Pending,
-    Real(String),
+    /// The earlier tx resolved: the reference holds its real id.
+    Real,
     Gone,
 }
 
-/// `{pending, placeholder}` at `ops[op].refs_mut()[slot]`.
+/// A reference to `placeholder` of the pending tx `tx_id`.
 #[derive(Debug, Clone)]
 pub(crate) struct Ref {
-    pub op: usize,
-    pub slot: usize,
     pub tx_id: String,
     pub placeholder: String,
     pub target: Target,
 }
 
-/// A drawn pending tx: its txId and speculative bindings (placeholder to bare id).
-pub(crate) type Drawn<'a> = (&'a str, &'a BTreeMap<String, String>);
+/// A drawn pending tx: its txId, queue ordinal and speculative bindings (placeholder to bare id).
+pub(crate) type Drawn<'a> = (&'a str, u64, &'a BTreeMap<String, String>);
 
 /// The string a `{pending, placeholder}` object stands as between parsing and [`Op::refs_mut`];
 /// never kept, never sent, and refused in a proposal's own strings.
@@ -71,14 +75,16 @@ fn speculative(id: &str, tx_id: &str, placeholder: &str) -> CoreError {
     ))
 }
 
-/// Decodes a proposal's ops: each `{pending, placeholder}` becomes a [`Ref`] with `drawn`'s
-/// speculative id written in its slot. Errors: `INVALID_FORMAT` (an op that does not decode, a
+/// Decodes a proposal's ops for the queue under ordinal `ord`: its own placeholders are
+/// namespaced ([`ns`]), and each `{pending, placeholder}` becomes a [`Ref`] with the earlier tx's
+/// namespaced placeholder written in its slot (the concat's name for it). Errors: `INVALID_FORMAT` (an op that does not decode, a
 /// reference that does not stand where an id does, the reserved mark in the proposal's own
 /// text), `INVALID_REQUEST` (a bare speculative id of `drawn`), `NOT_FOUND` (a reference to a
 /// tx not drawn, or to a placeholder it does not bind).
 pub(crate) fn decode(
     raw: Vec<Value>,
     drawn: &[Drawn<'_>],
+    ord: u64,
 ) -> Result<(Vec<Op>, Vec<Ref>), CoreError> {
     let mut found = Vec::new();
     let mut ops = Vec::with_capacity(raw.len());
@@ -88,11 +94,16 @@ pub(crate) fn decode(
     }
     for op in &mut ops {
         op.try_for_each_ref(|r| refuse_speculative(r, drawn))?;
+        op.for_each_ref(|r| {
+            if r.starts_with('$') {
+                *r = ns(ord, r);
+            }
+        });
     }
     let mut used = vec![false; found.len()];
     let mut refs = Vec::with_capacity(found.len());
-    for (i, op) in ops.iter_mut().enumerate() {
-        for (slot, r) in op.refs_mut().into_iter().enumerate() {
+    for op in &mut ops {
+        for r in op.refs_mut() {
             let Some(n) = r.strip_prefix(MARK) else {
                 continue;
             };
@@ -103,24 +114,22 @@ pub(crate) fn decode(
                 .ok_or_else(|| invalid("a pending reference is used more than once"))?;
             used[n] = true;
             let (tx_id, placeholder) = found[n].clone();
-            let Some((_, b)) = drawn.iter().find(|(t, _)| *t == tx_id) else {
+            let Some((_, at, b)) = drawn.iter().find(|(t, ..)| *t == tx_id) else {
                 return Err(not_found(
                     &tx_id,
                     Some(&placeholder),
                     "is not pending and drawn",
                 ));
             };
-            let Some(id) = b.get(&placeholder) else {
+            if !b.contains_key(&placeholder) {
                 return Err(not_found(
                     &tx_id,
                     Some(&placeholder),
                     "binds no such placeholder",
                 ));
-            };
-            r.clone_from(id);
+            }
+            *r = ns(*at, &placeholder);
             refs.push(Ref {
-                op: i,
-                slot,
                 tx_id,
                 placeholder,
                 target: Target::Pending,
@@ -134,7 +143,7 @@ pub(crate) fn decode(
 }
 
 fn refuse_speculative(r: &str, drawn: &[Drawn<'_>]) -> Result<(), CoreError> {
-    for (tx_id, b) in drawn {
+    for (tx_id, _, b) in drawn {
         if let Some((placeholder, _)) = b.iter().find(|(_, id)| id.as_str() == r) {
             return Err(speculative(r, tx_id, placeholder));
         }

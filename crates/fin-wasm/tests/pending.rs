@@ -415,14 +415,15 @@ fn withdraw_recomputes_the_rest() {
     sess.withdraw("p1").unwrap();
     let ev = events(&mut sess);
     assert_eq!(ev.as_array().unwrap().len(), 2, "{ev}");
-    // p2 survives, its bindings recomputed: rebased.
-    assert_eq!(ev[0], json!({"type": "rebased", "txId": "p2"}));
-    assert_eq!(ev[1]["type"], "dropped");
-    assert_eq!(ev[1]["txId"], "p3");
-    assert_eq!(ev[1]["because"], "p1");
-    assert_eq!(ev[1]["error"]["code"], "NOT_FOUND");
+    // p3 named p1's clip: dropped. p2 survives, rebased as if p1 had never been.
+    assert_eq!(ev[0]["type"], "dropped");
+    assert_eq!(ev[0]["txId"], "p3");
+    assert_eq!(ev[0]["because"], "p1");
+    assert_eq!(ev[0]["error"]["code"], "NOT_FOUND");
+    assert_eq!(ev[1], json!({"type": "rebased", "txId": "p2"}));
     assert_eq!(states(&sess), json!([["p2", "queued"]]));
-    let want = predicted(sess.project(), vec![clip(&a1, "$d", 20, 1)]);
+    // p2 was 6 s past p1's end (at 20): without p1's 2 s ripple, at 18.
+    let want = predicted(sess.project(), vec![clip(&a1, "$d", 18, 1)]);
     assert_eq!(sess.speculative(), &want);
     assert_eq!(
         serde_json::to_value(sess.pending_bindings("p2")).unwrap(),
@@ -603,7 +604,9 @@ fn queued_dropped_by_foreign_record() {
     assert_eq!(ev.as_array().unwrap().len(), 1, "{ev}");
     assert_eq!(ev[0]["type"], "dropped");
     assert_eq!(ev[0]["txId"], "p1");
-    assert_eq!(ev[0]["error"]["code"], "NOT_FOUND");
+    // Rebased over the delete: a conflict that names it (Task 4).
+    assert_eq!(ev[0]["error"]["code"], "CONFLICT");
+    assert_eq!(ev[0]["error"]["details"]["againstTx"], "f1");
     assert!(ev[0].get("because").is_none(), "{ev}");
     assert_eq!(states(&sess), json!([]));
     assert!(std::ptr::eq(sess.speculative(), sess.project()));
@@ -613,14 +616,21 @@ fn queued_dropped_by_foreign_record() {
 fn drop_cascades_from_a_dropped_predecessor() {
     let mut s = server();
     let mut sess = session(&s);
-    let a1 = s.id("a1");
-    // An insert at 4 s (between c1 and c2) and a trim of what it inserts; then a foreign 1 s
-    // ripple insert at 0 puts 4 s inside c1.
-    sess.propose(&proposal("p1", &[op(clip(&a1, "$c", 4, 1))]))
-        .unwrap();
-    let named = naming(op(trim("x", 1)), "item", "p1", "$c");
+    let c3 = s.id("c3");
+    // A split of c3 and a trim of the part it makes; then another author deletes c3.
+    let split: Op =
+        serde_json::from_value(json!({"op": "item.split", "item": c3, "offset": "2", "id": "$r"}))
+            .unwrap();
+    sess.propose(&proposal("p1", &[op(split)])).unwrap();
+    let named = naming(op(trim("x", 1)), "item", "p1", "$r");
     sess.propose(&proposal("p2", &[named])).unwrap();
-    s.foreign("f1", vec![clip(&a1, "$c", 0, 1)]);
+    s.foreign(
+        "f1",
+        vec![
+            serde_json::from_value(json!({"op": "item.delete", "item": c3, "mode": "ripple"}))
+                .unwrap(),
+        ],
+    );
     catch_up(&mut sess, &s);
     let ev = events(&mut sess);
     assert_eq!(ev.as_array().unwrap().len(), 2, "{ev}");
@@ -730,143 +740,9 @@ fn send_form_frozen_after_mark_sent() {
     assert_eq!(sess.mark_sent("p1").unwrap_err().code, "INVALID_REQUEST");
 }
 
-/// A sent insert at 4 s (between `c1` and `c2`) and a queued trim of what it inserts; then a
-/// foreign 1 s ripple insert at 0 that the server commits first, so that 4 s is inside `c1`.
-fn failed_prediction() -> (Server, Session) {
-    let mut s = server();
-    let mut sess = session(&s);
-    let a1 = s.id("a1");
-    sess.propose(&proposal("p1", &[op(clip(&a1, "$c", 4, 1))]))
-        .unwrap();
-    let form = sess.mark_sent("p1").unwrap();
-    let named = naming(op(trim("x", 1)), "item", "p1", "$c");
-    sess.propose(&proposal("p2", &[named])).unwrap();
-    s.foreign("f1", vec![clip(&a1, "$c", 0, 1)]);
-    catch_up(&mut sess, &s);
-    // The server then commits p1, rebased past the foreign insert (to 5 s).
-    s.store.commit(form.tx).unwrap();
-    (s, sess)
-}
-
-#[test]
-fn failed_prediction_keeps_sent_and_holds_successors() {
-    let (s, mut sess) = failed_prediction();
-    assert_eq!(
-        sess.rev(),
-        3,
-        "the session has the foreign record, not p1's"
-    );
-    // Re-applied at 4 s, p1 lands inside c1: its prediction fails, yet it stays sent (the
-    // server may still commit it), and the trim after it is held, not dropped.
-    assert_eq!(
-        states(&sess),
-        json!([["p1", "sentUnpredicted"], ["p2", "queued"]])
-    );
-    let ev = events(&mut sess);
-    assert!(
-        ev.as_array()
-            .unwrap()
-            .iter()
-            .all(|e| e["type"] != "dropped"),
-        "{ev}"
-    );
-    assert_eq!(sess.speculative(), sess.project(), "neither is drawn");
-    assert_eq!(sess.send_form("p2").unwrap_err().code, "INVALID_REQUEST");
-    assert_eq!(sess.pending_bindings("p1"), None, "no prediction, no ids");
-    drop(s);
-}
-
-#[test]
-fn own_record_after_failed_prediction_resolves() {
-    let (s, mut sess) = failed_prediction();
-    sess.take_events();
-    catch_up(&mut sess, &s);
-    let ev = events(&mut sess);
-    assert_eq!(ev[0]["type"], "resolved");
-    assert_eq!(ev[0]["txId"], "p1");
-    assert_eq!(ev[0]["bindings"], json!({"$c": s.id("c5")}));
-    let head = s.head();
-    assert_eq!(sess.project(), &head);
-    // The held trim is released onto the real clip and drawn.
-    assert_eq!(states(&sess), json!([["p2", "queued"]]));
-    let want = predicted(&head, vec![trim(&s.id("c5"), 1)]);
-    assert_eq!(sess.speculative(), &want);
-    let form = sess.send_form("p2").unwrap();
-    assert_eq!(
-        serde_json::to_value(&form.tx.ops).unwrap()[0]["item"],
-        json!(s.id("c5"))
-    );
-}
-
-#[test]
-fn sent_unpredicted_recovers_to_sent() {
-    let mut s = server();
-    let mut sess = session(&s);
-    let a1 = s.id("a1");
-    sess.propose(&proposal("p1", &[op(clip(&a1, "$c", 4, 1))]))
-        .unwrap();
-    sess.mark_sent("p1").unwrap();
-    // A foreign 1 s ripple insert at 0 puts 4 s inside c1: the prediction fails.
-    s.foreign("f1", vec![clip(&a1, "$c", 0, 1)]);
-    catch_up(&mut sess, &s);
-    assert_eq!(states(&sess), json!([["p1", "sentUnpredicted"]]));
-    // Another shortens c1 by 1 s (ripple): 4 s is a cut again, and p1 predicts once more.
-    s.foreign("f2", vec![trim(&s.id("c1"), -1)]);
-    catch_up(&mut sess, &s);
-    assert_eq!(states(&sess), json!([["p1", "sent"]]));
-    let ev = events(&mut sess);
-    assert!(
-        ev.as_array()
-            .unwrap()
-            .iter()
-            .all(|e| e["type"] == "rebased"),
-        "{ev}"
-    );
-    assert!(sess.pending_bindings("p1").is_some(), "drawn again");
-    let committed = sess.project().clone();
-    assert_eq!(
-        sess.speculative(),
-        &predicted(&committed, vec![clip(&a1, "$c", 4, 1)])
-    );
-}
-
-#[test]
-fn gone_reference_dropped_behind_sent_unpredicted() {
-    let mut s = server();
-    let mut sess = session(&s);
-    let a1 = s.id("a1");
-    sess.propose(&proposal("p1", &[op(clip(&a1, "$c", 4, 1))]))
-        .unwrap();
-    sess.mark_sent("p1").unwrap();
-    sess.propose(&proposal("p2", &[op(clip(&a1, "$c", 20, 1))]))
-        .unwrap();
-    let named = naming(op(trim("x", 1)), "item", "p2", "$c");
-    sess.propose(&proposal("p3", &[named])).unwrap();
-    s.foreign("f1", vec![clip(&a1, "$c", 0, 1)]);
-    catch_up(&mut sess, &s);
-    assert_eq!(
-        states(&sess),
-        json!([
-            ["p1", "sentUnpredicted"],
-            ["p2", "queued"],
-            ["p3", "queued"]
-        ])
-    );
-    sess.take_events();
-    // p3 names an entity of a withdrawn tx: it can never apply, held or not.
-    sess.withdraw("p2").unwrap();
-    let ev = events(&mut sess);
-    let dropped: Vec<&Value> = ev
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|e| e["type"] == "dropped")
-        .collect();
-    assert_eq!(dropped.len(), 1, "{ev}");
-    assert_eq!(dropped[0]["txId"], "p3");
-    assert_eq!(dropped[0]["because"], "p2");
-    assert_eq!(states(&sess), json!([["p1", "sentUnpredicted"]]));
-}
+// The failed-prediction cases (`sentUnpredicted`, held successors) need a prediction that fails
+// where the server commits: with the rebase of Task 4 that is a difference only one side makes
+// (the measurer); they are in `tests/pending_rebase.rs`.
 
 /// A session on a partial branch (gates plan Task 6) refuses `propose` with
 /// `NEWER_FORMAT {class: "additive"}`; [`Session::writable`] is a stub until then.

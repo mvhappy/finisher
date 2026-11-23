@@ -1809,6 +1809,7 @@ dependencies = [
  "fin-testfonts",
  "fin-text",
  "js-sys",
+ "proptest",
  "serde",
  "serde_json",
  "sha2 0.11.1",

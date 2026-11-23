@@ -1,0 +1,229 @@
+//! The answers to the sent transaction (#321, arch D50, Task 4), for
+//! [`crate::core::pending`]: its own record (the rest continue from their parts of the last
+//! prediction when it predicted the record, else they are rebased past it) and its refusal
+//! (the rest are rebased without it). The construction is described in
+//! [`crate::core::pending_rebase`].
+
+use std::collections::BTreeMap;
+
+use fin_core::rebase::steps_from;
+use fin_core::{
+    ApplyEnv, CommittedTx, MemIds, Project, TextMeasurer, apply_committed, rebase_tx_env,
+};
+
+use crate::core::pending::Pending;
+use crate::core::pending_names::{bindings_of, localize, ns, rename, replace};
+use crate::core::pending_rebase::{Frame, apply_in, inverse_step, op_index, rebase_tail};
+use crate::core::pending_refs::{Target, not_found};
+
+/// Whether `predicted` (the concat's bindings `spec`, entry ordinal `ord`) is `real` once its
+/// ids are the record's (`real_b`, keyed by the tx's own placeholders).
+fn same_modulo_ids(
+    predicted: &Project,
+    spec: &BTreeMap<String, String>,
+    ord: u64,
+    real: &Project,
+    real_b: &BTreeMap<String, String>,
+) -> bool {
+    let pairs: Vec<(String, &String)> = bindings_of(spec, ord)
+        .into_iter()
+        .filter_map(|(ph, id)| Some((id, real_b.get(&ph)?)))
+        .collect();
+    let renames: BTreeMap<&str, &str> = pairs
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let (Ok(p), Ok(r)) = (serde_json::to_value(predicted), serde_json::to_value(real)) else {
+        return false;
+    };
+    rename(p, &renames) == r
+}
+
+impl Pending {
+    /// Takes the head (the sent tx) out of the queue and rebases the rest onto `onto` (`rev`)
+    /// over `[its form inverted; the records since the frame]`; the frame moves to `onto`.
+    /// `real`: its record's bindings when it was committed (its entities keep their real ids),
+    /// `None` when it was refused.
+    pub(crate) fn replace_head(
+        &mut self,
+        onto: &Project,
+        rev: u64,
+        real: Option<&BTreeMap<String, String>>,
+    ) {
+        loop {
+            let n = self.entries.len();
+            let head = &self.entries[0];
+            let frame = self.frame();
+            let stx = head.tx(frame.rev, head.form.clone());
+            let applied = match real {
+                Some(b) => {
+                    let nb = b
+                        .iter()
+                        .map(|(k, v)| (ns(head.ord, k), v.clone()))
+                        .collect();
+                    apply_committed(&frame.project, &stx, &nb)
+                        .or_else(|_| apply_in(&frame.project, &stx, ApplyEnv::default()))
+                }
+                None => apply_in(&frame.project, &stx, ApplyEnv::default()),
+            };
+            let result = if n == 1 {
+                Ok(Vec::new())
+            } else {
+                let (tail, offs) = self.concat(1..n, frame.rev);
+                let newer: Vec<&CommittedTx> =
+                    self.records.iter().filter(|c| c.rev > frame.rev).collect();
+                let steps = applied.and_then(|a| {
+                    let inv = inverse_step(&stx, &a)?;
+                    let mut steps = vec![inv];
+                    for mut s in steps_from(&newer)? {
+                        s.mirror_of = s.mirror_of.map(|j| j + 1);
+                        // Its own record exactly redoes what the inverse undid: a mirror.
+                        if real.is_some() && s.tx_id == stx.tx_id && s.ops == steps[0].ops {
+                            s.mirror_of = Some(0);
+                        }
+                        steps.push(s);
+                    }
+                    Ok((a, steps))
+                });
+                steps
+                    .and_then(|(a, steps)| rebase_tail(&a.project, &tail, &steps, onto))
+                    .map_err(|e| {
+                        let (t, off) = self.blame(1..n, &offs, op_index(&e));
+                        (t, off, e, tail.tx_id.clone())
+                    })
+            };
+            match result {
+                Ok(ops) => {
+                    if n > 1 {
+                        self.set_forms(1, &ops);
+                    }
+                    self.entries.remove(0);
+                    self.frame = Some(Frame {
+                        project: onto.clone(),
+                        rev,
+                    });
+                    self.exact = None;
+                    self.prune();
+                    return;
+                }
+                Err((t, off, e, concat_id)) => {
+                    let tx_id = self.entries[t].tx_id.clone();
+                    let because = Some(self.entries[0].tx_id.clone());
+                    self.remove(t, Some((localize(e, &concat_id, &tx_id, off), because)));
+                }
+            }
+        }
+    }
+
+    /// Every later entry naming an entity of entry `i` names its real id from `real` (the
+    /// record's bindings) now.
+    pub(crate) fn retarget_real(&mut self, i: usize, real: &BTreeMap<String, String>) {
+        let (tx_id, ord) = (self.entries[i].tx_id.clone(), self.entries[i].ord);
+        for e in &mut self.entries[i + 1..] {
+            for r in &mut e.refs {
+                if r.tx_id != tx_id {
+                    continue;
+                }
+                let from = ns(ord, &r.placeholder);
+                r.target = match real.get(&r.placeholder) {
+                    Some(id) => {
+                        replace(&mut e.form, &from, id);
+                        if let Some(c) = &mut e.current {
+                            replace(c, &from, id);
+                        }
+                        Target::Real
+                    }
+                    None => Target::Gone,
+                };
+            }
+        }
+    }
+
+    /// The head's own record `c` arrived (the state was `before`, is `committed` at `rev`).
+    pub(crate) fn resolve(
+        &mut self,
+        c: &CommittedTx,
+        before: &Project,
+        committed: &Project,
+        rev: u64,
+        m: Option<&dyn TextMeasurer>,
+    ) {
+        let sliced = self.entries.iter().all(|e| e.current.is_some())
+            && self.head_predicts(c, before, committed, m);
+        if sliced {
+            for e in &mut self.entries[1..] {
+                if let Some(ops) = e.current.take() {
+                    e.form = ops;
+                }
+            }
+        }
+        // A later entry naming one of its entities by a placeholder it did not bind is dropped.
+        self.retarget_real(0, &c.bindings);
+        let tx_id = self.entries[0].tx_id.clone();
+        while let Some(k) = self.entries[1..]
+            .iter()
+            .position(|e| e.refs.iter().any(|r| matches!(r.target, Target::Gone)))
+            .map(|k| k + 1)
+        {
+            let r = self.entries[k]
+                .refs
+                .iter()
+                .find(|r| matches!(r.target, Target::Gone));
+            let error = r.map_or_else(
+                || not_found(&tx_id, None, "is gone"),
+                |r| not_found(&r.tx_id, Some(&r.placeholder), "binds no such placeholder"),
+            );
+            self.remove(k, Some((error, Some(tx_id.clone()))));
+        }
+        if sliced {
+            self.entries.remove(0);
+            self.frame = Some(Frame {
+                project: committed.clone(),
+                rev,
+            });
+            self.exact = None;
+            self.records.clear();
+        } else {
+            self.records.push(c.clone());
+            self.replace_head(committed, rev, Some(&c.bindings));
+        }
+        self.remember(&tx_id, rev, &c.bindings);
+        self.predict(committed, rev, m, 0);
+    }
+
+    /// Whether the head of the concat, predicted alone from the frame over the records before
+    /// `c`, is `c`'s result (`committed`) modulo ids.
+    fn head_predicts(
+        &self,
+        c: &CommittedTx,
+        before: &Project,
+        committed: &Project,
+        m: Option<&dyn TextMeasurer>,
+    ) -> bool {
+        let (tx, _) = self.concat(0..1, self.frame().rev);
+        let env = ApplyEnv::measuring(m);
+        let frame = &self.frame().project;
+        let applied = if self.moved() {
+            rebase_tx_env(
+                frame,
+                before,
+                &tx,
+                &self.records,
+                &mut MemIds::after(before),
+                env,
+            )
+            .map(|r| r.applied)
+        } else {
+            apply_in(frame, &tx, env)
+        };
+        applied.is_ok_and(|a| {
+            same_modulo_ids(
+                &a.project,
+                &a.bindings,
+                self.entries[0].ord,
+                committed,
+                &c.bindings,
+            )
+        })
+    }
+}

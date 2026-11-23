@@ -27,7 +27,7 @@ use fin_core::{CommittedTx, CoreError, Project, Rational, TextMeasurer, upcast_s
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::core::pending::{Event, Pending, Proposed, Row, SendForm};
+use crate::core::pending::{Event, Pending, Proposed, Row, SendForm, SentPrediction};
 
 /// What the client read the branch at (`snapshot.get`'s `generation`): the database's
 /// incarnation and the branch's rewind count, passed back to `ops.subscribe`.
@@ -135,11 +135,11 @@ impl Session {
         }
         let applied = fin_core::apply_committed(&self.project, &c.tx, &c.bindings)
             .map_err(|e| e.with_fix(REPLAY_FIX))?;
-        self.project = applied.project;
+        let before = std::mem::replace(&mut self.project, applied.project);
         self.rev = c.rev;
         let m = self.measurer.as_deref();
         self.pending
-            .committed(&c.tx.tx_id, &c.bindings, &self.project, self.rev, m);
+            .committed(&c, &before, &self.project, self.rev, m);
         Ok(self.rev)
     }
 
@@ -190,8 +190,31 @@ impl Session {
     /// Freezes the send form of the head of the queue and returns it: the sender sends what this
     /// returned, and every retry sends those bytes ([`Session::send_form`] returns them too).
     pub fn mark_sent(&mut self, tx_id: &str) -> Result<SendForm, CoreError> {
+        let m = self.measurer.as_deref();
+        let g = self.generation.as_ref();
+        self.pending.mark_sent(tx_id, &self.project, self.rev, g, m)
+    }
+
+    /// The server definitively refused the sent tx `tx_id` with `error`: it is dropped with what
+    /// names its entities, and the rest are rebased without it. Errors: `NOT_FOUND` (not
+    /// pending), `INVALID_REQUEST` (not sent).
+    pub fn reject(&mut self, tx_id: &str, error: CoreError) -> Result<(), CoreError> {
+        let m = self.measurer.as_deref();
         self.pending
-            .mark_sent(tx_id, self.rev, self.generation.as_ref())
+            .reject(tx_id, error, &self.project, self.rev, m)
+    }
+
+    /// The sent tx as the server's own rebase predicts it at the head (state and its own
+    /// bindings to the client's ids), while it is predicted so.
+    pub fn sent_prediction(&self) -> Option<SentPrediction<'_>> {
+        self.pending.sent_prediction()
+    }
+
+    /// How many records since its `baseRev` the sent tx is predicted over
+    /// ([`crate::core::pending::PREDICTION_WINDOW`] by default); for tests.
+    #[doc(hidden)]
+    pub fn set_prediction_window(&mut self, n: usize) {
+        self.pending.set_window(n);
     }
 
     /// What happened to pending txs since the last call: `resolved`, `rebased`, `dropped`.
