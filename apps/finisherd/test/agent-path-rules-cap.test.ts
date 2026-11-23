@@ -76,8 +76,11 @@ describe("path rules are matched past MAX_TARGETS (#289 F1)", () => {
 
   test("at TARGETS_HARD_MAX targets the paths are matched; one past it fails closed", async () => {
     expect(TARGETS_HARD_MAX).toBe(1024);
-    expect(await explain(source([ssh()]), patch(files(TARGETS_HARD_MAX)))).toMatchObject({ decision: "allow", reason: "sandbox" });
-    const past = await explain(source([ssh()]), patch(files(TARGETS_HARD_MAX + 1)));
+    // The bound counts targets, not distinct paths: one path named 1024 times is one probe, so the
+    // probes' shared wait (`path-probe.ts`; 1024 distinct paths can miss it under load) never decides here.
+    const same = (n: number) => Array.from({ length: n }, () => `${WS}/out/p0.txt`);
+    expect(await explain(source([ssh()]), patch(same(TARGETS_HARD_MAX)))).toMatchObject({ decision: "allow", reason: "sandbox" });
+    const past = await explain(source([ssh()]), patch(same(TARGETS_HARD_MAX + 1)));
     expect(past).toMatchObject({ decision: "deny", reason: "rule", rule: "ssh" });
     expect(past.command?.startsWith("tool:apply_patch(")).toBe(true);
     expect(past.command).not.toBe(`tool:apply_patch(${WS}/out/p0.txt)`);

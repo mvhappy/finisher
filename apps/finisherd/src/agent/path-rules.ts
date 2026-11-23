@@ -63,6 +63,11 @@
 //   meets only the rules its paths meet, but nothing about it is lifted (`targets` is null, a hit
 //   says `remember: false`), since a remembered lift is held to the cap too. Past
 //   `TARGETS_HARD_MAX` (1024) the request is one that does not normalise (fail closed).
+//   **Interim limit** (until the path worker, #288): every distinct path is probed first, at
+//   most `PROBE_STUCK_MAX` at a time within one `PROBE_WAIT_MS` wait (`path-probe.ts`), so a
+//   request naming several hundred distinct paths can miss that wait under load and then fails
+//   closed too (it meets every path rule of its family). The rule folders are resolved apart
+//   from that queue (`resolveFolders`), never behind the request's own probes.
 //
 // Shell commands (`tool:Bash(…)`) are not file tools: their rules match the command's text, a
 // best effort (spec §7.4). A swap of a link after the decision is the race the module docs of
