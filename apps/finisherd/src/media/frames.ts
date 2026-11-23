@@ -1,5 +1,8 @@
 // Analysis frame feeds of project assets (6B-2 plan Task 16, Decisions 14, 15 and 17; sub-project 6
 // spec §3.3, §7.2 `frames`): the `media.frames` RPC.
+// - **Refusals first** (#254): the request's own fields (`sample`, `maxSide`, `format`, `range`),
+//   of a bad shape or out of range, are `INVALID_REQUEST {field}` (`mediaFramesCheck`: the field's
+//   path in the request, a fix) before the snapshot, the original or the GPU is looked at.
 // - **The original only** (OD5, Decision 15): the asset's file (from the branch's snapshot) is
 //   probed for its codec, display size, frame count and duration; an offline original is
 //   `ORIGINALS_MISSING {asset}` (its path kept out of the error), and no proxy is ever read.
@@ -25,7 +28,7 @@ import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { FeedGpu, FramesParams, FramesPlan, FramesRange, FramesResult, FramesSample, GpuAdapter, MediaInfo, VideoCodec } from "@finisher/core-types";
-import { type MediaCache, mediaFeedGpu, mediaFramesPlan, probe as probeFile } from "@finisher/fin-node";
+import { type MediaCache, mediaFeedGpu, mediaFramesCheck, mediaFramesPlan, probe as probeFile } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { attempt, finError } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
@@ -220,6 +223,14 @@ export function makeFramesService(deps: FramesServiceDeps): FramesService {
 
   const request = (owner: JobOwner, req: FramesRequest): Effect.Effect<FramesAnswer, FinError> =>
     Effect.gen(function* () {
+      yield* attempt(async () =>
+        mediaFramesCheck({
+          sample: req.sample,
+          ...(req.maxSide === undefined ? {} : { maxSide: req.maxSide }),
+          ...(req.format === undefined ? {} : { format: req.format }),
+          ...(req.range === undefined ? {} : { range: req.range }),
+        }),
+      );
       const src = yield* original(req.projectId, req.asset, req.branch);
       const { report, feed } = yield* identity(owner);
       const cache = deps.cache();

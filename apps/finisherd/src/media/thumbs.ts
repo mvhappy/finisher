@@ -1,8 +1,8 @@
 // Thumbnails and filmstrips of project assets (6B-1 plan Task 15, Decision 17; sub-project 6 spec
 // §3.2 item 6): the `media.thumbs` RPC.
 // - **Refusals first:** a request field of a bad shape or out of range (`ThumbsParams::check`'s
-//   bounds) is `INVALID_REQUEST {field}` before anything is read (cp §4.3; #254), never the
-//   submit's `JOB_PARAMS_INVALID`.
+//   bounds; `at`'s times canonical rationals, `mediaThumbsCheck`) is `INVALID_REQUEST {field}`
+//   before anything is read (cp §4.3; #254), never the submit's `JOB_PARAMS_INVALID`.
 // - **The cache first** (spec §7.2: a cached answer needs no original). The asset's content comes
 //   from the branch's snapshot (nothing read), then its current `1080` proxy entry (`currentProxy`,
 //   the one the job's manifest will list). With one, the key (Decision 11) is planned from what the
@@ -17,7 +17,7 @@
 //   pins it for the job's life (`attachProxies`, Decision 12).
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { EntryMeta, ThumbsParams, ThumbsPlan, VideoCodec } from "@finisher/core-types";
-import { type MediaCache, mediaThumbsPlan } from "@finisher/fin-node";
+import { type MediaCache, mediaThumbsCheck, mediaThumbsPlan } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { attempt, finError } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
@@ -96,10 +96,11 @@ export function makeThumbsService(deps: ThumbsServiceDeps): ThumbsService {
     Effect.gen(function* () {
       const strip = req.strip === true;
       if (strip === (req.at !== undefined)) return yield* Effect.fail(bad("at", "give `at` (times) or `strip`, not both and not neither"));
+      if (req.at !== undefined) yield* attempt(async () => mediaThumbsCheck({ at: req.at }));
       if (strip && req.maxSide !== undefined) return yield* Effect.fail(bad("maxSide", "goes with `at`"));
       if (!strip && req.tileHeight !== undefined) return yield* Effect.fail(bad("tileHeight", "goes with `strip`"));
       if (req.at !== undefined && (req.at.length === 0 || req.at.length > MAX_THUMBS)) return yield* Effect.fail(bad("at", `1 to ${MAX_THUMBS} times`));
-      // Canonical rationals carry a sign only when negative; any other spelling fails the plan.
+      // Canonical rationals (checked above) carry a sign only when negative.
       if (req.at?.some((t) => t.startsWith("-")) === true) return yield* Effect.fail(bad("at", "a time is not before 0"));
       if (req.maxSide !== undefined && !within(req.maxSide, MIN_THUMB_SIDE, MAX_THUMB_SIDE)) return yield* Effect.fail(bad("maxSide", `a whole number from ${MIN_THUMB_SIDE} to ${MAX_THUMB_SIDE}, not ${req.maxSide}`));
       if (req.tileHeight !== undefined && !within(req.tileHeight, MIN_TILE_HEIGHT, MAX_TILE_HEIGHT)) return yield* Effect.fail(bad("tileHeight", `a whole number from ${MIN_TILE_HEIGHT} to ${MAX_TILE_HEIGHT}, not ${req.tileHeight}`));

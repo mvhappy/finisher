@@ -170,23 +170,91 @@ describe("the kind", () => {
 });
 
 describe("request refusals", () => {
+  const RATE = { rate: { fps: "10" } } as const;
+  const CASES: ReadonlyArray<[Record<string, unknown>, string]> = [
+    // Range.
+    [{ maxSide: 1 }, "maxSide"],
+    [{ sample: { stride: { everyFrames: 0 } } }, "sample.stride.everyFrames"],
+    [{ sample: { times: { times: [] } } }, "sample.times.times"],
+    [{ sample: { times: { times: ["-1/5"] } } }, "sample.times.times"],
+    [{ sample: { rate: { fps: "0" } } }, "sample.rate.fps"],
+    [{ range: { start: "0", end: "1" } }, "range"],
+    [{ sample: RATE, range: { start: "1", end: "1" } }, "range"],
+    // Shape.
+    [{ maxSide: 70000 }, "maxSide"],
+    [{ maxSide: 64.5 }, "maxSide"],
+    [{ maxSide: "64" }, "maxSide"],
+    [{ format: "rgba8" }, "format"],
+    [{ sample: "x" }, "sample"],
+    [{ sample: {} }, "sample"],
+    [{ sample: { stride: { everyFrames: 1 }, rate: { fps: "1" } } }, "sample"],
+    [{ sample: { stride: 2 } }, "sample.stride"],
+    [{ sample: { stride: { everyFrames: 1, extra: 1 } } }, "sample.stride"],
+    [{ sample: { stride: { everyFrames: -1 } } }, "sample.stride.everyFrames"],
+    [{ sample: { stride: { everyFrames: 2.5 } } }, "sample.stride.everyFrames"],
+    [{ sample: { times: { times: ["abc"] } } }, "sample.times.times"],
+    [{ sample: { times: { times: "0" } } }, "sample.times.times"],
+    [{ sample: { times: { times: ["+1"] } } }, "sample.times.times"],
+    [{ sample: { rate: { fps: 10 } } }, "sample.rate.fps"],
+    [{ sample: { rate: { fps: "2/4" } } }, "sample.rate.fps"],
+    [{ sample: RATE, range: "0-1" }, "range"],
+    [{ sample: RATE, range: { start: "x", end: "1" } }, "range.start"],
+    [{ sample: RATE, range: { start: "0" } }, "range.end"],
+  ];
+
   test("a request field the plan refuses, shape or range, is INVALID_REQUEST {field} as the RPC names it, and submits nothing (#254)", async () => {
     const f = fakes();
-    const cases: ReadonlyArray<[Record<string, unknown>, string]> = [
-      [{ maxSide: 1 }, "maxSide"],
-      [{ sample: { stride: { everyFrames: 0 } } }, "sample.everyFrames"],
-      [{ sample: { times: { times: [] } } }, "sample.times"],
-      [{ sample: { rate: { fps: "0" } } }, "sample.fps"],
-      [{ range: { start: "0", end: "1" } }, "range"],
-    ];
-    for (const [over, field] of cases) {
+    for (const [over, field] of CASES) {
       const e = await fail(f.service.request(OWNER, { ...REQ, ...over } as never));
-      expect(e).toMatchObject({ code: "INVALID_REQUEST", details: { field } });
-      expect(e.message.startsWith(`media.frames: ${field}: `)).toBe(true);
+      expect(e, JSON.stringify(over)).toMatchObject({ code: "INVALID_REQUEST", details: { field } });
+      expect(e.message.startsWith(`media.frames: ${field}: `), e.message).toBe(true);
       expect(e.message).not.toContain("params.");
       expect(e.fix).toBeTruthy();
     }
     expect(f.submitted).toEqual([]);
+  });
+
+  test("a bad request field is refused before anything is read or probed: never ORIGINALS_MISSING, never a capability job (#254)", async () => {
+    const { driverId: _, ...old } = ADAPTER;
+    const f = fakes({ report: REPORT(old) });
+    const reads: string[] = [];
+    const count = <A>(what: string, e: A): A => {
+      reads.push(what);
+      return e;
+    };
+    const service = makeFramesService({
+      ...f.deps,
+      registry: { ...f.deps.registry, ensure: (id: string) => count("ensure", f.deps.registry.ensure(id)), snapshot: (id: string, b: string) => count("snapshot", f.deps.registry.snapshot(id, b)) } as never,
+      capabilities: (o) => count("capabilities", f.deps.capabilities(o)),
+      reprobe: (o) => count("reprobe", f.deps.reprobe(o)),
+      probe: (p) => count("probe", f.deps.probe!(p)),
+    });
+    // The original is offline too: the bad field answers first.
+    rmSync(join(f.dir, "clip.mp4"));
+    for (const [over, field] of CASES) {
+      expect(await fail(service.request(OWNER, { ...REQ, ...over } as never))).toMatchObject({ code: "INVALID_REQUEST", details: { field } });
+    }
+    expect(reads).toEqual([]);
+    expect(await fail(service.request(OWNER, REQ))).toMatchObject({ code: "ORIGINALS_MISSING" });
+  });
+
+  test("the plan itself refuses the request's fields as INVALID_REQUEST {field}, and only those: a host-filled field stays JOB_PARAMS_INVALID (#254)", () => {
+    const gpu = mediaFeedGpu(ADAPTER)!;
+    const base = { fingerprint: "fp", sample: STRIDE, gpu, sourceCodec: "av1", decoders: ["dav1d"], display: { width: 160, height: 90 }, sourceFrames: 12, duration: "2/5" };
+    const thrown = (req: unknown): FinError => {
+      try {
+        mediaFramesPlan(req as never);
+      } catch (e) {
+        return toFinError(e);
+      }
+      throw new Error("planned");
+    };
+    for (const [over, field] of CASES) {
+      expect(thrown({ ...base, ...over }), JSON.stringify(over)).toMatchObject({ code: "INVALID_REQUEST", details: { field } });
+    }
+    const e = thrown({ ...base, gpu: { ...gpu, driverId: "x" } });
+    expect(e).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "gpu.driverId" } });
+    expect(thrown({ ...base, gpu: { ...gpu, backend: "" } })).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "gpu.backend" } });
   });
 });
 

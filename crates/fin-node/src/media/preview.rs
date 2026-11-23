@@ -9,8 +9,11 @@ use fin_media::jobs::{PreviewFramePlanRequest, plan_preview_frame};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
-use super::request_refusal;
+use super::request_fields::request_refusal;
 use crate::{encode, reject};
+
+/// The request fields `media.previewFrames` takes that its plan checks.
+const PREVIEW_FIELDS: &[&str] = &["maxSide", "at", "layers"];
 
 /// `PreviewFramePlanRequest` JSON → `PreviewFramePlan` JSON; rejects `INVALID_REQUEST` for a
 /// request or plan that does not parse and for a side, time or selection out of range
@@ -24,5 +27,8 @@ pub fn media_preview_frames_plan(request_json: String) -> Result<String> {
             format!("mediaPreviewFramesPlan: {e}"),
         ))
     })?;
-    encode(&plan_preview_frame(req).map_err(|e| reject(request_refusal("media.previewFrames", e)))?)
+    encode(
+        &plan_preview_frame(req)
+            .map_err(|e| reject(request_refusal("media.previewFrames", PREVIEW_FIELDS, e)))?,
+    )
 }

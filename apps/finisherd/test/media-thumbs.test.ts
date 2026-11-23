@@ -382,6 +382,15 @@ describe("the job and the RPC", () => {
     ] as const) {
       expect(await refusal(req)).toMatchObject({ code: "INVALID_REQUEST", details: { field } });
     }
+    // A time spelled otherwise than a canonical rational, before anything is read (an unknown asset too).
+    for (const at of [["+1"], ["abc"], ["0", "2/4"], ["1.5"], [1]]) {
+      for (const asset of [ids.a1, "a404"]) {
+        const e = await refusal({ asset, at });
+        expect(e, JSON.stringify(at)).toMatchObject({ code: "INVALID_REQUEST", details: { field: "at" } });
+        expect(e.message.startsWith("media.thumbs: at: "), e.message).toBe(true);
+        expect(e.fix).toBeTruthy();
+      }
+    }
     expect(await bad({ asset: ids.a2, at: ["0"] })).toBe("ASSET_TYPE_UNSUPPORTED");
     expect(await bad({ asset: "a404", at: ["0"] })).toBe("ASSET_NOT_FOUND");
     const p = planOf("fp-old", THUMBS_MODE);

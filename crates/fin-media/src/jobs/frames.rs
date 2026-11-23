@@ -218,6 +218,18 @@ fn check_request(
     range: Option<&FramesRange>,
     gpu: &FeedGpu,
 ) -> Result<(), CoreError> {
+    check_request_fields(sample, max_side, range)?;
+    check_gpu(gpu)
+}
+
+/// The checks of a `media.frames` request's own fields (`maxSide`, `sample`, `range`) serde
+/// cannot make: `JOB_PARAMS_INVALID {field}`, the field named by its JSON path (`sample.rate.fps`),
+/// which the params and the RPC's request share.
+pub fn check_request_fields(
+    sample: &FramesSample,
+    max_side: u16,
+    range: Option<&FramesRange>,
+) -> Result<(), CoreError> {
     if !(MIN_FEED_SIDE..=MAX_FEED_SIDE).contains(&max_side) {
         return Err(invalid(
             "maxSide",
@@ -228,23 +240,26 @@ fn check_request(
         FramesSample::Times { times } => {
             if times.is_empty() || times.len() > MAX_FEED_TIMES {
                 return Err(invalid(
-                    "sample.times",
+                    "sample.times.times",
                     format!("1 to {MAX_FEED_TIMES} times, not {}", times.len()),
                 ));
             }
             if times.iter().any(Rational::is_negative) {
-                return Err(invalid("sample.times", "a time is not before 0".into()));
+                return Err(invalid(
+                    "sample.times.times",
+                    "a time is not before 0".into(),
+                ));
             }
         }
         FramesSample::Stride { every_frames } => {
             if *every_frames == 0 {
-                return Err(invalid("sample.everyFrames", "at least 1".into()));
+                return Err(invalid("sample.stride.everyFrames", "at least 1".into()));
             }
         }
         FramesSample::Rate { fps } => {
             if !fps.is_positive() || *fps > Rational::from_int(MAX_FEED_FPS) {
                 return Err(invalid(
-                    "sample.fps",
+                    "sample.rate.fps",
                     format!("above 0 and at most {MAX_FEED_FPS}, not {fps}"),
                 ));
             }
@@ -258,6 +273,11 @@ fn check_request(
             return Err(invalid("range", "0 ≤ start < end".into()));
         }
     }
+    Ok(())
+}
+
+/// The GPU identity's checks (host-filled: never a client's field).
+fn check_gpu(gpu: &FeedGpu) -> Result<(), CoreError> {
     let hex = gpu.driver_id.len() == 16
         && gpu
             .driver_id
