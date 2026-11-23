@@ -1,0 +1,238 @@
+{
+  "br1": {
+    "project": {
+      "assets": {
+        "a1": {
+          "duration": "600",
+          "fingerprint": "fixture-fingerprint",
+          "id": "a1",
+          "kind": "media",
+          "location": {
+            "path": "media/clip.mov",
+            "root": {
+              "kind": "legacy"
+            }
+          },
+          "video": {
+            "height": 1080,
+            "rate": "30",
+            "width": 1920
+          }
+        }
+      },
+      "id": "01m6zschfwn7xas0wsbtjy08sz",
+      "name": "4C fixture",
+      "rate": "30",
+      "schemaVersion": 9,
+      "timelines": [
+        {
+          "id": "tl1",
+          "name": "Timeline 1",
+          "rate": "30",
+          "resolution": {
+            "height": 1920,
+            "width": 1080
+          },
+          "tracks": [
+            {
+              "id": "t1",
+              "items": [
+                {
+                  "asset": "a1",
+                  "duration": "1",
+                  "id": "c9",
+                  "kind": "clip",
+                  "sourceIn": "0",
+                  "start": "0"
+                },
+                {
+                  "asset": "a1",
+                  "duration": "1",
+                  "id": "c8",
+                  "kind": "clip",
+                  "sourceIn": "0",
+                  "start": "1"
+                },
+                {
+                  "asset": "a1",
+                  "duration": "4",
+                  "id": "c1",
+                  "kind": "clip",
+                  "sourceIn": "0",
+                  "start": "2"
+                },
+                {
+                  "asset": "a1",
+                  "duration": "6",
+                  "id": "c4",
+                  "kind": "clip",
+                  "sourceIn": "4",
+                  "start": "6"
+                },
+                {
+                  "asset": "a1",
+                  "duration": "8",
+                  "id": "c2",
+                  "kind": "clip",
+                  "sourceIn": "0",
+                  "start": "12"
+                },
+                {
+                  "asset": "a1",
+                  "duration": "10",
+                  "id": "c3",
+                  "kind": "clip",
+                  "sourceIn": "0",
+                  "start": "20"
+                },
+                {
+                  "asset": "a1",
+                  "duration": "2",
+                  "id": "c5",
+                  "kind": "clip",
+                  "sourceIn": "0",
+                  "start": "32"
+                },
+                {
+                  "asset": "a1",
+                  "duration": "3",
+                  "id": "c6",
+                  "kind": "clip",
+                  "sourceIn": "0",
+                  "start": "34"
+                }
+              ],
+              "kind": "video",
+              "name": "V1"
+            },
+            {
+              "id": "t2",
+              "items": [],
+              "kind": "audio",
+              "name": "A1"
+            }
+          ]
+        }
+      ]
+    },
+    "rev": 10
+  },
+  "main": {
+    "project": {
+      "assets": {
+        "a1": {
+          "duration": "600",
+          "fingerprint": "fixture-fingerprint",
+          "id": "a1",
+          "kind": "media",
+          "location": {
+            "path": "media/clip.mov",
+            "root": {
+              "kind": "legacy"
+            }
+          },
+          "video": {
+            "height": 1080,
+            "rate": "30",
+            "width": 1920
+          }
+        }
+      },
+      "id": "01m6zschfwn7xas0wsbtjy08sz",
+      "name": "4C fixture",
+      "rate": "30",
+      "schemaVersion": 9,
+      "timelines": [
+        {
+          "id": "tl1",
+          "name": "Timeline 1",
+          "rate": "30",
+          "resolution": {
+            "height": 1920,
+            "width": 1080
+          },
+          "tracks": [
+            {
+              "id": "t1",
+              "items": [
+                {
+                  "asset": "a1",
+                  "duration": "5",
+                  "id": "c7",
+                  "kind": "clip",
+                  "sourceIn": "0",
+                  "start": "0"
+                },
+                {
+                  "asset": "a1",
+                  "duration": "1",
+                  "id": "c8",
+                  "kind": "clip",
+                  "sourceIn": "0",
+                  "start": "5"
+                },
+                {
+                  "asset": "a1",
+                  "duration": "4",
+                  "id": "c1",
+                  "kind": "clip",
+                  "sourceIn": "0",
+                  "start": "6"
+                },
+                {
+                  "asset": "a1",
+                  "duration": "6",
+                  "id": "c4",
+                  "kind": "clip",
+                  "sourceIn": "4",
+                  "start": "10"
+                },
+                {
+                  "asset": "a1",
+                  "duration": "8",
+                  "id": "c2",
+                  "kind": "clip",
+                  "sourceIn": "0",
+                  "start": "16"
+                },
+                {
+                  "asset": "a1",
+                  "duration": "10",
+                  "id": "c3",
+                  "kind": "clip",
+                  "sourceIn": "0",
+                  "start": "24"
+                },
+                {
+                  "asset": "a1",
+                  "duration": "2",
+                  "id": "c5",
+                  "kind": "clip",
+                  "sourceIn": "0",
+                  "start": "36"
+                },
+                {
+                  "asset": "a1",
+                  "duration": "3",
+                  "id": "c6",
+                  "kind": "clip",
+                  "sourceIn": "0",
+                  "start": "38"
+                }
+              ],
+              "kind": "video",
+              "name": "V1"
+            },
+            {
+              "id": "t2",
+              "items": [],
+              "kind": "audio",
+              "name": "A1"
+            }
+          ]
+        }
+      ]
+    },
+    "rev": 14
+  }
+}
