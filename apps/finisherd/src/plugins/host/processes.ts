@@ -22,7 +22,6 @@
 //
 // Hook handlers (7F Task 10): `register` also registers the `plugin.hook` kind, which carries
 // this host's handlers (`hooks.ts`, bound to the engine at `bind`) for the hook engine.
-import { rmSync } from "node:fs";
 import { type FinError, isJobRights, type JobState, type JobView } from "@finisher/contracts";
 import { type Journal, pluginHostFeatures } from "@finisher/fin-node";
 import { Effect, Fiber } from "effect";
@@ -43,7 +42,7 @@ import { type Authority, type AuthorityGenerations, authorityOfWarmKey, classSlu
 import { endsWithCredential, holderLive, holderOfClass, type HolderView, holderView, type LiveCredentials, migratePluginData, sweepHolderData, sweepReport } from "./plugin-data.ts";
 import { pluginDataFor } from "./family.ts";
 import { type CallDeps, makeHostCalls, PAGE_BYTES } from "./calls.ts";
-import { bareKey, keyTmpDir, pluginWarmKey, principalClass, sessionRoots, sessionRootsStrict } from "./keys.ts";
+import { bareKey, keyTmpDir, pluginWarmKey, principalClass, removeKeyTmp, sessionRoots, sessionRootsStrict } from "./keys.ts";
 import { type EgressTestHooks, makeEgress } from "./egress.ts";
 import { makePluginLog, scrubLogText, type ServerLog } from "./log.ts";
 import { type CommandRunEventLike, type CommandRunExtra, commandRunOf, journalPluginCommand } from "./command-journal.ts";
@@ -234,7 +233,10 @@ export function makePluginHost(d: PluginHostDeps) {
       for (const key of [...keys]) {
         if (!ofKey(key) || still.has(key)) continue;
         keys.delete(key);
-        rmSync(keyTmpDir(d.serverData, key), { recursive: true, force: true });
+        // One attempt, in the same step as the liveness check above (no sleep a re-enable could
+        // come through): Windows may still hold it (a closing handle), and then it is a leftover
+        // that `keyTmpReady` removes before the key runs again (#497).
+        if (!removeKeyTmp(keyTmpDir(d.serverData, key))) serverLog("warning", "a retired plugin key's temporary directory is still in use; it is removed before the key runs again");
       }
     });
 
@@ -288,9 +290,7 @@ export function makePluginHost(d: PluginHostDeps) {
           for (const key of [...keys]) {
             if (!older(key, target) || still.has(key)) continue;
             keys.delete(key);
-            try {
-              rmSync(keyTmpDir(d.serverData, key), { recursive: true, force: true });
-            } catch {}
+            removeKeyTmp(keyTmpDir(d.serverData, key));
           }
           return true;
         });

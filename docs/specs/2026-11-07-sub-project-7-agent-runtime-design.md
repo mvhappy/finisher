@@ -1077,7 +1077,7 @@ Arch §9.13 and §22: CLI changes and agents' edits. A **task** (`evals/tasks/<i
 | 6 | `INTERNAL` (an adapter bug, as elsewhere) |
 | **8 (new: pending)** | `APPROVAL_PENDING {approval}` (from the `ask` stage and from `fin approval wait` on timeout): wait, then repeat; never a denial (§7.3) |
 
-*Amended (owner decision 2026-11-19, arch D51):* the codes above and their typed details move into one generated catalogue in contracts, the single source for `fin`, the console and clients; not built (today `crates/fin/src/output_codes.rs` and `output_codes_media.rs` (read by `output.rs`) and `console/exit-codes.ts` hold the lists, kept equal by a parity test).
+*Amended (owner decision 2026-11-19, arch D51):* the codes above and their typed details move into one generated catalogue in contracts, the single source for `fin`, the console and clients; not built (today `crates/fin/src/output_codes.rs` and `output_codes_media.rs` (read by `output.rs`) and `console/exit-codes.ts` hold the lists, kept equal by a parity test). **Design (2026-11-23, #323):** the catalogue's source is `fin-errors`' per-feature rows (arch §19; this section's codes are `crates/fin-errors/src/codes/agent.rs`), each code with its class and its details type, exported into `@finisher/contracts` (`errors.json`, `src/generated/errors.ts`); `fin` and the console switch to it in errors plan Task 2.
 
 `SANDBOX_DISABLED {profile, os, reason, fix}` is a persistent status warning, never an error: the process runs (§8.9). Every 7-class `fix` names who can act (a person, with the console command or the approval id). Provider failures leave the session `interrupted` and resumable (arch §19).
 
