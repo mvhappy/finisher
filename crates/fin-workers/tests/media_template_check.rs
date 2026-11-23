@@ -14,7 +14,7 @@ mod support;
 use fin_jobs::HostMsg;
 use fin_media::jobs::{TEMPLATE_CHECK_INPUT, TEMPLATE_STACK, TemplateCheckResult};
 use serde_json::{Value, json};
-use support::{End, Job, Proc, no_calls, spawn_with};
+use support::{Job, Proc, no_calls, spawn_with};
 
 /// A 100 × 100 square at `(cx, cy)`; `extra` is spliced into its fill colour's property.
 fn square(cx: u32, cy: u32, extra: &str) -> Value {
@@ -240,6 +240,7 @@ fn many_bound_slots_stay_fast() {
 #[test]
 fn a_3d_orientation_slot_crashes_the_check() {
     use std::os::unix::process::ExitStatusExt;
+    use support::End;
     let mut t = template("ok", false);
     t["ddd"] = json!(1);
     t["layers"][1]["ddd"] = json!(1);
@@ -256,6 +257,7 @@ fn a_3d_orientation_slot_crashes_the_check() {
                 (&json!("slots"), &json!("orient")),
                 "{e:?}"
             );
+            assert!(p.wait().success(), "and the worker exits cleanly");
         }
         end => panic!("a crash, got {end:?}"),
     }

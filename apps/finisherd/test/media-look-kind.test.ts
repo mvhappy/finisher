@@ -25,7 +25,7 @@ const engines: Engine[] = [];
 
 beforeAll(() => {
   if (process.platform === "linux") process.env.FIN_GPU ??= "software";
-  // Resolved (#266): on macOS `tmpdir()` is `/tmp` here (vitest.config.ts), a link the job commit refuses.
+  // Resolved (#266): on macOS the run's temp dir is a symbolic link (vitest.config.ts), which the job commit refuses.
   work = realpathSync(mkdtempSync(join(tmpdir(), "fin-media-kind-")));
   media = join(work, "clip.mp4");
   makeAv1Fixture(media);
@@ -515,6 +515,13 @@ describe("the worker's environment", () => {
   });
 });
 
+/** The replay's adapter: the run's `FIN_GPU`, else the software one (WARP, lavapipe), except on a
+ * Mac, which has none: there the OS adapter (#266). */
+const replayGpu = (): { FIN_GPU?: string } => {
+  const gpu = process.env.FIN_GPU ?? (process.platform === "darwin" ? undefined : "software");
+  return gpu === undefined ? {} : { FIN_GPU: gpu };
+};
+
 describe("replay", () => {
   test("a job directory prepare filled runs without a host, with the same plans", async () => {
     const s = await setup();
@@ -524,7 +531,7 @@ describe("replay", () => {
     const done = JSON.parse(await s.p.engine.prepareMediaJob("main", "tl1", ["0", "3/5"], join(jobDir, "in"), { fontCache: join(s.serverData, "fonts"), paramsJson: JSON.stringify(params) })) as {
       planSamples: { at: string; blake3: string }[];
     };
-    const run = spawnSync(workersBinaryPath(), ["media", "--replay", jobDir, "--originals-anywhere"], { env: { ...passEnv(["VK_ICD_FILENAMES", "VK_DRIVER_FILES", "VK_ADD_DRIVER_FILES"], process.env), ...(process.env.FIN_GPU === undefined ? {} : { FIN_GPU: process.env.FIN_GPU }) }, encoding: "utf8" });
+    const run = spawnSync(workersBinaryPath(), ["media", "--replay", jobDir, "--originals-anywhere"], { env: { ...passEnv(["VK_ICD_FILENAMES", "VK_DRIVER_FILES", "VK_ADD_DRIVER_FILES"], process.env), ...replayGpu() }, encoding: "utf8" });
     const answer = JSON.parse(run.stdout) as { result?: LookResult; error?: { code: string } };
     if (answer.error?.code === "GPU_UNAVAILABLE" && !GPU_REQUIRED) return;
     expect(answer.error).toBeUndefined();
