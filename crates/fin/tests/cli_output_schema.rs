@@ -764,7 +764,10 @@ fn every_typed_output_is_exercised() {
     let both: Vec<&&str> = run.intersection(&unrun).collect();
     assert!(both.is_empty(), "run, yet listed in UNRUN: {both:?}");
     let stale: Vec<&&str> = unrun.difference(&typed).collect();
-    assert!(stale.is_empty(), "listed in UNRUN but not a typed output: {stale:?}");
+    assert!(
+        stale.is_empty(),
+        "listed in UNRUN but not a typed output: {stale:?}"
+    );
     let listed: BTreeSet<&str> = run.union(&unrun).copied().collect();
     let missing: Vec<&&str> = typed.difference(&listed).collect();
     assert!(
