@@ -6,7 +6,7 @@
 // placed copy's, and the asset's path is `placed.path`. Any other file (the project folder
 // outside `workspace/`, a library root) is linked where it lies: no `placed`, nothing copied.
 import { Schema } from "effect";
-import { ProbeSchema } from "./generated/schemas.ts";
+import { AssetLocationSchema, ProbeSchema } from "./generated/schemas.ts";
 
 /** The project folder's agent workspace, and the folder placed copies go to. */
 export const WORKSPACE_DIR = "workspace";
@@ -20,10 +20,18 @@ export const PlacedSchema = Schema.Struct({
 });
 export type Placed = typeof PlacedSchema.Type;
 
-/** `asset.probe`'s answer: fin-probe's `Probe`, plus `placed` for a workspace file it placed. */
+/**
+ * `asset.probe`'s answer: fin-probe's `Probe`, plus `placed` for a workspace file it placed;
+ * arch D40 (schema 9): `location`, the root the server chose for the file and its path below
+ * it (what `asset.add` records), and `path`, the file's canonical absolute path, echoed for
+ * display only (no record holds it). A server without its roots (no control store) answers
+ * neither, and `fin` refuses such an answer.
+ */
 export const AssetProbeAnswerSchema = Schema.Struct({
   ...ProbeSchema.fields,
   placed: Schema.optional(PlacedSchema),
+  path: Schema.optional(Schema.String),
+  location: Schema.optional(AssetLocationSchema),
 });
 export type AssetProbeAnswer = typeof AssetProbeAnswerSchema.Type;
 
