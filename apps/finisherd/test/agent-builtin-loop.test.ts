@@ -11,7 +11,8 @@ import { afterEach, describe, expect, test } from "vitest";
 import type { CallGate, ProviderSession, SessionSpec } from "../src/agent/adapter.ts";
 import { BuiltinAdapter, type BuiltinDeps, LOOP_LIMITS, uniqueIds } from "../src/agent/builtin/loop.ts";
 import { fixedGateway } from "../src/secrets/gateway.ts";
-import { boundOutput, historyFromNodes } from "../src/agent/builtin/loop-history.ts";
+import { boundOutput, historyFromNodes, INTERRUPTED_RESULT } from "../src/agent/builtin/loop-history.ts";
+import { SYNTHETIC_RESULT } from "../src/agent/store-rows.ts";
 import { HOOK_CONTEXT_NOTE } from "../src/agent/hook-context.ts";
 import { type ModelClient, type ModelResult, type ModelStreamEvent, openrouterClient } from "../src/agent/builtin/compat.ts";
 import { FinIndex } from "../src/agent/builtin/fin-tool.ts";
@@ -384,6 +385,24 @@ describe("built-in loop", () => {
       },
       { role: "tool", toolCallId: "c1", content: '{"exit":0}' },
       { role: "tool", toolCallId: "c2", content: '{"ok":false,"code":"SESSION_INTERRUPTED","synthetic":true}' },
+    ]);
+  });
+
+  test("history_rebuilds_a_recovered_result_as_the_live_one (#373): recovery's payload reads as INTERRUPTED_RESULT", () => {
+    let seq = 0;
+    const n = (kind: Node["kind"], payload: unknown, providerId?: string): Node => ({ id: `n${++seq}`, runId: "R", sessionId: "S", seq, kind, payload, createdAt: 0, ...(providerId === undefined ? {} : { providerId }) });
+    const h = historyFromNodes([
+      n("userMessage", { text: "go", trigger: "prompt" }),
+      n("usage", { input: 1 }),
+      n("toolCall", { tool: "fin", input: { argv: ["view"] } }, "c1"),
+      n("toolCall", { tool: "fin", input: { argv: ["item", "trim"] } }, "c2"),
+      // What recovery writes (`AgentStore` closing the run's open calls), with and without a reason.
+      n("toolResult", JSON.parse(JSON.stringify(SYNTHETIC_RESULT("restart"))), "c1"),
+      n("toolResult", JSON.parse(JSON.stringify(SYNTHETIC_RESULT(null))), "c2"),
+    ], LOOP_LIMITS);
+    expect(h.filter((m) => m.role === "tool")).toEqual([
+      { role: "tool", toolCallId: "c1", content: INTERRUPTED_RESULT },
+      { role: "tool", toolCallId: "c2", content: INTERRUPTED_RESULT },
     ]);
   });
 

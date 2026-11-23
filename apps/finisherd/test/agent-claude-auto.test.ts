@@ -70,6 +70,9 @@ const turn = (...steps: Record<string, unknown>[]) => ({
   steps: [...steps.map((s, i) => ({ ...(i === 0 ? { expect: "user" } : {}), ...s })), { cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }],
 });
 
+/** `n` turns that make no call. */
+const turns = (n: number) => ({ init: { apiKeySource: "/login managed key" }, steps: Array.from({ length: n }, () => ({ expect: "user", cumulativeUsage: { inputTokens: 1, outputTokens: 1 } })) });
+
 interface Running {
   readonly local: NdjsonClient;
   readonly owner: NdjsonClient;
@@ -195,6 +198,23 @@ describe("what the CLI escalates meets 7B, the guard and a person", () => {
     expect((await settle(s.id)).status).toBe("idle");
     expect(approvalNodes(s.id)).toEqual([expect.objectContaining({ tool: "WebFetch", decision: "deny", by: "policy", reason: "rule" })]);
     expect(store().approvals(s.id)).toEqual([]);
+  }, 60_000);
+
+  withFake("rules_advisory_notice_once_wired (#295): a served auto-mode session with a tool:* deny rule is told once", async () => {
+    const r = await claudeServer(turns(2), { rules: [{ effect: "deny", command: "tool:WebFetch" }, { effect: "allow", command: "tool:Read" }] });
+    const s = await start(r);
+    expect((await settle(s.id)).status).toBe("idle");
+    ok(await r.local.call("agent.session.prompt", { sessionId: s.id, text: "again" }));
+    await until(() => (nodes(s.id).filter((n) => n.kind === "usage").length === 2 ? true : undefined));
+    expect((await settle(s.id)).status).toBe("idle");
+    expect(noticesOf(s.id, "rulesAdvisory")).toEqual([{ harness: "claudeCode", count: 1, message: "in auto mode, tool rules apply only to calls Claude Code escalates" }]);
+  }, 60_000);
+
+  withFake("rules_advisory_not_in_manual_mode (#295): the same rule with auto mode off gives no notice", async () => {
+    const r = await claudeServer(turns(1), { rules: [{ effect: "deny", command: "tool:WebFetch" }], autoMode: false });
+    const s = await start(r);
+    expect((await settle(s.id)).status).toBe("idle");
+    expect(noticesOf(s.id, "rulesAdvisory")).toEqual([]);
   }, 60_000);
 
   withFake("escalation_cli_home_denied: the guard decides what reaches Finisher (a file: URL)", async () => {
