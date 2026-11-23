@@ -12,6 +12,8 @@
 //   entry also holds the root the file is under (`media/roots.ts`, arch-schema9 Task 7): a new
 //   linked folder stays pending in it, and the commit that consumes the entry registers it
 //   (`linked-folders.ts`); an entry that expires or is never consumed drops its pending id.
+//   The file and each root that may hold it are read as they are spelled now (`liveSources`);
+//   a file whose real path has no UTF-8 spelling gets no root (its string names a sibling).
 // - **A row is written** when a client's `tx.commit` (the handler after the commit) holds an
 //   `asset.add`, or an `asset.update` (7G Task 9), whose canonical path and fingerprint match a
 //   ledger entry of the committing principal for that project. Such an op without a match drops
@@ -28,11 +30,11 @@ import type { DatabaseSync, StatementSync } from "node:sqlite";
 import type { Principal } from "@finisher/contracts";
 import type { CommittedTx } from "@finisher/core-types";
 import { Effect } from "effect";
-import { canonicalPath } from "../chain/resolve.ts";
+import { canonicalPath, canonicalPathUtf8, realPathUtf8 } from "../chain/resolve.ts";
 // The `media` chain registers there (its migration 0002 is the linked folders).
 import "./linked-folders.ts";
 import type { LinkedFolders, PendingFolder } from "./linked-folders.ts";
-import { chooseRoot, type RootChoice, type RootSources } from "./roots.ts";
+import { chooseRoot, liveSources, type RootChoice, type RootSources } from "./roots.ts";
 
 /** How long a probe can be consumed by a commit: 10 minutes. */
 export const PROBE_LEDGER_TTL_MS = 10 * 60_000;
@@ -259,8 +261,11 @@ export class VettedOriginals {
     const known = this.#roots?.(projectId);
     if (known === undefined || this.#folders === undefined) return undefined;
     try {
-      const [file, project] = await Promise.all([canonicalPath(path), canonicalPath(known.project)]);
-      return chooseRoot(file, { project, libraries: known.libraries, folders: this.#folders.list(), pending: this.ledger.pending() });
+      // Read now, and refused without a UTF-8 spelling (its string names a sibling); each root
+      // that may hold the file read now too (a registry keeps the spelling it was added with).
+      const [file, project] = await Promise.all([canonicalPathUtf8(path), canonicalPathUtf8(known.project)]);
+      const sources = await liveSources(file, { project, libraries: known.libraries, folders: this.#folders.list(), pending: this.ledger.pending() }, realPathUtf8);
+      return chooseRoot(file, sources);
     } catch (e) {
       this.#log(`media: no root was chosen for a probed file: ${e instanceof Error ? e.message : String(e)}`);
       return undefined;

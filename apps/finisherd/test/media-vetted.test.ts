@@ -2,7 +2,7 @@
 // this server probed for that project and saw committed by the same principal with the probe's
 // canonical path and fingerprint; kept in `control.db`, never in the project. Over a real project
 // engine and fin-node's real probe; the agent runtime's unconfined stamp over the fake provider.
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import type { FinError, Principal, Probe } from "@finisher/contracts";
@@ -112,6 +112,58 @@ describe("the pending linked folder (arch-schema9 Task 7.2)", () => {
     // Without the server's roots (`roots` unset) a probe chooses nothing.
     const plain = new VettedOriginals(control.db, { clock: () => now, folders });
     expect(await Effect.runPromise(plain.noteProbe(CONSOLE, engine.projectId, take, p.fingerprint))).toBeUndefined();
+  });
+});
+
+// Second review of batch 2, blocker 2: the probed file's real path is read at probe time, and so
+// is each root's (a registry keeps the spelling a root had when it was added). A rename the
+// volume sees as the same folder (case on a case-insensitive volume: here a rename and a link
+// at the old spelling, which realpath answers alike) keeps the root's files under its id.
+describe("roots read as they are spelled now", () => {
+  const FOLDER = "01jf0000000000000000000009";
+  const LIB = "01jd0000000000000000000009";
+  const FP = "fp2:" + "0".repeat(64);
+  const recase = (from: string, to: string): void => {
+    renameSync(from, to);
+    symlinkSync(to, from);
+  };
+
+  test.skipIf(process.platform === "win32")("a_root_whose_spelling_went_stale_still_holds_its_files", async () => {
+    const folders = new LinkedFolders(control.db, () => now);
+    const shoot = join(work, "media", "Shoot");
+    const lib = join(work, "media", "Lib");
+    const other = join(work, "media", "Other");
+    for (const d of [shoot, lib, join(work, "elsewhere")]) mkdirSync(d, { recursive: true });
+    symlinkSync(join(work, "elsewhere"), other);
+    folders.register({ id: FOLDER, root: shoot }, CONSOLE);
+    // A folder at a spelling that now resolves elsewhere, and one that is gone.
+    folders.register({ id: "01jf000000000000000000000a", root: other }, CONSOLE);
+    folders.register({ id: "01jf000000000000000000000b", root: join(work, "media", "Gone") }, CONSOLE);
+    vetted = new VettedOriginals(control.db, { clock: () => now, folders, roots: () => ({ project: dir, libraries: [{ id: LIB, root: lib }] }) });
+    recase(shoot, join(work, "media", "shoot"));
+    recase(lib, join(work, "media", "lib"));
+    const take = png(join(work, "media", "shoot", "day1", "take.png"));
+    expect(await Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, take, FP))).toEqual({ kind: "folder", id: FOLDER, path: "day1/take.png" });
+    const clip = png(join(work, "media", "lib", "clip.png"));
+    expect(await Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, clip, FP))).toEqual({ kind: "library", id: LIB, path: "clip.png" });
+    const away = png(join(work, "media", "other", "x.png"));
+    expect(await Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, away, FP))).toMatchObject({ kind: "folder", path: "x.png", pending: { root: join(work, "media", "other") } });
+  });
+
+  // Blocker 1's rule where the choice's inputs are read: a file whose real path has no UTF-8
+  // spelling chooses no root (its string names a sibling).
+  test.skipIf(process.platform !== "linux")("a_file_whose_real_path_has_no_utf8_spelling_chooses_no_root", async () => {
+    const folders = new LinkedFolders(control.db, () => now);
+    const logged: string[] = [];
+    vetted = new VettedOriginals(control.db, { clock: () => now, folders, log: (m) => logged.push(m), roots: () => ({ project: dir, libraries: [] }) });
+    const raw = Buffer.concat([Buffer.from(join(work, "a")), Buffer.from([0xff])]);
+    mkdirSync(raw);
+    writeFileSync(Buffer.concat([raw, Buffer.from("/take.png")]), PNG);
+    png(join(work, "a\uFFFD", "take.png"));
+    symlinkSync(raw, join(work, "link"));
+    expect(await Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, join(work, "link", "take.png"), FP))).toBeUndefined();
+    expect(vetted.ledger.pending()).toEqual([]);
+    expect(logged.join("\n")).toMatch(/no UTF-8 spelling/);
   });
 });
 
