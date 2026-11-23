@@ -22,12 +22,13 @@ mod support;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use fin_core::events::payloads::AdapterPick;
 use fin_jobhost::spawner::{PathGrant, Profile, Program, Qos, Role, SpawnRequest};
 use fin_jobs::sandbox::{ENV, NONE, SelfSandbox};
 use fin_jobs::{EXIT_SELF_SANDBOX, FileMode, HostMsg};
 use fin_media::jobs::{
-    ManifestProxy, ProxyCodec, ProxyParams, ProxySourceAudio, ProxyTier, RenderManifest,
-    ThumbsMode, ThumbsParams, proxy_key, thumbs_key,
+    LookResult, ManifestProxy, ProxyCodec, ProxyParams, ProxySourceAudio, ProxyTier,
+    RenderManifest, ThumbsMode, ThumbsParams, proxy_key, thumbs_key,
 };
 use fin_sandbox::WorkerInput;
 use fin_sandbox::linux::landlock::{Support, query};
@@ -1003,4 +1004,141 @@ fn worker_writes_only_out() {
             assert_eq!(v["testEscape"], Value::Null, "the control makes it");
         }
     }
+}
+
+/// Mesa's lavapipe ICD, where Ubuntu's `mesa-vulkan-drivers` puts it (granted by `gpu.txt`'s
+/// `/usr/share/vulkan` row).
+const LVP_ICD: &str = "/usr/share/vulkan/icd.d/lvp_icd.json";
+/// Where that ICD's `library_path` (a bare name) resolves on a multiarch system.
+const LIB_DIR: &str = "/usr/lib/x86_64-linux-gnu";
+
+/// A driver manifest (`VK_DRIVER_FILES` entry) naming `library`.
+fn icd(dir: &Path, name: &str, library: &Path) -> PathBuf {
+    let path = dir.join(name);
+    let text = json!({
+        "file_format_version": "1.0.1",
+        "ICD": { "library_path": library, "api_version": "1.3.0" },
+    });
+    std::fs::write(&path, text.to_string()).unwrap();
+    path
+}
+
+/// #424: the Linux `worker` profile grants no NVIDIA (`/dev/nvidia*`) or PCI
+/// (`/sys/devices/pci*`) rows, so a confined media worker cannot use a driver whose files the
+/// profile does not grant. Under the default adapter choice (`Auto`, no `FIN_GPU`), the loader
+/// is offered drivers the worker may not open ahead of lavapipe: one whose library is absent,
+/// and copies of a hardware driver (RADV) and of lavapipe in a directory outside the profile,
+/// each named by a manifest the worker is granted (as NVIDIA's own manifest and library sit in
+/// granted rows while its device nodes do not). The look succeeds on lavapipe, the software
+/// adapter, with nothing skipped. The control is the same look unconfined: the loader opens
+/// the copied lavapipe there (two adapters), so the one adapter the confined worker saw is the
+/// profile's doing, and the output bytes match.
+#[test]
+fn a_confined_look_with_no_usable_driver_falls_back_to_software() {
+    let test = "a_confined_look_with_no_usable_driver_falls_back_to_software";
+    if !landlock(test) || !gpu_or_skip(test) {
+        return;
+    }
+    let lvp_lib = Path::new(LIB_DIR).join("libvulkan_lvp.so");
+    if !Path::new(LVP_ICD).exists() || !lvp_lib.exists() {
+        assert_ne!(
+            std::env::var("FIN_REQUIRE_GPU").as_deref(),
+            Ok("1"),
+            "{test}: FIN_REQUIRE_GPU=1 but lavapipe is not at {LVP_ICD}"
+        );
+        eprintln!("{test}: skipped, lavapipe is not at {LVP_ICD}");
+        return;
+    }
+    // Outside every grant (the system temp, not the worker's private one).
+    let denied = tempfile::tempdir().unwrap();
+    let denied = std::fs::canonicalize(denied.path()).unwrap();
+    let lvp_copy = denied.join("libvulkan_lvp_copy.so");
+    std::fs::copy(&lvp_lib, &lvp_copy).unwrap();
+    let mut drivers = vec![(
+        "absent_icd.json",
+        denied.join("missing/libvulkan_absent.so"),
+    )];
+    let radv = Path::new(LIB_DIR).join("libvulkan_radeon.so");
+    if radv.exists() {
+        let copy = denied.join("libvulkan_radeon_copy.so");
+        std::fs::copy(&radv, &copy).unwrap();
+        drivers.push(("radeon_icd.json", copy));
+    }
+    drivers.push(("lvp_copy_icd.json", lvp_copy.clone()));
+
+    let fx = Fixture::new();
+    let look = serde_json::to_value(fx.params(&[r("0"), r("1")])).unwrap();
+    let files = ["in/snapshot.json", "in/manifest.json", "out/"];
+    let mut outs = vec![];
+    for confined in [true, false] {
+        let s = served(&fx, None);
+        // The manifests are granted file by file (they would sit under `/usr/share/vulkan`),
+        // outside server data; the copied libraries are not.
+        let icd_dir = tempfile::tempdir().unwrap();
+        let icds = std::fs::canonicalize(icd_dir.path()).unwrap();
+        let mut manifests: Vec<PathBuf> = drivers
+            .iter()
+            .map(|(name, lib)| icd(&icds, name, lib))
+            .collect();
+        let mut reads = sources(&fx);
+        reads.extend(manifests.iter().cloned());
+        let input = media_input(&s.srv, &s.job, &reads);
+        manifests.push(PathBuf::from(LVP_ICD));
+        let list = std::env::join_paths(&manifests).unwrap();
+        // Built from scratch: no `FIN_GPU` or `FIN_GPU_ADAPTER` from this environment.
+        let mut env = vec![
+            ("FIN_GPU", "auto".to_string()),
+            ("VK_DRIVER_FILES", list.to_str().unwrap().to_owned()),
+        ];
+        env.extend(confined.then(|| request(&input)));
+        let mut p = spawn_with(&["media"], &env);
+        let want = confined.then_some("worker");
+        assert_eq!(
+            p.hello().self_sandbox.as_deref(),
+            want,
+            "the worker's hello"
+        );
+        p.send(&HostMsg::Start(s.job.start(
+            "media.look",
+            look.clone(),
+            &files,
+        )));
+        let run = p.drive(no_calls);
+        let how = if confined { "confined" } else { "unconfined" };
+        assert!(matches!(run.end, End::Result(_)), "{how}: {:?}", run.end);
+        let res: LookResult = serde_json::from_value(run.result().clone()).unwrap();
+        let a = &res.adapter;
+        eprintln!(
+            "look adapter ({how}): backend={} type={} name={} vendor=0x{:x} software={} adaptersSeen={} pick={:?} pinned={}",
+            a.backend,
+            a.device_type,
+            a.name,
+            a.vendor,
+            a.software,
+            a.adapters_seen,
+            a.pick,
+            a.pinned
+        );
+        assert!(res.skipped.is_empty(), "{how}: {:?}", res.skipped);
+        assert_eq!(res.frames.len(), 2, "{how}");
+        assert!(a.software, "{how}: a software adapter: {a:?}");
+        assert_eq!(a.device_type, "Cpu", "{how}: {a:?}");
+        assert_eq!(a.backend, "vulkan", "{how}: {a:?}");
+        assert!(!a.pinned, "{how}: {a:?}");
+        let (seen, pick) = if confined {
+            // Lavapipe alone: the copied drivers did not load.
+            (1, AdapterPick::OnlyOne)
+        } else {
+            // The copied lavapipe loads too (the denial above is the profile's).
+            (2, AdapterPick::TieBreak)
+        };
+        assert_eq!((a.adapters_seen, a.pick), (seen, pick), "{how}: {a:?}");
+        let out = tree_bytes(&s.job.out());
+        assert!(!out.is_empty(), "{how}: no output");
+        outs.push(out);
+    }
+    assert!(
+        outs[0] == outs[1],
+        "the confined look's bytes differ from the control's"
+    );
 }
