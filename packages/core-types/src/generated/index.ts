@@ -9395,6 +9395,26 @@ export interface HttpRequest {
   url: string;
 }
 /**
+ * Why this host would refuse a package: exactly `PLUGIN_HOST_API`'s details.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Incompatible".
+ */
+export interface Incompatible {
+  /**
+   * This host's API version.
+   */
+  host: string;
+  /**
+   * The required feature ids this host lacks, sorted; omitted when none.
+   */
+  missing?: string[];
+  /**
+   * The package's `hostApi` range.
+   */
+  range: string;
+}
+/**
  * What a person approves: made by [`super::make_plan`], kept in `staging/<planId>/plan.json`
  * beside the staged tree, committed by [`crate::store::Store::commit`].
  *
@@ -10427,6 +10447,11 @@ export interface ListenTrack {
  */
 export interface Listing {
   id: string;
+  /**
+   * Why this host would refuse `latest` (`PLUGIN_HOST_API`'s details); absent when it
+   * would not. Nothing is hidden for it (#428).
+   */
+  incompatible?: Incompatible;
   kind: PluginKind;
   latest: string;
   license: string;
@@ -11636,6 +11661,10 @@ export interface VersionInfo {
   manifestSha256: string;
   permissionsDigest: string;
   platforms: Platform[];
+  /**
+   * The signed `requires` (sorted), absent for a legacy package (#428).
+   */
+  requires?: FeatureId[];
   sha256: string;
   /**
    * The target name, its signed length and SHA-256.
@@ -13199,6 +13228,13 @@ export interface TargetCustom {
    */
   permissionsDigest: string;
   platforms?: Platform[];
+  /**
+   * The manifest's `requires` (host-API feature ids, arch D39), sorted and once each;
+   * absent for a legacy manifest, present even when empty (#428). Search says from it what
+   * this host lacks; the plan checks it against the manifest. Present means a list: a signed
+   * `null` does not parse.
+   */
+  requires?: FeatureId[];
   version: string;
   yanked?: boolean;
 }

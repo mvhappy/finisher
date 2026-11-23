@@ -333,6 +333,17 @@ fn publish_fills_custom_metadata_from_manifest() {
         .len();
     assert_eq!(custom.bytes_unpacked, bytes.len() as u64 + style);
     assert!(!custom.yanked);
+    // #428: the manifest's `requires`, sorted, is signed too.
+    let requires: Vec<String> = custom
+        .requires
+        .expect("the scaffold declares requires")
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let mut want: Vec<String> = serde_json::from_value(m["requires"].clone()).unwrap();
+    want.sort();
+    assert_eq!(requires, want);
+    assert!(!requires.is_empty());
 }
 
 #[test]

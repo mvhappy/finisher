@@ -9655,6 +9655,32 @@
       ],
       "type": "object"
     },
+    "Incompatible": {
+      "additionalProperties": false,
+      "description": "Why this host would refuse a package: exactly `PLUGIN_HOST_API`'s details.",
+      "properties": {
+        "host": {
+          "description": "This host's API version.",
+          "type": "string"
+        },
+        "missing": {
+          "description": "The required feature ids this host lacks, sorted; omitted when none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "range": {
+          "description": "The package's `hostApi` range.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "range",
+        "host"
+      ],
+      "type": "object"
+    },
     "InsertMode": {
       "description": "How an insert makes room (plan 4C Decision 18): `ripple` moves every later item on the\ntrack by the item's duration; `overwrite` takes the range over, removing the items inside it\nand trimming the ones overlapping its ends (an item strictly containing it is\n`OVERWRITE_SPLITS_ITEM`: split it first, `compose::overwrite`), and moves nothing else.",
       "enum": [
@@ -13370,6 +13396,14 @@
       "properties": {
         "id": {
           "type": "string"
+        },
+        "incompatible": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Incompatible"
+            }
+          ],
+          "description": "Why this host would refuse `latest` (`PLUGIN_HOST_API`'s details); absent when it\nwould not. Nothing is hidden for it (#428)."
         },
         "kind": {
           "$ref": "#/$defs/PluginKind"
@@ -24264,6 +24298,13 @@
           },
           "type": "array"
         },
+        "requires": {
+          "description": "The manifest's `requires` (host-API feature ids, arch D39), sorted and once each;\nabsent for a legacy manifest, present even when empty (#428). Search says from it what\nthis host lacks; the plan checks it against the manifest. Present means a list: a signed\n`null` does not parse.",
+          "items": {
+            "$ref": "#/$defs/FeatureId"
+          },
+          "type": "array"
+        },
         "version": {
           "type": "string"
         },
@@ -26736,6 +26777,13 @@
         "platforms": {
           "items": {
             "$ref": "#/$defs/Platform"
+          },
+          "type": "array"
+        },
+        "requires": {
+          "description": "The signed `requires` (sorted), absent for a legacy package (#428).",
+          "items": {
+            "$ref": "#/$defs/FeatureId"
           },
           "type": "array"
         },

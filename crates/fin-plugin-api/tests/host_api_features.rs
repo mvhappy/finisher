@@ -494,6 +494,49 @@ fn a_range_outside_the_host_is_host_api_with_and_without_missing() {
 }
 
 #[test]
+fn incompatible_is_the_validators_host_api_error() {
+    // #428: registry search marks a listing with what `incompatible` says, the function the
+    // validator's `PLUGIN_HOST_API` is made from: the same details and message.
+    let host = fin_plugin_api::host_api();
+    let features = host_features();
+    let cases: [(&str, Option<&[&str]>); 5] = [
+        ("^1.0", Some(&["kind:commands"])),
+        ("^2.0", Some(&["kind:commands"])),
+        ("^1.0", Some(&["kind:commands", "call:media.frames"])),
+        ("^2.0", Some(&["kind:commands", "call:media.frames"])),
+        ("^2.0", None),
+    ];
+    for (range, requires) in cases {
+        let mut v = set(commands(), "/hostApi", json!(range));
+        if let Some(list) = requires {
+            v = requiring(v, list);
+        }
+        let want = check_with(&v, &files(), &ctx(SourceClass::Registry))
+            .err()
+            .and_then(|errs| errs.into_iter().find(|e| e.code == "PLUGIN_HOST_API"));
+        let req: Option<Vec<FeatureId>> = requires.map(|l| l.iter().map(|s| id(s)).collect());
+        let got = fin_plugin_api::incompatible(
+            &semver::VersionReq::parse(range).unwrap(),
+            req.as_deref(),
+            &host,
+            &features,
+        );
+        match (want, got) {
+            (None, None) => {}
+            (Some(e), Some(i)) => {
+                assert_eq!(
+                    serde_json::to_value(&i).unwrap(),
+                    Value::Object(e.details.clone()),
+                    "{range} {requires:?}"
+                );
+                assert_eq!(i.message(), e.message, "{range} {requires:?}");
+            }
+            (want, got) => panic!("{range} {requires:?}: validator {want:?}, shared {got:?}"),
+        }
+    }
+}
+
+#[test]
 fn requires_entries_are_checked() {
     // Grammar at `/requires/<i>` (`featureId`), a repeat at its second index (`duplicateFeature`).
     let v = requiring(

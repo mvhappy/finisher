@@ -1,6 +1,7 @@
 //! Manifest validation in Rust (spec §4.1), one module per rule family:
 //! - [`kind`]: id, version, publisher, per-kind fields, runtimes, and compatibility with this
-//!   host (`PLUGIN_HOST_API`, `PLUGIN_PLATFORM`, `PLUGIN_NODE_VERSION`);
+//!   host (`PLUGIN_HOST_API` through [`compat::incompatible`], shared with registry search;
+//!   `PLUGIN_PLATFORM`, `PLUGIN_NODE_VERSION`);
 //! - [`host_api`]: `requires` lists every derivable feature used (`featureUndeclared`); without
 //!   it, `hostApi` admits no host older than the features used (`hostApiTooLow`);
 //! - [`permissions`]: grammar, duplicates, `hooks:modify` within `hooks:observe`;
@@ -22,6 +23,7 @@
 //! every violation they find.
 
 mod analyzers;
+pub mod compat;
 mod content;
 mod files;
 pub(crate) mod host_api;

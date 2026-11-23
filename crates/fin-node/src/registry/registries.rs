@@ -13,7 +13,7 @@ use std::time::Instant;
 use fin_core::CoreError;
 use fin_plugin_api::{PluginId, PluginKind};
 use fin_registry::registry::{Registry as Reg, RegistryConfig, RootSource};
-use fin_registry::search::{Listing, PluginInfo, SearchQuery};
+use fin_registry::search::{HostCaps, Listing, PluginInfo, SearchQuery};
 use fin_registry::status::{RegistryList, RegistryProblem, RegistryStatus};
 use fin_registry::tuf::{SystemClock, TufError, sha256_hex};
 use napi::bindgen_prelude::*;
@@ -203,7 +203,8 @@ impl Registry {
     }
 
     /// Plugins the registries list (`SearchReq` JSON), as `Listing` JSON, ordered by id then
-    /// registry. A registry that cannot be opened is skipped (it shows in `registryList`).
+    /// registry, each marked `incompatible` when this host would refuse it (#428). A registry
+    /// that cannot be opened is skipped (it shows in `registryList`).
     #[napi(catch_unwind, ts_return_type = "Promise<string>")]
     pub fn search<'e>(&self, env: &'e Env, query_json: String) -> Result<Object<'e>> {
         let inner = self.inner.clone();
@@ -214,10 +215,15 @@ impl Registry {
                 text: q.text,
                 kind: q.kind,
             };
+            // What this host announces, as plan validation checks it (#428).
+            let host = HostCaps {
+                features: fin_plugin_api::host_features(),
+                host_api: fin_plugin_api::host_api(),
+            };
             let mut out: Vec<Listing> = Vec::new();
             for id in ids(&inner, q.registry.as_deref()).map_err(tuf)? {
                 if let Ok(r) = Reg::open(base(&inner), &id) {
-                    out.extend(r.search(&query));
+                    out.extend(r.search(&query, &host));
                 }
             }
             out.sort_by(|a, b| (&a.id, &a.registry_id).cmp(&(&b.id, &b.registry_id)));
