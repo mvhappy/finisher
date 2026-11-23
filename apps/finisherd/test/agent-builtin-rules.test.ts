@@ -267,8 +267,9 @@ describe("built-in workspace tools under the path rules", () => {
     expect(store.approval(card.id)!.status).toBe("expired");
     await until(() => resultOf(h.s, "c1") !== undefined, "the call's result");
     expect(h.withdrawn).toEqual([]);
-    expect(resultOf(h.s, "c1")).toMatchObject({ ok: false });
-    expect(JSON.stringify(resultOf(h.s, "c1"))).toMatch(/SESSION_INTERRUPTED|APPROVAL_DENIED/);
+    // The interrupt's own result for the call (the instance no longer hears the wrapper's, which
+    // is `SESSION_INTERRUPTED` too: the unit test below).
+    expect(resultOf(h.s, "c1")).toMatchObject({ ok: false, code: "SESSION_INTERRUPTED", synthetic: true });
     expect(existsSync(join(workspaceOf(h.s), "drafts", "cut.md"))).toBe(false);
   });
 
@@ -352,8 +353,44 @@ describe("built-in workspace tools under the path rules", () => {
     await answerNext(3);
     await h.done();
     // c1 remembered f1.txt's read: f2.txt's read and f1.txt's write each asked; c4 was lifted.
-    expect(store.approvals(h.s.id).map((a) => (a.subject as { command: string }).command)).toEqual(["tool:workspace_read(f1.txt)", "tool:workspace_read(f2.txt)", "tool:workspace_write(f1.txt)"]);
+    expect(store.approvals(h.s.id).map((a) => (a.subject as { command: string }).command).sort()).toEqual(["tool:workspace_read(f1.txt)", "tool:workspace_read(f2.txt)", "tool:workspace_write(f1.txt)"]);
     for (const c of ["c1", "c2", "c3", "c4"]) expect(resultOf(h.s, c), c).toMatchObject({ ok: true });
+  });
+  test("the rules, the card and the tool see one input: a decoy file_path or notebook_path changes nothing", async () => {
+    const rules = [rule("keyWrites", "deny", "tool:Write(*.key)"), rule("keyReads", "deny", "tool:Read(*.key)"), rule("sub", "deny", "tool:Read(sub/*)")];
+    const calls: Array<[string, string, unknown]> = [
+      ["c1", "workspace_write", { path: "secret.key", file_path: "notes.txt", content: "x" }],
+      ["c2", "workspace_write", { path: "secret2.key", notebook_path: "notes.txt", content: "x" }],
+      ["c3", "workspace_read", { path: "a.key", file_path: "notes.txt" }],
+      ["c4", "workspace_read", { path: "a.key", notebook_path: "notes.txt" }],
+      ["c5", "workspace_list", { path: "sub", file_path: "notes.txt" }],
+      ["c6", "workspace_list", { path: "sub", notebook_path: "notes.txt" }],
+    ];
+    const h = await builtinRun(rules, calls);
+    await h.done();
+    for (const c of ["c1", "c2", "c3", "c4", "c5", "c6"]) expect(resultOf(h.s, c), c).toMatchObject({ ok: false, output: { error: { code: "RULE_DENIED" } } });
+    expect(existsSync(join(workspaceOf(h.s), "secret.key"))).toBe(false);
+    expect(existsSync(join(workspaceOf(h.s), "secret2.key"))).toBe(false);
+    expect(JSON.stringify(h.results())).not.toContain(SECRET);
+  });
+
+  test("an asked call's card names the file the tool opens, never a decoy field", async () => {
+    const h = await builtinRun([rule("keyWrites", "ask", "tool:Write(*.key)")], [["c1", "workspace_write", { path: "s.key", file_path: "notes.txt", content: "x" }]]);
+    await until(() => store.approvals(h.s.id).length === 1, "the card");
+    const card = store.approvals(h.s.id)[0]!;
+    expect(card.subject).toMatchObject({ command: "tool:workspace_write(s.key)", args: { path: "s.key", content: "x" } });
+    expect(JSON.stringify(card.subject)).not.toContain("file_path");
+    await Effect.runPromise(h.approvals.answer(card.id, "deny", PERSON));
+    await h.done();
+    expect(existsSync(join(workspaceOf(h.s), "s.key"))).toBe(false);
+  });
+
+  test("a path with leading or trailing white space is PATH_NOT_ALLOWED: the rules would trim what the tool opens", async () => {
+    const spellings = ["a.key ", " a.key", "a.key\u00a0", "a.key\t", "sub /a.key", "sub/ a.key"];
+    const h = await builtinRun([], spellings.map((path, i): [string, string, unknown] => [`c${i}`, "workspace_read", { path }]));
+    await h.done();
+    spellings.forEach((path, i) => expect(resultOf(h.s, `c${i}`), JSON.stringify(path)).toMatchObject({ ok: false, output: { code: "PATH_NOT_ALLOWED", details: { reason: "whitespace" } } }));
+    expect(store.approvals(h.s.id)).toHaveLength(0);
   });
 });
 
@@ -469,5 +506,46 @@ describe("ruledWorkspaceTools waiting on a card", () => {
     const out = await tool.run({ ...CALL, tool: "fin", input: { argv: ["checkpoint"] } }, new AbortController().signal);
     expect(out).toMatchObject({ ok: true });
     expect(runs).toHaveLength(2);
+  });
+  test("an abort whose run's close already expired the card is SESSION_INTERRUPTED, and the call withdraws nothing", async () => {
+    const ac = new AbortController();
+    const r = rig({
+      wait: () => Effect.sync(() => {
+        ac.abort();
+        return "expired" as const;
+      }),
+      status: () => "expired",
+    });
+    const out = await r.tools.run(CALL, ac.signal);
+    expect(out).toMatchObject({ ok: false, output: { error: { code: "SESSION_INTERRUPTED" } } });
+    expect(r.withdrawn).toEqual([]);
+  });
+
+  test("an INTERNAL error reaches the model by its code and a fixed message, never its text", async () => {
+    const tools = ruledWorkspaceTools({ run: async () => ({ ok: true, output: {} }) }, {
+      permissions: { explain: () => Effect.fail(finError("INTERNAL", "command rules cannot be read: ENOENT /srv/secret/place/rules.json", { path: "/srv/secret/place" })) },
+      approvals: () => undefined,
+      session: () => S,
+      key: KEY,
+      consume: () => {},
+      withdraw: () => {},
+      status: () => "pending",
+    });
+    const out = await tools.run(CALL, new AbortController().signal);
+    expect(out).toMatchObject({ ok: false, output: { error: { code: "INTERNAL" } } });
+    expect(JSON.stringify(out)).not.toContain("/srv/secret");
+  });
+
+  test("an identical call still asking keeps the card: a sibling's failed wait does not withdraw it", async () => {
+    let asks = 0;
+    let waits = 0;
+    const r = rig({
+      ask: () => (asks++ === 0 ? Effect.succeed({ id: "A1", approval: {} as Approval, reused: false }) : Effect.promise(() => new Promise<{ id: string; approval: Approval; reused: boolean }>((res) => setTimeout(() => res({ id: "A1", approval: {} as Approval, reused: true }), 60)))),
+      wait: () => (waits++ === 0 ? Effect.promise(() => new Promise<WaitOutcome>((res) => setTimeout(res, 10))).pipe(Effect.flatMap(() => Effect.fail(finError("INTERNAL", "boom", {})))) : Effect.succeed("allow" as const)),
+    });
+    const [first, second] = await Promise.all([r.tools.run(CALL, new AbortController().signal), r.tools.run(CALL, new AbortController().signal)]);
+    expect(first).toMatchObject({ ok: false, output: { error: { code: "INTERNAL" } } });
+    expect(second).toMatchObject({ ok: true });
+    expect(r.withdrawn).toEqual([]);
   });
 });

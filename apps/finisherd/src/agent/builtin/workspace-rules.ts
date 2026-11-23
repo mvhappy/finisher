@@ -8,9 +8,11 @@
 // - **The path as the tool opens it** (#371 review): the tool splits its `path` on `/` and `\`
 //   on every OS and drops `.` (`workspace-tools.ts` `segments`), while the rules would spell the
 //   raw text as a POSIX path, where `\` is part of a name (`sub\a.key` would meet no
-//   `sub/*.key`). So the call is decided, carded and run with its path as the tool opens it
-//   (`a/b`, `.` for the workspace itself); an absolute path or `..` is `PATH_NOT_ALLOWED` before
-//   any rule or card, as the tool would answer.
+//   `sub/*.key`). So the call is decided, carded and run with one input: the tool's own fields
+//   only (a decoy `file_path` or `notebook_path` is what the rules would spell first) and its
+//   path as the tool opens it (`a/b`, `.` for the workspace itself). An absolute path, `..`, or
+//   a path or folder name with white space around it (the rules trim it, the tool does not, so
+//   `"a.key "` is another file) is `PATH_NOT_ALLOWED` before any rule or card.
 // - **deny:** the call does not run; its tool result is `RULE_DENIED` (exit 7: do not retry),
 //   whose message is the provider requests' `denyMessage` (the rule and its layer, or the mode)
 //   and whose details name the reason, rule and layer. No host path reaches the model or the
@@ -27,12 +29,14 @@
 //     call looks at its card itself every `WAIT_POLL_MS` (`status`) and tries the wait again, so
 //     every card is waited on until it is answered or expires.
 //   - **Ended without an answer:** an abort (`SESSION_INTERRUPTED`) or a wait that fails for any
-//     other reason leaves the card; the last call to leave it withdraws it (`withdraw`: expired,
-//     so no answerable card is left behind), and a failed wait's result says the call may be
-//     retried. A card the run's close expired is the close's (the call sees `expired`).
+//     other reason leaves the card; the last identical call to leave it withdraws it while it is
+//     still open (`withdraw`: expired, so no answerable card is left behind), and a failed
+//     wait's result says the call may be retried. A card the run's close expired is the close's:
+//     the call ends `SESSION_INTERRUPTED`.
 //   - **No card:** one that cannot be opened (no approvals, no run, `APPROVAL_LIMIT`), or rules
 //     that cannot be read, is an error the call may be retried after, never a do-not-retry
-//     denial; its error leaves host paths out (`pathFree`).
+//     denial; its error leaves host paths out (`pathFree`; an `INTERNAL` one reaches the model by
+//     its code and a fixed message only).
 // - **allow:** the call runs.
 //
 // `builtinExecutor` is the built-in harness's whole executor as `wiring.ts` runs it: the `fin`
@@ -79,7 +83,7 @@ function ruleDenied(why: { readonly reason: string; readonly rule?: string | und
 }
 
 /** A call that met no answer (module docs): `e` with a fix saying it may be retried. */
-const retryable = (e: FinError, fix: string): ToolOutcome => ({ ok: false, output: { error: shape({ ...e, fix }) } });
+const retryable = (e: FinError, fix: string): ToolOutcome => ({ ok: false, output: { error: shape(e.code === "INTERNAL" ? finError("INTERNAL", "Finisher failed while deciding this call", {}, fix) : { ...e, fix }) } });
 
 /** A failed effect's error, its host paths left out (`pathFree`: a defect reaches the model by its cause's code). */
 function errorOf(exit: Exit.Exit<unknown, FinError>): FinError {
@@ -88,24 +92,40 @@ function errorOf(exit: Exit.Exit<unknown, FinError>): FinError {
   return pathFree("the approval call", e._tag === "Some" ? e.value : Cause.squash(exit.cause));
 }
 
+/** Each workspace tool's own input fields (`workspace-tools.ts`): nothing else reaches the rules, the card or the tool. */
+const FIELDS: Readonly<Record<string, readonly string[]>> = {
+  workspace_read: ["path", "offset", "limit"],
+  workspace_write: ["path", "content", "mode"],
+  workspace_list: ["path"],
+};
+
+const whitespace = (path: string) =>
+  finError("PATH_NOT_ALLOWED", `${JSON.stringify(path)}: a path or folder name with leading or trailing white space is refused`, { path, reason: "whitespace" }, "name the path without spaces around it or its folder names");
+
 /**
- * `call` with its `path` spelled as the tool opens it (`workspace-tools.ts` `segments`: `\` is a
- * separator on every OS, `.` and empty segments dropped), `.` for the workspace itself; an
- * absolute path or `..` throws `PATH_NOT_ALLOWED`, as the tool would. An input the tool cannot
- * read is left to the tool to refuse.
+ * `call` as the tool will run it (module docs): its input rebuilt from the tool's own fields
+ * (a decoy `file_path` would be the path the rules decide on), its `path` spelled as the tool
+ * opens it (`workspace-tools.ts` `segments`: `\` is a separator on every OS, `.` and empty
+ * segments dropped), `.` for the workspace itself. An absolute path, `..`, or a path or segment
+ * with white space around it (the rules trim, the tool does not) throws `PATH_NOT_ALLOWED`; an
+ * input that is no object throws `USAGE`, as the tool would.
  */
 function asOpened(call: ToolCall): ToolCall {
-  const input = call.input;
-  if (input === null || typeof input !== "object" || Array.isArray(input)) return call;
-  const path = (input as { path?: unknown }).path;
-  if (path === undefined && call.tool === "workspace_list") return call;
+  const input = call.input ?? {};
+  if (typeof input !== "object" || Array.isArray(input)) throw finError("USAGE", `${call.tool} takes an object`, {});
+  const given = input as Record<string, unknown>;
+  const own: Record<string, unknown> = {};
+  for (const f of FIELDS[call.tool] ?? []) if (given[f] !== undefined) own[f] = given[f];
+  const path = own.path;
+  if (path === undefined && call.tool === "workspace_list") return { ...call, input: own };
+  if (typeof path === "string" && (path !== path.trim() || path.split(/[\\/]+/).some((p) => p !== p.trim()))) throw whitespace(path);
   let parts: string[];
   try {
     parts = segments(path);
   } catch (e) {
     throw pathFree(call.tool, e);
   }
-  return { ...call, input: { ...input, path: parts.length === 0 ? "." : parts.join("/") } };
+  return { ...call, input: { ...own, path: parts.length === 0 ? "." : parts.join("/") } };
 }
 
 const isWorkspaceTool = (tool: string) => (WORKSPACE_TOOLS as ReadonlyArray<string>).includes(tool);
@@ -152,32 +172,40 @@ async function asked(d: WorkspaceRulesDeps, waiters: Map<string, number>, s: Ses
   const input = call.input ?? null;
   const subject = cardOf(call, x, x.rule, x.layer, input);
   const hash = argsHash(d.key, { command: subject.command, rpc: RPC, args: requestArgs(RPC, input), branches: [] });
-  const opened = await Effect.runPromiseExit(approvals.ask(s, "provider", subject, hash));
-  if (Exit.isFailure(opened)) return retryable(errorOf(opened), "No card was opened: retry this call once fewer approvals are open.");
-  if (opened.value === undefined) return retryable(finError("SESSION_INTERRUPTED", "the run ended before a card was opened", { reason: "noRun" }), "The run ended before a card was opened: retry this call in the next run.");
-  const id = opened.value.id;
-  waiters.set(id, (waiters.get(id) ?? 0) + 1);
-  // The last call to leave a card unanswered withdraws it; one still waiting keeps it open.
+  // Identical calls share one card (the same command and hash): each counts as its card's
+  // waiter from before its ask, so a sibling's failed wait never withdraws a card another
+  // call is still asking for or waiting on; the last to leave it unanswered withdraws it.
+  const key = `${s.id}\0${subject.command}\0${hash}`;
+  waiters.set(key, (waiters.get(key) ?? 0) + 1);
   let left = false;
   const leave = (): boolean => {
     if (left) return false;
     left = true;
-    const n = (waiters.get(id) ?? 1) - 1;
-    if (n > 0) waiters.set(id, n);
-    else waiters.delete(id);
+    const n = (waiters.get(key) ?? 1) - 1;
+    if (n > 0) waiters.set(key, n);
+    else waiters.delete(key);
     return n <= 0;
   };
-  let o: Awaited<ReturnType<typeof waitOn>>;
   try {
-    o = await waitOn(d, approvals, id, signal, () => void (leave() && d.withdraw(id)));
+    const opened = await Effect.runPromiseExit(approvals.ask(s, "provider", subject, hash));
+    if (Exit.isFailure(opened)) return retryable(errorOf(opened), "No card was opened: retry this call once fewer approvals are open.");
+    if (opened.value === undefined) return retryable(finError("SESSION_INTERRUPTED", "the run ended before a card was opened", { reason: "noRun" }), "The run ended before a card was opened: retry this call in the next run.");
+    const id = opened.value.id;
+    // An open card is withdrawn; one the run's close (or an answer) already settled is left.
+    const o = await waitOn(d, approvals, id, signal, () => void (leave() && d.status(id) === "pending" && d.withdraw(id)));
+    if (typeof o !== "string") return o;
+    // A card the run's close expired: the call was interrupted, not denied.
+    if (o === "expired" && (signal.aborted || runClosed(d.session(s.id)))) return interrupted();
+    if (o !== "allow") return denied(id, o);
+    d.consume(id);
+    return "allow";
   } finally {
     leave();
   }
-  if (typeof o !== "string") return o;
-  if (o !== "allow") return denied(id, o);
-  d.consume(id);
-  return "allow";
 }
+
+/** Whether `s` has no run going on any more (an interrupt or an end closed it). */
+const runClosed = (s: Session | undefined) => s === undefined || s.status === "interrupted" || s.status === "ended";
 
 /** Card `id`'s answer, or the tool result of a wait ended without one (module docs). */
 async function waitOn(d: WorkspaceRulesDeps, approvals: Pick<Approvals, "wait">, id: string, signal: AbortSignal, withdraw: () => void): Promise<Exclude<WaitOutcome, "pending"> | ToolOutcome> {
