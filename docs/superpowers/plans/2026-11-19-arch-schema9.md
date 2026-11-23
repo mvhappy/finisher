@@ -442,6 +442,13 @@ the DB together.
    Compatibility cases: `crates/fin-core/tests/upgrade_v9_riders.rs` (lane C). The generator
    item member and the open transition kind and params (D47 #314, `2026-11-23-arch-vocabularies.md`
    Tasks 3 and 5) join the same step; their points follow with those branches.
+   Undo stacks per person (D44 #309, `2026-11-23-arch-subject.md` Task 6): 9's reader derives an
+   undo or redo record's stack as `stack_key(author)` (agent, mcp, plugin, policy and system
+   authors keep their own stack; every other author is the owner's), or from `Tx.stack` on an
+   undo/redo a rollback wrote. This changes what existing records mean to a reader (a device's
+   edit now clears the redo `fin` filled), so it is part of the breaking step. Compatibility
+   fixture: `crates/fin-core/tests/upgrade_v9_riders.rs` (a schema-8 log with `fin` and
+   `device:d1` edits derives one owner stack).
 
 **Files.** `crates/fin-core/src/model/{mod,asset}.rs`, `ops/{asset_add,asset_update,
 asset_hash,defs,dispatch,mod}.rs`, `ops/util/asset_file.rs`, `upgrade/{steps,record_v8,

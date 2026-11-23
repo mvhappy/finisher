@@ -13,6 +13,11 @@ use fin_core::{
     apply_internal, apply_tx, new_project,
 };
 
+/// The other author of the history tests: an agent session, since every person author shares
+/// the owner's undo stack (arch D44, #309). Tests that need two authors with their own stacks
+/// write one of them as this.
+pub const BOB: &str = "agent:editor:bob";
+
 /// A proptest config with `default` cases; `PROPTEST_CASES` overrides it (plan 4B Global
 /// Constraints: every block sets its cases and honours the override).
 pub fn prop_config(default: u32) -> proptest::test_runner::Config {

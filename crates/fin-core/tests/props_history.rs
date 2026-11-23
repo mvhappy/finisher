@@ -31,9 +31,9 @@ proptest! {
 #[test]
 fn prosemirror_tie_break_is_the_models_order() {
     let mut log = MemLog::new(with_clips(&[10, 10, 10]));
-    log.commit("main", "b1", "bob", vec![delete("c3")]);
+    log.commit("main", "b1", BOB, vec![delete("c3")]);
     log.commit("main", "a1", "alice", vec![delete("c2")]);
-    log.undo("main", "bob", "b2").unwrap();
+    log.undo("main", BOB, "b2").unwrap();
     log.undo("main", "alice", "a2").unwrap();
     let order: Vec<String> = starts(&log.state("main"), 0)
         .into_iter()

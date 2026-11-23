@@ -173,7 +173,7 @@ fn undo_of_move_meets_later_effect_edits() {
         // To the end of its own (video) track: the inverse is still a remove and a restore.
         let to_end = move_to("c1", "t1", secs(6), InsertMode::Ripple);
         log.commit("main", "m1", "alice", vec![to_end]);
-        log.commit("main", "b1", "bob", vec![later(&fx)]);
+        log.commit("main", "b1", BOB, vec![later(&fx)]);
         let before = log.state("main");
         let got = log.undo("main", "alice", "u1").err().map(|e| blame(&e));
         if got != Some(("SAME_PARAM".into(), "b1".into())) || log.state("main") != before {
@@ -189,7 +189,7 @@ fn undo_of_move_after_another_items_effect_edit_applies() {
     let mut log = MemLog::new(with_clips(&[2, 2, 2]));
     let to_end = move_to("c1", "t1", secs(6), InsertMode::Ripple);
     log.commit("main", "m1", "alice", vec![to_end]);
-    log.commit("main", "b1", "bob", vec![add_fx("c2", "$g")]);
+    log.commit("main", "b1", BOB, vec![add_fx("c2", "$g")]);
     log.undo("main", "alice", "u1").unwrap();
     let p = log.state("main");
     let t1 = &p.timelines[0].tracks[0].items;
@@ -460,8 +460,8 @@ fn merged_removal_and_undo_meets_the_targets_edit() {
             if edited {
                 log.commit("main", "a1", "alice", vec![(c.edit)(&ids)]);
             }
-            log.commit("br1", "r1", "bob", vec![(c.remove)(&ids)]);
-            log.undo("br1", "bob", "u1").unwrap();
+            log.commit("br1", "r1", BOB, vec![(c.remove)(&ids)]);
+            log.undo("br1", BOB, "u1").unwrap();
             let before = log.state("main");
             let merged = log.merge("br1", "main", "carol", "g1", false);
             let want = edited.then(|| (c.reason.to_string(), "a1".to_string()));
@@ -487,8 +487,8 @@ fn track_put_back_by_pick_or_revert_meets_an_insert_onto_it() {
         let y = insert("$y", "t2", secs(0), "a1", secs(0), secs(2));
         log.commit("main", "s1", "alice", vec![y]);
         log.fork("br1", "main", log.head_seq("main"));
-        log.commit("br1", "r1", "bob", vec![remove_t2()]);
-        log.undo("br1", "bob", "u1").unwrap();
+        log.commit("br1", "r1", BOB, vec![remove_t2()]);
+        log.undo("br1", BOB, "u1").unwrap();
         log
     };
     let onto_t2 = || insert("$w", "t2", secs(2), "a1", secs(0), secs(1));
@@ -531,8 +531,8 @@ fn fallback_put_back_by_pick_or_revert_meets_a_placement() {
             vec![pin_at(LORA, "Lora", 'a', Some(0))],
         );
         log.fork("br1", "main", log.head_seq("main"));
-        log.commit("br1", "r1", "bob", vec![FontUnpin::new(LORA).into()]);
-        log.undo("br1", "bob", "u1").unwrap();
+        log.commit("br1", "r1", BOB, vec![FontUnpin::new(LORA).into()]);
+        log.undo("br1", BOB, "u1").unwrap();
         log
     };
     let roboto = || pin_at(ROBOTO, "Roboto", 'b', Some(0));
@@ -581,7 +581,7 @@ fn track_put_back_by_undo_or_redo_meets_a_placement() {
 
     let mut log = base();
     log.commit("main", "x1", "alice", vec![remove_t2()]);
-    log.commit("main", "b1", "bob", vec![t4()]);
+    log.commit("main", "b1", BOB, vec![t4()]);
     let before = log.state("main");
     let e = log.undo("main", "alice", "u1").expect_err("a conflict");
     assert_eq!(blame(&e), ("SAME_PARAM".into(), "b1".into()));
@@ -595,7 +595,7 @@ fn track_put_back_by_undo_or_redo_meets_a_placement() {
         vec![add_track("$t3", TrackKind::Video, Some(1))],
     );
     log.undo("main", "alice", "u1").unwrap();
-    log.commit("main", "b1", "bob", vec![t4()]);
+    log.commit("main", "b1", BOB, vec![t4()]);
     let before = log.state("main");
     let e = log.redo("main", "alice", "r1").expect_err("a conflict");
     assert_eq!(blame(&e), ("SAME_PARAM".into(), "b1".into()));
@@ -685,7 +685,7 @@ fn undo_of_split_meets_a_later_edit_of_the_right_part() {
                 .record
                 .bindings["$r"]
                 .clone();
-            log.commit("main", "b1", "bob", vec![later(&right)]);
+            log.commit("main", "b1", BOB, vec![later(&right)]);
             let before = log.state("main");
             let got = log.undo("main", "alice", "u1").err().map(|e| blame(&e));
             if got != Some(((*reason).into(), "b1".into())) || log.state("main") != before {
@@ -702,7 +702,7 @@ fn undo_of_split_meets_a_later_edit_of_the_right_part() {
         id: "$r".into(),
     };
     log.commit("main", "s1", "alice", vec![split.into()]);
-    log.commit("main", "b1", "bob", vec![opacity("c1")]);
+    log.commit("main", "b1", BOB, vec![opacity("c1")]);
     log.undo("main", "alice", "u1").unwrap();
     let c1 = &log.state("main").timelines[0].tracks[0].items[0];
     assert_eq!((c1.id.as_str(), c1.duration), ("c1", secs(2)));
@@ -724,7 +724,7 @@ fn undo_of_unpin_after_another_pin_blames_it() {
     };
     log.commit("main", "s1", "setup", vec![pin('a')]);
     log.commit("main", "x1", "alice", vec![FontUnpin::new(INTER).into()]);
-    log.commit("main", "b1", "bob", vec![pin('b')]);
+    log.commit("main", "b1", BOB, vec![pin('b')]);
     let e = log.undo("main", "alice", "u1").expect_err("a conflict");
     assert_eq!(blame(&e), ("FONT_PINNED".into(), "b1".into()), "{e:?}");
 }
@@ -768,7 +768,7 @@ fn identical_placing_pins_merge() {
         vec![pin_at(LORA, "Lora", 'a', Some(0))],
     );
     let pin = pin_at(LORA, "Lora", 'a', Some(0));
-    log.commit_at("main", "b1", "bob", 0, vec![pin]).unwrap();
+    log.commit_at("main", "b1", BOB, 0, vec![pin]).unwrap();
     assert_eq!(log.state("main").fonts.fallback, [LORA]);
 }
 
@@ -800,7 +800,7 @@ fn undo_of_overwrite_insert_after_an_edit_of_it_applies() {
         path: "opacity".into(),
         value: Some(ParamValue::Number(0.5)),
     };
-    log.commit("main", "b1", "bob", vec![opacity.into()]);
+    log.commit("main", "b1", BOB, vec![opacity.into()]);
     log.undo("main", "alice", "u1").unwrap();
     let items = &log.state("main").timelines[0].tracks[0].items;
     assert_eq!(items.len(), 1);
@@ -816,7 +816,7 @@ fn track_orders_of_different_timelines_merge() {
     let b = with_tl2(&mut log);
     let base = log.head_seq("main");
     log.commit("main", "a1", "alice", vec![move_track("t1", 1)]);
-    log.commit_at("main", "b1", "bob", base, vec![move_track(&b["$ta"], 1)])
+    log.commit_at("main", "b1", BOB, base, vec![move_track(&b["$ta"], 1)])
         .unwrap();
     let p = log.state("main");
     let ids = |tl: usize| -> Vec<String> {
@@ -840,7 +840,7 @@ fn track_orders_of_different_timelines_merge() {
         name: None,
     };
     log.commit("main", "a1", "alice", vec![append.clone().into()]);
-    log.commit_at("main", "b1", "bob", base, vec![move_track("t1", 1)])
+    log.commit_at("main", "b1", BOB, base, vec![move_track("t1", 1)])
         .unwrap();
     assert_eq!(log.state("main").timelines[0].tracks[1].id, "t1");
 
@@ -851,7 +851,7 @@ fn track_orders_of_different_timelines_merge() {
         timeline: b["$tl"].clone(),
         ..append
     };
-    log.commit("main", "b1", "bob", vec![append.into()]);
+    log.commit("main", "b1", BOB, vec![append.into()]);
     log.undo("main", "alice", "u1").unwrap();
     let p = log.state("main");
     let ids: Vec<&str> = p.timelines[0]
@@ -898,13 +898,13 @@ fn index_ops_merge_with_appends_and_removals_elsewhere() {
     // Your removal of fb, bob removes the later fc, you undo: [fa, fb].
     let (mut log, b) = three_fx();
     log.commit("main", "x1", "alice", vec![remove_fx("c1", &b["$fb"])]);
-    log.commit("main", "b1", "bob", vec![remove_fx("c1", &b["$fc"])]);
+    log.commit("main", "b1", BOB, vec![remove_fx("c1", &b["$fc"])]);
     log.undo("main", "alice", "u1").unwrap();
     assert_eq!(fx_ids(&log), ids(&b, &["$fa", "$fb"]));
     // Your removal of fb, bob appends fd, you undo: [fa, fb, fc, fd].
     let (mut log, b) = three_fx();
     log.commit("main", "x1", "alice", vec![remove_fx("c1", &b["$fb"])]);
-    let fd = log.commit("main", "b1", "bob", vec![add_fx("c1", "$fd")]);
+    let fd = log.commit("main", "b1", BOB, vec![add_fx("c1", "$fd")]);
     let fd = fd.record.bindings["$fd"].clone();
     log.undo("main", "alice", "u1").unwrap();
     let mut want = ids(&b, &["$fa", "$fb", "$fc"]);
@@ -913,7 +913,7 @@ fn index_ops_merge_with_appends_and_removals_elsewhere() {
     // Bob appends, then your stale effect.add at index 0: first.
     let (mut log, b) = three_fx();
     let base = log.head_seq("main");
-    log.commit("main", "b1", "bob", vec![add_fx("c1", "$fd")]);
+    log.commit("main", "b1", BOB, vec![add_fx("c1", "$fd")]);
     let first = EffectAdd {
         item: "c1".into(),
         id: "$fe".into(),
@@ -932,7 +932,7 @@ fn index_ops_merge_with_appends_and_removals_elsewhere() {
     log.commit(
         "main",
         "b1",
-        "bob",
+        BOB,
         vec![add_track("$t3", TrackKind::Video, None)],
     );
     log.undo("main", "alice", "u1").unwrap();
@@ -947,15 +947,15 @@ fn index_ops_merge_with_appends_and_removals_elsewhere() {
     // fb after fc).
     let (mut log, b) = three_fx();
     log.commit("main", "x1", "alice", vec![remove_fx("c1", &b["$fb"])]);
-    log.commit("main", "b1", "bob", vec![remove_fx("c1", &b["$fa"])]);
+    log.commit("main", "b1", BOB, vec![remove_fx("c1", &b["$fa"])]);
     log.undo("main", "alice", "u1").unwrap();
     assert_eq!(fx_ids(&log), ids(&b, &["$fb", "$fc"]));
     // The same through a merge: alice removes fa on main, bob removes fb on br1 and undoes.
     let (mut log, b) = three_fx();
     log.fork("br1", "main", log.head_seq("main"));
     log.commit("main", "a1", "alice", vec![remove_fx("c1", &b["$fa"])]);
-    log.commit("br1", "r1", "bob", vec![remove_fx("c1", &b["$fb"])]);
-    log.undo("br1", "bob", "u1").unwrap();
+    log.commit("br1", "r1", BOB, vec![remove_fx("c1", &b["$fb"])]);
+    log.undo("br1", BOB, "u1").unwrap();
     log.merge("br1", "main", "carol", "g1", false).unwrap();
     assert_eq!(fx_ids(&log), ids(&b, &["$fb", "$fc"]));
 }
@@ -996,10 +996,10 @@ fn placeholder_neighbours_are_carried_by_their_placeholders() {
         log.commit(
             "main",
             "b1",
-            "bob",
+            BOB,
             vec![add_track("$z", TrackKind::Video, None)],
         );
-        log.commit("main", "b2", "bob", vec![remove_t2()]);
+        log.commit("main", "b2", BOB, vec![remove_t2()]);
         let ops = vec![
             add_track("$x", TrackKind::Video, Some(1)),
             add_track("$y", TrackKind::Video, Some(2)),
@@ -1039,7 +1039,7 @@ fn move_of_a_new_track_is_carried_by_its_neighbours() {
         track: "t1".into(),
         with_items: true,
     };
-    log.commit("main", "b1", "bob", vec![remove_t1.into()]);
+    log.commit("main", "b1", BOB, vec![remove_t1.into()]);
     let ops = vec![add_track("$n", TrackKind::Video, None), move_track("$n", 1)];
     let bound = log
         .commit_at("main", "a1", "alice", base, ops)
@@ -1072,7 +1072,7 @@ fn identical_pins_at_different_places_conflict() {
     log.commit("main", "a1", "alice", vec![inter_at(2)]);
     let before = log.state("main");
     let e = log
-        .commit_at("main", "b1", "bob", base, vec![inter_at(0)])
+        .commit_at("main", "b1", BOB, base, vec![inter_at(0)])
         .unwrap_err();
     assert_eq!(blame(&e), ("SAME_PARAM".into(), "a1".into()));
     assert_eq!(log.state("main"), before);
@@ -1086,7 +1086,7 @@ fn identical_pins_at_different_places_conflict() {
     );
     let base = log.head_seq("main");
     log.commit("main", "a1", "alice", vec![inter_at(1)]);
-    log.commit_at("main", "b1", "bob", base, vec![inter_at(1)])
+    log.commit_at("main", "b1", BOB, base, vec![inter_at(1)])
         .unwrap();
     assert_eq!(log.state("main").fonts.fallback, [LORA, INTER]);
 }
@@ -1099,7 +1099,7 @@ fn end_place_whose_neighbour_is_gone_goes_to_that_end() {
     for (mine, theirs) in [("$fc", "$fb"), ("$fa", "$fb")] {
         let (mut log, b) = three_fx();
         log.commit("main", "x1", "alice", vec![remove_fx("c1", &b[mine])]);
-        log.commit("main", "b1", "bob", vec![remove_fx("c1", &b[theirs])]);
+        log.commit("main", "b1", BOB, vec![remove_fx("c1", &b[theirs])]);
         log.undo("main", "alice", "u1").unwrap();
         assert_eq!(fx_ids(&log), [b["$fa"].clone(), b["$fc"].clone()], "{mine}");
     }
@@ -1142,8 +1142,8 @@ fn surviving_neighbours_on_both_sides_must_still_meet() {
     // after s4).
     let (mut log, b) = five_tracks();
     let base = log.head_seq("main");
-    log.commit("main", "b1", "bob", vec![remove_track(&b["$s2"])]);
-    log.commit("main", "b2", "bob", vec![move_track(&b["$s3"], 3)]);
+    log.commit("main", "b1", BOB, vec![remove_track(&b["$s2"])]);
+    log.commit("main", "b2", BOB, vec![move_track(&b["$s3"], 3)]);
     let x = add_track("$x", TrackKind::Video, Some(3));
     let r = log.commit_at("main", "a1", "alice", base, vec![x]).unwrap();
     let got = names(&log, &b, &r.record.bindings);
@@ -1152,8 +1152,8 @@ fn surviving_neighbours_on_both_sides_must_still_meet() {
     // before s4 (b7f438e flipped it past s4).
     let (mut log, b) = five_tracks();
     log.commit("main", "x1", "alice", vec![remove_track(&b["$s2"])]);
-    log.commit("main", "b1", "bob", vec![remove_t2()]);
-    log.commit("main", "b2", "bob", vec![move_track(&b["$s3"], 2)]);
+    log.commit("main", "b1", BOB, vec![remove_t2()]);
+    log.commit("main", "b2", BOB, vec![move_track(&b["$s3"], 2)]);
     log.undo("main", "alice", "u1").unwrap();
     assert_eq!(names(&log, &b, &Ids::new()), ["t1", "$s2", "$s4", "$s3"]);
     // Bob inserts z between s2 and s3, then removes s2; alice's stale add at 3 (between s2
@@ -1164,10 +1164,10 @@ fn surviving_neighbours_on_both_sides_must_still_meet() {
         log.commit(
             "main",
             "b1",
-            "bob",
+            BOB,
             vec![add_track("$z", TrackKind::Video, Some(3))],
         );
-        log.commit("main", "b2", "bob", vec![remove_track(&b["$s2"])]);
+        log.commit("main", "b2", BOB, vec![remove_track(&b["$s2"])]);
         let before = log.state("main");
         let x = add_track("$x", TrackKind::Video, Some(at));
         let e = log
@@ -1182,16 +1182,16 @@ fn surviving_neighbours_on_both_sides_must_still_meet() {
     log.commit(
         "main",
         "b1",
-        "bob",
+        BOB,
         vec![add_track("$z", TrackKind::Video, None)],
     );
-    log.commit("main", "b2", "bob", vec![remove_track(&b["$s3"])]);
+    log.commit("main", "b2", BOB, vec![remove_track(&b["$s3"])]);
     let e = log.undo("main", "alice", "u1").unwrap_err();
     assert_eq!(blame(&e).0, "SAME_PARAM", "{e:?}");
     // `[A, B, C]` minus B still merges.
     let (mut log, b) = five_tracks();
     log.commit("main", "x1", "alice", vec![remove_track(&b["$s3"])]);
-    log.commit("main", "b1", "bob", vec![remove_track(&b["$s2"])]);
+    log.commit("main", "b1", BOB, vec![remove_track(&b["$s2"])]);
     log.undo("main", "alice", "u1").unwrap();
     assert_eq!(names(&log, &b, &Ids::new()), ["t1", "t2", "$s3", "$s4"]);
 }
@@ -1213,7 +1213,7 @@ fn a_no_op_identical_pin_merges() {
         pin: inter('c'),
         fallback: Some(0),
     };
-    log.commit("main", "b1", "bob", vec![inter.into()]);
+    log.commit("main", "b1", BOB, vec![inter.into()]);
     let again = pin_at(LORA, "Lora", 'a', Some(0));
     log.commit_at("main", "a1", "alice", base, vec![again])
         .unwrap();
@@ -1235,7 +1235,7 @@ fn effect_placements_elsewhere_merge() {
         params: BTreeMap::new(),
     };
     let fd = log
-        .commit("main", "b1", "bob", vec![first.into()])
+        .commit("main", "b1", BOB, vec![first.into()])
         .record
         .bindings["$fd"]
         .clone();

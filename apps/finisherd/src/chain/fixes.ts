@@ -177,3 +177,19 @@ export function projectIdUnknown(projectId: string): FinError {
 export function projectIdMoved(projectId: string): FinError {
   return finError("PROJECT_NOT_FOUND", `project ${projectId} is no longer in the folder recorded for it`, { projectId, reason: "changed" }, BY_ID_FIX);
 }
+
+/**
+ * `INVALID_REQUEST {field: author, reason: reservedAuthor}` (arch D44, design point 6): a person's
+ * principal, whose author is not stamped (`local`, `console`), sent an author of a kind the
+ * server keeps for non-persons (`agent:`, `mcp:`, `plugin:`, `policy:`, `system:`). Such an
+ * author is its own undo stack, so a label must not reach a session's stack.
+ */
+export function reservedAuthor(tag: string, author: string, principal: Principal): FinError {
+  return finError(
+    "INVALID_REQUEST",
+    `${tag}: a ${principal.kind} principal cannot write as ${author}: that kind of author is kept for agents, tools and the server`,
+    { field: "author", reason: "reservedAuthor", author, principal: principal.kind },
+    "Your edits are recorded under your own name; choose an author name that does not start with agent, mcp, plugin, policy or system and a colon. " +
+      "A program that needs its own undo history runs under an agent or MCP credential.",
+  );
+}

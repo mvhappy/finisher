@@ -202,7 +202,8 @@ pub fn cap(doc: &mut Value, key: &str) {
     }
 }
 
-/// An undo/redo refusal says whose stack it looked at, and how to look at another's.
+/// An undo/redo refusal says whose stack it looked at: a person's is every edit they made on
+/// the branch, from every device and whatever `$FIN_AUTHOR` labelled it (arch D44).
 fn with_author(mut e: CoreError, branch: &str) -> CoreError {
     if matches!(
         e.code.as_str(),
@@ -216,9 +217,7 @@ fn with_author(mut e: CoreError, branch: &str) -> CoreError {
         let note = if crate::agent_session::active() {
             format!("an agent session's undo and redo act on its own edits on {branch} only")
         } else {
-            format!(
-                "undo and redo act on edits by author {who:?} on {branch}; set FIN_AUTHOR to act as another author"
-            )
+            format!("undo and redo act on your edits on this branch (every device): {branch}")
         };
         e.fix = Some(match e.fix.take() {
             Some(f) => format!("{f}; {note}"),
