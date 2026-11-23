@@ -16,12 +16,15 @@ SVG pinned fonts in looks: #130 (text bound with the faces before shaping) and #
 
 ## Next step
 - Re-review R1-R6 fixed (da5998b04..14d1ba17e), targeted checks green; Codex review of those
-  commits (codex_o out until 01:34 CET 2026-11-24), `pnpm e2e render`, land.
+  commits (codex_o out until 01:34 CET 2026-11-24), land.
 
 ## Blockers/questions
 - None open.
 
 ## Last verification
+- 2026-11-23 after 14d1ba17e: `pnpm e2e render` PASS on lavapipe (FIN_GPU=software,
+  FIN_REQUIRE_GPU=1, VK_ICD_FILENAMES at the user-local lavapipe ICD); root vitest of the 5 SVG
+  files 113/113; fin-graphics 105, fin-media 235, fin-workers SVG 29; gates 51/52 (#549).
 - cargo test fin-graphics (103), fin-workers media_svgs+media_svg_check (22), fin-media (235);
   clippy fin-media/fin-workers/fin-graphics --all-targets and fin-wasm (wasm32) -D warnings;
   fmt --check; check-crate-deps, check-crate-age: pass.
