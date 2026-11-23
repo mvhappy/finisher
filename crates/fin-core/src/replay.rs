@@ -127,12 +127,18 @@ pub fn apply_committed(
 /// skipped, leaving the state as it was before it. The recorded bindings are trusted: no
 /// `BINDINGS_MISMATCH` comparison is made. Returns the result and how many ops were skipped.
 ///
+/// `dropped` ([`crate::upgrade::Partial::dropped`]): the stored indices of the ops the read
+/// left out. Each op applied is named by its index in the stored record, not in `intent.ops`,
+/// so the diff's `op` fields are the newer writer's (verify compares them with its stored
+/// diff, and a stream serves them with the stored intent).
+///
 /// Sound only for an additive step, where a new op writes only new members (the rule in
 /// `upgrade::steps`); the caller holds a branch read-only once anything was skipped.
 pub fn apply_committed_tolerant(
     project: &Project,
     intent: &Tx,
     bindings: &BTreeMap<String, String>,
+    dropped: &[usize],
 ) -> Result<(Applied, usize), CoreError> {
     let mut run = Applier::new(
         project,
@@ -142,7 +148,8 @@ pub fn apply_committed_tolerant(
     )?;
     run.reserve(&intent.ops);
     let mut skipped = 0;
-    for (i, op) in intent.ops.iter().enumerate() {
+    let stored = (0..).filter(|i| dropped.binary_search(i).is_err());
+    for (op, i) in intent.ops.iter().zip(stored) {
         let applied = BoundIds::new(std::slice::from_ref(op), bindings)
             .is_ok_and(|mut ids| run.try_op(i, op, &mut ids));
         if !applied {

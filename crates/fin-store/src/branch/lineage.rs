@@ -20,8 +20,8 @@ use std::collections::HashSet;
 use fin_core::{ApplyMode, CommittedTx, CoreError, MemIds, Project, Tx, apply_tx_mode};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::StoreError;
 use crate::db::{self, RecordRow, to_i64, to_u64};
+use crate::{ServedTx, StoreError};
 
 /// The seqs one branch of a lineage holds: its rows with `after < seq <= through` (`through`
 /// `None`: up to its head). `after` is the branch's fork seq, and `fork_hash` the `txHash`
@@ -246,12 +246,14 @@ fn ranges(segs: &[LineageSeg], after: u64) -> impl Iterator<Item = (&LineageSeg,
 
 /// [`records_since`] up to `through`: the records with `after < rev <= through`, in rev order
 /// (`fin log`'s window, review batch L). Only the lineage branches the window reaches are read.
+///
+/// As read surfaces serve them ([`ServedTx`]: a newer record's stored JSON).
 pub(crate) fn records_between(
     conn: &Connection,
     branch: &str,
     after: u64,
     through: u64,
-) -> Result<Vec<CommittedTx>, StoreError> {
+) -> Result<Vec<ServedTx>, StoreError> {
     let segs = lineage(conn, branch)?;
     let mut out = vec![];
     for (seg, lo) in ranges(&segs, after) {
@@ -262,7 +264,7 @@ pub(crate) fn records_between(
         if crate::diffs::pending(conn, &seg.branch)?.is_some_and(|p| p > lo) {
             crate::diffs::fill(conn, &seg.branch)?;
         }
-        let txs = db::txs_in(conn, &seg.branch, lo, hi)?;
+        let txs = db::txs_in(conn, &seg.branch, lo, hi, true)?;
         check_contiguous(&seg.branch, lo, hi, txs.iter().map(|c| c.rev))?;
         out.extend(txs);
     }
@@ -315,13 +317,26 @@ pub(crate) fn records_since(
     branch: &str,
     after: u64,
 ) -> Result<Vec<CommittedTx>, StoreError> {
+    Ok(records_since_served(conn, branch, after, false)?
+        .into_iter()
+        .map(ServedTx::into_committed)
+        .collect())
+}
+
+/// [`records_since`]; `serve`: as read surfaces serve them ([`ServedTx`]).
+pub(crate) fn records_since_served(
+    conn: &Connection,
+    branch: &str,
+    after: u64,
+    serve: bool,
+) -> Result<Vec<ServedTx>, StoreError> {
     let segs = lineage(conn, branch)?;
     let mut out = vec![];
     for (seg, lo) in ranges(&segs, after) {
         if crate::diffs::pending(conn, &seg.branch)?.is_some_and(|through| through > lo) {
             crate::diffs::fill(conn, &seg.branch)?;
         }
-        let txs = db::txs_in(conn, &seg.branch, lo, seg.through)?;
+        let txs = db::txs_in(conn, &seg.branch, lo, seg.through, serve)?;
         check_contiguous(&seg.branch, lo, seg.through, txs.iter().map(|c| c.rev))?;
         out.extend(txs);
     }

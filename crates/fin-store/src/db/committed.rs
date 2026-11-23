@@ -1,0 +1,89 @@
+//! `txs` rows as committed txs: what [`find_tx`] and the lineage reads
+//! (`crate::branch::lineage`) return, and what the read surfaces serve ([`ServedTx`]).
+
+use fin_core::{CommittedTx, SCHEMA_VERSION};
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde_json::Value;
+
+use super::records::{committed_link, parse_record_with_diff};
+use super::{to_i64, to_u64};
+use crate::{ServedTx, StoreError};
+
+const TX_COLUMNS: &str = "seq, record_bytes, diff";
+
+fn committed_from_row(row: &Row<'_>) -> rusqlite::Result<(i64, Vec<u8>, String)> {
+    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+}
+
+/// A `txs` row as a committed tx; `serve`: with a newer record's stored `intent` and diff
+/// ([`ServedTx`], arch D39 plan point 6), for a read surface.
+fn decode((seq, bytes, diff): (i64, Vec<u8>, String), serve: bool) -> Result<ServedTx, StoreError> {
+    let seq = to_u64(seq)?;
+    let (record, decoded) = parse_record_with_diff(Some(seq), &bytes, Some(&diff))?;
+    let decoded = decoded.unwrap_or_default();
+    let stored = if serve && record.schema_version > SCHEMA_VERSION {
+        let mut v: Value = serde_json::from_slice(&bytes)?;
+        let diff = match serde_json::from_str::<Value>(&diff) {
+            Ok(Value::Null) | Err(_) => serde_json::to_value(&decoded)?,
+            Ok(d) => d,
+        };
+        v.get_mut("intent").map(|tx| (tx.take(), diff))
+    } else {
+        None
+    };
+    let committed = CommittedTx {
+        rev: seq,
+        link: committed_link(&record)?,
+        tx: record.intent,
+        diff: decoded,
+        bindings: record.bindings,
+    };
+    Ok(ServedTx::new(committed, stored))
+}
+
+pub(crate) fn find_tx(conn: &Connection, tx_id: &str) -> Result<Option<CommittedTx>, StoreError> {
+    Ok(find(conn, tx_id, false)?.map(ServedTx::into_committed))
+}
+
+/// [`find_tx`] as `tx.get` serves it ([`ServedTx`]).
+pub(crate) fn find_served(conn: &Connection, tx_id: &str) -> Result<Option<ServedTx>, StoreError> {
+    find(conn, tx_id, true)
+}
+
+fn find(conn: &Connection, tx_id: &str, serve: bool) -> Result<Option<ServedTx>, StoreError> {
+    let sql = format!("SELECT {TX_COLUMNS}, branch FROM txs WHERE tx_id = ?1");
+    let read = || -> Result<Option<_>, StoreError> {
+        Ok(conn
+            .query_row(&sql, params![tx_id], |r| {
+                Ok((committed_from_row(r)?, r.get::<_, String>(3)?))
+            })
+            .optional()?)
+    };
+    let mut row = read()?;
+    if let Some(((_, _, diff), branch)) = &row
+        && diff == crate::diffs::NOT_STORED
+    {
+        crate::diffs::fill(conn, branch)?;
+        row = read()?;
+    }
+    row.map(|(r, _)| decode(r, serve)).transpose()
+}
+/// Committed txs of `branch`'s own rows with `after < rev <= through` (`None`: no upper
+/// bound), in rev order, as stored: the caller fills pending diffs first
+/// ([`crate::branch::lineage::records_since`], which reads a branch's whole lineage).
+/// `serve`: as a read surface serves them ([`ServedTx`]).
+pub(crate) fn txs_in(
+    conn: &Connection,
+    branch: &str,
+    after: u64,
+    through: Option<u64>,
+    serve: bool,
+) -> Result<Vec<ServedTx>, StoreError> {
+    let sql = format!(
+        "SELECT {TX_COLUMNS} FROM txs WHERE branch = ?1 AND seq > ?2 AND seq <= ?3 ORDER BY seq"
+    );
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let through = through.map_or(Ok(i64::MAX), to_i64)?;
+    let rows = stmt.query_map(params![branch, to_i64(after)?, through], committed_from_row)?;
+    rows.map(|r| decode(r?, serve)).collect()
+}

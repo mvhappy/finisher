@@ -19,11 +19,26 @@ use crate::StoreError;
 pub(crate) use crate::counters::Counters;
 use crate::migrations::{APPLICATION_ID, DB_VERSION, MIN_READER_VERSION};
 
+mod committed;
 #[cfg(test)]
 mod link_tests;
 mod records;
+pub(crate) use committed::*;
 pub use records::replay_record;
 pub(crate) use records::*;
+
+/// How many record rows this thread replayed ([`replay_row_partial`], every replay of a
+/// stored row goes through it): tests that bound a read's work.
+#[cfg(any(test, feature = "test-hooks"))]
+#[doc(hidden)]
+pub fn replays_for_test() -> u64 {
+    REPLAYS.with(std::cell::Cell::get)
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+thread_local! {
+    pub(crate) static REPLAYS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
 
 /// A snapshot is written at rev 0 and whenever `rev % SNAPSHOT_EVERY == 0`.
 pub const SNAPSHOT_EVERY: u64 = 200;

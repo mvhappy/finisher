@@ -94,12 +94,19 @@ fn a_newer_record_applies_what_it_knows() {
             schema_version: S + 1,
             skipped_ops: 1,
             ignored_keys: 1,
+            dropped: vec![1],
         })
     );
     assert_eq!(record.intent.ops, r.intent.ops, "the unknown op is skipped");
     let (applied, skipped) =
-        apply_committed_tolerant(&project(), &record.intent, &record.bindings).unwrap();
+        apply_committed_tolerant(&project(), &record.intent, &record.bindings, &[1]).unwrap();
     assert_eq!((applied.project, skipped), (after, 0));
+    // Third review of batch 1, blocker 4: each op keeps its stored index in the diff.
+    let ops: Vec<u32> = applied.diff.changes.iter().map(|c| c.op).collect();
+    assert_eq!(ops, [0, 2], "the stored indices of the two marker adds");
+    let decoded = fin_core::upgrade::decoded_diff(applied.diff, &[1]);
+    let ops: Vec<u32> = decoded.changes.iter().map(|c| c.op).collect();
+    assert_eq!(ops, [0, 1], "as the decoded intent indexes them");
 }
 
 /// Plan step 3.1, the other half: nothing unknown, so the record applies in full with no
@@ -112,7 +119,7 @@ fn a_newer_record_with_nothing_unknown_is_read_in_full() {
     assert_eq!(record.intent.ops, r.intent.ops);
     assert_eq!(record.bindings, r.bindings);
     let (applied, skipped) =
-        apply_committed_tolerant(&project(), &record.intent, &record.bindings).unwrap();
+        apply_committed_tolerant(&project(), &record.intent, &record.bindings, &[]).unwrap();
     assert_eq!((applied.project, skipped), (after.clone(), 0));
     // At this version the strict and tolerant replays agree.
     assert_eq!(
@@ -134,7 +141,7 @@ fn an_op_that_does_not_apply_is_skipped() {
     let (record, partial) = read_record(v).unwrap();
     assert_eq!(partial, None, "every op decodes");
     let (applied, skipped) =
-        apply_committed_tolerant(&project(), &record.intent, &record.bindings).unwrap();
+        apply_committed_tolerant(&project(), &record.intent, &record.bindings, &[]).unwrap();
     assert_eq!(skipped, 1);
     let (_, after) = committed(&project(), 1, vec![marker("$m", 1, "one")]).unwrap();
     assert_eq!(applied.project, after);
@@ -284,7 +291,7 @@ proptest! {
             prop_assert_eq!(partial.is_some(), *newer);
             let bindings: BTreeMap<String, String> = read.bindings.clone();
             let (applied, skipped) =
-                apply_committed_tolerant(&tolerant, &read.intent, &bindings).unwrap();
+                apply_committed_tolerant(&tolerant, &read.intent, &bindings, &[]).unwrap();
             prop_assert_eq!(skipped, 0);
             tolerant = applied.project;
         }

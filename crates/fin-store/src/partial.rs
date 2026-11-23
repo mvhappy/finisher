@@ -21,7 +21,8 @@
 //! taken from a partial parent ([`PARTIAL_KEY`]: a branch needs a snapshot at its fork, so
 //! that one is written, and says so; a reader that supports the version it names rebuilds
 //! the fork state from the parent instead). A cached head keeps it and recomputes it whenever
-//! another connection changed the database (`crate::heads::refresh`).
+//! another connection changed the database; a head that is partial then, or was, is loaded
+//! again, since its state is the one the snapshot it started from gave (`crate::heads::refresh`).
 
 use fin_core::upgrade::{Partial, read_snapshot};
 use fin_core::{CoreError, SCHEMA_VERSION};

@@ -33,13 +33,20 @@ use crate::tx::Diff;
 /// What the tolerant read of one record left out: `skipped_ops` of its intent (that did not
 /// decode, or, counted by the caller, did not apply) and `ignored_keys` anywhere in its
 /// envelope or intent. Present only when either is non-zero.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+///
+/// `dropped`: where the ops that did not decode sat in the stored `intent.ops`, ascending.
+/// The tolerant replay names each op it applies by its stored index
+/// ([`crate::apply_committed_tolerant`]), so a diff it computes is the newer writer's,
+/// less the entries of the ops it dropped.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Partial {
     pub seq: u64,
     pub schema_version: u32,
     pub skipped_ops: usize,
     pub ignored_keys: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dropped: Vec<usize>,
 }
 
 fn version(v: &Value) -> Option<u32> {
@@ -72,7 +79,8 @@ pub fn read_record(v: Value) -> Result<(Record, Option<Partial>), CoreError> {
         )
     };
     let mut doc = v.clone();
-    let skipped_ops = keep_ops(doc.pointer_mut("/intent/ops"));
+    let dropped = keep_ops(doc.pointer_mut("/intent/ops"));
+    let skipped_ops = dropped.len();
     keep_ops(doc.get_mut("resolved"));
     keep_ops(doc.get_mut("inverse"));
     // Placements are ignored by replay: ones this code cannot read are dropped, not refused.
@@ -94,18 +102,25 @@ pub fn read_record(v: Value) -> Result<(Record, Option<Partial>), CoreError> {
         schema_version: version,
         skipped_ops,
         ignored_keys,
+        dropped,
     });
     Ok((record, partial))
 }
 
-/// Drops the ops of the list at `ops` that do not decode; how many it dropped.
-fn keep_ops(ops: Option<&mut Value>) -> usize {
+/// Drops the ops of the list at `ops` that do not decode; the indices they had, ascending.
+fn keep_ops(ops: Option<&mut Value>) -> Vec<usize> {
     let Some(Value::Array(ops)) = ops else {
-        return 0;
+        return Vec::new();
     };
-    let before = ops.len();
-    ops.retain(|op| serde_json::from_value::<Op>(op.clone()).is_ok());
-    before - ops.len()
+    let dropped: Vec<usize> = (0..ops.len())
+        .filter(|&i| serde_json::from_value::<Op>(ops[i].clone()).is_err())
+        .collect();
+    let mut i = 0;
+    ops.retain(|_| {
+        i += 1;
+        dropped.binary_search(&(i - 1)).is_err()
+    });
+    dropped
 }
 
 /// A snapshot of any version this code reads, and whether reading it ignored anything:
@@ -149,6 +164,28 @@ pub fn read_diff(diff: Value) -> Diff {
             .filter_map(|c| serde_json::from_value(c).ok())
             .collect(),
     }
+}
+
+/// `diff`, in a newer record's stored op indices (what its writer stored, what the tolerant
+/// replay computes), as its decoded intent indexes its ops: the entries of an op the read
+/// dropped ([`Partial::dropped`]) are left out and the others renumbered, so a decoded tx's
+/// diff and ops agree (`split_diff`).
+pub fn decoded_diff(mut diff: Diff, dropped: &[usize]) -> Diff {
+    if dropped.is_empty() {
+        return diff;
+    }
+    let decoded = |op: &mut u32| -> bool {
+        let i = usize::try_from(*op).unwrap_or(usize::MAX);
+        if dropped.binary_search(&i).is_ok() {
+            return false;
+        }
+        let before = dropped.partition_point(|&d| d < i);
+        *op = u32::try_from(i - before).unwrap_or(u32::MAX);
+        true
+    };
+    diff.changes.retain_mut(|c| decoded(&mut c.op));
+    diff.shifts.retain_mut(|s| decoded(&mut s.op));
+    diff
 }
 
 #[cfg(test)]

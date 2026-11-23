@@ -51,6 +51,7 @@ mod recover;
 mod reserved;
 pub mod scan;
 pub mod segment;
+mod served;
 pub mod server_id;
 pub mod snapfile;
 mod status;
@@ -87,6 +88,8 @@ pub use create::{
     crash_next_create_after_db_rename_for_test, delay_next_create_start_for_test,
     fail_next_create_marker_for_test,
 };
+#[cfg(any(test, feature = "test-hooks"))]
+pub use db::replays_for_test;
 pub use db::{SNAPSHOT_EVERY, replay_record};
 pub use export::ExportReport;
 #[cfg(any(test, feature = "test-hooks"))]
@@ -114,6 +117,7 @@ pub use recover::{RecoverReq, RecoverSel};
 #[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]
 pub use reserved::fail_link_checks_for_test;
+pub use served::ServedTx;
 pub use server_id::{ServerIdentity, server_id, server_identity};
 pub use status::{
     BranchStatus, INCOMPLETE_POLLS, ProjectStatus, QuarantineSummary, ReadOnly, StoreEvent, Warning,
@@ -209,8 +213,9 @@ pub(crate) fn unwritable(path: &Path) -> impl FnOnce(std::io::Error) -> StoreErr
 /// What became of a `txId` ([`Store::tx_status`]).
 #[derive(Debug, Clone, PartialEq)]
 pub enum TxStatus {
-    /// On its branch's history.
-    Committed(CommittedTx),
+    /// On its branch's history, as `tx.get` serves it ([`ServedTx`]: a newer record's stored
+    /// JSON).
+    Committed(ServedTx),
     /// Set aside in quarantine (`reason`: `SUPERSEDED` for an applied record whose line lost
     /// to a newer lease epoch, `DIVERGED_TAIL`, `STALE_EPOCH`, `MALFORMED`, `CONFLICT_COPY`;
     /// `origin`: `local`, `folder`, `foreign`). Its bytes are kept.
@@ -429,14 +434,18 @@ impl Store {
 
     /// Committed txs on `branch` with `rev > after`, with the branch's generation, read
     /// together: a caller that later commits with [`Store::commit_at_generation`] passes it.
+    /// As the op stream serves them ([`ServedTx`]: a newer record's stored JSON).
     pub fn ops_since_at(
         &self,
         branch: &str,
         after: u64,
-    ) -> Result<(Generation, Vec<CommittedTx>), StoreError> {
+    ) -> Result<(Generation, Vec<ServedTx>), StoreError> {
         let txn = self.conn.unchecked_transaction()?;
         let id = self.resolve_branch(branch)?;
-        let ops = self.ops_since(&id, after)?;
+        if db::latest_rev(&self.conn, &id)?.is_none() {
+            return Err(branch_not_found(branch).into());
+        }
+        let ops = branch::lineage::records_since_served(&self.conn, &id, after, true)?;
         let generation = history::generation(&txn, &id)?;
         txn.commit()?;
         Ok((generation, ops))
@@ -451,7 +460,7 @@ impl Store {
         branch: &str,
         after: u64,
         limit: u64,
-    ) -> Result<(Generation, Vec<CommittedTx>), StoreError> {
+    ) -> Result<(Generation, Vec<ServedTx>), StoreError> {
         let txn = self.conn.unchecked_transaction()?;
         let id = self.resolve_branch(branch)?;
         if db::latest_rev(&self.conn, &id)?.is_none() {

@@ -28,6 +28,7 @@ mod stack_rows_tests;
 #[path = "generation_tests.rs"]
 mod generation_tests;
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use fin_core::history::{DropMark, Lineage, LogRec, LogView, StackRec};
@@ -47,6 +48,9 @@ pub(crate) struct SqlLog<'a> {
     head: Option<(&'a str, u64, &'a Project)>,
     measurer: Option<&'a dyn TextMeasurer>,
     when_lost: fin_core::rebase::placement::WhenLost,
+    /// Per branch, the state after the last row [`LogView::partial`] judged, and its seq: the
+    /// forward replay the next newer tx of that branch continues ([`SqlLog::judge`]).
+    walk: RefCell<HashMap<String, (u64, Project)>>,
 }
 
 impl<'a> SqlLog<'a> {
@@ -56,6 +60,7 @@ impl<'a> SqlLog<'a> {
             head: None,
             measurer: None,
             when_lost: Default::default(),
+            walk: RefCell::default(),
         }
     }
 
@@ -78,6 +83,7 @@ impl<'a> SqlLog<'a> {
             head: Some((branch, rev, project)),
             measurer: None,
             when_lost: Default::default(),
+            walk: RefCell::default(),
         }
     }
 
@@ -88,6 +94,32 @@ impl<'a> SqlLog<'a> {
             when_lost: when,
             ..self
         }
+    }
+
+    /// Whether `branch`'s row at `seq` is read only in part here ([`LogView::partial`]): its
+    /// tolerant read or its replay on the state before it left something out. That state
+    /// comes from one forward replay per branch, which the next later row continues: a copy
+    /// plans its candidates in seq order, so a range of newer txs is replayed once. (A partial
+    /// tx stops periodic snapshots, so a state of its own for each would replay ever longer
+    /// prefixes, under the writer lock.) A row that is not there is not partial.
+    fn judge(&self, branch: &str, seq: u64) -> Result<bool, StoreError> {
+        let mut walk = self.walk.borrow_mut();
+        let (mut at, mut project) = match walk.remove(branch) {
+            Some((at, p)) if at < seq => (at, p),
+            _ => {
+                let at = seq.saturating_sub(1);
+                (at, lineage::state_at(self.conn, branch, at)?)
+            }
+        };
+        let mut partial = false;
+        for row in db::record_rows_in(self.conn, branch, at, Some(seq))? {
+            let (applied, _, left) = db::replay_row_partial(&project, branch, &row)?;
+            partial = row.0 == seq && left.is_some();
+            project = applied.project;
+            at = row.0;
+        }
+        walk.insert(branch.to_string(), (at, project));
+        Ok(partial)
     }
 
     /// `branch`'s own rows with `after < seq <= through`, pending diffs filled first.
@@ -266,27 +298,7 @@ impl LogView for SqlLog<'_> {
         if rec.record.schema_version <= fin_core::SCHEMA_VERSION {
             return Ok(false);
         }
-        let row: Option<(String, Vec<u8>)> = self
-            .conn
-            .query_row(
-                "SELECT tx_id, record_bytes FROM txs WHERE branch = ?1 AND seq = ?2",
-                rusqlite::params![rec.branch, crate::db::to_i64(rec.seq)?],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()
-            .map_err(StoreError::from)?;
-        let Some((tx_id, bytes)) = row else {
-            return Ok(false);
-        };
-        if crate::db::parse_record_partial(Some(rec.seq), &bytes)?
-            .1
-            .is_some()
-        {
-            return Ok(true);
-        }
-        let before = lineage::state_at(self.conn, &rec.branch, rec.seq.saturating_sub(1))?;
-        let (_, _, left) = db::replay_row_partial(&before, &rec.branch, &(rec.seq, tx_id, bytes))?;
-        Ok(left.is_some())
+        Ok(self.judge(&rec.branch, rec.seq)?)
     }
 
     fn when_lost(&self) -> fin_core::rebase::placement::WhenLost {

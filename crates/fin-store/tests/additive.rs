@@ -802,7 +802,8 @@ fn replace_snapshot(e: &Env, branch: &str, seq: u64, v: &Value) {
 /// snapshot marked `partialSince` a version above this one is trusted and marks the branch
 /// partial on its own; one marked at a version this Finisher supports (written by older
 /// code from a parent it read in part) is not trusted: the fork state is rebuilt from the
-/// parent's records, and the branch is writable.
+/// parent's records, and the branch is writable. Third review, blocker 1: also by a head that
+/// stays warm while another connection replaces the row (same fork rev and hash).
 #[test]
 fn a_fork_snapshot_mark_is_honoured_only_above_this_version() {
     let e = env();
@@ -824,17 +825,39 @@ fn a_fork_snapshot_mark_is_honoured_only_above_this_version() {
         .commit(tx_on(&a, &br, "c1", vec![marker(50)]))
         .unwrap_err();
     assert_update_needed(CoreError::from(err), 2);
-    a.close().unwrap();
 
-    replace_snapshot(&e, &br, 2, &seed(S));
-    let mut a = e.open("a");
+    // Third review, blocker 1: the head stays warm while another connection replaces the
+    // row by one marked at this version. The fork's rev and hash are unchanged, but the state
+    // the head was built from is superseded: it is rebuilt from the parent, not kept.
+    set_snapshot(a.db_path(), &br, 2, &seed(S));
     assert_eq!(
         a.snapshot(&br).unwrap(),
-        (2, at2),
-        "rebuilt from the parent"
+        (2, at2.clone()),
+        "the warm head is rebuilt from the parent too"
     );
-    assert!(a.status().warnings.iter().all(|w| w.code != "NEWER_FORMAT"));
     a.commit(tx_on(&a, &br, "c2", vec![marker(51)])).unwrap();
+    let warm = a.snapshot(&br).unwrap();
+    a.close().unwrap();
+    // Cold, the row marked at this version is passed over the same way.
+    let mut a = e.open("a");
+    assert_eq!(a.snapshot(&br).unwrap(), warm, "what a cold open builds");
+    let ids = markers(&warm.1);
+    assert_eq!(ids.len(), 3, "m1, m2 from the parent and c2's: {ids:?}");
+    assert!(a.status().warnings.iter().all(|w| w.code != "NEWER_FORMAT"));
+    a.commit(tx_on(&a, &br, "c3", vec![marker(52)])).unwrap();
+}
+
+/// Sets `branch`'s snapshot at `seq` in the database at `db` to `v`, through a connection of
+/// its own.
+fn set_snapshot(db: &Path, branch: &str, seq: u64, v: &Value) {
+    let n = Connection::open(db)
+        .unwrap()
+        .execute(
+            "UPDATE snapshots SET json = ?1 WHERE branch = ?2 AND seq = ?3",
+            params![v.to_string(), branch, seq as i64],
+        )
+        .unwrap();
+    assert_eq!(n, 1);
 }
 
 /// Blocker 3: a branch whose only state is a newer fork snapshot that does not decode (an
@@ -920,4 +943,219 @@ fn verify_lists_a_passed_over_snapshot_apart() {
     let main = &replay.details["branches"][0];
     assert_eq!(main["snapshotMismatches"], json!([]));
     assert_eq!(main["snapshotsPassedOver"], json!([2]));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Third review of batch 1 (Codex, 2026-11-23).
+
+/// Blocker 2: copy planning judges each newer tx on the state before it from one forward
+/// replay of the source, not a replay of its own from the last snapshot. A partial tx stops
+/// periodic snapshots, so `N` understood newer txs after it would otherwise replay
+/// `1 + 2 + … + N` rows. Merge and review planning both stay linear in `N`.
+#[test]
+fn copy_planning_replays_a_newer_range_once() {
+    const N: u64 = 60;
+    let e = env();
+    let (_a, mut b, seg1, tip) = started(&e);
+    let made = branch_record(2, &tip, "br1", 1, &tip);
+    let mut records = vec![made];
+    for seq in 3..4 + N {
+        let r = record(seq, &hash(records.last().unwrap()), true, seq == 3);
+        records.push(r);
+    }
+    plant(&e, &b, &seg1, 2, &records);
+    imported(&mut b);
+    assert_eq!(b.head(MAIN), 3 + N);
+    let include: Vec<String> = (4..4 + N).map(|s| format!("fmain{s}")).collect();
+
+    let before = fin_store::replays_for_test();
+    let plan = b
+        .review_plan_including(MAIN, "br1", Some(&include))
+        .unwrap();
+    let planned = fin_store::replays_for_test() - before;
+    assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
+    assert!(
+        planned <= 2 * N,
+        "review planning replayed {planned} rows for {N} txs"
+    );
+
+    let before = fin_store::replays_for_test();
+    b.merge(MergeReq {
+        tx_id: "mg".into(),
+        author: "test".into(),
+        from: MAIN.into(),
+        into: "br1".into(),
+        skip_conflicting: false,
+        include: Some(include),
+        source_up_to: None,
+        dry_run: false,
+        args_hash: None,
+        source_generation: None,
+    })
+    .unwrap();
+    let merged = fin_store::replays_for_test() - before;
+    assert!(
+        merged <= 2 * N,
+        "the merge replayed {merged} rows for {N} txs"
+    );
+    let ids = markers(&b.snapshot("br1").unwrap().1);
+    assert!(
+        ids.contains(&format!("m{}", 3 + N)) && !ids.contains(&"m3".to_string()),
+        "{ids:?}"
+    );
+}
+
+/// [`record`] one model version up whose intent starts with an op this reader does not know:
+/// the marker add sits at op index 1.
+fn record_unknown_first(seq: u64, parent: &str) -> Vec<u8> {
+    let mut v: Value = serde_json::from_slice(&record(seq, parent, true, false)).unwrap();
+    let novel = json!({ "op": "future.op", "target": "tl1" });
+    for ptr in ["/intent/ops", "/resolved"] {
+        let ops = v.pointer_mut(ptr).unwrap().as_array_mut().unwrap();
+        ops.insert(0, novel.clone());
+    }
+    serde_json::to_vec(&v).unwrap()
+}
+
+fn diff_json(s: &Store, branch: &str, seq: u64) -> Value {
+    let d: String = Connection::open(s.db_path())
+        .unwrap()
+        .query_row(
+            "SELECT diff FROM txs WHERE branch = ?1 AND seq = ?2",
+            params![branch, seq as i64],
+            |r| r.get(0),
+        )
+        .unwrap();
+    serde_json::from_str(&d).unwrap()
+}
+
+/// Blocker 4: the ops of a newer record keep their stored indices. With an unknown op at
+/// index 0 and a marker add at 1, this Finisher's tolerant replay names the marker's change
+/// op 1, as the newer writer's diff does: the import stores it so, and verify finds the
+/// newer writer's own diff (an entry of the unknown op, the marker's at op 1) matching.
+#[test]
+fn a_newer_diff_keeps_the_op_indices_of_its_record() {
+    let e = env();
+    let (_a, mut b, seg1, tip) = started(&e);
+    plant(&e, &b, &seg1, 2, &[record_unknown_first(2, &tip)]);
+    imported(&mut b);
+    let mine = diff_json(&b, MAIN, 2);
+    let changes = mine["changes"].as_array().unwrap();
+    assert!(!changes.is_empty(), "{mine}");
+    assert!(changes.iter().all(|c| c["op"] == 1), "{mine}");
+
+    let mut theirs = mine.clone();
+    theirs["changes"].as_array_mut().unwrap().insert(
+        0,
+        json!({ "kind": "futureThing", "id": "f1", "change": "added", "op": 0 }),
+    );
+    Connection::open(b.db_path())
+        .unwrap()
+        .execute(
+            "UPDATE txs SET diff = ?1 WHERE branch = ?2 AND seq = 2",
+            params![theirs.to_string(), MAIN],
+        )
+        .unwrap();
+    let report = b.verify();
+    let diffs = report
+        .checks
+        .iter()
+        .find(|c| c.name == "diffs_match")
+        .unwrap();
+    assert!(diffs.ok, "{:?}", diffs.details);
+    assert_eq!(diffs.details["mismatchCount"], 0);
+}
+
+/// Blocker 3 (plan point 6): `tx.get`, the log and the op pages serve a newer record's stored
+/// `intent` and diff as written, so an op and a key this Finisher does not know reach clients;
+/// Rust callers still read the decoded tx. A record of this version serves its decoded value.
+#[test]
+fn read_surfaces_serve_a_newer_records_stored_json() {
+    let e = env();
+    let (_a, mut b, seg1, tip) = started(&e);
+    let newer = record(2, &tip, true, true);
+    plant(&e, &b, &seg1, 2, std::slice::from_ref(&newer));
+    imported(&mut b);
+    let intent = serde_json::from_slice::<Value>(&newer).unwrap()["intent"].clone();
+    assert_eq!(intent["ops"].as_array().unwrap().len(), 2);
+    let diff = diff_json(&b, MAIN, 2);
+    let served = |v: Value| {
+        assert_eq!(v["rev"], 2);
+        assert_eq!(v["tx"], intent, "the stored intent");
+        assert_eq!(v["diff"], diff, "the stored diff");
+    };
+
+    let fin_store::TxStatus::Committed(c) = b.tx_status("fmain2").unwrap() else {
+        panic!("not committed");
+    };
+    assert_eq!(c.tx.ops.len(), 1, "decoded: the known op");
+    served(serde_json::to_value(&c).unwrap());
+    let log = serde_json::to_value(b.log(MAIN, None, 10).unwrap()).unwrap();
+    served(log["records"][1].clone());
+    let (_, page) = b.ops_page_at(MAIN, 1, 5).unwrap();
+    served(serde_json::to_value(&page).unwrap()[0].clone());
+    let (_, since) = b.ops_since_at(MAIN, 1).unwrap();
+    served(serde_json::to_value(&since).unwrap()[0].clone());
+
+    // A record of this version: its decoded value, as before.
+    let fin_store::TxStatus::Committed(c) = b.tx_status("t1").unwrap() else {
+        panic!("not committed");
+    };
+    assert_eq!(serde_json::to_value(&c).unwrap(), log["records"][0]);
+    assert_eq!(
+        log["records"][0]["tx"],
+        serde_json::to_value(&c.tx).unwrap()
+    );
+}
+
+/// Blocker 4, the decoded side: a decoded tx pairs its diff with the ops it decoded, so the
+/// stored indices of a record whose unknown op comes first are renumbered on read. A copy
+/// past such a partial tx reads its diff as a path step and is not `INVALID_FORMAT`; the
+/// partial tx itself is still refused `NEWER_FORMAT`.
+#[test]
+fn a_copy_past_a_partial_tx_with_its_unknown_op_first_reads_its_diff() {
+    let setup = |e: &Env| {
+        let (_a, mut b, seg1, tip) = started(e);
+        let made = branch_record(2, &tip, "br1", 1, &tip);
+        let partial = record_unknown_first(3, &hash(&made));
+        let understood = record(4, &hash(&partial), true, false);
+        plant(e, &b, &seg1, 2, &[made, partial, understood]);
+        imported(&mut b);
+        b
+    };
+    let e = env();
+    let mut b = setup(&e);
+    let fin_store::TxStatus::Committed(c) = b.tx_status("fmain3").unwrap() else {
+        panic!("not committed");
+    };
+    assert_eq!(c.tx.ops.len(), 1);
+    assert!(c.diff.changes.iter().all(|ch| ch.op == 0), "{:?}", c.diff);
+    let log = b.log(MAIN, None, 10).unwrap();
+    assert!(log.records[2].diff.changes.iter().all(|ch| ch.op == 0));
+
+    let only = ["fmain4".to_string()];
+    let plan = b.review_plan_including(MAIN, "br1", Some(&only)).unwrap();
+    assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
+    let all = b.review_plan(MAIN, "br1").unwrap_err();
+    assert_update_needed(CoreError::from(all), 3);
+    pick(&mut b, "fmain4", "br1").unwrap();
+    assert_update_needed(pick(&mut b, "fmain3", "br1").unwrap_err(), 3);
+
+    let e2 = env();
+    let mut c = setup(&e2);
+    assert_update_needed(merge(&mut c, "mg", None).unwrap_err(), 3);
+    c.merge(MergeReq {
+        tx_id: "mg2".into(),
+        author: "test".into(),
+        from: MAIN.into(),
+        into: "br1".into(),
+        skip_conflicting: false,
+        include: Some(vec!["fmain4".into()]),
+        source_up_to: None,
+        dry_run: false,
+        args_hash: None,
+        source_generation: None,
+    })
+    .unwrap();
+    assert!(markers(&c.snapshot("br1").unwrap().1).contains(&"m4".to_string()));
 }

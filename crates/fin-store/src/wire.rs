@@ -12,7 +12,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{ProjectStatus, StoreEvent};
+use crate::{ProjectStatus, ServedTx, StoreEvent};
 
 /// One engine event (`Engine.onEvent`), tagged by `type`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -271,7 +271,9 @@ pub struct MergeReport {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HistoryLog {
     pub head: u64,
-    pub records: Vec<CommittedTx>,
+    // As the log serves them ([`ServedTx`]: a newer record's stored JSON, arch D39); the
+    // schema is `CommittedTx`'s.
+    pub records: Vec<ServedTx>,
 }
 
 /// A branch head as a review plan saw it: the branch id, its head seq and the `txHash` of the

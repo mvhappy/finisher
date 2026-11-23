@@ -132,8 +132,8 @@ fn one(
         let stored: String = row.get(3)?;
         b.rows += 1;
         let record_row = (seq, tx_id.clone(), bytes);
-        let applied = match db::replay_row(&project, branch, &record_row) {
-            Ok(a) => a,
+        let (applied, dropped) = match db::replay_row_partial(&project, branch, &record_row) {
+            Ok((a, _, left)) => (a, left.map(|p| p.dropped).unwrap_or_default()),
             Err(e) => {
                 b.stopped = Some(json!({ "seq": seq, "error": fin_core::CoreError::from(e) }));
                 return Ok(b);
@@ -141,7 +141,9 @@ fn one(
         };
         if stored == crate::diffs::NOT_STORED {
             b.not_stored += 1;
-        } else if stored_diff(&record_row.2, &stored).as_ref() != Some(&applied.diff) {
+        } else if stored_diff(&record_row.2, &stored, &dropped).as_ref()
+            != Some(&fin_core::upgrade::decoded_diff(applied.diff, &dropped))
+        {
             b.diff_mismatch_count += 1;
             if b.diff_mismatches.len() < LIST {
                 b.diff_mismatches
@@ -164,7 +166,8 @@ fn one(
 
 /// A row's stored diff as every reader sees it ([`db::stored_diff`]); `None` when it does not
 /// decode, which counts as a mismatch.
-fn stored_diff(record_bytes: &[u8], stored: &str) -> Option<Diff> {
+/// Both in the ops the record decoded to (`dropped`: the stored indices of the others).
+fn stored_diff(record_bytes: &[u8], stored: &str, dropped: &[usize]) -> Option<Diff> {
     let record: serde_json::Value = serde_json::from_slice(record_bytes).ok()?;
-    db::stored_diff(&record, stored).ok()
+    db::stored_diff(&record, stored, dropped).ok()
 }

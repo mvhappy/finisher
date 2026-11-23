@@ -38,7 +38,10 @@ pub(crate) fn data_version(conn: &rusqlite::Connection) -> Result<i64, StoreErro
 /// from its parent's state at its fork ([`fork_state`]). Drops the cache entry when the
 /// branch does not exist. The partial mark comes from the lineage ([`partial::mark`]) on a
 /// fresh load and whenever another connection wrote since, and from each row replayed after
-/// it.
+/// it. A cached head that is partial, or that another connection's write made partial, is
+/// loaded again then: its state depends on the snapshot it started from, which that write may
+/// have replaced (a fork snapshot marked `partialSince` replaced by one this code passes
+/// over), so only a full state is kept across another connection's write.
 pub(crate) fn refresh(
     conn: &rusqlite::Connection,
     heads: &mut HashMap<String, Head>,
@@ -60,12 +63,33 @@ pub(crate) fn refresh(
             head.tip = Some(db::hash_bytes(&row.2));
         }
         let seen = data_version(conn)?;
-        if head.seen != Some(seen) {
-            head.partial = partial::mark(conn, branch)?;
-            head.seen = Some(seen);
+        if head.seen == Some(seen) {
+            return Ok(());
         }
-        return Ok(());
+        let mark = partial::mark(conn, branch)?;
+        if mark.is_none() && head.partial.is_none() {
+            head.seen = Some(seen);
+            return Ok(());
+        }
+        // A partial state is the one its basis gave (a snapshot read in part, a fork snapshot
+        // marked `partialSince`): another connection may have replaced that basis, or made
+        // the head partial through one. Built again from the database, as a cold load does.
+        return load(conn, heads, branch, seen, mark);
     }
+    let seen = data_version(conn)?;
+    let mark = partial::mark(conn, branch)?;
+    load(conn, heads, branch, seen, mark)
+}
+
+/// [`refresh`]'s cold load of `branch`: its latest readable snapshot (its fork state when it
+/// has none) and the rows after it, with the partial mark `partial` derived at `seen`.
+fn load(
+    conn: &rusqlite::Connection,
+    heads: &mut HashMap<String, Head>,
+    branch: &str,
+    seen: i64,
+    partial: Option<Mark>,
+) -> Result<(), StoreError> {
     let (mut rev, mut project) = match db::latest_snapshot(conn, branch)? {
         Some(snap) => snap,
         None => fork_state(conn, branch)?,
@@ -76,8 +100,7 @@ pub(crate) fn refresh(
         rev = row.0;
         tip = Some(db::hash_bytes(&row.2));
     }
-    let seen = Some(data_version(conn)?);
-    let partial = partial::mark(conn, branch)?;
+    let seen = Some(seen);
     heads.insert(
         branch.to_string(),
         Head {

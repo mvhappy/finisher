@@ -406,6 +406,7 @@ fn a_write_past_its_first_append_sees_another_connections_mark() {
         )
         .unwrap();
     let a1 = tg(&s, "a1");
+    let head = s.head(MAIN);
     let err = s
         .write("w1", false, |ctx| {
             let d = edit(ctx, "w1", vec![insert(&a1, "$x", 5, 1)])?;
@@ -414,6 +415,9 @@ fn a_write_past_its_first_append_sees_another_connections_mark() {
         })
         .unwrap_err();
     assert_eq!(err.code(), "NEWER_FORMAT");
+    // Third review of batch 1: the append before the refusal is rolled back with it.
+    assert_eq!(s.head(MAIN), head);
+    assert_eq!(s.tx_status("w1").unwrap(), TxStatus::Unknown);
 }
 
 /// Second review of batch 1, blocker 5: a write's own append keeps the head's partial

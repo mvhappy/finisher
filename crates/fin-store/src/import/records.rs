@@ -188,8 +188,13 @@ pub(super) fn one(
         e
     };
     let (record, read_left) = read_partial(branch, slice, bytes, meta)?;
-    let (applied, skipped) =
-        db::apply_record(&h.project, &record).map_err(|e| Stop::Failed(with(e)))?;
+    let (applied, skipped) = db::apply_record(&h.project, &record, read_left.as_ref())
+        .map_err(|e| Stop::Failed(with(e)))?;
+    // Stored in the record's op indices; the decoded tx pairs it with the ops it decoded.
+    let dropped = read_left
+        .as_ref()
+        .map(|p| p.dropped.clone())
+        .unwrap_or_default();
     let partial = h
         .partial
         .or(db::left_out(read_left, &record, skipped).map(Mark::from));
@@ -221,7 +226,7 @@ pub(super) fn one(
         rev: meta.seq,
         link: db::committed_link(&record).map_err(StoreError::from)?,
         tx: record.intent,
-        diff: applied.diff,
+        diff: fin_core::upgrade::decoded_diff(applied.diff, &dropped),
         bindings: record.bindings,
     };
     Ok((applied.project, tx, partial))

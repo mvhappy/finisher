@@ -4,10 +4,10 @@ use std::collections::BTreeMap;
 
 use fin_core::upgrade::{Partial, read_record};
 use fin_core::{
-    Applied, CommittedTx, CoreError, Diff, Link, Op, Project, Record, RecordKind, SCHEMA_VERSION,
-    Tx, apply_committed, apply_committed_tolerant, encode_record, resolve_ops, upcast_diff,
+    Applied, CoreError, Diff, Link, Op, Project, Record, RecordKind, SCHEMA_VERSION, Tx,
+    apply_committed, apply_committed_tolerant, encode_record, resolve_ops, upcast_diff,
 };
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
 use super::{hash_bytes, to_i64, to_u64};
@@ -312,12 +312,6 @@ pub(crate) fn kind_text(kind: RecordKind) -> Result<String, StoreError> {
     Ok(fin_core::kind_name(kind))
 }
 
-const TX_COLUMNS: &str = "seq, record_bytes, diff";
-
-fn committed_from_row(row: &Row<'_>) -> rusqlite::Result<(i64, Vec<u8>, String)> {
-    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-}
-
 /// Bytes to a [`Record`]: not JSON, or not a record, is `INVALID_FORMAT` with
 /// `details {kind: "record", reason}`, plus `seq` when the row is known. A record one model
 /// version up whose floor this code meets is read tolerantly ([`parse_record_partial`]).
@@ -371,7 +365,8 @@ fn parse_record_full(
     let diff = diff
         .zip(raw)
         .map(|(d, raw)| {
-            stored_diff(&raw, d).map_err(|e| match e {
+            let dropped = partial.as_ref().map_or(&[][..], |p| &p.dropped);
+            stored_diff(&raw, d, dropped).map_err(|e| match e {
                 StoreError::Core(e) => with_seq(e).into(),
                 e => e,
             })
@@ -385,14 +380,21 @@ fn parse_record_full(
 /// (v1-shaped, never rewritten) is upcast against the record's raw v1 `intent.ops`.
 ///
 /// The diff of a record one model version up is read tolerantly
-/// (`fin_core::upgrade::read_diff`, arch D39).
-pub(crate) fn stored_diff(record: &Value, diff: &str) -> Result<Diff, StoreError> {
+/// (`fin_core::upgrade::read_diff`, arch D39). It is stored in the record's op indices; read,
+/// it is renumbered as the decoded intent indexes its ops (`dropped`: the stored indices of
+/// the ops the record's read left out, `fin_core::upgrade::decoded_diff`).
+pub(crate) fn stored_diff(
+    record: &Value,
+    diff: &str,
+    dropped: &[usize],
+) -> Result<Diff, StoreError> {
     let diff: Value = serde_json::from_str(diff)?;
     if record["schemaVersion"]
         .as_u64()
         .is_some_and(|v| v > u64::from(SCHEMA_VERSION))
     {
-        return Ok(fin_core::upgrade::read_diff(diff));
+        let read = fin_core::upgrade::read_diff(diff);
+        return Ok(fin_core::upgrade::decoded_diff(read, dropped));
     }
     let v1_ops: &[Value] = if record["schemaVersion"] == 1 {
         record["intent"]["ops"]
@@ -402,37 +404,6 @@ pub(crate) fn stored_diff(record: &Value, diff: &str) -> Result<Diff, StoreError
         &[]
     };
     Ok(upcast_diff(diff, v1_ops)?)
-}
-
-fn decode((seq, bytes, diff): (i64, Vec<u8>, String)) -> Result<CommittedTx, StoreError> {
-    let seq = to_u64(seq)?;
-    let (record, diff) = parse_record_with_diff(Some(seq), &bytes, Some(&diff))?;
-    Ok(CommittedTx {
-        rev: seq,
-        link: committed_link(&record)?,
-        tx: record.intent,
-        diff: diff.unwrap_or_default(),
-        bindings: record.bindings,
-    })
-}
-
-pub(crate) fn find_tx(conn: &Connection, tx_id: &str) -> Result<Option<CommittedTx>, StoreError> {
-    let sql = format!("SELECT {TX_COLUMNS}, branch FROM txs WHERE tx_id = ?1");
-    let read = || -> Result<Option<_>, StoreError> {
-        Ok(conn
-            .query_row(&sql, params![tx_id], |r| {
-                Ok((committed_from_row(r)?, r.get::<_, String>(3)?))
-            })
-            .optional()?)
-    };
-    let mut row = read()?;
-    if let Some(((_, _, diff), branch)) = &row
-        && diff == crate::diffs::NOT_STORED
-    {
-        crate::diffs::fill(conn, branch)?;
-        row = read()?;
-    }
-    row.map(|(r, _)| decode(r)).transpose()
 }
 
 /// The placements record `tx_id` stored (`Record::placements`; empty for a record that has
@@ -454,24 +425,6 @@ pub(crate) fn placements_of(
     })
 }
 
-/// Committed txs of `branch`'s own rows with `after < rev <= through` (`None`: no upper
-/// bound), in rev order, as stored: the caller fills pending diffs first
-/// ([`crate::branch::lineage::records_since`], which reads a branch's whole lineage).
-pub(crate) fn txs_in(
-    conn: &Connection,
-    branch: &str,
-    after: u64,
-    through: Option<u64>,
-) -> Result<Vec<CommittedTx>, StoreError> {
-    let sql = format!(
-        "SELECT {TX_COLUMNS} FROM txs WHERE branch = ?1 AND seq > ?2 AND seq <= ?3 ORDER BY seq"
-    );
-    let mut stmt = conn.prepare_cached(&sql)?;
-    let through = through.map_or(Ok(i64::MAX), to_i64)?;
-    let rows = stmt.query_map(params![branch, to_i64(after)?, through], committed_from_row)?;
-    rows.map(|r| decode(r?)).collect()
-}
-
 /// Applies the stored record `bytes` to `project`: upcasts it and re-applies its intent with the
 /// recorded bindings fixing every id ([`apply_committed`]: structural checks only, no policy and
 /// no comparison with the stored diff), so history is never re-judged.
@@ -479,19 +432,22 @@ pub(crate) fn txs_in(
 /// Structural damage is `REPLAY_FAILED` with `details {txId, cause}`. Bytes that are not JSON, or
 /// not a record (or newer than this Finisher), are the error of [`parse_record`].
 pub fn replay_record(project: &Project, bytes: &[u8]) -> Result<Applied, StoreError> {
-    let record = parse_record(None, bytes)?;
-    Ok(apply_record(project, &record)?.0)
+    let (record, partial) = parse_record_partial(None, bytes)?;
+    Ok(apply_record(project, &record, partial.as_ref())?.0)
 }
 
 /// `record` replayed on `project`: [`apply_committed`] at or below this model version; above
-/// it (a record [`read_record`] read tolerantly), [`apply_committed_tolerant`], whose skipped
-/// ops are counted.
+/// it (a record [`read_record`] read tolerantly, `read` what that read left out),
+/// [`apply_committed_tolerant`], whose skipped ops are counted and whose diff names each op
+/// by its index in the stored record.
 pub(crate) fn apply_record(
     project: &Project,
     record: &Record,
+    read: Option<&Partial>,
 ) -> Result<(Applied, usize), CoreError> {
     if record.schema_version > SCHEMA_VERSION {
-        apply_committed_tolerant(project, &record.intent, &record.bindings)
+        let dropped = read.map_or(&[][..], |p| &p.dropped);
+        apply_committed_tolerant(project, &record.intent, &record.bindings, dropped)
     } else {
         apply_committed(project, &record.intent, &record.bindings).map(|a| (a, 0))
     }
@@ -512,6 +468,7 @@ pub(crate) fn left_out(
         schema_version: record.schema_version,
         skipped_ops: 0,
         ignored_keys: 0,
+        dropped: Vec::new(),
     });
     p.skipped_ops += skipped;
     Some(p)
@@ -545,6 +502,8 @@ pub(crate) fn replay_row_partial(
     branch: &str,
     (seq, tx_id, bytes): &RecordRow,
 ) -> Result<(Applied, Record, Option<Partial>), StoreError> {
+    #[cfg(any(test, feature = "test-hooks"))]
+    super::REPLAYS.with(|c| c.set(c.get() + 1));
     let (record, partial) = parse_record_partial(Some(*seq), bytes)?;
     if record.seq != *seq || record.tx_id != *tx_id || record.intent.branch != branch {
         return Err(CoreError::new(
@@ -559,12 +518,13 @@ pub(crate) fn replay_row_partial(
         .with_fix("the stored history is damaged; restore the project from a backup")
         .into());
     }
-    let (applied, skipped) = apply_record(project, &record).map_err(|mut e| {
-        if let serde_json::Value::Object(map) = &mut e.details {
-            map.insert("seq".into(), serde_json::json!(seq));
-        }
-        StoreError::from(e)
-    })?;
+    let (applied, skipped) =
+        apply_record(project, &record, partial.as_ref()).map_err(|mut e| {
+            if let serde_json::Value::Object(map) = &mut e.details {
+                map.insert("seq".into(), serde_json::json!(seq));
+            }
+            StoreError::from(e)
+        })?;
     let partial = left_out(partial, &record, skipped);
     Ok((applied, record, partial))
 }

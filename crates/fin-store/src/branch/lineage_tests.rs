@@ -376,10 +376,10 @@ fn parent_short_of_the_fork_is_db_error() {
 }
 
 /// `(rev, tx.branch)` of `records`.
-fn revs(records: &[CommittedTx]) -> Vec<(u64, String)> {
+fn revs<T: std::borrow::Borrow<CommittedTx>>(records: &[T]) -> Vec<(u64, String)> {
     records
         .iter()
-        .map(|c| (c.rev, c.tx.branch.clone()))
+        .map(|c| (c.borrow().rev, c.borrow().tx.branch.clone()))
         .collect()
 }
 
