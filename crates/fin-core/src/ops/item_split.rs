@@ -117,7 +117,9 @@ pub(crate) fn apply(
         ItemBody::Clip {
             source_in, speed, ..
         } => *source_in = source_in.checked_add(s.offset.checked_mul(*speed)?)?,
-        ItemBody::Nested { source_in, .. } | ItemBody::Graphic { source_in, .. } => {
+        ItemBody::Nested { source_in, .. }
+        | ItemBody::Graphic { source_in, .. }
+        | ItemBody::Generator { source_in, .. } => {
             *source_in = source_in.checked_add(s.offset)?;
         }
         _ => {}

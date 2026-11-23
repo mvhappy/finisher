@@ -244,6 +244,14 @@ impl<'a> Walk<'a> {
             | ItemBody::Graphic { asset, .. } => {
                 assets.insert(asset.clone());
             }
+            // A generator reads no asset of its own; its asset-typed params (8H) are inputs.
+            ItemBody::Generator { params, .. } => {
+                assets.extend(
+                    params
+                        .values()
+                        .filter_map(|v| v.asset().map(str::to_string)),
+                );
+            }
             ItemBody::Caption { .. } | ItemBody::Adjustment {} | ItemBody::Nested { .. } => {}
         }
         self.record(&item.id, kind_of(&item.body), assets);

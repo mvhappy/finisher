@@ -43,7 +43,8 @@ pub(crate) fn exists(project: &Project, kind: IdKind, id: &str) -> bool {
         | IdKind::Graphic
         | IdKind::Image
         | IdKind::Adjustment
-        | IdKind::Nested => items(project).any(|c| c.id == id),
+        | IdKind::Nested
+        | IdKind::Generator => items(project).any(|c| c.id == id),
         IdKind::Track => tracks(project).any(|t| t.id == id),
         IdKind::Timeline => project.timelines.iter().any(|tl| tl.id == id),
         IdKind::Marker => project

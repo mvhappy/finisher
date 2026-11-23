@@ -273,13 +273,14 @@ impl<'a> Cx<'a> {
 // ---- shared helpers ----
 
 /// The item kinds a predicate may name.
-pub(crate) const ITEM_KINDS: [&str; 6] = [
+pub(crate) const ITEM_KINDS: [&str; 7] = [
     "clip",
     "caption",
     "graphic",
     "image",
     "adjustment",
     "nested",
+    "generator",
 ];
 
 /// `Err` (a task error) unless `kind` is an item kind (or, with `transition`, that too).

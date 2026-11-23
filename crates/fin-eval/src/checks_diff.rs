@@ -142,6 +142,21 @@ fn continues(a: &Item, b: &Item) -> Result<bool, String> {
                 source_in: sy,
             },
         ) => x == y && after(*sx, one)? == *sy,
+        // A split generator: same kind, params and seed, generator time continuing.
+        (
+            ItemBody::Generator {
+                generator: x,
+                params: px,
+                source_in: sx,
+                seed: dx,
+            },
+            ItemBody::Generator {
+                generator: y,
+                params: py,
+                source_in: sy,
+                seed: dy,
+            },
+        ) => x == y && px == py && dx == dy && after(*sx, one)? == *sy,
         (ItemBody::Image { asset: x }, ItemBody::Image { asset: y }) => x == y,
         (ItemBody::Adjustment {}, ItemBody::Adjustment {}) => true,
         _ => false,

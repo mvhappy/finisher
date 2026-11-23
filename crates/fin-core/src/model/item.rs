@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::CoreError;
 use crate::model::caption::CaptionBlock;
-use crate::model::{is_default, is_false, is_one, is_one_time, is_true, is_zero, is_zero_time};
+pub use crate::model::common_parts::{AudioParams, Effect, Mask};
+use crate::model::kind_name::KindName;
+use crate::model::{is_default, is_one, is_one_time, is_zero, is_zero_time};
 use crate::time::Rational;
 
 /// One item on a track. On the wire the body's `kind` and fields and the common fields sit
@@ -68,6 +70,25 @@ pub enum ItemBody {
         // Offset into the nested timeline, in seconds.
         source_in: Rational,
     },
+    /// A picture a generator kind draws (schema 9, arch D47, #314): `generator` is a kind name
+    /// (a built-in's bare name, none yet, or a pack's `@<publisher>/<name>:<kind>`), `params`
+    /// its sparse parameter values (keyframed under `params.<name>`). Generator time =
+    /// `sourceIn + (t − start)`, moved by a split or a start-edge move as a graphic's;
+    /// `seed` is copied by a split. Video tracks only; drawing it is 8H's.
+    Generator {
+        generator: KindName,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        params: BTreeMap<String, ParamValue>,
+        // Offset into the generator's time, in seconds; may be negative, eval clamps at 0.
+        #[serde(default, skip_serializing_if = "is_zero_time")]
+        source_in: Rational,
+        #[serde(default, skip_serializing_if = "is_zero_u32")]
+        seed: u32,
+    },
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
 }
 
 fn one_time() -> Rational {
@@ -277,75 +298,6 @@ impl FrameBlend {
     }
 }
 
-/// One effect of an item (`fx<n>`, addressed as `(item, effect)`); `params` is sparse.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct Effect {
-    pub id: String,
-    pub kind: String,
-    #[serde(default = "yes", skip_serializing_if = "is_true")]
-    pub enabled: bool,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub params: BTreeMap<String, ParamValue>,
-}
-
-fn yes() -> bool {
-    true
-}
-
-impl Effect {
-    /// Every id the effect carries, mutably: its own and the assets its params name.
-    pub fn refs_mut(&mut self) -> Vec<&mut String> {
-        let mut out = vec![&mut self.id];
-        out.extend(self.params.values_mut().filter_map(ParamValue::asset_mut));
-        out
-    }
-
-    /// The ids [`Effect::refs_mut`] lists.
-    pub fn ids(&self) -> Vec<&str> {
-        let mut out = vec![self.id.as_str()];
-        out.extend(self.params.values().filter_map(ParamValue::asset));
-        out
-    }
-}
-
-/// A matte that masks the item.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct Mask {
-    /// A `matte` asset id (schema 7). An older free string that names no asset stays as it is
-    /// and renders `MATTE_MISSING` until relinked (plan 6D Decision 2).
-    pub matte: String,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub feather: f64,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub choke: f64,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub invert: bool,
-}
-
-/// The item's own audio: gain in dB, pan in −1…1, fades in seconds. A fade's offset
-/// (schema 4) places its window past the item's edge: the fade-in runs over
-/// `[start − fadeInOffset, start − fadeInOffset + fadeIn)`, the fade-out over
-/// `[end + fadeOutOffset − fadeOut, end + fadeOutOffset)`, and only the part inside the item
-/// sounds. A split sets them so each half keeps the original envelope (spec §5.13).
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct AudioParams {
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub gain: f64,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub pan: f64,
-    #[serde(default, skip_serializing_if = "is_zero_time")]
-    pub fade_in: Rational,
-    #[serde(default, skip_serializing_if = "is_zero_time")]
-    pub fade_out: Rational,
-    #[serde(default, skip_serializing_if = "is_zero_time")]
-    pub fade_in_offset: Rational,
-    #[serde(default, skip_serializing_if = "is_zero_time")]
-    pub fade_out_offset: Rational,
-}
-
 /// A keyframe; `at` is relative to the item's start (plan 4C Decision 13). `id` (`kf<n>`) is
 /// stable (spec §5.12): unique within the item, kept by trims, moves and splits.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -515,11 +467,12 @@ impl ItemBody {
             ItemBody::Image { .. } => "image",
             ItemBody::Adjustment {} => "adjustment",
             ItemBody::Nested { .. } => "nested",
+            ItemBody::Generator { .. } => "generator",
         }
     }
 
     /// Every id the body names (an asset, a nested timeline, a caption style, the assets a
-    /// graphic's slots name), mutably.
+    /// graphic's slots or a generator's params name), mutably.
     pub fn refs_mut(&mut self) -> Vec<&mut String> {
         match self {
             ItemBody::Graphic { asset, slots, .. } => {
@@ -527,6 +480,10 @@ impl ItemBody {
                 out.extend(slots.values_mut().filter_map(ParamValue::asset_mut));
                 out
             }
+            ItemBody::Generator { params, .. } => params
+                .values_mut()
+                .filter_map(ParamValue::asset_mut)
+                .collect(),
             ItemBody::Clip { asset, .. } | ItemBody::Image { asset } => vec![asset],
             ItemBody::Nested { timeline, .. } => vec![timeline],
             ItemBody::Caption { block } => vec![&mut block.style],
@@ -541,6 +498,9 @@ impl ItemBody {
                 let mut out = vec![asset.as_str()];
                 out.extend(slots.values().filter_map(ParamValue::asset));
                 out
+            }
+            ItemBody::Generator { params, .. } => {
+                params.values().filter_map(ParamValue::asset).collect()
             }
             ItemBody::Clip { asset, .. } | ItemBody::Image { asset } => vec![asset],
             ItemBody::Nested { timeline, .. } => vec![timeline],

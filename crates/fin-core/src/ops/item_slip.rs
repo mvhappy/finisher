@@ -52,7 +52,8 @@ fn validate(
             (*source_in, Some(max))
         }
         ItemBody::Nested { source_in, .. } => (*source_in, None),
-        ItemBody::Graphic { .. } => {
+        // Unbounded: template time and generator time are held at 0 by eval.
+        ItemBody::Graphic { .. } | ItemBody::Generator { .. } => {
             if bindings.policy() {
                 check_unlocked(track, Some(id), bindings)?;
             }
@@ -64,7 +65,7 @@ fn validate(
                 format!("a {} item has no source to slip", it.body.kind_name()),
             )
             .with_details(json!({ "item": id, "kind": it.body.kind_name() }))
-            .with_fix("slip a clip, a nested item or a graphic"));
+            .with_fix("slip a clip, a nested item, a graphic or a generator"));
         }
     };
     if !bindings.policy() {
@@ -100,7 +101,8 @@ pub(crate) fn apply(
     match &mut it.body {
         ItemBody::Clip { source_in, .. }
         | ItemBody::Nested { source_in, .. }
-        | ItemBody::Graphic { source_in, .. } => {
+        | ItemBody::Graphic { source_in, .. }
+        | ItemBody::Generator { source_in, .. } => {
             *source_in = source_in.checked_add(s.delta)?;
         }
         _ => return Err(wrong_op(op)),

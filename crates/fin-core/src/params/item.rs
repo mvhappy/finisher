@@ -14,6 +14,7 @@ const ALL: &[&str] = &[
     "image",
     "adjustment",
     "nested",
+    "generator",
 ];
 const SOURCED: &[&str] = &["clip", "nested"];
 /// The kinds with a picture of their own to fit into the frame (plan 6D Decision 21).
@@ -400,6 +401,18 @@ pub(super) fn find(
             fonts: Vec::new(),
         };
         return slot_spec(template.unwrap_or(&empty), asset, slot);
+    }
+    // A generator's params have no spec until 8H pins its pack (arch D47, #314).
+    if path.starts_with("params.")
+        && let ItemBody::Generator { generator, .. } = &item.body
+    {
+        return Err(CoreError::new(
+            "INVALID_OP",
+            format!("generator parameters cannot be edited yet ({generator})"),
+        )
+        .with_details(json!({ "reason": "notYet", "item": item.id, "path": path,
+                              "generator": generator }))
+        .with_fix("generator parameters become editable with plugin packs"));
     }
     if path.starts_with("mask.") && item.common.mask.is_none() {
         return Err(

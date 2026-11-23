@@ -40,6 +40,8 @@ pub enum ItemKind {
     Image,
     Adjustment,
     Nested,
+    /// A generator item (schema 9, arch D47): a layer with no source until 8H draws it.
+    Generator,
 }
 
 /// One item drawn at the plan's time. `local` is the time from the item's start: negative for

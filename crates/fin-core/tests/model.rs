@@ -224,6 +224,16 @@ fn every_kind() -> Vec<Item> {
             },
             Common::default(),
         ),
+        item(
+            "gen1",
+            ItemBody::Generator {
+                generator: fin_core::KindName::parse("@acme/fx:noise").unwrap(),
+                params: BTreeMap::from([("scale".into(), ParamValue::Number(2.5))]),
+                source_in: r("1/2"),
+                seed: 7,
+            },
+            busy_common(),
+        ),
     ]
 }
 
@@ -409,7 +419,7 @@ fn ids_after_counts_every_kind() {
     let mut items = every_kind();
     for (it, id) in items
         .iter_mut()
-        .zip(["c3", "cap6", "g2", "img8", "adj4", "nst7"])
+        .zip(["c3", "cap6", "g2", "img8", "adj4", "nst7", "gen9"])
     {
         it.id = id.into();
     }
@@ -439,7 +449,7 @@ fn ids_after_counts_every_kind() {
         next,
         [
             "a1", "t10", "c4", "tl5", "br1", "cap7", "g3", "img9", "adj5", "nst8", "m6", "tr14",
-            "b15", "fx12", "lk13", "st16", "kf4"
+            "b15", "fx12", "lk13", "st16", "kf4", "gen10"
         ]
     );
 }
@@ -452,7 +462,7 @@ fn new_id_prefixes_are_unambiguous() {
         prefixes,
         [
             "a", "t", "c", "tl", "br", "cap", "g", "img", "adj", "nst", "m", "tr", "b", "fx", "lk",
-            "st", "kf"
+            "st", "kf", "gen"
         ]
     );
     for (i, a) in prefixes.iter().enumerate() {
@@ -485,6 +495,7 @@ fn new_id_prefixes_are_unambiguous() {
         IdKind::Image,
         IdKind::Adjustment,
         IdKind::Nested,
+        IdKind::Generator,
     ]) {
         assert_eq!(IdKind::of_item(body), kind);
         assert!(kind.is_item());

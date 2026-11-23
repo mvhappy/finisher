@@ -25,6 +25,9 @@
 //!   policy; speed is 1). A restore or move does not re-check the end: the nested timeline's
 //!   length changes with its own edits, as the trims and slips of a nested item are bounded
 //!   by 0 alone;
+//! - `generator` (schema 9, arch D47) goes on video tracks; the assets its params name exist
+//!   (structural). A client may not create one until 8H (`INVALID_OP {reason: notYet}`);
+//!   replay and internal applies (restores, undo) take it;
 //! - a graphic's slots must be its template's (`SLOT_UNKNOWN`) with values of the slot's kind
 //!   (`PARAM_TYPE`), both structural, in range (policy; plan 4C Task 11).
 
@@ -117,6 +120,14 @@ pub(crate) fn check_body(
             (TrackKind::Video, &[AssetKind::LottieTemplate])
         }
         ItemBody::Adjustment {} => (TrackKind::Video, &[]),
+        // No spec to check `params` against until 8H pins a pack's: only the assets they name
+        // must exist (structural, as every id an item carries).
+        ItemBody::Generator { params, .. } => {
+            for a in params.values().filter_map(ParamValue::asset) {
+                named(a)?;
+            }
+            (TrackKind::Video, &[])
+        }
         ItemBody::Caption { block } => {
             check_caption(project, block, None, bindings)?;
             (TrackKind::Caption, &[])
@@ -156,6 +167,18 @@ pub(crate) fn check_body(
         }
     }
     Ok(())
+}
+
+/// `INVALID_OP {reason: notYet}`: a client may not create a generator item until 8H pins the
+/// pack that declares its kind (no `ParamSpec` to check its params against). Replay and
+/// internal applies take one (schema 9 holds the member; arch D47, #314).
+fn not_yet(generator: &crate::model::KindName) -> CoreError {
+    CoreError::new(
+        "INVALID_OP",
+        format!("generator items cannot be created yet ({generator})"),
+    )
+    .with_details(json!({ "reason": "notYet", "kind": "generator", "generator": generator }))
+    .with_fix("generators arrive with plugin packs; edit an existing generator item instead")
 }
 
 /// A new nested item's `sourceIn + duration` ends within the timeline it shows (its last item
@@ -223,6 +246,11 @@ pub(crate) fn validate(
     bindings: &Bindings,
 ) -> Result<TrackAt, CoreError> {
     let i = payload(op)?;
+    if let ItemBody::Generator { generator, .. } = &i.body
+        && !bindings.internal()
+    {
+        return Err(not_yet(generator));
+    }
     let ti = track_index(project, &bindings.resolve(&i.track)?)?;
     let track = ti.get(project);
     check_body(
@@ -333,9 +361,11 @@ pub(crate) fn footprint(op: &Op, op_diff: &Diff) -> Footprint {
     {
         f.uses.push(block.style.clone());
     }
-    if let ItemBody::Graphic { slots, .. } = &i.body {
+    if let ItemBody::Graphic { slots: values, .. } | ItemBody::Generator { params: values, .. } =
+        &i.body
+    {
         f.uses.extend(
-            slots
+            values
                 .values()
                 .filter_map(ParamValue::asset)
                 .map(str::to_string),

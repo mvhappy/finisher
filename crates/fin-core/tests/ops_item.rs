@@ -1108,3 +1108,139 @@ fn negative_zero_is_stored_as_zero_and_non_finite_is_refused() {
     .unwrap_err();
     assert_eq!(e.code, "INVALID_RANGE");
 }
+
+// Generator items (arch D47, #314): a structural member of schema 9; creation is refused from
+// clients until 8H.
+
+fn item_on<'a>(p: &'a Project, id: &str) -> &'a Item {
+    p.timelines[0]
+        .tracks
+        .iter()
+        .flat_map(|t| &t.items)
+        .find(|i| i.id == id)
+        .unwrap_or_else(|| panic!("no item {id}"))
+}
+
+#[test]
+fn generator_insert_is_refused_from_a_client_and_replays() {
+    let p = with_clips(&[4, 4]);
+    let op = generator_insert("$g", "t1", secs(4), secs(2), InsertMode::Ripple);
+    let e = try_apply(&p, vec![op.clone()]).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"], &e.details["kind"]),
+        ("INVALID_OP", &json!("notYet"), &json!("generator"))
+    );
+    let a = apply_inside(&p, vec![op.clone()]);
+    assert_eq!(
+        starts(&a.project, 0),
+        vec![
+            ("c1".to_string(), secs(0)),
+            ("gen1".to_string(), secs(4)),
+            ("c2".to_string(), secs(6)),
+        ]
+    );
+    assert_eq!(undo(&a), p);
+    inverse_shifts_mirror(&a);
+    let rp = apply_committed(&p, &tx(vec![op]), &a.bindings).unwrap();
+    assert_eq!(rp.project, a.project);
+    assert_eq!(rp.inverse, a.inverse);
+    // Edits of an existing generator are ordinary client edits: a ripple delete moves c2 back.
+    let d = apply(&a.project, vec![delete("gen1")]);
+    assert_eq!(starts(&d.project, 0), starts(&p, 0));
+    assert_eq!(undo(&d), a.project);
+}
+
+#[test]
+fn generator_split_moves_source_in_and_copies_seed() {
+    let p = apply_inside(
+        &project(),
+        vec![generator_insert(
+            "$g",
+            "t1",
+            secs(0),
+            secs(4),
+            InsertMode::Ripple,
+        )],
+    )
+    .project;
+    let split = fin_core::ItemSplit {
+        item: "gen1".into(),
+        offset: secs(1),
+        id: "$r".into(),
+    };
+    let a = apply(&p, vec![split.into()]);
+    let right = item_on(&a.project, "gen2");
+    let json = serde_json::to_value(right).unwrap();
+    assert_eq!(
+        json,
+        json!({ "id": "gen2", "start": "1", "duration": "3", "kind": "generator",
+                "generator": "@acme/fx:noise", "params": { "scale": 2.5 },
+                "sourceIn": "2", "seed": 7 })
+    );
+    assert_eq!(undo(&a), p);
+    // A start-edge trim moves sourceIn with the edge, as a graphic's.
+    let t = apply(&p, vec![trim("gen1", Edge::Start, secs(1))]);
+    let json = serde_json::to_value(item_on(&t.project, "gen1")).unwrap();
+    assert_eq!(
+        (&json["sourceIn"], &json["duration"]),
+        (&json!("2"), &json!("3"))
+    );
+    assert_eq!(undo(&t), p);
+}
+
+#[test]
+fn generator_on_an_audio_track_is_a_kind_mismatch() {
+    let p = project();
+    let op = generator_insert("$g", "t2", secs(0), secs(2), InsertMode::Ripple);
+    let e = apply_internal(&p, &tx(vec![op]), &mut MemIds::after(&p)).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["kind"], &e.details["trackKind"]),
+        ("TRACK_KIND_MISMATCH", &json!("generator"), &json!("audio"))
+    );
+}
+
+#[test]
+fn generator_ids_cover_its_params_assets() {
+    let op: Op = serde_json::from_value(json!({
+        "op": "item.insert", "id": "$g", "track": "t1", "at": "4", "duration": "1",
+        "mode": "ripple", "kind": "generator", "generator": "noise",
+        "params": { "table": { "asset": "a1" } }
+    }))
+    .unwrap();
+    ids_cover_every_id_in_json(&op);
+    assert!(op.ids().contains(&"a1"));
+}
+
+#[test]
+fn generator_params_are_not_editable_until_8h_but_common_params_are() {
+    let p = apply_inside(
+        &project(),
+        vec![generator_insert(
+            "$g",
+            "t1",
+            secs(0),
+            secs(4),
+            InsertMode::Ripple,
+        )],
+    )
+    .project;
+    let set = |path: &str, v: ParamValue| -> Op {
+        fin_core::ParamSet {
+            item: "gen1".into(),
+            path: path.into(),
+            value: Some(v),
+        }
+        .into()
+    };
+    let e = try_apply(&p, vec![set("params.scale", ParamValue::Number(3.0))]).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"]),
+        ("INVALID_OP", &json!("notYet"))
+    );
+    let a = apply(&p, vec![set("opacity", ParamValue::Number(0.5))]);
+    assert_eq!(undo(&a), p);
+    let (head, detail) =
+        fin_core::view::lines::item_parts(&p.timelines[0].tracks[0].items[0], false);
+    assert_eq!(head, "gen1 generator @acme/fx:noise");
+    assert!(detail.contains(&"seed=7".to_string()), "{detail:?}");
+}

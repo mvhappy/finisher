@@ -167,8 +167,8 @@ pub fn decode_pack_kind_dir(dir: &str) -> Option<String> {
     (pack_kind_name_ok(&out) && encode_pack_kind_dir(&out) == dir).then_some(out)
 }
 
-/// The plugin id's pattern.
-const PLUGIN_ID_PATTERN: &str = "@[a-z0-9][a-z0-9-]{1,38}/[a-z0-9][a-z0-9-]{1,63}";
+/// The plugin id's pattern (shared with [`crate::model::KindName`]).
+pub(crate) const PLUGIN_ID_PATTERN: &str = "@[a-z0-9][a-z0-9-]{1,38}/[a-z0-9][a-z0-9-]{1,63}";
 
 /// A kind's pattern, unanchored: `(<built-ins>)|@<plugin id>:<kind>`.
 pub(super) fn kind_pattern() -> String {

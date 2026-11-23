@@ -14,8 +14,10 @@ use crate::time::{Rational, frame_duration};
 mod asset;
 mod asset_location;
 mod caption;
+mod common_parts;
 mod fonts;
 mod item;
+mod kind_name;
 mod timeline;
 
 pub use asset::{
@@ -33,6 +35,9 @@ pub use item::{
     AudioParams, BlendMode, Common, Crop, Effect, Fit, FrameBlend, Interp, Item, ItemBody,
     Keyframe, Mask, ParamValue, Transform,
 };
+pub use kind_name::{
+    KindName, KindNameParts, MAX_KIND_NAME_BYTES, kind_name_ok, kind_name_pattern, parse_kind_name,
+};
 pub use timeline::{
     Bin, Curve, Marker, Resolution, Timeline, Track, TrackKind, Transition, TransitionKind,
 };
@@ -45,7 +50,7 @@ pub use timeline::{
 /// `CaptionStyle.animation` (sub-project 6 §4.4, plan 6D Decision 2). 8: the `asset.update` op
 /// (plan 7G Task 9, Decision 11). 9: an asset's `location` (a root and a relative path) in
 /// place of its `path`, the sampled `fp2` fingerprint, `contentHash` and `asset.hash` (arch
-/// D40; a breaking step, arch D39).
+/// D40; a breaking step, arch D39), and the `generator` item kind (arch D47, #314).
 pub const SCHEMA_VERSION: u32 = 9;
 
 /// The oldest model schema that reads every value this code writes (arch D39): one above the

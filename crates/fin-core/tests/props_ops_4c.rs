@@ -100,6 +100,61 @@ proptest! {
     }
 }
 
+/// [`base4c`] with generator items (arch D47, #314), placed by an internal tx as clients may
+/// not create them yet: one rippled in at the start of `t4` and one laid over its end.
+fn base_with_generators(shape: &gen4c::Shape) -> Project {
+    let p = base4c(shape);
+    let end = p.timelines[0].tracks[3]
+        .items
+        .last()
+        .map_or(Rational::zero(), |i| i.end().unwrap());
+    apply_inside(
+        &p,
+        vec![
+            generator_insert(
+                "$g1",
+                "t4",
+                Rational::zero(),
+                frames(15),
+                InsertMode::Ripple,
+            ),
+            // Past the end, which the first insert moved by its 15 frames.
+            generator_insert(
+                "$g2",
+                "t4",
+                end.checked_add(frames(15)).unwrap(),
+                frames(20),
+                InsertMode::Overwrite,
+            ),
+        ],
+    )
+    .project
+}
+
+proptest! {
+    #![proptest_config(prop_config(128))]
+    /// Prop 1 with generator items on the timeline: every op's apply, inverse, redo and
+    /// replay stay exact around them.
+    #[test]
+    fn apply_then_inverse_is_exact_with_generator_items(
+        shape in shape(),
+        txs in prop::collection::vec(prop::collection::vec(g_any(), 1..5), 1..5),
+    ) {
+        let mut p = base_with_generators(&shape);
+        let mut graveyard = Vec::new();
+        for gs in &txs {
+            let mut w = World::new(&p, MemIds::after(&p), true);
+            w.graveyard = std::mem::take(&mut graveyard);
+            w.run(gs);
+            graveyard = std::mem::take(&mut w.graveyard);
+            if w.ops.is_empty() {
+                continue;
+            }
+            p = exact(&p, &w)?;
+        }
+    }
+}
+
 proptest! {
     #![proptest_config(prop_config(256))]
     /// Prop 2: rebasing over nothing is applying at the head.

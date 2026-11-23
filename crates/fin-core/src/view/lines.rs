@@ -165,6 +165,21 @@ pub fn item_parts(item: &Item, keys: bool) -> (String, Vec<String>) {
             detail.push(format!("[{}+{}]", secs(*source_in), secs(item.duration)));
             format!("{} nested {timeline}", item.id)
         }
+        ItemBody::Generator {
+            generator,
+            params,
+            source_in,
+            seed,
+        } => {
+            if !source_in.is_zero() {
+                detail.push(format!("[{}+{}]", secs(*source_in), secs(item.duration)));
+            }
+            if *seed != 0 {
+                detail.push(format!("seed={seed}"));
+            }
+            detail.extend(params.iter().map(|(k, v)| format!("{k}={}", value(v))));
+            format!("{} generator {generator}", item.id)
+        }
     };
     common(item, keys, &mut detail);
     (head, detail)

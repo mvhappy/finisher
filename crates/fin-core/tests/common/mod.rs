@@ -311,3 +311,26 @@ pub fn with_sourced(clips: &[(i64, i64)]) -> Project {
     }
     apply(&project(), ops).project
 }
+
+/// `item.insert` of generator item `id` (arch D47, #314): kind `@acme/fx:noise`, one param,
+/// `sourceIn` 1 and seed 7. Built from JSON, as a client or a record carries it.
+pub fn generator_insert(
+    id: &str,
+    track: &str,
+    at: Rational,
+    duration: Rational,
+    mode: InsertMode,
+) -> Op {
+    serde_json::from_value(serde_json::json!({
+        "op": "item.insert", "id": id, "track": track, "at": at, "duration": duration,
+        "mode": mode, "kind": "generator", "generator": "@acme/fx:noise",
+        "params": { "scale": 2.5 }, "sourceIn": "1", "seed": 7
+    }))
+    .expect("a generator item.insert decodes")
+}
+
+/// Applies `ops` as an internal transaction: generator inserts are refused from clients until
+/// 8H (`INVALID_OP {reason: notYet}`), so tests place them this way.
+pub fn apply_inside(p: &Project, ops: Vec<Op>) -> Applied {
+    apply_internal(p, &tx(ops), &mut MemIds::after(p)).unwrap()
+}
