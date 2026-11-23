@@ -320,6 +320,8 @@ pub static CLI_FLAGS: NameTable = NameTable::new(
         "offset",
         "originals",
         "out",
+        "output",
+        "outputs",
         "overwrite",
         "parent",
         "path",

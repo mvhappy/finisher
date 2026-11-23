@@ -13,6 +13,7 @@ import { Effect } from "effect";
 import type { Audit } from "../control/audit.ts";
 import { ulid } from "../control/ulid.ts";
 import { finError, toFinError } from "../errors.ts";
+import { type CommandNaming, NAMING } from "./command-of.ts";
 import type { Clock } from "./clock.ts";
 import type { LayeredRules } from "./rules.ts";
 import type { LocalRule, RuleStore } from "./rule-store.ts";
@@ -41,8 +42,11 @@ export interface RulesRpcDeps {
 const inReach = (p: Principal, projectId: string) => p.projects === "*" || p.projects.includes(projectId);
 const sync = <A>(f: () => A) => Effect.try({ try: f, catch: toFinError });
 
-/** A rule as listed: its own fields only, whether it applies now, and whether it is a proven remembered allow. */
-function listed(r: Rule | LocalRule, applies: boolean, remembered = false): ListedRule {
+/**
+ * A rule as listed: its own fields only, whether it applies now, whether it is a proven
+ * remembered allow, and what its command names among old command names (arch D54).
+ */
+export function listed(r: Rule | LocalRule, applies: boolean, remembered = false, naming: CommandNaming = NAMING): ListedRule {
   const l = r as LocalRule;
   return {
     id: r.id,
@@ -58,6 +62,7 @@ function listed(r: Rule | LocalRule, applies: boolean, remembered = false): List
     ...(l.refused === undefined ? {} : { refused: l.refused }),
     applies,
     ...(remembered ? { remembered: true as const } : {}),
+    ...naming.renameOf(r.command),
   };
 }
 
