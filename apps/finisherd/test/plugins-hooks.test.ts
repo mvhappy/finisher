@@ -27,7 +27,7 @@ import type { FakeScript } from "../src/agent/fake.ts";
 import { controlDbPath, openControlStore } from "../src/control/db.ts";
 import type { ConfiguredHook } from "../src/hooks/config.ts";
 import type { HookAt } from "../src/hooks/engine.ts";
-import { jobFailure } from "../src/plugins/host/hooks.ts";
+import { jobFailure, PLUGIN_HOOK_PAYLOAD_BYTES } from "../src/plugins/host/hooks.ts";
 import { makePluginHost } from "../src/plugins/host/processes.ts";
 import { systemInvoker } from "../src/plugins/host/rights.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
@@ -512,6 +512,35 @@ describe("reach of an event (the source alone)", () => {
       expect(s.submitted).toHaveLength(2);
       // A handler the manifest does not declare is not run.
       expect(await s.host.pluginHooks.run(row("PreCommand", "nope"), req("PreCommand"), system)).toMatchObject({ notRun: "notReceived" });
+    } finally {
+      await s.close();
+    }
+  });
+
+  test("hook_payload_paths_are_file_names (#511): a plugin handler reads every path string as its file name", async () => {
+    const s = await source();
+    try {
+      const system: HookAt = { principal: systemInvoker("library") };
+      const sent = (i: number) => (s.submitted[i]!.spec["params"] as { request: PluginHookRequest & { payload: unknown } }).request.payload;
+      // As sent: project.open's folder, a person's asset.add path, a path that leaves the project.
+      const payload = {
+        rpc: "tx.commit",
+        command: "asset.add",
+        commands: ["asset.add", "rpc:tx.commit"],
+        payload: { projectId: "p1", dir: "/Users/someone/Secret/p", tx: { ops: [{ op: "asset.add", path: "C:\\Secret\\a.mov" }, { op: "asset.add", path: "../Secret/b.mov" }, { op: "asset.add", path: "media/c.mov" }] } },
+      };
+      const event = { ...req("PreCommand"), payload };
+      expect(await s.host.pluginHooks.run(row("PreCommand", "cmd"), event, system)).toEqual({ reply: "allow" });
+      expect(sent(0)).toEqual({ ...payload, payload: { projectId: "p1", dir: "p", tx: { ops: [{ op: "asset.add", path: "a.mov" }, { op: "asset.add", path: "b.mov" }, { op: "asset.add", path: "media/c.mov" }] } } });
+      expect(JSON.stringify(s.submitted)).not.toContain("Secret");
+      // The size cap counts what the plugin receives: over it only before redaction, it is sent.
+      const long = { path: `/${"x".repeat(PLUGIN_HOOK_PAYLOAD_BYTES)}/clip.mov` };
+      expect(await s.host.pluginHooks.run(row("PreCommand", "cmd"), { ...req("PreCommand"), payload: long }, system)).toEqual({ reply: "allow" });
+      expect(sent(1)).toEqual({ path: "clip.mov" });
+      // A payload that cannot be redacted (a lone surrogate) is never sent: the handler fails.
+      const bad = await s.host.pluginHooks.run(row("PreCommand", "cmd"), { ...req("PreCommand"), payload: { text: "\ud800" } }, system);
+      expect(bad).toMatchObject({ kind: "unavailable", detail: "payload" });
+      expect(s.submitted).toHaveLength(2);
     } finally {
       await s.close();
     }

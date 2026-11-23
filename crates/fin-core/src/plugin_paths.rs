@@ -14,6 +14,8 @@
 //!   any other path follows `asset.add`'s rule. A refusal is `PLUGIN_TX_INVALID {reason:
 //!   absolutePath, op}` and never echoes the path.
 //!
+//! - [`redact_value`]: a plugin-bound hook payload (#511), every string value by the same rule.
+//!
 //! [`outside_project`] (absolute on any host's rules, or escaping the project through `..`) is
 //! the one rule for what is redacted and refused.
 
@@ -136,6 +138,21 @@ pub fn redact_for_plugin(project: &Project) -> Project {
         }
     }
     seen
+}
+
+/// A plugin-bound hook payload as the plugin reads it (owner decision 2026-11-23, #511): every
+/// string value, at any depth and whatever its key, that is [`outside_project`] becomes its
+/// [`redacted_path`]; object keys, numbers, booleans and null are unchanged. A field name does
+/// not tell a path, so a string that is no path but reads as one (a web URL, a text starting
+/// with `/`) is shortened too.
+pub fn redact_value(v: &mut serde_json::Value) {
+    use serde_json::Value;
+    match v {
+        Value::String(s) => redact(s),
+        Value::Array(items) => items.iter_mut().for_each(redact_value),
+        Value::Object(fields) => fields.values_mut().for_each(redact_value),
+        _ => {}
+    }
 }
 
 fn redact(path: &mut String) {

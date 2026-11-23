@@ -23,7 +23,8 @@
 //   principal, `via` the plugin, its rights the principal ∩ the grants (`rights.ts`; an agent's
 //   branch reach its session's subtree; `systemInvoker` for system events), on the key's warm
 //   process; params `HookRun {handler, request}` (`PluginHookRequest`: the project by id, never its
-//   folder, #439; a payload over `PLUGIN_HOOK_PAYLOAD_BYTES` sent
+//   folder, #439; every path string in the payload its file name, #511, `forHandler`; a payload
+//   over `PLUGIN_HOOK_PAYLOAD_BYTES` after that sent
 //   as `{payloadOmitted, bytes}`, so the job's start fits the envelope's 1 MiB line). Cancelled at
 //   the manifest's `timeoutS` counted from the submit (a `timeout` failure), or when the server
 //   stops. Its host calls pin no branch: `project.snapshot`/`project.view` are refused (the
@@ -40,6 +41,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type FinError, HOOK_CLASSES, HOOK_LIMITS, type HookEvent, type JobView } from "@finisher/contracts";
 import type { HookContribution, JobRights, Permission, PluginHookRequest } from "@finisher/core-types";
+import { pluginRedactPaths } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { JobEngine } from "../../jobs/api.ts";
 import { HOOK_KIND } from "../../jobs/kinds/plugin.hook.ts";
@@ -123,10 +125,23 @@ export function jobFailure(e: { readonly code: string; readonly details?: unknow
   }
 }
 
-/** `req` with a payload too large for one envelope line replaced, as a command hook's stdin does. */
-function sized(req: PluginHookRequest): PluginHookRequest {
-  const bytes = Buffer.byteLength(JSON.stringify(req.payload ?? null));
-  return bytes > PLUGIN_HOOK_PAYLOAD_BYTES ? { ...req, payload: { payloadOmitted: true, bytes } } : req;
+/**
+ * `req` as its plugin handler receives it: every string in its payload outside the project is
+ * its file name (#511, `fin_core::plugin_paths::redact_value`; once per event payload, `memo`),
+ * then a payload too large for one envelope line replaced, as a command hook's stdin does, by
+ * the redacted size. Throws when the payload cannot be redacted: it is never sent as it was.
+ */
+export function forHandler(req: PluginHookRequest, memo: WeakMap<object, string>): PluginHookRequest {
+  const p = req.payload;
+  if (p === undefined) return req;
+  const keyed = typeof p === "object" && p !== null;
+  let json = keyed ? memo.get(p) : undefined;
+  if (json === undefined) {
+    json = pluginRedactPaths(JSON.stringify(p));
+    if (keyed) memo.set(p, json);
+  }
+  const bytes = Buffer.byteLength(json);
+  return bytes > PLUGIN_HOOK_PAYLOAD_BYTES ? { ...req, payload: { payloadOmitted: true, bytes } } : { ...req, payload: JSON.parse(json) as unknown };
 }
 
 export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
@@ -189,13 +204,23 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
     return reaches(rights.projects, at.projectId) ? undefined : "the event's project is out of the invoker's reach";
   };
 
+  /** Each event payload's redacted JSON, shared by the event's handlers (#511). */
+  const redacted = new WeakMap<object, string>();
+
   const runJob = async (e: NonNullable<typeof engine>, h: ConfiguredHook, row: InstalledFull, timeoutS: number, req: PluginHookRequest, at: HookAt, rights: JobRights, signal?: AbortSignal): Promise<HookRun> => {
+    let request: PluginHookRequest;
+    try {
+      request = forHandler(req, redacted);
+    } catch {
+      // Under the handler's `onTimeout`: a guard blocks; the payload is never sent unredacted.
+      return failure("unavailable", "payload");
+    }
     let job: JobView;
     try {
       job = await Effect.runPromise(
         e.submit(
           { kind: at.principal.kind, id: at.principal.id },
-          { kind: HOOK_KIND, params: { handler: h.id, request: sized(req) }, ...(at.projectId === undefined ? {} : { project: at.projectId }), via: { plugin: `${row.id}@${row.version}` }, rights, priority: "interactive", maxAttempts: 1 },
+          { kind: HOOK_KIND, params: { handler: h.id, request }, ...(at.projectId === undefined ? {} : { project: at.projectId }), via: { plugin: `${row.id}@${row.version}` }, rights, priority: "interactive", maxAttempts: 1 },
         ),
       );
     } catch (x) {

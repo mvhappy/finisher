@@ -8,7 +8,7 @@
 // napi registers the export; a `cargo test` build has no caller.
 #![cfg_attr(test, allow(dead_code))]
 
-use fin_core::plugin_paths::{check_plugin_ops, redact_for_plugin};
+use fin_core::plugin_paths::{check_plugin_ops, redact_for_plugin, redact_value};
 use fin_core::upgrade::client_ops::{client_ops_readable, upcast_client_tx};
 use fin_core::{CoreError, MemIds, Project, SCHEMA_VERSION, Tx, Via, apply_tx, check_ops_fields};
 use fin_plugin_api::protocol::calls::{decode_params, reserved_method};
@@ -76,6 +76,26 @@ pub fn plugin_redact_project(project_json: String) -> Result<String> {
                 ))
             })?;
             encode(&seen)
+        },
+        || {},
+    )
+}
+
+/// `pluginRedactPaths`: `json` (a plugin-bound hook payload) with every string outside the
+/// project replaced by its file name (#511, `fin_core::plugin_paths::redact_value`), as JSON
+/// (keys sorted). `INVALID_REQUEST` when it is not JSON.
+#[napi(catch_unwind)]
+pub fn plugin_redact_paths(json: String) -> Result<String> {
+    guarded(
+        || {
+            let mut v: serde_json::Value = serde_json::from_str(&json).map_err(|e| {
+                reject(CoreError::new(
+                    "INVALID_REQUEST",
+                    format!("the payload is not JSON: {e}"),
+                ))
+            })?;
+            redact_value(&mut v);
+            encode(&v)
         },
         || {},
     )

@@ -35,6 +35,14 @@ export declare function pluginProjectView(projectJson: string, range?: string, b
 export declare function pluginRedactProject(projectJson: string): string;
 
 /**
+ * `json` (a plugin-bound hook payload) as a plugin reads it, as JSON with sorted keys (#511,
+ * `fin_core::plugin_paths::redact_value`): every string value, at any depth and whatever its
+ * key, that is outside the project (absolute, a URL, or escaping through `..`) is its file
+ * name. Throws `INVALID_REQUEST` when `json` is not JSON.
+ */
+export declare function pluginRedactPaths(json: string): string;
+
+/**
  * A command's argument schema (a manifest's `args`), compiled once (sp8b Task 9). The
  * constructor throws `PLUGIN_MANIFEST_INVALID {at, problem}` for a schema outside the subset.
  */
