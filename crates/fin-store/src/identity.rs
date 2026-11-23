@@ -126,6 +126,51 @@ pub(crate) fn dir_identity(_p: &Path) -> Option<String> {
     None
 }
 
+/// The birth time of directory `p` in ns since the epoch (Linux `statx` `btime`), the half
+/// of [`dir_identity`] a re-attached volume or a reboot that renumbers devices keeps and a
+/// copy (`cp -a`, rsync, a restore) cannot (spec 4 §4.9.1, #408). `None` off Linux and on a
+/// filesystem without birth times.
+pub(crate) fn dir_born(p: &Path) -> Option<String> {
+    #[cfg(any(test, feature = "test-hooks"))]
+    if let Some(d) = DIR.with(|d| d.borrow().clone()) {
+        return d.1;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let t = std::fs::metadata(p).ok()?.created().ok()?;
+        let ns = t.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+        (ns != 0).then(|| ns.to_string())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = p;
+        None
+    }
+}
+
+/// [`dir_identity`] for the server id's clone check: the test hook's value when set.
+pub(crate) fn server_dir_identity(p: &Path) -> Option<String> {
+    #[cfg(any(test, feature = "test-hooks"))]
+    if let Some(d) = DIR.with(|d| d.borrow().clone()) {
+        return d.0;
+    }
+    dir_identity(p)
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+thread_local! {
+    #[allow(clippy::type_complexity)]
+    static DIR: std::cell::RefCell<Option<(Option<String>, Option<String>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Test hook: on this thread, the server id's clone check reads directory identity `dir`
+/// (`unix:<dev>:<ino>`) and birth time `born` for any server data.
+#[cfg(any(test, feature = "test-hooks"))]
+#[doc(hidden)]
+pub fn set_dir_identity_for_test(dir: Option<&str>, born: Option<&str>) {
+    DIR.with(|d| *d.borrow_mut() = Some((dir.map(str::to_string), born.map(str::to_string))));
+}
+
 #[cfg(any(test, feature = "test-hooks"))]
 thread_local! {
     static MACHINE: std::cell::RefCell<Option<Option<String>>> = const { std::cell::RefCell::new(None) };
@@ -322,6 +367,23 @@ mod tests {
     use super::*;
 
     const HEX: &str = "4f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8";
+
+    /// #408: a directory's birth time is stable, and a copy has another one.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_copied_directory_has_another_birth_time() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = tmp.path().join("a");
+        std::fs::create_dir(&a).unwrap();
+        let Some(born) = dir_born(&a) else {
+            return; // a filesystem without birth times
+        };
+        assert_eq!(dir_born(&a), Some(born.clone()), "stable");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let b = tmp.path().join("b");
+        std::fs::create_dir(&b).unwrap();
+        assert_ne!(dir_born(&b), Some(born));
+    }
 
     /// cgroup v1 as Docker, Kubernetes and systemd-managed Docker write it.
     #[test]
