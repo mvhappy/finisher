@@ -161,14 +161,8 @@ mod win {
         let mut size = 0u32;
         // SAFETY: `data` holds the version resource just read; `info` and `size` are live
         // out-pointers, and `info` points into `data` after the call.
-        let found = unsafe {
-            VerQueryValueW(
-                data.as_ptr().cast(),
-                w!("\\"),
-                &raw mut info,
-                &raw mut size,
-            )
-        };
+        let found =
+            unsafe { VerQueryValueW(data.as_ptr().cast(), w!("\\"), &raw mut info, &raw mut size) };
         if !found.as_bool() || info.is_null() || (size as usize) < size_of::<VS_FIXEDFILEINFO>() {
             return None;
         }

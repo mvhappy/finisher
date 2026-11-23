@@ -6,7 +6,9 @@ use fin_media::backend::VendorClass;
 use fin_media::jobs::{EncoderCaps, EncoderCheck, QualifiedEncoder, env_id, umd_version};
 
 fn hex16(s: &str) -> bool {
-    s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    s.len() == 16
+        && s.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
 #[test]
