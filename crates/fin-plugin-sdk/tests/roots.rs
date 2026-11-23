@@ -420,6 +420,84 @@ fn links_are_refused_under_in_and_out_only() {
     );
 }
 
+/// #447: under `in` and `out` a link at any segment under the root is refused, by `open`
+/// (read, write with its parents made, readWrite), `list` and `remove`, and nothing is read,
+/// made or removed through it; the root itself may be a link. Under `tmp` links are followed.
+#[cfg(unix)]
+#[test]
+fn a_link_at_any_segment_under_in_and_out_is_refused() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let (input, output, tmp) = (base.join("in"), base.join("out"), base.join("tmp"));
+    let (away_in, away_out) = (base.join("away-in"), base.join("away-out"));
+    for d in [&input, &output, &tmp, &away_in.join("sub"), &away_out] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::create_dir_all(output.join("tree/real")).unwrap();
+    std::fs::write(away_in.join("x.txt"), "away").unwrap();
+    std::fs::write(away_out.join("x.txt"), "away").unwrap();
+    std::fs::write(output.join("tree/real/f.txt"), "f").unwrap();
+    symlink(&away_in, input.join("via")).unwrap();
+    symlink(&away_out, output.join("via")).unwrap();
+    symlink(&away_in, tmp.join("via")).unwrap();
+    // A link inside a removed tree: unlinked, what it points to kept.
+    symlink(&away_out, output.join("tree/l")).unwrap();
+    // The root itself may be a link (the host's).
+    symlink(&input, base.join("in-root")).unwrap();
+    let roots = env(&[
+        ("FIN_PLUGIN_ROOT_IN", &base.join("in-root")),
+        ("FIN_PLUGIN_ROOT_OUT", &output),
+        ("FIN_PLUGIN_ROOT_TMP", &tmp),
+    ]);
+    let rw = json!({ "kind": "dir", "access": "readWrite" });
+    let handles = json!({ "in": { "kind": "dir", "access": "read" }, "out": rw, "tmp": rw });
+    let op =
+        |op: &str, handle: &str, path: &str| json!({ "op": op, "handle": handle, "path": path });
+    let write = |path: &str, mode: &str| json!({ "op": "write", "handle": "out", "path": path, "text": "x", "mode": mode });
+    let link = |handle: &str, path: &str| {
+        err(
+            "PLUGIN_PROTOCOL",
+            json!({ "reason": "link", "handle": handle, "path": path }),
+        )
+    };
+    let cases = [
+        (op("read", "in", "via/x.txt"), link("in", "via/x.txt")),
+        (op("list", "in", "via/sub"), link("in", "via/sub")),
+        (op("list", "in", "via"), link("in", "via")),
+        (write("via/new.txt", "write"), link("out", "via/new.txt")),
+        (
+            write("via/deep/new.txt", "write"),
+            link("out", "via/deep/new.txt"),
+        ),
+        (write("via/x.txt", "readWrite"), link("out", "via/x.txt")),
+        (op("remove", "out", "via/x.txt"), link("out", "via/x.txt")),
+        // Under `tmp` the link is followed.
+        (op("read", "tmp", "via/x.txt"), ok(json!("away"))),
+        // A real path still opens, its parents made; `""` lists the (linked) root.
+        (write("made/new.txt", "write"), ok(json!(1))),
+        (op("list", "in", ""), ok(json!(["via:link"]))),
+        (op("remove", "out", "tree"), ok(Value::Null)),
+        // The final link itself is removed, not what it points to.
+        (op("remove", "out", "via"), ok(Value::Null)),
+    ];
+    let ops: Vec<Value> = cases.iter().map(|(o, _)| o.clone()).collect();
+    let got = script(roots, handles, json!([]), json!(ops));
+    for ((op, want), got) in cases.iter().zip(&got) {
+        assert_eq!(got, want, "{op}");
+    }
+    assert_eq!(got.len(), cases.len());
+    let mut away: Vec<_> = std::fs::read_dir(&away_out)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    away.sort();
+    assert_eq!(away, ["x.txt"], "nothing made or removed through a link");
+    assert_eq!(std::fs::read(away_out.join("x.txt")).unwrap(), b"away");
+    assert_eq!(std::fs::read(output.join("made/new.txt")).unwrap(), b"x");
+    assert!(!output.join("tree").exists() && !output.join("via").exists());
+}
+
 /// A FIFO under a handle is refused at once, never opened blocking (no writer, no reader):
 /// `notRegular`, the handle's code. Guarded by a timeout so a hang fails the test.
 #[cfg(unix)]

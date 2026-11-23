@@ -12,7 +12,12 @@
 // `PLUGIN_PROTOCOL {reason: handleUnknown, handle}`, a root that is relative or not a
 // directory `{reason: handleRoot, handle}` (both the host's bug); a path the rule refuses is
 // `PLUGIN_PROTOCOL {reason: path, why, handle}`. Under `in` and `out` (a cold job's halves) a
-// final link is refused and only regular files open (`fin-shm`'s rules); under `pkg`, `data`
+// link at any segment under the root is refused by `open`, `list` and `remove` (`PLUGIN_PROTOCOL
+// {reason: link, handle, path}`; the root itself may be a link, the host's; #447): each
+// directory `lstat`ed from the root down before the call, the final file by `O_NOFOLLOW`, and
+// on Linux the opened descriptor held to the root's real path and the segments
+// (`/proc/self/fd`), so a parent swapped in after the walk is refused too (elsewhere, and for
+// `mkdir`, `list` and `remove`, the walk alone). Only regular files open; under `pkg`, `data`
 // and `tmp` the path's lexical containment is the rule and links are followed. Every open is
 // non-blocking: a FIFO, socket or device is `notRegular` (`PLUGIN_PROTOCOL` under `in`/`out`,
 // else `PLUGIN_COMMAND_FAILED`), never waited on.
@@ -20,7 +25,7 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdi
 import { dirname, isAbsolute, join, sep } from "node:path";
 import type { FileMode, HandleInfo, PluginFile } from "@finisher/core-types";
 import { codes, PluginError, protocolError, toPluginError } from "./errors.ts";
-import { type Grant, InputFile, OutputFile } from "./files.ts";
+import { type Grant, InputFile, OutputFile, openedPathMatches, realRoot, refuseLinkedParents } from "./files.ts";
 
 /** The plugin protocol this SDK speaks (`fin_jobs::plugin_wire::PLUGIN_PROTOCOL`), sent in `hello.plugin`. */
 export const PLUGIN_PROTOCOL = "1.0";
@@ -139,6 +144,8 @@ function fsError(e: unknown, w: Where, doing: string): PluginError {
   return new PluginError(codes.PLUGIN_COMMAND_FAILED, `${w.handle}:${w.path} could not be ${doing}${typeof code === "string" ? ` (${code})` : ""}`, details);
 }
 
+const linkError = (w: Where): PluginError => protocolError(`${w.handle}:${w.path} is a link`, { reason: "link", ...w });
+
 /** A file opened by handle: read and written by position. Its path is not exposed. */
 export class HandleFile {
   readonly handle: string;
@@ -219,6 +226,8 @@ export class JobFiles {
   readonly #roots: ReadonlyMap<string, string>;
   readonly #handles: { readonly [h: string]: HandleInfo };
   readonly #files: ReadonlyArray<PluginFile>;
+  /** Each strict handle's real root, taken once (the Linux post-open check). */
+  readonly #real = new Map<string, string | undefined>();
 
   constructor(roots: ReadonlyMap<string, string>, handles: { readonly [h: string]: HandleInfo } | undefined, files: ReadonlyArray<PluginFile> | undefined) {
     this.#roots = roots;
@@ -261,6 +270,25 @@ export class JobFiles {
     return full;
   }
 
+  /** `handle`'s real root, taken once per job; `undefined` when it cannot be read. */
+  #realRoot(handle: string): string | undefined {
+    if (!this.#real.has(handle)) this.#real.set(handle, realRoot(this.#roots.get(handle) ?? ""));
+    return this.#real.get(handle);
+  }
+
+  /**
+   * Under `in` and `out`, refuses a link at any directory of `path` below the root (with
+   * `last`, the final segment too; #447); a missing one ends the walk when `missingOk`.
+   */
+  #noLinkedParents(w: Where, last: boolean, missingOk = false): void {
+    if (!strict(w.handle) || w.path === "") return;
+    try {
+      refuseLinkedParents(this.#roots.get(w.handle) ?? "", w.path, () => linkError(w), last);
+    } catch (e) {
+      if (!(missingOk && (e as { code?: unknown }).code === "ENOENT")) throw e;
+    }
+  }
+
   /** Refuses a final link where the OS has no `O_NOFOLLOW` (a check before the open). */
   #noLink(full: string, w: Where): void {
     if (!strict(w.handle) || constants.O_NOFOLLOW !== undefined) return;
@@ -270,7 +298,7 @@ export class JobFiles {
     } catch {
       return;
     }
-    if (link) throw protocolError(`${w.handle}:${w.path} is a link`, { reason: "link", ...w });
+    if (link) throw linkError(w);
   }
 
   /**
@@ -286,7 +314,12 @@ export class JobFiles {
     const notRegular = (): PluginError => new PluginError(strict(handle) ? codes.PLUGIN_PROTOCOL : codes.PLUGIN_COMMAND_FAILED, `${handle}:${path} is not a regular file`, { reason: "notRegular", ...w });
     let fd: number;
     try {
-      if (mode !== "read" && full !== this.#roots.get(handle)) mkdirSync(dirname(full), { recursive: true });
+      // Walked before the parents are made (`mkdir` follows a link) and again after.
+      this.#noLinkedParents(w, false, mode !== "read");
+      if (mode !== "read" && full !== this.#roots.get(handle)) {
+        mkdirSync(dirname(full), { recursive: true });
+        this.#noLinkedParents(w, false);
+      }
       fd = openSync(full, flags | NONBLOCK | (strict(handle) ? NOFOLLOW : 0), 0o600);
     } catch (e) {
       // A FIFO with no reader opened for writing, a socket, a device with no driver.
@@ -294,6 +327,9 @@ export class JobFiles {
       throw fsError(e, w, mode === "read" ? "read" : "written");
     }
     try {
+      // Linux: what was opened is the path under the root's real path (`/proc/self/fd`).
+      const real = strict(handle) && path !== "" ? this.#realRoot(handle) : undefined;
+      if (real !== undefined && openedPathMatches(fd, join(real, ...path.split("/"))) === false) throw linkError(w);
       if (!fstatSync(fd).isFile()) throw notRegular();
     } catch (e) {
       closeSync(fd);
@@ -307,7 +343,7 @@ export class JobFiles {
     const w = { handle, path };
     const full = this.#resolve(handle, path, "read", "dir");
     try {
-      if (strict(handle) && path !== "" && lstatSync(full).isSymbolicLink()) throw protocolError(`${handle}:${path} is a link`, { reason: "link", ...w });
+      this.#noLinkedParents(w, true);
       return readdirSync(full, { withFileTypes: true })
         .map((d): DirEntry => ({ name: d.name, kind: d.isSymbolicLink() ? "link" : d.isFile() ? "file" : d.isDirectory() ? "dir" : "other" }))
         .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -321,6 +357,7 @@ export class JobFiles {
     const w = { handle, path };
     const full = this.#resolve(handle, path, "readWrite", "entry");
     try {
+      this.#noLinkedParents(w, false);
       rmSync(full, { recursive: true });
     } catch (e) {
       throw fsError(e, w, "removed");
@@ -335,7 +372,8 @@ export class JobFiles {
     if (f === undefined) throw protocolError(`the job has no file ${JSON.stringify(name)}`, { reason: "noFile", file: name });
     const path = this.#resolve(f.handle, f.path, as === "input" ? "read" : "readWrite", "file");
     const root = this.#roots.get(f.handle);
-    const under = root === undefined || path === root ? {} : { under: { root, path: f.path } };
+    const real = strict(f.handle) ? this.#realRoot(f.handle) : undefined;
+    const under = root === undefined || path === root ? {} : { under: { root, path: f.path, ...(real === undefined ? {} : { real }) } };
     const grant: Grant = { name, path, mode: f.mode, ...under, ...(f.bytes === undefined ? {} : { bytes: f.bytes }) };
     return as === "input" ? new InputFile(grant) : new OutputFile(grant);
   }

@@ -1,12 +1,13 @@
 // Named handles in the TypeScript SDK (plugin protocol 1.0; arch D46, #312): the grammar, the
 // root variables' names and the relative-path rule held to fin-plugin-api's shared vectors, the
 // roots read from the environment, and the file API by handle with its refusals.
-import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, linkSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { HandleInfo } from "@finisher/core-types";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { openedPathMatches } from "../src/files.ts";
 import * as sdk from "../src/index.ts";
 import { handleOfEnvName, isHandle, JobFiles, pathRefusal, readRoots, rootEnvName } from "../src/roots.ts";
 
@@ -202,6 +203,70 @@ describe("files by handle", () => {
       rmSync(join(tmp, "a-twin.pcm"));
       for (const l of [join(input, "via"), join(out, "via")]) rmSync(l);
     }
+  });
+
+  // #447: under `in` and `out`, a link at any segment under the root is refused by `open`
+  // (read, write with its parents made, readWrite), `list` and `remove`, and nothing is read,
+  // made or removed through it; the root itself may be a link. Under `tmp` links are followed.
+  test.skipIf(process.platform === "win32")("a link at any segment under in/out is refused", () => {
+    const at = join(tmp, "parents");
+    const [inn, out, tt, awayIn, awayOut] = [join(at, "in"), join(at, "out"), join(at, "tmp"), join(at, "away-in"), join(at, "away-out")] as const;
+    for (const d of [inn, out, tt, join(awayIn, "sub"), awayOut, join(out, "tree", "real")]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(awayIn, "x.pcm"), "away");
+    writeFileSync(join(awayOut, "x.bin"), "away");
+    writeFileSync(join(out, "tree", "real", "f.bin"), "f");
+    symlinkSync(awayIn, join(inn, "via"));
+    symlinkSync(awayOut, join(out, "via"));
+    symlinkSync(awayIn, join(tt, "via"));
+    // A link inside a removed tree: unlinked, what it points to kept.
+    symlinkSync(awayOut, join(out, "tree", "l"));
+    // The root itself may be a link (the host's).
+    symlinkSync(inn, join(at, "in-root"));
+    const f = files({ in: dir, out: rw, tmp: rw }, { FIN_PLUGIN_ROOT_IN: join(at, "in-root"), FIN_PLUGIN_ROOT_OUT: out, FIN_PLUGIN_ROOT_TMP: tt });
+    const link = (handle: string, path: string): Record<string, unknown> => ({ reason: "link", handle, path });
+    refused(() => f.open("in", "via/x.pcm", "read"), "PLUGIN_PROTOCOL", link("in", "via/x.pcm"));
+    refused(() => f.list("in", "via/sub"), "PLUGIN_PROTOCOL", link("in", "via/sub"));
+    refused(() => f.list("in", "via"), "PLUGIN_PROTOCOL", link("in", "via"));
+    refused(() => f.open("out", "via/new.bin", "write"), "PLUGIN_PROTOCOL", link("out", "via/new.bin"));
+    refused(() => f.open("out", "via/deep/new.bin", "write"), "PLUGIN_PROTOCOL", link("out", "via/deep/new.bin"));
+    refused(() => f.open("out", "via/x.bin", "readWrite"), "PLUGIN_PROTOCOL", link("out", "via/x.bin"));
+    refused(() => f.remove("out", "via/x.bin"), "PLUGIN_PROTOCOL", link("out", "via/x.bin"));
+    const followed = f.open("tmp", "via/x.pcm");
+    expect(Buffer.from(followed.readAll()).toString()).toBe("away");
+    followed.close();
+    const made = f.open("out", "made/new.bin", "write");
+    made.write(0, Buffer.from("x"));
+    made.close();
+    expect(f.list("in")).toEqual([{ name: "via", kind: "link" }]);
+    f.remove("out", "tree");
+    f.remove("out", "via");
+    expect(readdirSync(awayOut)).toEqual(["x.bin"]);
+    expect(readFileSync(join(awayOut, "x.bin"), "utf8")).toBe("away");
+    expect(readFileSync(join(out, "made", "new.bin"), "utf8")).toBe("x");
+    expect(readdirSync(out).sort()).toEqual(["made"]);
+  });
+
+  // The Linux post-open check: `/proc/self/fd/<fd>` names what was opened, so a parent swapped
+  // for a link after the lstat walk is seen; unreadable, the walk stands alone.
+  test.skipIf(process.platform !== "linux")("the post-open check compares the opened file with the root's real path", () => {
+    const at = join(tmp, "post-open");
+    mkdirSync(join(at, "root", "real"), { recursive: true });
+    mkdirSync(join(at, "away"), { recursive: true });
+    writeFileSync(join(at, "root", "real", "f.bin"), "r");
+    writeFileSync(join(at, "away", "f.bin"), "a");
+    symlinkSync(join(at, "away"), join(at, "root", "via"));
+    const expected = (p: string): string => join(realpathSync(join(at, "root")), ...p.split("/"));
+    const real = openSync(join(at, "root", "real", "f.bin"), "r");
+    const swapped = openSync(join(at, "root", "via", "f.bin"), "r");
+    try {
+      expect(openedPathMatches(real, expected("real/f.bin"))).toBe(true);
+      expect(openedPathMatches(swapped, expected("via/f.bin"))).toBe(false);
+    } finally {
+      closeSync(real);
+      closeSync(swapped);
+    }
+    // A descriptor `/proc` cannot name: no verdict, never a failure.
+    expect(openedPathMatches(1 << 30, expected("real/f.bin"))).toBeUndefined();
   });
 
   test("job files reach the plugin by name and handle and open under the handle's root", () => {
