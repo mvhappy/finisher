@@ -176,6 +176,18 @@
     "reason": "Tests build and inspect temporary cache and job trees by path; none is a library reader."
   },
   {
+    "path": "crates/fin-node/tests/analysis_cache_durability.rs",
+    "reason": "Tests build and inspect temporary cache and job trees by path; none is a library reader."
+  },
+  {
+    "path": "crates/fin-node/tests/analysis_cache_io.rs",
+    "reason": "Tests build and inspect temporary cache and job trees by path; none is a library reader."
+  },
+  {
+    "path": "crates/fin-node/tests/analysis_support/mod.rs",
+    "reason": "Tests build and inspect temporary cache and job trees by path; none is a library reader."
+  },
+  {
     "path": "crates/fin-audio/tests/a0.rs",
     "reason": "The A0 corpus reads its committed plan and expected files (and optional debug dumps) under the package directory; none is a library reader."
   },

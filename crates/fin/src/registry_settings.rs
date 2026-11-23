@@ -5,6 +5,7 @@ use crate::commands::{
     cache, caption, diagnostics, effect, eval, fonts, keyframe, mask, project, style, track,
 };
 use crate::registry::{Command, one_of, schema_of};
+use crate::registry_output::Output;
 
 const fn cmd(
     name: &'static str,
@@ -23,6 +24,9 @@ const fn cmd(
         mutates: write,
         composable: write,
         schema,
+        id: None,
+        aliases: &[],
+        output: Output::Untyped,
     }
 }
 

@@ -9,7 +9,14 @@
 //!
 //! A claim file is deleted only when the set holds the same claim (device, `n`, tag and
 //! nonce), and an older set only when every claim it holds is in the newest set.
+//!
+//! A set that has failed to decode for a full grace period is retired (#522, owner decision
+//! 2026-11-23): a fresh set of every readable claim is written, then the corrupt one is
+//! renamed to `set-<ulid>.json.corrupt`, which no reader lists. Until then a first claim
+//! fails on it (`claims::list_strict`). Devices whose claims were only in it claim again,
+//! and a tag reused that way falls to the collision rule (`DEVICE_TAG_COLLISION`).
 
+use std::path::Path;
 use std::time::Instant;
 
 use super::planned::Planned;
@@ -20,6 +27,9 @@ use crate::{StoreAccess, StoreError, fsio};
 
 /// `devices/` is folded once it holds more files than this.
 pub const FOLD_ABOVE: usize = 64;
+
+/// What a retired corrupt set's name gains.
+const CORRUPT_SUFFIX: &str = ".corrupt";
 
 /// One claim-set step (module docs). `None` when the store is gone.
 pub(super) fn run<A: StoreAccess>(
@@ -35,6 +45,9 @@ pub(super) fn run<A: StoreAccess>(
         Err(e) => return Ok(Some(Step::Wait(format!("cannot list devices: {e}")))),
     };
     let all: Vec<Claim> = listing.claims.values().cloned().collect();
+    if let Some(step) = retire_corrupt(access, planned, now, &dir, &listing.sets, &all)? {
+        return Ok(Some(step));
+    }
     let newest = listing.sets.last().cloned();
     let newest_claims: Vec<Claim> = newest
         .as_ref()
@@ -109,6 +122,68 @@ pub(super) fn run<A: StoreAccess>(
         }
     }
     if let Err(e) = fsio::sync_dir(&dir) {
+        return Ok(Some(Step::Wait(format!("cannot sync devices: {e}"))));
+    }
+    Ok(Some(Step::Done(())))
+}
+
+/// Retires the sets that have failed to decode for a full grace period (module docs): `None`
+/// to go on with the fold, or the step that ends this run.
+fn retire_corrupt<A: StoreAccess>(
+    access: &mut A,
+    planned: &Planned,
+    now: Instant,
+    dir: &Path,
+    sets: &[ClaimSetName],
+    all: &[Claim],
+) -> Result<Option<Step<()>>, StoreError> {
+    // Only a set read whole that does not decode counts; one that cannot be read may be fine.
+    let corrupt: Vec<String> = sets
+        .iter()
+        .map(ToString::to_string)
+        .filter(|n| {
+            std::fs::read(dir.join(n))
+                .is_ok_and(|b| serde_json::from_slice::<ClaimSet>(&b).is_err())
+        })
+        .collect();
+    let grace = with!(access, |s| state::grace_of(s, None));
+    let due: Vec<String> = with!(access, |s| {
+        let seen = &mut s.compact.corrupt_sets;
+        seen.retain(|n, _| corrupt.contains(n));
+        for n in &corrupt {
+            seen.entry(n.clone()).or_insert(now);
+        }
+        seen.iter()
+            .filter(|(_, at)| now.saturating_duration_since(**at) >= grace)
+            .map(|(n, _)| n.clone())
+            .collect()
+    });
+    if due.is_empty() {
+        return Ok(None);
+    }
+    if let super::Fence::Lost(why) = planned.check(0) {
+        return Ok(Some(Step::Stopped(why)));
+    }
+    let name = ClaimSetName::new();
+    let bytes = serde_json::to_vec(&ClaimSet {
+        claims: all.to_vec(),
+    })?;
+    if let Err(e) = fsio::write_once(dir, &name.to_string(), &bytes) {
+        return Ok(Some(Step::Wait(format!("cannot write {name}: {e}"))));
+    }
+    for n in due {
+        if let super::Fence::Lost(why) = planned.check(0) {
+            return Ok(Some(Step::Stopped(why)));
+        }
+        let to = dir.join(format!("{n}{CORRUPT_SUFFIX}"));
+        match fsio::rename_noreplace(&dir.join(&n), &to) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Ok(Some(Step::Wait(format!("cannot retire {n}: {e}")))),
+        }
+        with!(access, |s| s.compact.corrupt_sets.remove(&n));
+    }
+    if let Err(e) = fsio::sync_dir(dir) {
         return Ok(Some(Step::Wait(format!("cannot sync devices: {e}"))));
     }
     Ok(Some(Step::Done(())))

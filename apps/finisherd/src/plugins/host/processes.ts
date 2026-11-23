@@ -49,7 +49,7 @@ import { type CommandRunEventLike, type CommandRunExtra, commandRunOf, journalPl
 import { makePluginStats } from "./stats.ts";
 import { splitVia } from "./program.ts";
 import type { JobRights, Permission, PluginContext } from "@finisher/core-types";
-import { type Invoker, rightsFor } from "./rights.ts";
+import { type Invoker, rightsFor, type SessionReach } from "./rights.ts";
 
 /**
  * The host API a code plugin must accept to be enabled (sp8b Decision 14): 1.2 consumes hooks
@@ -191,7 +191,7 @@ export function makePluginHost(d: PluginHostDeps) {
   };
 
   /** A job's rights (Tasks 9, 10): `invoker` ∩ `grants` under its class's generation now. */
-  const rightsOf = (invoker: Invoker, grants: ReadonlyArray<Permission>, sessionRoot?: string): JobRights => {
+  const rightsOf = (invoker: Invoker, grants: ReadonlyArray<Permission>, sessionRoot?: SessionReach): JobRights => {
     const cls = principalClass({ kind: invoker.kind, id: invoker.id }, rootSessionOf);
     return rightsFor({ invoker, grants, class: cls, sessionRoot, generation: generations.of(cls) });
   };
@@ -406,7 +406,7 @@ export function makePluginHost(d: PluginHostDeps) {
     warmKeyOf,
     /**
      * A command job's rights (Task 9): `invoker` ∩ `grants` under its class's generation now;
-     * `sessionRoot` is an agent session's root branch.
+     * `sessionRoot` is an agent session's reach (`sessionReach`).
      */
     rightsOf,
     /** The plugins' hook handlers (7F Task 10): the hook engine's plugin layer. */
