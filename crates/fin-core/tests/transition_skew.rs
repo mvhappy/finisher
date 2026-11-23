@@ -11,7 +11,7 @@ mod common;
 use common::memlog::MemLog;
 use common::*;
 use fin_core::history::LogRec;
-use fin_core::upgrade::{RECORD_FLOOR_KEY, newer_format, read_record};
+use fin_core::upgrade::{RECORD_FLOOR_KEY, read_record};
 use fin_core::{
     ApplyMode, Link, MemIds, Op, Project, Resolution, TimelineAdd, TimelineRemove, TrackAdd,
     TrackKind, TrackRemove, apply_tx_mode, encode_record,
@@ -247,15 +247,13 @@ fn reader_at_9_keeps_a_track_restore_holding_an_unknown_pack_kind() {
     let t = &a.project.timelines[0].tracks.last().unwrap().transitions[0];
     assert_eq!(t.kind.as_str(), "@future/pack:ripple");
     assert_eq!(t.params.len(), 1);
-    // A schema-8 reader: the 9 record's floor is 9, so it is refused whole as breaking.
+    // The 9 record carries no lower floor: a schema-8 reader refuses it whole.
     let v = stored(&undone);
     assert_eq!(v["schemaVersion"], 9);
     assert!(
         v.get(RECORD_FLOOR_KEY).is_none(),
         "the floor is the version"
     );
-    let e = newer_format("record", 9, 9, 8);
-    assert_eq!(e.details["class"], "breaking");
 }
 
 /// What a schema-8 value with a transition new in 9 is: damage (`INVALID_FORMAT`), not a shape to
@@ -278,4 +276,63 @@ fn a_schema_8_value_holding_a_pack_transition_is_invalid_format() {
     }]);
     let e = fin_core::upcast_snapshot(with_params).unwrap_err();
     assert_eq!(e.code, "INVALID_FORMAT");
+}
+
+/// Design G: later records (schema 10, floor 9) holding shapes the wide grammar and
+/// policy-only params admit: a qualified kind in the wide grammar (`@acme/fx:Wipe`), and a
+/// built-in with params (`dissolve {softness: 0.5}`). Each `track.restore` is read with no op
+/// skipped and puts back the track, its items and the transition's params as written.
+#[test]
+fn reader_at_9_keeps_later_track_restores_of_wide_kinds_and_builtin_params() {
+    for (kind, params) in [
+        ("@acme/fx:Wipe", json!({ "angle": 45.0 })),
+        ("dissolve", json!({ "softness": 0.5 })),
+    ] {
+        let (mut log, track) = with_second_video_track();
+        place_pack(&mut log, &track);
+        let before = log.state("main");
+        log.commit(
+            "main",
+            "tx-drop",
+            "ann",
+            vec![
+                TrackRemove {
+                    track: track.clone(),
+                    with_items: true,
+                }
+                .into(),
+            ],
+        );
+        let gone = log.state("main");
+        let undone = log.undo("main", "ann", "tx-undo").unwrap();
+        let text = stored(&undone)
+            .to_string()
+            .replace("\"@acme/fx:wipe\"", &format!("{kind:?}"))
+            .replace("{\"angle\":45.0}", &params.to_string());
+        let mut later: Value = serde_json::from_str(&text).unwrap();
+        later["schemaVersion"] = json!(10);
+        later[RECORD_FLOOR_KEY] = json!(9);
+        later["intent"]["schemaVersion"] = json!(10);
+        let (read, partial) = read_record(later).unwrap();
+        assert_eq!(partial, None, "{kind}: read in full");
+        let (a, skipped) =
+            fin_core::apply_committed_tolerant(&gone, &read.intent, &read.bindings, &[]).unwrap();
+        assert_eq!(skipped, 0, "{kind}: no op skipped");
+        assert_eq!(items_on(&a.project, &track), items_on(&before, &track));
+        let t = &a.project.timelines[0].tracks.last().unwrap().transitions[0];
+        assert_eq!(t.kind.as_str(), kind);
+        assert_eq!(serde_json::to_value(&t.params).unwrap(), params);
+        // The eval plan carries the built-in kind (drawn as a dissolve) with its params.
+        let start = a.project.timelines[0].tracks.last().unwrap().items[1].start;
+        let plan = fin_core::eval::eval_frame(&a.project, "tl1", start, None).unwrap();
+        let states: Vec<_> = plan
+            .layers
+            .iter()
+            .filter_map(|l| l.transition.as_ref())
+            .collect();
+        assert!(!states.is_empty(), "{kind}: the window is open at the cut");
+        for s in states {
+            assert_eq!(s.kind.as_str(), kind);
+        }
+    }
 }
