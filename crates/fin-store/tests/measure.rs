@@ -267,6 +267,9 @@ fn tx_as(s: &Store, id: &str, author: &str, base_rev: u64, ops: Vec<Op>) -> fin_
         schema_version: fin_core::SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     }
 }

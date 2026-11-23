@@ -83,6 +83,9 @@ fn tx_on(s: &Store, branch: &str, id: &str, ops: Vec<Op>) -> Tx {
         schema_version: S,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     }
 }
@@ -160,6 +163,9 @@ fn record_on(branch: &str, seq: u64, parent: &str, newer: bool, unknown: bool) -
         schema_version: S,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops: vec![marker(seq)],
     };
     let bindings: BTreeMap<String, String> = [("$m".to_string(), format!("m{seq}"))].into();
@@ -410,6 +416,9 @@ fn branch_record(seq: u64, parent: &str, id: &str, fork_seq: u64, fork_hash: &st
         schema_version: S,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops: vec![],
     };
     let mut r = Record::new_edit(

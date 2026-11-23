@@ -121,7 +121,20 @@ impl MemLog {
         author: &str,
         ops: Vec<Op>,
     ) -> Result<LogRec, CoreError> {
-        let tx = self.tx(b, tx_id, author, self.head_seq(b), ops);
+        self.try_commit_with(b, tx_id, author, ops, |_| {})
+    }
+
+    /// [`MemLog::try_commit`] with `stamp` run on the tx first (its optional fields).
+    pub fn try_commit_with(
+        &mut self,
+        b: &str,
+        tx_id: &str,
+        author: &str,
+        ops: Vec<Op>,
+        stamp: impl FnOnce(&mut Tx),
+    ) -> Result<LogRec, CoreError> {
+        let mut tx = self.tx(b, tx_id, author, self.head_seq(b), ops);
+        stamp(&mut tx);
         let env = ApplyEnv::measuring(self.measurer.as_deref());
         let tx = canonicalize(&self.state(b), &tx)?;
         let applied = apply_tx_env(&self.state(b), &tx, &mut self.ids, ApplyMode::Client, env)?;
@@ -322,6 +335,9 @@ impl MemLog {
             ops,
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
         }
     }
 

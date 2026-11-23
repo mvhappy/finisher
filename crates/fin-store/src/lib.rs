@@ -212,6 +212,7 @@ pub(crate) fn unwritable(path: &Path) -> impl FnOnce(std::io::Error) -> StoreErr
 
 /// What became of a `txId` ([`Store::tx_status`]).
 #[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant)] // one per request, moved out at once
 pub enum TxStatus {
     /// On its branch's history, as `tx.get` serves it ([`ServedTx`]: a newer record's stored
     /// JSON).

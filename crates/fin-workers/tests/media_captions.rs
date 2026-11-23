@@ -146,6 +146,9 @@ impl CaptionFixture {
             schema_version: SCHEMA_VERSION,
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
             ops,
         };
         fx.project = apply_tx(&fx.project, &tx, &mut MemIds::after(&fx.project))

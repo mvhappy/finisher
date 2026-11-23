@@ -21,6 +21,9 @@ fn on(s: &mut Store, id: &str, branch: &str, ops: Vec<Op>) -> CommittedTx {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     })
     .unwrap()

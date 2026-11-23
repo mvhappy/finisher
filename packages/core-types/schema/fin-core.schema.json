@@ -26430,6 +26430,20 @@
           "minimum": 0,
           "type": "integer"
         },
+        "seenRev": {
+          "description": "The rev the write's author last read on `branch` (arch D41, #303); `baseRev` stays the\nhead the tx was applied to. Stored as stamped. A write that carries it is to be judged\nover `(min(seenRev, baseRev), head]` against other authors' records and never remapped\n(until that judgment lands, nothing reads it). A rebase keeps it (the same write); a\nrecord a history planner makes (undo, redo, rollback, merge, pick, revert) has none.\nAbsent: not written, so records keep their bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stack": {
+          "description": "The undo stack an `undo` or `redo` record acts on (`agent:<role>:<session>`), only when\nit differs from its author's own stack key: a rollback recorded as the person acting\n(arch D44, #309). Only the server sets it. Absent: not written.",
+          "type": "string"
+        },
+        "subject": {
+          "description": "Reserved for the identity seam (arch D44, D53): the person the record was written by, a\nsubject id (`fin_core::subject_id_ok`). Absent means the owner, before and after. The\nopen core never writes it.",
+          "type": "string"
+        },
         "txId": {
           "type": "string"
         },

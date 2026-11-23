@@ -506,12 +506,11 @@ fn committed_echo_finds_the_clip_by_placeholder() {
         tx: Tx {
             tx_id: "K".into(),
             author: "fin".into(),
-            branch: "main".into(),
             base_rev: 1,
             schema_version: fin_core::SCHEMA_VERSION,
-            args_hash: None,
-            via: None,
             ops: ops.to_vec(),
+            // `main`, and none of the optional fields.
+            ..landed("K").tx
         },
         diff: Default::default(),
         bindings: Default::default(),

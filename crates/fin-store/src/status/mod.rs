@@ -70,6 +70,7 @@ pub const INCOMPLETE_POLLS: u32 = 5;
 
 /// What [`Store::tick`] reports.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant)] // most events are records, moved out at once
 pub enum StoreEvent {
     /// A record imported from the folder (its branch is in the tx).
     Applied(CommittedTx),

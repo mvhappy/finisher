@@ -6511,6 +6511,27 @@ export interface Tx {
   branch: string;
   ops: Op[];
   schemaVersion: number;
+  /**
+   * The rev the write's author last read on `branch` (arch D41, #303); `baseRev` stays the
+   * head the tx was applied to. Stored as stamped. A write that carries it is to be judged
+   * over `(min(seenRev, baseRev), head]` against other authors' records and never remapped
+   * (until that judgment lands, nothing reads it). A rebase keeps it (the same write); a
+   * record a history planner makes (undo, redo, rollback, merge, pick, revert) has none.
+   * Absent: not written, so records keep their bytes.
+   */
+  seenRev?: number;
+  /**
+   * The undo stack an `undo` or `redo` record acts on (`agent:<role>:<session>`), only when
+   * it differs from its author's own stack key: a rollback recorded as the person acting
+   * (arch D44, #309). Only the server sets it. Absent: not written.
+   */
+  stack?: string;
+  /**
+   * Reserved for the identity seam (arch D44, D53): the person the record was written by, a
+   * subject id (`fin_core::subject_id_ok`). Absent means the owner, before and after. The
+   * open core never writes it.
+   */
+  subject?: string;
   txId: string;
   via?: Via;
 }
