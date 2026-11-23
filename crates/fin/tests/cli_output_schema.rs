@@ -763,6 +763,8 @@ fn every_typed_output_is_exercised() {
     let unrun: BTreeSet<&str> = UNRUN.iter().map(|(id, _)| *id).collect();
     let both: Vec<&&str> = run.intersection(&unrun).collect();
     assert!(both.is_empty(), "run, yet listed in UNRUN: {both:?}");
+    let stale: Vec<&&str> = unrun.difference(&typed).collect();
+    assert!(stale.is_empty(), "listed in UNRUN but not a typed output: {stale:?}");
     let listed: BTreeSet<&str> = run.union(&unrun).copied().collect();
     let missing: Vec<&&str> = typed.difference(&listed).collect();
     assert!(
@@ -834,6 +836,7 @@ fn exercised_invocations_pass_their_check() {
                     .unwrap();
                 let stdout = String::from_utf8(out.stdout).unwrap();
                 assert_eq!(out.status.code(), Some(0), "{id} {args:?}: {stdout}");
+                assert!(!stdout.trim().is_empty(), "{id} {args:?}: printed no lines");
                 for l in stdout.lines() {
                     serde_json::from_str::<Value>(l).unwrap();
                 }
