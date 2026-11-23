@@ -416,7 +416,7 @@ fn search_marks_a_platform_the_plan_refuses_with_its_details() {
         Value::Object(e.details.clone()),
         json!({ "platforms": ["darwin-arm64", "win32-x64"], "platform": "linux-x64" })
     );
-    custom.insert("platforms".into(), json!(["win32-x64", "darwin-arm64"]));
+    custom.insert("platforms".into(), json!(["darwin-arm64", "win32-x64"]));
     let (mut r, acme) = with_legacy();
     forge(
         &mut r,
