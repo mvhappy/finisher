@@ -37,6 +37,7 @@ use crate::error::CoreError;
 use crate::eval::timeline_of;
 use crate::ids::{IdAlloc, IdKind};
 use crate::model::{Asset, AssetKind, Item, ItemBody, ParamValue, Project, Track, TrackKind};
+use crate::ops::util::kind_params::{MAX_KIND_PARAMS, check_params};
 use crate::ops::util::param_check::check_value;
 use crate::ops::util::{
     OpDiff, TrackAt, asset, carve, check_caption, check_carve, check_frame, check_kind,
@@ -121,11 +122,13 @@ pub(crate) fn check_body(
         }
         ItemBody::Adjustment {} => (TrackKind::Video, &[]),
         // No spec to check `params` against until 8H pins a pack's: only the assets they name
-        // must exist (structural, as every id an item carries).
+        // must exist and the map keep its structural bounds (`kind_params`), as every id and
+        // float an item carries.
         ItemBody::Generator { params, .. } => {
             for a in params.values().filter_map(ParamValue::asset) {
                 named(a)?;
             }
+            check_params("a generator", "params", params, MAX_KIND_PARAMS)?;
             (TrackKind::Video, &[])
         }
         ItemBody::Caption { block } => {

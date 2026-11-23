@@ -369,6 +369,22 @@ pub fn slot_spec(
 }
 
 /// The spec `path` names on `item` (see the module docs of [`crate::params`]).
+/// `INVALID_OP {reason: notYet}`: `path` (`params.<name>`) of generator `item` has no spec
+/// until 8H pins its pack, so a client may not edit it.
+pub(crate) fn generator_not_yet(item: &Item, path: &str) -> CoreError {
+    let generator = match &item.body {
+        ItemBody::Generator { generator, .. } => generator.as_str(),
+        _ => "",
+    };
+    CoreError::new(
+        "INVALID_OP",
+        format!("generator parameters cannot be edited yet ({generator})"),
+    )
+    .with_details(json!({ "reason": "notYet", "item": item.id, "path": path,
+                          "generator": generator }))
+    .with_fix("generator parameters become editable with plugin packs")
+}
+
 pub(super) fn find(
     item: &Item,
     template: Option<&LottieInfo>,
@@ -402,17 +418,11 @@ pub(super) fn find(
         };
         return slot_spec(template.unwrap_or(&empty), asset, slot);
     }
-    // A generator's params have no spec until 8H pins its pack (arch D47, #314).
-    if path.starts_with("params.")
-        && let ItemBody::Generator { generator, .. } = &item.body
-    {
-        return Err(CoreError::new(
-            "INVALID_OP",
-            format!("generator parameters cannot be edited yet ({generator})"),
-        )
-        .with_details(json!({ "reason": "notYet", "item": item.id, "path": path,
-                              "generator": generator }))
-        .with_fix("generator parameters become editable with plugin packs"));
+    // A generator's params have no spec until 8H pins its pack (arch D47, #314): describe and
+    // list callers are refused here; the writing ops store them without one
+    // (`ops::util::kind_params`).
+    if path.starts_with("params.") && matches!(item.body, ItemBody::Generator { .. }) {
+        return Err(generator_not_yet(item, path));
     }
     if path.starts_with("mask.") && item.common.mask.is_none() {
         return Err(

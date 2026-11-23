@@ -6,6 +6,8 @@
 //! static again (and the change names `path` too, as the first `keyframe.set` of it does). No
 //! range check: a keyframe a trim carried outside the item can still be removed. The change
 //! and footprint are `keyframe.set`'s (`"<path>#<key>"`). The inverse is `keyframe.restore`.
+//! A client may not remove a key of a generator's `params.<name>` until 8H (`INVALID_OP
+//! {reason: notYet}`, as `keyframe.set`).
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -16,6 +18,7 @@ use crate::model::Project;
 use crate::ops::keyframe_set::keyframe_footprint;
 use crate::ops::param_set::entity;
 use crate::ops::util::keys::{key_param, time_form};
+use crate::ops::util::kind_params::generator_gate;
 use crate::ops::util::paths::resolve_path;
 use crate::ops::util::{OpDiff, check_unlocked, item_index, not_found, wrong_op};
 use crate::ops::{Bindings, KeyframeRestore, Op};
@@ -86,6 +89,7 @@ pub(crate) fn apply(
     let id = bindings.resolve(&k.item)?;
     let (ti, ci) = item_index(project, &id)?;
     let path = resolve_path(bindings, &k.path)?;
+    generator_gate(&ti.get(project).items[ci], &path, bindings)?;
     let missing = || not_found("keyframe", &format!("{id} {path} {key}"));
     let i = ti.get(project).items[ci]
         .common
