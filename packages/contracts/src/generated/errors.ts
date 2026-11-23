@@ -1448,7 +1448,8 @@ export interface CommandRetired {
    */
   command: string;
   /**
-   * The `batch` line or `apply` edit that named it (1-based).
+   * The `batch` line that named it (1-based). In `apply` the error sits inside
+   * `APPLY_INVALID` as `{command, use}`, the edit at `APPLY_INVALID.details.index`.
    */
   line?: number | null;
   /**
