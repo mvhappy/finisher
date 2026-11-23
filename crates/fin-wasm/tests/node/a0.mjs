@@ -179,7 +179,8 @@ async function main() {
   const { test } = await import("node:test");
   const assert = (await import("node:assert/strict")).default;
   const own = !process.env.FIN_A0_CORPUS;
-  const dir = process.env.FIN_A0_CORPUS ?? mkdtempSync(join(tmpdir(), "fin-wasm-a0-"));
+  // Absolute: the verifier (cargo, run from the repo root) reads the same dump as this process (#419).
+  const dir = process.env.FIN_A0_CORPUS ? resolve(process.env.FIN_A0_CORPUS) : mkdtempSync(join(tmpdir(), "fin-wasm-a0-"));
   const a4 = () => {
     const bytes = readFileSync(join(dir, "05-chain.a4.f32"));
     return ring(2, bytes.length / 8, bytes);

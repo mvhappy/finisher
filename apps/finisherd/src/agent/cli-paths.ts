@@ -86,7 +86,10 @@
 // 4. WebFetch takes a URL, not a path: 2.1.321 refuses one whose host has no dot (`kDr`), so a
 //    `file:` URL never reads a local file; this guard also denies any scheme but http and https
 //    (`scheme`). Skill takes a name from the CLI's own catalog, never a path: not guarded.
-// The plan/Q3a write checks use the same normalisation (`insideAsOpened`). Path and file-system
+// The plan/Q3a write checks use the same normalisation (`insideAsOpened`). Both judge against the
+// workspace captured at sandbox open (`session-workspace.ts`, #374): its real path is the CLI's
+// cwd, never resolved again; only a request with no sandbox resolves its spelling per request.
+// Path and file-system
 // functions are injectable (`PathEnv`), so the Windows and macOS branches are tested on Linux.
 // **What remains** (spec §8.6.3, §8.6.4): a link swapped between this decision and the CLI's
 // open (a TOCTOU race); under `unconfined: "cli"` (O5) the agent's confined shell is no longer
@@ -102,6 +105,7 @@ import { byName, credentialComponent } from "./cli-secrets.ts";
 import { overlapOf } from "./cli-overlap.ts";
 import { pathForPlatform as pathOf } from "./platform-path.ts";
 import type { CliHomeRule } from "./cli-home.ts";
+import { workspaceCwd, type WorkspaceOf } from "./session-workspace.ts";
 
 /** The longest path a request may name, raw or normalised (Linux's `PATH_MAX`; the CLI's `KT` limit). */
 export const PATH_MAX = 4096;
@@ -159,14 +163,24 @@ export interface Spelled {
   readonly walked?: string;
 }
 
+/**
+ * Whether `spell` refuses `raw` before it touches the file system (module docs, point 2): too
+ * long, a home-like spelling, `~` with no home, a Windows spelling refused outright, an odd case
+ * fold. Pure; `path-rules.ts` skips probing exactly these (they are never walked).
+ */
+export function refusedUnread(raw: string, home: string | undefined, env: { readonly platform: NodeJS.Platform }): boolean {
+  if (raw.length > PATH_MAX) return true;
+  const t = raw.trim();
+  if (homeLike(t) || (home === undefined && (t === "~" || t.startsWith("~/")))) return true;
+  if (env.platform === "win32" && windowsRefused(t)) return true;
+  return caseInsensitive(env.platform) && foldsOddly(t);
+}
+
 /** `raw` normalised (module docs, points 1 and 2), or null: deny. `home` is the CLI process's `HOME`, if known. */
 export function spell(raw: unknown, cwd: string, home: string | undefined, platform: NodeJS.Platform | PathEnv = process.platform): Spelled | null {
   const env = envOf(platform);
-  if (typeof raw !== "string" || raw.length > PATH_MAX) return null;
+  if (typeof raw !== "string" || refusedUnread(raw, home, env)) return null;
   const t = raw.trim();
-  if (homeLike(t) || (home === undefined && (t === "~" || t.startsWith("~/")))) return null;
-  if (env.platform === "win32" && windowsRefused(t)) return null;
-  if (caseInsensitive(env.platform) && foldsOddly(t)) return null;
   const cli = cliResolve(raw, cwd, home ?? "", env);
   if (cli === null || cli.length > PATH_MAX) return null;
   // Per-process paths resolve in the CLI, not here (module docs, point 2): anywhere on the kernel's
@@ -204,7 +218,7 @@ function prefixed(p: string, prefix: string, env: PathEnv): boolean {
   return rel !== "" && !/^\.\.(?:[\\/]|$)/.test(rel) && !env.path.isAbsolute(rel) && first.startsWith(f(env.path.basename(prefix)));
 }
 
-/** The workspace as the CLI's cwd: its real path (the sandbox starts the CLI there), else as written. */
+/** A workspace spelling as the CLI's cwd, resolved now: its real path, else as written (no captured workspace, `session-workspace.ts`). */
 export function realCwd(workspace: string, platform: NodeJS.Platform | PathEnv = process.platform): string {
   try {
     return envOf(platform).realpath(workspace);
@@ -270,8 +284,18 @@ const field = (input: unknown, key: string): unknown => (input !== null && typeo
  * cannot be bounded (`..` at or after a wildcard segment, a NUL) or does not normalise: deny.
  */
 export function globRoot(pattern: string, base: string, cwd: string, home: string | undefined, env: PathEnv): Spelled | null {
+  const text = globRootText(pattern, base, env);
+  return text === null ? null : spell(text, cwd, home, env);
+}
+
+/**
+ * The exact text `globRoot` spells (module docs, point 3), with no file system call: the
+ * pattern's literal root joined to `base`, or the literal itself when absolute or home-like;
+ * null where it cannot be bounded. `path-rules.ts` probes this text before the walk.
+ */
+export function globRootText(pattern: string, base: string, env: { readonly platform: NodeJS.Platform; readonly path: PlatformPath }): string | null {
   const t = pattern.trim();
-  if (t === "") return spell(base, cwd, home, env);
+  if (t === "") return base;
   const segments = t.split(env.platform === "win32" ? /[\\/]+/ : /\/+/);
   const first = segments.findIndex((s) => /[*?[\]{}]/.test(s));
   if (first >= 0 && segments.slice(first).some((s) => s.includes(".."))) return null;
@@ -279,8 +303,8 @@ export function globRoot(pattern: string, base: string, cwd: string, home: strin
   // slash-free glob that matches at any depth, so the search root is `dirname`, not the whole path.
   const literal = first < 0 ? env.path.dirname(t) || (t.startsWith("/") ? "/" : ".") : segments.slice(0, first).join("/") || (t.startsWith("/") ? "/" : ".");
   // A pattern starting with the home's spelling is read as the home (fail closed, `spell`).
-  if (env.path.isAbsolute(literal) || literal.startsWith("~") || homeLike(literal)) return spell(literal, cwd, home, env);
-  return spell(env.path.join(base, literal), cwd, home, env);
+  if (env.path.isAbsolute(literal) || literal.startsWith("~") || homeLike(literal)) return literal;
+  return env.path.join(base, literal);
 }
 
 /** Why a request is denied (`cliHomeVerdict`), or false. */
@@ -290,7 +314,7 @@ export type CliHomeVerdict = false | "home" | "protected" | "linkOut" | "unresol
  * Whether the request of guarded `tool` with `input` reaches a guarded root outside its
  * exceptions (module docs, points 3 and 4), and why: every field and Glob's pattern, normalised once.
  */
-export function cliHomeVerdict(rule: CliHomeRule, workspace: string, tool: string, input: unknown, platform: NodeJS.Platform | PathEnv = process.platform): CliHomeVerdict {
+export function cliHomeVerdict(rule: CliHomeRule, workspace: WorkspaceOf, tool: string, input: unknown, platform: NodeJS.Platform | PathEnv = process.platform): CliHomeVerdict {
   // Every error path denies; nothing throws out of the guard (review 7D codexo-6 S3).
   try {
     return verdictOf(rule, workspace, tool, input, platform);
@@ -299,7 +323,7 @@ export function cliHomeVerdict(rule: CliHomeRule, workspace: string, tool: strin
   }
 }
 
-function verdictOf(rule: CliHomeRule, workspace: string, tool: string, input: unknown, platform: NodeJS.Platform | PathEnv): CliHomeVerdict {
+function verdictOf(rule: CliHomeRule, workspace: WorkspaceOf, tool: string, input: unknown, platform: NodeJS.Platform | PathEnv): CliHomeVerdict {
   // Codex's `apply_patch` (#479): each change's `path` and `move_path` is a write; a patch that
   // names none, or a change without a path, does not normalise.
   const patch = tool === PATCH_TOOL ? patchPaths(input) : undefined;
@@ -307,7 +331,8 @@ function verdictOf(rule: CliHomeRule, workspace: string, tool: string, input: un
   const fields = FIELDS[tool];
   if (fields === undefined && patch === undefined) return false;
   const env = oneCheck(envOf(platform));
-  const cwd = realCwd(workspace, env);
+  // The captured real path; with no sandbox, the spelling resolved now (`session-workspace.ts`).
+  const cwd = typeof workspace === "string" ? realCwd(workspace, env) : workspace.real;
   const prefixes = rule.prefixes ?? [];
   const guard = rule.protected;
   const inHome = (p: string) => rule.roots.some((r) => within(p, r, env)) || prefixes.some((x) => prefixed(p, x, env));
@@ -489,13 +514,15 @@ function verdictOf(rule: CliHomeRule, workspace: string, tool: string, input: un
  * Before an allow (review 7D codexo-15 S1): each allowed request path spelled and walked again on
  * fresh metadata — `realpath`, `lstat` and `readlink` read anew, never the check's shared answers
  * (`oneCheck`, which serve the inventory) — and compared with what the decision judged; any
- * difference (the workspace, a folder on the way swapped for a link while the check ran) refuses
- * it (`drift`). Only the request's own components are read again, not the inventory. A swap after
- * this point stays the race of spec §8.6.4 trade-off 8.
+ * difference (a folder on the way swapped for a link while the check ran) refuses it (`drift`).
+ * Only the request's own components are read again, not the inventory. A captured workspace is
+ * not: a retargeted `<project>/workspace` link does not move the CLI's cwd (#374), so it is no
+ * drift. A workspace resolved per request (no sandbox) is resolved afresh too, and a different
+ * answer is drift. A swap after this point stays the race of spec §8.6.4 trade-off 8.
  */
-function settled(allowed: readonly { readonly s: Spelled; readonly again: (on: PathEnv, at: string) => Spelled | null }[], workspace: string, cwd: string, fresh: PathEnv, shared: PathEnv): boolean {
+function settled(allowed: readonly { readonly s: Spelled; readonly again: (on: PathEnv, at: string) => Spelled | null }[], workspace: WorkspaceOf, cwd: string, fresh: PathEnv, shared: PathEnv): boolean {
   if (allowed.length === 0) return true;
-  const at = realCwd(workspace, fresh);
+  const at = typeof workspace === "string" ? realCwd(workspace, fresh) : cwd;
   if (at !== cwd) return false;
   const same = (a: readonly string[] | null, b: readonly string[] | null) => a !== null && b !== null && a.length === b.length && a.every((x, i) => x === b[i]);
   for (const { s, again } of allowed) {
@@ -507,25 +534,21 @@ function settled(allowed: readonly { readonly s: Spelled; readonly again: (on: P
 }
 
 /** `cliHomeVerdict` as a yes or no. */
-export function cliHomeDenied(rule: CliHomeRule, workspace: string, tool: string, input: unknown, platform: NodeJS.Platform | PathEnv = process.platform): boolean {
+export function cliHomeDenied(rule: CliHomeRule, workspace: WorkspaceOf, tool: string, input: unknown, platform: NodeJS.Platform | PathEnv = process.platform): boolean {
   return cliHomeVerdict(rule, workspace, tool, input, platform) !== false;
 }
 
 /**
  * The plan/Q3a write check (`permissions.ts`): whether `raw`, as the CLI opens it, lies inside
- * `workspace` (its real path), and with `resolved` by its kernel path too; false where it does not
- * normalise (`spell`).
+ * `workspace` (its captured real path; with no sandbox, its spelling resolved now), and with
+ * `resolved` by its kernel path too; false where it does not normalise (`spell`).
  */
-export function insideAsOpened(workspace: string, raw: unknown, home: string | undefined, resolved: boolean, platform: NodeJS.Platform | PathEnv = process.platform): boolean {
+export function insideAsOpened(workspace: WorkspaceOf, raw: unknown, home: string | undefined, resolved: boolean, platform: NodeJS.Platform | PathEnv = process.platform): boolean {
   const env = envOf(platform);
-  let cwd: string;
-  try {
-    cwd = env.realpath(workspace);
-  } catch {
-    // A workspace that cannot be resolved: textually as written, never by its kernel path.
-    if (resolved) return false;
-    cwd = workspace;
-  }
+  const w = workspaceCwd(workspace, env);
+  // A workspace that cannot be resolved: textually as written, never by its kernel path.
+  if (!w.resolved && resolved) return false;
+  const cwd = w.cwd;
   const s = spell(raw, cwd, home, env);
   return s !== null && within(s.cli, cwd, env) && (!resolved || (within(s.real, cwd, env) && (s.walked === undefined || within(s.walked, cwd, env))));
 }

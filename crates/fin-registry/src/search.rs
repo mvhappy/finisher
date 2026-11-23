@@ -3,11 +3,13 @@
 //! metadata parses and agrees with where it is signed: the id's publisher is the role that
 //! signs it, and the target name is `<publisher>/<name>/<version>.finpkg`. A listing this host
 //! would refuse is marked, not hidden (#428): `incompatible` is the `PLUGIN_HOST_API` details
-//! the plan would give, from the one check the validator makes ([`fin_plugin_api::incompatible`]).
+//! the plan would give, from the one check the validator makes ([`fin_plugin_api::incompatible`]),
+//! and `platformExcluded` its `PLUGIN_PLATFORM` details ([`fin_plugin_api::platform_excluded`],
+//! #481).
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fin_plugin_api::{FeatureId, Incompatible, Platform, PluginId, PluginKind};
+use fin_plugin_api::{FeatureId, Incompatible, Platform, PlatformExcluded, PluginId, PluginKind};
 use schemars::JsonSchema;
 use semver::{Version, VersionReq};
 use serde::Serialize;
@@ -23,12 +25,14 @@ pub struct SearchQuery {
     pub kind: Option<PluginKind>,
 }
 
-/// What the searching host announces: its feature ids and its host API version (`fin-node`
-/// passes `host_features()` and `host_api()`); `fin-registry` itself stays host-agnostic.
+/// What the searching host announces: its feature ids, its host API version and its platform
+/// (`fin-node` passes `host_features()`, `host_api()` and the platform plan validation uses;
+/// `None` when plugins cannot target it); `fin-registry` itself stays host-agnostic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostCaps {
     pub features: BTreeSet<FeatureId>,
     pub host_api: Version,
+    pub platform: Option<Platform>,
 }
 
 /// One published version.
@@ -68,6 +72,10 @@ pub struct Listing {
     /// would not. Nothing is hidden for it (#428).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub incompatible: Option<Incompatible>,
+    /// Why this host's platform would refuse `latest` (`PLUGIN_PLATFORM`'s details, #481);
+    /// absent when it would not. A listing may carry both marks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform_excluded: Option<PlatformExcluded>,
 }
 
 /// Everything a registry signs about one plugin.
@@ -160,6 +168,8 @@ pub(crate) fn search(
                 &host.host_api,
                 &host.features,
             );
+            let platform_excluded =
+                fin_plugin_api::platform_excluded(latest.kind, &latest.platforms, host.platform);
             Some(Listing {
                 registry_id: registry_id.to_string(),
                 id,
@@ -168,6 +178,7 @@ pub(crate) fn search(
                 kind: latest.kind,
                 license: latest.license.clone(),
                 incompatible,
+                platform_excluded,
             })
         })
         .collect()

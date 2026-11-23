@@ -346,4 +346,6 @@ No task edits `crates/fin-node`, `apps/finisherd`, `packages/contracts` or any g
 
 ## Owner questions
 
-None for D55 itself. Two things need people, not an owner decision on this plan: S1's owner says whether stage 2 has code yet (the base of Tasks 3–5), and A1's and S1's owners agree who renumbers the `m0012` migration (Collisions; expected: S1).
+**Decided (owner, 2026-11-23; D1 question 2):** schema 9 keeps store migration `m0012`; U2 stage 2 renumbers to `m0013` and stage 3 to `m0014`. Tasks 3–7 cite the U2 migrations by those numbers once stage 2 has renumbered.
+
+None for D55 itself. Two things need people, not an owner decision on this plan: S1's owner says whether stage 2 has code yet (the base of Tasks 3–5), and S1 renumbers its migrations to `m0013` and `m0014` (decided above; the sub-project 4 §4.9.5 stage table is corrected by that stream).

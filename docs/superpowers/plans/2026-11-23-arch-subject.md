@@ -707,6 +707,8 @@ No two tasks of one batch edit the same file except where the table says "after"
 
 ## Owner questions
 
+**Decided (owner, 2026-11-23; D1 questions 1 and 9):** 1. Option 1: `Tx.subject` and `Tx.stack` (Task 6) ride the breaking 8 → 9 step, on one rider branch with the seen-rev plan's Task 1. 2. Option 1, confirmed: `$FIN_AUTHOR` no longer separates a person's undo stacks, and a person's `fin` may not send a reserved author prefix.
+
 1. **Per-person undo changes what existing records mean to a reader, so it needs a breaking
    boundary. Which one?**
    1. Ride the breaking 8 → 9 step: Task 6 lands inside the `arch-d40-schema9` stack and no
