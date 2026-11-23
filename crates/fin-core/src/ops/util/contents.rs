@@ -10,7 +10,7 @@ use crate::ids::IdKind;
 use crate::model::{Item, ParamValue, Project, Track};
 use crate::ops::Bindings;
 use crate::ops::item_insert::{check_body, resolve_item_refs};
-use crate::ops::util::{OpDiff, check_track, check_transitions, normalize_item};
+use crate::ops::util::{OpDiff, check_track, check_transitions, normalize_item, normalize_value};
 use crate::time::Rational;
 use crate::tx::{ChangeKind, EntityKind};
 
@@ -32,7 +32,7 @@ pub(crate) fn record_track(track: &Track, change: ChangeKind, d: &mut OpDiff<'_>
 }
 
 /// Every id `track` carries, mutably: its own, each item's ([`crate::model::Item::refs_mut`]),
-/// and each transition's with the two items it sits between.
+/// and each transition's with the two items it sits between and the assets its params name.
 pub(crate) fn track_refs_mut(track: &mut Track) -> Vec<&mut String> {
     let mut out = vec![&mut track.id];
     for item in &mut track.items {
@@ -43,6 +43,7 @@ pub(crate) fn track_refs_mut(track: &mut Track) -> Vec<&mut String> {
         let [a, b] = &mut t.between;
         out.push(a);
         out.push(b);
+        out.extend(t.params.values_mut().filter_map(ParamValue::asset_mut));
     }
     out
 }
@@ -56,6 +57,7 @@ pub(crate) fn track_ids(track: &Track) -> Vec<&str> {
     for t in &track.transitions {
         out.push(&t.id);
         out.extend(t.between.iter().map(String::as_str));
+        out.extend(t.params.values().filter_map(ParamValue::asset));
     }
     out
 }
@@ -140,8 +142,16 @@ pub(crate) fn returning_track(
             super::check_mask_domain(&track, &item.id, bindings)?;
         }
     }
-    for t in &track.transitions {
+    for t in &mut track.transitions {
         check_returning(project, &t.id, IdKind::Transition, bindings, seen)?;
+        // Asset-valued params are references (arch D47): resolved and existing, as an item's.
+        for (k, v) in &mut t.params {
+            normalize_value(&format!("params.{k}"), v)?;
+            if let Some(a) = v.asset_mut() {
+                *a = bindings.resolve(a)?;
+                crate::ops::util::asset(project, a)?;
+            }
+        }
     }
     check_track(&track)?;
     check_transitions(&track)?;
@@ -149,7 +159,8 @@ pub(crate) fn returning_track(
 }
 
 /// Declares `track`, its items (with what is nested in them) and its transitions put back
-/// whole (`Footprint::puts_back`): a `track.restore`, or a track of a `timeline.restore`.
+/// whole (`Footprint::puts_back`): a `track.restore`, or a track of a `timeline.restore`; the
+/// assets its transitions' params name are used.
 pub(crate) fn put_back_track(f: &mut crate::rebase::Footprint, track: &Track) {
     f.puts_back(&track.id);
     for i in &track.items {
@@ -157,6 +168,12 @@ pub(crate) fn put_back_track(f: &mut crate::rebase::Footprint, track: &Track) {
     }
     for t in &track.transitions {
         f.puts_back(&t.id);
+        // The assets its params name are used, as an item's (`use_item_refs`).
+        for a in t.params.values().filter_map(ParamValue::asset) {
+            if !f.uses.iter().any(|u| u == a) {
+                f.uses.push(a.to_string());
+            }
+        }
     }
 }
 

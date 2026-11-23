@@ -8,11 +8,14 @@
 //!   of the post-op prune, [`crate::ops::util::prune`]).
 //!
 //! Structural: the items are on the track and touch (`NOT_ADJACENT`), the duration is
-//! positive, and the parameters (schema 9, arch D47) are none for a built-in kind and at most
-//! [`MAX_TRANSITION_PARAMS`] (`INVALID_OP`, path `params`). Policy: the lock; the kind fits the
-//! track (`dissolve` or a pack's kind on video, `crossfade` on audio; `TRACK_KIND_MISMATCH`);
-//! from a client, a built-in kind (`INVALID_OP {reason: "notYet"}` for any other until 8H
-//! pins packs: there is no spec to check `params` against); the duration is at least one frame
+//! positive, and the parameters (schema 9, arch D47) keep [`params_error`]'s bounds (at most
+//! [`MAX_TRANSITION_PARAMS_STRUCTURAL`], name bounds, finite floats; an asset a value names
+//! exists). Policy: the lock; the kind fits the track (`dissolve` or a pack's kind on video,
+//! `crossfade` on audio; `TRACK_KIND_MISMATCH`); from a client, a built-in kind (`INVALID_OP
+//! {reason: "notYet"}` for any other until 8H pins packs: there is no spec to check `params`
+//! against) with no parameters, and at most [`MAX_TRANSITION_PARAMS`] (`INVALID_OP`, path
+//! `params`); internal applies and replay take parameters on a built-in, which draws as the
+//! built-in and ignores them; the duration is at least one frame
 //! and at most the shorter item; and each clip has the handles a centred transition reads (`TRANSITION_NO_HANDLES`:
 //! a clip's source past the cut, `duration / 2 × speed` on each side). A restore, and an
 //! internal update (an undo's), checks only the lock and one per cut: it puts back what an
@@ -29,9 +32,10 @@ use serde_json::json;
 use crate::error::CoreError;
 use crate::ids::{IdAlloc, IdKind};
 use crate::model::{
-    ItemBody, MAX_TRANSITION_PARAMS, ParamValue, Project, Track, TrackKind, Transition,
-    TransitionKind, TransitionKindName,
+    ItemBody, MAX_TRANSITION_PARAMS, MAX_TRANSITION_PARAMS_STRUCTURAL, ParamValue, Project, Track,
+    TrackKind, Transition, TransitionKind, TransitionKindName,
 };
+use crate::ops::util::kind_params;
 use crate::ops::util::{
     OpDiff, TrackAt, asset, check_unlocked, find_transition, frame_of, invalid_range, kind_name,
     media_duration, sort_transitions, touching, track_index, wrong_op,
@@ -58,6 +62,8 @@ struct Plan {
     track: TrackAt,
     between: [String; 2],
     update: Option<usize>,
+    /// The parameters, asset placeholders resolved.
+    params: BTreeMap<String, ParamValue>,
 }
 
 fn validate(project: &Project, s: &TransitionSet, bindings: &Bindings) -> Result<Plan, CoreError> {
@@ -78,9 +84,10 @@ fn validate(project: &Project, s: &TransitionSet, bindings: &Bindings) -> Result
         .with_details(json!({ "track": track.id, "between": between }))
         .with_fix("set a transition at the cut between an item and the one starting at its end"));
     };
-    if let Some(e) = params_error(&s.kind, &s.params) {
+    if let Some(e) = params_error(&s.params) {
         return Err(e);
     }
+    let params = resolve_param_assets(project, &s.params, bindings)?;
     if !s.duration.is_positive() {
         return Err(invalid_range(
             "a transition's duration must be positive",
@@ -136,6 +143,7 @@ fn validate(project: &Project, s: &TransitionSet, bindings: &Bindings) -> Result
         track: ti,
         between,
         update,
+        params,
     })
 }
 
@@ -169,8 +177,11 @@ fn policy(
         return Ok(());
     }
     check_kind(track, &s.kind)?;
-    if !bindings.internal() && s.kind.builtin().is_none() {
-        return Err(not_yet(&s.kind));
+    if !bindings.internal() {
+        if s.kind.builtin().is_none() {
+            return Err(not_yet(&s.kind));
+        }
+        client_params(&s.kind, &s.params)?;
     }
     let frame = frame_of(project, ti)?;
     let (ia, ib) = (&track.items[a], &track.items[b]);
@@ -223,29 +234,57 @@ fn not_yet(kind: &TransitionKindName) -> CoreError {
     .with_fix("use dissolve on video tracks and crossfade on audio tracks")
 }
 
-/// The structural rule of a transition's parameters: none for a built-in kind, at most
+/// The structural rule of a transition's parameters, in every mode: at most
+/// [`MAX_TRANSITION_PARAMS_STRUCTURAL`], each name 1 to 64 bytes with no `.` or control
+/// character, finite floats (`INVALID_OP`/`INVALID_RANGE`, [`kind_params`]). Built-in kinds
+/// and the client cap are policy ([`client_params`]).
+pub(crate) fn params_error(params: &BTreeMap<String, ParamValue>) -> Option<CoreError> {
+    kind_params::check_params(
+        "a transition",
+        "params",
+        params,
+        MAX_TRANSITION_PARAMS_STRUCTURAL,
+    )
+    .err()
+}
+
+/// A client's parameters (policy, until 8H pins packs): none for a built-in kind, at most
 /// [`MAX_TRANSITION_PARAMS`] (`INVALID_OP`, path `params`).
-pub(crate) fn params_error(
+fn client_params(
     kind: &TransitionKindName,
     params: &BTreeMap<String, ParamValue>,
-) -> Option<CoreError> {
+) -> Result<(), CoreError> {
     let why = if kind.builtin().is_some() && !params.is_empty() {
-        format!("a {kind} transition takes no parameters")
+        format!("a {kind} transition takes no parameters yet")
     } else if params.len() > MAX_TRANSITION_PARAMS {
         format!(
             "a transition holds at most {MAX_TRANSITION_PARAMS} parameters, not {}",
             params.len()
         )
     } else {
-        return None;
+        return Ok(());
     };
-    Some(
-        CoreError::new("INVALID_OP", why)
-            .with_details(json!({
-                "path": "params", "kind": kind, "count": params.len(), "max": MAX_TRANSITION_PARAMS
-            }))
-            .with_fix("drop the parameters a built-in kind does not take"),
-    )
+    Err(CoreError::new("INVALID_OP", why)
+        .with_details(json!({
+            "path": "params", "kind": kind, "count": params.len(), "max": MAX_TRANSITION_PARAMS
+        }))
+        .with_fix("drop the parameters a built-in kind does not take"))
+}
+
+/// The assets `params` name exist (structural), placeholders resolved.
+fn resolve_param_assets(
+    project: &Project,
+    params: &BTreeMap<String, ParamValue>,
+    bindings: &Bindings,
+) -> Result<BTreeMap<String, ParamValue>, CoreError> {
+    let mut out = params.clone();
+    for v in out.values_mut() {
+        if let Some(a) = v.asset_mut() {
+            *a = bindings.resolve(a)?;
+            asset(project, a)?;
+        }
+    }
+    Ok(out)
 }
 
 /// The source a centred transition reads past the cut: `half` after the outgoing item's end
@@ -316,7 +355,7 @@ pub(crate) fn apply(
         kind: s.kind.clone(),
         duration: s.duration,
         curve: s.curve,
-        params: s.params.clone(),
+        params: plan.params,
     };
     let inverse: Op = match plan.update {
         Some(i) => {
@@ -363,6 +402,12 @@ pub(crate) fn footprint(op: &Op, op_diff: &Diff) -> Footprint {
         f.creates.push(s.id.clone());
     }
     f.uses.push(s.track.clone());
+    f.uses.extend(
+        s.params
+            .values()
+            .filter_map(ParamValue::asset)
+            .map(str::to_string),
+    );
     f
 }
 
@@ -387,15 +432,22 @@ pub(crate) const NAME: &str = "transition.set";
 /// a literal id naming no transition, is internal).
 pub(crate) const INTERNAL: bool = false;
 
-/// Every id reference the op carries, mutably: its id, the track and the two items.
+/// Every id reference the op carries, mutably: its id, the track, the two items and the assets
+/// its parameters name.
 pub(crate) fn refs_mut(op: &mut Op) -> Vec<&mut String> {
     match op {
         Op::TransitionSet(s) => {
             let TransitionSet {
-                id, track, between, ..
+                id,
+                track,
+                between,
+                params,
+                ..
             } = s;
             let [a, b] = between;
-            vec![id, track, a, b]
+            let mut out = vec![id, track, a, b];
+            out.extend(params.values_mut().filter_map(ParamValue::asset_mut));
+            out
         }
         _ => Vec::new(),
     }
@@ -404,7 +456,11 @@ pub(crate) fn refs_mut(op: &mut Op) -> Vec<&mut String> {
 /// Every id the op names (the fields [`refs_mut`] lists).
 pub(crate) fn ids(op: &Op) -> Vec<&str> {
     match op {
-        Op::TransitionSet(s) => vec![&s.id, &s.track, &s.between[0], &s.between[1]],
+        Op::TransitionSet(s) => {
+            let mut out = vec![s.id.as_str(), &s.track, &s.between[0], &s.between[1]];
+            out.extend(s.params.values().filter_map(ParamValue::asset));
+            out
+        }
         _ => Vec::new(),
     }
 }

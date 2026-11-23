@@ -108,8 +108,9 @@ impl Track {
 /// A transition at the cut between two touching items of one track, centred on the cut.
 /// Schema 9 (arch D47, #314): `kind` is a kind name ([`TransitionKindName`]: a built-in, a
 /// pack's qualified kind, or a later release's bare one) and `params` its sparse parameter
-/// values, omitted when empty (a built-in has none; at most
-/// [`MAX_TRANSITION_PARAMS`](crate::model::MAX_TRANSITION_PARAMS)). No keyframes: a
+/// values, omitted when empty (policy-only until 8H; structurally at most
+/// [`MAX_TRANSITION_PARAMS_STRUCTURAL`](crate::model::MAX_TRANSITION_PARAMS_STRUCTURAL)). No
+/// keyframes: a
 /// transition's only time axis is its `progress`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

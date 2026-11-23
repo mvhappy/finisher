@@ -1,5 +1,6 @@
-//! A transition's kind (arch D47, #314; plan arch-vocabularies Task 5): a [`KindName`], the
-//! grammar effect kinds and generator items use, in one of three readings.
+//! A transition's kind (arch D47, #314; plan arch-vocabularies Task 5): a [`KindName`] (the
+//! wider grammar readers decode, as for generator items; manifests mint the strict form), in
+//! one of three readings.
 //!
 //! - **Built-in**: `crossfade` or `dissolve`, the closed [`TransitionKind`] this build draws.
 //! - **Pack**: a qualified `@publisher/name:kind`, drawn through the stage ABI once 8H pins its
@@ -8,10 +9,13 @@
 //!   so an older reader never drops the transition (or the track a restore embeds it in).
 //!
 //! On the wire the kind is its string, so every transition written before schema 9 keeps its
-//! bytes. A built-in has no parameters; a transition holds at most [`MAX_TRANSITION_PARAMS`]
-//! (structural, `transition.set` and the track check). Whether a pack kind may be used is
-//! policy: until 8H a client's `transition.set` of any kind but a built-in is refused
-//! `INVALID_OP {reason: "notYet"}`.
+//! bytes. Parameters are policy-only until 8H pins the pack whose `ParamSpec`s validate them:
+//! structurally a transition holds at most [`MAX_TRANSITION_PARAMS_STRUCTURAL`] with names of
+//! 1 to 64 bytes without `.` or control characters and finite floats (`transition.set` and the
+//! track check, every mode); a client's `transition.set` takes none on a built-in and at most
+//! [`MAX_TRANSITION_PARAMS`], and is refused `INVALID_OP {reason: "notYet"}` for any kind but
+//! a built-in. A built-in with parameters (a later release's, or an internal apply's) draws
+//! as the built-in and ignores them.
 
 use std::borrow::Cow;
 use std::fmt;
@@ -23,8 +27,10 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::model::kind_name::{KindName, KindNameParts, kind_name_pattern};
 use crate::model::timeline::TransitionKind;
 
-/// The most parameters a transition holds.
+/// The most parameters a client's `transition.set` gives a transition (policy, until 8H).
 pub const MAX_TRANSITION_PARAMS: usize = 64;
+/// The most parameters a transition holds in any mode (structural).
+pub const MAX_TRANSITION_PARAMS_STRUCTURAL: usize = 256;
 
 /// A transition's kind (module docs); on the wire its string.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -157,7 +163,12 @@ mod tests {
             TransitionKindName::parse("swirl"),
             Ok(TransitionKindName::Other(_))
         ));
-        for bad in ["Dissolve", "@a:b", "wipe!", ""] {
+        // The wide grammar keeps any well-formed bare name as another kind.
+        assert!(matches!(
+            TransitionKindName::parse("Dissolve"),
+            Ok(TransitionKindName::Other(_))
+        ));
+        for bad in ["9x", "@a:b", "wipe!", "", "a.b"] {
             assert!(TransitionKindName::parse(bad).is_err(), "{bad:?}");
         }
     }

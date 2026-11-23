@@ -275,7 +275,8 @@ pub fn sections(
                 if tr.curve != crate::Curve::Linear {
                     detail.push("equalPower".to_string());
                 }
-                // A pack kind's parameters (arch D47), `name=value` in name order.
+                // Its parameters (arch D47; a built-in draws without them), `name=value` in
+                // name order.
                 for (k, v) in &tr.params {
                     let v = serde_json::to_string(v).unwrap_or_default();
                     detail.push(format!("{k}={v}"));

@@ -43,7 +43,9 @@ pub use kind_name::{
 pub use timeline::{
     Bin, Curve, Marker, Resolution, Timeline, Track, TrackKind, Transition, TransitionKind,
 };
-pub use transition_kind::{MAX_TRANSITION_PARAMS, TransitionKindName};
+pub use transition_kind::{
+    MAX_TRANSITION_PARAMS, MAX_TRANSITION_PARAMS_STRUCTURAL, TransitionKindName,
+};
 
 /// Version of the serialized model and op format. 3: stable keyframe ids (spec §5.12). 4: a
 /// graphic's `sourceIn` and the audio fade offsets (spec §5.13, review #54 and #55). 5:
