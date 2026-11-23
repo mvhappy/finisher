@@ -51,6 +51,7 @@ import type { CallMeta } from "../../diagnostics.ts";
 import { attemptJson, finError, toFinError } from "../../errors.ts";
 import { anotherArgs, anotherAuthors, anotherBranch, anotherKind } from "../../media/idem-author.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
+import { asLocation } from "../../media/roots.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec, PrepareCtx } from "../kinds.ts";
@@ -242,8 +243,8 @@ function removeUnreferenced(deps: MatteKindDeps, projectId: string, dir: string,
     const { branches } = yield* deps.projects.branches(projectId, true);
     for (const b of branches) {
       const snap = yield* deps.projects.snapshot(projectId, b.id);
-      const assets = (snap.project as { assets?: Record<string, { path?: unknown }> } | null)?.assets ?? {};
-      if (Object.values(assets).some((a) => a.path === path)) return;
+      const assets = (snap.project as { assets?: Record<string, { location?: unknown }> } | null)?.assets ?? {};
+      if (Object.values(assets).some((a) => projectPathOf(a.location) === path)) return;
     }
     yield* Effect.promise(() => unlink(join(dir, path)).catch(() => undefined));
   }).pipe(Effect.ignore);
@@ -252,8 +253,14 @@ function removeUnreferenced(deps: MatteKindDeps, projectId: string, dir: string,
 interface AssetAddRecord {
   readonly op?: string;
   readonly kind?: string;
-  readonly path?: string;
+  readonly location?: unknown;
 }
+
+/** The path below the project folder a location names (arch D40: `project`, or schema 8's `legacy` string), else `undefined`. */
+const projectPathOf = (loc: unknown): string | undefined => {
+  const l = asLocation(loc);
+  return l !== undefined && (l.root.kind === "project" || l.root.kind === "legacy") ? l.path : undefined;
+};
 
 /**
  * The answer of the record committed under `txId`, or `undefined`. A record of another author
@@ -270,13 +277,14 @@ export function matteFromLog(found: unknown, txId: string, author: string | unde
   const kind = anotherKind(txId, c);
   if (kind !== undefined) return { error: kind };
   const op = (c.tx.ops?.[0] ?? {}) as AssetAddRecord;
-  if (c.tx.ops?.length !== 1 || op.op !== "asset.add" || op.kind !== "matte" || typeof op.path !== "string" || !MATTE_FILE.test(op.path)) {
+  const path = projectPathOf(op.location);
+  if (c.tx.ops?.length !== 1 || op.op !== "asset.add" || op.kind !== "matte" || path === undefined || !MATTE_FILE.test(path)) {
     return { error: finError("IDEM_KEY_REUSED", `transaction ${txId} was committed by another command`, { txId }, "make the matte with a new transaction id") };
   }
   const args = anotherArgs(txId, c, argsHash);
   if (args !== undefined) return { error: args };
   const added = c.diff?.changes?.find((ch) => ch.kind === "asset" && ch.change === "added");
-  return { asset: added?.id ?? "", rev: c.rev, path: op.path, branch: c.tx.branch };
+  return { asset: added?.id ?? "", rev: c.rev, path, branch: c.tx.branch };
 }
 
 /** `media.matteEncode` v1. */
@@ -317,8 +325,8 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
         const staged = matteStaging(deps.serverData, p.producer);
         const dirs = jobDirs(root, ctx.job.id);
         yield* Effect.tryPromise({ try: () => mkdirSafe(dirs.job, "in"), catch: toFinError });
-        const done = yield* deps.projects.onBranch<{ rev: number }>(p.projectId, p.branch ?? "main", (engine, branch) =>
-          engine.prepareMatteJob(branch, JSON.stringify(p), staged, join(dirs.job, "in")),
+        const done = yield* deps.projects.onBranch<{ rev: number }>(p.projectId, p.branch ?? "main", (engine, branch, roots) =>
+          engine.prepareMatteJob(roots, branch, JSON.stringify(p), staged, join(dirs.job, "in")),
         );
         yield* Effect.tryPromise({ try: () => rm(staged, { recursive: true, force: true }), catch: toFinError });
         return { extra: { rev: done.rev } };
@@ -364,7 +372,7 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
               branch,
               baseRev: snap.rev,
               schemaVersion,
-              ops: [{ op: "asset.add", id: "$m", kind: "matte", path, fingerprint: probed.fingerprint, duration: probed.duration, video: probed.video }],
+              ops: [{ op: "asset.add", id: "$m", kind: "matte", location: { root: { kind: "project" }, path }, fingerprint: probed.fingerprint, duration: probed.duration, video: probed.video }],
             };
             const committed = yield* deps.projects.commit(p.projectId, tx, undefined, meta);
             const answer = matteFromLog(committed, txId, p.author, argsHash);

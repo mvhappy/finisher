@@ -200,6 +200,7 @@ export const HandlersLive = FinRpcs.toLayer(
       branches: (projectId: string) => Effect.map(registry.branches(projectId, true), (r) => r.branches),
       // 5D Decision 47: reach to a library file is a catalogued row, never a path prefix.
       libraryFile: (path: string) => cataloguedAt(library, path),
+      ...(mediaProxy?.rootDirs === undefined ? {} : { assetRoots: mediaProxy.rootDirs }), // arch D40: where a commit's locations lead
       // 5B Decision 32: a device's roots, read live (`settings.write` changes them).
       allowedRoots: () =>
         Effect.sync(() => [
@@ -414,7 +415,7 @@ export const HandlersLive = FinRpcs.toLayer(
       "tx.commit": (payload, options) => {
         const [{ projectId, tx, generation, expectRev }, plan] = [payload, isDryRunCommit(payload)];
         const sent = txToCommit(tx, options, withoutVia);
-        const vet = (c: CommittedTx) => (plan ? Effect.void : (vetted?.committed(projectId, chainOf(options)?.principal, c, projects.dirOf(projectId)) ?? Effect.void));
+        const vet = (c: CommittedTx) => (plan ? Effect.void : (vetted?.committed(projectId, chainOf(options)?.principal, c) ?? Effect.void));
         return guard("tx.commit", withMeta(options, (m) => ("dryRun" in sent ? Effect.succeed(sent as never) : Effect.tap(placingCommit(placing, projectId, sent.tx, registry.commit(projectId, sent.tx, generation, expectRev === undefined ? m : { ...m, expectRev }, { principal: chainOf(options)?.principal, projects }, plan), { plan }), vet))));
       },
       "snapshot.get": ({ projectId, branch }) => guard("snapshot.get", registry.snapshot(projectId, branch)),

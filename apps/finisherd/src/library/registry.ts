@@ -267,6 +267,7 @@ export class Registry {
   readonly #tools: RootTools;
   readonly #clock: () => number;
   readonly #stmts = new Map<string, StatementSync>();
+  readonly #rootsChanged = new Set<() => void>();
 
   constructor(store: ControlStore, opts: RegistryOptions) {
     this.#store = store;
@@ -283,6 +284,16 @@ export class Registry {
       this.#stmts.set(sql, s);
     }
     return s;
+  }
+
+  /** Arch D40: `listener` runs after a library is added or removed (the roots asset locations resolve under). */
+  onRootsChanged(listener: () => void): () => void {
+    this.#rootsChanged.add(listener);
+    return () => this.#rootsChanged.delete(listener);
+  }
+
+  #changed(): void {
+    for (const l of this.#rootsChanged) l();
   }
 
   get(id: string): LibraryRow | undefined {
@@ -361,6 +372,7 @@ export class Registry {
       return this.#require(id);
     });
     this.#audit?.append({ kind: "library.add", principal: actor, outcome: "ok", details: { libraryId: id, storage: row.storage } });
+    this.#changed();
     return row;
   }
 
@@ -439,6 +451,7 @@ export class Registry {
         const row = this.#require(id);
         this.#stmt("DELETE FROM libraries WHERE id = ?").run(id);
         this.#audit?.append({ kind: "library.remove", principal: actor, outcome: "ok", details: { libraryId: id, storage: row.storage } });
+        this.#changed();
       },
       catch: toFinError,
     });

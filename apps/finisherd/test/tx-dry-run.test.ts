@@ -82,7 +82,7 @@ test("a_reader_plans_a_commit: tagged bindings, nothing kept or published, the r
   local.stream("ops.subscribe", { projectId, branch, fromRev: 0, generation: await generationOf(local, projectId, branch) }, (v) => void seen.push(v));
 
   const reader = await agentWith(["server.read", "project.read"], projectId);
-  const onMain = tx("01dryrun000000000000000000", 0, [addAsset("$a", media)]);
+  const onMain = tx("01dryrun000000000000000000", 0, [addAsset("$a", "a.mov")]);
   expect(code(await reader.call("tx.commit", { projectId, tx: onMain, generation: await generationOf(reader, projectId), dryRun: true }))).toBe("BRANCH_PROTECTED");
   const t: Record<string, unknown> = { ...onMain, branch };
   const generation = await generationOf(reader, projectId, branch);
@@ -115,8 +115,8 @@ test("a_plan_with_expect_rev_refuses_a_moved_head (7G Decision 6), as the commit
   writeFileSync(join(dir, "a.mov"), "x");
   writeFileSync(join(dir, "b.mov"), "x");
   const generation = await generationOf(local, projectId);
-  ok(await local.call("tx.commit", { projectId, tx: tx("01cccccccccccccccccccccccc", 0, [addAsset("$a", join(dir, "a.mov"))]), generation }));
-  const stale = tx("01dddddddddddddddddddddddd", 0, [addAsset("$b", join(dir, "b.mov"))]);
+  ok(await local.call("tx.commit", { projectId, tx: tx("01cccccccccccccccccccccccc", 0, [addAsset("$a", "a.mov")]), generation }));
+  const stale = tx("01dddddddddddddddddddddddd", 0, [addAsset("$b", "b.mov")]);
   const refused = await local.call("tx.commit", { projectId, tx: stale, generation, expectRev: 0, dryRun: true });
   expect(code(refused)).toBe("CONFLICT");
   expect(refused.ok ? undefined : refused.error.details).toMatchObject({ reason: "headMoved", expected: 0, head: 1 });
@@ -132,9 +132,9 @@ test("a_commit_with_expect_rev_refuses_a_moved_head end to end (7G Decision 6): 
   writeFileSync(join(dir, "a.mov"), "x");
   writeFileSync(join(dir, "b.mov"), "x");
   const generation = await generationOf(local, projectId);
-  ok(await local.call("tx.commit", { projectId, tx: tx("01eeeeeeeeeeeeeeeeeeeeeeee", 0, [addAsset("$a", join(dir, "a.mov"))]), generation }));
+  ok(await local.call("tx.commit", { projectId, tx: tx("01eeeeeeeeeeeeeeeeeeeeeeee", 0, [addAsset("$a", "a.mov")]), generation }));
   // Without `expectRev` the stale tx would rebase and land; with it the store refuses the moved head.
-  const stale = tx("01ffffffffffffffffffffffff", 0, [addAsset("$b", join(dir, "b.mov"))]);
+  const stale = tx("01ffffffffffffffffffffffff", 0, [addAsset("$b", "b.mov")]);
   const refused = await local.call("tx.commit", { projectId, tx: stale, generation, expectRev: 0 });
   expect(code(refused)).toBe("CONFLICT");
   expect(refused.ok ? undefined : refused.error.details).toMatchObject({ reason: "headMoved", expected: 0, head: 1 });

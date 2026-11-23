@@ -99,9 +99,12 @@ export class LinkedFolders {
   readonly #list: StatementSync;
   readonly #insert: StatementSync;
   readonly #remap: StatementSync;
+  readonly #changed: () => void;
 
-  constructor(db: DatabaseSync, clock: () => number = Date.now) {
+  /** `changed`: runs after a folder is registered or mapped (arch D40: the roots locations resolve under). */
+  constructor(db: DatabaseSync, clock: () => number = Date.now, changed: () => void = () => undefined) {
     this.#clock = clock;
+    this.#changed = changed;
     this.#get = db.prepare(`SELECT ${COLUMNS} FROM linked_folders WHERE id = ?`);
     this.#list = db.prepare(`SELECT ${COLUMNS} FROM linked_folders ORDER BY createdAt, id`);
     this.#insert = db.prepare(`INSERT INTO linked_folders (${COLUMNS}) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`);
@@ -120,7 +123,7 @@ export class LinkedFolders {
 
   /** A consumed probe's pending folder: written once; an id already here keeps its row. */
   register(f: PendingFolder, by: FolderActor): void {
-    this.#insert.run(f.id, f.root, folderKeyOf(f.root), this.#clock(), `${by.kind}:${by.id}`);
+    if (this.#insert.run(f.id, f.root, folderKeyOf(f.root), this.#clock(), `${by.kind}:${by.id}`).changes > 0) this.#changed();
   }
 
   /**
@@ -134,7 +137,7 @@ export class LinkedFolders {
         const id = folderIdOf(req.id);
         const root = await canonicalFolder(req.root);
         if (this.get(id) === undefined) this.register({ id, root }, by);
-        else this.#remap.run(root, folderKeyOf(root), id);
+        else if (this.#remap.run(root, folderKeyOf(root), id).changes > 0) this.#changed();
         return this.get(id)!;
       },
       catch: toFinError,
