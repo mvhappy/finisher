@@ -331,7 +331,8 @@ impl Cache {
             }
             return Err(io(format!("cannot move an artifact into the cache: {e}")));
         }
-        sync_dir(&dir);
+        // The renames durable before the row (#509): a row never outlives the files it names.
+        sync_dir(&dir).map_err(|e| io(format!("cannot sync the cache folder: {e}")))?;
         self.index.insert(&entry, &projects)?;
         self.evict(self.cap, Some(&id))?;
         Ok(Committed {
@@ -568,13 +569,13 @@ impl Cache {
     }
 }
 
-/// Syncs a directory after renames into it (unix; best effort: a lost rename is an artifact
-/// regenerated later, never a wrong one).
-fn sync_dir(dir: &Path) {
+/// Syncs a directory after renames into it (unix; elsewhere the renames stay best effort, as a
+/// directory cannot be synced). A failure fails the commit before its row is inserted: the pair
+/// placed is adopted at the next open (#509).
+fn sync_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
-    if let Ok(d) = std::fs::File::open(dir) {
-        let _ = d.sync_all();
-    }
+    std::fs::File::open(dir)?.sync_all()?;
     #[cfg(not(unix))]
     let _ = dir;
+    Ok(())
 }

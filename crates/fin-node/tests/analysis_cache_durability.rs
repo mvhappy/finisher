@@ -64,3 +64,41 @@ fn a_lost_delete_cannot_stand_over_a_recommit() {
     assert!(again.existed);
     assert_eq!(again.entry.content_blake3, y.content_blake3);
 }
+
+#[test]
+fn the_commits_own_delete_is_durable_before_it_places_files() {
+    // Row X whose files went: the commit deletes it, then places Y (pins the sync after that
+    // delete, not before it).
+    let fx = Fx::new();
+    let r = recipe("fp:1", 1);
+    let artifact = r.artifact_ref(BuiltinArtifactKind::Transcript);
+    let id = artifact.to_string();
+    let (mut cache, _) = fx.open(None);
+    let mut x = fx.job("j1", &r, &transcript_bytes(3));
+    x.projects = vec!["p1".into()];
+    cache.commit(&x).unwrap();
+    drop(cache);
+    let (mut cache, _) = fx.open(None);
+    fs::remove_file(cache.file_of(&artifact)).unwrap();
+    fs::remove_file(cache.meta_of(&artifact)).unwrap();
+    let db = fx.root().join("index.db");
+    let copy = fx.data.join("index.db.at-place");
+    let (from, to) = (db.clone(), copy.clone());
+    cache.faults.before_place = Some(Box::new(move || {
+        fs::copy(&from, &to).unwrap();
+    }));
+    let y = fx.job("j2", &r, &transcript_bytes(4));
+    assert!(!cache.commit(&y).unwrap().existed);
+    drop(cache);
+    fs::copy(&copy, &db).unwrap();
+    for ext in ["-wal", "-shm"] {
+        let _ = fs::remove_file(fx.root().join(format!("index.db{ext}")));
+    }
+    let (mut cache, adopted) = fx.open(None);
+    assert_eq!((adopted.adopted, adopted.dropped), (1, 0));
+    assert_eq!(
+        cache.get(&id, None).unwrap().unwrap().content_blake3,
+        y.content_blake3
+    );
+    assert!(cache.projects_of(&id).unwrap().is_empty());
+}
