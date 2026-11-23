@@ -449,7 +449,10 @@ fn failed_prediction_keeps_sent_and_holds_successors() {
         states(&sess),
         json!([["p1", "sentUnpredicted"], ["p2", "queued"]])
     );
-    assert_eq!(of_type(&events(&mut sess), "dropped"), Vec::<String>::new());
+    let ev = events(&mut sess);
+    assert_eq!(of_type(&ev, "dropped"), Vec::<String>::new());
+    // Held, nothing was recomputed (#585).
+    assert_eq!(of_type(&ev, "rebased"), Vec::<String>::new(), "{ev}");
     assert_eq!(sess.speculative(), sess.project(), "neither is drawn");
     assert!(sess.sent_prediction().is_none());
     assert_eq!(sess.send_form("p2").unwrap_err().code, "INVALID_REQUEST");
@@ -539,4 +542,49 @@ fn gone_reference_dropped_behind_sent_unpredicted() {
     let ev = events(&mut sess);
     assert_eq!(of_type(&ev, "dropped"), ["p3<p2"], "{ev}");
     assert_eq!(states(&sess), json!([["p1", "sentUnpredicted"]]));
+}
+
+/// `op` with its `mode` set to `mode`.
+fn mode(o: fin_core::Op, mode: &str) -> fin_core::Op {
+    let mut v = op(o);
+    v["mode"] = mode.into();
+    serde_json::from_value(v).unwrap()
+}
+
+/// #585: a propose while a tx is sent moves the queue's frame to the head, and the sent tx's
+/// form becomes its rebased part there. Rebased again from that frame it can differ from the
+/// server's one rebase from its `baseRev`: here our overwrite move of `c2`, rebased over another
+/// author's shrink of `c2` and then over a ripple delete of `c3`, conflicts from the moved
+/// frame though the server commits it. The queue drawn must be what the store commits.
+#[test]
+fn drawn_head_is_the_exact_prediction_after_a_moved_frame() {
+    let mut s = server();
+    let a1 = s.id("a1");
+    let (c2, c3) = (s.id("c2"), s.id("c3"));
+    s.foreign("x03", vec![mode(trim(&c2, 1), "overwrite")]);
+    let mut sess = session(&s);
+    let moved = move_to(&c2, "t1", 7, InsertMode::Overwrite);
+    sess.propose(&proposal("p1", &[op(moved)])).unwrap();
+    let form = sess.mark_sent("p1").unwrap();
+    s.foreign("f1", vec![mode(trim(&c2, -1), "overwrite")]);
+    catch_up(&mut sess, &s);
+    sess.propose(&proposal("p2", &[op(clip(&a1, "$d", 20, 1))]))
+        .unwrap();
+    s.foreign("f2", vec![delete(&c3)]);
+    catch_up(&mut sess, &s);
+    assert!(sess.sent_prediction().is_some());
+    assert_eq!(states(&sess), json!([["p1", "sent"], ["p2", "queued"]]));
+    assert_eq!(
+        spans(sess.speculative(), "t1")[..2],
+        spans(sess.sent_prediction().unwrap().project, "t1")[..2],
+        "p1 drawn as the server will commit it"
+    );
+    let expect = drawn(&sess);
+    sess.take_events();
+    s.store.commit(form.tx).unwrap();
+    catch_up(&mut sess, &s);
+    send(&mut sess, &mut s, "p2");
+    catch_up(&mut sess, &s);
+    assert_converged(&sess, &s);
+    assert_drawn_committed(expect, &mut sess, &s);
 }

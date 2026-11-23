@@ -28,7 +28,8 @@
 //!   send form before it is sent, its ops rebased to the head and `baseRev` the committed rev.
 //! - **Rebase (Task 4).** The sent tx is predicted with the server's own function
 //!   (`rebase_tx_env` from its `baseRev` over the records since, under the session's measurer):
-//!   the mapped intent and the state equal the store's modulo allocated ids. The queue is drawn
+//!   the mapped intent and the state equal the store's modulo allocated ids, and it is drawn so
+//!   ([`crate::core::pending_exact`]). The queue is drawn
 //!   as one transaction rebased over the records since its frame (the concat construction of the
 //!   step 4.0 spike, #321). An own record replaces its prediction whatever it says
 //!   (`resolved {txId, rev, bindings}`), and the rest continue from it; every record recomputes
@@ -51,8 +52,9 @@ use fin_core::{CommittedTx, CoreError, Op, Project, TextMeasurer, Tx};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::core::pending_exact::Exact;
 use crate::core::pending_names::{localize, strip_ops};
-use crate::core::pending_rebase::{Exact, Frame};
+use crate::core::pending_rebase::Frame;
 use crate::core::pending_refs::{Drawn, Ref, decode, invalid, not_found};
 use crate::core::session::Generation;
 
@@ -300,12 +302,11 @@ impl Pending {
 
     /// The sent tx's prediction by the server's own function, while it has one.
     pub fn sent_prediction(&self) -> Option<SentPrediction<'_>> {
-        let e = self.entries.first().filter(|e| e.frozen.is_some())?;
-        let (project, bindings) = self.exact.as_ref()?.prediction.as_ref()?;
+        let x = self.prediction()?;
         Some(SentPrediction {
-            tx_id: &e.tx_id,
-            project,
-            bindings,
+            tx_id: &self.entries[0].tx_id,
+            project: &x.applied.project,
+            bindings: &x.applied.bindings,
         })
     }
 

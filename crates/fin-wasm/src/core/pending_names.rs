@@ -36,6 +36,17 @@ pub(crate) fn owned_by(s: &str, ord: u64) -> bool {
     s.strip_prefix(&format!("$q{ord}_")).is_some()
 }
 
+/// Namespaces every placeholder of `ops` not namespaced yet as the tx with ordinal `ord`'s.
+pub(crate) fn ns_ops(ops: &mut [Op], ord: u64) {
+    for op in ops {
+        op.for_each_ref(|r| {
+            if r.starts_with('$') && prefix_len(r).is_none() {
+                *r = ns(ord, r);
+            }
+        });
+    }
+}
+
 /// `ops` with every namespaced placeholder stripped (in id slots and parameter paths).
 pub(crate) fn strip_ops(ops: &[Op]) -> Vec<Op> {
     let mut out = ops.to_vec();
