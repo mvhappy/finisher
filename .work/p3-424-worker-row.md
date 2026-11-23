@@ -14,10 +14,9 @@
 - Land and close #424.
 
 ## Blockers/questions
-- None. Gates fail on integration too: RUSTSEC-2026-0592 (url 2.5.8, #504).
+- None.
 
 ## Last verification
-- 1d8417bed: media_sandbox 11 (FIN_GPU=software FIN_REQUIRE_GPU=1 FIN_REQUIRE_LANDLOCK=1);
-  e2e look pass; clippy fin-workers clean but #512; gates 49/50 (advisory above).
-- At e98a4f92b + fixes: fin-sandbox, fin-compositor, host_sandbox 7, vitest 402 + warm-sandbox,
-  e2e auth/sandbox/look pass.
+- After the final integration merge: fin-sandbox 22, fin-compositor 297, media_sandbox 11 +
+  host_sandbox 7 (FIN_GPU=software FIN_REQUIRE_GPU=1 FIN_REQUIRE_LANDLOCK=1), vitest 403,
+  e2e auth/sandbox/look pass, gates 50/50; clippy clean but #512 (media_look.rs).
