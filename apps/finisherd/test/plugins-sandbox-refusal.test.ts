@@ -27,9 +27,8 @@ const ID = "@test/probe";
 const PERSON: JobOwner = { kind: "local", id: "local" };
 const HOME_VAR = process.platform === "win32" ? "USERPROFILE" : "HOME";
 const REQUIRE = process.env.FIN_REQUIRE_SANDBOX === "1" || process.env.FIN_REQUIRE_LANDLOCK === "1";
-const kind = (name: string, warm: boolean): KindSpec => ({ kind: name, version: 1, family: "plugin", scopes: [], resources: [], warm, defaultPriority: "interactive", qos: "normal", timeoutS: 60, maxAttempts: 1 });
-const WARM = kind("test.echo", true);
-const COLD = kind("test.echoCold", false);
+/** `test.echo` (its params type is the one the job host knows) as a plugin kind, cold or warm. */
+const echo = (warm: boolean): KindSpec => ({ kind: "test.echo", version: 1, family: "plugin", scopes: [], resources: [], warm, defaultPriority: "interactive", qos: "normal", timeoutS: 60, maxAttempts: 1 });
 const saved = process.env[HOME_VAR];
 const dirs: string[] = [];
 
@@ -47,7 +46,7 @@ const temp = (prefix: string) => {
 };
 
 /** An engine whose job host sees a temporary home, the probe plugin a developer package in its `Documents`. */
-async function engine(): Promise<{ t: TestEngine; submit: (kind: string) => Promise<JobView> }> {
+async function engine(warm: boolean): Promise<{ t: TestEngine; submit: () => Promise<JobView> }> {
   const home = temp("fin-plugin-refusal-home-");
   const dev = join(home, "Documents", "probe");
   mkdirSync(dirname(dev), { recursive: true });
@@ -64,8 +63,7 @@ async function engine(): Promise<{ t: TestEngine; submit: (kind: string) => Prom
     timing: { hungMs: 1500 },
     register: (r) => {
       registerPluginFamily(r, { serverData, installed: (id) => tables?.installedFull(id), generations: gens });
-      r.registerKind(WARM);
-      r.registerKind(COLD);
+      r.registerKind(echo(warm));
     },
   });
   tables = new PluginTables(t.control);
@@ -73,23 +71,23 @@ async function engine(): Promise<{ t: TestEngine; submit: (kind: string) => Prom
   const roots = sessionRoots(t.control);
   const cls = principalClass(PERSON, (id) => roots(id));
   const rights = rightsFor({ invoker: { ...PERSON, scopes: [], projects: "*" }, grants: [], class: cls, sessionRoot: undefined, generation: gens.of(cls) });
-  const submit = async (k: string) => {
-    const v = await run(t.engine.submit(PERSON, { kind: k, params: { value: { op: "env" } }, via: { plugin: `${ID}@1.0.0` }, rights }));
+  const submit = async () => {
+    const v = await run(t.engine.submit(PERSON, { kind: "test.echo", params: { value: { op: "env" } }, via: { plugin: `${ID}@1.0.0` }, rights }));
     return t.wait(v.id);
   };
   return { t, submit };
 }
 
 describe("a plugin whose sandbox refuses its start (#461)", () => {
-  for (const k of [COLD, WARM]) {
-    test(`a ${k.warm ? "warm" : "cold"} start of a developer package in a personal folder: SANDBOX_UNAVAILABLE {profile: plugin}, plugin.exit says sandbox`, async ({ skip }) => {
-      const { t, submit } = await engine();
+  for (const warm of [false, true]) {
+    test(`a ${warm ? "warm" : "cold"} start of a developer package in a personal folder: SANDBOX_UNAVAILABLE {profile: plugin}, plugin.exit says sandbox`, async ({ skip }) => {
+      const { t, submit } = await engine(warm);
       const profile = t.engine.workers().caps.profiles.plugin;
       if (profile !== "enforced") {
         expect(REQUIRE, `FIN_REQUIRE_SANDBOX=1 but the plugin profile is ${profile}`).toBe(false);
         return skip(`the plugin profile is ${profile} on this host`);
       }
-      const v = await submit(k.kind);
+      const v = await submit();
       expect(v.state, JSON.stringify(v)).toBe("failed");
       expect(v.error).toMatchObject({ code: "SANDBOX_UNAVAILABLE", details: { profile: "plugin" } });
       if (process.platform === "win32") expect((v.error?.details as { need?: string }).need).toMatch(/^spawner refused: SANDBOX_UNAVAILABLE: the plugin profile/);
