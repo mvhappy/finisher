@@ -22,6 +22,13 @@ use integration_support as is;
 use rusqlite::Connection;
 use tempfile::TempDir;
 
+use fin_core::history::stack_key;
+
+/// Another writer than the person `alice`: an agent session, a stack of its own (arch D44). The
+/// project's setup is written by the system, on no person's stack.
+const BOB: &str = "agent:editor:bob";
+const SETUP: &str = "system:setup";
+
 fn secs(n: i64) -> Rational {
     Rational::from_int(n)
 }
@@ -180,14 +187,14 @@ fn rows(s: &Store) -> Vec<String> {
 /// Main at rev 2: the asset `a1`, then `c1` [0,10), `c2` [10,20), `c3` [20,30) (each with the
 /// store's tag).
 fn setup(s: &mut Store) {
-    edit(s, MAIN, "s1", "setup", vec![asset()]);
+    edit(s, MAIN, "s1", SETUP, vec![asset()]);
     let t = is::tag(s);
     let clips = vec![
         insert(&t, "$x", 0, 10),
         insert(&t, "$y", 10, 10),
         insert(&t, "$z", 20, 10),
     ];
-    edit(s, MAIN, "s2", "setup", clips);
+    edit(s, MAIN, "s2", SETUP, clips);
 }
 
 /// `br1` ("feature", tagged as the store mints it) forked from main at its head.
@@ -223,7 +230,7 @@ fn merge_child_without_target_edits_applies_all() {
     let br1 = id(&t, "br1");
     edit(&mut s, &br1, "e1", "alice", vec![insert(&t, "$p", 30, 2)]);
     edit(&mut s, &br1, "e2", "alice", vec![trim(&t, "c1", -1)]);
-    edit(&mut s, &br1, "e3", "bob", vec![delete(&t, "c2")]);
+    edit(&mut s, &br1, "e3", BOB, vec![delete(&t, "c2")]);
     let r = merge(&mut s, "m", "feature", MAIN);
     assert_eq!(r.merged, ["e1", "e2", "e3"]);
     assert!(r.skipped.is_empty() && r.excluded.is_empty() && !r.dry_run);
@@ -246,7 +253,7 @@ fn merge_rebases_over_target_edits_on_same_track() {
     let br1 = id(&t, "br1");
     // br1 appends P at 30; main inserts W (5 s) at 0, so P lands at 35, keeping its id.
     let p = edit(&mut s, &br1, "e1", "alice", vec![insert(&t, "$p", 30, 2)]);
-    edit(&mut s, MAIN, "t1", "bob", vec![insert(&t, "$w", 0, 5)]);
+    edit(&mut s, MAIN, "t1", BOB, vec![insert(&t, "$w", 0, 5)]);
     let r = merge(&mut s, "m", &br1, MAIN);
     let c = &r.committed[0];
     assert_eq!(c.bindings, p.bindings);
@@ -272,8 +279,8 @@ fn merge_conflict_returns_full_list_and_commits_nothing() {
     edit(&mut s, &br1, "e1", "alice", vec![trim(&t, "c3", -2)]);
     edit(&mut s, &br1, "e2", "alice", vec![trim(&t, "c2", -1)]);
     edit(&mut s, &br1, "e3", "alice", vec![insert(&t, "$p", 0, 1)]);
-    edit(&mut s, MAIN, "t1", "bob", vec![delete(&t, "c3")]);
-    edit(&mut s, MAIN, "t2", "bob", vec![delete(&t, "c2")]);
+    edit(&mut s, MAIN, "t1", BOB, vec![delete(&t, "c3")]);
+    edit(&mut s, MAIN, "t2", BOB, vec![delete(&t, "c2")]);
     let before = rows(&s);
     let err = code(s.merge(req("m", &br1, MAIN)).unwrap_err());
     assert_eq!(err.code, "CONFLICT");
@@ -313,7 +320,7 @@ fn skip_conflicting_merges_rest_and_reoffers_skipped() {
     );
     edit(&mut s, &br1, "e2", "alice", vec![trim(&t, "c4", -1)]);
     edit(&mut s, &br1, "e3", "alice", vec![delete(&t, "c1")]);
-    edit(&mut s, MAIN, "t1", "bob", vec![delete(&t, "c3")]);
+    edit(&mut s, MAIN, "t1", BOB, vec![delete(&t, "c3")]);
     let r = s
         .merge(MergeReq {
             skip_conflicting: true,
@@ -346,7 +353,7 @@ fn merge_records_share_merge_id_and_txids_are_derived() {
     let t = is::tag(&s);
     let br1 = id(&t, "br1");
     edit(&mut s, &br1, "e1", "alice", vec![insert(&t, "$p", 30, 2)]);
-    edit(&mut s, &br1, "e2", "bob", vec![insert(&t, "$q", 32, 2)]);
+    edit(&mut s, &br1, "e2", BOB, vec![insert(&t, "$q", 32, 2)]);
     let r = merge(&mut s, "m", &br1, MAIN);
     assert_eq!(r.merge_id, "m");
     assert_eq!(tx_ids(&r.committed), ["m-1", "m-2"]);
@@ -367,7 +374,7 @@ fn merge_records_share_merge_id_and_txids_are_derived() {
     assert_eq!(s.ops_since(MAIN, 3).unwrap(), r.committed);
     assert!(rows(&s).contains(&"m-2:merge:m".to_string()));
     // The group is one unit of the merging author on the target.
-    let st = s.undo_stacks(MAIN, "carol").unwrap();
+    let st = s.undo_stacks(MAIN, &stack_key("carol")).unwrap();
     assert_eq!(st.undo.len(), 1);
     assert_eq!(st.undo[0].records, ["m-1", "m-2"]);
 }
@@ -469,7 +476,7 @@ fn update_branch_from_main() {
     let mut s = project(&e);
     let t = is::tag(&s);
     let br1 = id(&t, "br1");
-    edit(&mut s, MAIN, "t1", "bob", vec![insert(&t, "$w", 0, 5)]);
+    edit(&mut s, MAIN, "t1", BOB, vec![insert(&t, "$w", 0, 5)]);
     edit(&mut s, &br1, "e1", "alice", vec![trim(&t, "c3", -2)]);
     let r = merge(&mut s, "m", MAIN, "feature");
     assert_eq!(r.merged, ["t1"]);
@@ -479,7 +486,10 @@ fn update_branch_from_main() {
         at(&t, &[("c4", 0), ("c1", 5), ("c2", 15), ("c3", 25)])
     );
     // A merge into a descendant (br1 is main's child) drops nothing: t1 stays undoable.
-    assert_eq!(s.undo_stacks(MAIN, "bob").unwrap().undo[0].id, "t1");
+    assert_eq!(
+        s.undo_stacks(MAIN, &stack_key(BOB)).unwrap().undo[0].id,
+        "t1"
+    );
 }
 
 #[test]
@@ -488,7 +498,7 @@ fn merge_both_directions() {
     let mut s = project(&e);
     let t = is::tag(&s);
     let br1 = id(&t, "br1");
-    edit(&mut s, MAIN, "t1", "bob", vec![insert(&t, "$w", 0, 5)]);
+    edit(&mut s, MAIN, "t1", BOB, vec![insert(&t, "$w", 0, 5)]);
     edit(&mut s, &br1, "e1", "alice", vec![trim(&t, "c3", -2)]);
     merge(&mut s, "m1", MAIN, &br1);
     edit(&mut s, &br1, "e2", "alice", vec![insert(&t, "$p", 33, 1)]);
@@ -514,13 +524,14 @@ fn merge_then_undo_of_the_merge_unit() {
     let before = state(&s, MAIN);
     edit(&mut s, &br1, "e1", "alice", vec![insert(&t, "$p", 30, 2)]);
     edit(&mut s, &br1, "e2", "alice", vec![delete(&t, "c1")]);
-    edit(&mut s, MAIN, "t1", "bob", vec![insert(&t, "$w", 30, 1)]);
+    edit(&mut s, MAIN, "t1", BOB, vec![insert(&t, "$w", 30, 1)]);
     let after_t1 = state(&s, MAIN);
     merge(&mut s, "m", &br1, MAIN);
     let u = s
         .undo(HistoryReq {
             tx_id: "u1".into(),
             author: "carol".into(),
+            stack: None,
             branch: MAIN.into(),
             dry_run: false,
             args_hash: None,
@@ -532,7 +543,12 @@ fn merge_then_undo_of_the_merge_unit() {
     assert_eq!(state(&s, MAIN), after_t1, "the whole group undone, t1 kept");
     assert_ne!(state(&s, MAIN), before);
     // Alice's br1 stack was dropped by the merge into main (its parent).
-    assert!(s.undo_stacks(&br1, "alice").unwrap().undo.is_empty());
+    assert!(
+        s.undo_stacks(&br1, &stack_key("alice"))
+            .unwrap()
+            .undo
+            .is_empty()
+    );
 }
 
 #[test]
@@ -542,7 +558,7 @@ fn merge_dry_run_on_follower_plans() {
     let t = is::tag(&s);
     let br1 = id(&t, "br1");
     edit(&mut s, &br1, "e1", "alice", vec![insert(&t, "$p", 30, 2)]);
-    edit(&mut s, MAIN, "t1", "bob", vec![insert(&t, "$w", 0, 5)]);
+    edit(&mut s, MAIN, "t1", BOB, vec![insert(&t, "$w", 0, 5)]);
     let before = rows(&s);
     let dry = |r: MergeReq| MergeReq { dry_run: true, ..r };
     let planned = s.merge(dry(req("m", &br1, MAIN))).unwrap();
@@ -622,7 +638,7 @@ fn merges_replay_identically_on_follower() {
     branch(&mut a);
     let t = is::tag(&a);
     let br1 = id(&t, "br1");
-    edit(&mut a, MAIN, "t1", "bob", vec![insert(&t, "$w", 0, 5)]);
+    edit(&mut a, MAIN, "t1", BOB, vec![insert(&t, "$w", 0, 5)]);
     edit(&mut a, &br1, "e1", "alice", vec![trim(&t, "c3", -2)]);
     merge(&mut a, "m1", MAIN, &br1);
     edit(&mut a, &br1, "e2", "alice", vec![insert(&t, "$p", 33, 1)]);
@@ -639,8 +655,8 @@ fn merges_replay_identically_on_follower() {
         );
     }
     assert_eq!(
-        b.undo_stacks(MAIN, "carol").unwrap(),
-        a.undo_stacks(MAIN, "carol").unwrap()
+        b.undo_stacks(MAIN, &stack_key("carol")).unwrap(),
+        a.undo_stacks(MAIN, &stack_key("carol")).unwrap()
     );
     // A follower's dry run of another merge plans what the leader commits.
     edit(&mut a, &br1, "e3", "alice", vec![delete(&t, "c1")]);
@@ -691,7 +707,7 @@ fn transitive_merge_and_merged_state() {
     let t = is::tag(&s);
     let br1 = id(&t, "br1");
     let br2 = new_branch(&mut s, "b2", "other");
-    edit(&mut s, &br2, "e1", "bob", vec![insert(&t, "$p", 30, 5)]);
+    edit(&mut s, &br2, "e1", BOB, vec![insert(&t, "$p", 30, 5)]);
     merge(&mut s, "ma", &br2, &br1);
     assert_eq!(branch_state(&s, &br2), BranchState::Merged);
     edit(&mut s, &br1, "e2", "alice", vec![trim(&t, "c4", -1)]);
@@ -702,7 +718,7 @@ fn transitive_merge_and_merged_state() {
     assert_eq!(branch_state(&s, &br2), BranchState::Merged);
     // A merge into br1 gives it something to merge on: active again, merged once it does.
     let br3 = new_branch(&mut s, "b3", "third");
-    edit(&mut s, &br3, "e3", "bob", vec![insert(&t, "$q", 0, 1)]);
+    edit(&mut s, &br3, "e3", BOB, vec![insert(&t, "$q", 0, 1)]);
     merge(&mut s, "mc", &br3, &br1);
     assert_eq!(branch_state(&s, &br1), BranchState::Active);
     merge(&mut s, "md", &br1, MAIN);
@@ -749,6 +765,7 @@ fn txid_equal_to_a_merge_id_is_refused() {
     let hist = HistoryReq {
         tx_id: "m".into(),
         author: "carol".into(),
+        stack: None,
         branch: MAIN.into(),
         dry_run: false,
         args_hash: None,
@@ -779,6 +796,7 @@ fn txid_equal_to_a_merge_id_is_refused() {
         .undo(HistoryReq {
             tx_id: "u1".into(),
             author: "carol".into(),
+            stack: None,
             branch: MAIN.into(),
             dry_run: false,
             args_hash: None,
@@ -953,7 +971,7 @@ fn mixed(s: &mut Store) {
         source_generation: None,
     })
     .unwrap();
-    edit(s, MAIN, "t1", "bob", vec![delete(&t, "c2")]);
+    edit(s, MAIN, "t1", BOB, vec![delete(&t, "c2")]);
 }
 
 #[test]

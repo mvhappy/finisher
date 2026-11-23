@@ -1,10 +1,13 @@
 //! `Store::undo`, `Store::redo` and `Store::undo_stacks` (spec §4.5; plan 4B Tasks 12, 15): the
-//! stacks are derived from the log for one author on one branch, the record is planned by
+//! stacks are derived from the log for one stack on one branch (the owner's, whatever device
+//! wrote, or one non-person author's: `fin_core::history::stack_key`, arch D44), the record is planned by
 //! `fin_core::history` over the write's own transaction, and appended through the one write
 //! path. A follower that imports an `undo` or `redo` record replays its intent like any
 //! other record: nothing is re-planned there.
 
-use fin_core::history::{LogView, Stacks, derive_stacks, plan_redo, plan_undo, plan_undo_to};
+use fin_core::history::{
+    LogView, StackKey, Stacks, derive_stacks, plan_redo, plan_undo, plan_undo_to, stack_key,
+};
 use fin_core::rebase::placement::Placement;
 use fin_core::{CommittedTx, CoreError, Link, Tx};
 use serde_json::json;
@@ -20,7 +23,11 @@ use crate::{HistoryResult, Store, StoreError};
 /// A history operation's request (`undo`, `redo`).
 ///
 /// - `tx_id`: the idempotency key, the record's txId (Decision 26);
-/// - `author`: whose stacks (Decision 25), and the record's author;
+/// - `author`: the record's author, and whose stacks when `stack` is `None`
+///   (`stack_key(author)`: the owner's for every person author, arch D44);
+/// - `stack`: the stack acted on, as `StackKey` writes it (`owner` or a reserved author); only
+///   server code sets it (a rollback by a person acting on a session's stack, design point 8),
+///   never a client: the chain strips it and the native boundary refuses it in a tx;
 /// - `branch`: a branch reference (an id, an active name or `<name>#<id>`);
 /// - `dry_run`: plan against the local database and keep nothing, on a follower too;
 /// - `args_hash`: the command input's hash (`blake3:<hex>`, as for edits), stored on the
@@ -37,6 +44,8 @@ use crate::{HistoryResult, Store, StoreError};
 pub struct HistoryReq {
     pub tx_id: String,
     pub author: String,
+    #[serde(default)]
+    pub stack: Option<String>,
     pub branch: String,
     #[serde(default)]
     pub dry_run: bool,
@@ -46,6 +55,27 @@ pub struct HistoryReq {
     pub after_seq: Option<u64>,
 }
 
+impl HistoryReq {
+    /// The stack acted on: `stack`, else `stack_key(author)`. `INVALID_OP` (`details.field`
+    /// `stack`) for a `stack` that is neither `owner` nor a reserved author.
+    pub fn key(&self) -> Result<StackKey, StoreError> {
+        match &self.stack {
+            None => Ok(stack_key(&self.author)),
+            Some(s) => StackKey::parse(s).ok_or_else(|| {
+                CoreError::new(
+                    "INVALID_OP",
+                    format!("stack {s:?} is neither the owner's nor a non-person author's"),
+                )
+                .with_details(json!({ "txId": self.tx_id, "field": "stack", "stack": s }))
+                .with_fix(
+                    "name the stack as owner or as an agent, mcp, plugin, policy or system author",
+                )
+                .into()
+            }),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Which {
     Undo,
@@ -53,15 +83,15 @@ enum Which {
 }
 
 impl Store {
-    /// Undoes `author`'s top unit on `branch`: one `undo` record whose ops are the unit's
+    /// Undoes the top unit of the request's stack ([`HistoryReq::key`]) on `branch`: one `undo` record whose ops are the unit's
     /// stored inverses (or, for a unit a redo made, the redo record's), rebased over the
     /// branch's records since with full policy (spec §4.5, Decision 23). Returns the record
     /// and the unit id it undoes.
     ///
     /// Errors, in order: `INVALID_OP` (empty txId); a retried txId answers with its record
     /// (`IDEM_KEY_REUSED` when it holds another kind); `PROJECT_READ_ONLY`;
-    /// `BRANCH_NOT_FOUND`, `BRANCH_ARCHIVED`; `NOTHING_TO_UNDO` (`details {branch, author}`:
-    /// only the author's own records since the branch's fork count, Decision 22); `CONFLICT`
+    /// `BRANCH_NOT_FOUND`, `BRANCH_ARCHIVED`; `NOTHING_TO_UNDO` (`details {branch, author,
+    /// stack}`: only the stack's own records since the branch's fork count, Decision 22); `CONFLICT`
     /// (`details.conflicts`) when an op cannot be carried to the head. A dry run plans it
     /// against the local database and keeps nothing, on a follower too (Decision 26).
     ///
@@ -73,7 +103,7 @@ impl Store {
         self.history(&r, Which::Undo)
     }
 
-    /// Redoes `author`'s top undo on `branch`: one `redo` record whose ops are that undo
+    /// Redoes the top undo of the request's stack on `branch`: one `redo` record whose ops are that undo
     /// record's stored inverse, rebased like an undo. `NOTHING_TO_REDO` when there is none
     /// (the author's newer edit clears them); otherwise as [`Store::undo`]. `undone` names
     /// the undo it reverses.
@@ -81,15 +111,15 @@ impl Store {
         self.history(&r, Which::Redo)
     }
 
-    /// `author`'s undo and redo stacks on `branch` (a reference), as `undo` and `redo` see
+    /// Stack `key`'s undo and redo stacks on `branch` (a reference), as `undo` and `redo` see
     /// them now.
-    pub fn undo_stacks(&self, branch: &str, author: &str) -> Result<Stacks, StoreError> {
+    pub fn undo_stacks(&self, branch: &str, key: &StackKey) -> Result<Stacks, StoreError> {
         let id = index::resolve(&self.conn, branch)?.id;
         let log = SqlLog::new(&self.conn);
         let fork = log.lineage(&id)?.fork_seq();
         let head = db::latest_rev(&self.conn, &id)?.unwrap_or(fork);
         let own = log.stack_records(&id, fork, head)?;
-        Ok(derive_stacks(&own, author, &log.merged_away(&id)?))
+        Ok(derive_stacks(&own, key, &log.merged_away(&id)?))
     }
 
     /// An undo's `origins` (7A Decision 27): its units' records (a merge group's copies) with
@@ -109,6 +139,7 @@ impl Store {
     fn history(&mut self, r: &HistoryReq, which: Which) -> Result<HistoryResult, StoreError> {
         check_key(&r.tx_id)?;
         check_args_hash(r.args_hash.as_deref(), &r.tx_id)?;
+        r.key()?;
         if which == Which::Redo && (r.to.is_some() || r.after_seq.is_some()) {
             return Err(
                 CoreError::new("INVALID_OP", "redo takes no checkpoint (--to)")
@@ -184,16 +215,18 @@ fn plan(
     let log = SqlLog::with_head(txn, &branch, head.rev, &head.project)
         .measuring(measurer.as_deref())
         .losing(when_lost);
+    let key = r.key()?;
+    let (key, author) = (&key, r.author.as_str());
     let planned = match (which, &r.to, r.after_seq) {
         (Which::Undo, Some(name), _) => {
             let (_, seq) = super::checkpoint::find(txn, &branch, name)?;
-            plan_undo_to(&log, &branch, &r.author, seq, &r.tx_id, &mut ids)
+            plan_undo_to(&log, &branch, key, author, seq, &r.tx_id, &mut ids)
         }
         (Which::Undo, None, Some(seq)) => {
-            plan_undo_to(&log, &branch, &r.author, seq, &r.tx_id, &mut ids)
+            plan_undo_to(&log, &branch, key, author, seq, &r.tx_id, &mut ids)
         }
-        (Which::Undo, None, None) => plan_undo(&log, &branch, &r.author, &r.tx_id, &mut ids),
-        (Which::Redo, _, _) => plan_redo(&log, &branch, &r.author, &r.tx_id, &mut ids),
+        (Which::Undo, None, None) => plan_undo(&log, &branch, key, author, &r.tx_id, &mut ids),
+        (Which::Redo, _, _) => plan_redo(&log, &branch, key, author, &r.tx_id, &mut ids),
     }?;
     ids.save(txn)?;
     let placements = planned.placements;

@@ -20,6 +20,13 @@ use integration_support as is;
 use rusqlite::Connection;
 use tempfile::TempDir;
 
+use fin_core::history::stack_key;
+
+/// Another writer than the person `alice`: an agent session, a stack of its own (arch D44). The
+/// project's setup is written by the system, on no person's stack.
+const BOB: &str = "agent:editor:bob";
+const SETUP: &str = "system:setup";
+
 fn secs(n: i64) -> Rational {
     Rational::from_int(n)
 }
@@ -154,6 +161,7 @@ fn undo(s: &mut Store, id: &str, author: &str, branch: &str) -> HistoryResult {
     s.undo(HistoryReq {
         tx_id: id.into(),
         author: author.into(),
+        stack: None,
         branch: branch.into(),
         dry_run: false,
         args_hash: None,
@@ -213,14 +221,14 @@ fn tx_hash(s: &Store, tx_id: &str) -> String {
 /// Main at rev 2: the asset `a1`, then `c1` [0,10), `c2` [10,20), `c3` [20,30) (each with the
 /// store's tag).
 fn setup(s: &mut Store) {
-    edit(s, MAIN, "s1", "setup", vec![asset()]);
+    edit(s, MAIN, "s1", SETUP, vec![asset()]);
     let t = is::tag(s);
     let clips = vec![
         insert(&t, "$x", 0, 10),
         insert(&t, "$y", 10, 10),
         insert(&t, "$z", 20, 10),
     ];
-    edit(s, MAIN, "s2", "setup", clips);
+    edit(s, MAIN, "s2", SETUP, clips);
 }
 
 /// A branch `name` forked from `from` at its head, by alice.
@@ -283,8 +291,8 @@ fn cherry_pick_single_record() {
     let p = edit(&mut s, &br1, "e1", "alice", vec![insert(&t, "$p", 30, 2)]);
     edit(&mut s, &br1, "e2", "alice", vec![trim(&t, "c1", -1)]);
     let br2 = branch(&mut s, "b2", "other", MAIN);
-    edit(&mut s, &br2, "o1", "bob", vec![delete(&t, "c2")]);
-    edit(&mut s, MAIN, "t1", "bob", vec![insert(&t, "$w", 0, 5)]);
+    edit(&mut s, &br2, "o1", BOB, vec![delete(&t, "c2")]);
+    edit(&mut s, MAIN, "t1", BOB, vec![insert(&t, "$w", 0, 5)]);
     let r = pick(&mut s, "k1", "e1", MAIN);
     assert!(r.undone.is_empty() && !r.dry_run);
     let [c] = r.committed.as_slice() else {
@@ -414,7 +422,7 @@ fn cherry_pick_does_not_drop_source_stack() {
     pick(&mut s, "k1", "e1", MAIN);
     pick(&mut s, "k2", "e2", MAIN);
     let ids: Vec<String> = s
-        .undo_stacks(&br1, "alice")
+        .undo_stacks(&br1, &stack_key("alice"))
         .unwrap()
         .undo
         .into_iter()
@@ -422,7 +430,10 @@ fn cherry_pick_does_not_drop_source_stack() {
         .collect();
     assert_eq!(ids, ["e1", "e2"]);
     // The pick is the picking author's unit on the target.
-    assert_eq!(s.undo_stacks(MAIN, "dave").unwrap().undo.len(), 2);
+    assert_eq!(
+        s.undo_stacks(MAIN, &stack_key("dave")).unwrap().undo.len(),
+        2
+    );
     assert_eq!(undo(&mut s, "u1", "dave", MAIN).undone, ["k2"]);
     assert_eq!(
         branch_state(&s, &br1),
@@ -548,7 +559,7 @@ fn revert_rebases_over_later_edits() {
     let t = is::tag(&s);
     merged_group(&mut s);
     // After the merge: c2 [0,10), c3 [10,20), c4 [20,22). bob inserts W (5 s) at 0.
-    edit(&mut s, MAIN, "t1", "bob", vec![insert(&t, "$w", 0, 5)]);
+    edit(&mut s, MAIN, "t1", BOB, vec![insert(&t, "$w", 0, 5)]);
     revert(&mut s, "v1", "m", MAIN);
     // c4 is gone again and c1 is back in front of c2, after W.
     assert_eq!(
@@ -563,7 +574,7 @@ fn revert_may_conflict() {
     let Env { _tmp, mut s } = project();
     let t = is::tag(&s);
     merged_group(&mut s);
-    edit(&mut s, MAIN, "t1", "bob", vec![delete(&t, "c4")]);
+    edit(&mut s, MAIN, "t1", BOB, vec![delete(&t, "c4")]);
     let before = rows(&s);
     let err = code(s.revert(revert_req("v1", "m", MAIN)).unwrap_err());
     assert_eq!(err.code, "CONFLICT");
@@ -586,7 +597,7 @@ fn undo_merge_is_one_unit_on_target() {
     edit(&mut s, MAIN, "t1", "carol", vec![insert(&t, "$w", 30, 1)]);
     let after_t1 = state(&s, MAIN);
     merged_group(&mut s);
-    let st = s.undo_stacks(MAIN, "carol").unwrap();
+    let st = s.undo_stacks(MAIN, &stack_key("carol")).unwrap();
     let units: Vec<(&str, Vec<&str>)> = st
         .undo
         .iter()
@@ -611,9 +622,17 @@ fn source_stack_dropped_after_merge_into_parent() {
     let br1 = id(&t, "br1");
     edit(&mut s, &br1, "e1", "alice", vec![insert(&t, "$p", 30, 2)]);
     edit(&mut s, &br1, "e2", "alice", vec![trim(&t, "c1", -1)]);
-    assert_eq!(s.undo_stacks(&br1, "alice").unwrap().undo.len(), 2);
+    assert_eq!(
+        s.undo_stacks(&br1, &stack_key("alice")).unwrap().undo.len(),
+        2
+    );
     merge(&mut s, "m", &br1, MAIN);
-    assert!(s.undo_stacks(&br1, "alice").unwrap().undo.is_empty());
+    assert!(
+        s.undo_stacks(&br1, &stack_key("alice"))
+            .unwrap()
+            .undo
+            .is_empty()
+    );
     // A new edit on br1 is undoable again (and makes br1 active).
     edit(&mut s, &br1, "e3", "alice", vec![trim(&t, "c2", -1)]);
     assert_eq!(undo(&mut s, "u1", "alice", &br1).undone, ["e3"]);
@@ -626,7 +645,7 @@ fn merged_state_when_nothing_left() {
     let br1 = id(&t, "br1");
     edit(&mut s, &br1, "e1", "alice", vec![insert(&t, "$p", 30, 2)]);
     edit(&mut s, &br1, "e2", "alice", vec![trim(&t, "c3", -2)]);
-    edit(&mut s, MAIN, "t1", "bob", vec![delete(&t, "c3")]);
+    edit(&mut s, MAIN, "t1", BOB, vec![delete(&t, "c3")]);
     // e2 conflicts and stays: br1 is not merged.
     let part = s
         .merge(MergeReq {
@@ -666,7 +685,7 @@ fn merged_state_when_nothing_left() {
             .any(|b| b.name == "second")
     );
     let br3 = branch(&mut s, "b3", "third", MAIN);
-    edit(&mut s, MAIN, "t2", "bob", vec![trim(&t, "c2", -1)]);
+    edit(&mut s, MAIN, "t2", BOB, vec![trim(&t, "c2", -1)]);
     merge(&mut s, "m3", MAIN, &br3);
     assert_eq!(branch_state(&s, MAIN), BranchState::Active);
     // A dry run reports the state it would leave, and keeps nothing.
@@ -1090,6 +1109,7 @@ fn origins_name_what_was_acted_on() {
         .redo(HistoryReq {
             tx_id: "r1".into(),
             author: "carol".into(),
+            stack: None,
             branch: side.clone(),
             dry_run: false,
             args_hash: None,

@@ -127,6 +127,7 @@ fn store(e: &Env) -> Store {
     s.undo(HistoryReq {
         tx_id: "u1".into(),
         author: "ann".into(),
+        stack: None,
         branch: MAIN.into(),
         dry_run: false,
         args_hash: None,

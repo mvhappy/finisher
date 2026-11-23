@@ -182,6 +182,7 @@ fn parse_tx(json: &str) -> Result<Tx> {
         )
     };
     let input: serde_json::Value = serde_json::from_str(json).map_err(bad)?;
+    refuse_server_fields(&input).map_err(reject)?;
     refuse_media(&input).map_err(reject)?;
     let tx: Tx = serde_json::from_value(input.clone()).map_err(bad)?;
     let decoded = serde_json::to_value(&tx).map_err(bad)?;
@@ -189,6 +190,25 @@ fn parse_tx(json: &str) -> Result<Tx> {
     // A key decoding ignored (a typo) is refused, not dropped (CORE-2).
     fin_core::check_tx_fields(&input, &decoded).map_err(reject)?;
     Ok(tx)
+}
+
+/// The members only server code sets (arch D44, D53): `stack`, the undo stack a rollback's
+/// record acts on, and `subject`. Decoding accepts both (the log holds them), so a client tx
+/// naming either is refused here: `INVALID_OP`, `details.path` the member.
+fn refuse_server_fields(input: &serde_json::Value) -> std::result::Result<(), CoreError> {
+    match ["stack", "subject"]
+        .into_iter()
+        .find(|k| input.get(k).is_some())
+    {
+        Some(k) => Err(
+            CoreError::new("INVALID_OP", format!("a transaction does not take {k}"))
+                .with_details(json!({ "path": k, "field": k }))
+                .with_fix(format!(
+                    "send the transaction without {k}: only the server sets it"
+                )),
+        ),
+        None => Ok(()),
+    }
 }
 
 /// An `asset.add` carries the model's fields only: `MediaInfo` is in the `asset.probe` answer
@@ -573,3 +593,7 @@ impl Task for StoreTask {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "tasks_tests.rs"]
+mod tests;

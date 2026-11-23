@@ -121,6 +121,7 @@ fn an_undo_key_is_bound_to_its_branch() {
     let req = |branch: &str| HistoryReq {
         tx_id: "u1".into(),
         author: "ann".into(),
+        stack: None,
         branch: branch.into(),
         dry_run: false,
         args_hash: None,

@@ -69,8 +69,8 @@ proptest! {
         for b in s.branches(true).unwrap() {
             for a in AUTHORS {
                 prop_assert_eq!(
-                    f.undo_stacks(&b.id, a).unwrap(),
-                    s.undo_stacks(&b.id, a).unwrap(),
+                    f.undo_stacks(&b.id, &fin_core::history::stack_key(a)).unwrap(),
+                    s.undo_stacks(&b.id, &fin_core::history::stack_key(a)).unwrap(),
                     "stacks of {} on {}", a, b.id
                 );
             }

@@ -231,6 +231,7 @@ fn an_undo_key_is_bound_to_its_author() {
     let req = |author: &str| HistoryReq {
         tx_id: "u1".into(),
         author: author.into(),
+        stack: None,
         branch: MAIN.into(),
         dry_run: false,
         args_hash: None,
@@ -362,6 +363,7 @@ fn another_authors_key_of_another_kind_names_the_author_first() {
         p.s.undo(HistoryReq {
             tx_id: "k1".into(),
             author: "bob".into(),
+            stack: None,
             branch: MAIN.into(),
             dry_run: false,
             args_hash: None,

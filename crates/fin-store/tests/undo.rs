@@ -1,12 +1,12 @@
 //! Undo and redo through the store (plan 4B Task 12): records appended through the one write
-//! path, stacks per author and branch derived from the log, rebased inverses, dry runs on a
+//! path, stacks per person (every device) or non-person author and branch derived from the log, rebased inverses, dry runs on a
 //! follower, retries, and followers replaying the records.
 
 mod integration_support;
 
 use std::path::PathBuf;
 
-use fin_core::history::UnitSource;
+use fin_core::history::{StackKey, UnitSource, stack_key};
 use fin_core::{
     CommittedTx, CoreError, Edge, Link, Op, Project, Rational, SCHEMA_VERSION, Tx, VideoInfo,
 };
@@ -14,6 +14,12 @@ use fin_store::{BranchCreate, BranchSet, HistoryReq, HistoryResult, MAIN, Store,
 use integration_support as is;
 use rusqlite::Connection;
 use tempfile::TempDir;
+
+/// Another writer than the person `alice` (and her devices): an agent session, its own stack
+/// (arch D44). The project's setup is written by the system, on no person's stack.
+const BOB: &str = "agent:editor:bob";
+const CAROL: &str = "agent:editor:carol";
+const SETUP: &str = "system:setup";
 
 fn secs(n: i64) -> Rational {
     Rational::from_int(n)
@@ -109,6 +115,7 @@ fn req(id: &str, author: &str, branch: &str) -> HistoryReq {
     HistoryReq {
         tx_id: id.into(),
         author: author.into(),
+        stack: None,
         branch: branch.into(),
         dry_run: false,
         args_hash: None,
@@ -171,14 +178,14 @@ fn project(e: &Env) -> Store {
 }
 
 fn setup(s: &mut Store) {
-    edit(s, "m1", "setup", vec![asset()]);
+    edit(s, "m1", SETUP, vec![asset()]);
     let t = is::tag(s);
     let clips = vec![
         insert(&t, "$x", 0, 10),
         insert(&t, "$y", 10, 10),
         insert(&t, "$z", 20, 10),
     ];
-    edit(s, "m2", "setup", clips);
+    edit(s, "m2", SETUP, clips);
 }
 
 #[test]
@@ -238,7 +245,7 @@ fn undo_twice_then_redo_once() {
         })
     );
     assert_eq!(state(&s, MAIN), after_e1);
-    let st = s.undo_stacks(MAIN, "alice").unwrap();
+    let st = s.undo_stacks(MAIN, &stack_key("alice")).unwrap();
     let ids =
         |v: &[fin_core::history::UnitEntry]| v.iter().map(|u| u.id.clone()).collect::<Vec<_>>();
     assert_eq!(
@@ -272,7 +279,7 @@ fn undo_rebases_over_other_authors_edit() {
     let t = is::tag(&s);
     edit(&mut s, "e1", "alice", vec![delete(&t, "c2")]);
     // Bob inserts 5 s at 0; everything moves by 5, and the restore with it.
-    edit(&mut s, "b1", "bob", vec![insert(&t, "$w", 0, 5)]);
+    edit(&mut s, "b1", BOB, vec![insert(&t, "$w", 0, 5)]);
     let r = undo(&mut s, "u1", "alice");
     let Op::ItemRestore(restore) = &r.committed[0].tx.ops[0] else {
         panic!()
@@ -283,10 +290,15 @@ fn undo_rebases_over_other_authors_edit() {
         at(&t, &[("c4", 0), ("c1", 5), ("c2", 15), ("c3", 25)])
     );
     // Bob's stack is his own.
-    let bob = s.undo_stacks(MAIN, "bob").unwrap();
+    let bob = s.undo_stacks(MAIN, &stack_key(BOB)).unwrap();
     assert_eq!(bob.undo.len(), 1);
     assert_eq!(bob.undo[0].id, "b1");
-    assert!(s.undo_stacks(MAIN, "alice").unwrap().undo.is_empty());
+    assert!(
+        s.undo_stacks(MAIN, &stack_key("alice"))
+            .unwrap()
+            .undo
+            .is_empty()
+    );
 }
 
 #[test]
@@ -295,31 +307,31 @@ fn per_author_stacks() {
     let mut s = project(&e);
     let t = is::tag(&s);
     edit(&mut s, "e1", "alice", vec![insert(&t, "$p", 30, 1)]);
-    edit(&mut s, "b1", "bob", vec![insert(&t, "$q", 31, 1)]);
+    edit(&mut s, "b1", BOB, vec![insert(&t, "$q", 31, 1)]);
     edit(&mut s, "e2", "alice", vec![insert(&t, "$r", 32, 1)]);
     // Bob undoes his own edit, rebased over alice's later one.
-    assert_eq!(undo(&mut s, "bu1", "bob").undone, ["b1"]);
+    assert_eq!(undo(&mut s, "bu1", BOB).undone, ["b1"]);
     assert_eq!(
         starts(&state(&s, MAIN))[3..],
         at(&t, &[("c4", 30), ("c6", 31)])[..]
     );
-    let alice = s.undo_stacks(MAIN, "alice").unwrap();
+    let alice = s.undo_stacks(MAIN, &stack_key("alice")).unwrap();
     assert_eq!(
         alice.undo.iter().map(|u| u.id.as_str()).collect::<Vec<_>>(),
         ["e1", "e2"]
     );
     assert!(alice.redo.is_empty(), "bob's undo is on bob's redo stack");
     assert_eq!(undo(&mut s, "u1", "alice").undone, ["e2"]);
-    assert_eq!(redo(&mut s, "br1", "bob").undone, ["bu1"]);
+    assert_eq!(redo(&mut s, "br1", BOB).undone, ["bu1"]);
     assert_eq!(
         starts(&state(&s, MAIN))[3..],
         at(&t, &[("c4", 30), ("c5", 31)])[..]
     );
-    // Nothing of carol's.
-    let err = code(s.undo(req("x", "carol", MAIN)).unwrap_err());
+    // Nothing of carol's (another session).
+    let err = code(s.undo(req("x", CAROL, MAIN)).unwrap_err());
     assert_eq!(
         (err.code.as_str(), err.details["author"].as_str()),
-        ("NOTHING_TO_UNDO", Some("carol"))
+        ("NOTHING_TO_UNDO", Some(CAROL))
     );
 }
 
@@ -332,8 +344,8 @@ fn undo_over_another_authors_undone_pair_is_exact() {
     let t = is::tag(&s);
     let before = state(&s, MAIN);
     edit(&mut s, "e1", "alice", vec![delete(&t, "c2")]);
-    edit(&mut s, "b1", "bob", vec![delete(&t, "c3")]);
-    undo(&mut s, "bu", "bob");
+    edit(&mut s, "b1", BOB, vec![delete(&t, "c3")]);
+    undo(&mut s, "bu", BOB);
     undo(&mut s, "u1", "alice");
     assert_eq!(state(&s, MAIN), before);
 }
@@ -347,7 +359,7 @@ fn stale_commit_over_undo_pair_is_mirrored() {
     let t = is::tag(&s);
     edit(&mut s, "e1", "alice", vec![delete(&t, "c3")]);
     undo(&mut s, "u1", "alice");
-    s.commit(tx("b1", "bob", MAIN, 2, vec![insert(&t, "$w", 20, 5)]))
+    s.commit(tx("b1", BOB, MAIN, 2, vec![insert(&t, "$w", 20, 5)]))
         .unwrap();
     assert_eq!(
         starts(&state(&s, MAIN)),
@@ -369,7 +381,7 @@ fn undo_conflicts_when_other_author_removed_target() {
     }
     .into();
     edit(&mut s, "e1", "alice", vec![trim]);
-    edit(&mut s, "b1", "bob", vec![delete(&t, "c2")]);
+    edit(&mut s, "b1", BOB, vec![delete(&t, "c2")]);
     let before = rows(&s);
     let err = code(s.undo(req("u1", "alice", MAIN)).unwrap_err());
     assert_eq!(err.code, "CONFLICT");
@@ -384,7 +396,10 @@ fn undo_conflicts_when_other_author_removed_target() {
     );
     assert_eq!(rows(&s), before);
     // The unit stays on the stack.
-    assert_eq!(s.undo_stacks(MAIN, "alice").unwrap().undo[0].id, "e1");
+    assert_eq!(
+        s.undo_stacks(MAIN, &stack_key("alice")).unwrap().undo[0].id,
+        "e1"
+    );
 }
 
 #[test]
@@ -433,7 +448,10 @@ fn nothing_to_undo_on_fresh_branch() {
     assert_eq!(r.committed[0].tx.branch, br1);
     assert_eq!(state(&s, "feature"), state(&s, MAIN));
     // Main's stack is untouched: e1 still there.
-    assert_eq!(s.undo_stacks(MAIN, "alice").unwrap().undo[0].id, "e1");
+    assert_eq!(
+        s.undo_stacks(MAIN, &stack_key("alice")).unwrap().undo[0].id,
+        "e1"
+    );
     // An archived branch takes no undo.
     s.set_branch(BranchSet {
         tx_id: "s1".into(),
@@ -554,20 +572,20 @@ fn undo_replays_on_follower() {
     setup(&mut a);
     let t = is::tag(&a);
     edit(&mut a, "e1", "alice", vec![delete(&t, "c2")]);
-    edit(&mut a, "b1", "bob", vec![insert(&t, "$w", 0, 5)]);
+    edit(&mut a, "b1", BOB, vec![insert(&t, "$w", 0, 5)]);
     undo(&mut a, "u1", "alice");
     redo(&mut a, "r1", "alice");
     undo(&mut a, "u2", "alice");
-    undo(&mut a, "bu", "bob");
+    undo(&mut a, "bu", BOB);
     e.flush(&mut a);
     e.poll(&mut b);
     assert_eq!(b.head(MAIN), a.head(MAIN));
     assert_eq!(state(&b, MAIN), state(&a, MAIN));
     assert_eq!(b.ops_since(MAIN, 0).unwrap(), a.ops_since(MAIN, 0).unwrap());
-    for author in ["alice", "bob"] {
+    for author in ["alice", BOB] {
         assert_eq!(
-            b.undo_stacks(MAIN, author).unwrap(),
-            a.undo_stacks(MAIN, author).unwrap()
+            b.undo_stacks(MAIN, &stack_key(author)).unwrap(),
+            a.undo_stacks(MAIN, &stack_key(author)).unwrap()
         );
     }
     // The follower's dry run plans what the leader then commits.
@@ -621,8 +639,8 @@ fn undo_placement_follows_the_callers_policy() {
     let mut s = project(&e);
     let t = is::tag(&s);
     edit(&mut s, "a1", "alice", vec![delete(&t, "c2")]);
-    edit(&mut s, "b1", "bob", vec![delete(&t, "c1")]);
-    edit(&mut s, "b2", "bob", vec![delete(&t, "c3")]);
+    edit(&mut s, "b1", BOB, vec![delete(&t, "c1")]);
+    edit(&mut s, "b2", BOB, vec![delete(&t, "c3")]);
     let before = rows(&s);
     let refused = s
         .with_when_lost(WhenLost::Refuse, |s| s.undo(req("u1", "alice", MAIN)))
@@ -639,7 +657,7 @@ fn undo_placement_follows_the_callers_policy() {
         (p.item.as_str(), p.outcome),
         (id(&t, "c2").as_str(), Outcome::Relocated)
     );
-    assert_eq!(p.causes[0].author.as_deref(), Some("bob"));
+    assert_eq!(p.causes[0].author.as_deref(), Some(BOB));
     let json = serde_json::to_value(&r).unwrap();
     assert_eq!(json["placements"][0]["outcome"], "relocated");
     // A retry answers from the record, placements included.
@@ -649,5 +667,161 @@ fn undo_placement_follows_the_callers_policy() {
     assert_eq!(
         serde_json::to_value(&r).unwrap()["placements"],
         serde_json::json!([])
+    );
+}
+
+/// Arch D44 (#309): every person author is the owner, so one device undoes and redoes what
+/// another wrote; neither record names a stack.
+#[test]
+fn a_second_device_undoes_the_first_devices_edit() {
+    let e = env();
+    let mut s = project(&e);
+    let t = is::tag(&s);
+    let before = state(&s, MAIN);
+    edit(&mut s, "e1", "device:d1", vec![delete(&t, "c2")]);
+    let after_e1 = state(&s, MAIN);
+    let u = undo(&mut s, "u1", "device:d2");
+    assert_eq!(u.undone, ["e1"]);
+    assert_eq!(
+        (u.committed[0].tx.author.as_str(), &u.committed[0].tx.stack),
+        ("device:d2", &None)
+    );
+    assert_eq!(state(&s, MAIN), before);
+    // `fin` on the desktop redoes the phone's undo.
+    let r = redo(&mut s, "r1", "fin");
+    assert_eq!(
+        (r.undone.as_slice(), &r.committed[0].tx.stack),
+        (&["u1".to_string()][..], &None)
+    );
+    assert_eq!(state(&s, MAIN), after_e1);
+    let owner = s.undo_stacks(MAIN, &StackKey::Owner).unwrap();
+    assert_eq!(owner, s.undo_stacks(MAIN, &stack_key("device:d1")).unwrap());
+    assert_eq!(owner.undo.last().map(|u| u.id.as_str()), Some("r1"));
+}
+
+/// An agent's undo never takes a person's unit, and a person's never an agent's, whichever is
+/// newer; an empty stack is named in `NOTHING_TO_UNDO`.
+#[test]
+fn an_agents_undo_and_a_persons_never_cross() {
+    let e = env();
+    let mut s = project(&e);
+    let t = is::tag(&s);
+    edit(&mut s, "e1", "fin", vec![insert(&t, "$p", 30, 1)]);
+    edit(&mut s, "b1", BOB, vec![insert(&t, "$q", 31, 1)]);
+    edit(&mut s, "e2", "device:d1", vec![insert(&t, "$r", 32, 1)]);
+    assert_eq!(undo(&mut s, "bu", BOB).undone, ["b1"]);
+    assert_eq!(undo(&mut s, "u1", "fin").undone, ["e2"]);
+    assert_eq!(undo(&mut s, "u2", "device:d1").undone, ["e1"]);
+    let err = code(s.undo(req("u3", "fin", MAIN)).unwrap_err());
+    assert_eq!(err.code, "NOTHING_TO_UNDO");
+    assert_eq!(
+        (
+            err.details["author"].as_str(),
+            err.details["stack"].as_str()
+        ),
+        (Some("fin"), Some("owner"))
+    );
+    let err = code(s.undo(req("bu2", BOB, MAIN)).unwrap_err());
+    assert_eq!(
+        (err.code.as_str(), err.details["stack"].as_str()),
+        ("NOTHING_TO_UNDO", Some(BOB))
+    );
+    let err = code(s.redo(req("br", CAROL, MAIN)).unwrap_err());
+    assert_eq!(
+        (err.code.as_str(), err.details["stack"].as_str()),
+        ("NOTHING_TO_REDO", Some(CAROL))
+    );
+    // The session's redo is its own; the person's redos are the owner's.
+    assert_eq!(redo(&mut s, "br1", BOB).undone, ["bu"]);
+    assert_eq!(redo(&mut s, "r1", "fin").undone, ["u2"]);
+}
+
+/// A txId retry is the writer's (`same_author`): the device that undid `fin`'s edit gets its
+/// record back; `fin` retrying the device's key does not.
+#[test]
+fn a_retry_of_a_cross_author_undo_answers_its_record() {
+    let e = env();
+    let mut s = project(&e);
+    let t = is::tag(&s);
+    edit(&mut s, "e1", "fin", vec![delete(&t, "c2")]);
+    edit(&mut s, "e2", "fin", vec![delete(&t, "c3")]);
+    let first = undo(&mut s, "u1", "device:d1");
+    assert_eq!(first.undone, ["e2"]);
+    let before = rows(&s);
+    assert_eq!(undo(&mut s, "u1", "device:d1"), first);
+    assert_eq!(rows(&s), before, "the retry undoes nothing more");
+    let err = code(s.undo(req("u1", "fin", MAIN)).unwrap_err());
+    assert_eq!(err.code, "IDEM_KEY_REUSED");
+    assert_eq!(rows(&s), before);
+}
+
+/// A person acting on a session's stack (a rollback, design point 8): the record is the
+/// person's and names the stack; it pops the session's undo stack and lands on its redo
+/// stack. A follower that imports the records derives the same stacks.
+#[test]
+fn an_undo_naming_a_stack_acts_on_it_and_a_follower_agrees() {
+    let e = is::env();
+    let mut a = e.create("a");
+    let mut b = e.open("b");
+    setup(&mut a);
+    let t = is::tag(&a);
+    edit(&mut a, "e1", "fin", vec![delete(&t, "c2")]);
+    edit(&mut a, "b1", BOB, vec![insert(&t, "$w", 0, 5)]);
+    edit(&mut a, "e2", "device:d1", vec![delete(&t, "c3")]);
+    let on_bob = HistoryReq {
+        stack: Some(BOB.into()),
+        ..req("rb", "device:d1", MAIN)
+    };
+    let u = a.undo(on_bob.clone()).unwrap();
+    assert_eq!(u.undone, ["b1"]);
+    assert_eq!(
+        (
+            u.committed[0].tx.author.as_str(),
+            u.committed[0].tx.stack.as_deref()
+        ),
+        ("device:d1", Some(BOB))
+    );
+    let bob = a.undo_stacks(MAIN, &stack_key(BOB)).unwrap();
+    assert!(bob.undo.is_empty());
+    assert_eq!(
+        bob.redo.iter().map(|u| u.id.as_str()).collect::<Vec<_>>(),
+        ["rb"]
+    );
+    let owner = a.undo_stacks(MAIN, &StackKey::Owner).unwrap();
+    assert!(owner.redo.is_empty(), "the person's own stack is untouched");
+    assert_eq!(owner.undo.len(), 2);
+    // A person's own undo after it.
+    assert_eq!(undo(&mut a, "u1", "fin").undone, ["e2"]);
+    e.flush(&mut a);
+    e.poll(&mut b);
+    assert_eq!(b.ops_since(MAIN, 0).unwrap(), a.ops_since(MAIN, 0).unwrap());
+    for key in [StackKey::Owner, stack_key(BOB), stack_key(SETUP)] {
+        assert_eq!(
+            b.undo_stacks(MAIN, &key).unwrap(),
+            a.undo_stacks(MAIN, &key).unwrap(),
+            "{key}"
+        );
+    }
+    // A stack that is neither the owner's nor a non-person's is refused before anything.
+    let before = rows(&a);
+    let err = code(
+        a.undo(HistoryReq {
+            stack: Some("alice".into()),
+            ..req("x1", "fin", MAIN)
+        })
+        .unwrap_err(),
+    );
+    assert_eq!(
+        (err.code.as_str(), err.details["field"].as_str()),
+        ("INVALID_OP", Some("stack"))
+    );
+    assert_eq!(rows(&a), before);
+    // The request's JSON (what the server sends) takes `stack`, and nothing unknown.
+    let json = r#"{"txId":"t","author":"fin","stack":"owner","branch":"main"}"#;
+    let parsed: HistoryReq = serde_json::from_str(json).unwrap();
+    assert_eq!(parsed.stack.as_deref(), Some("owner"));
+    assert!(
+        serde_json::from_str::<HistoryReq>(r#"{"txId":"t","author":"f","branch":"m","x":1}"#)
+            .is_err()
     );
 }

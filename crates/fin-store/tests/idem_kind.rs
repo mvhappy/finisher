@@ -137,6 +137,7 @@ fn an_edit_under_a_history_records_key_is_idem_key_reused() {
     p.s.undo(HistoryReq {
         tx_id: "u1".into(),
         author: "ann".into(),
+        stack: None,
         branch: p.feature.clone(),
         dry_run: false,
         args_hash: None,

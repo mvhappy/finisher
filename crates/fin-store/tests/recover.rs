@@ -328,6 +328,7 @@ fn restore_of_a_clip_deleted_before_the_fork_is_no_collision() {
     a.undo(HistoryReq {
         tx_id: "x1".into(),
         author: "test".into(),
+        stack: None,
         branch: MAIN.into(),
         dry_run: false,
         args_hash: None,
@@ -954,6 +955,7 @@ fn undo_in_the_tail_names_the_fresh_id() {
         a.undo(HistoryReq {
             tx_id: "x3".into(),
             author: "test".into(),
+            stack: None,
             branch: MAIN.into(),
             dry_run: false,
             args_hash: None,

@@ -170,6 +170,7 @@ impl Script {
         HistoryReq {
             tx_id,
             author: self.author().into(),
+            stack: None,
             branch: b.into(),
             dry_run: false,
             args_hash: None,
