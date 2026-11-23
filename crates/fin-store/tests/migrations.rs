@@ -386,14 +386,25 @@ fn refused(sql: &str) -> Vec<fin_core::CoreError> {
 fn newer_db_with_a_readable_floor_opens_untouched() {
     for newer in [DB_VERSION + 1, 99] {
         let (_tmp, data, dir, db) = fresh();
+        // What an additive step adds: a derived table this code does not read, with a row.
         Connection::open(&db)
             .unwrap()
-            .execute_batch(&format!("PRAGMA user_version = {newer}"))
+            .execute_batch(&format!(
+                "PRAGMA user_version = {newer};
+                 CREATE TABLE future_index (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+                 INSERT INTO future_index VALUES ('sentinel', 'kept');"
+            ))
             .unwrap();
         let s = Store::open(&data, &dir).unwrap();
         drop(s);
         let c = read_only(&db);
         assert_eq!(pragma(&c, "user_version"), i64::from(newer));
+        let kept: String = c
+            .query_row("SELECT v FROM future_index WHERE k = 'sentinel'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(kept, "kept");
         assert_eq!(meta(&c, "minReaderVersion"), Some(DB_VERSION.to_string()));
         assert_eq!(meta(&c, "formatVersion"), Some(DB_VERSION.to_string()));
         assert!(backup_names(&db.parent().unwrap().join("backups")).is_empty());
