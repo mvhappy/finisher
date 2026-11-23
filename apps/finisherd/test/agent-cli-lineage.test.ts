@@ -103,7 +103,7 @@ describe("agentProcessOf", () => {
     expect(t.walked()).toBeLessThanOrEqual(MAX_WALK);
     expect(agentProcessOf(1000 + MAX_WALK + 4, t.deps)).toBeUndefined();
     // A loop in a corrupt table ends too, the same way.
-    const loop = table({ 10: { ppid: 11, start: 5n }, 11: { ppid: 10, start: 5n } }, [CLI]);
+    const loop = table({ ...TREE, 10: { ppid: 11, start: 5n }, 11: { ppid: 10, start: 5n } }, [CLI]);
     expect(agentMatchOf(10, loop.deps)).toEqual({ unverified: "walkTooDeep" });
     // With no session recorded, nothing is walked and nothing is refused.
     const none = table(deep, []);
@@ -126,6 +126,33 @@ describe("agentProcessOf", () => {
     expect(agentMatchOf(500, table(TREE, []).deps, null)).toBeUndefined();
   });
 
+  test("a walk that runs out still matches by namespace", () => {
+    // #252: the namespace fallback comes before `walkTooDeep`, for a chain past the bound and
+    // for a loop alike: a peer in the session's PID namespace is that session's.
+    const deep: Record<number, Proc> = { ...TREE };
+    for (let i = 0; i < MAX_WALK + 5; i++) deep[1000 + i] = { ppid: i === 0 ? 1 : 1000 + i - 1, start: 100n + BigInt(i), ns: "pid:[42]" };
+    const ns = { own: "pid:[1]", children: { 200: "pid:[42]" } };
+    expect(agentMatchOf(1000 + MAX_WALK + 4, table(deep, [CLI], ns).deps)).toEqual(CLI);
+    const loop = { ...TREE, 10: { ppid: 11, start: 5n, ns: "pid:[42]" }, 11: { ppid: 10, start: 5n, ns: "pid:[42]" } };
+    expect(agentMatchOf(10, table(loop, [CLI], ns).deps)).toEqual(CLI);
+    // Outside the session's namespace the same walks are not cleared.
+    expect(agentMatchOf(10, table(loop, [CLI], { own: "pid:[1]", children: { 200: "pid:[43]" } }).deps)).toEqual({ unverified: "walkTooDeep" });
+  });
+
+  test("records whose process died refuse nothing", () => {
+    // #252: `liveRecords` lists a record until the sweep removes it; a record whose process
+    // ended (gone, or its pid another process now) does not make an unverified peer refused.
+    const dead = [{ session: "S9", pid: 900, start: "t:90" }];
+    expect(agentMatchOf(999, table(TREE, dead).deps)).toBeUndefined();
+    expect(agentMatchOf(500, table(TREE, [{ ...CLI, start: "t:19" }]).deps, null)).toBeUndefined();
+    const deep: Record<number, Proc> = { ...TREE };
+    for (let i = 0; i < MAX_WALK + 5; i++) deep[1000 + i] = { ppid: i === 0 ? 1 : 1000 + i - 1, start: 100n + BigInt(i) };
+    expect(agentMatchOf(1000 + MAX_WALK + 4, table(deep, dead).deps)).toBeUndefined();
+    // One live record among dead ones is enough to refuse.
+    expect(agentMatchOf(999, table(TREE, [...dead, CLI]).deps)).toEqual({ unverified: "peerGone" });
+    expect(agentMatchOf(1000 + MAX_WALK + 4, table(deep, [...dead, CLI]).deps)).toEqual({ unverified: "walkTooDeep" });
+  });
+
   test("reparented_parent_is_followed", () => {
     // Review should-fix 1: 300's parent 250 ends during the walk and 300 is re-parented to the
     // CLI (a subreaper, as the Linux launcher is): the walk reads 300 again and follows.
@@ -145,6 +172,19 @@ describe("agentProcessOf", () => {
     // A parent gone with the child not re-parented (yet): the walk ends there, no match.
     const gone: LineageDeps = { ...t.deps, info: (pid) => (pid === 250 ? undefined : t.deps.info(pid)) };
     expect(agentMatchOf(400, gone)).toBeUndefined();
+    // #252: the child read again is another process (its pid reused, another start): its
+    // parent is not followed.
+    const seen = new Map<number, number>();
+    const reused: LineageDeps = {
+      ...t.deps,
+      info: (pid) => {
+        seen.set(pid, (seen.get(pid) ?? 0) + 1);
+        if (pid === 250) return undefined;
+        if (pid === 300 && seen.get(300)! > 1) return { ppid: 200, start: 31n };
+        return t.deps.info(pid);
+      },
+    };
+    expect(agentMatchOf(400, reused)).toBeUndefined();
   });
 
   test("ended_session_no_longer_matches", () => {

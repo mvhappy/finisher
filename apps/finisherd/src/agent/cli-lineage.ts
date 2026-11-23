@@ -10,10 +10,11 @@
 // at most `MAX_WALK` steps, until a pid that matches a live `provider.pid` record **with its
 // recorded start time** (`processStart`, the orphan sweep's rule), or pid 1, or a parent that
 // started after its child (a recycled pid: the walk stops, no match), or a parent gone with its
-// child not re-parented. While any record lives, a peer the walk cannot clear (gone, a walk
-// that runs out) is refused as an agent's (`Unverified`, review of AM-Q6). On Linux, where a session's processes get a PID namespace of their own, a peer in that
-// namespace matches too (it catches a daemon re-parented out of the tree). The peer itself is
-// matched as well: a CLI process is its own descendant here.
+// child not re-parented. While any record's process lives, a peer the walk cannot clear (gone,
+// a walk that runs out) is refused as an agent's (`Unverified`, review of AM-Q6). On Linux,
+// where a session's processes get a PID namespace of their own, a peer in that namespace
+// matches too (it catches a daemon re-parented out of the tree). The peer itself is matched as
+// well: a CLI process is its own descendant here.
 //
 // Residuals (spec §7.3, plan risk R8): under `direct` a process that leaves the tree (`( cmd &
 // )`, `setsid` with a parent that exits, a double fork) is re-parented to init or the nearest
@@ -54,9 +55,11 @@ export interface LineageDeps {
  * Why a peer is not cleared while any session's record lives (review of AM-Q6): the process that
  * connected is gone, or is not the one the server accepted (`peerGone`: it may have handed its
  * socket on and exited); its walk ran out of steps or met a loop (`walkTooDeep`); a local
- * connection has no peer at all (`noPeer`, `connections.ts`). Each is refused as an agent's.
+ * connection has no peer at all (`noPeer`, `connections.ts`); the peer runs outside
+ * `finisherd`'s PID namespace, so the kernel reports pid 0 for it (`otherNamespace`: another
+ * container; `transport.ts`, #252). Each is refused as an agent's.
  */
-export type Unverified = "peerGone" | "walkTooDeep" | "noPeer";
+export type Unverified = "peerGone" | "walkTooDeep" | "noPeer" | "otherNamespace";
 
 /** A peer the walk cannot clear (`Unverified`). */
 export interface UnverifiedPeer {
@@ -70,22 +73,34 @@ export type AgentVerdict = AgentMatch | UnverifiedPeer;
  * The session whose CLI process `pid` descends from (or is), by one parent walk, while any
  * session's record lives. `pinned`: the peer's start when the server accepted its connection
  * (`deps.info`'s unit); `null` when none could be read then; `undefined` skips the check.
+ *
+ * `deps.records()` still lists a record whose process has died until the orphan sweep removes
+ * it, and reading every record's start up front would cost a `ps` per record on macOS: a dead
+ * record only costs a walk that cannot match it, and before a peer is refused as unverified
+ * the records' starts are read once, so dead records alone refuse nothing (#252).
  */
 export function agentMatchOf(pid: number, deps: LineageDeps, pinned?: bigint | null): AgentVerdict | undefined {
   const records = deps.records().filter((r): r is AgentMatch => r.start !== null);
   if (records.length === 0) return undefined;
   const byPid = new Map<number, AgentMatch[]>();
   for (const r of records) byPid.set(r.pid, [...(byPid.get(r.pid) ?? []), r]);
+  const starts = new Map<number, string | null>();
+  const startOf = (p: number): string | null => {
+    if (!starts.has(p)) starts.set(p, deps.startOf(p));
+    return starts.get(p) ?? null;
+  };
   /** A record of `p` whose process is still the recorded one. */
   const recordOf = (p: number): AgentMatch | undefined => {
     const candidates = byPid.get(p);
     if (candidates === undefined) return undefined;
-    const start = deps.startOf(p);
+    const start = startOf(p);
     return candidates.find((r) => r.start === start);
   };
+  /** A peer the walk cannot clear: refused only while some record's process is the recorded one. */
+  const unverified = (why: Unverified): UnverifiedPeer | undefined => (records.some((r) => recordOf(r.pid) === r) ? { unverified: why } : undefined);
   // The process that connected must still be the one the server accepted (review B1).
   let facts = deps.info(pid);
-  if (facts === undefined || pinned === null || (pinned !== undefined && facts.start !== pinned)) return { unverified: "peerGone" };
+  if (facts === undefined || pinned === null || (pinned !== undefined && facts.start !== pinned)) return unverified("peerGone");
   const seen = new Set<number>([pid]);
   let current = pid;
   for (let examined = 1; ; examined++) {
@@ -93,7 +108,7 @@ export function agentMatchOf(pid: number, deps: LineageDeps, pinned?: bigint | n
     if (found !== undefined) return found;
     if (current === 1 || facts.ppid <= 0) break;
     // The bound caps the cost; a walk that reaches it is not cleared (review B2).
-    if (examined >= MAX_WALK) return namespaceMatch(pid, records, recordOf, deps) ?? { unverified: "walkTooDeep" };
+    if (examined >= MAX_WALK) return namespaceMatch(pid, records, recordOf, deps) ?? unverified("walkTooDeep");
     const child = { pid: current, start: facts.start };
     let parent = facts.ppid;
     let next = deps.info(parent);
@@ -109,7 +124,7 @@ export function agentMatchOf(pid: number, deps: LineageDeps, pinned?: bigint | n
     }
     // A parent that started after its child is not its parent: the pid was recycled.
     if (next.start > child.start) break;
-    if (seen.has(parent)) return namespaceMatch(pid, records, recordOf, deps) ?? { unverified: "walkTooDeep" };
+    if (seen.has(parent)) return namespaceMatch(pid, records, recordOf, deps) ?? unverified("walkTooDeep");
     seen.add(parent);
     current = parent;
     facts = next;
@@ -154,6 +169,8 @@ const link = (path: string): string | undefined => {
 export function lineageDeps(agentsRoot: string, platform: NodeJS.Platform = process.platform): LineageDeps {
   const deps: LineageDeps = {
     records: () => liveRecords(agentsRoot),
+    // Windows: each step takes a full Toolhelp snapshot (up to `MAX_WALK` per request); left to
+    // stream W1 (#252).
     info: (pid) => {
       const f = processInfo(pid);
       return f === null ? undefined : { ppid: f.ppid, start: BigInt(f.start) };

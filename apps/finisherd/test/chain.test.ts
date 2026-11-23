@@ -830,6 +830,34 @@ describe("agent processes", () => {
     expect(gone.walks()).toBe(2);
   });
 
+  test("a peer in another PID namespace has its own reason and fix", async () => {
+    // #252: SO_PEERCRED reports pid 0 for a peer outside finisherd's PID namespace (another
+    // container, `transport.ts`): refused, named apart from a local connection with no peer,
+    // and its fix does not send the person back to the app they are already using.
+    const h = rig(CONSOLE, undefined, "socket");
+    Object.assign(h.connections.get(1)!, { peer: { otherNamespace: true }, peerStart: null });
+    const exit = await h.call("agent.approval.answer", answer(h));
+    expect(code(exit)).toBe("HUMAN_ONLY");
+    expect(details(exit)).toMatchObject({ reason: "agentProcess", cause: "otherNamespace" });
+    expect(details(exit).session).toBeUndefined();
+    expect(error(exit).message).toMatch(/another container or PID namespace/);
+    expect(error(exit).fix).toBe(
+      "This connection comes from a process in another container or PID namespace, so Finisher cannot tell whether an agent started it; connect from the host's own Finisher app or console.",
+    );
+    expect(h.seen).toEqual([]);
+    expect(h.walks()).toBe(0);
+    const ticket = ticketRefused(CONSOLE, () => ({ unverified: "otherNamespace" }));
+    expect(ticket?.details).toMatchObject({ tag: "auth.ticket", cause: "otherNamespace" });
+    expect(ticket?.fix).toMatch(/^This connection comes from a process in another container or PID namespace/);
+    // Every other origin keeps the agent-process fix.
+    const noPeer = rig(CONSOLE, undefined, "socket");
+    const other = await noPeer.call("agent.approval.answer", answer(noPeer));
+    expect(details(other)).toMatchObject({ cause: "noPeer" });
+    for (const fix of [error(other).fix, ticketRefused(CONSOLE, () => ({ unverified: "peerGone" }))?.fix, ticketRefused(CONSOLE, () => ({ session: "S1" }))?.fix]) {
+      expect(fix).toBe("This request came from a program an agent session started; answer it from the Finisher app or the server's console.");
+    }
+  });
+
   test("non_human_only_unaffected", async () => {
     const h = rig(CONSOLE, 400);
     expect(code(await h.call("tx.commit", commit("main")))).toBeUndefined();

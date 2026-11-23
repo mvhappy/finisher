@@ -1,5 +1,10 @@
 // RPC transports (plan decision 5): NDJSON over the local socket/pipe and over a ticketed
 // WebSocket on 127.0.0.1 (`upgrade.ts`, 5A Task 6).
+//
+// Residual (AM-Q6, #252): a local peer is named by its pid and the start read at accept, so a
+// pid reused between the client's `connect` and that read (on Windows the pipe's pending queue
+// widens the gap) is taken for the new process; closing it needs a pidfd (`SO_PEERPIDFD`, Linux
+// 6.5+) or an audit token (`LOCAL_PEERTOKEN`, macOS) through fin-node, not built.
 import { chmodSync, existsSync, realpathSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { basename, dirname, join } from "node:path";
@@ -82,14 +87,22 @@ function resolvedSocketPath(path: string): string {
   }
 }
 
-/** The pid of the process that connected `conn` (SO_PEERCRED, LOCAL_PEERPID); none when it cannot be read. */
-function peerPidOf(conn: unknown, read: (fd: number) => number): number | undefined {
+/** fin-node's `unixPeerPid` error for a peer whose pid the kernel reports as 0 (`peer.rs` `positive`). */
+const NO_PEER_PROCESS = /no peer process/;
+
+/**
+ * The pid of the process that connected `conn` (SO_PEERCRED, LOCAL_PEERPID); none when it cannot
+ * be read. `"otherNamespace"`: the kernel reported pid 0, which SO_PEERCRED does for a peer
+ * outside `finisherd`'s PID namespace (another container), #252.
+ */
+function peerPidOf(conn: unknown, read: (fd: number) => number): number | "otherNamespace" | undefined {
   const fd = (conn as { _handle?: { fd?: unknown } } | undefined)?._handle?.fd;
   if (typeof fd !== "number" || fd < 0) return undefined;
   try {
-    return read(fd);
-  } catch {
-    return undefined;
+    const pid = read(fd);
+    return pid === 0 ? "otherNamespace" : pid;
+  } catch (e) {
+    return NO_PEER_PROCESS.test(String((e as { message?: unknown } | null)?.message)) ? "otherNamespace" : undefined;
   }
 }
 
@@ -107,6 +120,7 @@ export function withUnixPeer(server: SocketServer["Service"], read: (fd: number)
         Effect.flatMap(Effect.serviceOption(NodeSocket.NetSocket), (net) => {
           const pid = peerPidOf(Option.getOrUndefined(net), read);
           if (pid === undefined) return handler(socket);
+          if (pid === "otherNamespace") return Effect.provideService(handler(socket), ConnectionPeer, { otherNamespace: true });
           // Pinned now (review B1): a peer that exits and leaves its socket to another process
           // is not taken for a live one later (`agent/cli-lineage.ts`).
           const start = processStartTime(pid);

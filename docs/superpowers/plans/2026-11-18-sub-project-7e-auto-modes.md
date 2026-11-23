@@ -1255,6 +1255,11 @@ human-only scope.) This task refuses both by the caller's OS identity, not its k
    onto the loopback WebSocket from an agent's process; `READY` (7C Task 16) and Claude Code's own
    Bash sandbox (AM-18) stay the real fix off Windows. On Windows neither applies to the CLI
    processes (Q-W), so AM-Q6's peer check is the only guard there and the orphan escape stays open.
+   Also (#252, for the §7.3 paragraph, #240): a pid reused between the client's `connect` and the
+   start read at accept is taken for the new process (on Windows the pipe's pending queue widens
+   the gap); closing it needs `SO_PEERPIDFD` (Linux 6.5+) or `LOCAL_PEERTOKEN` (macOS) through
+   fin-node. A Unix peer outside `finisherd`'s PID namespace (pid 0: another container) is refused
+   with its own cause, `otherNamespace`.
 
 - [ ] **Step 1: Failing tests.** `peer.rs`: `unix_peer_pid_is_the_client` (a child process
   connects; its pid is reported), `parent_and_start_time_read` (Linux, macOS; Windows in the
