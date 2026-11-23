@@ -587,7 +587,8 @@ export function makeProjectRegistry(
       resolveBranch,
       on,
       ...branchReads(resolveBranch, on),
-      locked: (projectId, f) => withOpen(projectId, (p) => using(p, p.commitLock.withPermits(1)(f))),
+      // A project closed while `f` waited is not this lock's: `f` would race the reopened engine's.
+      locked: (projectId, f) => withOpen(projectId, (p) => using(p, p.commitLock.withPermits(1)(Effect.suspend(() => (p.retired || byId.get(projectId) !== p ? Effect.fail(finError("ENGINE_CLOSED", "the project closed meanwhile", { projectId })) : f))))),
       hubCount: () => hubs.size,
       engineOf: (projectId) => byId.get(projectId)?.engine,
     } satisfies ProjectRegistryShape;

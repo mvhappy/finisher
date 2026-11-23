@@ -30,9 +30,9 @@
 //   revocation, is refused too. The project is reopened from the index first when it is not
 //   open (a replay on a fresh server). A job without a caller is refused (`INTERNAL`): never an open
 //   guard. A failed commit (or one answered by another attempt's record) removes the file only
-//   when this run created it and, under the project's commit lock, no asset on any branch names
-//   it by any spelling of its path (#388). A replay's earlier file is left for the orphan sweep
-//   (#363): only this run knows its file had no record.
+//   when this run created it and no write reached the project since its placement, checked
+//   under the project's live commit lock (#388). A replay's earlier file, or one a write may
+//   have named meanwhile, is left for the orphan sweep (#363).
 // - **Identity** (`dedupe`, D3, #351): project, `txId`, branch, author and source, so a running
 //   job answers only a request of the key's whole scope. Another branch, author or source under
 //   the same `txId` runs its own producer and encode; whichever commits first binds the key, and
@@ -43,7 +43,7 @@
 // - Pools: SVT-AV1 is a software encoder, so `cpu` (spec §3.3's `gpu, hwenc` is for the OS matte
 //   encoders that follow 6B-1 on macOS and Windows).
 import { lstat, mkdir, open, rm, unlink } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { CommittedTx, MatteEncodeParams, MatteEncodeResult, TestMatteProducerParams, TestMatteProducerResult } from "@finisher/core-types";
 import { blake3Hex, placeContentOnce, probe, probeAsMatte } from "@finisher/fin-node";
@@ -233,26 +233,33 @@ async function placeMatte(ctx: PrepareCtx<unknown>, dir: string, tmpName: string
   }
 }
 
+/** Every branch's head (archived ones too): a write to the project since changes it; `undefined` when unreadable. */
+function heads(deps: MatteKindDeps, projectId: string): Effect.Effect<string | undefined> {
+  return deps.projects.branches(projectId, true).pipe(
+    Effect.map(({ branches }) => JSON.stringify(branches.map((b) => [b.id, b.head, b.state]).sort())),
+    Effect.orElseSucceed(() => undefined),
+  );
+}
+
 /**
- * Removes `path` when `created` (this run made the file) and, under the project's commit lock,
- * no asset on any branch (archived ones too) names it, its stored path resolved against the
- * project's folder (#388). Any doubt keeps it: a branch that cannot be read, no commit lock.
+ * Removes `path` when `created` (this run made the file) and no write reached the project since
+ * `before` (its heads read before the placement), checked with the unlink under the project's
+ * live commit lock and never interrupted between the two (#388). A file nobody could have
+ * named before it existed is then nobody's: no record, head or undone, names it, under any
+ * spelling of its path. Any doubt keeps it (a write meanwhile, unreadable heads, no lock, a
+ * closed engine): the orphan sweep's (#363).
  */
-function removeUnreferenced(deps: MatteKindDeps, projectId: string, dir: string, path: string, created: boolean): Effect.Effect<void> {
+function removeUnreferenced(deps: MatteKindDeps, projectId: string, dir: string, path: string, created: boolean, before: string | undefined): Effect.Effect<void> {
   const locked = deps.projects.locked;
-  if (!created || locked === undefined) return Effect.void;
-  const file = resolve(dir, path);
-  return locked(
-    projectId,
-    Effect.gen(function* () {
-      const { branches } = yield* deps.projects.branches(projectId, true);
-      for (const b of branches) {
-        const snap = yield* deps.projects.snapshot(projectId, b.id);
-        const assets = (snap.project as { assets?: Record<string, { path?: unknown }> } | null)?.assets ?? {};
-        if (Object.values(assets).some((a) => typeof a.path === "string" && resolve(dir, a.path) === file)) return;
-      }
-      yield* Effect.promise(() => unlink(file).catch(() => undefined));
-    }),
+  if (!created || before === undefined || locked === undefined) return Effect.void;
+  return Effect.uninterruptible(
+    locked(
+      projectId,
+      Effect.gen(function* () {
+        if ((yield* heads(deps, projectId)) !== before) return;
+        yield* Effect.promise(() => unlink(join(dir, path)).catch(() => undefined));
+      }),
+    ),
   ).pipe(Effect.ignore);
 }
 
@@ -352,11 +359,12 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
           if (logged !== undefined) return { ...result, asset: logged.asset, path: logged.path, rev: logged.rev, txId } satisfies MatteCommitted;
           const meta = matteCaller(ctx.host);
           if (meta === undefined) return yield* Effect.fail(noCaller());
+          const before = yield* heads(deps, p.projectId);
           const placed = yield* Effect.tryPromise({ try: () => placeMatte(ctx as PrepareCtx<unknown>, dir, ctx.job.id, matteFileCap(p)), catch: toFinError });
           const { path } = placed;
           // Whatever fails from here, a file this run made and nothing names goes. A replay's
           // earlier file may be an undone record's: the sweep's (#363, #388).
-          const cleanup = removeUnreferenced(deps, p.projectId, dir, path, placed.created);
+          const cleanup = removeUnreferenced(deps, p.projectId, dir, path, placed.created, before);
           return yield* Effect.gen(function* () {
             yield* liveCaller(deps, meta);
             const final = join(dir, path);
