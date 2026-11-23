@@ -15,7 +15,7 @@ pub fn asset_id(s: &Store, path: &str) -> String {
     let (_, p) = s.snapshot(MAIN).unwrap();
     p.assets
         .iter()
-        .find(|(_, a)| a.path == path)
+        .find(|(_, a)| a.location.path == path.trim_start_matches('/'))
         .unwrap_or_else(|| panic!("no asset {path}: {:?}", p.assets.keys()))
         .0
         .clone()

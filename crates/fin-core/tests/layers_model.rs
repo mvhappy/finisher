@@ -19,14 +19,14 @@ fn matte_add(id: &str, video: bool, audio: bool) -> Op {
         kind: AssetKind::Matte,
         ..AssetAdd::media(
             id,
-            "/media/matte.mp4",
+            fin_core::AssetLocation::project("media/matte.mp4"),
             secs(100),
             video.then(|| VideoInfo::coded(1920, 1080, secs(30))),
             audio.then_some(AudioInfo {
                 sample_rate: 48_000,
                 channels: 2,
             }),
-            "fp-matte",
+            "fp2:b5eb50603c46184f9aea1f23e02d2bf8e1701705b08a16d671e841efa1118fd4",
         )
     }
     .into()

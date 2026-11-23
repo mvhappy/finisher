@@ -30,8 +30,14 @@ fn raw_tx() -> Tx {
         "branch": "feature-secret", "baseRev": 3, "schemaVersion": 2,
         "argsHash": args_hash(),
         "ops": [
-            { "op": "asset.add", "id": "$a", "path": "/home/alice/Secret Project/Clip.MP4",
+            { "op": "asset.add", "id": "$a",
+              "location": { "root": { "kind": "legacy" },
+                            "path": "/home/alice/Secret Project/Clip.MP4" },
               "fingerprint": "f1", "duration": "10" },
+            { "op": "asset.update", "id": "a1", "kind": "media",
+              "location": { "root": { "kind": "library", "id": "01jd8x3k5q7r9t1v3w5y7z9a2b" },
+                            "path": "Secret Project/Clip 2.mov" },
+              "fingerprint": "f2", "duration": "10" },
             { "op": "item.trim", "item": "c1", "edge": "start", "delta": "1", "mode": "ripple" },
         ],
     }))
@@ -76,12 +82,31 @@ fn intent_never_keeps_author_tx_id_args_hash_or_path() {
     let fin_core::Op::AssetAdd(add) = &intent.ops()[0] else {
         panic!()
     };
-    let token = PathRef::from_token(&add.path).expect("a path token");
+    // A `legacy` location is its schema-8 path, absolute: `other`.
+    let token = PathRef::from_token(&add.location.path).expect("a path token");
     assert_eq!(token.root, PathRoot::Other);
     assert_eq!(token.ext.map(|e| e.as_str()), Some("mp4"));
     assert_eq!(token.hash, Hashed::keyed(path.as_bytes(), &key));
-    assert_eq!(token.token(), add.path);
-    assert_eq!(intent.ops()[1].name(), "item.trim");
+    assert_eq!(token.token(), add.location.path);
+    assert_eq!(add.location.root, fin_core::AssetRoot::Legacy);
+    // An update's location is keyed too, under its root; the library id stays.
+    let fin_core::Op::AssetUpdate(update) = &intent.ops()[1] else {
+        panic!()
+    };
+    let token = PathRef::from_token(&update.location.path).expect("a path token");
+    assert_eq!(token.root, PathRoot::Library);
+    assert_eq!(token.ext.map(|e| e.as_str()), Some("mov"));
+    assert_eq!(
+        token.hash,
+        Hashed::keyed(b"Secret Project/Clip 2.mov", &key)
+    );
+    assert_eq!(
+        update.location.root,
+        fin_core::AssetRoot::Library {
+            id: "01jd8x3k5q7r9t1v3w5y7z9a2b".into()
+        }
+    );
+    assert_eq!(intent.ops()[2].name(), "item.trim");
     // A canonical ULID txId and a branch id are kept as they are.
     let kept = IntentTx::from_tx(trims(1), &key);
     assert_eq!(kept.tx_id().as_str(), ULID_TX);
@@ -132,7 +157,10 @@ fn intent_decode_refuses_a_raw_path() {
     let back: IntentTx = serde_json::from_value(v.clone()).unwrap();
     assert_eq!(back, intent);
     assert_eq!(back.bytes(), intent.bytes());
-    v["ops"][0]["path"] = json!("/home/alice/a.mp4");
+    let mut update = v.clone();
+    update["ops"][1]["location"]["path"] = json!("Secret/a.mp4");
+    assert!(serde_json::from_value::<IntentTx>(update).is_err());
+    v["ops"][0]["location"]["path"] = json!("/home/alice/a.mp4");
     assert!(serde_json::from_value::<IntentTx>(v.clone()).is_err());
     let spec = kind("log.commit", 2).unwrap();
     let payload = json!({ "record": "edit", "outcome": "accepted", "micros": 1, "intent": [v] });

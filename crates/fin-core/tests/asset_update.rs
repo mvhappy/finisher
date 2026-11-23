@@ -1,5 +1,5 @@
 //! `asset.update` (plan 7G Task 9, OD3, Decision 11): an asset's file replaced in place under
-//! the same id: a new `path`, `fingerprint` and probe fields, with the previous ones as the
+//! the same id: a new `location`, `fingerprint` and probe fields, with the previous ones as the
 //! inverse. Refused as `ASSET_UPDATE_INVALID` for a kind change, a media file too short for the
 //! source ranges in use, a template missing a slot in use, or the same content.
 
@@ -43,14 +43,15 @@ fn stereo(rate: u32) -> AudioInfo {
     }
 }
 
-/// A media file of `duration` seconds at `path` (fingerprint `fp-<path>`) with the picture and
+/// A media file of `duration` seconds at `path` (fingerprint `fp_of(path)`) with the picture and
 /// channels of `common`'s media assets, at another audio rate (44.1 kHz, which may change).
 fn media_update(asset: &str, path: &str, duration: Rational) -> AssetUpdate {
     AssetUpdate {
         id: asset.into(),
         kind: AssetKind::Media,
-        path: path.into(),
-        fingerprint: format!("fp-{path}"),
+        location: fin_core::AssetLocation::project(path.trim_start_matches('/')),
+        fingerprint: fp_of(path),
+        content_hash: None,
         duration: Some(duration),
         video: Some(av_video()),
         audio: Some(stereo(44_100)),
@@ -79,8 +80,8 @@ fn update_replaces_fields_keeps_id() {
     let asset = &a.project.assets["a1"];
     assert_eq!(asset.id, "a1");
     assert_eq!(asset.kind, AssetKind::Media);
-    assert_eq!(asset.path, "/media/v2.mov");
-    assert_eq!(asset.fingerprint, "fp-/media/v2.mov");
+    assert_eq!(asset.location.path, "media/v2.mov");
+    assert_eq!(asset.fingerprint, fp_of("/media/v2.mov"));
     assert_eq!(asset.duration, Some(secs(60)));
     assert_eq!(asset.video, Some(av_video()));
     assert_eq!(asset.audio, Some(stereo(44_100)));
@@ -98,8 +99,9 @@ fn update_replaces_fields_keeps_id() {
     assert_eq!(
         paths,
         [
-            ("a1", "path"),
+            ("a1", "location"),
             ("a1", "fingerprint"),
+            ("a1", "contentHash"),
             ("a1", "duration"),
             ("a1", "video"),
             ("a1", "audio")
@@ -113,7 +115,7 @@ fn update_replaces_fields_keeps_id() {
             media_update("$a", "/media/x.mov", secs(20)).into(),
         ],
     );
-    assert_eq!(q.project.assets["a1"].path, "/media/x.mov");
+    assert_eq!(q.project.assets["a1"].location.path, "media/x.mov");
 }
 
 #[test]
@@ -130,8 +132,9 @@ fn update_inverse_restores() {
         [Op::from(AssetUpdate {
             id: "a1".into(),
             kind: AssetKind::Media,
-            path: before.path.clone(),
+            location: before.location.clone(),
             fingerprint: before.fingerprint.clone(),
+            content_hash: None,
             duration: before.duration,
             video: before.video.clone(),
             audio: before.audio.clone(),
@@ -160,7 +163,7 @@ fn update_inverse_restores() {
         "alice",
         vec![media_update("a1", "/media/v2.mov", secs(60)).into()],
     );
-    assert_eq!(log.state("main").assets["a1"].path, "/media/v2.mov");
+    assert_eq!(log.state("main").assets["a1"].location.path, "media/v2.mov");
     log.undo("main", "alice", "z1").unwrap();
     assert_eq!(log.state("main").assets["a1"], before);
 }
@@ -186,7 +189,7 @@ fn remove_after_update_then_undo_restores_updated() {
     assert!(log.state("main").assets.is_empty());
     log.undo("main", "alice", "z1").unwrap();
     assert_eq!(log.state("main").assets["a1"], updated);
-    assert_eq!(updated.path, "/media/v2.mov");
+    assert_eq!(updated.location.path, "media/v2.mov");
     assert_eq!(updated.duration, Some(secs(60)));
 }
 
@@ -232,14 +235,22 @@ fn update_kind_change_refused() {
             width: 640,
             height: 480,
         }),
-        ..AssetAdd::media("$i", "/m/logo.png", secs(1), None, None, "fp-png")
+        ..AssetAdd::media(
+            "$i",
+            fin_core::AssetLocation::project("m/logo.png"),
+            secs(1),
+            None,
+            None,
+            "fp2:e75466c3656fd7110481eab7c94115647a80a11558e063405c8f609842c742b9",
+        )
     };
     let pic = apply(&project(), vec![still.into()]).project;
     let svg = AssetUpdate {
         id: "a1".into(),
         kind: AssetKind::Svg,
-        path: "/m/logo.svg".into(),
-        fingerprint: "fp-svg".into(),
+        location: fin_core::AssetLocation::project("m/logo.svg"),
+        fingerprint: "fp2:667c16c46a25230055a1e6dfe7cdf1199a5ed3b2fa1d1c8e515d082f561b642a".into(),
+        content_hash: None,
         duration: None,
         video: None,
         audio: None,
@@ -260,7 +271,7 @@ fn update_kind_change_refused() {
     );
     let png = AssetUpdate {
         kind: AssetKind::Image,
-        path: "/m/logo-v2.png".into(),
+        location: fin_core::AssetLocation::project("m/logo-v2.png"),
         ..svg
     };
     try_apply(&pic, vec![png.into()]).unwrap();
@@ -517,8 +528,9 @@ fn lottie_update(slots: &[&str], fp: &str) -> AssetUpdate {
     AssetUpdate {
         id: "a1".into(),
         kind: AssetKind::LottieTemplate,
-        path: format!("/m/{fp}.lottie"),
-        fingerprint: fp.into(),
+        location: fin_core::AssetLocation::project(format!("m/{fp}.lottie")),
+        fingerprint: fp_of(fp),
+        content_hash: None,
         duration: Some(secs(4)),
         video: None,
         audio: None,
@@ -533,7 +545,14 @@ fn lottie_update(slots: &[&str], fp: &str) -> AssetUpdate {
 /// A template `a1` with slots `tint` and `title`, shown by graphic `g1` that sets `tint` and
 /// keys `slots.title`.
 fn graphic_project() -> Project {
-    let mut a = AssetAdd::media("$lot", "/m/brand.lottie", secs(4), None, None, "fp0");
+    let mut a = AssetAdd::media(
+        "$lot",
+        fin_core::AssetLocation::project("m/brand.lottie"),
+        secs(4),
+        None,
+        None,
+        "fp2:0143825b4c5335e1f4bc4b50e222f8a3902de09f578a9df7cc179f7b6d24b0a2",
+    );
     a.kind = AssetKind::LottieTemplate;
     a.lottie = Some(template(&["tint", "title", "spare"]));
     let mut slots = BTreeMap::new();
@@ -628,13 +647,13 @@ fn update_lottie_slot_kind_changed() {
 #[test]
 fn update_same_content_refused() {
     let p = base();
-    // `with_clips`' asset has fingerprint `fp`; another path with the same bytes is the same
-    // content.
+    // `with_clips`' asset has fingerprint `fp('0')`; another path with the same bytes is the
+    // same content.
     let mut u = media_update("a1", "/media/copy.mov", secs(100));
-    u.fingerprint = "fp".into();
+    u.fingerprint = fp('0');
     let e = try_apply(&p, vec![u.into()]).unwrap_err();
     assert_eq!(code_reason(&e), ("ASSET_UPDATE_INVALID", "sameContent"));
-    assert_eq!(e.details["fingerprint"], "fp");
+    assert_eq!(e.details["fingerprint"], fp('0'));
 }
 
 fn decoded_check(input: &Value) -> Result<(), CoreError> {
@@ -645,8 +664,9 @@ fn decoded_check(input: &Value) -> Result<(), CoreError> {
 /// CORE-2's strict decoding: a key `asset.update` does not read is `INVALID_OP` naming it.
 #[test]
 fn update_unknown_field_refused() {
-    let good = json!({ "op": "asset.update", "id": "a1", "kind": "media", "path": "/m/v2.mov",
-                       "fingerprint": "fp2", "duration": "10",
+    let good = json!({ "op": "asset.update", "id": "a1", "kind": "media",
+                       "location": { "root": { "kind": "project" }, "path": "m/v2.mov" },
+                       "fingerprint": fp('2'), "duration": "10",
                        "video": { "width": 1280, "height": 720, "rate": "25" } });
     decoded_check(&good).unwrap();
     let mut typo = good.clone();
@@ -683,7 +703,14 @@ fn update_rebase_footprint() {
         .iter()
         .map(|(id, t)| (id.as_str(), t.clone()))
         .collect();
-    for param in ["path", "fingerprint", "duration", "video", "audio"] {
+    for param in [
+        "location",
+        "fingerprint",
+        "contentHash",
+        "duration",
+        "video",
+        "audio",
+    ] {
         assert!(
             touched.contains(&("a1", Touch::Param(param.into()))),
             "{param}: {touched:?}"
@@ -769,8 +796,9 @@ fn font_update(file: FontFile) -> AssetUpdate {
     AssetUpdate {
         id: "a1".into(),
         kind: AssetKind::Font,
-        path: format!("/fonts/inter-{tag}.ttf"),
-        fingerprint: format!("fp-{tag}"),
+        location: fin_core::AssetLocation::project(format!("fonts/inter-{tag}.ttf")),
+        fingerprint: fp_of(&tag),
+        content_hash: None,
         duration: None,
         video: None,
         audio: None,
@@ -809,7 +837,14 @@ fn pin_op(pin: FontPin) -> Op {
 
 /// Font asset `a1` (file `a`) with `Inter|700|normal` pinned to its face 0.
 fn pinned_font() -> Project {
-    let mut add = AssetAdd::media("$f", "/fonts/inter-a.ttf", secs(1), None, None, "fp-a");
+    let mut add = AssetAdd::media(
+        "$f",
+        fin_core::AssetLocation::project("fonts/inter-a.ttf"),
+        secs(1),
+        None,
+        None,
+        "fp2:cdd4b177f8ace0216b4d633e403dd9b5fac90b934b623fae87ab3ec49f5a99aa",
+    );
     add.kind = AssetKind::Font;
     add.duration = None;
     add.font = Some(file_a());
@@ -1018,14 +1053,14 @@ fn moved_pin_conflicts_with_repin() {
 #[test]
 fn update_same_path_new_content() {
     let p = base();
-    let path = p.assets["a1"].path.clone();
+    let path = p.assets["a1"].location.path.clone();
     let mut u = media_update("a1", &path, secs(100));
-    u.fingerprint = "fp-changed".into();
+    u.fingerprint = fp_of("changed");
     let a = golden_apply(&p, vec![u.clone().into()]);
     let asset = &a.project.assets["a1"];
     assert_eq!(
-        (asset.path.as_str(), asset.fingerprint.as_str()),
-        (path.as_str(), "fp-changed")
+        (asset.location.path.as_str(), asset.fingerprint.as_str()),
+        (path.as_str(), fp_of("changed").as_str())
     );
     u.fingerprint = p.assets["a1"].fingerprint.clone();
     let e = try_apply(&p, vec![u.into()]).unwrap_err();
@@ -1051,11 +1086,11 @@ fn update_keeps_streams() {
 
     let silent = AssetAdd::media(
         "$a",
-        "/media/a.mov",
+        fin_core::AssetLocation::project("media/a.mov"),
         secs(100),
         Some(av_video()),
         None,
-        "fp",
+        "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
     );
     let q = apply(&project(), vec![silent.into()]).project;
     let gain: Op = media_update("a1", "/media/v2.mov", secs(100)).into();
@@ -1135,7 +1170,7 @@ fn update_format_changes_refused() {
     let known = apply(&p, vec![update(turned(Rotation::R0), stereo(48_000))]).project;
     let mut again = update(turned(Rotation::R90), stereo(48_000));
     if let Op::AssetUpdate(u) = &mut again {
-        u.fingerprint = "fp-v3".into();
+        u.fingerprint = fp_of("v3");
     }
     let e = try_apply(&known, vec![again]).unwrap_err();
     let mut d = e.details;
@@ -1172,7 +1207,7 @@ fn merge_and_cherry_pick_carry_update() {
     let plan = log.merge("br", "main", "carol", "m1", false).unwrap();
     assert_eq!(plan.merged, ["u1"]);
     assert_eq!(log.state("main").assets["a1"], log.state("br").assets["a1"]);
-    assert_eq!(log.state("main").assets["a1"].path, "/media/v2.mov");
+    assert_eq!(log.state("main").assets["a1"].location.path, "media/v2.mov");
 
     log.fork("br2", "main", log.head_seq("main"));
     log.commit(
@@ -1185,12 +1220,12 @@ fn merge_and_cherry_pick_carry_update() {
     assert!(picked.is_some());
     let a = &log.state("main").assets["a1"];
     assert_eq!(
-        (a.path.as_str(), a.duration),
-        ("/media/v3.mov", Some(secs(30)))
+        (a.location.path.as_str(), a.duration),
+        ("media/v3.mov", Some(secs(30)))
     );
     // Undoing the pick restores the merged file.
     log.undo("main", "dave", "z1").unwrap();
-    assert_eq!(log.state("main").assets["a1"].path, "/media/v2.mov");
+    assert_eq!(log.state("main").assets["a1"].location.path, "media/v2.mov");
     // Reverting the merge puts the original file back.
     let original = base().assets["a1"].clone();
     log.revert("m1", "main", "carol", "v1").unwrap().unwrap();
@@ -1218,8 +1253,8 @@ fn merge_into_moved_main_refuses_too_short() {
         (&json!("tooShort"), &json!(secs(40)), &json!(["c1"]))
     );
     assert_eq!(
-        log.state("main").assets["a1"].path,
-        base().assets["a1"].path
+        log.state("main").assets["a1"].location,
+        base().assets["a1"].location
     );
     // Skipping conflicting records merges nothing of it; a trim on main that stays within the
     // new file lets it through.
@@ -1247,12 +1282,12 @@ fn record_at(version: u32, ops: Value) -> Value {
     })
 }
 
-/// One version for the new op: the previous one + 1. The step from the previous version is an
-/// identity for snapshots and records, and a record labelled with the previous version that
+/// One version for the new op: 8, the previous one + 1. The step from the previous version is
+/// an identity for snapshots and records, and a record labelled with the previous version that
 /// holds `asset.update` (which that version never wrote) is `INVALID_FORMAT`.
 #[test]
 fn schema_version_bumped_once() {
-    assert_eq!(SCHEMA_VERSION, PREVIOUS + 1);
+    assert_eq!(PREVIOUS + 1, 8, "asset.update arrived at schema 8");
     let schema = fin_core::json_schema();
     assert_eq!(schema["x-schemaVersion"], json!(SCHEMA_VERSION));
 
@@ -1270,12 +1305,16 @@ fn schema_version_bumped_once() {
     let back = serde_json::to_value(&r).unwrap();
     assert_eq!(back["resolved"], plain);
 
-    let update = json!([{ "op": "asset.update", "id": "a1", "kind": "media", "path": "/m/v2.mov",
-                          "fingerprint": "fp2", "duration": "10",
+    let update = json!([{ "op": "asset.update", "id": "a1", "kind": "media",
+                          "location": { "root": { "kind": "project" }, "path": "m/v2.mov" },
+                          "fingerprint": fp('2'), "duration": "10",
                           "video": { "width": 1280, "height": 720, "rate": "25" } }]);
+    let v8 = json!([{ "op": "asset.update", "id": "a1", "kind": "media", "path": "/m/v2.mov",
+                      "fingerprint": "fp2", "duration": "10",
+                      "video": { "width": 1280, "height": 720, "rate": "25" } }]);
     for at in ["/intent/ops", "/resolved", "/inverse"] {
         let mut v = record_at(PREVIOUS, json!([]));
-        *v.pointer_mut(at).unwrap() = update.clone();
+        *v.pointer_mut(at).unwrap() = v8.clone();
         let e = upcast_record(v).unwrap_err();
         assert_eq!(
             (e.code.as_str(), &e.details["schemaVersion"]),
@@ -1290,20 +1329,24 @@ fn schema_version_bumped_once() {
     assert_eq!(e.code, "NEWER_FORMAT");
 }
 
-/// CORE-3: a client tx written at the previous version is committed at the current one (the
-/// step is an identity for client txs).
+/// CORE-3: a client tx written at the current version commits. One written at 7 or 8 crosses
+/// the step to 9, which is not an identity for client txs (arch D40): the apply refuses it
+/// `SCHEMA_VERSION` until the client adopts the client-op upcaster.
 #[test]
-fn client_tx_at_7_accepted() {
+fn client_tx_at_7_or_8_refused() {
     let p = base();
     let mut t = tx(vec![trim("c1", Edge::End, secs(-1))]);
-    t.schema_version = PREVIOUS;
     let c = canonicalize(&p, &normalize(t.clone()).unwrap()).unwrap();
     assert_eq!(c.schema_version, SCHEMA_VERSION);
     let a = fin_core::apply_tx(&p, &c, &mut MemIds::after(&p)).unwrap();
     assert_eq!(a.project.timelines[0].tracks[0].items[0].duration, secs(3));
-    // One below that is still accepted (every step from 2 up is an identity for clients).
-    t.schema_version = PREVIOUS - 1;
-    assert_eq!(normalize(t.clone()).unwrap().schema_version, SCHEMA_VERSION);
+    for old in [PREVIOUS, PREVIOUS + 1] {
+        t.schema_version = old;
+        let e = normalize(t.clone())
+            .and_then(|t| fin_core::apply_tx(&p, &t, &mut MemIds::after(&p)))
+            .unwrap_err();
+        assert_eq!(e.code, "SCHEMA_VERSION", "{old}");
+    }
     // A version above the current one is not.
     t.schema_version = SCHEMA_VERSION + 1;
     let e = normalize(t.clone())
@@ -1324,8 +1367,9 @@ fn generated_types_have_asset_update() {
     for key in [
         "id",
         "kind",
-        "path",
+        "location",
         "fingerprint",
+        "contentHash",
         "duration",
         "video",
         "audio",
@@ -1343,7 +1387,7 @@ fn generated_types_have_asset_update() {
         .filter_map(Value::as_str)
         .collect();
     required.sort_unstable();
-    assert_eq!(required, ["fingerprint", "id", "kind", "path"]);
+    assert_eq!(required, ["fingerprint", "id", "kind", "location"]);
 
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packages/core-types");
     let ts = std::fs::read_to_string(format!("{root}/src/generated/index.ts")).unwrap();

@@ -97,7 +97,7 @@ fn counter(c: &Connection, s: &Store, kind: &str) -> Option<i64> {
 fn asset(path: &str) -> Op {
     fin_core::AssetAdd::media(
         "$a",
-        path,
+        fin_core::AssetLocation::project(path.trim_start_matches('/')),
         Rational::from_int(600),
         Some(VideoInfo {
             width: 1920,
@@ -108,7 +108,7 @@ fn asset(path: &str) -> Op {
             pixel_aspect: None,
         }),
         None,
-        "fp",
+        "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
     )
     .into()
 }

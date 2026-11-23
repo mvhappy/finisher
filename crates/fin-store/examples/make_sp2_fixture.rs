@@ -73,7 +73,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let asset = fin_core::AssetAdd::media(
         "$a",
-        "media/clip.mov",
+        fin_core::AssetLocation::project("media/clip.mov"),
         secs(600),
         Some(VideoInfo {
             width: 1920,
@@ -84,7 +84,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             pixel_aspect: None,
         }),
         None,
-        "fixture-fingerprint",
+        "fp2:7cc082593adf00fe141410aaeb24974dd4750db3b4e0f54be636f05651ec5019",
     )
     .into();
     store.commit(tx(next(), 0, vec![asset]))?; // rev 1

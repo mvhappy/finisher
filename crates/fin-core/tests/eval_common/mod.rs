@@ -35,8 +35,9 @@ pub fn assets() -> BTreeMap<String, Asset> {
     let base = |id: &str, kind| Asset {
         id: id.into(),
         kind,
-        path: format!("{id}.bin"),
+        location: fin_core::AssetLocation::project(format!("{id}.bin")),
         fingerprint: format!("fp-{id}"),
+        content_hash: None,
         bin: None,
         duration: None,
         video: None,

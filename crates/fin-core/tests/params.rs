@@ -77,7 +77,14 @@ fn template(slots: &[(&str, &str)]) -> LottieInfo {
 }
 
 fn library_asset(id: &str, kind: AssetKind) -> Op {
-    let mut a = AssetAdd::media(id, format!("/m/{id}"), secs(3), None, None, "fp");
+    let mut a = AssetAdd::media(
+        id,
+        fin_core::AssetLocation::project(format!("m/{id}")),
+        secs(3),
+        None,
+        None,
+        "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
+    );
     a.kind = kind;
     match kind {
         AssetKind::LottieTemplate => {

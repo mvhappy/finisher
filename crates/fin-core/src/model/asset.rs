@@ -4,7 +4,10 @@ use std::borrow::Cow;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
+use crate::error::CoreError;
+use crate::model::AssetLocation;
 use crate::model::fonts::FontFormat;
 use crate::time::Rational;
 
@@ -29,8 +32,17 @@ pub enum AssetKind {
 pub struct Asset {
     pub id: String,
     pub kind: AssetKind,
-    pub path: String,
+    // Schema 9 (arch D40): where the file is, a root and a path below it (`legacy`: schema 8's
+    // `path` string). No doc comment: a `$ref` with a sibling `description` is inlined.
+    pub location: AssetLocation,
+    /// What the file is: `fp2:` and 64 hex (the sampled fingerprint), `blake3:` and 64 hex
+    /// (the whole-file hash, after a sampled collision), or `fp1:` (a `legacy` asset). Cache
+    /// keys and artifact ids name it.
     pub fingerprint: String,
+    /// The whole file's BLAKE3, `blake3:` and 64 lowercase hex, once hashed (schema 9).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub content_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub bin: Option<String>,
@@ -56,6 +68,51 @@ pub struct Asset {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "LutInfo")]
     pub lut: Option<LutInfo>,
+}
+
+/// Whether `s` is `<tag>` and 64 lowercase hex.
+fn tagged_hex(s: &str, tag: &str) -> bool {
+    s.strip_prefix(tag).is_some_and(|hex| {
+        hex.len() == 64
+            && hex
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+fn file_field(field: &str, reason: &str, why: &str, fix: &str) -> CoreError {
+    CoreError::new("INVALID_OP", format!("invalid asset {field}: {why}"))
+        .with_details(json!({ "field": field, "reason": reason }))
+        .with_fix(fix)
+}
+
+/// A fingerprint a client sends (schema 9): `fp2:` or `blake3:` and 64 lowercase hex.
+/// `INVALID_OP {field: "fingerprint", reason: "fingerprintFormat"}` otherwise; `fp1:` is
+/// accepted by replay and internal applies only, which do not call this.
+pub fn check_fingerprint_from_client(fingerprint: &str) -> Result<(), CoreError> {
+    if tagged_hex(fingerprint, "fp2:") || tagged_hex(fingerprint, "blake3:") {
+        return Ok(());
+    }
+    Err(file_field(
+        "fingerprint",
+        "fingerprintFormat",
+        "not fp2: or blake3: and 64 lowercase hex",
+        "probe the file again and send the fingerprint it answers",
+    ))
+}
+
+/// A content hash: `blake3:` and 64 lowercase hex
+/// (`INVALID_OP {field: "contentHash", reason: "hashFormat"}`).
+pub fn check_content_hash(hash: &str) -> Result<(), CoreError> {
+    if tagged_hex(hash, "blake3:") {
+        return Ok(());
+    }
+    Err(file_field(
+        "contentHash",
+        "hashFormat",
+        "not blake3: and 64 lowercase hex",
+        "send the file's whole BLAKE3 as `blake3:<64 hex>`",
+    ))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

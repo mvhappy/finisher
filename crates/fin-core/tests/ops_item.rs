@@ -90,7 +90,14 @@ fn lift(item: &str) -> Op {
 }
 
 fn asset_of(kind: AssetKind, id: &str) -> AssetAdd {
-    let mut a = AssetAdd::media(id, "/m/file", secs(10), None, None, "fp");
+    let mut a = AssetAdd::media(
+        id,
+        fin_core::AssetLocation::project("m/file"),
+        secs(10),
+        None,
+        None,
+        "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
+    );
     a.kind = kind;
     a.duration = None;
     match kind {
@@ -1007,7 +1014,10 @@ fn asset_add_validates_each_kind() {
 
 #[test]
 fn v1_asset_add_reads_as_media() {
-    let v1 = json!({ "op": "asset.add", "id": "$a", "path": "/m.mov", "duration": "600",
+    // A schema-1 `asset.add` names no kind (its file in the schema-9 shape).
+    let v1 = json!({ "op": "asset.add", "id": "$a",
+                     "location": { "root": { "kind": "project" }, "path": "m.mov" },
+                     "duration": "600",
                      "video": { "width": 1920, "height": 1080, "rate": "30" },
                      "fingerprint": "fp" });
     let Op::AssetAdd(a) = serde_json::from_value::<Op>(v1).unwrap() else {

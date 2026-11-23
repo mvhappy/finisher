@@ -70,7 +70,7 @@ fn stack_records_equal_the_parsed_records() {
     .unwrap();
     let asset = fin_core::AssetAdd::media(
         "$a",
-        "/m/a.mov",
+        fin_core::AssetLocation::project("m/a.mov"),
         secs(600),
         Some(VideoInfo {
             width: 1920,
@@ -81,7 +81,7 @@ fn stack_records_equal_the_parsed_records() {
             pixel_aspect: None,
         }),
         None,
-        "fp",
+        "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
     )
     .into();
     edit(&mut s, MAIN, "s1", "setup", vec![asset]);

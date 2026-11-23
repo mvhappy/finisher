@@ -931,7 +931,7 @@ fn tx(id: &str, base_rev: u64) -> Tx {
         ops: vec![
             fin_core::AssetAdd::media(
                 "$a",
-                format!("/media/{id}.mov"),
+                fin_core::AssetLocation::project(format!("media/{id}.mov")),
                 Rational::from_int(60),
                 Some(VideoInfo {
                     width: 1920,
@@ -942,7 +942,7 @@ fn tx(id: &str, base_rev: u64) -> Tx {
                     pixel_aspect: None,
                 }),
                 None,
-                "fp",
+                "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
             )
             .into(),
         ],

@@ -20,18 +20,25 @@ fn matte_add(id: &str) -> Op {
         kind: AssetKind::Matte,
         ..AssetAdd::media(
             id,
-            "/media/matte.mp4",
+            fin_core::AssetLocation::project("media/matte.mp4"),
             secs(100),
             Some(VideoInfo::coded(1920, 1080, secs(30))),
             None,
-            "fp-matte",
+            "fp2:b5eb50603c46184f9aea1f23e02d2bf8e1701705b08a16d671e841efa1118fd4",
         )
     }
     .into()
 }
 
 fn lut_add(id: &str) -> Op {
-    let mut a = AssetAdd::media(id, "/m/look.cube", secs(1), None, None, "fp-lut");
+    let mut a = AssetAdd::media(
+        id,
+        fin_core::AssetLocation::project("m/look.cube"),
+        secs(1),
+        None,
+        None,
+        "fp2:1fd10a585211c241bf4d7a3a751b2d85ce0b9d7375da723d0a86d0e939d3f0ae",
+    );
     a.kind = AssetKind::Lut;
     a.duration = None;
     a.lut = Some(LutInfo { size: 33 });

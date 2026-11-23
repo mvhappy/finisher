@@ -52,10 +52,29 @@ pub fn tx(ops: Vec<Op>) -> Tx {
     }
 }
 
+/// A schema-9 sampled fingerprint: `fp2:` and 64 times `c`.
+pub fn fp(c: char) -> String {
+    format!("fp2:{}", c.to_string().repeat(64))
+}
+
+/// A schema-9 fingerprint named by `s`: `fp2:` and the 64-hex form of a hash of `s` (distinct
+/// strings give distinct fingerprints).
+pub fn fp_of(s: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    s.hash(&mut h);
+    format!("fp2:{:064x}", h.finish())
+}
+
+/// A whole-file hash: `blake3:` and 64 times `c`.
+pub fn blake3(c: char) -> String {
+    format!("blake3:{}", c.to_string().repeat(64))
+}
+
 fn asset(id: &str, duration: Rational, video: bool, audio: bool) -> Op {
     AssetAdd::media(
         id,
-        format!("/media/{}.mov", id.trim_start_matches('$')),
+        fin_core::AssetLocation::project(format!("media/{}.mov", id.trim_start_matches('$'))),
         duration,
         video.then(|| VideoInfo {
             width: 1920,
@@ -69,7 +88,7 @@ fn asset(id: &str, duration: Rational, video: bool, audio: bool) -> Op {
             sample_rate: 48_000,
             channels: 2,
         }),
-        "fp",
+        fp('0'),
     )
     .into()
 }

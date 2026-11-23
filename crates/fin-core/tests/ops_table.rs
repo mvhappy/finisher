@@ -118,7 +118,14 @@ pub fn busy_timeline() -> Timeline {
 
 fn every_variant() -> Vec<Op> {
     let r = Rational::from_int;
-    let mut add = AssetAdd::media("$a", "a1.mov", r(2), None, None, "c9");
+    let mut add = AssetAdd::media(
+        "$a",
+        fin_core::AssetLocation::project("a1.mov"),
+        r(2),
+        None,
+        None,
+        "fp2:95144b44f2a5ff5aa796af152bc61f599db54b2d1b7ecbc5c593ed4aeb47ba13",
+    );
     add.bin = Some("b1".into());
     let ops: Vec<Op> = vec![
         add.into(),
@@ -291,8 +298,10 @@ fn every_variant() -> Vec<Op> {
         fin_core::AssetUpdate {
             id: "a1".into(),
             kind: fin_core::AssetKind::Media,
-            path: "/media/v2.mov".into(),
-            fingerprint: "fp2".into(),
+            location: fin_core::AssetLocation::project("media/v2.mov"),
+            fingerprint: "fp2:30bab95953620a6938ca0114f3bdb71410839b0ca0bb66dcf304369dcb3cb7e6"
+                .into(),
+            content_hash: None,
             duration: Some(r(10)),
             video: Some(fin_core::VideoInfo::coded(1280, 720, r(25))),
             audio: None,
@@ -301,6 +310,12 @@ fn every_variant() -> Vec<Op> {
             font: None,
             lut: None,
             pins: std::collections::BTreeMap::new(),
+        }
+        .into(),
+        fin_core::AssetHash {
+            id: "a1".into(),
+            fingerprint: common::fp('0'),
+            content_hash: Some(common::blake3('e')),
         }
         .into(),
         TrackRestore {
@@ -471,6 +486,7 @@ fn every_variant() -> Vec<Op> {
             | Op::AssetMove(_)
             | Op::AssetReprobe(_)
             | Op::AssetUpdate(_)
+            | Op::AssetHash(_)
             | Op::TrackRestore(_)
             | Op::TimelineRestore(_)
             | Op::AssetRemove { .. }

@@ -48,11 +48,11 @@ fn tx(id: &str, base_rev: u64, ops: Vec<Op>) -> Tx {
 fn asset() -> Op {
     fin_core::AssetAdd::media(
         "$a",
-        "/media/a.mov",
+        fin_core::AssetLocation::project("media/a.mov"),
         secs(600),
         Some(VideoInfo::coded(1920, 1080, secs(30))),
         None,
-        "fp",
+        "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
     )
     .into()
 }

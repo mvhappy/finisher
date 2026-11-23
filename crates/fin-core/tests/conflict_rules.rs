@@ -607,8 +607,10 @@ fn every_op_has_a_footprint() {
             fin_core::AssetUpdate {
                 id: "a1".into(),
                 kind: fin_core::AssetKind::Media,
-                path: "/media/v2.mov".into(),
-                fingerprint: "fp2".into(),
+                location: fin_core::AssetLocation::project("media/v2.mov"),
+                fingerprint: "fp2:30bab95953620a6938ca0114f3bdb71410839b0ca0bb66dcf304369dcb3cb7e6"
+                    .into(),
+                content_hash: None,
                 duration: lib.assets["a1"].duration,
                 video: lib.assets["a1"].video.clone(),
                 audio: lib.assets["a1"].audio.clone(),
@@ -617,6 +619,16 @@ fn every_op_has_a_footprint() {
                 font: None,
                 lut: None,
                 pins: std::collections::BTreeMap::new(),
+            }
+            .into(),
+            vec![],
+        ),
+        (
+            lib.clone(),
+            fin_core::AssetHash {
+                id: "a1".into(),
+                fingerprint: lib.assets["a1"].fingerprint.clone(),
+                content_hash: Some(blake3('e')),
             }
             .into(),
             vec![],
@@ -777,11 +789,22 @@ fn every_op_has_a_footprint() {
                     && f.uses.is_empty()
             }
             Op::AssetUpdate(u) => {
-                let params = ["path", "fingerprint", "duration", "video", "audio"];
+                let params = [
+                    "location",
+                    "fingerprint",
+                    "contentHash",
+                    "duration",
+                    "video",
+                    "audio",
+                ];
                 f.touches
                     == params
                         .map(|p| (u.id.clone(), Touch::Param(p.into())))
                         .to_vec()
+                    && f.uses.is_empty()
+            }
+            Op::AssetHash(h) => {
+                f.touches == [(h.id.clone(), Touch::Param("contentHash".into()))]
                     && f.uses.is_empty()
             }
             Op::ParamSet(s) => f.touches == [(s.item.clone(), Touch::Param(s.path.clone()))],
@@ -899,7 +922,7 @@ fn every_op_has_a_footprint() {
             "{f:?}"
         );
     }
-    assert_eq!(seen.len(), 54);
+    assert_eq!(seen.len(), 55);
 }
 
 /// What a mask op touches on `item`: its `mask` group, then each mask path.
@@ -922,11 +945,11 @@ fn mask_ops(p: &Project) -> Vec<(Project, Op, Vec<&'static str>)> {
         kind: fin_core::AssetKind::Matte,
         ..fin_core::AssetAdd::media(
             "$m",
-            "/m/matte.mp4",
+            fin_core::AssetLocation::project("m/matte.mp4"),
             secs(10),
             Some(fin_core::VideoInfo::coded(1920, 1080, secs(30))),
             None,
-            "fp-m",
+            "fp2:2c7f9141283c3b8002d81d9766397cd850e4237dbe4eb44c21ffb157a8cfef92",
         )
     };
     let set: Op = fin_core::MaskSet {

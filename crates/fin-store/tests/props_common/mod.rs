@@ -379,7 +379,14 @@ pub fn font_file(c: char) -> fin_core::FontFile {
 }
 
 pub fn font_asset_op(path: &str, c: char) -> Op {
-    let mut a = fin_core::AssetAdd::media("$f", path, secs(1), None, None, "fp");
+    let mut a = fin_core::AssetAdd::media(
+        "$f",
+        fin_core::AssetLocation::project(path.trim_start_matches('/')),
+        secs(1),
+        None,
+        None,
+        "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
+    );
     a.kind = AssetKind::Font;
     a.duration = None;
     a.font = Some(font_file(c));

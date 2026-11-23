@@ -895,8 +895,12 @@ fn import_dir_reads_moved_segments_into_quarantine() {
     let r = create_all(&mut f, "rec");
     assert_eq!(r.created.len(), 1);
     let (_, p) = f.snapshot(&r.created[0].id).unwrap();
-    let paths: Vec<&str> = p.assets.values().map(|a| a.path.as_str()).collect();
-    assert_eq!(paths, ["/m/x.mov"], "the branch holds C's side");
+    let paths: Vec<&str> = p
+        .assets
+        .values()
+        .map(|a| a.location.path.as_str())
+        .collect();
+    assert_eq!(paths, ["m/x.mov"], "the branch holds C's side");
     // Neither D's a1 nor C's own is reused: the copy binds fresh ids.
     assert!(
         !p.assets.contains_key(&d_a1) && !p.assets.contains_key(&c_a1),

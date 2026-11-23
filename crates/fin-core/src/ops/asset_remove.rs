@@ -75,8 +75,9 @@ pub(crate) fn apply(
         AssetAdd {
             id: a.id,
             kind: a.kind,
-            path: a.path,
+            location: a.location,
             fingerprint: a.fingerprint,
+            content_hash: a.content_hash,
             duration: a.duration,
             video: a.video,
             audio: a.audio,

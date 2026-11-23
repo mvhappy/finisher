@@ -425,7 +425,7 @@ mod tests {
         let ops = vec![
             crate::ops::AssetAdd::media(
                 "$a",
-                "/m.mov",
+                crate::model::AssetLocation::project("m.mov"),
                 s(60),
                 Some(VideoInfo {
                     width: 2,
@@ -436,7 +436,7 @@ mod tests {
                     pixel_aspect: None,
                 }),
                 None,
-                "f",
+                "fp2:252f10c83610ebca1a059c0bae8255eba2f95be4d1d7bcfa89d7248a82d9f111",
             )
             .into(),
             Op::ClipInsert {

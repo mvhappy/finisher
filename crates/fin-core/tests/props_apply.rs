@@ -28,7 +28,7 @@ fn frames(n: i64) -> Rational {
 fn asset_op(id: &str, secs_long: i64, video: bool) -> Op {
     AssetAdd::media(
         id,
-        format!("/media/{}.mov", id.trim_start_matches('$')),
+        fin_core::AssetLocation::project(format!("media/{}.mov", id.trim_start_matches('$'))),
         secs(secs_long),
         video.then(|| VideoInfo {
             width: 1920,
@@ -42,7 +42,7 @@ fn asset_op(id: &str, secs_long: i64, video: bool) -> Op {
             sample_rate: 48_000,
             channels: 2,
         }),
-        "fp",
+        "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
     )
     .into()
 }
@@ -393,7 +393,7 @@ fn any_op() -> impl Strategy<Value = Op> {
         (any_id(), any_time(), any::<bool>(), any::<bool>()).prop_map(|(id, duration, v, a)| {
             AssetAdd::media(
                 id,
-                "/media/x.mov",
+                fin_core::AssetLocation::project("media/x.mov"),
                 duration,
                 v.then(|| VideoInfo {
                     width: 1280,
@@ -407,7 +407,7 @@ fn any_op() -> impl Strategy<Value = Op> {
                     sample_rate: 44_100,
                     channels: 1,
                 }),
-                "fp",
+                "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
             )
             .into()
         }),

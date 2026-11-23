@@ -49,8 +49,9 @@ fn update(id: &str, kind: AssetKind, path: &str, fp: &str) -> AssetUpdate {
     AssetUpdate {
         id: id.into(),
         kind,
-        path: path.into(),
-        fingerprint: fp.into(),
+        location: fin_core::AssetLocation::project(path.trim_start_matches('/')),
+        fingerprint: fp_of(fp),
+        content_hash: None,
         duration: None,
         video: None,
         audio: None,
@@ -103,7 +104,14 @@ fn pin_op(pin: FontPin) -> Op {
 
 /// Font asset `a1` holding `file`, with no pin.
 fn font_asset(file: FontFile) -> Project {
-    let mut add = AssetAdd::media("$f", "/fonts/inter-a.ttf", secs(1), None, None, "fp-a");
+    let mut add = AssetAdd::media(
+        "$f",
+        fin_core::AssetLocation::project("fonts/inter-a.ttf"),
+        secs(1),
+        None,
+        None,
+        "fp2:cdd4b177f8ace0216b4d633e403dd9b5fac90b934b623fae87ab3ec49f5a99aa",
+    );
     add.kind = AssetKind::Font;
     add.duration = None;
     add.font = Some(file);
@@ -118,7 +126,14 @@ fn pinned_font() -> Project {
 /// Media asset `a1` with a video stream and no audio.
 fn silent() -> Project {
     let video = VideoInfo::coded(1920, 1080, secs(30));
-    let add = AssetAdd::media("$a", "/media/a.mov", secs(100), Some(video), None, "fp");
+    let add = AssetAdd::media(
+        "$a",
+        fin_core::AssetLocation::project("media/a.mov"),
+        secs(100),
+        Some(video),
+        None,
+        "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
+    );
     apply(&project(), vec![add.into()]).project
 }
 
@@ -271,7 +286,14 @@ fn unpin_over_a_pin_moving_update_conflicts() {
 fn update_over_a_key_repinned_to_another_asset() {
     let p = pinned_font();
     let other = font_file('c', vec![face(0, 700)]);
-    let mut add = AssetAdd::media("$g", "/fonts/other.ttf", secs(1), None, None, "fp-c");
+    let mut add = AssetAdd::media(
+        "$g",
+        fin_core::AssetLocation::project("fonts/other.ttf"),
+        secs(1),
+        None,
+        None,
+        "fp2:0d6d5bfc11e00185a953d7dffc9309e66fcdb82b05685f91922e20737196b2d9",
+    );
     add.kind = AssetKind::Font;
     add.duration = None;
     add.font = Some(other.clone());

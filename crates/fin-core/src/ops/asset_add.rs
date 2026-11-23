@@ -6,12 +6,20 @@
 //! a video stream and nothing else; a font names its whole-file SHA-256
 //! (64 lowercase hex), a size and at least one face; a LUT has an edge of at least 2; an
 //! image or SVG is 1 to [`MAX_IMAGE_DIMENSION`] px a side; a `bin` exists. Policy: a `media` asset has a video or an audio stream.
+//!
+//! The file (schema 9, arch D40, [`check_file`]): the `location`'s structure
+//! ([`AssetLocation::check`], `INVALID_OP {field, reason}`), from a client without the
+//! `legacy` root and with an `fp2:` or `blake3:` fingerprint; a `contentHash` is `blake3:`
+//! and 64 lowercase hex.
 
 use serde_json::json;
 
 use crate::error::CoreError;
 use crate::ids::{IdAlloc, IdKind};
-use crate::model::{Asset, AssetKind, MAX_IMAGE_DIMENSION, Project};
+use crate::model::{
+    Asset, AssetKind, AssetLocation, MAX_IMAGE_DIMENSION, Project, check_content_hash,
+    check_fingerprint_from_client,
+};
 use crate::ops::util::{OpDiff, invalid_range, not_found, wrong_op};
 use crate::ops::{AssetAdd, Bindings, Op};
 use crate::rebase::Footprint;
@@ -75,6 +83,12 @@ pub(crate) fn kind_fields(kind: AssetKind) -> (&'static [&'static str], &'static
 /// Checks the op against `project`; on success the op can be applied.
 pub(crate) fn validate(project: &Project, op: &Op, bindings: &Bindings) -> Result<(), CoreError> {
     let a = payload(op)?;
+    check_file(
+        &a.location,
+        &a.fingerprint,
+        a.content_hash.as_deref(),
+        bindings,
+    )?;
     check_probe(a)?;
     if let Some(bin) = &a.bin {
         let bin = bindings.resolve(bin)?;
@@ -86,6 +100,24 @@ pub(crate) fn validate(project: &Project, op: &Op, bindings: &Bindings) -> Resul
         check_streams(a)?;
     }
     bindings.check_new(project, &a.id, IdKind::Asset)
+}
+
+/// The file an `asset.add` or `asset.update` names (the module docs): structural, with the
+/// client's rules (no `legacy` root, an `fp2:` or `blake3:` fingerprint) when it is not an
+/// internal or replay apply, which accept a schema-8 file (`legacy`, `fp1:`).
+pub(crate) fn check_file(
+    location: &AssetLocation,
+    fingerprint: &str,
+    content_hash: Option<&str>,
+    bindings: &Bindings,
+) -> Result<(), CoreError> {
+    if bindings.internal() {
+        location.check()?;
+    } else {
+        location.check_from_client()?;
+        check_fingerprint_from_client(fingerprint)?;
+    }
+    content_hash.map_or(Ok(()), check_content_hash)
 }
 
 /// The value shapes of what probing found (the module docs), shared with `asset.update`: the
@@ -179,8 +211,9 @@ pub(crate) fn apply(
     let asset = Asset {
         id: id.clone(),
         kind: a.kind,
-        path: a.path.clone(),
+        location: a.location.clone(),
         fingerprint: a.fingerprint.clone(),
+        content_hash: a.content_hash.clone(),
         bin,
         duration: a.duration,
         video: a.video.clone(),

@@ -71,7 +71,7 @@ fn item_ids(r: &RangeRefs) -> BTreeSet<String> {
 fn media(p: &mut Project, id: &str) {
     let mut a: Asset = p.assets["a1"].clone();
     a.id = id.into();
-    a.path = format!("{id}.bin");
+    a.location = fin_core::AssetLocation::project(format!("{id}.bin"));
     a.fingerprint = format!("fp-{id}");
     p.assets.insert(id.into(), a);
 }

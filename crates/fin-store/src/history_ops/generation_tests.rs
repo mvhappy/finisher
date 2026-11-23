@@ -20,7 +20,7 @@ fn secs(n: i64) -> Rational {
 fn asset(id: &str) -> Op {
     fin_core::AssetAdd::media(
         format!("${id}"),
-        format!("/m/{id}.mov"),
+        fin_core::AssetLocation::project(format!("m/{id}.mov")),
         secs(600),
         Some(VideoInfo {
             width: 1920,
@@ -31,7 +31,11 @@ fn asset(id: &str) -> Op {
             pixel_aspect: None,
         }),
         None,
-        id,
+        // A schema-9 fingerprint distinct per id: `fp2:` and 64 hex.
+        format!(
+            "fp2:{:0>64}",
+            id.bytes().map(|b| format!("{b:02x}")).collect::<String>()
+        ),
     )
     .into()
 }

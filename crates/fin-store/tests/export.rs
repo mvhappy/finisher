@@ -47,7 +47,7 @@ fn create(e: &Env) -> Store {
 fn asset_op(path: &str) -> Op {
     fin_core::AssetAdd::media(
         "$a",
-        path,
+        fin_core::AssetLocation::project(path.trim_start_matches('/')),
         Rational::from_int(60),
         Some(VideoInfo {
             width: 1920,
@@ -58,7 +58,7 @@ fn asset_op(path: &str) -> Op {
             pixel_aspect: None,
         }),
         None,
-        "fp",
+        "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
     )
     .into()
 }
@@ -317,9 +317,21 @@ fn export_never_splits_a_tx() {
 
 /// One asset op whose path makes the record about `kib` KiB.
 fn sized_op(i: usize, kib: usize) -> Op {
-    let mut op = asset_op(&format!("/media/{i}/{}", "x".repeat(kib * 1024)));
+    // A template naming one font family `kib` KiB long: since schema 9 a location's path is at
+    // most 4 KiB, so the bulk rides another free string.
+    let mut op = asset_op(&format!("/media/{i}.lottie"));
     if let Op::AssetAdd(a) = &mut op {
         a.id = format!("$a{i}");
+        a.kind = fin_core::AssetKind::LottieTemplate;
+        a.video = None;
+        a.lottie = Some(fin_core::LottieInfo {
+            width: 1080,
+            height: 1920,
+            rate: Rational::from_int(30),
+            duration: Rational::from_int(60),
+            slots: vec![],
+            fonts: vec!["x".repeat(kib * 1024)],
+        });
     }
     op
 }
@@ -333,7 +345,8 @@ fn export_caps_segments_at_4_mib_and_keeps_a_large_tx_whole() {
     for i in 0..12 {
         commit_ops(&mut s, &format!("m{i}"), vec![sized_op(i, 256)]);
     }
-    // A large tx (about 3.7 MiB: the path is in both intent and resolved) goes alone, whole.
+    // A large tx (about 3.7 MiB: the font name is in both intent and resolved) goes alone,
+    // whole.
     commit_ops(&mut s, "huge", vec![sized_op(100, 1900)]);
     commit(&mut s, "after");
     s.close().unwrap();

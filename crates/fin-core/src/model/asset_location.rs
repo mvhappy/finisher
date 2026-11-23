@@ -45,6 +45,38 @@ pub enum AssetRoot {
 }
 
 impl AssetLocation {
+    /// `path` below the project's own folder.
+    pub fn project(path: impl Into<String>) -> AssetLocation {
+        AssetLocation {
+            root: AssetRoot::Project,
+            path: path.into(),
+        }
+    }
+
+    /// `path` below the library `id`.
+    pub fn library(id: impl Into<String>, path: impl Into<String>) -> AssetLocation {
+        AssetLocation {
+            root: AssetRoot::Library { id: id.into() },
+            path: path.into(),
+        }
+    }
+
+    /// `path` below the linked folder `id`.
+    pub fn folder(id: impl Into<String>, path: impl Into<String>) -> AssetLocation {
+        AssetLocation {
+            root: AssetRoot::Folder { id: id.into() },
+            path: path.into(),
+        }
+    }
+
+    /// Schema 8's `path` string, verbatim.
+    pub fn legacy(path: impl Into<String>) -> AssetLocation {
+        AssetLocation {
+            root: AssetRoot::Legacy,
+            path: path.into(),
+        }
+    }
+
     /// The structural check of a location an op carries: a library or folder id of ULID shape
     /// and, for every root but `legacy`, the relative path grammar ([`check_location_path`]).
     /// A `legacy` path is taken as schema 8 stored it. `INVALID_OP {field, reason}`.
