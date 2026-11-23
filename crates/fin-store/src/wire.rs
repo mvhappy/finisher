@@ -22,6 +22,10 @@ use crate::{ProjectStatus, ServedTx, StoreEvent};
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Tx carries optional schema 9 members (seenRev, stack, subject); these values are built once and moved, so boxing buys nothing"
+)]
 pub enum EngineEvent {
     /// A record imported from the folder, as the follow stream serves it ([`ServedTx`]: a
     /// newer record's stored JSON, arch D39).

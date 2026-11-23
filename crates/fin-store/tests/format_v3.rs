@@ -54,6 +54,9 @@ fn on(s: &mut Store, id: &str, branch: &str) {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops: vec![insert(0, &a1)],
     })
     .unwrap();
@@ -195,6 +198,9 @@ fn record(tx_id: &str, seq: u64, link: Link) -> Record {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops: vec![],
     };
     let mut r = Record::new_edit(

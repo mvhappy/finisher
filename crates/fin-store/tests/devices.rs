@@ -208,6 +208,9 @@ fn collide(above: bool) {
         schema_version: fin_core::SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops: vec![asset("/m/b.mov")],
     };
     let planned = a.plan_commit_at_generation(plan("x2"), None).unwrap();
@@ -399,6 +402,9 @@ fn a_stale_commit_naming_a_bare_id_gets_the_hint() {
             schema_version: fin_core::SCHEMA_VERSION,
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
             ops: vec![insert(0, "a1")],
         })
         .unwrap_err(),
@@ -452,6 +458,9 @@ fn a_planned_commit_names_the_ids_the_commit_mints() {
         schema_version: fin_core::SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops: vec![asset("/m/a.mov")],
     };
     let planned = a.plan_commit_at_generation(tx("p1"), None).unwrap();

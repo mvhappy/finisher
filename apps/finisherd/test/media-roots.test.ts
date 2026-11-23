@@ -13,7 +13,8 @@ import { CONTROL_CHAINS } from "../src/control/migrations.ts";
 import { isUlid } from "../src/control/ulid.ts";
 import { Registry } from "../src/library/registry.ts";
 import { LinkedFolders, mediaFolderMap } from "../src/media/linked-folders.ts";
-import { chooseRoot, liveSources, locationPathProblem, type RootSources, rootsOf } from "../src/media/roots.ts";
+import { assetFile, assetPath, chooseRoot, liveSources, locationOf, locationPath, locationPathProblem, projectRoots, type RootDirs, type Roots, type RootSources, rootsOf } from "../src/media/roots.ts";
+import { holdLibraries, libraryIdsOf, type OpenProject, pushRoots, rootsFor } from "../src/open-project.ts";
 
 const WIN = process.platform === "win32";
 let base: string;
@@ -245,5 +246,86 @@ describe("linked folders (Task 7.3: media.folder.map)", () => {
   test("a_new_id_is_a_lowercase_ulid", () => {
     const c = chooseRoot(file("away", "a.mov"), sources());
     expect(c.kind === "folder" && isUlid(c.id) && c.id === c.id.toLowerCase()).toBe(true);
+  });
+});
+
+// Arch-schema9 Task 9: where a location leads in TypeScript (the chain's reach, a reprobe, a
+// feed's codec), the libraries an open project holds by the ids its locations name (point 5),
+// and every change of the roots told to the open engines (`Engine.setRoots`).
+describe("consumers of a location (Task 9)", () => {
+  const roots: Roots = { project: "/p", libraries: { [LIB]: "/nas/lib" }, folders: { "01jf0000000000000000000001": "/home/shoot" } };
+
+  test("location_path_under_each_root", () => {
+    expect(locationPath(roots, { root: { kind: "project" }, path: "media/a.mov" })).toBe(join("/p", "media/a.mov"));
+    expect(locationPath(roots, { root: { kind: "library", id: LIB }, path: "day 1/b.mov" })).toBe(join("/nas/lib", "day 1/b.mov"));
+    expect(locationPath(roots, { root: { kind: "folder", id: "01jf0000000000000000000001" }, path: "c.mov" })).toBe(join("/home/shoot", "c.mov"));
+    // Schema 8's string from the project folder, absolute or relative.
+    expect(locationPath(roots, { root: { kind: "legacy" }, path: "/abs/d.mov" })).toBe("/abs/d.mov");
+    expect(locationPath(roots, { root: { kind: "legacy" }, path: "../e.mov" })).toBe(join("/p", "../e.mov"));
+    // An unmapped root, a path the grammar refuses, an inherited key and no location lead nowhere.
+    expect(locationPath(roots, { root: { kind: "library", id: "01jd00000000000000000000zz" }, path: "x.mov" })).toBeUndefined();
+    expect(locationPath(roots, { root: { kind: "folder", id: "constructor" }, path: "x.mov" })).toBeUndefined();
+    expect(locationPath(roots, { root: { kind: "project" }, path: "../x.mov" })).toBeUndefined();
+    expect(locationPath(roots, { path: "x.mov" })).toBeUndefined();
+    expect(assetPath({ kind: "media", path: "/old/x.mov" }, roots)).toBeUndefined();
+    expect(locationOf({ kind: "folder", id: "01jf0000000000000000000001", path: "c.mov" })).toEqual({ root: { kind: "folder", id: "01jf0000000000000000000001" }, path: "c.mov" });
+    expect(locationOf({ kind: "project", path: "a.mov" })).toEqual({ root: { kind: "project" }, path: "a.mov" });
+  });
+
+  test("an_unmapped_asset_is_offline", async () => {
+    const source = { dirOf: () => "/p", rootsOf: () => roots };
+    const a = { location: { root: { kind: "library", id: "01jd00000000000000000000zz" }, path: "x.mov" } };
+    expect(await Effect.runPromise(Effect.flip(assetFile(source, "P", "a1", a)))).toMatchObject({ code: "ORIGINALS_MISSING", details: { asset: "a1", reason: "unmapped", root: { kind: "library" } } });
+    expect(await Effect.runPromise(assetFile({ dirOf: () => "/q" }, "P", "a1", { location: { root: { kind: "project" }, path: "y.mov" } }))).toBe(join("/q", "y.mov"));
+  });
+
+  test("hold_libraries_holds_the_named_library", async () => {
+    const other = "01jd00000000000000000000bb";
+    const assets = {
+      a: { location: { root: { kind: "library", id: LIB }, path: "x.mov" } },
+      b: { location: { root: { kind: "library", id: LIB }, path: "y.mov" } },
+      c: { location: { root: { kind: "library", id: other }, path: "z.mov" } },
+      // A legacy path inside a library's folder is not matched against its root any more.
+      d: { location: { root: { kind: "legacy" }, path: "/nas/lib/old.mov" } },
+      e: { location: { root: { kind: "project" }, path: "p.mov" } },
+    };
+    expect(libraryIdsOf(assets)).toEqual([LIB, other]);
+    const held: string[][] = [];
+    let released = 0;
+    const engine = { projectId: "P", snapshot: async () => JSON.stringify({ project: { assets } }) } as unknown as OpenProject["engine"];
+    const p = { engine } as OpenProject;
+    holdLibraries(p, (ids) => (held.push([...ids]), { release: () => void (released += 1) }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(held).toEqual([[LIB, other]]);
+    p.release?.();
+    expect(released).toBe(1);
+  });
+
+  test("set_roots_follows_every_change", async () => {
+    const told: string[] = [];
+    const p = { dir: "/p", engine: { setRoots: async (json: string) => (told.push(json), "null") } } as unknown as OpenProject;
+    let dirs: RootDirs = { libraries: {}, folders: {} };
+    pushRoots(p, () => dirs);
+    dirs = { libraries: { [LIB]: "/nas/lib" }, folders: {} };
+    pushRoots(p, () => dirs);
+    expect(told.map((j) => JSON.parse(j))).toEqual([projectRoots("/p"), { project: "/p", libraries: { [LIB]: "/nas/lib" }, folders: {} }]);
+    expect(rootsFor("/p", undefined)).toEqual(projectRoots("/p"));
+    // A library added or removed, a linked folder registered or mapped: each listener is told.
+    let changes = 0;
+    const changing = new LinkedFolders(store.db, () => now, () => void (changes += 1));
+    changing.register({ id: "01jf0000000000000000000002", root: join(base, "a") }, by);
+    changing.register({ id: "01jf0000000000000000000002", root: join(base, "a") }, by);
+    expect(changes).toBe(1);
+    mkdirSync(join(base, "b"));
+    await Effect.runPromise(changing.map({ id: "01jf0000000000000000000002", root: join(base, "b") }, by));
+    expect(changes).toBe(2);
+    const lib = join(base, "lib");
+    mkdirSync(lib);
+    const registry = new Registry(store, { serverData: join(base, "data") });
+    let libs = 0;
+    registry.onRootsChanged(() => void (libs += 1));
+    const row = await Effect.runPromise(registry.add({ root: lib }, by));
+    await Effect.runPromise(registry.remove(row.id, by));
+    expect(libs).toBe(2);
   });
 });

@@ -10,7 +10,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, JobView, Principal } from "@finisher/contracts";
-import type { PreviewFramesParams } from "@finisher/core-types";
+import { type PreviewFramesParams, SCHEMA_VERSION } from "@finisher/core-types";
 import { Engine, type MediaCache, mediaPreviewFramesPlan } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
@@ -23,7 +23,7 @@ import { mediaCapabilities, pinFirst } from "../src/media/caps.ts";
 import { evalFrameVia, makePreviewFramesService, PREVIEW_MAX_TIMES, type PreviewFramesAnswer } from "../src/media/preview-frames.ts";
 import type { ProjectRegistryShape } from "../src/projects.ts";
 import { closeTestEngines, testEngine } from "./support/jobs.ts";
-import { lookProject, makeAv1Fixture } from "./support/media.ts";
+import { fakeFp2, lookProject, makeAv1Fixture, projectLocation } from "./support/media.ts";
 import { closeCaches, openCache } from "./support/media-caches.ts";
 
 const GPU_REQUIRED = process.env.FIN_REQUIRE_GPU === "1";
@@ -38,7 +38,7 @@ const planJson = (t: string) => JSON.stringify({ timeline: "tl1", t, resolution:
 const SNAPSHOT = {
   rev: 3,
   project: {
-    assets: { a1: { id: "a1", fingerprint: "fp-a1" } },
+    assets: { a1: { id: "a1", fingerprint: fakeFp2("a1") } },
     timelines: [{ id: "tl1", tracks: [{ items: [{ start: "0", duration: "2" }] }] }],
   },
 };
@@ -75,7 +75,7 @@ function fakes(fake: FakeJob = {}) {
         jobs += 1;
         fake.onSubmit?.();
         // The job's frames (the plan is a pure function of these inputs), each with its cost.
-        const planned = p.at.map((at) => mediaPreviewFramesPlan({ at, planJson: planJson(String(at)), assets: { a1: "fp-a1" }, maxSide: p.maxSide, ...(p.layers == null ? {} : { layers: [...p.layers] }) }));
+        const planned = p.at.map((at) => mediaPreviewFramesPlan({ at, planJson: planJson(String(at)), assets: { a1: fakeFp2("a1") }, maxSide: p.maxSide, ...(p.layers == null ? {} : { layers: [...p.layers] }) }));
         job = { id: `j${jobs}`, state: "succeeded", result: { frames: planned.map((f) => ({ key: f.key, ...COST })) }, ...fake.ends?.(jobs) } as unknown as JobView;
         if (fake.makesNothing === true || job.state !== "succeeded") return { ...job, state: "queued" } as JobView;
         for (const f of planned) made.set(f.key, f.file);
@@ -277,12 +277,12 @@ async function setup() {
   const cache = await openCache(serverData);
   const unknown = () => Effect.fail(toFinError(new Error("unknown project")));
   const projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf" | "onBranch"> = {
-    onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string) => Promise<string>) =>
-      projectId !== pid ? unknown() : Effect.tryPromise({ try: async () => JSON.parse(await f(p.engine, branch)) as A, catch: toFinError }),
+    onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string, roots: string) => Promise<string>) =>
+      projectId !== pid ? unknown() : Effect.tryPromise({ try: async () => JSON.parse(await f(p.engine, branch, JSON.stringify(p.roots))) as A, catch: toFinError }),
     prepareMediaJob: (projectId, branch, timeline, at, inputDir, fontCache, paramsJson) =>
       projectId !== pid
         ? unknown()
-        : Effect.tryPromise({ try: async () => JSON.parse(await p.engine.prepareMediaJob(branch, timeline, [...at], inputDir, { fontCache: fontCache ?? null, ...(paramsJson === undefined ? {} : { paramsJson }) })), catch: toFinError }),
+        : Effect.tryPromise({ try: async () => JSON.parse(await p.engine.prepareMediaJob(JSON.stringify(p.roots), branch, timeline, [...at], inputDir, { fontCache: fontCache ?? null, ...(paramsJson === undefined ? {} : { paramsJson }) })), catch: toFinError }),
     dirOf: (projectId) => (projectId === pid ? p.dir : undefined),
   };
   let caps: ReturnType<typeof mediaCapabilities> | undefined;
@@ -313,7 +313,7 @@ function answerOf(r: Awaited<ReturnType<Awaited<ReturnType<typeof setup>>["ask"]
   return r.success;
 }
 
-const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
+const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
 
 describe("the job and the cache", () => {
   test("preview_frames_cached_by_plan_hash", async () => {
@@ -334,7 +334,7 @@ describe("the job and the cache", () => {
     }
     // A commit that changes no plan at these times (an asset nothing uses): a new rev, the same
     // plans, so the same entries, answered from the cache without a job.
-    await s.p.engine.commit(tx("t2", 1, [{ op: "asset.add", id: "$a9", path: "media/other.mp4", duration: "1", video: { width: 160, height: 90, rate: "30" }, fingerprint: "fp-a9" }]));
+    await s.p.engine.commit(tx("t2", 1, [{ op: "asset.add", id: "$a9", location: projectLocation("media/other.mp4"), duration: "1", video: { width: 160, height: 90, rate: "30" }, fingerprint: fakeFp2("a9") }]));
     const again = answerOf(await s.ask());
     expect(again!.rev).toBeGreaterThan(first.rev);
     expect(again!.frames.map((f) => [f.key, f.cached])).toEqual(first.frames.map((f) => [f.key, true]));

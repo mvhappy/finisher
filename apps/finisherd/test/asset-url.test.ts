@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, Principal } from "@finisher/contracts";
 import { requiredScopes, ruleOf } from "@finisher/contracts";
+import { SCHEMA_VERSION } from "@finisher/core-types";
 import { Engine, probe } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -48,7 +49,7 @@ afterEach(async () => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
+const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
 
 /** `n` bytes whose value at `i` is `(i * 13 + seed) % 251`. */
 const bytes = (n: number, seed = 1): Buffer => {
@@ -117,10 +118,12 @@ interface RigOptions {
   readonly logs?: string[];
   /** The log itself (default: into `logs`). */
   readonly log?: (m: string) => void;
+  /** The project folder's name under the test's folder (default `proj`). */
+  readonly dirName?: string;
 }
 
 async function rig(options: RigOptions = {}): Promise<Rig> {
-  const dir = join(tmp, "proj");
+  const dir = join(tmp, options.dirName ?? "proj");
   const engine = await Engine.create(serverData, dir, "Assets", "30");
   engines.push(engine);
   const files = options.files ?? FILES;
@@ -131,7 +134,7 @@ async function rig(options: RigOptions = {}): Promise<Rig> {
     if (f.link === undefined || !existsSync(at)) writeFileSync(at, f.data);
     if (f.sparse !== undefined) truncateSync(at, f.sparse);
     if (f.link !== undefined && !existsSync(join(dir, f.path))) symlinkSync(at, join(dir, f.path));
-    return { op: "asset.add", id: `$${k}`, path: f.path, fingerprint: fastFingerprint(join(dir, f.path)), ...f.add };
+    return { op: "asset.add", id: `$${k}`, location: { root: { kind: "project" }, path: f.path }, fingerprint: fastFingerprint(join(dir, f.path)), ...f.add };
   });
   const committed = JSON.parse(await engine.commit(tx("t1", 0, ops))) as { bindings?: Record<string, string> };
   const ids = Object.fromEntries(Object.keys(files).map((k) => [k, committed.bindings?.[`$${k}`] ?? k]));
@@ -338,13 +341,9 @@ describe("asset URLs", () => {
     // New bytes of the same size.
     writeFileSync(join(r.dir, FILES.img!.path), bytes(5000, 99));
     answers.push(await answer("img"));
-    // The same bytes with another mtime are another fingerprint too (as for every original).
-    const svg = join(r.dir, FILES.svg!.path);
-    utimesSync(svg, new Date(1_000_000), new Date(1_000_000));
-    answers.push(await answer("svg"));
-    // Swapped for a link to a file with the old bytes: followed, and that file's mtime is not the model's.
+    // Swapped for a link to a file with other bytes of the same size: followed, and checked by content.
     const lut = join(r.dir, FILES.lut!.path);
-    writeFileSync(join(tmp, "elsewhere.cube"), CUBE);
+    writeFileSync(join(tmp, "elsewhere.cube"), Buffer.from(CUBE.toString().replace("1 1 1\n", "1 1 0\n")));
     rmSync(lut);
     symlinkSync(join(tmp, "elsewhere.cube"), lut);
     answers.push(await answer("lut"));
@@ -369,6 +368,8 @@ describe("asset URLs", () => {
       chmodSync(join(r.dir, FILES.img!.path), 0o600);
     }
     expect(new Set(answers).size).toBe(1);
+    // Other bytes again (the restored ones are the file added: fp2 reads no mtime).
+    writeFileSync(join(r.dir, FILES.img!.path), bytes(5000, 99));
     // Relinked or added again: `fin asset reprobe` is for media assets only.
     const one = await r.fail(LOCAL, r.ids.img!);
     expect(one.fix).not.toMatch(/reprobe/);
@@ -567,14 +568,25 @@ describe("asset URLs", () => {
     expect(logs.join("\n")).toMatch(/stage/);
   });
 
-  test("asset_url_log_escapes_the_path: a newline in the model's path cannot forge a log line", async () => {
+  test("asset_url_log_escapes_the_path: a newline in the file's path cannot forge a log line", async () => {
+    // Arch D40: a location's path holds no control character; the root's folder may.
     const logs: string[] = [];
-    const r = await rig({ logs, files: { img: { ...FILES.img!, path: "graphics/evil\nFORGED line.png" } } });
-    rmSync(join(r.dir, "graphics/evil\nFORGED line.png"));
+    const r = await rig({ logs, dirName: "evil\nFORGED line", files: { img: FILES.img! } });
+    rmSync(join(r.dir, FILES.img!.path));
     expect((await r.fail(LOCAL, r.ids.img!)).code).toBe("ASSET_CHANGED");
     expect(logs.length).toBeGreaterThan(0);
     for (const m of logs) expect(m).not.toContain("\n");
-    expect(logs.join(" ")).toContain(JSON.stringify(join(r.dir, "graphics/evil\nFORGED line.png")));
+    expect(logs.join(" ")).toContain(JSON.stringify(join(r.dir, FILES.img!.path)));
+  });
+
+  test("asset_url_mtime_alone_is_the_same_file: fp2 reads no mtime (arch D40)", async () => {
+    const opened: string[] = [];
+    const r = await rig({ files: { svg: FILES.svg! }, openOriginal: (p, f) => (opened.push(p), open(p, f)) });
+    await r.url(LOCAL, r.ids.svg!);
+    utimesSync(join(r.dir, FILES.svg!.path), new Date(1_000_000), new Date(1_000_000));
+    expect((await r.get((await r.url(LOCAL, r.ids.svg!)).url)).body.equals(SVG)).toBe(true);
+    // Plan Task 13 point 4: the moved stat is noticed, so the live copy is not reused; the file is read and checked by content again.
+    expect(opened).toHaveLength(2);
   });
 
   test("asset_url_hung_stat: a stat that hangs is a hung copy too; a retry makes no call", async () => {

@@ -70,6 +70,10 @@ pub const INCOMPLETE_POLLS: u32 = 5;
 
 /// What [`Store::tick`] reports.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Tx carries optional schema 9 members (seenRev, stack, subject); these values are built once and moved, so boxing buys nothing"
+)]
 pub enum StoreEvent {
     /// A record imported from the folder (its branch is in the tx), as the follow stream serves
     /// it ([`crate::ServedTx`]: a newer record's stored JSON, arch D39).

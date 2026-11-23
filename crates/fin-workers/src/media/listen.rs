@@ -116,17 +116,17 @@ fn tracks_of(project: &Project, timeline: &str, plan: &AudioPlan) -> Vec<String>
     out
 }
 
-/// Test builds only, after each block: an asset whose fingerprint starts `test-slow-` makes the
-/// worker wait 300 ms, `test-crash-` aborts it (a listen that runs long enough to cancel, and one
-/// that fails: the pins' release on every end).
+/// Test builds only, after each block: an asset whose fingerprint names `Slow` (`fp_faults`)
+/// makes the worker wait 300 ms, `Crash` aborts it (a listen that runs long enough to cancel,
+/// and one that fails: the pins' release on every end).
 #[cfg(feature = "test-hooks")]
 fn test_block(manifest: &RenderManifest) {
+    use super::fp_faults::{FpFault, fault_of};
     for a in &manifest.assets {
-        if a.fingerprint.starts_with("test-slow-") {
-            std::thread::sleep(std::time::Duration::from_millis(300));
-        }
-        if a.fingerprint.starts_with("test-crash-") {
-            std::process::abort();
+        match fault_of(&a.fingerprint) {
+            Some(FpFault::Slow) => std::thread::sleep(std::time::Duration::from_millis(300)),
+            Some(FpFault::Crash) => std::process::abort(),
+            _ => {}
         }
     }
 }

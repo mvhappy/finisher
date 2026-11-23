@@ -7,9 +7,9 @@
 // `FIN_REQUIRE_GPU=1`): a retry after a crash, cancel, a server stop, pause, dedupe.
 import { chmodSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
-import type { ExportReport, FormatTemplate, RenderParams, RenderResult } from "@finisher/core-types";
+import { type ExportReport, type FormatTemplate, type RenderParams, type RenderResult, SCHEMA_VERSION } from "@finisher/core-types";
 import { CommitCancel, commitJobOutput, Engine, exportCommitBound, exportFileMatches, probe, renderFactsDigest, templateFind, testHooks, validateJobParams } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
@@ -25,7 +25,8 @@ import { exportPreflightOf } from "../src/media/preflight.ts";
 import { RenderHooks } from "../src/media/render-hooks.ts";
 import type { ProjectRegistryShape } from "../src/projects.ts";
 import { closeTestEngines, hostOf, OWNER, procOf, run, testClock, testEngine, type TestEngine, until, waitThroughBackoff } from "./support/jobs.ts";
-import { makeAv1Fixture } from "./support/media.ts";
+import { makeAv1Fixture, testRoots } from "./support/media.ts";
+import type { Roots } from "../src/media/roots.ts";
 
 const GPU_REQUIRED = process.env.FIN_REQUIRE_GPU === "1";
 const hooks = testHooks;
@@ -55,7 +56,7 @@ afterEach(async () => {
 
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
-const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
+const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
 
 const av1Web = (): FormatTemplate => {
   const t = templateFind("av1-web");
@@ -67,7 +68,12 @@ interface Project {
   readonly engine: Engine;
   readonly dir: string;
   readonly id: string;
+  /** The project folder and the linked folder that holds its clip (arch D40). */
+  readonly roots: Roots;
 }
+
+/** The linked folder the clip of `project` is named below (it lies outside the project). */
+const MEDIA_FOLDER = "01jf000000000000000000med1";
 
 /** A project whose 160×90 timeline `tl1` at 30 fps holds `media` (`seconds` long) on its one video track. */
 async function project(serverData: string, media: string, seconds: string): Promise<Project> {
@@ -80,21 +86,23 @@ async function project(serverData: string, media: string, seconds: string): Prom
   await engine.commit(
     tx("t1", 0, [
       { op: "timeline.set", timeline: "tl1", path: "resolution", value: [160, 90] },
-      { op: "asset.add", id: "$a1", path: media, duration: seconds, video, fingerprint },
+      { op: "asset.add", id: "$a1", location: { root: { kind: "folder", id: MEDIA_FOLDER }, path: basename(media) }, duration: seconds, video, fingerprint },
       { op: "clip.insert", id: "$c1", track: "t1", at: "0", asset: "$a1", sourceIn: "0", duration: seconds },
     ]),
   );
-  return { engine, dir, id: engine.projectId };
+  const roots = testRoots(dir, { [MEDIA_FOLDER]: dirname(media) });
+  await engine.setRoots(JSON.stringify(roots));
+  return { engine, dir, id: engine.projectId, roots };
 }
 
 function projectsOf(...ps: Project[]): Pick<ProjectRegistryShape, "onBranch" | "dirOf"> {
   const of = (id: string) => ps.find((p) => p.id === id);
   return {
-    onBranch: <A>(projectId: string, branch: string, f: (engine: Engine, branch: string) => Promise<string>) => {
+    onBranch: <A>(projectId: string, branch: string, f: (engine: Engine, branch: string, roots: string) => Promise<string>) => {
       const p = of(projectId);
       return p === undefined
         ? Effect.fail(toFinError(new Error("unknown project")))
-        : Effect.tryPromise({ try: async () => JSON.parse(await f(p.engine, branch)) as A, catch: toFinError });
+        : Effect.tryPromise({ try: async () => JSON.parse(await f(p.engine, branch, JSON.stringify(p.roots))) as A, catch: toFinError });
     },
     dirOf: (projectId) => of(projectId)?.dir,
   };
@@ -940,7 +948,7 @@ describe("review fixes", () => {
     const asked: Array<{ hardware?: unknown }> = [];
     const engine = {
       prepareRenderJob: (...args: unknown[]) => {
-        const o = args[6] as { hardware?: boolean };
+        const o = args[7] as { hardware?: boolean };
         asked.push(o);
         return Promise.resolve(JSON.stringify({ ...base, qualified: o.hardware === true ? [vt] : [], software: [] }));
       },

@@ -12,6 +12,7 @@ import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import type { CataloguedFile } from "../library/reach.ts";
 import { resolveThroughLinks } from "../fs-links.ts";
+import { locationPath, projectRoots, type RootDirs, type Roots } from "../media/roots.ts";
 import { requireAbsolute, requireAbsoluteOpt } from "../paths.ts";
 
 export { libraryReach } from "../library/reach.ts";
@@ -45,6 +46,11 @@ export interface ChainProjects {
    * wired, a device reaches no path.
    */
   allowedRoots?(): Effect.Effect<ReadonlyArray<string>>;
+  /**
+   * Arch D40: the libraries' and linked folders' dirs a commit's asset locations resolve under
+   * (a folder a live probe chose included); none wired, a location under one is inside no root.
+   */
+  assetRoots?(): RootDirs;
 }
 
 /** What the chain needs from the job engine (5C-2 Decision 4): it reads, never changes. */
@@ -382,22 +388,24 @@ export function resolve(
       }
     }
     // A commit's file paths (readiness audit CTRL-9; 6E Task 24, the precondition of refreshing
-    // a vetted original): each `PATH_OPS` op's `path`, reached as a probe's path is, inside the
-    // committing project's folder, a library root its project references (`extraRoots`) or a
-    // library row the principal reaches; checked and never rewritten (the model keeps the path
-    // as sent). A relative path is the project folder's, followed through `..` and links; one
-    // whose folder is not known is inside no root. An unrestricted principal has no roots:
-    // nothing is resolved for it.
+    // a vetted original): each `PATH_OPS` op's `location` (arch D40), resolved under the
+    // project's folder and the server's roots (`assetRoots`) as fin-node resolves it and reached
+    // as a probe's path is, inside the committing project's folder, a library root its project
+    // references (`extraRoots`) or a library row the principal reaches; checked and never
+    // rewritten (the model keeps the location as sent). Followed through links; a location
+    // whose root has no folder here (or whose project folder is not known) is inside no root.
+    // An unrestricted principal has no roots: nothing is resolved for it.
     if (want.has("txPaths")) {
       const p = job?.principal;
       const restricted = p === undefined || p.kind === "device" || p.projects !== "*";
-      const added = restricted ? opPaths(field(out, "tx.ops")) : [];
+      const added = restricted ? opFiles(field(out, "tx.ops")) : [];
       if (added.length > 0) {
         const pid = typeof out.projectId === "string" ? out.projectId : undefined;
         const dir = pid === undefined ? undefined : (deps.dirOf(pid) ?? deps.indexedDirOf?.(pid));
-        for (const path of added) {
-          const abs = isAbsolute(path) ? path : dir === undefined ? undefined : join(dir, path);
-          const real = abs === undefined ? path : yield* canonical(abs);
+        const roots = dir === undefined ? undefined : projectRoots(dir, deps.assetRoots?.());
+        for (const f of added) {
+          const abs = opFilePath(f, roots);
+          const real = abs === undefined ? opFileText(f) : yield* canonical(abs);
           paths.push(real);
           probePaths.push(real);
         }
@@ -474,20 +482,40 @@ export function resolveWrites(rule: RpcRule, payload: unknown, deps: ChainProjec
 }
 
 /**
- * The ops whose `path` names a file the model records as an asset's: a principal with roots may
- * commit one only for a file inside them (`txPaths`). 7G Task 9's `asset.update` is listed
+ * The ops whose `location` names a file the model records as an asset's: a principal with roots
+ * may commit one only for a file inside them (`txPaths`). 7G Task 9's `asset.update` is listed
  * ahead of the op, so its landing cannot reopen the hole.
  */
 export const PATH_OPS: ReadonlySet<string> = new Set(["asset.add", "asset.update"]);
 
-/** The file paths a tx's `ops` name: each [`PATH_OPS`] op's `path`. */
-export function opPaths(ops: unknown): string[] {
+/** The file a [`PATH_OPS`] op names: its `location` (schema 9), or a `path` string (a shape no schema-9 op has, still checked). */
+export type OpFile = { readonly location: unknown } | { readonly path: string };
+
+/** The files a tx's `ops` name: each [`PATH_OPS`] op's `location`, or its `path` string. */
+export function opFiles(ops: unknown): OpFile[] {
   if (!Array.isArray(ops)) return [];
-  return ops.flatMap((o) => {
+  return ops.flatMap((o): OpFile[] => {
     const op = field(o, "op");
+    if (typeof op !== "string" || !PATH_OPS.has(op)) return [];
+    const location = field(o, "location");
+    if (location !== undefined) return [{ location }];
     const path = field(o, "path");
-    return typeof op === "string" && PATH_OPS.has(op) && typeof path === "string" ? [path] : [];
+    return typeof path === "string" ? [{ path }] : [];
   });
+}
+
+/** `f` as an absolute path under `roots` (`undefined`: it leads nowhere, or the project's roots are not known). */
+export function opFilePath(f: OpFile, roots: Roots | undefined): string | undefined {
+  if ("path" in f && f.path === "") return undefined;
+  if (roots === undefined) return "path" in f && isAbsolute(f.path) ? f.path : undefined;
+  return "path" in f ? (isAbsolute(f.path) ? f.path : join(roots.project, f.path)) : locationPath(roots, f.location);
+}
+
+/** `f` as given, relative (inside no root) when it leads nowhere. */
+export function opFileText(f: OpFile): string {
+  if ("path" in f) return f.path;
+  const path = field(f.location, "path");
+  return typeof path === "string" && !isAbsolute(path) ? path : "";
 }
 
 /** Whether `path` is `root` or inside it. */

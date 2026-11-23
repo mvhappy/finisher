@@ -29,6 +29,9 @@
 // `<server-data>/media/asset-urls/`, swept at start), made by `start` with the project registry,
 // whose staged files each listener's media route serves; and the preview harness's `/harness/`
 // on each listener's raw route (`http/harness.ts`, Decision 24: off unless `--preview-harness`).
+// Arch D40: the server's roots (`rootDirs`: the libraries, the linked folders and the folders live
+// probes chose) that asset locations resolve under, the project registry told of each change
+// (`rootsChanged`: `Engine.setRoots`), and the vetted-originals record given them to choose roots.
 import type { DatabaseSync } from "node:sqlite";
 import type { CommittedTx } from "@finisher/core-types";
 import { testHooks } from "@finisher/fin-node";
@@ -71,6 +74,7 @@ import { RenderHooks } from "./render-hooks.ts";
 import { type MatteStagings, matteStagings } from "./matte-staging.ts";
 import { VettedOriginals } from "./vetted.ts";
 import { LinkedFolders } from "./linked-folders.ts";
+import type { RootDirs } from "./roots.ts";
 
 export interface MediaWiring {
   /** The capability URL tokens (Task 17), dropped with their principal. */
@@ -93,12 +97,14 @@ export interface MediaWiring {
   readonly renderHooks: RenderHooks;
   /** For `registerMediaKinds`' `exportsSwept`: the start-up sweep of export commit temporaries. */
   readonly exportsSwept: Promise<unknown> | undefined;
+  /** Arch D40: the libraries' and linked folders' dirs, a folder a live probe chose included (none until `start`). */
+  readonly rootDirs: () => RootDirs;
   /** Makes the cache and the service once the engine and the library service run. */
   readonly start: (
     engine: JobEngine,
     library: Pick<LibraryService, "registerStage" | "registry">,
-    projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "onBranch">,
-  ) => { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly frames: FramesService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings; readonly fontUrls?: FontUrls; readonly assetUrls?: AssetUrls; readonly previewFrames: PreviewFramesService; readonly vetted?: VettedOriginals; readonly folders?: LinkedFolders };
+    projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "rootsOf" | "rootsChanged" | "onBranch">,
+  ) => { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly frames: FramesService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings; readonly fontUrls?: FontUrls; readonly assetUrls?: AssetUrls; readonly previewFrames: PreviewFramesService; readonly vetted?: VettedOriginals; readonly folders?: LinkedFolders; readonly rootDirs: () => RootDirs };
 }
 
 /**
@@ -115,8 +121,20 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
   const capTokens = new CapTokens();
   // 6E Task 25: the originals this server vetted (in `control.db`, never in a project); arch D40:
   // the linked folders (`media.folder.map`, and where a consumed probe's new folder is written).
-  const folders = control === undefined ? undefined : new LinkedFolders(control);
-  const vetted = control === undefined ? undefined : new VettedOriginals(control, { log, ...(folders === undefined ? {} : { folders }) });
+  // Bound by `start`: the library registry's roots and the project registry.
+  let libraryDirs: () => ReadonlyArray<{ readonly id: string; readonly root: string }> = () => [];
+  let registry: Pick<ProjectRegistryShape, "dirOf" | "rootsChanged"> | undefined;
+  const folders = control === undefined ? undefined : new LinkedFolders(control, Date.now, () => registry?.rootsChanged?.());
+  const roots = (projectId: string) => {
+    const project = registry?.dirOf(projectId);
+    return project === undefined ? undefined : { project, libraries: libraryDirs() };
+  };
+  const vetted = control === undefined ? undefined : new VettedOriginals(control, { log, roots, ...(folders === undefined ? {} : { folders }) });
+  // A folder a live probe chose resolves before the commit that names it registers it (the commit gate, first-use jobs).
+  const rootDirs = (): RootDirs => ({
+    libraries: Object.fromEntries(libraryDirs().map((l) => [l.id, l.root])),
+    folders: Object.fromEntries([...(vetted?.ledger.pending() ?? []), ...(folders?.list() ?? [])].map((f) => [f.id, f.root])),
+  });
   const assetStage = serverData === undefined ? undefined : join(serverData, "media", "asset-urls");
   let fontUrls: FontUrls | undefined;
   let assetUrls: AssetUrls | undefined;
@@ -177,7 +195,13 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
     commitGate: templateGate({ checks: templateChecks }),
     renderHooks: new RenderHooks(),
     exportsSwept,
+    rootDirs,
     start(engine, library, projects) {
+      libraryDirs = () => library.registry.list();
+      registry = projects;
+      library.registry.onRootsChanged(() => projects.rootsChanged?.());
+      // A project opened before the library service ran knows its folder alone so far.
+      projects.rootsChanged?.();
       svgChecks.bind(engine);
       templateChecks.bind(engine);
       if (serverData !== undefined) void exportRecordSettler(serverData, engine, MEDIA_RENDER).catch((e: unknown) => log(`finisherd: the export record could not be settled: ${e instanceof Error ? e.message : String(e)}`));
@@ -234,7 +258,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       // 6B-2 Task 16: frame feeds; a cached answer without a driver identity is probed again by a
       // capability job of its own (the cache keeps its answer for the run).
       frames = makeFramesService({ registry: projects, engine, capabilities, reprobe: capabilityReprobe(engine), cache: () => mediaCache.cache });
-      return { capabilities, proxies, ...(fontUrls === undefined ? {} : { fontUrls }), ...(assetUrls === undefined ? {} : { assetUrls }), thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }), previewFrames, frames, ...(vetted === undefined ? {} : { vetted }), ...(folders === undefined ? {} : { folders }) };
+      return { capabilities, proxies, ...(fontUrls === undefined ? {} : { fontUrls }), ...(assetUrls === undefined ? {} : { assetUrls }), thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }), previewFrames, frames, ...(vetted === undefined ? {} : { vetted }), ...(folders === undefined ? {} : { folders }), rootDirs };
     },
   };
 }

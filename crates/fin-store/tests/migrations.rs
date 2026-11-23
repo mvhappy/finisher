@@ -260,6 +260,9 @@ fn commit_after_migration_is_refused_old_layout() {
             schema_version: SCHEMA_VERSION,
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
             ops: vec![
                 fin_core::AssetAdd::media(
                     "$a",

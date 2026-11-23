@@ -23,7 +23,6 @@
 //   before the service started), the assets a commit adds otherwise. An asset counts as asked
 //   for once its proxy was submitted or found, or it failed for good; a transient failure is
 //   tried again at the next open or commit.
-import { isAbsolute, join } from "node:path";
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { EntryMeta, ProxyParams, ProxyResult, ProxyStatus, ProxyTierStatus } from "@finisher/core-types";
 import { type MediaCache, mediaProxyPlan, probe as probeFile } from "@finisher/fin-node";
@@ -38,6 +37,7 @@ import { isMaking, joinedView, systemJobs } from "./join.ts";
 import type { PcmService } from "./pcm.ts";
 import type { ThumbsService } from "./thumbs.ts";
 import type { WaveService } from "./wave.ts";
+import { assetFile } from "./roots.ts";
 
 /** How long `media.proxy` waits for its job. */
 export const PROXY_WAIT_MS = 10 * 60_000;
@@ -72,7 +72,7 @@ export interface ProxyAnswer {
 }
 
 export interface ProxyServiceDeps {
-  readonly registry: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf">;
+  readonly registry: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "rootsOf">;
   readonly engine: Pick<JobEngine, "submit" | "wait" | "get" | "failQueued">;
   /** The cached `media.capabilities` answer (`media/caps.ts`). */
   readonly capabilities: (owner: JobOwner) => Effect.Effect<unknown, FinError>;
@@ -115,7 +115,7 @@ export interface ProxyService {
 
 interface AssetJson {
   readonly kind?: string;
-  readonly path?: string;
+  readonly location?: unknown;
   readonly fingerprint?: string;
   readonly video?: { readonly width?: number; readonly height?: number; readonly display?: { readonly width?: number; readonly height?: number } } | null;
 }
@@ -194,7 +194,7 @@ export const CONTENT_FAILURES: ReadonlySet<string> = new Set([
 const endedWithout = (job: JobView): boolean => !MAKING.has(job.state) && job.state !== "succeeded";
 
 /** The server's capability cache and proxy service, for the handlers (absent in handler tests built without them). */
-export class MediaProxyTag extends Context.Service<MediaProxyTag, { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs?: ThumbsService; readonly frames?: import("./frames.ts").FramesService; readonly pcm?: PcmService; readonly wave?: WaveService; readonly mattes?: import("./matte-staging.ts").MatteStagings; readonly assetUrls?: import("./cap-tokens.ts").AssetUrlService; readonly fontUrls?: import("./font-url.ts").FontUrlService; readonly previewFrames?: import("./preview-frames.ts").PreviewFramesService; readonly vetted?: import("./vetted.ts").VettedOriginals; readonly folders?: import("./linked-folders.ts").LinkedFolders }>()("finisherd/MediaProxy") {}
+export class MediaProxyTag extends Context.Service<MediaProxyTag, { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs?: ThumbsService; readonly frames?: import("./frames.ts").FramesService; readonly pcm?: PcmService; readonly wave?: WaveService; readonly mattes?: import("./matte-staging.ts").MatteStagings; readonly assetUrls?: import("./cap-tokens.ts").AssetUrlService; readonly fontUrls?: import("./font-url.ts").FontUrlService; readonly previewFrames?: import("./preview-frames.ts").PreviewFramesService; readonly vetted?: import("./vetted.ts").VettedOriginals; readonly folders?: import("./linked-folders.ts").LinkedFolders; readonly rootDirs?: () => import("./roots.ts").RootDirs }>()("finisherd/MediaProxy") {}
 
 /**
  * `e` with the absolute `path` of asset `asset`'s file kept out of it (Task 15's review): fin-node's
@@ -258,14 +258,13 @@ export function makeProxyService(deps: ProxyServiceDeps): ProxyService {
 
   /** Asset `asset` of a snapshot of `branch` (its JSON `a`), with its file's path: nothing is read. */
   const factsOf = (projectId: string, branch: string, asset: string, a: AssetJson): Effect.Effect<AssetFacts & { readonly path: string }, FinError> => {
-    if (a.kind !== "media" || typeof a.fingerprint !== "string" || typeof a.path !== "string" || !isObj(a.video)) {
+    if (a.kind !== "media" || typeof a.fingerprint !== "string" || !isObj(a.video)) {
       return Effect.fail(finError("ASSET_TYPE_UNSUPPORTED", `asset ${asset} is not a video asset`, { asset, kind: a.kind ?? null }, "make proxies of video assets"));
     }
-    const dir = deps.registry.dirOf(projectId);
-    const path = isAbsolute(a.path) || dir === undefined ? a.path : join(dir, a.path);
+    const fingerprint = a.fingerprint;
     const d = a.video.display ?? a.video;
     const display = typeof d.width === "number" && typeof d.height === "number" ? { width: d.width, height: d.height } : undefined;
-    return Effect.succeed({ projectId, branch, asset, fingerprint: a.fingerprint, path, ...(display === undefined ? {} : { display }) });
+    return Effect.map(assetFile(deps.registry, projectId, asset, a), (path) => ({ projectId, branch, asset, fingerprint, path, ...(display === undefined ? {} : { display }) }));
   };
 
   /** The planner's view of asset `asset` (its JSON `a`, from a snapshot of `branch`). */

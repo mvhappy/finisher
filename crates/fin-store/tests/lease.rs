@@ -928,6 +928,9 @@ fn tx(id: &str, base_rev: u64) -> Tx {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops: vec![
             fin_core::AssetAdd::media(
                 "$a",

@@ -11,7 +11,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import type { FinError, JobView, Principal } from "@finisher/contracts";
 import { probe as fileProbe, stagedBlake3, validateJobParams } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
@@ -100,10 +100,26 @@ async function setup(opts: { timeoutS?: number; serverData?: string; engine?: bo
   return { engine, checks, serverData, probe, fail, submitted, reads };
 }
 
+/** The linked folder at `work` the templates outside a project are named below (arch D40), mapped by every registry here. */
+const WORK_FOLDER = "01jf0000000000000000000wk1";
+
 async function registry(serverData: string, options?: RegistryOptions): Promise<ProjectRegistryShape> {
   const scope = Effect.runSync(Scope.make());
   scopes.push(scope);
-  return Effect.runPromise(Scope.provide(scope)(makeProjectRegistry(serverData, options)));
+  return Effect.runPromise(Scope.provide(scope)(makeProjectRegistry(serverData, { rootDirs: () => ({ libraries: {}, folders: { [WORK_FOLDER]: work } }), ...options })));
+}
+
+/** Where `path` is as a record names it: below the project folder of `projectId`, else below `work`'s linked folder; a relative path is the project's. */
+function locationIn(r: ProjectRegistryShape, projectId: string, path: string) {
+  const below = (root: string) => {
+    const rel = relative(root, path);
+    return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel) ? rel.split(sep).join("/") : undefined;
+  };
+  if (!isAbsolute(path)) return { root: { kind: "project" }, path };
+  const dir = r.dirOf(projectId);
+  const inProject = dir === undefined ? undefined : below(dir);
+  if (inProject !== undefined) return { root: { kind: "project" }, path: inProject };
+  return { root: { kind: "folder", id: WORK_FOLDER }, path: below(work) ?? path };
 }
 
 /** A client's tx adding the template at `path` (its probe's fields), at the branch head. */
@@ -111,7 +127,7 @@ async function addTemplate(r: ProjectRegistryShape, projectId: string, path: str
   const probed = JSON.parse(await fileProbe(path)) as { fingerprint: string; duration: unknown; lottie: unknown };
   const snap = await Effect.runPromise(r.snapshot(projectId, "main"));
   const schemaVersion = (snap.project as { schemaVersion: number }).schemaVersion;
-  const op = { op: "asset.add", id: "$t", kind: "lottieTemplate", path, fingerprint: probed.fingerprint, duration: probed.duration, lottie: probed.lottie };
+  const op = { op: "asset.add", id: "$t", kind: "lottieTemplate", location: locationIn(r, projectId, path), fingerprint: probed.fingerprint, duration: probed.duration, lottie: probed.lottie };
   return { txId, author: "test", branch: "main", baseRev: snap.rev, schemaVersion, ops: [op] };
 }
 const assetsOf = async (r: ProjectRegistryShape, projectId: string) =>
@@ -374,23 +390,23 @@ describe("looks: the passing check of a template's bytes", () => {
 
 describe("the commit gate", () => {
   const gated = async (checks: TemplateChecks, extra: { calls?: string[] } = {}) => {
-    const gate: CommitGate = (projectId, dir, tx, reach) => {
+    const gate: CommitGate = (projectId, roots, tx, reach) => {
       extra.calls?.push(projectId);
-      return templateGate({ checks })(projectId, dir, tx, reach);
+      return templateGate({ checks })(projectId, roots, tx, reach);
     };
     return registry(join(work, `reg-${n++}`), { commitGate: gate });
   };
 
   test("templateAdds: only asset.add ops of kind lottieTemplate", () => {
     const ops = [
-      { op: "asset.add", id: "$a", kind: "media", path: "/a", fingerprint: "f" },
-      { op: "asset.add", id: "$t", kind: "lottieTemplate", path: "t.lottie", fingerprint: "g" },
-      { op: "asset.add", id: "$u", kind: "lottieTemplate", path: 7 },
+      { op: "asset.add", id: "$a", kind: "media", location: { root: { kind: "project" }, path: "a" }, fingerprint: "f" },
+      { op: "asset.add", id: "$t", kind: "lottieTemplate", location: { root: { kind: "project" }, path: "t.lottie" }, fingerprint: "g" },
+      { op: "asset.add", id: "$u", kind: "lottieTemplate", location: 7 },
       { op: "marker.add", id: "$m" },
     ];
     expect(templateAdds({ ops })).toEqual([
-      { id: "$t", path: "t.lottie", fingerprint: "g" },
-      { id: "$u", path: "", fingerprint: "" },
+      { id: "$t", location: { root: { kind: "project" }, path: "t.lottie" }, fingerprint: "g" },
+      { id: "$u", location: 7, fingerprint: "" },
     ]);
     expect(templateAdds(null)).toEqual([]);
   });
@@ -454,18 +470,18 @@ describe("the commit gate", () => {
     const r = await gated(s.checks);
     const { projectId } = await Effect.runPromise(r.create(join(work, `p${n++}`), "Demo", "30"));
     const tx = await addTemplate(r, projectId, write(), "tx-1");
-    (tx.ops[0] as { path: string }).path = write(lottieTemplate("other"));
+    (tx.ops[0] as { location: unknown }).location = locationIn(r, projectId, write(lottieTemplate("other")));
     const e = await Effect.runPromise(Effect.flip(r.commit(projectId, tx, undefined, undefined, AS_LOCAL)));
     expect(e.code, JSON.stringify(e)).toBe("ASSET_CHANGED");
     expect(await assetsOf(r, projectId)).toEqual([]);
   });
 
-  test("an op with no path or fingerprint fails closed: INVALID_OP, nothing committed", async () => {
+  test("an op with no location or fingerprint fails closed: INVALID_OP, nothing committed", async () => {
     const s = await setup({ engine: false });
     const r = await gated(s.checks);
     const { projectId } = await Effect.runPromise(r.create(join(work, `p${n++}`), "Demo", "30"));
     const tx = await addTemplate(r, projectId, write(), "tx-1");
-    for (const [field, value] of [["path", ""], ["fingerprint", undefined]] as const) {
+    for (const [field, value] of [["location", undefined], ["fingerprint", undefined]] as const) {
       const bad = { ...tx, ops: [{ ...tx.ops[0], [field]: value }] };
       const e = await Effect.runPromise(Effect.flip(r.commit(projectId, bad, undefined, undefined, AS_LOCAL)));
       expect([e.code, (e.details as { field?: string }).field], JSON.stringify(e)).toEqual(["INVALID_OP", field]);
@@ -500,7 +516,7 @@ describe("the commit gate", () => {
     const tx = await addTemplate(r, projectId, outside, "tx-1");
     const refusals: FinError[] = [];
     for (const path of [outside, join(work, "missing.lottie"), link, "link.lottie"]) {
-      const sent = { ...tx, ops: [{ ...tx.ops[0], path }] };
+      const sent = { ...tx, ops: [{ ...tx.ops[0], location: locationIn(r, projectId, path) }] };
       refusals.push(await Effect.runPromise(Effect.flip(r.commit(projectId, sent, undefined, undefined, reach))));
     }
     for (const e of refusals) {
@@ -520,7 +536,7 @@ describe("the commit gate", () => {
     const reach: CommitReach = { principal: restricted("agent", [projectId]), projects: { ...projects, dirOf: (id: string) => r.dirOf(id) } };
     writeDotLottie(join(dir, "own.lottie"), lottieTemplate());
     const tx = await addTemplate(r, projectId, join(dir, "own.lottie"), "tx-1");
-    await Effect.runPromise(r.commit(projectId, { ...tx, ops: [{ ...tx.ops[0], path: "own.lottie" }] }, undefined, undefined, reach));
+    await Effect.runPromise(r.commit(projectId, { ...tx, ops: [{ ...tx.ops[0], location: { root: { kind: "project" }, path: "own.lottie" } }] }, undefined, undefined, reach));
     expect(s.submitted()).toBe(1);
     expect(await assetsOf(r, projectId)).toHaveLength(1);
   }, 60_000);

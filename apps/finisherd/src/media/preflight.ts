@@ -141,8 +141,8 @@ export interface ExportPreflight {
  */
 export function exportPreflightOf(deps: ExportPreflightDeps, req: ExportPreflightRequest): Effect.Effect<ExportPreflight, FinError> {
   return Effect.gen(function* () {
-    const render = yield* deps.projects.onBranch<RenderFacts>(req.projectId, req.branch, (engine, branch) =>
-      engine.renderFacts(branch, req.timeline, req.from ?? null, req.to ?? null, req.rev === undefined ? null : { rev: req.rev }),
+    const render = yield* deps.projects.onBranch<RenderFacts>(req.projectId, req.branch, (engine, branch, roots) =>
+      engine.renderFacts(roots, branch, req.timeline, req.from ?? null, req.to ?? null, req.rev === undefined ? null : { rev: req.rev }),
     );
     const dir = deps.projects.dirOf(req.projectId);
     if (dir === undefined) return yield* Effect.fail(finError("PROJECT_NOT_FOUND", `project ${req.projectId} is not open here`, { projectId: req.projectId }));

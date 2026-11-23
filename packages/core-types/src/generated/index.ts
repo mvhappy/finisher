@@ -2810,7 +2810,7 @@ export type ModelState = "fetching" | "verifying" | "ready" | "failed";
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "OriginalState".
  */
-export type OriginalState = "ok" | "missing" | "link" | "cloudOnly" | "escapes" | "changed" | "io";
+export type OriginalState = "ok" | "missing" | "link" | "cloudOnly" | "escapes" | "changed" | "io" | "unmapped";
 /**
  * An OS a build targets: what a build has code for differs by OS (6E plan Task 3).
  *
@@ -10267,6 +10267,13 @@ export interface ProbeOutcome {
  */
 export interface Probe {
   audio?: AudioInfo;
+  /**
+   * `blake3:` + 64 hex of the whole file, read through the probe's own handle: filled by
+   * `asset.probe`'s entries ([`probe_svg`], [`probe_with_svg`] with a `hash_max`) for a file
+   * of at most [`CONTENT_HASH_MAX_BYTES`] (arch D40, plan arch-schema9 Task 9; a larger file
+   * is hashed later, Task 11). `asset.add` carries it as the asset's `contentHash`.
+   */
+  contentHash?: string;
   /**
    * Seconds: `media` and `lottieTemplate` only.
    */

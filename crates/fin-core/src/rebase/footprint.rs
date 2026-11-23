@@ -412,6 +412,9 @@ mod tests {
             schema_version: crate::model::SCHEMA_VERSION,
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
             ops,
         }
     }

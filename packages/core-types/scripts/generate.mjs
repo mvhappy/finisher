@@ -38,6 +38,8 @@ const ROOTS = [
   "MergeReport",
   "RecoverReport",
   "Probe",
+  // Arch D40: where `asset.probe` found the file (its answer's `location`, `contracts/workspace.ts`).
+  "AssetLocation",
   // 7F: the hook protocol (the contracts' `HookEvent` is this generated schema).
   "HookEvent",
   "HookReply",

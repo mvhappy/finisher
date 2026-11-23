@@ -20,7 +20,6 @@
 //   jobs that ends so (`jobEnded`, from the wiring's `onDone`, whoever waited for it) under the
 //   report identity it was keyed for (the latest end wins); a request keys with it under that report.
 import { stat } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { FeedGpu, FramesParams, FramesPlan, FramesRange, FramesResult, FramesSample, GpuAdapter, MediaInfo, VideoCodec } from "@finisher/core-types";
 import { type MediaCache, mediaFeedGpu, mediaFramesPlan, probe as probeFile } from "@finisher/fin-node";
@@ -33,6 +32,7 @@ import { decodersOf } from "../jobs/kinds/media.proxy.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { checkFeedEntry } from "./frames-entry.ts";
 import { PROXY_WAIT_MS, scrubPath } from "./proxy.ts";
+import { assetFile } from "./roots.ts";
 
 export interface FramesRequest {
   readonly projectId: string;
@@ -56,7 +56,7 @@ export interface FramesAnswer {
 }
 
 export interface FramesServiceDeps {
-  readonly registry: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf">;
+  readonly registry: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "rootsOf">;
   readonly engine: Pick<JobEngine, "submit" | "wait" | "get">;
   /** The cached `media.capabilities` answer (`media/caps.ts`). */
   readonly capabilities: (owner: JobOwner) => Effect.Effect<unknown, FinError>;
@@ -77,7 +77,7 @@ const MAKING = new Set(["queued", "running", "paused"]);
 
 interface AssetJson {
   readonly kind?: string;
-  readonly path?: string;
+  readonly location?: unknown;
   readonly fingerprint?: string;
   readonly video?: unknown;
 }
@@ -176,11 +176,10 @@ export function makeFramesService(deps: FramesServiceDeps): FramesService {
       const assets = ((snap.project as { assets?: Record<string, AssetJson> } | null)?.assets ?? {}) as Record<string, AssetJson>;
       const a = Object.hasOwn(assets, asset) ? assets[asset] : undefined;
       if (a === undefined) return yield* Effect.fail(finError("ASSET_NOT_FOUND", `no asset ${asset} on ${branch}`, { asset, branch }, "use the id of an existing asset"));
-      if (a.kind !== "media" || typeof a.fingerprint !== "string" || typeof a.path !== "string" || typeof a.video !== "object" || a.video === null) {
+      if (a.kind !== "media" || typeof a.fingerprint !== "string" || typeof a.video !== "object" || a.video === null) {
         return yield* Effect.fail(finError("ASSET_TYPE_UNSUPPORTED", `asset ${asset} is not a video asset`, { asset, kind: a.kind ?? null }, "ask for frame feeds of video assets"));
       }
-      const dir = deps.registry.dirOf(projectId);
-      const path = isAbsolute(a.path) || dir === undefined ? a.path : join(dir, a.path);
+      const path = yield* assetFile(deps.registry, projectId, asset, a);
       const present = yield* Effect.promise(() => stat(path).then((s) => s.isFile(), () => false));
       if (!present) return yield* Effect.fail(finError("ORIGINALS_MISSING", `the original of asset ${asset} is offline`, { asset, reason: "missing" }, "reconnect the drive that holds it, or relink the asset"));
       const json = yield* attempt(() => probe(path)).pipe(Effect.mapError((e) => scrubPath(e, path, asset)));

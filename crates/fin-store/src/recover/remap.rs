@@ -185,6 +185,9 @@ mod tests {
             ops,
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
         };
         Record::new_edit(
             "x".into(),

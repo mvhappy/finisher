@@ -27,7 +27,8 @@ import { basename, extname, isAbsolute, join, relative, resolve, sep } from "nod
 import { ASSETS_DIR, type AssetProbeAnswer, type FinError, type Probe, WORKSPACE_DIR } from "@finisher/contracts";
 import { assetPlace, assetStage } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { inside, opPaths } from "../../chain/resolve.ts";
+import { inside, opFilePath, opFiles } from "../../chain/resolve.ts";
+import { projectRoots } from "../../media/roots.ts";
 import { attempt, finError } from "../../errors.ts";
 import { mkdirSafe } from "../../jobs/fsafe.ts";
 import { placedExt } from "./ext.ts";
@@ -190,13 +191,15 @@ const unknownFolder = (projectId: string): FinError =>
  * (Marking first would leave a commit that then fails marked, and the copy kept for ever.)
  */
 export function placingCommit<A, R>(deps: PlaceDeps, projectId: string, tx: unknown, commit: Effect.Effect<A, FinError, R>, { plan = false }: { readonly plan?: boolean } = {}): Effect.Effect<A, FinError, R> {
-  const paths = opPaths((tx as { ops?: unknown } | null)?.ops);
-  if (paths.length === 0) return commit;
+  const files = opFiles((tx as { ops?: unknown } | null)?.ops);
+  if (files.length === 0) return commit;
   const log = deps.log ?? (() => {});
   return Effect.flatMap(deps.ensure(projectId), () => {
     const dir = deps.dirOf(projectId);
     if (dir === undefined) return Effect.fail(unknownFolder(projectId));
-    return Effect.flatMap(Effect.promise(() => classify(dir, paths.map((p) => (isAbsolute(p) ? p : join(dir, p))))), ({ workspace, placed }) => {
+    // A location under the project folder (arch D40); a library's or a linked folder's file is never a placement.
+    const paths = files.flatMap((f) => opFilePath(f, projectRoots(dir)) ?? []);
+    return Effect.flatMap(Effect.promise(() => classify(dir, paths)), ({ workspace, placed }) => {
       if (workspace !== undefined) return Effect.fail(workspaceAsset(workspace));
       if (placed.length === 0 || plan) return commit;
       const mark = Effect.sync(() => {

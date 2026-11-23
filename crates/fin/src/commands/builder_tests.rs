@@ -215,6 +215,9 @@ impl Canonical {
             schema_version: fin_core::SCHEMA_VERSION,
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
             ops: vec![caption()],
         };
         let applied =

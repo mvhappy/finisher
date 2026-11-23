@@ -80,6 +80,9 @@ fn edit(s: &mut Store, branch: &str, id: &str, author: &str, ops: Vec<Op>) -> Co
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     })
     .unwrap()

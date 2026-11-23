@@ -158,7 +158,9 @@ pub trait LogView {
 /// The intent of `rec` as a copy (merge, cherry-pick) re-runs it, under `tx_id`. A newer
 /// record this reader understood in full is copied at this version (the step was additive:
 /// the same value means the same at both); one it read only in part is `NEWER_FORMAT`
-/// `{class: "additive"}`, since a copy would drop what it does not know (arch D39).
+/// `{class: "additive"}`, since a copy would drop what it does not know (arch D39). The copy
+/// is a planned record: what the source's author read, the stack it acted on and who wrote it
+/// are the source's, not the copy's, so `seenRev`, `stack` and `subject` are dropped (#303).
 pub(crate) fn copied_intent(log: &dyn LogView, rec: &LogRec, tx_id: &str) -> Result<Tx, CoreError> {
     let r = &rec.record;
     if r.schema_version > SCHEMA_VERSION && log.partial(rec)? {
@@ -179,6 +181,9 @@ pub(crate) fn copied_intent(log: &dyn LogView, rec: &LogRec, tx_id: &str) -> Res
     Ok(Tx {
         tx_id: tx_id.to_string(),
         schema_version: r.intent.schema_version.min(SCHEMA_VERSION),
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ..r.intent.clone()
     })
 }

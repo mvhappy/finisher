@@ -55,7 +55,7 @@ import { journalSink } from "./jobs/journal-sink.ts";
 import { JobEngineTag, layerJobEngine } from "./jobs/layer.ts";
 import { LibrariesTag } from "./library/api.ts";
 import { CatalogsTag, layerCatalogs } from "./library/catalog/client.ts";
-import { LibraryServiceTag, librariesHolding, libraryWiring } from "./library/layer.ts";
+import { LibraryServiceTag, libraryWiring } from "./library/layer.ts";
 import { makeMediaCache, MediaCacheTag, releaseAll } from "./media/cache.ts";
 import { MediaProxyTag } from "./media/proxy.ts";
 import { mediaWiring } from "./media/wiring.ts";
@@ -177,7 +177,7 @@ export const serve = ({
       // job's inputs), and it closes after the job engine. An open project holds the libraries
       // its assets live in (5D): the library service starts after the engine, so the hook is
       // bound once it has; a project opened before that holds none.
-      let libraryHold: ((paths: ReadonlyArray<string>) => { release(): void }) | undefined;
+      let libraryHold: ((ids: ReadonlyArray<string>) => { release(): void }) | undefined;
       // The libraries' roots: sandboxed agent sessions read them (plan 7C Decision 6), and so does a
       // confined warm media worker (Decision 19). Bound once the service runs.
       let libraryRoots: () => ReadonlyArray<string> = () => [];
@@ -186,7 +186,7 @@ export const serve = ({
       let retireWarm: ((projectId: string) => void) | undefined; // bound with the engine (retireClosedLooks)
       const media = mediaWiring(mediaCache, tickets, (m) => logSink("warning", m), realpathSync(serverData), controlStore.db, previewHarness); // proxies, media URLs (6B-1 Tasks 14, 17), vetted originals (6E Task 25)
       const registryContext = yield* Layer.build(
-        layerProjectRegistry(serverData, { ...registry, libraryUse: (paths, projectId) => releaseAll([libraryHold?.(paths), mediaCache.holdProject(projectId), { release: () => retireWarm?.(projectId) }]), onOpened: (id) => (onOpened?.(id), media.onOpened(id)), onCommitted: media.onCommitted, commitGate: media.commitGate }),
+        layerProjectRegistry(serverData, { ...registry, libraryUse: (ids, projectId) => releaseAll([libraryHold?.(ids), mediaCache.holdProject(projectId), { release: () => retireWarm?.(projectId) }]), onOpened: (id) => (onOpened?.(id), media.onOpened(id)), onCommitted: media.onCommitted, commitGate: media.commitGate, rootDirs: media.rootDirs }),
       );
       const projects = Context.get(registryContext, ProjectRegistry);
       // The code plugins' processes (sp8b Tasks 4, 5): the `plugin` family is registered with
@@ -221,7 +221,7 @@ export const serve = ({
         Effect.tryPromise({ try: () => libraries.start(engine), catch: startFailure }),
         (s) => Effect.sync(() => s.close()),
       );
-      libraryHold = (paths) => library.use(librariesHolding(library.registry, paths));
+      libraryHold = (ids) => library.use(ids);
       libraryRoots = () => library.registry.list().map((l) => l.root);
       // The capability cache's pending re-probe of a provisional answer ends with the server.
       const mediaProxy = yield* Effect.acquireRelease(Effect.sync(() => media.start(engine, library, projects)), (m) => Effect.sync(() => m.capabilities.dispose()));

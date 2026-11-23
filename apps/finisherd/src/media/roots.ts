@@ -13,6 +13,10 @@
 // - **`rootsOf`**: the `Roots` JSON fin-node's `media/roots.rs` resolves a location with,
 //   `{project, libraries: {id: dir}, folders: {id: dir}}`; a root it has no folder for is
 //   `ASSET_ROOT_UNMAPPED {root}` there.
+// - **`locationPath`**: where a location leads under `Roots`, as an absolute path, for the
+//   checks and probes TypeScript makes itself (the chain's reach, a reprobe, a feed's codec);
+//   fin-node's `media/roots.rs` is what reads originals. `legacy` is schema 8's string from the
+//   project folder; an unmapped root, or a path the grammar refuses, leads nowhere.
 // - **`locationPathProblem`**: a twin of `fin-core`'s `check_location_path` (the relative path
 //   grammar), with its reasons in its order, so a choice is never one the op would refuse.
 // - **`liveSources`**, before the choice: each root as the filesystem spells it now. A registry
@@ -30,7 +34,10 @@
 // component as the filesystem does, so a case-insensitive folder has one spelling and a
 // case-sensitive one (NTFS allows them) its own. A library file is still read only through its
 // catalogued row (5D Decision 47): a root names a folder and grants nothing.
-import { posix, win32 } from "node:path";
+import { isAbsolute, join, posix, win32 } from "node:path";
+import type { AssetLocation } from "@finisher/core-types";
+import type { FinError } from "@finisher/contracts";
+import { Effect } from "effect";
 import { ulid } from "../control/ulid.ts";
 import { finError } from "../errors.ts";
 import type { PendingFolder } from "./linked-folders.ts";
@@ -66,6 +73,66 @@ export interface Roots {
   readonly project: string;
   readonly libraries: Readonly<Record<string, string>>;
   readonly folders: Readonly<Record<string, string>>;
+}
+
+/** The server's roots other than a project's folder: the same for every project. */
+export type RootDirs = Omit<Roots, "project">;
+
+/** The project folder alone (no library or linked folder mapped). */
+export const projectRoots = (project: string, dirs: RootDirs = { libraries: {}, folders: {} }): Roots => ({ project, libraries: dirs.libraries, folders: dirs.folders });
+
+const own = (m: Readonly<Record<string, string>>, id: unknown): string | undefined => (typeof id === "string" && Object.hasOwn(m, id) ? m[id] : undefined);
+
+/** `v` when it has a location's shape (a root kind and a string path), else `undefined`. */
+export function asLocation(v: unknown): AssetLocation | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const { root, path } = v as { root?: unknown; path?: unknown };
+  const kind = typeof root === "object" && root !== null ? (root as { kind?: unknown }).kind : undefined;
+  if (typeof path !== "string" || typeof kind !== "string") return undefined;
+  return v as AssetLocation;
+}
+
+/** Where `loc` leads under `roots`, absolute (module docs); `undefined` for an unmapped root or a path the grammar refuses. */
+export function locationPath(roots: Roots, loc: unknown): string | undefined {
+  const l = asLocation(loc);
+  if (l === undefined) return undefined;
+  if (l.root.kind === "legacy") return l.path === "" ? undefined : isAbsolute(l.path) ? l.path : join(roots.project, l.path);
+  if (locationPathProblem(l.path) !== undefined) return undefined;
+  const dir = l.root.kind === "project" ? roots.project : own(l.root.kind === "library" ? roots.libraries : roots.folders, (l.root as { id?: unknown }).id);
+  return dir === undefined ? undefined : join(dir, l.path);
+}
+
+/** The file of an asset's model JSON `a` under `roots` (its `location`), `undefined` when it leads nowhere or `roots` is unknown. */
+export const assetPath = (a: unknown, roots: Roots | undefined): string | undefined =>
+  roots === undefined || typeof a !== "object" || a === null ? undefined : locationPath(roots, (a as { location?: unknown }).location);
+
+/** Where a project's roots come from: the registry's `rootsOf`, else (a test's registry) its folder alone. */
+export interface RootsSource {
+  dirOf(projectId: string): string | undefined;
+  readonly rootsOf?: ((projectId: string) => Roots | undefined) | undefined;
+}
+
+/** The roots of `projectId` (`RootsSource`), `undefined` while its folder is not known. */
+export function rootsOfProject(r: RootsSource, projectId: string): Roots | undefined {
+  if (r.rootsOf !== undefined) return r.rootsOf(projectId);
+  const dir = r.dirOf(projectId);
+  return dir === undefined ? undefined : projectRoots(dir);
+}
+
+/**
+ * The file of asset `asset` (its model JSON `a`) of `projectId`, or `ORIGINALS_MISSING {asset,
+ * reason: "unmapped", root}` when its location leads to no folder here (arch D40).
+ */
+export function assetFile(r: RootsSource, projectId: string, asset: string, a: unknown): Effect.Effect<string, FinError> {
+  const path = assetPath(a, rootsOfProject(r, projectId));
+  if (path !== undefined) return Effect.succeed(path);
+  const root = asLocation((a as { location?: unknown } | null)?.location)?.root ?? null;
+  return Effect.fail(finError("ORIGINALS_MISSING", `the original of asset ${asset} is offline: its folder is not mapped on this server`, { asset, reason: "unmapped", root }, "map the library or linked folder on this server under the same id, or relink the asset"));
+}
+
+/** The location a record names for a root chosen at probe. */
+export function locationOf(c: RootChoice): AssetLocation {
+  return { root: c.kind === "project" ? { kind: "project" } : { kind: c.kind, id: c.id }, path: c.path };
 }
 
 /** Why `path` is not a relative location path (`fin-core`'s reasons), `undefined` when it is one. */

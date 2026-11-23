@@ -48,7 +48,7 @@ function projectsOf(p: LookProject): Pick<ProjectRegistryShape, "prepareMediaJob
       projectId !== p.engine.projectId
         ? Effect.fail(toFinError(new Error("unknown project")))
         : Effect.tryPromise({
-            try: async () => JSON.parse(await p.engine.prepareMediaJob(branch, timeline, [...at], inputDir, { fontCache: fontCache ?? null, paramsJson: paramsJson ?? null })),
+            try: async () => JSON.parse(await p.engine.prepareMediaJob(JSON.stringify(p.roots), branch, timeline, [...at], inputDir, { fontCache: fontCache ?? null, paramsJson: paramsJson ?? null })),
             catch: toFinError,
           }),
     dirOf: (projectId) => (projectId === p.engine.projectId ? p.dir : undefined),
@@ -518,7 +518,7 @@ describe("replay", () => {
     const jobDir = mkdtempSync(join(work, "replay-"));
     for (const d of ["in", "out", "tmp"]) mkdirSync(join(jobDir, d));
     const params = s.params({ at: ["0", "3/5"] as never });
-    const done = JSON.parse(await s.p.engine.prepareMediaJob("main", "tl1", ["0", "3/5"], join(jobDir, "in"), { fontCache: join(s.serverData, "fonts"), paramsJson: JSON.stringify(params) })) as {
+    const done = JSON.parse(await s.p.engine.prepareMediaJob(JSON.stringify(s.p.roots), "main", "tl1", ["0", "3/5"], join(jobDir, "in"), { fontCache: join(s.serverData, "fonts"), paramsJson: JSON.stringify(params) })) as {
       planSamples: { at: string; blake3: string }[];
     };
     const run = spawnSync(workersBinaryPath(), ["media", "--replay", jobDir, "--originals-anywhere"], { env: { ...passEnv(["VK_ICD_FILENAMES", "VK_DRIVER_FILES", "VK_ADD_DRIVER_FILES"], process.env), FIN_GPU: process.env.FIN_GPU ?? "software" }, encoding: "utf8" });
