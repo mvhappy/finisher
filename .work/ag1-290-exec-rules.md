@@ -2,11 +2,11 @@
 
 Goal: #290, the user's Codex exec-policy allow rules. Manual mode refuses the instance; auto mode notices it once (owner, 2026-11-23).
 
-Status: implemented and committed. Done so far: `codex/exec-rules.ts` (detection, fail closed), the adapter's check before each process start, a spec §7.4 bullet and a §8.6.2 exception. The tests are written but not run yet.
+Status: implemented, and the fixes from the review of 75df2b865 are in (5757edb1d): nested calls, the system layer, links, docs and more tests. The tests are written but not run yet.
 
-Next step: run `apps/finisherd/test/agent-codex-exec-rules.test.ts`, then the Codex adapter suites (agent-codex-session, agent-codex-auto). Fix what fails, review, and merge into integration.
+Next step: run `apps/finisherd/test/agent-codex-exec-rules.test.ts`, then agent-codex-session and agent-codex-auto. Fix what fails, then merge into integration.
 
 Blockers/questions:
-- The folder scan runs from the workspace up to the filesystem root. Codex stops at the project root and skips untrusted projects, but Finisher parses neither `project_root_markers` nor trust, so the scan fails closed. Confirm this is acceptable.
+- The layer list (system, home, project) follows the issue's reading of `policy_files()`; it is not re-checked against the source.
 
-Last verification: apps/finisherd `tsc` and check-file-size, check-module-escapes, check-cloud-imports pass. Vitest not run (host busy).
+Last verification: apps/finisherd `tsc` and check-file-size, check-module-escapes, check-cloud-imports, check-commit-messages pass. Vitest not run (host busy).
