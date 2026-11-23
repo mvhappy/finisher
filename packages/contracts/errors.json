@@ -1,5 +1,34 @@
 {
-  "$defs": {},
+  "$defs": {
+    "CommandRetired": {
+      "additionalProperties": false,
+      "description": "`COMMAND_RETIRED` (arch D54, #325): a retired command alias, on the command line, in a\n`batch` line or in an `apply` edit (there inside `APPLY_INVALID`).",
+      "properties": {
+        "command": {
+          "description": "The retired alias as written.",
+          "type": "string"
+        },
+        "line": {
+          "description": "The `batch` line that named it (1-based). In `apply` the error sits inside\n`APPLY_INVALID` as `{command, use}`, the edit at `APPLY_INVALID.details.index`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "use": {
+          "description": "The command's current name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "use"
+      ],
+      "type": "object"
+    }
+  },
   "codes": [
     {
       "class": "conflict",
@@ -405,6 +434,14 @@
         "type": "object"
       },
       "feature": "media"
+    },
+    {
+      "class": "usage",
+      "code": "COMMAND_RETIRED",
+      "details": {
+        "$ref": "#/$defs/CommandRetired"
+      },
+      "feature": "cli"
     },
     {
       "class": "denied",

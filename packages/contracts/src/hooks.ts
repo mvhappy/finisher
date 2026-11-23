@@ -4,6 +4,7 @@
 // the server's (`apps/finisherd/src/hooks/`).
 import { Schema } from "effect";
 import { HookEventSchema, HookReplySchema } from "./generated/schemas.ts";
+import { CommandRenameFields } from "./command-rename.ts";
 
 /** An event a hook subscribes to (generated from `fin_plugin_api::protocol::hook::HookEvent`). */
 export const HookEvent = HookEventSchema;
@@ -147,6 +148,8 @@ export const ListedHook = Schema.Struct({
   fin: Schema.optionalKey(Schema.Literal(true)),
   timeoutS: Schema.optionalKey(Schema.Number),
   onTimeout: Schema.optionalKey(Schema.Literals(["allow", "block"])),
+  /** A command hook's `match` on old command names (arch D54). */
+  ...CommandRenameFields,
 });
 export type ListedHook = typeof ListedHook.Type;
 
