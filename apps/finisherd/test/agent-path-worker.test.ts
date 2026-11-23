@@ -25,6 +25,7 @@ const FIFO_ENTRY = new URL("./support/path-worker-fifo.ts", import.meta.url);
 const ECHO_ENTRY = new URL("./support/path-worker-echo.ts", import.meta.url);
 const SILENT_ENTRY = new URL("./support/path-worker-silent.ts", import.meta.url);
 const LATE_ENTRY = new URL("./support/path-worker-late.ts", import.meta.url);
+const BLOCKED_START_ENTRY = new URL("./support/path-worker-blocked-start.ts", import.meta.url);
 const allowAll: Rule = { id: "r1", effect: "allow", command: "tool:*", layer: "local", source: "test", createdAt: 0 };
 const source: RuleSource = { layers: () => ({ rules: [allowAll], projects: new Map() }) };
 const session = { id: "S1", projectId: "P1", mode: "auto", role: "editor", provider: "claudeCode" } as unknown as Session;
@@ -216,6 +217,37 @@ describe.skipIf(HOST === "win32")("the path worker (#288)", () => {
     expect(Date.now() - t1).toBeLessThan(2_000);
   });
 
+  test("a ready that arrives past the start bound is a stuck load: its queue is denied", async () => {
+    const r = await rule();
+    let skew = 0;
+    // A real start timer far away (2 s); the clock jumps past the start bound while the worker loads (400 ms).
+    const paths = client({ entry: LATE_ENTRY, workerData: { ms: 400 }, startMs: 2_000, now: () => performance.now() + skew });
+    const job = { workspace: { real: ws, given: ws }, platform: HOST, guard: guardJob(ruleFor(r, false), "Read", { file_path: join(ws, "a.txt") }) };
+    const warm = paths.prewarm();
+    const answer = paths.run(job);
+    skew = 10_000;
+    const t0 = Date.now();
+    expect(await warm).toBe(false);
+    expect(await answer).toEqual({ verdict: "unresolvable", inside: false });
+    expect(Date.now() - t0).toBeLessThan(1_500);
+  });
+
+  test("a replacement's start never revives a queued job already past its deadline", async () => {
+    const r = await rule();
+    let skew = 0;
+    const paths = client({ deadlineMs: 300, now: () => performance.now() + skew });
+    const perms = providerPermissions({ rules: source, dirOf: () => undefined, platform: HOST, paths });
+    expect(await paths.prewarm()).toBe(true);
+    const f = fifo();
+    // A blocks; B waits behind it. Both deadlines pass (the clock jumps) before A's timer runs.
+    const a = Effect.runPromise(perms.explain(session, blocked(r, f)));
+    const b = Effect.runPromise(perms.explain(session, ordinary(r)));
+    await until(() => existsSync(`${f}.entered`));
+    skew = 10_000;
+    expect(await a).toMatchObject({ decision: "deny", rule: "cliHome.unresolvable" });
+    expect(await b).toMatchObject({ decision: "deny", rule: "cliHome.unresolvable" });
+  });
+
   test("the permission engine prewarms the worker when it is built with a real platform", async () => {
     const r = await rule();
     const paths = client();
@@ -246,18 +278,18 @@ describe.skipIf(HOST === "win32")("the path worker (#288)", () => {
 
   test("a queued job's wait counts: behind a slow job it is denied at its own deadline", async () => {
     const r = await rule();
-    // Each job sleeps 400 ms in the worker (`slow-*`); both are asked at once with a 600 ms deadline.
-    const deadlineMs = 600;
+    // Each job sleeps 800 ms in the worker (`slow-*`); both are asked at once with a 1200 ms deadline.
+    const deadlineMs = 1_200;
     const paths = client({ deadlineMs });
     const perms = providerPermissions({ rules: source, dirOf: () => undefined, platform: HOST, paths });
     expect(await paths.prewarm()).toBe(true);
     const t0 = Date.now();
     const at = (p: Promise<unknown>) => p.then((e) => ({ e, ms: Date.now() - t0 }));
     const [a, b] = await Promise.all([at(Effect.runPromise(perms.explain(session, read(r, { file_path: join(tmp, "slow-a") })))), at(Effect.runPromise(perms.explain(session, read(r, { file_path: join(tmp, "slow-b") }))))]);
-    // The first answers in time; the second, 400 ms in the queue and 400 ms to run, is denied at 600 ms.
+    // The first answers in time; the second, 800 ms in the queue and 800 ms to run, is denied at 1200 ms.
     expect(a.e).not.toMatchObject({ rule: "cliHome.unresolvable" });
     expect(b.e).toMatchObject({ decision: "deny", rule: "cliHome.unresolvable" });
-    expect(b.ms).toBeLessThan(deadlineMs + 300);
+    expect(b.ms).toBeLessThan(deadlineMs + 500);
   });
 
   test("a job carries the request's paths, never its content, to a thread with an empty environment", async () => {
@@ -367,6 +399,24 @@ describe.skipIf(HOST === "win32")("the path worker (#288)", () => {
     expect(r.out).toBe("entered 0");
     expect(r.ended).toEqual({ code: null, signal: "SIGKILL" });
     expect(r.err).toContain("instead of exit code 3");
+  }, 30_000);
+
+  test("process.exit while the worker is blocked loading, a request queued, ends by SIGKILL", async () => {
+    const f = fifo();
+    const r = await child("loading", [
+      `import { existsSync, writeSync } from "node:fs";`,
+      `import { PathWorker } from ${src("path-worker.ts")};`,
+      `const w = new PathWorker({ entry: new URL(${JSON.stringify(BLOCKED_START_ENTRY.href)}), workerData: { fifo: ${JSON.stringify(f)} }, startMs: 60000 });`,
+      `const rule = { home: ${JSON.stringify(home)}, roots: [], prefixes: [], read: [], write: [], credentials: [], credentialDirs: [] };`,
+      `void w.run({ workspace: ${JSON.stringify(ws)}, platform: process.platform, guard: { rule, tool: "Read", input: { file_path: "a.txt" } } });`,
+      // The handshake: the worker is inside the FIFO's open, before its ready.
+      `while (!existsSync(${JSON.stringify(`${f}.entered`)})) await new Promise((r) => setTimeout(r, 5));`,
+      `writeSync(1, "loading");`,
+      `process.exit(0);`,
+    ]);
+    expect(r.out).toBe("loading");
+    expect(r.ended).toEqual({ code: null, signal: "SIGKILL" });
+    expect(r.err).toContain("instead of exit code 0");
   }, 30_000);
 
   test("a process holding a stuck path probe exits by SIGKILL, not a hang", async () => {

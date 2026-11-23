@@ -17,9 +17,11 @@
 // - **The stuck cap**: while `STUCK_MAX` stuck workers have not exited, no worker is started and
 //   every job is denied at once; once one exits, jobs are run again.
 // - **Shutdown**: a worker never holds the loop (`unref()`); a job does, by its deadline's timer.
-//   Node's exit waits for every thread, so an in-flight job (it may be blocked in a syscall) and
-//   every stuck worker are reported to the exit guard (`exit-guard.ts`), which then ends the
-//   process by `SIGKILL` instead of hanging.
+//   Node's exit waits for every thread, so an in-flight job (it may be blocked in a syscall), a
+//   worker still loading and every stuck worker are reported to the exit guard (`exit-guard.ts`),
+//   which then ends the process by `SIGKILL` instead of hanging.
+// - **A cold start can wait** up to `START_MS` (10 s) for a decision: the price of answering one
+//   that arrives while the worker loads rather than denying it; the prewarms make it rare.
 // - **What crosses** (`path-job.ts`): the request's paths only, never its content; each thread gets
 //   an empty environment (`env: {}`): the job reads none.
 // - **In-process**: a job on a test's virtual file system (a `PathEnv` object, which cannot be
@@ -138,6 +140,12 @@ export class PathWorker {
 
   /** The queued jobs wait for `t` to load: the start bound holds for them (module docs). */
   #loading(t: Thread): void {
+    // A job already past its own deadline is denied, never revived by a replacement's start.
+    const now = this.#now();
+    for (const a of this.#queue.filter((x) => !x.loading && now >= x.deadline)) {
+      this.#queue.splice(this.#queue.indexOf(a), 1);
+      this.#answer(a, DENIED);
+    }
     for (const a of this.#queue) {
       if (a.loading) continue;
       a.loading = true;
@@ -181,7 +189,8 @@ export class PathWorker {
     if (this.#thread !== undefined) return this.#thread;
     if (!this.#reported) {
       this.#reported = true;
-      stuckSource(() => this.#stuck.size + (this.#current === undefined ? 0 : 1));
+      // At exit: the stuck workers, an in-flight job, and a worker still loading (it may be blocked too).
+      stuckSource(() => this.#stuck.size + (this.#current === undefined ? 0 : 1) + (this.#thread !== undefined && !this.#thread.ready ? 1 : 0));
     }
     const w = new Worker(this.#entry, { name: "path-worker", workerData: this.#workerData, env: {} });
     let settle!: (ok: boolean) => void;
@@ -195,6 +204,8 @@ export class PathWorker {
     w.on("message", (m: { readonly ready?: true; readonly id?: number; readonly answer?: PathAnswer }) => {
       if (this.#thread !== t) return;
       if (m.ready === true) {
+        // A ready past the start bound is a stuck load, whatever its timer has done.
+        if (this.#now() > t.spawned + this.#startMs) return this.#abandon(t, false);
         t.ready = true;
         clearTimeout(startTimer);
         settle(true);

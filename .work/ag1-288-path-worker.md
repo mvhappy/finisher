@@ -16,8 +16,9 @@ path worker thread per finisherd with a 1 s deadline, failing closed, never on t
 - Later, out of scope here: #289 F3 and the final F2 (move `path-probe.ts`'s probes into the worker).
 
 ## Blockers/questions
-- Owner to approve: the 137 exit status and the `THREADS_ONLY` lint exemption (merge held).
-- Exit: every in-flight worker job, stuck worker and running probe is reported to `exit-guard.ts`;
+- Owner to approve: the 137 exit status (also a healthy shutdown during a check or a load) and
+  the `THREADS_ONLY` lint exemption (merge held).
+- Exit: every in-flight job, loading or stuck worker and running probe is reported to `exit-guard.ts`;
   at exit it runs later listeners, then SIGKILL. For #289 F2: a stuck probe's pending pool request
   keeps the loop alive, so an exit-0 drain (`runMain` without a signal) still hangs.
 - A job waiting for a load (first or replacement) is bounded by `START_MS` (10 s), then its 1 s
@@ -32,5 +33,6 @@ path worker thread per finisherd with a 1 s deadline, failing closed, never on t
 
 ## Last verification
 - tsc (src+test), check-file-size, check-agent-spawn, check-strip-types, check-module-escapes,
-  check-worker-spawn pass. vitest (globalSetup cli-homes only): agent-path-worker 14/14 (2 runs);
-  workspace-capture, path-probe, cli-home(-patch), sandbox-seams, permissions 81/81.
+  check-worker-spawn pass. vitest (globalSetup cli-homes only): agent-path-worker 17/17 (3 runs;
+  the 3 new tests fail on 844ad1380); workspace-capture, path-probe, cli-home(-patch),
+  sandbox-seams, permissions 81/81.
