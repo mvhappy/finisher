@@ -7,9 +7,9 @@ the sandbox's close, found by a per-box marker (`FIN_SANDBOX_SCOPE`) in its envi
 ## Status
 - Built: `apps/finisherd/src/sandbox/marked-sweep.ts` (Linux only), the marker in `openBox`'s env,
   the sweep in its release (direct or O5 CLI-direct), `assertSessionEnv`/`assertSpawnEnv` updated.
-- Review round 1 addressed: Linux only (macOS `ps -E` mixes argv), marker-copy rationale in docs,
-  sync recheck right before the kill, deadline inside scans, shared fd budget, EMFILE = incomplete,
-  zombie-aware test helpers with start-time-checked cleanups.
+- Review rounds 1-2 addressed: Linux only, marker-copy rationale, synchronous /proc scan one fd at a
+  time with the deadline checked per pid and again after the recheck, non-gone read errors (environ,
+  stat, readdir, ancestor walk) make the scan or round incomplete, zombie-aware test helpers.
 
 ## Next step
 - Run the targeted vitest files on a less loaded host, then review and merge.
@@ -20,5 +20,5 @@ the sandbox's close, found by a per-box marker (`FIN_SANDBOX_SCOPE`) in its envi
   SIGKILLed finisherd (file a Gitea issue at merge).
 
 ## Last verification
-- tsc (finisherd) and gate scripts timed out on the loaded host after the review fixes: re-run.
+- check-file-size, check-agent-spawn passed; tsc timed out on the loaded host (even one file): re-run.
 - NOT run: vitest files agent-marked-sweep, agent-sandbox, agent-sandbox-seams, agent-codex-auto.

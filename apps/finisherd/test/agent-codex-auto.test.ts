@@ -297,10 +297,10 @@ describe("the interrupt ends Codex's command", () => {
     const setsid = process.platform === "darwin" ? `perl -MPOSIX -e 'POSIX::setsid() > 0 or die; exec "/bin/sh", "-c", $ARGV[0]' '${away}'` : `setsid sh -c '${away}'`;
     const r = await codexServer(ctx, turn({ command: { command: `${setsid} >/dev/null 2>&1 </dev/null & while [ ! -s orphan.pid ]; do sleep 0.05; done`, run: true, itemId: "c10" } }, { say: "done" }));
     const s = await start(r);
-    expect((await settle(r, s.id)).status, JSON.stringify(errors(nodes(s.id)))).toBe("idle");
-    const pid = Number(readFileSync(join(ctx.tmp, "P", "workspace", s.id, "orphan.pid"), "utf8").trim());
-    expect(pid).toBeGreaterThan(0);
-    const begun = processStart(pid);
+    const settled = await settle(r, s.id);
+    const pidFile = join(ctx.tmp, "P", "workspace", s.id, "orphan.pid");
+    const pid = existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8").trim()) : 0;
+    const begun = pid > 0 ? processStart(pid) : null;
     // Signalable, not a zombie, and still the orphan (not a recycled pid).
     const alive = () => {
       try {
@@ -310,9 +310,12 @@ describe("the interrupt ends Codex's command", () => {
       }
       return begun !== null && processStart(pid) === begun;
     };
+    // Registered before any assertion: a failing one still kills the orphan.
     ctx.cleanups.push(async () => {
-      if (alive()) process.kill(pid, "SIGKILL");
+      if (pid > 0 && alive()) process.kill(pid, "SIGKILL");
     });
+    expect(settled.status, JSON.stringify(errors(nodes(s.id)))).toBe("idle");
+    expect(pid).toBeGreaterThan(0);
     // Its command ended and its group with it; the orphan is still there until the close.
     expect(alive()).toBe(true);
     ok(await r.local.call("agent.session.end", { sessionId: s.id }));

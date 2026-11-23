@@ -615,11 +615,14 @@ describe("a CLI session's processes (the fake harness's spawn step)", () => {
     // environment read there yet).
     const direct = await run(() => [escape], NOT_READY);
     const free = Number(direct.children[0]!.stdout.trim());
-    expect(free).toBeGreaterThan(0);
-    const freeStart = processStart(free);
+    const freeStart = free > 0 ? processStart(free) : null;
     onTestFinished(() => {
       if (freeStart !== null && alive(free) && processStart(free) === freeStart) process.kill(free, "SIGKILL");
     });
+    expect(free).toBeGreaterThan(0);
+    // Alive right before the close: a pid that died early cannot pass.
+    expect(freeStart).not.toBeNull();
+    expect(alive(free)).toBe(true);
     ok(await direct.local.call("agent.session.end", { sessionId: direct.session!.id }));
     if (process.platform === "linux") await until(() => (alive(free) ? undefined : true));
     else {
