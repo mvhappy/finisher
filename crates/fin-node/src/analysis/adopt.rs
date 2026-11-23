@@ -3,8 +3,11 @@
 //! adopted when its meta parses strictly, names it, its recipe recomputes its id and the
 //! artifact's size and BLAKE3 match (serving no project until a commit or `serve` names one);
 //! anything else under a kind's directory is deleted. A built-in kind's directory is `<kind>/`,
-//! a pack kind's `@<publisher>/<name>/<kind>/` (#313); a name at the root or at the `@` levels
-//! that is not a kind's (or its plugin id's) is left alone. Never fails the open over a leftover.
+//! a pack kind's `@<publisher>/<name>/<kind>/` (#313), `<kind>` read back by
+//! `decode_pack_kind_dir` (#460: `f_aces/` is `fAces`); a name at the root or at the `@` levels
+//! that is not a kind's (or its plugin id's) is left alone, a `<kind>` name that does not
+//! decode too (an interim build's un-encoded `fAces/` among them). Never fails the open over a
+//! leftover.
 
 // The cache's own files under server data, never a library path.
 #![allow(clippy::disallowed_methods)]
@@ -14,7 +17,9 @@ use std::io::Read;
 use std::path::Path;
 
 use fin_core::CoreError;
-use fin_core::analysis::{ArtifactKind, ArtifactRef, BuiltinArtifactKind, plugin_id_ok};
+use fin_core::analysis::{
+    ArtifactKind, ArtifactRef, BuiltinArtifactKind, decode_pack_kind_dir, plugin_id_ok,
+};
 use serde::Serialize;
 
 use super::commit::{MAX_ARTIFACT_BYTES, META_CAP, Meta};
@@ -66,7 +71,8 @@ impl Cache {
         Ok(out)
     }
 
-    /// `@<publisher>/`: every `<name>/<kind>/` under it that parses as a pack kind; any other
+    /// `@<publisher>/`: every `<name>/<kind>/` under it whose `<kind>` decodes
+    /// (`decode_pack_kind_dir`, canonical names only) to a pack kind of a plugin id; any other
     /// name at these two levels, and anything there that is not a directory, is left alone (as
     /// an unknown name at the root is).
     fn adopt_publisher(
@@ -82,9 +88,11 @@ impl Cache {
                 continue;
             }
             let plugin_dir = pub_dir.join(&name);
-            for (kind_name, is_dir) in list(&plugin_dir)? {
-                if let Ok(kind) = ArtifactKind::parse(&format!("{plugin}:{kind_name}")) {
-                    self.adopt_kind(kind, &plugin_dir.join(&kind_name), is_dir, now, out)?;
+            for (dir_name, is_dir) in list(&plugin_dir)? {
+                let kind = decode_pack_kind_dir(&dir_name)
+                    .and_then(|k| ArtifactKind::parse(&format!("{plugin}:{k}")).ok());
+                if let Some(kind) = kind {
+                    self.adopt_kind(kind, &plugin_dir.join(&dir_name), is_dir, now, out)?;
                 }
             }
         }

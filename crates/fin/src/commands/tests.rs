@@ -581,13 +581,14 @@ fn args_hash_of_4c_keyframe_inputs_is_unchanged() {
 }
 
 /// 6D Task 14 review S1: `asset.probe` names the branch the asset is added on, so an SVG's
-/// fonts are checked against that branch's pins; without one (a plain probe) none is sent.
+/// fonts are checked against that branch's pins; without one (a plain probe) none is sent. An
+/// add or update on a branch asks the server to place a workspace file (7G Task 10, `place`).
 #[test]
 fn asset_probe_payload_names_the_add_branch() {
     let p = crate::probed::probe_payload("p1", "/m/a.svg", None, Some("try-1"));
     assert_eq!(
         p,
-        json!({ "projectId": "p1", "path": "/m/a.svg", "branch": "try-1" })
+        json!({ "projectId": "p1", "path": "/m/a.svg", "branch": "try-1", "place": true })
     );
     let m = crate::probed::probe_payload("p1", "/m/a.mp4", Some("matte"), None);
     assert_eq!(

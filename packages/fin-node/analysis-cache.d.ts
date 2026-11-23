@@ -56,7 +56,8 @@ export interface AnalysisCommitArgs {
  * `<server-data>/cache/analysis/`: `<kind>/<hex16>.json` (the artifact's bytes) beside the host's
  * `<hex16>.meta.json`, indexed in `index.db` (SQLite, WAL) by fin-node only; plugins never see a
  * cache path. `<kind>/` is a built-in's name (`transcript/`) or, for a pack's kind
- * `@<publisher>/<name>:<kind>`, `@<publisher>/<name>/<kind>/` (no `:` in a path segment; #313).
+ * `@<publisher>/<name>:<kind>`, `@<publisher>/<name>/<kind>/` (no `:` in a path segment; #313), `<kind>` with each uppercase
+ * letter written `_` and its lowercase (`fAces` → `f_aces/`; #460).
  * A pack's kind is opaque here: its commit checks only that the copy is a JSON object (at most
  * 64 MiB), and its entries are listed, counted in `status().byKind` under the full name, served
  * by ref and evicted whether or not the pack is installed. Every call runs in order on the

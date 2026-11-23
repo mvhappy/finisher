@@ -114,6 +114,7 @@ proptest! {
             profile: Profile::Hook,
             write,
             read: ReadPolicy::Only(read),
+            files: vec![],
             protect,
             deny_read: deny,
             unix_sockets: vec![],

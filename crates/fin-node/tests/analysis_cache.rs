@@ -924,13 +924,30 @@ fn pack_kinds_are_adopted_and_strays_at_the_at_levels_left_alone() {
         root.join("@Acme").join("x.json"),
         root.join("@a").join("vision").join("faces").join("x.json"),
         root.join("@acme").join("v").join("faces").join("x.json"),
+        // A `<kind>` directory whose name does not decode (#460): uppercase (an interim
+        // build's un-encoded `hAnds`, its pair included), a `_` not before a lowercase letter, a
+        // character outside the grammar. Names with no lowercase sibling here, so that a
+        // case-insensitive disk does not alias them to `faces/`.
         root.join("@acme")
             .join("vision")
-            .join("Faces")
+            .join("Legs")
             .join("x.json"),
         root.join("@acme")
             .join("vision")
-            .join("fa_ces")
+            .join("hAnds")
+            .join("x.json"),
+        root.join("@acme")
+            .join("vision")
+            .join("hAnds")
+            .join("0123456789abcdef.json"),
+        root.join("@acme")
+            .join("vision")
+            .join("hAnds")
+            .join("0123456789abcdef.meta.json"),
+        root.join("@acme").join("vision").join("f_").join("x.json"),
+        root.join("@acme")
+            .join("vision")
+            .join("fa-ces")
             .join("x.json"),
         root.join("notakind").join("x.json"),
     ];
@@ -967,6 +984,82 @@ fn pack_kinds_are_adopted_and_strays_at_the_at_levels_left_alone() {
     let (cache, adopted) = fx.open(None);
     assert_eq!(adopted.dropped, 1, "{adopted:?}");
     assert_eq!(cache.status().unwrap().entries, 0);
+}
+
+#[test]
+fn two_spellings_of_a_pack_kind_with_one_hex16_are_two_entries() {
+    // #460: the recipe hash excludes the kind, so `faces` and `fAces` from one recipe share a
+    // hex16; their directories (`faces/`, `f_aces/`) differ on every file system.
+    let fx = Fx::new();
+    let mixed = ArtifactKind::parse("@acme/vision:fAces").unwrap();
+    let r = recipe("fp:1", 1);
+    let lower_bytes = br#"{"faces":[1]}"#.to_vec();
+    let mixed_bytes = br#"{"faces":[2]}"#.to_vec();
+    let (lower, upper) = {
+        let (mut cache, _) = fx.open(None);
+        let a = cache
+            .commit(&pack_job(&fx, "j1", &faces(), &r, &lower_bytes))
+            .unwrap();
+        let b = cache
+            .commit(&pack_job(&fx, "j2", &mixed, &r, &mixed_bytes))
+            .unwrap();
+        assert!(!a.existed && !b.existed);
+        (a.entry.artifact, b.entry.artifact)
+    };
+    assert_eq!(lower.hex16, upper.hex16);
+    assert_ne!(lower, upper);
+    let plugin_dir = fx.root().join("@acme").join("vision");
+    assert_eq!(names_in(&plugin_dir), ["f_aces", "faces"]);
+    for (id, dir, bytes) in [
+        (&lower, "faces", &lower_bytes),
+        (&upper, "f_aces", &mixed_bytes),
+    ] {
+        let file = plugin_dir.join(dir).join(format!("{}.json", id.hex16));
+        assert_eq!(store::artifact_file(&fx.root(), id), file);
+        assert_eq!(fs::read(&file).unwrap(), *bytes);
+    }
+    // Both are adopted after the index goes.
+    let root = fx.root();
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = fs::remove_file(root.join(format!("index.db{suffix}")));
+    }
+    let (mut cache, adopted) = fx.open(None);
+    assert_eq!(
+        (adopted.adopted, adopted.deleted, adopted.dropped),
+        (2, 0, 0),
+        "{adopted:?}"
+    );
+    assert_eq!(
+        cache.get(&lower.to_string(), None).unwrap().unwrap().kind,
+        faces()
+    );
+    assert_eq!(
+        cache.get(&upper.to_string(), None).unwrap().unwrap().kind,
+        mixed
+    );
+    let by_kind = cache.status().unwrap().by_kind;
+    assert_eq!(by_kind.get(FACES), Some(&1));
+    assert_eq!(by_kind.get("@acme/vision:fAces"), Some(&1));
+    // They evict independently: the unpinned one goes, the pinned one keeps its files.
+    assert!(cache.pin(&upper.to_string(), "job:1").unwrap());
+    let gc = cache.gc(Some(mixed_bytes.len() as u64)).unwrap();
+    assert_eq!(gc.evicted, 1, "{gc:?}");
+    assert!(cache.get(&lower.to_string(), None).unwrap().is_none());
+    assert!(!cache.file_of(&lower).exists());
+    assert_eq!(fs::read(cache.file_of(&upper)).unwrap(), mixed_bytes);
+    assert!(cache.unpin(&upper.to_string(), "job:1").unwrap());
+    // And the other way round.
+    let lower = cache
+        .commit(&pack_job(&fx, "j3", &faces(), &r, &lower_bytes))
+        .unwrap()
+        .entry
+        .artifact;
+    assert!(cache.pin(&lower.to_string(), "job:2").unwrap());
+    let gc = cache.gc(Some(lower_bytes.len() as u64)).unwrap();
+    assert_eq!(gc.evicted, 1, "{gc:?}");
+    assert!(cache.get(&upper.to_string(), None).unwrap().is_none());
+    assert!(!cache.file_of(&upper).exists());
+    assert_eq!(fs::read(cache.file_of(&lower)).unwrap(), lower_bytes);
 }
 
 #[test]

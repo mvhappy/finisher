@@ -122,9 +122,10 @@ export function registerTestKinds(
     kind<TestFilesParams>({
       kind: "test.files",
       files: [
+        // Under `in/` and `out/` only, as the worker profile grants (spec 7 §8.10; #424).
         { name: "in/data.txt", mode: "read" },
-        { name: "out.bin", bytes: 4096, mode: "write" },
-        { name: "out/", mode: "write" },
+        { name: "out/out.bin", bytes: 4096, mode: "write" },
+        { name: "out/scratch/", mode: "write" },
       ],
       prepare: (ctx) =>
         Effect.tryPromise({
@@ -148,8 +149,8 @@ export function registerTestKinds(
     kind({ kind: "test.exitAfterResult" }),
     kind<TestHelperParams>({
       kind: "test.helper",
-      files: [{ name: "helper.bin", bytes: 4096, mode: "readWrite" }],
-      helpers: [{ kind: "codec", id: "test", profile: "worker", files: ["helper.bin"] }],
+      files: [{ name: "out/helper.bin", bytes: 4096, mode: "readWrite" }],
+      helpers: [{ kind: "codec", id: "test", profile: "worker", files: ["out/helper.bin"] }],
     }),
     kind({ kind: "test.badHello", family: "testbad" }),
     kind<TestFailParams>({ kind: "test.fail" }),

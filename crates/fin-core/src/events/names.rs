@@ -74,6 +74,7 @@ pub static CLI_COMMANDS: NameTable = NameTable::new(
         "asset.move",
         "asset.remove",
         "asset.reprobe",
+        "asset.update",
         "batch",
         "bin.add",
         "bin.ls",

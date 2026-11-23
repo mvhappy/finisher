@@ -3,7 +3,11 @@
 //! schema 7), then the probe result is committed as `asset.add` of that kind; `move` files an asset in a bin (or at the top level), `remove`
 //! takes an unused one off the project (`ASSET_IN_USE` lists its users); `reprobe` has the
 //! server probe a media asset's unchanged file again and commit `asset.reprobe` (schema 5:
-//! display size, rotation, pixel aspect), with `--deep` after a decode-level probe.
+//! display size, rotation, pixel aspect), with `--deep` after a decode-level probe. `update`
+//! (plan 7G Task 10, OD3) points an asset at another file, same id (`asset.update`, schema 8).
+//! `add` and `update` pre-check the file's size against `limits.json` (`ASSET_TOO_LARGE` with no
+//! round trip) and ask the server to place a workspace file into `assets/` (`asset.probe
+//! {place}`: the asset records the placed copy); a file the user owns is linked where it lies.
 
 use clap::{Args, Subcommand};
 use fin_core::{AssetMove, CoreError, Op};
@@ -20,6 +24,7 @@ use crate::paths;
 #[derive(Debug, Clone, Subcommand)]
 pub enum AssetCmd {
     Add(AddArgs),
+    Update(super::asset_update::UpdateArgs),
     Move(MoveArgs),
     Remove(RemoveArgs),
     Reprobe(ReprobeArgs),
@@ -95,17 +100,49 @@ pub struct AddArgs {
 }
 
 pub fn plan_add(b: &mut Builder<'_>, a: &AddArgs, placeholder: &str) -> Result<Value, CoreError> {
-    // A `batch` line's path is confined like a typed one (agent credentials, 14c).
-    crate::agent_paths::check(&a.path, b.project.as_deref())?;
-    let path = paths::resolve_checked_str(&a.path)?;
-    // The probe is for the add's branch: an SVG's text must use fonts that branch pins.
-    let probed = b.backend.probe_on(&path, a.matte, b.branch())?;
+    let probed = probe_file(b, &a.path, a.matte)?;
+    let resolved = resolved_of(&probed);
+    b.push(probed.into_asset_add(placeholder.to_string()).into())?;
+    Ok(resolved)
+}
+
+/// The server's probe of the file `path` names, for an add or update on the builder's branch
+/// (an SVG's text must use fonts that branch pins): confined like a typed path under an agent
+/// credential (a `batch` line's too, 14c), its size pre-checked (`limits.rs`), a workspace file
+/// placed into `assets/` by the server.
+pub(super) fn probe_file(
+    b: &Builder<'_>,
+    path: &str,
+    matte: bool,
+) -> Result<crate::probed::Probed, CoreError> {
+    crate::agent_paths::check(path, b.project.as_deref())?;
+    let path = paths::resolve_checked_str(path)?;
+    crate::limits::precheck(&path)?;
+    b.backend.probe_on(&path, matte, b.branch())
+}
+
+/// The echo of a probe: the path the asset records, its kind and length, and `placed`.
+pub(super) fn resolved_of(probed: &crate::probed::Probed) -> Value {
     let mut resolved = json!({ "path": probed.path, "kind": probed.kind });
     if let Some(d) = probed.duration {
         resolved["duration"] = json!(d);
     }
-    b.push(probed.into_asset_add(placeholder.to_string()).into())?;
-    Ok(resolved)
+    if let Some(p) = &probed.placed {
+        resolved["placed"] = json!(p);
+    }
+    resolved
+}
+
+/// `asset.add`'s command input for `argsHash` (`commands::input`): the file the path names,
+/// canonical when it exists (the same words from another directory name another file).
+pub(super) fn add_input(a: &AddArgs) -> Value {
+    let path = paths::resolve_str(&a.path);
+    let path = std::fs::canonicalize(&path).unwrap_or(path);
+    let mut args = json!({ "path": path.display().to_string() });
+    if a.matte {
+        args["matte"] = json!(true);
+    }
+    args
 }
 
 /// Probe a media asset's file again (unchanged, else ASSET_CHANGED) and record its streams:
