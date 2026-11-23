@@ -308,7 +308,12 @@ pub(crate) fn rebuild(
             return Err(deferred(plan, problem, error));
         }
         if let (Why::SeedDiffers, Some(error)) = (&why, &report.import_error) {
-            return Err(error.clone().into());
+            return Err(CoreError::new(
+                "REBUILD_DEFERRED",
+                "the rebuild from the log waits: the project folder could not be read in full",
+            )
+            .with_details(json!({ "importError": error }))
+            .into());
         }
         if matches!(why, Why::Manual | Why::SeedDiffers) && report.missing_from_folder > 0 {
             return Err(would_lose(&report, exported_through));

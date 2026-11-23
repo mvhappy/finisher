@@ -318,9 +318,10 @@ impl Store {
     }
 
     /// The background replay of a seeded rebuild (#384, option B; `crate::diffs::step`): one
-    /// interval of one branch per tick, `main` first (a branch's replay starts from its
-    /// parent's state, which a read fills if need be). A failed step is retried at the next
-    /// poll; a read below the seed meets the error itself.
+    /// interval of one branch per tick, `main` first, then a branch none of whose ancestors
+    /// is pending (its replay starts from its parent's state, which would otherwise be filled
+    /// whole inside this tick). A failed step is retried at the next poll; a read below the
+    /// seed meets the error itself.
     fn replay_step(&mut self, poll: bool) {
         if self.phase.replay_failed && !poll {
             return;
@@ -328,9 +329,25 @@ impl Store {
         let Ok(pending) = crate::diffs::pending_all(&self.conn) else {
             return;
         };
+        let ancestor_pending = |b: &str| {
+            let mut at = b.to_string();
+            // Bounded: a corrupt index with a cycle must not loop.
+            for _ in 0..pending.len() + 64 {
+                match crate::branch::index::get(&self.conn, &at) {
+                    Ok(Some(i)) => match i.parent {
+                        Some(p) if pending.contains_key(&p) => return true,
+                        Some(p) => at = p,
+                        None => return false,
+                    },
+                    _ => return false,
+                }
+            }
+            false
+        };
         let Some(branch) = pending
             .keys()
             .find(|b| *b == crate::MAIN)
+            .or_else(|| pending.keys().find(|b| !ancestor_pending(b)))
             .or_else(|| pending.keys().next())
         else {
             return;

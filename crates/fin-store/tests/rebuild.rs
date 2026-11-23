@@ -902,3 +902,39 @@ fn a_seed_rebuild_that_fails_is_not_retried_at_every_open() {
     let r = s.rebuild().unwrap();
     assert_eq!(r.seeded_from_snapshot, None);
 }
+
+/// A folder still arriving (a segment the database exported is missing) only defers the seed
+/// rebuild: nothing is recorded, and the open after it arrives rebuilds.
+#[test]
+fn a_seed_rebuild_waiting_for_the_folder_is_tried_again() {
+    let (e, mut s) = lied_at(6, 4);
+    e.poll(&mut s);
+    s.close().unwrap();
+    let mut segs: Vec<PathBuf> = vec![];
+    let mut dirs = vec![e.dir.join(".finisher").join("segments")];
+    while let Some(d) = dirs.pop() {
+        for f in fs::read_dir(&d).unwrap().map(|f| f.unwrap().path()) {
+            if f.is_dir() {
+                dirs.push(f)
+            } else {
+                segs.push(f)
+            }
+        }
+    }
+    segs.sort();
+    let last = segs.pop().expect("a segment");
+    let aside = e.dir.join("aside.seg");
+    fs::rename(&last, &aside).unwrap();
+    let s = e.open("lied");
+    assert!(s.last_rebuild().is_none());
+    let w = seed_differs(&s).expect("still warned");
+    assert_eq!(
+        w.details.unwrap()["rebuild"],
+        "nextOpen",
+        "not recorded as failed"
+    );
+    s.close().unwrap();
+    fs::rename(&aside, &last).unwrap();
+    let s = e.open("lied");
+    assert_eq!(s.last_rebuild().expect("tried again").reason, "seedDiffers");
+}

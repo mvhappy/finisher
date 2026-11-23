@@ -194,8 +194,10 @@ impl Store {
         migrations::migrate(&mut conn, db_path.parent().unwrap_or(server_data))?;
         // A seed found to differ from the log's replay (#384, option B): rebuilt from the log
         // alone. Never fails the open: in use elsewhere, it waits for the next open; a failed
-        // build is recorded and not tried again (`diffs::SEED_REBUILD_FAILED`).
-        if crate::diffs::seed_rebuild_due(&conn)? {
+        // build is recorded and not tried again (`diffs::SEED_REBUILD_FAILED`), unless it only
+        // waits for the folder (`REBUILD_DEFERRED`, `REBUILD_WOULD_LOSE`: a sync client may
+        // still be delivering it).
+        if crate::diffs::seed_rebuild_due(&conn).unwrap_or(false) {
             drop(conn);
             drop(db_lock);
             let failed = match crate::dblock::exclusive_now(data_dir) {
@@ -204,7 +206,8 @@ impl Store {
                         rebuilt = r.or(rebuilt);
                         None
                     }
-                    Err(e) => Some(CoreError::from(e).code),
+                    Err(e) => Some(CoreError::from(e).code)
+                        .filter(|c| c != "REBUILD_DEFERRED" && c != "REBUILD_WOULD_LOSE"),
                 },
                 Err(_) => None,
             };
