@@ -29,7 +29,7 @@ export async function failure(e: Effect.Effect<unknown, FinError>): Promise<FinE
   return Exit.isSuccess(exit) ? undefined : (Exit.findErrorOption(exit) as { value?: FinError }).value;
 }
 export const codeOf = async (e: Effect.Effect<unknown, FinError>) => (await failure(e))?.code;
-export const as = (p: Who, scopes: ReadonlyArray<Scope> = []) => ({ headers: {}, guard: { denyBranches: [] }, principal: { ...p, scopes, projects: "*", branches: "*" } });
+export const as = (p: Who, scopes: ReadonlyArray<Scope> = []) => ({ headers: {}, guard: { denyBranches: [] }, principal: { ...p, scopes, projects: "*", branches: "*" }, origin: () => undefined });
 
 export interface Built {
   readonly dir: string;

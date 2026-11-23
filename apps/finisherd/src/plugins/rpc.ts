@@ -58,7 +58,8 @@ const askerOf = (options: object): Asker => {
     id: p.id,
     human: p.human,
     get present() {
-      present ??= personPresent(p, c?.origin);
+      // No chain origin (a call outside the chain): not present, fail closed (#242 review).
+      present ??= c?.origin !== undefined && personPresent(p, c.origin);
       return present;
     },
   };

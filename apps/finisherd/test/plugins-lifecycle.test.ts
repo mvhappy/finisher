@@ -117,7 +117,7 @@ async function setup(spec: object, options: MakePluginsOptions = {}): Promise<Se
   return { ...s, reg };
 }
 
-const as = (p: Who, scopes: ReadonlyArray<Scope> = []) => ({ headers: {}, guard: { denyBranches: [] }, principal: { ...p, scopes, projects: "*", branches: "*" } });
+const as = (p: Who, scopes: ReadonlyArray<Scope> = []) => ({ headers: {}, guard: { denyBranches: [] }, principal: { ...p, scopes, projects: "*", branches: "*" }, origin: () => undefined });
 
 /** Plans `id` as `by` and installs it as the owner. */
 async function install(s: Service, id: string, o: { by?: Who; accept?: object; autoUpdate?: boolean; update?: boolean; version?: string } = {}) {
