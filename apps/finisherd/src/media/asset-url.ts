@@ -164,13 +164,19 @@ export async function sampledFingerprintOf(fh: FileHandle, size: bigint, mtimeNs
   const head = Buffer.alloc(tag === "fp1" ? 16 : 8);
   head.writeBigUInt64LE(size, 0);
   if (tag === "fp1") head.writeBigInt64LE(mtimeNs, 8);
-  const n = Number(size);
-  const spans: Array<[number, number]> = n < WHOLE_FILE_LIMIT ? [[0, n]] : [0, Math.floor(n / 2) - SAMPLE / 2, n - SAMPLE].map((at) => [at, SAMPLE]);
+  // Offsets in `bigint`, as fin-probe's `u64` (a `number` is exact only to 2^53).
+  const whole = BigInt(WHOLE_FILE_LIMIT);
+  const sample = BigInt(SAMPLE);
+  const spans: Array<[bigint, number]> = size < whole ? [[0n, Number(size)]] : [0n, size / 2n - sample / 2n, size - sample].map((at) => [at, SAMPLE]);
   const parts: Buffer[] = [head];
   for (const [at, len] of spans) {
+    // A read may return fewer bytes than asked: filled until the span is, or the file ends.
     const b = Buffer.alloc(len);
-    const { bytesRead } = await fh.read(b, 0, len, at);
-    if (bytesRead !== len) throw new Refused("shrank");
+    for (let got = 0; got < len; ) {
+      const { bytesRead } = await fh.read(b, got, len - got, at + BigInt(got));
+      if (bytesRead === 0) throw new Refused("shrank");
+      got += bytesRead;
+    }
     parts.push(b);
   }
   return `${tag}:${blake3Hex(Buffer.concat(parts))}`;

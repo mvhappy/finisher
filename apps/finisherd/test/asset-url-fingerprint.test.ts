@@ -4,9 +4,10 @@
 // give the same `fp1`, `fp2` and `blake3` strings here, and a stored value is checked with the
 // algorithm its tag names.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { open } from "node:fs/promises";
+import { type FileHandle, open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { blake3Hex } from "@finisher/fin-node";
 import { afterAll, describe, expect, test } from "vitest";
 import { contentHashOf, fingerprintMatches, sampledFingerprintOf } from "../src/media/asset-url.ts";
 
@@ -99,5 +100,52 @@ describe("fingerprintMatches", () => {
       // The sampled values are read whatever the size.
       expect(await fingerprintMatches(v.fp2, fh, size, mtimeNs, { maxWholeBytes: 0 })).toBe(true);
     });
+  });
+});
+
+// Review of batch 2, optional 4: the reads themselves. Offsets are fin-probe's `u64` arithmetic
+// at any size (a `number` is exact only to 2^53), and a span is filled across short reads.
+describe("the sampled reads", () => {
+  const SAMPLE = 64n * 1024n;
+  /** Byte `p` of a virtual file: `p mod 251`. */
+  const byteAt = (p: bigint): number => Number(p % 251n);
+  const spanOf = (at: bigint, len: number): Buffer => Buffer.from(Array.from({ length: len }, (_, i) => byteAt(at + BigInt(i))));
+  const le = (size: bigint): Buffer => {
+    const b = Buffer.alloc(8);
+    b.writeBigUInt64LE(size);
+    return b;
+  };
+  /** A handle on `size` bytes (`data`, else the virtual file) giving at most `chunk` a call; `at` records each read's position. */
+  const handle = (size: bigint, chunk: number, data?: Buffer) => {
+    const at: bigint[] = [];
+    const fh = {
+      read: async (b: Buffer, off: number, len: number, pos: number | bigint) => {
+        const p = BigInt(pos);
+        at.push(p);
+        const n = Math.max(0, Math.min(len, chunk, Number(size - p)));
+        for (let i = 0; i < n; i++) b[off + i] = data === undefined ? byteAt(p + BigInt(i)) : data[Number(p) + i]!;
+        return { bytesRead: n, buffer: b };
+      },
+    } as unknown as FileHandle;
+    return { fh, at };
+  };
+
+  test("offsets_past_2_pow_53_are_exact", async () => {
+    const size = 2n ** 53n + 3n;
+    const { fh, at } = handle(size, Number(SAMPLE));
+    const offsets = [0n, size / 2n - SAMPLE / 2n, size - SAMPLE];
+    const fp = await sampledFingerprintOf(fh, size, 0n, "fp2");
+    expect(at).toEqual(offsets);
+    expect(fp).toBe(`fp2:${blake3Hex(Buffer.concat([le(size), ...offsets.map((o) => spanOf(o, Number(SAMPLE)))]))}`);
+  });
+
+  test("a_span_is_filled_across_short_reads", async () => {
+    const two = Buffer.from([7, 9]);
+    expect(await sampledFingerprintOf(handle(2n, 1, two).fh, 2n, 0n, "fp2")).toBe(`fp2:${blake3Hex(Buffer.concat([le(2n), two]))}`);
+    const v = vectors.find((x) => x.size === 1024 * 1024)!;
+    const { fh } = handle(BigInt(v.size), 1000, bytesOf(v.size, v.seed));
+    expect(await sampledFingerprintOf(fh, BigInt(v.size), BigInt(v.mtimeNs), "fp2")).toBe(v.fp2);
+    // A file that ends early is still refused.
+    await expect(sampledFingerprintOf(handle(2n, 1, two).fh, 3n, 0n, "fp2")).rejects.toMatchObject({ reason: "shrank" });
   });
 });
