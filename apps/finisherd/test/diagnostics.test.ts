@@ -14,7 +14,7 @@ import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { settingsPath } from "../src/config.ts";
 import { actorFor, locationOf, makeDiagnostics, TokenBucket } from "../src/diagnostics.ts";
-import { CAPABILITIES } from "../src/handlers.ts";
+import { RPC_TAGS } from "../src/handlers.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
 import { confirmed, connectProved, NdjsonClient, ok, type RunningServer, startServer } from "./support/ndjson-client.ts";
 
@@ -355,9 +355,23 @@ describe("rpc timing", () => {
     expect(count).toBeGreaterThanOrEqual(3);
   });
 
+  test("diagnostics.purge is not timed: a purge of all leaves no rpc.stats of its own (#358)", { timeout: 60_000 }, async () => {
+    await start({ FIN_TEST_JOURNAL_STATS_MS: "200" });
+    const person = await client("console");
+    ok(await confirmed(person, "diagnostics.purge", { selector: "all" }));
+    const c = await client();
+    ok(await c.call("server.hello", {}));
+    await new Promise((r) => setTimeout(r, 400));
+    ok(await c.call("server.hello", {})); // rolls the window
+    await until(async () => (await exported(c, { kinds: ["rpc.stats"] })).length >= 1);
+    const keys = (await exported(c, { kinds: ["rpc.stats"] })).map((e) => (e.payload as { key: string }).key);
+    expect(keys).toContain("server.hello");
+    expect(keys).not.toContain("diagnostics.purge");
+  });
+
   test("rpc_methods_table_matches_capabilities", () => {
-    expect(rpcMethods().filter((m) => m !== "other").sort()).toEqual([...CAPABILITIES].sort());
-    expect([...FinRpcs.requests.keys()].sort()).toEqual([...CAPABILITIES].sort());
+    expect(rpcMethods().filter((m) => m !== "other").sort()).toEqual([...RPC_TAGS].sort());
+    expect([...FinRpcs.requests.keys()].sort()).toEqual([...RPC_TAGS].sort());
   });
 });
 

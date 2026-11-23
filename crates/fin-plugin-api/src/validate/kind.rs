@@ -204,15 +204,14 @@ fn models(m: &Manifest, out: &mut Vec<Invalid>) {
 }
 
 fn compatibility(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
-    if !m.host_api.matches(&ctx.host_api) {
-        out.push(Invalid::new(
-            "PLUGIN_HOST_API",
-            format!(
-                "the plugin needs host API {}; this host is {}",
-                m.host_api, ctx.host_api
-            ),
-            json!({ "range": m.host_api.to_string(), "host": ctx.host_api.to_string() }),
-        ));
+    // One check for the validator and registry search (#428): the full semver match, and with
+    // `requires` the ids the host lacks in the same error (`missing`, sorted).
+    let requires = m.requires.as_deref();
+    if let Some(i) =
+        super::compat::incompatible(&m.host_api, requires, &ctx.host_api, &ctx.features)
+    {
+        let details = serde_json::to_value(&i).expect("details serialise");
+        out.push(Invalid::new("PLUGIN_HOST_API", i.message(), details));
     }
     if m.kind == PluginKind::Code
         && let Some(p) = ctx.platform

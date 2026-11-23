@@ -20,10 +20,11 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { ROOT, WIN, assertEqual, fin, live, log, removeTmp, scenarioTmp, startServer, stopServer, storedEntries, waitFor } from "./lib.mjs";
-import { checkGolden } from "./reel-lib.mjs";
+import { checkGolden, planGolden } from "./reel-lib.mjs";
 import { realCache, seedFonts } from "./reel-real.mjs";
-import { GOLDEN_DIR, blessing, copyJobAside, filesDigest, finAsync, machineClass, mediaWorkers, nearestFrame, placeFlat, placeRotated, pngsBelow, readFrameId, readPng, vfrPts } from "./look-lib.mjs";
+import { GOLDEN_DIR, blessing, copyJobAside, filesDigest, finAsync, machineClass, mediaWorkers, nearestFrame, placeFlat, placeRotated, pngsBelow, readFrameId, readPng, TIMELINE_SIZE, vfrPts } from "./look-lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
+import { tagOf, tagged, untag } from "./ids.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 
@@ -106,14 +107,17 @@ export async function run() {
 
     step(2, "project; V1: the CFR clip then the VFR clip with a 0.2 s dissolve; V2: the VFR clip as an overlay; a caption");
     fin(sd, tmp, ["project", "create", project, "--name", "Look"]);
-    assertEqual(f(["track", "add", "--kind", "video"]).bindings.$track, "t3", "V2");
-    assertEqual(f(["track", "add", "--kind", "caption"]).bindings.$track, "t4", "C1");
+    // Ids carry the device tag (spec 4 §4.9.1): learn it from the first track, then name the rest.
+    const v2 = f(["track", "add", "--kind", "video"]).bindings.$track;
+    const id = tagged(tagOf(v2));
+    assertEqual(v2, id("t3"), "V2");
+    assertEqual(f(["track", "add", "--kind", "caption"]).bindings.$track, id("t4"), "C1");
     assertEqual(clips.map((c) => f(["asset", "add", c]).resolved.kind), ["media", "media"], "asset kinds");
-    const [a, b] = [f(["clip", "insert", "--track", "t1", "--asset", "a1", "--at", "0", "--dur", "2s"]), f(["clip", "insert", "--track", "t1", "--asset", "a2", "--at", "end", "--in", "1s", "--dur", "2s"])];
-    assertEqual([a.bindings.$clip, b.bindings.$clip], ["c1", "c2"], "V1 clips");
-    const dissolve = f(["transition", "set", "--between", "c1", "c2", "--kind", "dissolve", "--dur", "0.2s"]);
-    assertEqual(dissolve.bindings.$transition, "tr1", "the dissolve");
-    const over = f(["clip", "insert", "--track", "t3", "--asset", "a2", "--at", "0.25s", "--in", "0", "--dur", "1.5s"]).bindings.$clip;
+    const [a, b] = [f(["clip", "insert", "--track", "t1", "--asset", id("a1"), "--at", "0", "--dur", "2s"]), f(["clip", "insert", "--track", "t1", "--asset", id("a2"), "--at", "end", "--in", "1s", "--dur", "2s"])];
+    assertEqual([a.bindings.$clip, b.bindings.$clip], [id("c1"), id("c2")], "V1 clips");
+    const dissolve = f(["transition", "set", "--between", id("c1"), id("c2"), "--kind", "dissolve", "--dur", "0.2s"]);
+    assertEqual(dissolve.bindings.$transition, id("tr1"), "the dissolve");
+    const over = f(["clip", "insert", "--track", id("t3"), "--asset", id("a2"), "--at", "0.25s", "--in", "0", "--dur", "1.5s"]).bindings.$clip;
     // Item-relative keyframes: opacity 0 → 1 over the overlay, a 0° → 30° turn, a multiply blend.
     f(["keyframe", "set", over, "opacity", "--at", "0", "0"]);
     f(["keyframe", "set", over, "opacity", "--at", "1.5s", "1"]);
@@ -123,7 +127,7 @@ export async function run() {
     // Small enough to stay off the frame-id corners of the clips under it.
     f(["param", "set", over, "transform.scale", "0.4,0.4"]);
     writeFileSync(join(project, "words.json"), JSON.stringify(WORDS));
-    f(["caption", "import", "--track", "t4", "--words", "words.json", "--style", "preset:bold"]);
+    f(["caption", "import", "--track", id("t4"), "--words", "words.json", "--style", "preset:bold"]);
     assertEqual(f(["status"]).timelines.map((tl) => tl.end), ["4"], "timeline length");
 
     step(3, `fin look --at ${AT.join(",")}`);
@@ -134,7 +138,7 @@ export async function run() {
       // The job directory is removed once the job ends: copy its `in/` aside while it runs.
       rmSync(asideDir, { recursive: true, force: true });
       let done = false;
-      const pending = finAsync(sd, project, ["look", "--at", AT.join(","), "--originals"]).finally(() => (done = true));
+      const pending = finAsync(sd, project, ["look", "--size", TIMELINE_SIZE, "--at", AT.join(","), "--originals"]).finally(() => (done = true));
       jobDir = await copyJobAside(jobs, asideDir, () => done);
       const r = await pending;
       if (r.status !== 0) throw new Error(`fin look exited ${r.status}: ${r.text} ${r.stderr}`);
@@ -150,12 +154,13 @@ export async function run() {
     if (result.skipped.length === 0) throw new Error("no layer was skipped: the unmeasured caption should be");
     for (const s of result.skipped) {
       const want = { at: s.at, code: "CAPTIONS_UNMEASURED", details: { items: [s.item], keys: ["Inter|700|normal"], reason: "fontMissing" }, item: s.item, kind: "caption" };
-      if (!isDeepStrictEqual(s, want) || !["cap1", "cap2"].includes(s.item)) throw new Error(`unexpected skipped entry ${JSON.stringify(s)}`);
+      if (!isDeepStrictEqual(s, want) || ![id("cap1"), id("cap2")].includes(s.item)) throw new Error(`unexpected skipped entry ${JSON.stringify(s)}`);
     }
-    assertEqual(result.skipped.find((s) => s.at === "0")?.item, "cap1", "the caption skipped at 0");
+    assertEqual(result.skipped.find((s) => s.at === "0")?.item, id("cap1"), "the caption skipped at 0");
 
-    step(5, "plan hashes equal plans.json");
-    checkGolden("plans.json", result.frames.map((fr, i) => ({ at: AT[i], blake3: fr.plan })), { dir: GOLDEN_DIR, bless: blessing() });
+    step(5, "the plans equal plans.json (fin eval frame, tags as <tag>), grouped as the look's plan hashes");
+    const evalPlan = (at) => f(["eval", "frame", "--at", at]).plan;
+    checkGolden("plans.json", planGolden(evalPlan, AT, result.frames.map((fr) => fr.plan)), { dir: GOLDEN_DIR, bless: blessing(), plans: AT.map(evalPlan) });
 
     step(6, "frame ids read from the PNGs equal the nearest-frame rule");
     const cfr = Array.from({ length: 90 }, (_, i) => i);
@@ -195,7 +200,7 @@ export async function run() {
     await diagnostics(server, caps);
 
     step(11, "fin look reads the 1080 proxies through the originals' tables: same frame ids at the CFR times and the VFR midpoints, named for their source");
-    await proxyLook(f, result, cfr0());
+    await proxyLook(f, result, cfr0(), [id("a1"), id("a2")]);
 
     step(12, "an edit-listed clip (a gap, a cut, a repeated frame) looks the same through its proxy as through the original");
     proxyLookEdits(sd, tmp);
@@ -233,13 +238,15 @@ async function captionsDrawn(tmp) {
   try {
     const f = (args) => fin(sd, project, args);
     fin(sd, tmp, ["project", "create", project, "--name", "Captions"]);
-    assertEqual(f(["track", "add", "--kind", "caption"]).bindings.$track, "t3", "C1");
+    // This server mints with its own device tag: take the track id from its output.
+    const track = f(["track", "add", "--kind", "caption"]).bindings.$track;
+    assertEqual(untag(track), "t3_<tag>", "C1");
     writeFileSync(join(project, "words.json"), JSON.stringify(WORDS));
-    const imported = f(["caption", "import", "--track", "t3", "--words", "words.json", "--style", "preset:bold"]);
+    const imported = f(["caption", "import", "--track", track, "--words", "words.json", "--style", "preset:bold"]);
     assertEqual(imported.resolved.fonts.planned.map((p) => p.key), ["Inter|700|normal"], "the pinned face");
     const inter = (st) => st.files.find((x) => x.keys.includes("Inter|700|normal"))?.state.state;
     await waitFor("Inter Bold cached", () => inter(f(["fonts", "status"])) === "cached" || undefined, 15_000, () => `: ${inter(f(["fonts", "status"]))}`, 200);
-    const look = f(["look", "--at", DRAWN_AT.join(",")]);
+    const look = f(["look", "--size", TIMELINE_SIZE, "--at", DRAWN_AT.join(",")]);
     assertEqual(look.skipped, [], "skipped with the font cached");
     assertEqual(look.frames.map((fr) => [fr.width, fr.height]), DRAWN_AT.map(() => [1080, 1920]), "frame sizes");
     const pictures = look.frames.map((fr) => readPng(fr.file));
@@ -283,12 +290,12 @@ const cfr0 = () => Array.from({ length: 90 }, (_, i) => i);
  * ones the originals gave: the CFR clip's at the first four times, and the VFR clip's at its two
  * exact midpoints (the proxy is CFR: its own table would pick other frames there, plan Decision 7).
  */
-async function proxyLook(f, originals, cfr) {
-  for (const asset of ["a1", "a2"]) {
+async function proxyLook(f, originals, cfr, assets) {
+  for (const asset of assets) {
     const made = f(["media", "proxy", asset, "--tier", "1080"]);
     assertEqual([made.tier, made.state], ["1080", "ready"], `the 1080 proxy of ${asset}`);
   }
-  const look = f(["look", "--at", AT.join(",")]);
+  const look = f(["look", "--size", TIMELINE_SIZE, "--at", AT.join(",")]);
   assertEqual(look.frames.map((fr) => fr.source), AT.map(() => "proxy"), "frames read from the proxies");
   assertEqual(look.frames.map((fr) => fr.plan), originals.frames.map((fr) => fr.plan), "the same plans");
   const vfr = vfrPts(60);
@@ -304,7 +311,7 @@ async function proxyLook(f, originals, cfr) {
     assertEqual(readFrameId(readPng(look.frames[i].file), place, scale), want, `frame id at ${AT[i]} through the proxy`);
   }
   // `--originals` still reads the originals, and its files are as they were.
-  const again = f(["look", "--at", AT.join(","), "--originals"]);
+  const again = f(["look", "--size", TIMELINE_SIZE, "--at", AT.join(","), "--originals"]);
   assertEqual(again.frames.map((fr) => fr.source), AT.map(() => "original"), "--originals");
   assertEqual(again.frames.map((fr) => fr.file), originals.frames.map((fr) => fr.file), "the originals' files");
 }
@@ -325,14 +332,17 @@ function proxyLookEdits(sd, tmp) {
   const dir = join(tmp, "edits");
   fin(sd, tmp, ["project", "create", dir, "--name", "Edits"]);
   const f = (args) => fin(sd, dir, args);
-  assertEqual(f(["asset", "add", clip]).resolved.kind, "media", "the edit-listed asset");
-  f(["clip", "insert", "--track", "t1", "--asset", "a1", "--at", "0", "--dur", "5/6"]);
-  const made = f(["media", "proxy", "a1", "--tier", "1080"]);
+  const added = f(["asset", "add", clip]);
+  assertEqual(added.resolved.kind, "media", "the edit-listed asset");
+  const asset = added.bindings.$asset;
+  assertEqual(untag(asset), "a1_<tag>", "the edit-listed asset's id");
+  f(["clip", "insert", "--track", "t1", "--asset", asset, "--at", "0", "--dur", "5/6"]);
+  const made = f(["media", "proxy", asset, "--tier", "1080"]);
   assertEqual([made.tier, made.state], ["1080", "ready"], "the 1080 proxy of the edit-listed clip");
   const ids = (look) => look.frames.map((fr) => readFrameId(readPng(fr.file), placeFlat, 1.125));
-  const original = f(["look", "--at", EDITS_AT.join(","), "--originals"]);
+  const original = f(["look", "--size", TIMELINE_SIZE, "--at", EDITS_AT.join(","), "--originals"]);
   assertEqual(ids(original), EDITS_IDS, "the original's frame ids across the cut and the repeat");
-  const proxied = f(["look", "--at", EDITS_AT.join(",")]);
+  const proxied = f(["look", "--size", TIMELINE_SIZE, "--at", EDITS_AT.join(",")]);
   assertEqual(proxied.frames.map((fr) => fr.source), EDITS_AT.map(() => "proxy"), "frames read from the proxy");
   assertEqual(proxied.frames.map((fr) => fr.plan), original.frames.map((fr) => fr.plan), "the same plans");
   assertEqual(ids(proxied), EDITS_IDS, "the proxy's frame ids across the cut and the repeat");

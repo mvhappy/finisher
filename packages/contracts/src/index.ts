@@ -1,6 +1,7 @@
 export const PROTOCOL_VERSION = 2 as const;
 export { FinError } from "./errors.ts";
 export * from "./rpc.ts";
+export * from "./tx-commit.ts";
 export * from "./project-rpcs.ts";
 export * from "./history.ts";
 export * from "./audit.ts";
@@ -11,6 +12,7 @@ export * from "./agent-note.ts";
 export * from "./client-context.ts";
 export * from "./agent-admin.ts";
 export * from "./agent-guide.ts";
+export * from "./workspace.ts";
 export * from "./rules.ts";
 export * from "./saved-prompts.ts";
 export * from "./hooks.ts";

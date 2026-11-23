@@ -1,4 +1,4 @@
-//! `ArtifactRef` (`ar:<kind>:<hex16>`) and `ArtifactKind` (plan 8C Decision 1).
+//! `ArtifactRef` (`ar:<kind>:<hex16>`; plan 8C Decision 1, #313 Decision 2).
 
 use std::borrow::Cow;
 use std::fmt;
@@ -8,68 +8,13 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::json;
 
+use super::kind::{ArtifactKind, kind_pattern};
 use crate::error::CoreError;
-
-/// What an artifact is. A closed enum: `transcript` is made in 8C; the others are reserved by
-/// name for 8D–8F (they parse, and the host refuses them `ANALYZER_NOT_FOUND` until their batch).
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "camelCase")]
-pub enum ArtifactKind {
-    Transcript,
-    Scenes,
-    Loudness,
-    AudioClasses,
-    Beats,
-    Tracks,
-    CropPath,
-}
-
-impl ArtifactKind {
-    /// Every kind, in declaration order.
-    pub const ALL: [ArtifactKind; 7] = [
-        ArtifactKind::Transcript,
-        ArtifactKind::Scenes,
-        ArtifactKind::Loudness,
-        ArtifactKind::AudioClasses,
-        ArtifactKind::Beats,
-        ArtifactKind::Tracks,
-        ArtifactKind::CropPath,
-    ];
-
-    /// The wire name (`transcript`, `audioClasses`, …).
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ArtifactKind::Transcript => "transcript",
-            ArtifactKind::Scenes => "scenes",
-            ArtifactKind::Loudness => "loudness",
-            ArtifactKind::AudioClasses => "audioClasses",
-            ArtifactKind::Beats => "beats",
-            ArtifactKind::Tracks => "tracks",
-            ArtifactKind::CropPath => "cropPath",
-        }
-    }
-
-    /// The kind of a wire name, exactly (case-sensitive).
-    pub fn from_name(s: &str) -> Option<ArtifactKind> {
-        ArtifactKind::ALL.into_iter().find(|k| k.as_str() == s)
-    }
-
-    /// Named but not produced yet (every kind but `transcript` in 8C).
-    pub fn is_reserved(self) -> bool {
-        self != ArtifactKind::Transcript
-    }
-}
-
-impl fmt::Display for ArtifactKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
 
 /// An artifact's id: its kind and the first 16 lower-case hex digits of its recipe's BLAKE3
 /// ([`super::Recipe::artifact_ref`]). Written `ar:<kind>:<hex16>`; serialised as that string.
+/// A pack kind's ref is `ar:@acme/vision:faces:<hex16>`: parsed from both ends, so a built-in
+/// kind's ref is byte-identical to the closed enum's. The longest is 190 bytes.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ArtifactRef {
     pub kind: ArtifactKind,
@@ -92,7 +37,11 @@ fn is_hex16(h: &str) -> bool {
 
 impl ArtifactRef {
     /// A ref from its parts; refuses anything but 16 lower-case hex digits.
-    pub fn new(kind: ArtifactKind, hex16: impl Into<String>) -> Result<ArtifactRef, CoreError> {
+    pub fn new(
+        kind: impl Into<ArtifactKind>,
+        hex16: impl Into<String>,
+    ) -> Result<ArtifactRef, CoreError> {
+        let kind = kind.into();
         let hex16 = hex16.into();
         if !is_hex16(&hex16) {
             return Err(invalid(&format!("ar:{kind}:{hex16}"), "grammar"));
@@ -100,18 +49,16 @@ impl ArtifactRef {
         Ok(ArtifactRef { kind, hex16 })
     }
 
-    /// Parses `ar:<kind>:<hex16>` exactly: `INVALID_REQUEST {artifact, reason: grammar|kind}`.
+    /// Parses `ar:<kind>:<hex16>` exactly: the prefix `ar:`, the hex after the last `:`, the
+    /// kind between ([`ArtifactKind::parse`]). `INVALID_REQUEST {artifact, reason: grammar|kind}`.
     pub fn parse(s: &str) -> Result<ArtifactRef, CoreError> {
-        let mut parts = s.split(':');
-        let (Some("ar"), Some(kind), Some(hex), None) =
-            (parts.next(), parts.next(), parts.next(), parts.next())
-        else {
+        let Some((kind, hex)) = s.strip_prefix("ar:").and_then(|r| r.rsplit_once(':')) else {
             return Err(invalid(s, "grammar"));
         };
         if !is_hex16(hex) {
             return Err(invalid(s, "grammar"));
         }
-        let kind = ArtifactKind::from_name(kind).ok_or_else(|| invalid(s, "kind"))?;
+        let kind = ArtifactKind::parse(kind).map_err(|_| invalid(s, "kind"))?;
         Ok(ArtifactRef {
             kind,
             hex16: hex.to_string(),
@@ -153,7 +100,7 @@ impl JsonSchema for ArtifactRef {
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({
             "type": "string",
-            "pattern": "^ar:(transcript|scenes|loudness|audioClasses|beats|tracks|cropPath):[0-9a-f]{16}$",
+            "pattern": format!("^ar:({}):[0-9a-f]{{16}}$", kind_pattern()),
             "description": "An analysis artifact: `ar:<kind>:<hex16>`, the hex being the first 16 lower-case hex digits of BLAKE3 over the recipe's canonical JSON."
         })
     }

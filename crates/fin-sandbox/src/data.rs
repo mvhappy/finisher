@@ -7,6 +7,9 @@ use crate::policy::{Os, Profile};
 const TOOLCHAIN_LINUX: &str = include_str!("../data/linux/toolchain-base.txt");
 const TOOLCHAIN_MACOS: &str = include_str!("../data/macos/toolchain-base.txt");
 const TOOLCHAIN_WINDOWS: &str = include_str!("../data/windows/toolchain-base.txt");
+const PLUGIN_SYSTEM_LINUX: &str = include_str!("../data/linux/plugin-system.txt");
+const PLUGIN_SYSTEM_MACOS: &str = include_str!("../data/macos/plugin-system.txt");
+const PLUGIN_SYSTEM_WINDOWS: &str = include_str!("../data/windows/plugin-system.txt");
 const CLAUDE_LINUX: &str = include_str!("../data/linux/toolchain-claudeCode.txt");
 const CLAUDE_MACOS: &str = include_str!("../data/macos/toolchain-claudeCode.txt");
 const CLAUDE_WINDOWS: &str = include_str!("../data/windows/toolchain-claudeCode.txt");
@@ -116,19 +119,84 @@ fn expand_windows(entry: &str, var: &dyn Fn(&str) -> Option<String>) -> Option<S
 /// is also kept as itself.
 #[cfg(unix)]
 pub fn toolchain_base_resolved(os: Os) -> Vec<std::path::PathBuf> {
+    resolved(os, toolchain_base(os))
+}
+
+/// The system read roots of the `plugin` profile on `os` (spec 8 §16.1 "system libraries";
+/// plan 7C Task 16, decision A): `data/<os>/plugin-system.txt`, one absolute path per line.
+/// Narrower than [`toolchain_base`]: libraries and the loader's files, no tools.
+pub fn plugin_system(os: Os) -> Vec<&'static str> {
+    let text = match os {
+        Os::Linux => PLUGIN_SYSTEM_LINUX,
+        Os::Macos => PLUGIN_SYSTEM_MACOS,
+        Os::Windows => PLUGIN_SYSTEM_WINDOWS,
+    };
+    entries(text).collect()
+}
+
+/// Directories no entry of [`plugin_system`] may resolve to, whatever its spelling: a loader
+/// or library entry that is a link to one of these (Arch's `/lib64` and `/usr/lib64` are
+/// `/usr/lib`) is dropped, never granted (the review of plan 7C Task 16: `/usr/lib` also holds
+/// tools, package-manager helpers and `/usr/lib/credstore`).
+pub const PLUGIN_SYSTEM_TOO_BROAD: &[&str] =
+    &["/", "/usr", "/usr/lib", "/lib", "/etc", "/usr/share"];
+
+/// [`plugin_system`] resolved as [`toolchain_base_resolved`] resolves its list, without any
+/// entry that resolves to one of [`PLUGIN_SYSTEM_TOO_BROAD`]; empty on Windows (the container
+/// reads `%SystemRoot%` by its default ACLs).
+pub fn plugin_system_resolved(os: Os) -> Vec<std::path::PathBuf> {
+    #[cfg(unix)]
+    return plugin_system_with(os, &|p| std::fs::canonicalize(p).ok());
+    #[cfg(not(unix))]
+    {
+        let _ = os;
+        Vec::new()
+    }
+}
+
+/// [`plugin_system_resolved`] with `canonical` standing for the file system (tests simulate
+/// other hosts' layouts with it).
+pub fn plugin_system_with(
+    os: Os,
+    canonical: &dyn Fn(&std::path::Path) -> Option<std::path::PathBuf>,
+) -> Vec<std::path::PathBuf> {
+    let broad = |p: &std::path::Path| {
+        PLUGIN_SYSTEM_TOO_BROAD
+            .iter()
+            .any(|b| p == std::path::Path::new(b))
+    };
+    resolved_with(os, plugin_system(os), canonical, &|p| !broad(p))
+}
+
+#[cfg(unix)]
+fn resolved(os: Os, list: Vec<&'static str>) -> Vec<std::path::PathBuf> {
+    resolved_with(os, list, &|p| std::fs::canonicalize(p).ok(), &|_| true)
+}
+
+/// Each entry's links resolved by `canonical`, entries that do not exist or that `keep`
+/// refuses dropped (before nesting is judged, so a refused parent hides nothing), entries
+/// inside another dropped, sorted.
+fn resolved_with(
+    os: Os,
+    list: Vec<&'static str>,
+    canonical: &dyn Fn(&std::path::Path) -> Option<std::path::PathBuf>,
+    keep: &dyn Fn(&std::path::Path) -> bool,
+) -> Vec<std::path::PathBuf> {
     let mut out: Vec<std::path::PathBuf> = Vec::new();
-    for p in toolchain_base(os) {
-        let Ok(real) = std::fs::canonicalize(p) else {
+    for p in list {
+        let p = std::path::Path::new(p);
+        let Some(real) = canonical(p) else {
             continue;
         };
         // macOS: a link entry is kept as well as its target (Seatbelt grants the link itself
         // only; `/bin/sh` reads `/private/var/select/sh`). Its directory must be canonical.
-        let p = std::path::Path::new(p);
-        let parent_real = p.parent().and_then(|d| std::fs::canonicalize(d).ok());
-        if os == Os::Macos && real != p && parent_real.as_deref() == p.parent() {
+        let parent_real = p.parent().and_then(canonical);
+        if os == Os::Macos && real != p && parent_real.as_deref() == p.parent() && keep(p) {
             out.push(p.to_path_buf());
         }
-        out.push(real);
+        if keep(&real) {
+            out.push(real);
+        }
     }
     out.sort();
     out.dedup();
@@ -141,11 +209,129 @@ pub fn toolchain_base_resolved(os: Os) -> Vec<std::path::PathBuf> {
 mod tests {
     use super::*;
 
+    /// A host layout: `links` maps a path prefix to its target; `exists` lists real paths.
+    fn layout<'a>(
+        links: &'a [(&'a str, &'a str)],
+        exists: &'a [&'a str],
+    ) -> impl Fn(&std::path::Path) -> Option<std::path::PathBuf> + 'a {
+        move |p| {
+            let mut s = p.to_string_lossy().into_owned();
+            for (from, to) in links {
+                if s == *from || s.starts_with(&format!("{from}/")) {
+                    s = format!("{to}{}", &s[from.len()..]);
+                }
+            }
+            exists
+                .iter()
+                .any(|e| s == *e || e.starts_with(&format!("{s}/")))
+                .then(|| std::path::PathBuf::from(s))
+        }
+    }
+
+    #[test]
+    fn the_plugin_system_roots_never_widen_to_usr_lib_on_any_layout() {
+        use std::path::PathBuf;
+        let p = |v: &[&str]| v.iter().map(PathBuf::from).collect::<Vec<_>>();
+        let tail = [
+            "/etc/ld.so.cache",
+            "/etc/localtime",
+            "/etc/ssl/openssl.cnf",
+            "/usr/share/zoneinfo",
+        ];
+        let with_tail = |v: &[&'static str]| {
+            let mut all = v.to_vec();
+            all.extend(tail);
+            all
+        };
+        // Arch: `/lib64`, `/usr/lib64` and `/lib` are `/usr/lib`, where the libraries are. The
+        // loader file is granted; `/usr/lib` itself never is (such a host's plugins cannot
+        // start confined: a residual, not a widening).
+        let arch_links = [
+            ("/lib64", "/usr/lib"),
+            ("/usr/lib64", "/usr/lib"),
+            ("/lib", "/usr/lib"),
+        ];
+        let arch = with_tail(&["/usr/lib/ld-linux-x86-64.so.2", "/usr/lib/libc.so.6"]);
+        let got = plugin_system_with(Os::Linux, &layout(&arch_links, &arch));
+        assert!(
+            !got.iter().any(|g| g == std::path::Path::new("/usr/lib")),
+            "{got:?}"
+        );
+        assert!(
+            got.contains(&PathBuf::from("/usr/lib/ld-linux-x86-64.so.2")),
+            "{got:?}"
+        );
+        // Fedora aarch64: the loader in `/usr/lib` (through `/lib`), the libraries in `/usr/lib64`.
+        let fedora_links = [("/lib64", "/usr/lib64"), ("/lib", "/usr/lib")];
+        let fedora = with_tail(&["/usr/lib/ld-linux-aarch64.so.1", "/usr/lib64/libc.so.6"]);
+        let got = plugin_system_with(Os::Linux, &layout(&fedora_links, &fedora));
+        assert_eq!(
+            got,
+            p(&[
+                "/etc/ld.so.cache",
+                "/etc/localtime",
+                "/etc/ssl/openssl.cnf",
+                "/usr/lib/ld-linux-aarch64.so.1",
+                "/usr/lib64",
+                "/usr/share/zoneinfo",
+            ])
+        );
+        // Debian with a split `/usr`: the loader and libc under `/lib/<triplet>`.
+        let split = with_tail(&[
+            "/lib/x86_64-linux-gnu/libc.so.6",
+            "/lib64/ld-linux-x86-64.so.2",
+            "/usr/lib/x86_64-linux-gnu/libstdc++.so.6",
+        ]);
+        let got = plugin_system_with(Os::Linux, &layout(&[], &split));
+        for want in [
+            "/lib/x86_64-linux-gnu",
+            "/lib64",
+            "/usr/lib/x86_64-linux-gnu",
+        ] {
+            assert!(got.contains(&PathBuf::from(want)), "{want}: {got:?}");
+        }
+        // Every layout: nothing too broad, ever.
+        for got in [
+            plugin_system_with(Os::Linux, &layout(&arch_links, &arch)),
+            plugin_system_with(Os::Linux, &layout(&fedora_links, &fedora)),
+            plugin_system_with(Os::Linux, &layout(&[], &split)),
+        ] {
+            for b in PLUGIN_SYSTEM_TOO_BROAD {
+                assert!(!got.contains(&PathBuf::from(b)), "{b}: {got:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_plugin_system_list_holds_libraries_not_tools() {
+        // Library directories only: never all of `/usr/lib` or `/lib` (tools, package-manager
+        // helpers, `/usr/lib/credstore`), no tool directory, no network files.
+        let list = plugin_system(Os::Linux);
+        assert!(!list.is_empty());
+        for p in &list {
+            assert!(
+                !p.ends_with("/bin")
+                    && !["/usr/lib", "/lib"].contains(p)
+                    && !p.starts_with("/proc"),
+                "{p}"
+            );
+            assert!(
+                !["/etc/passwd", "/etc/hosts", "/etc/resolv.conf"].contains(p),
+                "{p}"
+            );
+        }
+        // macOS: the Seatbelt base covers system code; Windows: the container's default ACLs.
+        assert!(plugin_system(Os::Macos).is_empty());
+        assert!(plugin_system(Os::Windows).is_empty());
+    }
+
     #[test]
     fn every_entry_is_absolute_for_its_os() {
         for p in toolchain_base(Os::Linux)
             .into_iter()
             .chain(toolchain_base(Os::Macos))
+            .chain(plugin_system(Os::Linux))
+            .chain(plugin_system(Os::Macos))
         {
             assert!(
                 p.starts_with('/') && !p.ends_with('/') && !p.contains("//") && !p.contains("/."),

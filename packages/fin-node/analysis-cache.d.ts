@@ -15,7 +15,9 @@ export type { AnalysisCacheStatus, AnalysisCommitted, AnalysisEntry, AnalysisGcR
 /**
  * `ar:<kind>:<hex16>` of `recipe` (fin-core's canonical JSON and BLAKE3, the one implementation;
  * Decision 1). Throws `INVALID_REQUEST` for a recipe the canonical form refuses (a float in
- * `params`, a bad model hash, an empty name) or an unknown kind.
+ * `params`, a bad model hash, an empty name) or a name that is not a kind. `kind` is a built-in's
+ * bare name (`transcript`) or a pack's `@<publisher>/<name>:<kind>` (#313): the ref is then
+ * `ar:@acme/vision:faces:<hex16>` (parsed from both ends; at most 190 characters).
  */
 export declare function analysisArtifactRef(recipe: Recipe, kind: ArtifactKind): string;
 
@@ -53,7 +55,13 @@ export interface AnalysisCommitArgs {
 /**
  * `<server-data>/cache/analysis/`: `<kind>/<hex16>.json` (the artifact's bytes) beside the host's
  * `<hex16>.meta.json`, indexed in `index.db` (SQLite, WAL) by fin-node only; plugins never see a
- * cache path. Every call runs in order on the cache's own thread. Errors:
+ * cache path. `<kind>/` is a built-in's name (`transcript/`) or, for a pack's kind
+ * `@<publisher>/<name>:<kind>`, `@<publisher>/<name>/<kind>/` (no `:` in a path segment; #313), `<kind>` with each uppercase
+ * letter written `_` and its lowercase (`fAces` → `f_aces/`; #460).
+ * A pack's kind is opaque here: its commit checks only that the copy is a JSON object (at most
+ * 64 MiB), and its entries are listed, counted in `status().byKind` under the full name, served
+ * by ref and evicted whether or not the pack is installed. Every call runs in order on the
+ * cache's own thread. Errors:
  * `PLUGIN_OUTPUT_INVALID {reason: link | notRegular | linked | size | truncated | schema, rule?,
  * cause?}` (a commit's refusal of the plugin's output, never retried; `notRegular` also covers an
  * output the host cannot open or read, any I/O failure on the plugin's own file, `EACCES` and

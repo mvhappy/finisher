@@ -354,8 +354,9 @@ describe("the probe", () => {
     expect(await readCodexProbeCache(data())).toEqual([]);
   });
 
-  withFake("flags_hash_covers_flags_not_session", async () => {
-    const { binary } = install();
+  // Launch planning only puts the binary in argv[0]: these need no fake (#406).
+  test("flags_hash_covers_flags_not_session", async () => {
+    const binary = join(tmp, "codex");
     await withBox(sandboxDeps(), async (box) => {
       const l = probeLaunch(box, OS, "auto", binary);
       const h = flagsHashOf(l);
@@ -382,7 +383,7 @@ describe("the probe", () => {
   });
 
   test("host_launch_cwd_must_be_the_hosts_own_workspace", async () => {
-    const { binary } = install();
+    const binary = join(tmp, "codex");
     await withBox(sandboxDeps(), async (box) => {
       const other = join(box.workspace, "..", "host-00000000000000000000000000");
       expect(() => probeLaunch({ env: box.env, workspace: other }, OS, "auto", binary)).toThrow(/working directory is not its own workspace|session environment is wrong/);
@@ -1107,10 +1108,11 @@ describe("the pinned binary", () => {
       // Unsigned: a throwaway host home, no auth.json, the parent environment PATH and LANG only.
       expect(existsSync(REAL), `the pinned binary at ${REAL} (pnpm codex:pin)`).toBe(true);
       // Both modes, with this host's FIN_SERVER kind (the test host runs `direct`: a socket).
-      // The host fact (review S3): Codex finds bubblewrap on the app server's PATH (`/usr/bin:/bin`
-      // here) or beside its binary, where Finisher never ships it; with none the proof is
-      // `unavailable`. With one, `ok` only when the run itself printed a refused outside write.
-      const bwrap = ["/usr/bin/bwrap", "/bin/bwrap"].some((p) => existsSync(p));
+      // The host fact (review S3): Codex finds bubblewrap on the app server's PATH (the parent's,
+      // which the host sandbox passes on) or beside its binary, where Finisher never ships it;
+      // with none the proof is `unavailable`. With one, `ok` only when the run itself printed a
+      // refused outside write. Gitea #294: looked up along that PATH, not at two fixed places.
+      const bwrap = (parent.PATH ?? "").split(":").some((d) => d !== "" && existsSync(join(d, "bwrap")));
       for (const mode of ["auto", "manual"] as const) {
         const r = await run(probeCodex({ sandbox: sandboxDeps(), binary: REAL, timeoutMs: 60_000, mode }));
         expect(r.version).toBe(PIN);

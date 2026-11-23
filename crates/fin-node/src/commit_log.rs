@@ -451,17 +451,27 @@ pub(crate) fn commit(
     tx: Tx,
     generation: Option<&Generation>,
     meta: Option<&str>,
+    plan: bool,
     after: impl FnOnce(&Store, &CommittedTx),
 ) -> Result<String, CoreError> {
     let guard = guard_of_meta(meta)?;
+    let opts = crate::journal::ctx::commit_opts_of_meta(meta)?;
     let attempt = Attempt::edit(j, s.project_id(), &tx, meta);
     let _ = s.take_write_outcome();
-    let r = s.with_guard(guard, |s| s.commit_at_generation(tx, generation));
+    let r = s.with_guard(guard, |s| {
+        if plan {
+            s.plan_commit_expecting(tx, generation, &opts)
+        } else {
+            s.commit_expecting(tx, generation, &opts)
+        }
+    });
     let note = s.take_write_outcome();
     let micros = attempt.as_ref().map_or(0, Attempt::micros);
     match r {
         Ok(c) => {
-            after(s, &c);
+            if !plan {
+                after(s, &c);
+            }
             let json = encode(&c)?;
             if let Some(a) = attempt {
                 a.committed(note, micros, c);

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { Engine, FontManager, type FinNodeError, testHooks } from "../index.js";
 import { type CatalogFile, catalogJson, catalogPin, FontServer, sha256, waitFor } from "./fontserver.ts";
+import { Tag } from "./tagged.ts";
 
 const hooks = testHooks!;
 let tmp: string;
@@ -246,28 +247,36 @@ describe("font manager", () => {
       const s = await status(engine);
       return s.fonts.missing.length === 0 && s.fonts.fetching.length === 0 ? true : undefined;
     }, 10_000, "the pinned file fetched");
+    // Minted ids carry the device tag (spec 4 §4.9.1): the first commit's placeholders name the
+    // track and style; later commits use the ids it bound.
+    const ids: Record<string, string> = { track: "$k", style: "$s" };
     const caption = (id: string, at: string, text: string) => ({
-      op: "item.insert", id, track: "t3", at, duration: "2", mode: "overwrite", kind: "caption", style: "st1",
+      op: "item.insert", id, track: ids.track, at, duration: "2", mode: "overwrite", kind: "caption", style: ids.style,
       words: text.split(" ").map((t) => ({ text: t, start: "0", end: "0" })),
     });
     const commitOps = async (txId: string, ops: unknown[]) =>
       engine.commit(JSON.stringify({ txId, author: "a", branch: "main", baseRev: await engine.head("main"), schemaVersion: 2, ops }));
-    await commitOps("c1", [
-      { op: "track.add", id: "$k", timeline: "tl1", kind: "caption" },
-      { op: "style.add", id: "$s", name: "Test", set: { "text.family": "Test sans", "text.weight": 400 } },
-      caption("$c", "0", "hi there"),
-    ]);
+    const first = JSON.parse(
+      await commitOps("c1", [
+        { op: "track.add", id: "$k", timeline: "tl1", kind: "caption" },
+        { op: "style.add", id: "$s", name: "Test", set: { "text.family": "Test sans", "text.weight": 400 } },
+        caption("$c", "0", "hi there"),
+      ]),
+    ) as { bindings: Record<string, string> };
+    ids.track = first.bindings.$k!;
+    ids.style = first.bindings.$s!;
+    const tag = Tag.of(first.bindings.$c);
     const plan = JSON.parse(await engine.evalFrame("main", null, "1")) as { layers: Array<{ caption?: { layout: { faces: string[] } | null } }>; textEngine?: string };
     expect(plan.layers[0]?.caption?.layout?.faces).toEqual([sha256(f.bytes)]);
     expect(plan.textEngine).toContain("fin-text/");
     // A word far wider than the safe zone: refused with the measured numbers.
     const e = await rejection(commitOps("c2", [caption("$d", "3", "x".repeat(200))]));
     expect(e.code).toBe("CAPTION_OVERFLOW");
-    expect(e.details?.item).toBe("cap2");
+    expect(e.details?.item).toBe(tag.id("cap2"));
     // Hebrew text no pin covers: accepted, unmeasured, and the status says so.
     await commitOps("c3", [caption("$h", "6", "שלום")]);
     const w = (await status(engine)).warnings.find((x) => x.code === "FONT_UNPINNED");
-    expect(w?.details).toEqual({ key: "script:Hebr", items: ["cap2"] });
+    expect(w?.details).toEqual({ key: "script:Hebr", items: [tag.id("cap2")] });
     expect(w?.fix).toContain("fin fonts pin");
   });
 
@@ -277,8 +286,9 @@ describe("font manager", () => {
     const { engine } = await open();
     const commitOps = async (txId: string, ops: unknown[]) =>
       JSON.parse(await engine.commit(JSON.stringify({ txId, author: "a", branch: "main", baseRev: await engine.head("main"), schemaVersion: 2, ops }))) as { bindings: Record<string, string> };
+    let style = "";
     const hebrew = (track: string) => ({
-      op: "item.insert", id: "$h", track, at: "0", duration: "2", mode: "overwrite", kind: "caption", style: "st1",
+      op: "item.insert", id: "$h", track, at: "0", duration: "2", mode: "overwrite", kind: "caption", style,
       words: [{ text: "שלום", start: "0", end: "0" }],
     });
     const unpinned = async () => (await status(engine)).warnings.find((x) => x.code === "FONT_UNPINNED")?.details?.items;
@@ -288,6 +298,7 @@ describe("font manager", () => {
       { op: "timeline.add", id: "$tl", name: "Second", rate: "30", resolution: [1920, 1080] },
     ]);
     const track = bindings.$k!;
+    style = bindings.$s!;
     let n = 0;
     const removals: Array<[string, (item: string) => Promise<unknown[]>]> = [
       ["lift", async (item) => [{ op: "item.delete", item, mode: "lift" }]],

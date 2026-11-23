@@ -11,6 +11,7 @@ import type { AclGrant, HostMsg, JobSpawnRequest } from "@finisher/core-types";
 import type { AclBrokerGrant } from "@finisher/fin-node";
 import { afterEach, describe, expect, test } from "vitest";
 import { finError } from "../../src/errors.ts";
+import { EngineHost } from "../../src/jobs/host.ts";
 import type { AclBroker } from "../../src/sandbox/broker.ts";
 import { FakeHost } from "../support/fake-host.ts";
 import { closeTestEngines, testEngine, until } from "../support/jobs.ts";
@@ -142,11 +143,14 @@ describe("the job host's grants (plan 7C Decision 18)", () => {
   test("a_table_that_cannot_be_granted_starts_nothing_and_leaves_nothing", async () => {
     const { acl, ops, held } = recordingBroker();
     const fake = host({ perJobGrants: false }, ops, () => {
-      throw finError("SANDBOX_UNAVAILABLE", "no grant table for the spawn: x", {});
+      // fin-node's refusal, spelled as the job host spells a spawner's (#443).
+      throw finError("SANDBOX_UNAVAILABLE", "spawner refused: SANDBOX_UNAVAILABLE: the worker profile: x", {});
     });
     const t = await testEngine({ jobHost: fake.factory, acl, testKinds: { overrides: { "test.warm": { maxAttempts: 1 } } } });
     const v = await t.runJob("test.warm", { value: 1 }, { project: "A" });
     expect([v.state, v.error?.code]).toEqual(["failed", "SANDBOX_UNAVAILABLE"]);
+    // Read as the sandbox's refusal: its profile named, as on the warm path.
+    expect(v.error?.details).toMatchObject({ profile: "worker", need: "spawner refused: SANDBOX_UNAVAILABLE: the worker profile: x" });
     expect(fake.spawns).toEqual([]);
     expect(ops).toEqual(["revoke proc:1"]);
     expect(held).toEqual([]);
@@ -226,4 +230,121 @@ describe("the job host's grants (plan 7C Decision 18)", () => {
     expect([v.state, v.warm]).toEqual(["succeeded", true]);
     expect(ops.filter((o) => o.includes("job:"))).toEqual([]);
   });
+
+  test("plugin_processes_of_one_key_share_one_owner_and_it_is_revoked_with_the_last", async () => {
+    // #444: a key's grants (its temp, its call capability) are the same for each of its
+    // processes, and the broker holds one owner per (path, SID); a second owner is refused.
+    const { acl, ops, owners: all } = recordingBroker();
+    const { h, fake, group } = await pluginHost(acl, TABLE);
+    const [a, b] = await Promise.all([h.spawn(group, pluginReq("/tmp/keys/k1"), () => {}), h.spawn(group, pluginReq("/tmp/keys/k1"), () => {})]);
+    const other = await h.spawn(group, pluginReq("/tmp/keys/k2"), () => {});
+    const owners = all.filter((o) => o.startsWith("key:"));
+    expect(owners).toHaveLength(2);
+    expect(owners[0]).toMatch(/^key:[0-9a-f]{8}-k1$/);
+    // Each process grants its own table, under the key's one owner.
+    expect(ops.filter((o) => o.includes("/tmp/keys/k1"))).toEqual([`grant ${owners[0]} /tmp/keys/k1`, `grant ${owners[0]} /tmp/keys/k1`]);
+    fake.exit(a, { reason: "exited", code: 0 });
+    fake.exit(other, { reason: "exited", code: 0 });
+    await until(() => (ops.includes(`revoke ${owners[1]}`) ? true : undefined));
+    // k1 is still held by its other process.
+    expect(ops.filter((o) => o.startsWith("revoke key:"))).toEqual([`revoke ${owners[1]}`]);
+    fake.exit(b, { reason: "exited", code: 0 });
+    await until(() => (ops.includes(`revoke ${owners[0]}`) ? true : undefined));
+    await h.shutdown(0);
+  });
+
+  test("a_second_process_of_a_key_with_another_table_is_granted_its_own", async () => {
+    // Its holder's data (so its container) can differ from the first's: nothing of its table is skipped.
+    const { acl, ops } = recordingBroker();
+    const table = (r: JobSpawnRequest): AclGrant[] => [{ path: r.args?.[0] ?? r.cwd, trustee: { kind: "sid", value: "S-1-15-3-1" }, mask: MODIFY, scope: "owner" }];
+    const { h, group } = await pluginHost(acl, table);
+    await Promise.all([h.spawn(group, pluginReq("/tmp/keys/k1", "/data/h1"), () => {}), h.spawn(group, pluginReq("/tmp/keys/k1", "/data/h2"), () => {})]);
+    expect(ops.filter((o) => o.startsWith("grant")).map((o) => o.split(" ")[2])).toEqual(["/data/h1", "/data/h2"]);
+    await h.shutdown(0);
+  });
+
+  test("a_failed_first_grant_of_a_key_fails_its_spawn_and_not_the_one_waiting_behind_it", async () => {
+    let refused = false;
+    const { acl, ops } = recordingBroker({
+      probe: (op, _owner, path) => {
+        if (op === "grant" && path === "/tmp/keys/k1" && !refused) {
+          refused = true;
+          throw finError("PATH_NOT_ALLOWED", "refused", {});
+        }
+      },
+    });
+    const { h, fake, group } = await pluginHost(acl, TABLE);
+    const [first, second] = await Promise.allSettled([h.spawn(group, pluginReq("/tmp/keys/k1"), () => {}), h.spawn(group, pluginReq("/tmp/keys/k1"), () => {})]);
+    expect([first.status, second.status]).toEqual(["rejected", "fulfilled"]);
+    // The key is still held: nothing revoked until its live process exits.
+    expect(ops.filter((o) => o.startsWith("revoke key:"))).toEqual([]);
+    fake.exit((second as PromiseFulfilledResult<number>).value, { reason: "exited", code: 0 });
+    await until(() => (ops.some((o) => o.startsWith("revoke key:")) ? true : undefined));
+    await h.shutdown(0);
+  });
+
+  test("a_table_refused_midway_leaves_none_of_the_keys_entries", async () => {
+    // The key's entry is granted, the next (static) one refused: the spawn fails and its release
+    // revokes what the key's owner holds.
+    const { acl, ops, held } = recordingBroker({
+      probe: (op, _owner, path) => {
+        if (op === "grant" && path === "/bin/fin-workers") throw finError("PATH_NOT_ALLOWED", "refused", {});
+      },
+    });
+    const { h, group } = await pluginHost(acl, TABLE);
+    await expect(h.spawn(group, pluginReq("/tmp/keys/k1"), () => {})).rejects.toThrow();
+    expect(ops.filter((o) => o.includes("key:")).map((o) => o.split(" ")[0])).toEqual(["grant", "revoke"]);
+    expect(held.filter((g) => g.owner.startsWith("key:"))).toEqual([]);
+    await h.shutdown(0);
+  });
+
+  test("a_spawn_that_fails_after_its_grant_keeps_the_key_of_the_process_beside_it", async () => {
+    const { acl, ops } = recordingBroker();
+    const { h, fake, group } = await pluginHost(acl, TABLE);
+    const spawn = fake.spawn.bind(fake);
+    let failed = false;
+    fake.spawn = async (g, r) => {
+      if (!failed) {
+        failed = true;
+        throw finError("WORKER_UNAVAILABLE", "the worker could not start", {});
+      }
+      return spawn(g, r);
+    };
+    const [first, second] = await Promise.allSettled([h.spawn(group, pluginReq("/tmp/keys/k1"), () => {}), h.spawn(group, pluginReq("/tmp/keys/k1"), () => {})]);
+    expect([first.status, second.status]).toEqual(["rejected", "fulfilled"]);
+    expect(ops.filter((o) => o.startsWith("revoke key:"))).toEqual([]);
+    fake.exit((second as PromiseFulfilledResult<number>).value, { reason: "exited", code: 0 });
+    await until(() => (ops.some((o) => o.startsWith("revoke key:")) ? true : undefined));
+    await h.shutdown(0);
+  });
+
+  test("a_key_spawned_while_its_revoke_is_pending_is_granted_after_it", async () => {
+    const { acl, ops } = recordingBroker({ slowRevoke: 200 });
+    const { h, fake, group } = await pluginHost(acl, TABLE);
+    const a = await h.spawn(group, pluginReq("/tmp/keys/k1"), () => {});
+    fake.exit(a, { reason: "exited", code: 0 });
+    // The revoke of the key's owner has started; the next process of the key waits for it.
+    await h.spawn(group, pluginReq("/tmp/keys/k1"), () => {});
+    const k1 = ops.filter((o) => o.includes("key:") && (o.startsWith("revoke") || o.includes("/tmp/keys/k1")));
+    expect(k1.map((o) => o.split(" ")[0])).toEqual(["grant", "revoke", "grant"]);
+    await h.shutdown(0);
+  });
+});
+
+/** The engine host on the scripted host, its broker `acl` and its table `table`. */
+async function pluginHost(acl: AclBroker, table: (r: JobSpawnRequest) => AclGrant[]) {
+  const fake = new FakeHost(() => {});
+  Object.assign(fake, { aclGrants: table });
+  const h = await EngineHost.start({ binaryDir: "/nowhere" }, () => 0, () => {}, fake.factory, acl);
+  return { h, fake, group: h.openGroup({ label: "g" }) };
+}
+
+/** A plugin-profile spawn in the key directory `cwd` (`data`: its table's data directory). */
+const pluginReq = (cwd: string, data?: string): JobSpawnRequest => ({
+  role: "worker",
+  family: "plugin",
+  profile: "plugin",
+  program: { bundled: "fin-workers" },
+  cwd,
+  ...(data === undefined ? {} : { args: [data] }),
 });

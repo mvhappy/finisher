@@ -46,6 +46,7 @@ macro_rules! insert {
 
 pub const EDIT_ROWS: &[Row] = &[
     row!("asset.add", op!("asset.add"), TX),
+    row!("asset.update", op!("asset.update"), TX),
     row!(
         "clip.insert",
         &[
@@ -133,6 +134,15 @@ pub const EDIT_ROWS: &[Row] = &[
     row!("fonts.repin", op!("font.repin"), TX),
     row!("fonts.unpin", op!("font.unpin"), TX),
     row!("batch", crate::registry_rpcs::rpc!("tx.commit"), TX),
+    // An apply with `expect` is told apart by its `expectRev`; one without is a batch's request.
+    row!(
+        "apply",
+        &[crate::registry_rpcs::RpcUse {
+            method: "tx.commit",
+            matches: &[("expectRev", crate::registry_rpcs::Match::Present(true))],
+        }],
+        TX
+    ),
 ];
 
 /// The name pattern of a plugin command, exported as the last registry entry. `fin @<id>

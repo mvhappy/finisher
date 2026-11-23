@@ -94,7 +94,7 @@
 8. **`JobRights`** (opaque in 5C, defined here, generated): `{principal: {kind, id}, class, scopes: [scope], projects: "all" | [projectId], branch?: {root, subtree: true}, libraries: "all" | [libraryId], grants: [Permission]}`, computed once at submit as **invoker ∩ grants** (spec §3.7's mapping: `project:read` → `project.read`; `project:write` → `project.write` limited to `tx.commit` of the returned transaction; `media:read` → `library.read` and asset reads; `jobs:submit` → `jobs.submit` for the plugin's own kinds) and checked again on every call against the live principal (a revoked or narrowed invoker narrows its running plugin calls at the next call).
 9. **Process limits before 7C** (spec §3.3): memory `fixedMiB: 2048` per process (5C `MemoryRule`; analyzers' declared need is 8C's), 8 processes and 1,024 open files through 5C's `job_limits` (rlimits on unix, the job object on Windows), CPU priority from the job's QoS, 5C's hard kill. After 7C the same limits come from the `plugin` profile.
 10. **Egress in 8B is brokered HTTPS without credentials.** **Decision (2026-11-08):** coordinator. Spec §1.5 puts "brokered egress bound to `ModelGateway` grants" in 8G, while spec §3.1 lists brokered egress among the host-side rules every code plugin runs under from 8B. Task 8 builds `net.fetch` with every network rule of spec §9.3 (HTTPS only, declared and approved origins, the host's own resolution with private, loopback, link-local, CGNAT, Tailscale, multicast, unspecified and IPv4-mapped forms refused, connection to the checked address with SNI and `Host` from the origin, same-origin redirects ≤ 3, cross-origin redirects returned unfollowed, 64 MiB and 120 s caps, a per-plugin rate limit) and **no secret injection**: a request naming a grant answers `SECRET_MISSING {name}`, and `secret.grant` (raw) does not exist. **`ModelGateway` grant binding moves to 8G**, which binds grant handles to (plugin, name, origins) (spec §22 item 21 asks 7 for the origin field) and adds injection; 7A's `ModelGateway` change and its audit are not pulled forward.
-11. **Response bodies** are held by the host (≤ 64 MiB) and read by the plugin in pages of ≤ 768 KiB (`net.read {handle, offset, length}`, base64 in the reply), released when the call's job ends; streaming a body into `out/` is for cold kinds (8G's providers).
+11. **Response bodies** are held by the host (≤ 64 MiB) and read by the plugin in pages of ≤ 768,000 bytes (the context's `pageBytes`; `net.read {handle, offset, length}`, base64 in the reply), released when the call's job ends; streaming a body into `out/` is for cold kinds (8G's providers).
 12. **`Tx.via`** (spec §3.8): `Via {plugin: "<id>@<version>", command: "<name>"}` on `fin_core::Tx`, `skip_serializing_if = "Option::is_none"`, ignored by apply and replay, no upcaster (absent = none; existing records hash unchanged). **The server strips `via` from every client-sent `tx.commit`** before validation; only `plugins/host/commands.ts` sets it. Rebase and cherry-pick carry it.
 13. **Command arguments use a restricted JSON Schema subset, validated by our own pure code** (`fin-plugin-api::schema_subset`): `type` (`object` at the top, `string`, `number`, `integer`, `boolean`, `array`), `properties`, `required`, `additionalProperties: false` (required at every object), `enum`, `const`, `minimum`/`maximum`, `minLength`/`maxLength`, `pattern` (a linear-time regex: the `regex` crate already in the tree), `items`, `minItems`/`maxItems`, `description` (a message key); nothing else (no `$ref`, no remote references, no formats). The manifest validator checks the schema at install (8A's `validate`), and the host checks arguments with the same code before the job is created. **Deviation from spec §18.1:** no `jsonschema` crate (smaller surface, wasm-safe, no remote `$ref`).
 14. **Host API 1.1.0.** `commands` becomes consumable (spec §3.4: a newly consumable kind bumps the minor); `hooks` becomes consumable only in Task 17 (1.2.0). A manifest's `hostApi` range must include the running host's (`PLUGIN_HOST_API`), as 8A checks.
@@ -235,8 +235,8 @@ pub fn validate_args(schema: &SchemaSubset, args: &Value) -> Result<(), Vec<ArgP
 **Files:** Create `apps/finisherd/src/plugins/host/calls.ts`, `apps/finisherd/src/plugins/host/log.ts`; tests `apps/finisherd/test/plugins-calls.test.ts`.
 
 **Methods (host API 1.1):**
-- `project.snapshot {page?}` (`project:read`): the call's project and branch at the job's pinned `rev`, as canonical JSON paged in ≤ 768 KiB base64 pages; the same `rev` for every page of one job.
-- `project.view {budget?, range?}` (`project:read`): `fin view` text (sub-project 4's view), capped at 768 KiB.
+- `project.snapshot {page?}` (`project:read`): the call's project and branch at the job's pinned `rev`, as canonical JSON paged in pages of ≤ 768,000 bytes before base64; the same `rev` for every page of one job.
+- `project.view {budget?, range?}` (`project:read`): `fin view` text (sub-project 4's view), cut to 786,432 JSON-encoded bytes (`VIEW_BYTES`).
 - `net.fetch`, `net.read`: Task 8.
 - `log {level, msg}`: rate-limited (20 per second per process, then counted), scrubbed (paths and control characters removed), capped (4 KiB), written to the server log with the plugin's keyed id, never journaled.
 - **Reserved, answered `INVALID_REQUEST {method, availableFrom}`:** `analysis.get`, `analysis.find`, `media.pcm`, `media.frames` (8C), `media.file` (8H), `job.submit` (8C, Decision 6), `secret.grant` (8G, Decision 10).
@@ -392,6 +392,31 @@ fin_plugin_sdk::main!(MyPlugin);   // hello (v 1, the SDK's minor), --warm, the 
 
 - [ ] **Steps:** rebase onto 7C (Tasks 7–9), tests, implementation, three gates and `rtk pnpm e2e` → PASS. **Commit** `feat(plugins): start plugin processes through 7C's plugin profile where it is enforced`.
 
+#### Task 16 execution (plugin-blocker stream P3, 2026-11-21; #193)
+
+**Built on** 7C Task 16's checkpoint (merge `b15301527`: the profile's own system read roots, `plugin-system.txt`). Measured with `FIN_TEST_SANDBOX_READY=plugin` over the finisherd plugin tests on Linux and macOS 27 (17–19 failures, the same classes on both):
+- a `@dev` row's folder is outside the store: `SANDBOX_UNAVAILABLE … no package directory in the plugin store is granted`;
+- warm plugins run cold under a sandbox (`warm-policy.ts` treats only `worker` as warm-capable), so warm-pid, drain, disable and crash-loop tests fail;
+- tests assert `confined: false` (lifecycle, console, e2e `plugin-code` step 2);
+- a probe lists `/proc/self/fd` (denied under Landlock);
+- macOS: `PWD`/`SHLVL` in the plugin's environment (fixed in 7C's checkpoint).
+
+**Decided (design review, 2026-11-21; plan 7C "Task 16 execution" G–K).**
+- *G, dev folders:* finisherd sets `FIN_PLUGIN_PACKAGE=<dir>` on every plugin spawn; `prepare` strips it from the child's environment for every plugin spawn (also where the profile passes), with a test. `plugin_input` takes the `read` grant equal to it as the package: inside `plugins/store/` (at most one store grant), or a dev directory outside server data, not an ancestor of server data or home, not under the sensitive or personal folders. `store_dir` keeps its name (doc comment). finisherd refuses such a dev folder at `loadDevPlugin` with a `USAGE` fix where `profiles.plugin` is enforced. **Owner question** (handoff, report): a `@dev` folder in Documents/Desktop/Downloads cannot run where the profile is enforced; refuse with a clear fix (recommended, built meanwhile) or carve it out.
+- *H:* a plugin whose start the spawner refused (`SANDBOX_UNAVAILABLE`) reports `plugin.exit {reason: sandbox}`; first `jobs/host.ts` maps a plugin spawner refusal (`SANDBOX_UNAVAILABLE:` prefix, one place) to `SANDBOX_UNAVAILABLE {profile: plugin}`; the reason reaches fin-node as a non-payload hint beside the raw plugin id; no new `worker.exit` field or `ExitReason` variant. A seccomp `SIGSYS` kill stays `crash`.
+- *I:* no store re-hash (owner, 7C Decision 21; 8B Decision 16); spec 8 §16.1/§24.4 record that the residual closes on each OS where `plugin` is enforced (store and a `@dev` folder are read-only to the plugin); the user's own unsandboxed processes stay the residual.
+- *J:* plugins stay warm under the profile: `warmSandboxed(…, "plugin")` false always (also the `selfSandboxed` shortcut), `warmConfined` keeps the per-project tag; no OS branch. Fix the `/proc/self/fd` probe instead of granting `/proc`; `confined: false` asserts follow caps.
+- *K:* Windows container per (package, holder data directory), temp through the per-key call capability (as built); the Windows run checks with real attempts and `AccessCheck` that another holder's `pdata` and another key's temp are unreadable, a container with no data directory holds only package grants, a kept data ACL never outlives `readWrite`→`read`, and a dev row's container is named from its package.
+- Rows: `feat(sandbox): enable plugin on linux` in its own commit once the full sets pass with it on, **after** a Landlock ABI 3 run and a Landlock-disabled boot (7C F); macOS waits for the owner (7C C); Windows on its own branch (7C D).
+- Spec 8 §16.1 "As built": refresh the deviations (seccomp is installed on Linux, macOS sets the open-files limit, warm plugins stay warm, container wording); 8B Task 16's "accept one grant under `plugins/data/`/`authdata/`" is superseded by #310 (`pdata`).
+
+**Steps (test-first).**
+1. fin-sandbox: `FIN_PLUGIN_PACKAGE` mapping and stripping (`grants.rs`, `spawner/mod.rs`; tests in `grants_data_tests.rs`, `spawner_linux.rs`).
+2. finisherd: `family.ts` sets it; `dev.ts` refuses a personal-folder dev dir where enforced; `warm-policy.ts` keeps plugins warm; `jobs/host.ts` maps the refusal; the `plugin.exit` hint (`plugins/host/stats.ts` or where `plugin.exit` is recorded; fin-node `PluginExitReason`).
+3. Tests that follow caps; the `/proc/self/fd` probe; `plugins-confinement.test.ts` with Task 16's named tests.
+4. e2e `plugin-code`: the enforced-profile steps (`confined` from caps, no `PLUGINS_UNCONFINED`, a sibling holder's data and another key's temp denied).
+5. Full sets with `FIN_TEST_SANDBOX_READY=plugin` on Linux and macOS; then the Linux row commit (after F).
+
 ### Task 17: Hook handlers (`hooks:observe`, `hooks:modify`) — tier: opus
 
 **Depends on:** **7F's hook engine** (agent §9) and Task 9.
@@ -422,7 +447,7 @@ fin_plugin_sdk::main!(MyPlugin);   // hello (v 1, the SDK's minor), --warm, the 
 
 **Depends on:** Tasks 1–18 (16 and 17 where they landed).
 
-Each row on **macOS arm64**, **Windows 11 x64** and **Linux x64** (kernel ≥ 6.2, and a Landlock-disabled host for the warning row), as a non-elevated user; under the packaged Electron app on macOS and Windows where one exists (sub-project 9), else with finisherd's Node. Numbers to `archive/sp8/8b-validation.md` by role, never by host; durable conclusions to the spec (Task 20).
+Each row on **macOS arm64**, **Windows 11 x64** and **Linux x64** (kernel ≥ 6.2, and a Landlock-disabled host for the warning row: not owed, owner 2026-11-22, #189, kernel 7.0 qualifies), as a non-elevated user; under the packaged Electron app on macOS and Windows where one exists (sub-project 9), else with finisherd's Node. Numbers to `archive/sp8/8b-validation.md` by role, never by host; durable conclusions to the spec (Task 20).
 
 - [ ] 1. `FIN_REQUIRE_SERVER=1 cargo test --workspace`, `pnpm test`, `pnpm gates`, `pnpm e2e` (all scenarios, `plugin-code` included) green.
 - [ ] 2. Budgets (spec §15.4): cold start to the first `ready`/answer: native ≤ 150 ms, Node ≤ 400 ms; command round trip on a warm process ≤ 20 ms p95 over 200 runs (Decision 7: record the 5C hand-off and the commit separately).
@@ -436,13 +461,40 @@ Each row on **macOS arm64**, **Windows 11 x64** and **Linux x64** (kernel ≥ 6.
 
 **8B is done** when every row passes or has an accepted, recorded exception. **Commit** (records only) `docs: 8B validation results`.
 
+#### Task 19 execution (plugin-blocker stream P3, 2026-11-22; #194)
+
+**Already measured** (7C Task 16 / 8B Task 16 runs, merges `b15301527`, `40842ba01`, `1461151ed`):
+- *Row 1:* Linux full set green but #433 (ENOENT vs EACCES on a host that allows user namespaces); macOS 27 fin-sandbox, plugin tests and e2e `plugin-code` green; Windows 11 (non-elevated): fin-sandbox suites green, plugin tests 1 failure (#445, predates 8B Task 16); no full Windows or macOS `pnpm test`/`e2e` run in this round.
+- *Rows 3, 4, 7:* covered by the plugin suites on all three OSes (`plugins-host-family`: the allow-listed environment, `only_stdio_inherited` and the open-files limit, Node's denied flags; `plugins-runtime-lifecycle`: crash loop, disable, update while running) — green on Linux, macOS and (row off) Windows.
+- *Row 5, system resolver (#450, 2026-11-23):* `system_resolver_localhost_is_private` passes on macOS 27.0.1 (`dscacheutil` answers ::1 and 127.0.0.1) and Windows 11 build 26300, `plugins-egress.test.ts` 19/19 on each at integration `5a0450028`; with Linux the cell is done on all three. Still owed: the IPv6-only public origin (needs IPv6 internet).
+- *Row 8:* "where enforced" was the test-hooks row: the plugin escape suite and `plugins-confinement` pass on Linux and macOS with it; since 2026-11-22 `plugin` is in `READY` on all three, and Windows passes with it (#444).
+
+**Steps.**
+1. Row 2: measure cold start (Node, native) and the warm round trip (p50/p95/p99 over 200 runs, the 5C hand-off apart from the commit) on Linux, macOS 27 and Windows 11 (open point A), with the plugin row off and on (Linux, macOS).
+2. Row 5: the broker's private-address matrix with the system resolver (open point B).
+3. Rows 6 and 9 (open point C).
+4. Record the numbers in `archive/sp8/8b-validation.md` (by role), the durable results in spec 8 §24.4 (Task 20), tick what passed, and fix the `756 KiB` comments (#194's second part: `fin-plugin-api::protocol::calls` docs and `packages/plugin-sdk/src/host.ts:24`, regenerating `packages/core-types`).
+
+**Open points (recommendations first).**
+- **A. How the budgets are measured.** (1, recommended) a committed opt-in test, `apps/finisherd/test/plugins-budgets.test.ts`, skipped unless `FIN_PLUGIN_BUDGETS=1`: the plugin family with the Node probe and the Rust example (`example-rust-tools`, as `plugins-sdk-e2e` builds it), cold start = submit of a job on a fresh warm key to its answer (spawn, `hello`, the job), the warm round trip = 200 echo jobs on one warm process, reporting p50/p95/p99 and asserting nothing but a sanity bound (so a loaded host never fails it); each host runs the same commit; (2) a scratch script in `archive/` (not reviewable, not rerunnable by the next stream); (3) assert the §15.4 budgets as gates (flaky on shared hosts).
+- **B. Row 5 (broker, system resolver).** (1, recommended) a test-hooks-free run of `plugins-egress`' private-address cases against the host's own addresses through the real resolver (`localhost`, the host's LAN address by name where it has one) on each OS, recorded; IPv6-only origin and proxy-in-environment: unit-level as built, recorded as such; (2) skip row 5 as an exception.
+- **C. Rows 6 and 9.** Row 6 (a TCC prompt) needs a person at the Mac and the packaged app (sub-project 9), and row 9 needs CI, which this round does not run (owner: no CI runs). (1, recommended) record both as accepted exceptions with their reason in §24.4, and the packaged-Electron condition of every row as not yet available; (2) hold 8B open for them.
+- **D. "8B is done".** (1, recommended) tick Task 19 with the exceptions above recorded (A–C) and Task 20's measured results written, but leave #194 open only if a row fails its budget; (2) leave Task 19 open until Windows passes the plugin row (#444).
+
+**Decided (design review, 2026-11-22).**
+- *A:* `apps/finisherd/test/plugins-budgets.test.ts`, opt-in (`FIN_PLUGIN_BUDGETS=1`), numbers to `archive/sp8/budgets.jsonl` (git-ignored); `FIN_STRICT_TIMING=1` on top asserts §15.4 (the repo's timing pattern), otherwise a sanity bound only. Series: cold start = `plugin.command.run` (dry run) on a fresh process, an upper bound of §15.4's "to `initialize` answered"; the warm round trip over 200 runs on the command path, dry run and through `tx.commit`'s checks (the commit's write apart, Decision 7). The native example in a release build. Each run records the OS, Node and the plugin profile's state; the budget is judged on the row-off figure, the row-on difference is the "sandbox launch" allowance (no number in the spec). macOS 27 numbers are supplementary (owner: macOS 26); none of these hosts is a media §14 reference machine.
+- *B:* `https://localhost` through the system resolver is an always-run `EGRESS_PRIVATE_ADDRESS` case of `plugins-egress.test.ts`; the host's own name or LAN address only in an opt-in run; a proxy in the environment is already an always-run case; an IPv6-only public origin is not run (needs IPv6 internet).
+- *C:* rows 6 (a TCC prompt: needs the packaged app, sub-project 9, and a person at the Mac) and 9 (CI: no CI this round) are "not run (deferred)", not accepted exceptions; every row ran with finisherd's Node (no packaged Electron yet).
+- *D:* tick per row and OS cell, not Task 19 as a whole; 8B is not declared done. Task 20's measured results go into §24.4 as a by-role table; #194 closes after its merge; a budget miss gets an issue of its own; one issue lists the owed Task 19 cells not already under #189, #444, #445 or #433. The `756 KiB` comments: `ProjectSnapshotPage.bytes_b64` and `NetRead`: "at most the context's `pageBytes` (768,000 from finisherd; never above `PAGE_BYTES`)"; `HttpRequest.body_b64`: the host's request-body cap (768,000 on finisherd); `ProjectView`: cut by the host to fit one envelope line (786,432 bytes on finisherd); the SDK ceiling comments stay, with "finisherd sends 768,000".
+- *Corrections:* rows 3, 4 and 7 are not covered on all OSes: `only_stdio_inherited` and the open-files limit are Linux-only tests, the Windows kill-on-close job and process limit are tested for workers, not the plugin family, and "a store tree edited behind the server" is `no_rehash_before_cold_start` (`plugins-host-family`); row 1 is green nowhere in full (#433 on Linux, no full macOS or Windows run).
+
 ### Task 20: Spec as built, architecture pointer, notices and tracker — tier: sonnet
 
 **Depends on:** Task 19.
 
 **Files:** Modify `docs/specs/2026-11-07-sub-project-8-plugins-design.md` (status line; a new **§24 "Sub-batch 8B as built"** mirroring §23: this plan's decisions As built / Deviation, review fixes, owner decisions and the answers to the questions below, measured results, residuals; §3.4 rewritten to the one wire (Decision 2); "As built" notes in §1.5, §3.1–3.8, §4.2, §5.1, §5.3, §5.5, §7, §9.3, §11, §13, §15.1, §16, §17, §18.1 (no `jsonschema`); §22 gains the 5C/8 wire contradiction and its resolution), `docs/specs/2026-11-07-sub-project-5-control-plane-design.md` (§6.12's residual "`journalSink` leaves the `plugin` field out" marked resolved; the plugin family's warm-slot limit), `docs/specs/2026-11-01-finisher-architecture-design.md` §27 (a pointer item for 8B; arch §16's sandbox wording per spec §22 item 23), `THIRD_PARTY_NOTICES.md` (nothing new is linked; the SDK packages' own MIT notice), the branch's `.work/` handoff file (8B done; residuals and follow-ups for 7C, 7F, 8C, 8G, sub-project 11's publication of the SDKs).
 
-- [ ] **Steps:** write the as-built section from the tasks' commits and Task 19's results, update the tracker → three gates → PASS. **Commit** `docs: 8B as built`.
+- [x] **Steps:** write the as-built section from the tasks' commits and Task 19's results, update the tracker → three gates → PASS. **Commit** `docs: 8B as built`. *Done (2026-11-22, #194): §24.4 holds Task 19's measured budgets and its rows by OS role; Task 19 stays open for the owed cells (#450, #445, #448, #449; #433, #444 and #189 closed 2026-11-22).*
 
 ---
 

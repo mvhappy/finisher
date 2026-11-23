@@ -20,6 +20,7 @@ import {
 } from "./generated/schemas.ts";
 import { DEVICE_RPCS } from "./device-rpcs.ts";
 import { REVIEW_RPCS } from "./review-rpcs.ts";
+import { AssetProbePayload, AssetProbeSuccess } from "./workspace.ts";
 import {
   AudioPlanSchema,
   EvalAudioPayload,
@@ -265,26 +266,8 @@ export const ProjectRefSuccess = Schema.Struct({
   rev: Schema.Number,
 });
 
-/**
- * Protocol 2: the probe is for `projectId` (reach: in that project's folder for an agent or MCP
- * principal; a device's allowed roots, 5B Decision 32). `as: "matte"` (6D Decision 22) probes a
- * video file as a `matte` asset (its video stream; audio ignored; no video is refused).
- * `branch` (6D Task 14): the branch the asset will be added on (an id, a name or
- * `<name>#<id>`; default `main`), whose font pins an SVG's text families must all be in.
- */
-export const AssetProbePayload = Schema.Struct({
-  projectId: Schema.String,
-  path: Schema.String,
-  as: Schema.optional(Schema.Literal("matte")),
-  branch: Schema.optional(Schema.String),
-});
-/**
- * What `asset.probe` answers: fin-probe's `Probe` (generated, as its schema): the asset kind
- * its bytes show and that kind's fields, absent ones omitted; for MP4/MOV `media`, fin-media's
- * `MediaInfo` (display size, rotation, colour, HDR, VFR; never in `asset.add`).
- */
+// `asset.probe`'s payload and answer (`Probe` + `placed?`) live in `workspace.ts` (7G Task 10).
 export { ProbeSchema };
-export const AssetProbeSuccess = ProbeSchema;
 
 /**
  * What a client read a branch at: the database's `incarnation` (new after every rebuild) and
@@ -300,13 +283,10 @@ export const GenerationSchema = Schema.Struct({
  * `generation`: the generation the client read the branch at (from `snapshot.get`). With it
  * the commit is refused with `HISTORY_REWOUND` when that history was rewound or the database
  * rebuilt since, instead of being rebased over a history the client never saw. Required since
- * protocol 2 (spec §3.6).
+ * protocol 2 (spec §3.6). `dryRun` (`isDryRunCommit`, `tx-commit.ts`): see `tx.commit`.
  */
-export const TxCommitPayload = Schema.Struct({
-  projectId: Schema.String,
-  tx: Schema.Unknown,
-  generation: GenerationSchema,
-});
+const ExpectRev = Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))); // 7G: the head the tx was written against; another is CONFLICT {reason: headMoved}
+export const TxCommitPayload = Schema.Struct({ projectId: Schema.String, tx: Schema.Unknown, generation: GenerationSchema, expectRev: ExpectRev, dryRun: Schema.optional(Schema.Boolean) });
 /** A committed record, passed through (fin-core validated it), typed as the generated `CommittedTx`. */
 export { CommittedTxSchema };
 
@@ -441,7 +421,10 @@ export const FinRpcs = RpcGroup.make(
    * fingerprint, reason: crashed|hung|memory|loadFailed|slots|renderFailed}` (exit 3), one that
    * cannot run `TEMPLATE_UNCHECKED {asset, fingerprint, reason}` (exit 5, retryable), a file that is
    * not the template the op names `ASSET_CHANGED`; nothing commits. Records arriving by sync or
-   * import are not gated.
+   * import are not gated. `dryRun: true` (spec 4 §4.9.7 question 10; `server.hello` announces
+   * `tx.commit.dryRun`): the `CommittedTx` the commit would make (its minted bindings under the
+   * project's tag), nothing kept, claimed or published, the write guard still checked, the
+   * template gate not run; it needs only `project.read`. Errors are the commit's.
    */
   Rpc.make("tx.commit", {
     payload: TxCommitPayload,

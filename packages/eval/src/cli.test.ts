@@ -44,7 +44,9 @@ describe("pnpm eval run and resume", () => {
   it("refuse bad options as usage errors", () => {
     for (const [args, want] of [
       [["run"], "name at least one --cli"],
-      [["run", "--cli", "claude"], "not built yet (plan 7H Task 9)"],
+      [["run", "--cli", "claude:"], "claude:<model>"],
+      [["run", "--cli", "claude:bad model"], "is not a model name"],
+      [["run", "--cli", "fake", "--model", "sonnet"], "--model names the model of a bare --cli claude"],
       [["run", "--cli", "codex"], "not built yet (plan 7H Task 10)"],
       [["run", "--cli", "local"], "local:<model>"],
       [["run", "--cli", "fake:maybe"], "oracle or null"],
@@ -109,6 +111,37 @@ describe("pnpm eval report", () => {
     expect(md).toContain("Earlier (run-a)");
     expect(md).toContain("pass → broke");
     expect(md).toContain("Catches: Applying one op to every match.");
+  });
+
+  it("--root names the checkout, as the other commands take it", () => {
+    const dir = put("2026-11-18", "run-b", runB());
+    put("2026-11-17", "run-a", runA());
+    mkdirSync(join(root, "evals/tasks/crossfade-all"), { recursive: true });
+    writeFileSync(join(root, "evals/tasks/crossfade-all/task.json"), JSON.stringify({ catches: "Applying one op to every match." }));
+    const elsewhere = mkdtempSync(join(tmpdir(), "eval-cli-other-"));
+    try {
+      const o = out();
+      // The context's checkout has no such run: `--root` wins over it.
+      expect(main(["report", "--root", root, "run-b", "--against", "run-a"], o, { root: elsewhere }), o.errs.join("\n")).toBe(0);
+      const md = readFileSync(join(dir, "summary.md"), "utf8");
+      expect(md).toContain("Earlier (run-a)");
+      expect(md).toContain("Catches: Applying one op to every match.");
+      const bare = out();
+      expect(main(["report", "run-b", "--root"], bare, { root: elsewhere })).toBe(1);
+      expect(bare.errs.join("\n")).toContain("--root needs a checkout");
+      expect(bare.errs.join("\n")).toContain("[--root <checkout>]");
+      // An option is not a value: `--root --bogus` (and `--against --bogus`) is refused, not a path.
+      for (const [args, msg] of [
+        [["report", "run-b", "--root", "--bogus"], "--root needs a checkout"],
+        [["report", "--root", root, "run-b", "--against", "--bogus"], "--against needs a run id"],
+      ] as const) {
+        const o2 = out();
+        expect(main([...args], o2, { root: elsewhere }), args.join(" ")).toBe(1);
+        expect(o2.errs.join("\n")).toContain(msg);
+      }
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
   });
 
   it("a missing run, a bad id or no id is an error, nothing is written", () => {

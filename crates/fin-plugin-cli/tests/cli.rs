@@ -188,6 +188,18 @@ fn new_then_validate_then_pack() {
         let dir = env.s(kind);
         let n = env.ok(&["new", kind, &dir]);
         assert_eq!(n["kind"], kind);
+        // The scaffold requires the features it uses (arch D39, #300).
+        let m: Value = serde_json::from_slice(
+            &std::fs::read(Path::new(&dir).join("finisher-plugin.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(m["hostApi"], "^1.6");
+        let want = if kind == "content" {
+            json!(["kind:captionStyles"])
+        } else {
+            json!([])
+        };
+        assert_eq!(m["requires"], want);
         let v = env.ok(&["validate", &dir]);
         assert_eq!(v["ok"], true);
         assert_eq!(v["kind"], kind);
@@ -321,6 +333,17 @@ fn publish_fills_custom_metadata_from_manifest() {
         .len();
     assert_eq!(custom.bytes_unpacked, bytes.len() as u64 + style);
     assert!(!custom.yanked);
+    // #428: the manifest's `requires`, sorted, is signed too.
+    let requires: Vec<String> = custom
+        .requires
+        .expect("the scaffold declares requires")
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let mut want: Vec<String> = serde_json::from_value(m["requires"].clone()).unwrap();
+    want.sort();
+    assert_eq!(requires, want);
+    assert!(!requires.is_empty());
 }
 
 #[test]

@@ -2,17 +2,18 @@
 
 use std::collections::BTreeMap;
 
-use fin_core::{
-    CommittedTx, CoreError, ItemBody, MemIds, Op, Project, SCHEMA_VERSION, Tx, apply_tx,
-};
+use fin_core::{CommittedTx, CoreError, MemIds, Op, Project, SCHEMA_VERSION, Tx, apply_tx};
 use serde_json::{Value, json};
 
 use super::{
     Globals, IN_FLIGHT_CODES, args_hash, author, echo, echo_owner, idem_key_reused, lookup,
     same_command, target_branch,
 };
-use crate::backend::{Backend, Snapshot};
+use crate::backend::{Backend, CommitOpts, Snapshot};
 use crate::output::{USAGE, VALIDATION, exit_code, usage};
+
+#[path = "dry_plan.rs"]
+mod dry_plan;
 
 /// Accumulates ops for one transaction while tracking the state they produce.
 pub struct Builder<'a> {
@@ -87,26 +88,11 @@ pub fn rename_json(value: &mut Value, names: &BTreeMap<String, String>) {
     }
 }
 
-/// Whether `ops` may need font pins (plan 4C Decision 35): caption text or styles. Other ops
-/// add no face and no script, so they are not sent to `fonts.plan`.
-fn needs_fonts(ops: &[Op]) -> bool {
-    ops.iter().any(|op| {
-        let name = op.name();
-        name.starts_with("caption.")
-            || name.starts_with("style.")
-            || match op {
-                Op::ItemInsert(i) => matches!(i.body, ItemBody::Caption { .. }),
-                Op::ItemRestore(r) => matches!(r.item.body, ItemBody::Caption { .. }),
-                _ => false,
-            }
-    })
-}
-
-/// What `resolved.fonts` says about one planned pin: its op, key and source.
-fn pin_echo(op: &Op) -> Value {
-    let v = serde_json::to_value(op).unwrap_or(Value::Null);
-    json!({ "op": op.name(), "key": v.get("key"), "source": v.pointer("/pin/source") })
-}
+#[path = "builder_expect.rs"]
+mod expect;
+#[path = "builder_fonts.rs"]
+mod fonts_echo;
+use fonts_echo::{batch_fonts, needs_fonts, pin_echo, with_fonts};
 
 pub(super) fn with_detail(mut e: CoreError, key: &str, value: Value) -> CoreError {
     if let Some(map) = e.details.as_object_mut() {
@@ -428,7 +414,18 @@ impl<'a> Builder<'a> {
     }
 
     /// Commits (or dry-runs) the planned ops and builds the write document.
-    pub fn finish(mut self, globals: &Globals, resolved: Value) -> Result<Value, CoreError> {
+    pub fn finish(self, globals: &Globals, resolved: Value) -> Result<Value, CoreError> {
+        self.finish_with(globals, resolved, CommitOpts::default())
+    }
+
+    /// [`Builder::finish`] with `opts` (`expect_rev`, sent with the commit or the server's
+    /// plan; [`Builder::expect_head`] checks it against the snapshot before planning).
+    pub fn finish_with(
+        mut self,
+        globals: &Globals,
+        resolved: Value,
+        opts: CommitOpts,
+    ) -> Result<Value, CoreError> {
         if !self.looked {
             let inputs = self.inputs.clone();
             self.look_up(globals, &inputs)?;
@@ -465,27 +462,16 @@ impl<'a> Builder<'a> {
         let pins = tx.ops.len() - self.ops.len();
         let resolved = with_fonts(resolved, &fonts);
         if dry && earlier.is_none() {
-            let applied = apply_tx(
-                &self.base.project,
-                &tx,
-                &mut MemIds::after(&self.base.project),
-            )?;
-            let mut doc = json!({
-                "dryRun": true,
-                "txId": tx.tx_id,
-                "bindings": applied.bindings,
-                "diff": applied.diff,
-                "resolved": resolved,
-            });
-            batch_fonts(&mut doc, fonts);
-            return Ok(doc);
+            return self.dry_answer(&tx, pins, resolved, fonts, &opts);
         }
         let generation = self.base.generation.as_ref();
         // Whether the answer is the commit this attempt just sent (so on its branch).
         let mut fresh = earlier.is_none();
         let sent = match earlier {
             Some(c) => Ok(c),
-            None => (self.backend.commit(&tx, generation)).map_err(|e| self.at_line(e, pins)),
+            None => {
+                (self.backend.commit(&tx, generation, &opts)).map_err(|e| self.at_line(e, pins))
+            }
         };
         let committed = match (sent, &self.deferred) {
             (Ok(committed), _) => committed,
@@ -576,22 +562,5 @@ impl<'a> Builder<'a> {
         });
         batch_fonts(&mut doc, fonts);
         Ok(doc)
-    }
-}
-
-/// `resolved.fonts` on a single command's echo (an object).
-fn with_fonts(mut resolved: Value, fonts: &Option<Value>) -> Value {
-    if let (Some(f), Some(map)) = (fonts, resolved.as_object_mut()) {
-        map.insert("fonts".into(), f.clone());
-    }
-    resolved
-}
-
-/// A batch's echo is a list of steps: its fonts go on the document.
-fn batch_fonts(doc: &mut Value, fonts: Option<Value>) {
-    if let Some(f) = fonts
-        && doc["resolved"].is_array()
-    {
-        doc["fonts"] = f;
     }
 }

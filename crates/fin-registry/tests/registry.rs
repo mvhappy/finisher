@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use fin_plugin_api::{PluginId, PluginKind};
 use fin_registry::editor::{Role, SigningKey};
 use fin_registry::registry::{Registry, RegistryConfig, RootSource};
-use fin_registry::search::SearchQuery;
+use fin_registry::search::{HostCaps, SearchQuery};
 use fin_registry::tuf::{FixedClock, Freshness, sha256_hex};
 use support::tuf::Reg;
 
@@ -47,6 +47,14 @@ fn copy_dir(from: &Path, to: &Path) {
         let p = to.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, bytes).unwrap();
+    }
+}
+
+/// This host's announced features and API version.
+fn host() -> HostCaps {
+    HostCaps {
+        features: fin_plugin_api::host_features(),
+        host_api: fin_plugin_api::host_api(),
     }
 }
 
@@ -149,7 +157,7 @@ fn search_reads_custom_metadata_only() {
     let reg = added(&r);
     // No package byte is read: delete them all.
     std::fs::remove_dir_all(r.repo.join("targets")).unwrap();
-    let all = reg.search(&SearchQuery::default());
+    let all = reg.search(&SearchQuery::default(), &host());
     let ids: Vec<(&str, &str)> = all
         .iter()
         .map(|l| (l.id.as_str(), l.latest.as_str()))
@@ -168,12 +176,12 @@ fn search_reads_custom_metadata_only() {
         text: Some("PACK".into()),
         kind: Some(PluginKind::Content),
     };
-    assert_eq!(reg.search(&q).len(), 1);
+    assert_eq!(reg.search(&q, &host()).len(), 1);
     let q = SearchQuery {
         text: None,
         kind: Some(PluginKind::Code),
     };
-    assert!(reg.search(&q).is_empty());
+    assert!(reg.search(&q, &host()).is_empty());
     let info = reg.info(&id("@acme/pack")).unwrap();
     let vs: Vec<&str> = info.versions.iter().map(|v| v.version.as_str()).collect();
     assert_eq!(vs, ["1.0.0", "1.2.0"]);
@@ -193,7 +201,7 @@ fn yanked_hidden_but_exact_installable() {
     r.b.yank("@acme/gone", &"1.0.0".parse().unwrap(), &acme)
         .unwrap();
     let reg = added(&r);
-    let listed = reg.search(&SearchQuery::default());
+    let listed = reg.search(&SearchQuery::default(), &host());
     assert_eq!(listed.len(), 1, "a fully yanked plugin is hidden");
     assert_eq!(
         (listed[0].latest.as_str(), listed[0].versions.len()),

@@ -7,7 +7,7 @@
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
-import type { FinError, Principal, RpcRule, RuleFacts, Scope } from "@finisher/contracts";
+import { type FinError, type Principal, type RpcRule, type RuleFacts, type Scope, WORKSPACE_DIR } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import type { CataloguedFile } from "../library/reach.ts";
@@ -118,6 +118,33 @@ export async function canonicalPath(p: string): Promise<string> {
 }
 
 const canonical = (p: string): Effect.Effect<string> => Effect.promise(() => canonicalPath(p));
+
+/**
+ * 7G Task 10: a probe to place (`asset.probe {place: true}`) of a path in the project's
+ * `workspace/` whose file, through a link, lies outside it is refused up front. The probe would
+ * link the file the link names while `fin` records the workspace path it sent, which the commit
+ * refuses (`workspaceAsset`, whose fix is to add the same path again): a loop.
+ */
+function workspaceLinkOut(deps: ChainProjects, projectId: string, sent: string, real: string): Effect.Effect<void, FinError> {
+  return Effect.gen(function* () {
+    const dir = deps.dirOf(projectId) ?? (yield* indexedProjectDir(deps, projectId));
+    if (dir === undefined) return;
+    const realWs = yield* canonical(join(dir, WORKSPACE_DIR));
+    if (inside(real, realWs)) return;
+    // Named in the workspace: as sent (a link on the way below it), or once the folders above the file are followed.
+    const forms = [join(dir, WORKSPACE_DIR), join(yield* canonical(dir), WORKSPACE_DIR)];
+    const above = join(yield* canonical(dirname(sent)), basename(sent));
+    if (![sent, above].some((p) => forms.concat(realWs).some((f) => p !== f && inside(p, f)))) return;
+    return yield* Effect.fail(
+      finError(
+        "PATH_NOT_ALLOWED",
+        `${sent} is a link in the agent workspace to a file outside it, which cannot be placed`,
+        { tag: "asset.probe", path: sent, reason: "workspaceLink" },
+        `copy the file itself into the workspace, or add the file the link names: fin asset add ${real}`,
+      ),
+    );
+  });
+}
 
 /** The most of `finisher.project.json` read before authorisation. */
 export const PROJECT_FILE_MAX = 64 * 1024;
@@ -267,7 +294,13 @@ export function resolve(
     }
     let pathsIn: string | undefined;
     if (want.has("probePath")) {
-      const path = yield* Effect.flatMap(requireAbsolute("path", String(out.path)), canonical);
+      const sent = yield* requireAbsolute("path", String(out.path));
+      const path = yield* canonical(sent);
+      // Only for a project the caller reaches: nothing about another project's folder is looked up before the reach check.
+      const pid = out.projectId;
+      if (out.place === true && typeof pid === "string" && (job === undefined || job.principal.projects === "*" || job.principal.projects.includes(pid))) {
+        yield* workspaceLinkOut(deps, pid, sent, path);
+      }
       paths.push(path);
       probePaths.push(path);
       out = { ...out, path };

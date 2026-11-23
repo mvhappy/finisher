@@ -135,6 +135,8 @@ export interface PrepareCtx<P> {
   readonly attempt: number;
   /** What the submitter left for the hooks (`SubmitSpec.host`; persisted, never a worker's). */
   readonly host?: unknown;
+  /** The pools this attempt holds (`KindSpec.resources`, resolved when the job was indexed). */
+  readonly resources?: ReadonlyArray<string>;
 }
 
 export interface SucceededCtx<P, R> extends PrepareCtx<P> {
@@ -434,6 +436,18 @@ export function validateMappedFiles(files: ReadonlyArray<MappedFile>): string[] 
   return errors;
 }
 
+/**
+ * Why a helper's files are refused: one names a directory (`…/`). A helper is granted each of
+ * its files as itself, and Landlock grants a directory with its whole subtree (#424 review).
+ */
+export function helperDirectoryError(helpers: ReadonlyArray<HelperSpec>): string | undefined {
+  for (const h of helpers) {
+    const dir = h.files.find((name) => name.endsWith("/"));
+    if (dir !== undefined) return `helper ${h.id}: ${JSON.stringify(dir)} is a directory; a helper is granted files only`;
+  }
+  return undefined;
+}
+
 function refuse(what: string): never {
   throw new Error(`job registry: ${what}`);
 }
@@ -482,6 +496,10 @@ export function makeKindRegistry(): KindRegistry {
       if (k.files !== undefined && typeof k.files !== "function") {
         const errors = validateMappedFiles(k.files);
         if (errors.length > 0) refuse(`kind ${k.kind}: ${errors.join("; ")}`);
+      }
+      if (k.helpers !== undefined && typeof k.helpers !== "function") {
+        const bad = helperDirectoryError(k.helpers);
+        if (bad !== undefined) refuse(`kind ${k.kind}: ${bad}`);
       }
       kinds.set(k.kind, k as KindSpec);
     },

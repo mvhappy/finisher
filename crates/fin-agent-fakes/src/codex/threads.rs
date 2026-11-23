@@ -103,11 +103,14 @@ pub fn view(home: &Path, t: &Value, version: &str, with_turns: bool, status: Val
         "turns": if with_turns { Value::Array(turns) } else { json!([]) }})
 }
 
-/// `SandboxMode` (a request's `sandbox`) as the `SandboxPolicy` the response shows.
-pub fn sandbox_policy(mode: &Value) -> Value {
+/// `SandboxMode` (a request's `sandbox`) as the `SandboxPolicy` the response shows, with the
+/// effective `sandbox_workspace_write` table's `/tmp` and `$TMPDIR` exclusions (Task 10, #294).
+pub fn sandbox_policy(mode: &Value, workspace_write: &Value) -> Value {
+    let flag = |k: &str| workspace_write[k].as_bool().unwrap_or(false);
     match mode.as_str() {
         Some("workspace-write") => json!({"type": "workspaceWrite", "writableRoots": [],
-            "networkAccess": false, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false}),
+            "networkAccess": false, "excludeTmpdirEnvVar": flag("exclude_tmpdir_env_var"),
+            "excludeSlashTmp": flag("exclude_slash_tmp")}),
         Some("danger-full-access") => json!({"type": "dangerFullAccess"}),
         _ => json!({"type": "readOnly", "networkAccess": false}),
     }

@@ -46,7 +46,7 @@ fn asset() -> Op {
     .into()
 }
 
-fn insert(id: &str, at: i64, duration: i64) -> Op {
+fn insert(asset: &str, id: &str, at: i64, duration: i64) -> Op {
     fin_core::ItemInsert {
         id: id.into(),
         track: "t1".into(),
@@ -54,7 +54,7 @@ fn insert(id: &str, at: i64, duration: i64) -> Op {
         duration: secs(duration),
         mode: fin_core::InsertMode::Ripple,
         body: fin_core::ItemBody::Clip {
-            asset: "a1".into(),
+            asset: asset.into(),
             source_in: secs(0),
             speed: fin_core::Rational::from_int(1),
         },
@@ -98,15 +98,15 @@ fn checkpoint(ctx: &mut WriteCtx<'_>, id: &str, name: &str) -> Result<Draft, Sto
     })
 }
 
-/// `(txs, record_links, ids, snapshots)` row dumps.
+/// `(txs, record_links, id counters of the store's tag, snapshots)` row dumps.
 fn rows(s: &Store) -> (i64, i64, Vec<(String, i64)>, i64) {
     let count = |sql: &str| s.conn.query_row(sql, [], |r| r.get(0)).unwrap();
     let mut stmt = s
         .conn
-        .prepare("SELECT kind, next FROM ids ORDER BY kind")
+        .prepare("SELECT kind, next FROM id_counters WHERE tag = ?1 ORDER BY kind")
         .unwrap();
     let ids = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_map([tag(s)], |r| Ok((r.get(0)?, r.get(1)?)))
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
@@ -118,12 +118,28 @@ fn rows(s: &Store) -> (i64, i64, Vec<(String, i64)>, i64) {
     )
 }
 
+/// `id` as `s` mints it (`a1` → `a1_<tag>`, spec 4 §4.9.1): the tag is random per project and
+/// server. Genesis ids (`t1`, `t2`, `tl1`) stay bare, so pass only ids the store allocates.
+fn tg(s: &Store, id: &str) -> String {
+    format!("{id}_{}", tag(s))
+}
+
+/// The tag `s` mints under: its namespace, or the one its first claim takes.
+fn tag(s: &Store) -> String {
+    s.namespace().map_or_else(
+        || fin_core::ids::device_tag(s.project_id(), s.server_id(), 0),
+        |(_, t)| t,
+    )
+}
+
 fn store() -> (tempfile::TempDir, Store) {
     let tmp = tempfile::tempdir().unwrap();
     let (data, dir) = (tmp.path().join("data"), tmp.path().join("p"));
     let mut s = Store::create(&data, &dir, "Demo", secs(30), None).unwrap();
     s.commit(tx("m1", 0, vec![asset()])).unwrap();
-    s.commit(tx("m2", 1, vec![insert("$c", 0, 5)])).unwrap();
+    let a1 = tg(&s, "a1");
+    s.commit(tx("m2", 1, vec![insert(&a1, "$c", 0, 5)]))
+        .unwrap();
     (tmp, s)
 }
 
@@ -133,7 +149,8 @@ fn write_dry_run_on_follower_plans_and_rolls_back() {
     let mut b = Store::open(&tmp.path().join("data"), &tmp.path().join("p")).unwrap();
     assert_eq!(b.read_only(), Some(ReadOnlyReason::LeaseHeld));
     let before = rows(&b);
-    let stale = tx("dry", 1, vec![insert("$y", 0, 2)]);
+    let (a1, c2) = (tg(&b, "a1"), tg(&b, "c2"));
+    let stale = tx("dry", 1, vec![insert(&a1, "$y", 0, 2)]);
     assert_eq!(
         b.commit(stale.clone()).unwrap_err().code(),
         "PROJECT_READ_ONLY"
@@ -142,7 +159,7 @@ fn write_dry_run_on_follower_plans_and_rolls_back() {
     // A dry run plans the commit on the follower (rebased over rev 2) and writes nothing.
     let planned = b.commit_in(stale, None, true).unwrap();
     assert_eq!((planned.rev, planned.tx.base_rev), (3, 2));
-    assert_eq!(planned.bindings["$y"], "c2");
+    assert_eq!(planned.bindings["$y"], c2);
     assert_eq!(rows(&b), before);
     assert_eq!(b.tx_status("dry").unwrap(), TxStatus::Unknown);
     assert_eq!(
@@ -157,7 +174,7 @@ fn write_dry_run_on_follower_plans_and_rolls_back() {
         .write("dry-cp", true, |ctx| {
             assert!(ctx.dry_run);
             assert_eq!(ctx.epoch, None);
-            let d = edit(ctx, "dry-cp", vec![insert("$z", 0, 1)])?;
+            let d = edit(ctx, "dry-cp", vec![insert(&a1, "$z", 0, 1)])?;
             let first = ctx.append(d)?;
             let d = checkpoint(ctx, "dry-cp-2", "before")?;
             Ok((first, ctx.append(d)?))
@@ -177,8 +194,10 @@ fn write_dry_run_on_follower_plans_and_rolls_back() {
     assert_eq!(b.head(MAIN), 2);
 
     // Nothing was consumed: the leader's next commit binds the ids the dry runs did.
-    let real = a.commit(tx("real", 2, vec![insert("$z", 5, 1)])).unwrap();
-    assert_eq!(real.bindings["$z"], "c2");
+    let real = a
+        .commit(tx("real", 2, vec![insert(&a1, "$z", 5, 1)]))
+        .unwrap();
+    assert_eq!(real.bindings["$z"], c2);
     // A dry run of a committed tx id is deduped without running.
     assert!(
         b.write("real", true, |_| -> Result<(), StoreError> {
@@ -192,14 +211,15 @@ fn write_dry_run_on_follower_plans_and_rolls_back() {
 #[test]
 fn write_failure_after_apply_rolls_back() {
     let (_tmp, mut s) = store();
+    let a1 = tg(&s, "a1");
     let before = (s.snapshot(MAIN).unwrap(), rows(&s));
     s.fail_next_commit_after_apply();
     // A dry run leaves the hook for the next real write.
-    s.commit_in(tx("dry", 2, vec![insert("$x", 5, 1)]), None, true)
+    s.commit_in(tx("dry", 2, vec![insert(&a1, "$x", 5, 1)]), None, true)
         .unwrap();
     let err = s
         .write("pair-1", false, |ctx| {
-            let d = edit(ctx, "pair-1", vec![insert("$x", 5, 1)])?;
+            let d = edit(ctx, "pair-1", vec![insert(&a1, "$x", 5, 1)])?;
             ctx.append(d)?;
             let d = checkpoint(ctx, "pair-2", "cp")?;
             ctx.append(d)
@@ -214,7 +234,7 @@ fn write_failure_after_apply_rolls_back() {
     let (first, second) = s
         .write("pair-1", false, |ctx| {
             assert_eq!(ctx.epoch, Some(epoch));
-            let d = edit(ctx, "pair-1", vec![insert("$x", 5, 1)])?;
+            let d = edit(ctx, "pair-1", vec![insert(&a1, "$x", 5, 1)])?;
             let first = ctx.append(d)?;
             assert_eq!(ctx.head(MAIN)?.rev, 3);
             let d = checkpoint(ctx, "pair-2", "cp")?;
@@ -256,6 +276,7 @@ fn write_failure_after_apply_rolls_back() {
 #[test]
 fn dry_run_holds_the_write_lock_from_the_start() {
     let (_tmp, mut s) = store();
+    let a1 = tg(&s, "a1");
     let path = s.db_path().to_path_buf();
     let other = rusqlite::Connection::open(&path).unwrap();
     other.busy_timeout(std::time::Duration::ZERO).unwrap();
@@ -265,7 +286,7 @@ fn dry_run_holds_the_write_lock_from_the_start() {
             // Another connection cannot start a write while the dry run plans.
             let err = other.execute_batch("BEGIN IMMEDIATE").unwrap_err();
             assert!(err.to_string().contains("locked"), "{err}");
-            let d = edit(ctx, "dry", vec![insert("$x", 5, 1)])?;
+            let d = edit(ctx, "dry", vec![insert(&a1, "$x", 5, 1)])?;
             ctx.append(d)
         })
         .unwrap()
@@ -338,13 +359,14 @@ fn a_dry_run_edit_under_a_checkpoints_key_is_idem_key_reused() {
     // D3's kind (#340) on the dry-run path too: the plan of an edit never answers another
     // kind's record as its commit.
     let (_tmp, mut s) = store();
+    let a1 = tg(&s, "a1");
     s.write("cp-key", false, |ctx| {
         let d = checkpoint(ctx, "cp-key", "cp")?;
         ctx.append(d)
     })
     .unwrap();
     let e: fin_core::CoreError = s
-        .commit_in(tx("cp-key", 2, vec![insert("$x", 5, 1)]), None, true)
+        .commit_in(tx("cp-key", 2, vec![insert(&a1, "$x", 5, 1)]), None, true)
         .unwrap_err()
         .into();
     assert_eq!(e.code, "IDEM_KEY_REUSED", "{e:?}");

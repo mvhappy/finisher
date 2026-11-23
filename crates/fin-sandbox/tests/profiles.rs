@@ -170,13 +170,16 @@ fn agent_claude_denies_claude_md() {
     assert!(claude.readable(&abs("projects/p/sources/a.mov")));
     let codex = agent(&session(Harness::Codex, AgentMode::Draft)).unwrap();
     assert!(codex.readable(&abs("projects/p/CLAUDE.md")));
-    // The CLI process's grant on its home lifts none of the project's denials.
-    let cli = agent(&AgentInput {
-        cli_home: vec![abs(CLAUDE_DIR), abs(CLAUDE_JSON)],
-        ..i
-    })
-    .unwrap();
-    assert!(!cli.readable(&abs("projects/p/.claude/settings.json")));
+    // The CLI process's grant on its home lifts none of the project's denials (Windows grants
+    // no CLI home, owner question O10: `windows_grants_no_cli_home`).
+    if cfg!(not(windows)) {
+        let cli = agent(&AgentInput {
+            cli_home: vec![abs(CLAUDE_DIR), abs(CLAUDE_JSON)],
+            ..i
+        })
+        .unwrap();
+        assert!(!cli.readable(&abs("projects/p/.claude/settings.json")));
+    }
 }
 
 #[test]
@@ -428,6 +431,73 @@ fn plugin_input() -> PluginInput {
         memory_bytes: None,
         server_data: abs("data"),
         home: abs("home/u"),
+    }
+}
+
+#[test]
+fn a_dev_rows_package_is_outside_server_data_and_personal_folders() {
+    // sp8b Task 16, decision G: a `@dev` row runs from its own folder, read-only.
+    let dev = abs("work/acme-tool");
+    let p = plugin(&PluginInput {
+        store_dir: dev.clone(),
+        ..plugin_input()
+    })
+    .unwrap();
+    assert!(p.readable(&dev.join("main.mjs")) && !p.writable(&dev.join("main.mjs")));
+    for bad in [
+        abs("data/plugins/store"),
+        abs("data/jobs/x"),
+        abs("data"),
+        abs(""),
+        abs("home"),
+        abs("home/u/Documents/acme-tool"),
+        abs("home/u/.ssh/acme-tool"),
+    ] {
+        input_error(
+            plugin(&PluginInput {
+                store_dir: bad.clone(),
+                ..plugin_input()
+            }),
+            "storeDir",
+        );
+    }
+}
+
+#[test]
+fn a_plugin_read_root_that_holds_home_or_server_data_is_refused() {
+    // plan 7C Task 16, decision A: a read grant of `/`, of the home directory or of a parent of
+    // server data would undo the denials beneath it.
+    for (field, i) in [
+        (
+            "system",
+            PluginInput {
+                system: vec![abs("")],
+                ..plugin_input()
+            },
+        ),
+        (
+            "system",
+            PluginInput {
+                system: vec![abs("home")],
+                ..plugin_input()
+            },
+        ),
+        (
+            "runtime",
+            PluginInput {
+                runtime: vec![abs("home/u")],
+                ..plugin_input()
+            },
+        ),
+        (
+            "onnxRuntime",
+            PluginInput {
+                onnx_runtime: Some(abs("")),
+                ..plugin_input()
+            },
+        ),
+    ] {
+        input_error(plugin(&i), field);
     }
 }
 
@@ -720,9 +790,22 @@ fn inputs_schema_is_generated() {
     }))
     .unwrap();
     assert!(worker(&w).is_ok());
+    // A helper's scope (plan 7C Task 19): camelCase, unknown fields refused.
+    let helper = serde_json::json!({
+        "tmp": abs("data/jobs/j1/helpers/h1/tmp"), "serverData": abs("data"),
+        "scope": {"kind": "helper", "jobDir": abs("data/jobs/j1"),
+            "helperDir": abs("data/jobs/j1/helpers/h1"), "read": [abs("data/jobs/j1/in/a")],
+            "write": [abs("data/jobs/j1/out/b")]}
+    });
+    let h: WorkerInput = serde_json::from_value(helper.clone()).unwrap();
+    assert!(matches!(h.scope, WorkerScope::Helper { ref read, .. } if read.len() == 1));
+    let mut extra = helper;
+    extra["scope"]["jobRoot"] = serde_json::json!(true);
+    assert!(serde_json::from_value::<WorkerInput>(extra).is_err());
 }
 
 /// A host sandbox's input (plan 7D Task 3b): `host-<ulid>`, plan mode, no shared folder.
+#[cfg(not(windows))]
 fn host(harness: Harness, cli_home: &[&str]) -> AgentInput {
     let id = "host-01JQ0000000000000000000000";
     AgentInput {
@@ -753,6 +836,8 @@ fn cli(harness: Harness, mode: AgentMode, roots: &[&str]) -> AgentInput {
     }
 }
 
+// Windows grants no CLI home (owner question O10): `windows_grants_no_cli_home`, run everywhere.
+#[cfg(not(windows))]
 #[test]
 fn only_the_cli_process_reaches_the_cli_home() {
     // Spec §8.6.3 (plan 7D Task 19): the CLI process's own input carries its home, read and
@@ -807,6 +892,7 @@ fn only_the_cli_process_reaches_the_cli_home() {
     assert!(d.writable(&abs("home/u/.codex/auth.json")));
 }
 
+#[cfg(not(windows))]
 #[test]
 fn cli_home_inputs_are_checked() {
     // A root may not be or hold the home, server data or a denied path, nor lie in server data,
@@ -857,16 +943,26 @@ fn cli_home_inputs_are_checked() {
         &[CLAUDE_DIR, CLAUDE_JSON],
     ))
     .unwrap();
-    // Windows: no grant until owner question O10 (the broker would rewrite the DACL of every
-    // object in the home, the credential files included).
-    for h in [Harness::ClaudeCode, Harness::Codex] {
-        input_error(
-            fin_sandbox::profile::for_os::agent(
-                fin_sandbox::Os::Windows,
-                &cli(h, AgentMode::Draft, &[CLAUDE_DIR]),
-            ),
-            "cliHome",
-        );
+}
+
+#[test]
+fn windows_grants_no_cli_home() {
+    // No grant until owner question O10 (the broker would rewrite the DACL of every object in
+    // the home, the credential files included); checked on every host (#438).
+    for (h, root) in [
+        (Harness::ClaudeCode, CLAUDE_DIR),
+        (Harness::Codex, CODEX_DIR),
+    ] {
+        match fin_sandbox::profile::for_os::agent(
+            fin_sandbox::Os::Windows,
+            &cli(h, AgentMode::Draft, &[root]),
+        ) {
+            Err(PolicyError::Input { field, reason }) => {
+                assert_eq!(field, "cliHome", "{h:?}");
+                assert!(reason.contains("owner question O10"), "{h:?}: {reason}");
+            }
+            other => panic!("{h:?}: expected the O10 refusal, got {other:?}"),
+        }
     }
 }
 
@@ -896,4 +992,44 @@ fn codex_etc_codex_reach_per_os() {
     // macOS lists `/private/etc` whole (`/etc` is its link): `/etc/codex` is readable there.
     let mac = for_os::agent(Os::Macos, &with_base(Os::Macos)).unwrap();
     assert!(mac.readable(&PathBuf::from("/private/etc/codex/config.toml")));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_dev_package_behind_a_linked_documents_folder_is_refused() {
+    // The review of sp8b Task 16: `Documents` a link to a folder elsewhere; a package there
+    // passes the lexical check, so the resolved one refuses it.
+    let d = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(d.path()).unwrap();
+    let (home, elsewhere, sd) = (root.join("home"), root.join("vol/docs"), root.join("data"));
+    for p in [&home, &elsewhere, &sd] {
+        std::fs::create_dir_all(p).unwrap();
+    }
+    std::os::unix::fs::symlink(&elsewhere, home.join("Documents")).unwrap();
+    let pkg = elsewhere.join("acme-tool");
+    std::fs::create_dir_all(&pkg).unwrap();
+    let os = fin_sandbox::Os::current();
+    let e = fin_sandbox::profile::dev_package_check(os, &pkg, &sd, &home).unwrap_err();
+    assert!(e.to_string().contains("storeDir"), "{e}");
+    // A package that holds the folder `Documents` links to is refused too.
+    let holder = root.join("work/acme-tool");
+    std::fs::create_dir_all(holder.join("personal")).unwrap();
+    let home2 = root.join("home2");
+    std::fs::create_dir_all(&home2).unwrap();
+    std::os::unix::fs::symlink(holder.join("personal"), home2.join("Documents")).unwrap();
+    let e = fin_sandbox::profile::dev_package_check(os, &holder, &sd, &home2).unwrap_err();
+    assert!(e.to_string().contains("storeDir"), "{e}");
+    // A folder of its own elsewhere, and a package in the store, pass.
+    let own = root.join("src/acme-tool");
+    std::fs::create_dir_all(&own).unwrap();
+    fin_sandbox::profile::dev_package_check(os, &own, &sd, &home).unwrap();
+    let store = sd.join("plugins/store/@acme/tool/1.0.0");
+    fin_sandbox::profile::dev_package_check(os, &store, &sd, &home).unwrap();
+    // A dangling `Documents` link is an entry that exists: it refuses, it is not skipped.
+    let home3 = root.join("home3");
+    std::fs::create_dir_all(&home3).unwrap();
+    std::os::unix::fs::symlink(root.join("nowhere"), home3.join("Documents")).unwrap();
+    assert!(fin_sandbox::profile::dev_package_check(os, &own, &sd, &home3).is_err());
+    // A package that cannot be resolved (it does not exist) is refused.
+    assert!(fin_sandbox::profile::dev_package_check(os, &root.join("gone"), &sd, &home).is_err());
 }

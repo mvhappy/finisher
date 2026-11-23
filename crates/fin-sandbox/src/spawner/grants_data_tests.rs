@@ -8,6 +8,7 @@ use fin_jobhost::spawner::{PathGrant, Profile, Program, Qos, Role, SpawnRequest}
 use fin_jobs::FileMode;
 
 use super::*;
+use crate::inputs::PluginInput;
 
 const SD: &str = "/srv/fin";
 const TMP: &str = "/srv/fin/plugins/tmp/0123456789abcdef0123456789abcdef";
@@ -43,7 +44,7 @@ fn input(extra: &[PathGrant]) -> Result<PluginInput, String> {
         label: "t".into(),
         limits: Default::default(),
     };
-    plugin_input(&req, Path::new(SD), Path::new("/home/u"))
+    plugin_input(&req, Path::new(SD), Path::new("/home/u"), &[])
 }
 
 #[test]

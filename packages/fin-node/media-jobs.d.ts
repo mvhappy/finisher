@@ -27,6 +27,8 @@ export interface PrepareRenderOptions {
   paramsJson: string;
   /** The cached `media.capabilities` answer (v2) as JSON; the static tables when absent. */
   capsJson?: string | null;
+  /** Whether the job holds an `hwenc` slot; absent: it does. Without one the plan keeps no hardware encoder. */
+  hardware?: boolean | null;
 }
 
 /** The media job calls `Engine` has (6A, 6B-1, 6C, 6D, 6E). */

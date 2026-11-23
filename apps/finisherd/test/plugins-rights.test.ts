@@ -270,7 +270,7 @@ describe("live invokers", () => {
   });
   afterEach(async () => {
     await store.close();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   test("revoked_invoker_narrows_running_call: the next call after the credential is revoked fails; a narrowed one narrows", () => {

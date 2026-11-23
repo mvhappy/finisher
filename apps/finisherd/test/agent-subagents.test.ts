@@ -23,7 +23,7 @@ import { exitCodeOf } from "../src/console/exit-codes.ts";
 import { openControlStore } from "../src/control/db.ts";
 import { agentEntries, flush, openStores, P1 } from "./support/agent-journal.ts";
 import { AgentServer, code } from "./support/agent-server.ts";
-import { addAsset, commit, confirmed, type Exit, insert, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, confirmed, type Exit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
 let tmp: string;
 let serverData: string;
@@ -71,6 +71,9 @@ afterEach(async () => {
 let n = 0;
 const id = () => `01T${String(++n).padStart(23, "0")}`;
 
+/** The asset the setup added, as minted (ids carry the device tag). */
+let asset = "";
+
 /** A server whose fake opens `scripts` in order (the last repeats); `agents` settings beside. */
 async function boot(scripts: readonly FakeScript[], agents?: Record<string, unknown>, options: AgentServeOptions & { privacy?: object } = {}) {
   const { privacy, ...rest } = options;
@@ -79,7 +82,7 @@ async function boot(scripts: readonly FakeScript[], agents?: Record<string, unkn
   await server.start();
   const local = await server.local();
   const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
-  ok(await commit(local, projectId, tx(id(), 0, [addAsset()])));
+  asset = minted(await commit(local, projectId, tx(id(), 0, [addAsset()])));
   return { local, projectId };
 }
 
@@ -118,7 +121,7 @@ async function spawn(parent: NdjsonClient, projectId: string, role = "fixer", mo
 const branches = async (c: NdjsonClient, projectId: string) =>
   ok<{ branches: Array<{ id: string; name: string; parent?: string; head: number }> }>(await c.call("branch.list", { projectId, all: true })).branches;
 
-const write = (c: NdjsonClient, projectId: string, branch: string, at = 0) => commit(c, projectId, { ...tx(id(), 1, [insert(at)]), branch });
+const write = (c: NdjsonClient, projectId: string, branch: string, at = 0) => commit(c, projectId, { ...tx(id(), 1, [insert(at, 1, asset)]), branch });
 
 const details = (e: Exit) => (e.ok ? undefined : (e.error.details as Record<string, unknown>));
 
@@ -357,7 +360,7 @@ describe("own children only", () => {
     const p = await root(local, projectId);
     const c = await spawn(p.client, projectId, "fixer");
     const txId = id();
-    ok(await commit(c.client, projectId, { ...tx(txId, 1, [insert(0)]), branch: c.session.rootBranch! }));
+    ok(await commit(c.client, projectId, { ...tx(txId, 1, [insert(0, 1, asset)]), branch: c.session.rootBranch! }));
     // While the child lives: its branch is read, the parent's written.
     const merged = ok<{ committed: Array<{ tx: { txId: string } }> }>(await p.client.call("history.merge", { txId: id(), author: "x", projectId, from: c.session.rootBranch!, into: p.session.rootBranch! }));
     expect(merged.committed.length).toBeGreaterThan(0);

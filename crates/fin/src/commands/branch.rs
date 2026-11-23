@@ -206,7 +206,7 @@ pub fn not_found(reference: &str, views: &[Value]) -> CoreError {
 /// The listing entry a reference names (`branch.list` with `all`), resolved as the store
 /// resolves `--branch` ([`BranchIndex::resolve`]): an id, the name a non-archived branch holds
 /// (case-insensitively), or `<name>#<id>`. A plain name never names an archived branch
-/// (review #34).
+/// (review #34); one several active branches hold is `BRANCH_AMBIGUOUS` (spec 4 §4.9.1).
 pub fn find(views: &[Value], reference: &str) -> Result<Value, CoreError> {
     let infos = views.iter().filter_map(|v| {
         let state = v["state"].as_str();
@@ -218,8 +218,11 @@ pub fn find(views: &[Value], reference: &str) -> Result<Value, CoreError> {
             ..BranchInfo::main()
         })
     });
-    BranchIndex::from_infos(infos)
-        .resolve(reference)
+    let ix = BranchIndex::from_infos(infos);
+    if let Some(e) = ix.ambiguity(reference) {
+        return Err(e);
+    }
+    ix.resolve(reference)
         .and_then(|info| views.iter().find(|v| v["id"] == json!(info.id)))
         .cloned()
         .ok_or_else(|| not_found(reference, views))
@@ -358,5 +361,16 @@ mod tests {
         assert_eq!(id("main").unwrap(), "main");
         assert_eq!(id("gone").unwrap_err().code, "BRANCH_NOT_FOUND");
         assert_eq!(id("other#br1").unwrap_err().code, "BRANCH_NOT_FOUND");
+    }
+
+    /// Spec 4 §4.9.1: a name two active branches hold (after an import) is ambiguous.
+    #[test]
+    fn find_refuses_an_ambiguous_name() {
+        let view = |id: &str, name: &str| json!({ "id": id, "name": name, "display": format!("{name}#{id}"), "state": "active" });
+        let views = vec![view("br1_7kq3", "x"), view("br1_zzzz", "x")];
+        let e = find(&views, "x").unwrap_err();
+        assert_eq!(e.code, "BRANCH_AMBIGUOUS");
+        assert_eq!(e.details["candidates"], json!(["x#br1_7kq3", "x#br1_zzzz"]));
+        assert_eq!(find(&views, "x#br1_zzzz").unwrap()["id"], "br1_zzzz");
     }
 }

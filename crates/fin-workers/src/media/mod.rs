@@ -50,6 +50,9 @@
 //! - `media.templateCheck` v2 (6D Decisions 17, 27 and 29, cold and single-use): a Lottie template
 //!   loaded by thorvg and four frames drawn at 256 px under the same limits, before `asset.probe`
 //!   or a client's commit accepts it (`template_check.rs`).
+//! - `media.encoderQuality` v1 (6E Task 30, cold): the per-machine quality check of each
+//!   hardware video encoder the probe lists (`encoder_quality.rs`), whose answer `finisherd`
+//!   keeps in its server data for the export's encoder choice.
 //! - `media.matteEncode` v1 (6D Task 17, cold and single-use): a producer's alpha chunks encoded
 //!   as a full-range luma AV1 at the source's sample table (`matte_encode.rs`); test-hooks
 //!   builds add `media.testMatteProducer`, the producer that writes such chunks
@@ -73,6 +76,7 @@ mod caps;
 mod captions_src;
 mod diag;
 mod encode_pipeline;
+mod encoder_quality;
 #[cfg(feature = "test-hooks")]
 mod escape;
 mod fonts;
@@ -92,6 +96,7 @@ mod pairs;
 mod pcm;
 mod pictures;
 mod pixels;
+mod png_out;
 mod preview_frames;
 mod probe_deep;
 mod proxy;
@@ -141,6 +146,7 @@ static KINDS: &[KindVersion] = &[
     #[cfg(feature = "test-hooks")]
     KindVersion::new("media.testMatteProducer", 1),
     KindVersion::new(render::KIND, 1),
+    KindVersion::new("media.encoderQuality", 1),
     KindVersion::new(preview_frames::KIND, 1),
 ];
 
@@ -313,6 +319,7 @@ impl Family for MediaFamily {
                 crate::test_family::matte_producer::run(job, ctx, self.warm)
             }
             (render::KIND, 1) => render::run(job, ctx, &mut self.state),
+            ("media.encoderQuality", 1) => encoder_quality::run(job, ctx, &mut self.state),
             (preview_frames::KIND, 1) => preview_frames::run(job, ctx, &mut self.state),
             (kind, version) => Err(JobError::new(
                 "JOB_KIND_UNKNOWN",

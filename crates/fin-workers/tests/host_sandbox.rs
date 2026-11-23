@@ -2,7 +2,7 @@
 //! worker spawned from a cold job's grants applies the `worker` profile itself (Landlock and
 //! the seccomp filter, plan Task 4) and says so in `hello`, reads what it was granted, is
 //! refused what it was not, and cannot start a process (the `setsid` + `fork` escape of
-//! sp5 §6.2).
+//! sp5 §6.2). A helper (plan 7C Task 19) takes the same profile from its own grants.
 #![cfg(target_os = "linux")]
 #![allow(clippy::disallowed_methods)]
 
@@ -52,7 +52,58 @@ impl Server {
         std::fs::create_dir_all(sd.join("auth")).unwrap();
         std::fs::write(sd.join("auth/local.key"), b"key").unwrap();
         std::fs::write(job.join("in/a.bin"), b"hello").unwrap();
+        // Two helpers' directories, the files of helper `h1` (sp5 §6.4) and one it is not given.
+        for d in ["helpers/h1/tmp", "helpers/h2/tmp"] {
+            std::fs::create_dir_all(job.join(d)).unwrap();
+        }
+        std::fs::write(job.join("out/mine.bin"), vec![0; 256]).unwrap();
+        std::fs::write(job.join("out/other.bin"), vec![0; 256]).unwrap();
         Server { _d, sd, job }
+    }
+
+    /// `fin-workers --helper test:<variant>` as helper `h1` of the job, as `helpers.ts` asks
+    /// for it: `cwd` its directory, its own `tmp/`, `in/a.bin` (read) and `out/mine.bin`
+    /// (write).
+    fn helper_req(&self, variant: &str) -> SpawnRequest {
+        let dir = self.job.join("helpers/h1");
+        let tmp = dir.join("tmp");
+        let g = |p: PathBuf, mode| PathGrant { path: p, mode };
+        SpawnRequest {
+            role: Role::Helper {
+                kind: fin_jobs::HelperKind::Codec,
+                id: "h1".into(),
+            },
+            grants: vec![
+                g(tmp.clone(), FileMode::ReadWrite),
+                g(self.job.join("in/a.bin"), FileMode::Read),
+                g(self.job.join("out/mine.bin"), FileMode::Write),
+            ],
+            args: vec!["--helper".into(), format!("test:{variant}").into()],
+            env: vec![(OsString::from("TMPDIR"), tmp.into_os_string())],
+            cwd: dir,
+            ..self.req()
+        }
+    }
+
+    /// Attaches helper `p` to the job with `files`.
+    fn attach(&self, h: &TestHost, p: ProcId, files: &[(&str, FileMode)]) {
+        let attach = fin_jobs::Attach {
+            job: "j1".into(),
+            files: files
+                .iter()
+                .map(|(name, mode)| FileGrant {
+                    name: (*name).into(),
+                    path: self.job.join(name),
+                    mode: *mode,
+                    bytes: None,
+                })
+                .collect(),
+            dirs: fin_jobs::Dirs {
+                job: self.job.clone(),
+                tmp: self.job.join("helpers/h1/tmp"),
+            },
+        };
+        h.host.send(p, &HostMsg::Attach(attach)).unwrap();
     }
 
     fn host(&self, worker: Decision) -> TestHost {
@@ -259,6 +310,140 @@ fn a_worker_cannot_start_a_process() {
     assert_eq!(h.hello(p).self_sandbox.as_deref(), Some("worker"));
     let refused = spawn_job(&s, &mut h, p);
     assert_eq!(refused["error"]["code"], "IO_ERROR", "{refused}");
+    // The creation step itself (`fork`), not an `exec` after a process was made.
     let msg = refused["error"]["message"].as_str().unwrap();
-    assert!(msg.contains("Operation not permitted"), "{refused}");
+    assert!(
+        msg.starts_with("fork: ") && msg.ends_with("(os error 1)"),
+        "{refused}"
+    );
+}
+
+/// A spawner whose child-side step fails, as `landlock_restrict_self` or the seccomp install
+/// can after `prepare` succeeded (#443).
+struct FailingStep;
+
+impl Spawner for FailingStep {
+    fn name(&self) -> &'static str {
+        "failing-step"
+    }
+    fn sandboxed(&self) -> bool {
+        false
+    }
+    fn prepare(&self, _: &SpawnRequest, cmd: &mut PlatformCommand) -> Result<(), SpawnError> {
+        cmd.pre_exec.push(Box::new(|| {
+            Err(std::io::Error::from_raw_os_error(libc::EPERM))
+        }));
+        Ok(())
+    }
+}
+
+#[test]
+fn a_profile_step_that_fails_in_the_child_is_a_sandbox_refusal() {
+    let s = Server::new();
+    let h = host_with(|o| o.spawner = Arc::new(FailingStep));
+    let mut req = s.req();
+    req.profile = Profile::Plugin;
+    let g = h.group();
+    let e = h.spawn(g, req).expect_err("refused");
+    assert_eq!(e.code(), "SANDBOX_UNAVAILABLE", "{e:?}");
+    let m = e.to_string();
+    assert!(
+        m.starts_with("spawner refused: SANDBOX_UNAVAILABLE: the plugin profile could not be applied in the child: ")
+            && m.contains("Operation not permitted"),
+        "{m}"
+    );
+    // A program that cannot start stays a spawn failure.
+    let h = host_with(|_| {});
+    let mut req = s.req();
+    req.program = Program::Path(s.sd.join("missing"));
+    let g = h.group();
+    assert_eq!(h.spawn(g, req).unwrap_err().code(), "WORKER_UNAVAILABLE");
+}
+
+/// The pids `--helper test:spawn` wrote into `file` (its first writable file), if it did.
+fn helper_pids(file: &Path) -> Option<serde_json::Value> {
+    let text = std::fs::read(file).unwrap_or_default();
+    serde_json::from_slice(text.split(|b| *b == 0).next().unwrap_or_default()).ok()
+}
+
+#[test]
+fn a_helper_applies_the_profile_from_its_own_grants() {
+    if !landlock("a_helper_applies_the_profile_from_its_own_grants") {
+        return;
+    }
+    let s = Server::new();
+    // Under the profile a helper starts, says so in `hello`, attaches and exits on `shutdown`.
+    let mut h = s.host(Decision::Apply);
+    let g = h.group();
+    let p = h.spawn(g, s.helper_req("ok")).expect("spawns");
+    let hello = h.hello(p);
+    assert_eq!(hello.role, fin_jobs::Role::Helper);
+    assert_eq!(hello.self_sandbox.as_deref(), Some("worker"));
+    s.attach(&h, p, &[("in/a.bin", FileMode::Read)]);
+    h.host.send(p, &HostMsg::Shutdown {}).unwrap();
+    assert_eq!(h.exit(p).code, Some(0));
+    // A helper whose request reaches beyond its own files is refused before it starts.
+    for (path, mode) in [
+        (s.job.join("out"), FileMode::Write),
+        (s.job.join("helpers/h2/tmp"), FileMode::ReadWrite),
+        (s.job.clone(), FileMode::Read),
+    ] {
+        let mut req = s.helper_req("ok");
+        req.grants.push(PathGrant {
+            path: path.clone(),
+            mode,
+        });
+        let e = h.spawn(g, req).expect_err("refused");
+        assert_eq!(e.code(), "SANDBOX_UNAVAILABLE", "{path:?}: {e:?}");
+    }
+}
+
+#[test]
+fn a_helper_cannot_start_a_process() {
+    if !landlock("a_helper_cannot_start_a_process") {
+        return;
+    }
+    let s = Server::new();
+    let mine = s.job.join("out/mine.bin");
+    // Control: unconfined, `test:spawn` starts a sleeper and writes the pids to its file.
+    let mut h = s.host(Decision::Pass);
+    let g = h.group();
+    let p = h.spawn(g, s.helper_req("spawn")).expect("spawns");
+    assert_eq!(h.hello(p).self_sandbox, None);
+    s.attach(&h, p, &[("out/mine.bin", FileMode::Write)]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let pids = loop {
+        if let Some(v) = helper_pids(&mine) {
+            break v;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the control never spawned"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let grandchild = pids["grandchild"].as_i64().expect("{pids}");
+    // SAFETY: a process this test's helper started, by pid.
+    unsafe { libc::kill(grandchild as i32, libc::SIGKILL) };
+    drop(h);
+    std::fs::write(&mine, vec![0; 256]).unwrap();
+    // Under the profile its process creation itself is refused (one process, `EPERM` from the
+    // seccomp filter): its error, which the helper also writes to stderr (the host does not
+    // name the job on `attach`, so the `error` message is a protocol error to it), names the
+    // `fork` step, so an `exec` that failed after a process was made would not pass.
+    let mut h = s.host(Decision::Apply);
+    let g = h.group();
+    let p = h.spawn(g, s.helper_req("spawn")).expect("spawns");
+    assert_eq!(h.hello(p).self_sandbox.as_deref(), Some("worker"));
+    s.attach(&h, p, &[("out/mine.bin", FileMode::Write)]);
+    // Exit 1 is the helper runtime's for a failed `run` (78 would be a profile not applied).
+    let exit = h.exit(p);
+    assert_eq!(exit.code, Some(1), "{exit:?}");
+    assert!(
+        exit.stderr_tail
+            .lines()
+            .any(|l| l.starts_with("test helper: fork: ") && l.ends_with("(os error 1)")),
+        "{exit:?}"
+    );
+    assert_eq!(helper_pids(&mine), None);
 }

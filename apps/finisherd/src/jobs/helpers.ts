@@ -101,6 +101,11 @@ export class Helpers {
     for (const spec of specs) {
       const program = this.#env.registry.helper(spec.kind, spec.id);
       if (program === undefined || !ID.test(spec.id)) throw helperFailed(spec, "WORKER_UNAVAILABLE", "no such helper is registered");
+      // Files only: a directory would be granted with its whole subtree (#424 review).
+      const dir = spec.files.find((name) => name.endsWith("/"));
+      if (dir !== undefined) {
+        throw finError("JOB_FAILED", `the ${spec.kind} helper ${spec.id} names the directory ${dir}; a helper is granted files only`, { helper: spec.id, file: dir }, "list the helper's files one by one");
+      }
       const dirs = helperDirs(this.#dirs, spec.id);
       await mkdirSafe(this.#dirs.job, `helpers/${spec.id}/tmp`);
       const p: Proc = { spec, program, dirs, calls: undefined as unknown as CallRouter, attached: false, exited: false };

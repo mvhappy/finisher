@@ -22,6 +22,7 @@ pub fn load_valid(dir: &Path) -> Result<(Manifest, Vec<u8>), CliError> {
     let bytes = std::fs::read(&path).map_err(|e| CliError::io("read", &path, e))?;
     let ctx = ValidateCtx {
         host_api: host_api(),
+        features: fin_plugin_api::host_features(),
         platform: None,
         source: SourceClass::Registry,
         node: None,

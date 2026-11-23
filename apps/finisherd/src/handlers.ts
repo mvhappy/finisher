@@ -1,6 +1,6 @@
 // `FinRpcs` handlers. Every failure reaches the client as `FinError { code, message, details, fix }`.
 import { randomBytes } from "node:crypto";
-import { type FinError, FinRpcs } from "@finisher/contracts";
+import { type FinError, FinRpcs, isDryRunCommit, SERVER_FEATURES } from "@finisher/contracts";
 import { Effect, Option, Stream } from "effect";
 import { SERVER_VERSION } from "./config.ts";
 import { HandshakeTag, revokeSelf } from "./auth/handshake.ts";
@@ -29,6 +29,7 @@ import { cliLineage } from "./agent/cli-lineage.ts";
 import { finError, toFinError } from "./errors.ts";
 import { agentAsk as agentAskPort } from "./agent/approvals.ts";
 import { AgentCoreTag } from "./agent/core.ts";
+import { type PlaceDeps, placingCommit } from "./agent/workspace/place.ts";
 import { withOutcomes } from "./agent/outcomes.ts";
 import { agentChainHooks, BranchReach, PathReach } from "./agent/reach.ts";
 import { withReviewLink } from "./agent/review-link.ts";
@@ -80,8 +81,10 @@ import { principalKey } from "./reviews/workflow.ts";
 import { reviewHandlers } from "./reviews/rpc.ts";
 import { ReviewsTag } from "./reviews/service.ts";
 
-/** Advertised in `server.hello`: the RPC tags this server implements. */
-export const CAPABILITIES: ReadonlyArray<string> = [...FinRpcs.requests.keys()].sort();
+/** The RPC tags this server implements. */
+export const RPC_TAGS: ReadonlyArray<string> = [...FinRpcs.requests.keys()].sort();
+/** Advertised in `server.hello`: the RPC tags and the features (`tx.commit.dryRun`), sorted. */
+export const CAPABILITIES: ReadonlyArray<string> = [...RPC_TAGS, ...SERVER_FEATURES].sort();
 
 /** The audit's word for a purge selector (never the project id or the date). */
 const purgeReason = (selector: unknown): string =>
@@ -130,6 +133,7 @@ export const HandlersLive = FinRpcs.toLayer(
     // `media.svgCheck`'s verdicts (6D Decision 13): served where the job engine runs media checks.
     const svgChecks = Option.getOrUndefined(yield* Effect.serviceOption(SvgChecksTag));
     const templateChecks = Option.getOrUndefined(yield* Effect.serviceOption(TemplateChecksTag)); // 6D Decision 17
+    const placing: PlaceDeps = { placements: agents.store.placements, ensure: registry.ensure, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), isSession: (p, s) => agents.store.get(s)?.projectId === p, now: agents.clock.now, lock: agents.store.placements.lock, log: (m) => void process.stderr.write(`finisherd: ${m}\n`) }; // 7G Task 10
     const admin: AdminDeps = {
       control: yield* ServerControlTag,
       audit,
@@ -280,8 +284,7 @@ export const HandlersLive = FinRpcs.toLayer(
         ),
       "auth.revokeSelf": (_, options) => {
         const self = principalOf(options);
-        // A device revokes itself through the one device path (5B Decision 24); its own
-        // connection answers, then closes.
+        // A device revokes itself through the one device path (5B Decision 24); its own connection answers, then closes.
         if (self.kind === "device") {
           return guard(
             "auth.revokeSelf",
@@ -403,17 +406,16 @@ export const HandlersLive = FinRpcs.toLayer(
           ),
         ),
       // Protocol 2, beneath the project's folder for a principal with roots, `as: "matte"`, an
-      // SVG checked in `media.svgCheck`'s throwaway worker and its unpinned fonts refused
-      // (`handlers-asset.ts`).
-      "asset.probe": ({ projectId, path, as, branch }, options) =>
-        guard("asset.probe", assetProbe({ registry, projects, ...(svgChecks === undefined ? {} : { svgChecks }), ...(templateChecks === undefined ? {} : { templateChecks }), ...(vetted === undefined ? {} : { vetted }) }, chainOf(options)?.principal, projectId, path, as, branch)),
-      // The chain already strips a client's `via`; this is the backstop for a chainless caller.
-      // The plugin host's own commit (sp8b Task 9, `commit-channel.ts`) adds its `via`, or checks
-      // everything and commits nothing for a dry run.
-      "tx.commit": ({ projectId, tx, generation }, options) => {
+      // SVG checked in `media.svgCheck`'s throwaway worker and its unpinned fonts refused (`handlers-asset.ts`).
+      "asset.probe": ({ projectId, path, as, branch, place }, options) =>
+        guard("asset.probe", assetProbe({ registry, projects, place: placing, ...(svgChecks === undefined ? {} : { svgChecks }), ...(templateChecks === undefined ? {} : { templateChecks }), ...(vetted === undefined ? {} : { vetted }) }, chainOf(options)?.principal, projectId, path, as, branch, place)),
+      // The chain strips a client's `via` (backstop); the plugin host's commit (sp8b Task 9) adds its own or, dry, commits nothing. `dryRun`: the store's plan,
+      // no gate, vet or publishing. `expectRev` (7G) rides in the meta. No `workspace/` asset path (7G Task 10, plans too); a real commit marks `committedAt`.
+      "tx.commit": (payload, options) => {
+        const [{ projectId, tx, generation, expectRev }, plan] = [payload, isDryRunCommit(payload)];
         const sent = txToCommit(tx, options, withoutVia);
-        const vet = (c: CommittedTx) => vetted?.committed(projectId, chainOf(options)?.principal, c, projects.dirOf(projectId)) ?? Effect.void;
-        return guard("tx.commit", withMeta(options, (m) => ("dryRun" in sent ? Effect.succeed(sent as never) : Effect.tap(registry.commit(projectId, sent.tx, generation, m, { principal: chainOf(options)?.principal, projects }), vet))));
+        const vet = (c: CommittedTx) => (plan ? Effect.void : (vetted?.committed(projectId, chainOf(options)?.principal, c, projects.dirOf(projectId)) ?? Effect.void));
+        return guard("tx.commit", withMeta(options, (m) => ("dryRun" in sent ? Effect.succeed(sent as never) : Effect.tap(placingCommit(placing, projectId, sent.tx, registry.commit(projectId, sent.tx, generation, expectRev === undefined ? m : { ...m, expectRev }, { principal: chainOf(options)?.principal, projects }, plan), { plan }), vet))));
       },
       "snapshot.get": ({ projectId, branch }) => guard("snapshot.get", registry.snapshot(projectId, branch)),
       // Errors (unknown project, bad range) travel in the stream's error channel.
@@ -479,7 +481,8 @@ export const HandlersLive = FinRpcs.toLayer(
       "eval.audio": ({ projectId, branch, timeline, from, to, rev }) =>
         guard("eval.audio", registry.evalAudio(projectId, branch ?? "main", timeline, from, to, rev)),
       "media.look": (req, options) => guard("media.look", mediaLook({ ...mediaDeps, capabilities: capabilitiesOf }, ownerOf(options), req)),
-      "media.capabilities": (_, options) => guard("media.capabilities", capabilitiesOf(ownerOf(options))),
+      // 6E Task 30: `requalify` (`fin media caps --requalify`) checks the hardware encoders' export quality again.
+      "media.capabilities": (req, options) => guard("media.capabilities", req.requalify === true ? capabilitiesOf.requalify(ownerOf(options)) : capabilitiesOf(ownerOf(options))),
       // The media cache (6B-1 Task 13): its state, and an eviction down to the cap or `toGiB`.
       "media.cache.status": () => guard("media.cache.status", mediaCache.status()),
       "media.cache.gc": ({ toGiB }) => guard("media.cache.gc", mediaCache.gc(toGiB)),
@@ -501,7 +504,7 @@ export const HandlersLive = FinRpcs.toLayer(
       "media.listen": (req, options) => guard("media.listen", mediaListen(mediaDeps, ownerOf(options), req)),
       // 6E Task 14: an export, after its preflight and `PreRender`; server data holds its commit record.
       "media.render": (req, options) =>
-        guard("media.render", admin.control.serverData === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "exports need the server's data folder", { feature: "mediaRender" })) : mediaRender({ serverData: admin.control.serverData, registry, engine, caps: () => mediaProxy?.capabilities.current(), packs: plugins.content.templateByRef, proxyOf: cacheProxyOf(() => mediaCache.cache), hooks: { engine: agentRuntime.hookWiring.engine, notices: agentRuntime.hookWiring.notices, sessions: agents.store } }, { owner: ownerOf(options), principal: principalOf(options) }, req)),
+        guard("media.render", admin.control.serverData === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "exports need the server's data folder", { feature: "mediaRender" })) : mediaRender({ serverData: admin.control.serverData, registry, engine, caps: () => mediaProxy?.capabilities.current(), checking: (codec) => mediaProxy?.capabilities.checking(codec) ?? [], packs: plugins.content.templateByRef, proxyOf: cacheProxyOf(() => mediaCache.cache), hooks: { engine: agentRuntime.hookWiring.engine, notices: agentRuntime.hookWiring.notices, sessions: agents.store } }, { owner: ownerOf(options), principal: principalOf(options) }, req)),
       // 6E Task 15: `fin render --list-templates`.
       "media.templates": (req) => guard("media.templates", mediaTemplates({ caps: () => mediaProxy?.capabilities.current(), packs: plugins.content.templates }, req)),
       // 6D Task 17: a matte asset for a video asset (a producer, then `media.matteEncode`).

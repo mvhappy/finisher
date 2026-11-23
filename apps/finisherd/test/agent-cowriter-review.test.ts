@@ -21,8 +21,10 @@ import { LOCAL } from "../src/principal.ts";
 import { SESSION_AUTHOR } from "../src/reviews/plan.ts";
 import { rpcBranchOps } from "./support/agent-open.ts";
 import { AgentServer } from "./support/agent-server.ts";
-import { addAsset, commit, confirmed, type Exit, insert, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, confirmed, type Exit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
+/** The asset `boot` added, as minted (ids carry the device tag). */
+let asset = "";
 let tmp: string;
 let serverData: string;
 let server: AgentServer;
@@ -68,7 +70,7 @@ async function boot(): Promise<Booted> {
   await server.start();
   const local = await server.local();
   const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
-  ok(await commit(local, projectId, tx(id(), 0, [addAsset()])));
+  asset = minted(await commit(local, projectId, tx(id(), 0, [addAsset()])));
   const ready: BranchReady[] = [];
   server.core.reviewLink.onBranchReady((ev) => void ready.push(ev));
   const ended = new Set<string>();
@@ -111,7 +113,7 @@ async function writers(b: Booted) {
 /** A commit on `on` as `c`; its txId. */
 async function edit(c: NdjsonClient, projectId: string, on: string, at = 0): Promise<string> {
   const txId = id();
-  ok(await commit(c, projectId, { ...tx(txId, 1, [insert(at)]), branch: on }));
+  ok(await commit(c, projectId, { ...tx(txId, 1, [insert(at, 1, asset)]), branch: on }));
   return txId;
 }
 
@@ -176,7 +178,7 @@ describe("per-author items of a shared root", () => {
     const root = solo.session.rootBranch!;
     const s1 = await edit(solo.client, b.projectId, root);
     const p1 = id();
-    ok(await commit(b.local, b.projectId, { ...tx(p1, 1, [insert(3)]), branch: root, author: "ann" }));
+    ok(await commit(b.local, b.projectId, { ...tx(p1, 1, [insert(3, 1, asset)]), branch: root, author: "ann" }));
     const { item } = await request(solo.client, b.projectId, root);
     expect(item.author).toBe(sessionAuthor(solo.session));
     expect(statuses((await viewOf(b.local, item.id)).plan)).toEqual({ [s1]: "willMerge", [p1]: "willMerge" });
@@ -235,7 +237,7 @@ describe("a co-writer's records hidden from the plan (#307 review)", () => {
     await server.core.reviewLink.settled();
     const a1 = await edit(parent.client, b.projectId, root, 2);
     const p1 = id();
-    ok(await commit(b.local, b.projectId, { ...tx(p1, 1, [insert(4)]), branch: root, author: "ann" }));
+    ok(await commit(b.local, b.projectId, { ...tx(p1, 1, [insert(4, 1, asset)]), branch: root, author: "ann" }));
     const { item } = await request(parent.client, b.projectId, root, { into: fork.id });
     expect(item).toMatchObject({ author: sessionAuthor(parent.session), target: fork.id });
     expect(statuses((await viewOf(b.local, item.id)).plan)).toEqual({ [a1]: "willMerge", [p1]: "excluded" });
@@ -300,7 +302,8 @@ describe("a co-writer's join of an archived root (#307 review)", () => {
 
 describe("archive at the last writer's end (#352)", () => {
   const SYSTEM = "system:finisherd";
-  const DEL_C1 = { op: "clip.delete", clip: "c1" };
+  /** `clip.delete` of the clip the test inserted on main, as minted. */
+  let DEL_C1: Record<string, unknown> = {};
   const code = (e: Exit) => (e.ok ? undefined : e.error.code);
 
   /** A person's merge of `item` with its pending records. */
@@ -350,7 +353,7 @@ describe("archive at the last writer's end (#352)", () => {
 
   test("a shared root merged while a writer was live is archived at the last writer's end, by the system, its conflict items superseded", async () => {
     const b = await boot();
-    ok(await commit(b.local, b.projectId, tx(id(), 1, [insert(0, 5)])));
+    DEL_C1 = { op: "clip.delete", clip: minted(await commit(b.local, b.projectId, tx(id(), 1, [insert(0, 5, asset)])), "$c") };
     const { parent, co, root } = await writers(b);
     const p1 = await edit(parent.client, b.projectId, root, 10);
     const c1 = id();

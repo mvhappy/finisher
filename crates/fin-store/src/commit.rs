@@ -77,16 +77,66 @@ impl Store {
         tx: Tx,
         generation: Option<&Generation>,
     ) -> Result<CommittedTx, StoreError> {
-        self.commit_in(tx, generation, false)
+        self.commit_expecting(tx, generation, &CommitOpts::default())
+    }
+
+    /// [`Store::commit_at_generation`] with [`CommitOpts`]: with `expect_rev`, a branch head
+    /// other than that rev refuses the commit with `CONFLICT {reason: headMoved, expected,
+    /// head, txId, branch}` instead of rebasing it (plan 7G Decision 6). Checked under the
+    /// database lock after the dedupe (a retry of a txId that committed answers that commit,
+    /// whatever the head is now), the read-only state, the fence and the generation.
+    pub fn commit_expecting(
+        &mut self,
+        tx: Tx,
+        generation: Option<&Generation>,
+        opts: &CommitOpts,
+    ) -> Result<CommittedTx, StoreError> {
+        self.commit_with(tx, generation, opts, false)
+    }
+
+    /// The plan of [`Store::commit_at_generation`] (`tx.commit {dryRun: true}`, spec 4 §4.9.7
+    /// question 10): the `CommittedTx` the commit would make, under the namespace the device's
+    /// claim would take, against the local database and rolled back. Nothing is kept, claimed
+    /// or cached, and the read-only, lease and fence checks are skipped (a follower plans too).
+    /// A txId already committed answers that commit.
+    pub fn plan_commit_at_generation(
+        &mut self,
+        tx: Tx,
+        generation: Option<&Generation>,
+    ) -> Result<CommittedTx, StoreError> {
+        self.plan_commit_expecting(tx, generation, &CommitOpts::default())
+    }
+
+    /// [`Store::plan_commit_at_generation`] with [`CommitOpts`]: a dry run of
+    /// [`Store::commit_expecting`], so with `expect_rev` another head is refused as the commit
+    /// would be (`CONFLICT {reason: headMoved}`).
+    pub fn plan_commit_expecting(
+        &mut self,
+        tx: Tx,
+        generation: Option<&Generation>,
+        opts: &CommitOpts,
+    ) -> Result<CommittedTx, StoreError> {
+        self.commit_with(tx, generation, opts, true)
     }
 
     /// [`Store::commit_at_generation`], or with `dry_run` its plan: the commit as it would be
     /// made, against the local database, rolled back, with no read-only or lease check (so on
     /// a follower too; Decision 26).
+    #[cfg(test)]
     pub(crate) fn commit_in(
         &mut self,
         tx: Tx,
         generation: Option<&Generation>,
+        dry_run: bool,
+    ) -> Result<CommittedTx, StoreError> {
+        self.commit_with(tx, generation, &CommitOpts::default(), dry_run)
+    }
+
+    fn commit_with(
+        &mut self,
+        tx: Tx,
+        generation: Option<&Generation>,
+        opts: &CommitOpts,
         dry_run: bool,
     ) -> Result<CommittedTx, StoreError> {
         check_shape(&tx)?;
@@ -107,7 +157,9 @@ impl Store {
         // Everything in `plan` runs under the write lock, against the head as stored: another
         // `Store` on this database may have committed since our cache was filled.
         loop {
-            if let Some(c) = self.write(&tx.tx_id, dry_run, |ctx| plan(ctx, &tx, generation))? {
+            if let Some(c) =
+                self.write(&tx.tx_id, dry_run, |ctx| plan(ctx, &tx, generation, opts))?
+            {
                 return Ok(c);
             }
             // Deduped: answer with the committed tx. Gone again (rewound by an import between
@@ -125,6 +177,7 @@ fn plan(
     ctx: &mut WriteCtx<'_>,
     tx: &Tx,
     generation: Option<&Generation>,
+    opts: &CommitOpts,
 ) -> Result<CommittedTx, StoreError> {
     let txn = ctx.txn;
     // A txId that names a merge group would make the group's undo unit ambiguous.
@@ -141,6 +194,11 @@ fn plan(
     let head = ctx.head(&tx.branch)?;
     if let Some(g) = generation {
         crate::history::check(txn, &tx.branch, g, tx.base_rev)?;
+    }
+    if let Some(expected) = opts.expect_rev
+        && expected != head.rev
+    {
+        return Err(head_moved(tx, expected, head.rev).into());
     }
     if tx.base_rev > head.rev {
         return Err(CoreError::new("BASE_REV_AHEAD", format!("baseRev {} is ahead of head {}", tx.base_rev, head.rev))
@@ -177,6 +235,33 @@ fn plan(
         diff: applied.diff,
         project: applied.project,
     })
+}
+
+/// How a commit is made, beyond the tx itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommitOpts {
+    /// The branch head the tx was written against (`tx.commit`'s `expectRev`): another head
+    /// refuses the commit rather than rebasing it.
+    pub expect_rev: Option<u64>,
+}
+
+/// `CONFLICT {reason: headMoved, expected, head, txId, branch}` (exit 4): the store's refusal
+/// of an `expectRev` that is not the head, and `fin apply`'s when its snapshot shows it moved.
+pub fn head_moved(tx: &Tx, expected: u64, head: u64) -> CoreError {
+    CoreError::new(
+        "CONFLICT",
+        format!("the branch head is rev {head}, not the expected rev {expected}"),
+    )
+    .with_details(json!({
+        "reason": "headMoved",
+        "expected": expected,
+        "head": head,
+        "txId": tx.tx_id,
+        "branch": tx.branch,
+    }))
+    .with_fix(format!(
+        "read the branch at rev {head} (fin log), check the edits still hold, and send them with expect rev {head}; or leave expect out to rebase them"
+    ))
 }
 
 pub(crate) fn now_ms() -> i64 {

@@ -1,7 +1,8 @@
 // The run driver (plan 7H Task 7; Decisions 10, 13, 14, 16, 18): one eval server per run, and per
 // key `(cli, task, attempt)`:
 //
-//   fresh project (fixtures from the cache; a missing one: `skipped: fixture`) → setup lines
+//   fresh project (fixtures from the cache; a missing one: `skipped: fixture`; its tag learnt and
+//   the task resolved to `<key>/task.json` when it names `<tag>`, `setup.ts`) → setup lines
 //   (`setup.ts`) → the replays its `matchesReplay` checks need (`setup.ts`) → [guard] →
 //   `agent.session.start` → `agent.session.wait`, answering every card that opens (Decision 14)
 //   → `snapshot.get` of the session branch → injected inputs (`inputs.ts`) → word table →
@@ -14,23 +15,30 @@
 // **Infra** (Decision 10): a setup failure, the server's crash, the provider's infra codes (the
 // record's, `fin-eval`'s `status`) and `fin-eval score` exit 3 make the result `infra`; its key is
 // retried once, as attempt 2, on a fresh project. `fin-eval score` exit 1 (the task or a check is
-// wrong) stops the run: it is not a result.
+// wrong) stops the run: it is not a result. A start the server refuses with one of
+// `START_INFRA_CODES` is infra too (a refused start's record: `REFUSED_SESSION`); any other
+// refusal is the task's or the runner's and stops the run.
 //
 // **The guard** (`guard.ts`, Task 8): `RunGuard.beforeSession` runs right before every
-// `agent.session.start` (never for a resumed session), `afterSession` after the result of every
-// session that started; either may stop the CLI or the run. `pnpm eval run|resume` (`run.ts`)
-// drive with the subscription guard; `NO_GUARD` is for the driver's own tests.
+// `agent.session.start` (never for a resumed session), with a CLI's sign-in read from the run's
+// server just then (`agent.providers`), `afterSession` after the result of every
+// session that started, and after a refused start (the guard counted it: its stop rules apply as
+// to a session that ended infra, so a signed-out CLI stops); either may stop the CLI or the run.
+// Infra before the start (setup, a crash) never reaches `afterSession`. `pnpm eval run|resume`
+// (`run.ts`) drive with the subscription guard; `NO_GUARD` is for the driver's own tests.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type AttemptLine, appendAttempt, keyState, readAttempts } from "./attempts.ts";
 import type { EvalTask, RunRecord, Score } from "./generated/eval-types.ts";
+import { checkSignIn, needsSignIn, type ProviderInfo, type SignInCheck } from "./guard.ts";
 import { type FakeScriptJson, scriptsFile } from "./harness/fake.ts";
-import { emptyProcess, infraRecord, readHistory, readLayouts, writeJson, writeWords } from "./inputs.ts";
+import { emptyProcess, infraRecord, REFUSED_SESSION, readHistory, readLayouts, writeJson, writeWords } from "./inputs.ts";
 import { readRecord, type SessionView } from "./record.ts";
 import { appendResult, readResults, type ResultEntry, resultKey } from "./results.ts";
-import { type EvalServer, attachServer, checkRunDir, consoleCall, localCall, portablePath, resolvePortable, startServer, stopServer } from "./server.ts";
+import { type AgentCli, type EvalServer, attachServer, checkRunDir, consoleCall, localCall, portablePath, resolvePortable, startServer, stopServer } from "./server.ts";
 import { FixtureMissing, SetupError, buildReplays, makeProject, projectName, runSetup, taskFixtures } from "./setup.ts";
+import { resolveTask, usesTag } from "./tag.ts";
 
 /**
  * Task 6: the server takes `eval {runId, taskId, variant}` on `agent.session.start` (and records
@@ -41,6 +49,26 @@ export const EVAL_TAG_SUPPORTED = false;
 
 /** What the server can do that a task may need (`needs`); unmet needs skip the task. Task 12 adds `8C`. */
 export const MET_NEEDS: ReadonlySet<string> = new Set<string>();
+
+/** The plan and rate limits (`fin-eval` `process.rs` `PLAN_LIMIT_CODES`, Decision 17): infra, and the guard stops the CLI. */
+export const PLAN_LIMIT_CODES: ReadonlySet<string> = new Set(["PROVIDER_RATE_LIMITED", "PROVIDER_USAGE_LIMIT"]);
+
+/**
+ * The refusals of `agent.session.start` that are infra, not the task's (Decision 10): the
+ * provider's codes, an account change waiting for a person (Task 10), a model the CLI does not
+ * offer (the sign-in's, not the task's: a task names no model) and the plan limits.
+ */
+export const START_INFRA_CODES: ReadonlySet<string> = new Set([
+  "PROVIDER_AUTH",
+  "PROVIDER_UNAVAILABLE",
+  "PROVIDER_PROTOCOL",
+  "PROVIDER_EXITED",
+  "PROVIDER_OVERLOADED",
+  "PROVIDER_ACCOUNT_CHANGED",
+  "MODEL_UNKNOWN",
+  "INTERNAL",
+  ...PLAN_LIMIT_CODES,
+]);
 
 /** One way to run a session: `harness/fake.ts`, `harness/local.ts` (Tasks 9, 10: the CLIs). */
 export interface Harness {
@@ -72,8 +100,12 @@ export interface SessionContext {
   readonly key: string;
   readonly cli: string;
   readonly variant: string;
+  /** The session's harness (`Harness.harness`). */
+  readonly harness: string;
   readonly task: string;
   readonly attempt: number;
+  /** `beforeSession` only, for a harness that needs a plan sign-in: `agent.providers` of the run's server, read right before the start. */
+  readonly signIn?: SignInCheck;
 }
 
 export type GuardVerdict = { readonly go: true } | { readonly stop: "cli" | "run"; readonly reason: string };
@@ -99,6 +131,8 @@ export interface DriveOptions {
   readonly finBlake3?: string;
   readonly finEval: string;
   readonly guard?: RunGuard;
+  /** The real CLIs the eval server may run (`server.ts` `checkCliSwitches`): `run.ts`'s permit, given after the preflight. */
+  readonly realClis?: readonly AgentCli[];
   /** The fixture cache's environment (`FIN_MEDIA_FIXTURES`). */
   readonly env?: Readonly<Record<string, string | undefined>>;
   /** Resume: end a session still running instead of waiting for it. */
@@ -139,8 +173,8 @@ class Driver {
   readonly guard: RunGuard;
   readonly log: (line: string) => void;
   server: EvalServer | undefined;
-  /** The fake's opens this boot foresaw (`undefined`: none, as for an attached server), and the opens made. */
-  boot: { queue: string[] | undefined; opens: number } = { queue: undefined, opens: 0 };
+  /** The fake's opens this boot foresaw (`undefined`: none, as for an attached server), their scripts, and the opens made. */
+  boot: { queue: string[] | undefined; scripts: FakeScriptJson[]; opens: number } = { queue: undefined, scripts: [], opens: 0 };
   plans: KeyPlan[];
 
   constructor(o: DriveOptions) {
@@ -155,6 +189,16 @@ class Driver {
 
   get dataDir(): string {
     return join(this.o.runDir, "server");
+  }
+
+  keyDir(key: string): string {
+    return join(this.o.runDir, "keys", key.replaceAll(":", "-"));
+  }
+
+  /** The key's task: the resolved copy its setup wrote (`<key>/task.json`, `setup.ts`), else the task as loaded. */
+  taskOf(key: string, task: EvalTask): EvalTask {
+    const file = join(this.keyDir(key), "task.json");
+    return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as EvalTask) : task;
   }
 
   lines(): AttemptLine[] {
@@ -185,7 +229,8 @@ class Driver {
       const key = resultKey(p.h.cli, p.t.task.id, n);
       if (keyState(lines, key).sessionId !== undefined) return;
       keys.push(key);
-      scripts.push(p.h.fakeScript(p.t.task, this.o.fin));
+      // A key not yet set up has no tag yet: its `<tag>` script is replaced by a boot before its open (`start`).
+      scripts.push(p.h.fakeScript(this.taskOf(key, p.t.task), this.o.fin));
     });
     return { keys, scripts };
   }
@@ -204,9 +249,9 @@ class Driver {
       Object.assign(agents, h.agents?.() ?? {});
     }
     Object.assign(env, scriptsFile(this.o.runDir, queue.scripts));
-    const server = await startServer({ dataDir: this.dataDir, settings: { finPath: this.o.fin, agents }, env });
+    const server = await startServer({ dataDir: this.dataDir, settings: { finPath: this.o.fin, agents }, env, ...(this.o.realClis === undefined ? {} : { realClis: this.o.realClis }) });
     this.server = server;
-    this.boot = { queue: queue.keys, opens: 0 };
+    this.boot = { queue: queue.keys, scripts: queue.scripts, opens: 0 };
     for (const h of this.o.harnesses) await h.afterStart?.(server);
     this.log(`eval: server pid ${server.pid} on ${this.o.runId}`);
     return server;
@@ -219,7 +264,7 @@ class Driver {
       const attached = await attachServer(this.dataDir);
       if (attached !== undefined) {
         this.server = attached;
-        this.boot = { queue: undefined, opens: 0 };
+        this.boot = { queue: undefined, scripts: [], opens: 0 };
         for (const h of this.o.harnesses) await h.afterStart?.(attached);
         this.log(`eval: attached to the running server pid ${attached.pid}`);
         return attached;
@@ -259,7 +304,7 @@ class Driver {
   }
 
   ctx(p: KeyPlan, attempt: number): SessionContext {
-    return { key: resultKey(p.h.cli, p.t.task.id, attempt), cli: p.h.cli, variant: p.variant, task: p.t.task.id, attempt };
+    return { key: resultKey(p.h.cli, p.t.task.id, attempt), cli: p.h.cli, variant: p.variant, harness: p.h.harness, task: p.t.task.id, attempt };
   }
 
   append(p: KeyPlan, attempt: number, score: Score, record: RunRecord | null, reason?: string): ResultEntry {
@@ -277,8 +322,10 @@ class Driver {
     return "skipped";
   }
 
+  /** An infra result; with a session (or `REFUSED_SESSION`), the guard's `afterSession` follows. */
   async infra(p: KeyPlan, attempt: number, code: string, sessionId?: string): Promise<Outcome> {
-    const entry = this.append(p, attempt, { task: p.t.task.id, checks: [], success: false, process: emptyProcess(code), status: "infra" }, infraRecord(p.h.harness, code, sessionId));
+    const proc = { ...emptyProcess(code), ...(PLAN_LIMIT_CODES.has(code) ? { planLimit: true } : {}) };
+    const entry = this.append(p, attempt, { task: p.t.task.id, checks: [], success: false, process: proc, status: "infra" }, infraRecord(p.h.harness, code, sessionId));
     if (sessionId === undefined) return "infra";
     return this.after(p, attempt, entry);
   }
@@ -306,7 +353,7 @@ class Driver {
       throw e;
     }
     const server = await this.ensureServer(i, attempt);
-    const keyDir = join(this.o.runDir, "keys", key.replaceAll(":", "-"));
+    const keyDir = this.keyDir(key);
     mkdirSync(keyDir, { recursive: true });
     let state = keyState(this.lines(), key);
     try {
@@ -315,11 +362,14 @@ class Driver {
         while (existsSync(join(this.o.runDir, "projects", `${key.replaceAll(":", "-")}-${n}`))) n++;
         const projectDir = join(this.o.runDir, "projects", `${key.replaceAll(":", "-")}-${n}`);
         mkdirSync(join(this.o.runDir, "projects"), { recursive: true });
-        const projectId = await makeProject(server, projectDir, projectName(task), fixtures);
+        const { projectId, tag } = await makeProject(server, projectDir, projectName(task), fixtures, usesTag(task));
         appendAttempt(this.attemptsFile, { type: "project", key, projectId });
-        const setup = await runSetup({ fin: this.o.fin, server, projectId, projectDir, lines: task.setup });
+        // The key's own task (its tag in every string): the setup, the oracle, the prompt and the score's.
+        const resolved = tag === undefined ? task : resolveTask(task, tag);
+        writeJson(keyDir, "task.json", resolved);
+        const setup = await runSetup({ fin: this.o.fin, server, projectId, projectDir, lines: resolved.setup, tag });
         writeJson(keyDir, "setup.json", setup);
-        const replays = await buildReplays({ fin: this.o.fin, server, task, projectDir, setup: setup.snapshot });
+        const replays = await buildReplays({ fin: this.o.fin, server, task, projectDir, setup: setup.snapshot, tag });
         if (replays !== undefined) writeJson(keyDir, "replays.json", replays);
         writeJson(keyDir, "project.json", { projectId, dir: portablePath(projectDir, this.o.runDir) });
         appendAttempt(this.attemptsFile, { type: "setup", key });
@@ -348,12 +398,18 @@ class Driver {
           resumed = true;
           this.log(`eval: ${key} found its session ${sessionId} (started before the runner stopped)`);
         } else {
-          const v = await this.guard.beforeSession(this.ctx(p, attempt));
+          const signIn = needsSignIn(p.h.harness) ? await this.signIn(server, p.h.harness) : undefined;
+          const v = await this.guard.beforeSession({ ...this.ctx(p, attempt), ...(signIn === undefined ? {} : { signIn }) });
           if ("stop" in v) {
             this.log(`eval: ${key} not started: ${v.reason}`);
             return v.stop === "run" ? "stopRun" : "stopCli";
           }
-          sessionId = await this.start(i, p, attempt, projectId);
+          const started = await this.start(i, p, attempt, projectId);
+          if (typeof started !== "string") {
+            this.log(`eval: ${key} start refused: ${started.refused}`);
+            return await this.infra(p, attempt, started.refused, REFUSED_SESSION);
+          }
+          sessionId = started;
         }
         appendAttempt(this.attemptsFile, { type: "started", key, sessionId });
         crashPoint("running");
@@ -368,16 +424,36 @@ class Driver {
     }
   }
 
-  /** `agent.session.start` for the key: the fake's boot first, when it did not foresee this open. */
-  async start(i: number, p: KeyPlan, attempt: number, projectId: string): Promise<string> {
+  /**
+   * The harness's sign-in as the run's own server reports it now (a sign-in can change after the
+   * preflight's): the guard refuses the start unless it is a plan's. A report that cannot be read
+   * is a refusal too (fail closed); a dead server is the caller's `SERVER_CRASHED`.
+   */
+  async signIn(server: EvalServer, harness: string): Promise<SignInCheck> {
+    try {
+      const { providers } = await consoleCall<{ providers: ProviderInfo[] }>(server, "agent.providers", {}, false);
+      return checkSignIn(harness, providers);
+    } catch (e) {
+      if (server.dead()) throw e;
+      return { harness, ok: false, reason: `agent.providers failed (${errCode(e) ?? "error"})` };
+    }
+  }
+
+  /**
+   * `agent.session.start` for the key: the fake's boot first, when it did not foresee this open.
+   * The session's id, or the code of a refusal that is infra (`START_INFRA_CODES`).
+   */
+  async start(i: number, p: KeyPlan, attempt: number, projectId: string): Promise<string | { readonly refused: string }> {
     const key = resultKey(p.h.cli, p.t.task.id, attempt);
     let server = this.server!;
+    const t = this.taskOf(key, p.t.task);
     if (p.h.fakeScript !== undefined) {
-      if (this.boot.queue?.[this.boot.opens] !== key) server = await this.startServer(this.fakeQueue(i, attempt));
+      // Booted again when this boot did not foresee the open, or foresaw it before the key's tag was known.
+      const foreseen = this.boot.queue?.[this.boot.opens] === key && JSON.stringify(this.boot.scripts[this.boot.opens]) === JSON.stringify(p.h.fakeScript(t, this.o.fin));
+      if (!foreseen) server = await this.startServer(this.fakeQueue(i, attempt));
       this.boot.opens++;
     }
     crashPoint("beforeStart");
-    const t = p.t.task;
     const budget = Object.fromEntries(Object.entries(t.budget).filter(([, v]) => v !== null && v !== undefined));
     const payload = {
       projectId,
@@ -390,7 +466,14 @@ class Driver {
       // Task 6: the tag goes on the start payload (Decision 12).
       ...(EVAL_TAG_SUPPORTED ? { eval: { runId: this.o.runId, taskId: t.id, variant: p.variant } } : {}),
     };
-    const started = await consoleCall<{ session: { id: string } }>(server, "agent.session.start", payload);
+    let started: { session: { id: string } };
+    try {
+      started = await consoleCall<{ session: { id: string } }>(server, "agent.session.start", payload);
+    } catch (e) {
+      const code = errCode(e);
+      if (code !== undefined && START_INFRA_CODES.has(code) && !server.dead()) return { refused: code };
+      throw e;
+    }
     crashPoint("afterStart");
     return started.session.id;
   }
@@ -455,7 +538,8 @@ class Driver {
     };
     const words = k.words === undefined ? undefined : writeWords(keyDir, k.words);
     const reference = p.t.task.reference ? join(k.dir, p.t.task.reference) : undefined;
-    const args = ["score", "--task", join(k.dir, "task.json"), "--snapshot", files.snapshot, "--setup", join(keyDir, "setup.json"), "--layouts", files.layouts, "--history", files.history, "--record", files.record];
+    const resolved = join(keyDir, "task.json");
+    const args = ["score", "--task", existsSync(resolved) ? resolved : join(k.dir, "task.json"), "--snapshot", files.snapshot, "--setup", join(keyDir, "setup.json"), "--layouts", files.layouts, "--history", files.history, "--record", files.record];
     if (words !== undefined) args.push("--words", words);
     if (existsSync(join(keyDir, "replays.json"))) args.push("--replays", join(keyDir, "replays.json"));
     if (reference !== undefined) args.push("--reference", reference);

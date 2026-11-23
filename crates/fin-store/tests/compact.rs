@@ -540,7 +540,7 @@ fn rewind_after_compaction(inside: bool) {
     for p in &late {
         fin_store::scan::hide_for_test(p);
     }
-    commit(&mut b, "w0", vec![insert(0, "a1")]);
+    commit(&mut b, "w0", vec![insert(0, &tg(&a, "a1"))]);
     e.flush(&mut b);
     for p in &late {
         fin_store::scan::unhide_for_test(p);

@@ -132,13 +132,31 @@ pub enum WorkerScope {
         #[serde(default)]
         library_roots: Vec<PathBuf>,
     },
+    /// A helper process of one job (sp5 §6.4, plan 7C Task 19): its own `tmp/` and its own
+    /// files at their modes, never the job directory wholesale, `in/` or `out/` themselves, or
+    /// another helper's directory.
+    #[serde(rename_all = "camelCase")]
+    Helper {
+        /// The job directory: `<serverData>/jobs/<jobId>` (cold) or
+        /// `<serverData>/jobs/warm-…/jobs/<jobId>` (a warm worker's visiting job).
+        job_dir: PathBuf,
+        /// `<jobDir>/helpers/<id>`; the input's `tmp` is its `tmp/`.
+        helper_dir: PathBuf,
+        /// Its read files (under `<jobDir>/in/`), one rule per file.
+        #[serde(default)]
+        read: Vec<PathBuf>,
+        /// Its write and read-write files (under `<jobDir>/out/`), one rule per file.
+        #[serde(default)]
+        write: Vec<PathBuf>,
+    },
 }
 
 /// A code plugin's process (sp8 §16.1, plan 7C Decisions 9 and 21).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PluginInput {
-    /// The plugin's package directory inside `<serverData>/plugins/store/` (read-only).
+    /// The plugin's package directory (read-only): inside `<serverData>/plugins/store/`, or a
+    /// `@dev` row's own folder outside server data (sp8b Task 16).
     pub store_dir: PathBuf,
     /// The runtime: finisherd's Node or the Electron framework, for `node` plugins.
     #[serde(default)]

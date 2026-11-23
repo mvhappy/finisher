@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 7d2750a58b63f352cf4d0ae684abe2fa99a95032e2ec571baf8b556542b22a31 # shrinks to devices = 2, mut steps = [Act(Edit { b: 0, what: 0, k: 0, k2: 0, n: 0 }), Act(Edit { b: 0, what: 0, k: 0, k2: 0, n: 0 }), Act(Edit { b: 0, what: 0, k: 0, k2: 0, n: 0 }), Act(Edit { b: 0, what: 0, k: 0, k2: 0, n: 0 }), Act(Edit { b: 0, what: 11, k: 3, k2: 5, n: 0 }), Act(Edit { b: 1, what: 5, k: 4, k2: 4, n: 3 })]
+cc 58e9dcc6c8aa4a5789d3636f1d387a64abb2e96935c40afb13de3f971c8c5525 # shrinks to devices = 2, mut steps = [Act(Edit { b: 1, what: 19, k: 0, k2: 0, n: 0 }), Turn(2), Act(Edit { b: 0, what: 5, k: 0, k2: 0, n: 0 }), Act(Edit { b: 0, what: 0, k: 0, k2: 0, n: 0 }), Act(Merge { from: 2, into: 0, skip: true }), Act(Archive { b: 3, on: true })]

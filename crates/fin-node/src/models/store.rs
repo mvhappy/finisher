@@ -10,7 +10,10 @@
 //!   `finisherd`'s user). Only this module opens them for writing, to remove them.
 //! - **Identity** ([`FileIdentity`]: size, mtime and ctime in ns, device, inode; on Windows the
 //!   volume serial, the 128-bit file id and the change time) is taken before a file is hashed
-//!   and recorded only if it is the same after. A file whose identity matches the recorded one
+//!   and recorded only if it is the same after; before the hash, the check waits until the
+//!   filesystem's change-time stamp has moved past the file's (`settle`, #338), so a recorded
+//!   identity is not "racily clean" for a write completed before the check. A file whose
+//!   identity matches the recorded one
 //!   is not hashed again ([`Store::verify`]); after a job, any difference discards the job's
 //!   artifact ([`Store::after_job`]). This guards against accidental change, not against a
 //!   writer with `finisherd`'s rights (Decision 10's residual while plugins run unconfined).
@@ -336,6 +339,8 @@ fn remove_tree(path: &Path) -> io::Result<()> {
 
 pub struct Store {
     root: PathBuf,
+    /// [`super::settle::settle`], or a test's stand-in ([`Store::with_settle`]).
+    settle: fn(&Path, i64, i64, std::time::Duration) -> bool,
 }
 
 impl Store {
@@ -344,7 +349,15 @@ impl Store {
         fs::create_dir_all(root).map_err(|e| io_error("create", root, &e))?;
         Ok(Store {
             root: root.to_path_buf(),
+            settle: super::settle::settle,
         })
+    }
+
+    /// This store with `settle` in place of [`super::settle::settle`] (tests, which include this
+    /// module by path).
+    #[allow(dead_code)]
+    pub fn with_settle(self, settle: fn(&Path, i64, i64, std::time::Duration) -> bool) -> Store {
+        Store { settle, ..self }
     }
 
     /// `<root>/<sha256>`.
@@ -488,6 +501,8 @@ impl Store {
             identities: Vec::new(),
             rehashed: Vec::new(),
         };
+        use super::settle::Clock as _;
+        let settle_by = super::settle::RealClock.mono() + super::settle::SETTLE_CAP;
         for f in &spec.files {
             let path = dir.join(&f.name);
             let before = identity(&f.name, &path).map_err(|e| match e.kind() {
@@ -500,6 +515,10 @@ impl Store {
                 out.identities.push(before);
                 continue;
             }
+            // A write completed in the tick of `before` is read by the hash; one after it moves the
+            // ctime. The result only says which clock ended the wait; once the deadline has
+            // passed, the identity is recorded unsettled (settle.rs).
+            (self.settle)(&self.root, before.ctime_ns, before.mtime_ns, settle_by);
             between(&path);
             let digest = fin_fetch::hash_file(&path).map_err(|e| io_error("hash", &path, &e))?;
             if digest != f.sha256 {
@@ -565,12 +584,12 @@ impl Store {
             .collect()
     }
 
-    /// Where a job finds a model (the generated `ModelPath`).
+    /// What a job is told of a model (the generated `ModelPath`): no directory, its root is the
+    /// handle `model:<id>` (arch D46); [`Store::grants`] names the directory.
     pub fn paths(&self, spec: &ModelSpec) -> ModelPath {
         ModelPath {
             id: spec.id.clone(),
             sha256: spec.sha256.clone(),
-            dir: self.dir(&spec.sha256).to_string_lossy().into_owned(),
             files: spec.files.iter().map(|f| f.name.clone()).collect(),
         }
     }
