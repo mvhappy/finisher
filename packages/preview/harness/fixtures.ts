@@ -1,15 +1,18 @@
 // What every harness spec starts from (6F Task 20): `finisherd --preview-harness <dist>` on a
 // loopback port with a throwaway server-data folder, a way to mint a WebSocket ticket for it, and
 // the harness page open in the shell the project names (Chromium, Electron, Electron with the
-// open-codecs ffmpeg). The fixture *project* (generated media and timelines) is added by the first
-// spec that reads one (Task 13).
-import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+// open-codecs ffmpeg). The server's project root is a folder of the run's own (`projectRoot`), so a
+// project created without a folder (#318) never lands in the user's; `fin(args)` runs the freshly
+// built `fin` against this server and `call` makes one RPC as `fin` does (the fixture project of
+// `project.ts`, #317).
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron, chromium, type ElectronApplication, expect, type Page, test as base } from "@playwright/test";
+import { debugBin } from "../../../apps/finisherd/test/support/debug-bin.ts";
 import { swappedElectron } from "../../../scripts/fetch-electron-ffmpeg.mjs";
 
 export type Shell = "chromium" | "electron" | "electron-open-codecs";
@@ -24,8 +27,14 @@ const dist = resolve(here, "../dist");
 export interface RunningHarness {
   readonly origin: string;
   readonly serverData: string;
+  /** The server's only project root (`server.projectRoots`): beside `serverData`, removed with it. */
+  readonly projectRoot: string;
   /** A one-time WebSocket ticket (`auth.ticket`) for the server of this run. */
   ticket(): Promise<string>;
+  /** One RPC over the server's socket, as `fin` makes it; its value, or a throw with the error. */
+  call<T = unknown>(tag: string, payload: unknown): Promise<T>;
+  /** Runs the checkout's `fin` (`debugBin`, as the server tests resolve it) against this server; its JSON answer, or a throw. */
+  fin(args: readonly string[], opts?: { cwd?: string }): unknown;
 }
 
 interface Started extends RunningHarness {
@@ -48,16 +57,34 @@ export function displayArgs(platform = process.platform, env = process.env): str
 async function startHarness(): Promise<Started> {
   if (!existsSync(join(dist, "harness.js"))) throw new Error(`${dist}/harness.js is missing: run \`pnpm --filter @finisher/preview build\` (it builds the harness page too)`);
   if (!existsSync(join(dist, "wasm", "fin_wasm_bg.wasm"))) throw new Error(`${dist}/wasm is missing: run \`pnpm --filter @finisher/preview build\` (Task 3's wasm builds)`);
-  const serverData = mkdtempSync(join(process.env.FIN_PREVIEW_TARGET ?? tmpdir(), "fin-harness-"));
+  const root = mkdtempSync(join(process.env.FIN_PREVIEW_TARGET ?? tmpdir(), "fin-harness-"));
+  const serverData = join(root, "server-data");
+  const projectRoot = join(root, "projects");
+  mkdirSync(serverData, { mode: 0o700 });
+  mkdirSync(projectRoot);
+  // The server's settings: its first (only) project root is the run's own folder.
+  writeFileSync(join(serverData, "settings.json"), JSON.stringify({ server: { projectRoots: [projectRoot] } }));
   try {
-    return await launchServer(serverData);
+    return await launchServer(root, serverData, projectRoot);
   } catch (e) {
-    rmSync(serverData, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
     throw e;
   }
 }
 
-async function launchServer(serverData: string): Promise<Started> {
+/** `fin`'s answer: its one JSON document on stdout; a non-zero exit throws with what it said. */
+function runFin(serverData: string, args: readonly string[], cwd: string): unknown {
+  const exe = debugBin("fin");
+  if (!existsSync(exe)) throw new Error(`${exe} is missing: build it with \`cargo build -p fin\` (the client-path run needs it)`);
+  const env: Record<string, string | undefined> = { ...process.env, FIN_SERVER_DATA: serverData };
+  delete env.FIN_SERVER;
+  const r = spawnSync(exe, args, { cwd, env, encoding: "utf8", timeout: 120_000 });
+  if (r.error) throw r.error;
+  if (r.status !== 0) throw new Error(`fin ${args.join(" ")} exited ${r.status}: ${r.stdout}${r.stderr}`);
+  return JSON.parse(r.stdout);
+}
+
+async function launchServer(root: string, serverData: string, projectRoot: string): Promise<Started> {
   const child: ChildProcess = spawn(process.execPath, [join(repo, "apps/finisherd/src/main.ts"), "--server-data", serverData, "--preview-harness", dist], { stdio: ["ignore", "pipe", "pipe"], env: process.env });
   let stderr = "";
   child.stderr?.setEncoding("utf8").on("data", (d: string) => (stderr += d));
@@ -90,26 +117,32 @@ async function launchServer(serverData: string): Promise<Started> {
   const exited = new Promise<void>((done) => child.once("exit", () => done()));
   const info = found;
   const { wsPort } = info;
+  // The same handshake `fin` does, through the server's own test client (loaded on demand).
+  const call = async <T>(tag: string, payload: unknown): Promise<T> => {
+    const { connectProved, ok } = await import("../../../apps/finisherd/test/support/ndjson-client.ts");
+    const client = await connectProved({ info: info as never, serverData });
+    try {
+      return ok<T>(await client.call(tag, payload));
+    } finally {
+      client.close();
+    }
+  };
   return {
     origin: `http://127.0.0.1:${wsPort}`,
     serverData,
+    projectRoot,
     async ticket() {
-      // The same handshake `fin` does, through the server's own test client (loaded on demand).
-      const { connectProved, ok } = await import("../../../apps/finisherd/test/support/ndjson-client.ts");
-      const client = await connectProved({ info: info as never, serverData });
-      try {
-        return ok<{ ticket: string }>(await client.call("auth.ticket", {})).ticket;
-      } finally {
-        client.close();
-      }
+      return (await call<{ ticket: string }>("auth.ticket", {})).ticket;
     },
+    call,
+    fin: (args, opts) => runFin(serverData, args, opts?.cwd ?? projectRoot),
     async stop() {
       child.kill("SIGTERM");
       // A server that ignores SIGTERM is killed after a bounded wait.
       const killer = setTimeout(() => child.kill("SIGKILL"), 10_000);
       await exited;
       clearTimeout(killer);
-      rmSync(serverData, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
     },
   };
 }
