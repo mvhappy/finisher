@@ -22,9 +22,9 @@
 // **The guard** (`guard.ts`, Task 8): `RunGuard.beforeSession` runs right before every
 // `agent.session.start` (never for a resumed session), with a CLI's sign-in read from the run's
 // server just then (`agent.providers`), `afterSession` after the result of every
-// session that started, and after a refused start (the guard counted it: its stop rules apply as
-// to a session that ended infra, so a signed-out CLI stops); either may stop the CLI or the run.
-// Infra before the start (setup, a crash) never reaches `afterSession`. `pnpm eval run|resume`
+// session that started, and after a refused start or a crash during the start (the guard counted
+// it: its stop rules apply as to a session that ended infra, so a signed-out CLI stops); either
+// may stop the CLI or the run. Infra before the start (setup, a crash) never reaches `afterSession`. `pnpm eval run|resume`
 // (`run.ts`) drive with the subscription guard; `NO_GUARD` is for the driver's own tests.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -389,6 +389,8 @@ class Driver {
     const pDir = resolvePortable(stored, this.o.runDir);
     let sessionId = state.sessionId;
     let resumed = sessionId !== undefined;
+    // The guard counted a start that gave no session id yet: a crash during it is a counted session too.
+    let counted = false;
     try {
       if (sessionId === undefined) {
         // A session started before its `started` line was written is found here, not started again.
@@ -404,6 +406,7 @@ class Driver {
             this.log(`eval: ${key} not started: ${v.reason}`);
             return v.stop === "run" ? "stopRun" : "stopCli";
           }
+          counted = true;
           const started = await this.start(i, p, attempt, projectId);
           if (typeof started !== "string") {
             this.log(`eval: ${key} start refused: ${started.refused}`);
@@ -419,7 +422,7 @@ class Driver {
       crashPoint("afterEnd");
       return await this.score(p, attempt, { server: this.server!, sessionId, projectId, projectDir: pDir, keyDir, dir, words });
     } catch (e) {
-      if (this.server?.dead() ?? true) return this.infra(p, attempt, "SERVER_CRASHED", sessionId);
+      if (this.server?.dead() ?? true) return this.infra(p, attempt, "SERVER_CRASHED", sessionId ?? (counted ? REFUSED_SESSION : undefined));
       throw e;
     }
   }
