@@ -7,10 +7,11 @@ the sandbox's close, found by a per-box marker (`FIN_SANDBOX_SCOPE`) in its envi
 ## Status
 - Built: `apps/finisherd/src/sandbox/marked-sweep.ts` (Linux only), the marker in `openBox`'s env,
   the sweep in its release (direct or O5 CLI-direct), `assertSessionEnv`/`assertSpawnEnv` updated.
-- Review rounds 1-3 addressed: Linux only, own pid namespace only (`/proc/self` and `ns/pid`
-  checks), marker-copy rationale, single-fd sync reads yielding every 64 pids, scan gets 60% of
-  each round's budget, deadline rechecked before the kill, non-gone read errors make the scan or
-  round incomplete, zombie-aware test helpers registered before any assertion.
+- Review rounds 1-4 addressed: Linux only, own pid namespace only (`/proc/self`, one `NStgid`
+  level equal to our pid, `ns/pid`), marker-copy rationale, single-fd sync reads yielding every
+  64 pids, scan gets 60% of each round's budget and resumes at its cut, deadline rechecked before
+  the kill, non-gone read errors make the scan or round incomplete, `SweepOutcome` logged at close
+  when not `swept`/`none`, zombie-aware test helpers registered before any assertion.
 
 ## Next step
 - Run the targeted vitest files on a less loaded host, then review and merge.
@@ -21,5 +22,6 @@ the sandbox's close, found by a per-box marker (`FIN_SANDBOX_SCOPE`) in its envi
   SIGKILLed finisherd (file a Gitea issue at merge).
 
 ## Last verification
-- Round 3: tsc (finisherd), check-file-size, check-agent-spawn pass; vitest to run off this host.
+- Round 4: agent-marked-sweep 15/15 (3 runs, globalSetup trimmed: submodules absent here), tsc,
+  check-file-size, check-agent-spawn pass. Integration files (agent-sandbox, codex-auto) not run here.
 - NOT run: vitest files agent-marked-sweep, agent-sandbox, agent-sandbox-seams, agent-codex-auto.

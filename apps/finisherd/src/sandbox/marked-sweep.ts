@@ -13,8 +13,11 @@
 //   incomplete, scanned again within the budget, never "no marker".
 // - **Only in finisherd's own pid namespace.** In a nested namespace that inherited its parent's
 //   `/proc` mount, a `/proc` pid names another process than `process.kill` reaches: the sweep
-//   runs only where `/proc/self` is `process.pid` and `/proc/self/ns/pid` is
-//   `/proc/<process.pid>/ns/pid`, and skips entirely on a mismatch or when either cannot be read.
+//   runs only where `/proc/self` is `process.pid`, `/proc/self/status` has exactly one `NStgid:`
+//   value and it is `process.pid` (a nested namespace shows one per level, and its pid there can
+//   equal the outer one: `NStgid: 103 103`), and `/proc/self/ns/pid` is
+//   `/proc/<process.pid>/ns/pid`; it skips entirely on a mismatch or when any of them cannot be
+//   read (a kernel before 4.1 has no `NStgid`: skipped too).
 // - **macOS:** nothing. `ps -E` prints argv and environment in one column, so a process with the
 //   marker as an argument would match; direct mode there keeps the escape until a structured
 //   environment read exists (`KERN_PROCARGS2` through fin-node).
@@ -26,7 +29,9 @@
 // could kill anyway). The sweep cleans up escapees; it is no authority boundary.
 // **The budget** (2 s) is split per round: the scan gets `SCAN_SHARE` of what is left, the rest is
 // kept for the re-checks and kills, so a hit the scan confirmed still gets its signal after a slow
-// read ended the scan. A hit is killed only when, re-read synchronously right before the signal,
+// read ended the scan; the next round's scan resumes at the pid where that one was cut off (then
+// wraps around), so a slow prefix is not read again first. The outcome (`SweepOutcome`) says
+// whether the sweep ran to a complete empty scan, and if not, why. A hit is killed only when, re-read synchronously right before the signal,
 // it still has the marker and the same start time, and the deadline has not passed after that
 // re-read. That narrows a pid recycled in between to the instant between the re-read and `kill`;
 // it does not close it: Node has no pidfd (as with `agent/provider-pid.ts`'s sweep). Never
@@ -56,15 +61,21 @@ export interface Marked {
   readonly start: string;
 }
 
-/** A scan's hits; `complete: false` when some process could not be read (or the deadline passed). */
+/**
+ * A scan's hits; `complete: false` when some process could not be read (or the deadline passed).
+ * `next`: the pid the deadline cut the scan off at, where the next scan resumes.
+ */
 export interface Scan {
   readonly hits: readonly Marked[];
   readonly complete: boolean;
+  readonly next?: number;
 }
 
 /** The process table a scan reads, each throwing what `/proc` throws (tests inject them). */
 export interface ScanDeps {
   readonly deadline?: number;
+  /** Resume at this pid (the first at or above it), then wrap around (default: the first). */
+  readonly from?: number;
   /** The `/proc` root (default `/proc`). */
   readonly root?: string;
   readonly list?: () => readonly number[];
@@ -98,7 +109,14 @@ export function startOf(pid: number, root = "/proc"): string | null {
  */
 export function procIsOurs(root = "/proc"): boolean {
   try {
-    if (readlinkSync(`${root}/self`) !== String(process.pid)) return false;
+    const self = String(process.pid);
+    if (readlinkSync(`${root}/self`) !== self) return false;
+    const nstgid = readFileSync(`${root}/self/status`, "utf8")
+      .split("\n")
+      .filter((l) => l.startsWith("NStgid:"));
+    if (nstgid.length !== 1) return false;
+    const levels = nstgid[0]!.slice("NStgid:".length).trim().split(/\s+/);
+    if (levels.length !== 1 || levels[0] !== self) return false;
     return readlinkSync(`${root}/self/ns/pid`) === readlinkSync(`${root}/${process.pid}/ns/pid`);
   } catch {
     return false;
@@ -115,7 +133,9 @@ export async function scanMarked(marker: string, platform: NodeJS.Platform = pro
   const start = deps.start ?? ((pid: number) => startOf(pid, root));
   let pids: readonly number[];
   try {
-    pids = list();
+    const all = list();
+    const at = deps.from === undefined ? -1 : all.findIndex((p) => p >= deps.from!);
+    pids = at <= 0 ? all : [...all.slice(at), ...all.slice(0, at)];
   } catch {
     return { hits: [], complete: false };
   }
@@ -125,8 +145,8 @@ export async function scanMarked(marker: string, platform: NodeJS.Platform = pro
   for (let n = 0; n < pids.length; n++) {
     // Between reads only: nothing is in flight across the await.
     if (n > 0 && n % YIELD_EVERY === 0) await new Promise((r) => setImmediate(r));
-    if (Date.now() >= deadline) return { hits, complete: false };
     const pid = pids[n]!;
+    if (Date.now() >= deadline) return { hits, complete: false, next: pid };
     try {
       if (!read(pid).split("\0").includes(entry)) continue;
     } catch (e) {
@@ -195,7 +215,7 @@ export interface SweepDeps {
   /** Whether the root is finisherd's own pid namespace's (default `procIsOurs`). */
   readonly ownProc?: (root: string) => boolean;
   /** The processes carrying `marker`, read by `deadline` (default `scanMarked`). */
-  readonly scan?: (marker: string, deadline: number) => Promise<Scan>;
+  readonly scan?: (marker: string, deadline: number, from?: number) => Promise<Scan>;
   /** The synchronous re-check right before the kill (default `stillMarked`). */
   readonly recheck?: (pid: number, marker: string, start: string) => boolean;
   /** The pids never signalled (default `selfAndAncestors`). */
@@ -206,24 +226,41 @@ export interface SweepDeps {
 }
 
 /**
+ * How a sweep ended: `swept` (it signalled, then a complete scan found none), `none` (nothing to
+ * sweep: a complete scan found none at once, or not Linux), `skipped:notOurNamespace` (`/proc` is
+ * not finisherd's pid namespace's: nothing scanned), `incomplete:ancestors` (its last round could
+ * not walk finisherd's ancestors: nothing signalled then), `incomplete:deadline` (its time or its
+ * rounds ran out before a complete empty scan).
+ */
+export type SweepOutcome = "swept" | "none" | "skipped:notOurNamespace" | "incomplete:ancestors" | "incomplete:deadline";
+
+/** A sweep's outcome and the pids it signalled. */
+export interface Swept {
+  readonly outcome: SweepOutcome;
+  readonly killed: readonly number[];
+}
+
+/**
  * Kills (`SIGKILL`, by pid) every process still carrying `marker`, each re-checked first (module
  * docs), scanning again until a complete scan finds none: at most `rounds` (5) scans, all of it
- * within `budgetMs` (2 s). Linux only, in finisherd's own pid namespace. Returns the pids it
- * signalled.
+ * within `budgetMs` (2 s). Linux only, in finisherd's own pid namespace.
  */
-export async function sweepMarked(marker: string, deps: SweepDeps = {}): Promise<number[]> {
+export async function sweepMarked(marker: string, deps: SweepDeps = {}): Promise<Swept> {
   const platform = deps.platform ?? process.platform;
-  if (platform !== "linux" || !SCOPE_VALUE.test(marker)) return [];
+  if (platform !== "linux" || !SCOPE_VALUE.test(marker)) return { outcome: "none", killed: [] };
   const root = deps.root ?? "/proc";
   // Another namespace's `/proc` names other processes than `kill` reaches (module docs).
-  if (!(deps.ownProc ?? procIsOurs)(root)) return [];
+  if (!(deps.ownProc ?? procIsOurs)(root)) return { outcome: "skipped:notOurNamespace", killed: [] };
   const deadline = Date.now() + (deps.budgetMs ?? 2_000);
-  const scan = deps.scan ?? ((m: string, d: number) => scanMarked(m, platform, { deadline: d, root }));
+  const scan = deps.scan ?? ((m: string, d: number, from?: number) => scanMarked(m, platform, { deadline: d, root, ...(from === undefined ? {} : { from }) }));
   const recheck = deps.recheck ?? ((pid: number, m: string, s: string) => stillMarked(pid, m, s, root));
   const spared = deps.spared ?? (() => selfAndAncestors((pid) => parentOf(pid, root)));
   const kill = deps.kill ?? ((pid: number) => process.kill(pid, "SIGKILL"));
   const killed: number[] = [];
   const late = () => Date.now() >= deadline;
+  // Why the last round did not end the sweep; where the next scan resumes.
+  let short: SweepOutcome = "incomplete:deadline";
+  let from: number | undefined;
   for (let round = 0; round < (deps.rounds ?? 5) && !late(); round++) {
     if (round > 0) {
       await new Promise((r) => setTimeout(r, Math.min(25, Math.max(0, deadline - Date.now()))));
@@ -232,10 +269,15 @@ export async function sweepMarked(marker: string, deps: SweepDeps = {}): Promise
     }
     const safe = spared();
     // Without the whole exclusion set nothing is safe to signal: walked again next round.
-    if (!safe.complete) continue;
-    const found = await scan(marker, Date.now() + SCAN_SHARE * (deadline - Date.now()));
+    if (!safe.complete) {
+      short = "incomplete:ancestors";
+      continue;
+    }
+    short = "incomplete:deadline";
+    const found = await scan(marker, Date.now() + SCAN_SHARE * (deadline - Date.now()), from);
+    from = found.next;
     const hits = found.hits.filter((h) => Number.isInteger(h.pid) && h.pid > 1 && !safe.pids.has(h.pid));
-    if (hits.length === 0 && found.complete) break;
+    if (hits.length === 0 && found.complete) return { outcome: killed.length > 0 ? "swept" : "none", killed };
     for (const h of hits) {
       if (late()) break;
       // No await between the re-check, the deadline and the signal (module docs).
@@ -248,5 +290,5 @@ export async function sweepMarked(marker: string, deps: SweepDeps = {}): Promise
       }
     }
   }
-  return killed;
+  return { outcome: short, killed };
 }

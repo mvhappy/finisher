@@ -438,7 +438,11 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       await killAll(children, deps.killGraceMs ?? 5_000);
       // What left its group without the launcher (module docs), on this host (`platform` may be
       // a test's): Linux only.
-      if (unlaunched.v && process.platform === "linux") await sweepMarked(marker).catch(() => []);
+      if (unlaunched.v && process.platform === "linux") {
+        const swept = await sweepMarked(marker).catch((e: unknown) => ({ outcome: `failed: ${(e as Error).message}`, killed: [] }));
+        // A sweep that skipped or ran out says so; one that found nothing, or swept all, is quiet.
+        if (swept.outcome !== "none" && swept.outcome !== "swept") deps.log?.(`sandbox: the marked sweep of ${b.id} at close: ${swept.outcome} (${swept.killed.length} killed)`);
+      }
       await gone();
     }),
   );

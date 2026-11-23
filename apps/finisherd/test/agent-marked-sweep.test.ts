@@ -7,7 +7,7 @@
 // the last one runs real processes.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, onTestFinished, test } from "vitest";
@@ -53,7 +53,7 @@ describe("the marked sweep", () => {
   test("sweep_spares_other_box_and_unmarked", async () => {
     const [mine, theirs] = [marker(), marker()];
     const t = table({ 10: { marker: mine, start: "a" }, 11: { marker: theirs, start: "b" }, 12: { start: "c" }, 13: { marker: mine, start: "d" } });
-    expect(await sweepMarked(mine, t.deps)).toEqual([10, 13]);
+    expect(await sweepMarked(mine, t.deps)).toEqual({ outcome: "swept", killed: [10, 13] });
     expect(t.killed).toEqual([10, 13]);
   });
 
@@ -61,7 +61,7 @@ describe("the marked sweep", () => {
     const m = marker();
     // Found with one start time, re-read with another: the pid now names a new process.
     const t = table({ 20: { marker: m, start: "new" } });
-    expect(await sweepMarked(m, { ...t.deps, scan: () => done([{ pid: 20, start: "old" }]), budgetMs: 300 })).toEqual([]);
+    expect(await sweepMarked(m, { ...t.deps, scan: () => done([{ pid: 20, start: "old" }]), budgetMs: 300 })).toEqual({ outcome: "incomplete:deadline", killed: [] });
     expect(t.killed).toEqual([]);
   });
 
@@ -98,7 +98,7 @@ describe("the marked sweep", () => {
     expect(selfAndAncestors((pid) => pid + 1).complete).toBe(process.ppid <= 1);
     const t = table({ 31: { marker: "x", start: "s" } });
     const m = marker();
-    await sweepMarked(m, { ...t.deps, scan: () => done([{ pid: 31, start: "s" }]), recheck: () => true, spared: () => ({ pids: new Set([1]), complete: false }), budgetMs: 200 });
+    expect(await sweepMarked(m, { ...t.deps, scan: () => done([{ pid: 31, start: "s" }]), recheck: () => true, spared: () => ({ pids: new Set([1]), complete: false }), budgetMs: 200 })).toEqual({ outcome: "incomplete:ancestors", killed: [] });
     expect(t.killed).toEqual([]);
   });
 
@@ -106,13 +106,15 @@ describe("the marked sweep", () => {
     const m = marker();
     let scans = 0;
     // A process that keeps reappearing (it never dies) ends the sweep after five scans.
-    await sweepMarked(m, { ...LIN, scan: () => (scans++, done([{ pid: 40, start: "s" }])), recheck: () => true, spared: SAFE, kill: () => {} });
+    expect((await sweepMarked(m, { ...LIN, scan: () => (scans++, done([{ pid: 40, start: "s" }])), recheck: () => true, spared: SAFE, kill: () => {} })).outcome).toBe("incomplete:deadline");
     expect(scans).toBe(5);
     const calls: number[] = [];
     const never = { scan: () => done([{ pid: 41, start: "s" }]), recheck: () => true, spared: SAFE, kill: (p: number) => void calls.push(p) };
-    expect(await sweepMarked("not-a-marker", { ...LIN, ...never })).toEqual([]);
+    expect(await sweepMarked("not-a-marker", { ...LIN, ...never })).toEqual({ outcome: "none", killed: [] });
+    // Nothing marked: a complete empty scan at once.
+    expect(await sweepMarked(m, { ...table({}).deps })).toEqual({ outcome: "none", killed: [] });
     for (const platform of ["darwin", "win32"] as const) {
-      expect(await sweepMarked(m, { platform, ...never })).toEqual([]);
+      expect(await sweepMarked(m, { platform, ...never })).toEqual({ outcome: "none", killed: [] });
       expect(await scanMarked(m, platform, { list: () => [41], read: () => `${SCOPE_ENV}=${m}`, start: () => "s" })).toEqual({ hits: [], complete: true });
     }
     expect(calls).toEqual([]);
@@ -123,7 +125,7 @@ describe("the marked sweep", () => {
     const killed: number[] = [];
     // A killed process is gone from the table.
     const deps = { list: () => [60, 61, 62], read: (pid: number) => (pid === 61 ? (busy(80), "") : pid === 60 && !killed.includes(60) ? `${SCOPE_ENV}=${m}` : ""), start: () => "s" };
-    expect(await scanMarked(m, "linux", { ...deps, deadline: Date.now() + 40 })).toEqual({ hits: [{ pid: 60, start: "s" }], complete: false });
+    expect(await scanMarked(m, "linux", { ...deps, deadline: Date.now() + 40 })).toEqual({ hits: [{ pid: 60, start: "s" }], complete: false, next: 62 });
     // Within a budget that has room, the marked pid is killed.
     await sweepMarked(m, { ...LIN, scan: (mm, deadline) => scanMarked(mm, "linux", { ...deps, deadline }), recheck: () => true, spared: SAFE, kill: (p) => void killed.push(p), budgetMs: 1_000 });
     expect(killed).toEqual([60]);
@@ -173,13 +175,65 @@ describe("the marked sweep", () => {
     if (LINUX) expect(procIsOurs()).toBe(true);
     let scans = 0;
     const calls: number[] = [];
-    const got = await sweepMarked(marker(), { platform: "linux", root, scan: async () => (scans++, { hits: [{ pid: 95, start: "s" }], complete: true }), recheck: () => true, spared: SAFE, kill: (p) => void calls.push(p) });
-    expect([got, scans, calls]).toEqual([[], 0, []]);
+    const got = await sweepMarked(marker(), { platform: "linux", root, scan: async () => (scans++, done([{ pid: 95, start: "s" }])), recheck: () => true, spared: SAFE, kill: (p) => void calls.push(p) });
+    expect([got, scans, calls]).toEqual([{ outcome: "skipped:notOurNamespace", killed: [] }, 0, []]);
+  });
+
+  test("a nested namespace whose pid equals finisherd's is not ours (NStgid)", async () => {
+    // `self` is finisherd's pid and the namespace links agree, but `NStgid` shows two levels.
+    const fake = (nstgid: string) => {
+      const root = mkdtempSync(join(tmpdir(), "marked-proc-"));
+      onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+      const own = join(root, String(process.pid));
+      mkdirSync(join(own, "ns"), { recursive: true });
+      symlinkSync(String(process.pid), join(root, "self"));
+      symlinkSync("pid:[4026531836]", join(own, "ns", "pid"));
+      writeFileSync(join(own, "status"), `Name:\tnode\nTgid:\t${process.pid}\n${nstgid}`);
+      return root;
+    };
+    const nested = fake(`NStgid:\t${process.pid}\t${process.pid}\n`);
+    expect(procIsOurs(nested)).toBe(false);
+    // No `NStgid` (a kernel before 4.1): not ours either; one level that is finisherd's: ours.
+    expect(procIsOurs(fake(""))).toBe(false);
+    expect(procIsOurs(fake(`NStgid:\t${process.pid}\n`))).toBe(true);
+    let scans = 0;
+    const calls: number[] = [];
+    const got = await sweepMarked(marker(), { platform: "linux", root: nested, scan: async () => (scans++, done([{ pid: 103, start: "s" }])), recheck: () => true, spared: SAFE, kill: (p) => void calls.push(p) });
+    expect([got, scans, calls]).toEqual([{ outcome: "skipped:notOurNamespace", killed: [] }, 0, []]);
+  });
+
+  test("a retry resumes where the last scan was cut off: a slow prefix does not hide a marked pid", async () => {
+    const m = marker();
+    const killed: number[] = [];
+    // Ten slow pids (40 ms each) before the marked one: the first scan's share (360 ms of 600)
+    // ends inside them; the retry starts at the cut, finds 110 at once, and still has time to kill.
+    const deps = {
+      list: () => [100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110],
+      read: (pid: number) => (pid === 110 ? (killed.includes(110) ? "" : `${SCOPE_ENV}=${m}`) : (busy(40), "")),
+      start: () => "s",
+    };
+    const froms: Array<number | undefined> = [];
+    const got = await sweepMarked(m, {
+      ...LIN,
+      scan: (mm, deadline, from) => (froms.push(from), scanMarked(mm, "linux", { ...deps, deadline, ...(from === undefined ? {} : { from }) })),
+      recheck: () => true,
+      spared: SAFE,
+      kill: (p) => void killed.push(p),
+      budgetMs: 600,
+    });
+    expect(killed).toEqual([110]);
+    expect(got.killed).toEqual([110]);
+    expect(froms[0]).toBeUndefined();
+    expect(froms[1]).toBeGreaterThan(100);
+    // The resumed order wraps around.
+    const order: number[] = [];
+    await scanMarked(m, "linux", { list: () => [1, 2, 3, 4], read: (pid) => (order.push(pid), ""), start: () => "s", from: 3 });
+    expect(order).toEqual([3, 4, 1, 2]);
   });
 
   test("a re-check that overruns the budget sends no signal", async () => {
     const calls: number[] = [];
-    await sweepMarked(marker(), { ...LIN, scan: () => done([{ pid: 70, start: "s" }]), recheck: () => (busy(70), true), spared: SAFE, kill: (p) => void calls.push(p), budgetMs: 30 });
+    expect((await sweepMarked(marker(), { ...LIN, scan: () => done([{ pid: 70, start: "s" }]), recheck: () => (busy(70), true), spared: SAFE, kill: (p) => void calls.push(p), budgetMs: 30 })).outcome).toBe("incomplete:deadline");
     expect(calls).toEqual([]);
   });
 
@@ -270,7 +324,7 @@ describe.runIf(LINUX)("the marked sweep on Linux", () => {
     expect(alive(hit.pid, hit.start) && alive(spared.pid, spared.start)).toBe(true);
     expect(startOf(hit.pid)).toBe(hit.start);
     expect((await scanMarked(mine)).hits.map((m) => m.pid)).toEqual([hit.pid]);
-    expect(await sweepMarked(mine)).toEqual([hit.pid]);
+    expect(await sweepMarked(mine)).toEqual({ outcome: "swept", killed: [hit.pid] });
     for (let n = 0; n < 250 && alive(hit.pid, hit.start); n++) await wait(20);
     expect(alive(hit.pid, hit.start)).toBe(false);
     expect(alive(spared.pid, spared.start)).toBe(true);
