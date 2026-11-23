@@ -340,6 +340,9 @@ describe("the policy", () => {
     // `media.url`'s `{key, file}` form names no project: no branch, the session's project notwithstanding.
     asked.length = 0;
     expect(await run([rule("user", "deny", "rpc:media.url", { branch: "main" })], "media.url", { key: "k", file: "f" })).toBeUndefined();
+    // A rule that cannot decide the call (another command) resolves no default either (#342).
+    expect(await run([rule("user", "deny", "checkpoint", { branch: "main" })], "plugin.command.run", run1)).toBeUndefined();
+    expect(asked).toEqual([]);
     // A call whose RPC declares no default (`project.list`, `snapshot.get` without its branch) resolves nothing (#342).
     expect(await run([rule("user", "deny", "**", { branch: "main" })], "project.list", {})).toBeUndefined();
     expect(asked).toEqual([]);
