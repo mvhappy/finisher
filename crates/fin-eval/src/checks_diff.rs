@@ -502,3 +502,38 @@ impl Cx<'_> {
         ))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn generator(id: &str, start: &str, source_in: &str, seed: u32, scale: f64) -> Item {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "start": start, "duration": "2", "kind": "generator",
+            "generator": "@acme/fx:noise", "params": { "scale": scale },
+            "sourceIn": source_in, "seed": seed
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_split_generator_continues_and_a_changed_one_does_not() {
+        let a = generator("gen1", "0", "1", 7, 2.5);
+        assert_eq!(
+            continues(&a, &generator("gen2", "2", "3", 7, 2.5)),
+            Ok(true)
+        );
+        for (b, why) in [
+            (generator("gen2", "2", "4", 7, 2.5), "generator time jumps"),
+            (generator("gen2", "2", "3", 8, 2.5), "another seed"),
+            (generator("gen2", "2", "3", 7, 3.0), "other params"),
+        ] {
+            assert_eq!(continues(&a, &b), Ok(false), "{why}");
+        }
+        let mut other: Item = generator("gen2", "2", "3", 7, 2.5);
+        if let ItemBody::Generator { generator, .. } = &mut other.body {
+            *generator = fin_core::KindName::parse("@acme/fx:glow").unwrap();
+        }
+        assert_eq!(continues(&a, &other), Ok(false), "another generator");
+    }
+}
