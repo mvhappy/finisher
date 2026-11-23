@@ -1006,11 +1006,40 @@ fn worker_writes_only_out() {
     }
 }
 
-/// Mesa's lavapipe ICD, where Ubuntu's `mesa-vulkan-drivers` puts it (granted by `gpu.txt`'s
-/// `/usr/share/vulkan` row).
-const LVP_ICD: &str = "/usr/share/vulkan/icd.d/lvp_icd.json";
-/// Where that ICD's `library_path` (a bare name) resolves on a multiarch system.
-const LIB_DIR: &str = "/usr/lib/x86_64-linux-gnu";
+/// Mesa's lavapipe: its installed ICD manifest (`lvp_icd.json`, or `lvp_icd.<arch>.json` as on
+/// Ubuntu 24.04) under `/usr/share/vulkan/icd.d` (granted by `gpu.txt`) and the library it
+/// names, a bare name resolved in the usual library directories.
+fn lavapipe() -> Option<(PathBuf, PathBuf)> {
+    let dir = Path::new("/usr/share/vulkan/icd.d");
+    let mut icds: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("lvp_icd") && n.ends_with(".json"))
+        })
+        .collect();
+    icds.sort();
+    icds.into_iter().find_map(|icd| {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&icd).ok()?).ok()?;
+        let lib = PathBuf::from(v["ICD"]["library_path"].as_str()?);
+        let found = if lib.is_absolute() {
+            Some(lib)
+        } else {
+            [
+                "/usr/lib/x86_64-linux-gnu",
+                "/usr/lib/aarch64-linux-gnu",
+                "/usr/lib64",
+                "/usr/lib",
+            ]
+            .iter()
+            .map(|d| Path::new(d).join(&lib))
+            .find(|p| p.exists())
+        }?;
+        found.exists().then_some((icd, found))
+    })
+}
 
 /// A driver manifest (`VK_DRIVER_FILES` entry) naming `library`.
 fn icd(dir: &Path, name: &str, library: &Path) -> PathBuf {
@@ -1027,8 +1056,8 @@ fn icd(dir: &Path, name: &str, library: &Path) -> PathBuf {
 /// (`/sys/devices/pci*`) rows, so a confined media worker cannot use a driver whose files the
 /// profile does not grant. Under the default adapter choice (`Auto`, no `FIN_GPU`), the loader
 /// is offered drivers the worker may not open ahead of lavapipe: one whose library is absent,
-/// and copies of a hardware driver (RADV) and of lavapipe in a directory outside the profile,
-/// each named by a manifest the worker is granted (as NVIDIA's own manifest and library sit in
+/// and a copy of lavapipe in a directory outside the profile, each named by a manifest the
+/// worker is granted (as NVIDIA's own manifest and library sit in
 /// granted rows while its device nodes do not). The look succeeds on lavapipe, the software
 /// adapter, with nothing skipped. The control is the same look unconfined: the loader opens
 /// the copied lavapipe there (two adapters), so the one adapter the confined worker saw is the
@@ -1039,16 +1068,15 @@ fn a_confined_look_with_no_usable_driver_falls_back_to_software() {
     if !landlock(test) || !gpu_or_skip(test) {
         return;
     }
-    let lvp_lib = Path::new(LIB_DIR).join("libvulkan_lvp.so");
-    if !Path::new(LVP_ICD).exists() || !lvp_lib.exists() {
+    let Some((lvp_icd, lvp_lib)) = lavapipe() else {
         assert_ne!(
             std::env::var("FIN_REQUIRE_GPU").as_deref(),
             Ok("1"),
-            "{test}: FIN_REQUIRE_GPU=1 but lavapipe is not at {LVP_ICD}"
+            "{test}: FIN_REQUIRE_GPU=1 but no lavapipe ICD is installed"
         );
-        eprintln!("{test}: skipped, lavapipe is not at {LVP_ICD}");
+        eprintln!("{test}: skipped, no lavapipe ICD is installed");
         return;
-    }
+    };
     // Outside every grant (the system temp, not the worker's private one).
     let denied = tempfile::tempdir().unwrap();
     let denied = std::fs::canonicalize(denied.path()).unwrap();
@@ -1058,12 +1086,8 @@ fn a_confined_look_with_no_usable_driver_falls_back_to_software() {
         "absent_icd.json",
         denied.join("missing/libvulkan_absent.so"),
     )];
-    let radv = Path::new(LIB_DIR).join("libvulkan_radeon.so");
-    if radv.exists() {
-        let copy = denied.join("libvulkan_radeon_copy.so");
-        std::fs::copy(&radv, &copy).unwrap();
-        drivers.push(("radeon_icd.json", copy));
-    }
+    // No hardware driver is offered: on a host whose GPU works, the unconfined control would
+    // pick it and stop being a software-to-software comparison.
     drivers.push(("lvp_copy_icd.json", lvp_copy.clone()));
 
     let fx = Fixture::new();
@@ -1083,7 +1107,7 @@ fn a_confined_look_with_no_usable_driver_falls_back_to_software() {
         let mut reads = sources(&fx);
         reads.extend(manifests.iter().cloned());
         let input = media_input(&s.srv, &s.job, &reads);
-        manifests.push(PathBuf::from(LVP_ICD));
+        manifests.push(lvp_icd.clone());
         let list = std::env::join_paths(&manifests).unwrap();
         // Built from scratch: no `FIN_GPU` or `FIN_GPU_ADAPTER` from this environment.
         let mut env = vec![
