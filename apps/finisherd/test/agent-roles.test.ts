@@ -6,9 +6,11 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Schema } from "effect";
 import { Rule } from "@finisher/contracts";
+import { type Registry, resolveCommand } from "@finisher/contracts/registry";
 import { describe, expect, it } from "vitest";
 import { MODE_SCOPES, NEVER_SESSION_SCOPES } from "../src/agent/credentials.ts";
 import { BUNDLED_ROLES, loadRoles, MODE_RANK, roleModel } from "../src/agent/roles.ts";
+import { ALIAS_REGISTRY } from "./support/alias-registry.ts";
 
 const ROLES_DIR = new URL("../src/agent/roles/", import.meta.url);
 const AGENT_NAMES_RS = new URL("../../../crates/fin-core/src/events/agent_names.rs", import.meta.url);
@@ -68,6 +70,27 @@ describe("bundled roles", () => {
       }
       expect(new Set(role.rules.map((r) => r.id)).size).toBe(role.rules.length);
     }
+  });
+
+  it("bundled_role_rules_name_current_commands (arch D54)", () => {
+    // `workspace.gc` comes with 7G Task 11: allowed while no command has the name, and the test
+    // fails once it is a command, so the exception is dropped then.
+    const PENDING = new Set(["workspace.gc"]);
+    /** The exact command names of `commands` that are not a current registry name, and why. */
+    const stale = (commands: readonly string[], registry?: Registry) =>
+      commands
+        .filter((c) => !c.includes("*") && !/^(?:tool|rpc|plugin):/.test(c))
+        .flatMap((c) => {
+          const r = resolveCommand(c, registry);
+          if (r.kind === "current") return PENDING.has(c) ? [`${c}: now a command, drop the exception`] : [];
+          if (r.kind === "unknown") return PENDING.has(c) ? [] : [`${c}: no such command`];
+          return [`${c}: an old name of ${r.command.name}`];
+        });
+    const commands = [...BUNDLED_ROLES.values()].flatMap((r) => r.rules.map((rule) => rule.command));
+    expect(commands).toContain("workspace.gc");
+    expect(stale(commands)).toEqual([]);
+    // The check itself, over a registry where `clip.put` and `clip.place` are old names.
+    expect(stale(["clip.put", "clip.place", "item.insert", "clip.*", "rpc:tx.commit", "workspace.gc"], ALIAS_REGISTRY)).toEqual(["clip.put: an old name of item.insert", "clip.place: an old name of item.insert"]);
   });
 
   it("spawn_roles_are_known_names", () => {
