@@ -15,5 +15,5 @@ Plan 2026-11-23-arch-client-gates Task 5 (#317, D49): pinned N-1 client build an
 
 ## Last verification (2026-11-23)
 - node --test scripts/check-skew-pin.test.mjs scripts/build-skew-client.test.mjs: 24/24 pass.
-- pnpm test:gates: 699 tests, 698 pass, 1 fail (the pre-existing clippy-allow finding).
+- pnpm test:gates: 699 tests, 692 pass, 6 skipped, 1 fail (the pre-existing clippy-allow finding).
 - gates.mjs node steps: 37/38 pass (same finding); the 12 cargo steps not run (JS-only change, disk near floor).
