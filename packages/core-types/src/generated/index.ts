@@ -5875,14 +5875,15 @@ export interface Fonts {
   };
 }
 /**
- * A caption style: a built-in preset (`preset:<name>`, `fin_core::captions::presets`) or a
- * project style (`st<n>`, made by `style.add`). Lengths are px at the timeline resolution.
+ * A caption style: a built-in preset (`preset:<name>`, its frozen v1 values in
+ * `fin_core::captions::frozen_v1`) or a project style (`st<n>`, made by `style.add`). Lengths
+ * are px at the timeline resolution.
  *
  * - `text` names the face (**family, weight, italic**: it resolves to a font pin, Decision
  *   29) and how lines are set;
  * - `stroke`, `background` and `highlight` (the spoken word's colour) are optional;
- * - `position` places the block inside the safe zone `safeZone` (a name from
- *   `fin_core::captions::safe_zones`);
+ * - `position` places the block inside the safe zone `safeZone` (a v1 name, read from
+ *   `fin_core::captions::frozen_v1::zones`);
  * - `maxChars` (per line), `maxLines`, `gap` (a pause at least this long starts a new block;
  *   0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`);
  * - `animation` (schema 7) is the words' animation preset; absent is `none`.

@@ -3013,7 +3013,7 @@
       "type": "object"
     },
     "CaptionStyle": {
-      "description": "A caption style: a built-in preset (`preset:<name>`, `fin_core::captions::presets`) or a\nproject style (`st<n>`, made by `style.add`). Lengths are px at the timeline resolution.\n\n- `text` names the face (**family, weight, italic**: it resolves to a font pin, Decision\n  29) and how lines are set;\n- `stroke`, `background` and `highlight` (the spoken word's colour) are optional;\n- `position` places the block inside the safe zone `safeZone` (a name from\n  `fin_core::captions::safe_zones`);\n- `maxChars` (per line), `maxLines`, `gap` (a pause at least this long starts a new block;\n  0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`);\n- `animation` (schema 7) is the words' animation preset; absent is `none`.",
+      "description": "A caption style: a built-in preset (`preset:<name>`, its frozen v1 values in\n`fin_core::captions::frozen_v1`) or a project style (`st<n>`, made by `style.add`). Lengths\nare px at the timeline resolution.\n\n- `text` names the face (**family, weight, italic**: it resolves to a font pin, Decision\n  29) and how lines are set;\n- `stroke`, `background` and `highlight` (the spoken word's colour) are optional;\n- `position` places the block inside the safe zone `safeZone` (a v1 name, read from\n  `fin_core::captions::frozen_v1::zones`);\n- `maxChars` (per line), `maxLines`, `gap` (a pause at least this long starts a new block;\n  0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`);\n- `animation` (schema 7) is the words' animation preset; absent is `none`.",
       "properties": {
         "animation": {
           "$ref": "#/$defs/CaptionAnimation"

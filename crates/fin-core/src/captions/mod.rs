@@ -1,6 +1,7 @@
 //! Captions (plan 4C Task 18, spec §5.5): splitting words into blocks by a style's rule
 //! ([`blocks`]), SubRip import ([`parse_srt`]), re-timing edited text ([`align_text`]), the
-//! built-in styles and safe zones ([`presets`], [`safe_zones`]), a caption's effective style
+//! built-in styles and safe zones builders offer (the catalogue: [`presets`], [`safe_zones`]),
+//! the frozen tables stored names mean ([`frozen_v1`], arch D48), a caption's effective style
 //! ([`resolve_style`]), which of its words are shown ([`shown_words`]), and which captions a
 //! transaction's overflow check measures ([`to_check`]).
 //!
@@ -16,9 +17,10 @@ pub(crate) mod align;
 mod blocks;
 mod check;
 mod file;
+pub mod frozen_v1;
 mod lcs;
 mod overflow;
-mod presets;
+pub mod presets;
 mod shown;
 mod srt;
 
@@ -40,10 +42,11 @@ pub const MAX_CAPTION_WORDS: usize = 5_000;
 /// The prefix of the built-in styles' ids.
 pub const PRESET_PREFIX: &str = "preset:";
 
-/// The style `reference` names: a preset (`preset:<name>`) or a project style (`st<n>`).
+/// The style `reference` names: a preset (`preset:<name>`, its frozen v1 values: [`frozen_v1`],
+/// never the catalogue's) or a project style (`st<n>`).
 pub fn style_of<'a>(project: &'a Project, reference: &str) -> Option<&'a CaptionStyle> {
     if reference.starts_with(PRESET_PREFIX) {
-        preset(reference)
+        frozen_v1::preset(reference)
     } else {
         project.styles.get(reference)
     }

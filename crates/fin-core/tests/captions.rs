@@ -5,7 +5,8 @@ mod common;
 
 use common::*;
 use fin_core::captions::{
-    BlockDraft, align_text, blocks, parse_srt, preset, presets, safe_box, safe_zones,
+    BlockDraft, SafeZone, align_text, blocks, frozen_v1, parse_srt, preset, presets, safe_box,
+    safe_zones,
 };
 use fin_core::compose::caption_import;
 use fin_core::params::{ScopeOf, check_range, check_shape, find, get_style};
@@ -253,9 +254,25 @@ fn align_rounds_shared_times_to_the_millisecond_grid() {
     assert_eq!(align_text(&huge, "b cc").unwrap_err().code, "TIME_OVERFLOW");
 }
 
+/// The catalogue and the frozen v1 tables (arch D48) both hold valid presets and zones.
 #[test]
 fn presets_and_zones_are_valid() {
-    let zones = safe_zones();
+    check_tables(
+        safe_zones(),
+        presets(),
+        &fin_core::captions::presets::default_style(),
+    );
+    check_tables(
+        frozen_v1::zones(),
+        frozen_v1::presets(),
+        &frozen_v1::default_style(),
+    );
+    assert!(preset("preset:bold").is_some() && preset("bold").is_none());
+    assert!(frozen_v1::preset("preset:bold").is_some() && frozen_v1::preset("bold").is_none());
+    assert_eq!(CaptionStyle::default(), frozen_v1::default_style());
+}
+
+fn check_tables(zones: &[SafeZone], presets: &[CaptionStyle], base: &CaptionStyle) {
     let names: Vec<&str> = zones.iter().map(|z| z.name).collect();
     for want in ["tiktok", "reels", "shorts", "generic-9x16", "generic-16x9"] {
         assert!(names.contains(&want), "{names:?}");
@@ -267,10 +284,8 @@ fn presets_and_zones_are_valid() {
         );
         assert!(!z.source.is_empty() && z.checked.len() == 10, "{z:?}");
     }
-    assert!(!presets().is_empty());
-    assert!(preset("preset:bold").is_some() && preset("bold").is_none());
-    let base = CaptionStyle::default();
-    for s in std::iter::once(&base).chain(presets()) {
+    assert!(!presets.is_empty());
+    for s in std::iter::once(base).chain(presets) {
         if !s.id.is_empty() {
             assert!(s.id.starts_with("preset:") && !s.name.is_empty(), "{s:?}");
         }

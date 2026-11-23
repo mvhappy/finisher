@@ -1,5 +1,8 @@
-//! Built-in caption styles (`preset:<name>`) and the platforms' safe zones (spec §5.5), as
-//! data.
+//! The **catalogue**: built-in caption styles (`preset:<name>`), the platforms' safe zones
+//! (spec §5.5) and a base style, as data. It is what builders (`compose`, `fin style ls`,
+//! export templates) offer, and it is free to change. A stored name never reads it: a
+//! `preset:<name>` reference, a style's `safeZone`, a default and a reset mean the frozen v1
+//! tables ([`super::frozen_v1`], arch D48); a changed built-in reaches a record by copy.
 //!
 //! Safe zones are insets in px at a reference frame size, scaled to the timeline resolution
 //! ([`safe_box`]). Sources, each read on the date in `checked`:
@@ -97,12 +100,12 @@ const ZONES: &[SafeZone] = &[
 
 /// Every safe zone, in a fixed order (the names are `params` style's `safeZone` values).
 pub fn safe_zones() -> &'static [SafeZone] {
-    ZONES
+    &current().zones
 }
 
 /// The zone named `name`.
 pub fn safe_zone(name: &str) -> Option<&'static SafeZone> {
-    ZONES.iter().find(|z| z.name == name)
+    current().zones.iter().find(|z| z.name == name)
 }
 
 /// The box `[x, y, width, height]` (px) of `zone` on a frame of `resolution`: each inset scaled
@@ -134,8 +137,29 @@ fn half() -> Rational {
     Rational::new(1, 2).unwrap_or_default()
 }
 
-static PRESETS: LazyLock<Vec<CaptionStyle>> = LazyLock::new(|| {
-    let base = CaptionStyle::default();
+/// The catalogue's base style: what its presets start from and what a builder offers as a
+/// fresh style. Inter Bold 64 px, centred, white, at the bottom of the generic 9:16 safe zone,
+/// two lines of up to 32 characters, a new block after a pause of 1/2 s.
+fn base_style() -> CaptionStyle {
+    CaptionStyle {
+        id: String::new(),
+        name: String::new(),
+        text: text("Inter", 700, 64.0, Align::Center),
+        color: "#ffffff".into(),
+        stroke: None,
+        background: None,
+        highlight: None,
+        position: CaptionPosition::default(),
+        safe_zone: "generic-9x16".into(),
+        max_chars: 32,
+        max_lines: 2,
+        gap: half(),
+        max_duration: None,
+        animation: None,
+    }
+}
+
+fn built_in_presets(base: &CaptionStyle) -> Vec<CaptionStyle> {
     vec![
         // Short-form default: big bold words, outlined, the spoken word highlighted.
         CaptionStyle {
@@ -204,27 +228,70 @@ static PRESETS: LazyLock<Vec<CaptionStyle>> = LazyLock::new(|| {
             max_lines: 2,
             gap: Rational::from_int(1),
             max_duration: Rational::new(6, 1).ok(),
-            ..base
+            ..base.clone()
         },
     ]
+}
+
+/// The built-in tables builders offer: presets, safe zones and the base style.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Catalogue {
+    pub presets: Vec<CaptionStyle>,
+    pub zones: Vec<SafeZone>,
+    pub default: CaptionStyle,
+}
+
+static BUILT_IN: LazyLock<Catalogue> = LazyLock::new(|| {
+    let default = base_style();
+    Catalogue {
+        presets: built_in_presets(&default),
+        zones: ZONES.to_vec(),
+        default,
+    }
 });
+
+#[cfg(feature = "test-work")]
+thread_local! {
+    static OVERRIDE: std::cell::Cell<Option<&'static Catalogue>> = const {
+        std::cell::Cell::new(None)
+    };
+}
+
+/// The catalogue in force: the built-in one, or this thread's override ([`with_catalogue`]).
+fn current() -> &'static Catalogue {
+    #[cfg(feature = "test-work")]
+    if let Some(c) = OVERRIDE.with(std::cell::Cell::get) {
+        return c;
+    }
+    &BUILT_IN
+}
+
+/// Runs `f` with `catalogue` in place of the built-in one on this thread (tests only: a
+/// release that retunes its tables). The override is leaked; tests make few.
+#[cfg(feature = "test-work")]
+pub fn with_catalogue<R>(catalogue: Catalogue, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<&'static Catalogue>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            OVERRIDE.with(|c| c.set(self.0));
+        }
+    }
+    let leaked: &'static Catalogue = Box::leak(Box::new(catalogue));
+    let _restore = Restore(OVERRIDE.with(|c| c.replace(Some(leaked))));
+    f()
+}
+
+/// The catalogue's base style (a fresh style a builder offers).
+pub fn default_style() -> CaptionStyle {
+    current().default.clone()
+}
 
 /// Every built-in style, `preset:<name>`, in a fixed order.
 pub fn presets() -> &'static [CaptionStyle] {
-    &PRESETS
+    &current().presets
 }
 
 /// The preset `id` (`preset:bold`).
 pub fn preset(id: &str) -> Option<&'static CaptionStyle> {
-    PRESETS.iter().find(|s| s.id == id)
-}
-
-#[cfg(test)]
-mod tests {
-    /// The registry's `safeZone` values are the zones' names, in order.
-    #[test]
-    fn zone_names_are_the_registry_values() {
-        let names: Vec<&str> = super::safe_zones().iter().map(|z| z.name).collect();
-        assert_eq!(names, crate::params::SAFE_ZONES);
-    }
+    current().presets.iter().find(|s| s.id == id)
 }

@@ -122,6 +122,8 @@ Gates 3 and 4 need nothing that is not built. Gate 1 can run today for `@finishe
 
 *Corrected (owner decision 2026-11-19, arch D48):* the caption-presets row was marked done, but the presets also live in `fin-core`: the built-in styles `preset:bold`, `preset:clean`, `preset:punch` and `preset:subtitle` and the named safe zones (`fin-core::captions::presets`). A caption's `style` names a preset and a style's `safeZone` names a zone, and eval reads `fin-core`'s current tables by those names (`captions::style_of`, `eval/caption_paint.rs`), so a later release would move existing captions. Arch D48: **caption presets and safe zones are copied into the record when applied**; a name may be kept as provenance only. Until the plan that builds arch D48 lands, records name them as described here. Design: the model step that copies them and how records that name a preset or a zone are upgraded, in that plan.
 
+*Design (2026-11-23, #316; plan `2026-11-23-arch-vocabularies.md` Task 1):* the names now read **frozen v1 tables** (`fin-core::captions::frozen_v1`, never edited) on render and on replay (a `style.add` from a preset and a reset to a default replayed against the running release's tables too), so no release moves a committed caption; `captions::presets` is the catalogue builders offer. Copying built-ins into the record on apply is the same plan's Task 4; the row stays open until then.
+
 **Each new bundled pack needs a row in `fin-core`'s closed `BUNDLED_PLUGINS` name table** (`crates/fin-core/src/events/plugin_names.rs`, pl §11; today it holds `finisher/captions-basic` only), in the batch that adds the pack.
 
 **No kernel fallback hides a disabled pack.** With `@finisher/formats` disabled, `fin render` without a template it can resolve fails with `NAME_UNQUALIFIED` and the pack to enable in its `fix`; the kernel keeps no template of its own once that pack exists (until then, under question 2's fallback, 6E's compiled-in templates remain). The same holds for roles: with `@finisher/agents` disabled, `editor` does not resolve.
@@ -404,6 +406,8 @@ Whatever canonical state, a render or a session depends on is, at the moment of 
 So two machines with different plugins, layers and profiles agree on every committed project, and a render takes the same inputs and parameters on both: what still differs is only what media §13.4 already allows (GPU and encoder variance within the tolerance tiers, the backend each machine's capabilities choose). One stated exception: an effect ABI 2 input in `artifact` mode (§3.3). Layering needs no merge semantics in `fin-core`, and no layer is ever consulted by eval, replay or sync. **Decision C1.**
 
 **Decided (owner, 2026-11-19; arch D48):** the rule covers caption presets and safe zones: applying a built-in preset (`preset:<name>`) or a safe zone copies it into the record, and the name is kept as provenance only. As built a caption names its preset and a style its safe zone, and eval reads `fin-core`'s current tables (§2.5), so until the plan that builds arch D48 lands they are a second exception to this rule.
+
+*Design (2026-11-23, #316; plan `2026-11-23-arch-vocabularies.md` Task 1):* until copying lands (that plan's Task 4), a stored preset or zone name means the frozen v1 tables (`fin-core::captions::frozen_v1`), never the running release's catalogue, so the exception no longer lets a release change a committed project; animation presets are kinds, frozen as code.
 
 ### 4.2 Layers
 

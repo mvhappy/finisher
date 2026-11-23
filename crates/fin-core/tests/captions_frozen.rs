@@ -1,0 +1,267 @@
+//! Names read frozen tables (arch D48, #316; plan `2026-11-23-arch-vocabularies.md` Task 1): a
+//! stored `preset:<name>`, a style's `safeZone` name, a `style.add` without `from` and a reset
+//! mean the frozen v1 values forever, whatever the catalogue (`captions::presets`) offers.
+//! Animation kinds are code, pinned by a golden.
+
+mod common;
+mod eval_common;
+
+use std::collections::BTreeMap;
+
+use fin_core::captions::presets::{Catalogue, default_style, presets, safe_zones, with_catalogue};
+use fin_core::captions::{frozen_v1, resolve_style};
+use fin_core::eval::{caption_origin, eval_frame, layout_width};
+use fin_core::layout::testing::FakeMeasurer;
+use fin_core::{
+    ApplyMode, CaptionBlock, CaptionStyle, ItemBody, MemIds, Op, ParamValue, Project, Resolution,
+    StyleAdd, StyleSet, TrackKind, apply_tx_mode,
+};
+
+use serde_json::{Value, json};
+
+/// BLAKE3 of the canonical JSON of the frozen v1 tables ([`frozen_json`]). **The gate:** a
+/// change here means `captions/frozen_v1.rs` was edited, which D48 forbids; revert it.
+const FROZEN_V1_HASH: &str = "4592584793b34eb02542587eb1b73261973f888d5d2b273d0dec1484bcb6d094";
+
+/// BLAKE3 of the animation golden ([`animation_golden`]). It moves only if an animation kind's
+/// behaviour changed, which D5 forbids: a retune is a new kind or a new optional parameter.
+const ANIMATION_HASH: &str = "7c8bb53799efd0a832ba06c08a86b0f90d06ebc6d658e8f237cfda413840cf9b";
+
+const FULL_HD_PORTRAIT: Resolution = Resolution {
+    width: 1080,
+    height: 1920,
+};
+
+/// A catalogue a later release might ship: `preset:bold` and its `tiktok` zone retuned, and
+/// another base style.
+fn retuned() -> Catalogue {
+    let mut presets = presets().to_vec();
+    let bold = presets.iter_mut().find(|s| s.id == "preset:bold").unwrap();
+    bold.text.size = 10.0;
+    bold.text.family = "Roboto".into();
+    bold.color = "#123456".into();
+    bold.max_chars = 5;
+    let mut zones = safe_zones().to_vec();
+    let tiktok = zones.iter_mut().find(|z| z.name == "tiktok").unwrap();
+    tiktok.top = 0;
+    tiktok.bottom = 10;
+    tiktok.left = 300;
+    tiktok.right = 2;
+    let generic = zones.iter_mut().find(|z| z.name == "generic-9x16").unwrap();
+    generic.top = 500;
+    let mut default = default_style();
+    default.text.size = 11.0;
+    default.text.family = "Roboto".into();
+    default.color = "#000000".into();
+    default.safe_zone = "reels".into();
+    default.max_lines = 7;
+    Catalogue {
+        presets,
+        zones,
+        default,
+    }
+}
+
+fn caption_project(style: &str, st1: Option<CaptionStyle>) -> Project {
+    let mut cap = eval_common::caption("cap1", common::secs(0), common::secs(4), &WORDS);
+    let ItemBody::Caption { block } = &mut cap.body else {
+        unreachable!()
+    };
+    block.style = style.into();
+    let mut p = eval_common::project_with(vec![eval_common::timeline(
+        "tl1",
+        vec![eval_common::track("t1", TrackKind::Caption, vec![cap])],
+    )]);
+    if let Some(s) = st1 {
+        p.styles.insert(
+            "st1".into(),
+            CaptionStyle {
+                id: "st1".into(),
+                name: "S".into(),
+                ..s
+            },
+        );
+    }
+    p
+}
+
+const WORDS: [(&str, &str, &str); 3] = [("one", "0", "1"), ("two", "1", "2"), ("three", "2", "4")];
+
+fn block(p: &Project) -> CaptionBlock {
+    match &p.timelines[0].tracks[0].items[0].body {
+        ItemBody::Caption { block } => block.clone(),
+        _ => unreachable!(),
+    }
+}
+
+/// What a caption renders with: its resolved style, the origin of a 100 px layout and the wrap
+/// width on a 1080×1920 frame.
+fn rendered(p: &Project) -> (CaptionStyle, [f64; 2], Option<f64>) {
+    let style = resolve_style(p, &block(p)).unwrap();
+    let origin = caption_origin(&style, FULL_HD_PORTRAIT, 100.0);
+    let width = layout_width(&style, FULL_HD_PORTRAIT);
+    (style, origin, width)
+}
+
+#[test]
+fn preset_reference_resolves_frozen() {
+    let p = caption_project("preset:bold", None);
+    let before = rendered(&p);
+    let after = with_catalogue(retuned(), || rendered(&p));
+    assert_eq!(after, before);
+    assert_eq!(before.0.text.size, 72.0);
+}
+
+#[test]
+fn zone_name_resolves_frozen() {
+    let st1 = CaptionStyle {
+        safe_zone: "tiktok".into(),
+        ..CaptionStyle::default()
+    };
+    let p = caption_project("st1", Some(st1));
+    let before = rendered(&p);
+    let after = with_catalogue(retuned(), || rendered(&p));
+    assert_eq!(after, before);
+    // tiktok at 720×1280 is 80 px a side: 120 px on 1080 wide.
+    assert_eq!(before.2, Some(1080.0 - 240.0));
+}
+
+fn replay(p: &Project, ops: Vec<Op>) -> Project {
+    apply_tx_mode(
+        p,
+        &common::tx(ops),
+        &mut MemIds::after(p),
+        ApplyMode::Replay,
+    )
+    .unwrap()
+    .project
+}
+
+fn add(from: Option<&str>, set: &[(&str, ParamValue)]) -> Op {
+    StyleAdd {
+        id: "$st".into(),
+        name: "Mine".into(),
+        from: from.map(str::to_string),
+        set: set
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), v.clone()))
+            .collect::<BTreeMap<_, _>>(),
+    }
+    .into()
+}
+
+fn reset(path: &str) -> Op {
+    StyleSet {
+        style: "st1".into(),
+        path: path.into(),
+        value: None,
+    }
+    .into()
+}
+
+#[test]
+fn style_add_from_preset_replays_frozen() {
+    let p = common::project();
+    let ops = || vec![add(Some("preset:bold"), &[])];
+    let before = replay(&p, ops());
+    let after = with_catalogue(retuned(), || replay(&p, ops()));
+    assert_eq!(after.styles, before.styles);
+    assert_eq!(before.styles["st1"].text.size, 72.0);
+}
+
+#[test]
+fn default_add_and_reset_replay_frozen() {
+    let p = common::project();
+    let ops = || {
+        vec![
+            add(
+                None,
+                &[
+                    ("text.size", ParamValue::Number(80.0)),
+                    ("safeZone", ParamValue::Text("tiktok".into())),
+                    ("maxLines", ParamValue::Number(3.0)),
+                ],
+            ),
+            reset("text.size"),
+            reset("safeZone"),
+            reset("maxLines"),
+        ]
+    };
+    let before = replay(&p, ops());
+    let after = with_catalogue(retuned(), || replay(&p, ops()));
+    assert_eq!(after.styles, before.styles);
+    let st1 = &before.styles["st1"];
+    assert_eq!(
+        (st1.text.size, st1.safe_zone.as_str(), st1.max_lines),
+        (64.0, "generic-9x16", 2)
+    );
+}
+
+/// The frozen tables as JSON: presets and the default style by their serde form, zones field by
+/// field.
+fn frozen_json() -> Value {
+    let zones: Vec<Value> = frozen_v1::zones()
+        .iter()
+        .map(|z| {
+            json!({
+                "name": z.name, "width": z.width, "height": z.height, "top": z.top,
+                "bottom": z.bottom, "left": z.left, "right": z.right, "source": z.source,
+                "checked": z.checked,
+            })
+        })
+        .collect();
+    json!({
+        "presets": frozen_v1::presets(),
+        "zones": zones,
+        "default": frozen_v1::default_style(),
+    })
+}
+
+fn blake3_hex(v: &Value) -> String {
+    blake3::hash(&serde_json::to_vec(v).unwrap())
+        .to_hex()
+        .to_string()
+}
+
+#[test]
+fn frozen_tables_hash() {
+    let v = frozen_json();
+    assert_eq!(blake3_hex(&v), FROZEN_V1_HASH, "{v:#}");
+    // Equal to the catalogue today (not required: the catalogue may change).
+    assert_eq!(frozen_v1::presets(), presets());
+    assert_eq!(frozen_v1::zones(), safe_zones());
+    assert_eq!(frozen_v1::default_style(), default_style());
+    assert_eq!(frozen_v1::default_style(), CaptionStyle::default());
+}
+
+/// Every animation kind on `preset:bold` (its highlight colours karaoke) at five item-local
+/// times: the words' plans.
+fn animation_golden() -> Value {
+    let measurer = FakeMeasurer {
+        missing: Vec::new(),
+    };
+    let mut out = serde_json::Map::new();
+    for kind in ["none", "pop", "karaoke", "fade", "slideUp"] {
+        let mut p = caption_project("preset:bold", None);
+        let ItemBody::Caption { block } = &mut p.timelines[0].tracks[0].items[0].body else {
+            unreachable!()
+        };
+        block
+            .overrides
+            .insert("animation".into(), ParamValue::Text(kind.into()));
+        let mut at = Vec::new();
+        for t in ["0", "1/20", "3/40", "21/20", "3"] {
+            let plan = eval_frame(&p, "tl1", common::r(t), Some(&measurer)).unwrap();
+            let words = &plan.layers[0].caption.as_ref().unwrap().words;
+            at.push(json!({ "t": t, "words": words }));
+        }
+        out.insert(kind.into(), Value::Array(at));
+    }
+    Value::Object(out)
+}
+
+#[test]
+fn animation_kinds_golden() {
+    let v = animation_golden();
+    assert_eq!(blake3_hex(&v), ANIMATION_HASH, "{v:#}");
+}
