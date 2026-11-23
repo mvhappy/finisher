@@ -279,17 +279,6 @@ Modify `crates/fin-wasm/src/core/{mod.rs, session.rs}`, `src/bindings/session.rs
   (gates-plan Task 6): on a partial branch it is `NEWER_FORMAT {class: "additive"}`. Tests
   added: `send_form_frozen_after_mark_sent`, `failed_prediction_keeps_sent_and_holds_successors`,
   `own_record_after_failed_prediction_resolves`, `propose_on_partial_branch_refused`.
-- **Review fixes (second review, 2026-11-23).** (1) A bare speculative id is refused
-  (`INVALID_REQUEST`, fix: `{pending, placeholder}`) in id slots and in parameter path
-  segments: it changes as the queue under it does, so a withdraw could retarget it. Naming a
-  pending entity inside a path segment is open (designed separately). (2) A withdraw reports
-  each later survivor `rebased`. (3) A txId resolved this session (the last 1024) is
-  `IDEM_KEY_REUSED`; the same txId and `argsHash` as a pending tx returns that one (the store's
-  retry rule). (4) `mark_sent` returns the frozen send form; the sender sends that. (5) A
-  queued tx naming an entity of a gone tx is dropped even behind a `sentUnpredicted` one.
-  (6) Each `{pending, placeholder}` mark is used exactly once and the mark is refused in the
-  proposal's own strings. (7) Rows carry `proposedRev` (the committed rev at propose, for
-  Task 4's `seenRev`).
 
 ### Steps
 
