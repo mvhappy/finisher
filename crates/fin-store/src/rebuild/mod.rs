@@ -93,7 +93,7 @@ const OPEN_WAITS: Duration = Duration::from_secs(30);
 #[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RebuildReport {
-    /// `missing`, `corrupt` or `manual`.
+    /// `missing`, `corrupt`, `manual` or `seedDiffers`.
     pub reason: String,
     /// What made the old database count as damaged (`corrupt`).
     pub problem: Option<String>,
@@ -135,6 +135,8 @@ pub(crate) enum Why {
     Missing,
     Corrupt(String),
     Manual,
+    /// A seed differed from the log's replay (#384): rebuilt from the log alone at an open.
+    SeedDiffers,
 }
 
 impl Why {
@@ -143,6 +145,7 @@ impl Why {
             Why::Missing => "missing",
             Why::Corrupt(_) => "corrupt",
             Why::Manual => "manual",
+            Why::SeedDiffers => "seedDiffers",
         }
     }
 }
@@ -220,7 +223,7 @@ pub(crate) fn rebuild(
     let _lock = match held {
         Some(l) => l,
         None => match why {
-            Why::Manual => dblock::exclusive_now(dir)?,
+            Why::Manual | Why::SeedDiffers => dblock::exclusive_now(dir)?,
             Why::Missing => {
                 match dblock::exclusive_within(dir, OPEN_WAITS, || plan.db_path.exists())? {
                     Some(l) => l,
@@ -235,7 +238,8 @@ pub(crate) fn rebuild(
         Why::Missing if plan.db_path.exists() => return Ok(None),
         Why::Missing => None,
         Why::Corrupt(_) if damaged(plan.db_path, &plan.file.id)?.is_none() => return Ok(None),
-        Why::Corrupt(_) | Why::Manual => Some(plan.db_path),
+        Why::SeedDiffers if !seed_rebuild_due_at(plan.db_path) => return Ok(None),
+        Why::Corrupt(_) | Why::Manual | Why::SeedDiffers => Some(plan.db_path),
     };
     let old_rev0 = old.and_then(|p| salvage::rev0(p, &plan.file.id));
     let rev0 = match (&old_rev0, &plan.file.genesis) {
@@ -268,7 +272,7 @@ pub(crate) fn rebuild(
     let tmp = dir.join(format!("project.fdb.rebuild-{ulid}"));
     // A healthy database replaced by hand is `replaced-*`; a damaged one `corrupt-*`.
     let prefix = match why {
-        Why::Manual => files::REPLACED,
+        Why::Manual | Why::SeedDiffers => files::REPLACED,
         _ => files::CORRUPT,
     };
     let kept = old.map(|_| files::kept_name(dir, prefix));
@@ -303,7 +307,10 @@ pub(crate) fn rebuild(
         if let (Why::Corrupt(problem), Some(error)) = (&why, &report.import_error) {
             return Err(deferred(plan, problem, error));
         }
-        if matches!(why, Why::Manual) && report.missing_from_folder > 0 {
+        if let (Why::SeedDiffers, Some(error)) = (&why, &report.import_error) {
+            return Err(error.clone().into());
+        }
+        if matches!(why, Why::Manual | Why::SeedDiffers) && report.missing_from_folder > 0 {
             return Err(would_lose(&report, exported_through));
         }
         let moved = files::swap(plan.db_path, &tmp, kept.as_deref())?;
@@ -325,6 +332,15 @@ pub(crate) fn rebuild(
             Err(e)
         }
     }
+}
+
+/// Under the lock: whether the database at `path` still waits for its seed rebuild (another
+/// open may have rebuilt it meanwhile).
+fn seed_rebuild_due_at(path: &Path) -> bool {
+    db::connect(path, false)
+        .ok()
+        .and_then(|c| crate::diffs::seed_rebuild_due(&c).ok())
+        .unwrap_or(false)
 }
 
 /// Step 5: an automatic rebuild of a damaged database whose import pass failed would swap in
@@ -401,7 +417,11 @@ fn build(
     );
     store.export.lease = export::StoreLease::NotHeld;
     let expected = db::meta(&store.conn, "genesisHash")?.unwrap_or_default();
-    store.import.seeds = seeds::read(plan.project_dir, &plan.file.id, &expected);
+    // A database whose seed differed from the log is rebuilt from the log alone (#384): no
+    // seed at all (a child's was compared against a start taken from its parent's).
+    if !old.is_some_and(crate::diffs::seeds_differed_at) {
+        store.import.seeds = seeds::read(plan.project_dir, &plan.file.id, &expected);
+    }
     let imported = store.import()?;
     let now = crate::commit::now_ms();
     let mut report = RebuildReport {

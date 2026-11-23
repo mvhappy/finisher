@@ -192,6 +192,28 @@ impl Store {
         }
         copies::check(&conn, project_dir, &file.id, opts.relocate)?;
         migrations::migrate(&mut conn, db_path.parent().unwrap_or(server_data))?;
+        // A seed found to differ from the log's replay (#384, option B): rebuilt from the log
+        // alone. Never fails the open: in use elsewhere, it waits for the next open; a failed
+        // build is recorded and not tried again (`diffs::SEED_REBUILD_FAILED`).
+        if crate::diffs::seed_rebuild_due(&conn)? {
+            drop(conn);
+            drop(db_lock);
+            let failed = match crate::dblock::exclusive_now(data_dir) {
+                Ok(lock) => match rebuild::rebuild(&plan, rebuild::Why::SeedDiffers, Some(lock)) {
+                    Ok(r) => {
+                        rebuilt = r.or(rebuilt);
+                        None
+                    }
+                    Err(e) => Some(CoreError::from(e).code),
+                },
+                Err(_) => None,
+            };
+            db_lock = crate::dblock::shared(data_dir)?;
+            conn = db::connect(&db_path, false)?;
+            if let Some(code) = failed {
+                db::set_meta(&conn, crate::diffs::SEED_REBUILD_FAILED, &code)?;
+            }
+        }
         db::set_meta(&conn, "lastOpenedBy", &db::written_by())?;
         copies::record(&conn, project_dir)?;
         let mut heads = HashMap::new();
