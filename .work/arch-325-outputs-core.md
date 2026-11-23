@@ -16,4 +16,4 @@ Review B1 left two `Value`s for the coordinator: `review merge`'s `merge` (`Merg
 does not depend on `fin-media`).
 
 Last verification (2026-11-23, review fixes): `cargo test -p fin` with `FIN_REQUIRE_SERVER=1`,
-701 passed, 1 failed (#559 only); clippy `-D warnings` clean; `check-registry.mjs` clean.
+701 passed, 1 failed (#559 only); clippy `-D warnings` clean; `check-registry.mjs` clean; gates 52/52.
