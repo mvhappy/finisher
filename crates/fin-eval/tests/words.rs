@@ -223,7 +223,7 @@ fn gain_below_reads_only_its_range_of_a_piece() {
     let late = apply(&p, vec![key("0", -80.0), key("5/2", 0.0)]);
     assert!(
         !silent_by_gain_below(&late),
-        "−48 dB at 2 s is above the floor"
+        "−16 dB at 2 s is above the floor"
     );
 }
 

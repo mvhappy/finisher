@@ -72,7 +72,8 @@ pub struct AudioPlan {
 /// start before `from` and the last end after `to` (read them only within the span). An
 /// item of a nested timeline lists the nested items it sounds through in `via`, outermost
 /// first (its `item` and `track` are its own, on the nested timeline). `effects` are its
-/// enabled effects with their numbers as segments over the same span.
+/// enabled effects with their numbers as segments over `[from, to)`, or over
+/// `[preRoll.from, to)` when the item has a pre-roll; those are cut at the span's edges.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioItem {
