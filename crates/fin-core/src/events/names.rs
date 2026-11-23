@@ -52,7 +52,8 @@ impl NameTable {
     }
 }
 
-/// `fin` commands by registry name (dotted, as `fin`'s registry names them), plus the
+/// `fin` commands by registry id (arch D54: the first shipped name, dotted; equal to the name
+/// until a command is renamed after the first public release), plus the
 /// `fin diagnostics` commands of Task D6 and the `fin plugin|registry` commands of 8A Task 12c
 /// (`plugin.commands`: 8B Task 10; `fin @<id> <command>` itself is no registry command: `other`).
 pub static CLI_COMMANDS: NameTable = NameTable::new(
@@ -319,6 +320,8 @@ pub static CLI_FLAGS: NameTable = NameTable::new(
         "offset",
         "originals",
         "out",
+        "output",
+        "outputs",
         "overwrite",
         "parent",
         "path",

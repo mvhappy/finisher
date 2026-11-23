@@ -12,7 +12,8 @@
 //! is installed (listed, counted, served by ref, evicted).
 //!
 //! - **Commits** ([`Cache::commit`]) run the checks of `commit.rs` on the plugin's file, then
-//!   write the copy and its meta to staging, rename the meta and then the artifact into place,
+//!   sync the index (#509: no deleted row comes back over the files), write the copy and its
+//!   meta to staging, rename the meta and then the artifact into place,
 //!   insert the row, and evict down to the cap (never the entry just made). The same ref again
 //!   is checked the same way and then answers the existing entry (first wins), adding the
 //!   projects it names.
@@ -61,6 +62,8 @@ pub const DEFAULT_CAP: u64 = 2 * GIB;
 pub struct Faults {
     /// Runs once, in the next commit, between the checks of the plugin's file and its copy.
     pub after_open: Option<Box<dyn FnMut() + Send>>,
+    /// Runs once, in the next commit that places files, just before the first rename (#509).
+    pub before_place: Option<Box<dyn FnMut() + Send>>,
 }
 
 pub use fin_core::analysis::{AnalysisCacheStatus as Status, AnalysisGcResult as GcResult};
@@ -277,6 +280,8 @@ impl Cache {
             }
             self.index.delete(&id)?;
         }
+        // Durable before files are placed: no deleted row can come back over them (#509).
+        self.index.sync()?;
         let now = self.now();
         let entry = Entry {
             artifact: a.artifact.clone(),
@@ -309,6 +314,10 @@ impl Cache {
                 return Err(e);
             }
         };
+        #[cfg(any(test, feature = "test-hooks"))]
+        if let Some(mut f) = self.faults.before_place.take() {
+            f();
+        }
         // The meta first: a crash between the two renames leaves a meta without its artifact,
         // which the adoption deletes; never an artifact without the record of its recipe.
         let placed = std::fs::rename(&staged_meta, self.meta_of(&a.artifact))
@@ -322,7 +331,8 @@ impl Cache {
             }
             return Err(io(format!("cannot move an artifact into the cache: {e}")));
         }
-        sync_dir(&dir);
+        // The renames durable before the row (#509): a row never outlives the files it names.
+        sync_dir(&dir).map_err(|e| io(format!("cannot sync the cache folder: {e}")))?;
         self.index.insert(&entry, &projects)?;
         self.evict(self.cap, Some(&id))?;
         Ok(Committed {
@@ -559,13 +569,13 @@ impl Cache {
     }
 }
 
-/// Syncs a directory after renames into it (unix; best effort: a lost rename is an artifact
-/// regenerated later, never a wrong one).
-fn sync_dir(dir: &Path) {
+/// Syncs a directory after renames into it (unix; elsewhere the renames stay best effort, as a
+/// directory cannot be synced). A failure fails the commit before its row is inserted: the pair
+/// placed is adopted at the next open (#509).
+fn sync_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
-    if let Ok(d) = std::fs::File::open(dir) {
-        let _ = d.sync_all();
-    }
+    std::fs::File::open(dir)?.sync_all()?;
     #[cfg(not(unix))]
     let _ = dir;
+    Ok(())
 }
