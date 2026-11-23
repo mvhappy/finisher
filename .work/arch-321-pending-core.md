@@ -3,18 +3,17 @@
 Goal: plan 2026-11-23-arch-client-additions Task 3 (#321, arch D50): pending transactions in the WASM core.
 
 ## Status
-- 3.1 tests (`crates/fin-wasm/tests/pending.rs`, 12 incl. the review-fix ones) red, then green.
-- 3.2 `core/pending.rs`, `core/session.rs` delegation, bindings: done.
-- 3.3 wasm build + budget: not run (disk 20 GB free < 25 GB; stopped). Bindings never compiled for wasm32 yet.
-- 3.4 spec notes (media §4.1/§12, arch §6.6) and lib.rs/session.rs docs: done.
-- 3.5 verify: not yet.
+- 3.1–3.4 done; 3.5 targeted checks green (see below). Awaiting Codex review, then merge.
 
 ## Next step
-- When disk >= 25 GB: `node scripts/build-wasm.mjs`, `cargo test -p fin-wasm`, clippy -D warnings, `node crates/fin-wasm/tests/node/t0.mjs`, `node scripts/gates.mjs`.
+- Codex review of this branch; fix blockers; re-check; merge into sp4c-edit-breadth.
 
 ## Blockers/questions
-- Disk below 25 GB on this host (other lanes); builds paused.
 - `propose_on_partial_branch_refused`: pending until gates-plan Task 6 (`Session::writable()` is a stub that always allows).
 
 ## Last verification
-- `cargo test -p fin-wasm --test pending`: 12 passed.
+- `cargo test -p fin-wasm`: 41 passed, 1 ignored (pending suite 12 passed).
+- `cargo clippy -p fin-wasm --all-targets -- -D warnings`: clean.
+- `node scripts/build-wasm.mjs`: main 9650389 B (budget 12582912), worklet 597803 B.
+- `node crates/fin-wasm/tests/node/t0.mjs`: 0 fail.
+- `node scripts/gates.mjs`: 49 of 50; `check-clippy-config` fails on integration too (#510's fin-node test files missing from clippy-allow.json).

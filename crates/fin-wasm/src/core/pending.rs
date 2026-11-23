@@ -142,6 +142,9 @@ struct Entry {
     bindings: Option<BTreeMap<String, String>>,
 }
 
+/// A failed write or apply of a pending tx, and the earlier tx whose loss caused it (boxed: the
+/// error is large).
+type Loss = Box<(CoreError, Option<String>)>;
 impl Entry {
     fn tx(&self, base_rev: u64) -> Tx {
         Tx {
@@ -474,10 +477,10 @@ impl Pending {
         while i < self.entries.len() {
             let base = spec.as_ref().unwrap_or(committed);
             let outcome = match self.entries[i].frozen.clone() {
-                Some(tx) => apply(base, &tx, m).map_err(|e| (e, None)),
-                None => self
-                    .write_refs(i)
-                    .and_then(|()| apply(base, &self.entries[i].tx(rev), m).map_err(|e| (e, None))),
+                Some(tx) => apply(base, &tx, m).map_err(|e| Box::new((e, None))),
+                None => self.write_refs(i).and_then(|()| {
+                    apply(base, &self.entries[i].tx(rev), m).map_err(|e| Box::new((e, None)))
+                }),
             };
             let e = &mut self.entries[i];
             match outcome {
@@ -494,7 +497,8 @@ impl Pending {
                     held = true;
                 }
                 Err(_) if held => e.bindings = None,
-                Err((error, because)) => {
+                Err(loss) => {
+                    let (error, because) = *loss;
                     let gone = self.entries.remove(i);
                     self.retarget(&gone.tx_id, |_| Target::Gone);
                     self.events.push(Event::Dropped {
@@ -516,7 +520,7 @@ impl Pending {
 
     /// Writes into entry `i`'s ops the id each of its references names now; the error names the
     /// tx whose loss it is.
-    fn write_refs(&mut self, i: usize) -> Result<(), (CoreError, Option<String>)> {
+    fn write_refs(&mut self, i: usize) -> Result<(), Loss> {
         let (before, rest) = self.entries.split_at_mut(i);
         let e = &mut rest[0];
         for r in &e.refs {
@@ -524,7 +528,7 @@ impl Pending {
                 Target::Real(id) => id.clone(),
                 Target::Gone => {
                     let err = not_found(&r.tx_id, Some(&r.placeholder), "is gone");
-                    return Err((err, Some(r.tx_id.clone())));
+                    return Err(Box::new((err, Some(r.tx_id.clone()))));
                 }
                 Target::Pending => {
                     let earlier = before.iter().find(|b| b.tx_id == r.tx_id);
@@ -535,7 +539,7 @@ impl Pending {
                         Some(id) => id.clone(),
                         None => {
                             let err = not_found(&r.tx_id, Some(&r.placeholder), "is not drawn");
-                            return Err((err, Some(r.tx_id.clone())));
+                            return Err(Box::new((err, Some(r.tx_id.clone()))));
                         }
                     }
                 }
