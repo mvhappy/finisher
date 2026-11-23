@@ -175,32 +175,38 @@ export class Engine {
     return call(this.#native.fontsPlan(branch, opsJson));
   }
 
-  prepareMediaJob(branch, timeline, at, inputDir, options) {
-    return call(this.#native.prepareMediaJob(branch, timeline, at, inputDir, options ?? null));
+  // Arch D40: each call that reads originals takes the `Roots` JSON first (`media-jobs.d.ts`).
+  prepareMediaJob(roots, branch, timeline, at, inputDir, options) {
+    return call(this.#native.prepareMediaJob(roots, branch, timeline, at, inputDir, options ?? null));
   }
 
-  prepareAssetJob(branch, asset, inputDir) {
-    return call(this.#native.prepareAssetJob(branch, asset, inputDir));
+  prepareAssetJob(roots, branch, asset, inputDir) {
+    return call(this.#native.prepareAssetJob(roots, branch, asset, inputDir));
   }
 
-  matteSource(branch, source) {
-    return call(this.#native.matteSource(branch, source));
+  matteSource(roots, branch, source) {
+    return call(this.#native.matteSource(roots, branch, source));
   }
 
-  prepareMatteJob(branch, paramsJson, stagedDir, inputDir) {
-    return call(this.#native.prepareMatteJob(branch, paramsJson, stagedDir, inputDir));
+  prepareMatteJob(roots, branch, paramsJson, stagedDir, inputDir) {
+    return call(this.#native.prepareMatteJob(roots, branch, paramsJson, stagedDir, inputDir));
   }
 
-  prepareListenJob(branch, timeline, from, to, inputDir, paramsJson, rev) {
-    return call(this.#native.prepareListenJob(branch, timeline, from, to, inputDir, paramsJson ?? null, rev ?? null));
+  prepareListenJob(roots, branch, timeline, from, to, inputDir, paramsJson, rev) {
+    return call(this.#native.prepareListenJob(roots, branch, timeline, from, to, inputDir, paramsJson ?? null, rev ?? null));
   }
 
-  renderFacts(branch, timeline, from, to, options) {
-    return call(this.#native.renderFacts(branch, timeline, from ?? null, to ?? null, options ?? null));
+  renderFacts(roots, branch, timeline, from, to, options) {
+    return call(this.#native.renderFacts(roots, branch, timeline, from ?? null, to ?? null, options ?? null));
   }
 
-  prepareRenderJob(branch, rev, timeline, from, to, inputDir, options) {
-    return call(this.#native.prepareRenderJob(branch, rev, timeline, from, to, inputDir, { fontCache: options.fontCache ?? undefined, paramsJson: options.paramsJson, capsJson: options.capsJson ?? undefined }));
+  prepareRenderJob(roots, branch, rev, timeline, from, to, inputDir, options) {
+    return call(this.#native.prepareRenderJob(roots, branch, rev, timeline, from, to, inputDir, { fontCache: options.fontCache ?? undefined, paramsJson: options.paramsJson, capsJson: options.capsJson ?? undefined }));
+  }
+
+  /** Where the project's font assets' locations lead (`media-jobs.d.ts`). */
+  setRoots(roots) {
+    return call(this.#native.setRoots(roots));
   }
 
   setCollect(collect, metaJson) {
