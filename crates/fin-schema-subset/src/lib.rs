@@ -42,6 +42,7 @@ use serde_json::{Map, Number, Value};
 mod args;
 mod pattern;
 
+pub use args::CAPPED_PATH_BYTES;
 pub use pattern::{MAX_EXPANDED, REPLAY_NFA_BYTES};
 
 use pattern::{Budget, pattern};
@@ -150,6 +151,20 @@ impl SchemaSubset {
     }
 }
 
+/// `deserialize_with` for an optional schema field (`#[serde(default)]` makes absent `None`):
+/// present means a schema, never `null`, so a `null` cannot pass for the absent field (#451).
+pub fn present_schema<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<SchemaSubset>, D::Error> {
+    let v = Value::deserialize(d)?;
+    if v.is_null() {
+        return Err(serde::de::Error::custom(
+            "a schema is an object, never null",
+        ));
+    }
+    Ok(Some(SchemaSubset(v)))
+}
+
 /// Checks `args` against `schema`, reporting every problem, sorted by path.
 /// Compiles `schema` each call: a host keeps a [`CompiledArgs`] instead.
 pub fn validate_args(schema: &SchemaSubset, args: &Value) -> Result<(), Vec<ArgProblem>> {
@@ -202,11 +217,27 @@ impl CompiledArgs {
         Ok(CompiledArgs { root })
     }
 
+    /// Every problem of `args`, sorted by path.
     pub fn validate(&self, args: &Value) -> Result<(), Vec<ArgProblem>> {
-        let mut out = Vec::new();
-        self.root.validate(args, "", &mut out);
-        out.sort_by(|a, b| a.path.cmp(&b.path));
-        if out.is_empty() { Ok(()) } else { Err(out) }
+        let mut out = args::Sink::all();
+        self.root.validate(args, &mut Vec::new(), &mut out);
+        let mut list = out.list;
+        list.sort_by(|a, b| a.path.cmp(&b.path));
+        if list.is_empty() { Ok(()) } else { Err(list) }
+    }
+
+    /// At most `max` problems of `value` (the first found, walking objects in the value's own
+    /// key order and arrays in index order), sorted by path, and whether there were more: the
+    /// check stops at the first one past `max`, a path is rendered only for a kept problem and
+    /// cut to [`CAPPED_PATH_BYTES`] (at a character boundary), and a value or name a message
+    /// shows is cut to 64 bytes, so time is linear in the value and the answer small whatever
+    /// its size (an artifact's copy, #451). [`CompiledArgs::validate`] is unchanged.
+    pub fn validate_capped(&self, value: &Value, max: usize) -> (Vec<ArgProblem>, bool) {
+        let mut out = args::Sink::capped(max);
+        self.root.validate(value, &mut Vec::new(), &mut out);
+        let mut list = out.list;
+        list.sort_by(|a, b| a.path.cmp(&b.path));
+        (list, out.truncated)
     }
 }
 
