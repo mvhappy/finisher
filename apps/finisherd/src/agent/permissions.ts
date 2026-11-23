@@ -18,9 +18,14 @@
 //   7C's sandbox is the bound, not this check).
 // - **Length.** A name holds the input's whole text (the glob matcher is linear: no padding can
 //   push a command past a `*…*` rule). An input whose text passes `TOOL_TEXT_MAX` (1 MiB) is
-//   not matched at all and is never allowed: denied when a `deny` rule names the tool (its
+//   not matched by its text and is never allowed: denied when a `deny` rule names the tool (its
 //   pattern before `(` matches `tool:<Tool>`), else asked (the `ask` rule that names the tool,
-//   else the server's `tool.oversized`).
+//   else the server's `tool.oversized`). **A stated limit** (#289): a path rule naming the tool
+//   itself (`tool:apply_patch(~/.ssh/**)`) is one of those rules too, so it decides an oversized
+//   input by the tool's name, not by its paths (it fails closed: such a rule's argument may match
+//   the text, as Grep's query or a patch's diffs do). A family spelling that does not name the
+//   tool (`tool:Write(…)` for `apply_patch`) is matched by the input's paths (`path-rules.ts`
+//   "The cap").
 // - **The shell's names** (plan 7D/7E auto modes AM-7; 7D Task 20, Gitea #175): Claude Code's
 //   `Bash` and Codex's own `shell` are one shell for the rules, so a request of either is
 //   evaluated under both tool names: a rule written for `tool:Bash(...)` holds for Codex's
