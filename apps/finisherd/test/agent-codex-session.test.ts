@@ -10,12 +10,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sandboxStatus } from "@finisher/fin-node";
-import { Effect } from "effect";
+import type { ProviderEvent } from "@finisher/contracts";
+import { type Cause, Effect, Queue, Stream } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import type { SessionSpec } from "../src/agent/adapter.ts";
 import { CodexAdapter, detectionRefusal } from "../src/agent/codex/adapter.ts";
 import { type CodexDetection, invalidateCodexDetection } from "../src/agent/codex/detect.ts";
 import { CodexModelCache } from "../src/agent/codex/models.ts";
+import type { CodexRequestPort } from "../src/agent/codex/permissions.ts";
+import type { InstanceFacts } from "../src/agent/codex/probe-check.ts";
+import type { CodexRpc, ServerNotification, ServerRequest, ServerRequestPort } from "../src/agent/codex/rpc.ts";
+import { CATCH_UP_MS, CodexInstance } from "../src/agent/codex/session.ts";
+import type { SandboxedChild } from "../src/agent/sandbox.ts";
 import { finError } from "../src/errors.ts";
 import { type SandboxStatus, setSandboxStatusSource } from "../src/sandbox/status.ts";
 import {
@@ -314,6 +320,34 @@ describe("the interrupt (Decision 16)", () => {
 });
 
 describe("the instance", () => {
+  test("request_catch_up_timeout_is_notice: a request whose earlier notification is never handled is served after catchUpMs, with notice {requestCatchUpTimeout}", async () => {
+    // A stub rpc and child (no process): `observe` counts a notification as read, the stream never
+    // delivers it, so the request's catch-up cannot complete (#480).
+    expect(CATCH_UP_MS).toBe(30_000);
+    const notes = Effect.runSync(Queue.unbounded<ServerNotification, Cause.Done>());
+    let observer: ((n: ServerNotification) => void) | undefined;
+    let served: ServerRequestPort | undefined;
+    const rpc = { notifications: Stream.fromQueue(notes), observe: (f: (n: ServerNotification) => void) => void (observer = f), serve: (p: ServerRequestPort) => void (served = p), end: () => 0 } as unknown as CodexRpc;
+    const child = { pid: 1, stdin: { write: () => true, end: () => 0, on: () => 0 }, stdout: { on: () => 0 }, stderr: { on: () => 0 }, exited: new Promise(() => 0), kill: () => 0 } as unknown as SandboxedChild;
+    const events: ProviderEvent[] = [];
+    const asked: string[] = [];
+    const port = { request: (r: ServerRequest) => Effect.sync(() => (asked.push(r.method), { error: { code: -32601, message: "stub" } })), respond: () => null, interrupting: async () => {}, closed: () => {} } as unknown as CodexRequestPort;
+    const i = CodexInstance.start({ instance: "01I0000000000000000000000C", sink: { offer: (e) => void events.push(e), end: () => {} }, child, rpc, check: () => null, requests: () => port, mode: "manual", tools: { commands: true, patches: true, webSearch: false }, catchUpMs: 50, ref: () => null });
+    expect(i.verify({} as InstanceFacts, "thread-1")).toBeNull();
+    const request = { method: "item/commandExecution/requestApproval", id: 7, params: {} } as unknown as ServerRequest;
+    // Caught up (nothing read before it): served at once, no notice.
+    await Effect.runPromise(served!.request(request));
+    expect(events.filter((e) => e.type === "notice")).toEqual([]);
+    // One notification read but never handled: the request waits catchUpMs, then is served with the notice.
+    observer!({ method: "item/started" } as unknown as ServerNotification);
+    const at = Date.now();
+    await Effect.runPromise(served!.request(request));
+    expect(Date.now() - at).toBeGreaterThanOrEqual(40);
+    expect(events.filter((e) => e.type === "notice")).toEqual([{ type: "notice", name: "requestCatchUpTimeout", details: { harness: "codex", method: "item/commandExecution/requestApproval" } }]);
+    expect(asked).toEqual(["item/commandExecution/requestApproval", "item/commandExecution/requestApproval"]);
+    Queue.endUnsafe(notes);
+  });
+
   withFake("replaced_instance_messages_dropped: a closed instance's later notifications never reach the runtime", async () => {
     const w = await openWatched({ turns: [{ steps: [{ say: "early" }, { sleep: 800, say: "late" }] }] }, { holdStdin: true, closeGraceMs: 3000 });
     await run(w.provider.startTurn({ runId: "r1", text: "go" }));

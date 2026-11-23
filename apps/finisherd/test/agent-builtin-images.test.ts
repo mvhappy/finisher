@@ -20,6 +20,7 @@ import { attachImages, type FramesPolicy, type FrameReader, framesIn, FRAMES_WIT
 import { Catalogue, ZERO_USAGE } from "../src/agent/catalogue/catalogue.ts";
 import { finError } from "../src/errors.ts";
 import { fixedGateway, type ModelGateway } from "../src/secrets/gateway.ts";
+import { DIR_LINK, symlinkOrSkip } from "./support/link-or-skip.ts";
 
 const BASE = Catalogue.load(fileURLToPath(new URL("./fixtures/catalogue.test.json", import.meta.url)), {
   extra: [{ id: "acme-closed/big", window: 200_000, price: { input: 1_000_000, output: 2_000_000, cacheRead: 100_000, cacheWrite: 1_250_000 } }],
@@ -143,7 +144,7 @@ describe("the local frame reader", () => {
     const outside = mkdtempSync(join(tmpdir(), "fin-out-"));
     cleanups.push(() => rmSync(outside, { recursive: true, force: true }));
     writeFileSync(join(outside, "x.png"), png(2, 2));
-    symlinkSync(join(outside, "x.png"), join(p.dir, "workspace/S1/link.png"));
+    symlinkOrSkip(join(outside, "x.png"), join(p.dir, "workspace/S1/link.png"), false);
     expect(await p.reader.read(CTX, join(p.dir, "workspace/S1/link.png"), IMAGE_LIMITS.bytes)).toEqual({ refused: "outside" });
     expect(await p.reader.read(CTX, "workspace/../../x.png", IMAGE_LIMITS.bytes)).toMatchObject({ refused: expect.any(String) });
     p.put("workspace/shared/x.png", png(2, 2));
@@ -163,9 +164,23 @@ describe("the local frame reader", () => {
     cleanups.push(() => rmSync(elsewhere, { recursive: true, force: true }));
     writeFileSync(join(elsewhere, "x.png"), png(2, 2));
     rmSync(join(p.dir, "workspace/shared"), { recursive: true });
-    symlinkSync(elsewhere, join(p.dir, "workspace/shared"));
+    symlinkSync(elsewhere, join(p.dir, "workspace/shared"), DIR_LINK);
     expect(await p.reader.read(CTX, "workspace/shared/x.png", IMAGE_LIMITS.bytes)).toEqual({ refused: "outside" });
     expect(await p.reader.read(CTX, join(elsewhere, "x.png"), IMAGE_LIMITS.bytes)).toEqual({ refused: "outside" });
+  });
+
+  // Windows reads through fin-node's `readBeneath` from the session's root: a junction between two
+  // folders of one root ends inside it and is read; one into another session's folder is not (#337).
+  test.runIf(process.platform === "win32")("a junction within the session's root is read; one into another session's folder is refused", async () => {
+    const p = project();
+    mkdirSync(join(p.dir, "workspace/S1/takes/a"), { recursive: true });
+    p.put("workspace/S1/takes/a/x.png", png(2, 2));
+    mkdirSync(join(p.dir, "workspace/S1/notes"), { recursive: true });
+    symlinkSync(join(p.dir, "workspace/S1/takes/a"), join(p.dir, "workspace/S1/notes/same"), "junction");
+    expect(await p.reader.read(CTX, "workspace/S1/notes/same/x.png", IMAGE_LIMITS.bytes)).toMatchObject({ width: 2, height: 2 });
+    p.put("workspace/S2/y.png", png(2, 2));
+    symlinkSync(join(p.dir, "workspace/S2"), join(p.dir, "workspace/S1/notes/peek"), "junction");
+    expect(await p.reader.read(CTX, "workspace/S1/notes/peek/y.png", IMAGE_LIMITS.bytes)).toEqual({ refused: "outside" });
   });
 
   test.skipIf(process.platform === "win32")("a backslash is part of a name off Windows, not a separator", async () => {
@@ -181,7 +196,7 @@ describe("the local frame reader", () => {
     const p = project();
     mkdirSync(join(p.dir, "workspace/shared/real"));
     p.put("workspace/shared/real/x.png", png(2, 2));
-    symlinkSync(join(p.dir, "workspace/shared/real"), join(p.dir, "workspace/shared/alias"));
+    symlinkSync(join(p.dir, "workspace/shared/real"), join(p.dir, "workspace/shared/alias"), DIR_LINK);
     expect(await p.reader.read(CTX, "workspace/shared/alias/x.png", IMAGE_LIMITS.bytes)).toEqual({ refused: "outside" });
     expect(await p.reader.read(CTX, "workspace/shared/real/x.png", IMAGE_LIMITS.bytes)).toMatchObject({ width: 2 });
   });
@@ -198,7 +213,7 @@ describe("the local frame reader", () => {
     execFileSync("mkfifo", [join(p.dir, "workspace/S1/f.png")]);
     expect(await p.reader.read(CTX, "workspace/S1/f.png", IMAGE_LIMITS.bytes)).toEqual({ refused: "notFile" });
     const other = p.put("workspace/S2/y.png", png(2, 2));
-    symlinkSync(join(p.dir, "workspace/S2"), join(p.dir, "workspace/shared/look/s2"));
+    symlinkSync(join(p.dir, "workspace/S2"), join(p.dir, "workspace/shared/look/s2"), DIR_LINK);
     expect(await p.reader.read(CTX, "workspace/shared/look/s2/y.png", IMAGE_LIMITS.bytes)).toEqual({ refused: "outside" });
     expect(other).toContain("S2");
   });
@@ -788,8 +803,10 @@ describe("frames withheld by the owner's setting", () => {
       const d = await drive({ gateway: fixedGateway(() => client), images: false, frames: p.reader, sendFrames: () => policy }, async () => look([{ file }]));
       await d.turn("R1", "look");
       expect(d.events.some((e) => e.type === "notice")).toBe(false);
-      // The project folder differs per run: compare the bodies with it taken out.
-      bodies.push(JSON.parse(JSON.stringify(client.bodies[1]).replaceAll(p.dir, "<dir>")));
+      // The project folder differs per run: compare the bodies with it taken out, as JSON spells it
+      // (a tool result is JSON in JSON: Windows' backslashes escaped twice, #499).
+      const esc = (t: string) => JSON.stringify(t).slice(1, -1);
+      bodies.push(JSON.parse([esc(esc(p.dir)), esc(p.dir), p.dir].reduce((t, d) => t.replaceAll(d, "<dir>"), JSON.stringify(client.bodies[1]))));
     }
     expect(bodies[0]).toEqual(bodies[1]);
   });

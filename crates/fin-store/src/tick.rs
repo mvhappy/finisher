@@ -278,6 +278,10 @@ impl Store {
         if self.follow_if_newer() {
             return Err(self.newer_takeover_refused());
         }
+        // A twin takes no lease until the next open renews its id (spec 4 §4.9.1).
+        if let Some(e) = self.shared_refusal() {
+            return Err(e);
+        }
         if !self.holding() {
             if !crate::reserved::dot_is_dir(&self.project_dir) {
                 return Err(CoreError::new(
@@ -371,7 +375,7 @@ impl Store {
     /// One acquisition attempt. Never creates `.finisher/`: a project folder that vanished
     /// must not come back empty.
     pub(crate) fn try_acquire(&mut self) -> bool {
-        if self.follow_if_newer() {
+        if self.follow_if_newer() || self.shared_refusal().is_some() {
             return false;
         }
         if !crate::reserved::dot_is_dir(&self.project_dir) {

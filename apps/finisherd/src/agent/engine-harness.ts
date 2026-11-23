@@ -15,11 +15,13 @@
 //   store cards only and its trace type is fin-core's `DecidedBy {User, Policy}`, so nothing
 //   here reaches the journal; training capture does not see harness decisions for now.
 // - **A request's context** (`requestContext`, moved here from the engine so it keeps call
-//   sites only): what `provider-requests.ts` decides a `request` with, from the live instance.
+//   sites only): what `provider-requests.ts` decides a `request` with, from the live instance:
+//   among it the workspace its sandbox captured at open (`session-workspace.ts`, #374).
 import type { ProviderEvent, Session } from "@finisher/contracts";
 import type { RequestContext, RequestEvent } from "./provider-requests.ts";
 import { call, type Live } from "./runtime-live.ts";
-import { unconfinedOf } from "./sandbox.ts";
+import { type SessionSandbox, unconfinedOf } from "./sandbox.ts";
+import type { SessionWorkspace } from "./session-workspace.ts";
 
 export type HarnessDecisionEvent = Extract<ProviderEvent, { type: "harnessDecision" }>;
 
@@ -40,8 +42,8 @@ export function harnessDecisionNode(e: HarnessDecisionEvent, callId: string | un
 
 /**
  * The context of request `e` of `live`'s run `runId` (module docs): its answer goes back to the
- * instance; `unconfined` and `cliHome` are its session sandbox's; `callId` is the stored call the
- * request names, when the provider names one.
+ * instance; `unconfined`, `cliHome` and `workspace` are its session sandbox's; `callId` is the
+ * stored call the request names, when the provider names one.
  */
 export function requestContext(live: Live, session: Session, runId: string, e: RequestEvent, node: RequestContext["node"], log: RequestContext["log"]): RequestContext {
   return {
@@ -50,7 +52,10 @@ export function requestContext(live: Live, session: Session, runId: string, e: R
     node,
     respond: (a) => call(live.provider.respond(e.id, a)),
     log,
-    ...{ unconfined: unconfinedOf(live.sandbox), cliHome: live.sandbox?.cliHome },
+    ...{ unconfined: unconfinedOf(live.sandbox), cliHome: live.sandbox?.cliHome, workspace: capturedOf(live.sandbox) },
     callId: e.providerId === undefined ? undefined : live.calls.get(e.providerId)?.callId,
   };
 }
+
+/** The workspace `sb` captured at open (`session-workspace.ts`), or undefined: no sandbox, or one that did not capture it. */
+const capturedOf = (sb: SessionSandbox | undefined): SessionWorkspace | undefined => (sb?.workspaceGiven === undefined ? undefined : { real: sb.workspace, given: sb.workspaceGiven });
