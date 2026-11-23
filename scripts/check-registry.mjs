@@ -11,7 +11,7 @@
 // fails (UNTYPED_OUTPUT_ADDED: a new command declares its output). The range is
 // `check-commit-messages.mjs`'s (`FIN_GATE_BASE`, else the integration branch); a base without
 // the file passes. The history of the output schemas themselves (which changes are breaking)
-// waits on the owner's answer to whether Q12 defers it to #541.
+// is #541's, with the rename gate (owner, Q12).
 //
 // `--write` rewrites both files instead. `--generator <script.mjs>` runs that script (with
 // `registry` or `outputs` as its argument) instead of cargo, and `--no-history` skips the
