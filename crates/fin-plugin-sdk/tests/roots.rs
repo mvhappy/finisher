@@ -498,6 +498,115 @@ fn a_link_at_any_segment_under_in_and_out_is_refused() {
     assert!(!output.join("tree").exists() && !output.join("via").exists());
 }
 
+/// `remove` under `out` keeps each entry's own bytes through the descent: a name that is not
+/// UTF-8 is removed as itself, never as its lossy spelling (`a\u{FFFD}`), which a sibling
+/// may hold. Linux only (macOS file systems refuse such names).
+#[cfg(target_os = "linux")]
+#[test]
+fn remove_keeps_raw_names() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = tempfile::tempdir().unwrap();
+    let output = std::fs::canonicalize(dir.path()).unwrap().join("out");
+    std::fs::create_dir_all(output.join("tree/sub")).unwrap();
+    let raw = std::ffi::OsStr::from_bytes(b"a\xff");
+    std::fs::write(output.join("tree").join(raw), "raw").unwrap();
+    std::fs::write(output.join("tree/sub").join(raw), "raw").unwrap();
+    std::fs::write(output.join("tree/a\u{FFFD}"), "lossy").unwrap();
+    std::fs::write(output.join("a\u{FFFD}"), "kept").unwrap();
+    let roots = env(&[("FIN_PLUGIN_ROOT_OUT", &output)]);
+    let handles = json!({ "out": { "kind": "dir", "access": "readWrite" } });
+    let got = script(
+        roots,
+        handles,
+        json!([]),
+        json!([{ "op": "remove", "handle": "out", "path": "tree" }]),
+    );
+    assert_eq!(got, [ok(Value::Null)]);
+    assert!(!output.join("tree").exists());
+    assert_eq!(std::fs::read(output.join("a\u{FFFD}")).unwrap(), b"kept");
+}
+
+/// The descent needs only search permission on a directory above the file (`O_PATH` on
+/// Linux, `O_SEARCH` on macOS), as a plain open does.
+#[cfg(unix)]
+#[test]
+fn a_search_only_parent_is_walked() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let input = std::fs::canonicalize(dir.path()).unwrap().join("in");
+    std::fs::create_dir_all(input.join("x/y")).unwrap();
+    std::fs::write(input.join("x/y/f.txt"), "f").unwrap();
+    let mode = |m: u32| {
+        std::fs::set_permissions(input.join("x"), std::fs::Permissions::from_mode(m)).unwrap()
+    };
+    mode(0o311);
+    let roots = env(&[("FIN_PLUGIN_ROOT_IN", &input)]);
+    let handles = json!({ "in": { "kind": "dir", "access": "read" } });
+    let got = script(
+        roots,
+        handles,
+        json!([]),
+        json!([
+            { "op": "read", "handle": "in", "path": "x/y/f.txt" },
+            { "op": "list", "handle": "in", "path": "x/y" },
+        ]),
+    );
+    mode(0o755);
+    assert_eq!(got, [ok(json!("f")), ok(json!(["f.txt:file"]))]);
+}
+
+/// Windows: a final file symlink, directory symlink or junction under `in` is `link`, never
+/// an I/O error from opening a directory's reparse point. Runs on the Windows host; a host
+/// that may not make symlinks (no developer mode) checks the junction only.
+#[cfg(windows)]
+#[test]
+fn final_reparse_points_are_links_on_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let (input, away) = (base.join("in"), base.join("away"));
+    std::fs::create_dir_all(&input).unwrap();
+    std::fs::create_dir_all(away.join("d")).unwrap();
+    std::fs::write(away.join("f.txt"), "away").unwrap();
+    let junction = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(input.join("junction"))
+        .arg(away.join("d"))
+        .status()
+        .unwrap();
+    assert!(junction.success(), "mklink /J");
+    let mut names = vec!["junction"];
+    if std::os::windows::fs::symlink_file(away.join("f.txt"), input.join("file-link")).is_ok() {
+        names.push("file-link");
+    }
+    if std::os::windows::fs::symlink_dir(away.join("d"), input.join("dir-link")).is_ok() {
+        names.push("dir-link");
+    }
+    let roots = env(&[("FIN_PLUGIN_ROOT_IN", &input)]);
+    let handles = json!({ "in": { "kind": "dir", "access": "read" } });
+    let ops: Vec<Value> = names
+        .iter()
+        .flat_map(|n| {
+            [
+                json!({ "op": "read", "handle": "in", "path": n }),
+                json!({ "op": "list", "handle": "in", "path": n }),
+            ]
+        })
+        .collect();
+    let got = script(roots, handles, json!([]), json!(ops));
+    let want: Vec<Value> = names
+        .iter()
+        .flat_map(|n| {
+            let link = err(
+                "PLUGIN_PROTOCOL",
+                json!({ "reason": "link", "handle": "in", "path": n }),
+            );
+            [link.clone(), link]
+        })
+        .collect();
+    assert_eq!(got, want);
+    assert_eq!(std::fs::read(away.join("f.txt")).unwrap(), b"away");
+}
+
 /// A FIFO under a handle is refused at once, never opened blocking (no writer, no reader):
 /// `notRegular`, the handle's code. Guarded by a timeout so a hang fails the test.
 #[cfg(unix)]
@@ -607,6 +716,7 @@ fn job_files_open_by_handle_under_fin_shm_rules() {
             json!({ "perm": "fs", "access": access, "file": file }),
         )
     };
+    #[cfg_attr(not(unix), allow(unused_mut))] // Unix adds the link cases below.
     let mut cases = vec![
         (input_op("in/pcm.bin", 64), ok(json!("abcdef"))),
         // An input that is not what the host granted is the host's fault: `PLUGIN_PROTOCOL

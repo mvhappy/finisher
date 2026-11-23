@@ -1,19 +1,24 @@
 //! Opens under a handle (`roots.rs`' file API; #447, arch D46). Under the strict handles `in`
 //! and `out` a link at any segment under the root is refused (the root itself may be a link,
 //! the host's): on Unix by an `openat` descent from the root's descriptor, each directory
-//! `openat(O_DIRECTORY | O_NOFOLLOW)` from the one before (made first by `mkdirat` where a
-//! write makes its parents) and the file `openat(O_NOFOLLOW | O_NONBLOCK)` in the last, so
-//! no segment is a link and none swapped for one after it was opened redirects what follows;
-//! `list` reads the last directory's descriptor (`fdopendir`) and `remove` unlinks by
-//! descriptor (`unlinkat`), a directory by a descent of its own. A refused `openat`
-//! (`ELOOP`, `ENOTDIR` for a link opened `O_DIRECTORY`, `EMLINK` on the BSDs) is a link when
-//! `fstatat(AT_SYMLINK_NOFOLLOW)` says so, else I/O (as `fin-shm`'s `open/unix.rs`).
+//! `openat(O_DIRECTORY | O_NOFOLLOW)` from the one before with search permission only (Linux
+//! `O_PATH`, macOS `O_SEARCH`; made first by `mkdirat` where a write makes its parents) and
+//! the file `openat(O_NOFOLLOW | O_NONBLOCK)` in the last, so no segment is a link and none
+//! swapped for one after it was opened redirects what follows; a write truncates only once
+//! the file is known to be regular. `list` reads the last directory's descriptor
+//! (`fdopendir`) and `remove` unlinks by descriptor (`unlinkat`), a directory by a descent of
+//! its own that keeps each entry's own bytes (a name that is not UTF-8 is removed as
+//! itself). A refused `openat` (`ELOOP`, `ENOTDIR` for a link opened `O_DIRECTORY`, `EMLINK`
+//! on the BSDs) is a link when `fstatat(AT_SYMLINK_NOFOLLOW)` says so, else I/O (as
+//! `fin-shm`'s `open/unix.rs`).
 //!
-//! Windows (std only): each directory is checked by `symlink_metadata` before the open (a
-//! junction counts as a link), and the file is opened `FILE_FLAG_OPEN_REPARSE_POINT` and
-//! refused when what was opened is a reparse point; a write opens without truncating and
-//! truncates after that check. A parent swapped between the walk and the open is followed
-//! there, and `list` and `remove` are the walk and std's calls.
+//! Windows (std only): each directory and the final component are checked by
+//! `symlink_metadata` before the open (a symlink, a junction or any reparse point is a link,
+//! so a final directory link is `link` though opening it would fail), and the file is opened
+//! `FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS` and refused when what was
+//! opened is a reparse point; a write opens without truncating and truncates after that
+//! check. A parent swapped between the walk and the open is followed there, and `list` and
+//! `remove` are the walk and std's calls.
 //!
 //! Every other open (`pkg`, `data`, `tmp`, and a file handle's root, `""`) is [`open_plain`]:
 //! lexical containment, links followed, and on Unix the same non-blocking open.
@@ -142,8 +147,12 @@ pub(crate) fn list_plain(dir: &Path) -> io::Result<Vec<DirEntry>> {
 
 /// Removes `full`: a file, a link (not what it points to) or a directory with all it holds.
 pub(crate) fn remove_plain(full: &Path) -> io::Result<()> {
-    if std::fs::symlink_metadata(full)?.is_dir() {
+    let meta = std::fs::symlink_metadata(full)?;
+    if meta.is_dir() {
         std::fs::remove_dir_all(full)
+    } else if cfg!(windows) && meta.file_type().is_symlink() {
+        // A directory symlink or junction is removed as a directory, never followed.
+        std::fs::remove_file(full).or_else(|_| std::fs::remove_dir(full))
     } else {
         std::fs::remove_file(full)
     }
@@ -170,8 +179,16 @@ mod unix {
     use super::{OpenFail, regular};
     use crate::roots::{DirEntry, EntryKind};
 
-    const DIR_FLAGS: c_int =
-        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    /// A directory the descent only passes through needs search permission alone: Linux
+    /// `O_PATH`, macOS `O_SEARCH` (as `fin-shm`'s walk); elsewhere it is opened for reading.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    const WALK: c_int = libc::O_PATH | libc::O_DIRECTORY;
+    #[cfg(target_vendor = "apple")]
+    const WALK: c_int = libc::O_SEARCH;
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+    const WALK: c_int = libc::O_RDONLY | libc::O_DIRECTORY;
+    /// A directory that is listed (`fdopendir`) is opened for reading.
+    const READ: c_int = libc::O_RDONLY | libc::O_DIRECTORY;
 
     fn cname(s: &str) -> Result<CString, OpenFail> {
         CString::new(s).map_err(|_| OpenFail::Io(io::ErrorKind::InvalidInput.into()))
@@ -237,10 +254,9 @@ mod unix {
         }
     }
 
-    /// The directory `seg` in `dir`, never through a link; made first (default mode) when
-    /// `make`.
-    pub(super) fn open_dir(dir: RawFd, seg: &str, make: bool) -> Result<OwnedFd, OpenFail> {
-        let name = cname(seg)?;
+    /// The directory `name` in `dir` opened `how` (`WALK` or `READ`), never through a link;
+    /// made first (default mode) when `make`.
+    fn open_dir(dir: RawFd, name: &CStr, how: c_int, make: bool) -> Result<OwnedFd, OpenFail> {
         if make {
             // SAFETY: a valid descriptor and C string.
             let r = unsafe { libc::mkdirat(dir, name.as_ptr(), 0o777) };
@@ -250,7 +266,8 @@ mod unix {
                 return Err(OpenFail::Io(e));
             }
         }
-        openat(dir, &name, DIR_FLAGS).map_err(|e| open_error(dir, &name, e))
+        let flags = how | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+        openat(dir, name, flags).map_err(|e| open_error(dir, name, e))
     }
 
     /// The root's descriptor (following a link: the root is the host's), then each of
@@ -258,26 +275,29 @@ mod unix {
     fn descend(root: &Path, dirs: &[&str], make: bool) -> Result<OwnedFd, OpenFail> {
         let c = CString::new(root.as_os_str().as_bytes())
             .map_err(|_| OpenFail::Io(io::ErrorKind::InvalidInput.into()))?;
-        let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
-        let mut cur = openat(libc::AT_FDCWD, &c, flags)?;
+        let mut cur = openat(libc::AT_FDCWD, &c, WALK | libc::O_CLOEXEC)?;
         for seg in dirs {
-            cur = open_dir(cur.as_raw_fd(), seg, make)?;
+            cur = open_dir(cur.as_raw_fd(), &cname(seg)?, WALK, make)?;
         }
         Ok(cur)
     }
 
     /// Opens the file `name` in the directory `dir` in `mode`, never through a link and
-    /// never waiting on a FIFO; a regular file only.
+    /// never waiting on a FIFO; a regular file only. `Write` truncates once that is known.
     pub(super) fn open_in(dir: RawFd, name: &str, mode: FileMode) -> Result<File, OpenFail> {
         let name = cname(name)?;
         let access = match mode {
             FileMode::Read => libc::O_RDONLY,
-            FileMode::Write => libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC,
+            FileMode::Write => libc::O_WRONLY | libc::O_CREAT,
             FileMode::ReadWrite => libc::O_RDWR | libc::O_CREAT,
         };
         let flags = access | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC;
         let fd = openat(dir, &name, flags).map_err(|e| open_error(dir, &name, e))?;
-        regular(File::from(fd))
+        let file = regular(File::from(fd))?;
+        if mode == FileMode::Write {
+            file.set_len(0)?;
+        }
+        Ok(file)
     }
 
     /// `segs` (a path's segments, at least one) under `root` opened in `mode`; a write makes
@@ -296,9 +316,13 @@ mod unix {
     fn clear_errno() {
         // SAFETY: the thread's own `errno`.
         unsafe {
-            #[cfg(any(target_os = "linux", target_os = "android"))]
+            #[cfg(target_os = "linux")]
             {
                 *libc::__errno_location() = 0;
+            }
+            #[cfg(target_os = "android")]
+            {
+                *libc::__errno() = 0;
             }
             #[cfg(any(target_vendor = "apple", target_os = "freebsd"))]
             {
@@ -307,8 +331,9 @@ mod unix {
         }
     }
 
-    /// The entries of the directory `dir` (consumed), unsorted; `.` and `..` left out.
-    fn entries(dir: OwnedFd) -> io::Result<Vec<DirEntry>> {
+    /// The entries of the directory `dir` (consumed) by their own bytes, unsorted; `.` and
+    /// `..` left out.
+    fn entries(dir: OwnedFd) -> io::Result<Vec<(CString, EntryKind)>> {
         // SAFETY: `fdopendir` takes the descriptor over (on success, closed by `closedir`).
         let d = unsafe { libc::fdopendir(dir.as_raw_fd()) };
         if d.is_null() {
@@ -346,37 +371,43 @@ mod unix {
                 },
                 _ => EntryKind::Other,
             };
-            out.push(DirEntry {
-                name: String::from_utf8_lossy(name.to_bytes()).into_owned(),
-                kind,
-            });
+            out.push((name.to_owned(), kind));
         };
         // SAFETY: `d` is open and closed once.
         unsafe { libc::closedir(d) };
         result
     }
 
-    /// The entries of the directory `segs` (at least one) names under `root`, unsorted.
+    /// The entries of the directory `segs` (at least one) names under `root`, unsorted; a
+    /// name that is not UTF-8 is shown lossily (a listing is read, never acted on by name).
     pub(crate) fn list_strict(root: &Path, segs: &[&str]) -> Result<Vec<DirEntry>, OpenFail> {
-        Ok(entries(descend(root, segs, false)?)?)
+        let (name, dirs) = segs.split_last().expect("a path has a segment");
+        let parent = descend(root, dirs, false)?;
+        let dir = open_dir(parent.as_raw_fd(), &cname(name)?, READ, false)?;
+        Ok(entries(dir)?
+            .into_iter()
+            .map(|(name, kind)| DirEntry {
+                name: String::from_utf8_lossy(name.to_bytes()).into_owned(),
+                kind,
+            })
+            .collect())
     }
 
     /// Removes everything in the directory `dir`, never following a link (one is unlinked).
     fn empty(dir: &OwnedFd) -> Result<(), OpenFail> {
         // `entries` consumes its descriptor: a duplicate, the one to unlink in kept.
         let listed = entries(dir.try_clone()?)?;
-        for e in listed {
-            remove_in(dir.as_raw_fd(), &e.name)?;
+        for (name, _) in listed {
+            remove_in(dir.as_raw_fd(), &name)?;
         }
         Ok(())
     }
 
     /// Removes `name` in `dir`: a file or a link unlinked, a directory emptied (by its own
-    /// descriptor) and then removed.
-    fn remove_in(dir: RawFd, name: &str) -> Result<(), OpenFail> {
-        let c = cname(name)?;
-        let flag = if kind(&stat_nofollow(dir, &c)?) == EntryKind::Dir {
-            empty(&open_dir(dir, name, false)?)?;
+    /// descriptor) and then removed. `name` is the entry's own bytes.
+    fn remove_in(dir: RawFd, c: &CStr) -> Result<(), OpenFail> {
+        let flag = if kind(&stat_nofollow(dir, c)?) == EntryKind::Dir {
+            empty(&open_dir(dir, c, READ, false)?)?;
             libc::AT_REMOVEDIR
         } else {
             0
@@ -390,7 +421,7 @@ mod unix {
     pub(crate) fn remove_strict(root: &Path, segs: &[&str]) -> Result<(), OpenFail> {
         let (name, dirs) = segs.split_last().expect("a path has a segment");
         let dir = descend(root, dirs, false)?;
-        remove_in(dir.as_raw_fd(), name)
+        remove_in(dir.as_raw_fd(), &cname(name)?)
     }
 
     #[cfg(test)]
@@ -444,9 +475,18 @@ mod walked {
     use super::{OpenFail, list_plain, options, regular, remove_plain};
     use crate::roots::DirEntry;
 
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+
     /// Opens the file itself rather than a reparse point's target.
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    /// Lets a directory (or a directory's reparse point) be opened, so its handle is checked.
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+
+    /// Whether `meta` (not followed) is a link: a symlink, a junction or any reparse point.
+    fn is_link(meta: &std::fs::Metadata) -> bool {
+        meta.file_type().is_symlink() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
 
     /// `root` joined to `dirs`, each checked not to be a link (a junction is one too); made
     /// first when `make`.
@@ -460,7 +500,7 @@ mod walked {
             {
                 return Err(OpenFail::Io(e));
             }
-            if std::fs::symlink_metadata(&at)?.file_type().is_symlink() {
+            if is_link(&std::fs::symlink_metadata(&at)?) {
                 return Err(OpenFail::Link);
             }
         }
@@ -472,11 +512,18 @@ mod walked {
         segs: &[&str],
         mode: FileMode,
     ) -> Result<File, OpenFail> {
-        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
         let (name, dirs) = segs.split_last().expect("a path has a segment");
         let full = walk(root, dirs, mode != FileMode::Read)?.join(name);
+        // A final link is `link` even where opening it would fail (a directory's reparse
+        // point); one made between this and the open is refused by the handle's attributes.
+        match std::fs::symlink_metadata(&full) {
+            Ok(meta) if is_link(&meta) => return Err(OpenFail::Link),
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(OpenFail::Io(e)),
+        }
         let mut opts = options(mode, false);
-        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS);
         let file = opts.open(&full)?;
         if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Err(OpenFail::Link);

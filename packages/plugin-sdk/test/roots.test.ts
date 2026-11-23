@@ -269,6 +269,30 @@ describe("files by handle", () => {
     expect(openedPathMatches(1 << 30, expected("real/f.bin"))).toBeUndefined();
   });
 
+  // A file the post-open check refuses is never truncated: a `write` opens without `O_TRUNC`
+  // and truncates only after the checks. The root re-pointed after the job took its real path
+  // stands in for a parent swapped between the walk and the open.
+  test.skipIf(process.platform !== "linux")("a write the post-open check refuses truncates nothing", () => {
+    const at = join(tmp, "repoint");
+    for (const d of ["a", "b"]) {
+      mkdirSync(join(at, d), { recursive: true });
+      writeFileSync(join(at, d, "f.bin"), d.repeat(4));
+    }
+    symlinkSync(join(at, "a"), join(at, "root"));
+    const f = files({ out: rw }, { FIN_PLUGIN_ROOT_OUT: join(at, "root") });
+    f.open("out", "f.bin", "read").close();
+    rmSync(join(at, "root"));
+    symlinkSync(join(at, "b"), join(at, "root"));
+    refused(() => f.open("out", "f.bin", "write"), "PLUGIN_PROTOCOL", { reason: "link", handle: "out", path: "f.bin" });
+    expect(readFileSync(join(at, "b", "f.bin"), "utf8")).toBe("bbbb");
+    // Truncation still happens after the checks pass.
+    const g = files({ out: rw }, { FIN_PLUGIN_ROOT_OUT: join(at, "root") });
+    const w = g.open("out", "f.bin", "write");
+    w.write(0, Buffer.from("x"));
+    w.close();
+    expect(readFileSync(join(at, "b", "f.bin"), "utf8")).toBe("x");
+  });
+
   test("job files reach the plugin by name and handle and open under the handle's root", () => {
     const jf = new JobFiles(readRoots({ FIN_PLUGIN_ROOT_IN: input }), { in: dir }, [{ name: "in/a.pcm", handle: "in", path: "a.pcm", mode: "read", bytes: 10 }]);
     expect(jf.files).toEqual([{ name: "in/a.pcm", handle: "in", path: "a.pcm", mode: "read", bytes: 10 }]);

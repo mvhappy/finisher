@@ -21,7 +21,7 @@
 // and `tmp` the path's lexical containment is the rule and links are followed. Every open is
 // non-blocking: a FIFO, socket or device is `notRegular` (`PLUGIN_PROTOCOL` under `in`/`out`,
 // else `PLUGIN_COMMAND_FAILED`), never waited on.
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, writeSync } from "node:fs";
+import { closeSync, constants, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname, isAbsolute, join, sep } from "node:path";
 import type { FileMode, HandleInfo, PluginFile } from "@finisher/core-types";
 import { codes, PluginError, protocolError, toPluginError } from "./errors.ts";
@@ -310,7 +310,8 @@ export class JobFiles {
     const w = { handle, path };
     const full = this.#resolve(handle, path, mode === "read" ? "read" : "readWrite", "file");
     this.#noLink(full, w);
-    const flags = mode === "read" ? constants.O_RDONLY : (mode === "write" ? constants.O_WRONLY | constants.O_TRUNC : constants.O_RDWR) | constants.O_CREAT;
+    // `write` truncates only once the checks pass (never a file the post-open check refuses).
+    const flags = mode === "read" ? constants.O_RDONLY : (mode === "write" ? constants.O_WRONLY : constants.O_RDWR) | constants.O_CREAT;
     const notRegular = (): PluginError => new PluginError(strict(handle) ? codes.PLUGIN_PROTOCOL : codes.PLUGIN_COMMAND_FAILED, `${handle}:${path} is not a regular file`, { reason: "notRegular", ...w });
     let fd: number;
     try {
@@ -331,9 +332,10 @@ export class JobFiles {
       const real = strict(handle) && path !== "" ? this.#realRoot(handle) : undefined;
       if (real !== undefined && openedPathMatches(fd, join(real, ...path.split("/"))) === false) throw linkError(w);
       if (!fstatSync(fd).isFile()) throw notRegular();
+      if (mode === "write") ftruncateSync(fd, 0);
     } catch (e) {
       closeSync(fd);
-      throw fsError(e, w, "read");
+      throw fsError(e, w, mode === "read" ? "read" : "written");
     }
     return new HandleFile(w, mode, fd);
   }
