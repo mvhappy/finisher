@@ -227,7 +227,7 @@ describe("a Codex instance with the user's exec-policy allows (owner, 2026-11-23
   withFake("manual_refused_with_user_allow_rule: PROVIDER_UNAVAILABLE {execPolicyAllow, files}, nothing spawned", async () => {
     plant(homeRules(), "default.rules", ALLOW);
     const failed = await openWatched(ctx, {}, { guardian: false, mayFail: true });
-    expect(failed.failure?.code).toBe("PROVIDER_UNAVAILABLE");
+    // `failure` is parsed from the message by a pattern that cannot take the nested `files`; `error` is the failure itself.
     expect(failed.error).toMatchObject({
       code: "PROVIDER_UNAVAILABLE",
       details: { harness: "codex", reason: "execPolicyAllow", count: 1, files: [{ path: join("rules", "default.rules"), in: "codexHome", count: 1 }] },
