@@ -15,9 +15,12 @@
 //!   worker can no longer write (spec §3.3).
 //!
 //! - `mediaProxyPlan` (`proxy.rs`, 6B-1 Task 14): a proxy's cache key, before its job.
-//! - `mediaThumbsPlan` (`thumbs.rs`, 6B-1 Task 15): the same for thumbnails and filmstrips.
-//! - `mediaFramesPlan`, `mediaFeedGpu` (`frames.rs`, 6B-2 Task 16): the same for analysis frame
-//!   feeds, and the feed identity of the report's GPU.
+//! - `mediaThumbsPlan`, `mediaThumbsCheck` (`thumbs.rs`, 6B-1 Task 15): the same for thumbnails
+//!   and filmstrips, and the check of a request's times before anything is read.
+//! - `mediaFramesPlan`, `mediaFramesCheck`, `mediaFeedGpu` (`frames.rs`, 6B-2 Task 16): the same
+//!   for analysis frame feeds, the check of a request's own fields before anything is read
+//!   (`request_fields.rs`: `INVALID_REQUEST {field}`, #254), and the feed identity of the
+//!   report's GPU.
 //! - `mediaPcmPlan` (`pcm.rs`, 6C Task 18): the same for the `pcm48` and `pcm16m` feeds.
 //! - `mediaPreviewFramesPlan` (`preview.rs`, 6F Task 19): the same for one preview frame.
 //! - `Engine::prepare_listen_job` (`listen.rs`, 6C Task 21): the inputs of a `media.listen`.
@@ -54,6 +57,7 @@ pub mod proxy;
 pub mod render;
 pub mod render_facts;
 mod render_inputs;
+mod request_fields;
 pub mod thumbs;
 
 use std::path::{Path, PathBuf};
