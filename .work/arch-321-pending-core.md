@@ -22,3 +22,4 @@ Goal: plan 2026-11-23-arch-client-additions Task 3 (#321, arch D50): pending tra
 - `cargo clippy -p fin-wasm --all-targets -- -D warnings`: clean; `cargo fmt -p fin-wasm --check`: clean.
 - `node scripts/build-wasm.mjs`: main 9688966 B (budget 12582912), worklet 600063 B.
 - `node crates/fin-wasm/tests/node/t0.mjs`: 6 pass, 0 fail (incl. `pending_json_contract`).
+- `node scripts/gates.mjs`: 49 of 50; `check-clippy-config` fails on integration too (fin-node analysis test files missing from clippy-allow.json).
