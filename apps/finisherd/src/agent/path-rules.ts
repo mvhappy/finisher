@@ -377,7 +377,7 @@ export function liftClass(tool: string, writes: ReadonlySet<string>, guards: (to
 }
 
 /** The paths a request names as written (a Glob's pattern too), and how many targets they are; null when it names none. */
-function rawOf(tool: string, input: unknown): { readonly raw: readonly unknown[]; readonly targets: number } | null {
+function rawOf(tool: string, input: unknown, win = false): { readonly raw: readonly unknown[]; readonly targets: number } | null {
   const read = READS[tool];
   if (read === undefined) {
     const raw = tool === "apply_patch" ? patchPaths(input) : [WRITE_FIELDS.map((k) => field(input, k)).find((x) => x !== undefined && x !== null && x !== "")];
@@ -386,10 +386,25 @@ function rawOf(tool: string, input: unknown): { readonly raw: readonly unknown[]
   const base = field(input, read.field);
   const pattern = tool === "Glob" ? field(input, "pattern") : undefined;
   if (typeof pattern !== "string") return { raw: [base], targets: 1 };
-  // The pattern's literal part, under the search's root when relative (`globRoot`'s, roughly: a probe).
-  const literal = pattern.trim().slice(0, pattern.trim().search(/[*?[\]{}]|$/));
+  // The pattern's literal root as `globRoot` takes it (review #289 r4: the segments before the
+  // first wildcard segment, or the dirname without one), under the search's root when relative:
+  // the probe covers exactly the folder the synchronous walk reaches (`Z:\archive` for `Z:\archive\report.*`).
+  const literal = globLiteral(pattern.trim(), win);
   const rooted = typeof base === "string" && !literal.startsWith("~") && !/^([\\/]|[A-Za-z]:)/.test(literal) ? `${base.trim()}/${literal}` : literal;
   return { raw: [base, rooted], targets: 1 };
+}
+
+/** A Glob pattern's literal root (`cli-paths.ts` `globRoot`): the segments before its first wildcard segment, or its dirname; split as `globRoot` splits on `win`. */
+function globLiteral(t: string, win: boolean): string {
+  const segments = t.split(win ? /[\\/]+/ : /\/+/);
+  const first = segments.findIndex((x) => /[*?[\]{}]/.test(x));
+  const lead = (win ? /^[\\/]/ : /^\//).test(t) ? "/" : "";
+  if (first < 0) {
+    const cut = win ? Math.max(t.lastIndexOf("/"), t.lastIndexOf("\\")) : t.lastIndexOf("/");
+    return cut < 0 ? "" : cut === 0 ? t.slice(0, 1) : t.slice(0, cut);
+  }
+  const head = segments.slice(0, first).join("/");
+  return head === "" ? lead : head;
 }
 
 /** What a probe of `raw` touches (`path-probe.ts` `answered`): the workspace, each text as written and, with `..`, as the CLI normalises it. */
@@ -440,9 +455,9 @@ export class RequestPaths {
   async #resolve(): Promise<{ readonly spelled: Spelling; readonly cwd: string | undefined; readonly resolved: boolean }> {
     const none = { spelled: null, cwd: undefined, resolved: false };
     const { workspace } = this.#ctx;
-    const raw = rawOf(this.#tool, this.#input);
-    if (workspace === undefined || raw === null || raw.targets > TARGETS_HARD_MAX) return none;
     const env = envOf(this.#ctx.platform);
+    const raw = rawOf(this.#tool, this.#input, env.platform === "win32");
+    if (workspace === undefined || raw === null || raw.targets > TARGETS_HARD_MAX) return none;
     if (!(await answered(probesOf(raw.raw, workspace, this.#ctx.requestHome, env), env))) return none;
     const { cwd, resolved } = cwdOf(this.#ctx, env);
     const spelled = spellingOf(this.#tool, this.#input, this.#ctx, env, cwd);

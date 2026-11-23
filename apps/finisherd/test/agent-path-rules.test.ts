@@ -402,6 +402,26 @@ describe("Batch M review: Windows, Codex patches, cards, cost", () => {
     if (process.env.FIN_STRICT_TIMING === "1") expect(median).toBeLessThan(20);
   });
 
+  test("a Windows Glob's probe covers the folder its walk reaches: a dotted last segment is not skipped (#289 review r4)", async () => {
+    const base = virtualFs("win32", { "Z:\\archive\\report.txt": "file", "C:\\p\\workspace\\S1\\n.txt": "file", "C:\\Data\\x": "file" });
+    // Z: never answers off the loop; every synchronous call on it is counted.
+    let sync = 0;
+    const onZ = (a: unknown) => typeof a === "string" && /^z:/i.test(a);
+    const env = Object.fromEntries(
+      Object.entries(base).map(([k, v]) =>
+        typeof v !== "function" ? [k, v] : k.endsWith("Async") ? [k, (...a: unknown[]) => (onZ(a[0]) ? new Promise(() => {}) : (v as (...x: unknown[]) => unknown).apply(base, a))] : [k, (...a: unknown[]) => (onZ(a[0]) && sync++, (v as (...x: unknown[]) => unknown).apply(base, a))],
+      ),
+    ) as unknown as PathEnv;
+    const pp = providerPermissions({ rules: source([rule("d", "deny", "tool:Read(C:\\Data\\*)")]), dirOf: () => "C:\\p", home: "C:\\Users\\u", platform: env });
+    for (const pattern of ["Z:\\archive\\report.*", "Z:\\archive\\report*", "Z:/archive/*.txt"]) {
+      sync = 0;
+      const got = await Effect.runPromise(pp.decideProviderRequest(session(), { tool: "Glob", input: { pattern } }));
+      // Fails closed on the unanswered probe, before any synchronous walk of Z:.
+      expect(got, pattern).not.toBe("allow");
+      expect(sync, pattern).toBe(0);
+    }
+  });
+
   test("a rule folder on a mount that never answers does not hold the decision, and its rule holds for every request (#289 review)", async () => {
     const base = virtualFs("linux", { "/mnt/off/x": "file", "/p/workspace/S1/n.txt": "file" });
     // The rule's folder never answers (a request path whose probe never answers fails closed

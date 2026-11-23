@@ -12,7 +12,7 @@
 
 ## Blockers/questions
 - Interim limit (documented, path-rules.ts "The cap"): several hundred distinct paths can miss the probes' one 100 ms wait under load and fail closed; #288 replaces the probes.
-- A rule folder slower than 100 ms now holds for every request of its family (fail closed), until it answers.
+- A rule folder whose first lookup is slower than 100 ms holds for every request of its family (fail closed) until it answers; a later refresh that hangs keeps the previous answer.
 
 ## Last verification
 - tsc, check-file-size pass; vitest (globalSetup cli-homes only), 9 files (path-rules-cap, path-probe, path-rules, file-tool-classes, lift-cost, permissions, codex-, claude-permissions, cli-home): 134 passed, 14 skipped, 3 runs at load ~20.
