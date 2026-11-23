@@ -42,3 +42,14 @@ export declare function identityKey(vault: Vault, expectedSpki?: string): Identi
 export declare function generateIdentityKey(): IdentityKey;
 /** `base64url(SHA-256(SubjectPublicKeyInfo DER))` of a P-256 PKCS#8 PEM (43 characters). */
 export declare function spkiPin(pem: string): string;
+
+/**
+ * `serverId` with why it was just renewed (5B): `otherMachine` (a copy from another machine, a
+ * cloned machine), `otherInstance` (another container or VM instance, spec 4 §4.9.1),
+ * `otherDirectory` (copied or moved to another place) or `sharedId` (another live server was
+ * found using this id); absent otherwise.
+ */
+export declare function serverIdentity(serverData: string): {
+  id: string;
+  renewed?: "otherMachine" | "otherInstance" | "otherDirectory" | "sharedId";
+};
