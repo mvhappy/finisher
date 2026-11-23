@@ -22,8 +22,9 @@
 //! A root is opened `O_PATH` by `openat2` with `RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS`;
 //! a link anywhere on its path is refused (the caller resolved links, and a parent swapped for
 //! a link after that must not redirect the grant), a read-write device must be a character
-//! device, and
-//! a root that does not exist is skipped: Landlock cannot grant a path that is not there, and
+//! device, a root in [`SandboxPolicy::files`] must be a regular file that exists (checked on
+//! the descriptor the rule is built from: a directory would be a subtree grant), and any other
+//! root that does not exist is skipped: Landlock cannot grant a path that is not there, and
 //! nothing can create it later, because its parent is not granted.
 
 use std::ffi::CString;
@@ -174,15 +175,36 @@ pub fn ruleset_from(
     let mut rs = rs.create().map_err(os("landlock_create_ruleset"))?;
     let read = read_access(policy.profile) & handled;
     let write = write_access(policy.profile) & handled;
+    // A file root the enumeration dropped would be a file left out of the grant set.
+    if let Some(f) = policy
+        .files
+        .iter()
+        .find(|f| !roots.read.contains(f) && !roots.write.contains(f))
+    {
+        return Err(ApplyError::Rule {
+            path: f.clone(),
+            error: "a file root that is not granted as itself".into(),
+        });
+    }
+    let need = |p: &Path| {
+        if policy.files.iter().any(|f| f == p) {
+            Need::File
+        } else {
+            Need::Any
+        }
+    };
     for p in &roots.read {
-        rs = add_path(rs, p, read, v)?;
+        rs = add_rule(rs, p, read, v, need(p))?;
     }
     for p in &roots.write {
-        rs = add_path(rs, p, write, v)?;
+        rs = add_rule(rs, p, write, v, need(p))?;
     }
     for d in &policy.devices {
-        let chr = d.access == DeviceAccess::ReadWrite;
-        rs = add_rule(rs, &d.path, device_access(d.access) & handled, v, chr)?;
+        let need = match d.access {
+            DeviceAccess::ReadWrite => Need::Chr,
+            DeviceAccess::Read => Need::Any,
+        };
+        rs = add_rule(rs, &d.path, device_access(d.access) & handled, v, need)?;
     }
     if abi.0 >= 9 {
         for s in &policy.unix_sockets {
@@ -255,6 +277,17 @@ pub fn connect_ports(policy: &SandboxPolicy) -> Vec<u16> {
     ports
 }
 
+/// What a rule's path must be, checked on the descriptor the rule is built from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Need {
+    /// Anything but a link; a missing path is skipped.
+    Any,
+    /// A character device (a read-write device row); a missing path is skipped.
+    Chr,
+    /// A regular file that exists ([`SandboxPolicy::files`]).
+    File,
+}
+
 /// Adds `path` with `access` (masked to a file's rights when it is not a directory).
 fn add_path(
     rs: RulesetCreated,
@@ -262,16 +295,16 @@ fn add_path(
     access: BitFlags<AccessFs>,
     v: ABI,
 ) -> Result<RulesetCreated, ApplyError> {
-    add_rule(rs, path, access, v, false)
+    add_rule(rs, path, access, v, Need::Any)
 }
 
-/// [`add_path`]; with `chr`, `path` must be a character device.
+/// [`add_path`], with `path` checked against `need`.
 fn add_rule(
     rs: RulesetCreated,
     path: &Path,
     access: BitFlags<AccessFs>,
     v: ABI,
-    chr: bool,
+    need: Need,
 ) -> Result<RulesetCreated, ApplyError> {
     let rule_err = |error: String| ApplyError::Rule {
         path: path.to_path_buf(),
@@ -282,6 +315,11 @@ fn add_rule(
         Err(e)
             if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ENOTDIR) =>
         {
+            if need == Need::File {
+                return Err(rule_err(
+                    "does not exist (a file the process is granted)".into(),
+                ));
+            }
             return Ok(rs);
         }
         Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
@@ -295,10 +333,14 @@ fn add_rule(
     if unsafe { libc::fstat(fd.as_raw_fd(), &mut st) } != 0 {
         return Err(rule_err(io::Error::last_os_error().to_string()));
     }
-    if chr && st.st_mode & libc::S_IFMT != libc::S_IFCHR {
+    let fmt = st.st_mode & libc::S_IFMT;
+    if need == Need::Chr && fmt != libc::S_IFCHR {
         return Err(rule_err("is not a character device".into()));
     }
-    let access = match st.st_mode & libc::S_IFMT {
+    if need == Need::File && fmt != libc::S_IFREG {
+        return Err(rule_err("is not a regular file".into()));
+    }
+    let access = match fmt {
         libc::S_IFDIR => access,
         libc::S_IFLNK => return Err(rule_err("is a symbolic link".into())),
         _ => access & AccessFs::from_file(v),

@@ -19,6 +19,7 @@ fn base(profile: Profile) -> SandboxPolicy {
         profile,
         write: vec![abs("w")],
         read: ReadPolicy::Only(vec![abs("r")]),
+        files: vec![],
         protect: vec![abs("w/locked")],
         deny_read: vec![abs("r/secret")],
         unix_sockets: vec![],
@@ -150,6 +151,7 @@ fn the_most_specific_root_wins_and_a_tie_denies() {
         profile: Profile::Hook,
         write: vec![abs("data/session/tmp"), abs("w")],
         read: ReadPolicy::Only(vec![abs("data/session/credential.json"), abs("p")]),
+        files: vec![],
         protect: vec![abs("w/locked")],
         deny_read: vec![abs("data"), abs("p/hidden")],
         ..base(Profile::Hook)
@@ -240,4 +242,19 @@ fn a_device_rule_never_overlaps_a_denied_or_protected_root() {
         access: DeviceAccess::Read,
     }];
     p.validate().unwrap();
+}
+
+#[test]
+fn a_file_root_is_one_of_the_read_or_write_roots() {
+    let mut p = base(Profile::Worker);
+    p.files = vec![abs("w"), abs("r")];
+    assert!(p.validate().is_ok());
+    p.files = vec![abs("w/f")];
+    let e = p.validate().unwrap_err();
+    assert!(e.to_string().contains("not a read or write root"), "{e}");
+    p.files = vec![PathBuf::from("rel")];
+    assert!(p.validate().is_err());
+    // Left out of the JSON when empty, so other profiles' policies are unchanged.
+    let json = serde_json::to_value(base(Profile::Worker)).unwrap();
+    assert!(json.get("files").is_none(), "{json}");
 }

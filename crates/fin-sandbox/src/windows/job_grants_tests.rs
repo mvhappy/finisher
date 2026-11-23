@@ -118,6 +118,32 @@ fn a_worker_input_the_profile_refuses_grants_nothing() {
 }
 
 #[test]
+fn a_helper_is_not_mapped_on_windows() {
+    // Never the worker's job capability (it would grant the whole job): refused, in the plan
+    // and in the grants (plan 7C Task 19, decision A).
+    let r = root();
+    let data = r.join("data");
+    let job = data.join("jobs").join("j1");
+    let dir = job.join("helpers").join("h1");
+    let i = WorkerInput {
+        tmp: dir.join("tmp"),
+        caches: vec![],
+        devices: vec![],
+        server_data: data.clone(),
+        scope: WorkerScope::Helper {
+            job_dir: job.clone(),
+            helper_dir: dir,
+            read: vec![job.join("in").join("a.bin")],
+            write: vec![job.join("out").join("b.bin")],
+        },
+    };
+    let e = plan::worker(&i, "media").unwrap_err();
+    assert_eq!(e, plan::HELPER_NOT_MAPPED);
+    let e = worker_in(&i, "media", &r.join("w.exe"), &Empty).unwrap_err();
+    assert!(e.contains("not mapped on Windows"), "{e}");
+}
+
+#[test]
 fn a_plugin_gets_its_call_its_program_and_package_and_the_toolchain_only_its_runtime() {
     let r = root();
     let data = r.join("data");
