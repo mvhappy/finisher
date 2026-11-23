@@ -1,21 +1,24 @@
 // The user's own Codex exec-policy `allow` rules (Gitea #290; owner decision 2026-11-23; spec
 // §4.6). Codex 0.167.0 runs a command an exec-policy `allow` rule matches without asking anyone,
 // in both modes, and outside its own sandbox when every segment matches (`bypass_sandbox`); the
-// pin has no `-c` key to ignore the rules. They come from `<CODEX_HOME>/rules/*.rules` (where
-// Codex's own "always allow" lands) and from each enabled project layer's `.codex/rules/*.rules`
-// (`core/src/exec_policy.rs` `policy_files()`: every config layer's folder, low to high; a
-// project layer is a `.codex` folder from the cwd up to the project root, enabled only when the
-// project is trusted).
+// pin has no `-c` key to ignore the rules. The layer list follows the issue's reading of the
+// pin's source (`core/src/exec_policy.rs` `policy_files()`: every enabled config layer's
+// `rules/*.rules`, low to high; not re-checked here): the system layer (`/etc/codex`, off
+// Windows), `<CODEX_HOME>/rules/` (where Codex's own "always allow" lands) and each enabled
+// project layer's `.codex/rules/` (a `.codex` folder from the cwd up to the project root, enabled
+// only when the project is trusted). All three are scanned.
 //
 // `detectAllowRules` counts those rules before each Codex process starts; the adapter refuses a
 // manual-mode instance while any exists and gives an auto-mode instance `notice
 // {execPolicyAdvisory}` once. **It fails closed and never executes Starlark:**
 // - each `prefix_rule(` call is read as text (strings, comments and brackets skipped); it is not an
 //   allow only when one top-level argument is exactly `decision="prompt"` or `decision="forbidden"`
-//   (either quote) and no other argument names `decision`. An omitted decision is Codex's allow;
+//   (either quote), no other argument names `decision` and no argument mentions `prefix_rule`
+//   (a nested call is counted on its own too). An omitted decision is Codex's allow;
 // - a file that cannot be read, is over `MAX_BYTES`, has an unbalanced call, names `prefix_rule`
 //   other than as a call (an alias) or `load`s another file counts as one allow;
-// - a rules folder that cannot be listed counts as one allow;
+// - a rules folder that cannot be listed counts as one allow, and so does an entry that is a link
+//   or not a regular file: it is `lstat`ed, never read (a link to `auth.json` is never opened);
 // - project folders: `ruleDirsOf` walks from the workspace up to the filesystem root. Codex stops
 //   at the project root and skips an untrusted project, but the root depends on the user's
 //   `project_root_markers` and the trust on their `config.toml`, which Finisher does not parse,
@@ -23,8 +26,11 @@
 //   once, as the home.
 //
 // This is the one read of the Codex home Finisher makes besides `stat`/`realpath` (spec §8.6.2):
-// the rules files' text, nothing else, never a credential file.
-import { readdir, readFile, realpath } from "node:fs/promises";
+// the listing of `rules/`, an `lstat` of each `*.rules` entry and the text of the regular ones,
+// nothing else, never a credential file. Files are shown relative to the Codex home or the
+// workspace, or as `system:<name>`; never as an absolute host path.
+import { constants } from "node:fs";
+import { lstat, open, readdir, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import type { FinError, ProviderEvent } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
@@ -33,7 +39,7 @@ import { finError } from "../../errors.ts";
 export interface AllowRulesFile {
   readonly path: string;
   /** Where `path` is relative to. */
-  readonly in: "codexHome" | "workspace";
+  readonly in: "system" | "codexHome" | "workspace";
   /** Allow rules found (a file that failed closed counts one). */
   readonly count: number;
   /** Why the file counts as one allow without being read through. */
@@ -61,14 +67,24 @@ export function ruleDirsOf(workspace: string): string[] {
   return out;
 }
 
+/** Codex's system config folder on this OS (null: none known). */
+export const systemCodexDir = (os: NodeJS.Platform = process.platform): string | null => (os === "win32" ? null : "/etc/codex");
+
+export interface DetectOptions {
+  /** The system layer's folder (default `systemCodexDir()`; null: none; tests). */
+  readonly system?: string | null;
+}
+
 /** Counts the allow rules for a Codex home and a session's folders (`workspaceDirs[0]`: the workspace). */
-export async function detectAllowRules(codexHome: string, workspaceDirs: readonly string[]): Promise<AllowRules> {
+export async function detectAllowRules(codexHome: string, workspaceDirs: readonly string[], o: DetectOptions = {}): Promise<AllowRules> {
   const files: AllowRulesFile[] = [];
   const home = await realpath(codexHome).catch(() => codexHome);
   const shown = (base: string, file: string) => {
     const r = relative(base, file);
     return isAbsolute(r) ? basename(file) : r;
   };
+  const system = o.system === undefined ? systemCodexDir() : o.system;
+  if (system !== null) files.push(...(await scanFolder(join(system, "rules"), (f) => ({ path: `system:${basename(f)}`, in: "system" }))));
   files.push(...(await scanFolder(join(codexHome, "rules"), (f) => ({ path: shown(codexHome, f), in: "codexHome" }))));
   const workspace = workspaceDirs[0];
   for (const dir of workspaceDirs) {
@@ -95,9 +111,17 @@ async function scanFolder(folder: string, where: Where): Promise<AllowRulesFile[
     const file = join(folder, name);
     let text: string;
     try {
-      const buf = await readFile(file);
-      if (buf.length > MAX_BYTES) throw new Error("too large");
-      text = buf.toString("utf8");
+      // Never followed: a link or anything but a regular file is not read (fail closed).
+      const st = await lstat(file);
+      if (!st.isFile() || st.size > MAX_BYTES) throw new Error("not a regular file within the cap");
+      const fh = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+      try {
+        const buf = await fh.readFile();
+        if (buf.length > MAX_BYTES) throw new Error("too large");
+        text = buf.toString("utf8");
+      } finally {
+        await fh.close();
+      }
     } catch {
       out.push({ ...where(file), count: 1, failed: "unreadable" });
       continue;
@@ -143,8 +167,10 @@ export function countAllows(text: string): number | null {
         if (text[k] !== "(") return null;
         const args = callArgs(text, k);
         if (args === null) return null;
-        if (!decided(args.args)) count++;
-        i = args.end;
+        // A call with another `prefix_rule` in its arguments is an allow whatever its decision; the
+        // scan goes on inside the arguments, so each nested call is counted on its own as well.
+        if (!decided(args.args) || args.args.some(mentionsPrefixRule)) count++;
+        i = k + 1;
         continue;
       }
       i = j;
@@ -153,6 +179,27 @@ export function countAllows(text: string): number | null {
     i++;
   }
   return count;
+}
+
+/** Whether an argument's code (strings and comments left out) names `prefix_rule`; unreadable: yes. */
+function mentionsPrefixRule(arg: string): boolean {
+  let code = "";
+  for (let k = 0; k < arg.length; ) {
+    const c = arg[k]!;
+    if (c === "#") {
+      k = lineEnd(arg, k);
+      code += " ";
+    } else if (c === '"' || c === "'") {
+      const end = stringEnd(arg, k);
+      if (end === null) return true;
+      k = end;
+      code += " ";
+    } else {
+      code += c;
+      k++;
+    }
+  }
+  return /(?:^|[^A-Za-z0-9_])prefix_rule(?![A-Za-z0-9_])/.test(code);
 }
 
 /** A call's decision is literal and not an allow. */
