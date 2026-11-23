@@ -30,7 +30,7 @@ import { acquireLock, countSession, counted, dayCount, deadRunServer, type HeldL
 import type { ResultEntry } from "./results.ts";
 import { attachServer, berlinDate, stopServer } from "./server.ts";
 
-export type GuardCode = "EVAL_PAID_PROVIDER" | "EVAL_NOT_SUBSCRIPTION" | "EVAL_SESSION_CAP" | "EVAL_NEEDS_YES";
+export type GuardCode = "EVAL_PAID_PROVIDER" | "EVAL_NOT_SUBSCRIPTION" | "EVAL_SESSION_CAP" | "EVAL_NEEDS_YES" | "EVAL_CHILD_SESSION";
 
 export class GuardError extends Error {
   readonly code: GuardCode;

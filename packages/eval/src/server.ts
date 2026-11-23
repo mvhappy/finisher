@@ -10,6 +10,13 @@
 //   run never leaves the machine for a font, and a caption's layout never depends on what a
 //   fetch brought; until a task pins its fonts in a cache, its captions are unmeasured), and no
 //   provider key: no key is ever stored (OpenRouter is not a variant, Decision 17).
+// - **No child sessions** (Decision 17, #464): `managed-settings.json` holds one rule,
+//   `deny rpc:agent.session.start` (`EVAL_NO_CHILDREN`). Rules bind only `agent` principals, so it
+//   refuses every spawn (`fin agent spawn`, `RULE_DENIED`) whatever the session's role, while the
+//   runner (the console) and setup (`local`) start as before. The managed layer is read-only to
+//   the server and nothing lifts its deny (`apps/finisherd/src/agent/rules.ts`), so a session the
+//   plans pay for is always one the runner started, counted and guarded; the driver still stops the
+//   run on any child the server reports (`EVAL_CHILD_SESSION`, `drive.ts`).
 // - **The environment** is the runner's and the harness's without any API-key variable
 //   (`API_KEY_VARS`, any `FIN_*_KEY`; Decision 17), so neither the server nor a child of it
 //   (`fin`, a CLI) sees one.
@@ -150,6 +157,12 @@ export function evalSettings(o: SettingsOptions): Record<string, unknown> {
     fonts: { autoFetch: false },
   };
 }
+
+/** The managed rule of every eval server: no agent starts a session (a spawn); people still do. */
+export const EVAL_NO_CHILDREN = { id: "eval.no-children", effect: "deny", command: "rpc:agent.session.start" } as const;
+
+/** The eval server's `managed-settings.json` (the managed rule layer): written before every start. */
+export const evalManagedSettings = (): Record<string, unknown> => ({ agents: { rules: [EVAL_NO_CHILDREN] } });
 
 /** The agent CLIs an eval server can run: the harness names of `agents.<name>`. */
 export type AgentCli = "claudeCode" | "codex";
@@ -386,6 +399,7 @@ export async function startServer(o: StartOptions): Promise<EvalServer> {
   const serverData = shortServerData(o.dataDir);
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
   writeFileSync(join(o.dataDir, "settings.json"), `${JSON.stringify(settings, null, 2)}\n`);
+  writeFileSync(join(o.dataDir, "managed-settings.json"), `${JSON.stringify(evalManagedSettings(), null, 2)}\n`);
   rmSync(join(o.dataDir, "finisherd.json"), { force: true });
   const [cmd, args] = lib.serverCommand(serverData);
   const logFd = openSync(join(o.dataDir, "server.log"), "a");

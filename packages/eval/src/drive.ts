@@ -31,7 +31,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type AttemptLine, appendAttempt, keyState, readAttempts } from "./attempts.ts";
 import type { EvalTask, RunRecord, Score } from "./generated/eval-types.ts";
-import { checkSignIn, needsSignIn, type ProviderInfo, type SignInCheck } from "./guard.ts";
+import { checkSignIn, GuardError, needsSignIn, type ProviderInfo, type SignInCheck } from "./guard.ts";
 import { type FakeScriptJson, scriptsFile } from "./harness/fake.ts";
 import { emptyProcess, infraRecord, REFUSED_SESSION, readHistory, readLayouts, writeJson, writeWords } from "./inputs.ts";
 import { readRecord, type SessionView } from "./record.ts";
@@ -394,8 +394,8 @@ class Driver {
     try {
       if (sessionId === undefined) {
         // A session started before its `started` line was written is found here, not started again.
-        const listed = await consoleCall<{ sessions: Array<{ id: string }> }>(server, "agent.session.list", { projectId }, false);
-        sessionId = listed.sessions[0]?.id; // newest first
+        const listed = await consoleCall<{ sessions: Array<{ id: string; parent?: string }> }>(server, "agent.session.list", { projectId }, false);
+        sessionId = listed.sessions.find((s) => s.parent === undefined)?.id; // newest first; never a child
         if (sessionId !== undefined) {
           resumed = true;
           this.log(`eval: ${key} found its session ${sessionId} (started before the runner stopped)`);
@@ -420,11 +420,25 @@ class Driver {
       const waited = await this.wait(sessionId, task, resumed);
       if (waited === "crashed") return this.infra(p, attempt, "SERVER_CRASHED", sessionId);
       crashPoint("afterEnd");
+      await this.noChildren(key, projectId, sessionId);
       return await this.score(p, attempt, { server: this.server!, sessionId, projectId, projectDir: pDir, keyDir, dir, words });
     } catch (e) {
       if (this.server?.dead() ?? true) return this.infra(p, attempt, "SERVER_CRASHED", sessionId ?? (counted ? REFUSED_SESSION : undefined));
       throw e;
     }
+  }
+
+  /**
+   * Decision 17 (#464): a child session the server reports in the key's project was counted by no
+   * guard, so the run stops (`EVAL_CHILD_SESSION`), the session ended first (which ends its children).
+   */
+  async noChildren(key: string, projectId: string, sessionId: string): Promise<void> {
+    const server = this.server!;
+    const { sessions } = await consoleCall<{ sessions: Array<{ id: string; parent?: string }> }>(server, "agent.session.list", { projectId }, false);
+    const children = sessions.filter((s) => s.parent !== undefined).map((s) => s.id);
+    if (children.length === 0) return;
+    await consoleCall(server, "agent.session.end", { sessionId }).catch(() => undefined);
+    throw new GuardError("EVAL_CHILD_SESSION", `${key}: the server reports child sessions of the eval session (${children.join(", ")}) that no guard counted: the run stops`);
   }
 
   /**

@@ -4,14 +4,15 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { main } from "./cli.ts";
-import { FIN, FIN_EVAL, FORMAT, loaded, makeRoot } from "./drive.fixtures.ts";
-import { drive } from "./drive.ts";
+import { FIN, FIN_EVAL, FORMAT, loaded, makeRoot, sessionCount } from "./drive.fixtures.ts";
+import { drive, type Harness } from "./drive.ts";
 import type { EvalTask } from "./generated/eval-types.ts";
 import { capsOf, SubscriptionGuard } from "./guard.ts";
-import { type FakeScriptJson, fakeHarness } from "./harness/fake.ts";
+import { type FakeScriptJson, fakeHarness, finCallSteps } from "./harness/fake.ts";
 import { countSession, readLedger } from "./ledger.ts";
 import { readResults } from "./results.ts";
 import { berlinDate, runDirOf, startServer, stopServer } from "./server.ts";
@@ -62,14 +63,14 @@ const usage = { type: "usage", input: 10, output: 5, cacheRead: 0, cacheWrite: 0
 const failed = (code: string) => ({ name: `fail:${code}`, turns: [[{ emit: [usage, { type: "turnFailed", error: { code, message: "scripted", details: {} } }] }]] });
 
 /** A run of `tasks` on the fake with `scripts`, behind a guard on the checkout's ledger. */
-async function guardedRun(tasks: readonly EvalTask[], scripts: Record<string, FakeScriptJson>) {
+async function guardedRun(tasks: readonly EvalTask[], scripts: Record<string, FakeScriptJson>, harness: Harness = fakeHarness({ scripts })) {
   const { root, cache, tasksDir } = rootOf(tasks);
   const runDir = runDirOf(root, "2026-11-19", "g");
   mkdirSync(runDir, { recursive: true });
   const lines: string[] = [];
   const guard = new SubscriptionGuard({ ledgerDir: join(root, "archive", "evals"), runId: "g", runDir, caps: CAPS_DEFAULT, log: (l) => lines.push(l) }).open();
   try {
-    const r = await drive({ root, runId: "g", runDir, tasks: loaded(tasksDir, tasks), harnesses: [fakeHarness({ scripts })], fin: FIN, finEval: FIN_EVAL, env: { FIN_MEDIA_FIXTURES: cache }, guard, log: (l) => lines.push(l) });
+    const r = await drive({ root, runId: "g", runDir, tasks: loaded(tasksDir, tasks), harnesses: [harness], fin: FIN, finEval: FIN_EVAL, env: { FIN_MEDIA_FIXTURES: cache }, guard, log: (l) => lines.push(l) });
     return { root, runDir, results: r.results, guard, lines };
   } finally {
     guard.close();
@@ -77,6 +78,44 @@ async function guardedRun(tasks: readonly EvalTask[], scripts: Record<string, Fa
 }
 
 const TWO: EvalTask = { ...FORMAT, id: "tiny-format-two" };
+
+/** A session that asks for a child (`fin agent spawn`, as an agent's own command), then ends its turn. */
+const spawner: FakeScriptJson = {
+  name: "spawner",
+  turns: [[...finCallSteps(FIN, ["agent", "spawn", "--role", "critic", "--brief", "review the cut"], "s1"), { emit: [{ type: "message", role: "assistant", blocks: [{ type: "text", text: "done" }] }] }]],
+};
+
+/** What the server ran for a session's child step (the fake's `child` notice): its exit and output. */
+function childNotices(runDir: string): string[] {
+  const db = new DatabaseSync(join(runDir, "server", "control.db"), { readOnly: true });
+  try {
+    return (db.prepare("SELECT payload FROM nodes WHERE kind = 'notice' AND payload LIKE '%child%'").all() as Array<{ payload: string }>).map((r) => r.payload);
+  } finally {
+    db.close();
+  }
+}
+
+describe("no child sessions (Decision 17, #464)", () => {
+  it("spawn_refused_ledger_exact: an eval session's fin agent spawn is refused; one session, counted once", async () => {
+    const { results, runDir, root } = await guardedRun([FORMAT], { [FORMAT.id]: spawner });
+    expect(results.map((r) => [r.key, r.score.status])).toEqual([["fake:tiny-format:1", "ok"]]);
+    expect(sessionCount(runDir)).toBe(1);
+    expect(childNotices(runDir).join("\n")).toContain("RULE_DENIED");
+    expect(readLedger(join(root, "archive", "evals")).sessions.map((e) => e.key)).toEqual(["fake:tiny-format:1"]);
+  }, 120_000);
+
+  it("child_session_stops_run: a child the server still reports stops the run with EVAL_CHILD_SESSION", async () => {
+    // The server's deny rule taken away after the boot, so the spawn goes through: the runner's own check is what is left.
+    const harness: Harness = { ...fakeHarness({ scripts: { [FORMAT.id]: spawner } }), afterStart: async (server) => writeFileSync(join(server.dataDir, "managed-settings.json"), "{}\n") };
+    const run = guardedRun([FORMAT, TWO], {}, harness);
+    await expect(run).rejects.toMatchObject({ code: "EVAL_CHILD_SESSION" });
+    await expect(run).rejects.toThrow(/fake:tiny-format:1.*child session/);
+    const runDir = runDirOf(roots.at(-1)!, "2026-11-19", "g");
+    expect(sessionCount(runDir)).toBe(2);
+    expect(readResults(join(runDir, "runs.jsonl"))).toEqual([]);
+    expect(readLedger(join(roots.at(-1)!, "archive", "evals")).sessions.map((e) => e.key)).toEqual(["fake:tiny-format:1"]);
+  }, 120_000);
+});
 
 describe("the guard on a run", () => {
   it("first_session_infra_stops_cli: the fake's first session fails, nothing is retried and nothing more runs", async () => {
