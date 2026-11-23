@@ -15,6 +15,7 @@ pub mod model;
 pub mod ops;
 pub mod params;
 pub mod patch;
+pub mod plugin_paths;
 pub mod rebase;
 pub mod record;
 pub mod replay;

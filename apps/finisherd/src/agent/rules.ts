@@ -32,8 +32,8 @@
 //   file's remembered rule lifts only while the file is trusted, as all its rules apply.
 // - **`where`** conditions hold only on values the server resolved at stage 5; all present must
 //   hold. Active now: `branch` (a reference resolved per project, against the branches the call
-//   writes, acts on, forks from or reads), `mode` and `preset` (the session's mode and
-//   provider), `bytesOver` (the files a transaction's `asset.add` ops add, by size on disk, a
+//   writes, acts on, forks from or reads, or the one its RPC defaults to when the call omits it:
+//   #501), `mode` and `preset` (the session's mode and provider), `bytesOver` (the files a transaction's `asset.add` ops add, by size on disk, a
 //   relative path in the project folder as the store resolves it; a call adding none is 0
 //   bytes; **a size that cannot be known holds**, failing closed: only `deny` and `ask` rules
 //   are ever evaluated), `minutesOver` (a render's output minutes, from its payload:
@@ -380,8 +380,8 @@ function addedPaths(input: PolicyInput): Effect.Effect<string[] | undefined> {
 /**
  * What `where` needs of this call, resolved only for the conditions a rule that can decide one of
  * its `names` sets (#342: no other rule's `where` is read, so a call none of them decides opens no
- * engine). Branch references resolve only once the call names a branch: with none, no
- * `where.branch` holds whatever they are.
+ * engine). Branch references resolve only once the call names a branch, or omits one its RPC
+ * defaults (`RpcRule.branchDefault`, #501): with none, no `where.branch` holds whatever they are.
  */
 function resolveFor(rules: readonly Rule[], names: readonly string[], input: PolicyInput, projectId: string | undefined, o: CommandRulesOptions): Effect.Effect<Resolved> {
   return Effect.gen(function* () {
@@ -396,6 +396,13 @@ function resolveFor(rules: readonly Rule[], names: readonly string[], input: Pol
         const v = field(input.payload, key);
         if (typeof v !== "string") continue;
         const id = yield* quiet(input.projects.resolveBranch(projectId, v));
+        if (id !== undefined) branches.push(id);
+      }
+      // The branch the handler reads when the call omits it (#501): only for a call that names
+      // its project, as the handler does (`media.url {key, file}` reads no branch).
+      const payloadProject = field(input.payload, "projectId");
+      if (input.rule.branchDefault !== undefined && typeof payloadProject === "string" && typeof field(input.payload, "branch") !== "string") {
+        const id = yield* quiet(input.projects.resolveBranch(payloadProject, input.rule.branchDefault));
         if (id !== undefined) branches.push(id);
       }
       for (const ref of branches.length === 0 ? [] : refNames) {

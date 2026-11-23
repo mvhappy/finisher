@@ -977,7 +977,11 @@ Codex adapter in `wiring.ts` with AM-0's `attribution` deps field. Changes to it
   (ended by `turn/interrupt`; then stdin's end, then the group kill). New
   `interrupt_kills_native_command_group` (the fake's command child in its own process group is gone
   after the group kill in `direct` and `launcher`; under `direct` a child that `setsid`s is found by
-  the orphan sweep: `native_command_orphan_swept`).
+  the orphan sweep: `native_command_orphan_swept`). *As built (#478):* the sweep is the sandbox's
+  marker (`FIN_SANDBOX_SCOPE`, per opened sandbox, in Codex's commands through
+  `shell_environment_policy.set`), swept by pid at the scope's close on Linux only (`sandbox/marked-sweep.ts`; macOS keeps the
+  escape until a structured environment read exists);
+  the fake needs no `setsid` option: the test's command runs `setsid` itself.
 - Dropped: `resume_refused_for_shell_role_without_pin_fact`, `shell_free_role_resumes_without_pin_fact`.
 - Mutants added: a command item killed as unexpected; guardian review dropped; the fileChange
   backstop applied in auto mode; a known-safe command killed in manual mode.
@@ -988,7 +992,12 @@ Codex adapter in `wiring.ts` with AM-0's `attribution` deps field. Changes to it
   covers the whole item, so a declined escalation retry of the same item that runs anyway is not
   seen at completion; (N2) stdin-write allowances are counted per item, not matched by
   `approvalId`; (N3) a guardian review of a stdin write under the command's `targetItemId` can
-  become the item's last review (a denial there fails the start closed).
+  become the item's last review (a denial there fails the start closed). Still unverified
+  signed in (#480; with the 7E plan's item 21 real-CLI checks): S2 (`patchChanged`, the post-write guard: it compares the changes it sees, `item/completed`'s
+  and the retained per-path ones, recorded before the backstop runs, so a completion naming the
+  approved diff replaces an unshown `patchUpdated` diff for that path) and S3 (0.167.0 asks before
+  every non-empty stdin write in manual mode, `write_stdin_approval` forced on): each fails closed,
+  a false kill at worst. S1 (the answer's `patchChangedWhileAsked`) is best effort; S2 is the guard.
 
 **Task 11 (permissions): changed.** `codex/permissions.ts` now has three live request kinds in manual
 mode (§3.2's table). Step 1 changes: `command_approval_declined_and_noticed` → **`command_approval_reaches_runtime`**
@@ -1246,6 +1255,12 @@ human-only scope.) This task refuses both by the caller's OS identity, not its k
    onto the loopback WebSocket from an agent's process; `READY` (7C Task 16) and Claude Code's own
    Bash sandbox (AM-18) stay the real fix off Windows. On Windows neither applies to the CLI
    processes (Q-W), so AM-Q6's peer check is the only guard there and the orphan escape stays open.
+   Also (#252, for the §7.3 paragraph, #240): a pid reused between the client's `connect` and the
+   start read at accept is taken for the new process (on Windows the pipe's pending queue widens
+   the gap); `SO_PEERPIDFD` through fin-node would close it on Linux 6.5+, while macOS stays open
+   (`LOCAL_PEERTOKEN` looks up the socket's stored pid at query time, so a recycled pid yields the
+   new process's token). A Linux Unix peer whose pid is invisible from `finisherd`'s PID namespace
+   (pid 0) is refused with its own cause, `otherNamespace`.
 
 - [ ] **Step 1: Failing tests.** `peer.rs`: `unix_peer_pid_is_the_client` (a child process
   connects; its pid is reported), `parent_and_start_time_read` (Linux, macOS; Windows in the

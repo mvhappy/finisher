@@ -34,9 +34,11 @@ fn layer(asset: &str) -> Layer {
     }
 }
 
-/// Asset `a1`, its original gone, a `1080` proxy listed (whose directory is not there).
+/// Asset `a1`, its original gone, a `1080` proxy listed (whose directory is not there: an
+/// absolute path on every OS, since `/nowhere` is not absolute on Windows and reads `invalid`).
 fn offline_manifest() -> RenderManifest {
     let key = "a".repeat(64);
+    let nowhere = std::env::temp_dir().join("fin-sources-nowhere");
     RenderManifest {
         version: MANIFEST_VERSION,
         assets: vec![ManifestAsset {
@@ -46,7 +48,11 @@ fn offline_manifest() -> RenderManifest {
             original: None,
             proxies: vec![ManifestProxy {
                 tier: ProxyTier::Preview,
-                dir: format!("/nowhere/{}/{key}", &key[..2]),
+                dir: nowhere
+                    .join(&key[..2])
+                    .join(&key)
+                    .to_string_lossy()
+                    .into_owned(),
                 key,
                 codec: ProxyCodec::Av1,
             }],

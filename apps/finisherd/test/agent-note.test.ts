@@ -12,6 +12,7 @@ import { credentialPath } from "../src/agent/credentials.ts";
 import { NOTE_NAME_TRIES } from "../src/agent/notes.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
 import { addAsset, commit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { DIR_LINK, symlinkOrSkip } from "./support/link-or-skip.ts";
 
 let tmp: string;
 let server: AgentServer;
@@ -147,7 +148,7 @@ describe("agent.note", () => {
     const outside = join(tmp, "outside");
     mkdirSync(outside);
     mkdirSync(join(projectDir, "workspace", s.id), { recursive: true });
-    symlinkSync(outside, notesDir(s));
+    symlinkSync(outside, notesDir(s), DIR_LINK);
     const refused = await note(await clientOf(s), "escape");
     expect(code(refused)).toBe("PATH_NOT_ALLOWED");
     expect(readdirSync(outside)).toEqual([]);
@@ -160,7 +161,7 @@ describe("agent.note", () => {
     expect(next.file).toBe(`workspace/${s.id}/notes/0002.md`);
     expect(readFileSync(join(notesDir(s), "0001.md"), "utf8")).toBe("the agent's own file");
     // A link planted at the next number is an existing name: stepped over, never followed.
-    symlinkSync(join(outside, "planted.md"), join(notesDir(s), "0003.md"));
+    symlinkOrSkip(join(outside, "planted.md"), join(notesDir(s), "0003.md"), false);
     const past = ok<Noted>(await note(await clientOf(s), "past the link"));
     expect(past.file).toBe(`workspace/${s.id}/notes/0004.md`);
     expect(readFileSync(join(notesDir(s), "0004.md"), "utf8")).toBe("past the link");

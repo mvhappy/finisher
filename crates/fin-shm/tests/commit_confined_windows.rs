@@ -69,10 +69,24 @@ fn commit(
     replace: bool,
     id: Option<(u64, u64)>,
 ) -> Result<(), CoreError> {
+    commit_mode(from, to, root, copy, replace, id, true)
+}
+
+/// [`commit`] with the public mode named: without it, and without `copy`, the job's own file is
+/// moved by its handle (`move_into`), not a copy's temporary.
+fn commit_mode(
+    from: &Path,
+    to: &Path,
+    root: &Path,
+    copy: bool,
+    replace: bool,
+    id: Option<(u64, u64)>,
+    public_mode: bool,
+) -> Result<(), CoreError> {
     let opts = CommitOptions {
         copy,
         replace,
-        public_mode: true,
+        public_mode,
         cancel: None,
         confine: Some(root),
         confine_id: id,
@@ -213,6 +227,19 @@ fn a_commit_into_missing_folders_makes_them_and_moves_into_them() {
         );
         assert!(!from.exists(), "the job's output is gone (copy {copy})");
     }
+}
+
+/// Without the public mode or `copy`, the job's own file moves by its handle relative to the held
+/// folder (`move_into`, the call that failed with error 87 on Windows 11 build 26300, #489).
+#[test]
+fn a_private_commit_moves_the_jobs_file_by_its_handle() {
+    let t = tree();
+    let from = output(&t);
+    let to = t.root.join("cuts").join("own.mp4");
+    commit_mode(&from, &to, &t.root, false, false, None, false).unwrap();
+    assert_eq!(std::fs::read(&to).unwrap(), b"frames");
+    assert_eq!(names(to.parent().unwrap()), ["own.mp4"], "no temporary");
+    assert!(!from.exists(), "the job's output moved");
 }
 
 #[test]

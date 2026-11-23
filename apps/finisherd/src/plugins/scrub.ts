@@ -7,8 +7,13 @@ import { pathToFileURL } from "node:url";
 import type { FinError } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 
-/** After a start, a space, a quote, a backtick or `(=:,[`: a `file:` URL, an absolute POSIX path of two or more parts, a drive path, a `\\?\` path or a UNC path inside a text. */
-const PATH_LIKE = /(?:^|[\s"'(=:,`[])(?:file:\/\/[^\s"']*|\/[\w.@~+-]+(?:\/[\w.@~+-]*)+|[A-Za-z]:[\\/][^\s"']*|\\\\\?\\[^\s"']*|\\\\[\w.$-]+\\[^\s"']*)/;
+/**
+ * After a start, a space, a quote, a backtick or `(=:,[`: a `file:` URL, an absolute POSIX path of
+ * two or more parts, a drive path, a `\\?\` path or a UNC path inside a text. A Windows path stops
+ * short of a `\` that escapes a quote (`\"` in JSON text, #496), taking `\\` as a pair (a prefix's
+ * separator too: `"C:\\"`), so a path in JSON-escaped text leaves the text JSON.
+ */
+const PATH_LIKE = /(?:^|[\s"'(=:,`[])(?:file:\/\/[^\s"']*|\/[\w.@~+-]+(?:\/[\w.@~+-]*)+|[A-Za-z]:(?:\\\\|\\(?!["'])|\/)(?:[^\s"'\\]|\\\\|\\(?!["']))*|(?:\\\\)+\?(?:\\\\|\\(?!["']))(?:[^\s"'\\]|\\\\|\\(?!["']))*|(?:\\\\)+[\w.$-]+(?:\\\\|\\(?!["']))(?:[^\s"'\\]|\\\\|\\(?!["']))*)/;
 /** Detail keys that hold locations whatever their value looks like. */
 const PATH_KEYS = new Set(["path", "dir", "file", "archive", "registryPath", "folder"]);
 
@@ -27,11 +32,16 @@ export function stripRoots(text: string, roots: readonly string[]): string {
   for (const r of roots) {
     if (r.length < 2) continue;
     const slash = r.replaceAll("\\", "/");
-    for (const f of [r, slash, `\\\\?\\${r}`, `file://${slash.startsWith("/") ? "" : "/"}${slash}`, pathToFileURL(r).href]) forms.add(f);
+    // A UNC root's verbatim spelling is `\\?\UNC\srv\share`, a drive's `\\?\C:\…`.
+    const verbatim = r.startsWith("\\\\") ? `\\\\?\\UNC\\${r.slice(2)}` : `\\\\?\\${r}`;
+    // Each Windows spelling also as JSON spells it once and twice (a hook's context holds JSON in JSON, #496).
+    const esc = (t: string) => t.replaceAll("\\", "\\\\");
+    for (const w of [r, verbatim]) for (const f of [w, esc(w), esc(esc(w))]) forms.add(f);
+    for (const f of [slash, `file://${slash.startsWith("/") ? "" : "/"}${slash}`, pathToFileURL(r).href]) forms.add(f);
   }
   let out = text;
-  // What follows a root up to a space, a quote, a backtick or `]`, and short of an escaped quote (`\"` in JSON text).
-  for (const f of [...forms].sort((a, b) => b.length - a.length)) out = out.replace(new RegExp(`${escapeRe(f)}(?:[^\\s"'\`\\]\\\\]|\\\\(?!["']))*`, process.platform === "win32" ? "gi" : "g"), "<path>");
+  // What follows a root up to a space, a quote, a backtick or `]`, and short of an escaped quote (`\"` in JSON text; `\\` is a pair).
+  for (const f of [...forms].sort((a, b) => b.length - a.length)) out = out.replace(new RegExp(`${escapeRe(f)}(?:[^\\s"'\`\\]\\\\]|\\\\\\\\|\\\\(?!["']))*`, process.platform === "win32" ? "gi" : "g"), "<path>");
   return stripPaths(out);
 }
 
@@ -43,14 +53,26 @@ export function stripPaths(text: string): string {
   });
 }
 
-function cleanValue(v: unknown): unknown {
-  if (typeof v === "string") return hasPath(v) ? undefined : v;
-  if (Array.isArray(v)) return v.map(cleanValue).filter((x) => x !== undefined);
+/**
+ * What a plugin may not see (#439, `fin_core::plugin_paths`), stricter than `PATH_LIKE`: any run
+ * that starts at a root (`/`, `\`, after a label's `:` too: `file:/x`, `asset:/x`), one part or
+ * many, any script, or a drive (`C:x`, `C:\x`).
+ */
+const PLUGIN_PATH = /(^|[\s"'(=:,`[])(?:[/\\][^\s"',;)\]]+|[A-Za-z]:[^\s"',;)\]]+)/;
+
+/** `text` as a plugin's log or a reply to a plugin may hold it: every location is `<path>`. */
+export function stripPluginPaths(text: string): string {
+  return stripPaths(text).replace(new RegExp(PLUGIN_PATH.source, "g"), "$1<path>");
+}
+
+function cleanValue(v: unknown, has: (t: string) => boolean = hasPath): unknown {
+  if (typeof v === "string") return has(v) ? undefined : v;
+  if (Array.isArray(v)) return v.map((x) => cleanValue(x, has)).filter((x) => x !== undefined);
   if (v !== null && typeof v === "object") {
     const out: Record<string, unknown> = {};
     for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
       if (PATH_KEYS.has(k)) continue;
-      const c = cleanValue(x);
+      const c = cleanValue(x, has);
       if (c !== undefined) out[k] = c;
     }
     return out;
@@ -62,10 +84,10 @@ function cleanValue(v: unknown): unknown {
 export const scrubbedMessage = (code: string): string => `${code}: the server could not complete this; where it failed is shown only to the server's owner`;
 
 /** `e` without server locations: its code stays. */
-export function scrubParts(e: { readonly code: string; readonly message: string; readonly details?: unknown; readonly fix?: string | undefined }): { code: string; message: string; details: unknown; fix?: string } {
-  const details = cleanValue(e.details ?? {}) ?? {};
-  const message = hasPath(e.message) ? scrubbedMessage(e.code) : e.message;
-  const fix = e.fix !== undefined && !hasPath(e.fix) ? e.fix : undefined;
+export function scrubParts(e: { readonly code: string; readonly message: string; readonly details?: unknown; readonly fix?: string | undefined }, has: (t: string) => boolean = hasPath): { code: string; message: string; details: unknown; fix?: string } {
+  const details = cleanValue(e.details ?? {}, has) ?? {};
+  const message = has(e.message) ? scrubbedMessage(e.code) : e.message;
+  const fix = e.fix !== undefined && !has(e.fix) ? e.fix : undefined;
   return { code: e.code, message, details, ...(fix === undefined ? {} : { fix }) };
 }
 
