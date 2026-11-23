@@ -86,7 +86,7 @@ export const SAMPLED_KEEP_PEAK_BYTES = ((SVG_CHECK_MEMORY.sampledMiB ?? 1024) * 
 /** A verdict: a passing check's answer, or the error a failed one is. */
 export type SvgVerdict = { readonly ok: true; readonly result: SvgCheckResult } | { readonly ok: false; readonly error: FinErrorData };
 
-/** `changed`: a look's faced check met bytes other than its fingerprint's pass (`ensure` answers `changed`). */
+/** `changed`: a look's faced check met bytes other than its fingerprint's pass, or a font file other than its SHA-256 (`ensure` answers `changed`). */
 type UncheckedReason = "workerUnavailable" | "cancelled" | "timeout" | "failed" | "interrupted" | "changed";
 
 const FIX_INVALID = "export the SVG again from its editor (plain SVG, sizes in px)";
@@ -404,6 +404,9 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
           return yield* settle(joined);
         }
         done = yield* run(engine, fingerprint, blake3, stage, deadline, faces);
+        // A font file that is still other bytes than its SHA-256 (replaced since it was hashed): changed.
+        const file = (done.error?.details as { file?: unknown } | undefined)?.file;
+        if (done.state === "failed" && done.error?.code === "JOB_INPUT_INVALID" && typeof file === "string" && file.startsWith("in/fonts/")) return yield* Effect.fail(unchecked(fingerprint, "changed", done.error));
       }
       const v = verdictOf(done, fingerprint, policyNow(), blake3, named ?? []);
       if (v.backoff === true) backOff(fingerprint, named);
@@ -482,12 +485,12 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
         const copied = staging.then(() => stageProbe(path, stage));
         staging = copied.catch(() => undefined);
         const probed = JSON.parse(await copied) as { kind?: string; fingerprint?: string };
-        // The file changed since the manifest was written: the next look meets the new one.
-        if (probed.kind !== "svg" || probed.fingerprint !== fingerprint) return { kind: "changed" };
+        // The file changed since the manifest was written: the next look meets the new one (a faced check backs off).
+        if (probed.kind !== "svg" || probed.fingerprint !== fingerprint) return expect === undefined ? { kind: "changed" } : changed(expect);
         const exit = await Effect.runPromiseExit(check(fingerprint, stage, faces, expect));
         if (Exit.isSuccess(exit)) return { kind: "verdict", verdict: { ok: true, result: exit.value } };
         const e = Cause.squash(exit.cause) as FinError;
-        // The staged bytes are not the pass's (the file changed after it was hashed).
+        // The staged bytes are not the pass's (the file changed after it was hashed), or a font file is not its SHA-256.
         if (expect !== undefined && e.code === "SVG_UNCHECKED" && (e.details as { reason?: unknown } | undefined)?.reason === "changed") return changed(expect);
         if (e.code === "SVG_UNSAFE" || e.code === "SVG_INVALID") return { kind: "verdict", verdict: { ok: false, error: { code: e.code, message: e.message, details: e.details, ...(e.fix === undefined ? {} : { fix: e.fix }) } } };
         return { kind: "unchecked", error: e.code === "SVG_UNCHECKED" ? e : unchecked(fingerprint, "failed", { code: e.code, message: e.message, details: e.details }) };
