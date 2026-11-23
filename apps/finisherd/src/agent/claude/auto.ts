@@ -22,6 +22,18 @@
 //   prompt waited), and neither Finisher's interrupt in flight nor the model's
 //   `run_in_background` flag says the command did not run. The command's own output is never
 //   read for this: it is the model's.
+// - **Residual: a `Bash` call the CLI rejects at input validation is counted as run** (#390). An
+//   `InputValidationError` (`run_in_background` under the launch's
+//   `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, a missing `command`, a wrong type) is refused before
+//   any prompt and nothing runs, but what is vendored of 2.1.321 shows no structural mark for it:
+//   no `tool_result_meta` entry, and no recorded sample of its `tool_use_result` (the fixtures
+//   hold only an object `{stdout, stderr, interrupted, …}` for a command that ran and a string for
+//   a call the CLI marked, `test/fixtures/claude/2.1.321/`), so nothing tells it from a command
+//   that ran and exited non-zero. Its error text is not read (it is the CLI's, but parsing content
+//   is not a structural mark). So, fail-safe but noisy: in manual mode it stops the instance
+//   (`unapprovedTool`, the message saying Claude Code *reported* a call Finisher did not approve,
+//   not that it ran), and in auto mode it is recorded as the CLI's own allow. TODO(7D Task 18):
+//   record such a call on 2.1.321 and honour a mark if one exists.
 // - **Reaped after an interrupt** (owner decision 2026-11-20, spec 7 §8.6.4; `reaped`): the
 //   CLI marks `user-rejected` a call its interrupt stopped, also one that was running ("it may
 //   have run in part or in full"), so the mark keeps it from being a completion, and what it
