@@ -1,6 +1,8 @@
 // The user's own Codex exec-policy `allow` rules (Gitea #290; owner decision 2026-11-23):
 // `detectAllowRules` over temp folders, and the adapter over `fake-codex` refusing a manual-mode
-// instance while such a rule exists and noticing it once in auto mode.
+// instance while such a rule exists and noticing it once in auto mode. The file reader's own
+// cases (the whitelist, the differential run against the pinned Codex) are in
+// `agent-codex-exec-rules-parse.test.ts`.
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +10,7 @@ import type { ProviderEvent } from "@finisher/contracts";
 import { Cause, Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { invalidateCodexDetection } from "../src/agent/codex/detect.ts";
-import { countAllows, detectAllowRules, EXEC_POLICY_FIX, ruleDirsOf, systemCodexDir } from "../src/agent/codex/exec-rules.ts";
+import { detectAllowRules, EXEC_POLICY_FIX, ruleDirsOf, systemCodexDir } from "../src/agent/codex/exec-rules.ts";
 import { setSandboxStatusSource } from "../src/sandbox/status.ts";
 import { type Ctx, codexHomeOf, openWatched, runEffect as run, typed, until, waitFor } from "./support/codex-session.ts";
 import { FAKE_CODEX } from "./support/fake-codex.ts";
@@ -62,7 +64,7 @@ const layout = () => {
   const workspace = join(ctx.tmp, "P", "workspace", "S");
   mkdirSync(home, { recursive: true });
   mkdirSync(workspace, { recursive: true });
-  return { home, workspace, detect: (system: string | null = null) => detectAllowRules(home, ruleDirsOf(workspace), { system }) };
+  return { home, workspace, detect: (system: string | null = null) => detectAllowRules(home, [workspace], { system }) };
 };
 
 describe("detectAllowRules", () => {
@@ -70,22 +72,13 @@ describe("detectAllowRules", () => {
     const l = layout();
     plant(join(l.home, "rules"), "default.rules", 'prefix_rule(pattern=["ls"])\nprefix_rule(\n  pattern=["cat"],\n  # decision="prompt"\n  justification="read",\n)\n');
     expect(await l.detect()).toEqual({ files: [{ path: join("rules", "default.rules"), in: "codexHome", count: 2 }], total: 2 });
-    // An explicit allow, a non-literal decision and a splat are allows too.
-    expect(countAllows(ALLOW)).toBe(1);
-    expect(countAllows('d = "prompt"\nprefix_rule(pattern=["ls"], decision=d)\n')).toBe(1);
-    expect(countAllows('prefix_rule(**{"pattern": ["ls"], "decision": "prompt"})\n')).toBe(1);
-    // A decision named twice is not read as the safe one.
-    expect(countAllows('prefix_rule(pattern=["ls"], decision="prompt", decision="allow")\n')).toBe(1);
-    // A literal inside another argument is not the call's decision.
-    expect(countAllows(`prefix_rule(pattern=["ls"], justification='decision="prompt"')\n`)).toBe(1);
   });
 
   scanned("prompt_and_forbidden_rules_are_not_allows", async () => {
     const l = layout();
-    plant(join(l.home, "rules"), "a.rules", 'prefix_rule(pattern=["rm"], decision="forbidden")\nprefix_rule(pattern=["git", "push"], decision = \'prompt\')\n# prefix_rule(pattern=["x"])\ns = "prefix_rule(x)"\n');
+    plant(join(l.home, "rules"), "a.rules", 'prefix_rule(pattern=["rm"], decision="forbidden")\nprefix_rule(pattern=["git", "push"], decision = \'prompt\')\n# prefix_rule(pattern=["x"])\n');
     plant(join(l.home, "rules"), "notes.txt", ALLOW);
     expect(await l.detect()).toEqual({ files: [], total: 0 });
-    expect(countAllows('prefix_rule(pattern=["a"], decision="forbidden", justification="""a ) "quoted" (""")\n')).toBe(0);
   });
 
   scanned("unparseable_rules_file_fails_closed", async () => {
@@ -133,7 +126,7 @@ describe("detectAllowRules", () => {
     const workspace = join(ctx.tmp, "P", "workspace", "S");
     mkdirSync(workspace, { recursive: true });
     plant(join(home, "rules"), "default.rules", ALLOW);
-    expect(await detectAllowRules(home, ruleDirsOf(workspace), { system: null })).toEqual({ files: [{ path: join("rules", "default.rules"), in: "codexHome", count: 1 }], total: 1 });
+    expect(await detectAllowRules(home, [workspace], { system: null })).toEqual({ files: [{ path: join("rules", "default.rules"), in: "codexHome", count: 1 }], total: 1 });
   });
 
   scanned("no_rules_opens_normally (detection): no rules folder, an empty one", async () => {
@@ -144,14 +137,30 @@ describe("detectAllowRules", () => {
   });
 });
 
-describe("detectAllowRules: nesting, links, the system layer, an unreadable ancestor (review of 75df2b865)", () => {
-  test("nested_prefix_rule_calls_count: a call inside another's arguments is an allow, and so is its holder", () => {
-    expect(countAllows('prefix_rule(pattern=["ls"], decision="prompt", justification=str(prefix_rule(pattern=["rm"])))\n')).toBe(2);
-    expect(countAllows('prefix_rule(pattern=["ls"] + ([] if prefix_rule(pattern=["rm"]) else []), decision="prompt")\n')).toBe(2);
-    // A decided call holding a decided one is still an allow (fail closed); the inner one is not.
-    expect(countAllows('prefix_rule(pattern=["ls"], decision="prompt", justification=str(prefix_rule(pattern=["rm"], decision="forbidden")))\n')).toBe(1);
-    // A mention in a string is no call.
-    expect(countAllows('prefix_rule(pattern=["ls"], decision="prompt", justification="see prefix_rule(x)")\n')).toBe(0);
+describe("detectAllowRules: links, the system layer, both workspaces, an unreadable ancestor (reviews of 75df2b865, 2dac34d0d)", () => {
+  scanned("given_and_resolved_workspaces_scanned_once: Codex's cwd as given and as resolved, each folder once", async () => {
+    if (WIN) return;
+    const l = layout();
+    // `G/ws` links to the resolved workspace: Codex's cwd as given walks `G`, the resolved one `P`.
+    mkdirSync(join(ctx.tmp, "G"));
+    symlinkSync(l.workspace, join(ctx.tmp, "G", "ws"));
+    // `L` links to `P`: its `.codex` is `P/.codex`, read once.
+    symlinkSync(join(ctx.tmp, "P"), join(ctx.tmp, "L"));
+    plant(join(ctx.tmp, "G", ".codex", "rules"), "g.rules", ALLOW);
+    plant(join(ctx.tmp, "P", ".codex", "rules"), "p.rules", ALLOW);
+    const r = await detectAllowRules(l.home, [join(ctx.tmp, "G", "ws"), join(ctx.tmp, "L", "workspace", "S"), l.workspace, l.workspace], { system: null });
+    expect(r.files).toEqual([
+      { path: join("..", ".codex", "rules", "g.rules"), in: "workspace", count: 1 },
+      { path: join("..", "..", ".codex", "rules", "p.rules"), in: "workspace", count: 1 },
+    ]);
+    expect(r.total).toBe(2);
+  });
+
+  test("system_codex_dir: /etc/codex off Windows, %ProgramData%\\OpenAI\\Codex on it", () => {
+    expect(systemCodexDir("linux", {})).toBe("/etc/codex");
+    expect(systemCodexDir("darwin", {})).toBe("/etc/codex");
+    expect(systemCodexDir("win32", { ProgramData: "C:\\ProgramData" })).toBe("C:\\ProgramData\\OpenAI\\Codex");
+    expect(systemCodexDir("win32", {})).toBeNull();
   });
 
   scanned("linked_or_special_rules_entry_fails_closed: a link (to auth.json) and a folder count one allow each, unread", async () => {

@@ -11,7 +11,8 @@
 // path in it).
 //
 // One exception it does not model (spec §8.6.2, #290): Codex's exec-policy check lists
-// `<codex home>/rules/`, `lstat`s each `*.rules` entry and reads the regular ones' text. No Codex
+// `<codex home>/rules/` and reads its regular `*.rules` files' text; entries are `lstat`ed, and a
+// link entry is not opened. No Codex
 // session runs under the spy; one that does must allow those calls under `rules/` alone.
 //
 // Use it from `vi.hoisted` (it must exist before the mocks):

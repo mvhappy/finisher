@@ -43,7 +43,7 @@ import { aliveProcesses, forgetProcess, recordProcess } from "../provider-pid.ts
 import type { SandboxedChild, SessionSandbox, SessionSandboxDeps } from "../sandbox.ts";
 import { codexGuardian, codexSettings } from "../settings.ts";
 import { CODEX_CAPABILITIES, type CodexDetection, detectCodex } from "./detect.ts";
-import { detectAllowRules, execPolicyAdvisory, execPolicyRefusal, ruleDirsOf } from "./exec-rules.ts";
+import { detectAllowRules, execPolicyAdvisory, execPolicyRefusal } from "./exec-rules.ts";
 import { handshake } from "./handshake.ts";
 import { type CodexLaunch, type CodexMode, type CodexTools, codexLaunch, threadResumeParams } from "./launch.ts";
 import { SIGNIN_FIX, TotalDeltaUsage } from "./map.ts";
@@ -208,7 +208,9 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       if (home === undefined) return yield* Effect.fail(finError("INTERNAL", "Codex has no home on this server", { harness: "codex" }));
       const codexHome = codexHomeSpellings(home);
       // #290: the user's exec-policy allows run commands unasked; manual mode refuses them.
-      const allows = yield* Effect.promise(() => detectAllowRules(home.dir, ruleDirsOf(box.workspace)));
+      // Codex's cwd as given (`thread/start`) and as resolved: both folders' ancestors are scanned.
+      const workspaces = [spec.cwd, box.workspaceGiven, box.workspace].filter((w): w is string => typeof w === "string" && w !== "");
+      const allows = yield* Effect.promise(() => detectAllowRules(home.dir, workspaces));
       if (allows.total > 0 && mode === "manual") return yield* Effect.fail(execPolicyRefusal(allows));
       const advise = allows.total > 0 && !told.execPolicy;
       const toolRules = mode === "auto" && deps.toolRules !== undefined ? yield* Effect.promise(async () => deps.toolRules!(s.id)) : 0;
