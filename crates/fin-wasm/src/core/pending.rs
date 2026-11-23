@@ -17,7 +17,9 @@
 //!   id is refused ([`crate::core::pending_refs`]): it changes as the queue under it does.
 //! - **Idempotence.** A propose of a pending txId with the same `argsHash` (a retry) returns the
 //!   pending one; with another, or a txId resolved this session (the last [`RESOLVED_KEPT`]), it is
-//!   `IDEM_KEY_REUSED` (as the store's commit, Decision 26).
+//!   `IDEM_KEY_REUSED`. This is stricter than the store's commit (Decision 26), which also
+//!   compares author, kind and branch and answers a committed txId with its record: the core
+//!   compares the ops only and never re-queues a txId it saw resolve.
 //! - **States.** `queued`; `sent` (its send form is frozen: `mark_sent` returns it, and every
 //!   retry sends those bytes);
 //!   `sentUnpredicted` (a sent tx whose prediction failed: not drawn, not dropped, and the ones

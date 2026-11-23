@@ -7,7 +7,11 @@
 //!   effect segment of its parameter paths ([`Op::try_for_each_ref`]). Speculative ids are
 //!   recomputed whenever the queue under them changes (a withdraw, a drop, a foreign record), so a
 //!   bare one would silently come to name another entity; the stable name is the pair above.
-//!   Naming a pending entity inside a path segment is not supported yet.
+//!   Only ids speculative *now* are refused: an id a tx held before a recompute can equal a bare
+//!   committed id that a foreign record brought back (an undo of a delete), and is then taken as
+//!   that entity. Naming a pending entity inside a path segment is not supported yet.
+//! - Any other object with exactly the keys `pending` and `placeholder` is refused
+//!   (`INVALID_FORMAT`): the form is reserved.
 
 use std::collections::BTreeMap;
 
