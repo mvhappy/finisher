@@ -44,7 +44,8 @@ export type ActorKind = "user" | "agent" | "plugin" | "system" | "unknown";
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AdapterPick".
  */
-export type AdapterPick = "onlyOne" | "preferredType" | "tieBreak" | "software" | "forced" | "pinned";
+export type AdapterPick =
+  "onlyOne" | "preferredType" | "tieBreak" | "software" | "forced" | "pinned" | "softwareFallback";
 /**
  * Where the adapter's identity came from (6D): `none` when the worker chose by [`AdapterPick`]
  * alone, `env` when `FIN_GPU_ADAPTER` named it (set by `finisherd` from the first capability
