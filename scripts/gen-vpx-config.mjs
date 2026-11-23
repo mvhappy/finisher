@@ -17,13 +17,14 @@
 // pinned release; `build.rs` refuses any other release until this script is re-run and the
 // result reviewed.
 //
-// aarch64: `configure` checks the toolchain it targets. Without an aarch64 cross compiler on
-// PATH (`aarch64-linux-gnu-gcc`), it is run with the host's `gcc` as a stand-in, behind a
-// wrapper (in `archive/`) that drops the Arm `-march`/`-mfpu` flags the host compiler rejects
-// and gives configure's header check an empty `<arm_neon.h>`;
-// the optional Arm extensions (Neon dot product, i8mm, SVE, SVE2) are disabled explicitly, so the
-// result does not depend on what the stand-in accepts: Neon only, which every aarch64 Linux
-// target has (configure enables Neon when the compiler takes `-march=armv8-a`).
+// `configure` checks the toolchain it targets, so each target is configured with that target's
+// own GCC: the host's on a Linux host of its architecture, else the cross compiler named by
+// `CROSS` (`aarch64-linux-gnu-gcc` for aarch64, `x86_64-linux-gnu-gcc` for x86_64, with its
+// sysroot); without one the run fails. (Up to #376 aarch64 was configured with the host's gcc
+// as a stand-in.) A run checks that the result has its target's SIMD (`simd` below), as
+// configure turns an extension off without failing when the compiler rejects its flag.
+// aarch64's optional Arm extensions (Neon dot product, i8mm, SVE, SVE2) are disabled: Neon only,
+// which every aarch64 Linux target has.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -61,7 +62,13 @@ export const OPTIONS = [
 
 /** Rust target triple → libvpx `--target`, with the target's own options. */
 export const TARGETS = {
-  "x86_64-unknown-linux-gnu": { vpx: "x86_64-linux-gcc", extra: ["--enable-runtime-cpu-detect"] },
+  "x86_64-unknown-linux-gnu": {
+    vpx: "x86_64-linux-gcc",
+    extra: ["--enable-runtime-cpu-detect"],
+    arch: "x64",
+    cross: "x86_64-linux-gnu-",
+    simd: ["HAVE_SSE2", "HAVE_SSSE3", "HAVE_SSE4_1", "HAVE_AVX2"],
+  },
   "aarch64-unknown-linux-gnu": {
     vpx: "arm64-linux-gcc",
     extra: [
@@ -71,7 +78,9 @@ export const TARGETS = {
       "--disable-sve",
       "--disable-sve2",
     ],
-    standIn: true,
+    arch: "arm64",
+    cross: "aarch64-linux-gnu-",
+    simd: ["HAVE_NEON"],
   },
 };
 
@@ -169,6 +178,21 @@ export function updateSums(previous, dir, written) {
   return formatSums(entries);
 }
 
+/** `configure`'s `CROSS` for `triple` on a Linux host of Node's `hostArch`: none on the target's
+ * own architecture, else the target's cross prefix, whose `gcc` `onPath` must find. */
+export function crossEnv(triple, hostArch, onPath) {
+  const t = TARGETS[triple];
+  if (hostArch === t.arch) return { CROSS: "" };
+  const gcc = `${t.cross}gcc`;
+  if (!onPath(gcc)) {
+    throw new Error(
+      `${triple}: configuring it on a ${hostArch} host needs the cross compiler ${gcc} on PATH ` +
+        `(Debian/Ubuntu: apt install gcc-${t.cross.slice(0, -1).replace(/_/g, "-")} g++-${t.cross.slice(0, -1).replace(/_/g, "-")})`,
+    );
+  }
+  return { CROSS: t.cross };
+}
+
 function onPath(tool) {
   return spawnSync("sh", ["-c", `command -v ${tool}`], { stdio: "ignore" }).status === 0;
 }
@@ -188,18 +212,17 @@ function generate(triple) {
   rmSync(build, { recursive: true, force: true });
   mkdirSync(build, { recursive: true });
   const src = relative(build, join(ROOT, SUBMODULE));
-  const env = { ...process.env, LC_ALL: "C" };
-  if (t.standIn && !onPath("aarch64-linux-gnu-gcc")) {
-    const bin = join(build, "stand-in");
-    mkdirSync(bin, { recursive: true });
-    // configure's only Neon check besides `-march` is that <arm_neon.h> exists: an empty one.
-    writeFileSync(join(bin, "arm_neon.h"), "/* stand-in for configure's header check */\n");
-    const wrapper = `#!/bin/sh\nfor a; do shift; case "$a" in -march=armv*|-mfpu=*|-mfloat-abi=*) ;; *) set -- "$@" "$a";; esac; done\nexec /usr/bin/gcc -isystem "${bin}" "$@"\n`;
-    writeFileSync(join(bin, "gcc"), wrapper, { mode: 0o755 });
-    Object.assign(env, { CROSS: "", PATH: `${bin}:${env.PATH}` });
-    console.log(`${triple}: no aarch64 cross compiler; configuring with the host gcc as a stand-in`);
-  }
+  if (process.platform !== "linux") throw new Error("libvpx's Linux configurations are generated on a Linux host");
+  const env = { ...process.env, LC_ALL: "C", ...crossEnv(triple, process.arch, onPath) };
+  // configure takes CC and the rest from the environment over `CROSS`.
+  for (const v of ["CC", "CXX", "AR", "LD", "AS", "STRIP", "NM"]) delete env[v];
   run(join(src, "configure"), [`--target=${t.vpx}`, ...OPTIONS, ...t.extra], { cwd: build, env });
+  const config = readFileSync(join(build, "vpx_config.h"), "utf8");
+  for (const d of t.simd) {
+    if (!new RegExp(`^#define ${d} 1$`, "m").test(config)) {
+      throw new Error(`${triple}: configure turned ${d} off (see ${join(build, "config.log")})`);
+    }
+  }
   const asm = triple.startsWith("x86_64") ? ["vpx_config.asm"] : [];
   run("make", [...HEADERS.slice(1), ...asm, "libvpx_srcs.txt"], { cwd: build, env });
   const out = join(ROOT, OUT, triple);

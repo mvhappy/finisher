@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { OPTIONS, OUT, SUMS, TARGETS, VERSION, changelogVersion, compiledSources, expectedFiles, generatedFiles, parseSums, sums, updateSums, versionHeader } from "./gen-vpx-config.mjs";
+import { OPTIONS, OUT, SUMS, TARGETS, VERSION, changelogVersion, compiledSources, crossEnv, expectedFiles, generatedFiles, parseSums, sums, updateSums, versionHeader } from "./gen-vpx-config.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -40,6 +40,30 @@ test("the committed configuration matches the script: every target's files, its 
     assert.deepEqual(sources, compiledSources(sources.join("\n")), triple);
     // No absolute path or host name leaks from the generation.
     for (const f of ["vpx_config.h", "vpx_config.c", "sources.txt"]) assert.doesNotMatch(readFileSync(join(dir, f), "utf8"), /\/home\/|\/tmp\/|\/Users\//, `${triple}/${f}`);
+  }
+});
+
+test("configure runs with the target's own compiler: a cross prefix off its architecture, none on it, and no stand-in", () => {
+  const all = () => true;
+  const none = () => false;
+  assert.deepEqual(crossEnv("aarch64-unknown-linux-gnu", "x64", all), { CROSS: "aarch64-linux-gnu-" });
+  assert.deepEqual(crossEnv("aarch64-unknown-linux-gnu", "arm64", none), { CROSS: "" });
+  assert.deepEqual(crossEnv("x86_64-unknown-linux-gnu", "x64", none), { CROSS: "" });
+  assert.deepEqual(crossEnv("x86_64-unknown-linux-gnu", "arm64", all), { CROSS: "x86_64-linux-gnu-" });
+  // No cross compiler: refused, never configured with the host's compiler (which drops Neon).
+  assert.throws(() => crossEnv("aarch64-unknown-linux-gnu", "x64", none), /aarch64-linux-gnu-gcc/);
+  const seen = [];
+  crossEnv("aarch64-unknown-linux-gnu", "x64", (tool) => (seen.push(tool), true));
+  assert.deepEqual(seen, ["aarch64-linux-gnu-gcc"]);
+});
+
+test("each committed configuration has its target's SIMD: Neon on aarch64, SSE2 to AVX2 on x86_64", () => {
+  for (const [triple, t] of Object.entries(TARGETS)) {
+    const h = readFileSync(join(ROOT, OUT, triple, "vpx_config.h"), "utf8");
+    assert.ok(t.simd.length > 0, triple);
+    for (const d of t.simd) assert.match(h, new RegExp(`^#define ${d} 1$`, "m"), `${triple}: ${d}`);
+    const sources = readFileSync(join(ROOT, OUT, triple, "sources.txt"), "utf8");
+    assert.match(sources, triple.startsWith("aarch64") ? /_neon\.c$/m : /_sse2\.c$/m, triple);
   }
 });
 
