@@ -7,7 +7,7 @@ use fin_core::{CoreError, Details};
 use fin_errors::{Class, Entry, entries};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn data(name: &str) -> String {
     std::fs::read_to_string(format!("{}/tests/data/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
@@ -191,3 +191,128 @@ fn export_is_sorted_and_complete() {
         "deterministic"
     );
 }
+
+/// The objects of `schema` (and of every `$defs` entry it reaches) that do not set
+/// `additionalProperties: false`, by JSON pointer from the row.
+fn lax_objects(
+    schema: &Value,
+    defs: &Value,
+    at: &str,
+    seen: &mut Vec<String>,
+    out: &mut Vec<String>,
+) {
+    match schema {
+        Value::Object(m) => {
+            let typed_object = match m.get("type") {
+                Some(Value::String(t)) => t == "object",
+                Some(Value::Array(ts)) => ts.iter().any(|t| t == "object"),
+                _ => false,
+            };
+            if (typed_object || m.contains_key("properties"))
+                && m.get("additionalProperties") != Some(&json!(false))
+            {
+                out.push(at.to_string());
+            }
+            if let Some(name) = m
+                .get("$ref")
+                .and_then(Value::as_str)
+                .and_then(|r| r.strip_prefix("#/$defs/"))
+                && !seen.iter().any(|s| s == name)
+            {
+                seen.push(name.to_string());
+                let def = defs
+                    .get(name)
+                    .unwrap_or_else(|| panic!("{at}: no $defs/{name}"));
+                lax_objects(def, defs, &format!("$defs/{name}"), seen, out);
+            }
+            for (k, v) in m {
+                lax_objects(v, defs, &format!("{at}/{k}"), seen, out);
+            }
+        }
+        Value::Array(vs) => {
+            for (i, v) in vs.iter().enumerate() {
+                lax_objects(v, defs, &format!("{at}/{i}"), seen, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Each typed code of `doc` with the objects its details describe that take undeclared fields.
+fn lax_rows(doc: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    for row in doc["codes"].as_array().unwrap() {
+        let mut lax = Vec::new();
+        lax_objects(
+            &row["details"],
+            &doc["$defs"],
+            "details",
+            &mut Vec::new(),
+            &mut lax,
+        );
+        if !lax.is_empty() {
+            out.push(format!(
+                "{}: {}",
+                row["code"].as_str().unwrap(),
+                lax.join(", ")
+            ));
+        }
+    }
+    out
+}
+
+/// A writer is strict (D51): every typed row's details schema sets `additionalProperties: false`
+/// on every object it describes, its own and every type it reaches, so a reader sees only the
+/// fields the type declares. `Open` rows (any object) are exempt until typed.
+#[test]
+fn typed_details_are_strict() {
+    let typed: Vec<Entry> = entries().filter(|e| !e.open).copied().collect();
+    let lax = lax_rows(&fin_errors::catalogue_of(&typed));
+    assert!(
+        lax.is_empty(),
+        "typed details that take undeclared fields (declare them with `deny_unknown_fields`): {lax:#?}"
+    );
+
+    // It bites: the sample row is strict, the same type without `deny_unknown_fields` is not,
+    // nor is a strict type with a lax one inside.
+    assert_eq!(
+        lax_rows(&fin_errors::catalogue_of(&[SAMPLE])),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        lax_rows(&fin_errors::catalogue_of(&[LAX, NESTED])),
+        vec![
+            "SAMPLE_LAX: $defs/LaxDetails".to_string(),
+            "SAMPLE_NESTED: $defs/LaxInner".to_string(),
+        ]
+    );
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct LaxDetails {
+    reason: String,
+}
+
+impl Details for LaxDetails {
+    const CODE: &'static str = "SAMPLE_LAX";
+}
+
+const LAX: Entry = Entry::typed::<LaxDetails>("core", Class::Validation);
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+struct LaxInner {
+    at: u32,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct NestedDetails {
+    inner: LaxInner,
+}
+
+impl Details for NestedDetails {
+    const CODE: &'static str = "SAMPLE_NESTED";
+}
+
+const NESTED: Entry = Entry::typed::<NestedDetails>("core", Class::Validation);
