@@ -161,10 +161,13 @@ async function sizedFile(path: string, bytes: number): Promise<void> {
 /**
  * Before each attempt: every directory exists (0700) and a `write`/`readWrite` one is empty;
  * every file with `bytes` exists at that size, recreated when it is writable or new. Files
- * without `bytes` are `prepare`'s. A failure is `IO_ERROR`.
+ * without `bytes` are `prepare`'s. A failure is `IO_ERROR`. Directories come first, outer ones
+ * before inner ones, whatever the kind's order: emptying one never removes a file or directory
+ * made for this attempt (a helper's missing file would be left out of its grants; #424 review).
  */
 export async function createFiles(dir: string, files: ReadonlyArray<MappedFile>): Promise<void> {
-  for (const f of files) {
+  const depth = (f: MappedFile): number => (isDirName(f.name) ? f.name.split("/").length : Number.MAX_SAFE_INTEGER);
+  for (const f of [...files].sort((a, b) => depth(a) - depth(b))) {
     const path = mappedPath(dir, f.name);
     try {
       if (isDirName(f.name)) {

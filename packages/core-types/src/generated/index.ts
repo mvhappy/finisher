@@ -3207,6 +3207,26 @@ export type WorkerScope =
        * `<serverData>/jobs/<name>`.
        */
       workerDir: string;
+    }
+  | {
+      /**
+       * `<jobDir>/helpers/<id>`; the input's `tmp` is its `tmp/`.
+       */
+      helperDir: string;
+      /**
+       * The job directory: `<serverData>/jobs/<jobId>` (cold) or
+       * `<serverData>/jobs/warm-…/jobs/<jobId>` (a warm worker's visiting job).
+       */
+      jobDir: string;
+      kind: "helper";
+      /**
+       * Its read files (under `<jobDir>/in/`), one rule per file.
+       */
+      read?: string[];
+      /**
+       * Its write and read-write files (under `<jobDir>/out/`), one rule per file.
+       */
+      write?: string[];
     };
 
 export interface FinCore {

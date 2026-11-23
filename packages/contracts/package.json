@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./registry": "./src/registry.ts",
     "./budgets": "./src/budgets.ts",
+    "./limits": "./src/limits.ts",
     "./images": "./src/images.ts"
   },
   "dependencies": {
