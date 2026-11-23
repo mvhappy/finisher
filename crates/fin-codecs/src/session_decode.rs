@@ -4,8 +4,10 @@
 //! (`d3d11va`; `vaapi` with #18), which is not `Send` (Decision 3a): its decoder is built from a
 //! `Send` factory on the session's own thread and never leaves it. Each call (`send`,
 //! `receive`, `finish`, `flush`, and opening) runs there under the deadline
-//! `max(2 s, 120 frame durations)` ([`DeadlineRule::DECODE`]); a call past it, or a removed
-//! device (`GPU_UNAVAILABLE {reason: deviceRemoved}`), is a **hang**:
+//! `max(2 s, 120 frame durations)` ([`DeadlineRule::DECODE`]); a call past it, a removed
+//! device (`GPU_UNAVAILABLE {reason: deviceRemoved}`) or a GPU that never finished the
+//! backend's own shorter wait (`GPU_UNAVAILABLE {reason: stalled}`, [`is_gpu_hang`]) is a
+//! **hang**:
 //!
 //! - the thread is abandoned (detached, never joined; it drops its decoder whenever its call
 //!   returns), the next candidate opens on a fresh thread, the packets since the last sync
@@ -184,8 +186,30 @@ pub fn device_removed(backend: &str) -> CoreError {
 
 /// `e` is [`device_removed`]'s.
 pub fn is_device_removed(e: &CoreError) -> bool {
-    e.code == "GPU_UNAVAILABLE"
-        && e.details.get("reason").and_then(|r| r.as_str()) == Some("deviceRemoved")
+    gpu_reason(e) == Some("deviceRemoved")
+}
+
+/// `GPU_UNAVAILABLE {reason: stalled, stalledMs}`: a hardware decoder's GPU did not finish its
+/// work (a picture's start, a download) within the backend's own deadline, which is shorter
+/// than the session's ([`crate::d3d11va::download_deadline`]); a session treats it as a hang,
+/// as it does a removed device, while its thread is still its own.
+pub fn stalled(backend: &str, waited: Duration) -> CoreError {
+    CoreError::new("GPU_UNAVAILABLE", "the GPU did not finish decoding in time").with_details(
+        json!({ "reason": "stalled", "backend": backend, "stalledMs": waited.as_millis() as u64 }),
+    )
+}
+
+/// `e` says the decoder's GPU is gone or wedged ([`device_removed`], [`stalled`]): what a
+/// session handles as a hang.
+pub fn is_gpu_hang(e: &CoreError) -> bool {
+    matches!(gpu_reason(e), Some("deviceRemoved" | "stalled"))
+}
+
+fn gpu_reason(e: &CoreError) -> Option<&str> {
+    match e.code == "GPU_UNAVAILABLE" {
+        true => e.details.get("reason").and_then(|r| r.as_str()),
+        false => None,
+    }
 }
 
 /// What a session's thread opens its decoders with (an owned [`DecoderConfig`]).
@@ -290,13 +314,13 @@ impl DecoderSession {
         e
     }
 
-    /// One call into the current decoder. A hang or a removed device moves to the next
+    /// One call into the current decoder. A hang, a removed device or a stall moves to the next
     /// candidate and resumes ([`Self::hang`]), answering `Ok(None)`: the caller's call is done
     /// (or, after a `Restart`, to be made again).
     fn call(&mut self, cmd: Cmd, phase: Phase) -> Result<Option<Reply>, CoreError> {
         self.alive()?;
         match self.runner.call(cmd, self.deadline, self.cancel.as_deref()) {
-            Ok(Reply::Failed(e)) if is_device_removed(&e) => self.hang(phase).map(|()| None),
+            Ok(Reply::Failed(e)) if is_gpu_hang(&e) => self.hang(phase).map(|()| None),
             Ok(Reply::Failed(e)) => Err(e),
             Ok(r) => Ok(Some(r)),
             Err(Lost::Hung) => self.hang(phase).map(|()| None),

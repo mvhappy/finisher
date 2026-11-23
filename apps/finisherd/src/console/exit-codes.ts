@@ -18,6 +18,7 @@ export const PENDING_CODES: ReadonlyArray<string> = ["APPROVAL_PENDING"];
 
 export const USAGE_CODES: ReadonlyArray<string> = [
   "USAGE", "TX_TOO_LARGE", "CONSENT_UI_ONLY", "FRAME_TOO_LARGE", "MANIFEST_TOO_LARGE", "REGISTRY_AMBIGUOUS", "AGENT_ARGS",
+  "COMMAND_RETIRED",
 ];
 
 export const CONFLICT_CODES: ReadonlyArray<string> = [

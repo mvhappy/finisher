@@ -135,6 +135,8 @@ pub(crate) struct CompactState {
     pub(super) last_error: Option<String>,
     /// The newest claim set and since when it has been seen (`super::claim_sets`).
     pub(super) claim_set: Option<(String, Instant)>,
+    /// Claim sets that do not decode, by name, and since when (`super::claim_sets`, #522).
+    pub(super) corrupt_sets: BTreeMap<String, Instant>,
     /// Test hook: a grace period replacing [`grace`].
     pub(crate) grace: Option<Duration>,
     #[cfg(any(test, feature = "test-hooks"))]

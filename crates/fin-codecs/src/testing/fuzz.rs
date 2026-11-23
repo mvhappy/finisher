@@ -1,7 +1,8 @@
 //! The bodies of the stateless decoders' fuzz targets (6B-2 Task 8; feature `testing`), and
-//! their seeds. `crates/fin-codecs/fuzz/` wraps [`run_vp9`] and [`run_av1`] in `cargo fuzz`
-//! targets; `tests/stateless_fuzz.rs` replays the seeds, the committed regressions and a
-//! deterministic mutation pass through the same bodies on every test run.
+//! their seeds. `crates/fin-codecs/fuzz/` wraps [`run_vp9`], [`run_av1`] and [`run_dxva`] (the
+//! DXVA buffer filling of Task 12 behind either machine) in `cargo fuzz` targets;
+//! `tests/stateless_fuzz.rs` replays the seeds, the committed regressions and a deterministic
+//! mutation pass through the same bodies on every test run.
 //!
 //! Each body runs what the worker runs on a hostile packet: the framing checks and limits
 //! (`guard.rs`), the trimmed parser behind its `catch_unwind`, and the codec's state machine,
@@ -11,7 +12,8 @@
 //!
 //! An input is one options byte, then units, each a little-endian `u32` length and that many
 //! bytes (a length past the end takes what is left). Options: bit 0 turns VP9 reference
-//! scaling on; bit 1 flushes the decoder before unit `options >> 4`.
+//! scaling on; bit 1 flushes the decoder before unit `options >> 4`; bit 2 makes [`run_dxva`]
+//! decode AV1 (else VP9).
 
 use std::path::Path;
 use std::time::Duration;
@@ -22,8 +24,9 @@ use crate::LocalDecoder;
 use crate::stateless::av1::Av1Machine;
 use crate::stateless::vp9::{Vp9Machine, Vp9Options};
 use crate::stateless::{
-    Call, CodecMachine, Limits, MAX_SURFACES, RecordingBackend, StatelessDecoder,
+    Call, CodecMachine, Limits, MAX_SURFACES, RecordingBackend, StatelessBackend, StatelessDecoder,
 };
+use crate::testing::dxva::{DxvaRecorder, check_assembled};
 
 /// The most units one input feeds.
 pub const MAX_UNITS: usize = 64;
@@ -66,31 +69,55 @@ pub fn join<U: AsRef<[u8]>>(opts: u8, units: &[U]) -> Vec<u8> {
 /// The VP9 target: the VP9 machine over `data`'s units. Returns the frames output.
 pub fn run_vp9(data: &[u8]) -> usize {
     let ref_scaling = data.first().is_some_and(|o| o & 1 != 0);
-    run(move || Vp9Machine::new(Vp9Options { ref_scaling }), data)
+    let make = move || Vp9Machine::new(Vp9Options { ref_scaling });
+    run(make, RecordingBackend::default(), data, recorded)
 }
 
 /// The AV1 target: the AV1 machine over `data`'s units. Returns the frames output.
 pub fn run_av1(data: &[u8]) -> usize {
-    run(Av1Machine::new, data)
+    run(Av1Machine::new, RecordingBackend::default(), data, recorded)
+}
+
+/// The DXVA filling target (6B-2 Task 12): the VP9 machine (AV1 with options bit 2) over a
+/// [`DxvaRecorder`], every assembled picture checked ([`check_assembled`]). Returns the
+/// frames output.
+pub fn run_dxva(data: &[u8]) -> usize {
+    let opts = data.first().copied().unwrap_or(0);
+    if opts & 4 != 0 {
+        return run(Av1Machine::new, DxvaRecorder::default(), data, dxva_calls);
+    }
+    let ref_scaling = opts & 1 != 0;
+    let make = move || Vp9Machine::new(Vp9Options { ref_scaling });
+    run(make, DxvaRecorder::default(), data, dxva_calls)
+}
+
+/// A [`DxvaRecorder`]'s calls, after every picture it assembled is checked.
+fn dxva_calls(b: &DxvaRecorder) -> &[Call] {
+    b.pictures.iter().for_each(check_assembled);
+    &b.rec.calls
+}
+
+fn recorded(b: &RecordingBackend) -> &[Call] {
+    &b.calls
 }
 
 /// Pictures of at most this many pixels (1920 × 1088): the recording backend's downloads are
 /// real buffers, and a larger picture says nothing the limit check does not.
 const MAX_PIXELS: u32 = 1920 * 1088;
 
-fn run<M: CodecMachine + 'static>(make: impl FnMut() -> M + 'static, data: &[u8]) -> usize {
+fn run<M: CodecMachine + 'static, B: StatelessBackend>(
+    make: impl FnMut() -> M + 'static,
+    backend: B,
+    data: &[u8],
+    calls: fn(&B) -> &[Call],
+) -> usize {
     let (opts, units) = split(data);
     let limits = Limits {
         max_unit_bytes: 1 << 20,
         max_obus: 256,
         max_pixels: MAX_PIXELS,
     };
-    let mut d = StatelessDecoder::new(
-        make,
-        RecordingBackend::default(),
-        limits,
-        Duration::from_secs(1),
-    );
+    let mut d = StatelessDecoder::new(make, backend, limits, Duration::from_secs(1));
     let flush_at = (opts & 2 != 0).then_some(usize::from(opts >> 4));
     let mut frames = 0;
     for (k, unit) in units.iter().enumerate() {
@@ -109,12 +136,12 @@ fn run<M: CodecMachine + 'static>(make: impl FnMut() -> M + 'static, data: &[u8]
     }
     d.finish().unwrap();
     frames += drain(&mut d);
-    balanced(&d.backend_ref().calls);
+    balanced(calls(d.backend_ref()));
     frames
 }
 
 /// The frames `d` has ready.
-fn drain<M: CodecMachine>(d: &mut StatelessDecoder<M, RecordingBackend>) -> usize {
+fn drain<M: CodecMachine, B: StatelessBackend>(d: &mut StatelessDecoder<M, B>) -> usize {
     let mut n = 0;
     loop {
         match d.receive() {
@@ -217,6 +244,7 @@ pub fn av1_seeds() -> Result<Vec<(String, Vec<u8>)>, CoreError> {
             SvtKnobs {
                 ten_bit: true,
                 film_grain: 0,
+                quant_matrix: false,
             },
         ),
         (
@@ -224,6 +252,7 @@ pub fn av1_seeds() -> Result<Vec<(String, Vec<u8>)>, CoreError> {
             SvtKnobs {
                 ten_bit: false,
                 film_grain: 8,
+                quant_matrix: false,
             },
         ),
     ] {
@@ -232,6 +261,21 @@ pub fn av1_seeds() -> Result<Vec<(String, Vec<u8>)>, CoreError> {
             .map(|p| p.data)
             .collect();
         out.push((name.to_string(), join(0, &units)));
+    }
+    Ok(out)
+}
+
+/// The seeds of the DXVA filling target: the VP9 target's (options bit 2 clear) and the AV1
+/// target's with bit 2 set.
+pub fn dxva_seeds(vectors: &Path) -> Result<Vec<(String, Vec<u8>)>, CoreError> {
+    let mut out: Vec<_> = (vp9_seeds(vectors)?.into_iter())
+        .map(|(n, d)| (format!("vp9-{n}"), d))
+        .collect();
+    for (n, mut d) in av1_seeds()? {
+        if let Some(o) = d.first_mut() {
+            *o |= 4;
+        }
+        out.push((format!("av1-{n}"), d));
     }
     Ok(out)
 }

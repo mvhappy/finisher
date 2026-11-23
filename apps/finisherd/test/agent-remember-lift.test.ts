@@ -8,9 +8,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ListedRule, Session } from "@finisher/contracts";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { commandNaming } from "../src/agent/command-of.ts";
 import { ruleLine } from "../src/agent/console-rules.ts";
 import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { NOTHING_RESOLVED, RuleSet } from "../src/agent/rules.ts";
+import { listed } from "../src/agent/rules-rpc.ts";
+import { ALIAS_REGISTRY, aliasTx } from "./support/alias-registry.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
 import { addAsset, commit, confirmed, type Exit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
@@ -340,5 +343,42 @@ describe("a remembered allow lifts a matching ask", () => {
     expect(exportIn(A.session)).toBe("allow");
     const other = await session(A.local, A.owner, A.projectId, false);
     expect(exportIn(other.session)).toBe("ask");
+  });
+});
+
+// Arch D54 (#325): a remembered allow names a command by the spelling it was given in; the rows
+// are never rewritten. Over a synthetic registry: `item.insert` was `clip.put` (live) and
+// `clip.place` (retired); `item.place` shares its RPC.
+describe("remembered allows through command aliases", () => {
+  const naming = commandNaming(ALIAS_REGISTRY);
+
+  test("a remembered allow of a live alias lifts its command's ask, of a retired one nothing (the server's layers)", async () => {
+    const A = await setUp({ ask: false });
+    ok(await confirmed(A.owner, "agent.rules.add", { effect: "ask", command: "item.insert", projectId: A.projectId }));
+    const store = server.agents.ruleStore;
+    const decide = () => {
+      const layered = server.agents.rules.layers({ session: A.session, projectIds: [A.projectId] });
+      return new RuleSet(layered.rules, layered.lifts, naming).decide(naming.candidatesOf("tx.commit", aliasTx({ op: "item.insert" })), A.session, NOTHING_RESOLVED);
+    };
+    expect(decide()).toMatchObject({ effect: "ask", command: "item.insert" });
+    store.add({ id: "01REMEMBEREDR0000000000000", effect: "allow", command: "clip.place", projectId: A.projectId, source: "approval:01APPROVALR", createdAt: 1 }, "01APPROVALR");
+    expect(decide()).toMatchObject({ effect: "ask", command: "item.insert", retiredRemembered: "clip.place" });
+    store.add({ id: "01REMEMBEREDL0000000000000", effect: "allow", command: "clip.put", projectId: A.projectId, source: "approval:01APPROVALL", createdAt: 1 }, "01APPROVALL");
+    expect(decide().effect).toBe("allow");
+    // The row keeps the spelling it was given.
+    expect(store.get("01REMEMBEREDL0000000000000")?.command).toBe("clip.put");
+  });
+
+  test("a listed rule says when its command is an old name, and the console shows it", () => {
+    const at = (command: string) => listed({ id: command, effect: "deny", command, layer: "user", source: "settings.json", createdAt: 0 }, true, false, naming);
+    expect(at("clip.put")).toMatchObject({ renamed: { to: "item.insert", state: "live" }, oldNamesOnly: true });
+    expect(at("clip.place")).toMatchObject({ renamed: { to: "item.insert", state: "retired" } });
+    expect(at("clip.*")).toMatchObject({ oldNamesOnly: true });
+    expect(at("clip.*")).not.toHaveProperty("renamed");
+    expect(at("item.*")).not.toHaveProperty("oldNamesOnly");
+    expect(ruleLine(at("clip.place"))).toContain("[renamed: now item.insert, old name retired]");
+    expect(ruleLine(at("clip.put"))).toContain("[renamed: now item.insert]");
+    expect(ruleLine(at("clip.*"))).toContain("[matches old names only]");
+    expect(ruleLine(at("item.*"))).not.toContain("renamed");
   });
 });

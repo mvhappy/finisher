@@ -125,7 +125,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
         return yield* Effect.fail(
           finError(
             "HUMAN_ONLY",
-            row.human ? `${by.kind} principals cannot install plugins` : `this plan was made by a ${row.byKind} principal; only a plan a person made installs`,
+            row.human ? `${by.kind} principals cannot install plugins` : `this plan was not made by a person present (a ${row.byKind} principal${row.byKind === "console" || row.byKind === "local" || row.byKind === "device" ? " from an agent's process or a peer that could not be cleared" : ""}); only a plan a person made installs`,
             { tag: "plugin.install", reason: row.human ? "approver" : "planMaker", principal: who, where: "console" },
             "Only you, the owner of this Finisher server, can install plugins, from a plan you made: use the Finisher app or the server's console. If a tool or an agent asked for this, check that you want it before you do it yourself.",
           ),

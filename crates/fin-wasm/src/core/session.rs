@@ -1,9 +1,12 @@
 //! The preview's copy of a branch (6F Task 4): the project `snapshot.get` returned, kept current
 //! by the committed transactions `ops.subscribe` streams, and evaluated for frames and audio.
 //!
-//! - **Replay, never commit.** Each item goes through [`fin_core::apply_committed`], the replay the
+//! - **The committed half.** Each item goes through [`fin_core::apply_committed`], the replay the
 //!   server itself runs over stored history (structural checks only, recorded bindings fixing
-//!   every id), so the session's project is the server's state at that rev, byte for byte.
+//!   every id), so the session's project is the server's state at that rev, byte for byte. The
+//!   client's own edits are pending transactions over it ([`crate::core::pending`], #321, arch
+//!   D50): frames and audio show both, [`state_hash`] of [`Session::project`] the committed state
+//!   only, and an own record replaces its prediction.
 //! - **Revisions in order.** An item applies only at `rev + 1`; anything else is
 //!   `REV_GAP {have, got}` and changes nothing, and the client re-snapshots.
 //! - **Revisions a JS number holds.** Every rev the session takes or reaches is at most
@@ -17,10 +20,14 @@
 //!   pipelines and the 4C corpus hash them. Without a measurer captions are unmeasured
 //!   (`noMeasurer`), as natively; fonts arrive through `Session::set_fonts` (the main build).
 
+use std::collections::BTreeMap;
+
 use fin_core::eval::{AudioPlan, FramePlan, eval_audio, eval_frame};
 use fin_core::{CommittedTx, CoreError, Project, Rational, TextMeasurer, upcast_snapshot};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+use crate::core::pending::{Event, Pending, Proposed, Row, SendForm};
 
 /// What the client read the branch at (`snapshot.get`'s `generation`): the database's
 /// incarnation and the branch's rewind count, passed back to `ops.subscribe`.
@@ -37,6 +44,7 @@ pub struct Session {
     rev: u64,
     generation: Option<Generation>,
     measurer: Option<Box<dyn TextMeasurer>>,
+    pending: Pending,
 }
 
 impl std::fmt::Debug for Session {
@@ -46,6 +54,7 @@ impl std::fmt::Debug for Session {
             .field("rev", &self.rev)
             .field("generation", &self.generation)
             .field("measured", &self.measurer.is_some())
+            .field("pending", &self.pending.rows().len())
             .finish()
     }
 }
@@ -106,6 +115,7 @@ impl Session {
             rev,
             generation,
             measurer: None,
+            pending: Pending::default(),
         })
     }
 
@@ -114,7 +124,8 @@ impl Session {
     /// Errors, each leaving the session as it was: `INVALID_FORMAT` (including a rev above
     /// [`MAX_REV`], checked first); `REV_GAP {have, got}` when the item is not at `rev + 1`
     /// (re-snapshot); `REPLAY_FAILED` from [`fin_core::apply_committed`], with its code and
-    /// details and the client's fix (re-snapshot).
+    /// details and the client's fix (re-snapshot). A record of a pending tx resolves it; every
+    /// record recomputes the pending ones ([`Session::take_events`] says what happened).
     pub fn apply(&mut self, committed_tx_json: &str) -> Result<u64, CoreError> {
         let c: CommittedTx =
             serde_json::from_str(committed_tx_json).map_err(|e| invalid("committed tx", e))?;
@@ -126,22 +137,93 @@ impl Session {
             .map_err(|e| e.with_fix(REPLAY_FIX))?;
         self.project = applied.project;
         self.rev = c.rev;
+        let m = self.measurer.as_deref();
+        self.pending
+            .committed(&c.tx.tx_id, &c.bindings, &self.project, self.rev, m);
         Ok(self.rev)
     }
 
-    /// The frame plan of `timeline` at `t` (`eval_frame` with the session's measurer).
-    pub fn frame(&self, timeline: &str, t: Rational) -> Result<FramePlan, CoreError> {
-        eval_frame(&self.project, timeline, t, self.measurer.as_deref())
+    /// Whether this copy may propose edits.
+    ///
+    /// STUB (gates-plan Task 6, `2026-11-23-arch-client-gates.md`): always allows until that
+    /// task lands; on a partial branch it will be `NEWER_FORMAT {class: "additive"}`.
+    #[allow(clippy::unnecessary_wraps)]
+    pub fn writable(&self) -> Result<(), CoreError> {
+        Ok(())
     }
 
-    /// The audio plan of `timeline` over `[from, to)` (`eval_audio`).
+    /// Applies a client transaction (`{txId, author, branch, schemaVersion, ops}`) over the
+    /// speculative state and queues it; returns its txId and speculative bindings. Errors are
+    /// [`Session::writable`]'s, `INVALID_FORMAT`, `IDEM_KEY_REUSED` (the txId is pending with
+    /// other ops, or resolved this session), `INVALID_REQUEST` (a bare speculative id: name it as
+    /// `{pending, placeholder}`), `NOT_FOUND` (a `{pending, placeholder}` naming nothing drawn) and
+    /// the apply's own; nothing is queued then. The same txId and ops as a pending tx (a retry)
+    /// return that one.
+    pub fn propose(&mut self, tx_json: &str) -> Result<Proposed, CoreError> {
+        self.writable()?;
+        let m = self.measurer.as_deref();
+        self.pending.propose(tx_json, &self.project, self.rev, m)
+    }
+
+    /// Removes a queued tx (undone before it was sent) and recomputes the ones after it.
+    pub fn withdraw(&mut self, tx_id: &str) -> Result<(), CoreError> {
+        let m = self.measurer.as_deref();
+        self.pending.withdraw(tx_id, &self.project, self.rev, m)
+    }
+
+    /// The pending txs in queue order.
+    pub fn pending(&self) -> Vec<Row> {
+        self.pending.rows()
+    }
+
+    /// The speculative ids of a pending tx while it is drawn.
+    pub fn pending_bindings(&self, tx_id: &str) -> Option<&BTreeMap<String, String>> {
+        self.pending.bindings(tx_id)
+    }
+
+    /// What the sender transmits for `tx_id` (frozen once [`Session::mark_sent`]).
+    pub fn send_form(&self, tx_id: &str) -> Result<SendForm, CoreError> {
+        self.pending
+            .send_form(tx_id, self.rev, self.generation.as_ref())
+    }
+
+    /// Freezes the send form of the head of the queue and returns it: the sender sends what this
+    /// returned, and every retry sends those bytes ([`Session::send_form`] returns them too).
+    pub fn mark_sent(&mut self, tx_id: &str) -> Result<SendForm, CoreError> {
+        self.pending
+            .mark_sent(tx_id, self.rev, self.generation.as_ref())
+    }
+
+    /// What happened to pending txs since the last call: `resolved`, `rebased`, `dropped`.
+    pub fn take_events(&mut self) -> Vec<Event> {
+        self.pending.take_events()
+    }
+
+    /// The state frames show: the committed one with the drawn pending txs applied (the
+    /// committed one itself while none is drawn).
+    pub fn speculative(&self) -> &Project {
+        self.pending.speculative().unwrap_or(&self.project)
+    }
+
+    /// [`state_hash`] of [`Session::speculative`].
+    pub fn speculative_hash(&self) -> String {
+        state_hash(self.speculative())
+    }
+
+    /// The frame plan of `timeline` at `t` (`eval_frame` with the session's measurer), pending
+    /// txs included.
+    pub fn frame(&self, timeline: &str, t: Rational) -> Result<FramePlan, CoreError> {
+        eval_frame(self.speculative(), timeline, t, self.measurer.as_deref())
+    }
+
+    /// The audio plan of `timeline` over `[from, to)` (`eval_audio`), pending txs included.
     pub fn audio(
         &self,
         timeline: &str,
         from: Rational,
         to: Rational,
     ) -> Result<AudioPlan, CoreError> {
-        eval_audio(&self.project, timeline, from, to)
+        eval_audio(self.speculative(), timeline, from, to)
     }
 
     /// The measurer captions are laid out with from now on; `None` leaves them unmeasured
@@ -160,6 +242,7 @@ impl Session {
         ))));
     }
 
+    /// The committed state at [`Session::rev`].
     pub fn project(&self) -> &Project {
         &self.project
     }

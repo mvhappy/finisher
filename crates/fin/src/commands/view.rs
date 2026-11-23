@@ -4,7 +4,7 @@
 use clap::Args;
 use fin_core::{CoreError, Project, Rational, Timeline, Track, TrackKind};
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{Globals, branch, fonts, inspect, target_branch};
@@ -19,6 +19,142 @@ use fin_core::view::{self, Filter, budget};
 #[derive(Debug, Clone, Default, Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StatusArgs {}
+
+/// `fin status`'s answer (arch D54 output, #325). With a server: the lease, read-only state,
+/// last export, unmerged branches and warnings too; offline (`FIN_OFFLINE_SNAPSHOT`, a dry
+/// run): `server: false` and only the snapshot's parts. A list cut to
+/// [`inspect::SUMMARY_CAP`] says `<key>Total` and, where a command lists the rest, `<key>Next`.
+/// `lease`, `readOnly` and the font entries are the server's `project.status` parts as it
+/// sends them (`ProjectStatusView` in `@finisher/contracts`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StatusOutput {
+    pub project: ProjectRef,
+    /// The branch's reference as people name it.
+    pub branch: String,
+    pub head: u64,
+    /// The snapshot read.
+    pub rev: u64,
+    /// `false` offline; absent with a server.
+    #[serde(default)]
+    pub server: Option<bool>,
+    #[serde(default)]
+    pub lease: Option<Value>,
+    #[serde(default)]
+    pub read_only: Option<Value>,
+    /// Unix ms of the last export, when one ran.
+    #[serde(default)]
+    pub last_export: Option<i64>,
+    #[serde(default)]
+    pub unmerged_branches: Option<Vec<BranchRef>>,
+    #[serde(default)]
+    pub unmerged_branches_total: Option<usize>,
+    #[serde(default)]
+    pub unmerged_branches_next: Option<String>,
+    pub timelines: Vec<TimelineSummary>,
+    #[serde(default)]
+    pub timelines_total: Option<usize>,
+    pub assets: Vec<String>,
+    #[serde(default)]
+    pub assets_total: Option<usize>,
+    #[serde(default)]
+    pub assets_next: Option<String>,
+    pub fonts: FontsSummary,
+    #[serde(default)]
+    pub warnings: Option<Vec<StatusWarning>>,
+    #[serde(default)]
+    pub warnings_total: Option<usize>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRef {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BranchRef {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TimelineSummary {
+    pub id: String,
+    pub name: String,
+    pub rate: Rational,
+    /// `<width>x<height>`.
+    pub resolution: String,
+    pub end: Rational,
+    /// How many markers.
+    pub markers: usize,
+    pub tracks: Vec<TrackSummary>,
+    #[serde(default)]
+    pub tracks_total: Option<usize>,
+    #[serde(default)]
+    pub tracks_next: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TrackSummary {
+    pub id: String,
+    pub name: String,
+    pub kind: TrackKind,
+    /// How many items.
+    pub items: usize,
+    pub end: Rational,
+}
+
+/// The pinned fonts' state: `missing`, `fetching` and `failed` with a server.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FontsSummary {
+    #[serde(default)]
+    pub missing: Option<Vec<Value>>,
+    #[serde(default)]
+    pub missing_total: Option<usize>,
+    #[serde(default)]
+    pub missing_next: Option<String>,
+    #[serde(default)]
+    pub fetching: Option<Vec<Value>>,
+    #[serde(default)]
+    pub fetching_total: Option<usize>,
+    #[serde(default)]
+    pub fetching_next: Option<String>,
+    #[serde(default)]
+    pub failed: Option<Vec<Value>>,
+    #[serde(default)]
+    pub failed_total: Option<usize>,
+    #[serde(default)]
+    pub failed_next: Option<String>,
+    /// Caption items laid out without measured glyphs, and why.
+    pub unmeasured: Vec<Unmeasured>,
+    #[serde(default)]
+    pub unmeasured_total: Option<usize>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Unmeasured {
+    pub item: String,
+    pub reason: String,
+}
+
+/// One of the server's status warnings.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StatusWarning {
+    pub code: String,
+    pub message: String,
+    #[serde(default)]
+    pub details: Option<Value>,
+    #[serde(default)]
+    pub fix: Option<String>,
+}
 
 /// The timelines as screenplay lines, in time order, within an optional token budget.
 #[derive(Debug, Clone, Default, Args, Deserialize, JsonSchema)]

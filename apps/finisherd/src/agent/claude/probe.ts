@@ -33,7 +33,7 @@
 // excess keys refused validates it on read, and an invalid file is probed over.
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, posix } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { Effect, Schema } from "effect";
 import { finError, toFinError } from "../../errors.ts";
@@ -173,7 +173,8 @@ export function sandboxStatusKnown(version: string): boolean {
 /** Claude Code's Linux sandbox helpers found in `pathEnv`'s absolute entries, sorted. */
 export function sandboxHelpers(pathEnv: string, isFile: (p: string) => boolean): string[] {
   const dirs = pathEnv.split(":").filter((d) => d.startsWith("/"));
-  return ["bwrap", "socat"].filter((h) => dirs.some((d) => isFile(join(d, h))));
+  // POSIX entries, joined as POSIX paths whatever the host (`join` on Windows would spell `\b\socat`).
+  return ["bwrap", "socat"].filter((h) => dirs.some((d) => isFile(posix.join(d, h))));
 }
 
 /**

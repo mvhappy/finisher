@@ -246,6 +246,12 @@ fn describe(cmd: &Command, matches: &ArgMatches) -> (String, BTreeSet<String>, S
     (name, p.flags.keys().cloned().collect(), hash)
 }
 
+/// The `fin-args-hash` of a parse ([`describe`]'s hash).
+#[cfg(test)]
+pub(crate) fn parse_hash_of(cmd: &Command, matches: &ArgMatches) -> String {
+    describe(cmd, matches).2
+}
+
 /// Records which command ran, which flags it was given (by name only) and the hash of its parse.
 pub fn note_matches(cmd: &Command, matches: &ArgMatches) {
     let (name, flags, hash) = describe(cmd, matches);
@@ -327,7 +333,13 @@ fn command_event(
         }
     }
     CliCommandIn {
-        name: CLI_COMMANDS.get_or_other(s.name.as_deref().unwrap_or("other")),
+        // By id (arch D54): the parse names the current command, the journal its stable id.
+        name: CLI_COMMANDS.get_or_other(
+            s.name
+                .as_deref()
+                .map(|n| crate::registry::find(n).map_or(n, |c| c.id()))
+                .unwrap_or("other"),
+        ),
         flags: s.flags.iter().map(|f| CLI_FLAGS.get_or_other(f)).collect(),
         args_hash: Blake3Hex::parse(&args_hash(s)),
         micros,
