@@ -10,7 +10,8 @@
 //   once per sandbox (one per instance): the grant needs the resolved path, and the `cliHome`
 //   rule compares a tool's resolved target with it. Nothing under a root is opened, read,
 //   written, copied or chmodded (one exception, #290: `codex/exec-rules.ts` lists Codex's
-//   `rules/` and reads its regular `*.rules` files' text; entries are `lstat`ed, a link entry is not opened); the guard `stat`s the fixed-name secret files and lists only the
+//   `rules/` and reads its regular `*.rules` files' text; entries are `lstat`ed, a link entry is
+//   not opened, but a hard link named `x.rules` is a regular file and is read: spec §8.6.2); the guard `stat`s the fixed-name secret files and lists only the
 //   few credential folders whose secret names it cannot know, for their inodes (`cli-inventory.ts`;
 //   `test/support/cli-home-spy.ts` holds it to that).
 // - **The grant** (`grant`) is the CLI process's alone (`SpawnOptions.cliHome`): the home roots,

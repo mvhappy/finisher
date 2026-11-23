@@ -225,6 +225,8 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
         ...(advise ? [execPolicyAdvisory(allows)] : []),
         ...plan.tools.dropped.map((tool): ProviderEvent => ({ type: "notice", name: "toolDropped", details: { harness: "codex", tool } })),
       ];
+      // Told once: a process refused after this point does not give it again.
+      if (advise) told.execPolicy = true;
       const rpc = codexRpc({ stdin: child.stdin, stdout: child.stdout });
       const check = deps.check ?? checkInstance;
       let named = thread;
@@ -261,8 +263,6 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       const failed = i.verify(facts, threadId);
       if (failed !== null) return yield* refuse(failed);
       named = threadId;
-      // The notice reached the runtime with the instance's first events.
-      if (advise) told.execPolicy = true;
       if (models.length > 0) deps.models.recordInstanceModels(d.version, d.accountHash ?? UNKNOWN_ACCOUNT, models);
       if (found.initPending === true) {
         const key = { version: d.version, flagsHash: codexProbeFlagsHash(os, mode), os, finServer: found.finServer };

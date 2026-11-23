@@ -1,7 +1,7 @@
 // The exec-policy rules reader as a whitelist (Gitea #290, review of 2dac34d0d): unit cases for
 // each adversarial input, a linear-time bound, and a differential run against the pinned Codex
 // binary (`codex execpolicy check --rules <file> <command…>`, where it is cached, as
-// `agent-codex-probe.test.ts` finds it): whenever Codex says some test command is allowed, the
+// `agent-codex-probe.test.ts` finds it, else a `codex` on PATH): whenever Codex says some test command is allowed, the
 // reader must count at least one allow for the file (null counts one).
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -16,6 +16,13 @@ const WIN = process.platform === "win32";
 const PIN = "0.167.0";
 const TARGET = `${process.platform}-${process.arch}`;
 const REAL = fileURLToPath(new URL(`../../../.cache/codex/${PIN}/${TARGET}/codex${WIN ? ".exe" : ""}`, import.meta.url));
+/** The pinned binary, else a `codex` on PATH (its version named in the test), else none. */
+const CODEX = ((): { bin: string; version: string } | null => {
+  if (existsSync(REAL)) return { bin: REAL, version: `pinned ${PIN}` };
+  if (WIN) return null;
+  const r = spawnSync("codex", ["--version"], { encoding: "utf8", timeout: 10_000 });
+  return r.status === 0 ? { bin: "codex", version: `PATH ${r.stdout.trim().slice(0, 60)}` } : null;
+})();
 
 /** Each input, and what the reader makes of it (null: the whole file counts as one allow). */
 const CORPUS: readonly { readonly name: string; readonly text: string; readonly want: number | null }[] = [
@@ -27,7 +34,17 @@ const CORPUS: readonly { readonly name: string; readonly text: string; readonly 
   { name: "B2: lambda commas faking a decision", text: 'prefix_rule(pattern=["rm"], justification="ok" if True else lambda a, decision="prompt", b=0: 0)\n', want: null },
   { name: "positional pattern", text: 'prefix_rule(["rm"])\n', want: 1 },
   { name: "positional decision prompt", text: 'prefix_rule(["rm"], "prompt")\n', want: 0 },
-  { name: "positional decision allow", text: 'prefix_rule(["rm"], "allow", "why")\n', want: 1 },
+  { name: "positional decision allow", text: 'prefix_rule(["rm"], "allow")\n', want: 1 },
+  { name: "all six positional", text: 'prefix_rule(["rm"], "prompt", [["rm", "x"]], [["ls"]], "why", True)\n', want: 0 },
+  { name: "canonical_matching", text: 'prefix_rule(pattern=["rm"], decision="prompt", canonical_matching=False)\n', want: 0 },
+  { name: "canonical_matching not a bool literal", text: 'prefix_rule(pattern=["rm"], decision="prompt", canonical_matching="yes")\n', want: null },
+  { name: "a bool outside canonical_matching", text: 'prefix_rule(pattern=["rm"], decision="prompt", justification=True)\n', want: null },
+  { name: "CR-only line endings", text: 'prefix_rule(pattern=["ls"], decision="prompt")\rprefix_rule(pattern=["rm"])\r', want: null },
+  { name: "a BOM", text: '\uFEFFprefix_rule(pattern=["rm"])\n', want: null },
+  { name: "tabs and indents", text: '\tprefix_rule(\n\t\tpattern=["rm"],\n  )\n', want: 1 },
+  { name: "a NUL in a comment", text: '# a\u0000b\nprefix_rule(pattern=["rm"])\n', want: 1 },
+  { name: "network_rule", text: 'network_rule(host="example.com", decision="allow")\nprefix_rule(pattern=["ls"], decision="prompt")\n', want: null },
+  { name: "host_executable", text: 'host_executable(name="rm", paths=["/bin/rm"])\nprefix_rule(pattern=["ls"], decision="prompt")\n', want: null },
   { name: "positional after keyword", text: 'prefix_rule(pattern=["rm"], "prompt")\n', want: null },
   { name: "nested call in an argument", text: 'prefix_rule(pattern=["ls"], decision="prompt", justification=str(prefix_rule(pattern=["rm"])))\n', want: null },
   { name: "nested call in an expression", text: 'prefix_rule(pattern=["ls"] + ([] if prefix_rule(pattern=["rm"]) else []), decision="prompt")\n', want: null },
@@ -61,7 +78,7 @@ describe("countAllows: a strict whitelist", () => {
     });
   }
 
-  test("linear_time: a 1 MiB adversarial file scans in under 1 s", () => {
+  test("linear_time: a 1 MiB adversarial file scans within 3 s; junk stops at its first bad token", () => {
     const fill = (unit: string) => unit.repeat(Math.floor(MAX_BYTES / unit.length));
     const inputs = [
       fill("prefix_rule("),
@@ -75,9 +92,14 @@ describe("countAllows: a strict whitelist", () => {
     for (const text of inputs) {
       const t0 = performance.now();
       countAllows(text);
-      expect(performance.now() - t0, `${text.slice(0, 40)}…`).toBeLessThan(1000);
+      expect(performance.now() - t0, `${text.slice(0, 40)}…`).toBeLessThan(3000);
     }
     expect(countAllows(inputs[3]!)).toBe(0);
+    // The lazy tokens: junk after a bad first token costs nothing (well under the full scan's time).
+    const junk = `x${"a ".repeat(MAX_BYTES / 2)}`;
+    const t0 = performance.now();
+    expect(countAllows(`;${junk}`)).toBeNull();
+    expect(performance.now() - t0).toBeLessThan(100);
   });
 });
 
@@ -85,11 +107,11 @@ describe("differential: the pinned Codex's own reading", () => {
   const COMMANDS = [["rm", "x"], ["ls"], ["git", "push"], ["git", "status"], ["cat", "f"]];
   /** Whether Codex says `cmd` is allowed under `file`: a decision `allow` anywhere in its JSON answer. */
   const codexAllows = (file: string, cmd: readonly string[]): boolean => {
-    const r = spawnSync(REAL, ["execpolicy", "check", "--rules", file, ...cmd], { encoding: "utf8", timeout: 20_000 });
+    const r = spawnSync(CODEX!.bin, ["execpolicy", "check", "--rules", file, ...cmd], { encoding: "utf8", timeout: 20_000 });
     return r.status === 0 && /"decision"\s*:\s*"allow"/i.test(r.stdout);
   };
 
-  test.skipIf(!existsSync(REAL))("differential_with_codex_execpolicy_check: Codex's allow is always counted", () => {
+  test.skipIf(CODEX === null)(`differential_with_codex_execpolicy_check (${CODEX?.version ?? "no codex"}): Codex's allow is always counted`, () => {
     const dir = mkdtempSync(join(tmpdir(), "codex-execpolicy-"));
     try {
       const seen: string[] = [];

@@ -10,7 +10,7 @@ import type { ProviderEvent } from "@finisher/contracts";
 import { Cause, Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { invalidateCodexDetection } from "../src/agent/codex/detect.ts";
-import { detectAllowRules, EXEC_POLICY_FIX, ruleDirsOf, systemCodexDir } from "../src/agent/codex/exec-rules.ts";
+import { detectAllowRules, EXEC_POLICY_FIX, MAX_FILES, MAX_TOTAL_BYTES, ruleDirsOf, systemCodexDirs } from "../src/agent/codex/exec-rules.ts";
 import { setSandboxStatusSource } from "../src/sandbox/status.ts";
 import { type Ctx, codexHomeOf, openWatched, runEffect as run, typed, until, waitFor } from "./support/codex-session.ts";
 import { FAKE_CODEX } from "./support/fake-codex.ts";
@@ -23,8 +23,7 @@ const REQUIRE = process.env.FIN_REQUIRE_SERVER === "1";
 // cases that would see it are skipped with the folder named (outside the test tree, not ours).
 const strayAbove = (): string | undefined => ruleDirsOf(realpathSync(tmpdir())).map((d) => join(d, ".codex", "rules")).find((d) => existsSync(d));
 const STRAY = strayAbove();
-const SYSTEM = systemCodexDir();
-const STRAY_SYSTEM = SYSTEM === null || !existsSync(join(SYSTEM, "rules")) ? undefined : join(SYSTEM, "rules");
+const STRAY_SYSTEM = systemCodexDirs().map((d) => join(d, "rules")).find((d) => existsSync(d));
 for (const d of [STRAY, STRAY_SYSTEM]) if (d !== undefined) console.warn(`agent-codex-exec-rules: skipping the cases that would count ${d}`);
 const scanned = test.skipIf(STRAY !== undefined);
 const withFake = test.skipIf(WIN || (!existsSync(FAKE_CODEX) && !REQUIRE) || STRAY !== undefined || STRAY_SYSTEM !== undefined);
@@ -64,7 +63,7 @@ const layout = () => {
   const workspace = join(ctx.tmp, "P", "workspace", "S");
   mkdirSync(home, { recursive: true });
   mkdirSync(workspace, { recursive: true });
-  return { home, workspace, detect: (system: string | null = null) => detectAllowRules(home, [workspace], { system }) };
+  return { home, workspace, detect: (...systems: string[]) => detectAllowRules(home, [workspace], { systems }) };
 };
 
 describe("detectAllowRules", () => {
@@ -126,7 +125,7 @@ describe("detectAllowRules", () => {
     const workspace = join(ctx.tmp, "P", "workspace", "S");
     mkdirSync(workspace, { recursive: true });
     plant(join(home, "rules"), "default.rules", ALLOW);
-    expect(await detectAllowRules(home, [workspace], { system: null })).toEqual({ files: [{ path: join("rules", "default.rules"), in: "codexHome", count: 1 }], total: 1 });
+    expect(await detectAllowRules(home, [workspace], { systems: [] })).toEqual({ files: [{ path: join("rules", "default.rules"), in: "codexHome", count: 1 }], total: 1 });
   });
 
   scanned("no_rules_opens_normally (detection): no rules folder, an empty one", async () => {
@@ -148,7 +147,7 @@ describe("detectAllowRules: links, the system layer, both workspaces, an unreada
     symlinkSync(join(ctx.tmp, "P"), join(ctx.tmp, "L"));
     plant(join(ctx.tmp, "G", ".codex", "rules"), "g.rules", ALLOW);
     plant(join(ctx.tmp, "P", ".codex", "rules"), "p.rules", ALLOW);
-    const r = await detectAllowRules(l.home, [join(ctx.tmp, "G", "ws"), join(ctx.tmp, "L", "workspace", "S"), l.workspace, l.workspace], { system: null });
+    const r = await detectAllowRules(l.home, [join(ctx.tmp, "G", "ws"), join(ctx.tmp, "L", "workspace", "S"), l.workspace, l.workspace], { systems: [] });
     expect(r.files).toEqual([
       { path: join("..", ".codex", "rules", "g.rules"), in: "workspace", count: 1 },
       { path: join("..", "..", ".codex", "rules", "p.rules"), in: "workspace", count: 1 },
@@ -156,11 +155,31 @@ describe("detectAllowRules: links, the system layer, both workspaces, an unreada
     expect(r.total).toBe(2);
   });
 
-  test("system_codex_dir: /etc/codex off Windows, %ProgramData%\\OpenAI\\Codex on it", () => {
-    expect(systemCodexDir("linux", {})).toBe("/etc/codex");
-    expect(systemCodexDir("darwin", {})).toBe("/etc/codex");
-    expect(systemCodexDir("win32", { ProgramData: "C:\\ProgramData" })).toBe("C:\\ProgramData\\OpenAI\\Codex");
-    expect(systemCodexDir("win32", {})).toBeNull();
+  test("system_codex_dirs: /etc/codex off Windows; on it %ProgramData% and Codex's fallback C:\\ProgramData", () => {
+    expect(systemCodexDirs("linux", {})).toEqual(["/etc/codex"]);
+    expect(systemCodexDirs("darwin", {})).toEqual(["/etc/codex"]);
+    expect(systemCodexDirs("win32", { ProgramData: "C:\\ProgramData" })).toEqual(["C:\\ProgramData\\OpenAI\\Codex"]);
+    expect(systemCodexDirs("win32", { ProgramData: "D:\\Data" })).toEqual(["D:\\Data\\OpenAI\\Codex", "C:\\ProgramData\\OpenAI\\Codex"]);
+    // Unset: never skipped (the review of f83666400's one fail-open).
+    expect(systemCodexDirs("win32", {})).toEqual(["C:\\ProgramData\\OpenAI\\Codex"]);
+  });
+
+  scanned("scan_caps_fail_closed: past MAX_FILES entries the rest count as one allow", async () => {
+    const l = layout();
+    const rules = join(l.home, "rules");
+    for (let i = 0; i < MAX_FILES + 5; i++) plant(rules, `r${String(i).padStart(3, "0")}.rules`, 'prefix_rule(pattern=["rm"], decision="forbidden")\n');
+    const r = await l.detect();
+    expect(r).toEqual({ files: [{ path: join("rules", `r${String(MAX_FILES).padStart(3, "0")}.rules`), in: "codexHome", count: 1, failed: "limit" }], total: 1 });
+  });
+
+  scanned("scan_caps_fail_closed: past MAX_TOTAL_BYTES the rest count as one allow", async () => {
+    const l = layout();
+    const rules = join(l.home, "rules");
+    const line = 'prefix_rule(pattern=["rm"], decision="forbidden")\n';
+    const big = line.repeat(Math.floor((MAX_TOTAL_BYTES / 4 - 1024) / line.length));
+    for (const n of ["a", "b", "c", "d", "e"]) plant(rules, `${n}.rules`, big);
+    const r = await l.detect();
+    expect(r).toEqual({ files: [{ path: join("rules", "e.rules"), in: "codexHome", count: 1, failed: "limit" }], total: 1 });
   });
 
   scanned("linked_or_special_rules_entry_fails_closed: a link (to auth.json) and a folder count one allow each, unread", async () => {
