@@ -2,25 +2,27 @@
 // `workspace_read|write|list` call is decided by the same engine as a CLI's request
 // (`providerPermissions`) before it runs: a deny is a tool error naming the rule, an ask a
 // `provider` card the call waits on, an allow runs it.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Principal, Rule, Session } from "@finisher/contracts";
+import type { Approval, FinError, Principal, Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { AgentApprovals } from "../src/agent/approvals.ts";
-import { waitingOnApprovals } from "../src/agent/builtin/approval-wait.ts";
+import type { Audit } from "../src/control/audit.ts";
+import { finError } from "../src/errors.ts";
+import { AgentApprovals, type WaitOutcome } from "../src/agent/approvals.ts";
 import type { ModelClient, ModelResult, ModelStreamEvent } from "../src/agent/builtin/compat.ts";
 import { BuiltinAdapter } from "../src/agent/builtin/loop.ts";
 import type { ModelRequest, ToolCall as ModelToolCall } from "../src/agent/builtin/request.ts";
-import { builtinTools } from "../src/agent/builtin/tools.ts";
-import { ruledWorkspaceTools } from "../src/agent/builtin/workspace-rules.ts";
+import { builtinExecutor, ruledWorkspaceTools } from "../src/agent/builtin/workspace-rules.ts";
 import { Catalogue, ZERO_USAGE } from "../src/agent/catalogue/catalogue.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { providerPermissions } from "../src/agent/permissions.ts";
-import type { RuleSource } from "../src/agent/rules.ts";
-import { cataloguePricing } from "../src/agent/runtime-deps.ts";
+import { remember } from "../src/agent/remember.ts";
+import { RuleStore } from "../src/agent/rule-store.ts";
+import { LayeredRules, type RuleSource } from "../src/agent/rules.ts";
+import { cataloguePricing, type ToolCall, type ToolExecutor } from "../src/agent/runtime-deps.ts";
 import { AgentStore } from "../src/agent/store.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { fixedGateway } from "../src/secrets/gateway.ts";
@@ -97,15 +99,18 @@ function scripted(replies: ModelResult[]): ModelClient & { requests: ModelReques
 
 const workspaceOf = (s: Session) => join(proj, "workspace", s.id);
 
-/** A built-in session whose model makes `calls` in one turn, its tools wired as `wiring.ts` wires them. */
-async function builtinRun(rules: Rule[], calls: Array<[string, string, unknown]>) {
-  const client = scripted([result(calls), result([])]);
-  const permissions = providerPermissions({ rules: source(rules), dirOf: () => proj });
+/** A built-in session whose model makes `calls` in one turn (or answers `replies`), its tools built as `wiring.ts` builds them. */
+async function builtinRun(rules: Rule[] | RuleSource, calls: Array<[string, string, unknown]>, replies?: ModelResult[]) {
+  const client = scripted(replies ?? [result(calls), result([])]);
+  const permissions = providerPermissions({ rules: Array.isArray(rules) ? source(rules) : rules, dirOf: () => proj });
+  const ruleStore = new RuleStore(control.db);
+  const audit = { append: () => {} } as unknown as Audit;
   let approvals: AgentApprovals | undefined;
-  const tools = ruledWorkspaceTools(builtinTools({ finPath: "/x" }), { permissions, approvals: () => approvals, session: (id) => store.get(id), key: KEY, consume: (id) => void store.consumeApproval(id), slice: 40 });
+  const late: { h?: ReturnType<typeof makeRuntime> } = {};
+  const tools = builtinExecutor({ finPath: "/x", permissions, approvals: () => approvals, store, key: KEY, withdraw: (id) => late.h!.runtime.withdrawApproval(id), slice: 40 });
   const h = makeRuntime({ store, control }, BuiltinAdapter({ catalogue: CATALOGUE, finPath: "/x", gateway: fixedGateway(() => client) }), {
     clock,
-    tools: { builtin: waitingOnApprovals(tools, () => approvals, 40) },
+    tools: { builtin: tools },
     pricing: cataloguePricing(CATALOGUE),
     environment: {
       prepare: async (s) => {
@@ -114,17 +119,26 @@ async function builtinRun(rules: Rule[], calls: Array<[string, string, unknown]>
         writeFileSync(join(ws, "a.key"), SECRET);
         writeFileSync(join(ws, "sub", "a.key"), SECRET);
         writeFileSync(join(ws, "notes.txt"), "plain notes");
+        for (let i = 1; i <= 6; i++) writeFileSync(join(ws, `f${i}.txt`), `file ${i}`);
         return { system: "You are the editor.", cwd: ws, env: { FIN_SESSION: s.id } };
       },
     },
   });
-  approvals = new AgentApprovals({ control, store, clock, opened: (s, a, node) => h.runtime.approvalOpened(s, a, node), approve: (id, d, by) => h.runtime.approve(id, d, {}, by) });
+  late.h = h;
+  approvals = new AgentApprovals({
+    control,
+    store,
+    clock,
+    opened: (s, a, node) => h.runtime.approvalOpened(s, a, node),
+    approve: (id, d, by) => h.runtime.approve(id, d, {}, by),
+    remember: (a, d, scope, by) => remember({ ruleStore, sessions: store, dirOf: () => proj, audit, clock }, a, d, scope, by),
+  });
   cleanups.push(() => h.runtime.close());
   await h.runtime.boot();
   const { session: s } = await Effect.runPromise(h.runtime.start({ projectId: "P1", harness: "builtin", model: "acme-closed/big", prompt: "go" }, PEOPLE, META));
   const done = () => until(() => store.get(s.id)!.status === "idle" && store.nodes(s.id).some((n) => n.kind === "assistantMessage"), "idle");
   const results = () => store.nodes(s.id).filter((n) => n.kind === "toolResult").map((n) => n.payload as { ok: boolean; output: Record<string, unknown> });
-  return { s, client, approvals: approvals!, permissions, done, results };
+  return { s, client, approvals: approvals!, permissions, runtime: h.runtime, ruleStore, done, results };
 }
 
 /** The tool result of the model's call `providerId`. */
@@ -161,6 +175,10 @@ describe("built-in workspace tools under the path rules", () => {
     await until(() => store.approvals(h.s.id).length === 1, "the card");
     const card = store.approvals(h.s.id)[0]!;
     expect(card).toMatchObject({ kind: "provider", status: "open", subject: { rpc: "provider.request", rule: "drafts", layer: "local", args: { path: "drafts/cut.md", content: "the cut" } } });
+    // The card names the path workspace-relative: no host path reaches the session (spec §9.1).
+    expect(card.subject).toMatchObject({ command: "tool:workspace_write(drafts/cut.md)" });
+    expect(JSON.stringify(card.subject)).not.toContain(dir);
+    expect(JSON.stringify(store.nodes(h.s.id).filter((n) => n.kind === "approval"))).not.toContain(dir);
     expect(store.get(h.s.id)!.status).toBe("waitingApproval");
     // Nothing ran while the card waits.
     await new Promise((r) => setTimeout(r, 120));
@@ -209,5 +227,115 @@ describe("built-in workspace tools under the path rules", () => {
     const s = store.get(h.s.id)!;
     expect(await Effect.runPromise(h.permissions.decideProviderRequest(s, { tool: "Read", input: { file_path: "sub/a.key" } }))).toBe("deny");
     expect(await Effect.runPromise(h.permissions.decideProviderRequest(s, { tool: "Read", input: { file_path: "a.key" } }))).toBe("allow");
+  });
+  test("more asked reads than a session's approval waits: every card is waited on, no allow is lost", async () => {
+    const calls = [1, 2, 3, 4, 5, 6].map((i): [string, string, unknown] => [`c${i}`, "workspace_read", { path: `f${i}.txt` }]);
+    const h = await builtinRun([rule("txt", "ask", "tool:Read(*.txt)")], calls);
+    await until(() => store.approvals(h.s.id).length === 6, "six cards");
+    // The 5th and 6th meet the wait cap (`MAX_WAITS_PER_SESSION`): they wait on, never denied.
+    await new Promise((r) => setTimeout(r, 400));
+    expect(h.results()).toHaveLength(0);
+    for (const a of [...store.approvals(h.s.id)].reverse()) await Effect.runPromise(h.approvals.answer(a.id, "allow", PERSON));
+    await h.done();
+    expect(h.results().map((r) => r.ok)).toEqual([true, true, true, true, true, true]);
+    for (const a of store.approvals(h.s.id)) expect(store.approval(a.id)).toMatchObject({ status: "answered", decision: "allow", consumedAt: expect.any(Number) });
+  });
+
+  test("an asked call whose card expires is APPROVAL_DENIED and never runs", async () => {
+    const h = await builtinRun([rule("drafts", "ask", "tool:Write(drafts/*)")], [["c1", "workspace_write", { path: "drafts/cut.md", content: "x" }]]);
+    await until(() => store.approvals(h.s.id).length === 1, "the card");
+    const card = store.approvals(h.s.id)[0]!;
+    clock.advance(card.expiresAt - clock.now());
+    await h.runtime.sweep();
+    await h.done();
+    expect(existsSync(join(workspaceOf(h.s), "drafts", "cut.md"))).toBe(false);
+    expect(h.results()[0]).toMatchObject({ ok: false, output: { exit: 7, error: { code: "APPROVAL_DENIED", details: { decision: "expired" } } } });
+  });
+
+  test("an interrupt while the card waits closes the card and the call never runs", async () => {
+    const h = await builtinRun([rule("drafts", "ask", "tool:Write(drafts/*)")], [["c1", "workspace_write", { path: "drafts/cut.md", content: "x" }]]);
+    await until(() => store.approvals(h.s.id).length === 1, "the card");
+    const card = store.approvals(h.s.id)[0]!;
+    await Effect.runPromise(h.runtime.interrupt(h.s.id, PERSON));
+    await until(() => store.approval(card.id)!.status !== "open", "the card closed");
+    await new Promise((r) => setTimeout(r, 120));
+    expect(store.approval(card.id)!.status).toBe("expired");
+    expect(existsSync(join(workspaceOf(h.s), "drafts", "cut.md"))).toBe(false);
+  });
+
+  test("a card answered with remember lifts the next identical call", async () => {
+    const ruleStore = new RuleStore(control.db);
+    ruleStore.add({ id: "txt", effect: "ask", command: "tool:Read(*.txt)", source: "test", createdAt: 0 });
+    const rules = new LayeredRules({ serverData: dir, store: ruleStore, roles: new Map(), dirOf: () => proj });
+    const read = (id: string) => result([[id, "workspace_read", { path: "f1.txt" }]]);
+    const h = await builtinRun(rules, [], [read("c1"), read("c2"), result([])]);
+    await until(() => store.approvals(h.s.id).length === 1, "the card");
+    await Effect.runPromise(h.approvals.answer(store.approvals(h.s.id)[0]!.id, "allow", PERSON, "session"));
+    await h.done();
+    expect(resultOf(h.s, "c1")).toMatchObject({ ok: true });
+    expect(resultOf(h.s, "c2")).toMatchObject({ ok: true });
+    expect(store.approvals(h.s.id)).toHaveLength(1);
+    // The remembered rule names the path the rules decided on (what lifts), the card the relative one.
+    const remembered = ruleStore.applicable("P1", h.s.id).find((r) => r.effect === "allow")!;
+    expect(remembered.command).toBe(`tool:workspace_read(${join(realpathSync(workspaceOf(h.s)), "f1.txt")})`);
+  });
+});
+
+describe("ruledWorkspaceTools waiting on a card", () => {
+  const S = { id: "S1", projectId: "P1", mode: "draft", role: "editor" } as unknown as Session;
+  const CALL: ToolCall = { sessionId: "S1", projectId: "P1", runId: "R1", callId: "C1", providerId: "p1", tool: "workspace_read", input: { path: "f.txt" }, cwd: "/w", env: {} };
+  const LIMIT = () => finError("APPROVAL_LIMIT", "too many", { limit: 4 }, "wait");
+
+  function rig(o: { wait?: () => Effect.Effect<WaitOutcome, FinError>; ask?: () => Effect.Effect<undefined | { id: string; approval: Approval; reused: boolean }, FinError>; status?: () => WaitOutcome }) {
+    const ran: ToolCall[] = [];
+    const withdrawn: string[] = [];
+    const exec: ToolExecutor = { run: async (c) => (ran.push(c), { ok: true, output: {} }) };
+    const tools = ruledWorkspaceTools(exec, {
+      permissions: { explain: () => Effect.succeed({ decision: "ask" as const, reason: "rule" as const, rule: "r", layer: "local" as const, command: "tool:workspace_read(f.txt)" }) },
+      approvals: () => ({ ask: o.ask ?? (() => Effect.succeed({ id: "A1", approval: {} as Approval, reused: false })), wait: o.wait ?? (() => Effect.succeed("pending")) }),
+      session: () => S,
+      key: KEY,
+      consume: () => {},
+      withdraw: (id) => void withdrawn.push(id),
+      status: o.status ?? (() => "pending"),
+      slice: 10,
+    });
+    return { tools, ran, withdrawn };
+  }
+
+  test("an abort during the wait is SESSION_INTERRUPTED: the card is withdrawn and the call never runs", async () => {
+    const r = rig({ wait: () => Effect.promise(() => new Promise<WaitOutcome>((res) => setTimeout(() => res("pending"), 10))) });
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 30);
+    const out = await r.tools.run(CALL, ac.signal);
+    expect(out).toMatchObject({ ok: false, output: { error: { code: "SESSION_INTERRUPTED" } } });
+    expect(r.withdrawn).toEqual(["A1"]);
+    expect(r.ran).toHaveLength(0);
+  });
+
+  test("past the session's wait cap the card itself is looked at: its allow still runs the call", async () => {
+    let n = 0;
+    const r = rig({ wait: () => Effect.fail(LIMIT()), status: () => (++n < 3 ? "pending" : "allow") });
+    const out = await r.tools.run(CALL, new AbortController().signal);
+    expect(out).toMatchObject({ ok: true });
+    expect(r.ran).toHaveLength(1);
+    expect(r.withdrawn).toEqual([]);
+  });
+
+  test("a wait that fails for good withdraws its card, and the answer says the call may be retried", async () => {
+    const r = rig({ wait: () => Effect.fail(finError("INTERNAL", "boom", {})) });
+    const out = await r.tools.run(CALL, new AbortController().signal);
+    expect(out).toMatchObject({ ok: false, output: { error: { code: "INTERNAL", fix: expect.stringMatching(/retry/i) } } });
+    expect(JSON.stringify(out)).not.toMatch(/do not retry/i);
+    expect(r.withdrawn).toEqual(["A1"]);
+    expect(r.ran).toHaveLength(0);
+  });
+
+  test("a card that cannot be opened (APPROVAL_LIMIT) is no do-not-retry denial", async () => {
+    const r = rig({ ask: () => Effect.fail(LIMIT()) });
+    const out = await r.tools.run(CALL, new AbortController().signal);
+    expect(out).toMatchObject({ ok: false, output: { error: { code: "APPROVAL_LIMIT", fix: expect.stringMatching(/retry/i) } } });
+    expect(JSON.stringify(out)).not.toMatch(/do not retry/i);
+    expect(r.ran).toHaveLength(0);
   });
 });

@@ -29,7 +29,6 @@ import type { ProviderAdapter } from "./adapter.ts";
 import { AgentAdmin, listLocalModels } from "./admin.ts";
 import { AgentApprovals, approvalKey, type GrantPort, grantPort } from "./approvals.ts";
 import { type AutoMergeTriggerOptions, autoMergeTrigger, registryProjects } from "./auto-merge.ts";
-import { waitingOnApprovals } from "./builtin/approval-wait.ts";
 import { type ProviderPermissions, providerPermissions, shellToolsOf } from "./permissions.ts";
 import { ProviderRequests } from "./provider-requests.ts";
 import { remember } from "./remember.ts";
@@ -39,8 +38,7 @@ import { localClient, type ModelClient, openrouterClient } from "./builtin/compa
 import { finIndex } from "./builtin/fin-tool.ts";
 import { indexOf, ShellAttribution } from "./cli/attribution.ts";
 import { BuiltinAdapter } from "./builtin/loop.ts";
-import { builtinTools } from "./builtin/tools.ts";
-import { ruledWorkspaceTools } from "./builtin/workspace-rules.ts";
+import { builtinExecutor } from "./builtin/workspace-rules.ts";
 import { BUNDLED_CATALOGUE, Catalogue } from "./catalogue/catalogue.ts";
 import { OpenRouterPrices } from "./catalogue/prices.ts";
 import type { AgentCore } from "./core.ts";
@@ -433,16 +431,16 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       // A `fin` call that meets a card waits on it (7B Task 5); a workspace tool call is decided
       // by the provider permissions first (#371, `builtin/workspace-rules.ts`).
       tools: {
-        builtin: waitingOnApprovals(
-          ruledWorkspaceTools(builtinTools({ finPath, projectDirOf: d.registry.dirOf, ...(settings.toolTimeoutS === undefined ? {} : { timeoutMs: settings.toolTimeoutS * 1000 }) }), {
-            permissions,
-            approvals: () => approvals,
-            session: (id) => core.store.get(id),
-            key,
-            consume: (id) => void core.store.consumeApproval(id),
-          }),
-          () => approvals,
-        ),
+        builtin: builtinExecutor({
+          finPath,
+          projectDirOf: d.registry.dirOf,
+          ...(settings.toolTimeoutS === undefined ? {} : { timeoutMs: settings.toolTimeoutS * 1000 }),
+          permissions,
+          approvals: () => approvals,
+          store: core.store,
+          key,
+          withdraw: (id) => runtime.withdrawApproval(id),
+        }),
         ...(d.options?.fakeTools === undefined ? {} : { fake: d.options.fakeTools }),
       },
       ...(d.options?.afterChildOpened === undefined ? {} : { afterChildOpened: d.options.afterChildOpened }),

@@ -555,6 +555,11 @@ export class Runtime extends RuntimeEngine {
     this.publishStatus(s, runId);
   }
 
+  /** A card no built-in workspace call waits on any more (`builtin/workspace-rules.ts`): withdrawn as a provider's. */
+  withdrawApproval(approvalId: string): void {
+    this.#withdrawn(approvalId);
+  }
+
   /** A card whose requests the provider withdrew (7D Task 8): expired now, with its session's status and journal. */
   #withdrawn(approvalId: string): void {
     const s = this.store.expireApproval(approvalId);

@@ -4,7 +4,10 @@
 // with its source (`approval:<id>`), revocable like any rule, audited `agent.rule.add {from:
 // <approval id>, layer}`. Only a person answers (`agent.approve`, human-only), so only a
 // person remembers. A card whose subject says `remember: false` (a shell under the managed
-// `sandbox.notEnforced` rule: no rule could lift it) is refused `notRememberable`. Where it is written (owner decision 2026-11-08):
+// `sandbox.notEnforced` rule: no rule could lift it) is refused `notRememberable`. A built-in
+// workspace card names its path relative to the workspace (`subject.workspace`, no host path
+// reaches the session): the rule written is the decided name it was made from
+// (`builtin/workspace-names.ts` `decidedName`), so it lifts the next identical call. Where it is written (owner decision 2026-11-08):
 //
 // - `session`: the user's `local` layer (`control.db`, never travels), for that session only;
 // - `projectLocal`: the `local` layer, for the session's project;
@@ -39,6 +42,7 @@ import type { Audit } from "../control/audit.ts";
 import { ulid } from "../control/ulid.ts";
 import { finError } from "../errors.ts";
 import { notRememberable, type Remembered, rememberable } from "./approvals.ts";
+import { decidedName } from "./builtin/workspace-names.ts";
 import type { Clock } from "./clock.ts";
 import type { ProjectTrust, RuleStore } from "./rule-store.ts";
 import { hashOf, NO_FILE, RULES_FILE, RULES_FILE_MAX } from "./trust.ts";
@@ -140,11 +144,24 @@ export function exactlyRememberable(command: string): boolean {
 /** `RuleCommand`'s length cap, checked first so a long input is never pattern-matched. */
 const RULE_COMMAND_MAX = 200;
 
+/**
+ * The command a card remembers: its subject's, or for a built-in workspace card named relative
+ * to the workspace (`subject.workspace`) the decided name it was made from (module docs).
+ */
+function commandOf(d: RememberDeps, a: Approval): string | undefined {
+  const command = isObject(a.subject) && typeof a.subject.command === "string" ? a.subject.command : undefined;
+  const root = isObject(a.subject) ? a.subject.workspace : undefined;
+  if (command === undefined || (root !== "real" && root !== "given")) return command;
+  const s = d.sessions.get(a.sessionId);
+  const dir = s === undefined ? undefined : d.dirOf(s.projectId);
+  return dir === undefined ? undefined : decidedName(command, root, join(dir, "workspace", a.sessionId));
+}
+
 /** The rule a `remember` asks for, written where its scope says (module docs). */
 export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal): Remembered {
   // A card no rule could lift offers no remember (plan 7D/7E auto modes AM-2; `approvals.ts` refuses first).
   if (!rememberable(a)) throw notRememberable(a);
-  const command = isObject(a.subject) && typeof a.subject.command === "string" ? a.subject.command : undefined;
+  const command = commandOf(d, a);
   if (command === undefined) throw finError("INVALID_REQUEST", "this approval names no command to remember", { field: "remember", reason: "noCommand" }, "answer without remember");
   // Exactly the card's command: one a rule cannot hold, holding a `*` (a rule would read it as a
   // glob and match more), or a bare tool name (`tool:Read`: every call of the tool, Batch M
