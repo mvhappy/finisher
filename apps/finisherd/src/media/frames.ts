@@ -7,7 +7,9 @@
 //   (`FeedGpu`: an adapter without driver strings named by its backend, name and OS build). No
 //   GPU is `GPU_UNAVAILABLE {reason: noAdapter}`; an answer without `driverId` (from before it was
 //   recorded) is re-probed first (`reprobe`), and still none is `GPU_UNAVAILABLE {reason:
-//   driverUnknown}`. The key is `mediaFramesPlan`'s (fin-media's `plan_frames`): it carries the
+//   driverUnknown}`. The probe's answer stands in for the cached one while the cache names the
+//   same GPU (#254: the shared cache never replaces a final answer, so it is kept here); a failed
+//   probe is not kept. The key is `mediaFramesPlan`'s (fin-media's `plan_frames`): it carries the
 //   identity and the decoder class the report names first for the codec, so another GPU or driver
 //   is another entry.
 // - **A cache hit** answers at once (`serve` records that the entry serves the project and pins it
@@ -190,6 +192,10 @@ export function makeFramesService(deps: FramesServiceDeps): FramesService {
       return { branch, fingerprint: a.fingerprint, media, video };
     });
 
+  /** A re-probe's answer, standing in for the cached answer whose GPU (by content: the cache
+   * serves a new object each ask) named no driver, until the cache names another GPU (#254). */
+  let reprobed: { readonly stale: string; readonly report: unknown } | undefined;
+
   /** The report's GPU as a feed identity, re-probed once when it has no driver identity. */
   const identity = (owner: JobOwner) =>
     Effect.gen(function* () {
@@ -198,7 +204,13 @@ export function makeFramesService(deps: FramesServiceDeps): FramesService {
       if (g === undefined) return yield* Effect.fail(finError("GPU_UNAVAILABLE", "this machine's media worker has no GPU adapter: frame feeds are computed on the GPU", { reason: "noAdapter" }, "check the GPU driver (fin doctor), then restart finisherd"));
       let feed = g.driverId == null ? null : yield* attempt(async () => mediaFeedGpu(g!));
       if (feed === null) {
-        report = yield* deps.reprobe(owner);
+        const stale = JSON.stringify(g);
+        if (reprobed?.stale !== stale) {
+          // A failed probe is not kept: the next request asks again.
+          const fresh = yield* deps.reprobe(owner);
+          reprobed = { stale, report: fresh };
+        }
+        report = reprobed.report;
         g = gpuOf(report);
         feed = g?.driverId == null ? null : yield* attempt(async () => mediaFeedGpu(g!));
       }

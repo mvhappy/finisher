@@ -225,6 +225,43 @@ describe("the GPU identity", () => {
     expect(g.submitted).toHaveLength(0);
   });
 
+  test("a re-probe's answer stands in for the cached one it replaced: the next request probes no more", async () => {
+    const { driverId: _, ...old } = ADAPTER;
+    // The cache serves a new object each ask (`annotate`), as here.
+    const copies = (f: ReturnType<typeof fakes>, report: () => unknown) => makeFramesService({ ...f.deps, capabilities: () => Effect.succeed(structuredClone(report())) });
+    let cached: unknown = REPORT(old);
+    const f = fakes();
+    const svc = copies(f, () => cached);
+    await run(svc.request(OWNER, REQ));
+    await run(svc.request(OWNER, { ...REQ, maxSide: 48 }));
+    expect(f.reprobes()).toBe(1);
+    expect(f.submitted.map((p) => p.gpu.driverId)).toEqual(["0123456789abcdef", "0123456789abcdef"]);
+    // A probe that names no driver either is not asked again for that answer: driverUnknown at once.
+    const g = fakes({ reprobed: REPORT(old) });
+    let gCached: unknown = REPORT(old);
+    const gSvc = copies(g, () => gCached);
+    await fail(gSvc.request(OWNER, REQ));
+    expect(await fail(gSvc.request(OWNER, REQ))).toMatchObject({ code: "GPU_UNAVAILABLE", details: { reason: "driverUnknown" } });
+    expect(g.reprobes()).toBe(1);
+    // A cached answer naming another GPU is the service's again (and re-probed if it has no driver either).
+    cached = REPORT(ADAPTER);
+    await run(svc.request(OWNER, { ...REQ, maxSide: 32 }));
+    gCached = REPORT({ ...old, name: "another adapter" });
+    await fail(gSvc.request(OWNER, REQ));
+    expect([f.reprobes(), g.reprobes()]).toEqual([1, 2]);
+  });
+
+  test("a failed re-probe is not kept: the next request probes again", async () => {
+    const { driverId: _, ...old } = ADAPTER;
+    let n = 0;
+    const f = fakes({ report: REPORT(old) });
+    const deps = { ...f.deps, reprobe: () => (++n === 1 ? Effect.fail(finError("WAIT_TIMEOUT", "still running", { job: "c1" })) : Effect.succeed(REPORT())) };
+    const service = makeFramesService(deps);
+    expect(await fail(service.request(OWNER, REQ))).toMatchObject({ code: "WAIT_TIMEOUT" });
+    await run(service.request(OWNER, REQ));
+    expect(n).toBe(2);
+  });
+
   test("no GPU refuses with GPU_UNAVAILABLE", async () => {
     const f = fakes({ report: { codecs: REPORT().codecs } });
     expect(await fail(f.service.request(OWNER, REQ))).toMatchObject({ code: "GPU_UNAVAILABLE", details: { reason: "noAdapter" } });
