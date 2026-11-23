@@ -906,7 +906,7 @@ P0, 8J and 8I touch `agent/`, a new `customise/` and `fin-plugin-api`'s manifest
 
 ## 9. Error codes (new)
 
-Classes and exits follow pl §13 and agent §15; exact exits are fixed by each plan. **Decided (owner, 2026-11-19; arch D51):** these codes join the one generated catalogue in contracts, each with typed details; that catalogue is the single source for `fin`, the console and clients. Not built.
+Classes and exits follow pl §13 and agent §15; exact exits are fixed by each plan. **Decided (owner, 2026-11-19; arch D51):** these codes join the one generated catalogue in contracts, each with typed details; that catalogue is the single source for `fin`, the console and clients. Not built. **Design (2026-11-23, #323):** the catalogue's source is `fin-errors`' per-feature rows (arch §19; these codes are `crates/fin-errors/src/codes/plugins.rs` and `registry.rs`), each with its class and its details type, exported into `@finisher/contracts`; a plugin's own code is not a row: it becomes `PLUGIN_COMMAND_FAILED` (pl §11).
 
 | Code | When |
 |---|---|
