@@ -1,15 +1,16 @@
-// A scripted `/rpc` server for the wire client's tests (#317): `finisherd`'s upgrade answers
-// (the highest offered `finisher.v<n>` in its range by `finisherd`'s own `chooseProtocol`, else
-// 426 with `{protocol: {min, max}}`, as `apps/finisherd/src/upgrade.ts` writes it) and its plain
-// `GET /rpc` 426 (`http/front.ts`), with the frames after the upgrade scripted by the test.
+// A scripted `/rpc` server for the wire client's tests (#317): `finisherd`'s version check (the
+// highest offered `finisher.v<n>` in its range, else 426 with `{protocol: {min, max}}`, both
+// `finisherd`'s own `chooseProtocol` and `versionRefusal`, which `upgrade.ts` uses) and its plain
+// `GET /rpc` 426 (`http/front.ts`), with the frames after the upgrade scripted by the test. Only
+// `protocol-range.ts` is loaded (it imports nothing but the contracts): `upgrade.ts` would load
+// the engine's native binary. The refusal's HTTP head is a copy of `upgrade.ts`'s `refuse`.
 // `ws` is `finisherd`'s dependency, resolved from there as `scripts/e2e/device-lib.mjs` does.
 import { createServer, type IncomingMessage } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
-import { SERVER_PROTOCOL } from "../../../../apps/finisherd/src/protocol-range.ts";
-import { chooseProtocol } from "../../../../apps/finisherd/src/upgrade.ts";
+import { chooseProtocol, SERVER_PROTOCOL, versionRefusal } from "../../../../apps/finisherd/src/protocol-range.ts";
 
 const ROOT = join(import.meta.dirname, "../../../..");
 const ws = createRequire(join(ROOT, "apps/finisherd/package.json"))("ws") as WsModule;
@@ -135,10 +136,11 @@ export async function startWsServer(opts: ScriptedServerOptions = {}): Promise<S
     const raw = req.headers["sec-websocket-protocol"];
     const offered = (Array.isArray(raw) ? raw.join(",") : (raw ?? "")).split(",").map((p) => p.trim()).filter((p) => p.length > 0);
     if (chooseProtocol(offered, range) === undefined) {
-      // `upgrade.ts` `refuse`: 426, the newest version named, the range in the body.
-      const text = JSON.stringify({ protocol: range });
+      // `upgrade.ts` `refuse` of `versionRefusal`'s answer: the newest version named, the body.
+      const refusal = versionRefusal(range);
+      const text = JSON.stringify(refusal.body);
       const head426 = [
-        "HTTP/1.1 426 Upgrade Required",
+        `HTTP/1.1 ${refusal.status} Upgrade Required`,
         "Connection: close",
         `Sec-WebSocket-Protocol: finisher.v${range.max}`,
         "Upgrade: websocket",
