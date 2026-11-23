@@ -49,15 +49,18 @@ export function toolNameOf(name: string, hash: HexHash, registry: Registry = REG
 }
 
 /**
- * `toolName → registry name` for the commands offered as tools. The reverse is by this table,
- * never by parsing a tool name. Two names with one tool name are refused
+ * `toolName → registry name` (a built-in's current name) for the commands offered as tools. The
+ * reverse is by this table, never by parsing a tool name. Two names with one tool name are refused
  * (`TOOL_NAME_COLLISION`, both names in `details`), as is a name with no tool name.
  */
 export function toolTable(names: Iterable<string>, hash: HexHash, registry: Registry = REGISTRY): ReadonlyMap<string, string> {
   const table = new Map<string, string>();
-  for (const name of names) {
-    const tool = toolNameOf(name, hash, registry);
-    if (tool === undefined) throw new Error(`toolTable: ${name} has no tool name`);
+  for (const spelling of names) {
+    const tool = toolNameOf(spelling, hash, registry);
+    if (tool === undefined) throw new Error(`toolTable: ${spelling} has no tool name`);
+    // A built-in by its current name, so its alias is the same command, not a collision.
+    const r = resolveCommand(spelling, registry);
+    const name = r.kind === "unknown" ? spelling : r.command.name;
     const other = table.get(tool);
     if (other !== undefined && other !== name) {
       throw new FinError({

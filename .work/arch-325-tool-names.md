@@ -8,4 +8,4 @@ Next step: review, then merge into sp4c-edit-breadth (not done by this branch).
 
 Blockers/questions: none.
 
-Last verification: see the branch's final commit message and report.
+Last verification: contracts tests 123/123, cargo test -p fin registry 46/0, clippy clean, check-registry ok, gates 52/52 (base sp4c-edit-breadth).

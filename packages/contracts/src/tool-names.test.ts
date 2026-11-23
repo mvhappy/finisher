@@ -148,6 +148,28 @@ describe("toolTable", () => {
     expect(err.details).toEqual({ toolName: toolNameOf(long, hash), names: [long, forged] });
   });
 
+  test("a command's alias is its command, not a collision", () => {
+    const fixture: Registry = {
+      version: 1,
+      commands: [
+        {
+          name: "item.insert",
+          id: "item.insert",
+          toolName: "item_insert",
+          aliases: [{ name: "clip.put", state: "live" }],
+          group: "item",
+          rpcs: [],
+          identity: [],
+          write: false,
+          mutates: false,
+          composable: false,
+          argKinds: {},
+        },
+      ],
+    };
+    expect([...toolTable(["clip.put", "item.insert"], hash, fixture)]).toEqual([["item_insert", "item.insert"]]);
+  });
+
   test("a name with no tool name is refused", () => {
     expect(() => toolTable(["clip.insert", "clip.nothing"], hash)).toThrow(/clip\.nothing/);
   });
