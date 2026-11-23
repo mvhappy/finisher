@@ -7,7 +7,8 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { CredentialFile, Node, Principal, Run, Session } from "@finisher/contracts";
+import type { CredentialFile, Node, Principal, ReviewItem, Run, Session } from "@finisher/contracts";
+import type { MergeReport } from "@finisher/core-types";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { BuiltinAdapter } from "../src/agent/builtin/loop.ts";
@@ -654,6 +655,64 @@ describe("the rollback is recorded as the person acting (arch D44, #309)", () =>
     // The session's own redo still takes the rollback's undo back.
     expect((await hist(s.client, "redo", projectId, s.root)).undone).toHaveLength(1);
     expect(await snapshot(local, projectId, s.root)).not.toEqual(s.afterRun1);
+  });
+});
+
+describe("a rollback's undo stays with the session in its review (#309)", () => {
+  /** `c`'s review request of `source`, once the link has run. */
+  async function request(c: NdjsonClient, projectId: string, source: string): Promise<ReviewItem> {
+    const { item } = ok<{ item: ReviewItem }>(await c.call("review.request", { projectId, source, title: "Ready" }));
+    await srv().core.reviewLink.settled();
+    return item;
+  }
+
+  /** A person's merge of `item`; the target before and after it. */
+  async function merged(local: NdjsonClient, projectId: string, item: ReviewItem) {
+    const before = await snapshot(local, projectId, item.target!);
+    const r = ok<{ merge: MergeReport }>(await local.call("review.merge", { itemId: item.id, expect: item.snapshot, idemKey: id(), acceptPending: true }));
+    return { before, after: await snapshot(local, projectId, item.target!), merge: r.merge };
+  }
+
+  /** A parent running, its child (`coWriter`: on the parent's root) with run 1 (A) and run 2 (B). */
+  async function child(local: NdjsonClient, projectId: string, coWriter: boolean) {
+    const { session: parent } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
+    await until(() => get(parent.id).status === "running", "the parent runs");
+    const p = await clientOf(parent.id);
+    let a = "";
+    firstWork.push(async (sid) => void (a = await edit(await clientOf(sid), projectId, get(sid).rootBranch!, 0)));
+    const c = ok<{ session: Session }>(await p.call("agent.session.start", { projectId, role: "fixer", prompt: "brief", ...(coWriter ? { coWriter: true } : {}) })).session;
+    const client = await clientOf(c.id);
+    await settled(c.id, 1);
+    let b = "";
+    await runWith(p, c.id, async () => void (b = await edit(client, projectId, c.rootBranch!, 1)));
+    return { parent, p, c, client, root: c.rootBranch!, a, b };
+  }
+
+  test("a parent's rollback of its child, then a merge of the child's item: nothing of A or B reaches the target", async () => {
+    const { local, projectId } = await boot([PARENT, CHILD]);
+    const s = await child(local, projectId, false);
+    ok(await s.p.call("agent.session.rollback", { sessionId: s.c.id, toRun: 0 }));
+    // The undo is the parent's record on the child's stack: the child's item covers it.
+    const item = await request(s.client, projectId, s.root);
+    expect(item.author).toBe(sessionAuthor(s.c));
+    const m = await merged(local, projectId, item);
+    expect(m.merge.merged).toEqual(expect.arrayContaining([s.a, s.b]));
+    expect(m.merge.merged).toHaveLength(3);
+    expect(m.after).toEqual(m.before);
+  });
+
+  test("a person's rollback of a co-writer whose item is strict already (the parent wrote too): nothing of A or B reaches the target", async () => {
+    const { local, projectId } = await boot([PARENT, CHILD]);
+    const s = await child(local, projectId, true);
+    expect(s.root).toBe(get(s.parent.id).rootBranch);
+    await edit(s.p, projectId, s.root, 2);
+    ok(await local.call("agent.session.rollback", { sessionId: s.c.id, toRun: 0 }));
+    const item = await request(s.client, projectId, s.root);
+    expect(item.author).toBe(sessionAuthor(s.c));
+    const m = await merged(local, projectId, item);
+    expect(m.merge.merged).toEqual(expect.arrayContaining([s.a, s.b]));
+    expect(m.merge.merged).toHaveLength(3);
+    expect(m.after).toEqual(m.before);
   });
 });
 

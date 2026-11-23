@@ -36,7 +36,7 @@ import { REVIEW_OPEN_STATES } from "@finisher/contracts";
 import type { BranchView, ReviewPlan } from "@finisher/core-types";
 import { Effect, Option } from "effect";
 import type { ChainHooks } from "../chain/hooks.ts";
-import { isOpenEntry } from "../reviews/plan.ts";
+import { isOpenEntry, ownerOf } from "../reviews/plan.ts";
 import type { Reviews } from "../reviews/service.ts";
 import { type BranchReach, sessionAuthor } from "./reach.ts";
 import type { AgentStore } from "./store.ts";
@@ -197,7 +197,7 @@ export class ReviewLink {
       if (root === undefined || root.state !== "active" || root.parent == null) return;
       const plan = yield* port.plan(s.projectId, root.id, root.parent);
       const author = sessionAuthor(s);
-      if (!plan.entries.some((e) => e.branch === root.id && isOpenEntry(e) && e.author === author)) return;
+      if (!plan.entries.some((e) => e.branch === root.id && isOpenEntry(e) && ownerOf(e) === author)) return;
       this.#emit({ sessionId: s.id, projectId: s.projectId, branch: root.id, headSeq: root.head });
     });
   }

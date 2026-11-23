@@ -14,6 +14,7 @@ use serde_json::Value;
 use super::LogRec;
 use super::merge::MergePlan;
 use super::origin::Roots;
+use super::stack_key::StackKey;
 use crate::rebase::{Conflict, reasons};
 use crate::record::RecordKind;
 
@@ -41,7 +42,10 @@ pub enum EntryStatus {
 /// intent ops and commit time (unix ms), and what the merge does with it. `reason`: the
 /// conflict or exclusion reason (absent for `willMerge` and `alreadyPresent`); `blame`: the
 /// record a conflict is blamed on, when there is one. `actor`: the agent actor the server
-/// knows for the record (sub-project 7A's tracker), never set by the planner.
+/// knows for the record (sub-project 7A's tracker), never set by the planner. `stack`: the
+/// undo stack an `undo` or `redo` record acts on ([`StackKey::of_record`]), only when it is not
+/// its author's own (a rollback by a person or a parent session, arch D44, #309): review scope
+/// follows it, so such a record stays with the session whose stack it is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewEntry {
@@ -51,6 +55,8 @@ pub struct ReviewEntry {
     pub seq: u64,
     pub kind: RecordKind,
     pub author: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actor: Option<Value>,
     pub ops_count: usize,
@@ -107,6 +113,8 @@ pub(super) fn explain(
             seq: rec.seq,
             kind: r.kind,
             author: r.author.clone(),
+            stack: StackKey::of_record(r.kind, &r.author, r.intent.stack.as_deref())
+                .written_for(&r.author),
             actor: None,
             ops_count: r.intent.ops.len(),
             committed_at: r.committed_at,
