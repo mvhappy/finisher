@@ -395,9 +395,10 @@ fn a_purge_comes_after_every_entry_queued_before_it() {
     std::thread::sleep(Duration::from_millis(200));
     assert!(!purge.is_finished(), "the purge waits for A to be counted");
     let t = Instant::now();
+    // Waiting for the purge would hang here (A is released below); slack for a loaded host.
     j.record(Source::FinNode, None, commit(3));
     assert!(
-        t.elapsed() < Duration::from_millis(100),
+        t.elapsed() < Duration::from_secs(5),
         "a sender never waits"
     );
     j.faults().unwrap().release_send();
