@@ -3,9 +3,9 @@
 Goal: Batch W of the 6B-2 plan (revision 5): land the software halves of Tasks 11 and 12;
   the Windows GPU bench rows (below) and Tasks 13-14 stay owed as issues.
 Plan: docs/superpowers/plans/2026-11-17-sub-project-6b2-stateless-platform-codecs.md
-Status: Tasks 11 and 12 software halves done; integration merged (0fc0dbe22). Landing the
+Status: Tasks 11 and 12 software halves done; integration (with Batch C) merged (586b1ccb5). Landing the
   software half (fu-l3); `d3d11va/sys/` is unverified on Windows.
-Next step: Codex review findings fixed (6e7c057ed); land; file the bench rows below as one issue.
+Next step: targeted checks after 586b1ccb5 (running); land; file the bench rows below as one issue.
 Blockers/questions: the Windows key (`~/.ssh/finisher_win_pc`) is not on olhapi-t3code, so
   no Windows row ran in the L3 stream (rows owed, not worked around).
 Owed bench 1: `cargo check`/clippy `-D warnings` for `x86_64-pc-windows-msvc` (here only -gnu).
