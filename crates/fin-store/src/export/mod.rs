@@ -398,6 +398,7 @@ fn plan_step(store: &mut Store, branch: &str, last: u64) -> Result<Planned, Stor
         dir: segments_root(&store.project_dir).join(branch),
         retry,
         fence: store.export.lease.fence(),
+        twin: store.twin_mark(),
         #[cfg(any(test, feature = "test-hooks"))]
         fail_at: store.export.fail_at,
         #[cfg(any(test, feature = "test-hooks"))]
