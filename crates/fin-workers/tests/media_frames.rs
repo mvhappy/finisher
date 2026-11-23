@@ -507,6 +507,43 @@ fn crash_in_chunk_retries_only_that_chunk() {
     }
 }
 
+/// An entry that fails its check once every chunk is acknowledged (#254): the items keep their
+/// one report each, and the check's refusal is the job's.
+#[test]
+fn a_failed_finish_fails_the_job_not_the_acknowledged_items() {
+    if !gpu_or_skip("a_failed_finish_fails_the_job_not_the_acknowledged_items") {
+        return;
+    }
+    let c = clip(20, Size::new(1024, 576));
+    let fp = "test-crash-after-1-finish";
+    let p = params(
+        fp,
+        &c,
+        FramesSample::Stride { every_frames: 1 },
+        1024,
+        feed_gpu(),
+    );
+    let job = job_for(fp, Some(&c.path));
+    let first = go(&job, &p);
+    assert!(matches!(first.end, End::Died(_)), "{:?}", first.end);
+    // Chunk 0, kept from the first attempt, is no longer its frames' bytes.
+    let chunk0 = entry(&job, &p.key).join(chunk_name(0));
+    let mut bytes = std::fs::read(&chunk0).unwrap();
+    bytes.push(0);
+    std::fs::write(&chunk0, bytes).unwrap();
+    let mut retry = p.clone();
+    retry.only = Some(vec!["1".into(), "2".into()]);
+    let second = go(&job, &retry);
+    let got: Vec<_> = items(&second).into_iter().map(|(i, _)| i).collect();
+    assert_eq!(got, ["1", "2"], "{:?}", second.events);
+    assert_eq!(failed(&second), [], "acknowledged items reported again");
+    match &second.end {
+        End::Error(e) => assert_eq!(e.code, "MEDIA_CORRUPT", "{e:?}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(!entry(&job, &p.key).join(META_FILE).exists());
+}
+
 #[test]
 fn original_missing_is_originals_missing() {
     if !gpu_or_skip("original_missing_is_originals_missing") {

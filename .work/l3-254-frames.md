@@ -6,7 +6,7 @@ Gitea #254 (6B-2 Batch E media.frames leftovers), items 1-5; macOS check and exa
 ## Status
 - Item 1 (learned worker GPU): already on the branch (e68a2330c..9302816b0), tests in media-frames.test.ts "the worker's GPU identity".
 - Item 2 (re-probe kept): done.
-- Item 3 (items reported twice on a failed finish): test written (media_frames.rs).
+- Item 3 (items reported twice on a failed finish): done.
 - Item 4 (refusal codes): stopped, needs an owner decision (thumbs has the same split).
 - Item 5 (Landlock through framesReads): test written (media-sandbox.test.ts).
 
