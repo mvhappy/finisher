@@ -7,8 +7,10 @@
  * are the contracts' types (`@finisher/contracts`, types only: nothing of Effect is loaded here).
  *
  * Failures are thrown as `FinErrorLike` objects `{code, message, details, fix?}` (what the
- * RPC client decodes a `FinError` to). Anything thrown without a string `code` is a transport
- * failure (a closed socket, a timeout in the client), which the session treats as retryable.
+ * RPC client decodes a `FinError` to, and the client's own `SERVER_TIMEOUT` for a unary call
+ * that got no answer in time, `INTERNAL` for a server fault). Anything thrown without a string
+ * `code` is a transport failure (a socket that did not open, closed or broke the protocol, a call
+ * the server interrupted), which the session treats as retryable.
  *
  * Seam for 6F Task 5 (fonts): add `fontsUrl(payload: FontsUrlPayload)` here and a `{fontsSha256}`
  * member to `CapTarget` (`cap-urls.ts`); `CapUrls` mints through its `mint` option

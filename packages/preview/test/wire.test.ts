@@ -115,14 +115,34 @@ describe("wire", () => {
     expect(() => decodeFrames("[1]\n")).toThrow();
   });
 
-  it("failure_without_fin_error_is_not_coded", () => {
+  it("die_and_uncoded_fail_are_internal", () => {
+    // As `fin` (`crates/fin/src/client.rs` `failure`): a defect is the server's bug, not a
+    // transport failure a session would retry.
     const die = exitResult({ _tag: "Failure", cause: [{ _tag: "Die", defect: "boom" }] });
-    expect(die.ok ? undefined : die.error).toBeInstanceOf(Error);
+    expect(die.ok ? undefined : die.error).toMatchObject({ code: "INTERNAL", details: { defect: "boom" } });
+    const uncoded = exitResult({ _tag: "Failure", cause: [{ _tag: "Fail", error: { reason: "x" } }] });
+    expect(uncoded.ok ? undefined : uncoded.error).toMatchObject({ code: "INTERNAL", details: { error: { reason: "x" } } });
     // The first `Fail` carrying a `FinError` wins over defects and interrupts beside it.
     const mixed = exitResult({
       _tag: "Failure",
-      cause: [{ _tag: "Interrupt", fiberId: 1 }, { _tag: "Fail", error: { _tag: "FinError", code: "ENGINE_CLOSED", message: "closed" } }],
+      cause: [{ _tag: "Interrupt", fiberId: 1 }, { _tag: "Die", defect: "d" }, { _tag: "Fail", error: { _tag: "FinError", code: "ENGINE_CLOSED", message: "closed" } }],
     });
     expect(mixed.ok ? undefined : mixed.error).toEqual({ code: "ENGINE_CLOSED", message: "closed", details: {} });
+  });
+
+  it("interrupt_only_exit_is_not_coded", () => {
+    const r = exitResult({ _tag: "Failure", cause: [{ _tag: "Interrupt", fiberId: 1 }] });
+    expect(r.ok ? undefined : r.error).toBeInstanceOf(Error);
+    expect(r.ok ? undefined : (r.error as { code?: unknown }).code).toBeUndefined();
+  });
+
+  it("failure_cause_as_object_decodes", () => {
+    // `fin` accepts a cause given as one reason object as well as an array of them.
+    const text = '{"_tag":"Exit","requestId":"1","exit":{"_tag":"Failure","cause":{"_tag":"Fail","error":{"_tag":"FinError","code":"CONFLICT","message":"m"}}}}\n';
+    const frame = decodeFrames(text).frames[0]!;
+    if (frame._tag !== "Exit") throw new Error("not an Exit");
+    const r = exitResult(frame.exit);
+    expect(r.ok ? undefined : r.error).toEqual({ code: "CONFLICT", message: "m", details: {} });
+    expect(() => decodeFrames('{"_tag":"Exit","requestId":"1","exit":{"_tag":"Failure","cause":"x"}}\n')).toThrow();
   });
 });

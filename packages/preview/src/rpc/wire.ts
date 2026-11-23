@@ -74,7 +74,11 @@ const requestIdOf = (f: Record<string, unknown>): string => {
 
 function decodeExit(v: unknown): ExitEncoded {
   if (isObject(v) && v._tag === "Success") return { _tag: "Success", value: v.value };
-  if (isObject(v) && v._tag === "Failure" && Array.isArray(v.cause)) return { _tag: "Failure", cause: v.cause };
+  if (isObject(v) && v._tag === "Failure") {
+    // A cause is an array of reasons, or (as `fin` reads it, `client.rs` `failure`) one reason.
+    if (Array.isArray(v.cause)) return { _tag: "Failure", cause: v.cause };
+    if (isObject(v.cause)) return { _tag: "Failure", cause: [v.cause] };
+  }
   throw new WireError("an Exit frame without a Success or Failure exit");
 }
 
@@ -118,37 +122,43 @@ export function decodeFrames(text: string): { frames: ServerFrame[]; skipped: nu
   return { frames, skipped };
 }
 
-/** A `FinError` as `FinErrorLike` (`{code, message, details, fix?}`), or `undefined`. */
-function finErrorOf(e: unknown): FinErrorLike | undefined {
-  if (!isObject(e) || typeof e.code !== "string") return undefined;
+/** The fix of every `INTERNAL` this client raises for the server (as `fin`'s). */
+const REPORT = "report this as a bug in finisherd";
+
+/** A `FinError` as `FinErrorLike` (`{code, message, details, fix?}`); without a code, `INTERNAL`. */
+function finErrorOf(e: unknown): FinErrorLike {
+  if (!isObject(e) || typeof e.code !== "string") return finError("INTERNAL", "the server failed without an error code", { error: e ?? null }, REPORT);
   const details = isObject(e.details) ? e.details : {};
   const message = typeof e.message === "string" ? e.message : e.code;
   return finError(e.code, message, details, typeof e.fix === "string" ? e.fix : undefined);
 }
 
 /**
- * A call's result: the value of a `Success`; for a `Failure`, the first `Fail` that carries a
- * `FinError`, else a `TransportError` (a defect on the server, or interrupts only).
+ * The `INTERNAL` of a connection-wide `Defect` or `ClientProtocolError` frame (as `fin`,
+ * `client_stream.rs`, `client.rs`): the server's bug or a frame it could not read, not a
+ * transport failure a session would retry.
+ */
+export function connectionError(frame: Extract<ServerFrame, { _tag: "Defect" | "ClientProtocolError" }>): FinErrorLike {
+  return frame._tag === "Defect"
+    ? finError("INTERNAL", "the server reported a protocol defect", { defect: frame.defect ?? null }, REPORT)
+    : finError("INTERNAL", "the server rejected a frame from this client", { error: frame.error ?? null }, REPORT);
+}
+
+/**
+ * A call's result: the value of a `Success`; for a `Failure`, as `fin` reads it
+ * (`crates/fin/src/client.rs` `failure`): the first `Fail` (its `FinError`, or `INTERNAL` without
+ * a code), else a `Die` as `INTERNAL`. A cause of interrupts only is a `TransportError` where
+ * `fin` says `CANCELLED`: a page sees one when the server stops the call (it is stopping, or the
+ * connection is going), which `PreviewSession` must answer by reconnecting, and an uncoded error
+ * is what it retries.
  */
 export function exitResult(exit: ExitEncoded): { ok: true; value: unknown } | { ok: false; error: FinErrorLike | TransportError } {
   if (exit._tag === "Success") return { ok: true, value: exit.value };
   const causes = exit.cause.filter(isObject);
-  for (const c of causes) {
-    const e = c._tag === "Fail" ? finErrorOf(c.error) : undefined;
-    if (e !== undefined) return { ok: false, error: e };
-  }
-  const die = causes.find((c) => c._tag === "Die");
-  if (die !== undefined) return { ok: false, error: new TransportError(`the server failed the call: ${describe(die.defect)}`) };
   const fail = causes.find((c) => c._tag === "Fail");
-  if (fail !== undefined) return { ok: false, error: new TransportError(`the server failed the call: ${describe(fail.error)}`) };
-  return { ok: false, error: new TransportError("the call was interrupted") };
-}
-
-function describe(v: unknown): string {
-  if (typeof v === "string") return v;
-  try {
-    return JSON.stringify(v) ?? String(v);
-  } catch {
-    return String(v);
-  }
+  if (fail !== undefined) return { ok: false, error: finErrorOf(fail.error) };
+  const die = causes.find((c) => c._tag === "Die");
+  if (die !== undefined) return { ok: false, error: finError("INTERNAL", "the server crashed while handling the request", { defect: die.defect ?? null }, REPORT) };
+  if (causes.some((c) => c._tag === "Interrupt")) return { ok: false, error: new TransportError("the server interrupted the call") };
+  return { ok: false, error: new TransportError("the server broke the protocol: a failure without a reason") };
 }

@@ -12,17 +12,24 @@
  *   (no answer, a range that meets the client's) is a `TransportError`.
  * - **After a close** every open call and stream fails with a `TransportError`; the next call
  *   opens a new socket with a new ticket. Nothing is replayed: `PreviewSession` owns re-snapshot
- *   and backoff.
+ *   and backoff. A call made while a socket is opening (or its failed open is being explained)
+ *   waits for that open: one socket, one ticket.
+ * - **Server faults.** A `Defect` or `ClientProtocolError` frame closes the socket and fails
+ *   every open call with `INTERNAL` (as `fin`); so does an exit that died (`wire.ts`).
+ * - **Unary calls** fail with `SERVER_TIMEOUT` (`fin`'s code) when no answer came within
+ *   `callTimeoutMs` (default 30 s, counted from the call, so a socket that never opens is
+ *   covered too), and the call is interrupted on the server. Streams have no timeout.
  * - **Streams** (`opsSubscribe`, `patchesSubscribe`) acknowledge a chunk once the consumer took
  *   its last value and asks for more (back-pressure reaches the server), end on a clean `Exit`,
  *   throw the `FinErrorLike` of a failed one, and on `signal` (or a consumer that stops) end and
- *   send `Interrupt`.
+ *   send `Interrupt`, at once even while the consumer holds a value.
  * - **Unknown frames** are skipped and counted (`stats().skipped`, arch D39).
  */
 import type { ClientRpc, FinErrorLike } from "../session/rpc.ts";
 import { finError } from "../session/rpc.ts";
 import {
   CLIENT_PROTOCOL,
+  connectionError,
   decodeFrames,
   encodeAck,
   encodeInterrupt,
@@ -56,11 +63,19 @@ export interface ConnectOptions {
   readonly fetch?: (url: string, init: RequestInit) => Promise<Response>;
   /** The versions offered (default `CLIENT_PROTOCOL`, the contracts' `PROTOCOL_MIN..PROTOCOL_VERSION`). */
   readonly protocol?: ProtocolRange;
+  /** How long a unary call waits for its answer, in ms (default `CALL_TIMEOUT_MS`); not streams. */
+  readonly callTimeoutMs?: number;
 }
 
+/** A unary call's default timeout, as `fin`'s default request timeout. */
+export const CALL_TIMEOUT_MS = 30_000;
+
 export interface WireClient extends ClientRpc {
-  /** `skipped`: frames of an unknown `_tag`; `protocol`: the open socket's subprotocol, if one is open. */
-  stats(): { skipped: number; protocol: string | undefined };
+  /**
+   * `skipped`: frames of an unknown `_tag`; `protocol`: the open socket's subprotocol, if one is
+   * open; `calls`: the calls and streams running on it.
+   */
+  stats(): { skipped: number; protocol: string | undefined; calls: number };
   /** Closes the socket; every later call fails with a `TransportError`. */
   close(): void;
 }
@@ -68,7 +83,7 @@ export interface WireClient extends ClientRpc {
 interface Call {
   chunk?(values: ReadonlyArray<unknown>): void;
   exit(exit: ExitEncoded): void;
-  lost(error: TransportError): void;
+  lost(error: FinErrorLike | TransportError): void;
 }
 
 /** One socket and the calls running on it. */
@@ -78,7 +93,7 @@ class Connection {
   readonly #onSkipped: (n: number) => void;
   readonly #onLost: () => void;
   #next = 1;
-  #lost: TransportError | undefined;
+  #lost: FinErrorLike | TransportError | undefined;
 
   constructor(ws: WebSocketLike, onSkipped: (n: number) => void, onLost: () => void) {
     this.#ws = ws;
@@ -93,16 +108,28 @@ class Connection {
     return this.#ws.protocol;
   }
 
-  /** Sends a `Request`; its id. On a lost connection `call.lost` runs (asynchronously). */
+  get lost(): boolean {
+    return this.#lost !== undefined;
+  }
+
+  get calls(): number {
+    return this.#calls.size;
+  }
+
+  /**
+   * Sends a `Request`; its id. Throws what encoding the payload throws, with nothing registered.
+   * On a lost connection `call.lost` runs (asynchronously).
+   */
   start(tag: string, payload: unknown, call: Call): string {
     const id = String(this.#next++);
+    const text = encodeRequest(id, tag, payload);
     const lost = this.#lost;
     if (lost !== undefined) {
       queueMicrotask(() => call.lost(lost));
       return id;
     }
     this.#calls.set(id, call);
-    this.#send(encodeRequest(id, tag, payload));
+    this.#send(text);
     return id;
   }
 
@@ -152,12 +179,12 @@ class Connection {
           break;
         case "Defect":
         case "ClientProtocolError":
-          return this.#fail(new TransportError(`the server ended the connection (${frame._tag})`));
+          return this.#fail(connectionError(frame));
       }
     }
   }
 
-  #fail(error: TransportError): void {
+  #fail(error: FinErrorLike | TransportError): void {
     if (this.#lost !== undefined) return;
     this.#lost = error;
     const calls = [...this.#calls.values()];
@@ -199,6 +226,7 @@ export function connect(opts: ConnectOptions): WireClient {
   const range = opts.protocol ?? CLIENT_PROTOCOL;
   const Ctor: WebSocketConstructor = opts.WebSocket ?? (globalThis.WebSocket as unknown as WebSocketConstructor);
   const fetchFn = opts.fetch ?? ((url, init) => globalThis.fetch(url, init));
+  const callTimeoutMs = opts.callTimeoutMs ?? CALL_TIMEOUT_MS;
   let current: Promise<Connection> | undefined;
   let live: Connection | undefined;
   let closed = false;
@@ -240,12 +268,15 @@ export function connect(opts: ConnectOptions): WireClient {
       ws.addEventListener("error", () => resolve(false));
       ws.addEventListener("close", () => resolve(false));
     });
+    // Until it is open, a lost socket is this open's failure (which `connection()` clears once
+    // the HTTP check answered), not a lost connection: a call meanwhile waits for the same open.
+    let ready = false;
     const conn: Connection = new Connection(
       ws,
       (n) => (skipped += n),
       () => {
         if (live === conn) live = undefined;
-        onLost();
+        if (ready) onLost();
       },
     );
     if (!(await opened)) {
@@ -256,6 +287,8 @@ export function connect(opts: ConnectOptions): WireClient {
       conn.close();
       throw new TransportError("the client was closed");
     }
+    if (conn.lost) throw new TransportError("the connection to the server closed");
+    ready = true;
     live = conn;
     return conn;
   };
@@ -274,25 +307,56 @@ export function connect(opts: ConnectOptions): WireClient {
     return current;
   };
 
-  const call = async <T>(tag: string, payload: unknown): Promise<T> => {
-    const conn = await connection();
-    return new Promise<T>((resolve, reject) => {
-      conn.start(tag, payload, {
-        exit: (exit) => {
-          const r = exitResult(exit);
-          if (r.ok) resolve(r.value as T);
-          else reject(r.error);
+  const call = <T>(tag: string, payload: unknown): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      let settled = false;
+      let stop: (() => void) | undefined;
+      const settle = (f: () => void): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        f();
+      };
+      const timer = Number.isFinite(callTimeoutMs)
+        ? setTimeout(() => {
+            settle(() =>
+              reject(
+                finError(
+                  "SERVER_TIMEOUT",
+                  `finisherd did not answer ${tag} within ${callTimeoutMs / 1000} s`,
+                  { tag, timeoutMs: callTimeoutMs },
+                  "check that finisherd is responsive; a commit may have landed, so retry it with the same txId",
+                ),
+              ),
+            );
+            stop?.();
+          }, callTimeoutMs)
+        : undefined;
+      connection().then(
+        (conn) => {
+          if (settled) return;
+          try {
+            const id = conn.start(tag, payload, {
+              exit: (exit) => {
+                const r = exitResult(exit);
+                settle(() => (r.ok ? resolve(r.value as T) : reject(r.error)));
+              },
+              lost: (error) => settle(() => reject(error)),
+            });
+            stop = () => conn.interrupt(id);
+          } catch (e) {
+            settle(() => reject(e));
+          }
         },
-        lost: reject,
-      });
+        (e: unknown) => settle(() => reject(e)),
+      );
     });
-  };
 
   async function* stream<T>(tag: string, payload: unknown, signal: AbortSignal): AsyncGenerator<T> {
     if (signal.aborted) return;
     const conn = await untilAborted(connection(), signal);
     if (conn === undefined) return;
-    type Item = { values: ReadonlyArray<unknown> } | { exit: ExitEncoded } | { error: TransportError };
+    type Item = { values: ReadonlyArray<unknown> } | { exit: ExitEncoded } | { error: FinErrorLike | TransportError };
     const queue: Item[] = [];
     let wake: (() => void) | undefined;
     const push = (item: Item): void => {
@@ -300,7 +364,11 @@ export function connect(opts: ConnectOptions): WireClient {
       wake?.();
     };
     const id = conn.start(tag, payload, { chunk: (values) => push({ values }), exit: (exit) => push({ exit }), lost: (error) => push({ error }) });
-    const onAbort = (): void => wake?.();
+    // The server stops at once, even while the consumer holds a value and asks for nothing.
+    const onAbort = (): void => {
+      conn.interrupt(id);
+      wake?.();
+    };
     signal.addEventListener("abort", onAbort);
     let ended = false;
     try {
@@ -344,7 +412,7 @@ export function connect(opts: ConnectOptions): WireClient {
     mediaPreviewFrames: (params) => call("media.previewFrames", params),
     opsSubscribe: (params, signal) => stream("ops.subscribe", params, signal),
     patchesSubscribe: (params, signal) => stream("patches.subscribe", params, signal),
-    stats: () => ({ skipped, protocol: live?.protocol }),
+    stats: () => ({ skipped, protocol: live?.protocol, calls: live?.calls ?? 0 }),
     close: () => {
       closed = true;
       live?.close();
