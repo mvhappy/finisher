@@ -4,21 +4,36 @@
 //! declarations of `shim/fin_vpx.c`, which owns every libvpx struct and the decoder's frame
 //! buffers, so Rust mirrors none of their layouts.
 //!
-//! **Linux x86_64 only** (6B-2 OD11: no libvpx on Windows or macOS). On every other target the
-//! crate is empty and `build.rs` compiles nothing, **Linux aarch64 included**: no aarch64 Linux
-//! host, cross toolchain or CI job exists to build and test it, so it is gated off (6B-2 Batch C
-//! review, S3) until #376 ("libvpx VP9 decode on Linux aarch64") is worked. Its
-//! generated configuration stays under `config/aarch64-unknown-linux-gnu/`, so lifting the gate
-//! is widening [`BUILT`]'s `cfg` here and in `build.rs`. A crate of its own with no features, so
-//! the C build runs once per profile. The safe wrapper is `fin-codecs`' `vpx/ffi.rs`.
+//! **Linux x86_64 and aarch64 only**, the shipped Linux targets (6B-2 OD11: no libvpx on Windows
+//! or macOS; aarch64 since #376, Neon C intrinsics). On every other target the crate is empty and
+//! `build.rs` compiles nothing. A crate of its own with no features, so the C build runs once per
+//! profile. The safe wrapper is `fin-codecs`' `vpx/ffi.rs`.
 
 #[cfg(test)]
 mod version;
 
-/// Whether this target links libvpx: Linux x86_64 only (`build.rs` keeps the same rule).
-pub const BUILT: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+#[cfg(test)]
+mod tests {
+    /// libvpx is built on both shipped Linux targets, x86_64 and aarch64 (#376), and nowhere
+    /// else.
+    #[test]
+    fn built_on_the_shipped_linux_targets() {
+        let linux = cfg!(target_os = "linux");
+        let shipped = cfg!(any(target_arch = "x86_64", target_arch = "aarch64"));
+        assert_eq!(super::BUILT, linux && shipped);
+    }
+}
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+/// Whether this target links libvpx: Linux x86_64 and aarch64 (`build.rs` keeps the same rule).
+pub const BUILT: bool = cfg!(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+));
+
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 mod linux {
     use std::ffi::c_char;
 
@@ -258,16 +273,8 @@ mod linux {
     }
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 pub use linux::*;
-
-#[cfg(test)]
-mod gate {
-    /// The gate (6B-2 Batch C review, S3): libvpx is linked on Linux x86_64 and nowhere else,
-    /// Linux aarch64 included.
-    #[test]
-    fn libvpx_is_built_on_linux_x86_64_only() {
-        let want = cfg!(target_os = "linux") && cfg!(target_arch = "x86_64");
-        assert_eq!(super::BUILT, want);
-    }
-}
