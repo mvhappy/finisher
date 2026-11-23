@@ -31,6 +31,9 @@ export const steps = [
   ["node", ["scripts/check-strip-types.mjs"]],
   // The Rust SDK's recorded public set only grows by new entries (arch D45, #311).
   ["node", ["scripts/check-sdk-surface.mjs"]],
+  // Error codes are append-only (arch D51, #323): against the merge base, no code changes class
+  // or goes, and none becomes untyped, unless scripts/error-ledger-breaks.json lists it.
+  ["node", ["scripts/check-error-ledger.mjs"]],
   ["node", ["scripts/check-rust-fmt.mjs"]],
   ["node", ["scripts/check-test-hooks.mjs"]],
   // Workers never start processes (5C-1 plan Decision 24).
@@ -63,6 +66,8 @@ export const steps = [
   // `disallowed-methods` denied (the unlisted `allow`s are check-clippy-config's).
   ["cargo", ["clippy", "-q", ...listedCrates(".").flatMap((c) => ["-p", c]), "--all-targets", "--", "-D", "clippy::disallowed_methods"]],
   ["cargo", ["build", "-q", "-p", "fin-core", "--target", "wasm32-unknown-unknown"]],
+  // The error catalogue builds for the browser too (arch D51, #323).
+  ["cargo", ["build", "-q", "-p", "fin-errors", "--target", "wasm32-unknown-unknown"]],
   ["cargo", ["build", "-q", "-p", "fin-text", "--target", "wasm32-unknown-unknown"]],
   ["cargo", ["build", "-q", "-p", "fin-plugin-api", "--target", "wasm32-unknown-unknown"]],
   ["cargo", ["build", "-q", "-p", "fin-media", "-p", "fin-container", "--target", "wasm32-unknown-unknown"]],

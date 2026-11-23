@@ -1,6 +1,6 @@
 // The napi `JobHost` (5C-1 plan, Task 6) over the test-hooks `fin-workers` in test/native/.
 import { spawn as spawnChild } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -33,6 +33,28 @@ interface StartOpts {
   onEach?: (e: JobHostEvent) => void;
   /** Keeps only the first 32 characters of each stderr line (floods). */
   slim?: boolean;
+  /**
+   * The mechanism the host's sandbox spawner decides from when it starts: `disabled` (the
+   * default: these are tests of the transport, whose bare requests the `worker` profile, ready
+   * on Linux since #424, would refuse) or `host` (this host's own).
+   */
+  mechanism?: "disabled" | "host";
+}
+
+/** fin-sandbox's test hook for the mechanism (`test-hooks` builds), read as the host starts. */
+const STATUS_ENV = "FIN_TEST_SANDBOX_STATUS";
+
+/** Runs `f` with the mechanism stubbed `disabled` unless `mechanism` is `host`. */
+async function withMechanism<T>(mechanism: StartOpts["mechanism"], f: () => Promise<T>): Promise<T> {
+  if (mechanism === "host") return f();
+  const saved = process.env[STATUS_ENV];
+  process.env[STATUS_ENV] = "disabled";
+  try {
+    return await f();
+  } finally {
+    if (saved === undefined) delete process.env[STATUS_ENV];
+    else process.env[STATUS_ENV] = saved;
+  }
 }
 
 interface TestHost {
@@ -65,7 +87,7 @@ async function start(opts: Partial<JobHostOptions> = {}, so: StartOpts = {}): Pr
   mkdirSync(join(dir, "tmp"));
   const seen: Seen[] = [];
   const waiters = new Set<(e: JobHostEvent) => void>();
-  const host = await JobHost.start(
+  const host = await withMechanism(so.mechanism, () => JobHost.start(
     // cgroups off: the delegation notice would repeat for every host (the caps test keeps `auto`).
     { binaryDir: BIN_DIR, timing: { killWaitMs: 3000 }, cgroups: "off", ...opts },
     (e) => {
@@ -78,7 +100,7 @@ async function start(opts: Partial<JobHostOptions> = {}, so: StartOpts = {}): Pr
       seen.push({ at, handed, e });
       for (const w of waiters) w(e);
     },
-  );
+  ));
   return track({
     host,
     seen,
@@ -119,14 +141,14 @@ function worker(t: TestHost, args: string[] = ["test"]): JobSpawnRequest {
   return { role: "worker", family: "test", program: { bundled: "fin-workers" }, args, env: env(t.dir), cwd: t.dir, label: "test" };
 }
 
-function startMsg(t: TestHost, job: string, kind: string, params: unknown): HostMsg {
+function startMsg(t: TestHost, job: string, kind: string, params: unknown, dir = t.dir): HostMsg {
   return {
     t: "start",
     job: { id: job, kind, kindVersion: 1, params, attempt: 1 },
     limits: { aliveMs: 100 },
     files: [],
     helpers: [],
-    dirs: { job: t.dir, tmp: join(t.dir, "tmp") },
+    dirs: { job: dir, tmp: join(dir, "tmp") },
     diagnostics: false,
   };
 }
@@ -154,11 +176,17 @@ function progressOf(t: TestHost, proc: number): Seen[] {
 
 describe("JobHost", () => {
   test("starts_and_reports_caps", async () => {
-    const t = await start({ cgroups: "auto" });
+    const t = await start({ cgroups: "auto" }, { mechanism: "host" });
     const caps = t.host.caps();
-    // Plan 7C Task 7: the sandbox spawner; a profile applies once its row is in `READY` on this OS.
-    const plugin = sandboxStatus().plugin.kind;
-    expect(caps).toMatchObject({ sandbox: "fin-sandbox", sandboxed: false, profiles: { worker: "disabled", plugin }, perJobGrants: false });
+    // Plan 7C Task 7: the sandbox spawner; a profile applies once its row is in `READY` on this
+    // OS (`worker` on Linux since #424), as this host's status reports it.
+    const { worker, plugin } = sandboxStatus();
+    const enforced = worker.kind === "enforced" && plugin.kind === "enforced";
+    const perJobGrants = worker.kind === "enforced" && (win || process.platform === "linux");
+    expect(caps).toMatchObject({ sandbox: "fin-sandbox", sandboxed: enforced, profiles: { worker: worker.kind, plugin: plugin.kind }, perJobGrants });
+    // The transport tests' host: the mechanism stubbed off, so nothing is applied.
+    const off = (await start({}, { mechanism: "disabled" })).host.caps();
+    expect(off).toMatchObject({ sandboxed: false, profiles: { worker: "disabled", plugin: "disabled" }, perJobGrants: false });
     if (win) expect(caps).toMatchObject({ killTree: "jobObject", leafLimits: true, cgroupMemory: true, watchdog: false });
     else expect(caps.watchdog).toBe(true);
     if (process.platform === "darwin") expect(caps.killTree).toBe("processGroup");
@@ -179,6 +207,36 @@ describe("JobHost", () => {
     // Gone: nothing to enqueue to (an unknown id too).
     expect(t.host.send(proc, { t: "shutdown" })).toBe("gone");
     expect(t.host.send(proc + 1000, { t: "shutdown" })).toBe("gone");
+  });
+
+  // #424: on a host where the worker profile is enforced, a cold job's worker confines itself
+  // (its hello names the profile) and still runs its job: the job directory under
+  // `<serverData>/jobs`, TMPDIR granted read-write.
+  test("a_confined_worker_runs_its_job", { timeout: 30_000 }, async (ctx) => {
+    const profile = sandboxStatus().worker;
+    if (profile.kind !== "enforced") {
+      expect(process.env.FIN_REQUIRE_LANDLOCK === "1", `FIN_REQUIRE_LANDLOCK=1 but the worker profile is ${JSON.stringify(profile)}`).toBe(false);
+      return ctx.skip();
+    }
+    const serverData = realpathSync(mkdtempSync(join(tmpdir(), "fin-jobhost-sd-")));
+    const job = join(serverData, "jobs", "j1");
+    mkdirSync(join(job, "tmp"), { recursive: true, mode: 0o700 });
+    const t = await start({ serverData }, { mechanism: "host" });
+    try {
+      expect(t.host.caps().profiles.worker).toBe("enforced");
+      const group = t.host.openGroup({ label: "test", qos: "normal" });
+      const tmp = join(job, "tmp");
+      const req: JobSpawnRequest = { ...worker(t), cwd: job, env: { ...env(t.dir), TMPDIR: tmp, TEMP: tmp, TMP: tmp }, grants: [{ path: tmp, mode: "readWrite" }] };
+      const proc = await t.host.spawn(group, req);
+      const hello = await t.waitFor((e) => e.type === "hello" && e.proc === proc);
+      expect(hello).toMatchObject({ hello: { role: "worker", family: "test", selfSandbox: "worker" } });
+      expect(t.host.send(proc, startMsg(t, "j1", "test.echo", { value: 7 }, job))).toBe("ok");
+      expect(await t.waitFor(isResult(proc))).toMatchObject({ msg: { t: "result", job: "j1", value: { value: 7 } } });
+      await t.waitFor(isExit(proc));
+      expect(exitOf(t, proc)).toMatchObject({ reason: "exited", code: 0 });
+    } finally {
+      rmSync(serverData, { recursive: true, force: true });
+    }
   });
 
   test("send_answers_full_for_a_process_not_reading", { timeout: 30_000 }, async () => {
