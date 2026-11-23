@@ -167,7 +167,7 @@ fails the whole decode.
    on the state the reader could build; it is read-only for writes with `NEWER_FORMAT`
    `{class: "additive", sinceSeq, schemaVersion, supported}`; status shows the reason. This is
    the "phone one release behind keeps reading" of the mobile decisions.
-4. **May older code write after an additive step?** (a) *Recommended:* yes while the branch is
+4. **May older code write after an additive step?** (a) *Decided (owner, 2026-11-23):* yes while the branch is
    **not partial** (it has understood every record in full), at its own schema version; a newer
    reader upcasts those records by identity. Never once partial: its validation knows nothing
    of the members it skipped (it could remove an asset a skipped mask names, and the newer
@@ -284,7 +284,7 @@ moved out of `lib.rs`, which is at 599 lines); `Probe.fingerprint` becomes `fp2`
 1. **Shape.** *Recommended:*
    `AssetLocation {root: AssetRoot, path: String}` with
    `AssetRoot` tagged by `kind`: `{"kind":"project"}`, `{"kind":"library","id":"<id>"}`,
-   `{"kind":"folder","id":"<id>"}` (a linked folder, Owner question 1) and
+   `{"kind":"folder","id":"<id>"}` (a linked folder, owner decision 1, 2026-11-23) and
    `{"kind":"legacy"}` (point 3). On the asset the field is `location`.
 2. **Relative path grammar** (structural, checked in `fin-core`, pure): UTF-8, `/`-separated,
    1 to 4096 bytes, no empty, `.` or `..` component, no leading `/`, no `\`, NUL or control
@@ -316,8 +316,8 @@ outside the project and every library has no root to name (#114: people link fro
 
 **Design points.**
 
-1. **The root of a file outside the project and the libraries** (Owner question 1).
-   (a) *Recommended:* a **linked folder**: the server registers the file's parent directory
+1. **The root of a file outside the project and the libraries** (owner decision 1, 2026-11-23).
+   (a) *Decided (owner, 2026-11-23):* a **linked folder**: the server registers the file's parent directory
    under a new id in `control.db` (`linked_folders`, chain `media` migration 0002: `id`,
    `root`, `rootKey`, `createdAt`, `by`) and the record names
    `{root: {kind: "folder", id}, path: <file name>}`. A later file below a registered folder
@@ -663,32 +663,29 @@ offline. Read-only (`OLD_LAYOUT`) folders are never converted.
   classes, the floor fields, the tolerant read, 8 → 9), §3.11, §4.9.5 (correct the stage-1
   table row, see "Spec contradictions"), §4.9.6, §5.7; media spec §3.1, §7.2, §9.1;
   control-plane spec §7.1, §7.3; mobile decisions §2; plugins-first-class §3.14 (the
-  client-op step from 8).
+  client-op step from 8). Record both owner decisions of 2026-11-23 (the `folder` root kind in
+  arch D40 and sub-project 4 §5.7; older code writing until it meets an unknown member in
+  sub-project 4 §2 principle 6 and §3.2).
 - [ ] 16.2 Close #298, #301, #302 after the merge, citing the merge commit; note on #97 that
   the hash stage is Task 11 and on #114 that the linked folder is the vetted folder's root.
 
 ---
 
-## Owner questions
+## Owner decisions (2026-11-23)
 
-1. **A third root kind for media outside the project and the libraries** (Task 6, Task 7).
-   D40 says the root is "the project folder or a registered library id"; the decision of
-   2026-11-18 on #114 says people link from anywhere.
-   - (a) *Recommended:* a `folder` root, a linked folder registered server-locally at link
-     time (id in the record, directory in `control.db`), not indexed, relinked as a unit.
-   - (b) Keep two kinds and auto-register a library per linked folder: unasked indexing, and
-     `LIBRARY_OVERLAP` blocks a later library around it.
-   - (c) Two kinds and refuse other files until the user registers a library or copies the
-     file in: reverses the 2026-11-18 decision.
+Both questions were answered by the owner on 2026-11-23 and recorded on #301 and #298.
+
+1. **A third root kind, `folder`, for media outside the project and the libraries** (Task 6,
+   Task 7): decided (a). A linked folder is registered server-locally when a file is linked
+   (its id in the record, its directory in `control.db`), is not indexed, and is relinked as a
+   unit. Not chosen: auto-registering a library per folder, or refusing such files.
 2. **Older code may write after an additive step while it has understood everything**
-   (Task 3 point 4). Principle 6 is titled "newer data is never written by older code"; its
-   D39 amendment says older code "keeps working".
-   - (a) *Recommended:* it may write at its own version until it meets a member it does not
-     know on that branch, then it is read-only "update needed".
-   - (b) Read-only from the first newer record: simpler, but an updated machine locks the rest
-     of a fleet out of writing although nothing new was used.
+   (Task 3 point 4): decided (a). It keeps writing at its own version until it meets a member
+   it does not know on that branch; from then the branch is read-only "update needed". Not
+   chosen: read-only from the first newer record.
 
-Everything else above is decided by its recommendation unless the design review changes it.
+Task 16 records both in the specs. Everything else above is decided by its recommendation
+unless the design review changes it.
 
 ## Spec contradictions found
 
@@ -696,7 +693,7 @@ Everything else above is decided by its recommendation unless the design review 
   shapes and a client-tx identity (`CLIENT_TX_IDENTITY_FROM`)"; the amendment under the table
   and D40 make it neither. Task 8 builds a `ClientOpStep` from 8; Task 16 corrects the row.
 - **D40's two roots against #114's "link from anywhere"** and the registry's `LIBRARY_OVERLAP`
-  rule: Owner question 1.
+  rule: owner decision 1, 2026-11-23.
 - **Library ids are per-server** (control-plane §7.1: a root belongs to one server) while D40
   puts a library id into records that travel: Task 7 point 3 lets a second server register
   the same id.
