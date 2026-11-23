@@ -211,3 +211,74 @@ branch lands.
 - [ ] **4. Follow-up issue** for H6: filed as #365.
 - [ ] **5. Verify:** `pnpm --filter finisherd test`, typecheck, gates; the full set before landing
   (`pnpm e2e` if the server path changed).
+
+---
+
+## Task #362: a default `fin look` frame stays under the image byte cap
+
+**Branch:** `arch-362-look-cap`. **Files:** `crates/fin/src/commands/look.rs` (the fit),
+`crates/fin/src/images.rs` (the pixel cap), a new `crates/fin-workers/src/media/png_out.rs`
+(the encoder `write_png` calls), the PNG readers that assumed RGBA
+(`crates/fin-workers/tests/media_support/mod.rs`, `examples/reference_render/main.rs`,
+`scripts/e2e/look-lib.mjs`), `tool-images.ts` (a comment); specs: agent §4.4, arch §2 under
+D54. No file a `sp7g-*` branch changes.
+
+**Today.** Since #331 a default look is fitted to 2000 px on its long side only. Measured
+(#362): an RGBA `Fast` PNG of grainy footage at 2000×1125 runs 5.0–5.9 MB, over the loop's
+3.75 MiB cap, so it stays a path; the byte-cap label names a `--size` that fits (`068c4c59b`).
+
+**Owner decision (2026-11-20, #362):** cap a default frame at about 1.3 MP as well as 2000 px
+(16:9 becomes 1500×844), and write fully opaque frames as RGB PNG; both apply to looks and
+thumbnails; a named `--size` behaves as today; the size hint stays as the fallback.
+
+### Open design points (options; recommendation first)
+
+**K1. Where the cap lives.** (a) `modelImage.maxPixels` in `images.json`; (b) a Rust const in
+`images.rs` beside `max_side()`; (c) the server applies it when no size is sent.
+**K2. The figure and rounding.** (a) 1,266,000 (= 1500·844), the largest long side within both
+caps, the short side half up, odd sides allowed; (b) even sides; (c) 1.3 MP with the long side
+rounded down to a multiple of 100.
+**K3. Opaque detection.** (a) `write_png` scans the alpha: all 255 → RGB; (b) a flag from the
+caller.
+**K4. Named constant.** Whether the figure is named beside the 2000 px one.
+**K5. Hint fallback.** Whether `fittingSize` (`bytes / 4.1`) changes.
+
+**Decided (design review, 2026-11-20):**
+- *K1:* (b) `DEFAULT_FRAME_MAX_PIXELS` in `crates/fin/src/images.rs`: only `fin` reads it, and
+  `images.json` holds only numbers two sides read (#331 G1). (c) would change the RPC and its
+  dedupe key for every client. `images.json`, `IMAGE_LIMITS` and `media.look` are unchanged.
+- *K2:* (a) 1,266,000: the only option giving exactly 1500×844 with #331's half-up rule (1.3 MP
+  gives 1520×855). The long side `Lf` is the largest in `1..=min(2000, L)` with
+  `Lf · short(Lf) ≤ P`, `short(Lf) = max(1, (2·S·Lf + L) / (2·L))` in `u64` (monotone: a binary
+  search). `None` (no `size`) when the timeline is within both caps; never scales up; a
+  side-only fit is as before (4096×512 → 2000×250). Thumbnails (≤ 512 px) need no cap code.
+- *K3:* (a): bytes stay a pure function of the pixels and no caller can declare opacity wrongly.
+  Settings stay `Eight`/`Fast`/`Adaptive` (the bound rests on `Fast` storing noise; `Balanced`
+  costs 10–30× the time). One job's files may mix colour types 2 and 6; readers that assumed
+  RGBA expand RGB with alpha 255, so pixel hashes (reference_render's T0) are unchanged.
+- *K4:* yes, with the byte bound in its doc comment (3·P + 2000 rows + 4 KiB ≤ 3,932,160).
+- *K5:* unchanged: it still serves a named `--size` and frames with transparency (RGBA,
+  4 B/px); only its comment says opaque frames are now RGB.
+- *Residual (spec):* a default frame with any transparent pixel is RGBA and can still pass the
+  cap; the hint covers it.
+- *Escalation:* none (within the owner's decision; the exact figure is pinned by its example).
+
+### Steps
+
+- [x] **1. Failing tests:** `look.rs` exact fits (3840×2160 and 1920×1080 → 1500×844, portrait,
+  1280×720 and 1500×844 → `None`, 1501×844 → 1500×843, 4096×512 → 2000×250, 4000×3000 →
+  1299×974, 2000×2000 → 1125×1125, 8192×1) and a sweep (within both caps, largest, half-up
+  short side); the payload; `images.rs` bound; `png_out` grain at 1500×844, 844×1500 and
+  633×2000 RGB and under the cap, one transparent pixel RGBA, determinism; look/thumb/sprite
+  outputs colour type 2; the e2e reader and the online look (1500×844, IHDR type 2); the
+  loop reads a stored-RGB 1500×844 grain frame.
+- [x] **2. Implement** the fit, the constant, the encoder and the readers.
+- [x] **3. Specs:** "Design (2026-11-20, #362)" in agent §4.4 and arch §2 under D54; `look.rs`
+  header, `--size` help, `write_png` doc.
+- [x] **4. Review** (Codex, 2026-11-20): the look, proxy and layers e2e scenarios name
+  `--size 1080x1920` (`TIMELINE_SIZE`; their checks are at the timeline's size); the `--size`
+  help names the pixel cap; the sweep allows a fit that rounds to a square. Not taken: a
+  `RENDER_VERSION` bump (pixels unchanged; it would rebuild every cache for an encoding
+  change), recorded in agent §4.4 with the agent-history note.
+- [ ] **5. Verify:** the full set before landing (`cargo test --workspace`, clippy, `pnpm
+  test`, `node scripts/gates.mjs`, `pnpm e2e`).

@@ -141,8 +141,15 @@ pub const HOOK_ON_TIMEOUT: Feature = Feature::Field("hooks[].onTimeout");
 /// A format template's `video.encoder` (6E Task 32; host API 1.6).
 pub const TEMPLATE_ENCODER: Feature = Feature::Field("formatTemplates[].video.encoder");
 
+/// An analyzer's `artifact` or `inputs.artifacts.kinds` naming a pack's publisher-qualified
+/// kind (`@pub/name:<kind>`, arch D47, #313). Added after the freeze: no legacy row.
+pub const ANALYZER_QUALIFIED_KIND: Feature = Feature::Field("analyzers[].artifact.qualified");
+/// An analyzer's `artifactSchema`, the format of the pack kind it makes (#451). Added after the
+/// freeze: no legacy row.
+pub const ANALYZER_ARTIFACT_SCHEMA: Feature = Feature::Field("analyzers[].artifactSchema");
+
 /// Every feature this host has (first-class §3's Feature column for its built rows): the six
-/// kinds it consumes, the two fields, the five methods it serves and the model step of host API
+/// kinds it consumes, the four fields, the five methods it serves and the model step of host API
 /// 1.5 (`asset.update`, model schema 8, 7G Task 9). It is the one availability set: what a
 /// manifest's `requires` is validated against ([`host_features`]) and what the host announces
 /// (`PluginContext.features`, through `fin-node`'s `pluginHostFeatures`). A batch adds its row
@@ -156,6 +163,8 @@ pub const HOST_FEATURES: &[Feature] = &[
     Feature::Kind(ContributionKind::Analyzers),
     HOOK_ON_TIMEOUT,
     TEMPLATE_ENCODER,
+    ANALYZER_QUALIFIED_KIND,
+    ANALYZER_ARTIFACT_SCHEMA,
     Feature::Call(HostMethod::ProjectSnapshot),
     Feature::Call(HostMethod::ProjectView),
     Feature::Call(HostMethod::NetFetch),

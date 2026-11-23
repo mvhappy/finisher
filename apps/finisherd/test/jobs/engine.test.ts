@@ -1,7 +1,12 @@
 // The job engine: submit and cold runs (5C-1 plan Task 9a, Decisions 26, 27, 42, 43).
+import { lstatSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { FinError } from "@finisher/contracts";
 import { afterEach, describe, expect, test } from "vitest";
+import type { JobHostFactory } from "../../src/jobs/host.ts";
+import { recordingHost } from "../support/fake-host.ts";
 import { closeTestEngines, failure, OWNER, run, testClock, testEngine, until } from "../support/jobs.ts";
+import { sandboxEnv, unconfinedHost, workerEnforced } from "../support/sandbox-env.ts";
 
 afterEach(closeTestEngines);
 
@@ -134,6 +139,8 @@ describe("runs", () => {
   });
 
   test("job_done_and_worker_exit_emitted", async () => {
+    // Asserts an unconfined worker (`sandboxed: false`); the confined twin is below (7C plan Task 19, #424).
+    unconfinedHost();
     const t = await testEngine();
     const v = await t.runJob("test.crash", { items: ["a", "b"], how: "exit" });
     expect(t.sink.done).toHaveLength(1);
@@ -203,11 +210,95 @@ describe("runs", () => {
   });
 
   test("workers_reports_caps_and_pools", async () => {
+    // Asserts an unconfined host; the confined twin is below (7C plan Task 19, #424).
+    unconfinedHost();
     const t = await testEngine({ cores: 3 });
     const w = t.engine.workers();
     expect(w.caps.sandboxed).toBe(false);
     expect(w.pools.find((p) => p.name === "cpu")).toEqual({ name: "cpu", size: 2, used: 0, stuck: false });
     expect(w.warm).toEqual([]);
     await run(t.engine.warm("test"));
+  });
+
+  // The confined twins (7C plan Task 19, #424): with the worker row forced on Linux the host and
+  // every worker report themselves sandboxed, and a kind that forks is refused its second process.
+  test.runIf(process.platform === "linux")("under_the_worker_row_workers_are_sandboxed", async (ctx) => {
+    sandboxEnv({ ready: "worker,plugin" });
+    const t = await testEngine();
+    // A host whose Landlock is off reports the row disabled: skipped there (#424 review).
+    workerEnforced(t.engine.workers().caps, "under_the_worker_row_workers_are_sandboxed", ctx.skip);
+    expect(t.engine.workers().caps.sandboxed).toBe(true);
+    const v = await t.runJob("test.crash", { items: ["a"], how: "exit" });
+    expect(v.state).toBe("succeeded");
+    expect(t.sink.exits[0]).toMatchObject({ role: "worker", family: "test", reason: "done", sandboxed: true });
+  });
+
+  test.runIf(process.platform === "linux")("under_the_worker_row_a_fork_is_refused", async (ctx) => {
+    // Control: unconfined, the same job makes its processes (the denial below is the profile's).
+    const status = process.env.FIN_TEST_SANDBOX_STATUS;
+    unconfinedHost();
+    const open = await testEngine();
+    const c = await open.submit("test.spawn", { detach: "none", out: "out/pids.json" });
+    const file = join(open.serverData, "jobs", c.id, "out", "pids.json");
+    const pids = await until(() => {
+      try {
+        return JSON.parse(readFileSync(file, "utf8").replace(/\0+$/, "")) as { grandchild: number };
+      } catch {
+        return undefined;
+      }
+    });
+    expect(pids.grandchild).toBeGreaterThan(0);
+    await run(open.engine.cancel(c.id));
+    await open.close();
+    // The host's own status again (a host whose Landlock is off is skipped below).
+    if (status === undefined) delete process.env.FIN_TEST_SANDBOX_STATUS;
+    else process.env.FIN_TEST_SANDBOX_STATUS = status;
+    sandboxEnv({ ready: "worker,plugin" });
+    const t = await testEngine();
+    workerEnforced(t.engine.workers().caps, "under_the_worker_row_a_fork_is_refused", ctx.skip);
+    const v = await t.runJob("test.spawn", { detach: "none", out: "out/pids.json" }, { maxAttempts: 1 });
+    // Placed (not refused at spawn), then denied the process creation itself: the error names
+    // the `fork` step and EPERM, so an `exec` that failed after a fork would not pass.
+    expect(v.state).toBe("failed");
+    expect(v.error).toMatchObject({ code: "IO_ERROR", message: expect.stringMatching(/^fork: .*\(os error 1\)$/) });
+  });
+
+  // A sized file inside a writable directory the kind also declares, listed before it: the
+  // directory is emptied first, so the file exists when its helper starts (a helper's file
+  // that is missing would be left out of its grant set; #424 review).
+  test("a_sized_file_inside_a_writable_directory_exists_when_its_helper_starts", async () => {
+    const kinds: Record<string, "file" | "directory" | "missing"> = {};
+    const real = recordingHost([]);
+    const jobHost: JobHostFactory = async (opts, onEvent) => {
+      const h = await real(opts, onEvent);
+      return {
+        ...h,
+        spawn: (g, r) => {
+          if (r.role === "helper") {
+            for (const { path } of r.grants ?? []) {
+              let st;
+              try {
+                st = lstatSync(path);
+              } catch {
+                kinds[path] = "missing";
+                continue;
+              }
+              kinds[path] = st.isFile() ? "file" : "directory";
+            }
+          }
+          return h.spawn(g, r);
+        },
+      };
+    };
+    const files = [
+      { name: "out/scratch/helper.bin", bytes: 4096, mode: "readWrite" as const },
+      { name: "out/scratch/", mode: "write" as const },
+    ];
+    const helpers = [{ kind: "codec" as const, id: "test", profile: "worker" as const, files: ["out/scratch/helper.bin"] }];
+    const t = await testEngine({ jobHost, testKinds: { overrides: { "test.helper": { files, helpers } } } });
+    const v = await t.runJob("test.helper", { helper: "ok" }, { maxAttempts: 1 });
+    const file = Object.keys(kinds).find((k) => k.endsWith("helper.bin"));
+    expect(file === undefined ? undefined : kinds[file]).toBe("file");
+    expect(v.state).toBe("succeeded");
   });
 });

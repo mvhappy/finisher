@@ -24,6 +24,7 @@ import {
   tomlTable,
 } from "../src/agent/codex/launch.ts";
 import { probeLaunch } from "../src/agent/codex/probe.ts";
+import { checkThread } from "../src/agent/codex/probe-check.ts";
 import type { CodexProbe } from "../src/agent/codex/probe-types.ts";
 import { ThreadResumeParams, ThreadStartParams } from "../src/agent/codex/generated/protocol.ts";
 import { assertSessionEnv, harnessExtra, hostEnv, sessionEnv, sessionShell } from "../src/agent/sandbox-env.ts";
@@ -190,6 +191,7 @@ function golden(os: Os, web: "disabled" | "live" = "disabled", mode: CodexMode =
     ...["-c", 'shell_environment_policy.inherit="none"'],
     ...["-c", tomlSet(envOf(os))],
     ...["-c", "agents.enabled=false"],
+    ...(commands && mode === "manual" ? ["-c", "features.write_stdin_approval=true"] : []),
     ...offFor(commands, mode).flatMap((f) => ["--disable", f]),
   ];
 }
@@ -242,6 +244,30 @@ describe("Codex launch plan", () => {
         expect(disables(l.argv)).not.toContain("shell_snapshot");
         expect(disables(l.argv)).not.toContain("shell_tool");
       }
+    }
+  });
+
+  test("manual_command_role_forces_write_stdin_approval", () => {
+    // Gitea #480: in manual mode the backstop kills a stdin write no callback allowed, so a user's
+    // `[features] write_stdin_approval = false` must not stop Codex asking: `-c` (sessionFlags)
+    // forces it on for a command role there, and the probe reads it back (`enabledFeatures`).
+    const FORCED = "features.write_stdin_approval=true";
+    for (const tools of [["fin"], ["Bash"], EDITOR, CRITIC]) {
+      const m = launch("linux", { tools }, {}, undefined, "manual");
+      expect(overrides(m.argv), tools.join(",")).toContain(FORCED);
+      expect(m.enabledFeatures).toEqual(["write_stdin_approval"]);
+      expect(disables(m.argv)).not.toContain("write_stdin_approval");
+      // Auto mode leaves it to the user or Codex (the guardian's, never judged by the backstop).
+      const a = launch("linux", { tools }, {}, undefined, "auto");
+      expect(overrides(a.argv), tools.join(",")).not.toContain(FORCED);
+      expect(a.enabledFeatures).toEqual([]);
+    }
+    // A role without commands has the row `--disable`d in both modes, never forced on.
+    for (const mode of ["auto", "manual"] as const) {
+      const l = launch("linux", { tools: ["Read", "Edit"] }, {}, undefined, mode);
+      expect(overrides(l.argv).some((c) => c.startsWith("features.")), mode).toBe(false);
+      expect(l.enabledFeatures).toEqual([]);
+      expect(disables(l.argv)).toContain("write_stdin_approval");
     }
   });
 
@@ -543,4 +569,45 @@ test("the fake's argv fixture is what codexLaunch builds now (FIN_UPDATE_FIXTURE
   const text = `${JSON.stringify(fixture, null, 2)}\n`;
   if (process.env.FIN_UPDATE_FIXTURES === "1") writeFileSync(ARGV_FIXTURE, text);
   expect(readFileSync(ARGV_FIXTURE, "utf8")).toBe(text);
+});
+
+// Gitea #294 (9S re-check): Codex's `workspace-write` keeps `/tmp` and `$TMPDIR` writable; a
+// `FIN_SERVER` socket there could be replaced by an unreviewed command (review B1, #292).
+describe("fin's socket under a writable temp folder (Task 10)", () => {
+  const SLASH = "sandbox_workspace_write.exclude_slash_tmp=true";
+  const ENV_VAR = "sandbox_workspace_write.exclude_tmpdir_env_var=true";
+  const keysOf = (l: CodexLaunch) => l.argv.filter((a) => a === SLASH || a === ENV_VAR);
+
+  test("a socket under /tmp keeps /tmp out of the writable roots in auto mode", () => {
+    for (const server of ["/tmp/fin/run/fin.sock", "/private/tmp/fin/run/fin.sock"]) {
+      const l = launch("linux", { env: { ...envOf("linux"), FIN_SERVER: server } });
+      expect(keysOf(l), server).toEqual([SLASH]);
+      expect(l.argv[l.argv.indexOf(SLASH) - 1]).toBe("-c");
+    }
+  });
+
+  test("a socket under the session's TMPDIR keeps it out too", () => {
+    const env = envOf("linux");
+    const l = launch("linux", { env: { ...env, FIN_SERVER: `${env.TMPDIR}/fin.sock` } });
+    expect(keysOf(l)).toEqual([ENV_VAR]);
+  });
+
+  test("the thread must answer the exclusion the launch asked for", () => {
+    const l = launch("linux", { env: { ...envOf("linux"), FIN_SERVER: "/tmp/fin/run/fin.sock" } });
+    const thread = (sandbox: Record<string, unknown>) =>
+      ({ approvalPolicy: "on-request", approvalsReviewer: "auto_review", cwd: l.startParams.cwd, modelProvider: "openai", sandbox: { type: "workspaceWrite", networkAccess: false, writableRoots: [], excludeTmpdirEnvVar: false, ...sandbox } }) as unknown as Parameters<typeof checkThread>[0];
+    expect(checkThread(thread({ excludeSlashTmp: true }), l)).toBeNull();
+    expect(checkThread(thread({ excludeSlashTmp: false }), l)).toMatchObject({ code: "PROVIDER_VERSION", details: { missing: "sandbox" } });
+    // Without the key, Codex's default is not checked.
+    expect(checkThread(thread({ excludeSlashTmp: false }), launch("linux"))).toBeNull();
+  });
+
+  test("elsewhere, in manual mode, on the fallback, over TCP or on Windows: Codex's defaults", () => {
+    expect(keysOf(launch("linux"))).toEqual([]);
+    expect(keysOf(launch("linux", { env: { ...envOf("linux"), FIN_SERVER: "/tmpfoo/fin.sock" } }))).toEqual([]);
+    expect(keysOf(manual("linux", { env: { ...envOf("linux"), FIN_SERVER: "/tmp/fin.sock" } }))).toEqual([]);
+    expect(keysOf(launch("linux", { env: { ...envOf("linux"), FIN_SERVER: "/tmp/fin.sock" } }, { codexSandbox: "unavailable" }))).toEqual([]);
+    expect(keysOf(launch("linux", { env: { ...envOf("linux"), FIN_SERVER: "tcp:127.0.0.1:4000" } }, { finServer: "tcp" }))).toEqual([]);
+    expect(keysOf(launch("win32"))).toEqual([]);
+  });
 });

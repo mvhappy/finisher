@@ -10,8 +10,11 @@
 // worker draws SVG text with pinned faces only. A Lottie template (6D Decisions 17 and 27) is
 // staged by the probe (its whole dotLottie) and loaded and drawn by `media.templateCheck` in the
 // same kind of throwaway worker: a refusal, crash or hang there is `TEMPLATE_INVALID`, a check
-// that cannot run `TEMPLATE_UNCHECKED` (the commit gate asks the same kept verdict).
-import type { FinError, Principal, Probe } from "@finisher/contracts";
+// that cannot run `TEMPLATE_UNCHECKED` (the commit gate asks the same kept verdict). 7G Task 10:
+// the limits come first (`ASSET_TOO_LARGE`, `ASSET_TYPE_UNSUPPORTED`), and `place: true` places a
+// workspace file into `assets/` (`agent/workspace/place.ts`) instead of linking it.
+import { join } from "node:path";
+import type { AssetProbeAnswer, FinError, Principal, Probe } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { ChainProjects } from "./chain/resolve.ts";
 import { finError } from "./errors.ts";
@@ -19,7 +22,9 @@ import { requireAbsolute } from "./paths.ts";
 import type { SvgChecks } from "./media/svg-check.ts";
 import { type TemplateChecks, templateUnchecked } from "./media/template-check.ts";
 import type { VettedOriginals } from "./media/vetted.ts";
-import { probeFor } from "./probe.ts";
+import { assetLimits, probeFor, probeLimit } from "./probe.ts";
+import { LOCAL } from "./principal.ts";
+import { type PlaceDeps, placeWorkspaceFile, workspaceTarget } from "./agent/workspace/place.ts";
 import type { ProjectRegistryShape } from "./projects.ts";
 
 /** What `asset.probe` needs: the registry (to open the project and read its pins) and the chain's view of projects. */
@@ -34,6 +39,8 @@ export interface AssetProbeDeps {
   readonly templateChecks?: Pick<TemplateChecks, "stagePath" | "discard" | "check">;
   /** 6E Task 25: a probe that passed the chain joins the vetted-originals ledger; absent: none. */
   readonly vetted?: Pick<VettedOriginals, "noteProbe">;
+  /** 7G Task 10: placing a workspace file (`place: true`); absent: every file is linked. */
+  readonly place?: PlaceDeps;
 }
 
 const noChecks = (fingerprint: string): FinError =>
@@ -59,9 +66,12 @@ export function svgFontsUnpinned(families: readonly string[]): FinError {
 }
 
 /**
- * The `asset.probe` handler's work: the project opened, the path checked, the probe for the
- * principal, then an SVG's font families checked against the project's pins on `branch`, the
- * branch the asset will be added on (`fin` sends its target branch; default `main`).
+ * The `asset.probe` handler's work: the project opened, the path checked, the limits checked
+ * (7G Decision 10, before anything probes or copies the file), the probe for the principal, then
+ * an SVG's font families checked against the project's pins on `branch`, the branch the asset
+ * will be added on (`fin` sends its target branch; default `main`). With `place` (7G Decision 9)
+ * a file under the project's `workspace/` is placed into `assets/` and the staged copy is what is
+ * probed and checked (`agent/workspace/place.ts`); any other file is linked where it lies.
  */
 export function assetProbe(
   deps: AssetProbeDeps,
@@ -70,15 +80,17 @@ export function assetProbe(
   path: string,
   as?: "matte",
   branch?: string,
-): Effect.Effect<Probe, FinError> {
+  place?: true,
+): Effect.Effect<AssetProbeAnswer, FinError> {
   const probe = deps.probe ?? probeFor;
   const checks = deps.svgChecks;
   const templates = deps.templateChecks;
   // One stage for whichever kind the file turns out to be (the probe keeps an SVG's or a
   // template's bytes there, nothing for another kind); either checker's path will do.
   const stager = checks ?? templates;
-  const stage = as === "matte" ? undefined : stager?.stagePath();
-  const checked = (probed: Probe): Effect.Effect<Probe, FinError> => {
+  const checked = (probed: Probe, stage: string | undefined, at: string): Effect.Effect<Probe, FinError> => {
+    const over = probeLimit(probed, at);
+    if (over !== undefined) return Effect.fail(over);
     if (probed.kind === "lottieTemplate") {
       if (templates === undefined || stage === undefined) return Effect.fail(templateUnchecked(probed.fingerprint, "workerUnavailable"));
       return Effect.as(templates.check(probed.fingerprint, stage), probed);
@@ -91,17 +103,36 @@ export function assetProbe(
       ...(r.fonts.length === 0 ? {} : { svgFonts: r.fonts }),
     }));
   };
-  const probed = Effect.andThen(
+  const pinned = (probed: Probe): Effect.Effect<Probe, FinError> => {
+    if (probed.kind !== "svg" || (probed.svgFonts ?? []).length === 0) return Effect.succeed(probed);
+    return Effect.flatMap(deps.registry.snapshot(projectId, branch ?? "main"), ({ project }) => {
+      const missing = unpinnedSvgFonts(probed, project);
+      return missing.length === 0 ? Effect.succeed(probed) : Effect.fail(svgFontsUnpinned(missing));
+    });
+  };
+  // The probe of `file` for `who`, with a stage of its own for the check workers.
+  const probedWithStage = (who: Principal | undefined, file: string): Effect.Effect<Probe, FinError> => {
+    const stage = as === "matte" ? undefined : stager?.stagePath();
+    const run = Effect.flatMap(Effect.flatMap(probe(who, deps.projects, projectId, file, as, stage), (p) => checked(p, stage, file)), pinned);
+    return stage === undefined || stager === undefined ? run : Effect.ensuring(run, Effect.promise(() => stager.discard(stage)));
+  };
+  const note = (p: string, fingerprint: string) => deps.vetted?.noteProbe(principal, projectId, p, fingerprint) ?? Effect.void;
+  return Effect.andThen(
     deps.registry.ensure(projectId),
     Effect.flatMap(requireAbsolute("path", path), (p) =>
-      Effect.flatMap(Effect.flatMap(probe(principal, deps.projects, projectId, p, as, stage), checked), (probed) => {
-        if (probed.kind !== "svg" || (probed.svgFonts ?? []).length === 0) return Effect.succeed(probed);
-        return Effect.flatMap(deps.registry.snapshot(projectId, branch ?? "main"), ({ project }) => {
-          const missing = unpinnedSvgFonts(probed, project);
-          return missing.length === 0 ? Effect.succeed(probed) : Effect.fail(svgFontsUnpinned(missing));
-        });
-      }).pipe(Effect.tap((probed) => deps.vetted?.noteProbe(principal, projectId, p, probed.fingerprint) ?? Effect.void)),
+      Effect.flatMap(Effect.promise(async () => {
+        const dir = place === true && deps.place !== undefined ? deps.place.dirOf(projectId) : undefined;
+        return dir === undefined ? undefined : { dir, target: await workspaceTarget(dir, p) };
+      }), (w): Effect.Effect<AssetProbeAnswer, FinError> => {
+        if (w?.target !== undefined && deps.place !== undefined) {
+          // The staged copy is the server's own file: probed as the server (no roots), never the workspace file.
+          const placing = placeWorkspaceFile(deps.place, projectId, w.dir, w.target, (staged) => probedWithStage(LOCAL, staged));
+          return Effect.tap(placing, (a) => note(join(w.dir, a.placed!.path), a.fingerprint));
+        }
+        // Suspended: no stage is made and nothing probes the file until the limits pass.
+        const linked = Effect.andThen(assetLimits(principal, deps.projects, projectId, p), Effect.suspend(() => probedWithStage(principal, p)));
+        return Effect.tap(linked, (probed) => note(p, probed.fingerprint));
+      }),
     ),
   );
-  return stage === undefined || stager === undefined ? probed : Effect.ensuring(probed, Effect.promise(() => stager.discard(stage)));
 }

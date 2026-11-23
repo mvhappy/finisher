@@ -13,7 +13,7 @@ import { ask, confirmed, proceed, requireTty, typeName, withChallenge } from "./
 import type { CommandContext } from "./commands/context.ts";
 import { withConnection } from "./commands/context.ts";
 import { has, one, onlyFlags, usage } from "./format.ts";
-import { infoLines, installedLine, listingLine, renderPlan, widens } from "./plugin-render.ts";
+import { infoLines, installedLine, listingLines, renderPlan, widens } from "./plugin-render.ts";
 import { safe } from "./safe.ts";
 import type { ConsoleConnection } from "./client.ts";
 
@@ -70,7 +70,7 @@ async function search(ctx: CommandContext, rest: ReadonlyArray<string>): Promise
   const hits = await withConnection(ctx, async (c) => valueOf<PluginSearchResult>(await c.call("plugin.search", query)));
   if (has(ctx.args, "json")) ctx.output.out(JSON.stringify(hits));
   else if (hits.length === 0) ctx.output.out("No plugins found. Registries are searched as of their last refresh: `finisherd registry refresh`.");
-  else for (const l of hits) ctx.output.out(listingLine(l));
+  else for (const line of hits.flatMap(listingLines)) ctx.output.out(line);
   return 0;
 }
 

@@ -3,7 +3,7 @@
 import type { InstallPlan, PluginInfo } from "@finisher/core-types";
 import { describe, expect, test } from "vitest";
 import { printFailure } from "../src/console/format.ts";
-import { infoLines, installedLine, listingLine, registryLines, renderPlan } from "../src/console/plugin-render.ts";
+import { infoLines, installedLine, listingLines, registryLines, renderPlan } from "../src/console/plugin-render.ts";
 import { ttyPrompt } from "../src/console/prompt.ts";
 import { safe } from "../src/console/safe.ts";
 
@@ -63,7 +63,7 @@ describe("the approval screen", () => {
     const entry = { id: `team${HOSTILE}`, path: `/srv/${HOSTILE}`, rootSha256: `ab${HOSTILE}`, plugins: 1, advisories: 1, staleDays: 2, maxStaleDays: 7, lastRefresh: { at: 0, ok: false, code: HOSTILE, by: "x", byHuman: true } };
     const lines = [
       installedLine(row as never),
-      listingLine({ id: `@a/b${HOSTILE}`, latest: `1${HOSTILE}`, kind: "content", license: `MIT${HOSTILE}`, registryId: `t${HOSTILE}` } as never),
+      ...listingLines({ id: `@a/b${HOSTILE}`, latest: `1${HOSTILE}`, kind: "content", license: `MIT${HOSTILE}`, registryId: `t${HOSTILE}`, incompatible: { range: `^2${HOSTILE}`, host: `1${HOSTILE}`, missing: [`call:x${HOSTILE}`] } } as never),
       ...infoLines(`@a/b${HOSTILE}`, row as never, info),
       ...registryLines(entry as never),
     ];

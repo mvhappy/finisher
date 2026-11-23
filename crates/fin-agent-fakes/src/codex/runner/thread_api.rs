@@ -61,7 +61,7 @@ impl Fake {
             "cwd": cwd, "instructionSources": self.instruction_sources(&PathBuf::from(cwd)),
             "approvalPolicy": rec["approvalPolicy"],
             "approvalsReviewer": self.script.force_reviewer.as_ref().map_or_else(|| rec["approvalsReviewer"].clone(), |r| json!(r)),
-            "sandbox": threads::sandbox_policy(&rec["sandboxMode"]), "reasoningEffort": null});
+            "sandbox": threads::sandbox_policy(&rec["sandboxMode"], &self.eff.config["sandbox_workspace_write"]), "reasoningEffort": null});
         if !with_turns {
             r["disabledPluginIds"] = json!([]);
             r["runtimeWorkspaceRoots"] = json!([cwd]);

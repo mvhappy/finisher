@@ -20,7 +20,10 @@ use serde_json::json;
 /// `(command, argument)`: the arguments that name a client-side file (`argKinds: path`). The
 /// argument is the clap id (the field name).
 pub const PATH_ARGS: &[(&str, &str)] = &[
+    // 7G Task 4: the spec (`-`: stdin, no file).
+    ("apply", "spec"),
     ("asset.add", "path"),
+    ("asset.update", "path"),
     ("caption.import", "words"),
     ("caption.import", "srt"),
     // 6A-2: the folder the media worker writes the PNGs to (sent to the server as a path).
@@ -41,6 +44,9 @@ pub const PATH_ARGS: &[(&str, &str)] = &[
 /// resolved here against the working directory (`look --out` is sent absolute), so it is
 /// checked from there.
 pub const PROJECT_BASED: &[(&str, &str)] = &[("render", "out")];
+
+/// The [`PATH_ARGS`] for which `-` is stdin, not a file.
+pub const STDIN_ARGS: &[(&str, &str)] = &[("apply", "spec")];
 
 fn project_based(command: &str, arg: &str) -> bool {
     PROJECT_BASED
@@ -264,6 +270,9 @@ pub fn check_matches(
             continue;
         };
         for v in values {
+            if v == "-" && STDIN_ARGS.contains(&(command, name)) {
+                continue;
+            }
             let p = crate::paths::expand_home(Path::new(v));
             let p = if p.is_relative() && project_based(command, name) {
                 dir.join(p)

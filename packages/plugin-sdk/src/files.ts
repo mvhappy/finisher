@@ -8,8 +8,10 @@
 // segment under the handle's root (each directory `lstat`ed from the root down, the final
 // one refused by `O_NOFOLLOW` where the OS has it), non-blocking (a FIFO is never waited on),
 // a regular file of its declared size, and an input with one link only (a hard link is
-// `link`). The segment checks run before the open: a link swapped in between is not seen, and
-// the host's validation of its own copy of an output is the real guard. An output opens
+// `link`). The segment checks run before the open; on Linux the opened descriptor is then
+// held to the root's real path and the segments (`/proc/self/fd`, #447), so a parent swapped
+// for a link in between is `link` too; elsewhere (macOS, Windows) it is not seen, and the
+// host's validation of its own copy of an output is the real guard. An output opens
 // write-only, so a Node grant of `--allow-fs-write` alone suffices.
 //
 // Errors (the cross-SDK contract): a grant of the wrong mode is `PLUGIN_PERMISSION_DENIED
@@ -17,7 +19,7 @@
 // is `PLUGIN_OUTPUT_INVALID {reason}` (the plugin's fault), the same of an input
 // `PLUGIN_PROTOCOL {reason}` (the host's); an I/O failure is `PLUGIN_COMMAND_FAILED {reason:
 // io, nodeCode}`. Details name the grant (`file`), never its path.
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, writeSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readlinkSync, readSync, realpathSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { codes, PluginError, toPluginError } from "./errors.ts";
 
@@ -27,8 +29,11 @@ export interface Grant {
   readonly path: string;
   readonly mode: "read" | "write" | "readWrite";
   readonly bytes?: number;
-  /** The handle's root and the path under it, whose directories are checked for links. */
-  readonly under?: { readonly root: string; readonly path: string };
+  /**
+   * The handle's root and the path under it, whose directories are checked for links, and the
+   * root's real path (`realRoot`) for the post-open check where it could be read.
+   */
+  readonly under?: { readonly root: string; readonly path: string; readonly real?: string };
 }
 
 /** `O_NOFOLLOW` where the OS has it; Windows has none (`refuseLink` stands in there). */
@@ -71,18 +76,56 @@ export function refuseLink(path: string, side: Side, file: string): void {
   if (isLink) throw fileError(side, file, "link", `${file} is a link`);
 }
 
-/** Refuses a link at any directory of `under.path` below `under.root` (from the root down). */
-function refuseLinkedParents(under: NonNullable<Grant["under"]>, side: Side, file: string): void {
-  const segments = under.path.split("/").slice(0, -1);
-  let at = under.root;
+/**
+ * Throws `link()` when a directory of `path` below `root` is a link (each `lstat`ed from the
+ * root down; with `last`, the final segment too). An `lstat` failure is thrown as it is, for
+ * the caller to name. The check runs before the open: on Linux `openedPathMatches` then holds
+ * the descriptor to the path, elsewhere a link swapped in between is not seen.
+ */
+export function refuseLinkedParents(root: string, path: string, link: () => PluginError, last = false): void {
+  const segments = path.split("/");
+  if (!last) segments.pop();
+  let at = root;
   for (const s of segments) {
     at = join(at, s);
-    refuseLink(at, side, file);
+    if (lstatSync(at).isSymbolicLink()) throw link();
+  }
+}
+
+/** `root`'s real path (taken once per job by `JobFiles`), or `undefined` when it cannot be read. */
+export function realRoot(root: string): string | undefined {
+  try {
+    return realpathSync(root);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Linux only: whether the descriptor `fd` is the file at `expected` (the root's real path and
+ * the segments under it), by `/proc/self/fd/<fd>`, the kernel's name for what was opened: a
+ * parent swapped for a link after the `lstat` walk is seen here. `undefined` where that cannot
+ * be read (another OS, no `/proc`, Node's permission model): the walk then stands alone,
+ * never failing the open.
+ */
+export function openedPathMatches(fd: number, expected: string): boolean | undefined {
+  if (process.platform !== "linux") return undefined;
+  try {
+    return readlinkSync(`/proc/self/fd/${fd}`) === expected;
+  } catch {
+    return undefined;
   }
 }
 
 function openChecked(grant: Grant, flags: number, side: Side): { readonly fd: number; readonly size: number } {
-  if (grant.under !== undefined) refuseLinkedParents(grant.under, side, grant.name);
+  const linked = (): PluginError => fileError(side, grant.name, "link", `${grant.name} is a link`);
+  if (grant.under !== undefined) {
+    try {
+      refuseLinkedParents(grant.under.root, grant.under.path, linked);
+    } catch (e) {
+      throw fsError(e, side, grant.name);
+    }
+  }
   if (NOFOLLOW === undefined) refuseLink(grant.path, side, grant.name);
   const notRegular = (): PluginError => fileError(side, grant.name, "notRegular", `${grant.name} is not a regular file`);
   let fd: number;
@@ -94,6 +137,8 @@ function openChecked(grant: Grant, flags: number, side: Side): { readonly fd: nu
     throw fsError(e, side, grant.name);
   }
   try {
+    const under = grant.under;
+    if (under?.real !== undefined && openedPathMatches(fd, join(under.real, ...under.path.split("/"))) === false) throw linked();
     const st = fstatSync(fd);
     if (!st.isFile()) throw notRegular();
     // `fin-shm`'s `hardLinked`, which the Rust SDK reports as `link`.

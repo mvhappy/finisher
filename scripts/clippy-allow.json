@@ -230,5 +230,9 @@
   {
     "path": "crates/fin-graphics/tests/svg_text_bound.rs",
     "reason": "A measuring test reads an optional real font by the path FIN_SVG_MEASURE_FONT names (a developer's fixture); never a library path."
+  },
+  {
+    "path": "crates/fin-node/src/asset_place.rs",
+    "reason": "Sets the read-only bit on, and removes, the server's own staging file under the project's .finisher/tmp/place/ and the placed copy under assets/ (plan 7G Task 10), never a library path."
   }
 ]

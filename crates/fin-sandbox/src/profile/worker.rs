@@ -3,15 +3,19 @@
 //! Cold: the manifest's sources, the caches and the job's `in/` read-only; the job's `out/` and
 //! a private temp writable. Warm: the `jobs/` of the worker's own directory (each job it serves
 //! visits it), never the directory itself (its `tmp/` and `jobs/` could otherwise be replaced by
-//! links `finisherd` then follows) nor the jobs root, and one project's sources and library roots. No network, one process
-//! (creation denied by the OS layers), no pathname socket. GPU rows come from sub-project 6.
+//! links `finisherd` then follows) nor the jobs root, and one project's sources and library
+//! roots. Helper (plan 7C Task 19): its own `tmp/` and its own files, one rule per file, nothing
+//! else of the job; not mapped on macOS (Seatbelt's subpath is wider than a file). No network,
+//! one process (creation denied by the OS layers), no pathname socket. GPU rows come from
+//! sub-project 6.
 
 use std::path::PathBuf;
 
-use super::{finish, inside, not_under, path, paths};
+use super::{exactly, finish, inside, not_under, path, paths};
 use crate::error::PolicyError;
 use crate::inputs::{WorkerInput, WorkerScope};
 use crate::policy::{Limits, Net, Os, Profile, ReadPolicy, SandboxPolicy, under};
+use crate::spawner::grants::{HELPERS_DIR, is_job_dir};
 
 pub fn worker(i: &WorkerInput) -> Result<SandboxPolicy, PolicyError> {
     worker_on(Os::current(), i)
@@ -27,6 +31,7 @@ pub fn worker_on(os: Os, i: &WorkerInput) -> Result<SandboxPolicy, PolicyError> 
 
     let mut read: Vec<PathBuf> = i.caches.clone();
     let mut write = vec![i.tmp.clone()];
+    let mut files = Vec::new();
     match &i.scope {
         WorkerScope::Cold { job_dir, sources } => {
             path("scope.jobDir", job_dir)?;
@@ -49,12 +54,72 @@ pub fn worker_on(os: Os, i: &WorkerInput) -> Result<SandboxPolicy, PolicyError> 
             read.extend(library_roots.iter().cloned());
             write.push(worker_dir.join("jobs"));
         }
+        WorkerScope::Helper {
+            job_dir,
+            helper_dir,
+            read: files_read,
+            write: files_write,
+        } => {
+            // Seatbelt grants a path as a subpath, where Landlock grants the file itself.
+            if os == Os::Macos {
+                return Err(PolicyError::input(
+                    "scope",
+                    "a helper is not mapped on macOS",
+                ));
+            }
+            path("scope.jobDir", job_dir)?;
+            path("scope.helperDir", helper_dir)?;
+            paths("scope.read", files_read)?;
+            paths("scope.write", files_write)?;
+            // The mapper's layouts (`grants/helper.rs`), not any directory below jobs/.
+            if !is_job_dir(job_dir, &jobs) {
+                return Err(PolicyError::input(
+                    "scope.jobDir",
+                    format!(
+                        "{} is not <jobs>/<id> nor <jobs>/warm-…/jobs/<id> of {}",
+                        job_dir.display(),
+                        jobs.display()
+                    ),
+                ));
+            }
+            // The mapper gives a helper no cache and no device row.
+            for (field, empty) in [
+                ("caches", i.caches.is_empty()),
+                ("devices", i.devices.is_empty()),
+            ] {
+                if !empty {
+                    return Err(PolicyError::input(field, "a helper is granted none"));
+                }
+            }
+            let helpers = job_dir.join(HELPERS_DIR);
+            if helper_dir.parent() != Some(helpers.as_path()) {
+                return Err(PolicyError::input(
+                    "scope.helperDir",
+                    format!("{} is not in {}", helper_dir.display(), helpers.display()),
+                ));
+            }
+            exactly("tmp", &i.tmp, &helper_dir.join("tmp"))?;
+            // Each file strictly inside `in/` (read) or `out/` (write); `..` is refused as a
+            // path component by `path`.
+            for (field, list, dir) in [
+                ("scope.read", files_read, "in"),
+                ("scope.write", files_write, "out"),
+            ] {
+                let dir = job_dir.join(dir);
+                list.iter().try_for_each(|f| inside(field, f, &dir))?;
+            }
+            read.extend(files_read.iter().cloned());
+            write.extend(files_write.iter().cloned());
+            // One regular file per rule, never a directory beneath (Landlock).
+            files.extend(files_read.iter().chain(files_write).cloned());
+        }
     }
 
     finish(SandboxPolicy {
         profile: Profile::Worker,
         write,
         read: ReadPolicy::Only(read),
+        files,
         protect: vec![],
         deny_read: deny,
         unix_sockets: vec![],
@@ -67,4 +132,133 @@ pub fn worker_on(os: Os, i: &WorkerInput) -> Result<SandboxPolicy, PolicyError> 
             ..Limits::default()
         },
     })
+}
+
+/// Unix paths (the profile refuses them as relative on Windows).
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    const JOB: &str = "/srv/fin/jobs/warm-a-1/jobs/j1";
+
+    fn helper(read: &[&str], write: &[&str]) -> WorkerInput {
+        helper_of(JOB, read, write)
+    }
+
+    fn helper_of(job: &str, read: &[&str], write: &[&str]) -> WorkerInput {
+        let p = |s: &&str| PathBuf::from(format!("{job}/{s}"));
+        WorkerInput {
+            tmp: format!("{job}/helpers/h1/tmp").into(),
+            caches: vec![],
+            devices: vec![],
+            server_data: "/srv/fin".into(),
+            scope: WorkerScope::Helper {
+                job_dir: job.into(),
+                helper_dir: format!("{job}/helpers/h1").into(),
+                read: read.iter().map(p).collect(),
+                write: write.iter().map(p).collect(),
+            },
+        }
+    }
+
+    #[test]
+    fn seatbelts_rule_builder_refuses_a_policy_with_file_roots() {
+        // Every Seatbelt path is a subpath, wider than one file: the shared rule builder (used
+        // by `profile`, `render_for` and `restrict_self` alike) refuses file roots (#424 review).
+        let p = worker_on(Os::Linux, &helper(&["in/a"], &["out/b"])).unwrap();
+        assert!(!p.files.is_empty());
+        let resolve = |p: &std::path::Path, _| Ok(p.to_path_buf());
+        let e = crate::macos::sbpl::render_for(&p, &resolve, None).unwrap_err();
+        assert!(e.to_string().contains("not mapped on macOS"), "{e}");
+    }
+
+    #[test]
+    fn a_helper_reads_and_writes_only_its_files() {
+        let p = worker_on(Os::Linux, &helper(&["in/a"], &["out/b", "out/c/d"])).unwrap();
+        let j = |s: &str| PathBuf::from(format!("{JOB}/{s}"));
+        assert_eq!(p.write, [j("helpers/h1/tmp"), j("out/b"), j("out/c/d")]);
+        assert_eq!(p.read, ReadPolicy::Only(vec![j("in/a")]));
+        // Each file must be a regular file when the rule is built; its tmp/ stays a directory.
+        assert_eq!(p.files, [j("in/a"), j("out/b"), j("out/c/d")]);
+        assert_eq!(p.deny_read, [PathBuf::from("/srv/fin")]);
+        assert_eq!((p.net, p.limits.processes), (Net::None, Some(1)));
+        // Seatbelt would grant a subpath where Landlock grants the file: not mapped on macOS.
+        let e = worker_on(Os::Macos, &helper(&["in/a"], &[])).unwrap_err();
+        assert!(e.to_string().contains("not mapped on macOS"), "{e}");
+    }
+
+    #[test]
+    fn a_helper_input_outside_its_layout_is_refused() {
+        for (read, write, why) in [
+            (&["in"][..], &[][..], "in/ itself"),
+            (&[], &["out"], "out/ itself"),
+            (&["out/b"], &[], "a read outside in/"),
+            (&[], &["in/a"], "a write outside out/"),
+            (&[], &["x"], "a write at the job root"),
+            (&["helpers/h2/tmp/x"], &[], "another helper's tmp"),
+            (&[], &["helpers/h2/tmp"], "another helper's tmp"),
+            (&["../j2/in/a"], &[], "another job"),
+        ] {
+            assert!(worker_on(Os::Linux, &helper(read, write)).is_err(), "{why}");
+        }
+        let base = helper(&["in/a"], &["out/b"]);
+        let with = |f: &dyn Fn(&mut WorkerInput)| {
+            let mut i = base.clone();
+            f(&mut i);
+            worker_on(Os::Linux, &i)
+        };
+        // A TMPDIR other than its own `tmp/`.
+        assert!(with(&|i| i.tmp = format!("{JOB}/tmp").into()).is_err());
+        // Its directory not `<jobDir>/helpers/<id>` (its `tmp/` moved with it).
+        for dir in ["other/h1", "helpers", "in/h1", "helpers/h1/x"] {
+            let moved = |i: &mut WorkerInput| {
+                let d = PathBuf::from(format!("{JOB}/{dir}"));
+                i.tmp = d.join("tmp");
+                if let WorkerScope::Helper { helper_dir, .. } = &mut i.scope {
+                    *helper_dir = d;
+                }
+            };
+            assert!(with(&moved).is_err(), "{dir}");
+        }
+        // The job directory outside the jobs root, or the jobs root itself.
+        for job in ["/srv/fin/jobs", "/srv/fin/other/j1"] {
+            assert!(
+                worker_on(Os::Linux, &helper_of(job, &["in/a"], &[])).is_err(),
+                "{job}"
+            );
+        }
+        assert!(worker_on(Os::Linux, &helper_of("/srv/fin/jobs/j1", &["in/a"], &[])).is_ok());
+        // The mapper's layouts only: a cold `<jobs>/<id>` (not a warm worker's own directory)
+        // or a warm worker's visiting `<jobs>/warm-…/jobs/<id>`.
+        for job in [
+            "/srv/fin/jobs/warm-a-1",
+            "/srv/fin/jobs/a/b",
+            "/srv/fin/jobs/warm-a-1/x/j1",
+            "/srv/fin/jobs/warm-a-1/jobs/j1/x",
+        ] {
+            let e = worker_on(Os::Linux, &helper_of(job, &["in/a"], &[])).unwrap_err();
+            assert!(e.to_string().contains("scope.jobDir"), "{job}: {e}");
+        }
+        // No caches and no devices (the mapper gives a helper neither).
+        let e = with(&|i| i.caches = vec!["/srv/cache/fonts".into()]).unwrap_err();
+        assert!(e.to_string().contains("caches"), "{e}");
+        let e = with(&|i| {
+            i.devices = vec![crate::policy::DeviceRule {
+                path: "/dev/dri/renderD128".into(),
+                access: crate::policy::DeviceAccess::ReadWrite,
+            }]
+        })
+        .unwrap_err();
+        assert!(e.to_string().contains("devices"), "{e}");
+        // A relative path.
+        assert!(
+            with(&|i| {
+                if let WorkerScope::Helper { read, .. } = &mut i.scope {
+                    read.push("in/rel".into());
+                }
+            })
+            .is_err()
+        );
+        assert!(with(&|_| {}).is_ok());
+    }
 }

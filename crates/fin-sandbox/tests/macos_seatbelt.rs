@@ -53,6 +53,7 @@ fn policy(t: &Path) -> SandboxPolicy {
         profile: Profile::Worker,
         write: vec![t.join("w"), t.join("w2")],
         read: ReadPolicy::Only(vec![t.join("r")]),
+        files: vec![],
         protect: vec![t.join("w/prot")],
         deny_read: vec![t.join("r/deny"), t.join("w/denied")],
         unix_sockets: vec![],

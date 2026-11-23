@@ -68,6 +68,7 @@ use serde_json::json;
 pub use backup::{BackupCancel, BackupOutcome, DailyBackup};
 pub use branch::create::{At, BranchCreate, BranchSet};
 pub use collect::{CollectPolicy, policy_of};
+pub use commit::{CommitOpts, head_moved};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use compact::CompactFail;
 pub use compact::{
@@ -292,6 +293,9 @@ pub struct Store {
     phase: tick::Phase,
     #[cfg(any(test, feature = "test-hooks"))]
     fail_after_apply: bool,
+    /// Test hook ([`Store::before_next_commit_for_test`]).
+    #[cfg(any(test, feature = "test-hooks"))]
+    before_commit: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl std::fmt::Debug for Store {
@@ -364,13 +368,6 @@ impl Store {
                 .and_then(Path::parent)
                 .unwrap_or(&self.db_path),
         }
-    }
-
-    /// Claims (or re-checks) this device's namespace in the folder ([`devices::ensure`]).
-    pub(crate) fn ensure_namespace(&mut self) -> Result<devices::Namespace, StoreError> {
-        let ns = devices::ensure(&self.conn, &self.device())?;
-        self.namespace = Some(ns.clone());
-        Ok(ns)
     }
 
     /// The id a branch reference names ([`Store::resolve_branch`]), else `r` itself (for

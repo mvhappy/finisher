@@ -20,7 +20,8 @@
 //   over the cap, or a known notification or server request missing a needed field is
 //   `PROVIDER_PROTOCOL`: pending requests and `notifications` fail with it and the client stops
 //   (a bad server request is answered `-32602` first). A method the pin's schema does not list
-//   for the adapter is an `unknown` notification or request, never an error.
+//   for the adapter is an `unknown` notification or request, never an error; so is a notification
+//   the schema marks unstable (`UNSTABLE_NOTIFICATIONS`, the guardian's) whose shape did not decode.
 // - **Server requests** go to one `ServerRequestPort` (held until `serve`); its reply is typed to
 //   the request's method (a reply for another method is answered `-32603`). **Each gets exactly
 //   one answer** unless Codex resolves it itself (`serverRequest/resolved`: a held one is dropped,
@@ -118,7 +119,16 @@ export interface UnknownNotification {
   readonly method: "unknown";
   readonly name: string;
   readonly params: unknown;
+  /** A notification of `UNSTABLE_NOTIFICATIONS` whose shape did not decode (a notice, never drift). */
+  readonly undecoded?: true;
 }
+
+/**
+ * Notifications the pinned schema marks `[UNSTABLE]` (the guardian's reviews, auto-modes plan
+ * §3.2): one whose shape does not decode is an `unknown` notification marked `undecoded`, which
+ * the mapper makes a notice, never drift that stops the client.
+ */
+export const UNSTABLE_NOTIFICATIONS: ReadonlySet<string> = new Set(["item/autoApprovalReview/started", "item/autoApprovalReview/completed"]);
 export type ServerNotification = KnownNotification | UnknownNotification;
 
 export type ServerRequestMethod = keyof ServerRequests;
@@ -167,6 +177,12 @@ export interface CodexRpc {
   readonly notifications: Stream.Stream<ServerNotification, FinError>;
   /** Starts answering server requests (those that came before are dispatched now). */
   serve(port: ServerRequestPort): void;
+  /**
+   * `f` sees each notification as it is read, before it is queued and before any server request
+   * after it is dispatched (the session serves a request only once it has handled every
+   * notification before it: an item's `item/started` comes before a request naming it).
+   */
+  observe(f: (n: ServerNotification) => void): void;
   /** Closes the server's stdin (it exits 0, Task 0); pending requests fail at its EOF. */
   end(): void;
 }
@@ -207,6 +223,7 @@ export function decodeNotification(method: string, params: unknown): ServerNotif
   if (!Object.hasOwn(P.SERVER_NOTIFICATIONS, method)) return { method: "unknown", name: name64(method), params };
   const m = method as keyof Notifications;
   const p = decodeWith<KnownNotification["params"]>(P.SERVER_NOTIFICATIONS[m], params, `${method} notification`, method);
+  if (p instanceof FinError && UNSTABLE_NOTIFICATIONS.has(method)) return { method: "unknown", name: name64(method), params, undecoded: true };
   return p instanceof FinError ? p : ({ method: m, params: p } as KnownNotification);
 }
 
@@ -282,6 +299,7 @@ class Rpc implements CodexRpc {
 
   /** The probe's host instance: `PROBE_METHODS` may be sent too (Task 9S). */
   readonly #probe: boolean;
+  #observer: ((n: ServerNotification) => void) | null = null;
 
   constructor(io: RpcIo, maxLineBytes: number, probe = false) {
     this.#io = io;
@@ -344,6 +362,10 @@ class Rpc implements CodexRpc {
     });
   }
 
+  observe(f: (n: ServerNotification) => void): void {
+    this.#observer = f;
+  }
+
   serve(port: ServerRequestPort): void {
     this.#port = port;
     for (const r of this.#held.splice(0)) this.#dispatch(r);
@@ -402,6 +424,7 @@ class Rpc implements CodexRpc {
             fiber.interruptUnsafe();
           }
         }
+        this.#observer?.(n);
         Queue.offerUnsafe(this.#queue, n);
         return;
       }

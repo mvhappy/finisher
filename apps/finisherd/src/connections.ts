@@ -85,6 +85,11 @@ export interface Peer {
   readonly sid?: string;
   /** When the peer process started, read at accept (fin-node's `processStartTime`; AM-Q6). */
   readonly start?: string;
+  /**
+   * The kernel reported pid 0 for a Unix socket's peer: a Linux peer whose pid is invisible from
+   * `finisherd`'s PID namespace, so it has no pid here (`transport.ts`, #252).
+   */
+  readonly otherNamespace?: true;
 }
 
 /** What the protocol lets this module do to a live connection. */
@@ -215,14 +220,15 @@ export class Connections {
    * Where this connection's requests come from (Task AM-Q6): the session whose CLI process its
    * peer process descends from (one parent walk, the match kept on the connection while the
    * session's record lives), or a peer that cannot be cleared: gone or replaced since accept,
-   * a walk that ran out (review B1, B2), or no peer at all on a local transport (should-fix 2).
-   * A WebSocket has no peer process (its ticket was refused at the mint): none.
+   * a walk that ran out (review B1, B2), or no peer at all on a local transport (should-fix 2),
+   * told apart from a peer in another PID namespace (#252). A WebSocket has no peer process (its
+   * ticket was refused at the mint): none.
    */
   agentOriginOf(clientId: number): AgentOrigin | undefined {
     const c = this.#byId.get(clientId);
     if (c === undefined || this.#lineage === undefined) return undefined;
     const pid = c.peer?.pid;
-    if (pid === undefined) return LOCAL.has(this.transport) ? { unverified: "noPeer" } : undefined;
+    if (pid === undefined) return LOCAL.has(this.transport) ? { unverified: c.peer?.otherNamespace === true ? "otherNamespace" : "noPeer" } : undefined;
     if (c.agentMatch !== undefined && this.#lineage.lives(c.agentMatch)) return { session: c.agentMatch.session };
     const v = this.#lineage.match(pid, c.peerStart ?? null);
     c.agentMatch = v !== undefined && "session" in v ? v : undefined;

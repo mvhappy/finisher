@@ -6,7 +6,7 @@
 // through the `fin` binary, and asserts the subscriber saw every committed rev in order and
 // that its last rev equals `snapshot.get`'s. The server and the temp dir are always cleaned up.
 //
-// Usage: node scripts/e2e.mjs [--skip-build] [basic|storage|history|reel|diagnostics|plugins|plugin-code|auth|look|listen|agent|library|sandbox|remote|review|subagents|hooks|claude|proxy|render|layers ...]  (default: every scenario)
+// Usage: node scripts/e2e.mjs [--skip-build] [basic|storage|history|reel|diagnostics|plugins|plugin-code|auth|look|listen|agent|library|sandbox|remote|review|subagents|hooks|claude|proxy|render|layers|eval ...]  (default: every scenario)
 //
 // Builds go to `CARGO_TARGET_DIR` when it is set (else `target/`), and so does the run's
 // `fin` and `fin-plugin`. Scenario temp dirs fall back to `/tmp` when `TMPDIR` is so deep that the
@@ -151,6 +151,11 @@
 // this machine class (`E2E_LAYERS_BLESS=1` rewrites them, refused under CI). Needs a GPU adapter
 // and the warmed font cache (`FIN_FONT_CACHE`), as "look"'s drawn captions.
 //
+// The "eval" scenario (scripts/e2e/eval.mjs) runs `pnpm eval` on the `fake` variants in a temp checkout
+// (7H Task 13): the five structure tasks on the oracle, a variant failing one task (`report --against`
+// says `broke`, then `fixed`), an `openrouter` variant refused, a runner SIGKILLed and resumed (no key
+// twice, one ledger count each, no server left), `pnpm eval clean`, and the leak grep over the run folders.
+//
 // After the builds, each scenario has a deadline (E2E_DEADLINE_MS, default 180 s): when it passes,
 // the server is killed and the script exits non-zero. Test hooks (scripts/e2e.test.mjs):
 // E2E_SERVER_CMD (a JSON array, `{serverData}` substituted) replaces the finisherd command,
@@ -182,6 +187,7 @@ import { run as runClaude } from "./e2e/claude.mjs";
 import { run as runProxy } from "./e2e/proxy.mjs";
 import { run as runRender } from "./e2e/render.mjs";
 import { run as runLayers } from "./e2e/layers.mjs";
+import { run as runEval } from "./e2e/eval.mjs";
 
 // The servers of every scenario keep their secrets in files, never in the OS keychain (5B Decision 4).
 process.env.FIN_SECRETS ??= "file";
@@ -205,7 +211,7 @@ export { parseFrames } from "./e2e/lib.mjs";
 export { checkRevs };
 
 const DEADLINE_MS = Number(process.env.E2E_DEADLINE_MS ?? 180_000);
-const SCENARIOS = { basic: runBasic, storage: runStorage, history: runHistory, reel: runReel, diagnostics: runDiagnostics, plugins: runPlugins, "plugin-code": runPluginCode, auth: runAuth, look: runLook, listen: runListen, agent: runAgent, library: runLibrary, sandbox: runSandbox, remote: runRemote, review: runReview, subagents: runSubagents, hooks: runHooks, claude: runClaude, proxy: runProxy, render: runRender, layers: runLayers };
+const SCENARIOS = { basic: runBasic, storage: runStorage, history: runHistory, reel: runReel, diagnostics: runDiagnostics, plugins: runPlugins, "plugin-code": runPluginCode, auth: runAuth, look: runLook, listen: runListen, agent: runAgent, library: runLibrary, sandbox: runSandbox, remote: runRemote, review: runReview, subagents: runSubagents, hooks: runHooks, claude: runClaude, proxy: runProxy, render: runRender, layers: runLayers, eval: runEval };
 
 async function main(argv) {
   const names = argv.filter((a) => !a.startsWith("--"));
@@ -217,6 +223,8 @@ async function main(argv) {
     build("pnpm", ["--filter", "@finisher/fin-node", "build:test"]);
     // The fake Claude Code CLI the claude scenario runs as `agents.claudeCode.path`.
     if (names.length === 0 || names.includes("claude")) build("cargo", ["build", "--release", "-p", "fin-agent-fakes", "--bin", "fake-claude"]);
+    // The eval scenario's scorer (`fin-eval`).
+    if (names.length === 0 || names.includes("eval")) build("cargo", ["build", "--release", "-p", "fin-eval"]);
     // The listen scenario's Opus (and, on Linux, AAC-LC) MP4 writer.
     if (names.length === 0 || names.includes("listen")) build("cargo", ["build", "--release", "-p", "fin-codecs", "--features", "testing", "--example", "make_audio_fixture"]);
     if (names.length === 0 || names.includes("look") || names.includes("sandbox") || names.includes("proxy") || names.includes("render") || names.includes("layers")) {

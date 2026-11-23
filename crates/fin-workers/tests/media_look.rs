@@ -16,8 +16,8 @@ use fin_jobs::{HostMsg, Role};
 use fin_media::jobs::{LookFrame, LookResult, LookSource};
 use fin_media::testing::{Rect, read_id_rgba};
 use media_support::{
-    Fixture, OUT, gpu_or_skip, make_proxy, psnr_rgb, r, read_png, ssim_luma, worker_env,
-    write_params,
+    Fixture, OUT, gpu_or_skip, make_proxy, psnr_rgb, r, read_png, read_png_typed, ssim_luma,
+    worker_env, write_params,
 };
 use serde_json::Value;
 use support::{Ev, Job, Proc, Run, no_calls, spawn_with};
@@ -140,7 +140,9 @@ fn frames_match_the_reference_and_the_nearest_frame() {
         assert_eq!(frame.file, format!("look-{i}.png"));
         assert_eq!((frame.width, frame.height), (OUT.width, OUT.height));
         assert_eq!(frame.plan, params.plan_samples[i].blake3);
-        let (size, rgba) = read_png(&job.out().join(&frame.file));
+        let (colour, size, rgba) = read_png_typed(&job.out().join(&frame.file));
+        // An opaque frame is written as RGB (#362).
+        assert_eq!(colour, png::ColorType::Rgb);
         assert_eq!(size, OUT);
         let whole = Rect {
             x: 0.0,
@@ -1428,7 +1430,21 @@ fn warm_worker_retired_after_decoder_hang() {
     let mut p = spawn_with(&["media", "--warm"], &env);
     assert!(p.hello().warm);
     let job = fx.job(None);
-    let res = result(&look(&mut p, &job, &params));
+    let mut start = job.start(
+        "media.look",
+        serde_json::to_value(&params).unwrap(),
+        &["in/snapshot.json", "in/manifest.json", "out/"],
+    );
+    // VideoToolbox (class `os`) decodes AV1 on Apple M3 and later and is tried before the fake
+    // (class `gpu`): the job avoids it there, as a host that planned without it would (#448).
+    #[cfg(target_os = "macos")]
+    if fin_codecs::apple::av1_decode_available() {
+        start.job.extra = Some(serde_json::json!({
+            "avoid": { "decoders": [{ "backend": "videotoolbox", "codec": "av1" }] }
+        }));
+    }
+    p.send(&HostMsg::Start(start));
+    let res = result(&p.drive(no_calls));
     assert!(res.skipped.is_empty(), "{:?}", res.skipped);
     assert_eq!(res.frames.len(), 1);
     let (size, rgba) = read_png(&job.out().join(&res.frames[0].file));

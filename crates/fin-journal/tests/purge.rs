@@ -8,8 +8,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use fin_core::events::names::RPC_METHODS;
 use fin_core::events::{CollectPolicy, Source};
-use fin_journal::{Clock, Journal, JournalOptions, PurgeSelector};
+use fin_journal::{Clock, Journal, JournalOptions, Metric, PurgeSelector};
 use support::purge_child::{AT_RENAME, ENV, parked, run};
 use support::*;
 
@@ -285,4 +286,123 @@ fn purge_project_rewrites_files_atomically() {
         .map(|p| p.file_name().unwrap().to_str().unwrap().to_owned())
         .collect();
     assert!(names.iter().all(|n| !n.ends_with(".tmp")), "{names:?}");
+}
+
+/// A purge of all leaves nothing behind (spec §21.1, #358): the open stats window goes with
+/// it, so no `rpc.stats` of samples taken before the purge is written after it; a sample after
+/// the purge opens a window of its own.
+#[test]
+fn purge_all_drops_the_open_stats_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = clock();
+    let j = Journal::open(&events(&dir), diagnostics(), opts(&c));
+    let open = RPC_METHODS.get_or_other("project.open");
+    j.observe(Metric::Rpc, open, 5, None);
+    j.flush().unwrap();
+    j.purge(PurgeSelector::All).unwrap();
+    c.advance(Duration::from_secs(60));
+    j.flush().unwrap();
+    assert!(read_all(&j).is_empty(), "{:?}", read_all(&j));
+    j.observe(Metric::Rpc, open, 7, None);
+    c.advance(Duration::from_secs(60));
+    j.flush().unwrap();
+    let rpc = read_all(&j);
+    let rpc = of_kind(&rpc, "rpc.stats");
+    assert_eq!(rpc.len(), 1);
+    assert_eq!(rpc[0].payload["histogram"]["count"], 1);
+    assert_eq!(rpc[0].payload["histogram"]["maxMicros"], 7);
+    // Nor does a close write it.
+    j.close();
+    let j = Journal::open(&events(&dir), fin_journal::Consent::OFF, opts(&c));
+    assert_eq!(of_kind(&read_all(&j), "rpc.stats").len(), 1);
+}
+
+/// A purge of all zeroes the drops not yet reported, so no `journal.dropped` about entries
+/// from before the purge is written after it; the process's total stays (`status().dropped`).
+#[test]
+fn purge_all_zeroes_the_unreported_drops() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = clock();
+    let every = Duration::from_secs(2);
+    let o = JournalOptions {
+        channel: 16,
+        flush_every: every,
+        ..opts(&c)
+    };
+    let j = Journal::open(&events(&dir), diagnostics(), o);
+    let overflow = || {
+        assert!(j.pause_writer());
+        for i in 0..40 {
+            j.record(Source::FinNode, None, commit(i));
+        }
+    };
+    // The first drops are reported at once; the next wait out the report's interval.
+    overflow();
+    j.resume_writer();
+    assert_eq!(of_kind(&read_all(&j), "journal.dropped").len(), 1);
+    overflow();
+    // Without a flush: `status()` would queue one ahead of the purge, which could report the
+    // drops before it once the interval passed (#358 review).
+    let dropped = j.status_now().dropped;
+    std::thread::scope(|s| {
+        let purge = s.spawn(|| j.purge(PurgeSelector::All).unwrap());
+        // Time for the purge's control message to be queued before the writer goes on. Were
+        // the purge to come after the report interval, the drops would be reported before it
+        // and purged with it: the test would then pass without checking the reset.
+        std::thread::sleep(Duration::from_millis(200));
+        j.resume_writer();
+        purge.join().unwrap();
+    });
+    std::thread::sleep(every + Duration::from_millis(100));
+    assert_eq!(read_all(&j), vec![]);
+    assert!(dropped >= 48, "{dropped}");
+    assert_eq!(j.status().dropped, dropped);
+}
+
+/// A producer preempted between its enqueue and its count, and one queued behind it that
+/// returned before a purge of all was called: the purge comes after both, so neither entry
+/// survives it (#455). The purge waits for the parked producer.
+#[test]
+fn a_purge_comes_after_every_entry_queued_before_it() {
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    let c = clock();
+    let j = Arc::new(Journal::open(&events(&dir), diagnostics(), opts(&c)));
+    j.flush().unwrap();
+    let f = j.faults().unwrap();
+    f.park_next_send();
+    let a = {
+        let j = j.clone();
+        std::thread::spawn(move || j.record(Source::FinNode, None, commit(1)))
+    };
+    assert!(
+        f.wait_send_parked(Duration::from_secs(10)),
+        "A parks mid-send"
+    );
+    // B is queued behind A and counted; its call returns before the purge is called.
+    j.record(Source::FinNode, None, commit(2));
+    let (calling, called) = std::sync::mpsc::channel();
+    let purge = {
+        let j = j.clone();
+        std::thread::spawn(move || {
+            calling.send(()).unwrap();
+            j.purge(PurgeSelector::All).unwrap()
+        })
+    };
+    called.recv().unwrap();
+    // The purge is waiting for A to be counted (it cannot finish while A is parked), and
+    // another sender is not held up by it.
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!purge.is_finished(), "the purge waits for A to be counted");
+    let t = Instant::now();
+    // Waiting for the purge would hang here (A is released below); slack for a loaded host.
+    j.record(Source::FinNode, None, commit(3));
+    assert!(t.elapsed() < Duration::from_secs(5), "a sender never waits");
+    j.faults().unwrap().release_send();
+    a.join().unwrap();
+    purge.join().unwrap();
+    j.flush().unwrap();
+    // All three were queued before the purge's control message.
+    let all = read_all(&j);
+    assert!(of_kind(&all, "log.commit").is_empty(), "{all:?}");
 }

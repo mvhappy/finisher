@@ -145,6 +145,10 @@ fn last(p: &Path) -> Result<&str, String> {
         .ok_or_else(|| format!("{} has no name", p.display()))
 }
 
+/// The refusal of a helper's input on Windows (plan 7C Task 19, decision A): no per-file
+/// capability exists for it, and the job's capability would grant every input and output.
+pub const HELPER_NOT_MAPPED: &str = "a helper is not mapped on Windows";
+
 /// `worker`: the family's container and one capability for its job (cold) or itself (warm).
 /// No toolchain capability and no network (S9 points 9, 10: D3D12, DXVA decode and the
 /// encoders need none).
@@ -152,6 +156,8 @@ pub fn worker(i: &WorkerInput, family: &str) -> Result<ContainerPlan, String> {
     let cap = match &i.scope {
         WorkerScope::Cold { job_dir, .. } => capability::job(last(job_dir)?)?,
         WorkerScope::Warm { worker_dir, .. } => capability::warm_worker(last(worker_dir)?)?,
+        // Never the worker's job capability: that would grant the whole job (plan 7C Task 19).
+        WorkerScope::Helper { .. } => return Err(HELPER_NOT_MAPPED.into()),
     };
     Ok(ContainerPlan {
         container: capability::worker_container(family)?,
@@ -166,7 +172,7 @@ pub fn plugin(i: &PluginInput) -> Result<ContainerPlan, String> {
     Ok(ContainerPlan {
         container: capability::plugin_container(
             &i.store_dir,
-            i.plugin_data.as_ref().map(|d| d.dir.as_path()),
+            i.plugin_data.as_ref().map(|d| (d.dir.as_path(), d.write)),
         ),
         capabilities: vec![
             Capability::named(TOOLCHAIN.into()),
@@ -186,6 +192,7 @@ mod tests {
             profile: crate::policy::Profile::Agent,
             write: vec![],
             read: crate::policy::ReadPolicy::Only(vec![]),
+            files: vec![],
             protect: vec![],
             deny_read: vec![],
             unix_sockets: vec![],
