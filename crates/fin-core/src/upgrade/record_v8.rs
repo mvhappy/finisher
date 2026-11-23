@@ -12,13 +12,16 @@
 //!
 //! A record labelled v8 that holds an `asset.hash`, or an asset op that already carries
 //! `location` or `contentHash`, was never written by a v8 Finisher (damage, or a v9 record
-//! mislabelled): `INVALID_FORMAT`, as `record_v7` does for v8 shapes.
+//! mislabelled): `INVALID_FORMAT`, as `record_v7` does for v8 shapes. So is an intent that holds
+//! a member new in 9 (`seenRev`, `stack`, `subject`: the riders of D1 Q1, owner 2026-11-23).
 
 use serde_json::{Value, json};
 
 use crate::error::CoreError;
 
 const LISTS: [&str; 3] = ["/intent/ops", "/resolved", "/inverse"];
+/// Intent members new in 9; a schema-8 encoder never wrote them, not even as null.
+const INTENT_V9: [&str; 3] = ["seenRev", "stack", "subject"];
 
 pub(crate) fn run(mut v: Value) -> Result<Value, CoreError> {
     if LISTS
@@ -26,10 +29,13 @@ pub(crate) fn run(mut v: Value) -> Result<Value, CoreError> {
         .filter_map(|at| v.pointer(at).and_then(Value::as_array))
         .flatten()
         .any(holds_v9)
+        || INTENT_V9
+            .iter()
+            .any(|key| v.pointer("/intent").and_then(|i| i.get(key)).is_some())
     {
         return Err(CoreError::new(
             "INVALID_FORMAT",
-            "a schema 8 record holds an asset.hash or an asset location, which schema 8 never wrote",
+            "a schema 8 record holds a shape new in 9 (asset.hash, an asset location, seenRev, stack or subject)",
         )
         .with_details(json!({
             "kind": "record",
