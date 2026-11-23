@@ -31,11 +31,21 @@ impl Dir {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let p = std::env::temp_dir().join(format!("fake-claude-{tag}-{}-{n}", std::process::id()));
+        // And a counter: macOS's clock counts microseconds, so two tests starting together got
+        // one dir, and the first to finish removed the other's.
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let k = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let p =
+            std::env::temp_dir().join(format!("fake-claude-{tag}-{}-{n}-{k}", std::process::id()));
         std::fs::create_dir_all(&p).unwrap();
         // Resolved (#262): macOS's temp dir is a link (`/var` -> `/private/var`), and the fake, as
         // the CLI, sees its working directory resolved, so expectations start from the real path.
-        Dir(std::fs::canonicalize(&p).unwrap())
+        // Not on Windows: `canonicalize` gives a `\\?\` path the child's cwd does not carry.
+        if cfg!(windows) {
+            Dir(p)
+        } else {
+            Dir(std::fs::canonicalize(&p).unwrap())
+        }
     }
     pub fn path(&self, name: &str) -> PathBuf {
         self.0.join(name)

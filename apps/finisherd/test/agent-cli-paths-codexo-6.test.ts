@@ -65,6 +65,9 @@ for (const mode of [false,true]) {
   const alias=join(ws,"alias");linkSync(put(join(cfg,".credentials.json")),alias);
   const scanFailing={...env,readdir:(p:string)=>p===ws?(function*(){throw Object.assign(new Error("injected EIO"),{code:"EIO"});yield {name:"x",isDir:false,isSymbolicLink:false};})():env.readdir(p)};
   expect(cliHomeVerdict(r,ws,"Grep",{path:ws,pattern:"x"},scanFailing)).toBe(mode?"unscannable":false);
+  // darwin without a mount table (the guard loaded without fin-node) reads the search's folders
+  // itself (`searchCrossing`): the same failing listing is unscannable there in either mode.
+  if(process.platform==="darwin")expect(cliHomeVerdict(r,ws,"Grep",{path:ws,pattern:"x"},{...scanFailing,mounts:undefined})).toBe("unscannable");
  });
  test(`S2 a credential root is never an agent-writable exception, so the agent cannot grow it (${mode})`,async()=>{
   // Supported configured store overlaps an existing read/write exception; no edits to protected names.
