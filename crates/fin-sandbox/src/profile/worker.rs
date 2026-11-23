@@ -15,7 +15,7 @@ use super::{exactly, finish, inside, not_under, path, paths};
 use crate::error::PolicyError;
 use crate::inputs::{WorkerInput, WorkerScope};
 use crate::policy::{Limits, Net, Os, Profile, ReadPolicy, SandboxPolicy, under};
-use crate::spawner::grants::HELPERS_DIR;
+use crate::spawner::grants::{HELPERS_DIR, is_job_dir};
 
 pub fn worker(i: &WorkerInput) -> Result<SandboxPolicy, PolicyError> {
     worker_on(Os::current(), i)
@@ -70,7 +70,26 @@ pub fn worker_on(os: Os, i: &WorkerInput) -> Result<SandboxPolicy, PolicyError> 
             path("scope.helperDir", helper_dir)?;
             paths("scope.read", files_read)?;
             paths("scope.write", files_write)?;
-            inside("scope.jobDir", job_dir, &jobs)?;
+            // The mapper's layouts (`grants/helper.rs`), not any directory below jobs/.
+            if !is_job_dir(job_dir, &jobs) {
+                return Err(PolicyError::input(
+                    "scope.jobDir",
+                    format!(
+                        "{} is not <jobs>/<id> nor <jobs>/warm-…/jobs/<id> of {}",
+                        job_dir.display(),
+                        jobs.display()
+                    ),
+                ));
+            }
+            // The mapper gives a helper no cache and no device row.
+            for (field, empty) in [
+                ("caches", i.caches.is_empty()),
+                ("devices", i.devices.is_empty()),
+            ] {
+                if !empty {
+                    return Err(PolicyError::input(field, "a helper is granted none"));
+                }
+            }
             let helpers = job_dir.join(HELPERS_DIR);
             if helper_dir.parent() != Some(helpers.as_path()) {
                 return Err(PolicyError::input(
@@ -192,6 +211,28 @@ mod tests {
             );
         }
         assert!(worker_on(Os::Linux, &helper_of("/srv/fin/jobs/j1", &["in/a"], &[])).is_ok());
+        // The mapper's layouts only: a cold `<jobs>/<id>` (not a warm worker's own directory)
+        // or a warm worker's visiting `<jobs>/warm-…/jobs/<id>`.
+        for job in [
+            "/srv/fin/jobs/warm-a-1",
+            "/srv/fin/jobs/a/b",
+            "/srv/fin/jobs/warm-a-1/x/j1",
+            "/srv/fin/jobs/warm-a-1/jobs/j1/x",
+        ] {
+            let e = worker_on(Os::Linux, &helper_of(job, &["in/a"], &[])).unwrap_err();
+            assert!(e.to_string().contains("scope.jobDir"), "{job}: {e}");
+        }
+        // No caches and no devices (the mapper gives a helper neither).
+        let e = with(&|i| i.caches = vec!["/srv/cache/fonts".into()]).unwrap_err();
+        assert!(e.to_string().contains("caches"), "{e}");
+        let e = with(&|i| {
+            i.devices = vec![crate::policy::DeviceRule {
+                path: "/dev/dri/renderD128".into(),
+                access: crate::policy::DeviceAccess::ReadWrite,
+            }]
+        })
+        .unwrap_err();
+        assert!(e.to_string().contains("devices"), "{e}");
         // A relative path.
         assert!(
             with(&|i| {

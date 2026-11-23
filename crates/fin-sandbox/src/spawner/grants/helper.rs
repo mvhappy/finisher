@@ -19,8 +19,9 @@ fn plain(c: Component<'_>) -> bool {
 }
 
 /// Whether `job_dir` is a cold job's (`<jobs>/<jobId>`, not a warm worker's directory) or a
-/// warm worker's visiting job (`<jobs>/warm-…/jobs/<jobId>`), plain names only.
-fn is_job_dir(job_dir: &Path, jobs: &Path) -> bool {
+/// warm worker's visiting job (`<jobs>/warm-…/jobs/<jobId>`), plain names only. The profile
+/// checks a helper's input against the same layouts.
+pub(crate) fn is_job_dir(job_dir: &Path, jobs: &Path) -> bool {
     let Ok(rest) = job_dir.strip_prefix(jobs) else {
         return false;
     };

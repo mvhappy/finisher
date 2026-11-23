@@ -203,6 +203,7 @@ fn gpu_devices() -> Vec<DeviceRule> {
 /// A helper's `worker` input: [`helper::helper_input`].
 mod helper;
 pub use helper::HELPERS_DIR;
+pub(crate) use helper::is_job_dir;
 
 /// The `plugin` input of a request: [`plugin::plugin_input`].
 mod plugin;
