@@ -19,6 +19,7 @@
 // worktree and `<target>/skew-client/`. The CI pnpm store is seeded from the pin's lockfile
 // before the offline install (`pnpm fetch` in the old tree), which is CI's job, not this script's.
 import { spawnSync } from "node:child_process";
+import { constants as osConstants } from "node:os";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statfsSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -146,8 +147,18 @@ function freeDisk(dir, env) {
   if (free < floor) throw new Refusal(`SKEW_BUILD_DISK: ${free.toFixed(1)} GB free under ${at}, below the ${floor} GB floor; clean up first`);
 }
 
+/** A build step killed by a signal (Ctrl-C reaches the whole process group): the caller drops the
+ * worktree, and the CLI exits 128 + the signal's number. */
+export class Interrupted extends Error {
+  constructor(signal) {
+    super(`SKEW_BUILD_INTERRUPTED: a build step was killed by ${signal}`);
+    this.signal = signal;
+  }
+}
+
 function step(cwd, env, cmd, args) {
   const r = spawnSync(cmd, args, { cwd, env, stdio: ["ignore", "inherit", "inherit"], shell: process.platform === "win32" });
+  if (r.signal) throw new Interrupted(r.signal);
   if (r.status !== 0) throw new Error(`SKEW_BUILD_FAILED: ${cmd} ${args.join(" ")} failed${r.error ? ` (${r.error.message})` : ` (exit ${r.status})`}`);
 }
 
@@ -182,12 +193,6 @@ export function buildSkewClient({ root, env = process.env, log = console.log }) 
   }
   drop(root, src, out);
   freeDisk(out, env);
-  const interrupted = (signal) => {
-    drop(root, src, out);
-    process.exit(signal === "SIGINT" ? 130 : 143);
-  };
-  process.once("SIGINT", interrupted);
-  process.once("SIGTERM", interrupted);
   try {
     const add = git(root, ["worktree", "add", "--detach", src, pin.commit]);
     if (!add.ok) throw new Error(`SKEW_BUILD_FAILED: git worktree add: ${add.err}`);
@@ -203,9 +208,6 @@ export function buildSkewClient({ root, env = process.env, log = console.log }) 
   } catch (e) {
     drop(root, src, out);
     throw e;
-  } finally {
-    process.off("SIGINT", interrupted);
-    process.off("SIGTERM", interrupted);
   }
   log(`build-skew-client: built ${dist}`);
   return dist;
@@ -229,6 +231,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     else buildSkewClient({ root });
   } catch (e) {
     console.log(e instanceof Refusal || /^SKEW_/.test(e.message) ? e.message : `SKEW_BUILD_FAILED: ${e.message}`);
-    process.exitCode = 1;
+    process.exitCode = e instanceof Interrupted ? 128 + (osConstants.signals[e.signal] ?? 0) : 1;
   }
 }

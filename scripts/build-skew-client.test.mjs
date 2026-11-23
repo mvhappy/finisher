@@ -234,6 +234,17 @@ test("failed_build_leaves_no_worktree", () => {
   assert.equal(again.code, 0, again.out);
 });
 
+test("a build step killed by a signal drops the worktree and exits 128 + the signal", () => {
+  const { root, old } = repo();
+  const e = env();
+  writeFileSync(join(e.vars.PATH.split(":")[0], "pnpm"), "#!/bin/sh\nkill -TERM $$\n");
+  const r = run(root, e);
+  assert.equal(r.code, 143, r.out);
+  assert.match(r.out, /SKEW_BUILD_INTERRUPTED: .*SIGTERM/);
+  assert.equal(worktrees(root).length, 1);
+  assert.equal(existsSync(join(e.target, "skew-client", old)), false);
+});
+
 test("seam_export_missing_fails", () => {
   const { root, old } = repo({ wasmJs: WASM_NO_STATE_HASH });
   const e = env();
