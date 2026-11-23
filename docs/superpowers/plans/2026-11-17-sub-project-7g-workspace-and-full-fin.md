@@ -62,7 +62,8 @@ The owner answered revision 1's ten questions on 2026-11-17. Each is recorded he
 | **7G-C** Session views | 6, 7, 8 | `fin context` + `fin budget`, `fin note`, `fin guide` and the skill texts | A | `sp7g-c6-context`, `sp7g-c7-note`, `sp7g-c8-guide` | B, D, E |
 | **7G-D** Assets and the workspace | 9, 10, 11, 12 | `asset.update` in the model, linking and placing with limits, `fin workspace ls|gc`, the drafts bin | A | `sp7g-d9-model`, `sp7g-d10-place`, `sp7g-d11-gc`, `sp7g-d12-drafts` | B, C, E |
 | **7G-E** Media in sessions | 13, 14 | `jobs.submit` in the modes, `minutesOver` live, `unlicensedDownload` removed, perception e2e | A; Task 14: Task 13, Task 6 | `sp7g-e13-jobs`, `sp7g-e14-media` | B, C, D |
-| **Close** | 15, 16, 17 | e2e, spec as built, cross-platform run | all | `sp7g-close` | — |
+| **7G-F** The `fin` contract (D54) | `2026-11-23-arch-fin-commands.md` Tasks 1–6 | stable command ids and aliases, aliases resolved by the server, declared output schemas, tool names, one module per feature | A; see that plan | `arch-325-*` | B, C, D, E |
+| **Close** | 15, 16, 17 | e2e, spec as built, cross-platform run | all, and 7G-F Tasks 1–3 | `sp7g-close` | — |
 
 *Tracker:* Gitea #167 (this table with each task's tick; it replaced the 7G section of the retired `TASKS.md`).
 
@@ -267,7 +268,7 @@ AgentContextSuccess = {
 
 ### Task 5: Paper edits in `fin apply` — tier: opus — branch `sp7g-b5-paper`
 
-**Depends on:** Task 4; **8C Task 19 (`compose::paper_edit`) and 8C's `analysis::words` merged on the integration branch.** Until then this task does not start; the rest of 7G does not wait for it.
+**Depends on:** Task 4; **8C Task 19 (`compose::paper_edit`) and 8C's `analysis::words` merged on the integration branch.** Until then this task does not start; the rest of 7G does not wait for it. Re-check 8C at Close (Task 15); the task is not parked.
 
 **Files:** Modify `apply_spec.rs` (the `paper` entry), `apply.rs` (resolve through 8C's `analysis.get` and `find_quote`/`parse_words`, plan with `paper_edit`), `crates/fin/tests/cli_apply_paper.rs`.
 
@@ -343,7 +344,7 @@ AgentContextSuccess = {
 
 **Depends on:** Task 10. OD5.
 
-**Files:** Create `apps/finisherd/src/agent/workspace/{list,gc}.ts`, `apps/finisherd/src/console/commands/workspace.ts`, `crates/fin/src/commands/workspace.rs`, tests. Modify `contracts/src/rpc.ts`, `scopes-agent.ts` (`workspace.list`: `project.read`; `workspace.gc`: `project.write`), `agent/credentials.ts` (gc not in `plan`), `command-of.ts` rows (`workspace.ls`, `workspace.gc`), `flag_guard.rs` (`workspace.gc` in `PLANS_DRY_RUN`), `registry_agent.rs`.
+**Files:** Create `apps/finisherd/src/agent/workspace/{list,gc}.ts`, `apps/finisherd/src/console/commands/workspace.ts`, `crates/fin/src/commands/workspace.rs`, tests. Modify `contracts/src/rpc.ts`, `scopes-agent.ts` (`workspace.list`: `project.read`; `workspace.gc`: `project.write`), `agent/credentials.ts` (gc not in `plan`), `command-of.ts` rows (`workspace.ls`, `workspace.gc`), `flag_guard.rs` (`workspace.gc` in `PLANS_DRY_RUN`), `registry_agent.rs`. If D54 Task 3 (`2026-11-23-arch-fin-commands.md`) has merged, `workspace.ls` and `workspace.gc` declare typed outputs in this task.
 
 - [ ] **Step 1: Failing tests:** `ls_own_workspace_and_shared` (default), `ls_all_project` (`--all`), `ls_registered_flag` (a placed-and-committed file is `registered`; placed-not-committed is not); `ls_never_lists_outside_workspace`; **`gc_asks_then_deletes_exact_list`** (agent: `APPROVAL_PENDING`; approve; repeat: deletes the card's list only, a file added after the listing stays, a file changed since is `skipped {reason: changed}`); **`gc_never_touches_referenced_or_live`** (a live session's workspace, `shared/exports/`, a placement referenced on any branch, a linked project file: never candidates); **`gc_keeps_history_files`** (an asset updated, then removed: its old placement is used by no head but undo restores it, so gc never lists it; undo of both then renders); `gc_candidates_rules` (ended session's unregistered files; `shared/look` and `shared/qa` older than 7 days; never-committed placements older than 24 h; a placement that a commit named once is never listed; `--older` raises the age, never lowers it below these); `gc_dry_run_lists`; `gc_from_plan_mode_refused` (`MODE_FORBIDS`); `console_gc_confirms` (y/N with the count; non-TTY refused as other human-only commands); `gc_audited` (one audit row with count and bytes, no paths); **`gc_directory_swap_deletes_nothing_outside`** (between approval and deletion a listed workspace directory is replaced by a link to a directory outside the project: nothing outside is deleted, the entries are `skipped`); **`gc_concurrent_commit_wins`** (a commit naming a listed uncommitted placement lands while gc waits for the lock: that file is `skipped {reason: committed}`); **`gc_session_resumed_skipped`** (an ended session resumed after the listing: its files are `skipped {reason: resumed}`); Windows: `gc_reparse_point_not_followed`. Mutants: a referenced placement deleted; the card's hash not compared at deletion; deletion by path instead of by directory handle; the lock not taken by placement.
 - [ ] **Step 2: Implement.** **Step 3:** gates and `rtk pnpm e2e` → PASS. **Commit** `feat(agent): fin workspace ls and gc`.
@@ -381,7 +382,7 @@ AgentContextSuccess = {
 
 ### Task 15: e2e `workspace` scenario — tier: sonnet — branch `sp7g-close`
 
-**Depends on:** Tasks 2–14 (Task 5's steps are skipped with a recorded reason if 8C has not merged).
+**Depends on:** Tasks 2–14 (Task 5's steps are skipped with a recorded reason if 8C has not merged) and Tasks 1–3 of `2026-11-23-arch-fin-commands.md` (7G-F, D54). One step for D54: a fixture alias is not in a release binary, so assert instead that `fin schema --registry` rows carry `id` and `fin schema status --output` is a schema.
 
 **Files:** Create `scripts/e2e/workspace.mjs` (+ `workspace-lib.mjs`, fixtures), register in `scripts/e2e.mjs`, `scripts/e2e/workspace.test.mjs`.
 
@@ -393,7 +394,7 @@ The scenario (release `finisherd` and `fin`, the `fake` harness from a scripts f
 
 **Depends on:** Task 15.
 
-**Files:** spec 7 (status line; §11 rewritten as built with each Decision of this plan as *As built* or *Deviation*; §1.4's 7G row; §7.2 defaults now live; §15 the new codes; §18's `workspace.ts` → `workspace/`; a new §29 "7G as built" listing the owner decisions of 2026-11-17 as built); arch §8.5 and §9 (items 3, 5, 10, 12: `fin batch` one transaction, `tx begin|commit` cut); sub-project 8 (the `skills` kind's consumer named as "not yet": OD9); the branch's `.work/` handoff file (7G section ticked; the 7B follow-up lines closed with pointers, `unlicensedDownload` as removed by OD2; residuals: Task 5 status, committed placements never collected).
+**Files:** spec 7 (status line; §11 rewritten as built with each Decision of this plan as *As built* or *Deviation*; §1.4's 7G row; §7.2 defaults now live; §15 the new codes; §18's `workspace.ts` → `workspace/`; a new §29 "7G as built" listing the owner decisions of 2026-11-17 as built); arch §8.5 and §9 (items 3, 5, 10, 12: `fin batch` one transaction, `tx begin|commit` cut; D54 from `2026-11-23-arch-fin-commands.md`: command ids, aliases, output schemas); sub-project 8 (the `skills` kind's consumer named as "not yet": OD9); the branch's `.work/` handoff file (7G section ticked; the 7B follow-up lines closed with pointers, `unlicensedDownload` as removed by OD2; residuals: Task 5 status, committed placements never collected).
 
 - [ ] **Step 1:** write; a fresh reviewer checks each claim against the code. **Step 2:** four gates → PASS. **Commit** `docs: 7G workspace and the full fin as built`.
 
