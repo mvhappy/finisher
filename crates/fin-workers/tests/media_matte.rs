@@ -23,7 +23,8 @@ use fin_compositor::{LayerIssue, MattePicture, Picture, PictureProvider, SourceF
 use fin_container::{Demuxer, Limits};
 use fin_core::eval::{Layer, MaskPlan};
 use fin_core::{
-    AssetAdd, AssetKind, Mask, MaskSet, MemIds, Rational, SCHEMA_VERSION, Tx, VideoInfo, apply_tx,
+    AssetAdd, AssetKind, Mask, MaskSet, MemIds, Rational, SCHEMA_VERSION, Tx, VideoInfo,
+    apply_internal,
 };
 use fin_jobs::HostMsg;
 use fin_media::colour::Range;
@@ -363,7 +364,7 @@ fn encoded_fixture() -> Encoded {
             kind: AssetKind::Matte,
             ..AssetAdd::media(
                 "$m",
-                matte.to_str().unwrap(),
+                fin_core::AssetLocation::legacy(matte.to_str().unwrap()),
                 Rational::new(i64::from(frames), 30).unwrap(),
                 Some(VideoInfo {
                     width: MATTE.width,
@@ -400,7 +401,7 @@ fn encoded_fixture() -> Encoded {
         via: None,
         ops,
     };
-    fx.project = apply_tx(&fx.project, &tx, &mut MemIds::after(&fx.project))
+    fx.project = apply_internal(&fx.project, &tx, &mut MemIds::after(&fx.project))
         .unwrap()
         .project;
     let matte_id = fx

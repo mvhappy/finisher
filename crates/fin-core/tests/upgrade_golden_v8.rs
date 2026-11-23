@@ -116,6 +116,30 @@ fn a_v8_record_with_v9_shapes_is_invalid_format() {
     }
 }
 
+/// The riders of 9 (owner, 2026-11-23, D1 Q1): `seenRev`, `stack` and `subject` are intent
+/// members new in 9, so a record labelled 8 that holds one is damage or mislabelled.
+#[test]
+fn a_v8_record_with_a_v9_intent_member_is_invalid_format() {
+    for (key, value) in [
+        ("seenRev", json!(3)),
+        ("stack", json!("person:p1")),
+        ("subject", json!("s1")),
+    ] {
+        let mut r = golden("record_v8_other.json");
+        r["intent"][key] = value;
+        let e = upcast_record(r).unwrap_err();
+        assert_eq!(
+            (e.code.as_str(), &e.details["schemaVersion"]),
+            ("INVALID_FORMAT", &json!(8)),
+            "{key}"
+        );
+    }
+    // A null is still a member the v8 encoder never wrote.
+    let mut r = golden("record_v8_other.json");
+    r["intent"]["seenRev"] = Value::Null;
+    assert_eq!(upcast_record(r).unwrap_err().code, "INVALID_FORMAT");
+}
+
 /// Stored diffs are not versioned: a schema-8 `asset.update` diff names its `path` parameter,
 /// and reads as it was stored.
 #[test]

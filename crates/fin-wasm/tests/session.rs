@@ -285,7 +285,9 @@ fn history() -> History {
         states,
     };
     let video = VideoInfo::coded(1920, 1080, secs(30));
-    let asset = AssetAdd::media("$a", "/media/a.mov", secs(600), Some(video), None, "fp");
+    let loc = fin_core::AssetLocation::project("media/a.mov");
+    let fp = format!("fp2:{}", "0".repeat(64));
+    let asset = AssetAdd::media("$a", loc, secs(600), Some(video), None, fp);
     commit(&mut h, "x01", vec![asset.into()]);
     // Minted ids carry the store's device tag: `c1` here is `c1_<tag>`.
     let tag = tag(&h.store);

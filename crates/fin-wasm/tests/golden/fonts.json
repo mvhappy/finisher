@@ -56,7 +56,12 @@
         "fingerprint": "fp-a1",
         "id": "a1",
         "kind": "media",
-        "path": "a1.bin",
+        "location": {
+          "path": "a1.bin",
+          "root": {
+            "kind": "legacy"
+          }
+        },
         "video": {
           "height": 1080,
           "rate": "30",
@@ -71,13 +76,24 @@
           "width": 800
         },
         "kind": "image",
-        "path": "a2.bin"
+        "location": {
+          "path": "a2.bin",
+          "root": {
+            "kind": "legacy"
+          }
+        }
       },
       "a3": {
         "duration": "3",
         "fingerprint": "fp-a3",
         "id": "a3",
         "kind": "lottieTemplate",
+        "location": {
+          "path": "a3.bin",
+          "root": {
+            "kind": "legacy"
+          }
+        },
         "lottie": {
           "duration": "3",
           "height": 1920,
@@ -101,8 +117,7 @@
             }
           ],
           "width": 1080
-        },
-        "path": "a3.bin"
+        }
       },
       "a4": {
         "audio": {
@@ -113,16 +128,26 @@
         "fingerprint": "fp-a4",
         "id": "a4",
         "kind": "media",
-        "path": "a4.bin"
+        "location": {
+          "path": "a4.bin",
+          "root": {
+            "kind": "legacy"
+          }
+        }
       },
       "a5": {
         "fingerprint": "fp-a5",
         "id": "a5",
         "kind": "lut",
+        "location": {
+          "path": "a5.bin",
+          "root": {
+            "kind": "legacy"
+          }
+        },
         "lut": {
           "size": 33
-        },
-        "path": "a5.bin"
+        }
       },
       "a6": {
         "fingerprint": "fp-a6",
@@ -132,7 +157,12 @@
           "width": 512
         },
         "kind": "svg",
-        "path": "a6.bin"
+        "location": {
+          "path": "a6.bin",
+          "root": {
+            "kind": "legacy"
+          }
+        }
       },
       "a7": {
         "audio": {
@@ -143,7 +173,12 @@
         "fingerprint": "fp-a7",
         "id": "a7",
         "kind": "media",
-        "path": "a7.bin",
+        "location": {
+          "path": "a7.bin",
+          "root": {
+            "kind": "legacy"
+          }
+        },
         "video": {
           "height": 1080,
           "rate": "30000/1001",
@@ -199,7 +234,7 @@
     "id": "p1",
     "name": "Corpus",
     "rate": "30",
-    "schemaVersion": 8,
+    "schemaVersion": 9,
     "timelines": [
       {
         "id": "tl1",

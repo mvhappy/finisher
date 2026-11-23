@@ -175,7 +175,8 @@ pub fn tracks(backend: &dyn Backend, g: &Globals, a: &TrackLsArgs) -> Result<Val
     Ok(with_rev(page("tracks", rows, &a.page, &cmd)?, rev))
 }
 
-/// `fin asset ls`: assets by id, with the path, bin and length each holds.
+/// `fin asset ls`: assets by id, with the location (schema 9: a root and a path below it;
+/// `path` is that path), bin and length each holds.
 pub fn assets(backend: &dyn Backend, g: &Globals, a: &AssetLsArgs) -> Result<Value, CoreError> {
     let (rev, p) = snapshot(backend, g)?;
     if let Some(b) = &a.bin
@@ -191,8 +192,8 @@ pub fn assets(backend: &dyn Backend, g: &Globals, a: &AssetLsArgs) -> Result<Val
         .filter(|x| a.bin.is_none() || x.bin == a.bin)
         .map(|x| {
             let kind = serde_json::to_value(x.kind).unwrap_or(Value::Null);
-            json!({ "id": x.id, "kind": kind, "path": x.path, "bin": x.bin,
-                    "duration": x.duration })
+            json!({ "id": x.id, "kind": kind, "path": x.location.path, "location": x.location,
+                    "bin": x.bin, "duration": x.duration })
         })
         .collect();
     let cmd = match &a.bin {

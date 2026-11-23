@@ -101,14 +101,49 @@ const field = (payload: unknown, path: string): unknown =>
  * missing file is still followed (review of Task 5, M2); the rest has no symlink, as it does
  * not exist. A path no ancestor of which resolves stays as given.
  */
-export async function canonicalPath(p: string): Promise<string> {
+export function canonicalPath(p: string): Promise<string> {
+  return canonicalWith(p, (at) => realpath(at));
+}
+
+/**
+ * A real path with no UTF-8 spelling: a name's raw bytes that are not UTF-8 (Linux), an
+ * unpaired surrogate (Windows, or sent). Its string form names another file (each such byte
+ * reads as U+FFFD) or none, so it is refused, never used (second review of arch-schema9 batch 2).
+ */
+export class PathNotUtf8 extends Error {
+  constructor() {
+    super("the path has no UTF-8 spelling");
+  }
+}
+
+/**
+ * `realpath(p)` read as bytes, answered only when those bytes are its string's UTF-8 form, else
+ * `PathNotUtf8`; strict (a path that does not exist fails, as `realpath`). `p` itself must be
+ * well formed: an unpaired surrogate reaches the filesystem as U+FFFD.
+ */
+export async function realPathUtf8(p: string): Promise<string> {
+  if (!p.isWellFormed()) throw new PathNotUtf8();
+  const bytes = await realpath(p, { encoding: "buffer" });
+  const real = bytes.toString("utf8");
+  if (!Buffer.from(real, "utf8").equals(bytes)) throw new PathNotUtf8();
+  return real;
+}
+
+/** `canonicalPath` whose real part is read by `realPathUtf8`: `PathNotUtf8` when it has no UTF-8 spelling. */
+export function canonicalPathUtf8(p: string): Promise<string> {
+  if (!p.isWellFormed()) return Promise.reject(new PathNotUtf8());
+  return canonicalWith(p, realPathUtf8);
+}
+
+async function canonicalWith(p: string, real: (at: string) => Promise<string>): Promise<string> {
   const rest: string[] = [];
   let at = p;
   for (;;) {
     try {
-      const real = await realpath(at);
-      return rest.length === 0 ? real : join(real, ...rest.reverse());
-    } catch {
+      const r = await real(at);
+      return rest.length === 0 ? r : join(r, ...rest.reverse());
+    } catch (e) {
+      if (e instanceof PathNotUtf8) throw e;
       const up = dirname(at);
       if (up === at) return p;
       rest.push(basename(at));
@@ -377,10 +412,15 @@ export function resolve(
     // checked: the handler writes that one (it refuses any other), so a link retargeted after
     // the check cannot move the mapping (review of arch-schema9 batch 2). A relative one stays
     // as given, for the handler to refuse.
+    // A root whose real path has no UTF-8 spelling is refused here (`notUtf8`): its string
+    // names a sibling, which the check and the write would both see instead.
     if (want.has("folderRoot")) {
       const sent = out.root;
       if (typeof sent === "string" && isAbsolute(sent)) {
-        const root = yield* canonical(sent);
+        const root = yield* Effect.tryPromise({
+          try: () => canonicalPathUtf8(sent),
+          catch: () => finError("INVALID_REQUEST", "root: its real path has no UTF-8 spelling", { field: "root", reason: "notUtf8" }, "Rename the folder so that its path is valid UTF-8."),
+        });
         paths.push(root);
         out = { ...out, root };
       } else yield* checkOnly(sent);

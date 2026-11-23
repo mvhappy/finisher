@@ -18,7 +18,7 @@ use fin_container::{CodecConfig, Limits, Mp4Options, Mp4Writer, VideoTrackConfig
 use fin_core::eval::{FramePlan, Layer, eval_frame};
 use fin_core::{
     AssetAdd, InsertMode, ItemBody, ItemInsert, MemIds, Op, Project, Rational, Resolution,
-    SCHEMA_VERSION, Tx, VideoInfo, apply_tx, new_project,
+    SCHEMA_VERSION, Tx, VideoInfo, apply_internal, new_project,
 };
 use fin_media::jobs::{
     JobSnapshot, LookParams, MANIFEST_VERSION, ManifestAsset, ManifestFonts, OriginalFile,
@@ -211,7 +211,7 @@ impl Fixture {
         let ops = vec![
             AssetAdd::media(
                 "$v",
-                av1.to_str().unwrap(),
+                fin_core::AssetLocation::legacy(av1.to_str().unwrap()),
                 Rational::new(CLIP_FRAMES as i64, 30).unwrap(),
                 Some(video(320, 180)),
                 None,
@@ -220,7 +220,7 @@ impl Fixture {
             .into(),
             AssetAdd::media(
                 "$h",
-                h264.to_str().unwrap(),
+                fin_core::AssetLocation::legacy(h264.to_str().unwrap()),
                 Rational::from_int(1),
                 Some(video(320, 180)),
                 None,
@@ -236,14 +236,14 @@ impl Fixture {
             width: 1920,
             height: 1080,
         };
-        let project = apply_tx(&p, &tx(ops), &mut MemIds::after(&p))
+        let project = apply_internal(&p, &tx(ops), &mut MemIds::after(&p))
             .unwrap()
             .project;
         let id_of = |path: &Path| {
             project
                 .assets
                 .values()
-                .find(|a| a.path == path.to_str().unwrap())
+                .find(|a| a.location.path == path.to_str().unwrap())
                 .unwrap()
                 .id
                 .clone()

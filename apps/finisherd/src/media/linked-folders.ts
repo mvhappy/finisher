@@ -11,7 +11,8 @@
 //   at once. The id is a ULID in either case, kept lower-case; the root an existing directory
 //   given by its canonical path (the chain's `folderRoot` hands on the folder it checked) and
 //   written as given: a root whose real path is another (a link, or one retargeted after the
-//   check) is refused, never resolved again. Absolute is the host's rule, as the chain's.
+//   check) is refused, never resolved again, and so is one whose real path has no UTF-8
+//   spelling (its string names a sibling). Absolute is the host's rule, as the chain's.
 // - A linked folder is not scanned, indexed or searchable, and grants nothing by itself: reach
 //   stays the vetted-originals rule (6E Task 25). `LIBRARY_OVERLAP` does not apply to it: a
 //   library may be added around or inside one later, and the rows stay as they are.
@@ -20,7 +21,7 @@ import { isAbsolute } from "node:path";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import type { FinError, MediaFolderMapRequest, MediaFolderMapResult } from "@finisher/contracts";
 import { Effect } from "effect";
-import { canonicalPath } from "../chain/resolve.ts";
+import { PathNotUtf8, realPathUtf8 } from "../chain/resolve.ts";
 import { registerChain } from "../control/migrations.ts";
 import { media0001 } from "../control/migrations/media/0001.ts";
 import { media0002 } from "../control/migrations/media/0002.ts";
@@ -71,15 +72,22 @@ export function folderIdOf(id: unknown): string {
 
 /**
  * `root` when it is an existing folder's canonical path, else `INVALID_REQUEST {field: "root",
- * reason}`: `relative` (by the host's rule, as the chain's), `notFound`, `notDirectory`, or
- * `notCanonical` (its real path is another: what was checked is not what is there now).
+ * reason}`: `relative` (by the host's rule, as the chain's), `notUtf8` (it, or its real path,
+ * has no UTF-8 spelling: its string names another folder), `notFound` (also when it is gone
+ * after its `stat`: the real path is the folder's own, never rebuilt from its parent),
+ * `notDirectory`, or `notCanonical` (its real path is another: what was checked is not what is
+ * there now).
  */
 async function canonicalFolder(root: unknown): Promise<string> {
   if (typeof root !== "string" || root.includes("\0") || !isAbsolute(root)) throw invalid("root", "relative", "must be an absolute path");
+  if (!root.isWellFormed()) throw invalid("root", "notUtf8", "has no UTF-8 spelling");
   const st = await stat(root).catch(() => undefined);
   if (st === undefined) throw invalid("root", "notFound", "there is no such folder");
   if (!st.isDirectory()) throw invalid("root", "notDirectory", "must be a folder");
-  if ((await canonicalPath(root)) !== root) throw invalid("root", "notCanonical", "changed while it was checked");
+  const real = await realPathUtf8(root).catch((e: unknown) => {
+    throw e instanceof PathNotUtf8 ? invalid("root", "notUtf8", "its real path has no UTF-8 spelling") : invalid("root", "notFound", "there is no such folder");
+  });
+  if (real !== root) throw invalid("root", "notCanonical", "changed while it was checked");
   return root;
 }
 

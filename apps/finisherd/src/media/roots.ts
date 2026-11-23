@@ -15,10 +15,19 @@
 //   `ASSET_ROOT_UNMAPPED {root}` there.
 // - **`locationPathProblem`**: a twin of `fin-core`'s `check_location_path` (the relative path
 //   grammar), with its reasons in its order, so a choice is never one the op would refuse.
+// - **`liveSources`**, before the choice: each root as the filesystem spells it now. A registry
+//   keeps the spelling a root had when it was added, and a volume that ignores case (or
+//   normalisation) may spell it otherwise after a rename (second review of batch 2, blocker 2).
+//   Only a root that could hold the file in some spelling (`mayHold`: NFC and lower case alike)
+//   is read again, once per call; one that cannot be read (offline, gone, no UTF-8 spelling) is
+//   skipped, and every other is left unread, so an offline share is never touched by a probe
+//   elsewhere. Not caught: a root whose spelling went stale otherwise (a folder above it is a
+//   link now); its files get a new folder, never another root's.
 //
-// Canonical paths compare exactly, case and all (on Windows with `\` as `/`): every side is a
-// native real path (`fs.promises.realpath`, fin-node's `std::fs::canonicalize`), which spells
-// each component as the filesystem does, so a case-insensitive folder has one spelling and a
+// Canonical paths compare exactly, case and all (on Windows with `\` as `/` and the drive
+// letter upper-cased, which libuv's realpath spells either way): every side is a native real
+// path (`fs.promises.realpath`, fin-node's `std::fs::canonicalize`), which spells each
+// component as the filesystem does, so a case-insensitive folder has one spelling and a
 // case-sensitive one (NTFS allows them) its own. A library file is still read only through its
 // catalogued row (5D Decision 47): a root names a folder and grants nothing.
 import { posix, win32 } from "node:path";
@@ -79,17 +88,55 @@ export function locationPathProblem(path: string): string | undefined {
 
 const WIN = process.platform === "win32";
 
-/** The components of `file` below `root` (both canonical: compared case-exact), `undefined` when it is not below it. */
-function below(root: string, file: string, win: boolean): string[] | undefined {
-  const norm = (p: string): string => {
-    const u = win ? p.replace(/\\/g, "/") : p;
-    return u.length > 1 ? u.replace(/\/+$/, "") : u;
-  };
-  const r = norm(root);
-  const f = norm(file);
+/** `p` with `/` separators and an upper-case drive letter on Windows, and no trailing separator. */
+function unified(p: string, win: boolean): string {
+  const u = win ? p.replace(/\\/g, "/").replace(/^[a-z](?=:)/, (d) => d.toUpperCase()) : p;
+  return u.length > 1 ? u.replace(/\/+$/, "") : u;
+}
+
+/** The components of `file` strictly below `root`, both spelled by `spell`, `undefined` when it is not below it. */
+function belowAs(root: string, file: string, spell: (p: string) => string): string[] | undefined {
+  const r = spell(root);
+  const f = spell(file);
   const prefix = r.endsWith("/") ? r : `${r}/`;
   if (f.length <= prefix.length || !f.startsWith(prefix)) return undefined;
   return f.slice(prefix.length).split("/");
+}
+
+/** The components of `file` below `root` (both canonical: compared case-exact), `undefined` when it is not below it. */
+const below = (root: string, file: string, win: boolean): string[] | undefined => belowAs(root, file, (p) => unified(p, win));
+
+/**
+ * Whether `root`, spelled as it was stored, may name a folder that holds `file` (canonical) on
+ * a volume that ignores case or normalisation: compared NFC and lower case. Over-inclusive on
+ * purpose: the root's real path decides (`liveSources`).
+ */
+export function mayHold(root: string, file: string, win: boolean = WIN): boolean {
+  return belowAs(root, file, (p) => unified(p, win).normalize("NFC").toLowerCase()) !== undefined;
+}
+
+/**
+ * `s` with each root that may hold `file` (`mayHold`) at its real path now (`real`, strict: the
+ * chain's `realPathUtf8`), read once per spelling; a root `real` refuses is skipped, and so is
+ * every root that cannot hold the file, unread (module docs). The project folder is kept as
+ * given (the caller reads it with the file).
+ */
+export async function liveSources(file: string, s: RootSources, real: (p: string) => Promise<string>, win: boolean = WIN): Promise<RootSources> {
+  const read = new Map<string, Promise<string | undefined>>();
+  const now = (root: string): Promise<string | undefined> => {
+    let r = read.get(root);
+    if (r === undefined) {
+      r = mayHold(root, file, win) ? real(root).catch(() => undefined) : Promise.resolve(undefined);
+      read.set(root, r);
+    }
+    return r;
+  };
+  const live = async <T extends { readonly root: string }>(xs: ReadonlyArray<T>): Promise<T[]> => {
+    const roots = await Promise.all(xs.map((x) => now(x.root)));
+    return xs.flatMap((x, i) => (roots[i] === undefined ? [] : [{ ...x, root: roots[i] }]));
+  };
+  const [libraries, folders, pending] = await Promise.all([live(s.libraries), live(s.folders), live(s.pending ?? [])]);
+  return { project: s.project, libraries, folders, pending };
 }
 
 /** A folder's depth: its components (a drive or `/` alone is 0). */

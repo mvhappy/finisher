@@ -140,7 +140,8 @@ impl Engine {
         let inner = Arc::new_cyclic(|weak| Inner {
             fonts: fonts
                 .manager
-                .attach(project_id.clone(), weak.clone(), fonts.branches),
+                .clone()
+                .attach(project_id.clone(), weak.clone(), fonts),
             state: Mutex::new(State::Open(Box::new(store))),
             status: Mutex::new(status),
             auto: crate::auto::Auto::default(),
@@ -307,7 +308,8 @@ impl Engine {
         self.task(Call::Snapshot { branch })
     }
 
-    /// Resolves to the JSON array of `CommittedTx` on `branch` with `rev > after`.
+    /// Resolves to the JSON array of `CommittedTx` on `branch` with `rev > after` (a newer
+    /// record's stored `tx` and `diff`, arch D39).
     #[napi(catch_unwind)]
     pub fn ops_since(&self, branch: String, rev: f64) -> AsyncTask<StoreTask> {
         self.task(Call::OpsSince { branch, after: rev })

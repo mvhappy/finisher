@@ -54,7 +54,7 @@ pub mod proxy;
 pub mod render;
 pub mod render_facts;
 mod render_inputs;
-mod roots;
+pub(crate) mod roots;
 pub mod thumbs;
 
 use std::path::{Path, PathBuf};
@@ -86,6 +86,8 @@ struct Prepared {
 
 /// The inputs of one `prepareMediaJob` call.
 struct Request {
+    /// The `Roots` JSON the assets' locations resolve under.
+    roots: String,
     branch: String,
     timeline: String,
     at: Vec<String>,
@@ -121,10 +123,8 @@ fn prepare(store: &Shared, req: Request) -> Result<String> {
             Ok::<_, Error>(p)
         })
         .transpose()?;
-    let (rev, project, project_dir) = with_store(store, |s| {
-        let (rev, project) = s.snapshot(&req.branch).map_err(reject)?;
-        Ok((rev, project, s.project_dir().to_path_buf()))
-    })?;
+    let roots = roots::parse(&req.roots).map_err(reject)?;
+    let (rev, project) = with_store(store, |s| s.snapshot(&req.branch).map_err(reject))?;
     let measurer = store.fonts.manager().measurer();
     let mut plans = Vec::with_capacity(times.len());
     let mut samples = Vec::with_capacity(times.len());
@@ -142,8 +142,7 @@ fn prepare(store: &Shared, req: Request) -> Result<String> {
         });
         plans.push(plan);
     }
-    let manifest =
-        inputs::build_manifest(&project, &project_dir, &plans, req.font_cache.as_deref());
+    let manifest = inputs::build_manifest(&project, &roots, &plans, req.font_cache.as_deref());
     let dir = &req.input_dir;
     inputs::write_json(
         dir,
@@ -189,12 +188,15 @@ impl Engine {
     /// Writes `snapshot.json`, `manifest.json` and (with `options.paramsJson`, the job's
     /// `LookParams`) `params.json` into `inputDir` (the job's `in/` directory, which must
     /// exist) for a render of `timeline` on `branch` at each time of `at` (rational seconds),
-    /// and resolves to `{rev, planSamples}` JSON: the rev snapshotted and the plan hash at
+    /// the originals found under `roots` (the `Roots` JSON, `media/roots.ts` `rootsOf`), and
+    /// resolves to `{rev, planSamples}` JSON: the rev snapshotted and the plan hash at
     /// every time.
     #[napi(catch_unwind, ts_return_type = "Promise<string>")]
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare_media_job<'e>(
         &self,
         env: &'e Env,
+        roots: String,
         branch: String,
         timeline: String,
         at: Vec<String>,
@@ -205,6 +207,7 @@ impl Engine {
         let (font_cache, params_json) =
             options.map_or((None, None), |o| (o.font_cache, o.params_json));
         let req = Request {
+            roots,
             branch,
             timeline,
             at,

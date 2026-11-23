@@ -46,6 +46,9 @@ pub const CHANGED: &str = "changed";
 pub const CLOUD_ONLY: &str = "cloudOnly";
 /// The file could not be read (or the dataless policy could not be set).
 pub const IO: &str = "io";
+/// The location names a library or linked folder this server has no folder for
+/// (`super::roots`, `ASSET_ROOT_UNMAPPED`): offline, root not mapped.
+pub const UNMAPPED: &str = "unmapped";
 
 /// Where a stored path leads.
 pub struct Located {

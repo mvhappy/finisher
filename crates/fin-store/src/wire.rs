@@ -23,8 +23,9 @@ use crate::{ProjectStatus, ServedTx, StoreEvent};
     deny_unknown_fields
 )]
 pub enum EngineEvent {
-    /// A record imported from the folder.
-    Applied { tx: CommittedTx },
+    /// A record imported from the folder, as the follow stream serves it ([`ServedTx`]: a
+    /// newer record's stored JSON, arch D39).
+    Applied { tx: ServedTx },
     /// The status changed: [`ProjectStatusView`] (without `busy`).
     Status {
         #[schemars(with = "ProjectStatusView")]

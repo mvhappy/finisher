@@ -1108,6 +1108,42 @@ fn read_surfaces_serve_a_newer_records_stored_json() {
     );
 }
 
+/// Plan point 6, the follow stream: an import's applied newer record (`ImportReport.applied`,
+/// `StoreEvent::Applied`, the engine's `applied` event) serves its stored `intent` and diff as
+/// written, as the read surfaces do; Rust callers read the decoded tx through it.
+#[test]
+fn the_follow_stream_serves_a_newer_records_stored_json() {
+    let e = env();
+    let (_a, mut b, seg1, tip) = started(&e);
+    let newer = record(2, &tip, true, true);
+    plant(&e, &b, &seg1, 2, std::slice::from_ref(&newer));
+    let r = b.import().unwrap();
+    assert!(!r.newer && r.error.is_none(), "{r:?}");
+    let intent = serde_json::from_slice::<Value>(&newer).unwrap()["intent"].clone();
+    let diff = diff_json(&b, MAIN, 2);
+    // The import applies `a`'s record 1 (this version's) and the planted newer record 2.
+    let revs: Vec<Value> = (r.applied.iter())
+        .map(|a| serde_json::to_value(a).unwrap()["rev"].clone())
+        .collect();
+    assert_eq!(revs, [json!(1), json!(2)]);
+    let (known, newer) = (&r.applied[0], &r.applied[1]);
+    assert_eq!(
+        serde_json::to_value(known).unwrap()["tx"],
+        serde_json::to_value(&known.tx).unwrap(),
+        "a record of this version: its decoded value"
+    );
+    assert_eq!(newer.tx.ops.len(), 1, "decoded: the known op");
+    let event =
+        fin_store::EngineEvent::from_store(&fin_store::StoreEvent::Applied(newer.clone()), None);
+    let event = serde_json::to_value(&event).unwrap();
+    assert_eq!(event["type"], "applied");
+    for v in [serde_json::to_value(newer).unwrap(), event["tx"].clone()] {
+        assert_eq!(v["rev"], 2);
+        assert_eq!(v["tx"], intent, "the stored intent");
+        assert_eq!(v["diff"], diff, "the stored diff");
+    }
+}
+
 /// Blocker 4, the decoded side: a decoded tx pairs its diff with the ops it decoded, so the
 /// stored indices of a record whose unknown op comes first are renumbered on read. A copy
 /// past such a partial tx reads its diff as a path step and is not `INVALID_FORMAT`; the

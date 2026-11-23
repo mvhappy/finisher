@@ -6,8 +6,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use fin_core::layout::faces_for;
-use fin_core::{AssetKind, ChangeKind, CommittedTx, EntityKind, FontSource, ItemBody, Op, Project};
+use fin_core::{
+    AssetKind, AssetLocation, AssetRoot, ChangeKind, CommittedTx, EntityKind, FontSource, ItemBody,
+    Op, Project,
+};
 use fin_store::Store;
+
+use crate::media::roots::{Roots, resolve};
 
 /// One pinned file: its key, its SHA-256, and for an asset pin the asset's file.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -47,22 +52,32 @@ fn unpinned(project: &Project) -> BTreeMap<String, BTreeSet<String>> {
     out
 }
 
-/// An asset path as stored (absolute), or relative to the project folder.
-fn resolve(project_dir: &Path, path: &str) -> PathBuf {
-    let p = Path::new(path);
-    if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        project_dir.join(p)
+/// The file a font asset's location names under `roots` (`None`: a root this server has no
+/// folder for, or a location no applied op holds): a `legacy` path as schema 8 stored it
+/// (absolute, or relative to the project folder), any other below its root's folder. The
+/// provider checks the bytes against the face's SHA-256 before it uses them.
+fn file_of(roots: &Roots, loc: &AssetLocation) -> Option<PathBuf> {
+    let rooted = resolve(roots, loc).ok()?;
+    if loc.root == AssetRoot::Legacy {
+        let p = Path::new(rooted.stored);
+        return Some(if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            rooted.dir.join(p)
+        });
     }
+    let mut path = rooted.dir;
+    path.extend(rooted.stored.split('/'));
+    Some(path)
 }
 
-pub(crate) fn of_project(project: &Project, project_dir: &Path) -> BranchFonts {
-    let file_of = |asset: &str| {
+/// What `project` pins and holds, its font assets' files found under `roots`.
+pub(crate) fn of_project(project: &Project, roots: &Roots) -> BranchFonts {
+    let pin_file = |asset: &str| {
         project
             .assets
             .get(asset)
-            .map(|a| resolve(project_dir, &a.path))
+            .and_then(|a| file_of(roots, &a.location))
     };
     let needs = project
         .fonts
@@ -72,7 +87,7 @@ pub(crate) fn of_project(project: &Project, project_dir: &Path) -> BranchFonts {
             key: key.clone(),
             sha256: pin.sha256.clone(),
             asset: match &pin.source {
-                FontSource::Asset { asset } => file_of(asset),
+                FontSource::Asset { asset } => pin_file(asset),
                 FontSource::Catalog { .. } => None,
             },
         })
@@ -84,7 +99,7 @@ pub(crate) fn of_project(project: &Project, project_dir: &Path) -> BranchFonts {
         .filter_map(|a| {
             Some((
                 a.font.as_ref()?.sha256.clone(),
-                resolve(project_dir, &a.path),
+                file_of(roots, &a.location)?,
             ))
         })
         .collect();
@@ -96,7 +111,7 @@ pub(crate) fn of_project(project: &Project, project_dir: &Path) -> BranchFonts {
 }
 
 /// Every unarchived branch's head (a branch that cannot be read is left out).
-pub(crate) fn store(store: &Store) -> BTreeMap<String, BranchFonts> {
+pub(crate) fn store(store: &Store, roots: &Roots) -> BTreeMap<String, BranchFonts> {
     let Ok(branches) = store.branches(false) else {
         return BTreeMap::new();
     };
@@ -104,15 +119,15 @@ pub(crate) fn store(store: &Store) -> BTreeMap<String, BranchFonts> {
         .into_iter()
         .filter_map(|b| {
             let (_, project) = store.snapshot(&b.id).ok()?;
-            Some((b.id, of_project(&project, store.project_dir())))
+            Some((b.id, of_project(&project, roots)))
         })
         .collect()
 }
 
 /// One branch's head now (`None` when it cannot be read).
-pub(crate) fn branch(store: &Store, branch: &str) -> Option<BranchFonts> {
+pub(crate) fn branch(store: &Store, branch: &str, roots: &Roots) -> Option<BranchFonts> {
     let (_, project) = store.snapshot(branch).ok()?;
-    Some(of_project(&project, store.project_dir()))
+    Some(of_project(&project, roots))
 }
 
 /// Whether a record may change what its branch pins or what its captions need: a font op

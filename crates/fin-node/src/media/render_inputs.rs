@@ -287,7 +287,7 @@ pub fn prepare(
     let audio_plan = audio_plan_hash(&eval_audio(&r.project, timeline, from, to)?);
     let manifest = inputs::build_manifest_for(
         &r.project,
-        &r.project_dir,
+        &r.roots,
         &f.refs.assets,
         &f.refs.fonts,
         font_cache,

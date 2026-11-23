@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FinError, FinRpcs, HUMAN_ONLY, type MediaFolderMapRequest, RPC_SCOPES } from "@finisher/contracts";
 import { Effect } from "effect";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { RPC_ONLY } from "../src/agent/command-of.ts";
 import { issueChallenge } from "../src/auth/challenges.ts";
 import { withChain } from "../src/chain/chain.ts";
@@ -18,6 +18,19 @@ import { openControlStore } from "../src/control/db.ts";
 import { LinkedFolders, mediaFolderMap } from "../src/media/linked-folders.ts";
 import { CONSOLE } from "../src/principal.ts";
 import { confirmed, connectProved, type Exit, ok, type RunningServer, startServer } from "./support/ndjson-client.ts";
+
+// A hook after the handler's `stat` (the optional point of the second review of batch 2): a
+// folder removed right after it was checked. Unset, `stat` is the real one.
+const afterStat = vi.hoisted(() => ({ hook: undefined as ((path: string) => void) | undefined }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:fs/promises")>();
+  const stat = (async (...args: Parameters<typeof real.stat>) => {
+    const st = await real.stat(...args);
+    afterStat.hook?.(String(args[0]));
+    return st;
+  }) as typeof real.stat;
+  return { ...real, stat, default: { ...real, stat } };
+});
 
 let tmp: string;
 let serverData: string;
@@ -30,6 +43,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  afterStat.hook = undefined;
   await server?.stop();
   server = undefined;
   rmSync(tmp, { recursive: true, force: true });
@@ -99,7 +113,7 @@ describe("media.folder.map writes the folder the chain checked", () => {
     const audit = { append: () => undefined } as unknown as Audit;
     const projects = { isOpen: () => false, dirOf: () => undefined, resolveBranch: () => Effect.succeed("main"), branches: () => Effect.succeed([]) };
     const chain = withChain(handlers, { connections, projects, audit } as never) as unknown as Record<string, (p: unknown, o: unknown) => Effect.Effect<unknown, FinError>>;
-    return (root: string) => Effect.runPromise(chain["media.folder.map"]!({ id: ID, root, challenge: issueChallenge(connections.get(1)!).code }, { client: { id: 1 }, headers: {} }));
+    return (root: string) => chain["media.folder.map"]!({ id: ID, root, challenge: issueChallenge(connections.get(1)!).code }, { client: { id: 1 }, headers: {} });
   }
 
   test.skipIf(WIN)("a_link_retargeted_after_the_check_does_not_move_the_write", async () => {
@@ -117,7 +131,7 @@ describe("media.folder.map writes the folder the chain checked", () => {
         rmSync(link);
         symlinkSync(outside, link);
       });
-      expect(await call(link)).toEqual({ folder: { id: ID.toLowerCase(), root: inside } });
+      expect(await Effect.runPromise(call(link))).toEqual({ folder: { id: ID.toLowerCase(), root: inside } });
       expect(folders.get(ID.toLowerCase())?.root).toBe(inside);
     } finally {
       await store.close();
@@ -135,6 +149,51 @@ describe("media.folder.map writes the folder the chain checked", () => {
       // What the chain hands on is canonical; anything else changed after the check.
       const e = await Effect.runPromise(Effect.flip(folders.map({ id: ID, root: link }, by)));
       expect(e).toMatchObject({ code: "INVALID_REQUEST", details: { field: "root", reason: "notCanonical" } });
+      expect(folders.list()).toEqual([]);
+    } finally {
+      await store.close();
+    }
+  });
+
+  // Second review of batch 2, blocker 1: Node's string `realpath` decodes a name's bytes as
+  // UTF-8, so a raw byte becomes U+FFFD and the path it answers names a sibling (another inode).
+  // Such a root is refused before it is checked or written: `notUtf8`, as a location path's.
+  test.skipIf(process.platform !== "linux")("a_root_whose_real_path_has_no_utf8_spelling_is_refused", async () => {
+    const store = openControlStore(serverData, { serverId: "sid", checkpoint: false });
+    try {
+      const folders = new LinkedFolders(store.db);
+      const raw = Buffer.concat([Buffer.from(join(tmp, "a")), Buffer.from([0xff])]);
+      mkdirSync(raw);
+      mkdirSync(join(tmp, "a\uFFFD"));
+      const link = join(tmp, "link");
+      symlinkSync(raw, link);
+      const notUtf8 = { code: "INVALID_REQUEST", details: { field: "root", reason: "notUtf8" } };
+      // Through the chain: refused there, before the handler runs.
+      let ran = false;
+      const call = chained(folders, () => void (ran = true));
+      expect(await Effect.runPromise(Effect.flip(call(link)))).toMatchObject(notUtf8);
+      expect(ran).toBe(false);
+      // The handler's own check, for a root sent past the chain; an unpaired surrogate too.
+      expect(await Effect.runPromise(Effect.flip(folders.map({ id: ID, root: link }, by)))).toMatchObject(notUtf8);
+      expect(await Effect.runPromise(Effect.flip(folders.map({ id: ID, root: join(tmp, "b\ud800") }, by)))).toMatchObject(notUtf8);
+      expect(await Effect.runPromise(Effect.flip(call(join(tmp, "b\ud800"))))).toMatchObject(notUtf8);
+      expect(folders.list()).toEqual([]);
+    } finally {
+      await store.close();
+    }
+  });
+
+  // The optional point: the re-check reads the folder's own real path, never one rebuilt from
+  // its parent, so a folder gone after its `stat` is not mapped (an offline mapping).
+  test("a_folder_gone_after_its_stat_is_not_mapped", async () => {
+    const store = openControlStore(serverData, { serverId: "sid", checkpoint: false });
+    try {
+      const folders = new LinkedFolders(store.db);
+      const gone = join(tmp, "gone");
+      mkdirSync(gone);
+      afterStat.hook = (p) => p === gone && rmSync(gone, { recursive: true });
+      const e = await Effect.runPromise(Effect.flip(folders.map({ id: ID, root: gone }, by)));
+      expect(e).toMatchObject({ code: "INVALID_REQUEST", details: { field: "root", reason: "notFound" } });
       expect(folders.list()).toEqual([]);
     } finally {
       await store.close();

@@ -160,7 +160,7 @@ impl Originals {
     fn of(fx: &Fx) -> Originals {
         Originals {
             paths: (fx.p.assets.values())
-                .map(|a| (a.id.clone(), PathBuf::from(&a.path)))
+                .map(|a| (a.id.clone(), PathBuf::from(&a.location.path)))
                 .collect(),
             pts: fx.pts(),
             readers: HashMap::new(),

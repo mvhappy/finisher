@@ -54,7 +54,7 @@ fn png_jpeg_and_webp_are_images() {
         assert_eq!(image(&p), (64, 36), "{name}");
         assert_eq!((p.duration, &p.video, &p.audio), (None, &None, &None));
         assert_eq!(p.size, std::fs::metadata(&path).unwrap().len());
-        assert!(p.fingerprint.starts_with("fp1:"));
+        assert!(p.fingerprint.starts_with("fp2:"));
     }
 }
 

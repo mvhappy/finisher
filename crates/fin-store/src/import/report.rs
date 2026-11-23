@@ -2,9 +2,10 @@
 
 use std::path::PathBuf;
 
-use fin_core::{CommittedTx, CoreError};
+use fin_core::CoreError;
 use serde::Serialize;
 
+use crate::ServedTx;
 use crate::chain::ForkInfo;
 use crate::conflict_names::Provider;
 use crate::scan::NotArrivedWhy;
@@ -12,8 +13,9 @@ use crate::scan::NotArrivedWhy;
 /// What one import pass found and did.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ImportReport {
-    /// Records applied, in order (each `CommittedTx`'s branch is in its `tx`).
-    pub applied: Vec<CommittedTx>,
+    /// Records applied, in order (each tx's branch is in its `tx`), as the follow stream serves
+    /// them ([`ServedTx`]: a newer record's stored JSON, arch D39).
+    pub applied: Vec<ServedTx>,
     /// Records currently set aside (quarantine rows that this pass's verdicts still report,
     /// plus this server's diverged tails, which nothing else holds).
     pub quarantined: u32,

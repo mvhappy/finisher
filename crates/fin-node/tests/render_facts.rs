@@ -13,23 +13,32 @@ mod facts;
 mod inputs;
 #[path = "../src/media/locate.rs"]
 mod locate;
+#[path = "../src/media/roots.rs"]
+mod roots;
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use facts::{Read, facts, read};
+use facts::{Read, facts};
 use fin_core::captions::preset;
 use fin_core::eval::UnmeasuredReason;
 use fin_core::layout::testing::FakeMeasurer;
 use fin_core::{
-    Asset, AssetKind, CaptionBlock, FontFormat, FontPin, FontSource, Item, ItemBody, Op, Project,
-    Rational, SCHEMA_VERSION, Timeline, Track, TrackKind, Tx, VideoInfo, Word, font_key,
+    Asset, AssetKind, AssetLocation, CaptionBlock, FontFormat, FontPin, FontSource, Item, ItemBody,
+    Op, Project, Rational, SCHEMA_VERSION, Timeline, Track, TrackKind, Tx, VideoInfo, Word,
+    font_key,
 };
 use fin_media::export::facts::{OriginalState, RenderFacts};
 use fin_store::{MAIN, Store};
+use roots::Roots;
 use tempfile::TempDir;
+
+/// [`facts::read`] with the store's project folder alone mapped.
+fn read(s: &Store, branch: &str, rev: Option<u64>) -> Result<Read, fin_core::CoreError> {
+    facts::read(s, branch, rev, Roots::project_only(s.project_dir()))
+}
 
 fn secs(n: i64) -> Rational {
     Rational::from_int(n)
@@ -44,13 +53,15 @@ fn bytes(seed: u8, n: usize) -> Vec<u8> {
     (0..n).map(|i| (i as u8).wrapping_mul(31) ^ seed).collect()
 }
 
-/// A media asset whose original is `path` (stored as given) with the model fingerprint `fp`.
+/// A media asset whose original is `path` with the model fingerprint `fp`: schema 8's stored
+/// path, a `legacy` location (these cases are schema 8's, which `legacy` resolves as it did).
 fn media(id: &str, path: &str, fp: &str) -> Asset {
     Asset {
         id: id.into(),
         kind: AssetKind::Media,
-        path: path.into(),
+        location: AssetLocation::legacy(path),
         fingerprint: fp.into(),
+        content_hash: None,
         bin: None,
         duration: Some(secs(7200)),
         video: Some(VideoInfo::coded(1920, 1080, secs(30))),
@@ -99,7 +110,7 @@ fn at(project: Project, dir: &Path) -> Read {
         rev: 7,
         tx_hash: None,
         project,
-        project_dir: dir.to_path_buf(),
+        roots: Roots::project_only(dir),
     }
 }
 
@@ -254,7 +265,7 @@ fn fingerprint_mismatch_reported() {
     assert_eq!(o.state, OriginalState::Ok);
     assert_eq!(o.fingerprint_matches, Some(false));
     assert_ne!(o.fingerprint.as_deref(), Some(fp.as_str()));
-    assert!(o.fingerprint.as_deref().unwrap().starts_with("fp1:"));
+    assert!(o.fingerprint.as_deref().unwrap().starts_with("fp2:"));
 }
 
 #[test]
@@ -539,10 +550,11 @@ fn tx(id: &str, base_rev: u64, ops: Vec<Op>) -> Tx {
     }
 }
 
-fn add(id: &str, path: &Path, fp: &str) -> Op {
+/// An `asset.add` of the project folder's file `rel` (a client's: a `project` location).
+fn add(id: &str, rel: &str, fp: &str) -> Op {
     fin_core::AssetAdd::media(
         id,
-        path.to_str().unwrap(),
+        AssetLocation::project(rel),
         secs(60),
         Some(VideoInfo::coded(1920, 1080, secs(30))),
         None,
@@ -571,9 +583,10 @@ fn insert(id: &str, asset: &str, at: i64) -> Op {
 /// carries the device tag, spec 4 §4.9.1).
 fn stored(e: &Env) -> (Store, String) {
     let mut s = Store::create(&e.data, &e.dir, "Facts", secs(30), None).unwrap();
-    let file = e.dir.join("media").join("a.mov");
     let fp = write(&e.dir, "media/a.mov", 1);
-    let added = s.commit(tx("m1", 0, vec![add("$a", &file, &fp)])).unwrap();
+    let added = s
+        .commit(tx("m1", 0, vec![add("$a", "media/a.mov", &fp)]))
+        .unwrap();
     let a1 = added.bindings["$a"].clone();
     s.commit(tx("m2", 1, vec![insert("$c", &a1, 0)])).unwrap();
     (s, a1)
@@ -623,9 +636,10 @@ fn facts_at_rev() {
     let (mut s, a1) = stored(&e);
     let at2 = facts(&read(&s, MAIN, None).unwrap(), "tl1", None, None, None).unwrap();
     // A commit after rev 2 adds a second original; the facts at 2 ignore it.
-    let file = e.dir.join("media").join("b.mov");
     let fp = write(&e.dir, "media/b.mov", 2);
-    let added = s.commit(tx("m3", 2, vec![add("$b", &file, &fp)])).unwrap();
+    let added = s
+        .commit(tx("m3", 2, vec![add("$b", "media/b.mov", &fp)]))
+        .unwrap();
     let a2 = &added.bindings["$b"];
     s.commit(tx("m4", 3, vec![insert("$d", a2, 2)])).unwrap();
     let head = facts(&read(&s, MAIN, None).unwrap(), "tl1", None, None, None).unwrap();
@@ -776,4 +790,58 @@ fn large_project_facts_time() {
     assert_eq!(f.originals.len(), 20);
     assert_eq!(f.refs.items.len(), 2000);
     assert!(took < Duration::from_secs(2), "facts took {took:?}");
+}
+
+/// Schema 9 (plan arch-schema9 step 9.1): each original is found under the request's roots; a
+/// library or linked folder this server has no folder for is `unmapped`, and a `legacy`
+/// asset's `fp1` (schema 8's, with the file's mtime) is compared as `fp1`.
+#[test]
+fn originals_under_roots_and_a_legacy_fp1() {
+    let tmp = TempDir::new().unwrap();
+    let base = fs::canonicalize(tmp.path()).unwrap();
+    let dir = base.join("p");
+    let lib = base.join("lib");
+    let fp_lib = write(&lib, "day1/a.mov", 3);
+    let fp_proj = write(&dir, "media/b.mov", 4);
+    let old = dir.join("media").join("b.mov");
+    let fp1 = {
+        let mut f = fs::File::open(&old).unwrap();
+        let meta = fin_probe::FileMeta::of(&f.metadata().unwrap());
+        fin_probe::fp1_reader(&mut f, meta).unwrap()
+    };
+    let lib_id = "01jd0000000000000000000001";
+    let with = |id: &str, loc: AssetLocation, fp: &str| {
+        let mut a = media(id, "x", fp);
+        a.location = loc;
+        a
+    };
+    let p = one_clip(vec![
+        with("a1", AssetLocation::library(lib_id, "day1/a.mov"), &fp_lib),
+        with("a2", AssetLocation::project("media/b.mov"), &fp_proj),
+        with(
+            "a3",
+            AssetLocation::folder("01jd0000000000000000000009", "a.mov"),
+            &fp_lib,
+        ),
+        with("a4", AssetLocation::legacy(old.to_str().unwrap()), &fp1),
+    ]);
+    let mut r = at(p, &dir);
+    r.roots.libraries.insert(lib_id.into(), lib);
+    let f = facts(&r, "tl1", None, None, None).unwrap();
+    let row = |a: &str| f.originals.iter().find(|o| o.asset == a).unwrap();
+    assert_eq!(row("a1").state, OriginalState::Ok);
+    assert_eq!(row("a1").fingerprint_matches, Some(true));
+    assert_eq!(row("a2").fingerprint_matches, Some(true));
+    assert_eq!(row("a3").state, OriginalState::Unmapped);
+    assert_eq!(row("a4").state, OriginalState::Ok);
+    assert_eq!(
+        row("a4").fingerprint_matches,
+        Some(true),
+        "fp1 checked as fp1"
+    );
+    assert_eq!(
+        row("a4").fingerprint.as_deref(),
+        Some(fp_proj.as_str()),
+        "the file's fp2"
+    );
 }

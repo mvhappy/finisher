@@ -380,10 +380,10 @@ fn run(store: &Shared, call: Call) -> Result<Reply> {
         }),
         Call::OpsSince { branch, after } => {
             let after = parse_count("rev", after)?;
+            // As the op stream serves them (`ServedTx`: a newer record's stored JSON, arch D39).
             with_store(store, |s| {
-                Ok(Reply::Json(encode(
-                    &s.ops_since(&branch, after).map_err(reject)?,
-                )?))
+                let (_, ops) = s.ops_since_at(&branch, after).map_err(reject)?;
+                Ok(Reply::Json(encode(&ops)?))
             })
         }
         Call::OpsSinceAt {

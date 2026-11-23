@@ -43,7 +43,7 @@ fn base() -> Value {
 
 fn ok(asset: &str) -> Value {
     json!({ "asset": asset, "kind": "media", "state": "ok",
-            "fingerprint": format!("fp1:{asset}"), "fingerprintMatches": true })
+            "fingerprint": format!("fp2:{asset}"), "fingerprintMatches": true })
 }
 
 fn state(asset: &str, s: &str) -> Value {

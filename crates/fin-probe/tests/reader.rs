@@ -60,7 +60,7 @@ fn probe_reader_equals_probe() {
         match (&want, &out.probe) {
             (Ok(a), Ok(b)) => {
                 assert_eq!(a, b, "{}", path.display());
-                assert!(a.fingerprint.starts_with("fp1:"));
+                assert!(a.fingerprint.starts_with("fp2:"));
                 assert_eq!(out.fingerprint.as_deref(), Some(a.fingerprint.as_str()));
                 assert_eq!(out.fingerprint, fingerprint(&path).ok());
             }
