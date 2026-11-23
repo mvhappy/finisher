@@ -206,8 +206,13 @@ impl Judge<'_> {
                 json!({ "perm": "project:write", "missing": "grant" }),
             ));
         }
-        // As the host: a key fin-core's decoding ignored is refused (CORE-2).
-        if let Err(e) = fin_core::check_ops_fields(sent, &ops) {
+        // As the host: a key fin-core's decoding ignored is refused (CORE-2), and an absolute
+        // asset path (a redacted name written back is the real path again, #439).
+        let mut ops = ops;
+        let project = &self.snapshot.project;
+        if let Err(e) = fin_core::check_ops_fields(sent, &ops)
+            .and_then(|()| fin_core::plugin_paths::check_plugin_ops(project, &mut ops))
+        {
             return Some((
                 "PLUGIN_TX_INVALID",
                 format!("fin-core refuses {command}'s transaction: {}", e.message),
@@ -227,7 +232,6 @@ impl Judge<'_> {
                 command: command.into(),
             })),
         };
-        let project = &self.snapshot.project;
         match apply_tx(project, &tx, &mut MemIds::after(project)) {
             Ok(_) => None,
             Err(e) => Some((
@@ -332,5 +336,62 @@ mod tests {
             out[0].details["problems"][0]["details"]["path"],
             "/ops/0/ripple"
         );
+    }
+
+    #[test]
+    fn an_absolute_asset_path_is_tx_invalid_without_the_path() {
+        // As the host (#439 leak 2): a plugin adds media by a project-relative path only.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/broken");
+        let manifest: fin_plugin_api::Manifest =
+            serde_json::from_slice(&std::fs::read(dir.join("finisher-plugin.json")).unwrap())
+                .unwrap();
+        let plugin = Plugin {
+            manifest,
+            dir: dir.clone(),
+            program: Program::Native { exe: dir },
+        };
+        let snapshot = Snapshot::builtin();
+        let judge = Judge {
+            plugin: &plugin,
+            snapshot: &snapshot,
+        };
+        let add = |path: &str| {
+            json!({ "op": "asset.add", "id": "$a", "kind": "image", "path": path,
+                "fingerprint": "fp", "image": { "width": 4, "height": 4 } })
+        };
+        let run = |ops: Value| JobRun {
+            ended: Ended::Result(json!({ "kind": "tx", "ops": ops })),
+            ms: 1,
+            after_cancel_ms: None,
+            cancel_ignored: false,
+        };
+        let mut out = Vec::new();
+        judge.run(
+            "add",
+            true,
+            10,
+            "warm",
+            &run(json!([add("/home/u/secret/a.png")])),
+            &mut out,
+        );
+        assert_eq!(
+            (out[0].check, out[0].code.as_str()),
+            ("ops", "PLUGIN_TX_INVALID")
+        );
+        assert_eq!(
+            out[0].details["problems"][0]["details"],
+            json!({ "reason": "absolutePath", "op": 0 })
+        );
+        assert!(!serde_json::to_string(&out).unwrap().contains("secret"));
+        let mut out = Vec::new();
+        judge.run(
+            "add",
+            true,
+            10,
+            "warm",
+            &run(json!([add("media/a.png")])),
+            &mut out,
+        );
+        assert!(out.iter().all(|f| f.check != "ops"), "{out:?}");
     }
 }
