@@ -507,8 +507,8 @@ Not in this stream: #313 (waits for 8C). #300 (host API feature ids) was deferre
 3. **Version.** *Recommended:* plugin protocol 1.0 minor-compatible change (a field a plugin may not rely on any more); `HOOK_PROTOCOL_VERSION` for command hooks unchanged. Record in first-class §3.14's changelog.
 
 **Steps.**
-- [ ] **15.1 Failing tests**: the schema walk with `EXCEPTIONS` empty; a `plugin.hook` job's request (params and the stdin line) has no `project.dir` while a command hook in the same chain receives it; SDK types decode a request without `dir`. Run: fail.
-- [ ] **15.2 Implement.** **15.3 Specs.** **15.4 Verify** (targeted): `cargo test -p fin-plugin-api -p fin-plugin-sdk -p fin-plugin-test`, plugin-sdk tests, finisherd hooks/plugins-hooks vitest, clippy, gates.
+- [x] **15.1 Failing tests**: the schema walk with `EXCEPTIONS` empty; a `plugin.hook` job's request (params and the stdin line) has no `project.dir` while a command hook in the same chain receives it; SDK types decode a request without `dir`. Run: fail.
+- [x] **15.2 Implement.** **15.3 Specs.** **15.4 Verify** (targeted): `cargo test -p fin-plugin-api -p fin-plugin-sdk -p fin-plugin-test`, plugin-sdk tests, finisherd hooks/plugins-hooks vitest, clippy, gates.
 
 
 **Decided (design review, 2026-11-23)** (Fable; overrides the points above where they differ):
