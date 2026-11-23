@@ -19,7 +19,7 @@ use serde_json::json;
 use fin_media::export::preflight::{self, PreflightFacts};
 use fin_media::export::template;
 
-use super::facts;
+use super::{facts, roots};
 use crate::engine::{Engine, Shared, State, lock, with_store};
 use crate::{encode, guarded, reject};
 
@@ -33,6 +33,7 @@ pub struct RenderFactsOptions {
 
 pub struct FactsTask {
     store: Shared,
+    roots: String,
     branch: String,
     timeline: String,
     from: Option<String>,
@@ -73,10 +74,11 @@ impl FactsTask {
         let from = time("from", self.from.as_deref()).map_err(reject)?;
         let to = time("to", self.to.as_deref()).map_err(reject)?;
         let at = rev(self.rev).map_err(reject)?;
+        let roots = roots::parse(&self.roots).map_err(reject)?;
         let read = guarded(
             || {
                 with_store(&self.store, |s| {
-                    facts::read(s, &self.branch, at).map_err(reject)
+                    facts::read(s, &self.branch, at, roots).map_err(reject)
                 })
             },
             || {
@@ -111,13 +113,15 @@ impl Engine {
     /// Resolves to the `RenderFacts` JSON of `[from, to)` (rational seconds; `[0, end)` by
     /// default) of `timeline` on `branch`: the rev read, the range's frames and samples, what it
     /// reaches (`references`, captions measured with the server's measurer), each original's
-    /// state (`ok|missing|link|cloudOnly|escapes|io`), fast fingerprint and whether it is the
-    /// model's, and each opened media original's codecs. Reads the head, or `options.rev`.
-    /// Writes nothing and creates no job. Rejects `NOT_FOUND`, `INVALID_RANGE`, `INVALID_TIME`,
-    /// `REV_UNAVAILABLE`, `BRANCH_NOT_FOUND`.
+    /// state (`ok|missing|link|cloudOnly|escapes|changed|io|unmapped`), fast fingerprint and
+    /// whether it is the model's, and each opened media original's codecs. `roots`: the `Roots`
+    /// JSON the assets' locations resolve under (`media/roots.ts` `rootsOf`). Reads the head, or
+    /// `options.rev`. Writes nothing and creates no job. Rejects `NOT_FOUND`, `INVALID_RANGE`,
+    /// `INVALID_TIME`, `INVALID_REQUEST {field: roots}`, `REV_UNAVAILABLE`, `BRANCH_NOT_FOUND`.
     #[napi(catch_unwind)]
     pub fn render_facts(
         &self,
+        roots: String,
         branch: String,
         timeline: String,
         from: Option<String>,
@@ -126,6 +130,7 @@ impl Engine {
     ) -> AsyncTask<FactsTask> {
         AsyncTask::new(FactsTask {
             store: self.inner.clone(),
+            roots,
             branch,
             timeline,
             from,

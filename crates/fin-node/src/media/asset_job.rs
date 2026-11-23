@@ -13,6 +13,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::inputs;
+use super::roots::{self, Roots};
 use crate::engine::{Engine, Shared, with_store};
 use crate::{encode, reject};
 
@@ -28,11 +29,14 @@ struct Prepared {
     sources: Vec<String>,
 }
 
-fn prepare(store: &Shared, branch: &str, asset: &str, dir: PathBuf) -> Result<String> {
-    let (rev, project, project_dir) = with_store(store, |s| {
-        let (rev, project) = s.snapshot(branch).map_err(reject)?;
-        Ok((rev, project, s.project_dir().to_path_buf()))
-    })?;
+fn prepare(
+    store: &Shared,
+    roots: &Roots,
+    branch: &str,
+    asset: &str,
+    dir: PathBuf,
+) -> Result<String> {
+    let (rev, project) = with_store(store, |s| s.snapshot(branch).map_err(reject))?;
     let a = project.assets.get(asset).ok_or_else(|| {
         reject(
             CoreError::new("ASSET_NOT_FOUND", format!("no asset {asset} on {branch}"))
@@ -49,7 +53,7 @@ fn prepare(store: &Shared, branch: &str, asset: &str, dir: PathBuf) -> Result<St
             .with_fix("probe a video asset"),
         ));
     }
-    let (original, refused) = inputs::manifest_original(&project_dir, &a.path, &a.fingerprint);
+    let (original, refused) = inputs::manifest_original(roots, &a.location, &a.fingerprint);
     let sources = original.iter().map(|o| o.path.clone()).collect();
     let manifest = RenderManifest {
         version: MANIFEST_VERSION,
@@ -75,20 +79,23 @@ fn prepare(store: &Shared, branch: &str, asset: &str, dir: PathBuf) -> Result<St
 #[napi]
 impl Engine {
     /// Writes `manifest.json` into `inputDir` (the job's `in/` directory, which must exist)
-    /// naming only `asset` of `branch`'s head, and resolves to `{rev, fingerprint, sources}`
-    /// JSON. Rejects `ASSET_NOT_FOUND`, and `ASSET_TYPE_UNSUPPORTED` for an asset that is not
-    /// `media`.
+    /// naming only `asset` of `branch`'s head, its original found under `roots` (the `Roots`
+    /// JSON, `media/roots.ts` `rootsOf`), and resolves to `{rev, fingerprint, sources}` JSON.
+    /// Rejects `INVALID_REQUEST {field: roots}`, `ASSET_NOT_FOUND`, and
+    /// `ASSET_TYPE_UNSUPPORTED` for an asset that is not `media`.
     #[napi(catch_unwind, ts_return_type = "Promise<string>")]
     pub fn prepare_asset_job<'e>(
         &self,
         env: &'e Env,
+        roots: String,
         branch: String,
         asset: String,
         input_dir: String,
     ) -> Result<Object<'e>> {
         let store = self.inner.clone();
         self.offload(env, move || {
-            prepare(&store, &branch, &asset, input_dir.into())
+            let roots = roots::parse(&roots).map_err(reject)?;
+            prepare(&store, &roots, &branch, &asset, input_dir.into())
         })
     }
 }

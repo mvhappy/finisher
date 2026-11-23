@@ -198,11 +198,11 @@ fn reprobe_fills_rotation_of_portrait_clip() {
     };
     let add = fin_core::AssetAdd::media(
         "$a",
-        "/m/portrait.mp4",
+        fin_core::AssetLocation::project("m/portrait.mp4"),
         p.duration.unwrap(),
         Some(old),
         None,
-        "fp",
+        p.fingerprint.clone(),
     );
     let before = fin_core::apply_tx(
         &project,

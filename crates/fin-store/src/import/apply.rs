@@ -43,7 +43,6 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use fin_core::CommittedTx;
 use rusqlite::params;
 
 use super::Verdict;
@@ -56,10 +55,10 @@ use crate::chain::{QuarantineReason, Resolution, SegRef};
 use crate::counters::rewind_scan;
 use crate::db::{self, hash_bytes, to_i64, to_u64};
 use crate::history::{self, RewindInfo};
-use crate::{Head, Rewind, StoreError, refresh};
+use crate::{Head, Rewind, ServedTx, StoreError, refresh};
 
 pub(super) struct Outcome {
-    pub(super) applied: Vec<CommittedTx>,
+    pub(super) applied: Vec<ServedTx>,
     /// The branch head after this branch's changes.
     pub(super) head: Option<Head>,
     /// `txs` rows of this branch changed.

@@ -2,7 +2,7 @@
 //! as `in/table.bin`, so a matte is encoded at its source's times without the matte worker ever
 //! opening the source.
 
-use std::io;
+use std::io::{self, Seek};
 use std::path::Path;
 
 use fin_container::{Demuxer, Limits};
@@ -10,14 +10,21 @@ use fin_core::CoreError;
 use fin_media::SampleTable;
 use serde_json::json;
 
-use super::{FileMeta, fingerprint_reader, io_error, open, with_path};
+use super::{FileMeta, fingerprint_matches, fingerprint_reader, io_error, open, with_path};
 
-/// The fingerprint and the first video track's table of the file at `path`, both through one
-/// handle opened as [`super::probe`] opens (a regular file, never blocking). A file with no video
-/// track is `NOT_FOUND {kind: videoTrack}`; the container's refusals are the probe's.
-pub fn video_table(path: &Path) -> Result<(String, SampleTable), CoreError> {
+/// The fingerprint, whether the file holds the content `expected` names (checked with the
+/// algorithm its tag names: [`fingerprint_matches`], so a `legacy` asset's `fp1` is checked as
+/// `fp1`) and the first video track's table of the file at `path`, all through one handle opened
+/// as [`super::probe`] opens (a regular file, never blocking). A file with no video track is
+/// `NOT_FOUND {kind: videoTrack}`; the container's refusals are the probe's.
+pub fn video_table(path: &Path, expected: &str) -> Result<(String, bool, SampleTable), CoreError> {
     let (mut file, meta) = open::open(path).map_err(|r| r.into_core(path, None))?;
-    let fp = fingerprint_reader(&mut file, FileMeta::of(&meta)).map_err(|e| io_error(path, &e))?;
+    let meta = FileMeta::of(&meta);
+    let fp = fingerprint_reader(&mut file, meta).map_err(|e| io_error(path, &e))?;
+    let same = fp == expected
+        || fingerprint_matches(expected, &mut file, meta).map_err(|e| io_error(path, &e))?;
+    file.seek(io::SeekFrom::Start(0))
+        .map_err(|e| io_error(path, &e))?;
     // One of the process's parse permits until the other tracks' tables are dropped (MEDIAIO-2);
     // `MEDIA_BUSY` when none frees in time.
     let _permit = super::gate::permit().map_err(|e| with_path(e, path))?;
@@ -27,5 +34,5 @@ pub fn video_table(path: &Path) -> Result<(String, SampleTable), CoreError> {
         CoreError::new("NOT_FOUND", "the file has no video track")
             .with_details(json!({ "kind": "videoTrack" }))
     })?;
-    Ok((fp, table))
+    Ok((fp, same, table))
 }

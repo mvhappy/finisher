@@ -11,7 +11,6 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use fin_core::CommittedTx;
 #[cfg(any(test, feature = "test-hooks"))]
 use fin_core::CoreError;
 use rusqlite::Transaction;
@@ -21,14 +20,14 @@ use super::{Key, Verdict, apply, cascade, known, rewind};
 use crate::branch::index;
 use crate::chain::{SegRef, resolve};
 use crate::storage_kind::StorageKind;
-use crate::{Head, Rewind, StoreError, db, refresh};
+use crate::{Head, Rewind, ServedTx, StoreError, db, refresh};
 
 /// What [`resolve_branches`] hands back to the pass.
 pub(super) struct PassOut {
     pub(super) cache: HashMap<String, (Key, Verdict)>,
     pub(super) new_heads: Vec<(String, Option<Head>)>,
     pub(super) resolves: u64,
-    pub(super) applied: Vec<CommittedTx>,
+    pub(super) applied: Vec<ServedTx>,
     pub(super) rewound: Vec<Rewind>,
     /// Every folder segment by branch directory (the leftovers are classified from it).
     pub(super) dirs: HashMap<String, Vec<SegRef>>,

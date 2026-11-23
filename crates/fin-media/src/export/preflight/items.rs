@@ -40,6 +40,7 @@ fn state_name(s: OriginalState) -> &'static str {
         OriginalState::Escapes => "escapes",
         OriginalState::Changed => "changed",
         OriginalState::Io => "io",
+        OriginalState::Unmapped => "unmapped",
     }
 }
 

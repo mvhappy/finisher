@@ -102,6 +102,9 @@ pub enum OriginalState {
     Changed,
     /// The file could not be stat'ed, opened or read.
     Io,
+    /// The asset's location names a library or linked folder this server has no folder for
+    /// (`ASSET_ROOT_UNMAPPED`, schema 9): offline here until it is mapped or relinked.
+    Unmapped,
 }
 
 /// One original of the range.

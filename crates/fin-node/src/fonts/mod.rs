@@ -44,6 +44,7 @@ use fin_store::Store;
 use serde_json::Value;
 
 use crate::engine::{Inner, lock};
+use crate::media::roots::Roots;
 use provider::Provider;
 use scan::{BranchFonts, Need};
 pub(crate) use status::Summary;
@@ -94,6 +95,9 @@ enum Job {
 struct Attached {
     project_id: String,
     inner: Weak<Inner>,
+    /// Where the font assets' locations lead (`Engine.setRoots`; until then the project
+    /// folder alone, so a library or linked-folder font asset has no file).
+    roots: Roots,
     branches: BTreeMap<String, BranchFonts>,
     /// The last summary published (as a status event or a status answer) and when.
     published: Option<(Summary, Instant)>,
@@ -370,7 +374,7 @@ impl Manager {
         self: &Arc<Self>,
         project_id: String,
         inner: Weak<Inner>,
-        branches: BTreeMap<String, BranchFonts>,
+        opened: Opened,
     ) -> Handle {
         let key = self.next.fetch_add(1, Ordering::SeqCst);
         lock(&self.engines).insert(
@@ -378,7 +382,8 @@ impl Manager {
             Attached {
                 project_id,
                 inner,
-                branches,
+                roots: opened.roots,
+                branches: opened.branches,
                 published: None,
             },
         );
@@ -409,12 +414,15 @@ impl Manager {
     /// Reads the pins again: of `branch`, or of every branch (under the store). Hashing the
     /// new needs, queueing their fetches and publishing go to the jobs thread.
     fn rescan(&self, key: u64, store: &Store, branch: Option<&str>) {
+        let Some(roots) = lock(&self.engines).get(&key).map(|a| a.roots.clone()) else {
+            return;
+        };
         let fresh = match branch {
-            Some(b) => match scan::branch(store, b) {
+            Some(b) => match scan::branch(store, b, &roots) {
                 Some(f) => BTreeMap::from([(b.to_string(), f)]),
                 None => return,
             },
-            None => scan::store(store),
+            None => scan::store(store, &roots),
         };
         let added: Vec<Need> = {
             let mut engines = lock(&self.engines);
@@ -453,11 +461,12 @@ impl Manager {
     }
 }
 
-/// What `Engine.open` read for the manager before the engine exists: its server's manager
-/// and what each branch pins.
+/// What `Engine.open` read for the manager before the engine exists: its server's manager,
+/// the roots it read with (the project folder alone) and what each branch pins.
 pub(crate) struct Opened {
     pub(crate) manager: Arc<Manager>,
-    pub(crate) branches: BTreeMap<String, BranchFonts>,
+    roots: Roots,
+    branches: BTreeMap<String, BranchFonts>,
 }
 
 impl Opened {
@@ -465,7 +474,8 @@ impl Opened {
     /// hashed and the missing ones queued (Decision 34's open trigger), so attaching hashes
     /// nothing.
     pub(crate) fn read(manager: Arc<Manager>, store: &Store) -> Opened {
-        let branches = scan::store(store);
+        let roots = Roots::project_only(store.project_dir());
+        let branches = scan::store(store, &roots);
         let needs: Vec<Need> = branches
             .values()
             .flat_map(|b| b.needs.iter().cloned())
@@ -473,7 +483,11 @@ impl Opened {
             .into_iter()
             .collect();
         manager.warm(&needs);
-        Opened { manager, branches }
+        Opened {
+            manager,
+            roots,
+            branches,
+        }
     }
 }
 
@@ -495,8 +509,22 @@ impl Handle {
         }
     }
 
+    /// Sets where the font assets' locations lead (`Engine.setRoots`) and reads every branch
+    /// again with them.
+    pub(crate) fn set_roots(&self, store: &Store, roots: Roots) {
+        let changed = match lock(&self.manager.engines).get_mut(&self.key) {
+            Some(a) if a.roots != roots => {
+                a.roots = roots;
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            self.manager.rescan(self.key, store, None);
+        }
+    }
+
     /// After a write that may touch any branch (history, rebuild, rewind): every branch.
-    pub(crate) fn rescan_all(&self, store: &Store) {
         self.manager.rescan(self.key, store, None);
     }
 

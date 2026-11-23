@@ -29,7 +29,7 @@
 //! does. That is accepted; the facts still list the block as unmeasured.
 
 use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use fin_core::eval::range::references;
 use fin_core::layout::TextMeasurer;
@@ -46,7 +46,8 @@ use fin_store::Store;
 use serde_json::json;
 
 pub use super::locate::deny_dataless;
-use super::locate::{CHANGED, CLOUD_ONLY, ESCAPES, LINK, Located, locate};
+use super::locate::{CHANGED, CLOUD_ONLY, ESCAPES, LINK, Located, UNMAPPED};
+use super::roots::{Roots, find};
 
 /// What [`read`] takes from the store.
 pub struct Read {
@@ -55,11 +56,13 @@ pub struct Read {
     /// The `txHash` of the record at `rev` (`None` at rev 0).
     pub tx_hash: Option<String>,
     pub project: Project,
-    pub project_dir: PathBuf,
+    /// Where the assets' locations lead on this server (the request's).
+    pub roots: Roots,
 }
 
-/// The project on `branch` at `rev` (the head when `None`) and its folder.
-pub fn read(store: &Store, branch: &str, rev: Option<u64>) -> Result<Read, CoreError> {
+/// The project on `branch` at `rev` (the head when `None`), with the `roots` its locations are
+/// resolved under.
+pub fn read(store: &Store, branch: &str, rev: Option<u64>, roots: Roots) -> Result<Read, CoreError> {
     // The head is read as a rev too, so its record's hash comes with it.
     let rev = rev.unwrap_or_else(|| store.head(branch));
     let (project, tx_hash) = store.project_and_hash_at(branch, rev)?;
@@ -68,7 +71,7 @@ pub fn read(store: &Store, branch: &str, rev: Option<u64>) -> Result<Read, CoreE
         rev,
         tx_hash,
         project,
-        project_dir: store.project_dir().to_path_buf(),
+        roots,
     })
 }
 
@@ -99,7 +102,7 @@ pub fn facts(
     let mut originals = Vec::with_capacity(refs.assets.len());
     let mut codecs = Vec::new();
     for id in &refs.assets {
-        let (fact, codec) = original(&r.project_dir, id, r.project.assets.get(id));
+        let (fact, codec) = original(&r.roots, id, r.project.assets.get(id));
         originals.push(fact);
         codecs.extend(codec);
     }
@@ -141,11 +144,13 @@ fn refused(e: &OpenError) -> OriginalState {
 
 /// The state of asset `id`'s original (`asset`, absent from the project: `missing`), its fast
 /// fingerprint and, for a media original, what its shallow probe says it holds. The original is
-/// found as the job manifests find it ([`super::locate`]), so a render that passes its facts is
-/// granted the file its worker opens: a path reached by resolving links (absolute, or through a
-/// linked folder) is read and its fingerprint compared, a dangling link is `link`.
+/// found as the job manifests find it ([`super::roots::find`]), so a render that passes its
+/// facts is granted the file its worker opens: a file reached by resolving links (a `legacy`
+/// absolute path, or a relative one through a linked folder) or below a library or linked
+/// folder is read and its fingerprint compared, a dangling link is `link`, a root this server
+/// has no folder for `unmapped`.
 pub fn original(
-    project_dir: &Path,
+    roots: &Roots,
     id: &str,
     asset: Option<&Asset>,
 ) -> (OriginalFact, Option<CodecFact>) {
@@ -153,7 +158,7 @@ pub fn original(
         return (fact(id, None, OriginalState::Missing), None);
     };
     let kind = Some(a.kind);
-    let found = match locate(project_dir, &a.path) {
+    let found = match find(roots, &a.location) {
         Ok(found) => found,
         Err(why) => return (fact(id, kind, state_of(why)), None),
     };
@@ -175,6 +180,7 @@ fn state_of(why: Option<&str>) -> OriginalState {
         Some(LINK) => OriginalState::Link,
         Some(CLOUD_ONLY) => OriginalState::CloudOnly,
         Some(CHANGED) => OriginalState::Changed,
+        Some(UNMAPPED) => OriginalState::Unmapped,
         Some(_) => OriginalState::Io,
         None => OriginalState::Missing,
     }
@@ -228,8 +234,13 @@ fn read_original(
     let Some(fingerprint) = fingerprint else {
         return io();
     };
+    // A stored value of another tag (`fp1` on a `legacy` asset, `blake3`) is checked with its
+    // own algorithm, through the same handle.
+    let matches = fingerprint == a.fingerprint
+        || (!same_tag(&fingerprint, &a.fingerprint)
+            && fin_probe::fingerprint_matches(&a.fingerprint, &mut file, meta).unwrap_or(false));
     let mut f = fact(id, Some(a.kind), OriginalState::Ok);
-    f.fingerprint_matches = Some(fingerprint == a.fingerprint);
+    f.fingerprint_matches = Some(matches);
     f.fingerprint = Some(fingerprint);
     let codec = match probe {
         Some(Ok(p)) => p.media.map(|m| CodecFact {
@@ -248,6 +259,11 @@ fn read_original(
         None => None,
     };
     (f, codec)
+}
+
+/// Whether two fingerprints name the same algorithm (`fp2:…`, `fp1:…`, `blake3:…`).
+fn same_tag(a: &str, b: &str) -> bool {
+    a.split_once(':').map(|t| t.0) == b.split_once(':').map(|t| t.0)
 }
 
 #[cfg(test)]

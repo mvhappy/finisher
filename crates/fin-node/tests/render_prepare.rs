@@ -16,16 +16,18 @@ mod inputs;
 mod locate;
 #[path = "../src/media/render_inputs.rs"]
 mod render_inputs;
+#[path = "../src/media/roots.rs"]
+mod roots;
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use facts::{Read, read};
+use facts::Read;
 use fin_core::eval::{eval_audio, eval_frame};
 use fin_core::layout::testing::FakeMeasurer;
 use fin_core::{
-    Asset, AssetKind, Item, ItemBody, Op, Project, Rational, SCHEMA_VERSION, Timeline, Track,
+    Asset, AssetKind, AssetLocation, Item, ItemBody, Op, Project, Rational, SCHEMA_VERSION, Timeline, Track,
     TrackKind, Tx, VideoInfo,
 };
 use fin_media::export::template;
@@ -36,7 +38,13 @@ use fin_media::jobs::{
 use fin_store::{MAIN, Store};
 use render_inputs::{Prepared, agrees, plan_of, prepare};
 use serde_json::{Value, json};
+use roots::Roots;
 use tempfile::TempDir;
+
+/// [`facts::read`] with the store's project folder alone mapped.
+fn read(s: &Store, branch: &str, rev: Option<u64>) -> Result<Read, fin_core::CoreError> {
+    facts::read(s, branch, rev, Roots::project_only(s.project_dir()))
+}
 
 fn secs(n: i64) -> Rational {
     Rational::from_int(n)
@@ -90,8 +98,10 @@ fn media(id: &str, path: &str, fp: &str) -> Asset {
     Asset {
         id: id.into(),
         kind: AssetKind::Media,
-        path: path.into(),
+        // Schema 8's stored path: a `legacy` location, resolved as schema 8 resolved it.
+        location: AssetLocation::legacy(path),
         fingerprint: fp.into(),
+        content_hash: None,
         bin: None,
         duration: Some(secs(7200)),
         video: Some(VideoInfo::coded(1920, 1080, secs(30))),
@@ -144,7 +154,7 @@ fn one_clip(dir: &Path, rate: Rational, len: Rational) -> Read {
         rev: 7,
         tx_hash: None,
         project: p,
-        project_dir: dir.to_path_buf(),
+        roots: Roots::project_only(dir),
     }
 }
 
@@ -475,7 +485,7 @@ fn manifest_covers_the_whole_range() {
         rev: 3,
         tx_hash: None,
         project: p,
-        project_dir: tmp.path().to_path_buf(),
+        roots: Roots::project_only(tmp.path()),
     };
     let dir = job_in(&tmp);
     run(&rd, &params(&rd, secs(0), secs(25)), &dir).unwrap();
@@ -571,10 +581,11 @@ fn tx(id: &str, base_rev: u64, ops: Vec<Op>) -> Tx {
     }
 }
 
-fn add(id: &str, path: &Path, fp: &str) -> Op {
+/// An `asset.add` of the project folder's file `rel` (a client's: a `project` location).
+fn add(id: &str, rel: &str, fp: &str) -> Op {
     fin_core::AssetAdd::media(
         id,
-        path.to_str().unwrap(),
+        AssetLocation::project(rel),
         secs(60),
         Some(VideoInfo::coded(1920, 1080, secs(30))),
         None,
@@ -603,9 +614,8 @@ fn insert(id: &str, asset: &str, at: i64) -> Op {
 /// carries the device tag, spec 4 §4.9.1).
 fn stored(e: &Env) -> (Store, String) {
     let mut s = Store::create(&e.data, &e.dir, "Render", secs(30), None).unwrap();
-    let file = e.dir.join("media").join("a.mov");
     let fp = write(&e.dir, "media/a.mov", 1);
-    let added = s.commit(tx("m1", 0, vec![add("$a", &file, &fp)])).unwrap();
+    let added = s.commit(tx("m1", 0, vec![add("$a", "media/a.mov", &fp)])).unwrap();
     let a1 = added.bindings["$a"].clone();
     s.commit(tx("m2", 1, vec![insert("$c", &a1, 0)])).unwrap();
     (s, a1)
@@ -628,9 +638,8 @@ fn prepare_snapshots_at_checked_rev() {
     assert_eq!(p.rev, 2);
     let at_r = read(&s, MAIN, Some(2)).unwrap();
     // A commit lands between the preflight at 2 and prepare: a second original under the clip.
-    let file = e.dir.join("media").join("b.mov");
     let fp = write(&e.dir, "media/b.mov", 2);
-    let added = s.commit(tx("m3", 2, vec![add("$b", &file, &fp)])).unwrap();
+    let added = s.commit(tx("m3", 2, vec![add("$b", "media/b.mov", &fp)])).unwrap();
     let a2 = &added.bindings["$b"];
     s.commit(tx("m4", 3, vec![insert("$d", a2, 0)])).unwrap();
     let dir = job_in(&e.jobs);

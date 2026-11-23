@@ -5,15 +5,17 @@
 //! - **Plan samples** (Decision 4): [`plan_hash`] is the worker's `plan_hash` (BLAKE3 of the
 //!   plan's compact JSON); `evalFrame` answers the same bytes.
 //! - **The manifest** lists the assets the plans reference and no others. `original` is the
-//!   file the model's stored path leads to ([`super::locate`]) with the facts the worker's
+//!   file the asset's location leads to under this server's roots ([`super::roots::find`],
+//!   then [`super::locate`]) with the facts the worker's
 //!   opener checks (size, mtime, file id), or `null` when no regular file is there (Decision 5)
 //!   or when the host refuses it (`refused`, never granted): a path climbing out of the project
 //!   (`escapes`), a link that leads nowhere (`link`), a directory whose listing is not local
 //!   (`cloudOnly`: the worker treats it as gone, so a look may use its proxy, owner answer 4),
-//!   or a file reached by resolving links (an absolute path, or a relative one through a linked
-//!   folder) whose fast fingerprint, read through the opened handle, is not the model's or which
-//!   is empty (`changed`: a crafted project cannot forge the fingerprint of a file it has not
-//!   read). Those facts are the handle's (the opener checks them against it), serialised as
+//!   a library or linked folder this server has no folder for (`unmapped`), or a file reached by
+//!   resolving links (a `legacy` absolute path, or a relative one through a linked folder) or
+//!   below a library or linked folder whose fingerprint, read through the opened handle with
+//!   the algorithm its tag names, is not the model's or which is empty (`changed`: a crafted
+//!   project cannot forge the fingerprint of a file it has not read). Those facts are the handle's (the opener checks them against it), serialised as
 //!   [`fin_library::Expect`] so the encodings are the opener's.
 //! - **Font files** are a face the job may use (a pinned face for a look, the range's faces for
 //!   a render) found the same way whose bytes hash to the face's SHA-256 (`font_file`): the
@@ -26,10 +28,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::path::Path;
 
-use super::locate::{CHANGED, IO, Located, deny_dataless, locate, refusal};
+use super::locate::{CHANGED, IO, Located, deny_dataless, refusal};
+use super::roots::{Roots, find};
 
 use fin_core::eval::{EffectPlan, FramePlan, GraphicPlan, Layer, PlanValue};
-use fin_core::{AssetKind, CoreError, Project};
+use fin_core::{AssetKind, AssetLocation, CoreError, Project};
 use fin_library::types::Expect;
 use fin_media::jobs::{
     FontFileRef, MANIFEST_VERSION, ManifestAsset, ManifestFonts, ManifestPcm, ManifestProxy,
@@ -107,57 +110,59 @@ fn wire(path: &Path, expect: &Expect) -> Option<OriginalFile> {
     serde_json::from_value(wire).ok()
 }
 
-/// The original of an asset stored at `stored` with the model's `fingerprint`, as a manifest
-/// lists it: `(original, refused)` (module docs; `(None, None)` when no regular file is there).
-/// Look, listen, render and every asset job take their originals from here.
+/// The original of an asset at `location` under `roots` with the model's `fingerprint`, as a
+/// manifest lists it: `(original, refused)` (module docs; `(None, None)` when no regular file is
+/// there). Look, listen, render and every asset job take their originals from here.
 pub fn manifest_original(
-    project_dir: &Path,
-    stored: &str,
+    roots: &Roots,
+    location: &AssetLocation,
     fingerprint: &str,
 ) -> (Option<OriginalFile>, Option<String>) {
-    match granted(project_dir, stored, fingerprint) {
+    match granted(roots, location, fingerprint) {
         Ok(file) => (Some(file), None),
         Err(why) => (None, why.map(str::to_owned)),
     }
 }
 
 fn granted(
-    project_dir: &Path,
-    stored: &str,
+    roots: &Roots,
+    location: &AssetLocation,
     fingerprint: &str,
 ) -> Result<OriginalFile, Option<&'static str>> {
     deny_dataless().map_err(|_| Some(IO))?;
-    let found = locate(project_dir, stored)?;
+    let found = find(roots, location)?;
     let expect = found.expect().ok_or(None)?;
     if found.verify {
-        // Reached by resolving links: a crafted project could name any file the server can
-        // read, but only one whose bytes it has read carries its fingerprint (renders already
-        // require the match: plan 6E Task 7a). An empty file's is its size and mtime alone.
+        // Reached by resolving links, or below a folder that is not the project's: a crafted
+        // project could name any file the server can read, but only one whose bytes it has read
+        // carries its fingerprint (renders already require the match: plan 6E Task 7a). An
+        // empty file's is its size (and for `fp1` its mtime) alone.
         if expect.size == 0 {
             return Err(Some(CHANGED));
         }
         let mut file = open(&found, &expect)?;
         let meta = file.metadata().map_err(|_| Some(CHANGED))?;
-        let got = fin_probe::fingerprint_reader(&mut file, FileMeta::of(&meta));
-        if got.ok().as_deref() != Some(fingerprint) {
+        // By the algorithm the stored value's tag names (`fp1` for a `legacy` asset).
+        let same = fin_probe::fingerprint_matches(fingerprint, &mut file, FileMeta::of(&meta));
+        if !same.unwrap_or(false) {
             return Err(Some(CHANGED));
         }
     }
     wire(&found.path, &expect).ok_or(None)
 }
 
-/// The file of font asset `a` as the manifest lists it, or `None`: [`super::locate`] refuses its
-/// stored path or finds no regular file (a cloud placeholder is never read), it is over
+/// The file of font asset `a` as the manifest lists it, or `None`: [`find`] refuses its
+/// location or finds no regular file (a cloud placeholder is never read), it is over
 /// `fin_fonts::MAX_FILE_SIZE`, or its bytes are not the face its asset pins (`sha256`). A font
 /// asset's path is the project's to say, so without this check a crafted project could name any
 /// file the server can read with a cached face's sha256 and have the cold worker granted it.
 /// The bytes are read through the opener with the facts the manifest carries, so the worker's
 /// open finds the file that was hashed. A face left out is one the worker cannot use: its
 /// captions are unmeasured there, as a look reports a face whose bytes are missing.
-fn font_file(project_dir: &Path, stored: &str, sha256: &str) -> Option<OriginalFile> {
+fn font_file(roots: &Roots, location: &AssetLocation, sha256: &str) -> Option<OriginalFile> {
     use std::io::Read;
     deny_dataless().ok()?;
-    let found = locate(project_dir, stored).ok()?;
+    let found = find(roots, location).ok()?;
     let expect = found.expect()?;
     if expect.size == 0 || expect.size > fin_fonts::MAX_FILE_SIZE {
         return None;
@@ -174,11 +179,11 @@ fn font_file(project_dir: &Path, stored: &str, sha256: &str) -> Option<OriginalF
 
 /// The manifest for `plans` over `project` (spec §4.2): the referenced assets, once each in id
 /// order, and the files of the faces the project pins (every face a caption can ask for, its
-/// fallbacks included), each checked by `font_file`. `font_cache` is the server's font cache
-/// root.
+/// fallbacks included), each checked by `font_file`. `roots`: where locations lead on this
+/// server; `font_cache` is the server's font cache root.
 pub fn build_manifest(
     project: &Project,
-    project_dir: &Path,
+    roots: &Roots,
     plans: &[FramePlan],
     font_cache: Option<&Path>,
 ) -> RenderManifest {
@@ -190,7 +195,7 @@ pub fn build_manifest(
         .collect();
     manifest_of(
         project,
-        project_dir,
+        roots,
         &referenced_assets(plans),
         |sha| pinned.contains(sha),
         font_cache,
@@ -204,14 +209,14 @@ pub fn build_manifest(
 /// reads originals only (owner answer 4).
 pub fn build_manifest_for(
     project: &Project,
-    project_dir: &Path,
+    roots: &Roots,
     assets: &BTreeSet<String>,
     fonts: &BTreeSet<String>,
     font_cache: Option<&Path>,
 ) -> RenderManifest {
     manifest_of(
         project,
-        project_dir,
+        roots,
         assets,
         |sha| fonts.contains(sha),
         font_cache,
@@ -220,7 +225,7 @@ pub fn build_manifest_for(
 
 fn manifest_of(
     project: &Project,
-    project_dir: &Path,
+    roots: &Roots,
     ids: &BTreeSet<String>,
     font: impl Fn(&str) -> bool,
     font_cache: Option<&Path>,
@@ -229,7 +234,7 @@ fn manifest_of(
         .iter()
         .filter_map(|id| {
             let a = project.assets.get(id)?;
-            let (original, refused) = manifest_original(project_dir, &a.path, &a.fingerprint);
+            let (original, refused) = manifest_original(roots, &a.location, &a.fingerprint);
             Some(ManifestAsset {
                 asset: id.clone(),
                 kind: a.kind,
@@ -251,7 +256,7 @@ fn manifest_of(
             }
             Some(FontFileRef {
                 sha256: sha256.clone(),
-                original: font_file(project_dir, &a.path, sha256)?,
+                original: font_file(roots, &a.location, sha256)?,
             })
         })
         .collect();

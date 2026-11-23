@@ -67,10 +67,10 @@ pub fn fingerprint(path: &Path) -> io::Result<String> {
 }
 
 /// The fingerprint an asset record carries (and [`crate::Probe::fingerprint`]), of a reader of
-/// `meta.size` bytes. The one constructor of the record's value: `fp1` while the model is at
-/// schema 8; the step to 9 (plan arch-schema9 Task 8) makes it [`fp2_reader`].
+/// `meta.size` bytes. The one constructor of the record's value: [`fp2_reader`] since model
+/// schema 9 (plan arch-schema9 Task 8); a stored `fp1` is checked by [`fingerprint_matches`].
 pub fn fingerprint_reader<R: Read + Seek>(r: R, meta: FileMeta) -> io::Result<String> {
-    fp1_reader(r, meta)
+    fp2_reader(r, meta)
 }
 
 /// `fp1` of a reader of `meta.size` bytes (the layout above). A reader shorter than
