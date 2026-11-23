@@ -400,6 +400,27 @@ describe("the GPU identity", () => {
     expect(n).toBe(2);
   });
 
+  test("a re-probe is shared only within its owner: another owner's refusal never reaches it", async () => {
+    const { driverId: _, ...old } = ADAPTER;
+    const owners: string[] = [];
+    const f = fakes({ report: REPORT(old) });
+    const svc = makeFramesService({
+      ...f.deps,
+      reprobe: (owner) =>
+        Effect.promise(() => new Promise((r) => setTimeout(r, 50))).pipe(
+          Effect.andThen(() => {
+            owners.push(`${owner.kind}:${owner.id}`);
+            return owner.kind === "agent" ? Effect.fail(finError("MODE_FORBIDS", "plan mode", { mode: "plan" })) : Effect.succeed(REPORT());
+          }),
+        ),
+    });
+    const agent = { kind: "agent", id: "s1" } as const;
+    const [a, b] = await Promise.all([fail(svc.request(agent, REQ)), run(svc.request(OWNER, { ...REQ, maxSide: 48 }))]);
+    expect(a).toMatchObject({ code: "MODE_FORBIDS" });
+    expect(b).toBeDefined();
+    expect(owners.sort()).toEqual(["agent:s1", "local:local"]);
+  });
+
   test("a failed re-probe is not kept: the next request probes again", async () => {
     const { driverId: _, ...old } = ADAPTER;
     let n = 0;

@@ -12,9 +12,10 @@
 //   recorded) is re-probed first (`reprobe`), and still none is `GPU_UNAVAILABLE {reason:
 //   driverUnknown}`. The probe's answer stands in for the cached one while the cache names the
 //   same GPU (#254: the shared cache never replaces a final answer, so it is kept here); a failed
-//   or provisional probe is not kept, and concurrent requests share one probe. The key is `mediaFramesPlan`'s (fin-media's `plan_frames`): it carries the
-//   identity and the decoder class the report names first for the codec, so another GPU or driver
-//   is another entry.
+//   or provisional probe is not kept, and one owner's concurrent requests share one probe. The
+//   key is `mediaFramesPlan`'s (fin-media's `plan_frames`): it carries the identity and the
+//   decoder class the report names first for the codec, so another GPU or driver is another
+//   entry.
 // - **A cache hit** answers at once (`serve` records that the entry serves the project and pins it
 //   while the project is open), with the entry's `feed.json` as its `FramesResult`; otherwise a job
 //   is submitted (dedupe: the key) at `normal` priority and, unless `wait: false`, waited for.
@@ -199,21 +200,25 @@ export function makeFramesService(deps: FramesServiceDeps): FramesService {
   /** A re-probe's answer, standing in for the cached answer whose GPU (by content: the cache
    * serves a new object each ask) named no driver, until the cache names another GPU (#254). */
   let reprobed: { readonly stale: string; readonly report: unknown } | undefined;
-  /** The re-probe in flight for a cached GPU, shared by the requests that ask meanwhile (one
-   * `media.capabilities` job); dropped once it ends. */
-  let probing: { readonly stale: string; readonly exit: Promise<Exit.Exit<unknown, FinError>> } | undefined;
+  /** The re-probes in flight, by owner and cached GPU: shared by one owner's requests that ask
+   * meanwhile (one `media.capabilities` job), as the engine dedupes only within an owner, so
+   * another owner's refusal (a plan-mode session's `MODE_FORBIDS`) or job never reaches them;
+   * each dropped once it ends. */
+  const probing = new Map<string, Promise<Exit.Exit<unknown, FinError>>>();
   const reprobe = (owner: JobOwner, stale: string): Effect.Effect<unknown, FinError> =>
     Effect.gen(function* () {
-      let p = probing?.stale === stale ? probing : undefined;
-      if (p === undefined) {
-        const mine = { stale, exit: Effect.runPromiseExit(deps.reprobe(owner)) };
-        probing = p = mine;
-        void mine.exit.then(() => {
-          if (probing === mine) probing = undefined;
+      const key = JSON.stringify([owner.kind, owner.id, stale]);
+      let shared = probing.get(key);
+      if (shared === undefined) {
+        const mine = Effect.runPromiseExit(deps.reprobe(owner));
+        probing.set(key, mine);
+        void mine.then(() => {
+          if (probing.get(key) === mine) probing.delete(key);
         });
+        shared = mine;
       }
-      const shared = p.exit;
-      const exit = yield* Effect.promise(() => shared);
+      const pending = shared;
+      const exit = yield* Effect.promise(() => pending);
       if (Exit.isFailure(exit)) return yield* Effect.failCause(exit.cause);
       // A failed or provisional probe is not kept: the next request asks again.
       if (!provisional(exit.value)) reprobed = { stale, report: exit.value };
