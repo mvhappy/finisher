@@ -1455,16 +1455,8 @@
       "type": "string"
     },
     "ArtifactKind": {
-      "description": "What an artifact is. A closed enum: `transcript` is made in 8C; the others are reserved by\nname for 8D–8F (they parse, and the host refuses them `ANALYZER_NOT_FOUND` until their batch).",
-      "enum": [
-        "transcript",
-        "scenes",
-        "loudness",
-        "audioClasses",
-        "beats",
-        "tracks",
-        "cropPath"
-      ],
+      "description": "An artifact kind: a built-in's bare name (`BuiltinArtifactKind`) or a pack's `@<publisher>/<name>:<kind>`.",
+      "pattern": "^((transcript|scenes|loudness|audioClasses|beats|tracks|cropPath)|@[a-z0-9][a-z0-9-]{1,38}/[a-z0-9][a-z0-9-]{1,63}:[a-z][A-Za-z0-9]{0,63})$",
       "type": "string"
     },
     "ArtifactOut": {
@@ -1499,7 +1491,7 @@
     },
     "ArtifactRef": {
       "description": "An analysis artifact: `ar:<kind>:<hex16>`, the hex being the first 16 lower-case hex digits of BLAKE3 over the recipe's canonical JSON.",
-      "pattern": "^ar:(transcript|scenes|loudness|audioClasses|beats|tracks|cropPath):[0-9a-f]{16}$",
+      "pattern": "^ar:((transcript|scenes|loudness|audioClasses|beats|tracks|cropPath)|@[a-z0-9][a-z0-9-]{1,38}/[a-z0-9][a-z0-9-]{1,63}:[a-z][A-Za-z0-9]{0,63}):[0-9a-f]{16}$",
       "type": "string"
     },
     "Asset": {
@@ -2569,6 +2561,19 @@
       "enum": [
         "debug",
         "release"
+      ],
+      "type": "string"
+    },
+    "BuiltinArtifactKind": {
+      "description": "A built-in artifact kind. `transcript` is made in 8C; the others are reserved by name for\n8D–8F (they parse, and the host refuses them `ANALYZER_NOT_FOUND` until their batch).",
+      "enum": [
+        "transcript",
+        "scenes",
+        "loudness",
+        "audioClasses",
+        "beats",
+        "tracks",
+        "cropPath"
       ],
       "type": "string"
     },
@@ -7056,6 +7061,22 @@
       ],
       "type": "string"
     },
+    "FileRef": {
+      "description": "A file under a handle: `path` relative to its root (the relative-path rule,\n[`relative_path_ok`]).",
+      "properties": {
+        "handle": {
+          "$ref": "#/$defs/Handle"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "handle",
+        "path"
+      ],
+      "type": "object"
+    },
     "FileState": {
       "description": "A catalog file's state in this server (Decision 34).",
       "oneOf": [
@@ -8713,6 +8734,42 @@
       ],
       "type": "object"
     },
+    "Handle": {
+      "pattern": "^(pkg|data|tmp|in|out|(model|runtime):[a-z0-9._-]{1,128})$",
+      "type": "string"
+    },
+    "HandleAccess": {
+      "description": "What a job may do under a handle.",
+      "enum": [
+        "read",
+        "readWrite"
+      ],
+      "type": "string"
+    },
+    "HandleInfo": {
+      "description": "One handle a job may use (`PluginContext.handles`).",
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/HandleAccess"
+        },
+        "kind": {
+          "$ref": "#/$defs/HandleKind"
+        }
+      },
+      "required": [
+        "kind",
+        "access"
+      ],
+      "type": "object"
+    },
+    "HandleKind": {
+      "description": "What a handle is: a directory or a single file.",
+      "enum": [
+        "dir",
+        "file"
+      ],
+      "type": "string"
+    },
     "Harness": {
       "description": "What runs the agent.",
       "enum": [
@@ -8843,6 +8900,14 @@
           "minimum": 0,
           "type": "integer"
         },
+        "plugin": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/HelloPlugin"
+            }
+          ],
+          "description": "The plugin protocol a plugin process speaks (arch D46; plugin processes only, which\nthe host refuses without it)."
+        },
         "role": {
           "$ref": "#/$defs/HelloRole"
         },
@@ -8864,6 +8929,19 @@
         "minor",
         "role",
         "pid"
+      ],
+      "type": "object"
+    },
+    "HelloPlugin": {
+      "description": "`hello.plugin`: the plugin protocol a plugin process speaks.",
+      "properties": {
+        "protocol": {
+          "description": "`major.minor` ([`PLUGIN_PROTOCOL`]).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "protocol"
       ],
       "type": "object"
     },
@@ -9574,6 +9652,32 @@
       "required": [
         "width",
         "height"
+      ],
+      "type": "object"
+    },
+    "Incompatible": {
+      "additionalProperties": false,
+      "description": "Why this host would refuse a package: exactly `PLUGIN_HOST_API`'s details.",
+      "properties": {
+        "host": {
+          "description": "This host's API version.",
+          "type": "string"
+        },
+        "missing": {
+          "description": "The required feature ids this host lacks, sorted; omitted when none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "range": {
+          "description": "The package's `hostApi` range.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "range",
+        "host"
       ],
       "type": "object"
     },
@@ -10947,6 +11051,26 @@
             "reason",
             "expected",
             "got"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "plugin": {
+              "type": "string"
+            },
+            "reason": {
+              "const": "pluginProtocol",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "host",
+            "plugin"
           ],
           "type": "object"
         },
@@ -13273,6 +13397,14 @@
         "id": {
           "type": "string"
         },
+        "incompatible": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Incompatible"
+            }
+          ],
+          "description": "Why this host would refuse `latest` (`PLUGIN_HOST_API`'s details); absent when it\nwould not. Nothing is hidden for it (#428)."
+        },
         "kind": {
           "$ref": "#/$defs/PluginKind"
         },
@@ -14841,14 +14973,10 @@
     },
     "ModelPath": {
       "additionalProperties": false,
-      "description": "One model the job may read: one directory per model, the graph and its external data side\nby side under their manifest names (Decision 10), granted read-only.",
+      "description": "One model the job may read: one directory per model, the graph and its external data side\nby side under their manifest names (Decision 10), granted read-only as the handle\n`model:<id>` (arch D46).",
       "properties": {
-        "dir": {
-          "description": "The verified model directory (absolute).",
-          "type": "string"
-        },
         "files": {
-          "description": "The file names in `dir`.",
+          "description": "The file names under the handle `model:<id>`.",
           "items": {
             "type": "string"
           },
@@ -14866,7 +14994,6 @@
       "required": [
         "id",
         "sha256",
-        "dir",
         "files"
       ],
       "type": "object"
@@ -15098,24 +15225,6 @@
       "required": [
         "bytesB64",
         "eof"
-      ],
-      "type": "object"
-    },
-    "OnnxRuntime": {
-      "description": "The host's ONNX Runtime (plan 8C Decision 12): one pinned shared library, granted read-only\nto any job of a plugin whose manifest declares `models`, loaded by absolute path.",
-      "properties": {
-        "lib": {
-          "description": "The library's absolute path.",
-          "type": "string"
-        },
-        "version": {
-          "description": "Its version (part of every recipe's runtime class).",
-          "type": "string"
-        }
-      },
-      "required": [
-        "lib",
-        "version"
       ],
       "type": "object"
     },
@@ -18138,9 +18247,6 @@
     },
     "PluginContext": {
       "properties": {
-        "dirs": {
-          "$ref": "#/$defs/PluginDirs"
-        },
         "features": {
           "description": "The host-API feature ids this host has (arch D39, #300), sorted; none from a host built\nbefore them. A plugin asks with the SDKs' `has_feature` / `hasFeature`.",
           "items": {
@@ -18155,6 +18261,13 @@
           },
           "type": "array"
         },
+        "handles": {
+          "additionalProperties": {
+            "$ref": "#/$defs/HandleInfo"
+          },
+          "description": "The handles this job may use (a subset of the process's roots), by their text\n(`pkg`, `tmp`, `data` with `fs pluginData`, `model:<id>`, …): arch D46, #312. A file is\n`{handle, path}`; no host path reaches a plugin.",
+          "type": "object"
+        },
         "hostApi": {
           "description": "The host API the running host implements.",
           "type": "string"
@@ -18166,23 +18279,22 @@
           "description": "The invoker's locale (a BCP 47 tag) for plugin-facing text.",
           "type": "string"
         },
-        "onnx": {
-          "allOf": [
-            {
-              "$ref": "#/$defs/OnnxRuntime"
-            }
-          ],
-          "description": "The host's ONNX Runtime, for a plugin that declares `models` (8C)."
-        },
         "plugin": {
           "$ref": "#/$defs/PluginRefFull"
+        },
+        "runtimes": {
+          "additionalProperties": {
+            "$ref": "#/$defs/RuntimeInfo"
+          },
+          "description": "The host runtimes this job may load, by name (`onnxruntime`); none until 8C serves\nanalyzers.",
+          "type": "object"
         }
       },
       "required": [
         "hostApi",
         "plugin",
         "grants",
-        "dirs",
+        "handles",
         "locale",
         "limits"
       ],
@@ -18202,36 +18314,6 @@
       "required": [
         "dir",
         "write"
-      ],
-      "type": "object"
-    },
-    "PluginDirs": {
-      "description": "Directories the plugin may use, as absolute paths on the host.",
-      "properties": {
-        "data": {
-          "description": "The caller's `pluginData` directory, only when `fs pluginData` is granted (spec §5.1):\n`plugins/pdata/@pub/name/<projectId|_>/<holder>/`, the holder being the server's owner\n(people and host work), the caller's agent session tree, or its credential (arch D53).",
-          "type": "string"
-        },
-        "input": {
-          "description": "A cold job's `in/` (read-only): host-written inputs such as `media.pcm` copies (8C).",
-          "type": "string"
-        },
-        "output": {
-          "description": "A cold job's `out/`: the files its result names, copied and validated by the host after\nthe process exits (8C).",
-          "type": "string"
-        },
-        "plugin": {
-          "description": "The installed package (read-only).",
-          "type": "string"
-        },
-        "tmp": {
-          "description": "The process's private temporary directory.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "plugin",
-        "tmp"
       ],
       "type": "object"
     },
@@ -18402,6 +18484,36 @@
         "idle"
       ],
       "type": "string"
+    },
+    "PluginFile": {
+      "description": "One file of a plugin job: its envelope `name`, the handle it lives under (`in` or `out`)\nand its path relative to that handle's root (empty for a directory grant of the whole\nroot).",
+      "properties": {
+        "bytes": {
+          "description": "The size the host created it at; absent for a file written by `prepare` and for\ndirectories.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "handle": {
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "#/$defs/FileMode"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "handle",
+        "path",
+        "mode"
+      ],
+      "type": "object"
     },
     "PluginId": {
       "description": "`@<publisher>/<name>` (8A Decision 2).",
@@ -18755,6 +18867,29 @@
         "dev"
       ],
       "type": "string"
+    },
+    "PluginStart": {
+      "description": "The plugin-facing `start`: the job (its `extra` the plugin context, opaque here), its\nlimits and its files by handle. Decodes leniently (a newer host's field is ignored).",
+      "properties": {
+        "files": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/PluginFile"
+          },
+          "type": "array"
+        },
+        "job": {
+          "$ref": "#/$defs/StartJob"
+        },
+        "limits": {
+          "$ref": "#/$defs/Limits"
+        }
+      },
+      "required": [
+        "job",
+        "limits"
+      ],
+      "type": "object"
     },
     "PluginStats": {
       "description": "`plugin.stats`: one plugin's host traffic over one window (a minute), sent when the\nplugin did anything in it.",
@@ -22638,6 +22773,19 @@
       ],
       "type": "object"
     },
+    "RuntimeInfo": {
+      "description": "A host runtime a job may load (`PluginContext.runtimes`; its root is the handle\n`runtime:<name>`).",
+      "properties": {
+        "version": {
+          "description": "Its version (part of every recipe's runtime class for ONNX Runtime).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "version"
+      ],
+      "type": "object"
+    },
     "RuntimeProvider": {
       "description": "The runtime's provider class: part of the recipe, since GPU results differ (pl §8.1).",
       "enum": [
@@ -24147,6 +24295,13 @@
         "platforms": {
           "items": {
             "$ref": "#/$defs/Platform"
+          },
+          "type": "array"
+        },
+        "requires": {
+          "description": "The manifest's `requires` (host-API feature ids, arch D39), sorted and once each;\nabsent for a legacy manifest, present even when empty (#428). Search says from it what\nthis host lacks; the plan checks it against the manifest. Present means a list: a signed\n`null` does not parse.",
+          "items": {
+            "$ref": "#/$defs/FeatureId"
           },
           "type": "array"
         },
@@ -26625,6 +26780,13 @@
           },
           "type": "array"
         },
+        "requires": {
+          "description": "The signed `requires` (sorted), absent for a legacy package (#428).",
+          "items": {
+            "$ref": "#/$defs/FeatureId"
+          },
+          "type": "array"
+        },
         "sha256": {
           "type": "string"
         },
@@ -27682,6 +27844,46 @@
           "required": [
             "kind",
             "workerDir"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A helper process of one job (sp5 §6.4, plan 7C Task 19): its own `tmp/` and its own\nfiles at their modes, never the job directory wholesale, `in/` or `out/` themselves, or\nanother helper's directory.",
+          "properties": {
+            "helperDir": {
+              "description": "`<jobDir>/helpers/<id>`; the input's `tmp` is its `tmp/`.",
+              "type": "string"
+            },
+            "jobDir": {
+              "description": "The job directory: `<serverData>/jobs/<jobId>` (cold) or\n`<serverData>/jobs/warm-…/jobs/<jobId>` (a warm worker's visiting job).",
+              "type": "string"
+            },
+            "kind": {
+              "const": "helper",
+              "type": "string"
+            },
+            "read": {
+              "default": [],
+              "description": "Its read files (under `<jobDir>/in/`), one rule per file.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "write": {
+              "default": [],
+              "description": "Its write and read-write files (under `<jobDir>/out/`), one rule per file.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "jobDir",
+            "helperDir"
           ],
           "type": "object"
         }

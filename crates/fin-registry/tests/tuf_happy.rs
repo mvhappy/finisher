@@ -98,6 +98,7 @@ fn custom_metadata_round_trips() {
         manifest_sha256: sha256_hex(&u.manifest),
         yanked: false,
         bytes_unpacked: u.files.values().map(|f| f.size).sum(),
+        requires: None,
     };
     assert_eq!(t.package().unwrap(), want);
     assert_eq!(

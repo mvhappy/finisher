@@ -1,14 +1,16 @@
 //! Job files for cold kinds (8C onward; plan 8B Decision 5, feature `files`): checked reads of
-//! `in/` files and declared-size writes to `out/`, under `fin-shm`'s rules (no link at any
-//! segment, a regular file with one link, a size cap). Rings and their slot messages are
-//! `fin-shm`'s own types, re-exported. Command jobs have no files.
+//! `in` files and declared-size writes to `out`, under `fin-shm`'s rules (no link at any
+//! segment, a regular file with one link, a size cap). A job file reaches the plugin by name,
+//! handle and a path relative to the handle's root (plugin protocol 1.0, `PluginStart.files`);
+//! the SDK joins it to the root ([`crate::roots`]) and hands out no path. Rings and their slot
+//! messages are `fin-shm`'s own types, re-exported. Command jobs have no files.
 
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 
 use fin_core::CoreError;
-use fin_jobs::{FileGrant, FileMode};
+use fin_jobs::{FileMode, PluginFile};
 use fin_plugin_api::protocol::PluginError;
 use fin_plugin_api::protocol::errors::codes::{
     PLUGIN_COMMAND_FAILED, PLUGIN_OUTPUT_INVALID, PLUGIN_PERMISSION_DENIED, PLUGIN_PROTOCOL,
@@ -16,16 +18,61 @@ use fin_plugin_api::protocol::errors::codes::{
 pub use fin_shm::{RingReader, RingSpec, RingWriter, SlotState};
 
 use crate::host::Host;
+use crate::roots::{AsRoot, resolve};
+
+/// A job file joined to its root: never public.
+struct Grant {
+    name: String,
+    path: PathBuf,
+    mode: FileMode,
+    bytes: Option<u64>,
+}
 
 impl Host {
-    /// The job's mapped files (`start.files`).
-    pub fn files(&self) -> &[FileGrant] {
+    /// The job's files (`start.files`): name, handle, relative path, mode and size.
+    pub fn files(&self) -> &[PluginFile] {
         &self.files
     }
 
-    /// The mapped file `name`.
-    pub fn file(&self, name: &str) -> Option<&FileGrant> {
-        self.files.iter().find(|f| f.name == name)
+    /// The job file `name`, joined to its handle's root for `write` or reading;
+    /// `PLUGIN_PROTOCOL {reason: noFile, file}` when the job has none of that name, else the
+    /// handle refusals of [`crate::roots`].
+    fn grant(&self, name: &str, write: bool) -> Result<Grant, PluginError> {
+        let Some(f) = self.files.iter().find(|f| f.name == name) else {
+            return Err(
+                PluginError::new(PLUGIN_PROTOCOL, format!("the job has no file {name:?}"))
+                    .with("reason", "noFile")
+                    .with("file", name),
+            );
+        };
+        let path = resolve(
+            &self.roots,
+            &self.context().handles,
+            &f.handle,
+            &f.path,
+            write,
+            AsRoot::File,
+        )?;
+        Ok(Grant {
+            name: f.name.clone(),
+            path,
+            mode: f.mode,
+            bytes: f.bytes,
+        })
+    }
+
+    /// The whole of the input file `name`, at most `cap` bytes, and exactly its granted size
+    /// when the grant has one. A file over `cap`, or not its granted size, is `PLUGIN_PROTOCOL
+    /// {reason: size}` (a `cap` below the granted size therefore always fails); a link
+    /// `{reason: link}`, a non-regular file `{reason: notRegular}`.
+    pub fn input(&self, name: &str, cap: u64) -> Result<Vec<u8>, PluginError> {
+        read_input(&self.grant(name, false)?, cap)
+    }
+
+    /// Creates the output file `name` for exactly `declared` bytes (a grant with a size must
+    /// declare that size).
+    pub fn output(&self, name: &str, declared: u64) -> Result<OutputFile, PluginError> {
+        create_output(&self.grant(name, true)?, declared)
     }
 }
 
@@ -62,7 +109,7 @@ fn error_from_shm(e: CoreError, name: &str, input: bool) -> PluginError {
 
 /// `PLUGIN_PERMISSION_DENIED {perm: fs, access, file}`: the grant's mode does not allow
 /// `access` (`read` or `write`).
-fn mode_error(grant: &FileGrant, access: &str) -> PluginError {
+fn mode_error(grant: &Grant, access: &str) -> PluginError {
     PluginError::new(
         PLUGIN_PERMISSION_DENIED,
         format!("the file {:?} is not granted for {access}", grant.name),
@@ -78,11 +125,8 @@ fn io_error(name: &str, e: std::io::Error) -> PluginError {
     PluginError::from(e).with("file", name)
 }
 
-/// The whole of an input file, at most `cap` bytes, and exactly its granted size when the
-/// grant has one. A file over `cap`, or not its granted size, is `PLUGIN_PROTOCOL {reason:
-/// size}` (a `cap` below the granted size therefore always fails); a link `{reason: link}`, a
-/// non-regular file `{reason: notRegular}`.
-pub fn read_input(grant: &FileGrant, cap: u64) -> Result<Vec<u8>, PluginError> {
+/// [`Host::input`] of `grant`.
+fn read_input(grant: &Grant, cap: u64) -> Result<Vec<u8>, PluginError> {
     if grant.mode == FileMode::Write {
         return Err(mode_error(grant, "read"));
     }
@@ -108,14 +152,12 @@ pub fn read_input(grant: &FileGrant, cap: u64) -> Result<Vec<u8>, PluginError> {
 pub struct OutputFile {
     file: File,
     name: String,
-    path: PathBuf,
     declared: u64,
     written: u64,
 }
 
-/// Creates the output `grant` for exactly `declared` bytes (a grant with a size must declare
-/// that size).
-pub fn create_output(grant: &FileGrant, declared: u64) -> Result<OutputFile, PluginError> {
+/// [`Host::output`] of `grant`.
+fn create_output(grant: &Grant, declared: u64) -> Result<OutputFile, PluginError> {
     if grant.mode == FileMode::Read {
         return Err(mode_error(grant, "write"));
     }
@@ -131,7 +173,6 @@ pub fn create_output(grant: &FileGrant, declared: u64) -> Result<OutputFile, Plu
     Ok(OutputFile {
         file,
         name: grant.name.clone(),
-        path: grant.path.clone(),
         declared,
         written: 0,
     })
@@ -162,7 +203,7 @@ impl OutputFile {
 
     /// Syncs and closes the file; fewer bytes than declared is
     /// `PLUGIN_OUTPUT_INVALID {truncated}`.
-    pub fn finish(self) -> Result<PathBuf, PluginError> {
+    pub fn finish(self) -> Result<(), PluginError> {
         if self.written != self.declared {
             return Err(size_error(
                 &self.name,
@@ -170,8 +211,7 @@ impl OutputFile {
                 "fewer bytes than declared",
             ));
         }
-        self.file.sync_all().map_err(|e| io_error(&self.name, e))?;
-        Ok(self.path)
+        self.file.sync_all().map_err(|e| io_error(&self.name, e))
     }
 }
 

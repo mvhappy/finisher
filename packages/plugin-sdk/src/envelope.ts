@@ -1,5 +1,8 @@
-// The plugin side of 5C's `fin-jobs` envelope (plan 8B Decision 2): NDJSON, one message per
-// line, each `{v: 1, t, seq}` with `seq` from 1 per direction, at most 1 MiB per line.
+// The plugin side of 5C's `fin-jobs` envelope (plan 8B Decision 2) as plugin protocol 1.0 has
+// it (arch D46, #312): NDJSON, one message per line, each `{v: 1, t, seq}` with `seq` from 1
+// per direction, at most 1 MiB per line. `start` is the plugin-facing `PluginStart` (the job,
+// its limits and its files by handle; no directories), and `attach` (a helper's) is not a type
+// a plugin knows.
 // `hello` carries its own `v`; every other line gets `v` here. Incoming lines must be JSON
 // objects with `v` 1, the next `seq` and, for a type this SDK knows, the fields it reads (a
 // host bug otherwise: the process exits 65, as fin-jobs' own runtime does); a line passing the
@@ -8,7 +11,7 @@
 // (Decision 21). The end of stdin, or a stdout that fails (EPIPE), means the host is gone:
 // exit 70.
 import type { Readable, Writable } from "node:stream";
-import type { HostMsg, WorkerMsg } from "@finisher/core-types";
+import type { HostMsg, PluginStart, WorkerMsg } from "@finisher/core-types";
 
 /** The envelope's major version (`hello.v`, 5C-1). */
 export const ENVELOPE_VERSION = 1;
@@ -24,8 +27,11 @@ export const EXIT_PROTOCOL = 65;
 /** The exit code once the host is gone: stdin ended or stdout broke (`fin_jobs` `EXIT_HOST_GONE`). */
 export const EXIT_HOST_GONE = 70;
 
+/** A host message a plugin knows: the plugin-facing `start`, `cancel`, `shutdown` and `reply`. */
+export type PluginHostMsg = (PluginStart & { readonly t: "start" }) | Extract<HostMsg, { t: "cancel" | "shutdown" | "reply" }>;
+
 /** A host message, or a message of a type this SDK does not know (a newer host's). */
-export type Incoming = HostMsg | { readonly t: "unknown"; readonly type: string; readonly id?: number };
+export type Incoming = PluginHostMsg | { readonly t: "unknown"; readonly type: string; readonly id?: number };
 
 /** What the envelope reads from and writes to: the process's stdio, or a test's streams. */
 export interface EnvelopeIo {
@@ -70,8 +76,10 @@ function shapeProblem(t: string, o: Obj): string | undefined {
       if (!isObj(job)) return "no job";
       if (!isStr(job["id"]) || !isStr(job["kind"]) || !isNum(job["kindVersion"])) return "a job without a string id and kind and a numeric kindVersion";
       if (!isObj(o["limits"]) || !isNum(o["limits"]["aliveMs"])) return "no limits.aliveMs";
-      if (!isObj(o["dirs"])) return "no dirs";
-      if (o["files"] !== undefined && !Array.isArray(o["files"])) return "files that are not a list";
+      const files = o["files"];
+      if (files !== undefined && !Array.isArray(files)) return "files that are not a list";
+      const badFile = (f: unknown): boolean => !isObj(f) || !isStr(f["name"]) || !isStr(f["handle"]) || !isStr(f["path"]) || !isStr(f["mode"]);
+      if (Array.isArray(files) && files.some(badFile)) return "a file without a string name, handle, path and mode";
       return undefined;
     }
     case "cancel":
@@ -82,14 +90,12 @@ function shapeProblem(t: string, o: Obj): string | undefined {
       if (e !== undefined && (!isObj(e) || !isStr(e["code"]) || !isStr(e["message"]))) return "an error without a string code and message";
       return undefined;
     }
-    case "attach":
-      return isStr(o["job"]) && isObj(o["dirs"]) ? undefined : "no job id and dirs";
     default:
       return undefined;
   }
 }
 
-const KNOWN_HOST_TYPES: ReadonlySet<string> = new Set(["start", "cancel", "shutdown", "attach", "reply"]);
+const KNOWN_HOST_TYPES: ReadonlySet<string> = new Set(["start", "cancel", "shutdown", "reply"]);
 
 /** Parses one host line, checking `v`, `seq` and a known type's shape; a string is the protocol error. */
 export function decodeLine(line: string, expectSeq: number): Incoming | string {
@@ -110,7 +116,7 @@ export function decodeLine(line: string, expectSeq: number): Incoming | string {
   }
   const problem = shapeProblem(t, m);
   if (problem !== undefined) return `a host ${t} message has ${problem}`;
-  return m as unknown as HostMsg;
+  return m as unknown as PluginHostMsg;
 }
 
 /** One envelope over `io`: `send` writes, `onMessage` receives, `onEnd` is stdin's EOF. */

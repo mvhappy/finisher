@@ -24,7 +24,12 @@ impl Backend for Recording {
     fn snapshot(&self, _branch: &str) -> Result<Snapshot, CoreError> {
         Ok(self.snapshot.clone())
     }
-    fn commit(&self, tx: &Tx, _generation: Option<&Value>) -> Result<CommittedTx, CoreError> {
+    fn commit(
+        &self,
+        tx: &Tx,
+        _generation: Option<&Value>,
+        _opts: &crate::backend::CommitOpts,
+    ) -> Result<CommittedTx, CoreError> {
         self.sent.borrow_mut().push(tx.clone());
         Err(CoreError::new("RECORDED", "recorded, not committed"))
     }

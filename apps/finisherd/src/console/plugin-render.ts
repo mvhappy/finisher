@@ -113,8 +113,22 @@ export function installedLine(p: InstalledRow): string {
   return `${safe(p.id)} ${safe(p.version)}  ${safe(p.kind)}  ${safe(state)}${p.autoUpdate ? "  auto-update" : ""}${from}${p.registryStaleDays === undefined ? "" : `  registry ${safe(p.registryStaleDays)} days stale`}`;
 }
 
-/** A search hit as a line. */
-export const listingLine = (l: Listing): string => `${safe(l.id)} ${safe(l.latest)}  ${safe(l.kind)}  ${safe(l.license)}  registry ${safe(l.registryId)}`;
+/**
+ * A search hit as lines: the hit, then, when this host would refuse it (`incompatible`, the
+ * `PLUGIN_HOST_API` details, #428), why, indented. The range is named as a need only when
+ * nothing is missing: with `missing` it may admit this host.
+ */
+export function listingLines(l: Listing): string[] {
+  const line = `${safe(l.id)} ${safe(l.latest)}  ${safe(l.kind)}  ${safe(l.license)}  registry ${safe(l.registryId)}`;
+  const i = l.incompatible;
+  if (i == null) return [line];
+  const missing = i.missing ?? [];
+  const why =
+    missing.length === 0
+      ? `needs host API ${safe(i.range)} (this host ${safe(i.host)})`
+      : `requires ${missing.map(safe).join(", ")}, which this host lacks (host API ${safe(i.range)}, this host ${safe(i.host)})`;
+  return [line, `  not installable here: ${why}`];
+}
 
 /** A registry as lines for `registry ls` and `registry status`. */
 export function registryLines(e: RegistryEntry): string[] {

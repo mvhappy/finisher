@@ -143,7 +143,13 @@ export const emptyProcess = (stopReason?: string): Score["process"] => ({
   ...(stopReason === undefined ? {} : { stopReason }),
 });
 
-/** A record for an infra result without a session's record (setup failed, the server crashed): its code, nothing else. */
+/**
+ * The session id of a refused start's record: no session ran, but the guard counted one before
+ * the start, so its stop rules count this result (`guard.ts` `ranSession`); `"none"` otherwise.
+ */
+export const REFUSED_SESSION = "refused";
+
+/** A record for an infra result without a session's record (setup failed, the server crashed, the start was refused): its code, nothing else. */
 export const infraRecord = (harness: string, code: string, sessionId?: string): RunRecord => {
   const now = Date.now();
   return {

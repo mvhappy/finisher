@@ -204,33 +204,14 @@ fn models(m: &Manifest, out: &mut Vec<Invalid>) {
 }
 
 fn compatibility(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
-    // The full semver match stays (arch D39 as decided): `^1.7` leaves a 1.6 host out. With
-    // `requires`, the ids the host lacks join the same error (`missing`, sorted).
-    let missing = super::host_api::missing(m, ctx);
-    let in_range = m.host_api.matches(&ctx.host_api);
-    if !in_range || !missing.is_empty() {
-        let mut why = Vec::new();
-        if !in_range {
-            why.push(format!(
-                "the plugin needs host API {}; this host is {}",
-                m.host_api, ctx.host_api
-            ));
-        }
-        if !missing.is_empty() {
-            why.push(format!(
-                "the plugin requires {}, which this host lacks",
-                missing.join(", ")
-            ));
-        }
-        let mut e = Invalid::new(
-            "PLUGIN_HOST_API",
-            why.join("; "),
-            json!({ "range": m.host_api.to_string(), "host": ctx.host_api.to_string() }),
-        );
-        if !missing.is_empty() {
-            e = e.with("missing", missing);
-        }
-        out.push(e);
+    // One check for the validator and registry search (#428): the full semver match, and with
+    // `requires` the ids the host lacks in the same error (`missing`, sorted).
+    let requires = m.requires.as_deref();
+    if let Some(i) =
+        super::compat::incompatible(&m.host_api, requires, &ctx.host_api, &ctx.features)
+    {
+        let details = serde_json::to_value(&i).expect("details serialise");
+        out.push(Invalid::new("PLUGIN_HOST_API", i.message(), details));
     }
     if m.kind == PluginKind::Code
         && let Some(p) = ctx.platform

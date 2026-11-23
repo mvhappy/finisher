@@ -317,3 +317,142 @@ fn fake_command_exec_plays_the_proof() {
         json!({"started": true, "a": "ok", "b": "EACCES", "c": "EPERM"})
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn fake_interrupt_kills_a_running_commands_group() {
+    // §3.5 item 7: the fake reads its stdin while a command runs; `turn/interrupt` kills the
+    // command's own process group (its `sleep` grandchild too) and the turn ends interrupted.
+    let dir = Dir::new("cmdinterrupt");
+    let pid_file = dir.0.join("cmd.pid");
+    let script = format!("echo $$ > '{}'; sleep 30 & wait", pid_file.display());
+    let steps = json!([{"command": {"command": script, "run": true, "itemId": "c_long"}}, {"say": "never"}]);
+    let mut c = Client::start_with(
+        &dir,
+        Some(json!({"turns": [{"steps": steps}]})),
+        &D4_ARGS,
+        &[],
+    );
+    c.initialize();
+    let t = tid(&c.start_thread(&dir, params(AUTO)));
+    let turn = c.start_turn(&t, "go");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::fs::read_to_string(&pid_file).map_or(true, |s| s.trim().is_empty()) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the command never started"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let pid: i32 = std::fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert_eq!(
+        c.call("turn/interrupt", json!({"threadId": t, "turnId": turn})),
+        json!({})
+    );
+    let lines = c.turn_lines();
+    let end = lines.last().unwrap();
+    assert_eq!(end["params"]["turn"]["status"], "interrupted");
+    assert!(
+        lines
+            .iter()
+            .all(|l| l["params"]["item"]["id"] != "c_long" || l["method"] != "item/completed")
+    );
+    assert!(!lines.iter().any(|l| l.to_string().contains("never")));
+    // The command's group is gone: its shell, and the `sleep` in it.
+    let gone = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    // SAFETY: signal 0 only probes for the group.
+    while unsafe { libc::kill(-pid, 0) } == 0 {
+        assert!(
+            std::time::Instant::now() < gone,
+            "the command's group outlived the interrupt"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn fake_thread_echoes_the_tmp_exclusions() {
+    // Task 10 (#294): the launch's `-c sandbox_workspace_write.exclude_*` keys show in the
+    // thread's sandbox policy, as 0.167.0's `SandboxPolicy::WorkspaceWrite` carries them.
+    let dir = Dir::new("tmpexcl");
+    let mut args: Vec<&str> = D4_ARGS.to_vec();
+    args.extend(["-c", "sandbox_workspace_write.exclude_slash_tmp=true"]);
+    let mut c = Client::start_with(&dir, None, &args, &[]);
+    c.initialize();
+    let t = c.start_thread(&dir, params(AUTO));
+    assert_eq!(t["sandbox"]["excludeSlashTmp"], true);
+    assert_eq!(t["sandbox"]["excludeTmpdirEnvVar"], false);
+    let other = Dir::new("tmpexcl2");
+    let mut plain = Client::start_with(&other, None, &D4_ARGS, &[]);
+    plain.initialize();
+    let p = plain.start_thread(&other, params(AUTO));
+    assert_eq!(p["sandbox"]["excludeSlashTmp"], false);
+}
+
+#[test]
+fn fake_stdin_writes_ask_first_and_a_misbehaving_one_writes_anyway() {
+    let dir = Dir::new("stdin");
+    let writes = json!([{"stdin": "y\n", "approvalId": "a1"}, {"stdin": "n\n", "approvalId": "a2", "writeAnyway": true}, {"stdin": "q\n", "approvalId": "a3"}]);
+    let steps = json!([{"command": {"command": "cat", "itemId": "c1", "reason": "needs a write", "writes": writes}}]);
+    let mut c = Client::start(&dir, Some(json!({"turns": [{"steps": steps}]})));
+    c.initialize();
+    let t = tid(&c.start_thread(&dir, params(MANUAL)));
+    c.start_turn(&t, "go");
+    let (_, req) = until_request(&mut c, "item/commandExecution/requestApproval");
+    assert_eq!(req["params"]["reason"], "needs a write");
+    c.answer(&req["id"], json!({"decision": "accept"}));
+    let mut wrote = vec![];
+    for (want, decision) in [("a1", "accept"), ("a2", "decline"), ("a3", "decline")] {
+        let (before, req) = until_request(&mut c, "item/commandExecution/requestApproval");
+        wrote.extend(
+            of(&before, "item/commandExecution/terminalInteraction")
+                .into_iter()
+                .map(|l| l["params"]["stdin"].clone()),
+        );
+        assert_eq!(req["params"]["kind"], "writeStdin");
+        assert_eq!(req["params"]["approvalId"], want);
+        assert_eq!(req["params"]["itemId"], "c1");
+        c.answer(&req["id"], json!({"decision": decision}));
+    }
+    let rest = c.turn_lines();
+    wrote.extend(
+        of(&rest, "item/commandExecution/terminalInteraction")
+            .into_iter()
+            .map(|l| l["params"]["stdin"].clone()),
+    );
+    assert_eq!(wrote, [json!("y\n"), json!("n\n")]);
+    assert_eq!(
+        completed_item(&rest, "commandExecution")["status"],
+        "completed"
+    );
+}
+
+#[test]
+fn fake_patch_updates_before_and_after_the_answer() {
+    let dir = Dir::new("patchupd");
+    let first = json!([{"path": "a.txt", "kind": {"type": "add"}, "diff": "a\n"}]);
+    let more = json!([{"path": "a.txt", "kind": {"type": "add"}, "diff": "a\n"}, {"path": "b.txt", "kind": {"type": "add"}, "diff": "b\n"}]);
+    let late = json!([{"path": "c.txt", "kind": {"type": "add"}, "diff": "c\n"}]);
+    let steps = json!([{"patch": {"changes": first, "itemId": "p1", "reason": "grow", "updates": [more], "updatesAfterAnswer": [late]}}]);
+    let mut c = Client::start(&dir, Some(json!({"turns": [{"steps": steps}]})));
+    c.initialize();
+    let t = tid(&c.start_thread(&dir, params(MANUAL)));
+    c.start_turn(&t, "go");
+    let (before, req) = until_request(&mut c, "item/fileChange/requestApproval");
+    let upd = of(&before, "item/fileChange/patchUpdated");
+    assert_eq!(upd.len(), 1);
+    assert_eq!(upd[0]["params"]["itemId"], "p1");
+    assert_eq!(upd[0]["params"]["changes"], more);
+    assert_eq!(req["params"]["reason"], "grow");
+    c.answer(&req["id"], json!({"decision": "accept"}));
+    let rest = c.turn_lines();
+    let upd = of(&rest, "item/fileChange/patchUpdated");
+    assert_eq!(upd.len(), 1);
+    assert_eq!(upd[0]["params"]["changes"], late);
+    let at = |m: &str| rest.iter().position(|l| l["method"] == m).unwrap();
+    assert!(at("item/fileChange/patchUpdated") < at("item/completed"));
+}

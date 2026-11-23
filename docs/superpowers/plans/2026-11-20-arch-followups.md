@@ -78,3 +78,52 @@ Not in this stream: #331 (changes the `fin` contract; owner question), #337 (Win
 ## Task 4: `agent.providers` reports a `managed` basis (#333) — blocked
 
 - Decided (design review, 2026-11-20): defer, no code now. Spec §10 (Design 2026-11-19, #324) already records "a `managed` field in `agent.providers` would be a contracts change, left to the cloud work"; doing it now widens a public contract beyond the spec. Shape stays open until the hosted gateway exists (status is per project, agent.providers server-wide). LocalModelGateway yields only userKey|none, which keySet/projects express. Candidate: `openrouter.basis?: "userKey"|"managed"|"none"` (optional, additive); touch points contracts agent.ts L468-475, agent/admin.ts providers(), agent/console.ts L464-475. Blocked on the cloud work.
+
+---
+
+## Task 5: audit the local preset's first use per session (#332)
+
+**Problem.** Agent spec §10 says the local endpoint's first use per session is audited like a grant; `LocalModelGateway` (#324) passes the `local` preset through with no audit.
+
+**Files.** `apps/finisherd/src/secrets/gateway.ts`, `apps/finisherd/src/agent/wiring.ts` (the audit sink), test `apps/finisherd/test/secrets.test.ts`; agent spec §10.
+
+**Open design points** (recommendation first): where first use is tracked (the gateway, which owns `granted` and `forget`; or the loop); what counts as a use (a request about to be sent; or a successful one); the row's shape without a contract change.
+
+- Decided (design review, 2026-11-20): tracked in LocalModelGateway (owns per-session `granted` and `forget(sessionId)`): a second set `localUsed`, cleared by forget. A use = a request about to be sent (inside the local key source, `(f) => { auditOnce(); return f(""); }`, as withKey audits before f(key)); client() alone is not a use; a missing endpoint (thrown in wiring.ts before the gateway) is not audited. No running check, no denied rows. No contract edit: grant kind exists; row `value: "local"`, projectId, credentialId: sessionId (no host/port/URL). Steps: gateway.ts GrantAudit.provider "openrouter"|"local", set + record, header comment; wiring.ts ~L326 sink value: g.scope ?? (g.provider === "local" ? "local" : undefined); spec §10 L880/L884 drop "still not built", state row shape. Tests (test/secrets.test.ts): two local streams one session -> one granted row; forget then stream -> second row; client() w/o stream -> none; openrouter rows unchanged; wiring row decodes against audit schema, holds no address. Check renderers that print `value` as a key scope.
+
+- [x] **Step 1 (failing test).** Two local streams in one session give one `granted` row naming `local`; `forget` then a stream gives a second; a client alone gives none; the row (`grantAuditRow`) holds `value: "local"`, no address, and its details are valid for `grant`; OpenRouter rows unchanged.
+- [x] **Step 2.** Implement; secrets tests pass.
+   - Review (Codex, 2026-11-20): a request whose signal is already aborted no longer counts as the first use (the transport still asks for its key); `forget` has no production caller, for `granted` since 7A too: follow-up #399.
+- [ ] **Step 3.** Full set, land.
+
+## Task 6: image input for local and owner-listed models (#330) — tier: sonnet
+
+**Why.** The catalogue marked a model as taking images only from OpenRouter's `input_modalities`:
+local-preset models (Ollama, LM Studio) and `agents.models` entries always had `images: false`,
+so since #324 the built-in loop never showed them frames, even vision models.
+
+**Files.** `apps/finisherd/src/agent/catalogue/{catalogue.ts,models.json}`,
+`apps/finisherd/test/agent-catalogue.test.ts` (+ its fixture); agent spec §4.7.
+
+**Decided (stream F design review, 2026-11-20; issue #330):**
+1. `images?: boolean` on `ExtraModel` (`agents.models`) and on a family, as `tools?`; the settings
+   types stay hand-written in `catalogue.ts`.
+2. Precedence: the owner's entry, then OpenRouter's listing, then the family, else `false`. An
+   `agents.models` entry without the field keeps the listing's or family's value (before, it
+   forced `false`). A local model with no owner entry and no bundled vision name is `false`.
+3. The bundle marks only local families that are vision models throughout, ahead of the broader
+   prefixes (the first match wins): `llama3.2-vision`, `llava`, `bakllava`, `moondream`,
+   `minicpm-v`, `qwen2.5vl`, `qwen3-vl`; not `gemma`, `mistral`, `llama`, `qwen`. No Ollama
+   `/api/show` probe.
+4. A non-boolean `images` is `CATALOGUE_INVALID`.
+5. Review (2026-11-22, Codex): a family's `images` applies to the model of exactly its name
+   (with at most one `:tag`, no `/` or `:` in it), not to a model whose name only starts with it; `llava-phi3` and
+   `llava-llama3` are listed; `moondream` and `llava-phi3` keep their smaller windows, and a
+   family's output limit stays within its window. Without an
+   owner entry, a listing or a known vision name, `images` is `false` (other spellings need an
+   owner entry).
+
+**Steps.**
+- [x] Tests first (agent-catalogue.test.ts: 2 fail before the implementation, 13/13 after).
+- [x] Fields, checks, precedence in `describe`, bundled families, spec §4.7 note. The loop's frame
+  gate reads `capabilities.images` only, which agent-builtin-images.test.ts covers.

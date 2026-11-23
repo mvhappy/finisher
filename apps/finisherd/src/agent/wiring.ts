@@ -21,7 +21,7 @@ import type { Audit } from "../control/audit.ts";
 import type { ControlStore } from "../control/db.ts";
 import type { RenderHooks } from "../media/render-hooks.ts";
 import type { SecretBox } from "../secrets/box.ts";
-import { LocalModelGateway, type RunningSessions } from "../secrets/gateway.ts";
+import { grantAuditRow, LocalModelGateway, type RunningSessions } from "../secrets/gateway.ts";
 import { localFrameReader } from "./builtin/tool-images.ts";
 import { FileSecretStore, type SecretStore } from "../secrets/store.ts";
 import type { ProviderAdapter } from "./adapter.ts";
@@ -62,6 +62,7 @@ import type { AclBroker } from "../sandbox/broker.ts";
 import { ClaudeCodeAdapter } from "./claude/adapter.ts";
 import { claudeProviderInfo } from "./claude/detect.ts";
 import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, residualStartWarnings } from "./claude/residuals.ts";
+import { CodexAdapter } from "./codex/adapter.ts";
 import { codexProviderInfo } from "./codex/detect.ts";
 import { type CodexAccess, CodexModelCache, codexAccess, withCodexPricing } from "./codex/models.ts";
 import { remainingIn } from "./claude/usage.ts";
@@ -323,16 +324,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const gateway = new LocalModelGateway(
       secrets,
       gatewaySessions(core.store),
-      {
-        record: (g) =>
-          d.audit.append({
-            kind: "grant",
-            principal: { kind: "agent", id: g.sessionId },
-            outcome: g.outcome === "granted" ? "ok" : "denied",
-            // The key's scope (`project` or `server`), never the key.
-            details: { projectId: g.projectId, credentialId: g.sessionId, ...(g.reason === undefined ? {} : { reason: g.reason }), ...(g.scope === undefined ? {} : { value: g.scope }) },
-          }),
-      },
+      // The key's scope (`project` or `server`) or `local`, never the key or an address.
+      { record: (g) => d.audit.append(grantAuditRow(g)) },
       core.clock,
       client,
     );
@@ -358,6 +351,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     // One instance for every CLI harness: Claude Code's `Bash` and Codex's `shell`.
     const attribution = new ShellAttribution({ index: indexOf(() => finIndex(finPath)), finPath, shellTools: new Set([...shellToolsOf("claudeCode"), ...shellToolsOf("codex")]) });
     adapters.set("claudeCode", ClaudeCodeAdapter({ attribution, sandbox: sandboxDeps, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: claude.cache, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), chargePlanMoney: () => claudeCodeSettings(serverData).chargePlanMoney === true, log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
+    // Codex (plan 7E Task 10): the same, on `agents.codex.enabled`; its instances feed `codex.cache`.
+    adapters.set("codex", CodexAdapter({ attribution, sandbox: sandboxDeps, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: codex.cache, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
     // The role prompt with its topic list, the same for every harness (7G Task 8, OD7).
     checkRoleTopics(roles, BUNDLED_TOPICS);
     const environment: SessionEnvironment = sessionEnvironment({ roles, topics: BUNDLED_TOPICS, finPath, server: d.endpoint, projectDirOf: d.registry.dirOf });
@@ -370,7 +365,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       localModels: (e) => listLocalModels(e.baseUrl, d.options?.fetch),
       // Claude Code plans only when detected and enabled, read at each plan.
       claude: claude.planning,
-      // Codex likewise (its adapter registers with Task 10: until then `HARNESS_UNKNOWN`).
+      // Codex likewise.
       codex: codex.planning,
       // Best effort: the cached listing stands when OpenRouter cannot be reached.
       // One fetch at a time, and none for 15 minutes after a failure (`OpenRouterPrices`).

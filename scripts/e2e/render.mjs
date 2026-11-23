@@ -364,6 +364,10 @@ export async function run() {
       const psnr = psnrRgb(readPng(look.frames[0].file), readPng(online.frames[0].file));
       need(psnr >= 30, `the offline look is not the clip: ${psnr.toFixed(2)} dB against the original's look (≥ 30)`);
       log(`the offline look against the original's: ${psnr.toFixed(2)} dB`);
+      // A default look is fitted to 2000 px and about 1.3 MP (#362): this 640x360 timeline is in
+      // both, so either source draws it at its own size.
+      const sizes = [online, look].map((l) => readPng(l.frames[0].file)).map((p) => [p.width, p.height]);
+      assertEqual(sizes, [[640, 360], [640, 360]], "the default look's size from the original and from the proxy");
     });
 
     await timed(10, "the original restored with a new mtime: ASSET_CHANGED", () => {

@@ -107,3 +107,38 @@ test("a_reader_plans_a_commit: tagged bindings, nothing kept or published, the r
   expect(seen[0]).toMatchObject({ rev: 1, tx: { txId: t.txId }, bindings: planned.bindings });
   expect(ok<{ rev: number }>(await local.call("snapshot.get", { projectId, branch })).rev).toBe(1);
 });
+
+test("a_plan_with_expect_rev_refuses_a_moved_head (7G Decision 6), as the commit would", async () => {
+  const local = await connect("local");
+  const dir = join(tmp, "P");
+  const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir, name: "P", rate: "30" })).projectId;
+  writeFileSync(join(dir, "a.mov"), "x");
+  writeFileSync(join(dir, "b.mov"), "x");
+  const generation = await generationOf(local, projectId);
+  ok(await local.call("tx.commit", { projectId, tx: tx("01cccccccccccccccccccccccc", 0, [addAsset("$a", join(dir, "a.mov"))]), generation }));
+  const stale = tx("01dddddddddddddddddddddddd", 0, [addAsset("$b", join(dir, "b.mov"))]);
+  const refused = await local.call("tx.commit", { projectId, tx: stale, generation, expectRev: 0, dryRun: true });
+  expect(code(refused)).toBe("CONFLICT");
+  expect(refused.ok ? undefined : refused.error.details).toMatchObject({ reason: "headMoved", expected: 0, head: 1 });
+  const planned = ok<{ rev: number }>(await local.call("tx.commit", { projectId, tx: { ...stale, baseRev: 1 }, generation, expectRev: 1, dryRun: true }));
+  expect(planned.rev).toBe(2);
+  expect(ok<{ rev: number }>(await local.call("snapshot.get", { projectId, branch: "main" })).rev).toBe(1);
+});
+
+test("a_commit_with_expect_rev_refuses_a_moved_head end to end (7G Decision 6): the wire carries it to the store", async () => {
+  const local = await connect("local");
+  const dir = join(tmp, "Q");
+  const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir, name: "Q", rate: "30" })).projectId;
+  writeFileSync(join(dir, "a.mov"), "x");
+  writeFileSync(join(dir, "b.mov"), "x");
+  const generation = await generationOf(local, projectId);
+  ok(await local.call("tx.commit", { projectId, tx: tx("01eeeeeeeeeeeeeeeeeeeeeeee", 0, [addAsset("$a", join(dir, "a.mov"))]), generation }));
+  // Without `expectRev` the stale tx would rebase and land; with it the store refuses the moved head.
+  const stale = tx("01ffffffffffffffffffffffff", 0, [addAsset("$b", join(dir, "b.mov"))]);
+  const refused = await local.call("tx.commit", { projectId, tx: stale, generation, expectRev: 0 });
+  expect(code(refused)).toBe("CONFLICT");
+  expect(refused.ok ? undefined : refused.error.details).toMatchObject({ reason: "headMoved", expected: 0, head: 1 });
+  expect(ok<{ rev: number }>(await local.call("snapshot.get", { projectId, branch: "main" })).rev).toBe(1);
+  const landed = ok<{ rev: number }>(await local.call("tx.commit", { projectId, tx: stale, generation, expectRev: 1 }));
+  expect(landed.rev).toBe(2);
+});

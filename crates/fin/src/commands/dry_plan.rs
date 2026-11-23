@@ -7,21 +7,26 @@ use fin_core::{CoreError, MemIds, Tx, apply_tx};
 use serde_json::{Value, json};
 
 use super::{Builder, batch_fonts};
+use crate::backend::CommitOpts;
 
 impl Builder<'_> {
     /// The dry run's document for `tx` (`pins`: the font pins before the steps' ops): its
     /// bindings and diff, and the minted keyframe keys echoed into `resolved` as a commit's are.
+    /// `opts` go to the server's plan (its `expectRev` refuses a head moved since the snapshot).
     pub(super) fn dry_answer(
         &self,
         tx: &Tx,
         pins: usize,
         mut resolved: Value,
         fonts: Option<Value>,
+        opts: &CommitOpts,
     ) -> Result<Value, CoreError> {
         let planned = match self.backend.dry_run_only() {
             true => None,
-            false => (self.backend.plan_commit(tx, self.base.generation.as_ref()))
-                .map_err(|e| self.at_line(e, pins))?,
+            false => (self
+                .backend
+                .plan_commit(tx, self.base.generation.as_ref(), opts))
+            .map_err(|e| self.at_line(e, pins))?,
         };
         let (bindings, diff) = match planned {
             Some(c) => {

@@ -20,8 +20,8 @@ use std::sync::mpsc;
 use serde_json::Value;
 
 use crate::error::JobError;
-use crate::msg_host::Start;
 use crate::msg_worker::{Hello, KindVersion, Role, WorkerMsg};
+use crate::plugin_wire::{HelloPlugin, PLUGIN_PROTOCOL_MAJOR, PLUGIN_WIRE_MINOR, PLUGIN_WIRE_V};
 use crate::{
     EXIT_FAMILY_INIT, EXIT_HOST_GONE, EXIT_HOST_PROTOCOL, EXIT_SELF_SANDBOX, MINOR, PROTOCOL,
     StartJob,
@@ -33,7 +33,7 @@ mod io;
 
 pub use ctx::{CancelToken, JobCtx, Reporter};
 pub use io::Channel;
-pub(crate) use io::{Inbound, Shared, spawn_alive, spawn_reader};
+pub(crate) use io::{Inbound, Shared, Started, spawn_alive, spawn_reader};
 
 /// The exit code after a caught panic.
 pub const EXIT_PANIC: i32 = 101;
@@ -89,10 +89,13 @@ pub fn run_on(family: impl Family, chan: Channel) -> i32 {
     run_with(family, chan, None)
 }
 
-/// [`run`] for a plugin process (plan 8B Decision 21; the SDKs): `hello` carries `minor`
-/// (the plugin's own) and no `envelope`, and a host message of an unknown type (from a newer
-/// host) is dropped instead of ending the process with [`EXIT_HOST_PROTOCOL`]. `warm` is the
-/// family's ([`Family::warm`]), which a plugin takes from a trailing `--warm` argument.
+/// [`run`] for a plugin process (plan 8B Decision 21; the SDKs): `hello` carries the frozen
+/// [`PLUGIN_WIRE_V`]/[`PLUGIN_WIRE_MINOR`], no `envelope`, and `plugin: {protocol}` with the
+/// plugin protocol's major and `minor` (the plugin's own, arch D46); `start` is the
+/// plugin-facing [`crate::PluginStart`] ([`JobCtx::plugin_files`], no directories); a host
+/// message of an unknown type (from a newer host) is dropped instead of ending the process
+/// with [`EXIT_HOST_PROTOCOL`]. `warm` is the family's ([`Family::warm`]), which a plugin takes
+/// from a trailing `--warm` argument.
 pub fn run_plugin(family: impl Family, minor: u32) -> ! {
     std::process::exit(run_plugin_on(family, Channel::stdio(), minor))
 }
@@ -114,12 +117,20 @@ fn run_with(mut family: impl Family, chan: Channel, plugin_minor: Option<u32>) -
     }
     let shared = Shared::new(chan.output, chan.hard_exit, false);
     if plugin_minor.is_some() {
-        shared.set_lenient_host();
+        shared.set_plugin();
     }
     #[allow(unused_mut)]
     let mut hello = Hello {
-        v: PROTOCOL,
-        minor: plugin_minor.unwrap_or(MINOR),
+        v: if plugin_minor.is_some() {
+            PLUGIN_WIRE_V
+        } else {
+            PROTOCOL
+        },
+        minor: if plugin_minor.is_some() {
+            PLUGIN_WIRE_MINOR
+        } else {
+            MINOR
+        },
         role: Role::Worker,
         family: family.name().to_owned(),
         kinds: family.kinds().to_vec(),
@@ -131,6 +142,9 @@ fn run_with(mut family: impl Family, chan: Channel, plugin_minor: Option<u32>) -
         pid: chan.pid,
         kind: None,
         id: None,
+        plugin: plugin_minor.map(|minor| HelloPlugin {
+            protocol: format!("{PLUGIN_PROTOCOL_MAJOR}.{minor}"),
+        }),
     };
     #[cfg(feature = "test-hooks")]
     family.hello_for_test(&mut hello);
@@ -141,8 +155,8 @@ fn run_with(mut family: impl Family, chan: Channel, plugin_minor: Option<u32>) -
     spawn_alive(&shared);
     let code = loop {
         match rx.recv() {
-            Ok(Inbound::Start(start, token)) => {
-                if let Some(code) = run_job(&mut family, &start, token, &shared) {
+            Ok(Inbound::Start(started, token)) => {
+                if let Some(code) = run_job(&mut family, &started, token, &shared) {
                     break code;
                 }
             }
@@ -162,14 +176,15 @@ fn run_with(mut family: impl Family, chan: Channel, plugin_minor: Option<u32>) -
 /// Runs one job; `Some(code)` when the process ends after it.
 fn run_job(
     family: &mut impl Family,
-    start: &Start,
+    started: &Started,
     token: CancelToken,
     shared: &Arc<Shared>,
 ) -> Option<i32> {
+    let start = &started.start;
     let job = start.job.id.clone();
     shared.set_alive_interval(start.limits.alive_ms);
     let outcome = {
-        let mut ctx = JobCtx::new(start, shared, token);
+        let mut ctx = JobCtx::new(start, &started.plugin_files, shared, token);
         catch_unwind(AssertUnwindSafe(|| family.run(&start.job, &mut ctx)))
     };
     shared.finish(&job);

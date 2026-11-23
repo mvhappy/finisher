@@ -1,5 +1,5 @@
 {
-  "asOf": "2026-11-07",
+  "asOf": "2026-11-20",
   "presets": {
     "openrouter": { "baseUrl": "https://openrouter.ai/api/v1" },
     "local": { "ollama": "http://127.0.0.1:11434/v1", "lmstudio": "http://127.0.0.1:1234/v1" }
@@ -17,6 +17,15 @@
     { "provider": "openrouter", "prefix": "moonshotai/", "maker": "moonshotai", "weights": "open", "caching": "automatic" },
     { "provider": "openrouter", "prefix": "z-ai/", "maker": "z-ai", "weights": "open", "caching": "automatic" },
     { "provider": "openrouter", "prefix": "qwen/", "maker": "qwen", "weights": "open", "caching": "automatic" },
+    { "provider": "local", "prefix": "llama3.2-vision", "maker": "meta", "weights": "open", "window": 131072, "images": true },
+    { "provider": "local", "prefix": "llava-phi3", "maker": "llava", "weights": "open", "window": 4096, "images": true },
+    { "provider": "local", "prefix": "llava-llama3", "maker": "llava", "weights": "open", "images": true },
+    { "provider": "local", "prefix": "llava", "maker": "llava", "weights": "open", "images": true },
+    { "provider": "local", "prefix": "bakllava", "maker": "llava", "weights": "open", "images": true },
+    { "provider": "local", "prefix": "moondream", "maker": "moondream", "weights": "open", "window": 2048, "images": true },
+    { "provider": "local", "prefix": "minicpm-v", "maker": "openbmb", "weights": "open", "images": true },
+    { "provider": "local", "prefix": "qwen2.5vl", "maker": "qwen", "weights": "open", "window": 32768, "images": true },
+    { "provider": "local", "prefix": "qwen3-vl", "maker": "qwen", "weights": "open", "window": 32768, "images": true },
     { "provider": "local", "prefix": "llama", "maker": "meta", "weights": "open", "window": 131072 },
     { "provider": "local", "prefix": "qwen", "maker": "qwen", "weights": "open", "window": 32768 },
     { "provider": "local", "prefix": "gemma", "maker": "google", "weights": "open", "window": 131072 },

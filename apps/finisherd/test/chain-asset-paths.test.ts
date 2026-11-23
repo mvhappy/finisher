@@ -148,3 +148,38 @@ describe("an asset path outside a principal's roots (6E Task 24)", () => {
     expect(failure(await h.call("tx.commit", commit(update("clip.mp4"))))).toBeUndefined();
   });
 });
+
+// 7G Task 10: a link in the workspace that leads out of it. The chain probes the file the link
+// names, so the server would link that file while `fin` records the workspace path it sent, and
+// the commit would refuse it (`workspaceAsset`, fix `fin asset add <the same path>`): a loop.
+// A probe to place (`place: true`) of such a path is refused up front instead.
+describe("a workspace link leading out of the workspace (7G Task 10)", () => {
+  const ws = (...p: string[]) => join(dirA, "workspace", "s1", ...p);
+  beforeAll(() => {
+    mkdirSync(ws(), { recursive: true });
+    symlinkSync(outside, ws("out.png"));
+    symlinkSync(join(dirA, "clip.mp4"), ws("in-project.mp4"));
+    symlinkSync(join(tmp, "home", ".ssh"), ws("d"));
+    mkdirSync(join(dirA, "workspace", "s2"), { recursive: true });
+    writeFileSync(join(dirA, "workspace", "s2", "own.png"), "x");
+    symlinkSync(join(dirA, "workspace", "s2", "own.png"), ws("to-s2.png"));
+  });
+  const place = (path: string) => ({ ...probe(path), place: true });
+
+  test("workspace_link_out_refused_to_place", async () => {
+    for (const principal of [agent(), LOCAL]) {
+      const h = harness(principal);
+      for (const p of [ws("out.png"), ws("in-project.mp4"), ws("d", "id_rsa")]) {
+        const e = failure(await h.call("asset.probe", place(p)));
+        const d = e?.details as { path?: string; reason?: string } | undefined;
+        expect([e?.code, d?.path, d?.reason], `${principal.kind} ${p}`).toEqual(["PATH_NOT_ALLOWED", p, "workspaceLink"]);
+      }
+      expect(h.seen, principal.kind).toEqual([]);
+      // A link that stays in the workspace is placed from the file it names.
+      expect(failure(await h.call("asset.probe", place(ws("to-s2.png"))))).toBeUndefined();
+      expect((h.seen.at(-1)!.payload as { path: string }).path).toBe(join(dirA, "workspace", "s2", "own.png"));
+    }
+    // Without `place` a person's probe links any file, as before (its commit is refused later).
+    expect(failure(await harness(LOCAL).call("asset.probe", probe(ws("out.png"))))).toBeUndefined();
+  });
+});

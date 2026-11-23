@@ -54,7 +54,7 @@ async function projectJson(): Promise<unknown> {
   const e = await Engine.create(sd, dir, "Calls", "30");
   realProject = JSON.parse(await e.snapshot("main")).project;
   await e.close();
-  rmSync(sd, { recursive: true, force: true });
+  rmSync(sd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   return realProject;
 }
 
@@ -108,7 +108,7 @@ async function rig(): Promise<Rig> {
     await Effect.runPromise(host.close());
     await run(engine.close());
     await control.close();
-    rmSync(serverData, { recursive: true, force: true });
+    rmSync(serverData, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
   const dir = `store/@test/probe/1.0.0-t`;
   const full = join(serverData, "plugins", ...dir.split("/"));
@@ -329,10 +329,49 @@ describe("host calls", () => {
     const confined = pluginProgram(deps, job, `p1/${key}`);
     const plain = pluginProgram(deps, job, key);
     const ctx = r.host.contextOf(job, { timeoutS: 10 });
-    expect("path" in confined && confined.process?.env.TMPDIR).toBe(ctx.dirs.tmp);
-    expect("path" in plain && plain.process?.env.TMPDIR).toBe(ctx.dirs.tmp);
-    expect(ctx.dirs.tmp).toBe(keyTmpDir(r.serverData, key));
+    expect("path" in confined && confined.process?.env.TMPDIR).toBe(keyTmpDir(r.serverData, key));
+    expect("path" in plain && plain.process?.env.TMPDIR).toBe(keyTmpDir(r.serverData, key));
+    expect(ctx.handles["tmp"]).toEqual({ kind: "dir", access: "readWrite" });
     expect(bareKey(`p1/${key}`)).toBe(key);
+  });
+
+  test("roots_equal_grants_and_handles: the spawn's roots are its grants and the context's handles", async () => {
+    // Arch D46 (#312): every `FIN_PLUGIN_ROOT_*` is a sandbox grant in the handle's mode, and
+    // `contextOf` lists exactly those handles, `data` from the same `pluginDataFor`.
+    const r = await rig();
+    for (const grants of [[READ, DATA_RW], [READ, { perm: "fs", scope: "pluginData", access: "read" } as Permission], [READ]]) {
+      const job = r.jobOf({ grants });
+      const prog = pluginProgram({ serverData: r.serverData, installed: (id: string) => r.tables.installedFull(id), generations: r.host.generations }, job, r.host.warmKeyOf(job));
+      if (!("path" in prog)) throw new Error("a plugin program has a path");
+      const env = prog.process!.env;
+      const roots = Object.fromEntries(Object.entries(env).filter(([k]) => k.startsWith("FIN_PLUGIN_ROOT_")));
+      expect(env["FIN_PLUGIN_PROTOCOL"]).toBe("1.0");
+      const ctx = r.host.contextOf(job, { timeoutS: 10 });
+      const handleOf: Record<string, string> = { FIN_PLUGIN_ROOT_PKG: "pkg", FIN_PLUGIN_ROOT_TMP: "tmp", FIN_PLUGIN_ROOT_DATA: "data" };
+      expect(Object.keys(roots).map((k) => handleOf[k]).sort()).toEqual(Object.keys(ctx.handles).sort());
+      for (const [k, path] of Object.entries(roots)) {
+        const access = ctx.handles[handleOf[k]!]!.access;
+        expect([k, prog.process!.grants?.find((g) => g.path === path)?.mode]).toEqual([k, access]);
+      }
+      expect(roots["FIN_PLUGIN_ROOT_DATA"]).toBe(r.host.dataDirOf(job)?.path);
+      expect(roots["FIN_PLUGIN_ROOT_TMP"]).toBe(env["TMPDIR"]);
+    }
+  });
+
+  test("plugin_start_holds_no_server_path: the start line a plugin reads names no server-data path", async () => {
+    // Arch D46 (#312), the byte-level half: the probe answers the raw `start` line it read.
+    const r = await rig();
+    const done = await r.command({ op: "startLine" });
+    expect(done.state, JSON.stringify(done.error)).toBe("succeeded");
+    const line = (done.result as { kind: string; value: { line: string } }).value.line;
+    const start = JSON.parse(line) as Record<string, unknown>;
+    expect(start["t"]).toBe("start");
+    expect(start).not.toHaveProperty("dirs");
+    expect(start).not.toHaveProperty("helpers");
+    expect(line).not.toContain(r.serverData);
+    expect(line).not.toContain(tmpdir());
+    expect(Object.keys(start).sort()).toEqual(["files", "job", "limits", "seq", "t", "v"]);
+    expect(start["files"]).toEqual([]);
   });
 
   test("crash_stderr_tail_is_scrubbed: a crash's stderr tail loses paths before it is stored", async () => {
@@ -402,10 +441,11 @@ describe("host calls", () => {
     const job = r.jobOf();
     const c = r.host.contextOf(job, { timeoutS: 10 });
     expect(c).toMatchObject({ hostApi: PLUGIN_HOST_API, plugin: { id: ID, version: "1.0.0" }, grants: [READ, DATA_RW], locale: "en", limits: { timeoutS: 10, messageBytes: 1 << 20, pageBytes: PAGE_BYTES } });
-    expect(c.dirs.plugin).toBe(join(r.serverData, "plugins", "store", "@test", "probe", "1.0.0-t"));
-    expect(c.dirs.data).toBe(r.host.dataDirOf(job)?.path);
-    expect(c.dirs.tmp).toBe(keyTmpDir(r.serverData, r.host.warmKeyOf(job)));
-    expect(r.host.contextOf(r.jobOf({ grants: [READ] }), { timeoutS: 10, locale: "de" })).not.toHaveProperty("dirs.data");
+    // Handles, no paths (arch D46): their roots reach the process at spawn.
+    expect(c.handles).toEqual({ pkg: { kind: "dir", access: "read" }, tmp: { kind: "dir", access: "readWrite" }, data: { kind: "dir", access: "readWrite" } });
+    expect(c).not.toHaveProperty("dirs");
+    expect(r.host.dataDirOf(job)).toBeDefined();
+    expect(r.host.contextOf(r.jobOf({ grants: [READ] }), { timeoutS: 10, locale: "de" })).not.toHaveProperty("handles.data");
   });
 
   test("plugin_context_announces_features: exactly the Rust host table", async () => {

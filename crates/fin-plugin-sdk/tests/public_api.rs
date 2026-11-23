@@ -13,6 +13,10 @@
 //!   crate`, `type` or nested module naming it).
 //!
 //! Entries already landed are never rewritten: `scripts/check-sdk-surface.mjs` (a gate).
+//!
+//! The set is the `fin_core` surface (D45) and the crates re-exported whole; the SDK's own
+//! items (`Host`'s methods, `roots`, `files`) are not in it: the plugin protocol versions them
+//! (1.0, arch D46, #312), and its pre-release changes are first-class §3.14's changelog lines.
 
 use std::collections::BTreeSet;
 use std::path::Path;

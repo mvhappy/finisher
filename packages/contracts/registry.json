@@ -2873,6 +2873,54 @@
       "write": false
     },
     {
+      "argKinds": {
+        "spec": "path"
+      },
+      "composable": false,
+      "group": "batch",
+      "identity": [
+        "projectId",
+        "tx.branch",
+        "tx.ops"
+      ],
+      "mutates": true,
+      "name": "apply",
+      "rpcs": [
+        {
+          "match": {
+            "expectRev": {
+              "present": true
+            }
+          },
+          "method": "tx.commit"
+        }
+      ],
+      "write": true
+    },
+    {
+      "argKinds": {
+        "path": "path"
+      },
+      "composable": true,
+      "group": "asset",
+      "identity": [
+        "projectId",
+        "tx.branch",
+        "tx.ops"
+      ],
+      "mutates": true,
+      "name": "asset.update",
+      "rpcs": [
+        {
+          "match": {
+            "tx.ops.*.op": "asset.update"
+          },
+          "method": "tx.commit"
+        }
+      ],
+      "write": true
+    },
+    {
       "argKinds": {},
       "composable": false,
       "group": "session",

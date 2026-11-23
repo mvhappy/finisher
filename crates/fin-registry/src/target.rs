@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use fin_plugin_api::{Manifest, Permission, Platform};
+use fin_plugin_api::{FeatureId, Manifest, Permission, Platform};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +29,16 @@ pub struct TargetCustom {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub yanked: bool,
     pub bytes_unpacked: u64,
+    /// The manifest's `requires` (host-API feature ids, arch D39), sorted and once each;
+    /// absent for a legacy manifest, present even when empty (#428). Search says from it what
+    /// this host lacks; the plan checks it against the manifest. Present means a list: a signed
+    /// `null` does not parse.
+    #[serde(
+        default,
+        deserialize_with = "present_list",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub requires: Option<Vec<FeatureId>>,
 }
 
 impl TargetCustom {
@@ -45,10 +55,41 @@ impl TargetCustom {
         }
     }
 
-    /// The metadata in a target's `custom` map, when it is valid package metadata.
+    /// The metadata in a target's `custom` map, when it is valid package metadata: it parses
+    /// (a `requires` key holding a list), `hostApi` is a semver range, and `requires`, when present,
+    /// holds ids in the grammar, sorted and once each (#428). Search, `info` and the fetch read
+    /// it through this.
     pub fn from_map(m: &serde_json::Map<String, serde_json::Value>) -> Option<TargetCustom> {
-        serde_json::from_value(serde_json::Value::Object(m.clone())).ok()
+        let c: TargetCustom = serde_json::from_value(serde_json::Value::Object(m.clone())).ok()?;
+        let requires_ok = c
+            .requires
+            .as_deref()
+            .is_none_or(|r| r.iter().all(FeatureId::is_valid) && r.windows(2).all(|w| w[0] < w[1]));
+        (requires_ok && semver::VersionReq::parse(&c.host_api).is_ok()).then_some(c)
     }
+
+    /// The metadata in a target's `custom` map when it only parses (the shape, not the values):
+    /// what picks the version an install fetches, so a malformed newest version is fetched and
+    /// refused `REGISTRY_INVALID {reason: custom}` rather than skipped (review of #428).
+    /// A `requires` that is not a list of strings (`null`, a number, a list of numbers) is
+    /// read as absent here, so the version stays eligible and its fetch says why.
+    pub fn parse_map(m: &serde_json::Map<String, serde_json::Value>) -> Option<TargetCustom> {
+        let mut m = m.clone();
+        if m.get("requires").is_some_and(|r| {
+            !r.as_array()
+                .is_some_and(|a| a.iter().all(serde_json::Value::is_string))
+        }) {
+            m.remove("requires");
+        }
+        serde_json::from_value(serde_json::Value::Object(m)).ok()
+    }
+}
+
+/// `requires` when the key is there: a list, never `null` (absent is the legacy `None`).
+fn present_list<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Vec<FeatureId>>, D::Error> {
+    Vec::<FeatureId>::deserialize(d).map(Some)
 }
 
 /// A target fetched by the TUF client, whose bytes matched its signed length and hashes.
@@ -96,7 +137,19 @@ pub fn custom_for(manifest: &Manifest, manifest_bytes: &[u8], bytes_unpacked: u6
         manifest_sha256: crate::package::hex(&sha2::Sha256::digest(manifest_bytes)),
         yanked: false,
         bytes_unpacked,
+        requires: signed_requires(manifest),
     }
+}
+
+/// The set of the manifest's `requires` as a publisher signs it: sorted, once each; `None` for a
+/// legacy manifest (#428).
+pub fn signed_requires(manifest: &Manifest) -> Option<Vec<FeatureId>> {
+    manifest.requires.as_ref().map(|r| {
+        let mut v = r.clone();
+        v.sort();
+        v.dedup();
+        v
+    })
 }
 
 /// A package described as a publisher signs it: its length, SHA-256 and custom metadata.

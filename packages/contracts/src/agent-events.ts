@@ -81,7 +81,7 @@ const Capped = (n: number) => Schema.String.check(Schema.isMaxLength(n));
 /**
  * Why a CLI escalated a call to the host (plan 7D/7E auto modes, AM-0): Claude Code's
  * `can_use_tool` `decision_reason_type`, `decision_reason`, `decision_reason_code` and
- * `classifier_approvable`. The CLI's data, carried to the card's subject; Codex sends none.
+ * `classifier_approvable`. The CLI's data, carried to the card's subject; Codex's is its request's `reason` (`type: "codexReason"`).
  */
 export const Escalation = Schema.Struct({
   type: Capped(64),

@@ -289,8 +289,8 @@ describe("tampered resources", () => {
       expect(status.plugins, how).toEqual([{ id: ID, version: "1.0.0", ok: false, code: "PLUGIN_BUNDLED_MISMATCH" }]);
       expect(s.tables.installedOne(ID), how).toBeUndefined();
       expect(f.storeDirs(ID), how).toEqual([]);
-      rmSync(join(f.serverData, "plugins"), { recursive: true, force: true });
-      rmSync(root, { recursive: true, force: true });
+      rmSync(join(f.serverData, "plugins"), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 

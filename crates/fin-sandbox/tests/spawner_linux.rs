@@ -222,10 +222,57 @@ fn a_profile_that_passes_changes_nothing_and_a_refused_one_fails() {
         .prepare(&big, &mut cmd(&big))
         .unwrap_err();
     assert!(e.0.contains("bytes, over"), "{e}");
-    // Nothing is ready on any OS yet (Task 16 fills `READY`): the default spawner passes both.
+    // A helper's input travels the same way: its own files under the same limit (plan 7C
+    // Task 19), and a small one is a self-sandbox request with one process.
+    let helper = |n: usize| {
+        let dir = t.job.join("helpers/h1");
+        let tmp = dir.join("tmp");
+        let mut r = t.req(Profile::Worker, "media", vec![]);
+        r.role = Role::Helper {
+            kind: fin_jobs::HelperKind::Codec,
+            id: "h1".into(),
+        };
+        r.program = Program::Bundled("fin-workers".into());
+        r.env = vec![(OsString::from("TMPDIR"), tmp.clone().into_os_string())];
+        r.cwd = dir;
+        r.grants = vec![g(&tmp, FileMode::ReadWrite)];
+        r.grants.extend((0..n).map(|i| {
+            g(
+                &t.job
+                    .join(format!("out/a-long-helper-file-name-{i:05}.bin")),
+                FileMode::Write,
+            )
+        }));
+        r
+    };
+    let s = t.spawner(Decision::Apply, Decision::Pass);
+    let big = helper(4000);
+    let e = s.prepare(&big, &mut cmd(&big)).unwrap_err();
+    assert!(
+        e.0.starts_with("SANDBOX_UNAVAILABLE") && e.0.contains("bytes, over"),
+        "{e}"
+    );
+    let small = helper(2);
+    let mut c = cmd(&small);
+    s.prepare(&small, &mut c).unwrap();
+    let ss = c.self_sandbox.expect("a helper's self-sandbox request");
+    assert_eq!(ss.profile, "worker");
+    let input: WorkerInput = serde_json::from_value(ss.args).unwrap();
+    assert!(matches!(input.scope, WorkerScope::Helper { ref write, .. } if write.len() == 2));
+    assert!(input.devices.is_empty(), "no GPU rows for a helper");
+    assert_eq!(c.job_limits.active_processes, Some(1));
+    // The default spawner follows `READY`: `plugin` is ready on Linux (2026-11-22, #189), so it
+    // is applied where Landlock is enforced, passes where it is off and is refused where it
+    // cannot apply; `worker` is not ready yet (#424) and passes.
     let default = SandboxSpawner::new(Some(t.sd.clone()));
     if std::env::var_os(fin_sandbox::status::TEST_READY_ENV).is_none() {
-        assert_eq!(default.profiles(), fin_jobhost::ProfileCaps::DISABLED);
+        let plugin = match fin_sandbox::status(fin_sandbox::Profile::Plugin) {
+            fin_sandbox::Mechanism::Enforced { .. } => ProfileState::Enforced,
+            fin_sandbox::Mechanism::Disabled { .. } => ProfileState::Disabled,
+            fin_sandbox::Mechanism::Unavailable { .. } => ProfileState::Unavailable,
+        };
+        assert_eq!(default.profiles().worker, ProfileState::Disabled);
+        assert_eq!(default.profiles().plugin, plugin);
     }
 }
 

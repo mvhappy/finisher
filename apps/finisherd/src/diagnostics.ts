@@ -69,6 +69,8 @@ export interface CallMeta {
   readonly actor: { readonly kind: string; readonly session?: string; readonly call?: string };
   /** The chain's write guard (5A Task 5), checked by the store inside the write transaction. */
   readonly guard?: WriteGuard;
+  /** `tx.commit`'s `expectRev` (7G Decision 6): the store refuses another head, `CONFLICT {reason: headMoved}`. */
+  readonly expectRev?: number;
 }
 
 /**
@@ -305,7 +307,7 @@ export interface DiagnosticsShape {
   readonly enabled: () => boolean;
   /** Called with the new value each time recording turns on or off. */
   readonly onEnabledChange: (listener: (enabled: boolean) => void) => void;
-  /** Times `self` into `rpc.stats` under `tag` (never a stream RPC). */
+  /** Times `self` into `rpc.stats` under `tag` (never a stream RPC, nor `diagnostics.purge`). */
   readonly timed: <A, R>(tag: string, self: Effect.Effect<A, FinError, R>) => Effect.Effect<A, FinError, R>;
   readonly record: (from: RecordFrom, req: RecordRequest, headers: unknown) => Effect.Effect<{ recorded: boolean }, FinError>;
   /** The chain already refused what `principal` may not change; training on is re-checked here. */
@@ -458,8 +460,11 @@ export function makeDiagnostics(serverData: string, options: DiagnosticsOptions 
       traces,
       enabled: () => journal.enabled,
       onEnabledChange: (f) => void listeners.push(f),
+      // A purge is not timed (#358): its sample would open a stats window after the purge,
+      // which a later roll or the shutdown writes, so a purge of all would leave an entry.
       timed: (tag, self) =>
         Effect.suspend(() => {
+          if (tag === "diagnostics.purge") return self;
           const t0 = performance.now();
           const observe = (code?: string) => {
             if (journal.enabled) journal.observe("rpc", tag, Math.round((performance.now() - t0) * 1000), code);
