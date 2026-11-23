@@ -397,3 +397,106 @@ fn keyed_plan_error_looks_again() {
         assert_eq!(*backend.asked.borrow(), 2);
     }
 }
+
+/// Planning's project (caption track t3) at rev 2, where the key already committed `committed`.
+struct Imported {
+    committed: CommittedTx,
+}
+
+impl Backend for Imported {
+    fn snapshot(&self, branch: &str) -> Result<Snapshot, CoreError> {
+        let mut s = planning(false, Vec::new()).snapshot(branch)?;
+        s.rev = 2;
+        Ok(s)
+    }
+    fn commit(
+        &self,
+        _tx: &Tx,
+        _generation: Option<&Value>,
+        _opts: &crate::backend::CommitOpts,
+    ) -> Result<CommittedTx, CoreError> {
+        unreachable!("a committed key is never sent again")
+    }
+    fn tx_get(&self, _tx_id: &str) -> Result<TxLookup, CoreError> {
+        Ok(TxLookup::Committed(Box::new(self.committed.clone())))
+    }
+    fn project_call(&self, _tag: &str, _payload: Value) -> Result<Value, CoreError> {
+        Err(CoreError::new("SERVER_UNAVAILABLE", "no listing"))
+    }
+    fn rebuild(&self) -> Result<(Value, bool), CoreError> {
+        unreachable!()
+    }
+    fn probe(&self, _path: &Path) -> Result<Probed, CoreError> {
+        unreachable!()
+    }
+    fn create_project(
+        &self,
+        _dir: &Path,
+        _name: &str,
+        _rate: Rational,
+        _idem: Option<&str>,
+    ) -> Result<Value, CoreError> {
+        unreachable!()
+    }
+    fn open_project(&self, _dir: &Path, _relocate: bool) -> Result<Value, CoreError> {
+        unreachable!()
+    }
+}
+
+/// A keyed `caption import` answered from the log echoes the commit's blocks, items and words,
+/// not the retry's fresh import of a transcript rewritten since (`argsHash` covers the path,
+/// not the content): every `items` entry is a placeholder the commit bound (#385).
+#[test]
+fn keyed_caption_import_retry_echoes_the_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("w.json");
+    let words = |groups: &[(f64, usize)]| {
+        let list: Vec<Value> = (groups.iter())
+            .flat_map(|&(at, n)| {
+                (0..n).map(move |k| {
+                    let s = at + k as f64 * 0.5;
+                    json!({ "text": "w", "start": s, "end": s + 0.4 })
+                })
+            })
+            .collect();
+        std::fs::write(&file, Value::Array(list).to_string()).unwrap();
+    };
+    let step = Write::Edit(Edit::Caption(caption::CaptionCmd::Import(
+        caption::ImportArgs {
+            track: "t3".into(),
+            words: Some(file.display().to_string()),
+            srt: None,
+            style: "preset:bold".into(),
+            at: None,
+        },
+    )));
+    let globals = Globals {
+        idem_key: Some("k-import".into()),
+        ..Globals::default()
+    };
+    // The first attempt: 3 words in 2 blocks.
+    words(&[(0.0, 2), (10.0, 1)]);
+    let first = planning(false, Vec::new());
+    let planned = write(&first, &globals, step.clone()).unwrap();
+    assert_eq!(planned["resolved"]["blocks"], 2, "{planned}");
+    let tx = first.sent.borrow()[0].clone();
+    let committed: CommittedTx = serde_json::from_value(json!({
+        "rev": 2, "tx": tx, "bindings": { "$cap1": "cap1", "$cap2": "cap2" },
+        "diff": { "changes": [], "shifts": [] },
+    }))
+    .unwrap();
+    // Rewritten: 5 words in 3 blocks. The retry answers the commit.
+    words(&[(0.0, 1), (10.0, 2), (20.0, 2)]);
+    let doc = write(&Imported { committed }, &globals, step).unwrap();
+    let r = &doc["resolved"];
+    assert_eq!(doc["rev"], 2, "{doc}");
+    assert_eq!(r["blocks"], 2, "{doc}");
+    assert_eq!(r["words"], 3, "{doc}");
+    assert_eq!(r["items"], json!(["$cap1", "$cap2"]), "{doc}");
+    for item in r["items"].as_array().unwrap() {
+        assert!(
+            doc["bindings"].get(item.as_str().unwrap()).is_some(),
+            "{doc}"
+        );
+    }
+}

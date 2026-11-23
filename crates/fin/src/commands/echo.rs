@@ -238,18 +238,7 @@ impl<'a> Ctx<'a> {
         match cmd {
             "clip.insert" => self.insert(map, cmd, args["noAudio"] != true),
             "image.insert" | "graphic.insert" | "item.insert" => self.insert(map, cmd, false),
-            "caption.import" => {
-                let at = (0..self.ops.len())
-                    .filter(|&i| self.mine(i))
-                    .filter_map(|i| match &self.committed.tx.ops[i] {
-                        Op::ItemInsert(i) if matches!(i.body, ItemBody::Caption { .. }) => {
-                            Some(i.at)
-                        }
-                        _ => None,
-                    })
-                    .min();
-                set(map, "at", at.map(|a| json!(a)));
-            }
+            "caption.import" => self.caption_import(map),
             "item.split" => self.split(map, args),
             "track.add" => self.track_add(map),
             "track.remove" => {
@@ -351,6 +340,33 @@ impl<'a> Ctx<'a> {
         if kind == "$clip" {
             put(map, "link", linked.map(|i| self.ops[i]["id"].clone()));
         }
+    }
+
+    /// `caption import`: the caption inserts the step owns, as committed (#385), not the retry's
+    /// import of a transcript or style that may have changed since: where the first lands, how
+    /// many blocks, their placeholders (the commit's `bindings` keys) and their words. SRT
+    /// `warnings` are the retry's reading of the file, so unknown. All `null` when the step owns
+    /// no caption insert.
+    fn caption_import(&mut self, map: &mut Map<String, Value>) {
+        let mut caps = Vec::new();
+        for i in 0..self.ops.len() {
+            if let Op::ItemInsert(ins) = &self.committed.tx.ops[i]
+                && let ItemBody::Caption { block } = &ins.body
+                && self.mine(i)
+            {
+                self.used[i] = true;
+                caps.push((ins.at, ins.id.clone(), block.words.len()));
+            }
+        }
+        let owned = (!caps.is_empty()).then_some(&caps);
+        let at = owned.and_then(|c| c.iter().map(|(at, _, _)| *at).min());
+        set(map, "at", at.map(|a| json!(a)));
+        set(map, "blocks", owned.map(|c| json!(c.len())));
+        let ids: Option<Vec<&String>> = owned.map(|c| c.iter().map(|(_, id, _)| id).collect());
+        set(map, "items", ids.map(|ids| json!(ids)));
+        let words = owned.map(|c| c.iter().map(|(_, _, n)| n).sum::<usize>());
+        set(map, "words", words.map(|n| json!(n)));
+        set(map, "warnings", None);
     }
 
     /// The step's `item.split` ops as the plan echoes them: `{item, offset, id}`.
