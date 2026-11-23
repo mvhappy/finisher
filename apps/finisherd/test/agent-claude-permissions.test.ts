@@ -279,7 +279,10 @@ describe("the managed rule while the agent profile is not enforced (owner Q3a)",
       }
     });
     /** `paths` without those through a file link where the host made none (the junction's still run). */
-    const linked = (paths: string[]) => (fileLinks ? paths : paths.filter((p) => !/(link|inner|dangling)\.txt|loop/.test(p)));
+    const linked = (paths: string[]) => {
+      const needLink = new Set(["link.txt", join(ws, "link.txt"), "sub/../link.txt", "inner.txt", "dangling.txt", "loop/x.txt"]);
+      return fileLinks ? paths : paths.filter((p) => !needLink.has(p));
+    };
     afterEach(() => rmSync(root, { recursive: true, force: true }));
 
     test("each write tool, every mode: a symlinked file or parent dir that leads outside is denied", async () => {

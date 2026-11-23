@@ -559,6 +559,15 @@ describe("the kept index and shutdown (review of Task 4)", () => {
     expect(JSON.parse(stripRoots(once, [home]))).toEqual({ dir: "<path>", after: 1 });
     const twice = JSON.stringify({ stdin: once });
     expect(JSON.parse((JSON.parse(stripRoots(twice, [home])) as { stdin: string }).stdin)).toEqual({ dir: "<path>", after: 1 });
+    // A share with a space, spelled verbatim (`\\?\UNC\…`).
+    const share = "\\\\srv\\share\\Jane Doe";
+    const unc = JSON.stringify({ dir: "\\\\?\\UNC\\srv\\share\\Jane Doe\\.ssh\\id", after: 1 });
+    expect(JSON.parse(stripRoots(unc, [share]))).toEqual({ dir: "<path>", after: 1 });
+    // A drive with no separator before a quote is no path, and the quote's escape stays.
+    for (const m of ['Open "C:"', 'at "\\\\?"', 'at "\\\\srv"']) {
+      const text = JSON.stringify({ m });
+      expect(JSON.parse(stripRoots(text, [])), m).toEqual({ m });
+    }
   });
 });
 

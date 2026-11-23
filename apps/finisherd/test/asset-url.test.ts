@@ -138,8 +138,9 @@ async function rig(options: RigOptions = {}): Promise<Rig> {
   const ops = Object.entries(files).map(([k, f]) => {
     mkdirSync(join(dir, f.path, ".."), { recursive: true });
     const at = f.link === undefined ? join(dir, f.path) : join(tmp, f.link);
-    // Two assets may name one file (through links): it is written once, so one fingerprint holds for both.
-    if (f.link === undefined || !existsSync(at)) writeFileSync(at, f.data);
+    // Two assets may name one file (one path, or through links): it is written once, so one
+    // fingerprint holds for both (no file link needed, so Windows without the privilege runs it).
+    if (!existsSync(at)) writeFileSync(at, f.data);
     if (f.sparse !== undefined) truncateSync(at, f.sparse);
     if (f.link !== undefined && !existsSync(join(dir, f.path))) symlinkOrSkip(at, join(dir, f.path), false);
     return { op: "asset.add", id: `$${k}`, path: f.path, fingerprint: fastFingerprint(join(dir, f.path)), ...f.add };
@@ -374,8 +375,8 @@ describe("asset URLs", () => {
     }
     writeFileSync(join(r.dir, FILES.img!.path), "");
     answers.push(await answer("img"));
-    // Unreadable (not as root, who reads anything).
-    if (process.getuid?.() !== 0) {
+    // Unreadable (not as root, who reads anything; Windows' mode bits cannot make a file unreadable).
+    if (!WIN && process.getuid?.() !== 0) {
       writeFileSync(join(r.dir, FILES.img!.path), FILES.img!.data);
       chmodSync(join(r.dir, FILES.img!.path), 0o000);
       answers.push(await answer("img"));
@@ -672,8 +673,8 @@ describe("asset URLs", () => {
 
   test("asset_url_errors_per_request: requests sharing a copy each get an error naming their own asset", async () => {
     const files = {
-      img: { ...FILES.img!, path: "graphics/pic.png", link: "real.png" },
-      two: { ...FILES.img!, path: "graphics/pic.png", link: "real.png" },
+      img: { ...FILES.img!, path: "graphics/pic.png" },
+      two: { ...FILES.img!, path: "graphics/pic.png" },
     };
     const held = gate();
     const opened: string[] = [];
@@ -760,8 +761,8 @@ describe("asset URLs", () => {
 
   test("asset_url_mint_throws: a mint that throws answers every request on the copy, and the next mint works", async () => {
     const files = {
-      img: { ...FILES.img!, path: "graphics/pic.png", link: "real.png" },
-      two: { ...FILES.img!, path: "graphics/pic.png", link: "real.png" },
+      img: { ...FILES.img!, path: "graphics/pic.png" },
+      two: { ...FILES.img!, path: "graphics/pic.png" },
     };
     const held = gate();
     const opened: string[] = [];
