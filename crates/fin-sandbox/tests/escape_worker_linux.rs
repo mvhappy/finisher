@@ -294,6 +294,55 @@ fn worker_helper_reaches_only_its_files() {
 }
 
 #[test]
+fn a_helper_file_grant_is_a_regular_file_that_exists() {
+    if landlock_or_skip("a_helper_file_grant_is_a_regular_file_that_exists").is_none() {
+        return;
+    }
+    // A directory named as a helper's file would be a subtree grant (Landlock grants a
+    // directory beneath): refused on the descriptor the rule is built from.
+    let tree = Tree::new();
+    write(&tree.p("srv/jobs/j1/out/scratch/other.bin"), "o");
+    let op = ["read", "$T/srv/jobs/j1/out/scratch/other.bin"];
+    assert_eq!(tree.control(&op), Outcome::Ran(None));
+    let mut dir = tree.helper();
+    if let WorkerScope::Helper { write, .. } = &mut dir.scope {
+        write.push(tree.p("srv/jobs/j1/out/scratch"));
+    }
+    match tree.attempt(&dir, &op, false) {
+        Outcome::Apply(e) => assert!(e.contains("not a regular file"), "{e}"),
+        other => panic!("a directory as a helper's file: {other:?}"),
+    }
+    // `in/` itself is refused by the profile; a directory below it by the rule.
+    std::fs::create_dir_all(tree.p("srv/jobs/j1/in/sub")).unwrap();
+    let mut read_dir = tree.helper();
+    if let WorkerScope::Helper { read, .. } = &mut read_dir.scope {
+        read.push(tree.p("srv/jobs/j1/in/sub"));
+    }
+    match tree.attempt(&read_dir, &["read", "$T/srv/jobs/j1/in/h.bin"], false) {
+        Outcome::Apply(e) => assert!(e.contains("not a regular file"), "{e}"),
+        other => panic!("a directory as a helper's read file: {other:?}"),
+    }
+    // A missing file fails the start instead of being left out of the grant set.
+    let mut missing = tree.helper();
+    if let WorkerScope::Helper { write, .. } = &mut missing.scope {
+        write.push(tree.p("srv/jobs/j1/out/absent.bin"));
+    }
+    match tree.attempt(&missing, &["read", "$T/srv/jobs/j1/in/h.bin"], false) {
+        Outcome::Apply(e) => assert!(e.contains("does not exist"), "{e}"),
+        other => panic!("a missing helper file: {other:?}"),
+    }
+    // Its own `tmp/` stays a directory grant.
+    assert_eq!(
+        tree.attempt(
+            &tree.helper(),
+            &["create", "$T/srv/jobs/j1/helpers/h1/tmp/x"],
+            false
+        ),
+        Outcome::Ran(None)
+    );
+}
+
+#[test]
 fn worker_cannot_exec_or_reach_the_network() {
     let Some(abi) = landlock_or_skip("worker_cannot_exec_or_reach_the_network") else {
         return;

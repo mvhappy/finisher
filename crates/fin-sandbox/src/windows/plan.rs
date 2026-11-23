@@ -192,6 +192,7 @@ mod tests {
             profile: crate::policy::Profile::Agent,
             write: vec![],
             read: crate::policy::ReadPolicy::Only(vec![]),
+            files: vec![],
             protect: vec![],
             deny_read: vec![],
             unix_sockets: vec![],

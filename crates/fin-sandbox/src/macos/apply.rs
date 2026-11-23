@@ -35,6 +35,12 @@ unsafe extern "C" {
 
 /// The profile of `policy` for this host (paths resolved as the kernel matches them).
 pub fn profile(policy: &SandboxPolicy) -> Result<Sbpl, ApplyError> {
+    // Seatbelt grants a path as a subpath: a file root could become a directory's subtree.
+    if !policy.files.is_empty() {
+        return Err(ApplyError::NotSupported(
+            "a file root (a helper's files) is not mapped on macOS".into(),
+        ));
+    }
     check_read_links(policy)?;
     render(policy, &resolve_real)
 }

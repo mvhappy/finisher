@@ -31,6 +31,7 @@ pub fn worker_on(os: Os, i: &WorkerInput) -> Result<SandboxPolicy, PolicyError> 
 
     let mut read: Vec<PathBuf> = i.caches.clone();
     let mut write = vec![i.tmp.clone()];
+    let mut files = Vec::new();
     match &i.scope {
         WorkerScope::Cold { job_dir, sources } => {
             path("scope.jobDir", job_dir)?;
@@ -100,15 +101,17 @@ pub fn worker_on(os: Os, i: &WorkerInput) -> Result<SandboxPolicy, PolicyError> 
             exactly("tmp", &i.tmp, &helper_dir.join("tmp"))?;
             // Each file strictly inside `in/` (read) or `out/` (write); `..` is refused as a
             // path component by `path`.
-            for (field, files, dir) in [
+            for (field, list, dir) in [
                 ("scope.read", files_read, "in"),
                 ("scope.write", files_write, "out"),
             ] {
                 let dir = job_dir.join(dir);
-                files.iter().try_for_each(|f| inside(field, f, &dir))?;
+                list.iter().try_for_each(|f| inside(field, f, &dir))?;
             }
             read.extend(files_read.iter().cloned());
             write.extend(files_write.iter().cloned());
+            // One regular file per rule, never a directory beneath (Landlock).
+            files.extend(files_read.iter().chain(files_write).cloned());
         }
     }
 
@@ -116,6 +119,7 @@ pub fn worker_on(os: Os, i: &WorkerInput) -> Result<SandboxPolicy, PolicyError> 
         profile: Profile::Worker,
         write,
         read: ReadPolicy::Only(read),
+        files,
         protect: vec![],
         deny_read: deny,
         unix_sockets: vec![],
@@ -163,6 +167,8 @@ mod tests {
         let j = |s: &str| PathBuf::from(format!("{JOB}/{s}"));
         assert_eq!(p.write, [j("helpers/h1/tmp"), j("out/b"), j("out/c/d")]);
         assert_eq!(p.read, ReadPolicy::Only(vec![j("in/a")]));
+        // Each file must be a regular file when the rule is built; its tmp/ stays a directory.
+        assert_eq!(p.files, [j("in/a"), j("out/b"), j("out/c/d")]);
         assert_eq!(p.deny_read, [PathBuf::from("/srv/fin")]);
         assert_eq!((p.net, p.limits.processes), (Net::None, Some(1)));
         // Seatbelt would grant a subpath where Landlock grants the file: not mapped on macOS.
