@@ -27,8 +27,9 @@
 // - **Codex's `apply_patch`** writes every path of its `changes` (each `path` and each
 //   `kind.move_path`): it is denied when any path is, asks when any path asks.
 // - **Fail closed:** a request whose path does not normalise (`spell` refuses it, no path where
-//   one is needed, an unknown workspace) meets every path rule of its family that holds; its card
-//   names the request's text (`tool:<Tool>(<text>)`), never the bare tool.
+//   one is needed, an unknown workspace, past `TARGETS_HARD_MAX` targets) meets every path rule
+//   of its family that holds; its card names the request's text (`tool:<Tool>(<text>)`), never
+//   the bare tool.
 // - **Lifts:** a remembered allow lifts a path rule's `ask` as `RuleSet` lifts a text rule's: a
 //   proven remembered allow of exactly the card's command, for the session's project; never a
 //   `deny`, never a managed ask. The card and the lift key name the path the kernel resolves the
@@ -52,17 +53,21 @@
 //   used by its lexical normalisation, and is never asked again while its first ask is pending.
 //   The request's own paths (`RequestPaths`) are resolved once per decision, shared by the path
 //   rules, the rule set's lifts and `harness.ask`, and only when one of them needs them: a path
-//   rule that applies, or an ask a remembered allow might lift. They are never resolved for an
-//   oversized input, nor past `MAX_TARGETS` targets (16), and are walked synchronously only once
-//   a probe off the loop answered within its wait (`path-probe.ts`); in each of those cases the
-//   request is one that does not normalise: never lifted, and it meets every path rule of its
-//   family (fail closed).
+//   rule that applies, or an ask a remembered allow might lift. They are walked synchronously
+//   only once a probe off the loop answered within its wait (`path-probe.ts`, which runs at most
+//   `PROBE_STUCK_MAX` probes at once); one that did not answer is a path that does not normalise.
+// - **The cap** (#289 F1): a request past `MAX_TARGETS` targets (16), or an oversized input, is
+//   *capped*: its paths (taken from the parsed input, `patchPaths`, never from its text) are
+//   still spelled and matched against the path rules, so a 17-file `apply_patch` in the workspace
+//   meets only the rules its paths meet, but nothing about it is lifted (`targets` is null, a hit
+//   says `remember: false`), since a remembered lift is held to the cap too. Past
+//   `TARGETS_HARD_MAX` (1024) the request is one that does not normalise (fail closed).
 //
 // Shell commands (`tool:Bash(…)`) are not file tools: their rules match the command's text, a
 // best effort (spec §7.4). A swap of a link after the decision is the race the module docs of
 // `cli-paths.ts` describe.
 import type { Rule, Session } from "@finisher/contracts";
-import { cliResolve, globRoot, guarded, PATH_MAX, patchPaths, type Spelled, spell } from "./cli-paths.ts";
+import { cliResolve, globRoot, guarded, homeLike, PATH_MAX, patchPaths, type Spelled, spell, windowsRefused } from "./cli-paths.ts";
 import { envOf, foldFor, type PathEnv } from "./cli-kernel.ts";
 import { globMatch } from "./glob.ts";
 import { answered, kernelPathAsync } from "./path-probe.ts";
@@ -83,8 +88,10 @@ export const READ_TOOLS: ReadonlySet<string> = new Set(Object.keys(READS));
 export const SEARCH_TOOLS: ReadonlySet<string> = new Set(Object.keys(READS).filter((t) => READS[t]!.search));
 /** The tools a CLI asks for that name no file (Claude Code's `WebFetch`, `WebSearch`, `Skill`): lifted by their text. */
 export const NON_FILE_TOOLS: ReadonlySet<string> = new Set(["WebFetch", "WebSearch", "Skill"]);
-/** The most targets a request may name and still be lifted (module docs, "Cost"). */
+/** The most targets a request may name and still be lifted (module docs, "The cap"). */
 export const MAX_TARGETS = 16;
+/** The most targets a request's path rules are matched against; past it the request does not normalise (module docs, "The cap"). */
+export const TARGETS_HARD_MAX = 1024;
 /** The write tools' path fields, in order (`permissions.ts` `WRITE_TOOLS`). */
 const WRITE_FIELDS = ["file_path", "notebook_path", "path"] as const;
 /** How long a rule folder's resolution is reused (module docs, "Cost"). */
@@ -282,8 +289,8 @@ async function resolveFolders(folders: ReadonlySet<string>, env: PathEnv): Promi
   return new Map([...folders].map((f) => [f, cache.get(f)?.value]));
 }
 
-/** The paths a request names (each a list of its spellings), and whether it searches; null: one does not normalise. */
-type Spelling = { readonly targets: readonly (readonly Spelled[])[]; readonly search: boolean } | null;
+/** The paths a request names (each a list of its spellings), whether it searches, and whether it is capped (never lifted); null: one does not normalise. */
+type Spelling = { readonly targets: readonly (readonly Spelled[])[]; readonly search: boolean; readonly capped?: true } | null;
 
 function spellingOf(tool: string, input: unknown, ctx: PathRuleContext, env: PathEnv, cwd: string | undefined): Spelling {
   if (cwd === undefined) return null;
@@ -375,6 +382,8 @@ function probesOf(raw: readonly unknown[], workspace: string, home: string | und
   for (const v of raw) {
     if (typeof v !== "string" || v.length > PATH_MAX || v.includes("\0")) continue;
     const t = v.trim();
+    // What `spell` refuses before it touches the file system (`~user/`, Windows' `C:foo`) is never probed.
+    if (homeLike(t) || (env.platform === "win32" && windowsRefused(t))) continue;
     if ((t === "~" || t.startsWith("~/")) && home === undefined) continue;
     const text = t === "~" ? home! : t.startsWith("~/") ? env.path.join(home!, t.slice(2)) : t;
     out.push(env.path.isAbsolute(text) ? text : `${workspace}${env.path.sep}${text}`);
@@ -387,8 +396,9 @@ function probesOf(raw: readonly unknown[], workspace: string, home: string | und
 
 /**
  * A request's paths (module docs, "Cost"): resolved once, and only when a decision first needs
- * them (a path rule that applies, an ask a remembered allow might lift); never for an oversized
- * input or past `MAX_TARGETS`, and never walked unless a probe off the loop answered first.
+ * them (a path rule that applies, an ask a remembered allow might lift), and never walked unless
+ * a probe off the loop answered first. An oversized input or one past `MAX_TARGETS` is capped:
+ * matched, never lifted; past `TARGETS_HARD_MAX` it does not normalise (module docs, "The cap").
  */
 export class RequestPaths {
   readonly class: "file" | "text" | "never";
@@ -415,11 +425,17 @@ export class RequestPaths {
     const none = { spelled: null, cwd: undefined, resolved: false };
     const { workspace } = this.#ctx;
     const raw = rawOf(this.#tool, this.#input);
-    if (this.#big || workspace === undefined || raw === null || raw.targets > MAX_TARGETS) return none;
+    if (workspace === undefined || raw === null || raw.targets > TARGETS_HARD_MAX) return none;
     const env = envOf(this.#ctx.platform);
     if (!(await answered(probesOf(raw.raw, workspace, this.#ctx.requestHome, env), env))) return none;
     const { cwd, resolved } = cwdOf(this.#ctx, env);
-    return { spelled: spellingOf(this.#tool, this.#input, this.#ctx, env, cwd), cwd, resolved };
+    const spelled = spellingOf(this.#tool, this.#input, this.#ctx, env, cwd);
+    return { spelled: spelled !== null && this.#capped(raw) ? { ...spelled, capped: true } : spelled, cwd, resolved };
+  }
+
+  /** Whether the request is past the lift cap (module docs, "The cap"), decided without touching the file system. */
+  #capped(raw = rawOf(this.#tool, this.#input)): boolean {
+    return this.#big || (raw !== null && raw.targets > MAX_TARGETS);
   }
 
   /**
@@ -429,8 +445,10 @@ export class RequestPaths {
    */
   async targets(): Promise<FileTargets | undefined> {
     if (this.class !== "file") return this.class === "text" ? undefined : null;
+    // Capped: never lifted, so never resolved for a lift (a remembered allow keeps the cap).
+    if (this.#capped()) return null;
     const { spelled } = await this.spelling();
-    if (spelled === null) return null;
+    if (spelled === null || spelled.capped === true) return null;
     return spelled.targets.map((views) => {
       const t = targetOf(views[0]!);
       return { name: `tool:${this.#tool}(${t.path})`, liftable: t.liftable };
@@ -474,8 +492,8 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
     // The card's command: the first hit target no remembered allow lifts (else the first hit).
     let command: string | undefined;
     let lifted: boolean;
-    // A search, or a hit no remembered allow can lift (module docs, "Lifts"): its card offers no remember.
-    let never = spelled === null || spelled.search;
+    // A search, a capped request, or a hit no remembered allow can lift (module docs, "Lifts", "The cap"): its card offers no remember.
+    let never = spelled === null || spelled.search || spelled.capped === true;
     if (spelled === null) {
       // A path that does not normalise has no resolved file to remember: never lifted.
       command = `tool:${tool}(${ctx.text})`;

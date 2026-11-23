@@ -7,15 +7,18 @@
 //   paths are walked synchronously (`spell`): a path on a mount that does not answer (an offline
 //   NFS server) is never walked on the loop; the decision treats it as one that does not
 //   normalise (never lifted, it meets every path rule of its family). A probe that has not
-//   answered is never started again while it is pending, so a dead mount holds at most one
-//   pool thread per path; past `PROBE_STUCK_MAX` such probes no new one starts and every probe
-//   fails at once (the pool stays free for the rest of the server). A mount that dies between
-//   the probe and the walk is the race that remains.
+//   answered is never started again while it is pending. At most `PROBE_STUCK_MAX` probes run at
+//   once per file system, a call's own included (#289 F2): the rest wait for a slot in order, and
+//   one still waiting at its deadline (`PROBE_WAIT_MS` from when it was asked) answers false and
+//   never starts. So a request naming many paths on a hung mount holds at most `PROBE_STUCK_MAX`
+//   pool threads (libuv's pool has 4), and past `PROBE_STUCK_MAX` running probes stuck past their
+//   wait no new one is asked and every probe fails at once (the pool stays free for the rest of
+//   the server). A mount that dies between the probe and the walk is the race that remains.
 import type { PathEnv } from "./cli-kernel.ts";
 
 /** How long a decision waits for a request path's probe, from when it started. */
 export const PROBE_WAIT_MS = 100;
-/** The probes past their wait (stuck) after which no new probe starts. */
+/** The probes that run at once per file system, and the running ones past their wait (stuck) after which no new probe is asked. */
 export const PROBE_STUCK_MAX = 2;
 
 /** `kernelPath` off the event loop: `realpath` of the longest existing prefix, the rest as written; null where it cannot be resolved. */
@@ -46,43 +49,90 @@ export async function kernelPathAsync(p: string, env: PathEnv): Promise<string |
 }
 
 interface Probe {
+  readonly path: string;
+  /** When it was asked: its deadline is `PROBE_WAIT_MS` later. */
   readonly at: number;
-  readonly done: Promise<void>;
+  /** True once it answered (resolved or failed); false when it left the queue unstarted past its deadline. */
+  readonly done: Promise<boolean>;
+  readonly settle: (answered: boolean) => void;
+  started: boolean;
 }
-/** Per file system, the probes not yet answered. */
-const pending = new WeakMap<PathEnv, Map<string, Probe>>();
+/** Per file system: the probes not yet answered (running or waiting), those waiting for a slot in order, and how many run. */
+interface Pool {
+  readonly probes: Map<string, Probe>;
+  queue: Probe[];
+  running: number;
+}
+const pools = new WeakMap<PathEnv, Pool>();
+
+const expired = (p: Probe, now: number): boolean => p.at + PROBE_WAIT_MS <= now;
+
+function settle(pool: Pool, p: Probe, ok: boolean): void {
+  if (pool.probes.get(p.path) === p) pool.probes.delete(p.path);
+  p.settle(ok);
+}
+
+/** Starts waiting probes while a slot is free (module docs); one past its deadline answers false unstarted. */
+function pump(pool: Pool, env: PathEnv): void {
+  while (pool.running < PROBE_STUCK_MAX && pool.queue.length > 0) {
+    const p = pool.queue.shift()!;
+    if (expired(p, Date.now())) {
+      settle(pool, p, false);
+      continue;
+    }
+    p.started = true;
+    pool.running++;
+    void kernelPathAsync(p.path, env)
+      .then(
+        () => undefined,
+        () => undefined,
+      )
+      .then(() => {
+        pool.running--;
+        settle(pool, p, true);
+        pump(pool, env);
+      });
+  }
+}
 
 /** Whether every one of `paths` (absolute) resolves, or fails, within its wait (module docs). */
 export async function answered(paths: Iterable<string>, env: PathEnv): Promise<boolean> {
-  let mine = pending.get(env);
-  if (mine === undefined) pending.set(env, (mine = new Map()));
-  const map = mine;
+  let pool = pools.get(env);
+  if (pool === undefined) pools.set(env, (pool = { probes: new Map(), queue: [], running: 0 }));
   const now = Date.now();
-  const waits: Promise<void>[] = [];
+  // A probe still waiting past its deadline never starts: a later ask queues it afresh.
+  const live: Probe[] = [];
+  for (const p of pool.queue) {
+    if (expired(p, now)) settle(pool, p, false);
+    else live.push(p);
+  }
+  pool.queue = live;
+  const asked = [...new Set(paths)];
+  // F3 (a per-mount stuck set, #289) is deferred to the path worker: until then one hung mount
+  // stops every new probe, on every mount, while its probes are stuck.
+  let stuck = 0;
+  for (const q of pool.probes.values()) if (q.started && expired(q, now)) stuck++;
+  for (const p of asked) {
+    const probe = pool.probes.get(p);
+    if (probe === undefined ? stuck >= PROBE_STUCK_MAX : expired(probe, now)) return false;
+  }
+  const waits: Promise<boolean>[] = [];
   let deadline = now;
-  for (const p of new Set(paths)) {
-    let probe = map.get(p);
+  for (const p of asked) {
+    let probe = pool.probes.get(p);
     if (probe === undefined) {
-      let stuck = 0;
-      for (const q of map.values()) if (q.at + PROBE_WAIT_MS <= now) stuck++;
-      if (stuck >= PROBE_STUCK_MAX) return false;
-      const done: Promise<void> = kernelPathAsync(p, env).then(
-        () => undefined,
-        () => undefined,
-      );
-      const own: Probe = { at: now, done };
-      map.set(p, (probe = own));
-      void done.then(() => {
-        if (map.get(p) === own) map.delete(p);
-      });
+      let done!: (ok: boolean) => void;
+      probe = { path: p, at: now, done: new Promise<boolean>((r) => (done = r)), settle: done, started: false };
+      pool.probes.set(p, probe);
+      pool.queue.push(probe);
     }
-    if (probe.at + PROBE_WAIT_MS <= now) return false;
     waits.push(probe.done);
     deadline = Math.max(deadline, probe.at + PROBE_WAIT_MS);
   }
+  pump(pool, env);
   if (waits.length === 0) return true;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const ok = await Promise.race([Promise.all(waits).then(() => true), new Promise<boolean>((done) => (timer = setTimeout(() => done(false), deadline - now)))]);
+  const ok = await Promise.race([Promise.all(waits).then((rs) => rs.every(Boolean)), new Promise<boolean>((done) => (timer = setTimeout(() => done(false), deadline - now)))]);
   clearTimeout(timer);
   return ok;
 }
