@@ -9,12 +9,16 @@
 // - **deny** or **expiry:** the tool result is `APPROVAL_DENIED` (exit 7: do not retry), with
 //   the approval and how it ended.
 // An interrupt (the call's abort signal) stops the wait: `SESSION_INTERRUPTED`, as any call.
+// A wait refused by the session's wait cap (`APPROVAL_LIMIT`, `MAX_WAITS_PER_SESSION`) is no
+// answer: given `status`, the call looks at its card itself every `WAIT_POLL_MS` and waits
+// again; without it (or on any other failed wait), the model gets `fin`'s `APPROVAL_PENDING`
+// (exit 8: wait on the card, then repeat).
 // A workspace tool's `provider` card is waited on the same way, with the same results
 // (`workspace-rules.ts`).
 import type { FinError } from "@finisher/contracts";
 import { Effect, Exit } from "effect";
 import { finError } from "../../errors.ts";
-import type { WaitOutcome } from "../approvals.ts";
+import { WAIT_POLL_MS, type WaitOutcome } from "../approvals.ts";
 import type { ToolCall, ToolExecutor, ToolOutcome } from "../runtime-deps.ts";
 import { BUDGETS } from "@finisher/contracts/budgets";
 
@@ -53,10 +57,22 @@ export function denied(id: string, how: "deny" | "expired"): ToolOutcome {
   return { ok: false, output: { exit: 7, error: shape(e) } };
 }
 
+/** `ms` of real time, or less when `signal` aborts. */
+export const pause = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const t = setTimeout(done, ms);
+    function done() {
+      clearTimeout(t);
+      signal.removeEventListener("abort", done);
+      resolve();
+    }
+    signal.addEventListener("abort", done, { once: true });
+  });
+
 export const interrupted = (): ToolOutcome => ({ ok: false, output: { exit: null, error: shape(finError("SESSION_INTERRUPTED", "the tool call was stopped", {})) } });
 
 /** `exec`, waiting on the approvals its `fin` calls meet (module docs). */
-export function waitingOnApprovals(exec: ToolExecutor, approvals: () => ApprovalWaiter | undefined, slice = WAIT_SLICE_MS): ToolExecutor {
+export function waitingOnApprovals(exec: ToolExecutor, approvals: () => ApprovalWaiter | undefined, slice = WAIT_SLICE_MS, status?: (id: string) => WaitOutcome): ToolExecutor {
   return {
     run: async (call: ToolCall, signal: AbortSignal) => {
       let outcome = await exec.run(call, signal);
@@ -68,8 +84,15 @@ export function waitingOnApprovals(exec: ToolExecutor, approvals: () => Approval
         while (o === "pending") {
           if (signal.aborted) return interrupted();
           const exit = await Effect.runPromiseExit(waiter.wait(id, slice, signal));
-          if (Exit.isFailure(exit)) return outcome;
-          o = exit.value;
+          if (Exit.isSuccess(exit)) {
+            o = exit.value;
+            continue;
+          }
+          const e = Exit.findErrorOption(exit);
+          if (status === undefined || e._tag !== "Some" || e.value.code !== "APPROVAL_LIMIT") return outcome;
+          // The session's waits are all taken: the card itself says whether it was answered.
+          await pause(WAIT_POLL_MS, signal);
+          if (!signal.aborted) o = status(id);
         }
         if (o !== "allow") return denied(id, o);
         if (signal.aborted) return interrupted();

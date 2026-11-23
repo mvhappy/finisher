@@ -440,6 +440,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
           store: core.store,
           key,
           withdraw: (id) => runtime.withdrawApproval(id),
+          now: () => core.clock.now(),
         }),
         ...(d.options?.fakeTools === undefined ? {} : { fake: d.options.fakeTools }),
       },
