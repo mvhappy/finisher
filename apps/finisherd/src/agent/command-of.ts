@@ -11,8 +11,15 @@
 // `commandOf` (the first name) is for display and the journal only, never for a decision. The
 // last name is always `rpc:<method>`, so a rule can name any RPC. A plugin command's name comes
 // only from the host (`trusted.via`), never from the payload.
+//
+// Command aliases (arch D54, #325): a renamed command is also named by its old names, live or
+// retired, right after its current name (`candidatesOf` ties each spelling to its own command),
+// so a `deny`, `ask` or hook written for an old name keeps holding; a remembered allow resolves
+// its own spelling instead (`rules.ts`). Every function here is over one registry
+// (`commandNaming`); the exports are the exported registry's.
 import { type FinRpcTag, PLUGIN_COMMAND_NAME } from "@finisher/contracts";
-import { REGISTRY, type RegistryMatch } from "@finisher/contracts/registry";
+import { type CommandResolution, idOf, REGISTRY, type Registry, type RegistryMatch, resolveCommand } from "@finisher/contracts/registry";
+import { globMatch } from "./glob.ts";
 
 /**
  * RPCs no `fin` command names: helpers the commands call for themselves (a snapshot, a probe, a
@@ -143,9 +150,9 @@ export interface TrustedContext {
 }
 
 /** method → the registry's commands sending it, in registry order (one per RPC entry). */
-const BY_METHOD: ReadonlyMap<string, readonly Candidate[]> = (() => {
+function byMethod(registry: Registry): ReadonlyMap<string, readonly Candidate[]> {
   const index = new Map<string, Candidate[]>();
-  for (const c of REGISTRY.commands) {
+  for (const c of registry.commands) {
     if (c.dynamic === true) continue;
     for (const rpc of c.rpcs) {
       const list = index.get(rpc.method) ?? [];
@@ -154,7 +161,7 @@ const BY_METHOD: ReadonlyMap<string, readonly Candidate[]> = (() => {
     }
   }
   return index;
-})();
+}
 
 /**
  * Names the server gives RPCs no registry row covers. `jobs.submit` of a `media.render` job is
@@ -206,22 +213,105 @@ function severalOps(payload: unknown): boolean {
 }
 
 /**
- * Every command an RPC could be, most specific first (the most conditions, then registry
- * order), ending with `rpc:<method>`. A command with no condition (`batch`) is named when no
- * conditioned one matches, and for any transaction of several ops. Several commands share an
- * RPC and its conditions when the wire cannot tell them apart (`item.trim` and `clip.trim`
- * commit the same op): policy checks all of them (see the contract above). `trusted` is what
- * the host, not the payload, says about the call.
+ * One name a call goes by (arch D54): `command` is the registry command it stands for, by its
+ * current name (absent for a plugin command and `rpc:<method>`); `spelling` is the name a rule
+ * or hook is matched against; `via` says which: the current name, a live or retired alias, a
+ * name the host gives (a plugin command), or the RPC.
  */
+export interface CommandCandidate {
+  readonly command?: string;
+  readonly spelling: string;
+  readonly via: "current" | "alias" | "retired" | "server" | "rpc";
+}
+
+/** What a rule's or a hook's pattern names among old names (`agent.rules.list`, `agent.hooks.list`). */
+export interface RenameReport {
+  /** The pattern is exactly an alias: the command's name now and whether the alias still runs. */
+  readonly renamed?: { readonly to: string; readonly state: "live" | "retired" };
+  /** It matches old names and no current one. */
+  readonly oldNamesOnly?: true;
+}
+
+export interface CommandNaming {
+  /** Every name a call goes by, most specific command first, each with its aliases, then `rpc:<method>`. */
+  candidatesOf(method: string, payload: unknown, trusted?: TrustedContext): CommandCandidate[];
+  /** The spellings of `candidatesOf`, in order: what globs (rules, hooks) are matched against. */
+  commandsOf(method: string, payload: unknown, trusted?: TrustedContext): string[];
+  /** The command id of a `fin` argv (`["item", "trim", "c1"]` → `item.trim`); words no command spells come back as given. */
+  commandOfArgv(input: unknown): string | undefined;
+  resolve(name: string): CommandResolution;
+  renameOf(pattern: string): RenameReport;
+}
+
+/** Names calls through `registry` (module docs). */
+export function commandNaming(registry: Registry): CommandNaming {
+  const BY_METHOD = byMethod(registry);
+  const spell = (name: string, via: "current" | "server"): CommandCandidate[] => {
+    const r = resolveCommand(name, registry);
+    if (r.kind === "unknown") return [{ command: name, spelling: name, via }];
+    const aliases = (r.command.aliases ?? []).map((a): CommandCandidate => ({ command: r.command.name, spelling: a.name, via: a.state === "live" ? "alias" : "retired" }));
+    return [{ command: r.command.name, spelling: r.command.name, via }, ...aliases];
+  };
+  /**
+   * Every command an RPC could be, most specific first (the most conditions, then registry
+   * order), ending with `rpc:<method>`. A command with no condition (`batch`) is named when no
+   * conditioned one matches, and for any transaction of several ops. Several commands share an
+   * RPC and its conditions when the wire cannot tell them apart (`item.trim` and `clip.trim`
+   * commit the same op): policy checks all of them (see the contract above). `trusted` is what
+   * the host, not the payload, says about the call.
+   */
+  const candidatesOf = (method: string, payload: unknown, trusted?: TrustedContext): CommandCandidate[] => {
+    const plugin = method === "tx.commit" ? pluginCommand(trusted) : method === "plugin.command.run" ? ranCommand(payload) : undefined;
+    const all = [...(BY_METHOD.get(method) ?? []), ...(SERVER_NAMED[method] ?? [])];
+    const candidates = all.filter((c) => c.conditions.every((cond) => holds(payload, cond)));
+    const specific = candidates.filter((c) => c.conditions.length > 0).sort((a, b) => b.conditions.length - a.conditions.length);
+    const plain = candidates.filter((c) => c.conditions.length === 0);
+    const general = specific.length === 0 || (method === "tx.commit" && severalOps(payload)) ? plain : [];
+    const named = [...specific, ...general].flatMap((c) => spell(c.name, SERVER_NAMED[method]?.includes(c) === true ? "server" : "current"));
+    const out = [...(plugin === undefined ? [] : [{ spelling: plugin, via: "server" as const }]), ...named, { spelling: `rpc:${method}`, via: "rpc" as const }];
+    const seen = new Set<string>();
+    return out.filter((c) => {
+      if (seen.has(c.spelling)) return false;
+      seen.add(c.spelling);
+      return true;
+    });
+  };
+  return {
+    candidatesOf,
+    commandsOf: (method, payload, trusted) => candidatesOf(method, payload, trusted).map((c) => c.spelling),
+    commandOfArgv: (input) => {
+      const words = argvWords(input);
+      if (words === undefined) return undefined;
+      // The longest run of words that spells a command, as `fin`'s rewrite reads it.
+      for (let n = words.length; n > 0; n--) {
+        const id = idOf(words.slice(0, n).join("."), registry);
+        if (id !== undefined) return id;
+      }
+      return words.join(".");
+    },
+    resolve: (name) => resolveCommand(name, registry),
+    renameOf: (pattern) => {
+      const r = resolveCommand(pattern, registry);
+      const old = registry.commands.flatMap((c) => (c.dynamic === true ? [] : (c.aliases ?? []).map((a) => a.name)));
+      const current = registry.commands.filter((c) => c.dynamic !== true).map((c) => c.name);
+      const oldOnly = old.some((n) => globMatch(pattern, n)) && !current.some((n) => globMatch(pattern, n));
+      return {
+        ...(r.kind === "alias" || r.kind === "retired" ? { renamed: { to: r.command.name, state: r.alias.state } } : {}),
+        ...(oldOnly ? { oldNamesOnly: true as const } : {}),
+      };
+    },
+  };
+}
+
+/** The exported registry's naming. */
+export const NAMING: CommandNaming = commandNaming(REGISTRY);
+
+/** [`CommandNaming.candidatesOf`] over the exported registry. */
+export const candidatesOf = NAMING.candidatesOf;
+
+/** [`CommandNaming.commandsOf`] over the exported registry. */
 export function commandsOf(method: string, payload: unknown, trusted?: TrustedContext): string[] {
-  const plugin = method === "tx.commit" ? pluginCommand(trusted) : method === "plugin.command.run" ? ranCommand(payload) : undefined;
-  const all = [...(BY_METHOD.get(method) ?? []), ...(SERVER_NAMED[method] ?? [])];
-  const candidates = all.filter((c) => c.conditions.every((cond) => holds(payload, cond)));
-  const specific = candidates.filter((c) => c.conditions.length > 0).sort((a, b) => b.conditions.length - a.conditions.length);
-  const plain = candidates.filter((c) => c.conditions.length === 0);
-  const general = specific.length === 0 || (method === "tx.commit" && severalOps(payload)) ? plain : [];
-  const names = [...(plugin === undefined ? [] : [plugin]), ...specific.map((c) => c.name), ...general.map((c) => c.name)];
-  return [...new Set([...names, `rpc:${method}`])];
+  return NAMING.commandsOf(method, payload, trusted);
 }
 
 /** The command an RPC stands for, for display and the journal: the first of [`commandsOf`]. */
@@ -229,8 +319,8 @@ export function commandOf(method: FinRpcTag | (string & {}), payload: unknown, t
   return commandsOf(method, payload, trusted)[0] as string;
 }
 
-/** The `fin` command of an argv (`["item", "trim", "c1"]` → `item.trim`); the journal maps unknown ones to `other`. */
-export function commandOfArgv(input: unknown): string | undefined {
+/** The leading command words of an argv (at most two, before any flag). */
+function argvWords(input: unknown): string[] | undefined {
   const argv = (input as { argv?: unknown } | null)?.argv;
   if (!Array.isArray(argv)) return undefined;
   const words: string[] = [];
@@ -238,5 +328,10 @@ export function commandOfArgv(input: unknown): string | undefined {
     if (typeof a !== "string" || a.startsWith("-") || !/^[a-z][a-zA-Z0-9-]*$/.test(a) || words.length === 2) break;
     words.push(a);
   }
-  return words.length === 0 ? undefined : words.join(".");
+  return words.length === 0 ? undefined : words;
+}
+
+/** The `fin` command of an argv, by its id (`["item", "trim", "c1"]` → `item.trim`); the journal maps unknown ones to `other`. */
+export function commandOfArgv(input: unknown): string | undefined {
+  return NAMING.commandOfArgv(input);
 }

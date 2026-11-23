@@ -69,7 +69,11 @@
   },
   {
     "path": "crates/fin-workers/src/media/fonts.rs",
-    "reason": "Stats a file of the server's own font cache without following links, to give fin_library::open_for_read its expectation; its tests write a cache by path."
+    "reason": "Stats a file of the server's own font cache, and a job's granted asset font files, without following links: the cache's for fin_library::open_for_read's expectation, both to tell when bytes kept in memory are stale; its tests write a cache by path."
+  },
+  {
+    "path": "crates/fin-workers/src/media/svgs_tests.rs",
+    "reason": "Unit tests write a font cache, an SVG and a job manifest into a temporary directory by path and remove a font file between draws; never a library path."
   },
   {
     "path": "crates/fin-workers/src/media/escape.rs",
@@ -176,6 +180,18 @@
     "reason": "Tests build and inspect temporary cache and job trees by path; none is a library reader."
   },
   {
+    "path": "crates/fin-node/tests/analysis_cache_durability.rs",
+    "reason": "Tests build and inspect temporary cache and job trees by path; none is a library reader."
+  },
+  {
+    "path": "crates/fin-node/tests/analysis_cache_io.rs",
+    "reason": "Tests build and inspect temporary cache and job trees by path; none is a library reader."
+  },
+  {
+    "path": "crates/fin-node/tests/analysis_support/mod.rs",
+    "reason": "Tests build and inspect temporary cache and job trees by path; none is a library reader."
+  },
+  {
     "path": "crates/fin-audio/tests/a0.rs",
     "reason": "The A0 corpus reads its committed plan and expected files (and optional debug dumps) under the package directory; none is a library reader."
   },
@@ -226,6 +242,10 @@
   {
     "path": "crates/fin-workers/src/media/render_verify_test.rs",
     "reason": "Unit tests write an export into a temporary job directory, read it back and overwrite it by path; never a library path."
+  },
+  {
+    "path": "crates/fin-graphics/tests/svg_text_bound.rs",
+    "reason": "A measuring test reads an optional real font by the path FIN_SVG_MEASURE_FONT names (a developer's fixture); never a library path."
   },
   {
     "path": "crates/fin-node/src/asset_place.rs",

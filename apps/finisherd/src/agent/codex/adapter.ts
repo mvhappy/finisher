@@ -86,8 +86,8 @@ export interface CodexDeps {
   readonly guardian?: () => boolean;
   /**
    * The number of `tool:*` `deny`/`ask` rules applying to a session (`claude/auto.ts`
-   * `toolRuleCount`): an auto-mode instance's `rulesAdvisory` notice. Absent: none is given (as
-   * Claude Code's: the rule layers are built after the adapters in `wiring.ts`).
+   * `toolRuleCount`): an auto-mode instance's `rulesAdvisory` notice (`wiring.ts` counts the
+   * session's layers). Absent: none is given.
    */
   readonly toolRules?: (sessionId: string) => Promise<number> | number;
   /** Codex's commands' attribution windows (AM-5): the open awaits the index; Task 12N announces. */

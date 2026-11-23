@@ -25,6 +25,9 @@
 //! 6. compaction (`crate::compact`; holder only, writable and caught up), also under a test
 //!    lease.
 //!
+//! Every tick (poll or not) then runs one step of a seeded rebuild's background replay
+//! (`crate::diffs::step`, #384), after a failed step only on polls.
+//!
 //! Step 5's backup and step 6 can take seconds: with [`TickOptions`] off, the tick only notes
 //! them as due ([`Store::due_work`]) for the caller to run outside its tick.
 //!

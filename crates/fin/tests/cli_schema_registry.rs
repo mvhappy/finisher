@@ -108,6 +108,22 @@ fn registry_entries_carry_rpcs_identity_write_and_arg_kinds() {
     assert_eq!(command(&reg, "asset.add")["argKinds"]["path"], "path");
 }
 
+/// Every row has a stable id (arch D54): the command's first shipped name, so today its name;
+/// no command has an alias before the first public release.
+#[test]
+fn every_row_has_an_id() {
+    let reg = registry();
+    for c in reg["commands"].as_array().unwrap() {
+        assert_eq!(c["id"], c["name"], "{c}");
+        assert!(c.get("aliases").is_none(), "{c}");
+    }
+    let (_guard, dir) = real_tempdir();
+    let index = fin(&dir, &dir, &["schema", "commands"]).json;
+    for c in index["commands"].as_array().unwrap() {
+        assert_eq!(c["id"], c["name"], "{c}");
+    }
+}
+
 #[test]
 fn registry_rejects_other_arguments() {
     let (_guard, dir) = real_tempdir();

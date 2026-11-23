@@ -786,3 +786,18 @@ fn warp_shear_matches_the_spec() {
     // The truncated gamma made the first, fourth and last valid (gamma 0).
     assert_eq!(valid, [false, true, true, false, true, false]);
 }
+
+#[test]
+fn frame_id_difference_below_zero_refused() {
+    // Patch 14: frame headers with frame ids where the previous id is at or past
+    // `(1 << idLen) + current_frame_id` (the `dxva_fill` fuzz target's input, a regression seed
+    // of `dxva_fill` and `stateless_av1`). Upstream's `u32` difference went below zero: a panic
+    // here (overflow checks), a wrapped, accepted difference in release builds. The fuzz bodies
+    // assert no parser panic is caught.
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fuzz/regressions");
+    for target in ["dxva_fill", "stateless_av1"] {
+        let input = std::fs::read(dir.join(target).join("frame-id-difference-below-zero")).unwrap();
+        fin_codecs::testing::fuzz::run_av1(&input);
+        fin_codecs::testing::fuzz::run_dxva(&input);
+    }
+}

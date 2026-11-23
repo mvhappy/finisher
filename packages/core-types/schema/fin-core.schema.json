@@ -21215,7 +21215,7 @@
           ]
         },
         "reason": {
-          "description": "`missing`, `corrupt` or `manual`.",
+          "description": "`missing`, `corrupt`, `manual` or `seedDiffers`.",
           "type": "string"
         },
         "rebuiltThrough": {
@@ -24232,6 +24232,13 @@
           "description": "The BLAKE3 (hex) of the whole input, as the host staged it.",
           "type": "string"
         },
+        "faces": {
+          "description": "The faces the text is converted with, each font file in [`svg_check_font`] (the job's\ngrant): the check refuses (`JOB_INPUT_INVALID`) a file missing or not of its SHA-256,\nnever converting with fewer. None: text lays out nothing. Part of the verdict's key.",
+          "items": {
+            "$ref": "#/$defs/SvgFace"
+          },
+          "type": "array"
+        },
         "fingerprint": {
           "type": "string"
         }
@@ -24248,6 +24255,13 @@
         "blake3": {
           "description": "BLAKE3 of the bytes checked (hex): a look draws only these bytes.",
           "type": "string"
+        },
+        "faces": {
+          "description": "The faces the text was converted with (the params', sorted): what a look's listing of\nthis pass names ([`SvgChecked::faces`]).",
+          "items": {
+            "$ref": "#/$defs/SvgFace"
+          },
+          "type": "array"
         },
         "fingerprint": {
           "type": "string"
@@ -24305,6 +24319,21 @@
         "blake3": {
           "type": "string"
         },
+        "faces": {
+          "description": "The faces the check converted with ([`SvgCheckResult::faces`]): the look converts with\nthose of them the project pins, never another (a pinned family whose faces are not here\ndraws nothing, a part skip `LAYER_UNAVAILABLE {reason: svgUnchecked, why: otherFaces}`, or\n`facesRefused` / `faceMissing`, not retryable: `fin-workers`' `media/svgs.rs`).",
+          "items": {
+            "$ref": "#/$defs/SvgFace"
+          },
+          "type": "array"
+        },
+        "facesRefused": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/SvgFacesRefused"
+            }
+          ],
+          "description": "The faces whose check of these bytes was refused and kept (`SVG_UNSAFE`, `SVG_INVALID`):\na pinned family of one of them draws nothing, a part skip `LAYER_UNAVAILABLE {reason:\nsvgUnchecked, why: facesRefused}` that a retry meets again (no check of them starts)."
+        },
         "fingerprint": {
           "type": "string"
         },
@@ -24343,6 +24372,49 @@
       "required": [
         "version",
         "checks"
+      ],
+      "type": "object"
+    },
+    "SvgFace": {
+      "additionalProperties": false,
+      "description": "A face an SVG's text is converted with: a pinned font file, by its SHA-256 (64 lowercase hex\ndigits), and the face's index in it. Lists of faces are sorted and without duplicates.",
+      "properties": {
+        "face": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sha256",
+        "face"
+      ],
+      "type": "object"
+    },
+    "SvgFacesRefused": {
+      "additionalProperties": false,
+      "description": "A kept refusal of a faced check ([`SvgChecked::faces_refused`]): the faces it named, and the\nrefusal's code and `details.reason`.",
+      "properties": {
+        "code": {
+          "description": "`SVG_UNSAFE` or `SVG_INVALID`.",
+          "type": "string"
+        },
+        "faces": {
+          "items": {
+            "$ref": "#/$defs/SvgFace"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "faces",
+        "code"
       ],
       "type": "object"
     },

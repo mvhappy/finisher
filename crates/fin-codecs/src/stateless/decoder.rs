@@ -303,4 +303,8 @@ impl<M: CodecMachine, B: StatelessBackend> LocalDecoder for StatelessDecoder<M, 
     fn backend(&self) -> BackendId {
         self.backend.backend()
     }
+
+    fn device_luid(&self) -> Option<u64> {
+        self.backend.device_luid()
+    }
 }
