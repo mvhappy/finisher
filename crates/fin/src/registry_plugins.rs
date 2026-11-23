@@ -5,6 +5,7 @@
 
 use crate::commands::{agent, approval, job, plugin, project};
 use crate::registry::{Command, schema_of};
+use crate::registry_output::Output;
 
 const fn cmd(
     name: &'static str,
@@ -24,6 +25,7 @@ const fn cmd(
         schema,
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     }
 }
 

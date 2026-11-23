@@ -1,11 +1,27 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { fixtureRoot, runGate } from "./gate-helpers.mjs";
+import { untypedAdded } from "./check-registry.mjs";
 
-const generator = `process.stdout.write(JSON.stringify({ version: 1, commands: [{ name: "a" }] }));`;
-const files = (committed) => ({ "gen.mjs": generator, "packages/contracts/registry.json": committed });
-const fresh = `${JSON.stringify({ version: 1, commands: [{ name: "a" }] }, null, 2)}\n`;
-const gate = (root, ...extra) => runGate("./check-registry.mjs", ["--root", root, "--generator", `${root}/gen.mjs`, ...extra]);
+// The generator prints the registry for `registry` and the outputs for `outputs`.
+const OUTPUTS = { version: 1, outputs: { a: { type: "object" } } };
+const generatorOf = (registry, outputs = OUTPUTS) =>
+  `process.stdout.write(process.argv[2] === "outputs" ? ${JSON.stringify(JSON.stringify(outputs))} : ${JSON.stringify(JSON.stringify(registry))});`;
+const generator = generatorOf({ version: 1, commands: [{ name: "a" }] });
+const pretty = (v) => `${JSON.stringify(v, null, 2)}\n`;
+const freshOutputs = pretty(OUTPUTS);
+const files = (committed, outputs = freshOutputs) => ({
+  "gen.mjs": generator,
+  "packages/contracts/registry.json": committed,
+  "packages/contracts/fin-outputs.json": outputs,
+});
+const fresh = pretty({ version: 1, commands: [{ name: "a" }] });
+// The history check (`UNTYPED_OUTPUT_ADDED`) needs git; these fixtures have none.
+const gate = (root, ...extra) => runGate("./check-registry.mjs", ["--root", root, "--generator", `${root}/gen.mjs`, "--no-history", ...extra]);
 
 test("a registry that matches the generated one passes", () => {
   const r = gate(fixtureRoot(files(fresh)));
@@ -19,14 +35,70 @@ test("a changed registry is drift", () => {
 });
 
 test("a missing registry is drift", () => {
-  const r = gate(fixtureRoot({ "gen.mjs": generator }));
+  const r = gate(fixtureRoot({ "gen.mjs": generator, "packages/contracts/fin-outputs.json": freshOutputs }));
   assert.equal(r.code, 1);
 });
 
 test("--write regenerates it", () => {
-  const root = fixtureRoot(files("{}\n"));
+  const root = fixtureRoot(files("{}\n", "{}\n"));
   assert.equal(gate(root, "--write").code, 0);
   assert.equal(gate(root).code, 0);
+  assert.equal(readFileSync(join(root, "packages/contracts/fin-outputs.json"), "utf8"), freshOutputs);
+});
+
+test("changed outputs are drift, naming fin-outputs.json", () => {
+  const r = gate(fixtureRoot(files(fresh, freshOutputs.replace('"object"', '"array"'))));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /REGISTRY_DRIFT: packages\/contracts\/fin-outputs\.json differs from `fin schema --outputs`/);
+  assert.doesNotMatch(r.out, /registry\.json differs/);
+});
+
+test("missing outputs are drift", () => {
+  const r = gate(fixtureRoot({ "gen.mjs": generator, "packages/contracts/registry.json": fresh }));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /fin-outputs\.json/);
+});
+
+test("the untyped list only shrinks: an id the base did not list is added", () => {
+  assert.deepEqual(untypedAdded(undefined, "a\nb\n"), []);
+  assert.deepEqual(untypedAdded("a\nb\n", "a\nb\n"), []);
+  assert.deepEqual(untypedAdded("a\nb\n", "a\n"), []);
+  assert.deepEqual(untypedAdded("# note\na\n", "a\nc\n\n# c is new\n"), ["c"]);
+  assert.deepEqual(untypedAdded("a\n", undefined), []);
+});
+
+const UNTYPED = "crates/fin/tests/data/untyped-outputs.txt";
+const git = (root, ...args) => {
+  const r = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+  assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
+  return r.stdout.trim();
+};
+
+/** A repository whose base commit lists `a`; the working tree lists `later`. */
+function history(later) {
+  const root = fixtureRoot({ ...files(fresh), [UNTYPED]: "a\n" });
+  git(root, "init", "-q", "-b", "main");
+  git(root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "add", ".");
+  git(root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "chore: base");
+  const base = git(root, "rev-parse", "HEAD");
+  writeFileSync(join(root, UNTYPED), later);
+  const script = fileURLToPath(new URL("./check-registry.mjs", import.meta.url));
+  const r = spawnSync(process.execPath, [script, "--root", root, "--generator", `${root}/gen.mjs`], {
+    encoding: "utf8",
+    env: { ...process.env, FIN_GATE_BASE: base, FIN_GATE_HEAD: "" },
+  });
+  return { code: r.status, out: r.stdout + r.stderr };
+}
+
+test("UNTYPED_OUTPUT_ADDED: an id added to the untyped list since the merge base fails", () => {
+  const r = history("a\nb\n");
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /UNTYPED_OUTPUT_ADDED: b /);
+});
+
+test("a shrinking untyped list passes the history check", () => {
+  const r = history("");
+  assert.equal(r.code, 0, r.out);
 });
 
 test("the gate builds fin from the lockfile", async () => {
@@ -37,9 +109,8 @@ test("the gate builds fin from the lockfile", async () => {
 
 test("an alias before the first public release fails, naming the command", () => {
   const rows = [{ name: "a", id: "a" }, { name: "b", id: "b", aliases: [{ name: "c", state: "live" }] }];
-  const gen = `process.stdout.write(${JSON.stringify(JSON.stringify({ version: 1, commands: rows }))});`;
-  const committed = `${JSON.stringify({ version: 1, commands: rows }, null, 2)}\n`;
-  const root = fixtureRoot({ "gen.mjs": gen, "packages/contracts/registry.json": committed });
+  const committed = pretty({ version: 1, commands: rows });
+  const root = fixtureRoot({ ...files(committed), "gen.mjs": generatorOf({ version: 1, commands: rows }) });
   const r = gate(root);
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /ALIAS_BEFORE_FIRST_RELEASE: b has aliases \(c\)/);
@@ -52,8 +123,7 @@ test("an alias before the first public release fails, naming the command", () =>
 
 test("rows without aliases pass the alias check", () => {
   const rows = [{ name: "a", id: "a", aliases: [] }];
-  const gen = `process.stdout.write(${JSON.stringify(JSON.stringify({ version: 1, commands: rows }))});`;
-  const committed = `${JSON.stringify({ version: 1, commands: rows }, null, 2)}\n`;
-  const r = gate(fixtureRoot({ "gen.mjs": gen, "packages/contracts/registry.json": committed }));
+  const committed = pretty({ version: 1, commands: rows });
+  const r = gate(fixtureRoot({ ...files(committed), "gen.mjs": generatorOf({ version: 1, commands: rows }) }));
   assert.equal(r.code, 0, r.out);
 });

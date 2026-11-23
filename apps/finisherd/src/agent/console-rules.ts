@@ -20,7 +20,13 @@ const call = async <A>(c: ConsoleConnection, tag: string, payload: unknown) => v
 export function ruleLine(r: ListedRule): string {
   const where = r.where === undefined ? "" : `  where ${safe(JSON.stringify(r.where))}`;
   const scope = r.sessionId !== undefined ? `  session ${r.sessionId}` : r.projectId !== undefined ? `  project ${r.projectId}` : "";
-  return `${r.id}  ${r.layer}  ${r.effect} ${safe(r.command)}${where}${scope}  (${safe(r.source)})${r.applies ? "" : "  [ignored: project not trusted]"}${r.remembered === true ? "  [remembered: lifts a matching ask]" : ""}`;
+  return `${r.id}  ${r.layer}  ${r.effect} ${safe(r.command)}${where}${scope}  (${safe(r.source)})${r.applies ? "" : "  [ignored: project not trusted]"}${r.remembered === true ? "  [remembered: lifts a matching ask]" : ""}${renameNote(r)}`;
+}
+
+/** What an old command name in a rule or hook means now (arch D54). */
+export function renameNote(r: Pick<ListedRule, "renamed" | "oldNamesOnly">): string {
+  if (r.renamed !== undefined) return `  [renamed: now ${safe(r.renamed.to)}${r.renamed.state === "retired" ? ", old name retired" : ""}]`;
+  return r.oldNamesOnly === true ? "  [matches old names only]" : "";
 }
 
 /**
@@ -31,7 +37,7 @@ export function ruleLine(r: ListedRule): string {
 export function hookLine(h: ListedHook): string {
   const opt = (label: string, v: unknown) => (v === undefined ? "" : `  ${label} ${safe(String(v))}`);
   const extra = `${opt("file", h.file)}${opt("principals", h.principals)}${h.fin === true ? "  fin" : ""}${opt("timeout", h.timeoutS === undefined ? undefined : `${h.timeoutS}s`)}${opt("onTimeout", h.onTimeout)}`;
-  return `${safe(h.id)}  ${h.event}${opt("match", h.match)}  run ${safe(JSON.stringify(h.run ?? []))}${extra}  (${safe(h.source)})${h.applies ? "" : "  [not trusted]"}`;
+  return `${safe(h.id)}  ${h.event}${opt("match", h.match)}  run ${safe(JSON.stringify(h.run ?? []))}${extra}  (${safe(h.source)})${h.applies ? "" : "  [not trusted]"}${renameNote(h)}`;
 }
 
 export async function agentRules(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<number> {

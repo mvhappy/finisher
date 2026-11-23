@@ -39,6 +39,7 @@ mod registry_core;
 mod registry_edit;
 mod registry_inspect;
 mod registry_library;
+mod registry_output;
 mod registry_plugins;
 mod registry_rpcs;
 mod registry_rpcs_edit;
@@ -203,6 +204,12 @@ pub(crate) enum Cmd {
         /// `packages/contracts/registry.json`).
         #[arg(long)]
         registry: bool,
+        /// `fin schema <cmd> --output`: the schema of the command's answer (arch D54).
+        #[arg(long)]
+        output: bool,
+        /// Every declared output (committed as `packages/contracts/fin-outputs.json`).
+        #[arg(long)]
+        outputs: bool,
     },
 }
 
@@ -302,6 +309,10 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         let backend = backend::select(inv.project.as_deref())?;
         return commands::plugin_cmd::run(backend.as_ref(), &inv);
     }
+    // The output check's own fixtures (test-hooks only, arch D54).
+    if let Some(answer) = registry_output::fixture::run() {
+        return answer;
+    }
     // A command alias's words become the current command's before anything reads them (D54).
     let args = registry_alias::rewrite(args)?;
     // `--help` (or `-h`) anywhere before `--`: the help of the command or group it follows
@@ -312,6 +323,8 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
     let (mut cli, name) = parse_named(args)?;
     // `--dry-run` and `--idem-key` only where the command honours them (D3, CLI-1).
     flag_guard::check(&cli.globals, name.as_deref())?;
+    // What the command declares it answers, checked in tests (arch D54).
+    output::begin(name.as_deref())?;
     agent_env::apply(&mut cli.globals, name.as_deref())?;
     follow::set(&cli.globals);
     let g = &cli.globals;
@@ -333,15 +346,33 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
             scope,
             path,
             registry,
+            output: out,
+            outputs,
         }) => match command.as_slice() {
-            [] if registry && scope.is_none() && path.is_none() => {
+            [] if outputs && !registry && !out && scope.is_none() && path.is_none() => {
+                Ok(registry_output::outputs())
+            }
+            _ if outputs => Err(output::usage(
+                "--outputs takes no command, --output, --registry, --scope or --path",
+                json!({ "command": command }),
+                "run fin schema --outputs alone",
+            )),
+            [] if registry && !out && scope.is_none() && path.is_none() => {
                 Ok(commands::schema_registry::registry())
             }
             _ if registry => Err(output::usage(
-                "--registry takes no command, --scope or --path",
+                "--registry takes no command, --output, --scope or --path",
                 json!({ "command": command }),
                 "run fin schema --registry alone",
             )),
+            _ if out && (command.is_empty() || scope.is_some() || path.is_some()) => {
+                Err(output::usage(
+                    "--output takes one command and nothing else",
+                    json!({ "command": command }),
+                    "run fin schema <cmd> --output, e.g. fin schema status --output",
+                ))
+            }
+            _ if out => commands::schema::output(&command),
             [p] if p == "param" => commands::schema::params(scope.as_deref(), path.as_deref()),
             [c] if c == "commands" && scope.is_none() && path.is_none() => {
                 Ok(commands::schema::index(&configure(Cli::command())))
