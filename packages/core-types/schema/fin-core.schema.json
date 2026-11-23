@@ -27798,6 +27798,46 @@
             "workerDir"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A helper process of one job (sp5 §6.4, plan 7C Task 19): its own `tmp/` and its own\nfiles at their modes, never the job directory wholesale, `in/` or `out/` themselves, or\nanother helper's directory.",
+          "properties": {
+            "helperDir": {
+              "description": "`<jobDir>/helpers/<id>`; the input's `tmp` is its `tmp/`.",
+              "type": "string"
+            },
+            "jobDir": {
+              "description": "The job directory: `<serverData>/jobs/<jobId>` (cold) or\n`<serverData>/jobs/warm-…/jobs/<jobId>` (a warm worker's visiting job).",
+              "type": "string"
+            },
+            "kind": {
+              "const": "helper",
+              "type": "string"
+            },
+            "read": {
+              "default": [],
+              "description": "Its read files (under `<jobDir>/in/`), one rule per file.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "write": {
+              "default": [],
+              "description": "Its write and read-write files (under `<jobDir>/out/`), one rule per file.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "jobDir",
+            "helperDir"
+          ],
+          "type": "object"
         }
       ]
     },

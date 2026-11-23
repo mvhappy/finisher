@@ -9,7 +9,7 @@ use fin_jobhost::spawner::{PathGrant, Role, SpawnRequest};
 use fin_jobs::FileMode;
 
 #[cfg(test)]
-use crate::inputs::{PluginData, PluginInput};
+use crate::inputs::PluginData;
 use crate::inputs::{WorkerInput, WorkerScope};
 use crate::policy::{DeviceRule, under};
 
@@ -118,14 +118,13 @@ fn is_warm(req: &SpawnRequest, jobs: &Path) -> bool {
             .any(|g| g.path == req.cwd.join("jobs") && g.mode == FileMode::ReadWrite)
 }
 
-/// The `worker` input of a request: a cold job's (`cwd` = the job directory, strictly inside
+/// The `worker` input of a request: a helper's ([`helper::helper_input`]), a cold job's (`cwd` = the job directory, strictly inside
 /// `<serverData>/jobs`) or a warm worker's (`cwd` = its own directory there, Decision 19: the
 /// directory and its `jobs/`, never the jobs root, plus the read roots of its one project).
 pub fn worker_input(req: &SpawnRequest, server_data: &Path) -> Result<WorkerInput, String> {
     if matches!(req.role, Role::Helper { .. }) {
-        // A helper's directory is `<job>/helpers/<id>/` and its grants are its own files:
-        // mapping them is a follow-up before the profile is ready (plan 7C Task 16).
-        return Err("a helper process under the worker profile (not mapped yet)".into());
+        // Its directory is `<job>/helpers/<id>/` and its grants are its own files (Task 19).
+        return helper::helper_input(req, server_data);
     }
     let jobs = under(server_data, "jobs");
     let job_dir = &req.cwd;
@@ -200,6 +199,10 @@ fn gpu_devices() -> Vec<DeviceRule> {
 fn gpu_devices() -> Vec<DeviceRule> {
     vec![]
 }
+
+/// A helper's `worker` input: [`helper::helper_input`].
+mod helper;
+pub use helper::HELPERS_DIR;
 
 /// The `plugin` input of a request: [`plugin::plugin_input`].
 mod plugin;
@@ -342,7 +345,8 @@ mod tests {
                 assert!(e.contains(why), "{e}");
             }
         }
-        // A helper is not mapped yet.
+        // A helper's request is mapped by its own rules (`grants/helper.rs`): the job's `tmp/`
+        // is not its TMPDIR.
         let mut h = req("t", "/srv/fin/jobs/j1/helpers/a", tmp, ok());
         h.role = Role::Helper {
             kind: fin_jobs::HelperKind::Codec,

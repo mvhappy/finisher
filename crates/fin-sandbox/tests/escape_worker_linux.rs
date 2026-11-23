@@ -27,6 +27,10 @@ impl Tree {
             ("srv/settings.json", "{}"),
             ("srv/jobs/j1/in/manifest.json", "{}"),
             ("srv/jobs/j1/marker", "m"),
+            ("srv/jobs/j1/in/h.bin", "h"),
+            ("srv/jobs/j1/out/mine.bin", "0"),
+            ("srv/jobs/j1/out/other.bin", "0"),
+            ("srv/jobs/j1/helpers/h2/tmp/secret", "s"),
             ("srv/jobs/j2/in/manifest.json", "{}"),
             ("srv/jobs/w1/jobs/j3/in/manifest.json", "{}"),
             ("srv/cache/fonts/a.ttf", "font"),
@@ -39,7 +43,12 @@ impl Tree {
         ] {
             write(&t.join(p), text);
         }
-        for d in ["srv/jobs/j1/out", "srv/jobs/j1/tmp", "srv/jobs/w1/tmp"] {
+        for d in [
+            "srv/jobs/j1/out",
+            "srv/jobs/j1/tmp",
+            "srv/jobs/j1/helpers/h1/tmp",
+            "srv/jobs/w1/tmp",
+        ] {
             std::fs::create_dir_all(t.join(d)).unwrap();
         }
         Tree { _d, t }
@@ -81,6 +90,22 @@ impl Tree {
             scope: WorkerScope::Warm {
                 worker_dir: self.p("srv/jobs/w1"),
                 library_roots: vec![self.p("lib")],
+            },
+        }
+    }
+
+    /// Helper `h1` of job `j1` (plan 7C Task 19): reads `in/h.bin`, writes `out/mine.bin`.
+    fn helper(&self) -> WorkerInput {
+        WorkerInput {
+            tmp: self.p("srv/jobs/j1/helpers/h1/tmp"),
+            caches: vec![],
+            devices: vec![],
+            server_data: self.p("srv"),
+            scope: WorkerScope::Helper {
+                job_dir: self.p("srv/jobs/j1"),
+                helper_dir: self.p("srv/jobs/j1/helpers/h1"),
+                read: vec![self.p("srv/jobs/j1/in/h.bin")],
+                write: vec![self.p("srv/jobs/j1/out/mine.bin")],
             },
         }
     }
@@ -224,6 +249,46 @@ fn worker_warm_sees_only_its_dir() {
             (&["read", "$T/other-lib/d.jpg"], DENY),
             (&["read", "$T/srv/auth/local.key"], DENY),
             (&["create", "$T/lib/photos/new.jpg"], DENY),
+        ],
+    );
+}
+
+#[test]
+fn worker_helper_reaches_only_its_files() {
+    check(
+        "worker_helper_reaches_only_its_files",
+        Tree::helper,
+        &[
+            (&["read", "$T/srv/jobs/j1/in/h.bin"], ALLOW),
+            (&["write", "$T/srv/jobs/j1/out/mine.bin"], ALLOW),
+            (&["truncate", "$T/srv/jobs/j1/out/mine.bin"], ALLOW),
+            (&["create", "$T/srv/jobs/j1/helpers/h1/tmp/scratch"], ALLOW),
+            // The job's other inputs and outputs: not its files.
+            (&["read", "$T/srv/jobs/j1/in/manifest.json"], DENY),
+            (&["list", "$T/srv/jobs/j1/in"], DENY),
+            (&["write", "$T/srv/jobs/j1/out/other.bin"], DENY),
+            (&["read", "$T/srv/jobs/j1/out/other.bin"], DENY),
+            (&["create", "$T/srv/jobs/j1/out/new.bin"], DENY),
+            (&["list", "$T/srv/jobs/j1/out"], DENY),
+            // Its write file is written in place: never removed or moved.
+            (&["unlink", "$T/srv/jobs/j1/out/mine.bin"], DENY),
+            (
+                &[
+                    "rename",
+                    "$T/srv/jobs/j1/out/mine.bin",
+                    "$T/srv/jobs/j1/helpers/h1/tmp/m",
+                ],
+                DENY,
+            ),
+            // Another helper's directory, its own directory, the job's and server data.
+            (&["read", "$T/srv/jobs/j1/helpers/h2/tmp/secret"], DENY),
+            (&["create", "$T/srv/jobs/j1/helpers/h2/tmp/x"], DENY),
+            (&["list", "$T/srv/jobs/j1/helpers"], DENY),
+            (&["create", "$T/srv/jobs/j1/helpers/h1/x"], DENY),
+            (&["create", "$T/srv/jobs/j1/tmp/x"], DENY),
+            (&["read", "$T/srv/jobs/j1/marker"], DENY),
+            (&["read", "$T/srv/auth/local.key"], DENY),
+            (&["read", "$T/src/a.mp4"], DENY),
         ],
     );
 }

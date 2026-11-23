@@ -255,7 +255,7 @@ impl Spawner for SandboxSpawner {
                 let len = serde_json::to_string(&req).map_or(usize::MAX, |j| j.len());
                 if len > MAX_SELF_SANDBOX {
                     return Err(fail(format!(
-                        "the worker input is {len} bytes, over {MAX_SELF_SANDBOX} (too many sources granted one by one)"
+                        "the worker input is {len} bytes, over {MAX_SELF_SANDBOX} (too many paths granted one by one)"
                     )));
                 }
                 #[cfg(windows)]
