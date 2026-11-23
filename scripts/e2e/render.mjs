@@ -28,7 +28,7 @@ import { join } from "node:path";
 import { ROOT, assertEqual, fin, finRaw, live, log, removeTmp, scenarioTmp, startServer, stopServer, waitFor } from "./lib.mjs";
 import { trustProject } from "./hooks-lib.mjs";
 import { copyJobAside, finAsync, machineClass, nearestFrame, readPng, vfrPts } from "./look-lib.mjs";
-import { AV_MAX_S, avOffsets, beepOnsets, beepWav, blendPair, blendedLuma, checkRenderGolden, flashFrames, h264ExportEncoders, namesPluginAndAv1Web, platformTemplateMode, psnrRgb, readF32, runsH264Export, t5Failures, t5Worst } from "./render-lib.mjs";
+import { AV_MAX_S, avOffsets, beepOnsets, beepWav, blendPair, blendedLuma, checkRenderGolden, flashFrames, h264ExportEncoders, namesPluginAndAv1Web, platformTemplateMode, psnrRgb, qualityOutcome, qualityWaitMs, readF32, runsH264Export, t5Failures, t5Worst } from "./render-lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
 import { tagOf, tagged, untag } from "./ids.mjs";
 import { digest, planGolden } from "./reel-lib.mjs";
@@ -150,22 +150,28 @@ async function h264Export(sd, project, jobs, tmp) {
  * this machine's quality check, so step 5 asks for the check (`fin media caps --requalify`) and
  * waits until its result is recorded: the step then tests a qualified export, not a race with
  * the check `finisherd` starts on its own. A software VideoToolbox session (`hw: false`, a VM)
- * needs no check. A failed check fails the step.
+ * needs no check. A failed check fails the step, and so does a check job that ends without a
+ * verdict (a worker crash, an open, encode, hang or decode error) at once, with the job's error
+ * (#286); the step's own wait ends before the scenario's deadline, so its message prints.
  */
 async function requalified(sd, tmp) {
   const vt = (caps) => (caps.encoders ?? []).find((e) => e.backend === "videotoolbox" && e.codec === "h264");
-  const row = vt(fin(sd, tmp, ["media", "caps", "--requalify"]));
+  const asked = fin(sd, tmp, ["media", "caps", "--requalify"]);
+  const row = vt(asked);
   if (row === undefined || !(row.hw || row.class === "gpu")) {
     log(`no hardware VideoToolbox H.264 encoder to check (${row === undefined ? "none" : "a software session"})`);
     return;
   }
+  const job = asked.requalifying;
   let last = row;
-  const quality = () => {
+  const outcome = () => {
     last = vt(fin(sd, tmp, ["media", "caps"])) ?? last;
-    return last?.exportQuality;
+    return qualityOutcome(last, job === undefined ? undefined : fin(sd, tmp, ["job", "show", job]));
   };
   // Out of time: the last answer's VideoToolbox row says why (no result yet, or none kept).
-  const q = await waitFor("VideoToolbox's export quality check", quality, 180_000, () => `; the last answer's VideoToolbox row: ${JSON.stringify(last)}`, 2_000);
+  const done = await waitFor("VideoToolbox's export quality check", outcome, qualityWaitMs(), () => `; the last answer's VideoToolbox row: ${JSON.stringify(last)}`, 2_000);
+  need(done.error === undefined, done.error);
+  const q = done.quality;
   need(q.pass, `VideoToolbox failed this machine's export quality check: ${JSON.stringify(q)}`);
   log(`VideoToolbox qualified: worst PSNR ${q.psnr.toFixed(2)} dB, SSIM ${q.ssim.toFixed(4)}`);
 }

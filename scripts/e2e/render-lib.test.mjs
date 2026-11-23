@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { avOffsets, beepOnsets, beepWav, blendedLuma, blendPair, blessing, h264ExportEncoders, greyLuma, psnrRgb, checkRenderGolden, compareReport, flashFrames, namesPluginAndAv1Web, platformTemplateMode, readF32, reportView, runsH264Export, t5Failures, t5Worst } from "./render-lib.mjs";
+import { avOffsets, beepOnsets, qualityOutcome, qualityWaitMs, beepWav, blendedLuma, blendPair, blessing, h264ExportEncoders, greyLuma, psnrRgb, checkRenderGolden, compareReport, flashFrames, namesPluginAndAv1Web, platformTemplateMode, readF32, reportView, runsH264Export, t5Failures, t5Worst } from "./render-lib.mjs";
 
 /** A canned export report, as `fin render --json` prints it. */
 const report = (over = {}) => ({
@@ -211,4 +211,31 @@ test("PSNR over RGB", () => {
   assert.ok(Math.abs(psnrRgb(a, pic((i) => 40 * i + 1)) - 10 * Math.log10(255 * 255)) < 1e-9);
   assert.ok(psnrRgb(a, pic(() => 0)) < 10);
   assert.throws(() => psnrRgb(a, { width: 1, height: 1, rgba: Buffer.alloc(4) }), /2x1 against 1x1/);
+});
+
+test("qualityOutcome: a verdict on the row ends the wait; a check job that ended without one fails at once (#286)", () => {
+  const vt = { backend: "videotoolbox", codec: "h264", hw: true };
+  const q = { pass: true, psnr: 41, ssim: 0.99, at: "t" };
+  assert.deepEqual(qualityOutcome({ ...vt, exportQuality: q }, undefined), { quality: q });
+  // Still running, or not yet known: keep waiting.
+  assert.equal(qualityOutcome(vt, undefined), undefined);
+  assert.equal(qualityOutcome(vt, { state: "running" }), undefined);
+  // Ended with a verdict the server has not recorded yet: keep waiting.
+  const judged = { state: "succeeded", result: { checks: [{ ...vt, pass: false, failure: "psnr" }] } };
+  assert.equal(qualityOutcome(vt, judged), undefined);
+  // Ended with nothing judged (an open, encode, hang or decode error): its error at once.
+  const nothing = { state: "succeeded", result: { checks: [{ ...vt, pass: false, failure: "encode", error: "ENCODE_FAILED" }] } };
+  assert.match(qualityOutcome(vt, nothing).error, /judged nothing.*"failure":"encode".*ENCODE_FAILED/);
+  const none = { state: "succeeded", result: { checks: [] } };
+  assert.match(qualityOutcome(vt, none).error, /judged nothing/);
+  for (const state of ["failed", "cancelled", "interrupted"]) {
+    const ended = qualityOutcome(vt, { state, error: { code: "WORKER_CRASHED", message: "signal 11" } });
+    assert.match(ended.error, new RegExp(`ended ${state}.*WORKER_CRASHED`));
+  }
+});
+
+test("qualityWaitMs: the step's own wait ends before the scenario's deadline (#286)", () => {
+  assert.equal(qualityWaitMs({}), 150_000);
+  assert.equal(qualityWaitMs({ E2E_DEADLINE_MS: "600000" }), 570_000);
+  assert.equal(qualityWaitMs({ E2E_DEADLINE_MS: "20000" }), 10_000);
 });
