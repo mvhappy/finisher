@@ -709,6 +709,38 @@ fn svg_text_draws_only_with_every_checked_face() {
     }
 }
 
+/// A look shapes with exactly its check's faces or none (#130 re-review, R2): a check that
+/// bounded `TestSans` and `TestHan` under a snapshot that pins `TestHan` alone never shapes with
+/// `TestHan` alone (its bytes are all there). The text draws nothing: `TestSans` is
+/// `FONT_UNPINNED`, `TestHan` a part skip `faceMissing`, not retryable.
+#[test]
+fn svg_text_draws_no_face_when_a_checked_face_is_unpinned() {
+    let (sans, han) = (fin_testfonts::test_sans(), fin_testfonts::test_han());
+    let mut fx = Svg::new(TEXT_TWO);
+    let a = fx.pin("TestSans", &sans);
+    let b = fx.pin("TestHan", &han);
+    fx.checked_with(&[&a, &b]);
+    fx.project.fonts.pins.retain(|_, p| p.family == "TestHan");
+    let (res, rgba) = replay_reference(&fx);
+    let skips = serde_json::to_value(&res.skipped).unwrap();
+    assert_eq!(white(&rgba), 0, "{skips}");
+    let got: Vec<(String, Value)> = res
+        .skipped
+        .iter()
+        .map(|k| (k.code.clone(), k.details["families"].clone()))
+        .collect();
+    let want = [
+        ("FONT_UNPINNED".to_string(), serde_json::json!(["TestSans"])),
+        (
+            "LAYER_UNAVAILABLE".to_string(),
+            serde_json::json!(["TestHan"]),
+        ),
+    ];
+    assert_eq!(got, want, "{skips}");
+    assert_eq!(skips[1]["details"]["why"], "faceMissing", "{skips}");
+    assert_eq!(skips[1]["details"]["retryable"], false, "{skips}");
+}
+
 /// [`replay_grants_checks_only_when_trusted`] without a GPU (#282), for both check files: a
 /// truncated `in/svg-checks.json` or `in/template-checks.json` is never read by default (the
 /// look goes on to open the GPU, which `FIN_GPU=none` refuses), and is the look's

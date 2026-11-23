@@ -22,8 +22,9 @@
 //! **Fonts** (#275). The frame context carries the project's pins (`Ctx::project`) and the
 //! bytes of its font files (`Ctx::fonts`, the worker's font cache and the manifest's font
 //! assets, as captions read them). Text is converted with the faces the listed check converted
-//! with (`SvgChecked::faces`) that the project pins, whose bytes are there: never a system, a
-//! fallback or an unpinned face, and never a face the check did not bound. What the drawn layer
+//! with (`SvgChecked::faces`), all of them pinned by the project and with their bytes there, or
+//! with none: never a system, a fallback or an unpinned face, never a face the check did not
+//! bound, and never some of the check's faces without the rest. What the drawn layer
 //! leaves out is reported as its part skips ([`notes`], through `PictureProvider::notes`):
 //! families no pin names (or generic ones) as `FONT_UNPINNED {families}`, and pinned families
 //! none of whose faces the text was converted with as `LAYER_UNAVAILABLE {reason: svgUnchecked,
@@ -32,7 +33,8 @@
 //! (not retryable) when none of their pinned faces has bytes here (the host starts no check
 //! without them), else `why: otherFaces` (retryable: the faced check is still to come). The look
 //! converts with exactly the faces its check bounded and shaped with or with none: when one of
-//! them has no bytes here, the text draws nothing and its pinned families are `faceMissing`.
+//! them is no longer pinned or has no bytes here, the text draws nothing and its pinned families
+//! are `faceMissing`.
 
 use std::io::Read;
 
@@ -60,9 +62,9 @@ struct Raster {
     /// The checked bytes' BLAKE3.
     blake3: String,
     size: Size,
-    /// The faces named for it (the check's the project pins) and those its text was converted
-    /// with (`Faces::loaded`: fewer when a file's bytes were not here; such a raster is never
-    /// reused, so a face whose bytes arrive later is drawn).
+    /// The faces named for it (the check's) and those its text was converted with
+    /// (`Faces::loaded`: none when one of them was unpinned or its bytes were not here; such a
+    /// raster is never reused, so a face whose bytes arrive later is drawn).
     named: Vec<SvgFace>,
     faces: Vec<(String, u32)>,
     /// The font families its text asked for (`svgFonts`).
@@ -128,11 +130,20 @@ pub(super) fn faces_of(fonts: &dyn FontBytes, named: &[SvgFace]) -> Faces {
     Faces::of(fonts, named.iter().map(|f| (f.sha256.as_str(), f.face)))
 }
 
-/// What a look converts with: exactly the faces `named` (the check's the project pins), or none
-/// when any of them has no bytes here (#130 review, 3: the rest alone would select and
-/// substitute faces as the check, which bounded and shaped with all of them, never did; the text
-/// then draws nothing, as the faceless pass of the same bytes, which the check passed first).
-fn look_faces(fonts: &dyn FontBytes, named: &[SvgFace]) -> Faces {
+/// What a look converts with: exactly the faces `named` (the check's), or none when any of them
+/// is not pinned by `project` or has no bytes here (#130 review, 3, and re-review, R2: the rest
+/// alone would select and substitute faces as the check, which bounded and shaped with all of
+/// them, never did; the text then draws nothing, as the faceless pass of the same bytes, which
+/// the check passed first).
+fn look_faces(fonts: &dyn FontBytes, named: &[SvgFace], project: &Project) -> Faces {
+    let pins = &project.fonts.pins;
+    let pinned = named.iter().all(|f| {
+        pins.values()
+            .any(|p| p.sha256 == f.sha256 && p.face == f.face)
+    });
+    if !pinned {
+        return Faces::none();
+    }
     let faces = faces_of(fonts, named);
     if faces.loaded().len() == named.len() {
         faces
@@ -202,17 +213,10 @@ fn read_checked(
     Ok(bytes)
 }
 
-/// The faces of `checked` (a check's, sorted) that `project` pins.
-fn pinned_faces(checked: &[SvgFace], project: &Project) -> Vec<SvgFace> {
-    let pins = &project.fonts.pins;
-    let mut named: Vec<SvgFace> = checked
-        .iter()
-        .filter(|f| {
-            pins.values()
-                .any(|p| p.sha256 == f.sha256 && p.face == f.face)
-        })
-        .cloned()
-        .collect();
+/// The faces `checked` (a check's), sorted: all of them, pinned or not (a look converts with
+/// exactly these or none: [`look_faces`]).
+fn checked_faces(checked: &[SvgFace]) -> Vec<SvgFace> {
+    let mut named = checked.to_vec();
     named.sort();
     named.dedup();
     named
@@ -347,8 +351,8 @@ pub(super) fn picture<'a>(
         .svg_checks
         .of(fp)
         .ok_or_else(|| unchecked(&src.asset, "noVerdict"))?;
-    // The faces: the check's that the project still pins (their bytes are read only to draw).
-    let named = pinned_faces(&check.faces, ctx.project);
+    // The faces: the check's, all of them or none (their bytes are read only to draw).
+    let named = checked_faces(&check.faces);
     // Both caches are keyed by the checked bytes' BLAKE3, so whatever they hold was drawn from
     // the bytes this job's check names.
     let key = check.blake3.as_str();
@@ -359,7 +363,7 @@ pub(super) fn picture<'a>(
         Some(&(_, size)) => size,
         None => {
             let bytes = read_checked(asset, ctx, key, &src.asset)?;
-            let faces = look_faces(ctx.fonts.bytes(), &named);
+            let faces = look_faces(ctx.fonts.bytes(), &named, ctx.project);
             let size = prepare(&bytes, &faces).map_err(issue)?.size;
             if s.intrinsic.len() == SIZES_KEPT {
                 s.intrinsic.remove(0);
@@ -386,7 +390,7 @@ pub(super) fn picture<'a>(
                 Some(read) => read,
                 None => {
                     let b = read_checked(asset, ctx, key, &src.asset)?;
-                    let faces = look_faces(ctx.fonts.bytes(), &named);
+                    let faces = look_faces(ctx.fonts.bytes(), &named, ctx.project);
                     prepare(&b, &faces).map_err(issue)?;
                     (b, faces)
                 }
