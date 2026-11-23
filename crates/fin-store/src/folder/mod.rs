@@ -84,7 +84,9 @@ pub struct Listing {
     /// Every entry met, sorted by name as the OS spells it (the scan sorts by path).
     pub entries: Vec<Listed>,
     /// The listing itself failed part way (the directory's iterator): `entries` are those met
-    /// before. The scan fails; callers that skip what they cannot read go on.
+    /// before. The scan fails; callers that skip what they cannot read go on. A caller that
+    /// fails on the first error checks the entries' `meta` errors before this one, as the
+    /// iterator's failure is always met last.
     pub cut_short: Option<io::Error>,
 }
 
