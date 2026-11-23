@@ -61,14 +61,17 @@ pub fn encode_header(h: &Header) -> [u8; HEADER_BYTES] {
     out
 }
 
-/// Domain separation for [`seed`]; a change of inputs is a new version of this string.
+/// Domain separation for [`seed`]. Its version follows [`STAGE_ABI`] (`v1` is stage ABI 1):
+/// any change to the seed function or its inputs is `stageAbi: 2`, and this string moves with
+/// it.
 const SEED_DOMAIN: &[u8] = b"fin.stage.seed.v1\0";
 
 /// An effect's seed from its effect id (a transition's from its transition id): the first 4
 /// little-endian bytes of BLAKE3 over `"fin.stage.seed.v1\0"` and the id. The item id is not an
 /// input because `item.split` gives the right half a new item id and keeps effect ids, so both
 /// halves get one seed (their renders still differ where `itemTime` restarts). A generator's
-/// seed is its stored `seed`, not this.
+/// seed is its stored `seed`, not this. Part of stage ABI 1: any change to this function or its
+/// inputs is `stageAbi: 2`, with the domain string's version moving to match.
 pub fn seed(id: &str) -> u32 {
     let mut h = blake3::Hasher::new();
     h.update(SEED_DOMAIN);

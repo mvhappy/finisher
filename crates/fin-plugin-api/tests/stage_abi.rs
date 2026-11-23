@@ -73,10 +73,14 @@ fn seed_vectors() {
     assert_ne!(stage_abi::seed("fx1"), stage_abi::seed("fx10"));
 }
 
-/// Committed vectors: a change of the seed function is a new `stageAbi`.
+// Committed vectors of stage ABI 1. Any change to the seed function or its inputs is
+// `stageAbi: 2`, and the domain string's version (`fin.stage.seed.v1`) follows `STAGE_ABI`.
+
+/// `seed("fx1")`, stage ABI 1.
 const SEED_FX1: u32 = 0xd661_12d0;
-/// Committed vectors: a change of the seed function is a new `stageAbi`.
+/// `seed("fx12")`, stage ABI 1.
 const SEED_FX12: u32 = 0xcaba_6405;
+/// `seed("tr3")` (a transition id), stage ABI 1.
 const SEED_TR3: u32 = 0xcf04_c8fc;
 
 fn tx(ops: Vec<Op>) -> Tx {
