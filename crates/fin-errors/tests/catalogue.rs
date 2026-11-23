@@ -316,3 +316,18 @@ impl Details for NestedDetails {
 }
 
 const NESTED: Entry = Entry::typed::<NestedDetails>("core", Class::Validation);
+
+/// `COMMAND_RETIRED` (arch D54, #325) is typed from its first row: `{command, use}` on the
+/// command line, with `line` in a `batch` line or an `apply` edit.
+#[test]
+fn command_retired_is_typed() {
+    let e = fin_errors::find("COMMAND_RETIRED").expect("a row");
+    assert!(!e.open);
+    assert_eq!(e.class, Class::Usage);
+    let notice = json!({ "command": "lane.add", "use": "track.add" });
+    assert_eq!((e.check)(&notice), Ok(()));
+    let at_line = json!({ "command": "lane.add", "use": "track.add", "line": 2 });
+    assert_eq!((e.check)(&at_line), Ok(()));
+    assert!((e.check)(&json!({ "command": "lane.add" })).is_err());
+    assert!((e.check)(&json!({ "command": "a", "use": "b", "extra": 1 })).is_err());
+}

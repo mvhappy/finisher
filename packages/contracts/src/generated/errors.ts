@@ -5,6 +5,8 @@
  * `pnpm --filter @finisher/core-types generate:errors`.
  */
 
+import { Schema } from "effect";
+
 export type ErrorClass = "usage" | "validation" | "conflict" | "unavailable" | "internal" | "denied" | "pending";
 
 /** Each code's class (its catalogue row): what a caller does about it, and `fin`'s exit. */
@@ -54,6 +56,7 @@ export const ERROR_CLASS = {
   CLIP_OVERLAP: "validation",
   CLOCK_SUSPECT: "unavailable",
   CODEC_UNAVAILABLE: "unavailable",
+  COMMAND_RETIRED: "usage",
   CONFIRMATION_REQUIRED: "denied",
   CONFLICT: "conflict",
   CONSENT_UI_ONLY: "usage",
@@ -506,6 +509,7 @@ export interface ErrorDetails {
   CODEC_UNAVAILABLE: {
     [k: string]: unknown;
   };
+  COMMAND_RETIRED: CommandRetired;
   CONFIRMATION_REQUIRED: {
     [k: string]: unknown;
   };
@@ -1431,3 +1435,35 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
 }
+/**
+ * `COMMAND_RETIRED` (arch D54, #325): a retired command alias, on the command line, in a
+ * `batch` line or in an `apply` edit (there inside `APPLY_INVALID`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CommandRetired".
+ */
+export interface CommandRetired {
+  /**
+   * The retired alias as written.
+   */
+  command: string;
+  /**
+   * The `batch` line or `apply` edit that named it (1-based).
+   */
+  line?: number | null;
+  /**
+   * The command's current name.
+   */
+  use: string;
+}
+
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
+/** A value Rust has validated, passed through: `Schema.Unknown` typed as its generated type. */
+const opaque = <A>() => Schema.Unknown as unknown as Schema.Codec<A>;
+
+export const CommandRetiredSchema = Schema.Struct({
+  command: Schema.String,
+  line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  use: Schema.String,
+});
+export const commandRetiredMatches: Same<typeof CommandRetiredSchema.Type, CommandRetired> = true;

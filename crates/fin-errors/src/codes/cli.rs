@@ -1,8 +1,11 @@
 //! The cli feature's error codes (#323): seeded from the old exit tables, with the comments
 //! they stood under there; details `Open` until typed (errors plan Task 4).
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
 use crate::Class::*;
-use crate::Entry;
+use crate::{Details, Entry};
 
 const F: &str = "cli";
 
@@ -12,4 +15,24 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "USAGE", Usage),
     Entry::open(F, "WAIT_TIMEOUT", Unavailable),
     Entry::open(F, "GUIDE_TOPIC_UNKNOWN", Validation),
+    Entry::typed::<CommandRetired>(F, Usage),
 ];
+
+/// `COMMAND_RETIRED` (arch D54, #325): a retired command alias, on the command line, in a
+/// `batch` line or in an `apply` edit (there inside `APPLY_INVALID`).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CommandRetired {
+    /// The retired alias as written.
+    pub command: String,
+    /// The command's current name.
+    #[serde(rename = "use")]
+    pub use_name: String,
+    /// The `batch` line or `apply` edit that named it (1-based).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
+}
+
+impl Details for CommandRetired {
+    const CODE: &'static str = "COMMAND_RETIRED";
+}
