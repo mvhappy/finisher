@@ -286,7 +286,7 @@ async function resolveFolders(folders: ReadonlySet<string>, env: PathEnv): Promi
 type Spelling = { readonly targets: readonly (readonly Spelled[])[]; readonly search: boolean } | null;
 
 /** Every path of a Codex patch (`changes[].path`, `kind.move_path`); null when it names none or one is not text. */
-function patchPaths(input: unknown): unknown[] | null {
+export function patchPaths(input: unknown): unknown[] | null {
   const changes = field(input, "changes");
   if (!Array.isArray(changes) || changes.length === 0) return null;
   const out: unknown[] = [];

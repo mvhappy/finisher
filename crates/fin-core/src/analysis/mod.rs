@@ -4,7 +4,8 @@
 //! recipe that made them. This module holds the pure, wasm32-clean types and functions every
 //! side agrees on:
 //!
-//! - [`ArtifactRef`] (`ar:<kind>:<hex16>`) and the closed [`ArtifactKind`] enum;
+//! - [`ArtifactRef`] (`ar:<kind>:<hex16>`) and [`ArtifactKind`]: a closed
+//!   [`BuiltinArtifactKind`] or a pack's publisher-qualified kind (arch D47);
 //! - the [`Recipe`] (portable [`RecipeSpec`], machine-local [`RecipeInput`] and
 //!   [`RuntimeClass`]), its canonical JSON and its id (the first 16 hex digits of BLAKE3);
 //! - the [`Transcript`] artifact (kv [`TRANSCRIPT_KV`]) and its validation;
@@ -19,13 +20,18 @@
 
 mod artifact;
 mod cache;
+mod kind;
 mod marks;
 mod recipe;
 mod transcript;
 mod words;
 
-pub use artifact::{ArtifactKind, ArtifactRef};
+pub use artifact::ArtifactRef;
 pub use cache::{AnalysisCacheStatus, AnalysisCommitted, AnalysisEntry, AnalysisGcResult};
+pub use kind::{
+    ArtifactKind, BuiltinArtifactKind, RESERVED_DEVICE_NAMES, decode_pack_kind_dir,
+    encode_pack_kind_dir, is_device_name, pack_kind_name_ok, plugin_id_ok,
+};
 pub use marks::{Mark, MarkSet, Marks, RESERVED_MARK_SETS, marks};
 pub use recipe::{
     FeedRef, Provider, Recipe, RecipeInput, RecipeSpec, RuntimeClass, canonical_json,
@@ -44,6 +50,7 @@ use schemars::SchemaGenerator;
 /// Names this module's wire types in a schema generator (`fin-store`'s `export_schema`, so
 /// `@finisher/core-types` carries them).
 pub fn register_schemas(g: &mut SchemaGenerator) {
+    g.subschema_for::<BuiltinArtifactKind>();
     g.subschema_for::<ArtifactKind>();
     g.subschema_for::<ArtifactRef>();
     g.subschema_for::<Provider>();

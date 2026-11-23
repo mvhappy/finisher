@@ -2,7 +2,12 @@
 //! staging files go; a row whose files are gone is dropped; a pair of files without a row is
 //! adopted when its meta parses strictly, names it, its recipe recomputes its id and the
 //! artifact's size and BLAKE3 match (serving no project until a commit or `serve` names one);
-//! anything else under a kind's directory is deleted. Never fails the open over a leftover.
+//! anything else under a kind's directory is deleted. A built-in kind's directory is `<kind>/`,
+//! a pack kind's `@<publisher>/<name>/<kind>/` (#313), `<kind>` read back by
+//! `decode_pack_kind_dir` (#460: `f_aces/` is `fAces`); a name at the root or at the `@` levels
+//! that is not a kind's (or its plugin id's) is left alone, a `<kind>` name that does not
+//! decode too (an interim build's un-encoded `fAces/` among them). Never fails the open over a
+//! leftover.
 
 // The cache's own files under server data, never a library path.
 #![allow(clippy::disallowed_methods)]
@@ -12,7 +17,9 @@ use std::io::Read;
 use std::path::Path;
 
 use fin_core::CoreError;
-use fin_core::analysis::{ArtifactKind, ArtifactRef};
+use fin_core::analysis::{
+    ArtifactKind, ArtifactRef, BuiltinArtifactKind, decode_pack_kind_dir, plugin_id_ok,
+};
 use serde::Serialize;
 
 use super::commit::{MAX_ARTIFACT_BYTES, META_CAP, Meta};
@@ -55,63 +62,105 @@ impl Cache {
         }
         let now = self.now();
         for (name, is_dir) in names {
-            let Some(kind) = ArtifactKind::from_name(&name) else {
-                continue;
-            };
-            let dir = self.root.join(&name);
-            if !is_dir {
-                let _ = remove_any(&dir);
-                out.deleted += 1;
-                continue;
-            }
-            let mut groups: BTreeSet<String> = BTreeSet::new();
-            for (file, _) in list(&dir)? {
-                let stem = file
-                    .strip_suffix(".meta.json")
-                    .or_else(|| file.strip_suffix(".json"))
-                    .filter(|s| hex16(s));
-                match stem {
-                    Some(s) => {
-                        groups.insert(s.to_string());
-                    }
-                    None => {
-                        let _ = remove_any(&dir.join(&file));
-                        out.deleted += 1;
-                    }
-                }
-            }
-            for stem in groups {
-                let Ok(r) = ArtifactRef::new(kind, stem) else {
-                    continue;
-                };
-                if self.index.contains(&r.to_string())? {
-                    continue;
-                }
-                match self.verify(&r) {
-                    Some(meta) => {
-                        let entry = Entry {
-                            artifact: r.clone(),
-                            kind,
-                            fingerprint: meta.recipe.input.fingerprint.clone(),
-                            recipe: meta.recipe,
-                            bytes: meta.bytes,
-                            content_blake3: meta.content_blake3,
-                            duration_ms: meta.duration_ms,
-                            created_at: meta.created_at,
-                            last_use_at: now,
-                        };
-                        self.index.insert(&entry, &[])?;
-                        out.adopted += 1;
-                    }
-                    None => {
-                        let _ = remove_any(&self.file_of(&r));
-                        let _ = remove_any(&self.meta_of(&r));
-                        out.deleted += 1;
-                    }
-                }
+            if let Some(kind) = BuiltinArtifactKind::from_name(&name).map(ArtifactKind::from) {
+                self.adopt_kind(kind, &self.root.join(&name), is_dir, now, &mut out)?;
+            } else if name.starts_with('@') && is_dir {
+                self.adopt_publisher(&name, now, &mut out)?;
             }
         }
         Ok(out)
+    }
+
+    /// `@<publisher>/`: every `<name>/<kind>/` under it whose `<kind>` decodes
+    /// (`decode_pack_kind_dir`, canonical names only) to a pack kind of a plugin id; any other
+    /// name at these two levels, and anything there that is not a directory, is left alone (as
+    /// an unknown name at the root is).
+    fn adopt_publisher(
+        &mut self,
+        publisher: &str,
+        now: i64,
+        out: &mut Adopted,
+    ) -> Result<(), CoreError> {
+        let pub_dir = self.root.join(publisher);
+        for (name, is_dir) in list(&pub_dir)? {
+            let plugin = format!("{publisher}/{name}");
+            if !is_dir || !plugin_id_ok(&plugin) {
+                continue;
+            }
+            let plugin_dir = pub_dir.join(&name);
+            for (dir_name, is_dir) in list(&plugin_dir)? {
+                let kind = decode_pack_kind_dir(&dir_name)
+                    .and_then(|k| ArtifactKind::parse(&format!("{plugin}:{k}")).ok());
+                if let Some(kind) = kind {
+                    self.adopt_kind(kind, &plugin_dir.join(&dir_name), is_dir, now, out)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// One kind's directory `dir` (a name that is not a directory is deleted): pairs of files
+    /// adopted or deleted, anything else deleted.
+    fn adopt_kind(
+        &mut self,
+        kind: ArtifactKind,
+        dir: &Path,
+        is_dir: bool,
+        now: i64,
+        out: &mut Adopted,
+    ) -> Result<(), CoreError> {
+        if !is_dir {
+            let _ = remove_any(dir);
+            out.deleted += 1;
+            return Ok(());
+        }
+        let mut groups: BTreeSet<String> = BTreeSet::new();
+        for (file, _) in list(dir)? {
+            let stem = file
+                .strip_suffix(".meta.json")
+                .or_else(|| file.strip_suffix(".json"))
+                .filter(|s| hex16(s));
+            match stem {
+                Some(s) => {
+                    groups.insert(s.to_string());
+                }
+                None => {
+                    let _ = remove_any(&dir.join(&file));
+                    out.deleted += 1;
+                }
+            }
+        }
+        for stem in groups {
+            let Ok(r) = ArtifactRef::new(kind.clone(), stem) else {
+                continue;
+            };
+            if self.index.contains(&r.to_string())? {
+                continue;
+            }
+            match self.verify(&r) {
+                Some(meta) => {
+                    let entry = Entry {
+                        artifact: r.clone(),
+                        kind: kind.clone(),
+                        fingerprint: meta.recipe.input.fingerprint.clone(),
+                        recipe: meta.recipe,
+                        bytes: meta.bytes,
+                        content_blake3: meta.content_blake3,
+                        duration_ms: meta.duration_ms,
+                        created_at: meta.created_at,
+                        last_use_at: now,
+                    };
+                    self.index.insert(&entry, &[])?;
+                    out.adopted += 1;
+                }
+                None => {
+                    let _ = remove_any(&self.file_of(&r));
+                    let _ = remove_any(&self.meta_of(&r));
+                    out.deleted += 1;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// An artifact without a row: its meta parses (strictly), names it, its recipe recomputes
@@ -126,7 +175,7 @@ impl Cache {
         if meta.artifact != r.to_string() || meta.recipe.check().is_err() {
             return None;
         }
-        if &meta.recipe.artifact_ref(r.kind) != r || meta.bytes > MAX_ARTIFACT_BYTES {
+        if &meta.recipe.artifact_ref(r.kind.clone()) != r || meta.bytes > MAX_ARTIFACT_BYTES {
             return None;
         }
         let file = fin_shm::checked_open(&self.file_of(r), meta.bytes).ok()?;

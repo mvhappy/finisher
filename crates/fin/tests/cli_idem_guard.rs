@@ -28,12 +28,12 @@ fn script(tag: &str, _payload: &Value) -> Reply {
     }
 }
 
-/// What one sample's stdin is: a batch of one write.
+/// What one sample's stdin is: a batch of one write, an apply spec of one edit.
 fn stdin_of(sample: &str) -> &'static str {
-    if sample == "batch" {
-        r#"{"cmd":"clip.delete","args":{"clip":"c1"}}"#
-    } else {
-        ""
+    match sample {
+        "batch" => r#"{"cmd":"clip.delete","args":{"clip":"c1"}}"#,
+        "apply -" => r#"{"version":1,"edits":[{"cmd":"clip.delete","args":{"clip":"c1"}}]}"#,
+        _ => "",
     }
 }
 

@@ -22,7 +22,7 @@ import { isDeepStrictEqual } from "node:util";
 import { ROOT, WIN, assertEqual, fin, live, log, removeTmp, scenarioTmp, startServer, stopServer, storedEntries, waitFor } from "./lib.mjs";
 import { checkGolden, planGolden } from "./reel-lib.mjs";
 import { realCache, seedFonts } from "./reel-real.mjs";
-import { GOLDEN_DIR, blessing, copyJobAside, filesDigest, finAsync, machineClass, mediaWorkers, nearestFrame, placeFlat, placeRotated, pngsBelow, readFrameId, readPng, vfrPts } from "./look-lib.mjs";
+import { GOLDEN_DIR, blessing, copyJobAside, filesDigest, finAsync, machineClass, mediaWorkers, nearestFrame, placeFlat, placeRotated, pngsBelow, readFrameId, readPng, TIMELINE_SIZE, vfrPts } from "./look-lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
 import { tagOf, tagged, untag } from "./ids.mjs";
 
@@ -138,7 +138,7 @@ export async function run() {
       // The job directory is removed once the job ends: copy its `in/` aside while it runs.
       rmSync(asideDir, { recursive: true, force: true });
       let done = false;
-      const pending = finAsync(sd, project, ["look", "--at", AT.join(","), "--originals"]).finally(() => (done = true));
+      const pending = finAsync(sd, project, ["look", "--size", TIMELINE_SIZE, "--at", AT.join(","), "--originals"]).finally(() => (done = true));
       jobDir = await copyJobAside(jobs, asideDir, () => done);
       const r = await pending;
       if (r.status !== 0) throw new Error(`fin look exited ${r.status}: ${r.text} ${r.stderr}`);
@@ -246,7 +246,7 @@ async function captionsDrawn(tmp) {
     assertEqual(imported.resolved.fonts.planned.map((p) => p.key), ["Inter|700|normal"], "the pinned face");
     const inter = (st) => st.files.find((x) => x.keys.includes("Inter|700|normal"))?.state.state;
     await waitFor("Inter Bold cached", () => inter(f(["fonts", "status"])) === "cached" || undefined, 15_000, () => `: ${inter(f(["fonts", "status"]))}`, 200);
-    const look = f(["look", "--at", DRAWN_AT.join(",")]);
+    const look = f(["look", "--size", TIMELINE_SIZE, "--at", DRAWN_AT.join(",")]);
     assertEqual(look.skipped, [], "skipped with the font cached");
     assertEqual(look.frames.map((fr) => [fr.width, fr.height]), DRAWN_AT.map(() => [1080, 1920]), "frame sizes");
     const pictures = look.frames.map((fr) => readPng(fr.file));
@@ -295,7 +295,7 @@ async function proxyLook(f, originals, cfr, assets) {
     const made = f(["media", "proxy", asset, "--tier", "1080"]);
     assertEqual([made.tier, made.state], ["1080", "ready"], `the 1080 proxy of ${asset}`);
   }
-  const look = f(["look", "--at", AT.join(",")]);
+  const look = f(["look", "--size", TIMELINE_SIZE, "--at", AT.join(",")]);
   assertEqual(look.frames.map((fr) => fr.source), AT.map(() => "proxy"), "frames read from the proxies");
   assertEqual(look.frames.map((fr) => fr.plan), originals.frames.map((fr) => fr.plan), "the same plans");
   const vfr = vfrPts(60);
@@ -311,7 +311,7 @@ async function proxyLook(f, originals, cfr, assets) {
     assertEqual(readFrameId(readPng(look.frames[i].file), place, scale), want, `frame id at ${AT[i]} through the proxy`);
   }
   // `--originals` still reads the originals, and its files are as they were.
-  const again = f(["look", "--at", AT.join(","), "--originals"]);
+  const again = f(["look", "--size", TIMELINE_SIZE, "--at", AT.join(","), "--originals"]);
   assertEqual(again.frames.map((fr) => fr.source), AT.map(() => "original"), "--originals");
   assertEqual(again.frames.map((fr) => fr.file), originals.frames.map((fr) => fr.file), "the originals' files");
 }
@@ -340,9 +340,9 @@ function proxyLookEdits(sd, tmp) {
   const made = f(["media", "proxy", asset, "--tier", "1080"]);
   assertEqual([made.tier, made.state], ["1080", "ready"], "the 1080 proxy of the edit-listed clip");
   const ids = (look) => look.frames.map((fr) => readFrameId(readPng(fr.file), placeFlat, 1.125));
-  const original = f(["look", "--at", EDITS_AT.join(","), "--originals"]);
+  const original = f(["look", "--size", TIMELINE_SIZE, "--at", EDITS_AT.join(","), "--originals"]);
   assertEqual(ids(original), EDITS_IDS, "the original's frame ids across the cut and the repeat");
-  const proxied = f(["look", "--at", EDITS_AT.join(",")]);
+  const proxied = f(["look", "--size", TIMELINE_SIZE, "--at", EDITS_AT.join(",")]);
   assertEqual(proxied.frames.map((fr) => fr.source), EDITS_AT.map(() => "proxy"), "frames read from the proxy");
   assertEqual(proxied.frames.map((fr) => fr.plan), original.frames.map((fr) => fr.plan), "the same plans");
   assertEqual(ids(proxied), EDITS_IDS, "the proxy's frame ids across the cut and the repeat");

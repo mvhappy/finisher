@@ -5,6 +5,8 @@
 //   `@dev/<name>`, it must be a code plugin, and it may not declare models (8C's, Decision 18);
 // - its permissions are shown and approved on the console before the server starts
 //   (`console/dev-plugin.ts`); nothing is installed without that answer;
+// - the folder is loaded again at activation and the row and grants are written from that load;
+//   a plugin that changed since the person approved it is asked again (#437);
 // - the row (`source: dev`, `dir` = the folder's real path, enabled) and its grants are written
 //   at start and deleted when the server stops; a start deletes any a crash left, so a
 //   developer plugin never outlives its run;
@@ -17,6 +19,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import type { Manifest, ValidationReport } from "@finisher/core-types";
 import { sandboxPluginPackageCheck, validateManifest } from "@finisher/fin-node";
 import { Effect } from "effect";
+import { canonicalJson } from "../../agent/approvals.ts";
 import type { Audit } from "../../control/audit.ts";
 import { safe } from "../../console/safe.ts";
 import { finError } from "../../errors.ts";
@@ -37,6 +40,34 @@ const DEV_PRINCIPAL = { kind: "console", id: "console" } as const;
 export interface DevPlugin {
   readonly dir: string;
   readonly manifest: Manifest;
+}
+
+/**
+ * A developer plugin the person approved on the console, with what activation needs: the server
+ * data it was checked against, and how to ask the person again about a plugin that changed since.
+ * `reapprove` answers the plugin the person approved last, or throws their refusal.
+ */
+export interface ApprovedDevPlugin extends DevPlugin {
+  readonly serverData: string;
+  readonly reapprove: (changed: DevPlugin) => Promise<DevPlugin>;
+}
+
+/** Whether `a` and `b` are the same plugin: one real path and one validated manifest (key order aside). */
+export const sameDevPlugin = (a: DevPlugin, b: DevPlugin): boolean => a.dir === b.dir && canonicalJson(a.manifest) === canonicalJson(b.manifest);
+
+/** Why activation refused a developer plugin: `refusal` is reported as the console reports it. */
+export class DevRefusal extends Error {
+  readonly refusal: unknown;
+  constructor(refusal: unknown) {
+    super("the developer plugin was refused at activation");
+    this.refusal = refusal;
+  }
+}
+
+/** The plugin to activate: `dev` loaded again from its real path, asked again when it changed. */
+export async function activationLoad(dev: ApprovedDevPlugin): Promise<DevPlugin> {
+  const now = await loadDevPlugin(dev.dir, dev.serverData);
+  return sameDevPlugin(now, dev) ? now : dev.reapprove(now);
 }
 
 const NOT_A_FOLDER_FIX = "Name the folder that holds your plugin's finisher-plugin.json.";
@@ -142,30 +173,36 @@ export function installDevPlugin(tables: PluginTables, dev: DevPlugin, at: numbe
 
 /**
  * The start's developer-mode step (before anything serves): rows an earlier run left go; `dev`,
- * when the person approved one, is installed until the scope closes, and warned about.
+ * when the person approved one, is loaded again (and asked again when it changed: #437) and
+ * installed from that load until the scope closes, and warned about. A refusal fails the step
+ * with a `DevRefusal`. The load and any question run before the (uninterruptible) acquire, so a
+ * stop signal is not held up by an unanswered prompt.
  */
-export const devPluginForRun = (tables: PluginTables, dev: DevPlugin | undefined, log: (message: string) => void, audit?: Pick<Audit, "append">, clock: () => number = Date.now) =>
-  Effect.acquireRelease(
-    Effect.sync(() => {
-      clearDevPlugins(tables);
-      if (dev === undefined) return;
-      installDevPlugin(tables, dev, clock());
-      const id = String(dev.manifest.id);
-      const permissions = (dev.manifest.permissions ?? []).length;
-      // Audited as the console's install and grant, like an approved plan's (`plugins/rpc.ts`).
-      const base = { pluginId: id, version: dev.manifest.version, source: "dev" };
-      audit?.append({ kind: "plugin.install", principal: DEV_PRINCIPAL, outcome: "ok", details: { ...base, permissionsAdded: permissions } });
-      if (permissions > 0) audit?.append({ kind: "plugin.grant", principal: DEV_PRINCIPAL, outcome: "ok", details: { ...base, permissionsAdded: permissions } });
-      log(`finisherd: developer plugin ${safe(id)} ${safe(dev.manifest.version)} is served from ${safe(dev.dir)} for this run only; agents and MCP clients cannot reach it`);
-      const w = devUnconfined();
-      if (w !== undefined) log(`finisherd: ${w.code} (${safe(id)}): ${w.message}`);
-    }),
-    () =>
+export const devPluginForRun = (tables: PluginTables, dev: ApprovedDevPlugin | undefined, log: (message: string) => void, audit?: Pick<Audit, "append">, clock: () => number = Date.now) =>
+  Effect.gen(function* () {
+    const fresh = dev === undefined ? undefined : yield* Effect.tryPromise({ try: () => activationLoad(dev), catch: (e) => new DevRefusal(e) });
+    yield* Effect.acquireRelease(
       Effect.sync(() => {
-        try {
-          clearDevPlugins(tables);
-        } catch {
-          // The control store is busy or closing: the next start removes the row.
-        }
+        clearDevPlugins(tables);
+        if (fresh === undefined) return;
+        installDevPlugin(tables, fresh, clock());
+        const id = String(fresh.manifest.id);
+        const permissions = (fresh.manifest.permissions ?? []).length;
+        // Audited as the console's install and grant, like an approved plan's (`plugins/rpc.ts`).
+        const base = { pluginId: id, version: fresh.manifest.version, source: "dev" };
+        audit?.append({ kind: "plugin.install", principal: DEV_PRINCIPAL, outcome: "ok", details: { ...base, permissionsAdded: permissions } });
+        if (permissions > 0) audit?.append({ kind: "plugin.grant", principal: DEV_PRINCIPAL, outcome: "ok", details: { ...base, permissionsAdded: permissions } });
+        log(`finisherd: developer plugin ${safe(id)} ${safe(fresh.manifest.version)} is served from ${safe(fresh.dir)} for this run only; agents and MCP clients cannot reach it`);
+        const w = devUnconfined();
+        if (w !== undefined) log(`finisherd: ${w.code} (${safe(id)}): ${w.message}`);
       }),
-  );
+      () =>
+        Effect.sync(() => {
+          try {
+            clearDevPlugins(tables);
+          } catch {
+            // The control store is busy or closing: the next start removes the row.
+          }
+        }),
+    );
+  });

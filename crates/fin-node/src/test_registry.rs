@@ -61,6 +61,11 @@ struct FullPackage {
     /// `contributes`, `messages` and `locales`; with `files`, its own `dist/plugin.mjs`).
     #[serde(default)]
     manifest: Option<serde_json::Map<String, Value>>,
+    /// Custom metadata keys signed over the published ones (`requires`, `hostApi`): a registry
+    /// offering what this host would refuse, which the editor's validation does not publish
+    /// (#428). Search reads only these; the package bytes are the published ones.
+    #[serde(default)]
+    signed: Option<serde_json::Map<String, Value>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -112,6 +117,7 @@ fn full(p: &PackageSpec) -> Result<FullPackage> {
                 files: BTreeMap::new(),
                 contributes: None,
                 manifest: None,
+                signed: None,
             }
         }
         PackageSpec::Full(f) => FullPackage::clone(f),
@@ -287,7 +293,10 @@ fn apply(b: &mut RepoBuilder, keys_dir: &Path, spec: &Spec) -> Result<()> {
         let p = full(p)?;
         let k = publisher_key(b, keys_dir, &publisher_of(&p.id)?, &mut keys)?;
         let archive = pack(&p, &scratch)?;
-        b.publish(&archive, &k).map_err(|e| fail("a package", e))?;
+        let t = b.publish(&archive, &k).map_err(|e| fail("a package", e))?;
+        if let Some(signed) = &p.signed {
+            resign(b, &t.role, &t.name, signed, &k)?;
+        }
     }
     for y in &spec.yanks {
         let (id, version) = split_at_version(y)?;
@@ -301,6 +310,28 @@ fn apply(b: &mut RepoBuilder, keys_dir: &Path, spec: &Spec) -> Result<()> {
             .map_err(|e| fail("an advisory", e))?;
     }
     Ok(())
+}
+
+/// Signs `keys` over the custom metadata of `role`'s target `name`.
+fn resign(
+    b: &mut RepoBuilder,
+    role: &str,
+    name: &str,
+    keys: &serde_json::Map<String, Value>,
+    key: &SigningKey,
+) -> Result<()> {
+    let mut targets = b.role(role).cloned().ok_or_else(|| fail("a role", role))?;
+    let t = targets
+        .targets
+        .iter_mut()
+        .find(|(n, _)| n.raw() == name)
+        .map(|(_, t)| t)
+        .ok_or_else(|| fail("a target", name))?;
+    for (k, v) in keys {
+        t.custom.insert(k.clone(), v.clone());
+    }
+    b.commit_unchecked_role(role, targets, std::slice::from_ref(key))
+        .map_err(|e| fail("a re-signed target", e))
 }
 
 fn clock(age_days: u32) -> Arc<FixedClock> {

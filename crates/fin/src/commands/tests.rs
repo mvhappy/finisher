@@ -6,7 +6,7 @@ use std::path::Path;
 use fin_core::{CommittedTx, Rational, Tx, new_project};
 
 use super::*;
-use crate::backend::{Probed, Snapshot};
+use crate::backend::{CommitOpts, Probed, Snapshot};
 use crate::output::exit_code;
 
 /// An empty project at rev 1 (generation `g1`) whose server rejects every commit with
@@ -34,8 +34,8 @@ impl Backend for Rejecting {
             generation: Some(json!({ "incarnation": "g1", "n": 0 })),
         })
     }
-    fn commit(&self, _tx: &Tx, generation: Option<&Value>) -> Result<CommittedTx, CoreError> {
-        *self.sent.borrow_mut() = generation.cloned();
+    fn commit(&self, _: &Tx, g: Option<&Value>, _: &CommitOpts) -> Result<CommittedTx, CoreError> {
+        *self.sent.borrow_mut() = g.cloned();
         Err(self.answer.clone())
     }
     fn tx_get(&self, _tx_id: &str) -> Result<TxLookup, CoreError> {
@@ -83,8 +83,8 @@ impl Backend for LostAnswer {
     fn snapshot(&self, branch: &str) -> Result<Snapshot, CoreError> {
         self.0.snapshot(branch)
     }
-    fn commit(&self, tx: &Tx, generation: Option<&Value>) -> Result<CommittedTx, CoreError> {
-        self.0.commit(tx, generation)
+    fn commit(&self, tx: &Tx, g: Option<&Value>, o: &CommitOpts) -> Result<CommittedTx, CoreError> {
+        self.0.commit(tx, g, o)
     }
     fn tx_get(&self, tx_id: &str) -> Result<TxLookup, CoreError> {
         Ok(match &*self.0.sent.borrow() {
@@ -173,8 +173,8 @@ impl Backend for Moved {
     fn snapshot(&self, branch: &str) -> Result<Snapshot, CoreError> {
         self.0.snapshot(branch)
     }
-    fn commit(&self, tx: &Tx, generation: Option<&Value>) -> Result<CommittedTx, CoreError> {
-        self.0.commit(tx, generation)
+    fn commit(&self, tx: &Tx, g: Option<&Value>, o: &CommitOpts) -> Result<CommittedTx, CoreError> {
+        self.0.commit(tx, g, o)
     }
     fn tx_get(&self, tx_id: &str) -> Result<TxLookup, CoreError> {
         let mut c = landed(tx_id);
@@ -581,13 +581,14 @@ fn args_hash_of_4c_keyframe_inputs_is_unchanged() {
 }
 
 /// 6D Task 14 review S1: `asset.probe` names the branch the asset is added on, so an SVG's
-/// fonts are checked against that branch's pins; without one (a plain probe) none is sent.
+/// fonts are checked against that branch's pins; without one (a plain probe) none is sent. An
+/// add or update on a branch asks the server to place a workspace file (7G Task 10, `place`).
 #[test]
 fn asset_probe_payload_names_the_add_branch() {
     let p = crate::probed::probe_payload("p1", "/m/a.svg", None, Some("try-1"));
     assert_eq!(
         p,
-        json!({ "projectId": "p1", "path": "/m/a.svg", "branch": "try-1" })
+        json!({ "projectId": "p1", "path": "/m/a.svg", "branch": "try-1", "place": true })
     );
     let m = crate::probed::probe_payload("p1", "/m/a.mp4", Some("matte"), None);
     assert_eq!(

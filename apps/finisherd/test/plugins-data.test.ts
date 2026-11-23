@@ -18,7 +18,7 @@ afterEach(() => {
 
 function serverData(): string {
   const sd = realpathSync(mkdtempSync(join(tmpdir(), "fin-plugin-data-")));
-  cleanups.push(() => rmSync(sd, { recursive: true, force: true }));
+  cleanups.push(() => rmSync(sd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   return sd;
 }
 

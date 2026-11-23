@@ -15,10 +15,15 @@
 //!   the revoke, when it moves home (review of the Windows side of Task 12).
 //! - `plugin`: the call's capability on its directory's `in/` ([`READ`]), `out/` and its temp
 //!   ([`MODIFY`]) and on what else it reads outside server data ([`READ_EXECUTE`]: the host's
-//!   `system` roots); the (plugin, project) container on the program and the package
-//!   ([`READ_EXECUTE`]), the models ([`READ`]) and the plugin's data (at its mode), kept; the
-//!   toolchain capability only on the runtime and the ONNX runtime ([`READ_EXECUTE`], kept), so
-//!   nothing a plugin names becomes readable by every holder of the shared capability.
+//!   `system` roots); the (package, holder data) container on the package ([`READ_EXECUTE`]),
+//!   the models ([`READ`]) and the plugin's data (at its mode), kept; the toolchain capability
+//!   only on the runtime and the ONNX runtime ([`READ_EXECUTE`], kept), so nothing a plugin
+//!   names becomes readable by every holder of the shared capability. The program: a `node`
+//!   plugin's is the host's own runtime (finisherd's `node.exe` or the Electron binary), granted
+//!   to the toolchain capability, so its DACL holds one entry however many containers run it
+//!   (#454: a DACL holds about 1,300 container entries), when it is spelled exactly as the
+//!   server's own executable; any other (a `native` plugin's, inside its package, whose DACL
+//!   may not inherit; the test kinds' `fin-workers`) is the container's, kept.
 //!
 //! Each group is enumerated against the profile's policy, as for agents and hooks.
 
@@ -67,6 +72,7 @@ pub fn worker_in(
             (vec![i.tmp.clone(), job_dir.join("out")], read)
         }
         WorkerScope::Warm { library_roots, .. } => (vec![i.tmp.clone()], library_roots.clone()),
+        WorkerScope::Helper { .. } => return Err(plan::HELPER_NOT_MAPPED.into()),
     };
     let groups = vec![
         group(write, &own, MODIFY, Scope::Owner),
@@ -82,15 +88,21 @@ pub fn worker_in(
     expand(&policy, groups, tree)
 }
 
-/// The grants of a `plugin` process running `program`, on the real filesystem.
-pub fn plugin(i: &PluginInput, program: &Path) -> Result<Vec<AclGrant>, String> {
-    plugin_in(i, program, &Fs)
+/// The grants of a `plugin` process running `program`, on the real filesystem; `runtime` is
+/// the host's own runtime binary (the server's executable), when known.
+pub fn plugin(
+    i: &PluginInput,
+    program: &Path,
+    runtime: Option<&Path>,
+) -> Result<Vec<AclGrant>, String> {
+    plugin_in(i, program, runtime, &Fs)
 }
 
 /// [`plugin`] over `tree`.
 pub fn plugin_in(
     i: &PluginInput,
     program: &Path,
+    host_runtime: Option<&Path>,
     tree: &dyn Tree,
 ) -> Result<Vec<AclGrant>, String> {
     let policy = crate::profile::plugin(i).map_err(|e| e.to_string())?;
@@ -102,14 +114,20 @@ pub fn plugin_in(
     let container = Trustee::Container(plan.container.clone());
     let mut runtime = i.runtime.clone();
     runtime.extend(i.onnx_runtime.iter().cloned());
-    let mut groups = vec![
-        toolchains(&runtime),
-        group(
+    let mut groups = vec![toolchains(&runtime)];
+    // Only the runtime's own spelling: another (a case variant on a case-sensitive folder, a
+    // program inside the package whose DACL may not inherit) keeps the container's grant.
+    if host_runtime == Some(program) {
+        groups.push(toolchains(&[program.to_owned()]));
+    } else {
+        groups.push(group(
             vec![program.to_owned()],
             &container,
             READ_EXECUTE,
             Scope::Static,
-        ),
+        ));
+    }
+    groups.extend([
         group(i.system.clone(), &call, READ_EXECUTE, Scope::Owner),
         group(vec![i.call_dir.join("in")], &call, READ, Scope::Owner),
         group(
@@ -125,7 +143,7 @@ pub fn plugin_in(
             Scope::Static,
         ),
         group(i.models.clone(), &container, READ, Scope::Static),
-    ];
+    ]);
     if let Some(d) = &i.plugin_data {
         let mask = if d.write { MODIFY } else { READ };
         groups.push(group(vec![d.dir.clone()], &container, mask, Scope::Static));

@@ -81,7 +81,7 @@ fn entry(r: &Row<'_>) -> rusqlite::Result<Entry> {
     let recipe: String = r.get(3)?;
     Ok(Entry {
         artifact: ArtifactRef::parse(&artifact).map_err(|e| bad(0, e.message))?,
-        kind: ArtifactKind::from_name(&kind).ok_or_else(|| bad(1, format!("kind {kind:?}")))?,
+        kind: ArtifactKind::parse(&kind).map_err(|e| bad(1, e))?,
         fingerprint: r.get(2)?,
         recipe: serde_json::from_str(&recipe).map_err(|e| bad(3, e.to_string()))?,
         bytes: r.get::<_, i64>(4)? as u64,
@@ -279,7 +279,7 @@ impl Index {
     pub fn of_fingerprint(
         &self,
         fingerprint: &str,
-        kind: ArtifactKind,
+        kind: &ArtifactKind,
     ) -> Result<Vec<Entry>, CoreError> {
         let mut st = self
             .conn
@@ -289,7 +289,7 @@ impl Index {
             ))
             .map_err(db)?;
         let rows = st
-            .query_map([fingerprint, kind.as_str()], entry)
+            .query_map(params![fingerprint, kind.as_str()], entry)
             .map_err(db)?;
         rows.collect::<rusqlite::Result<_>>().map_err(db)
     }
@@ -331,15 +331,16 @@ impl Index {
         Ok((n as u64, bytes as u64, pinned as u64))
     }
 
-    pub fn count_kind(&self, kind: ArtifactKind) -> Result<u64, CoreError> {
-        self.conn
-            .query_row(
-                "SELECT count(*) FROM entries WHERE kind = ?1",
-                [kind.as_str()],
-                |r| r.get::<_, i64>(0),
-            )
-            .map(|n| n as u64)
-            .map_err(db)
+    /// `(kind, entries)` of every kind with an entry, the kind's full name as stored.
+    pub fn count_by_kind(&self) -> Result<Vec<(String, u64)>, CoreError> {
+        let mut st = self
+            .conn
+            .prepare("SELECT kind, count(*) FROM entries GROUP BY kind ORDER BY kind")
+            .map_err(db)?;
+        let rows = st
+            .query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64)))
+            .map_err(db)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(db)
     }
 
     /// Pins `artifact` for `holder`; false when there is no such entry.

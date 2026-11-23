@@ -149,6 +149,11 @@ pub struct SandboxPolicy {
     /// Read and write (a write root is readable too).
     pub write: Vec<PathBuf>,
     pub read: ReadPolicy,
+    /// Roots of `write` or `read` that must each be one regular file that exists (a helper's
+    /// files, plan 7C Task 19). An OS layer refuses the start when one is missing or is not a
+    /// regular file, so a directory never becomes a subtree grant and no file is left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<PathBuf>,
     /// Never writable and never linkable (to or from), wherever they sit.
     pub protect: Vec<PathBuf>,
     /// A second layer inside `read`: neither readable nor writable, except a root granted
@@ -268,9 +273,10 @@ impl SandboxPolicy {
     pub fn validate(&self) -> Result<(), PolicyError> {
         let read = self.read_roots();
         let denied = self.denied();
-        let lists: [(&str, &[PathBuf]); 5] = [
+        let lists: [(&str, &[PathBuf]); 6] = [
             ("write", &self.write),
             ("read", &read),
+            ("files", &self.files),
             ("protect", &self.protect),
             ("denyRead", &denied),
             ("unixSockets", &self.unix_sockets),
@@ -289,6 +295,16 @@ impl SandboxPolicy {
                     root: r.clone(),
                 });
             }
+        }
+        if let Some(f) = self
+            .files
+            .iter()
+            .find(|f| !self.write.contains(f) && !read.contains(f))
+        {
+            return Err(PolicyError::input(
+                "files",
+                format!("{} is not a read or write root", f.display()),
+            ));
         }
         for w in &self.write {
             if let Some(p) = self.protect.iter().find(|p| w.starts_with(p)) {

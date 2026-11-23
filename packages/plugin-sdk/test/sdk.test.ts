@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { build as buildExample } from "../../../examples/plugins/ts-tools/build.mjs";
-import { CANCEL_GRACE_MS, ENVELOPE_VERSION, MAX_LINE_BYTES, type PluginDefinition, SDK_MINOR, toHookOut } from "../src/index.ts";
+import { CANCEL_GRACE_MS, ENVELOPE_VERSION, MAX_LINE_BYTES, PLUGIN_PROTOCOL, type PluginDefinition, SDK_MINOR, toHookOut } from "../src/index.ts";
 import { bundle } from "../tools/bundle.mjs";
 import { commandJob, context, FakeHost, hookJob } from "./fake-host.ts";
 
@@ -41,6 +41,13 @@ function host(main: string, ...extra: string[]): FakeHost {
   return h;
 }
 
+/** A host whose plugin gets `env` added (the handles' roots). */
+function host2(args: ReadonlyArray<string>, env: Record<string, string>): FakeHost {
+  const h = new FakeHost(args, env);
+  hosts.push(h);
+  return h;
+}
+
 /** The `node` runtime's flags (`nodeArgs`): read the package, read and write its temp. */
 function confined(main: string, dir: string, warm: boolean): FakeHost {
   const t = join(tmp, "key-tmp");
@@ -50,12 +57,13 @@ function confined(main: string, dir: string, warm: boolean): FakeHost {
 }
 
 describe("the envelope", () => {
-  test("hello is v 1 with the SDK's minor, the command kind and no envelope hash", async () => {
+  test("hello is v 1, minor 0, plugin protocol 1.0, the command kind and no envelope hash", async () => {
     const cold = host(probe);
     const warm = host(probe, "--warm");
     for (const [h, isWarm] of [[cold, false], [warm, true]] as const) {
       const hello = await h.next();
-      expect(hello).toEqual({ v: ENVELOPE_VERSION, t: "hello", seq: 1, minor: SDK_MINOR, role: "worker", family: "plugin", kinds: [{ kind: "plugin.command", version: 1 }], warm: isWarm, pid: h.child.pid });
+      expect(hello).toEqual({ v: ENVELOPE_VERSION, t: "hello", seq: 1, minor: SDK_MINOR, role: "worker", family: "plugin", kinds: [{ kind: "plugin.command", version: 1 }], warm: isWarm, pid: h.child.pid, plugin: { protocol: "1.0" } });
+      expect([ENVELOPE_VERSION, SDK_MINOR, PLUGIN_PROTOCOL]).toEqual([1, 0, "1.0"]);
       expect(hello).not.toHaveProperty("envelope");
     }
   });
@@ -156,11 +164,35 @@ describe("the envelope", () => {
     expect(await older.run(commandJob("features"))).toMatchObject({ t: "result", value: { kind: "data", value: { log: false, frames: false } } });
   });
 
+  test("files by handle under the roots the spawn environment names (plugin protocol 1.0)", async () => {
+    const t = join(tmp, "roots-tmp");
+    mkdirSync(t, { recursive: true });
+    const h = host2([probe], { FIN_PLUGIN_ROOT_PKG: pkg, FIN_PLUGIN_ROOT_TMP: t });
+    const files = [{ name: "in/x", handle: "in", path: "x", mode: "read" as const, bytes: 1 }];
+    const job = commandJob("files", { text: "héllo" });
+    h.start(job, 5000, files);
+    const out = await h.outcome(job.id);
+    expect(out).toMatchObject({ t: "result", value: { kind: "data", value: { text: "héllo", list: [{ name: "note.txt", kind: "file" }], pkg: ["dist"], files } } });
+    expect(readFileSync(join(t, "sub", "note.txt"), "utf8")).toBe("héllo");
+    // A handle the job does not list, and one listed without a root.
+    const denied = host2([probe, "--warm"], { FIN_PLUGIN_ROOT_PKG: pkg });
+    expect(await denied.run(commandJob("open", { handle: "data", path: "x", mode: "read" }))).toMatchObject({ t: "error", error: { code: "PLUGIN_PERMISSION_DENIED", details: { perm: "fs", handle: "data" } } });
+    expect(await denied.run(commandJob("open", { handle: "tmp", path: "x", mode: "write" }))).toMatchObject({ t: "error", error: { code: "PLUGIN_PROTOCOL", details: { reason: "handleUnknown", handle: "tmp" } } });
+    expect(await denied.run(commandJob("open", { handle: "pkg", path: "../x", mode: "read" }))).toMatchObject({ t: "error", error: { code: "PLUGIN_PROTOCOL", details: { reason: "path", why: "dot", handle: "pkg" } } });
+  });
+
+  test("a start with a file not named by a handle is a protocol error: exit 65", async () => {
+    const h = host(probe, "--warm");
+    await h.next();
+    h.send({ t: "start", limits: { aliveMs: 5000 }, job: commandJob("echo"), files: [{ name: "in/x", path: "/abs/x", mode: "read" }] });
+    expect(await h.exited).toBe(65);
+  });
+
   test("CRLF host lines are read", async () => {
     const h = host(probe);
     await h.next();
     const job = commandJob("echo", { crlf: true });
-    h.sendRaw(`${JSON.stringify({ v: 1, t: "start", seq: 1, dirs: { job: "/job", tmp: "/job/tmp" }, limits: { aliveMs: 5000 }, job })}\r\n`);
+    h.sendRaw(`${JSON.stringify({ v: 1, t: "start", seq: 1, limits: { aliveMs: 5000 }, job })}\r\n`);
     expect(await h.outcome(job.id)).toMatchObject({ t: "result", value: { value: { args: { crlf: true } } } });
   });
 

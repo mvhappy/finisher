@@ -12,7 +12,11 @@ test("generation_is_required, probe_requires_project_id (protocol 2)", () => {
   const generation = { incarnation: "i", n: 0 };
   expect(decode("tx.commit", { projectId: "p", tx: {} })).toBe("Failure");
   expect(decode("tx.commit", { projectId: "p", tx: {}, generation })).toBe("Success");
+  // 7G Decision 6: `expectRev`, a revision number when given.
+  expect(decode("tx.commit", { projectId: "p", tx: {}, generation, expectRev: 4 })).toBe("Success");
+  for (const bad of [-1, 1.5, "4"]) expect(decode("tx.commit", { projectId: "p", tx: {}, generation, expectRev: bad })).toBe("Failure");
   expect(decode("tx.commit", { projectId: "p", tx: {}, generation, dryRun: true })).toBe("Success");
+  expect(decode("tx.commit", { projectId: "p", tx: {}, generation, expectRev: 4, dryRun: true })).toBe("Success");
   expect(decode("tx.commit", { projectId: "p", tx: {}, generation, dryRun: "yes" })).toBe("Failure");
   expect(TX_COMMIT_DRY_RUN_CAPABILITY).toBe("tx.commit.dryRun");
   expect(SERVER_FEATURES).toContain(TX_COMMIT_DRY_RUN_CAPABILITY);

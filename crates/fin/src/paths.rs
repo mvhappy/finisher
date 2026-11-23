@@ -101,7 +101,7 @@ fn lexical<'a>(parts: impl Iterator<Item = Component<'a>>) -> PathBuf {
 }
 
 /// Windows `canonicalize` answers `\\?\C:\…` / `\\?\UNC\…`: back to `C:\…` / `\\server\…`.
-fn strip_verbatim(path: PathBuf) -> PathBuf {
+pub(crate) fn strip_verbatim(path: PathBuf) -> PathBuf {
     #[cfg(windows)]
     {
         let text = path.to_string_lossy();

@@ -95,7 +95,7 @@ import { cliHomeVerdict, insideAsOpened } from "./cli-paths.ts";
 import { inventory } from "./cli-inventory.ts";
 import { overlapOf } from "./cli-overlap.ts";
 import { globMatch } from "./glob.ts";
-import { pathRuleHit, RequestPaths } from "./path-rules.ts";
+import { patchPaths, pathRuleHit, RequestPaths } from "./path-rules.ts";
 import { exactlyRememberable } from "./remember.ts";
 import { HARNESS_ASK_RULE, harnessLift, type Layer, NOTHING_RESOLVED, type RuleSource, RuleSet } from "./rules.ts";
 
@@ -292,8 +292,9 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       // asked only where Finisher's shell is unconfined too.
       if ((s.mode === "plan" || unconfined) && WRITE_TOOLS.has(req.tool)) {
         const dir = d.dirOf(s.projectId);
-        const written = PATH_FIELDS.map((k) => field(req.input, k)).find((v) => v !== undefined && v !== null && v !== "");
-        const inside = dir !== undefined && written !== undefined && insideAsOpened(join(dir, "workspace", s.id), written, req.cliHome?.home, unconfined, d.platform);
+        // Codex's `apply_patch` writes every path of its `changes` (each `path`, each `move_path`).
+        const written = req.tool === "apply_patch" ? patchPaths(req.input) : [PATH_FIELDS.map((k) => field(req.input, k)).find((v) => v !== undefined && v !== null && v !== "")];
+        const inside = dir !== undefined && written !== null && written.every((w) => w !== undefined && w !== null && w !== "" && insideAsOpened(join(dir, "workspace", s.id), w, req.cliHome?.home, unconfined, d.platform));
         if (!inside) return { decision: "deny", reason: s.mode === "plan" ? "mode" : "unconfined", command } satisfies Explained;
       }
       // A CLI's own shell is its child: under "cli" it is unconfined too (AM-7), and nothing lifts

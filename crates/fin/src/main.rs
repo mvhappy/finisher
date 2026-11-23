@@ -23,6 +23,7 @@ mod flag_guard;
 mod follow;
 mod images;
 mod interrupt;
+mod limits;
 mod map;
 mod output;
 mod paths;
@@ -180,6 +181,7 @@ pub(crate) enum Cmd {
     Revert(RevertArgs),
     Try(TryArgs),
     Batch,
+    Apply(commands::apply::ApplyArgs),
     Whoami,
     Context,
     Budget,
@@ -399,6 +401,7 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         Some(Cmd::Context) => commands::context::context(backend()?.as_ref(), g),
         Some(Cmd::Note(a)) => commands::note::run(backend()?.as_ref(), &a),
         Some(Cmd::Budget) => commands::context::budget(backend()?.as_ref()),
+        Some(Cmd::Apply(a)) => commands::apply::run(backend()?.as_ref(), g, &a),
         // Taken by `Write::from_cmd` above; listed so a new command still has to be placed.
         Some(
             c @ (Cmd::Asset(_)

@@ -29,6 +29,7 @@ import { cliLineage } from "./agent/cli-lineage.ts";
 import { finError, toFinError } from "./errors.ts";
 import { agentAsk as agentAskPort } from "./agent/approvals.ts";
 import { AgentCoreTag } from "./agent/core.ts";
+import { type PlaceDeps, placingCommit } from "./agent/workspace/place.ts";
 import { withOutcomes } from "./agent/outcomes.ts";
 import { agentChainHooks, BranchReach, PathReach } from "./agent/reach.ts";
 import { withReviewLink } from "./agent/review-link.ts";
@@ -131,6 +132,7 @@ export const HandlersLive = FinRpcs.toLayer(
     // `media.svgCheck`'s verdicts (6D Decision 13): served where the job engine runs media checks.
     const svgChecks = Option.getOrUndefined(yield* Effect.serviceOption(SvgChecksTag));
     const templateChecks = Option.getOrUndefined(yield* Effect.serviceOption(TemplateChecksTag)); // 6D Decision 17
+    const placing: PlaceDeps = { placements: agents.store.placements, ensure: registry.ensure, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), isSession: (p, s) => agents.store.get(s)?.projectId === p, now: agents.clock.now, lock: agents.store.placements.lock, log: (m) => void process.stderr.write(`finisherd: ${m}\n`) }; // 7G Task 10
     const admin: AdminDeps = {
       control: yield* ServerControlTag,
       audit,
@@ -281,8 +283,7 @@ export const HandlersLive = FinRpcs.toLayer(
         ),
       "auth.revokeSelf": (_, options) => {
         const self = principalOf(options);
-        // A device revokes itself through the one device path (5B Decision 24); its own
-        // connection answers, then closes.
+        // A device revokes itself through the one device path (5B Decision 24); its own connection answers, then closes.
         if (self.kind === "device") {
           return guard(
             "auth.revokeSelf",
@@ -404,17 +405,16 @@ export const HandlersLive = FinRpcs.toLayer(
           ),
         ),
       // Protocol 2, beneath the project's folder for a principal with roots, `as: "matte"`, an
-      // SVG checked in `media.svgCheck`'s throwaway worker and its unpinned fonts refused
-      // (`handlers-asset.ts`).
-      "asset.probe": ({ projectId, path, as, branch }, options) =>
-        guard("asset.probe", assetProbe({ registry, projects, ...(svgChecks === undefined ? {} : { svgChecks }), ...(templateChecks === undefined ? {} : { templateChecks }), ...(vetted === undefined ? {} : { vetted }) }, chainOf(options)?.principal, projectId, path, as, branch)),
-      // The chain strips a client's `via` (backstop here); the plugin host's commit (sp8b Task 9) adds its own or, dry, commits
-      // nothing. A client's `dryRun` (`isDryRunCommit`, as the scopes read it): the store's plan, no gate, vet or publishing.
+      // SVG checked in `media.svgCheck`'s throwaway worker and its unpinned fonts refused (`handlers-asset.ts`).
+      "asset.probe": ({ projectId, path, as, branch, place }, options) =>
+        guard("asset.probe", assetProbe({ registry, projects, place: placing, ...(svgChecks === undefined ? {} : { svgChecks }), ...(templateChecks === undefined ? {} : { templateChecks }), ...(vetted === undefined ? {} : { vetted }) }, chainOf(options)?.principal, projectId, path, as, branch, place)),
+      // The chain strips a client's `via` (backstop); the plugin host's commit (sp8b Task 9) adds its own or, dry, commits nothing. `dryRun`: the store's plan,
+      // no gate, vet or publishing. `expectRev` (7G) rides in the meta. No `workspace/` asset path (7G Task 10, plans too); a real commit marks `committedAt`.
       "tx.commit": (payload, options) => {
-        const [{ projectId, tx, generation }, plan] = [payload, isDryRunCommit(payload)];
+        const [{ projectId, tx, generation, expectRev }, plan] = [payload, isDryRunCommit(payload)];
         const sent = txToCommit(tx, options, withoutVia);
         const vet = (c: CommittedTx) => (plan ? Effect.void : (vetted?.committed(projectId, chainOf(options)?.principal, c, projects.dirOf(projectId)) ?? Effect.void));
-        return guard("tx.commit", withMeta(options, (m) => ("dryRun" in sent ? Effect.succeed(sent as never) : Effect.tap(registry.commit(projectId, sent.tx, generation, m, { principal: chainOf(options)?.principal, projects }, plan), vet))));
+        return guard("tx.commit", withMeta(options, (m) => ("dryRun" in sent ? Effect.succeed(sent as never) : Effect.tap(placingCommit(placing, projectId, sent.tx, registry.commit(projectId, sent.tx, generation, expectRev === undefined ? m : { ...m, expectRev }, { principal: chainOf(options)?.principal, projects }, plan), { plan }), vet))));
       },
       "snapshot.get": ({ projectId, branch }) => guard("snapshot.get", registry.snapshot(projectId, branch)),
       // Errors (unknown project, bad range) travel in the stream's error channel.

@@ -48,7 +48,7 @@ import { type EgressTestHooks, makeEgress } from "./egress.ts";
 import { makePluginLog, scrubLogText, type ServerLog } from "./log.ts";
 import { type CommandRunEventLike, type CommandRunExtra, commandRunOf, journalPluginCommand } from "./command-journal.ts";
 import { makePluginStats } from "./stats.ts";
-import { splitVia, storeDirOf } from "./program.ts";
+import { splitVia } from "./program.ts";
 import type { JobRights, Permission, PluginContext } from "@finisher/core-types";
 import { type Invoker, rightsFor } from "./rights.ts";
 
@@ -447,13 +447,18 @@ export function makePluginHost(d: PluginHostDeps) {
         hostApi: PLUGIN_HOST_API,
         plugin: { id, version },
         grants: isJobRights(job.rights) ? (job.rights.grants as PluginContext["grants"]) : [],
-        dirs: { plugin: storeDirOf(d.serverData, row), ...(data === undefined ? {} : { data: data.path }), tmp: keyTmpDir(d.serverData, warmKeyOf(job)) },
+        // Handles, not paths (arch D46, #312); their roots reach the process at spawn (Task 7 part B).
+        handles: {
+          pkg: { kind: "dir", access: "read" },
+          tmp: { kind: "dir", access: "readWrite" },
+          ...(data === undefined ? {} : { data: { kind: "dir", access: data.write ? "readWrite" : "read" } }),
+        },
         locale: opts.locale ?? "en",
         limits: { timeoutS: opts.timeoutS, messageBytes: MESSAGE_BYTES, pageBytes: PAGE_BYTES },
         features: pluginHostFeatures(),
       };
     },
-    /** `PluginContext.dirs.data` of `job` (Task 7), created on first use; only with `fs pluginData`. */
+    /** The `data` handle's directory for `job` (Task 7), created on first use; only with `fs pluginData`. */
     dataDirOf: (job: JobView) => pluginDataFor({ serverData: d.serverData, rootSessionOf, refuseData }, job),
     /**
      * Binds the started engine: stops go to it, its job ends feed the crash loop; the classes'

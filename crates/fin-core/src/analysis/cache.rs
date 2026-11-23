@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::artifact::{ArtifactKind, ArtifactRef};
+use super::artifact::ArtifactRef;
+use super::kind::ArtifactKind;
 use super::recipe::Recipe;
 
 /// One artifact in the host's analysis cache (`<server-data>/cache/analysis/`).

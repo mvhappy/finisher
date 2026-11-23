@@ -156,3 +156,37 @@ fn write_once_where_links_are_refused_with_eacces() {
     let leftovers = fs::read_dir(tmp.path()).unwrap().count();
     assert_eq!(leftovers, 4, "no temp file left behind");
 }
+
+/// 7G Decision 9: a workspace file placed as `<stem>-<blake3:16>.<ext>`: the same bytes land on
+/// the same name (the second call creates nothing), a name that is no plain file name is
+/// refused, other bytes under the name are `InvalidData`.
+#[test]
+fn place_content_named_is_write_once_by_content() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("assets");
+    fs::create_dir(&dir).unwrap();
+    let short = |h: &str| format!("logo-{}.svg", &h[..16]);
+    let a = tmp.path().join("a");
+    fs::write(&a, b"<svg/>").unwrap();
+    let first = super::place_content_named(&a, &dir, short).unwrap();
+    assert!(first.created);
+    assert_eq!(
+        first.name,
+        short(&super::blake3_file(&dir.join(&first.name)).unwrap())
+    );
+    let b = tmp.path().join("b");
+    fs::write(&b, b"<svg/>").unwrap();
+    let again = super::place_content_named(&b, &dir, short).unwrap();
+    assert_eq!(
+        (again.name.as_str(), again.created),
+        (first.name.as_str(), false)
+    );
+    assert!(b.exists(), "nothing moved when the name was taken");
+    for bad in ["", ".hidden", "a/b", "a b"] {
+        let e = super::place_content_named(&b, &dir, |_| bad.to_string()).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::InvalidInput, "{bad:?}");
+    }
+    fs::write(&b, b"<svg>other</svg>").unwrap();
+    let e = super::place_content_named(&b, &dir, |_| first.name.clone()).unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::InvalidData);
+}

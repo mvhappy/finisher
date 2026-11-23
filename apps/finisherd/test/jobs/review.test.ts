@@ -13,6 +13,7 @@ import { MAX_ITEM_CHARS } from "../../src/jobs/runner.ts";
 import { JobStore } from "../../src/jobs/store.ts";
 import { FakeHost, recordingHost } from "../support/fake-host.ts";
 import { closeTestEngines, failure, hostOf, OWNER, procOf, run, testEngine, until, testClock, waitThroughBackoff } from "../support/jobs.ts";
+import { unconfinedHost } from "../support/sandbox-env.ts";
 
 
 const win = process.platform === "win32";
@@ -40,6 +41,8 @@ describe("9a review", () => {
   // B1: a worker replaces `out/` and `sub/` with links to outside directories, then asks for a
   // retry. Without the check, attempt 2 emptied the first target and truncated a file in the second.
   test.skipIf(win)("planted_links_are_never_followed_on_retry", async () => {
+    // About job files named outside in/ and out/ (`sub/`), which the worker profile refuses (7C plan Task 19, #424).
+    unconfinedHost();
     const victim = tmp();
     const victim2 = tmp();
     writeFileSync(join(victim, "keep.txt"), "precious");
@@ -97,8 +100,8 @@ describe("9a review", () => {
     expect(reqs[0]?.grants).toEqual([
       { path: dirs.tmp, mode: "readWrite" },
       { path: join(dirs.job, "in", "data.txt"), mode: "read" },
-      { path: join(dirs.job, "out.bin"), mode: "write" },
-      { path: join(dirs.job, "out"), mode: "write" },
+      { path: join(dirs.job, "out", "out.bin"), mode: "write" },
+      { path: join(dirs.job, "out", "scratch"), mode: "write" },
     ]);
   });
 

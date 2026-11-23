@@ -121,6 +121,22 @@ pub struct WinAttribute {
 #[cfg(target_os = "linux")]
 pub type PreExec = Box<dyn Fn() -> std::io::Result<()> + Send + Sync>;
 
+/// The tag on the errno of a failed [`PreExec`] step, as it crosses the exec boundary: the
+/// spawn fails with `errno | STEP_FAILED`, so the host reports a sandbox that could not be
+/// applied rather than a program that could not start (#443). No errno reaches it.
+#[cfg(target_os = "linux")]
+pub const STEP_FAILED: i32 = 0x5a00_0000;
+
+impl Profile {
+    /// The profile's name, as the spawner's refusals spell it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Profile::Worker => "worker",
+            Profile::Plugin => "plugin",
+        }
+    }
+}
+
 /// The command the host will run, after [`Spawner::prepare`].
 pub struct PlatformCommand {
     pub program: PathBuf,

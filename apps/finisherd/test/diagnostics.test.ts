@@ -355,6 +355,20 @@ describe("rpc timing", () => {
     expect(count).toBeGreaterThanOrEqual(3);
   });
 
+  test("diagnostics.purge is not timed: a purge of all leaves no rpc.stats of its own (#358)", { timeout: 60_000 }, async () => {
+    await start({ FIN_TEST_JOURNAL_STATS_MS: "200" });
+    const person = await client("console");
+    ok(await confirmed(person, "diagnostics.purge", { selector: "all" }));
+    const c = await client();
+    ok(await c.call("server.hello", {}));
+    await new Promise((r) => setTimeout(r, 400));
+    ok(await c.call("server.hello", {})); // rolls the window
+    await until(async () => (await exported(c, { kinds: ["rpc.stats"] })).length >= 1);
+    const keys = (await exported(c, { kinds: ["rpc.stats"] })).map((e) => (e.payload as { key: string }).key);
+    expect(keys).toContain("server.hello");
+    expect(keys).not.toContain("diagnostics.purge");
+  });
+
   test("rpc_methods_table_matches_capabilities", () => {
     expect(rpcMethods().filter((m) => m !== "other").sort()).toEqual([...RPC_TAGS].sort());
     expect([...FinRpcs.requests.keys()].sort()).toEqual([...RPC_TAGS].sort());

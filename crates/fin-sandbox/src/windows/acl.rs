@@ -8,7 +8,9 @@ use std::io;
 use std::path::Path;
 use std::ptr::{null, null_mut};
 
-use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HANDLE, HLOCAL, LocalFree, WIN32_ERROR};
+use windows_sys::Win32::Foundation::{
+    ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, HANDLE, HLOCAL, LocalFree, WIN32_ERROR,
+};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSecurityDescriptorToStringSecurityDescriptorW, EXPLICIT_ACCESS_W, GRANT_ACCESS,
     GetNamedSecurityInfoW, GetSecurityInfo, NO_MULTIPLE_TRUSTEE, SDDL_REVISION_1, SE_FILE_OBJECT,
@@ -47,8 +49,31 @@ fn win(call: &str, e: WIN32_ERROR) -> io::Result<()> {
     }
 }
 
-/// The DACL of `path` and the descriptor that holds it.
+/// How often a read that lost a race with a growing descriptor is retried.
+const READ_RETRIES: u32 = 5;
+
+/// The DACL of `path` and the descriptor that holds it. A read that finds the descriptor grew
+/// between its size query and its copy (`ERROR_INSUFFICIENT_BUFFER`: a writer outside this
+/// session's [`super::dacl_lock`], #454) is retried.
 fn dacl_of(path: &[u16]) -> io::Result<(*mut ACL, Local<std::ffi::c_void>)> {
+    let mut tries = 0;
+    loop {
+        match read_dacl(path) {
+            Err(e)
+                if e.raw_os_error() == Some(ERROR_INSUFFICIENT_BUFFER as i32)
+                    && tries < READ_RETRIES =>
+            {
+                tries += 1;
+            }
+            r => {
+                return r
+                    .map_err(|e| io::Error::new(e.kind(), format!("GetNamedSecurityInfoW: {e}")));
+            }
+        }
+    }
+}
+
+fn read_dacl(path: &[u16]) -> io::Result<(*mut ACL, Local<std::ffi::c_void>)> {
     let mut dacl: *mut ACL = null_mut();
     let mut sd: PSECURITY_DESCRIPTOR = null_mut();
     // SAFETY: a NUL-terminated path and valid out-pointers.
@@ -64,7 +89,9 @@ fn dacl_of(path: &[u16]) -> io::Result<(*mut ACL, Local<std::ffi::c_void>)> {
             &mut sd,
         )
     };
-    win("GetNamedSecurityInfoW", e)?;
+    if e != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(e as i32));
+    }
     Ok((dacl, Local(sd)))
 }
 
@@ -88,6 +115,7 @@ fn set_dacl(path: &[u16], dacl: *const ACL) -> io::Result<()> {
 /// Adds an allow ACE for `sid` on `path` with `mask`; `inherit` makes it apply to the subtree.
 pub fn grant(path: &Path, sid: &Sid, mask: u32, inherit: bool) -> io::Result<()> {
     let p = wide(path);
+    let _held = super::dacl_lock::take()?;
     let (dacl, _sd) = dacl_of(&p)?;
     let ea = EXPLICIT_ACCESS_W {
         grfAccessPermissions: mask,
@@ -116,6 +144,7 @@ pub fn grant(path: &Path, sid: &Sid, mask: u32, inherit: bool) -> io::Result<()>
 /// Removes every explicit allow ACE of `sid` on `path`; the number removed.
 pub fn revoke(path: &Path, sid: &Sid) -> io::Result<usize> {
     let p = wide(path);
+    let _held = super::dacl_lock::take()?;
     let (dacl, _sd) = dacl_of(&p)?;
     if dacl.is_null() {
         return Ok(0);
@@ -289,6 +318,7 @@ pub fn set_sddl(path: &Path, sddl: &str) -> io::Result<()> {
             si |= OWNER_SECURITY_INFORMATION;
         }
         let p = wide(path);
+        let _held = super::dacl_lock::take()?;
         win(
             "SetNamedSecurityInfoW",
             SetNamedSecurityInfoW(
