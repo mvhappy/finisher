@@ -14,4 +14,4 @@ Blockers/questions: batch lines of `fonts.pin|repin|unpin` keep a `Value` part u
 types those commands (swap in its types then).
 
 Last verification (2026-11-23): `cargo test -p fin` with `FIN_REQUIRE_SERVER=1`, 699 passed,
-1 failed (#559 only); clippy `-D warnings` clean; `check-registry.mjs` clean.
+1 failed (#559 only); clippy `-D warnings` clean; `check-registry.mjs` clean; gates 52/52.
