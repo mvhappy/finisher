@@ -1,25 +1,20 @@
 # win-followups
 
 ## Goal
-Windows follow-ups #188, #205, #206 (code now), then #207 and the free #234 rows on the Windows PC.
+#206 (Windows-only directory-change rescan in the library watcher) and #205's engine.test
+event-loop case (strict only under FIN_STRICT_TIMING). The #188 escape suite landed separately.
 
 ## Status
-- #188: tests/escape_windows.rs (plugin, worker, hook) + probe ops (probe/windows_escape.rs); plan 7C Decision 27 rewritten. Never compiled (no msvc target on the Linux VM).
-- #205: engine.test event-loop case strict-only; control_store_budget and dispatch already follow the pattern; docs/manual-testing/windows-test-runs.md written (README pointer owed: README is touched by sp7e2-am0b).
-- #206: Windows-only rule in watch.ts (a known directory's own change rescans it); Linux/macOS paths unchanged.
-- #207, #234: wait for the PC in Windows.
+- Integration merged; the branch's diff is watch.ts/watch.test.ts (#206) and engine.test.ts (#205).
+- #206 review fix: a change names a directory only while the catalog holds it live (eventTarget).
 
-## Windows runs owed (non-elevated, Task Scheduler)
-- cargo clippy -p fin-sandbox --all-targets --all-features -- -D warnings; fix compile/lint issues.
-- cargo test -p fin-sandbox --features test-hooks --test escape_windows (and container_windows, spawner_windows): any refusal that does not happen is a finding (new issue), never loosen.
-- Check LAN case: blocked connect must not be 10061; loopback listener gets nothing.
-- vitest apps/finisherd/test/library/watch.test.ts (all pass, incl. the new rename/change case).
-- Full pnpm test: record control_store_budget and dispatch p50 figures; raise the non-strict 25 ms bounds only if Windows needs it.
-- #207: credentials.test.ts revoke_closes_live_connections x20.
-- #234 rows 4A, 5A, 5B (both), 5C (only if Defender for Endpoint present), 5D budget, 5E, 6A.
+## Next step
+- Re-review; Linux watch.test + engine.test; land; close #206; comment #205 (other bullets open).
 
 ## Blockers/questions
-- The Windows PC runs Ubuntu today; the coordinator schedules the Windows runs with the owner.
+- None.
 
 ## Last verification
-- Linux VM: node --test scripts/sandbox-suite.test.mjs pass; check-commit-messages, check-file-size pass. Nothing built or run on Windows.
+- Windows 11 (497230c10): watch.test 7 passed, 2 skipped; the routing test fails without the fix.
+- Windows 11 (13af43195): fin-node engine.test passed; credentials revoke_closes_live_connections
+  20/20 (#207, commented).
