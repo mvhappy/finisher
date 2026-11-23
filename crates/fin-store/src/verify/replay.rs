@@ -21,6 +21,9 @@ pub(super) struct Outcome {
 struct Branch {
     rows: u64,
     snapshot_mismatches: Vec<u64>,
+    /// Snapshot rows replay passes over (`db::decode_snapshot`: newer ones that do not decode,
+    /// fork snapshots older code built in part): derived data, not damage.
+    passed_over: Vec<u64>,
     stopped: Option<Value>,
     head_matches: bool,
     diff_mismatches: Vec<Value>,
@@ -57,10 +60,16 @@ pub(super) fn run(conn: &Connection, live: &HashMap<String, (u64, Project)>) -> 
     let replay_ok = out
         .iter()
         .all(|(_, b)| b.head_matches && b.snapshot_mismatches.is_empty() && b.stopped.is_none());
-    let replay = json!({ "branches": out.iter().map(|(name, b)| json!({
-        "branch": name, "rows": b.rows, "headMatches": b.head_matches,
-        "snapshotMismatches": b.snapshot_mismatches, "stopped": b.stopped,
-    })).collect::<Vec<_>>() });
+    let replay = json!({ "branches": out.iter().map(|(name, b)| {
+        let mut v = json!({
+            "branch": name, "rows": b.rows, "headMatches": b.head_matches,
+            "snapshotMismatches": b.snapshot_mismatches, "stopped": b.stopped,
+        });
+        if !b.passed_over.is_empty() {
+            v["snapshotsPassedOver"] = json!(b.passed_over);
+        }
+        v
+    }).collect::<Vec<_>>() });
     let diffs_ok = out.iter().all(|(_, b)| b.diff_mismatch_count == 0);
     let mismatches: Vec<Value> = out
         .iter()
@@ -94,8 +103,14 @@ fn one(
         return Ok(b);
     };
     let first = db::to_u64(first)?;
-    let mut project =
-        db::snapshot_at(conn, branch, first)?.ok_or_else(|| crate::branch_not_found(branch))?;
+    // A first snapshot replay passes over: the state there from the lineage, as reads take it.
+    let mut project = match db::snapshot_at(conn, branch, first)? {
+        Some(p) => p,
+        None => {
+            b.passed_over.push(first);
+            crate::branch::lineage::state_at(conn, branch, first)?
+        }
+    };
     let snapshots: Vec<i64> = {
         let mut stmt = conn.prepare("SELECT seq FROM snapshots WHERE branch = ?1 AND seq > ?2")?;
         stmt.query_map(params![branch, db::to_i64(first)?], |r| r.get(0))?
@@ -135,10 +150,12 @@ fn one(
         }
         project = applied.project;
         rev = seq;
-        if snapshots.contains(&seq)
-            && db::snapshot_at(conn, branch, seq)?.as_ref() != Some(&project)
-        {
-            b.snapshot_mismatches.push(seq);
+        if snapshots.contains(&seq) {
+            match db::snapshot_at(conn, branch, seq)? {
+                None => b.passed_over.push(seq),
+                Some(p) if p != project => b.snapshot_mismatches.push(seq),
+                Some(_) => {}
+            }
         }
     }
     b.head_matches = live.is_some_and(|(r, p)| *r == rev && *p == project);

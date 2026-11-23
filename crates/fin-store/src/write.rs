@@ -133,8 +133,10 @@ impl WriteCtx<'_> {
                     .ok_or_else(|| branch_not_found(branch).into());
             }
             // The cached head still is the branch's head in this transaction (no row of it
-            // was added or replaced): use it without copying the project.
+            // was added or replaced, and no other connection wrote since its partial mark
+            // was derived): use it without copying the project.
             if let Some(h) = self.cache.get(branch)
+                && h.seen == Some(crate::heads::data_version(self.txn)?)
                 && db::latest_rev(self.txn, branch)? == Some(h.rev)
                 && lineage::hash_at(self.txn, branch, h.rev)? == h.tip
             {
@@ -196,6 +198,9 @@ impl WriteCtx<'_> {
         );
         let seq = head.rev + 1;
         let parent = head.tip.clone();
+        // This write's own record leaves the mark as it was (none): the head keeps the
+        // watermark it was derived at, so the next refresh scans nothing on its account.
+        let seen = head.seen;
         let mut record = db::new_record(
             seq,
             d.link,
@@ -226,7 +231,7 @@ impl WriteCtx<'_> {
                 tip: Some(tip),
                 project: d.project,
                 partial: None,
-                seen: None,
+                seen,
             },
         );
         Ok(CommittedTx {

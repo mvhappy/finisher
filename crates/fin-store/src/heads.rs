@@ -25,7 +25,7 @@ pub(crate) struct Head {
 }
 
 /// The connection's `PRAGMA data_version`: changed by every commit of another connection.
-fn data_version(conn: &rusqlite::Connection) -> Result<i64, StoreError> {
+pub(crate) fn data_version(conn: &rusqlite::Connection) -> Result<i64, StoreError> {
     Ok(conn.query_row("PRAGMA data_version", [], |r| r.get(0))?)
 }
 
@@ -34,9 +34,11 @@ fn data_version(conn: &rusqlite::Connection) -> Result<i64, StoreError> {
 /// usable cache. The cache is usable only while the row at its rev still has the hash it was
 /// built from: an import (here or through another `Store` on the same database) may have
 /// replaced rows. A branch at its fork has no row there: its tip is the fork hash
-/// ([`branch::lineage::hash_at`]). Drops the cache entry when the branch does not exist. The
-/// partial mark comes from the lineage ([`partial::mark`]) on a fresh load and whenever another
-/// connection wrote since, and from each row replayed after it.
+/// ([`branch::lineage::hash_at`]). A branch none of whose snapshots this code reads starts
+/// from its parent's state at its fork ([`fork_state`]). Drops the cache entry when the
+/// branch does not exist. The partial mark comes from the lineage ([`partial::mark`]) on a
+/// fresh load and whenever another connection wrote since, and from each row replayed after
+/// it.
 pub(crate) fn refresh(
     conn: &rusqlite::Connection,
     heads: &mut HashMap<String, Head>,
@@ -64,8 +66,10 @@ pub(crate) fn refresh(
         }
         return Ok(());
     }
-    let (mut rev, mut project) =
-        db::latest_snapshot(conn, branch)?.ok_or_else(|| branch_not_found(branch))?;
+    let (mut rev, mut project) = match db::latest_snapshot(conn, branch)? {
+        Some(snap) => snap,
+        None => fork_state(conn, branch)?,
+    };
     let mut tip = branch::lineage::hash_at(conn, branch, rev)?;
     for row in db::record_rows(conn, branch, rev)? {
         project = db::replay_row(&project, branch, &row)?.project;
@@ -85,4 +89,16 @@ pub(crate) fn refresh(
         },
     );
     Ok(())
+}
+
+/// The state of `branch` at its fork, from its parent's history: for a branch none of whose
+/// snapshots this code reads (a newer fork snapshot that does not decode, one older code
+/// built in part, arch D39). `BRANCH_NOT_FOUND` for a root.
+fn fork_state(conn: &rusqlite::Connection, branch: &str) -> Result<(u64, Project), StoreError> {
+    let segs = branch::lineage::lineage(conn, branch)?;
+    if segs.len() < 2 {
+        return Err(branch_not_found(branch).into());
+    }
+    let at = segs[0].after;
+    Ok((at, branch::lineage::state_at(conn, branch, at)?))
 }

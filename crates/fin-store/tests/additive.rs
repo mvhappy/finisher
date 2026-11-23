@@ -493,6 +493,19 @@ fn a_branch_forked_from_a_partial_state_is_partial() {
     plant(&e, &b, &seg2, 3, std::slice::from_ref(&made));
     imported(&mut b);
     assert_eq!(b.head("br1"), 2);
+    let fork: Value = Connection::open(b.db_path())
+        .unwrap()
+        .query_row(
+            "SELECT json FROM snapshots WHERE branch = 'br1' AND seq = 2",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .map(|j| serde_json::from_str(&j).unwrap())
+        .unwrap();
+    assert_eq!(
+        fork["partialSince"],
+        json!({ "seq": 2, "schemaVersion": S + 1 })
+    );
     let err = b
         .commit(tx_on(&b, "br1", "c1", vec![marker(50)]))
         .unwrap_err();
@@ -606,7 +619,7 @@ fn a_breaking_record_is_reported_with_its_versions() {
     let (_a, mut b, seg1, tip) = started(&e);
     let mut v: Value = serde_json::from_slice(&record(2, &tip, true, false)).unwrap();
     v["minSchemaVersion"] = json!(S + 1);
-    plant(&e, &b, &seg1, 2, &[serde_json::to_vec(&v).unwrap()]);
+    let seg2 = plant(&e, &b, &seg1, 2, &[serde_json::to_vec(&v).unwrap()]);
     let r = b.import().unwrap();
     assert!(r.newer);
     let why = r.newer_error.expect("the refusal is kept");
@@ -616,6 +629,7 @@ fn a_breaking_record_is_reported_with_its_versions() {
     assert_eq!(why.details["minSchemaVersion"], S + 1);
     assert_eq!(why.details["supported"], S);
     assert_eq!(why.details["seq"], 2);
+    assert_eq!(why.details["segment"], seg2.hash);
 }
 
 /// Blocker 6: a project created by an additive writer (its file one model version up, with
@@ -736,4 +750,174 @@ fn record_bytes_on(s: &Store, branch: &str, seq: u64) -> Vec<u8> {
             |r| r.get(0),
         )
         .unwrap()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Second review of batch 1 (Codex, 2026-11-23).
+
+/// `main` with markers 1 and 2 and branch `br` made here at 2 (its fork snapshot only),
+/// closed; returns the branch id, `main`'s state at 1 and at 2.
+fn forked_at_2(e: &Env) -> (String, Project, Project) {
+    let (mut a, b) = pair(e);
+    drop(b);
+    for n in 1..=2 {
+        a.commit(tx(&a, &format!("t{n}"), vec![marker(n)])).unwrap();
+    }
+    let br = a
+        .create_branch(BranchCreate {
+            tx_id: "mk".into(),
+            author: "test".into(),
+            name: Some("try".into()),
+            from: MAIN.into(),
+            at: None,
+            dry_run: false,
+            args_hash: None,
+        })
+        .unwrap()
+        .branch
+        .id;
+    let (at1, at2) = (
+        a.project_at(MAIN, 1).unwrap(),
+        a.project_at(MAIN, 2).unwrap(),
+    );
+    a.close().unwrap();
+    (br, at1, at2)
+}
+
+/// Replaces `branch`'s snapshot at `seq` in server `a`'s database by `v`.
+fn replace_snapshot(e: &Env, branch: &str, seq: u64, v: &Value) {
+    let s = e.open("a");
+    let c = Connection::open(s.db_path()).unwrap();
+    drop(s);
+    let n = c
+        .execute(
+            "UPDATE snapshots SET json = ?1 WHERE branch = ?2 AND seq = ?3",
+            params![v.to_string(), branch, seq as i64],
+        )
+        .unwrap();
+    assert_eq!(n, 1);
+}
+
+/// Blocker 1 (and the earlier blocker 2 without the parent's record to find): a fork
+/// snapshot marked `partialSince` a version above this one is trusted and marks the branch
+/// partial on its own; one marked at a version this Finisher supports (written by older
+/// code from a parent it read in part) is not trusted: the fork state is rebuilt from the
+/// parent's records, and the branch is writable.
+#[test]
+fn a_fork_snapshot_mark_is_honoured_only_above_this_version() {
+    let e = env();
+    let (br, at1, at2) = forked_at_2(&e);
+    let seed = |version: u32| {
+        let mut v = serde_json::to_value(&at1).unwrap();
+        v["partialSince"] = json!({ "seq": 2, "schemaVersion": version });
+        v
+    };
+
+    replace_snapshot(&e, &br, 2, &seed(S + 1));
+    let mut a = e.open("a");
+    assert_eq!(
+        a.snapshot(&br).unwrap().1,
+        at1,
+        "what this Finisher could build"
+    );
+    let err = a
+        .commit(tx_on(&a, &br, "c1", vec![marker(50)]))
+        .unwrap_err();
+    assert_update_needed(CoreError::from(err), 2);
+    a.close().unwrap();
+
+    replace_snapshot(&e, &br, 2, &seed(S));
+    let mut a = e.open("a");
+    assert_eq!(
+        a.snapshot(&br).unwrap(),
+        (2, at2),
+        "rebuilt from the parent"
+    );
+    assert!(a.status().warnings.iter().all(|w| w.code != "NEWER_FORMAT"));
+    a.commit(tx_on(&a, &br, "c2", vec![marker(51)])).unwrap();
+}
+
+/// Blocker 3: a branch whose only state is a newer fork snapshot that does not decode (an
+/// unknown enum member under a floor this Finisher meets) opens from its parent's history.
+#[test]
+fn an_unreadable_fork_snapshot_falls_back_to_the_parent() {
+    let e = env();
+    let (br, _, at2) = forked_at_2(&e);
+    let mut v = serde_json::to_value(&at2).unwrap();
+    v["schemaVersion"] = json!(S + 1);
+    v["minModelSchemaVersion"] = json!(S);
+    v["timelines"][0]["tracks"][0]["kind"] = json!("hologram");
+    replace_snapshot(&e, &br, 2, &v);
+    let mut a = e.open("a");
+    assert_eq!(a.snapshot(&br).unwrap(), (2, at2));
+    a.commit(tx_on(&a, &br, "c1", vec![marker(50)])).unwrap();
+    assert_eq!(a.head(&br), 3);
+}
+
+/// Blocker 4: a fully understood newer tx after a partial one on the same branch is copied
+/// (cherry-pick, a merge limited to it): the check is per tx, not the source branch's mark.
+#[test]
+fn an_understood_newer_tx_after_a_partial_one_is_copied() {
+    let setup = |e: &Env| {
+        let (_a, mut b, seg1, tip) = started(e);
+        let made = branch_record(2, &tip, "br1", 1, &tip);
+        let partial = record(3, &hash(&made), true, true);
+        let understood = record(4, &hash(&partial), true, false);
+        plant(e, &b, &seg1, 2, &[made, partial, understood]);
+        imported(&mut b);
+        assert_eq!(b.head(MAIN), 4);
+        b
+    };
+    let e = env();
+    let mut b = setup(&e);
+    pick(&mut b, "fmain4", "br1").unwrap();
+    assert!(markers(&b.snapshot("br1").unwrap().1).contains(&"m4".to_string()));
+    assert_update_needed(pick(&mut b, "fmain3", "br1").unwrap_err(), 3);
+
+    let e2 = env();
+    let mut c = setup(&e2);
+    c.merge(MergeReq {
+        tx_id: "mg".into(),
+        author: "test".into(),
+        from: MAIN.into(),
+        into: "br1".into(),
+        skip_conflicting: false,
+        include: Some(vec!["fmain4".into()]),
+        source_up_to: None,
+        dry_run: false,
+        args_hash: None,
+        source_generation: None,
+    })
+    .unwrap();
+    let ids = markers(&c.snapshot("br1").unwrap().1);
+    assert!(
+        ids.contains(&"m4".to_string()) && !ids.contains(&"m3".to_string()),
+        "{ids:?}"
+    );
+}
+
+/// Blocker 6: a newer DB snapshot that does not decode is passed over by replay, so verify
+/// lists it apart, not as a snapshot mismatch.
+#[test]
+fn verify_lists_a_passed_over_snapshot_apart() {
+    let e = env();
+    let (mut a, b) = pair(&e);
+    drop(b);
+    for n in 1..=3 {
+        a.commit(tx(&a, &format!("t{n}"), vec![marker(n)])).unwrap();
+    }
+    let at2 = a.project_at(MAIN, 2).unwrap();
+    plant_db_snapshot(&a, 2, &at2, |v| {
+        v["timelines"][0]["tracks"][0]["kind"] = json!("hologram");
+    });
+    let report = a.verify();
+    let replay = report
+        .checks
+        .iter()
+        .find(|c| c.name == "replay_matches_live")
+        .unwrap();
+    assert!(replay.ok, "{:?}", replay.details);
+    let main = &replay.details["branches"][0];
+    assert_eq!(main["snapshotMismatches"], json!([]));
+    assert_eq!(main["snapshotsPassedOver"], json!([2]));
 }

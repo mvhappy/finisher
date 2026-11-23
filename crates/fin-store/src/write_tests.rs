@@ -372,3 +372,63 @@ fn a_dry_run_edit_under_a_checkpoints_key_is_idem_key_reused() {
     assert_eq!(e.code, "IDEM_KEY_REUSED", "{e:?}");
     assert_eq!(e.details["kind"], "checkpoint", "{e:?}");
 }
+
+/// Second review of batch 1, blocker 2: once a write has changed rows, a warm branch it reads
+/// next still has its partial mark derived again when another connection wrote since (a
+/// newer snapshot at its head), so the write is refused there.
+#[test]
+fn a_write_past_its_first_append_sees_another_connections_mark() {
+    let (_tmp, mut s) = store();
+    let br = s
+        .create_branch(crate::BranchCreate {
+            tx_id: "mk".into(),
+            author: "test".into(),
+            name: Some("try".into()),
+            from: MAIN.into(),
+            at: None,
+            dry_run: false,
+            args_hash: None,
+        })
+        .unwrap()
+        .branch
+        .id;
+    let (rev, state) = s.snapshot(&br).unwrap();
+    assert_eq!(rev, 2);
+    let mut v = serde_json::to_value(&state).unwrap();
+    v["schemaVersion"] = (SCHEMA_VERSION + 1).into();
+    v["minModelSchemaVersion"] = SCHEMA_VERSION.into();
+    v["novel"] = serde_json::json!({ "x": 1 });
+    let other = rusqlite::Connection::open(s.db_path()).unwrap();
+    other
+        .execute(
+            "UPDATE snapshots SET json = ?1 WHERE branch = ?2 AND seq = 2",
+            params![v.to_string(), br],
+        )
+        .unwrap();
+    let a1 = tg(&s, "a1");
+    let err = s
+        .write("w1", false, |ctx| {
+            let d = edit(ctx, "w1", vec![insert(&a1, "$x", 5, 1)])?;
+            ctx.append(d)?;
+            ctx.refuse_partial(&br)
+        })
+        .unwrap_err();
+    assert_eq!(err.code(), "NEWER_FORMAT");
+}
+
+/// Second review of batch 1, blocker 5: a write's own append keeps the head's partial
+/// watermark, so the next edit on the same connection runs no lineage scan.
+#[test]
+fn an_own_append_runs_no_lineage_scan() {
+    let (_tmp, mut s) = store();
+    let a1 = tg(&s, "a1");
+    s.commit(tx("m3", 2, vec![insert(&a1, "$x", 5, 1)]))
+        .unwrap();
+    let before = crate::partial::scans();
+    s.commit(tx("m4", 3, vec![insert(&a1, "$y", 6, 1)]))
+        .unwrap();
+    s.commit(tx("m5", 4, vec![insert(&a1, "$z", 7, 1)]))
+        .unwrap();
+    assert_eq!(s.head(MAIN), 5);
+    assert_eq!(crate::partial::scans(), before);
+}

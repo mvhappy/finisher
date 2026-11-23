@@ -327,9 +327,14 @@ pub(crate) fn latest_snapshot_in(
 /// model version up whose floor this code meets decodes leniently (what it dropped marks the
 /// branch partial, `crate::partial`). `None` for such a snapshot that does not decode at all
 /// (an unknown enum member): derived data, passed over like a missing one (arch D39). Every
-/// other failure is the error it is.
+/// other failure is the error it is. `None` too for a fork snapshot older code built in part
+/// from records this code reads in full ([`crate::partial::superseded`]): a lineage read
+/// takes the fork state from the parent instead.
 pub(crate) fn decode_snapshot(json: &str) -> Result<Option<Project>, StoreError> {
     let value: serde_json::Value = serde_json::from_str(json)?;
+    if crate::partial::superseded(&value) {
+        return Ok(None);
+    }
     match fin_core::upgrade::read_snapshot(value) {
         Ok((project, _)) => Ok(Some(project)),
         Err(e) if e.code == "NEWER_FORMAT" && e.details["class"] == "additive" => Ok(None),
