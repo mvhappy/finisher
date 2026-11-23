@@ -242,8 +242,8 @@ export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyA
     const host = new Host(ctx, undefined, j.abort.signal, (m, p) => call(j, m, p), new JobFiles(roots, ctx.handles, start.files));
     // The project by id only, whatever the host sent: an older host's `project.dir` never
     // reaches a handler (#439).
-    const project = (req as { project?: { id?: unknown } }).project;
-    const own: HookRequest = { ...req, ...(project === undefined || project === null ? {} : { project: { id: String(project.id) } }) };
+    const { project, ...rest } = req as HookRequest & { project?: { id?: unknown } | null };
+    const own: HookRequest = { ...rest, ...(project === undefined || project === null ? {} : { project: { id: String(project.id) } }) };
     return void finish(j, { value: toHookOut(await handler(own, host)) });
   }
 
