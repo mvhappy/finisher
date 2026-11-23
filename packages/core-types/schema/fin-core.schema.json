@@ -7884,7 +7884,7 @@
           "type": "string"
         },
         "safeZone": {
-          "description": "A caption safe-zone preset (`fin_core::captions::safe_zones`).",
+          "description": "A caption safe-zone preset (`fin_core::captions::presets::safe_zones`).",
           "type": "string"
         },
         "title": {
@@ -21215,7 +21215,7 @@
           ]
         },
         "reason": {
-          "description": "`missing`, `corrupt` or `manual`.",
+          "description": "`missing`, `corrupt`, `manual` or `seedDiffers`.",
           "type": "string"
         },
         "rebuiltThrough": {

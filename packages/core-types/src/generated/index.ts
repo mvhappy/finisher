@@ -8580,7 +8580,7 @@ export interface FormatTemplate {
    */
   name: string;
   /**
-   * A caption safe-zone preset (`fin_core::captions::safe_zones`).
+   * A caption safe-zone preset (`fin_core::captions::presets::safe_zones`).
    */
   safeZone?: string;
   /**
@@ -12558,7 +12558,7 @@ export interface RebuildReport {
    */
   problem?: string | null;
   /**
-   * `missing`, `corrupt` or `manual`.
+   * `missing`, `corrupt`, `manual` or `seedDiffers`.
    */
   reason: string;
   /**
