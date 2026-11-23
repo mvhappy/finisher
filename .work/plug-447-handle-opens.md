@@ -4,4 +4,4 @@
 - Status: Codex review: 3 blockers fixed (raw names in remove; truncate after checks; Windows final links); re-check and full set running.
 - Next step: act on review; land. Windows and macOS paths need a run on those hosts.
 - Blockers/questions: none.
-- Last verification: cargo test -p fin-plugin-sdk 41 ok; clippy ok (linux, windows-gnu check); plugin-sdk vitest 80 ok; tsc ok; file-size, sdk-surface ok.
+- Last verification: cargo test --workspace ok; clippy ok; pnpm test 6410 passed, 2 errors #397; gates 49/50 (#456); e2e ok. Windows/macOS paths not run (need those hosts).
