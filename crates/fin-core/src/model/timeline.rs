@@ -1,9 +1,12 @@
 //! Timelines, their tracks, markers and transitions, and bins.
 
+use std::collections::BTreeMap;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::model::item::Item;
+use crate::model::item::{Item, ParamValue};
+use crate::model::transition_kind::TransitionKindName;
 use crate::model::{is_default, is_false, is_zero};
 use crate::time::Rational;
 
@@ -103,23 +106,30 @@ impl Track {
 }
 
 /// A transition at the cut between two touching items of one track, centred on the cut.
+/// Schema 9 (arch D47, #314): `kind` is a kind name ([`TransitionKindName`]: a built-in, a
+/// pack's qualified kind, or a later release's bare one) and `params` its sparse parameter
+/// values, omitted when empty (a built-in has none; at most
+/// [`MAX_TRANSITION_PARAMS`](crate::model::MAX_TRANSITION_PARAMS)). No keyframes: a
+/// transition's only time axis is its `progress`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Transition {
     pub id: String,
     /// The outgoing item, then the incoming one.
     pub between: [String; 2],
-    pub kind: TransitionKind,
+    pub kind: TransitionKindName,
     // Seconds.
     pub duration: Rational,
     #[serde(default, skip_serializing_if = "is_default")]
     pub curve: Curve,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, ParamValue>,
 }
 
 /// How a transition mixes its two items (sub-project 6 spec §4.3): video mixes by an ease of
 /// `progress` (`linear`: `p`, `equalPower`: `3p² − 2p³`), audio by `curve(progress)`; the two
-/// kinds differ in the space they mix in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// kinds differ in the space they mix in. The built-ins of [`TransitionKindName`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum TransitionKind {
     /// Mixes display-encoded (BT.1886) values.

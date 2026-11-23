@@ -297,6 +297,13 @@ pub(super) fn examples(words: &str, srt: &str) -> Vec<(&'static str, Value, Vec<
             json!({ "between": ["c1", "c2"], "dur": "1s", "kind": "dissolve" }),
             "transition|set|--between|c1|c2|--dur|1s|--kind|dissolve",
         ),
+        // A pack kind with parameters (arch D47): planned alike; the commit refuses it until 8H.
+        ex(
+            "transition.set",
+            json!({ "between": ["c1", "c2"], "dur": "1s", "kind": "@acme/fx:wipe",
+                    "set": ["angle=45"] }),
+            "transition|set|--between|c1|c2|--dur|1s|--kind|@acme/fx:wipe|--set|angle=45",
+        ),
         ex(
             "track.remove",
             json!({ "track": "t6", "withItems": true }),

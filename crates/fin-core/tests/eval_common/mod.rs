@@ -167,9 +167,10 @@ pub fn crossfade(id: &str, a: &str, b: &str, duration: Rational, curve: Curve) -
     Transition {
         id: id.into(),
         between: [a.into(), b.into()],
-        kind: TransitionKind::Crossfade,
+        kind: TransitionKind::Crossfade.into(),
         duration,
         curve,
+        params: Default::default(),
     }
 }
 

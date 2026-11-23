@@ -385,9 +385,10 @@ fn crossfaded(fades: &[(&str, &str, &str)]) -> Project {
             id: "$tr".into(),
             track: "t2".into(),
             between: ["$x".into(), "$y".into()],
-            kind: TransitionKind::Crossfade,
+            kind: TransitionKind::Crossfade.into(),
             duration: secs(2),
             curve: Curve::Linear,
+            params: Default::default(),
         }
         .into(),
     ];

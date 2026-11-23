@@ -280,7 +280,7 @@ fn transitions_on(p: &Project, track: usize) -> Vec<(String, [String; 2], Transi
     p.timelines[0].tracks[track]
         .transitions
         .iter()
-        .map(|t| (t.id.clone(), t.between.clone(), t.kind))
+        .map(|t| (t.id.clone(), t.between.clone(), t.kind.builtin().unwrap()))
         .collect()
 }
 
@@ -291,7 +291,7 @@ fn transition_with_links_crossfades_audio_partners() {
         &p,
         "c1",
         "c3",
-        TransitionKind::Dissolve,
+        TransitionKind::Dissolve.into(),
         secs(1),
         Curve::Linear,
         true,
@@ -307,9 +307,10 @@ fn transition_with_links_crossfades_audio_partners() {
             id: id.into(),
             track: track.into(),
             between: [a.into(), b.into()],
-            kind,
+            kind: kind.into(),
             duration: secs(1),
             curve: Curve::Linear,
+            params: Default::default(),
         }
         .into()
     })
@@ -340,7 +341,7 @@ fn transition_with_links_crossfades_audio_partners() {
         &p,
         "c1",
         "c3",
-        TransitionKind::Dissolve,
+        TransitionKind::Dissolve.into(),
         secs(1),
         Curve::Linear,
         false,
@@ -352,7 +353,7 @@ fn transition_with_links_crossfades_audio_partners() {
         &p,
         "c9",
         "c3",
-        TransitionKind::Dissolve,
+        TransitionKind::Dissolve.into(),
         secs(1),
         Curve::Linear,
         true,
@@ -370,7 +371,7 @@ fn transition_with_links_skips_partners_that_do_not_touch() {
         &p,
         "c1",
         "c3",
-        TransitionKind::Dissolve,
+        TransitionKind::Dissolve.into(),
         secs(1),
         Curve::Linear,
         true,

@@ -19,6 +19,7 @@ mod fonts;
 mod item;
 mod kind_name;
 mod timeline;
+mod transition_kind;
 
 pub use asset::{
     Asset, AssetKind, AudioInfo, DisplaySize, FontFace, FontFile, ImageInfo, LottieInfo, LutInfo,
@@ -41,6 +42,7 @@ pub use kind_name::{
 pub use timeline::{
     Bin, Curve, Marker, Resolution, Timeline, Track, TrackKind, Transition, TransitionKind,
 };
+pub use transition_kind::{MAX_TRANSITION_PARAMS, TransitionKindName};
 
 /// Version of the serialized model and op format. 3: stable keyframe ids (spec §5.12). 4: a
 /// graphic's `sourceIn` and the audio fade offsets (spec §5.13, review #54 and #55). 5:
@@ -50,7 +52,8 @@ pub use timeline::{
 /// `CaptionStyle.animation` (sub-project 6 §4.4, plan 6D Decision 2). 8: the `asset.update` op
 /// (plan 7G Task 9, Decision 11). 9: an asset's `location` (a root and a relative path) in
 /// place of its `path`, the sampled `fp2` fingerprint, `contentHash` and `asset.hash` (arch
-/// D40; a breaking step, arch D39), and the `generator` item kind (arch D47, #314).
+/// D40; a breaking step, arch D39), the `generator` item kind, and a transition's open `kind`
+/// name and `params` (arch D47, #314).
 pub const SCHEMA_VERSION: u32 = 9;
 
 /// The oldest model schema that reads every value this code writes (arch D39): one above the

@@ -139,9 +139,10 @@ fn fixture() -> Fixture {
             id: "$x".into(),
             track: "t1".into(),
             between: ["$c1".into(), "$c2".into()],
-            kind: TransitionKind::Dissolve,
+            kind: TransitionKind::Dissolve.into(),
             duration: s(1),
             curve: Curve::Linear,
+            params: Default::default(),
         }
         .into(),
         clip("$s", "t2", 0, "$a", 6, 0),

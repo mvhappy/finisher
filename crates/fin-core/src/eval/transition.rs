@@ -2,13 +2,13 @@
 //! and 41). A transition at the cut between A and B spans `[cut − d/2, cut + d/2)`: A continues
 //! past its end and B starts before its start, both reading their handles.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use crate::error::CoreError;
 use crate::eval::interp::progress;
 use crate::eval::plan::{Role, TransitionState};
-use crate::model::{Curve, Item, Track, TransitionKind};
+use crate::model::{Curve, Item, ParamValue, Track, TransitionKindName};
 use crate::time::Rational;
 
 /// One valid transition of a track: both items found, touching, and a positive duration
@@ -19,7 +19,8 @@ use crate::time::Rational;
 #[derive(Debug, Clone)]
 pub(crate) struct Window {
     pub id: String,
-    pub kind: TransitionKind,
+    pub kind: TransitionKindName,
+    pub params: BTreeMap<String, ParamValue>,
     pub curve: Curve,
     pub start: Rational,
     pub end: Rational,
@@ -36,7 +37,8 @@ impl Window {
     pub fn state(&self, t: Rational, role: Role) -> TransitionState {
         TransitionState {
             id: self.id.clone(),
-            kind: self.kind,
+            kind: self.kind.clone(),
+            params: self.params.clone(),
             curve: self.curve,
             progress: progress(self.start, self.end, t),
             role,
@@ -81,7 +83,8 @@ impl<'a> TrackIndex<'a> {
                 .checked_div(Rational::from_int(2))?;
             windows.push(Window {
                 id: tr.id.clone(),
-                kind: tr.kind,
+                kind: tr.kind.clone(),
+                params: tr.params.clone(),
                 curve: tr.curve,
                 start: cut.checked_sub(half)?,
                 end: cut.checked_add(half)?,

@@ -39,9 +39,10 @@ fn dissolve(id: &str, a: &str, b: &str) -> Op {
         id: id.into(),
         track: "t1".into(),
         between: [a.into(), b.into()],
-        kind: TransitionKind::Dissolve,
+        kind: TransitionKind::Dissolve.into(),
         duration: Rational::new(1, 2).unwrap(),
         curve: Curve::Linear,
+        params: Default::default(),
     }
     .into()
 }

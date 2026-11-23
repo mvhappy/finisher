@@ -218,7 +218,7 @@ fn crossfade_shapes_with_curve() {
         ],
     );
     let mut tr = crossfade("tr1", "c1", "c2", secs(2), Curve::EqualPower);
-    tr.kind = TransitionKind::Dissolve;
+    tr.kind = TransitionKind::Dissolve.into();
     a1.transitions.push(tr);
     let p = audio_project(vec![a1]);
     let items = plan(&p, "0", "8").items;

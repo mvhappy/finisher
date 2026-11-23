@@ -7,23 +7,31 @@
 //! - A literal id of none restores it (internal only: the inverse of `transition.remove` and
 //!   of the post-op prune, [`crate::ops::util::prune`]).
 //!
-//! Structural: the items are on the track and touch (`NOT_ADJACENT`), and the duration is
-//! positive. Policy: the lock; the kind fits the track (`dissolve` on video, `crossfade` on
-//! audio; `TRACK_KIND_MISMATCH`); the duration is at least one frame and at most the shorter
-//! item; and each clip has the handles a centred transition reads (`TRANSITION_NO_HANDLES`:
+//! Structural: the items are on the track and touch (`NOT_ADJACENT`), the duration is
+//! positive, and the parameters (schema 9, arch D47) are none for a built-in kind and at most
+//! [`MAX_TRANSITION_PARAMS`] (`INVALID_OP`, path `params`). Policy: the lock; the kind fits the
+//! track (`dissolve` or a pack's kind on video, `crossfade` on audio; `TRACK_KIND_MISMATCH`);
+//! from a client, a built-in kind (`INVALID_OP {reason: "notYet"}` for any other until 8H
+//! pins packs: there is no spec to check `params` against); the duration is at least one frame
+//! and at most the shorter item; and each clip has the handles a centred transition reads (`TRANSITION_NO_HANDLES`:
 //! a clip's source past the cut, `duration / 2 × speed` on each side). A restore, and an
 //! internal update (an undo's), checks only the lock and one per cut: it puts back what an
-//! earlier edit took or set, whatever happened to its items since.
+//! earlier edit took or set, whatever happened to its items since. Replay applies any kind.
 //!
 //! The diff records the transition (`added` or `updated`, on its track). The footprint touches
 //! `transition.out` on the outgoing item and `transition.in` on the incoming one. The inverse is
 //! `transition.remove` (a create or restore) or the set of its old values (an update).
 
+use std::collections::BTreeMap;
+
 use serde_json::json;
 
 use crate::error::CoreError;
 use crate::ids::{IdAlloc, IdKind};
-use crate::model::{ItemBody, Project, Track, TrackKind, Transition, TransitionKind};
+use crate::model::{
+    ItemBody, MAX_TRANSITION_PARAMS, ParamValue, Project, Track, TrackKind, Transition,
+    TransitionKind, TransitionKindName,
+};
 use crate::ops::util::{
     OpDiff, TrackAt, asset, check_unlocked, find_transition, frame_of, invalid_range, kind_name,
     media_duration, sort_transitions, touching, track_index, wrong_op,
@@ -70,6 +78,9 @@ fn validate(project: &Project, s: &TransitionSet, bindings: &Bindings) -> Result
         .with_details(json!({ "track": track.id, "between": between }))
         .with_fix("set a transition at the cut between an item and the one starting at its end"));
     };
+    if let Some(e) = params_error(&s.kind, &s.params) {
+        return Err(e);
+    }
     if !s.duration.is_positive() {
         return Err(invalid_range(
             "a transition's duration must be positive",
@@ -157,7 +168,10 @@ fn policy(
     if !fits {
         return Ok(());
     }
-    check_kind(track, s.kind)?;
+    check_kind(track, &s.kind)?;
+    if !bindings.internal() && s.kind.builtin().is_none() {
+        return Err(not_yet(&s.kind));
+    }
     let frame = frame_of(project, ti)?;
     let (ia, ib) = (&track.items[a], &track.items[b]);
     let max = ia.duration.min(ib.duration);
@@ -177,20 +191,19 @@ fn policy(
     check_handles(project, track, b, half, false)
 }
 
-fn check_kind(track: &Track, kind: TransitionKind) -> Result<(), CoreError> {
-    let fits = matches!(
-        (track.kind, kind),
-        (TrackKind::Video, TransitionKind::Dissolve)
-            | (TrackKind::Audio, TransitionKind::Crossfade)
-    );
+fn check_kind(track: &Track, kind: &TransitionKindName) -> Result<(), CoreError> {
+    let fits = match track.kind {
+        TrackKind::Video => kind.builtin() != Some(TransitionKind::Crossfade),
+        TrackKind::Audio => kind.builtin() == Some(TransitionKind::Crossfade),
+        TrackKind::Caption => false,
+    };
     if fits {
         return Ok(());
     }
     Err(CoreError::new(
         "TRACK_KIND_MISMATCH",
         format!(
-            "a {} transition cannot go on {} track {}",
-            transition_kind_name(kind),
+            "a {kind} transition cannot go on {} track {}",
             kind_name(track.kind),
             track.id
         ),
@@ -199,11 +212,40 @@ fn check_kind(track: &Track, kind: TransitionKind) -> Result<(), CoreError> {
     .with_fix("use dissolve on video tracks and crossfade on audio tracks"))
 }
 
-fn transition_kind_name(kind: TransitionKind) -> &'static str {
-    match kind {
-        TransitionKind::Crossfade => "crossfade",
-        TransitionKind::Dissolve => "dissolve",
-    }
+/// `INVALID_OP {reason: notYet}`: a client may not set a kind this build does not draw until
+/// 8H pins the pack that declares it (arch D47, #314). Replay and internal applies take one.
+fn not_yet(kind: &TransitionKindName) -> CoreError {
+    CoreError::new(
+        "INVALID_OP",
+        format!("{kind} transitions cannot be set yet"),
+    )
+    .with_details(json!({ "reason": "notYet", "kind": kind }))
+    .with_fix("use dissolve on video tracks and crossfade on audio tracks")
+}
+
+/// The structural rule of a transition's parameters: none for a built-in kind, at most
+/// [`MAX_TRANSITION_PARAMS`] (`INVALID_OP`, path `params`).
+pub(crate) fn params_error(
+    kind: &TransitionKindName,
+    params: &BTreeMap<String, ParamValue>,
+) -> Option<CoreError> {
+    let why = if kind.builtin().is_some() && !params.is_empty() {
+        format!("a {kind} transition takes no parameters")
+    } else if params.len() > MAX_TRANSITION_PARAMS {
+        format!(
+            "a transition holds at most {MAX_TRANSITION_PARAMS} parameters, not {}",
+            params.len()
+        )
+    } else {
+        return None;
+    };
+    Some(
+        CoreError::new("INVALID_OP", why)
+            .with_details(json!({
+                "path": "params", "kind": kind, "count": params.len(), "max": MAX_TRANSITION_PARAMS
+            }))
+            .with_fix("drop the parameters a built-in kind does not take"),
+    )
 }
 
 /// The source a centred transition reads past the cut: `half` after the outgoing item's end
@@ -271,9 +313,10 @@ pub(crate) fn apply(
     let new = Transition {
         id: id.clone(),
         between: plan.between,
-        kind: s.kind,
+        kind: s.kind.clone(),
         duration: s.duration,
         curve: s.curve,
+        params: s.params.clone(),
     };
     let inverse: Op = match plan.update {
         Some(i) => {
@@ -300,6 +343,7 @@ pub(crate) fn restore(t: Transition, track: &str) -> TransitionSet {
         kind: t.kind,
         duration: t.duration,
         curve: t.curve,
+        params: t.params,
     }
 }
 

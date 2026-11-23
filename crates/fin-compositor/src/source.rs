@@ -1,6 +1,6 @@
 //! Source pixels for a layer, and the layer walk both compositors share.
 
-use fin_core::eval::{FramePlan, ItemKind, Layer};
+use fin_core::eval::{FramePlan, ItemKind, Layer, TransitionState};
 use fin_core::{Rational, Resolution};
 use fin_media::{ColourTags, HdrInfo, PixelFormat, Rotation, Size};
 use serde_json::{Value, json};
@@ -257,10 +257,11 @@ impl<'a> Level<'a> {
 /// each layer onto the accumulations its step names, and a side whose weight is 0 not drawn
 /// (its picture is still fetched and its skips reported; a group's children are walked for
 /// theirs). Layers this build cannot draw (other kinds) are `LAYER_UNAVAILABLE` (`reason:
-/// notYet`); a layer without a source (a group without children) is `noSource`; a group past
-/// [`MAX_DEPTH`] timelines is `NESTED_CYCLE`, and one past the frame's group budget
-/// ([`crate::group::Budget`], checked before anything is allocated) `MEDIA_LIMIT {limit:
-/// groupMemory}`; the provider's issues keep their codes;
+/// notYet`), as is each side of a transition of a kind it does not draw (with `transition` and
+/// `transitionKind`; drawn as a cut at the midpoint); a layer without a source (a group
+/// without children) is `noSource`; a group past [`MAX_DEPTH`] timelines is `NESTED_CYCLE`,
+/// and one past the frame's group budget ([`crate::group::Budget`], checked before anything is
+/// allocated) `MEDIA_LIMIT {limit: groupMemory}`; the provider's issues keep their codes;
 /// unreadable pictures are `UNSUPPORTED_PIXEL_FORMAT`. A clip with `frame_blend: Blend` is
 /// drawn from its two frames around its source time ([`blend_frames`], 6D Decision 26), both
 /// charged. A layer that is not drawn gets exactly
@@ -348,6 +349,9 @@ fn levels<'a, E>(
             level.out,
         );
         level.next += 1;
+        if let Some(t) = &l.transition {
+            transition_skipped(l, t, drawing && step.onto.is_some(), st);
+        }
         if step.open && drawing {
             level.open = true;
             draw(Draw::Open)?;
@@ -388,6 +392,20 @@ fn levels<'a, E>(
         }
     }
     Ok(())
+}
+
+/// A side of a transition of a kind this build does not draw (arch D47, #314: a pack's, until
+/// 8H): `LAYER_UNAVAILABLE {reason: notYet, transition, transitionKind}`, `drawn` when the
+/// side shows (the cut at the midpoint, [`crate::transition`]).
+fn transition_skipped(l: &Layer, t: &TransitionState, drawn: bool, st: &mut State<'_>) {
+    if t.kind.builtin().is_some() {
+        return;
+    }
+    let details = json!({ "reason": "notYet", "transition": t.id, "transitionKind": t.kind });
+    st.skips.push(Skipped {
+        drawn,
+        ..skipped(l, "LAYER_UNAVAILABLE", details)
+    });
 }
 
 /// Closes the innermost level's open transition.

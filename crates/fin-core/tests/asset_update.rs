@@ -387,9 +387,10 @@ fn update_too_short_counts_transition_handles() {
         id: "$x".into(),
         track: "t1".into(),
         between: ["c1".into(), "c2".into()],
-        kind: TransitionKind::Dissolve,
+        kind: TransitionKind::Dissolve.into(),
         duration: secs(2),
         curve: Curve::Linear,
+        params: Default::default(),
     }
     .into();
     let p = apply(&p, vec![dissolve]).project;
@@ -405,9 +406,10 @@ fn update_too_short_counts_transition_handles() {
                 id: "$x".into(),
                 track: "t1".into(),
                 between: ["c1".into(), "c2".into()],
-                kind: TransitionKind::Dissolve,
+                kind: TransitionKind::Dissolve.into(),
                 duration: secs(2),
                 curve: Curve::Linear,
+                params: Default::default(),
             }
             .into(),
         ],
@@ -457,9 +459,10 @@ fn update_too_short_counts_transition_handles() {
                 id: "$x".into(),
                 track: "t1".into(),
                 between: ["$f".into(), "$g".into()],
-                kind: TransitionKind::Dissolve,
+                kind: TransitionKind::Dissolve.into(),
                 duration: secs(2),
                 curve: Curve::Linear,
+                params: Default::default(),
             }
             .into(),
         ],

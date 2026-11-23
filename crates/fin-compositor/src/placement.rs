@@ -279,9 +279,14 @@ pub fn ease(curve: Curve, p: f64) -> f64 {
 /// A side's weight in its transition (spec §5.1 step 8; 6D Decisions 4 and 10, owner decision
 /// 2026-11-15): the incoming side `s(p)` ([`ease`]), the outgoing side `1 − s(p)`, so the two
 /// always sum to 1. The frame is `(1 − s)·A′ + s·B′` with both sides composited over the same
-/// backdrop ([`crate::transition`]).
+/// backdrop ([`crate::transition`]). A kind this build does not draw (a pack's, arch D47) is a
+/// cut at the window's midpoint until 8H draws it: `s` is 0 before it and 1 from it.
 pub fn weight(t: &TransitionState) -> f32 {
-    let s = ease(t.curve, t.progress);
+    let s = match t.kind.builtin() {
+        Some(_) => ease(t.curve, t.progress),
+        None if t.progress >= 0.5 => 1.0,
+        None => 0.0,
+    };
     (match t.role {
         Role::In => s,
         Role::Out => 1.0 - s,
@@ -295,10 +300,11 @@ mod tests {
     fn state(curve: Curve, progress: f64, role: Role) -> TransitionState {
         TransitionState {
             id: "tr1".into(),
-            kind: TransitionKind::Crossfade,
+            kind: TransitionKind::Crossfade.into(),
             curve,
             progress,
             role,
+            params: Default::default(),
         }
     }
 

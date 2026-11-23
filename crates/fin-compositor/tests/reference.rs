@@ -889,3 +889,45 @@ fn transitions_mix_both_sides_over_one_backdrop() {
         }
     }
 }
+
+/// Arch D47 (#314): a pack transition is not drawn until 8H. It closes as a plain cut at the
+/// window's midpoint (the outgoing side before it, the incoming one from it) and both sides
+/// report `LAYER_UNAVAILABLE {reason: notYet, transition}`, so an export refuses it.
+#[test]
+fn pack_transition_is_a_cut_with_an_issue() {
+    use common::transitions::{SIZE, a_to_b, only, rasters};
+    let render = |plan: &fin_core::eval::FramePlan| reference::render(plan, &mut rasters(), SIZE);
+    let pack = |p: f64| {
+        let mut plan = a_to_b("dissolve", "linear", p);
+        for l in &mut plan.layers {
+            let t = l.transition.as_mut().unwrap();
+            t.kind = serde_json::from_value(json!("@acme/fx:wipe")).unwrap();
+        }
+        plan
+    };
+    let (a, b) = (render(&only("a")).rgba8, render(&only("b")).rgba8);
+    for (p, shown) in [(0.0, "c1"), (0.25, "c1"), (0.5, "c2"), (0.75, "c2")] {
+        let r = render(&pack(p));
+        let want = if shown == "c1" { &a } else { &b };
+        assert!(&r.rgba8 == want, "a cut at the midpoint, at {p}");
+        let got: Vec<(&str, &str, serde_json::Value, bool)> = r
+            .skipped
+            .iter()
+            .map(|s| (s.item.as_str(), s.code.as_str(), s.details.clone(), s.drawn))
+            .collect();
+        let issue = json!({ "reason": "notYet", "transition": "tr1",
+                            "transitionKind": "@acme/fx:wipe" });
+        assert_eq!(
+            got,
+            [
+                ("c1", "LAYER_UNAVAILABLE", issue.clone(), shown == "c1"),
+                ("c2", "LAYER_UNAVAILABLE", issue, shown == "c2"),
+            ],
+            "at {p}"
+        );
+    }
+    // Built-in kinds are unchanged: mid-way they mix, with no skip.
+    let mid = render(&a_to_b("dissolve", "linear", 0.5));
+    assert!(mid.skipped.is_empty());
+    assert!(mid.rgba8 != a && mid.rgba8 != b);
+}

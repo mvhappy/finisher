@@ -1,11 +1,18 @@
 //! `fin transition set|remove`: transitions at cuts, centred on the cut (plan 4C Decision 22).
 //! `set` also crossfades the cut's touching link partners (`compose::transition_with_links`;
 //! `--no-linked` opts out) and updates a transition a cut already has instead of refusing
-//! `TRANSITION_EXISTS`.
+//! `TRANSITION_EXISTS`. `--kind` takes any kind name (arch D47): a pack's
+//! `@publisher/name:kind` is refused by the op (`INVALID_OP {reason: notYet}`) until 8H pins
+//! packs, and `--set p=v` gives it parameters (built-ins take none).
 
 use clap::{Args, Subcommand};
 use fin_core::compose::transition_with_links;
-use fin_core::{CoreError, Curve, Op, TrackKind, TransitionKind, TransitionRemove};
+use std::collections::BTreeMap;
+
+use fin_core::{
+    CoreError, Curve, Op, ParamValue, TrackKind, TransitionKind, TransitionKindName,
+    TransitionRemove,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -33,10 +40,16 @@ fn is_false(b: &bool) -> bool {
 pub struct SetArgs {
     #[arg(long, value_names = ["a", "b"], num_args = 2, required = true)]
     pub between: Vec<String>,
-    /// "dissolve" (video) or "crossfade" (audio); default by the track's kind.
-    #[arg(long, value_name = "dissolve|crossfade")]
+    /// "dissolve" (video) or "crossfade" (audio), default by the track's kind; or a pack's
+    /// "@publisher/name:kind" (refused until plugin packs can be pinned).
+    #[arg(long, value_name = "dissolve|crossfade|@p/n:kind")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<TransitionKindArg>,
+    pub kind: Option<TransitionKindName>,
+    /// `param=value` of a pack kind (built-ins take none): a number, `true`/`false`, `[x,y]`,
+    /// or text.
+    #[arg(long = "set", value_name = "p=v", allow_hyphen_values = true)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub set: Vec<String>,
     /// Length, centred on the cut.
     #[arg(long, value_name = "time")]
     pub dur: String,
@@ -50,10 +63,6 @@ pub struct SetArgs {
     pub no_linked: bool,
 }
 
-closed_arg!(
-    /// A transition's `--kind`.
-    TransitionKindArg("kind") { Dissolve = "dissolve", Crossfade = "crossfade" }
-);
 closed_arg!(
     /// A transition's `--curve`.
     CurveArg("curve") { Linear = "linear", EqualPower = "equalPower" }
@@ -90,20 +99,31 @@ fn plan_set(b: &mut Builder<'_>, a: &SetArgs, suffix: &str) -> Result<Value, Cor
     let out = b.id(&a.between[0]);
     let inc = b.id(&a.between[1]);
     let (tl, track, _) = addr::item(&b.work, &out)?;
-    let kind = match a.kind {
-        Some(TransitionKindArg::Crossfade) => TransitionKind::Crossfade,
-        Some(TransitionKindArg::Dissolve) => TransitionKind::Dissolve,
-        None if track.kind == TrackKind::Audio => TransitionKind::Crossfade,
-        None => TransitionKind::Dissolve,
+    let kind = match &a.kind {
+        Some(k) => k.clone(),
+        None if track.kind == TrackKind::Audio => TransitionKind::Crossfade.into(),
+        None => TransitionKind::Dissolve.into(),
     };
+    let params = parse_params(&a.set)?;
     let curve_arg = a.curve.unwrap_or(CurveArg::Linear);
     let curve = match curve_arg {
         CurveArg::Linear => Curve::Linear,
         CurveArg::EqualPower => Curve::EqualPower,
     };
     let duration = addr::time_at(tl.rate, "dur", &a.dur)?;
-    let mut composed =
-        transition_with_links(&b.work, &out, &inc, kind, duration, curve, !a.no_linked)?;
+    let mut composed = transition_with_links(
+        &b.work,
+        &out,
+        &inc,
+        kind.clone(),
+        duration,
+        curve,
+        !a.no_linked,
+    )?;
+    // The parameters are the asked transition's, not its link partners'.
+    if let Some(Op::TransitionSet(first)) = composed.ops.first_mut() {
+        first.params = params.clone();
+    }
     // A cut that has a transition gets it updated (its literal id), not a second one.
     let mut updated = Vec::new();
     for op in &mut composed.ops {
@@ -133,16 +153,34 @@ fn plan_set(b: &mut Builder<'_>, a: &SetArgs, suffix: &str) -> Result<Value, Cor
         }
     }
     rename_json(&mut echo, &names);
-    let kind_name = match kind {
-        TransitionKind::Crossfade => "crossfade",
-        TransitionKind::Dissolve => "dissolve",
-    };
     let mut resolved = json!({
-        "between": a.between, "kind": kind_name, "duration": duration,
+        "between": a.between, "kind": kind, "duration": duration,
         "curve": curve_arg.name(),
     });
+    if !params.is_empty() {
+        resolved["params"] = json!(params);
+    }
     super::clip::merge_echo(&mut resolved, echo);
     Ok(resolved)
+}
+
+/// `--set p=v` of a transition: no spec types them until 8H pins packs, so a value reads as
+/// JSON (a number, `true`/`false`, `[x,y]`, `{"asset":id}`) and as text otherwise.
+fn parse_params(sets: &[String]) -> Result<BTreeMap<String, ParamValue>, CoreError> {
+    let mut out = BTreeMap::new();
+    for entry in sets {
+        let Some((name, value)) = entry.split_once('=') else {
+            return Err(crate::output::usage(
+                format!("--set {entry:?} is not name=value"),
+                json!({ "set": entry }),
+                "write each parameter as --set <name>=<value>, e.g. --set angle=45",
+            ));
+        };
+        let v = serde_json::from_str::<ParamValue>(value)
+            .unwrap_or_else(|_| ParamValue::Text(value.to_string()));
+        out.insert(name.to_string(), v);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -164,9 +202,29 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("curve") && e.contains("equalPower"), "{e}");
-        let e = args(json!({ "kind": "wipe" })).unwrap_err().to_string();
-        assert!(e.contains("kind") && e.contains("crossfade"), "{e}");
+        // Any kind name parses (a pack's is refused by the op until 8H); others do not.
+        let e = args(json!({ "kind": "Wipe!" })).unwrap_err().to_string();
+        assert!(e.contains("kind name") && e.contains("@<publisher>"), "{e}");
         let ok = args(json!({ "kind": "crossfade", "curve": "equalPower" })).unwrap();
         assert_eq!(json!(ok)["curve"], "equalPower");
+        let pack = args(json!({ "kind": "@acme/fx:wipe", "set": ["angle=45"] })).unwrap();
+        assert_eq!(json!(pack)["kind"], "@acme/fx:wipe");
+    }
+
+    /// Arch D47: `--set` values read as JSON, else as text.
+    #[test]
+    fn set_values_read_as_json_or_text() {
+        let p = parse_params(&[
+            "angle=45".into(),
+            "soft=true".into(),
+            "at=[0.5,0.25]".into(),
+            "label=hello".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            json!(p),
+            json!({ "angle": 45.0, "at": [0.5, 0.25], "label": "hello", "soft": true })
+        );
+        assert_eq!(parse_params(&["angle".into()]).unwrap_err().code, "USAGE");
     }
 }

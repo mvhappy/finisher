@@ -22,7 +22,11 @@
 //! - **A lone side** (its partner is not in the plan) mixes with `below`: no outgoing side
 //!   means `A′ = below`, no incoming side `B′ = below`.
 //! - **Which state.** The upper side's state gives the kind, curve and progress (eval gives the
-//!   two sides the same). A transition whose lower side comes while another is open is not
+//!   two sides the same).
+//! - **A kind this build does not draw** (a pack's `@publisher/name:kind`, or a later
+//!   release's bare name; arch D47, #314) is a plain cut at the window's midpoint until 8H
+//!   draws it through the stage ABI: [`weight`] is 0 or 1, so no transition opens, and the
+//!   walk reports both sides `LAYER_UNAVAILABLE {reason: notYet, transition, transitionKind}`. A transition whose lower side comes while another is open is not
 //!   one: its layers draw as without a transition (eval never nests windows: a track shows at
 //!   most one at a time).
 
@@ -48,7 +52,8 @@ pub enum Onto {
 }
 
 /// Closing a transition: the frame becomes the lower composite mixed with the upper one by
-/// `weight` (the upper side's [`weight`]) in `kind`'s space.
+/// `weight` (the upper side's [`weight`]) in `kind`'s space. Only a built-in closes: any other
+/// kind is a cut.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Close {
     pub kind: TransitionKind,
@@ -116,16 +121,14 @@ pub fn schedule(layers: &[Layer]) -> Vec<Step> {
             if j != i {
                 steps[i].onto = None;
             }
-        } else {
+        } else if let Some(kind) = upper.kind.builtin() {
+            // Only a built-in mixes: any other kind's weight is 0 or 1, a cut ([`weight`]).
             steps[i].open = true;
             if j != i {
                 steps[i].onto = Some(Onto::Lower);
             }
             steps[j].onto = Some(Onto::Upper);
-            steps[j].close = Some(Close {
-                kind: upper.kind,
-                weight: w,
-            });
+            steps[j].close = Some(Close { kind, weight: w });
             open_until = Some(j);
         }
     }
@@ -222,6 +225,29 @@ mod tests {
             layer(Some(("t", "out")), 0.25),
         ]);
         assert_eq!(flipped[1].close.unwrap().weight, 0.75);
+    }
+
+    /// A kind this build does not draw (arch D47) is a cut at the midpoint: no transition
+    /// opens, the outgoing side shows before it and the incoming one from it.
+    #[test]
+    fn a_pack_kind_is_a_cut() {
+        let pack = |p| {
+            let mut ls = [layer(Some(("t", "out")), p), layer(Some(("t", "in")), p)];
+            for l in &mut ls {
+                l.transition.as_mut().unwrap().kind = "@acme/fx:wipe".parse().unwrap();
+            }
+            schedule(&ls)
+        };
+        let ontos = |s: Vec<Step>| s.iter().map(|s| s.onto).collect::<Vec<_>>();
+        assert_eq!(ontos(pack(0.25)), [ALL, None]);
+        assert_eq!(ontos(pack(0.5)), [None, ALL]);
+        assert_eq!(ontos(pack(0.75)), [None, ALL]);
+        assert!(
+            [0.0, 0.25, 0.5, 0.75]
+                .iter()
+                .flat_map(|&p| pack(p))
+                .all(|s| !s.open && s.close.is_none())
+        );
     }
 
     /// A lone side mixes with `below`; a transition inside an open one draws as without one.

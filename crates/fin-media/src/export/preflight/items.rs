@@ -316,13 +316,19 @@ fn layer_error(code: &str, rows: Vec<Value>) -> CoreError {
         ("LAYER_UNAVAILABLE", _) | (_, None) => Map::new(),
         (_, Some(first)) => first.as_object().cloned().unwrap_or_default(),
     };
+    // A side of a transition of a kind this build does not draw (a pack's, arch D47, until 8H).
+    let transition = rows.iter().any(|r| r.get("transition").is_some());
     details.insert(key.into(), Value::Array(rows));
     let (message, fix) = match code {
         "LAYER_UNAVAILABLE" => (
             format!("layers in the range cannot be drawn in an export: {listed}"),
-            Some(
-                "remove or replace those layers, or export a range without them (fin look shows what is skipped)",
-            ),
+            Some(if transition {
+                "set the pack transitions to dissolve (fin transition set --kind dissolve) or \
+                 remove them, remove or replace any other layers, or export a range without them \
+                 (fin look shows what is skipped)"
+            } else {
+                "remove or replace those layers, or export a range without them (fin look shows what is skipped)"
+            }),
         ),
         "MATTE_MISSING" => (
             format!(

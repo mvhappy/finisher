@@ -959,8 +959,8 @@ fn mode_schemas_list_their_values() {
     }
 }
 
-/// Review #49 follow-up: a track's and a transition's kinds and a transition's curve are closed
-/// too.
+/// Review #49 follow-up: a track's kind and a transition's curve are closed too. A transition's
+/// kind is a kind name since schema 9 (arch D47): the built-ins or a pack's qualified kind.
 #[test]
 fn kind_and_curve_schemas_list_their_values() {
     let prop = |name: &str, p: &str| run(&["schema", name]).json["properties"][p].clone();
@@ -968,9 +968,16 @@ fn kind_and_curve_schemas_list_their_values() {
         prop("track.add", "kind")["enum"],
         json!(["video", "audio", "caption"])
     );
+    let schema = run(&["schema", "transition.set"]).json;
     assert_eq!(
-        prop("transition.set", "kind")["enum"],
-        json!(["dissolve", "crossfade", null])
+        schema["properties"]["kind"]["anyOf"],
+        json!([{ "$ref": "#/$defs/TransitionKindName" }, { "type": "null" }])
+    );
+    let name = &schema["$defs"]["TransitionKindName"];
+    assert_eq!(name["type"], "string");
+    assert!(
+        name["pattern"].as_str().is_some_and(|p| p.contains(':')),
+        "{name}"
     );
     assert_eq!(
         prop("transition.set", "curve")["enum"],
@@ -1008,4 +1015,42 @@ fn kind_and_curve_schemas_list_their_values() {
         "USAGE",
         "",
     );
+    // A kind outside the grammar is a usage error; a pack's parses, and the op refuses it until
+    // 8H pins packs.
+    refused(
+        &[
+            "transition",
+            "set",
+            "--between",
+            "c1",
+            "c2",
+            "--dur",
+            "1s",
+            "--kind",
+            "Wipe!",
+        ],
+        2,
+        "USAGE",
+        "",
+    );
+    let e = refused(
+        &[
+            "transition",
+            "set",
+            "--between",
+            "c1",
+            "c2",
+            "--dur",
+            "1s",
+            "--kind",
+            "@acme/fx:wipe",
+            "--set",
+            "angle=45",
+        ],
+        3,
+        "INVALID_OP",
+        "dissolve",
+    );
+    assert_eq!(e["details"]["reason"], "notYet", "{e}");
+    assert_eq!(e["details"]["kind"], "@acme/fx:wipe", "{e}");
 }

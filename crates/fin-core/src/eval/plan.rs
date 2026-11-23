@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::eval::caption_paint::CaptionPaint;
 use crate::layout::TextLayout;
-use crate::model::{BlendMode, Curve, Fit, FrameBlend, Resolution, TransitionKind};
+use crate::model::{BlendMode, Curve, Fit, FrameBlend, ParamValue, Resolution, TransitionKindName};
 use crate::time::Rational;
 
 /// The layers of one timeline at `t`, bottom first.
@@ -241,15 +241,18 @@ pub enum Role {
 /// `s` (incoming), which always sum to 1, so opaque clips never dip. `s` is the curve's ease of
 /// `progress`: `linear` is `p`; `equalPower` is, for video, the smoothstep ease `3p² − 2p³`
 /// (true equal power, `√p`, is audio's only). `crossfade` mixes display-encoded values,
-/// `dissolve` linear light.
+/// `dissolve` linear light. A pack's kind (arch D47, #314) carries its parameters, omitted when
+/// empty; until 8H draws it, a compositor cuts at the window's midpoint and reports the layers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TransitionState {
     pub id: String,
-    pub kind: TransitionKind,
+    pub kind: TransitionKindName,
     pub curve: Curve,
     pub progress: f64,
     pub role: Role,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, ParamValue>,
 }
 
 /// A caption's words at the plan's time, its paint, and its layout when it was measured.

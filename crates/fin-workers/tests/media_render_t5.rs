@@ -497,9 +497,10 @@ fn t5_dissolve_and_blend() {
             id: "$x".into(),
             track: "t1".into(),
             between: ["$c1".into(), "$c2".into()],
-            kind: TransitionKind::Dissolve,
+            kind: TransitionKind::Dissolve.into(),
             duration: q("1"),
             curve: Curve::Linear,
+            params: Default::default(),
         }
         .into(),
         TrackAdd {
