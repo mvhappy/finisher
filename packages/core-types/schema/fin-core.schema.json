@@ -207,6 +207,11 @@
           "const": "pinned",
           "description": "`FIN_GPU_ADAPTER` named it (`<backend>:<vendor>:<device>`, hex ids).",
           "type": "string"
+        },
+        {
+          "const": "softwareFallback",
+          "description": "`FIN_GPU=auto` without a pin: the GPU chosen enumerated but gave no device (a confined\nworker denied its device nodes), so a CPU adapter of the same enumeration was opened.",
+          "type": "string"
         }
       ]
     },
@@ -13415,6 +13420,14 @@
         "license": {
           "type": "string"
         },
+        "platformExcluded": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/PlatformExcluded"
+            }
+          ],
+          "description": "Why this host's platform would refuse `latest` (`PLUGIN_PLATFORM`'s details, #481);\nabsent when it would not. A listing may carry both marks."
+        },
         "registryId": {
           "type": "string"
         },
@@ -18014,6 +18027,32 @@
         "win32-arm64"
       ],
       "type": "string"
+    },
+    "PlatformExcluded": {
+      "additionalProperties": false,
+      "description": "Why this host's platform would refuse a package: exactly `PLUGIN_PLATFORM`'s plan-time details.",
+      "properties": {
+        "platform": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Platform"
+            }
+          ],
+          "description": "This host's platform."
+        },
+        "platforms": {
+          "description": "The package's platforms, sorted by spelling, once each.",
+          "items": {
+            "$ref": "#/$defs/Platform"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "platforms",
+        "platform"
+      ],
+      "type": "object"
     },
     "PluginCommand": {
       "description": "`plugin.command`: one run of a plugin command (`plugin.command.run`).",

@@ -1,0 +1,82 @@
+//! The media feature's error codes (#323): seeded from the old exit tables, with the comments
+//! they stood under there; details `Open` until typed (errors plan Task 4).
+
+use crate::Class::*;
+use crate::Entry;
+
+const F: &str = "media";
+
+pub const CODES: &[Entry] = &[
+    Entry::open(F, "UNSUPPORTED_CONTAINER", Validation),
+    // A media file `fin-container` refuses (sub-project 6 spec §17), beside
+    // UNSUPPORTED_CONTAINER: what the file is, not how the request was made.
+    Entry::open(F, "UNSUPPORTED_TRANSFORM", Validation),
+    Entry::open(F, "MEDIA_CORRUPT", Validation),
+    Entry::open(F, "MEDIA_LIMIT", Validation),
+    // An SVG the sanitiser refuses, or whose `media.svgCheck` crashed, hung or ran out of
+    // memory (6D Decision 13), at `asset.probe`.
+    Entry::open(F, "SVG_UNSAFE", Validation),
+    Entry::open(F, "SVG_INVALID", Validation),
+    // A Lottie template whose `media.templateCheck` failed: thorvg refused it, or it crashed,
+    // hung or ran out of memory (6D Decisions 17 and 27), at `asset.probe` and at commit.
+    Entry::open(F, "TEMPLATE_INVALID", Validation),
+    // An asset's content changed between a request and the job that serves it (6B-1 Task 11:
+    // `media.probeDeep`'s fingerprint check).
+    Entry::open(F, "ASSET_CHANGED", Validation),
+    // A look's or export's destination is not writable or lies inside `.finisher/` or
+    // `assets/` (spec §17): the request names it.
+    Entry::open(F, "EXPORT_DESTINATION", Validation),
+    // What an export refuses (6E Task 14, Decision 9): an original missing, a layer, a caption,
+    // a matte, a LUT, a template it cannot draw (`TEMPLATE_INVALID`, above), a rev the store can no longer read, a format
+    // template that does not parse, an audio effect the mixer does not know.
+    Entry::open(F, "ORIGINALS_MISSING", Validation),
+    Entry::open(F, "CAPTIONS_UNMEASURED", Validation),
+    Entry::open(F, "MATTE_MISSING", Validation),
+    Entry::open(F, "LUT_INVALID", Validation),
+    Entry::open(F, "LAYER_UNAVAILABLE", Validation),
+    Entry::open(F, "REV_UNAVAILABLE", Validation),
+    Entry::open(F, "FORMAT_TEMPLATE_INVALID", Validation),
+    Entry::open(F, "AUDIO_EFFECT_UNAVAILABLE", Validation),
+    // No container-parse permit freed within its wait (audit-p review S3): other probes hold
+    // them, or a stalled volume does; retry (`details.permits`, `waitedMs`, `path`).
+    Entry::open(F, "MEDIA_BUSY", Unavailable),
+    // The compositor's GPU (sub-project 6 spec §17): no adapter, not even a software one; the
+    // device was lost; an allocation failed. 5C retries the last two on a fresh worker.
+    Entry::open(F, "GPU_UNAVAILABLE", Unavailable),
+    Entry::open(F, "GPU_DEVICE_LOST", Unavailable),
+    Entry::open(F, "GPU_OUT_OF_MEMORY", Unavailable),
+    // No decoder for an asset's codec, profile or bit depth on this machine (spec §17;
+    // `fin asset reprobe --deep`, 6B-1 Task 11): `details.codec`, `failure`.
+    Entry::open(F, "CODEC_UNAVAILABLE", Unavailable),
+    // An encoder stopped producing output twice in one job, or with no other encoder left
+    // (6B-1 plan Decision 20): `details.backend`, `details.adapter` (numeric ids or null).
+    Entry::open(F, "ENCODER_HUNG", Unavailable),
+    // A hardware decoder (D3D11VA) stopped answering twice in one job, or with no other decoder
+    // left (6B-2 plan Decision 9): `details.backend`, `details.adapter`. A removed device is
+    // `GPU_UNAVAILABLE {reason: deviceRemoved}` from the decoder, which its session handles as
+    // a hang.
+    Entry::open(F, "DECODER_HUNG", Unavailable),
+    // The media cache could not take or keep an entry (6B-1 plan Decision 12): its volume is
+    // full (`details.reason: full`, `freeBytes`, `neededBytes`; the job fails without a retry),
+    // or its directory or index failed (`reason: io | index`).
+    Entry::open(F, "CACHE_IO", Unavailable),
+    // The proxy a consumer needs is being made (6B-1 Task 14): `details.asset`, `tier`, `job`.
+    Entry::open(F, "PROXY_UNAVAILABLE", Unavailable),
+    // A job's mapped file failed `fin-shm`'s checks (a link, a hard link, a special file, a
+    // size against its ring header or cap, a truncation while read; sub-project 6 spec §17):
+    // the job failed, not the request.
+    Entry::open(F, "SHM_REFUSED", Unavailable),
+    // An SVG's `media.svgCheck` could not run (6D Task 14: no media worker, the queue full,
+    // cancelled, a staging failure), at `asset.probe`: `details.reason`; retry later.
+    Entry::open(F, "SVG_UNCHECKED", Unavailable),
+    // A Lottie template's `media.templateCheck` could not run (6D Decision 27: no media worker,
+    // the queue full, cancelled, the wait out), at `asset.probe` or at commit: retry later.
+    Entry::open(F, "TEMPLATE_UNCHECKED", Unavailable),
+    // 6E Task 14: no encoder here serves an export's template (fix: the codec plugin, or
+    // `av1-web`), and an export's encode or verification failed.
+    Entry::open(F, "EXPORT_TEMPLATE_UNSUPPORTED", Unavailable),
+    Entry::open(F, "ENCODE_FAILED", Unavailable),
+    // No matte producer runs on this server (6D Task 17, `media.matte.encode`): sub-project 8's
+    // plugins bring them; a test-hooks build has its own.
+    Entry::open(F, "MATTE_PRODUCER_UNAVAILABLE", Unavailable),
+];

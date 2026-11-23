@@ -45,6 +45,7 @@ import { settingsPath } from "../config.ts";
 import { finError } from "../errors.ts";
 import { firstLine, type Read, readCached, readCachedBytes } from "../agent/file-cache.ts";
 import type { ProjectTrust } from "../agent/rule-store.ts";
+import { type CommandNaming, NAMING } from "../agent/command-of.ts";
 import { MANAGED_SETTINGS, NO_FILE } from "../agent/trust.ts";
 
 export const HOOKS_FILE = "finisher.hooks.json";
@@ -360,8 +361,11 @@ export function checkTrustedHooks(dir: string, projectId: string, expected: stri
 /** What makes a configured hook the same hook: where it is declared, as it is configured, as resolved. */
 const hookKey = (h: ConfiguredHook) => JSON.stringify([h.layer, h.source, h.dir, h.id, h.event, h.spec, h.program, h.file, h.bound, h.plugin, h.timeoutS, h.onTimeout, h.unreadable]);
 
+/** The events whose `match` names commands (arch D54: old names in it are reported). */
+const COMMAND_EVENTS: ReadonlySet<HookEvent> = new Set<HookEvent>(["PreCommand", "PostCommand"]);
+
 /** A configured hook as `agent.hooks.list` shows it. */
-export function listedHook(h: ConfiguredHook, applies: boolean): ListedHook {
+export function listedHook(h: ConfiguredHook, applies: boolean, naming: CommandNaming = NAMING): ListedHook {
   const timeoutS = h.spec?.timeoutS ?? h.timeoutS;
   const onTimeout = h.spec?.onTimeout ?? h.onTimeout;
   return {
@@ -378,6 +382,7 @@ export function listedHook(h: ConfiguredHook, applies: boolean): ListedHook {
     ...(h.spec?.fin === undefined ? {} : { fin: h.spec.fin }),
     ...(timeoutS === undefined ? {} : { timeoutS }),
     ...(onTimeout === undefined ? {} : { onTimeout }),
+    ...(h.spec?.match === undefined || !COMMAND_EVENTS.has(h.event) ? {} : naming.renameOf(h.spec.match)),
   };
 }
 
