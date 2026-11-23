@@ -12,6 +12,7 @@ use crate::error::CoreError;
 use crate::time::{Rational, frame_duration};
 
 mod asset;
+mod asset_location;
 mod caption;
 mod fonts;
 mod item;
@@ -21,6 +22,7 @@ pub use asset::{
     Asset, AssetKind, AudioInfo, DisplaySize, FontFace, FontFile, ImageInfo, LottieInfo, LutInfo,
     MAX_IMAGE_DIMENSION, Rotation, SlotSpec, VideoInfo,
 };
+pub use asset_location::{AssetLocation, AssetRoot, MAX_LOCATION_PATH_BYTES, check_location_path};
 pub use caption::{
     Anchor, CaptionAnimation, CaptionBlock, CaptionBox, CaptionPosition, CaptionSource,
     CaptionStyle, Stroke, Word,
