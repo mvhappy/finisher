@@ -67,7 +67,7 @@ export interface LifecycleDeps extends PlanDeps {
 }
 
 /** Who installs the plugins that come with Finisher. */
-export const BUNDLED_BY: Asker = { kind: "system", id: "bundled", human: false };
+export const BUNDLED_BY: Asker = { kind: "system", id: "bundled", human: false, present: false };
 
 const notInstalled = (id: string) => finError("PLUGIN_NOT_INSTALLED", `${id} is not installed`, { id }, "Check the plugin's id in the list of installed plugins.");
 
@@ -119,12 +119,13 @@ export function makeLifecycle(deps: LifecycleDeps) {
         yield* Effect.ignore(attempt(() => native.discardPlan(row.id)));
         return yield* Effect.fail(finError("PLAN_EXPIRED", `plan ${row.id} expired`, { reason: "expired", expiresAt: row.expiresAt }, "Make a new plan."));
       }
-      if (!row.human || !by.human) {
+      // The row's `human` is whether a person was present at the plan (`Asker.present`, #242).
+      if (!row.human || !by.present) {
         const who = row.human ? by.kind : row.byKind;
         return yield* Effect.fail(
           finError(
             "HUMAN_ONLY",
-            row.human ? `${by.kind} principals cannot install plugins` : `this plan was made by a ${row.byKind} principal; only a plan a person made installs`,
+            row.human ? `${by.kind} principals cannot install plugins` : `this plan was not made by a person present (a ${row.byKind} principal${row.byKind === "console" || row.byKind === "local" || row.byKind === "device" ? " from an agent's process or a peer that could not be cleared" : ""}); only a plan a person made installs`,
             { tag: "plugin.install", reason: row.human ? "approver" : "planMaker", principal: who, where: "console" },
             "Only you, the owner of this Finisher server, can install plugins, from a plan you made: use the Finisher app or the server's console. If a tool or an agent asked for this, check that you want it before you do it yourself.",
           ),
@@ -225,7 +226,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
   const autoUpdate = (id: string, by: Asker): Effect.Effect<Installed[], never> =>
     Effect.gen(function* () {
       const out: Installed[] = [];
-      if (!by.human) return out;
+      if (!by.present) return out;
       // Only what was verified under the root `id` has now updates by itself (review M1).
       const rows = tables
         .installed()
@@ -419,9 +420,23 @@ export function makeLifecycle(deps: LifecycleDeps) {
         yield* Effect.ignore(attempt(() => native.discardPlan(row.id)));
         return { discarded: true as const };
       }),
-    /** Deletes expired plans' rows and fin-registry's expired staging; returns how many. */
-    sweep: (): Effect.Effect<number, FinError> =>
-      Effect.map(attempt(() => native.sweep()), (n) => n + tables.deleteExpiredPlans(clock())),
+    /**
+     * Deletes expired plans' rows and fin-registry's expired staging; returns how many. At start
+     * (`atStart`) every plan goes with its staged files: one a previous process stored may have
+     * been recorded as a person's under an older build's rule (#242 review); a plan lives ten
+     * minutes, so a restart only asks for a new one.
+     */
+    sweep: ({ atStart = false }: { readonly atStart?: boolean } = {}): Effect.Effect<number, FinError> =>
+      Effect.gen(function* () {
+        let n = 0;
+        if (atStart) {
+          for (const id of tables.deleteAllPlans()) {
+            yield* Effect.ignore(attempt(() => native.discardPlan(id)));
+            n++;
+          }
+        }
+        return n + (yield* attempt(() => native.sweep())) + tables.deleteExpiredPlans(clock());
+      }),
   };
 }
 

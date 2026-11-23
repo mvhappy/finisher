@@ -38,7 +38,7 @@ import { credentialRevoked, deviceRevoked } from "../auth/revoke.ts";
 import type { Connections, Transport } from "../connections.ts";
 import type { Audit } from "../control/audit.ts";
 import { ulid } from "../control/ulid.ts";
-import { authorize } from "./authorize.ts";
+import { type AgentProcess, authorize, once } from "./authorize.ts";
 import { withoutClientVia } from "./client-via.ts";
 import { type HostCommit, hostCommitOf } from "../plugins/host/commit-channel.ts";
 import type { ChainHooks } from "./hooks.ts";
@@ -173,13 +173,15 @@ export interface ChainOptions {
   readonly facts: RuleFacts;
   /** `project.open`: the project its folder named when it was checked. */
   readonly openedProject?: string;
+  /** Where the connection's peer process comes from, asked once per request (`personPresent`, #242). */
+  readonly origin?: AgentProcess;
 }
 
 /** The chain's options of a handler call; `undefined` outside the chain (a write then refuses). */
 export function chainOf(options: object): ChainOptions | undefined {
   const o = options as Partial<ChainOptions>;
   if (o.guard === undefined || o.principal === undefined) return undefined;
-  return { guard: o.guard, principal: o.principal, facts: o.facts ?? {}, ...(o.openedProject === undefined ? {} : { openedProject: o.openedProject }) };
+  return { guard: o.guard, principal: o.principal, facts: o.facts ?? {}, ...(o.openedProject === undefined ? {} : { openedProject: o.openedProject }), ...(o.origin === undefined ? {} : { origin: o.origin }) };
 }
 
 type Handler = (payload: unknown, options: { readonly client: { readonly id: number }; readonly [k: string]: unknown }) => unknown;
@@ -246,6 +248,7 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
     const payload = withoutClientVia(tag, sent);
     const principal = deps.connections.principalOf(clientId);
     const rule = ruleOf(tag);
+    const origin = once(() => deps.connections.agentOriginOf(clientId))!;
     const stages = Effect.gen(function* () {
       // A credential revoked after this connection proved it (or took its ticket) runs nothing (M3).
       // (`principalOf` reads a revoked one as anonymous: the connection's own record says what it was.)
@@ -258,7 +261,7 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
       if (credentialOf(principal) !== undefined) deps.touch?.(principal);
       const resolved = yield* resolve(rule, payload, deps.projects, { principal, jobs: deps.jobs, reviews: deps.reviews, pluginCommands: deps.pluginCommands });
       // A person's principal from an agent's own process is refused human-only scopes (AM-Q6).
-      yield* authorize(tag, principal, payload, resolved, deps.projects, hooks, () => deps.connections.agentOriginOf(clientId));
+      yield* authorize(tag, principal, payload, resolved, deps.projects, hooks, origin);
       // The policy gate, held until the call is answered (the scope `withChain` closes).
       const gated = (resolved.payload as { projectId?: unknown } | null)?.projectId;
       if (deps.gate !== undefined && (rule.writes !== undefined || rule.targets !== undefined) && typeof gated === "string") {
@@ -303,7 +306,7 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
       const stamped = author === undefined ? resolved.payload : stampAuthor(tag, rule, resolved.payload, author);
       const credential = credentialOf(principal);
       const guard: WriteGuard = credential === undefined ? outcome.guard : { ...outcome.guard, credential };
-      return { payload: stamped, guard, principal, facts: resolved.facts, openedProject: resolved.openedProject, projects: resolved.projects, undo: outcome.undo };
+      return { payload: stamped, guard, principal, facts: resolved.facts, openedProject: resolved.openedProject, projects: resolved.projects, undo: outcome.undo, origin };
     });
     return Effect.tapError(stages, deny(tag, principal, deps.connections.transport));
   };
@@ -326,6 +329,7 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
     principal: c.principal,
     facts: c.facts,
     ...(c.openedProject === undefined ? {} : { openedProject: c.openedProject }),
+    origin: c.origin,
   });
   /** A refusal counted in `rpc.stats` (streams too: only their refusals, review M5). */
   const counted = (tag: FinRpcTag, payload: unknown, clientId: number, headers: unknown, host?: HostCommit) =>
