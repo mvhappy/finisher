@@ -130,7 +130,7 @@
     {
       "hostApi": "1.6.0",
       "feature": "model:asset.location",
-      "note": "Model schema 9 (arch D40, D47; plan arch-schema9 Task 8, plan arch-vocabularies Task 3): `asset.add` and `asset.update` carry `location` (`AssetLocation`, a root of kind project, library, folder or legacy, `AssetRoot`) in place of `path`, an asset may carry `contentHash`, the `asset.hash` op (`AssetHash`), and `ItemBody::Generator` with its `KindName` (creating one is refused until 8H). Host features: model:asset.location, model:asset.contentHash, model:asset.hash, model:item.generator.",
+      "note": "Model schema 9 (arch D40, D47; plan arch-schema9 Task 8, plan arch-vocabularies Task 3): `asset.add` and `asset.update` carry `location` (`AssetLocation`, a root of kind project, library, folder or legacy, `AssetRoot`) in place of `path`, an asset may carry `contentHash`, the `asset.hash` op (`AssetHash`), and `ItemBody::Generator` with its `KindName` (creating one is refused until 8H), and a transition's open `kind` (`TransitionKindName`: a built-in, a pack's `@publisher/name:kind` or a later bare name) with sparse `params` on `Transition` and `TransitionSet` (setting a non-built-in kind is refused until 8H; plan arch-vocabularies Task 5). Host features: model:asset.location, model:asset.contentHash, model:asset.hash, model:item.generator, model:transition.params, model:transition.kind.qualified.",
       "names": [
         "fin_plugin_api",
         "model::Align",
@@ -247,6 +247,7 @@
         "model::Transform",
         "model::Transition",
         "model::TransitionKind",
+        "model::TransitionKindName",
         "model::TransitionRemove",
         "model::TransitionSet",
         "model::TrimMode",

@@ -169,11 +169,14 @@ pub const HOST_FEATURES: &[Feature] = &[
     Feature::Model("asset.update"),
     // Model schema 9 (arch D40, D47): an asset's `location` (`AssetLocation`, `AssetRoot`) in
     // place of `path` on `asset.add` and `asset.update`, its `contentHash`, the `asset.hash`
-    // op, and the `generator` item kind (#314; creating one is refused until 8H).
+    // op, the `generator` item kind (#314; creating one is refused until 8H), and a
+    // transition's `params` and qualified pack `kind` (#314; setting one is refused until 8H).
     Feature::Model("asset.location"),
     Feature::Model("asset.contentHash"),
     Feature::Model("asset.hash"),
     Feature::Model("item.generator"),
+    Feature::Model("transition.params"),
+    Feature::Model("transition.kind.qualified"),
 ];
 
 /// `(feature, batch)`: features `fin-plugin-api` already types that the host does not serve

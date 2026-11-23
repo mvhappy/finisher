@@ -13,7 +13,8 @@ pub use fin_core::{
     FontFace, FontFile, FontFormat, FontPin, FontSource, Fonts, FrameBlend, ImageInfo, Interp,
     Item, ItemBody, Keyframe, KindName, LottieInfo, LutInfo, MAX_IMAGE_DIMENSION, Marker, Mask,
     ParamValue, Project, Resolution, Rotation, SCHEMA_VERSION, SlotSpec, Stroke, Timeline, Track,
-    TrackKind, Transform, Transition, TransitionKind, VideoInfo, Word, new_project,
+    TrackKind, Transform, Transition, TransitionKind, TransitionKindName, VideoInfo, Word,
+    new_project,
 };
 // The ops a plugin proposes, with their payload and mode types.
 pub use fin_core::{
