@@ -11,12 +11,40 @@
 //! stay in this database; the renewed id is a new writer, so they come back as any
 //! unexported tail does (spec §3.4).
 
+use std::path::PathBuf;
+
 use crate::export::StoreLease;
 use crate::lease::LeaseState;
 use crate::tick::Gate;
 use crate::{Store, StoreError};
 
+/// This server's id and server data, taken with the store, so folder I/O outside the store
+/// lock can see a twin marked meanwhile by another project of the id (#523): the fences of
+/// export and compaction check it right before each folder write or delete, as they check
+/// the lease. What a marker written after that check lets through is the same window as a
+/// lease lost after it.
+#[derive(Debug, Clone)]
+pub(crate) struct TwinMark {
+    server_data: PathBuf,
+    server_id: String,
+}
+
+impl TwinMark {
+    /// Whether the id is marked shared (`server-id.shared`; one small file read).
+    pub(crate) fn marked(&self) -> bool {
+        crate::server_id::marked_shared(&self.server_data, &self.server_id)
+    }
+}
+
 impl Store {
+    /// This store's [`TwinMark`].
+    pub(crate) fn twin_mark(&self) -> TwinMark {
+        TwinMark {
+            server_data: self.device().server_data.to_path_buf(),
+            server_id: self.server_id.clone(),
+        }
+    }
+
     /// Claims (or re-checks) this device's namespace in the folder ([`super::ensure`]). A
     /// twin found drops the lease ([`Store::drop_shared`]).
     pub(crate) fn ensure_namespace(&mut self) -> Result<super::Namespace, StoreError> {

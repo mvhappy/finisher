@@ -37,25 +37,13 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { isMediaRequest, MAX_MEDIA_STREAMS, type MediaRequestHandler } from "./media/http.ts";
 import type { Principal } from "./principal.ts";
 import { principalKeyOf, type Tickets } from "./auth/tickets.ts";
-import { SERVER_PROTOCOL } from "./protocol-range.ts";
+import { chooseProtocol, SERVER_PROTOCOL, versionRefusal, type WsProtocol } from "./protocol-range.ts";
 import { hostAllowed, type ListenerPolicy, loopbackPolicy, MAX_UNAUTHENTICATED, originAllowed, RPC_PATH } from "./http/policy.ts";
 
 export { RPC_PATH } from "./http/policy.ts";
-/** A version's subprotocol, `finisher.v<n>`. */
-export type WsProtocol = `${typeof WS_PROTOCOL_PREFIX}${number}`;
+export { chooseProtocol, type WsProtocol } from "./protocol-range.ts";
 /** The subprotocol of the server's newest version (named in a 426). */
 export const WS_PROTOCOL: WsProtocol = `${WS_PROTOCOL_PREFIX}${SERVER_PROTOCOL.max}`;
-const VERSION_RE = /^finisher\.v([1-9]\d*)$/;
-
-/** The highest offered `finisher.v<n>` inside `range` (strictly spelled), or `undefined`. */
-export function chooseProtocol(offers: Iterable<string>, range: ProtocolRange = SERVER_PROTOCOL): WsProtocol | undefined {
-  let best: number | undefined;
-  for (const p of offers) {
-    const n = Number(VERSION_RE.exec(p)?.[1]);
-    if (Number.isSafeInteger(n) && n >= range.min && n <= range.max && (best === undefined || n > best)) best = n;
-  }
-  return best === undefined ? undefined : `${WS_PROTOCOL_PREFIX}${best}`;
-}
 
 export type UpgradeFailure = "badPath" | "badVersion" | "badHost" | "badOrigin" | "noTicket" | "badTicket" | "tooMany";
 
@@ -107,7 +95,7 @@ export function makeUpgradeCheck(opts: UpgradeCheckOptions): (req: Pick<Incoming
     const protocols = offered(req);
     const range = opts.protocol ?? SERVER_PROTOCOL;
     const protocol = chooseProtocol(protocols, range);
-    if (protocol === undefined) return { ok: false, status: 426, reason: "badVersion", body: { protocol: range } };
+    if (protocol === undefined) return { ok: false, ...versionRefusal(range) };
     if (!hostAllowed(policy, req.headers.host)) return { ok: false, status: 403, reason: "badHost" };
     if (!originAllowed(policy, req.headers.origin)) return { ok: false, status: 403, reason: "badOrigin" };
     const tickets = protocols.filter((p) => p.startsWith(WS_TICKET_PREFIX));

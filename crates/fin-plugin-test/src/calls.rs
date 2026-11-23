@@ -268,7 +268,7 @@ impl Calls {
 
     fn view(&self, p: &ProjectView) -> Answer {
         match fin_core::view::screenplay(
-            &self.snapshot.project,
+            &self.snapshot.seen,
             p.range.as_deref(),
             p.budget.map(u64::from),
         ) {

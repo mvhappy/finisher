@@ -13,8 +13,8 @@ import { join } from "node:path";
 import type { Node, Principal, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { type FinCommand, finIndex } from "../src/agent/builtin/fin-tool.ts";
-import { ARGS_HASH_HEADER, argsHashOf, type CommandIndex, derive, indexOf, ShellAttribution } from "../src/agent/cli/attribution.ts";
+import { type FinCommand, FinIndex, finIndex } from "../src/agent/builtin/fin-tool.ts";
+import { ARGS_HASH_HEADER, argsHashOf, type CommandIndex, derive, indexOf, parsedArgs, ShellAttribution } from "../src/agent/cli/attribution.ts";
 import { finRuns } from "../src/agent/cli/shell-words.ts";
 import { agentChainHooks, type AgentHookDeps } from "../src/agent/reach.ts";
 import { NO_JOURNAL, type RuntimeJournal } from "../src/agent/runtime-deps.ts";
@@ -231,6 +231,38 @@ describe("the hash", () => {
     }
     expect(derive("fin undo --no-such-flag", ix)).toEqual({ hashes: new Set(), opaque: true });
     expect(derive("fin undo; fin undo", ix).hashes.size).toBe(1);
+  });
+});
+
+// Arch D54 (#325): `fin` rewrites an alias's words to the current command's before clap, so its
+// `fin-args-hash` is the current name's (`registry_alias_tests.rs`
+// `an_alias_run_hashes_as_the_current_name`); the server reads the aliases of `fin schema
+// commands` and derives the same. `track.add` was `lane.add` (live) and `track.create` (retired).
+describe("command aliases", () => {
+  const kind = { long: "--kind", values: 1 };
+  const branch = { long: "--branch", values: 1 };
+  const trackAdd: FinCommand = { name: "track.add", write: true, paths: [], flags: [kind, branch], positionals: [] };
+  const aliased = { ...trackAdd, id: "track.add", aliases: [{ name: "lane.add", state: "live" as const }, { name: "track.create", state: "retired" as const }] };
+  const PLAIN: CommandIndex = { commands: [trackAdd], globals: [branch] };
+  const ALIASED: CommandIndex = { commands: [aliased], globals: [branch] };
+
+  test("an_alias_argv_hashes_as_the_current_name", () => {
+    const current = argsHashOf(["--branch", "b", "track", "add", "--kind", "video"], PLAIN);
+    expect(current).toBeDefined();
+    expect(parsedArgs(["--branch", "b", "lane", "add", "--kind", "video"], ALIASED)).toMatchObject({ cmd: "track.add", args: [], flags: { kind: ["video"] } });
+    expect(argsHashOf(["--branch", "b", "lane", "add", "--kind", "video"], ALIASED)).toBe(current);
+    expect(argsHashOf(["lane", "--branch", "b", "add", "--kind", "video"], ALIASED)).toBe(current);
+    // Without the alias in the index the words name nothing: no hash, the call is opaque.
+    expect(argsHashOf(["lane", "add", "--kind", "video"], PLAIN)).toBeUndefined();
+  });
+
+  test("fin_index_parse_names_the_current_command", () => {
+    const index = new FinIndex([aliased], [branch]);
+    expect(index.parse(["lane", "add", "--kind", "video"]).command?.name).toBe("track.add");
+    // A retired name is still read as its command (its paths are checked; `fin` refuses it).
+    expect(index.parse(["track", "create", "--kind", "video"]).command?.name).toBe("track.add");
+    expect(index.parse(["--branch", "b", "lane", "add"]).command?.name).toBe("track.add");
+    expect(new FinIndex([trackAdd], [branch]).parse(["lane", "add"]).command).toBeUndefined();
   });
 });
 

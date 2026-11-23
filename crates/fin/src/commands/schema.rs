@@ -4,7 +4,19 @@ use fin_core::CoreError;
 use serde_json::{Value, json};
 
 use crate::output::usage;
-use crate::registry::{commands, find, groups, names};
+use crate::registry::{commands, groups, names};
+use crate::registry_alias::{self, Resolved};
+
+/// `id` (always) and `aliases` (when any) of a command's row (arch D54).
+pub(crate) fn identity(c: &crate::registry::Command, row: &mut Value) {
+    row["id"] = json!(c.id());
+    if !c.aliases.is_empty() {
+        let aliases: Vec<Value> = (c.aliases.iter())
+            .map(|a| json!({ "name": a.name, "state": a.state.as_str() }))
+            .collect();
+        row["aliases"] = json!(aliases);
+    }
+}
 
 fn entry(c: &crate::registry::Command) -> Value {
     let mut e = json!({ "name": c.name, "usage": c.usage(), "summary": c.summary, "write": c.write, "mutates": c.mutates, "input": (c.schema)() });
@@ -86,7 +98,9 @@ pub fn index(cli: &clap::Command) -> Value {
             let positionals: Vec<&str> = cmd
                 .map(|x| x.get_positionals().map(|a| a.get_id().as_str()).collect())
                 .unwrap_or_default();
-            json!({ "name": c.name, "write": c.write, "mutates": c.mutates, "paths": paths, "flags": flags, "positionals": positionals })
+            let mut row = json!({ "name": c.name, "write": c.write, "mutates": c.mutates, "paths": paths, "flags": flags, "positionals": positionals });
+            identity(c, &mut row);
+            row
         })
         .collect();
     json!({ "commands": list, "globals": flags(&built) })
@@ -98,8 +112,14 @@ pub fn help(topic: &str) -> Result<Value, CoreError> {
     if !commands.is_empty() {
         return Ok(json!({ "group": topic, "commands": commands }));
     }
-    if let Some(c) = find(&topic.replace(' ', ".")) {
-        return Ok(json!({ "group": c.group, "commands": [entry(c)] }));
+    match registry_alias::resolve(&topic.replace(' ', ".")) {
+        Resolved::Current(c) => return Ok(json!({ "group": c.group, "commands": [entry(c)] })),
+        Resolved::Alias(c, a) => {
+            let notice = registry_alias::notice(c, a);
+            return Ok(json!({ "group": c.group, "commands": [entry(c)], "deprecated": notice }));
+        }
+        Resolved::Retired(c, a) => return Err(registry_alias::retired(c, a)),
+        Resolved::Unknown => {}
     }
     Err(usage(
         format!("no help group or command named {topic:?}"),
@@ -110,10 +130,33 @@ pub fn help(topic: &str) -> Result<Value, CoreError> {
 
 /// The input JSON Schema of a command: `fin schema clip.insert` or `fin schema clip insert`.
 pub fn schema(words: &[String]) -> Result<Value, CoreError> {
+    schema_by(words, |c| (c.schema)())
+}
+
+/// The output JSON Schema of a command (arch D54, #325): `fin schema status --output`.
+pub fn output(words: &[String]) -> Result<Value, CoreError> {
+    schema_by(words, crate::registry_output::schema_of_output)
+}
+
+fn schema_by(
+    words: &[String],
+    of: impl Fn(&crate::registry::Command) -> Value,
+) -> Result<Value, CoreError> {
     let name = words.join(".");
-    match find(&name) {
-        Some(c) => Ok((c.schema)()),
-        None => Err(usage(
+    match registry_alias::resolve(&name) {
+        Resolved::Current(c) => Ok(of(c)),
+        // The current command's schema, saying so (D54). JSON Schema 2020-12's `deprecated` is a
+        // boolean annotation, so the notice `{command, use}` goes under `x-deprecated`.
+        Resolved::Alias(c, a) => {
+            let mut schema = of(c);
+            if let Some(map) = schema.as_object_mut() {
+                map.insert("deprecated".into(), Value::Bool(true));
+                map.insert("x-deprecated".into(), registry_alias::notice(c, a));
+            }
+            Ok(schema)
+        }
+        Resolved::Retired(c, a) => Err(registry_alias::retired(c, a)),
+        Resolved::Unknown => Err(usage(
             if name.is_empty() {
                 "schema needs a command name".to_string()
             } else {

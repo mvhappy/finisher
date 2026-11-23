@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -51,6 +52,29 @@ test("raster_hashes_equal_under_wasm", async (t) => {
   // 6F Task 10: the raster corpus's T0 hashes (PNG, WebP) under the wasm32 main build.
   const lines = rasterHashesEqualUnderWasm(await loadMain());
   assert.ok(lines.filter((l) => l.startsWith("ok ")).length >= 9, lines.join("\n"));
+});
+
+/** Runs one of fin-wasm's Node check files as its own entry point (its `node:test` checks run only then, #419). */
+function runChecks(t, file, needs) {
+  if (needsBuild(t, needs)) return;
+  // Its own run, not a subtest of this one (`NODE_TEST_CONTEXT`), reporting TAP's counts.
+  const { NODE_TEST_CONTEXT: _, ...env } = process.env;
+  const r = spawnSync(process.execPath, ["--test-reporter=tap", join(repoRoot(), "crates/fin-wasm/tests/node", file)], { encoding: "utf8", env, maxBuffer: 64 * MiB });
+  // The caller's working directory is kept: a relative `FIN_WASM_DIR` names the same build here.
+  assert.equal(r.status, 0, `${file} failed (status ${r.status}${r.error ? `, ${r.error.message}` : ""}):\n${r.stdout}\n${r.stderr}`);
+  // `node:test` reports its own counts: no check may fail, and some must have run.
+  assert.match(r.stdout, /^# fail 0$/m, r.stdout);
+  assert.match(r.stdout, /^# pass [1-9]\d*$/m, r.stdout);
+}
+
+test("t0_node_checks_pass", (t) => {
+  // The wasm halves of the fin-wasm goldens (fonts, plan hashes, session errors, revisions, exports).
+  runChecks(t, "t0.mjs", MAIN);
+});
+
+test("a0_node_checks_pass", (t) => {
+  // The worklet's A0 run, ABI guards and caps (needs cargo for the corpus example).
+  runChecks(t, "a0.mjs", WORKLET);
 });
 
 test("moduleImports_sees_an_import", () => {
@@ -135,7 +159,6 @@ test("entry_points_run_from_a_path_with_spaces", async () => {
   // A script run directly must notice it is the entry point whatever its path looks like
   // (spaces, percent-encoding, Windows drive letters): copied into a directory with a space
   // and no repo around it, each one must try to build and fail, never exit 0 having done nothing.
-  const { spawnSync } = await import("node:child_process");
   const { copyFileSync } = await import("node:fs");
   const dir = join(fixtureRoot("build-wasm-spaces"), "space dir", "scripts");
   mkdirSync(dir, { recursive: true });

@@ -50,6 +50,8 @@ pub struct SvtKnobs {
     /// SVT-AV1's `film-grain` denoising level, 1 … 50 (0: off): the stream carries film grain
     /// parameters estimated from the source.
     pub film_grain: u8,
+    /// `enable-qm` 1: frames use quantiser matrices (6B-2 Task 12's DXVA `qm_*` rows).
+    pub quant_matrix: bool,
 }
 
 /// The SVT-AV1 parameters for `cfg`, by name, in the order they are set. The CRF list is
@@ -87,6 +89,9 @@ fn params_with(cfg: &Av1EncoderConfig, knobs: SvtKnobs) -> Vec<(&'static str, St
     ]);
     if knobs.film_grain > 0 {
         params.push(("film-grain", knobs.film_grain.to_string()));
+    }
+    if knobs.quant_matrix {
+        params.push(("enable-qm", "1".into()));
     }
     params
 }
