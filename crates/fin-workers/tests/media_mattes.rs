@@ -20,7 +20,8 @@ use fin_compositor::{LayerIssue, MattePicture, Picture, PictureProvider, SourceF
 use fin_container::Limits;
 use fin_core::eval::{Layer, MaskPlan};
 use fin_core::{
-    AssetAdd, AssetKind, Mask, MaskSet, MemIds, Rational, SCHEMA_VERSION, Tx, VideoInfo, apply_tx,
+    AssetAdd, AssetKind, Mask, MaskSet, MemIds, Rational, SCHEMA_VERSION, Tx, VideoInfo,
+    apply_internal,
 };
 use fin_jobs::HostMsg;
 use fin_media::jobs::{LookResult, ManifestAsset, OriginalFile, RenderManifest};
@@ -63,7 +64,7 @@ impl MatteFixture {
                 kind: AssetKind::Matte,
                 ..AssetAdd::media(
                     "$m",
-                    matte.to_str().unwrap(),
+                    fin_core::AssetLocation::legacy(matte.to_str().unwrap()),
                     r("64/30"),
                     Some(VideoInfo {
                         width: MATTE.width,
@@ -98,9 +99,12 @@ impl MatteFixture {
             schema_version: SCHEMA_VERSION,
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
             ops,
         };
-        fx.project = apply_tx(&fx.project, &tx, &mut MemIds::after(&fx.project))
+        fx.project = apply_internal(&fx.project, &tx, &mut MemIds::after(&fx.project))
             .unwrap()
             .project;
         let matte_id = fx

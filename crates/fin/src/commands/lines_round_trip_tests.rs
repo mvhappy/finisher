@@ -45,7 +45,11 @@ impl Backend for Recording {
     fn probe(&self, path: &Path) -> Result<Probed, CoreError> {
         Ok(serde_json::from_value(json!({
             "path": path.display().to_string(), "kind": "media", "duration": "60",
-            "video": { "width": 1920, "height": 1080, "rate": "30" }, "fingerprint": "new",
+            "video": { "width": 1920, "height": 1080, "rate": "30" },
+            "fingerprint": format!("fp2:{}", "0".repeat(64)),
+            // The server roots a file outside the project in a linked folder (arch D40).
+            "location": { "root": { "kind": "folder", "id": "01hzzzzzzzzzzzzzzzzzzzzzzz" },
+                          "path": path.file_name().unwrap().to_str().unwrap() },
         }))
         .unwrap())
     }
@@ -78,7 +82,7 @@ fn base() -> Value {
     let mut c5 = clip("c5", "0", "a2", None);
     c5["duration"] = json!("2");
     let media = |id: &str, audio: bool| {
-        let mut a = json!({ "id": id, "kind": "media", "path": format!("/m/{id}.mp4"), "duration": "60",
+        let mut a = json!({ "id": id, "kind": "media", "location": { "root": { "kind": "legacy" }, "path": format!("/m/{id}.mp4") }, "duration": "60",
                             "video": { "width": 1920, "height": 1080, "rate": "30" }, "fingerprint": id });
         if audio {
             a["audio"] = json!({ "sampleRate": 48000, "channels": 2 });
@@ -109,9 +113,9 @@ fn base() -> Value {
         "bins": { "b1": { "id": "b1", "name": "Footage" }, "b2": { "id": "b2", "name": "Sub", "parent": "b1" } },
         "assets": {
             "a1": media("a1", true), "a2": media("a2", false),
-            "a3": { "id": "a3", "kind": "image", "path": "/m/a3.png", "fingerprint": "a3",
+            "a3": { "id": "a3", "kind": "image", "location": { "root": { "kind": "legacy" }, "path": "/m/a3.png" }, "fingerprint": "a3",
                     "image": { "width": 640, "height": 480 } },
-            "a4": { "id": "a4", "kind": "lottieTemplate", "path": "/m/a4.json", "fingerprint": "a4", "duration": "3",
+            "a4": { "id": "a4", "kind": "lottieTemplate", "location": { "root": { "kind": "legacy" }, "path": "/m/a4.json" }, "fingerprint": "a4", "duration": "3",
                     "lottie": { "width": 1080, "height": 1920, "rate": "30", "duration": "3",
                                 "slots": [{ "id": "title", "kind": "text" }, { "id": "tint", "kind": "color" }] } },
             "a5": media("a5", false),

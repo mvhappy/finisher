@@ -13,7 +13,7 @@ import { CONTROL_CHAINS } from "../src/control/migrations.ts";
 import { isUlid } from "../src/control/ulid.ts";
 import { Registry } from "../src/library/registry.ts";
 import { LinkedFolders, mediaFolderMap } from "../src/media/linked-folders.ts";
-import { chooseRoot, locationPathProblem, type RootSources, rootsOf } from "../src/media/roots.ts";
+import { chooseRoot, liveSources, locationPathProblem, type RootSources, rootsOf } from "../src/media/roots.ts";
 
 const WIN = process.platform === "win32";
 let base: string;
@@ -146,6 +146,54 @@ describe("the root an added file is under (Task 7.1)", () => {
     expect(other).toMatchObject({ kind: "folder", path: "take.mov", pending: { root: "C:\\shoot" } });
     // `/` and `\\` are one separator there.
     expect(chooseRoot("C:/Film/media/a.png", s, mint, true)).toEqual({ kind: "project", path: "media/a.png" });
+  });
+
+  test("windows_drive_letter_case_is_not_a_component", () => {
+    // Second review of batch 2, blocker 2: libuv's realpath spells a drive letter in either
+    // case, so `c:` and `C:` are one drive; the components after it still compare case-exact.
+    const s: RootSources = { project: "c:\\Film", libraries: [{ id: LIB, root: "C:\\Shoot" }], folders: [] };
+    expect(chooseRoot("c:\\Shoot\\take.mov", s, mint, true)).toEqual({ kind: "library", id: LIB, path: "take.mov" });
+    expect(chooseRoot("C:\\Film\\media\\a.png", s, mint, true)).toEqual({ kind: "project", path: "media/a.png" });
+    expect(chooseRoot("c:\\shoot\\take.mov", s, mint, true)).toMatchObject({ kind: "folder", pending: { root: "c:\\shoot" } });
+  });
+
+  test("live_sources_read_only_the_roots_a_stale_spelling_could_name", async () => {
+    // Second review of batch 2, blocker 2: a root is stored as it was spelled when it was
+    // registered; a volume that ignores case (or normalisation) may spell it otherwise now. Each
+    // root that could hold the file in some spelling is read again (its real path now); one that
+    // cannot be read is skipped; the rest are left unread (an offline share is never touched).
+    const read: string[] = [];
+    const now: Record<string, string> = { "/m/Shoot": "/m/shoot", "/m/Other": "/elsewhere/other", "/m/Lib": "/m/lib", "/m/shoot/Cafe\u0301": "/m/shoot/Caf\u00e9" };
+    const real = async (p: string): Promise<string> => {
+      read.push(p);
+      const r = now[p];
+      if (r === undefined) throw new Error("ENOENT");
+      return r;
+    };
+    const s: RootSources = {
+      project: "/p",
+      libraries: [
+        { id: LIB, root: "/m/Lib" },
+        { id: "01jd0000000000000000000002", root: "/offline/share" },
+      ],
+      folders: [
+        { id: "01jf0000000000000000000001", root: "/m/Shoot" },
+        { id: "01jf0000000000000000000002", root: "/m/Other" },
+        { id: "01jf0000000000000000000003", root: "/m/Gone" },
+      ],
+      pending: [{ id: "01jf0000000000000000000004", root: "/m/shoot/Cafe\u0301" }],
+    };
+    const live = await liveSources("/m/shoot/Caf\u00e9/a.mov", s, real, false);
+    expect(read.sort()).toEqual(["/m/Shoot", "/m/shoot/Cafe\u0301"]);
+    expect(live).toEqual({ project: "/p", libraries: [], folders: [{ id: "01jf0000000000000000000001", root: "/m/shoot" }], pending: [{ id: "01jf0000000000000000000004", root: "/m/shoot/Caf\u00e9" }] });
+    expect(chooseRoot("/m/shoot/Caf\u00e9/a.mov", live, mint, false)).toEqual({ kind: "folder", id: "01jf0000000000000000000004", path: "a.mov", pending: live.pending![0] });
+    // One that now resolves elsewhere holds nothing; each spelling is read once per call.
+    read.length = 0;
+    const twice: RootSources = { ...s, libraries: [{ id: LIB, root: "/m/Other" }], folders: [{ id: "01jf0000000000000000000002", root: "/m/Other" }], pending: [] };
+    const elsewhere = await liveSources("/m/other/a.mov", twice, real, false);
+    expect(elsewhere).toEqual({ ...twice, libraries: [{ id: LIB, root: "/elsewhere/other" }], folders: [{ id: "01jf0000000000000000000002", root: "/elsewhere/other" }] });
+    expect(read).toEqual(["/m/Other"]);
+    expect(chooseRoot("/m/other/a.mov", elsewhere, mint, false)).toMatchObject({ kind: "folder", path: "a.mov", pending: { root: "/m/other" } });
   });
 
   test("roots_json_for_fin_node", () => {

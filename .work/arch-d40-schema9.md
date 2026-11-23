@@ -1,15 +1,21 @@
 # arch-d40-schema9
 
 Goal: model step 8 -> 9 (arch D39 #298, D40 #301, #302): step classes, unknown members kept, asset identity/location, content-identity cache keys, client-op upcaster step.
-Status: batch 1 done, third Codex review's blockers fixed (re-review pending); batch 2 Tasks 5-7 committed; batch 3 Task 8 done (362df349e split, 348247e8f model/ops, b37e22e70 step to 9, 25f84dcac m0012). Workspace outside fin-core/fin-store does not build until Task 9.
-Next step: Task 9 (consumers of the path), then Tasks 10-12; batch 1 re-review; batch 2 review.
-Blockers/questions: D1 stream riders (D41 seenRev, D44 subject/stack, D47 generator/transition) wait on the owner; they join the same 8 -> 9 step (record_v8 keeps Tx handling literal). m0012 vs U2 stage 2 numbering is the owner's call.
-Open: Task 9 must make build: fin-node (media/{asset_job,matte_job,inputs,listen,facts}.rs, fonts/scan.rs, tests render_facts/render_prepare, examples/commit_overhead), fin (probed.rs, commands/{asset,asset_update}.rs, backend_tests.rs), fin-store-xhost (ops.rs), fin-workers tests, fin-compositor tests/graphic.rs, fin-probe tests/media.rs, fin-wasm tests/session.rs, then finisherd/packages (static list, not compiler-checked: disk under 25 GB stopped the workspace check).
-Open: Task 8.3 (fin-node plugin_calls: tx stamped 8 marker.add applies, asset.add is PLUGIN_TX_INVALID with the step's error) not written; fin-node does not build until Task 9.
-Open: Task 3 pt 6 rest - follow stream (StoreEvent::Applied / ImportReport.applied) and fin-node OpsSince (Store::ops_since) still carry decoded txs: make them ServedTx with Task 9 (fin-node, xhost consumers); fin CLI must read served JSON with unknown ops.
+Status: batches 1-2 fixes in Codex re-review; Task 8 done (riders open below); Task 9 Rust half compiles, clippy-clean, tests pass; finisherd half not started.
+Next step: finisherd half of Task 9 (items below), then Tasks 10-12; lane C rider branches 2-4 can be cut now.
+Blockers/questions: none. Owner 2026-11-23 (#298): Q1 all four riders (Tx.seenRev; Tx.subject/stack; generator item; open transition kind+params) join the breaking 8 -> 9 step; Q2 schema 9 keeps m0012, U2 renumbers to m0013/m0014.
 Open: Task 3 gaps - fin-wasm has no floor; additive derived tables stale under older writer.
 Open: partial::mark replays newer rows on cold load, and a partial head reloads on another connection's write (cost); no end-to-end compaction preservation test; no end-to-end recovery case with a refused later branch (write_tests covers the rollback).
 Open: asset-url.test.ts 'FileHandle closed during GC' unhandled errors also on base (issue after landing).
 Open: media.folder.map has no console verb (owner calls it raw; relink UI is not this plan's) and writes no audit row (library.add does).
-Open: asset.probe passes no roots to VettedOriginals (wiring.ts sets folders, not roots) - Task 9 wires it with the location answer.
-Last verification: batch 1 third review fixes - cargo test -p fin-core -p fin-store 2127 passed (FIN_SKIP_SERVER_TESTS=1); clippy fin-core/fin-store --all-targets -D warnings ok; fmt ok; check-file-size, check-commit-messages, check-generated-types ok; full gates not run (workspace build broken until Task 9).
+Open: riders by lane C (pc-worker): branch 1 arch-303-seen-rev-field ends with lane C's workspace Tx-literal sweep (seen_rev/stack/subject: None; allow large_enum_variant on StoreEvent/EngineEvent/TxStatus) -> A1 merges after Codex; branch 4 generator (building from 60aa9666a), branch 3 transitions on 4, branch 2 undo-person on 1 (history_ops/mod.rs handed over after batch 1 review). Task 8 stays open until all four are merged.
+Open: rider file split agreed 2026-11-23 (sent to lane C thread); A1 adds rider-member INVALID_FORMAT checks to record_v8 from lane C shapes and commits lane C Task 8 plan wording; lane C writes plugin features/SDK schema-9 entry incl. asset.hash/location/contentHash/AssetLocation/AssetRoot.
+Open: batch 1 Codex re-review 3 hit the usage limit mid-run (found 2 possible snapshot-change reuse paths); rerun after 19:34 CET with batch 2 re-review round 3.
+Open: finisherd half: pass the roots JSON (media/roots.ts rootsOf) first to every napi call that reads originals (prepareMediaJob, prepareRenderJob, prepareAssetJob, prepareMatteJob, prepareListenJob, matteSource, renderFacts) and call Engine.setRoots after open and on any library/linked-folder change.
+Open: finisherd half: asset.probe answers location (VettedOriginals gets roots, not folders) and contentHash for files <= 256 MiB; fin refuses an answer without location (SCHEMA_VERSION).
+Open: finisherd half: regenerate packages/core-types (OriginalState.unmapped, location, asset.hash); check-generated-types fails until then.
+Open: finisherd half: re-capture the rpc fixtures; tx-commit/tx-get were hand-blessed to schema 9 (location, fp2), the capture script still sends schema-8 asset.add (fonts-plan, tx-commit-stale, ops-subscribe, snapshot-get).
+Open: finisherd half: a vitest for opsSince and the applied event serving a newer record's stored JSON.
+Open: fin asset add offline (no server) still refuses every probe; plan 9 point 3 wants project-folder files rooted offline.
+Open: cargo build --workspace --all-targets not run in one go (host disk); every target built per crate and cargo check --workspace --all-targets is clean.
+Last verification: cargo test (FIN_SKIP_SERVER_TESTS=1; fin server-backed tests skipped, no fin-node addon for Node) fin-node 254, fin 643+, fin-workers 365, fin-compositor 294, fin-probe 103, fin-wasm 29, fin-eval 86, fin-media 235, fin-core 1158, fin-store 970 all pass; clippy -D warnings on those + fin-store-xhost ok; fmt ok; gates 48/50 (fail: check-generated-types, cargo deny RUSTSEC-2026-0592 #504).

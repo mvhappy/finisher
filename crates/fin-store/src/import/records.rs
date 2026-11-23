@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use fin_core::upgrade::Partial;
-use fin_core::{CommittedTx, CoreError};
+use fin_core::{CommittedTx, CoreError, SCHEMA_VERSION};
 use rusqlite::params;
 use serde::Deserialize;
 use serde_json::json;
@@ -17,7 +17,7 @@ use crate::db::{self, SNAPSHOT_EVERY, hash_bytes, to_i64};
 
 use crate::names::{SegmentName, hash12};
 use crate::partial::Mark;
-use crate::{Head, StoreError};
+use crate::{Head, ServedTx, StoreError};
 
 pub(super) enum Stop {
     /// A record that needs a newer Finisher: the `NEWER_FORMAT` refusal, with its versions,
@@ -167,8 +167,9 @@ fn read_partial(
     Ok((record, partial))
 }
 
-/// Upcasts, replays and stores one record; returns the state after it, the committed tx and
-/// the branch's partial mark after it (arch D39, `crate::partial`). A newer record is read and
+/// Upcasts, replays and stores one record; returns the state after it, the committed tx as the
+/// follow stream serves it ([`ServedTx`]: a newer record's stored intent and diff) and the
+/// branch's partial mark after it (arch D39, `crate::partial`). A newer record is read and
 /// replayed tolerantly: what its read or replay left out (an op that did not decode or did
 /// not apply) marks the branch partial from it, and the import goes on.
 pub(super) fn one(
@@ -178,7 +179,7 @@ pub(super) fn one(
     slice: &SegRef,
     bytes: &[u8],
     meta: &crate::chain::RecMeta,
-) -> Result<(fin_core::Project, CommittedTx, Option<Mark>), Stop> {
+) -> Result<(fin_core::Project, ServedTx, Option<Mark>), Stop> {
     let txn = ctx.txn;
     let with = |mut e: CoreError| {
         if let serde_json::Value::Object(map) = &mut e.details {
@@ -222,6 +223,14 @@ pub(super) fn one(
         db::insert_snapshot(txn, branch, meta.seq, &applied.project)?;
     }
     ctx.added(&meta.tx_id, &meta.tx_hash);
+    // As `db::committed` serves the row it stored: the record's own intent and the diff column.
+    let stored = (version > SCHEMA_VERSION)
+        .then(|| {
+            let mut v: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+            let diff = serde_json::to_value(&applied.diff).ok()?;
+            v.get_mut("intent").map(|tx| (tx.take(), diff))
+        })
+        .flatten();
     let tx = CommittedTx {
         rev: meta.seq,
         link: db::committed_link(&record).map_err(StoreError::from)?,
@@ -229,7 +238,7 @@ pub(super) fn one(
         diff: fin_core::upgrade::decoded_diff(applied.diff, &dropped),
         bindings: record.bindings,
     };
-    Ok((applied.project, tx, partial))
+    Ok((applied.project, ServedTx::new(tx, stored), partial))
 }
 
 /// Records `s` in `segments` if its last record is in the DB with the same hash.

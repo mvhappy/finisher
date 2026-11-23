@@ -432,6 +432,16 @@ the DB together.
 8. **Folders made between U2 stage 1 and this step** (project file 2, schema 8) are not
    `OLD_LAYOUT`: they open writable with `legacy` assets, which keep resolving as before.
    No project-file bump (3 is stage 2's). Task 15 converts them.
+9. **Riders (owner, 2026-11-23, D1 Q1).** `Tx.seenRev` (D41 #303, `2026-11-23-arch-seen-rev.md`
+   Task 1), `Tx.stack` and a reserved `Tx.subject` (D44 #309, `2026-11-23-arch-subject.md`
+   Task 6) are optional record members new in 9: omitted when absent, no value at 8 holds them,
+   the step tables unchanged. A history planner's record (undo, redo, merge, pick, revert)
+   carries none. The reader contract of 9 includes per-person undo stacks (`stack_key`): an
+   existing record's stack is its person's, so the step is breaking for history derivation too.
+   A record labelled 8 whose intent holds one of the three is `INVALID_FORMAT` (`record_v8`).
+   Compatibility cases: `crates/fin-core/tests/upgrade_v9_riders.rs` (lane C). The generator
+   item member and the open transition kind and params (D47 #314, `2026-11-23-arch-vocabularies.md`
+   Tasks 3 and 5) join the same step; their points follow with those branches.
 
 **Files.** `crates/fin-core/src/model/{mod,asset}.rs`, `ops/{asset_add,asset_update,
 asset_hash,defs,dispatch,mod}.rs`, `ops/util/asset_file.rs`, `upgrade/{steps,record_v8,

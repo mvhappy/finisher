@@ -146,9 +146,12 @@ mod tests {
             "timeline.restore",
             "track.restore",
         ];
+        // Client ops no command sends: the server commits them as the system author
+        // (`asset.hash`, plan arch-schema9 Task 11; `fin asset hash` asks the server over RPC).
+        const SERVER_AUTHORED: &[&str] = &["asset.hash"];
         let named = named_ops();
         for op in fin_core::Op::NAMES {
-            if INTERNAL.contains(op) {
+            if INTERNAL.contains(op) || SERVER_AUTHORED.contains(op) {
                 continue;
             }
             assert!(named.contains(op), "no row names the op {op}");

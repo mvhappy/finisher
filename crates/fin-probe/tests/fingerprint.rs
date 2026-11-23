@@ -143,12 +143,12 @@ fn fp2_sees_each_sample_and_the_size_but_not_bytes_between_samples() {
 }
 
 #[test]
-fn the_record_fingerprint_stays_fp1_until_the_step_to_9() {
+fn the_record_fingerprint_is_fp2_at_schema_9() {
     let data = bytes(10, 0);
     let m = meta(10, 42);
     assert_eq!(
         fingerprint_reader(Cursor::new(&data), m).unwrap(),
-        fp1_reader(Cursor::new(&data), m).unwrap()
+        fp2_reader(Cursor::new(&data), m).unwrap()
     );
 }
 

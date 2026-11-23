@@ -22,9 +22,14 @@ use crate::{ProjectStatus, ServedTx, StoreEvent};
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Tx grew by its optional schema 9 members (seenRev, stack, subject); boxing would churn call sites other streams own"
+)]
 pub enum EngineEvent {
-    /// A record imported from the folder.
-    Applied { tx: CommittedTx },
+    /// A record imported from the folder, as the follow stream serves it ([`ServedTx`]: a
+    /// newer record's stored JSON, arch D39).
+    Applied { tx: ServedTx },
     /// The status changed: [`ProjectStatusView`] (without `busy`).
     Status {
         #[schemars(with = "ProjectStatusView")]

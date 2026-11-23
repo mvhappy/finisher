@@ -24,7 +24,7 @@ use fin_container::{Limits, Mp4Options, Mp4Writer, VideoTrackConfig};
 use fin_core::eval::{eval_audio, eval_frame};
 use fin_core::{
     AssetAdd, AudioInfo, InsertMode, ItemBody, ItemInsert, MemIds, Op, Project, Rational,
-    Resolution, Rotation, SCHEMA_VERSION, Tx, VideoInfo, apply_tx, new_project,
+    Resolution, Rotation, SCHEMA_VERSION, Tx, VideoInfo, apply_internal, new_project,
 };
 use fin_jobs::HostMsg;
 use fin_media::backend::EncodePurpose;
@@ -82,7 +82,7 @@ impl Media<'_> {
         let fp = format!("fp-{}", self.handle.trim_start_matches('$'));
         AssetAdd::media(
             self.handle,
-            self.path.to_str().unwrap(),
+            fin_core::AssetLocation::legacy(self.path.to_str().unwrap()),
             self.duration,
             video,
             audio,
@@ -131,14 +131,22 @@ pub fn project(rate: Rational, size: Size, ops: Vec<Op>) -> Project {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     };
-    apply_tx(&p, &tx, &mut MemIds::after(&p)).unwrap().project
+    apply_internal(&p, &tx, &mut MemIds::after(&p))
+        .unwrap()
+        .project
 }
 
 /// The id the ops gave the asset at `path`.
 pub fn asset_id(p: &Project, path: &Path) -> String {
-    let a = p.assets.values().find(|a| a.path == path.to_str().unwrap());
+    let a = p
+        .assets
+        .values()
+        .find(|a| a.location.path == path.to_str().unwrap());
     a.unwrap().id.clone()
 }
 
@@ -148,14 +156,14 @@ pub fn manifest(p: &Project) -> RenderManifest {
         .assets
         .values()
         .map(|a| {
-            let path = Path::new(&a.path);
+            let path = Path::new(&a.location.path);
             let e = serde_json::to_value(expect_of(path)).unwrap();
             ManifestAsset {
                 asset: a.id.clone(),
                 kind: fin_core::AssetKind::Media,
                 fingerprint: a.fingerprint.clone(),
                 original: Some(OriginalFile {
-                    path: a.path.clone(),
+                    path: a.location.path.clone(),
                     size: e["size"].as_u64().unwrap(),
                     mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
                     file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),

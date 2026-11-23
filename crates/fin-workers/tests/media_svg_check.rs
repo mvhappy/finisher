@@ -26,7 +26,7 @@ fn start(p: &mut Proc, text: &str) -> Job {
     p.hello();
     let start = job.start(
         "media.svgCheck",
-        json!({ "fingerprint": "fp1:x", "blake3": blake3::hash(text.as_bytes()).to_hex().to_string() }),
+        json!({ "fingerprint": "fp2:x", "blake3": blake3::hash(text.as_bytes()).to_hex().to_string() }),
         &["in/svg.svg"],
     );
     p.send(&HostMsg::Start(start));
@@ -46,7 +46,7 @@ fn check_converts_and_draws_the_largest_raster() {
     let _job = start(&mut p, &text);
     let run = p.drive(no_calls);
     let r: SvgCheckResult = serde_json::from_value(run.result().clone()).unwrap();
-    assert_eq!(r.fingerprint, "fp1:x");
+    assert_eq!(r.fingerprint, "fp2:x");
     assert_eq!(r.size, Size::new(64, 32));
     assert_eq!(r.fonts, ["Inter", "serif"]);
     assert_eq!(
@@ -94,7 +94,7 @@ fn other_bytes_than_the_params_blake3_are_refused() {
     let other = blake3::hash(b"other").to_hex().to_string();
     let start = job.start(
         "media.svgCheck",
-        json!({ "fingerprint": "fp1:x", "blake3": other }),
+        json!({ "fingerprint": "fp2:x", "blake3": other }),
         &["in/svg.svg"],
     );
     p.send(&HostMsg::Start(start));

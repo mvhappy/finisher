@@ -19,7 +19,8 @@ use fin_compositor::{LayerIssue, Picture, PictureProvider, RgbaColour, RgbaPictu
 use fin_core::eval::{FramePlan, Layer, PlanValue, eval_frame};
 use fin_core::{
     AssetAdd, AssetKind, ImageInfo, InsertMode, ItemBody, ItemInsert, LottieInfo, MemIds, Op,
-    ParamValue, Project, Rational, Resolution, SCHEMA_VERSION, SlotSpec, Tx, apply_tx, new_project,
+    ParamValue, Project, Rational, Resolution, SCHEMA_VERSION, SlotSpec, Tx, apply_internal,
+    new_project,
 };
 use fin_graphics::lottie::{self, SlotValue, Template};
 use fin_jobs::HostMsg;
@@ -103,8 +104,9 @@ impl Graphic {
             AssetAdd {
                 id: "$g".into(),
                 kind: AssetKind::LottieTemplate,
-                path: path.to_str().unwrap().into(),
+                location: fin_core::AssetLocation::legacy(path.to_str().unwrap()),
                 fingerprint: "fp-lottie".into(),
+                content_hash: None,
                 duration: Some(Rational::from_int(1)),
                 video: None,
                 audio: None,
@@ -155,9 +157,14 @@ impl Graphic {
             schema_version: SCHEMA_VERSION,
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
             ops,
         };
-        let project = apply_tx(&p, &tx, &mut MemIds::after(&p)).unwrap().project;
+        let project = apply_internal(&p, &tx, &mut MemIds::after(&p))
+            .unwrap()
+            .project;
         let asset = project
             .assets
             .values()
@@ -588,7 +595,7 @@ fn unbound_image_slot_not_read_at_look() {
         duration: None,
         ..AssetAdd::media(
             "$img",
-            png.to_str().unwrap(),
+            fin_core::AssetLocation::legacy(png.to_str().unwrap()),
             Rational::from_int(1),
             None,
             None,

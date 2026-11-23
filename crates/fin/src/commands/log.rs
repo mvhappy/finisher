@@ -2,12 +2,18 @@
 //! `history.log`; with a txId, that one record from `tx.get`. Each record is summarised (kind,
 //! author, the branch holding it, op and change counts, what it links to), lists cut to
 //! [`LIST_CAP`] with `<key>Total`, so one page stays small however large its records are.
+//!
+//! Records are read as the server serves them ([`Served`]): a newer record's stored intent may
+//! hold an op or a member this fin does not know (arch D39), so ops, changes and links stay JSON
+//! and are printed as they are, never decoded.
+
+use std::collections::BTreeMap;
 
 use clap::Args;
-use fin_core::{CommittedTx, CoreError};
+use fin_core::CoreError;
 use schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::{Globals, target_branch};
 use crate::addr;
@@ -51,20 +57,50 @@ fn cap(doc: &mut Value, key: &str) {
     }
 }
 
+/// A committed tx as `history.log` and `tx.get` serve it (`CommittedTx`'s wire shape), read
+/// without decoding its ops, changes or link (module docs). Unknown keys are ignored.
+#[derive(Debug, Deserialize)]
+struct Served {
+    rev: u64,
+    tx: ServedIntent,
+    #[serde(default)]
+    diff: ServedDiff,
+    #[serde(default)]
+    bindings: BTreeMap<String, Value>,
+    #[serde(default)]
+    link: Option<Map<String, Value>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ServedIntent {
+    tx_id: String,
+    author: String,
+    branch: String,
+    #[serde(default)]
+    ops: Vec<Value>,
+    #[serde(default)]
+    via: Option<Value>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ServedDiff {
+    #[serde(default)]
+    changes: Vec<Value>,
+    #[serde(default)]
+    shifts: Vec<Value>,
+}
+
 /// One record's summary: `{rev, txId, kind, author, branch, ops, changes, ...link}` where the
 /// link's fields (`mergeId`, `from`, `origin`, `undoes`, `reverts`, `name`, ...) are inlined
 /// and its lists capped.
-fn summary(c: &CommittedTx) -> Value {
+fn summary(c: &Served) -> Value {
     let mut out = json!({
         "rev": c.rev, "txId": c.tx.tx_id, "kind": "edit", "author": c.tx.author,
         "branch": c.tx.branch, "ops": c.tx.ops.len(), "changes": c.diff.changes.len(),
     });
-    if let Some(link) = &c.link
-        && let Ok(Value::Object(fields)) = serde_json::to_value(link.as_ref())
-    {
-        for (k, v) in fields {
-            out[k] = v;
-        }
+    for (k, v) in c.link.iter().flatten() {
+        out[k] = v.clone();
     }
     if let Some(via) = &c.tx.via {
         out["via"] = json!(via);
@@ -100,7 +136,7 @@ pub fn run(backend: &dyn Backend, g: &Globals, a: &LogArgs) -> Result<Value, Cor
         payload["before"] = json!(b);
     }
     let answer = backend.project_call("history.log", payload)?;
-    let records: Vec<CommittedTx> = serde_json::from_value(answer["records"].clone())
+    let records: Vec<Served> = serde_json::from_value(answer["records"].clone())
         .map_err(|e| crate::error_bounds::undecodable("history.log", e, &answer["records"]))?;
     let first = records.first().map(|c| c.rev);
     let list: Vec<Value> = records.iter().rev().map(summary).collect();
@@ -130,8 +166,14 @@ fn show(backend: &dyn Backend, tx_id: &str) -> Result<Value, CoreError> {
     if let Some(aside) = answer.get("setAside") {
         return Ok(json!({ "txId": tx_id, "setAside": aside }));
     }
-    let c: CommittedTx = serde_json::from_value(answer.clone())
-        .map_err(|e| crate::error_bounds::undecodable("tx.get", e, &answer))?;
+    record_doc(&answer)
+}
+
+/// `fin log <txId>`'s answer for a served record `answer`: its summary with its ops, changes,
+/// shifts and bindings, each capped; an op or a member this fin does not know as it is.
+fn record_doc(answer: &Value) -> Result<Value, CoreError> {
+    let c: Served = serde_json::from_value(answer.clone())
+        .map_err(|e| crate::error_bounds::undecodable("tx.get", e, answer))?;
     let mut tx = summary(&c);
     tx["ops"] = json!(c.tx.ops);
     tx["changes"] = json!(c.diff.changes);
@@ -144,11 +186,44 @@ fn show(backend: &dyn Backend, tx_id: &str) -> Result<Value, CoreError> {
         .bindings
         .iter()
         .take(LIST_CAP)
-        .map(|(k, v)| (k.clone(), json!(v)))
+        .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     tx["bindings"] = Value::Object(bindings);
     if c.bindings.len() > LIST_CAP {
         tx["bindingsTotal"] = json!(c.bindings.len());
     }
     Ok(json!({ "tx": tx }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Arch D39 (plan arch-schema9 Task 3 point 6): a newer record's stored intent with an op and
+    /// a key this fin does not know is listed and shown as it is, not refused as undecodable.
+    #[test]
+    fn a_newer_records_unknown_op_is_shown_as_it_is() {
+        let future = json!({ "op": "future.op", "id": "f1", "extra": [1, 2] });
+        let known = json!({ "op": "marker.add", "id": "m1", "timeline": "tl1", "at": "1",
+                            "newKey": true });
+        let record = json!({
+            "rev": 2,
+            "tx": { "txId": "t2", "author": "user:a", "branch": "main", "baseRev": 1,
+                    "schemaVersion": fin_core::SCHEMA_VERSION + 1, "ops": [known, future] },
+            "diff": { "changes": [{ "kind": "marker", "id": "m1", "change": "added" }],
+                      "future": {} },
+            "bindings": { "$m": "m1" },
+        });
+        let doc = record_doc(&record).unwrap();
+        assert_eq!(doc["tx"]["rev"], 2);
+        assert_eq!(doc["tx"]["ops"], json!([known, future]));
+        assert_eq!(doc["tx"]["changes"].as_array().unwrap().len(), 1);
+        assert_eq!(doc["tx"]["bindings"], json!({ "$m": "m1" }));
+        let line = summary(&serde_json::from_value(record).unwrap());
+        assert_eq!(line["ops"], 2);
+        assert_eq!(line["kind"], "edit");
+        // Not a record at all is still the server's fault.
+        let e = record_doc(&json!({ "rev": "x" })).unwrap_err();
+        assert_eq!(e.code, "INTERNAL");
+    }
 }

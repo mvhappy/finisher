@@ -194,15 +194,18 @@ fn reprobe_fills_rotation_of_portrait_clip() {
         schema_version: fin_core::SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     };
     let add = fin_core::AssetAdd::media(
         "$a",
-        "/m/portrait.mp4",
+        fin_core::AssetLocation::project("m/portrait.mp4"),
         p.duration.unwrap(),
         Some(old),
         None,
-        "fp",
+        p.fingerprint.clone(),
     );
     let before = fin_core::apply_tx(
         &project,

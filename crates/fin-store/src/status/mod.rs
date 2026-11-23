@@ -51,7 +51,7 @@ pub(crate) use warnings::missing_after;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use fin_core::{CommittedTx, CoreError};
+use fin_core::CoreError;
 use rusqlite::params;
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -70,9 +70,14 @@ pub const INCOMPLETE_POLLS: u32 = 5;
 
 /// What [`Store::tick`] reports.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Tx grew by its optional schema 9 members (seenRev, stack, subject); boxing would churn call sites other streams own"
+)]
 pub enum StoreEvent {
-    /// A record imported from the folder (its branch is in the tx).
-    Applied(CommittedTx),
+    /// A record imported from the folder (its branch is in the tx), as the follow stream serves
+    /// it ([`crate::ServedTx`]: a newer record's stored JSON, arch D39).
+    Applied(crate::ServedTx),
     /// The status changed.
     Status(Box<ProjectStatus>),
     /// An import took records out of `branch`'s history: an applied line that lost to a

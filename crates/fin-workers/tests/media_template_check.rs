@@ -56,7 +56,7 @@ fn start(p: &mut Proc, animation: &Value) -> Job {
     p.hello();
     let start = job.start(
         "media.templateCheck",
-        json!({ "asset": "a1", "fingerprint": "fp1:x", "blake3": blake3_of(&job, TEMPLATE_CHECK_INPUT) }),
+        json!({ "asset": "a1", "fingerprint": "fp2:x", "blake3": blake3_of(&job, TEMPLATE_CHECK_INPUT) }),
         &[TEMPLATE_CHECK_INPUT],
     );
     p.send(&HostMsg::Start(start));
@@ -270,7 +270,7 @@ fn a_file_that_is_no_dotlottie_is_template_invalid() {
     p.hello();
     let start = job.start(
         "media.templateCheck",
-        json!({ "fingerprint": "fp1:x", "blake3": blake3_of(&job, TEMPLATE_CHECK_INPUT) }),
+        json!({ "fingerprint": "fp2:x", "blake3": blake3_of(&job, TEMPLATE_CHECK_INPUT) }),
         &[TEMPLATE_CHECK_INPUT],
     );
     p.send(&HostMsg::Start(start));
@@ -293,7 +293,7 @@ fn other_bytes_than_the_params_blake3_are_refused() {
     let other = blake3::hash(b"other").to_hex().to_string();
     let start = job.start(
         "media.templateCheck",
-        json!({ "fingerprint": "fp1:x", "blake3": other }),
+        json!({ "fingerprint": "fp2:x", "blake3": other }),
         &[TEMPLATE_CHECK_INPUT],
     );
     p.send(&HostMsg::Start(start));

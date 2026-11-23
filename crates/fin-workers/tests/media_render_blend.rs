@@ -33,7 +33,7 @@ use fin_container::Limits;
 use fin_core::eval::{FramePlan, Layer, eval_audio, eval_frame};
 use fin_core::{
     AssetAdd, FrameBlend, InsertMode, ItemBody, ItemInsert, MemIds, Op, Project, Rational,
-    Resolution, SCHEMA_VERSION, Tx, VideoInfo, apply_tx, new_project,
+    Resolution, SCHEMA_VERSION, Tx, VideoInfo, apply_internal, new_project,
 };
 use fin_jobs::HostMsg;
 use fin_media::export::fit::{Viewport, fit_inside, output_size};
@@ -99,7 +99,7 @@ fn fixture_of(
     let ops: Vec<Op> = vec![
         AssetAdd::media(
             "$v",
-            path.to_str().unwrap(),
+            fin_core::AssetLocation::legacy(path.to_str().unwrap()),
             asset_duration,
             Some(VideoInfo {
                 width: SIZE.width,
@@ -140,9 +140,14 @@ fn fixture_of(
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     };
-    let mut project = apply_tx(&p, &tx, &mut MemIds::after(&p)).unwrap().project;
+    let mut project = apply_internal(&p, &tx, &mut MemIds::after(&p))
+        .unwrap()
+        .project;
     if blend {
         for item in project.timelines[0]
             .tracks

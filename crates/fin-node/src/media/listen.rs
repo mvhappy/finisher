@@ -35,6 +35,8 @@ struct Prepared {
 }
 
 struct Request {
+    /// The `Roots` JSON the assets' locations resolve under.
+    roots: String,
     branch: String,
     timeline: String,
     from: String,
@@ -116,10 +118,8 @@ fn prepare(store: &Shared, req: Request) -> Result<String> {
             Ok::<_, Error>(p)
         })
         .transpose()?;
-    let (rev, project, project_dir) = with_store(store, |s| {
-        let (rev, project) = s.snapshot(&req.branch).map_err(reject)?;
-        Ok((rev, project, s.project_dir().to_path_buf()))
-    })?;
+    let roots = super::roots::parse(&req.roots).map_err(reject)?;
+    let (rev, project) = with_store(store, |s| s.snapshot(&req.branch).map_err(reject))?;
     check_range(&project, &req.timeline, from, to, rev, req.rev)?;
     let plan = eval_audio(&project, &req.timeline, from, to).map_err(reject)?;
     let samples = listen_plan_samples(&project, &req.timeline, from, to).map_err(reject)?;
@@ -129,7 +129,7 @@ fn prepare(store: &Shared, req: Request) -> Result<String> {
         .filter_map(|id| {
             let a = project.assets.get(id)?;
             let (original, refused) =
-                inputs::manifest_original(&project_dir, &a.path, &a.fingerprint);
+                inputs::manifest_original(&roots, &a.location, &a.fingerprint);
             Some(ManifestAsset {
                 asset: id.to_string(),
                 kind: a.kind,
@@ -180,7 +180,8 @@ fn prepare(store: &Shared, req: Request) -> Result<String> {
 impl Engine {
     /// Writes `snapshot.json`, `manifest.json` and (with `paramsJson`, the job's `ListenParams`)
     /// `params.json` into `inputDir` (the job's `in/`, which must exist) for a `media.listen` of
-    /// `[from, to)` (rational seconds) of `timeline` on `branch`, and resolves to `{rev,
+    /// `[from, to)` (rational seconds) of `timeline` on `branch`, the originals found under
+    /// `roots` (the `Roots` JSON, `media/roots.ts` `rootsOf`), and resolves to `{rev,
     /// planSamples, sources}` JSON. Rejects `INVALID_RANGE` for a range past the timeline's end
     /// or longer than a day, `NOT_FOUND` for an unknown timeline, `CONFLICT` for one gone from a
     /// head past `rev` (the rev the caller read).
@@ -189,6 +190,7 @@ impl Engine {
     pub fn prepare_listen_job<'e>(
         &self,
         env: &'e Env,
+        roots: String,
         branch: String,
         timeline: String,
         from: String,
@@ -199,6 +201,7 @@ impl Engine {
     ) -> Result<Object<'e>> {
         let store = self.inner.clone();
         let req = Request {
+            roots,
             branch,
             timeline,
             from,

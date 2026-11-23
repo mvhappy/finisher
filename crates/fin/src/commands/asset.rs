@@ -102,7 +102,7 @@ pub struct AddArgs {
 pub fn plan_add(b: &mut Builder<'_>, a: &AddArgs, placeholder: &str) -> Result<Value, CoreError> {
     let probed = probe_file(b, &a.path, a.matte)?;
     let resolved = resolved_of(&probed);
-    b.push(probed.into_asset_add(placeholder.to_string()).into())?;
+    b.push(probed.into_asset_add(placeholder.to_string())?.into())?;
     Ok(resolved)
 }
 
@@ -121,9 +121,14 @@ pub(super) fn probe_file(
     b.backend.probe_on(&path, matte, b.branch())
 }
 
-/// The echo of a probe: the path the asset records, its kind and length, and `placed`.
-pub(super) fn resolved_of(probed: &crate::probed::Probed) -> Value {
+/// The echo of a probe: the file's path (the placed copy's, relative to the project folder, for
+/// a placed one), its kind, length and `location` (the root and path the record names, schema
+/// 9), and `placed`.
+pub(crate) fn resolved_of(probed: &crate::probed::Probed) -> Value {
     let mut resolved = json!({ "path": probed.path, "kind": probed.kind });
+    if let Some(l) = &probed.location {
+        resolved["location"] = json!(l);
+    }
     if let Some(d) = probed.duration {
         resolved["duration"] = json!(d);
     }
