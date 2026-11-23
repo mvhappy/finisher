@@ -487,7 +487,7 @@ function verdictOf(rule: CliHomeRule, workspace: WorkspaceOf, tool: string, inpu
     }
   }
   // Fresh metadata, read once per path within the pass (never the decision's shared answers).
-  return settled(allowed, cwd, oneCheck(withoutShared(envOf(platform))), env) ? false : "drift";
+  return settled(allowed, workspace, cwd, oneCheck(withoutShared(envOf(platform))), env) ? false : "drift";
 }
 
 /**
@@ -495,12 +495,15 @@ function verdictOf(rule: CliHomeRule, workspace: WorkspaceOf, tool: string, inpu
  * fresh metadata — `realpath`, `lstat` and `readlink` read anew, never the check's shared answers
  * (`oneCheck`, which serve the inventory) — and compared with what the decision judged; any
  * difference (a folder on the way swapped for a link while the check ran) refuses it (`drift`).
- * Only the request's own components are read again, not the inventory. The workspace is not: a
- * retargeted `<project>/workspace` link does not move the CLI's cwd (#374), so it is no drift.
- * A swap after this point stays the race of spec §8.6.4 trade-off 8.
+ * Only the request's own components are read again, not the inventory. A captured workspace is
+ * not: a retargeted `<project>/workspace` link does not move the CLI's cwd (#374), so it is no
+ * drift. A workspace resolved per request (no sandbox) is resolved afresh too, and a different
+ * answer is drift. A swap after this point stays the race of spec §8.6.4 trade-off 8.
  */
-function settled(allowed: readonly { readonly s: Spelled; readonly again: (on: PathEnv, at: string) => Spelled | null }[], at: string, fresh: PathEnv, shared: PathEnv): boolean {
+function settled(allowed: readonly { readonly s: Spelled; readonly again: (on: PathEnv, at: string) => Spelled | null }[], workspace: WorkspaceOf, cwd: string, fresh: PathEnv, shared: PathEnv): boolean {
   if (allowed.length === 0) return true;
+  const at = typeof workspace === "string" ? realCwd(workspace, fresh) : cwd;
+  if (at !== cwd) return false;
   const same = (a: readonly string[] | null, b: readonly string[] | null) => a !== null && b !== null && a.length === b.length && a.every((x, i) => x === b[i]);
   for (const { s, again } of allowed) {
     const t = again(fresh, at);

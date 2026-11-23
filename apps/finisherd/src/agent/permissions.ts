@@ -254,8 +254,10 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       const big = text.length > TOOL_TEXT_MAX;
       const names = namesOf(req.tool, big ? "" : text);
       const dirOfSession = d.dirOf(s.projectId);
-      // The captured workspace, else its spelling, resolved per request (`session-workspace.ts`).
-      const workspace = req.workspace ?? (dirOfSession === undefined ? undefined : join(dirOfSession, "workspace", s.id));
+      // The captured workspace, else its spelling, resolved per request (`session-workspace.ts`);
+      // the fallback's project folder is looked up again where each check runs (after the waits).
+      const fallback = (dir = d.dirOf(s.projectId)) => (dir === undefined ? undefined : join(dir, "workspace", s.id));
+      const workspace = req.workspace ?? fallback(dirOfSession);
       const pathCtx = {
         workspace,
         home: d.home ?? homedir(),
@@ -285,6 +287,7 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       if (req.cliHome !== undefined && CLI_HOME_TOOLS.has(req.tool)) {
         // An unknown workspace would judge the path against `/` and fail open (review 7D opt2 S3):
         // deny instead, since the CLI still resolves against its workspace.
+        const workspace = req.workspace ?? fallback();
         if (workspace === undefined) return { decision: "deny", reason: "cliHome", rule: `${CLI_HOME_RULE}.unresolvable`, layer: "managed", command } satisfies Explained;
         // Two layers (owner 2026-11-15, spec §8.6.2): confined, the OS bounds the CLI process and the
         // guard is its home's alone; unconfined, the guard is the only bound and also refuses the
@@ -308,6 +311,7 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       // workspace): its kernel path too, since nothing else stops a link. A shell command is
       // asked only where Finisher's shell is unconfined too.
       if ((s.mode === "plan" || unconfined) && WRITE_TOOLS.has(req.tool)) {
+        const workspace = req.workspace ?? fallback();
         // Codex's `apply_patch` writes every path of its `changes` (each `path`, each `move_path`).
         const written = req.tool === "apply_patch" ? patchPaths(req.input) : [PATH_FIELDS.map((k) => field(req.input, k)).find((v) => v !== undefined && v !== null && v !== "")];
         const inside = workspace !== undefined && written !== null && written.every((w) => w !== undefined && w !== null && w !== "" && insideAsOpened(workspace, w, req.cliHome?.home, unconfined, d.platform));

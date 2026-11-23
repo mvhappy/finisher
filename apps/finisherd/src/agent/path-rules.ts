@@ -402,13 +402,13 @@ function rawOf(tool: string, input: unknown): { readonly raw: readonly unknown[]
 }
 
 /**
- * What a probe of `raw` touches (`path-probe.ts` `answered`): the workspace when it is resolved
- * per request (a captured one is not, #374), each text as written and, with `..`, as the CLI
- * normalises it, a relative one under the workspace.
+ * What a probe of `raw` touches (`path-probe.ts` `answered`): the workspace (a captured one by its
+ * real path, #374, only where a spelling walks it: a search rooted at it by default), each text
+ * as written and, with `..`, as the CLI normalises it, a relative one under the workspace.
  */
 function probesOf(raw: readonly unknown[], ws: WorkspaceOf, home: string | undefined, env: PathEnv): string[] {
   const workspace = typeof ws === "string" ? ws : ws.real;
-  const out = typeof ws === "string" ? [ws] : [];
+  const out = typeof ws === "string" || raw.some((v) => typeof v !== "string") ? [workspace] : [];
   for (const v of raw) {
     if (typeof v !== "string" || v.length > PATH_MAX || v.includes("\0")) continue;
     const t = v.trim();
