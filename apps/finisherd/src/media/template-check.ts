@@ -38,12 +38,14 @@
 // template that arrived by sync or import is checked when first rendered here (Decision 27).
 // Looks' checks run whole, one at a time per server (`look-check-queue.ts`, #253): a fingerprint
 // waiting there is joined by later looks and starts nothing more, its layers are skipped
-// `{noVerdict}` meanwhile with no back-off, and its wait starts when it runs; when it runs, a
-// pass or a kept verdict of its bytes found by then (the gate's, a twin's) starts no job. Past
-// `LOOK_CHECKS_QUEUED` waiting, a look starts nothing and backs nothing off. `asset.probe` and
-// the commit gate call `check` directly, never behind looks. A look that found no pass to list
-// (a kept refusal, a file that is not the one the project names, a check that kept no pass such
-// as a hang) backs that fingerprint off for looks (`TEMPLATE_LOOK_BACKOFF_MS`). A listed pass
+// `{noVerdict}` meanwhile with no back-off; when it runs, a pass or a kept verdict of its bytes
+// found by then (the gate's, a twin's) starts no job, and a job it submits keeps its slot and
+// its staged input until the job has ended, past any wait (a queued job has no bound of its
+// own). Past `LOOK_CHECKS_QUEUED` waiting, a look starts nothing and backs nothing off.
+// `asset.probe` and the commit gate call `check` directly, never behind looks, and stop waiting
+// at their deadline. A look that found no pass to list (a kept refusal, a file that is not the
+// one the project names, a check that kept no pass such as a hang; never a job whose input went
+// away) backs that fingerprint off for looks (`TEMPLATE_LOOK_BACKOFF_MS`). A listed pass
 // whose bytes are no longer the file's (`otherBytes`) is not retried: the pass stays listed
 // until the asset's fingerprint changes (re-added or reprobed), as for SVGs (plan 6D Decision 29).
 import { randomUUID } from "node:crypto";
@@ -54,7 +56,7 @@ import type { FinError, FinErrorData, JobOwner, JobView } from "@finisher/contra
 import type { RenderManifest, TemplateCheckResult, TemplateChecked, TemplateChecks as TemplateChecksFile } from "@finisher/core-types";
 import { BUDGETS } from "@finisher/contracts/budgets";
 import { mediaVersions, probe, stagedBlake3 } from "@finisher/fin-node";
-import { Context, Effect, Exit } from "effect";
+import { Context, Effect } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import { MEDIA_TEMPLATE_CHECK, MEDIA_TEMPLATE_CHECK_VERSION, TEMPLATE_CHECK_MEMORY, TEMPLATE_CHECK_RULES } from "../jobs/kinds/media.templateCheck.ts";
 import { type Deadline, deadlineIn, waitLeft } from "./deadline.ts";
@@ -272,14 +274,34 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
     if (s?.size === 0) stagedBy.delete(blake3);
   };
 
-  /** One job's end, waited for while `stage` is held for it. */
-  const run = (engine: CheckEngine, fingerprint: string, blake3: string, stage: string, deadline: Deadline, asset?: string): Effect.Effect<JobView, FinError> =>
+  /**
+   * The end of job `id`: within `timeoutMs`, or, `untilEnd` (a look's), however long it takes,
+   * in waits of `TEMPLATE_CHECK_WAIT_MS`. A running job is bounded by the kind's `timeoutS`; a
+   * queued one has no bound of its own (the engine never expires a queued job).
+   */
+  const waitEnd = (engine: CheckEngine, id: string, timeoutMs: number, untilEnd: boolean): Effect.Effect<JobView, FinError> =>
+    engine.wait([id], { timeoutMs }).pipe(
+      Effect.map(([done]) => done as JobView),
+      Effect.catch((e: FinError) =>
+        untilEnd && e.code === "WAIT_TIMEOUT" ? Effect.suspend(() => waitEnd(engine, id, deps.waitMs ?? TEMPLATE_CHECK_WAIT_MS, true)) : Effect.fail(e),
+      ),
+    );
+
+  /** One job's end, waited for while `stage` is held for it (`untilEnd`: `waitEnd`'s). */
+  const run = (
+    engine: CheckEngine,
+    fingerprint: string,
+    blake3: string,
+    stage: string,
+    deadline: Deadline,
+    asset: string | undefined,
+    untilEnd: boolean,
+  ): Effect.Effect<JobView, FinError> =>
     Effect.gen(function* () {
       hold(blake3, stage);
       const params = { ...(asset === undefined ? {} : { asset }), fingerprint, blake3 };
       const job = yield* engine.submit(owner, { kind: MEDIA_TEMPLATE_CHECK, params, maxAttempts: 1 });
-      const [done] = yield* engine.wait([job.id], { timeoutMs: waitLeft(deadline) });
-      return done as JobView;
+      return yield* waitEnd(engine, job.id, waitLeft(deadline), untilEnd);
     }).pipe(
       Effect.catch((e: FinError) =>
         Effect.fail(templateUnchecked(fingerprint, e.code === "WAIT_TIMEOUT" ? "timeout" : "workerUnavailable", { code: e.code, message: e.message, details: e.details }, asset)),
@@ -287,7 +309,12 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
       Effect.ensuring(Effect.sync(() => letGo(blake3, stage))),
     );
 
-  const check = (fingerprint: string, stage: string, asset?: string, deadline?: Deadline): Effect.Effect<TemplateCheckResult, FinError> =>
+  /**
+   * `check`; `untilEnd` (a look's, from the looks' queue): the stage stays held until the job
+   * has ended, however long past the wait, so a job is never left queued with its input gone
+   * (Codex review of 8ad121a7b) and the next look's check starts only after it.
+   */
+  const checkFor = (fingerprint: string, stage: string, asset: string | undefined, deadline: Deadline | undefined, untilEnd: boolean): Effect.Effect<TemplateCheckResult, FinError> =>
     Effect.gen(function* () {
       const d = deadline ?? deadlineIn(deps.waitMs ?? TEMPLATE_CHECK_WAIT_MS);
       // The key: the whole staged file's BLAKE3 (module docs). A stage that cannot be read is no verdict.
@@ -301,7 +328,7 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
       }
       const engine = engineNow();
       if (engine === undefined) return yield* Effect.fail(templateUnchecked(fingerprint, "workerUnavailable", undefined, asset));
-      let done = yield* run(engine, fingerprint, blake3, stage, d, asset);
+      let done = yield* run(engine, fingerprint, blake3, stage, d, asset, untilEnd);
       // A deduped job that started after every owner's staging was gone: the joined result, when
       // another owner's job kept one, else once more with these bytes.
       if (done.state === "failed" && done.error?.code === "JOB_INPUT_INVALID") {
@@ -310,7 +337,7 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
           yield* Effect.promise(() => point(fingerprint, blake3, joined));
           return yield* settle(joined, fingerprint, asset);
         }
-        done = yield* run(engine, fingerprint, blake3, stage, d, asset);
+        done = yield* run(engine, fingerprint, blake3, stage, d, asset, untilEnd);
       }
       const v = templateVerdictOf(done, fingerprint, policyNow(), blake3);
       if ("unchecked" in v) return yield* Effect.fail(asset === undefined ? v.unchecked : naming(v.unchecked, fingerprint, asset));
@@ -320,6 +347,8 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
       }
       return yield* settle(v.verdict, fingerprint, asset);
     });
+  const check = (fingerprint: string, stage: string, asset?: string, deadline?: Deadline): Effect.Effect<TemplateCheckResult, FinError> =>
+    checkFor(fingerprint, stage, asset, deadline, false);
 
   /** A look's read of the original; its own failure is `undefined`. */
   const quiet = <A>(f: () => Promise<A>): Promise<A | undefined> => f().catch(() => undefined);
@@ -347,9 +376,11 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
       // The file is not the one the project names (it changed since it was added): every look
       // would meet it again under the same fingerprint, so they leave it alone for a while.
       if (probed.kind !== "lottieTemplate" || probed.fingerprint !== fingerprint) return backOff(fingerprint);
-      const done = await Effect.runPromiseExit(check(fingerprint, stage));
+      const failed = await Effect.runPromise(Effect.match(checkFor(fingerprint, stage, undefined, undefined, true), { onFailure: (e) => e, onSuccess: () => undefined }));
+      // A job that ended because its input went away is no verdict of these bytes: not held off.
+      if ((failed?.details as { cause?: unknown } | undefined)?.cause === "JOB_INPUT_INVALID") return;
       // No pass to list (a refusal, a hang, a pass not kept): the next looks leave it alone.
-      if (Exit.isFailure(done) || (await passing(fingerprint)) === undefined) backOff(fingerprint);
+      if (failed !== undefined || (await passing(fingerprint)) === undefined) backOff(fingerprint);
     } catch (e) {
       deps.log?.(`template check: ${fingerprint} was not checked: ${toFinError(e).message}`);
     } finally {
