@@ -57,6 +57,7 @@ import { probeDeep } from "./media/probe-deep.ts";
 import { MediaProxyTag, type ProxyService } from "./media/proxy.ts";
 import { reprobe } from "./media/reprobe.ts";
 import { matteEncode } from "./media/matte.ts";
+import { mediaFolderMap } from "./media/linked-folders.ts";
 import { testHooks } from "@finisher/fin-node";
 import { requireAbsolute, requireAbsoluteOpt } from "./paths.ts";
 import { dropPayload, metaJson } from "./history.ts";
@@ -514,6 +515,8 @@ export const HandlersLive = FinRpcs.toLayer(
           "asset.reprobe",
           withMeta(options, (m) => reprobe({ ...mediaDeps, registry, capabilities: capabilitiesOf, projects }, chainOf(options)?.principal, ownerOf(options), m, req)),
         ),
+      // Arch D40: the owner maps a linked folder's id to a folder here (the chain checked `library.admin`, the challenge and a device's roots).
+      "media.folder.map": (req, options) => guard("media.folder.map", mediaProxy?.folders === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "linked folders are not served here", { feature: "linkedFolders" })) : mediaFolderMap(mediaProxy.folders, req, ownerOf(options))),
       "fonts.catalog": () => guard("fonts.catalog", fonts.catalog()),
       "fonts.status": () => guard("fonts.status", fonts.status()),
       // `pinned` needs the project open (its pins are the engine's): opened on demand.

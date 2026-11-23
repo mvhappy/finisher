@@ -369,8 +369,9 @@ export function resolve(
         if (pid !== undefined) pathsIn = pid;
       }
     }
-    // `library.add`'s root is checked, never rewritten: the library canonicalises it natively
-    // (a network share's form). A relative one stays as given: it is inside no root.
+    // `library.add`'s root (and `media.folder.map`'s) is checked, never rewritten: the library
+    // canonicalises it natively (a network share's form). A relative one stays as given: it is
+    // inside no root.
     const checkOnly = (p: unknown) => (typeof p !== "string" ? Effect.void : Effect.map(isAbsolute(p) ? canonical(p) : Effect.succeed(p), (c) => void paths.push(c)));
     if (want.has("libraryRoot")) yield* checkOnly(out.root);
     // `registry.add`'s folder and root file: checked the same way (review of Task 11).

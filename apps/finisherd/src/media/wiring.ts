@@ -70,6 +70,7 @@ import { MEDIA_RENDER } from "../jobs/kinds/media.render.ts";
 import { RenderHooks } from "./render-hooks.ts";
 import { type MatteStagings, matteStagings } from "./matte-staging.ts";
 import { VettedOriginals } from "./vetted.ts";
+import { LinkedFolders } from "./linked-folders.ts";
 
 export interface MediaWiring {
   /** The capability URL tokens (Task 17), dropped with their principal. */
@@ -97,7 +98,7 @@ export interface MediaWiring {
     engine: JobEngine,
     library: Pick<LibraryService, "registerStage" | "registry">,
     projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "onBranch">,
-  ) => { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly frames: FramesService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings; readonly fontUrls?: FontUrls; readonly assetUrls?: AssetUrls; readonly previewFrames: PreviewFramesService; readonly vetted?: VettedOriginals };
+  ) => { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly frames: FramesService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings; readonly fontUrls?: FontUrls; readonly assetUrls?: AssetUrls; readonly previewFrames: PreviewFramesService; readonly vetted?: VettedOriginals; readonly folders?: LinkedFolders };
 }
 
 /**
@@ -112,8 +113,10 @@ export function probeAtStart(libraries: number, env: Readonly<Record<string, str
 
 export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets, "onDrop">, log: (message: string) => void, serverData?: string, control?: DatabaseSync, previewHarness?: PreviewHarnessOptions): MediaWiring {
   const capTokens = new CapTokens();
-  // 6E Task 25: the originals this server vetted (in `control.db`, never in a project).
-  const vetted = control === undefined ? undefined : new VettedOriginals(control, { log });
+  // 6E Task 25: the originals this server vetted (in `control.db`, never in a project); arch D40:
+  // the linked folders (`media.folder.map`, and where a consumed probe's new folder is written).
+  const folders = control === undefined ? undefined : new LinkedFolders(control);
+  const vetted = control === undefined ? undefined : new VettedOriginals(control, { log, ...(folders === undefined ? {} : { folders }) });
   const assetStage = serverData === undefined ? undefined : join(serverData, "media", "asset-urls");
   let fontUrls: FontUrls | undefined;
   let assetUrls: AssetUrls | undefined;
@@ -231,7 +234,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       // 6B-2 Task 16: frame feeds; a cached answer without a driver identity is probed again by a
       // capability job of its own (the cache keeps its answer for the run).
       frames = makeFramesService({ registry: projects, engine, capabilities, reprobe: capabilityReprobe(engine), cache: () => mediaCache.cache });
-      return { capabilities, proxies, ...(fontUrls === undefined ? {} : { fontUrls }), ...(assetUrls === undefined ? {} : { assetUrls }), thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }), previewFrames, frames, ...(vetted === undefined ? {} : { vetted }) };
+      return { capabilities, proxies, ...(fontUrls === undefined ? {} : { fontUrls }), ...(assetUrls === undefined ? {} : { assetUrls }), thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }), previewFrames, frames, ...(vetted === undefined ? {} : { vetted }), ...(folders === undefined ? {} : { folders }) };
     },
   };
 }

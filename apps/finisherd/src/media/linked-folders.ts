@@ -129,8 +129,8 @@ export class LinkedFolders {
 }
 
 /**
- * `media.folder.map`'s handler (owner-only, as `library.add`): the folder as mapped. Not wired
- * into `FinRpcs` yet; contracts' `MediaFolderMapPayload` says when it is.
+ * `media.folder.map`'s handler (`handlers.ts`; the chain gates it as `library.add`: human-only,
+ * the challenge code, the root checked against a device's roots): the folder as mapped.
  */
 export function mediaFolderMap(folders: LinkedFolders, req: MediaFolderMapRequest, by: FolderActor): Effect.Effect<MediaFolderMapResult, FinError> {
   return Effect.map(folders.map(req, by), (f) => ({ folder: { id: f.id, root: f.root } }));

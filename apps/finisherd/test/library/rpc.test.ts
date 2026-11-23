@@ -111,16 +111,17 @@ describe("scopes", () => {
   });
 
   test("human_only_matrix_for_add_remove_aliases_and_admin_fields", async () => {
-    const calls: Array<[string, object]> = [["library.add", {}], ["library.remove", {}], ["library.set", { aliases: ["/mnt/x"] }], ["library.set", { hydrate: true }], ["library.set", { bandwidthMiBs: 5 }], ["library.set", { acceptVolume: true }], ["library.set", { acceptUnmounted: { dir: "mount" } }], ["library.set", { acceptEmptyRoot: true }]];
+    // `media.folder.map` (arch D40) is gated as `library.add` is.
+    const calls: Array<[string, object]> = [["library.add", {}], ["library.remove", {}], ["media.folder.map", {}], ["library.set", { aliases: ["/mnt/x"] }], ["library.set", { hydrate: true }], ["library.set", { bandwidthMiBs: 5 }], ["library.set", { acceptVolume: true }], ["library.set", { acceptUnmounted: { dir: "mount" } }], ["library.set", { acceptEmptyRoot: true }]];
     for (const [tag, extra] of calls) {
       for (const p of [LOCAL, credential("agent", [...SCOPES]), credential("mcp", [...SCOPES])]) {
-        const h = chainHarness(p);
+        const h = chainHarness(p, [...TAGS, "media.folder.map"]);
         expect(await h.call(tag, extra), `${tag} ${JSON.stringify(extra)} × ${p.kind}`).toBe("HUMAN_ONLY");
         expect(h.seen).toEqual([]);
         expect(h.audited.map((a) => [a.kind, a.code, a.details?.rpc])).toEqual([["auth.denied", "HUMAN_ONLY", tag]]);
       }
       // Only the console passes, with the connection's challenge code, once.
-      const owner = chainHarness(CONSOLE);
+      const owner = chainHarness(CONSOLE, [...TAGS, "media.folder.map"]);
       expect(await owner.call(tag, extra), tag).toBe("CONFIRMATION_REQUIRED");
       expect(await owner.call(tag, extra, owner.challenge()), tag).toBeUndefined();
       expect(owner.seen).toEqual([tag]);

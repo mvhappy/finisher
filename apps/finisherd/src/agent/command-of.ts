@@ -72,6 +72,8 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   // the training store.
   "library.add",
   "library.remove",
+  // Arch D40: a person maps a linked folder (gated as `library.add`).
+  "media.folder.map",
   "library.lookup",
   "library.watch",
   "training.closedTargets.get",

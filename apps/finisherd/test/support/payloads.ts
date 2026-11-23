@@ -65,6 +65,7 @@ export const SAMPLE_PAYLOADS: { readonly [T in FinRpcTag]: Record<string, unknow
   "media.capabilities": {},
   "media.cache.status": {},
   "media.cache.gc": {},
+  "media.folder.map": { id: "01jf0000000000000000000007", root: "/nowhere/folder" },
   "media.probeDeep": { projectId: P, asset: "a1" },
   "media.proxy": { projectId: P, asset: "a1" },
   "media.proxy.status": { projectId: P, asset: "a1" },

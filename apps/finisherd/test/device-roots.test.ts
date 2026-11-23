@@ -106,6 +106,10 @@ describe("a device's roots over a server", () => {
     expect(codeOf(await exitOf(ws, "library.add", { root: "Media" }))).toBe("PATH_NOT_ALLOWED");
     mkdirSync(join(roots, "Media"));
     expect(codeOf(await exitOf(ws, "library.add", { root: join(roots, "Media") }))).toBe("ok");
+    // `media.folder.map`'s root, checked as `library.add`'s (arch D40).
+    const folder = "01jf0000000000000000000007";
+    expect(codeOf(await exitOf(ws, "media.folder.map", { id: folder, root: join(tmp, "Media") }))).toBe("PATH_NOT_ALLOWED");
+    expect(codeOf(await exitOf(ws, "media.folder.map", { id: folder, root: join(roots, "Media") }))).toBe("ok");
     // `registry.add`'s folder and root file (review of Task 11).
     expect(codeOf(await exitOf(ws, "registry.add", { cfg: { id: "r", path: join(tmp, "Reg") }, root: { kind: "file", path: join(tmp, "outside.txt") } }))).toBe("PATH_NOT_ALLOWED");
   });

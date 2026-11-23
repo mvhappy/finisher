@@ -304,7 +304,7 @@ export const MediaSvgVerdictSuccess = Schema.Struct({
  * records name it with, to a folder on this server, or moves a known one there (every asset
  * under it follows). The id is a ULID in either case, kept lower-case; the root an existing
  * folder, stored canonical. A linked folder is not scanned or indexed and grants nothing.
- * Not in `FinRpcs` yet: it joins with its name in `fin-core`'s RPC table.
+ * `library.admin` (human-only), the root checked as `library.add`'s.
  */
 export const MediaFolderMapPayload = Schema.Struct({
   id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
