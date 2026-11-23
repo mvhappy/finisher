@@ -302,7 +302,7 @@ No task edits `crates/fin-node`, `apps/finisherd`, `packages/contracts` or any g
 | A1 schema 9 (`arch-d40-schema9`) | `src/lib.rs` (one line), `src/snapfile.rs`, `src/migrations/*`, `src/db/records.rs` (theirs only) | parallel; the second to land resolves `lib.rs` |
 | `2026-11-23-arch-seen-rev.md` (D41: `seenRev`, footprints) | `src/write.rs`, `src/commit.rs` | Task 6 edits two lines of `write.rs` (`:284`, `:333`); land in either order, rebase the two lines |
 | `2026-11-23-arch-subject.md` (D53/D44: undo per person) | `src/history_ops/undo.rs`, `src/guard.rs` | none by file |
-| `2026-11-23-arch-registries.md`, `-arch-errors-and-commands.md`, `-arch-client.md`, `-arch-vocabularies.md` | none in `fin-store`'s folder or lease modules | independent |
+| `2026-11-23-arch-registries.md`, `-arch-errors.md` and `-arch-fin-commands.md`, `-arch-client-gates.md` and `-arch-client-additions.md`, `-arch-vocabularies.md` | none in `fin-store`'s folder or lease modules | independent |
 | `2026-11-19-arch-client-contract.md` (`project.list`, create by id; its note "defer to the cloud's segment store") | `src/create.rs`, `src/paths.rs` if it adds a default projects directory | whichever lands second rebases `create.rs`; its "where a project created by id lives" question is answered for a cell by the `SegmentStore` the cell passes in |
 | P4 plugins, P3b, L2, L3, AG1, MD1, W1, M1 | none (their pushed branches show no `crates/fin-store` file against the integration branch on 2026-11-23) | independent; W1 and M1 matter only for Step 5.4/7.4's macOS and Windows runs |
 

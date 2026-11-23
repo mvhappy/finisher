@@ -26,12 +26,12 @@ the next of its batch starts.
 | 6 | #350 | D41 | `arch-350-approval-seen` | code (tests, docs, one guard) |
 | 7 | #303 | D41 | `arch-303-fin-reads` | code (`fin` reads) |
 | 8 | #303 | D41 | `arch-303-fin-writes` | code (`fin` writes, refusal) |
-| 9 | #319 | D50, D41 | `arch-319-context-rev` | code (contract, small) |
+| 9 | #319 | D50, D41 | (moved: `2026-11-23-arch-client-additions.md` Task 2) | — |
 | 10 | #303, #350 | D41 | `arch-303-specs` | specs, issues |
 
-Not in this plan: the error catalogue mechanics (D51, `2026-11-23-arch-errors-and-commands.md`;
+Not in this plan: the error catalogue mechanics (D51, `2026-11-23-arch-errors.md` and `2026-11-23-arch-fin-commands.md`;
 this plan names the code, reasons and typed details it must register); the client's pending ops
-and how the app sends `seenRev` (D50, `2026-11-23-arch-client.md`); per-author review and
+and how the app sends `seenRev` (D50, `2026-11-23-arch-client-gates.md` and `2026-11-23-arch-client-additions.md`); per-author review and
 rollback (D42, #307).
 
 **Global constraints.** `AGENTS.md`. Files at the 600-line cap get a new module, never more
@@ -547,39 +547,15 @@ many lines; else read from the environment variable `FIN_SEEN_REV`); `commands/p
 
 ---
 
-# Review batch 4: the client context and the specs
+# Review batch 4: the specs
 
-## Task 9: `ClientContext` gains `branch?` and `rev?` (#319, arch D50)
+## Task 9: moved to the D50 plan
 
-**Decided here, not handed to the D50 plan:** the two fields are defined by this contract
-(owner decision 2026-11-20: "together with arch D41's seen-rev reads"). The app sending them is
-`2026-11-23-arch-client.md`'s.
-
-**Problem.** `ClientContext` (`packages/contracts/src/client-context.ts:25-30`) holds ids with no
-word on where they were read; the block the agent gets
-(`apps/finisherd/src/agent/client-context.ts`) cannot say the selection is older than the head.
-
-**Files.** `packages/contracts/src/client-context.ts`, `client-context.test.ts`;
-`apps/finisherd/src/agent/client-context.ts`, `apps/finisherd/test/agent-client-context.test.ts`.
-
-**Open design points.**
-1. *Shape.* **Decided (design review, 2026-11-23):** `branch?: ClientId` (a branch id) and
-   `rev?: number` (a non-negative integer), both optional, valid alone.
-2. *Meaning.* **Decided:** where the client read the ids. The rendered block states them, and
-   "the branch has moved since (head N)" when `rev` is below the head of that branch. They
-   never move the session's cursor (the agent has read nothing), and a `branch` outside the
-   session's reach is rendered as given, not resolved (ids in the block are unchecked already).
-
-**Steps.**
-- [ ] 9.1 Test first: contract accepts both, refuses a negative or fractional `rev` and an
-  over-long `branch`; the block names them and the moved head; the cursor table is untouched
-  after a prompt with a context. Run: fail.
-- [ ] 9.2 Implement; update the file's header comment.
-- [ ] 9.3 Spec: control-plane §9 (line 1445) "Design (2026-11-23, #319)".
-- [ ] 9.4 Verify: `pnpm --filter @finisher/contracts test client-context`,
-  `pnpm --filter finisherd test agent-client-context`, `pnpm --filter finisherd typecheck`,
-  `pnpm gates`.
-- [ ] 9.5 Commit `feat(contracts): ClientContext says where its ids were read (D50, #319)`.
+**Decided (coordinator, 2026-11-23):** `ClientContext` `branch?`/`rev?` (#319) is Task 2 of
+`2026-11-23-arch-client-additions.md`, which lands it after this plan's Tasks 4 and 7 and after
+the context's delivery to the provider. The shape agreed there is this plan's: `branch?` a branch
+id, `rev?` a non-negative integer, both optional; they state where the client read the ids and
+never move the session's read cursor.
 
 ## Task 10: specs and issues (#303, #350)
 
@@ -591,7 +567,7 @@ word on where they were read; the block the agent gets
 - [ ] 10.4 Close #303 and #350 citing the merge commits; file what Batch reviews left open.
 - [ ] 10.5 Verify: `pnpm gates`; commit `docs(specs): D41 as built (#303, #350)`.
 
-- [ ] **Batch 4 review:** Codex review of Task 9 and of the spec text against the code.
+- [ ] **Batch 4 review:** Codex review of the spec text against the code.
 
 ---
 
@@ -622,9 +598,9 @@ word on where they were read; the block the agent gets
   `command-rpc.ts`, `command-run.ts`) and for `arch-186-plugin-command-identity`'s follow-ups
   if any reopen `command-run.ts`.
 - **Tasks 7 and 8 wait for** 7G's open `fin` branches (`sp7g-b4-apply`) and for Task 4 (the
-  RPC). D54's output schemas (`2026-11-23-arch-errors-and-commands.md`) are not a prerequisite:
+  RPC). D54's output schemas (`2026-11-23-arch-errors.md` and `2026-11-23-arch-fin-commands.md`) are not a prerequisite:
   whichever lands second adds `since` and `rev` to the declared schemas.
-- **Task 9 can start now.**
+- Task 9 moved to the D50 plan (additions Task 2).
 - 6F/#148, U2 stages 2–3 and D42's #307 are not prerequisites. #307 (per-author rollback)
   reads `seenRev` nowhere.
 
@@ -653,18 +629,18 @@ word on where they were read; the block the agent gets
 - **Agent migration number**: 0014 is free today; D42's #307, AG1 or 7E-2 may take it first.
 - **Parallel plans** (named as their brief named them; some are on disk under other names at
   the time of writing, such as `2026-11-23-arch-errors.md` and `-arch-client-gates.md`: fix
-  the references when they settle). `-arch-errors-and-commands.md` (D51, D54): owns the catalogue and the
+  the references when they settle). `-arch-errors.md` and `-arch-fin-commands.md` (D51, D54): owns the catalogue and the
   command registry row; this plan supplies `CONFLICT`'s new reasons (`CHANGED_SINCE_SEEN`,
   `MOVED_SINCE_SEEN`, `SEEN_TOO_OLD`), `details.seen: SeenWindow`, `Conflict.details.since:
   Since`, and `BASE_REV_AHEAD {field: "seenRev"}`; both touch `crates/fin/src/output_codes.rs`
   and `registry.rs` (this plan reads them only). `-arch-registries.md` (XCUT-8): the RPC list,
   scope rows and handler table Task 4 adds one row to; if it lands first, `branch.seen` is
-  registered in its per-feature module. `-arch-client.md` (D49, D50): pending ops must define
+  registered in its per-feature module. `-arch-client-gates.md` and `-arch-client-additions.md` (D49, D50): pending ops must define
   what the WASM core sends as `seenRev` and how it rebases on this refusal; it sends the
   `ClientContext` fields of Task 9. `-arch-subject.md` (D53, D44): the cursor is keyed by the
   stamped author; if a `subject` changes what an author string is, the key follows
   `stampedAuthor`, and a person's undo of an agent's work is another author's record to that
-  agent (judged). `-arch-cell-seams.md`, `-arch-vocabularies.md`: no shared file.
+  agent (judged). `-arch-job-inputs.md` and `-arch-store-seam.md`, `-arch-vocabularies.md`: no shared file.
 - W1, M1, P3b: no shared file found (`git diff --name-only` against the integration branch).
 
 ## Spec corrections

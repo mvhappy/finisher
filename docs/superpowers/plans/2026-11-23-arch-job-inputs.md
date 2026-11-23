@@ -213,7 +213,7 @@ No task edits `crates/fin-jobs`, `crates/fin-jobhost`, `crates/fin-sandbox`, `cr
 | P3b (`p3-448-pcm-import`) | `fin-workers` `tests/media_pcm.rs` | either order, same lines as above |
 | MD1 media residuals (branch not visible) | likely `fin-workers` `media/*` and `apps/finisherd/src/media/*` | MD1 lands or pauses before batch B's stack is cut; batch B is merged in one sitting to keep the window short |
 | `2026-11-23-arch-registries.md` (XCUT-8: job kinds registered per feature) | `apps/finisherd/src/jobs/kinds.ts`, `jobs/kinds/media.*.ts` registration lines | registries first if it is ready, else Task 5 first and registries rebases; they touch different lines of each kind file (registration against `prepare`) |
-| `2026-11-23-arch-errors-and-commands.md` (D51 catalogue) | the new `JOB_FAILED {reason: unboundInput}` detail | add the reason to the catalogue in whichever lands second |
+| `2026-11-23-arch-errors.md` and `2026-11-23-arch-fin-commands.md` (D51 catalogue) | the new `JOB_FAILED {reason: unboundInput}` detail | add the reason to the catalogue in whichever lands second |
 | `2026-11-23-arch-store-seam.md` (D55) | none | independent |
 | 6F preview (#148) | `media.previewFrames.ts`, `media/preview-frames.ts` | 6F first if it is in flight when batch B is cut |
 

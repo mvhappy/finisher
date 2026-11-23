@@ -17,7 +17,7 @@
 | 9 | #230 | (XCUT-8) | `xcut-230-build-lists` | tooling: per-crate clippy allow lists; the lists that stay central, and why |
 | 10 | #230 | (XCUT-8) | `xcut-230-fin-node-barrel` | code: `fin-node` JS/d.ts barrel split |
 
-Not in this plan, and owned elsewhere (see "Registry ownership"): the error and exit code tables (D51, `2026-11-23-arch-errors-and-commands.md`), the `fin` command registry and `registry.json` (D54, same plan), `apps/finisherd/src/main.ts` composition (D38/D55, `2026-11-23-arch-cell-seams.md`). This plan defines the module shape and the generator those plans plug into; it does not rewrite their files.
+Not in this plan, and owned elsewhere (see "Registry ownership"): the error and exit code tables (D51, `2026-11-23-arch-errors.md` and `2026-11-23-arch-fin-commands.md`), the `fin` command registry and `registry.json` (D54, same plan), `apps/finisherd/src/main.ts` composition (D38/D55, `2026-11-23-arch-job-inputs.md` and `2026-11-23-arch-store-seam.md`). This plan defines the module shape and the generator those plans plug into; it does not rewrite their files.
 
 **Global constraints.** `AGENTS.md`. No new crate and no new npm package (codegen lives in `scripts/`, so the dep-age and licence rules are not in play). Runtime behaviour is identical after every task: the same RPC tags, rules, streams, kinds, versions and orders. Generated files are committed, carry a "do not edit" banner, live under a `generated/` directory or end in `_gen.rs`, and are checked by a gate in `pnpm gates`. No file names a host, a user or an absolute path. Source files stay ≤ 600 lines.
 
@@ -33,7 +33,7 @@ Method. Every merge commit reachable from `home/sp4c-edit-breadth` (983) was rep
 | 1 | `packages/core-types/src/generated/index.ts` | 27 | 68 | generated | 1 |
 | 1 | `packages/core-types/schema/fin-core.schema.json` | 18 | 68 | generated | 1 |
 | 2 | `apps/finisherd/src/handlers.ts` (596 lines) | 25 | 44 | handler table | 6 |
-| 3 | `apps/finisherd/src/main.ts` (600 lines) | 24 | 27 | composition root | cell-seams plan; 8 takes its kind list |
+| 3 | `apps/finisherd/src/main.ts` (600 lines) | 24 | 27 | composition root | composition root (no D-plan owns it); 8 takes its kind list |
 | 4 | `Cargo.lock` | 17 | 43 | generated | 1 |
 | 5 | `crates/fin-core/src/events/names_rpc.rs` | 15 | 18 | hand mirror of the RPC list | 2 |
 | 6 | `packages/fin-node/index.js` / `index.d.ts` | 13 / 9 | 39 / 36 | barrel | 10 |
@@ -90,7 +90,7 @@ Registry directory, module exports and generated outputs:
 | Contract RPCs (this plan) | `packages/contracts/src/rpc/<feature>.ts` | `RPCS` (a `const` tuple of `Rpc.make`), `RULES` (`RulesFor<typeof RPCS>`), `STREAMS` (tags of `RPCS`) | `packages/contracts/src/generated/rpc-index.ts`; `crates/fin-core/src/events/names_rpc_gen.rs` |
 | Handlers (this plan) | any file under `apps/finisherd/src` named `rpc.ts` or `*-rpc.ts` that exports it | `rpcHandlers(ctx: HandlerCtx)` | `apps/finisherd/src/generated/handlers-index.ts` |
 | Media job kinds (this plan) | `crates/fin-media/src/jobs/<kind>.rs` | `pub const KIND: KindParams` | `crates/fin-media/src/jobs/kinds_gen.rs`; `crates/fin-core/src/events/names_jobs_gen.rs` |
-| Error catalogue (D51) | `packages/contracts/src/errors/<feature>.ts` | `ERRORS` (code → `{ exit, details? }`) | `packages/contracts/src/generated/errors-index.ts`; `crates/fin/src/output_codes_gen.rs` |
+| Error catalogue (D51) | `crates/fin-errors/src/codes/<feature>.rs` | `CODES` (rows `{code, class, feature, details schema}`) | `crates/fin-errors/src/codes/index_gen.rs`; exported to `packages/contracts/errors.json` and `packages/contracts/src/generated/errors.ts` (the errors plan owns the emitter) |
 | `fin` commands (D54) | `crates/fin/src/registry/<group>.rs` | `ORDER`, `COMMANDS`, `ROWS` | `crates/fin/src/registry/index_gen.rs`; `packages/contracts/registry.json` (as today); `crates/fin-core/src/events/names_cli_gen.rs` |
 
 ### Options considered
@@ -233,7 +233,7 @@ The pin (`rpc-pin.test.ts`, `rpc-pin.json`, the throwaway script) stays until Ta
 | PR | Feature (tag prefix) | Wait for |
 |---|---|---|
 | 4a | `server`, `auth`, `console`, `diagnostics` | nothing (no running stream adds these) |
-| 4b | `project`, `snapshot`, `tx`, `ops`, `patches`, `asset`, `fonts` | A1 schema 9 (`arch-d40-schema9`) if it adds or changes an `asset.*` or `project.*` RPC; `2026-11-23-arch-client.md` (D50: `project.list`, patch stream, presence) |
+| 4b | `project`, `snapshot`, `tx`, `ops`, `patches`, `asset`, `fonts` | A1 schema 9 (`arch-d40-schema9`) if it adds or changes an `asset.*` or `project.*` RPC; `2026-11-23-arch-client-gates.md` and `2026-11-23-arch-client-additions.md` (D50: `project.list`, patch stream, presence) |
 | 4c | `history`, `branch` | `2026-11-23-arch-seen-rev.md` (D41) if it changes history payloads |
 | 4d | `jobs`, `library` | P3b (`p3-448-pcm-import`) merged |
 | 4e | `plugins`, `registry` | P4 (`plug-451-artifact-schema`, `arch-186-plugin-command-identity`, `arch-313-artifact-kinds`) merged |
@@ -332,7 +332,7 @@ Can run any time after Task 3; a feature whose contract module does not exist ye
 
 **Open design points.**
 - *Generated index?* Decided (design review, 2026-11-23): no. The order of registration is the order of today's function and several kinds share derived values (`report`, `onBranch`); `media.register.ts` is a short list of `x.register(registry, deps)` calls, one line per kind, in today's order. It stays hand-written and is not a union file (order matters).
-- *`media/wiring.ts`.* Decided (design review, 2026-11-23): out of scope; its imports are services, not a registry, and it belongs to the composition work of the cell-seams plan.
+- *`media/wiring.ts`.* Decided (design review, 2026-11-23): out of scope; its imports are services, not a registry, and it is composition, which no D-plan owns.
 
 **Steps.**
 - [ ] 1. Pin: `apps/finisherd/test/media-kinds-pin.test.ts`, `registered_media_kinds_pin`: with the dependency sets `{}`, `{proxy}`, `{proxy, svgChecks, templateChecks, shaderCache}` and the full set, the kinds registered into a recording `KindRegistry` (kind, version, in order) equal a literal copy of today's. Passes. Commit `test(finisherd): pin which media kinds register under which dependencies`.
@@ -429,10 +429,10 @@ Checked on 2026-11-23 with `git diff --name-only home/sp4c-edit-breadth...home/<
 | `audio-master`, `beautify-*` | `.github/workflows/ci.yml`, `Cargo.toml` | none (this plan edits neither) |
 | AG1, MD1, S1 (branches unknown) | likely `handlers.ts`, `agent/rpc.ts`, `rpc.ts`, `scopes*.ts` (AG1); `fin-media/src/jobs`, `fin-workers/src/media/mod.rs`, `output_codes_media.rs` (MD1); `fin-store`, `export_schema.rs`, `project*` RPCs (S1) | as L2 for AG1; Task 7 around MD1; 4b around S1 |
 | W1 `win-followups`, M1 `mac-hook-ready` | none | – |
-| `2026-11-23-arch-errors-and-commands.md` (D51, D54) | `scripts/gen-registries.mjs` (one emitter line each), `scripts/regen.mjs`, `.gitattributes`; `names.rs` and `registry.json` are theirs | Batch A lands first; they add emitters after it |
-| `2026-11-23-arch-client.md` (D49, D50) | `packages/contracts/src/rpc.ts`, `scopes.ts`, `project-rpcs.ts`, `diagnostics.ts` (new stream RPCs), `handlers.ts` | Task 3 first, so its new RPCs are written as a feature module (`rpc/client.ts` or `rpc/project.ts`); else 4b after it |
+| `2026-11-23-arch-errors.md` and `2026-11-23-arch-fin-commands.md` (D51, D54) | `scripts/gen-registries.mjs` (one emitter line each), `scripts/regen.mjs`, `.gitattributes`; `names.rs` and `registry.json` are theirs | Batch A lands first; they add emitters after it |
+| `2026-11-23-arch-client-gates.md` and `2026-11-23-arch-client-additions.md` (D49, D50) | `packages/contracts/src/rpc.ts`, `scopes.ts`, `project-rpcs.ts`, `diagnostics.ts` (new stream RPCs), `handlers.ts` | Task 3 first, so its new RPCs are written as a feature module (`rpc/client.ts` or `rpc/project.ts`); else 4b after it |
 | `2026-11-23-arch-seen-rev.md` (D41), `-arch-subject.md` (D53/D44) | payload fields of existing RPCs in `rpc.ts`; `handlers.ts` | 4c / 4f and the matching Task 6 move after them, or they rebase onto the moved lines |
-| `2026-11-23-arch-cell-seams.md` (D38, D55) | `apps/finisherd/src/main.ts`, `media/wiring.ts`, possibly `handlers.ts` service lookups | Task 6 Step 3 (`handler-ctx.ts`) and that plan must agree who moves the service lookups: whichever starts first owns `handler-ctx.ts`, the other consumes it |
+| `2026-11-23-arch-job-inputs.md` and `2026-11-23-arch-store-seam.md` (D38, D55) | `apps/finisherd/src/main.ts`, `media/wiring.ts`, possibly `handlers.ts` service lookups | Task 6 Step 3 (`handler-ctx.ts`) and that plan must agree who moves the service lookups: whichever starts first owns `handler-ctx.ts`, the other consumes it |
 | `2026-11-23-arch-vocabularies.md` (D47, D48) | `packages/core-types` generated files; `export_schema.rs` | none beyond Task 1 |
 | `2026-11-21-arch-test-infra.md` | `scripts/gates.mjs` | one line each; no ordering |
 
@@ -446,7 +446,7 @@ Checked on 2026-11-23 with `git diff --name-only home/sp4c-edit-breadth...home/<
 
 ## Spec corrections
 
-1. Arch §4 rule 4 says "model, op, diff and error types are owned by `fin-core`", while §19 (D51, 2026-11-19) moves the error catalogue into contracts. Proposed wording for rule 4: "…model, op and diff types are owned by `fin-core` and exported as JSON Schema; the error catalogue is owned by contracts (D51) and generated into `fin`."
+1. (Withdrawn, coordinator 2026-11-23.) The error catalogue's source stays in Rust (`2026-11-23-arch-errors.md` Task 1, decision 1: Rust rows, exported as JSON Schema into contracts), which is what arch §4 rule 4 already says; D51's "catalogue in contracts" is the generated output. No rule 4 change.
 2. Arch §23 lists the gates but not the command-registry drift gate that exists (`scripts/check-registry.mjs`, `scripts/gates.mjs:25`). Proposed addition to the gates bullet: "command-registry drift, registry-index drift".
 3. `apps/finisherd/src/console/exit-codes.ts:2` says the console test reads three Rust files; it reads four (`apps/finisherd/test/console.test.ts:159` includes `output_codes_analysis.rs`). A code comment, for D51 to fix when it replaces the file.
 4. Issue #230 says "`.gitattributes` has no `merge=` rules. Fix: … `merge=union` for append-only lists." No hand-written list in the tree is safe for union (see "Design"); the fix as built applies union to generated mirrors only. Proposed: a comment on the issue with that finding when Task 2 lands.

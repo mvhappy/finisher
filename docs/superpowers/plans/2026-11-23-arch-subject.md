@@ -25,7 +25,7 @@ own stacks; a person undoes an agent's work through rollback, recorded as the pe
 (plugins plan Task 1 decision 6).
 
 **Out of scope.** The identity seam's interface (who mints non-owner subjects; D38, #327, plan
-`2026-11-23-arch-cell-seams.md`). Roles, membership, per-subject project lists. Splitting the
+`2026-11-23-arch-job-inputs.md` and `2026-11-23-arch-store-seam.md`). Roles, membership, per-subject project lists. Splitting the
 plugin person process class by subject. A `subject` column on devices or credentials (every
 paired device is the owner, control-plane §1.2).
 
@@ -471,7 +471,7 @@ request passes through); `apps/finisherd/src/chain/chain.ts` (`stampAuthor` gain
 3. **Errors.** `NOTHING_TO_UNDO` / `NOTHING_TO_REDO` details gain `stack` beside `author`.
 4. **`fin` text.** The fix and the summary say "your edits on this branch (every device)";
    the `FIN_AUTHOR` hint goes. An output-contract change of `fin` (D54): list it in the
-   errors-and-commands plan's ledger when that exists.
+   errors plan's ledger when that exists.
 
 **Steps.**
 - [ ] 7.1 Failing tests. `crates/fin-store/tests/undo.rs`: "a second device undoes the first
@@ -580,16 +580,16 @@ No two tasks of one batch edit the same file except where the table says "after"
     per-feature modules; collides on `packages/contracts/src/scopes-agent.ts`, `scopes.ts`,
     `scope-checks.ts`, `scripts/gates.mjs`. Task 1 lands first (it renames one rule member in
     18 rows); if registries lands first, Task 1 applies the rename in the new modules.
-  - `2026-11-23-arch-cell-seams.md` (D38 #327): its identity seam returns a subject and
+  - `2026-11-23-arch-job-inputs.md` and `2026-11-23-arch-store-seam.md` (D38 #327): its identity seam returns a subject and
     scopes. It must use `SubjectIdSchema`, `OWNER_SUBJECT` and "the server's owner is
     `owner`" from Task 1, and owns everything this plan lists as out of scope.
   - `2026-11-23-arch-seen-rev.md` (D41): `chain/chain.ts`, `crates/fin-store/src/commit.rs`
     and `packages/contracts/src/history.ts` are likely shared with Task 7; D41 first, since it
     changes payloads and this does not.
-  - `2026-11-23-arch-errors-and-commands.md` (D51, D54): `crates/fin/src/commands/history.rs`,
+  - `2026-11-23-arch-errors.md` and `2026-11-23-arch-fin-commands.md` (D51, D54): `crates/fin/src/commands/history.rs`,
     `registry.rs` and error details (`NOTHING_TO_UNDO`); Task 7 point 4 reports its changes
     there.
-  - `2026-11-23-arch-client.md` (D49, D50): a client gate should call `mayCall` (Task 1).
+  - `2026-11-23-arch-client-gates.md` and `2026-11-23-arch-client-additions.md` (D49, D50): a client gate should call `mayCall` (Task 1).
   - `2026-11-23-arch-vocabularies.md` (D47/D48): if it takes a persisted step, it and Task 6
     must agree who is 10 and who is 11; both are additive, the order does not matter.
 
