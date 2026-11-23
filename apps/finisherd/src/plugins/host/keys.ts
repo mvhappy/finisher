@@ -92,17 +92,35 @@ export function sweepPluginTmp(serverData: string): void {
   ensurePrivateDir(root);
 }
 
+/** Retired keys' temp directories that could not be removed yet (#497). */
+const leftovers = new Set<string>();
+
 /**
- * Removes a retired key's temp directory, retrying as {@link sweepPluginTmp} does; `false` when
- * it stays (a process of the key still holds it): the next start's sweep removes it (#497).
+ * Removes a retired key's temp directory in one attempt (never blocking on retries); `false`
+ * when it stays (Windows: a process or a closing handle still holds it), and then it is a
+ * leftover until a later attempt removes it: {@link keyTmpReady} never hands it out (#497).
  */
 export function removeKeyTmp(dir: string): boolean {
   try {
-    rmSync(dir, { recursive: true, force: true, ...RM_RETRIES });
+    rmSync(dir, { recursive: true, force: true });
+    leftovers.delete(dir);
     return true;
   } catch {
+    leftovers.add(dir);
     return false;
   }
+}
+
+/**
+ * Before a key's temp directory is handed to a process: a leftover of a retired process is
+ * removed first, and one that still cannot be removed refuses the start (retryable), so no
+ * process inherits what a retired one left (spec 8 §3.3, #497).
+ */
+export function keyTmpReady(dir: string): void {
+  if (leftovers.has(dir) && !removeKeyTmp(dir)) {
+    throw finError("PLUGIN_RUNTIME_UNAVAILABLE", "a retired process of this plugin still holds its temporary directory; try again shortly", { reason: "tmpInUse" });
+  }
+  ensurePrivateDir(dir);
 }
 
 /**
