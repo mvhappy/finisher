@@ -476,8 +476,13 @@ describe.skipIf(testHooks === undefined)("faced checks in a worker", () => {
     const cache = join(serverData, "fonts");
     mkdirSync(cache, { recursive: true });
     writeFileSync(join(cache, sha256), font);
-    const path = write(svg('<text x="4" y="24" font-size="20" font-family="TestSans">abc</text>'));
+    const text = svg('<text x="4" y="24" font-size="20" font-family="TestSans">abc</text>');
+    // Two files of one fingerprint (fp1 names the size and mtime too): the same bytes and mtime.
+    const [path, twin] = [write(text), write(text)];
+    const at = new Date(1_700_000_000_000);
+    for (const p of [path, twin]) utimesSync(p, at, at);
     const fp = await fingerprintOf(path);
+    expect(await fingerprintOf(twin)).toBe(fp);
     await checks.ensure(fp, path);
     const projectPins = { "TestSans|400|normal": pin("TestSans", sha256) };
     const resolve = (families: ReadonlyArray<string>) => faceSources(facesFor(families, projectPins), { fonts: { cache, files: [] } });
@@ -490,7 +495,6 @@ describe.skipIf(testHooks === undefined)("faced checks in a worker", () => {
     expect(await checks.ensure(fp, path, undefined, [{ sha256, face: 0, path: other }])).toEqual({ kind: "changed" });
     expect((await checks.lookPass(fp, resolve))?.wants).toBeDefined();
     expect(await checks.ensure(fp, path, undefined, before!.wants)).toEqual({ kind: "backedOff" });
-    const twin = write(readFileSync(path, "utf8"));
     const done = await checks.ensure(fp, twin, undefined, before!.wants);
     expect(done).toMatchObject({ kind: "verdict", verdict: { ok: true, result: { faces: [{ sha256, face: 0 }], fonts: ["TestSans"] } } });
     expect(await checks.lookPass(fp, resolve)).toEqual({ checked: { fingerprint: fp, blake3: await stagedBlake3(path), raster: { width: 4096, height: 2048 }, faces: [{ sha256, face: 0 }] } });
