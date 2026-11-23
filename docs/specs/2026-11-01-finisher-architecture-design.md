@@ -929,6 +929,7 @@ Also reserved: `ui.action` (9) and `review.verdict` (10).
 - Actions pinned to commit SHAs.
 - Matrix: macOS arm64 (no Intel Macs), Windows x64, Linux x64 (arm64 where available).
 - **Gates:** build, tests, licence gate, cloud import-graph guard, file-size lint, generated-types drift, event-loop lint, performance and A/V budgets, sandbox escape tests.
+  - Design (2026-11-23, #230): generated files are regenerated, never merged by hand; `pnpm regen` runs every generator in order (source indexes, exporters, mirrors, then a fixpoint check), and `pnpm regen --merge` does so inside a conflicted merge and stages the generated set.
 - **Artifacts:** napi prebuilds (or the sidecar fallback), WASM build, signed and notarised release artifacts.
 
 ---
