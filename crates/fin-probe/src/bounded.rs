@@ -30,6 +30,10 @@ impl<R: Read> Read for Bounded<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let left = usize::try_from(self.len.saturating_sub(self.pos)).unwrap_or(usize::MAX);
         let want = buf.len().min(left);
+        // Nothing to read: the handle is not asked (some refuse an empty read).
+        if want == 0 {
+            return Ok(0);
+        }
         let n = self.r.read(&mut buf[..want])?;
         self.pos += n as u64;
         Ok(n)
