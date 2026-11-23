@@ -129,6 +129,8 @@ export interface Subject {
   readonly escalation?: Escalation;
   /** `false`: no rule could lift this card, so no "remember" is offered and an answer with one is refused (module docs). */
   readonly remember?: false;
+  /** A built-in workspace card's `command` is relative to this root of the session's workspace (`builtin/workspace-names.ts`). */
+  readonly workspace?: "real" | "given";
 }
 
 export interface Asked {
