@@ -131,7 +131,7 @@ pub(super) fn file_present(path: &Path) -> std::io::Result<bool> {
     }
 }
 
-fn gone(e: &std::io::Error) -> bool {
+pub(super) fn gone(e: &std::io::Error) -> bool {
     use std::io::ErrorKind;
     #[cfg(unix)]
     let looped = e.raw_os_error() == Some(libc::ELOOP);
@@ -234,7 +234,7 @@ impl Cache {
         kind_dir(&self.root, &artifact.kind).join(format!("{}.meta.json", artifact.hex16))
     }
 
-    /// Whether both files of `artifact` are there; an error that is not `NotFound` is
+    /// Whether both files of `artifact` are there; an error that is not gone (`file_present`) is
     /// `CACHE_IO`, and the caller changes nothing (#510: a row is deleted only for files gone).
     pub(super) fn present(&self, artifact: &ArtifactRef) -> Result<bool, CoreError> {
         let check = |p: PathBuf| {

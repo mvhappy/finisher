@@ -7,8 +7,8 @@
 //! `decode_pack_kind_dir` (#460: `f_aces/` is `fAces`); a name at the root or at the `@` levels
 //! that is not a kind's (or its plugin id's) is left alone, a `<kind>` name that does not
 //! decode too (an interim build's un-encoded `fAces/` among them). Never fails the open over a
-//! leftover; a path it cannot read (not `NotFound`) fails it as `CACHE_IO` with nothing changed
-//! (#510). An adopted artifact's content is not validated: neither a built-in's fin-core type
+//! leftover; a path it cannot read (not gone: `NotFound`, `ENOTDIR`, `ELOOP`) fails it as
+//! `CACHE_IO`, its rows and files kept (#510). An adopted artifact's content is not validated: neither a built-in's fin-core type
 //! nor a pack kind's `artifactSchema` (#451; fin-node reads no manifest, and the artifact passed
 //! both at its commit), only its size, BLAKE3 and recipe.
 
@@ -211,11 +211,18 @@ fn list(dir: &Path) -> Result<Vec<(String, bool)>, CoreError> {
     for e in read {
         let e =
             e.map_err(|e| cache_io("io", format!("the analysis cache could not be listed: {e}")))?;
-        // An unknown type is an error, never "not a folder" (that name would be removed).
-        let is_dir = e
-            .file_type()
-            .map_err(|e| cache_io("io", format!("the analysis cache could not be listed: {e}")))?
-            .is_dir();
+        // An unknown type is an error, never "not a folder" (that name would be removed); a
+        // name gone since the listing is skipped.
+        let is_dir = match e.file_type() {
+            Ok(t) => t.is_dir(),
+            Err(e) if super::store::gone(&e) => continue,
+            Err(e) => {
+                return Err(cache_io(
+                    "io",
+                    format!("the analysis cache could not be listed: {e}"),
+                ));
+            }
+        };
         out.push((e.file_name().to_string_lossy().into_owned(), is_dir));
     }
     out.sort();

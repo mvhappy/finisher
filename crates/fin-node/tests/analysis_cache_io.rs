@@ -99,3 +99,21 @@ fn a_kind_folder_that_is_a_file_is_gone_and_the_open_repairs_it() {
     let id = r.artifact_ref(BuiltinArtifactKind::Transcript).to_string();
     assert!(cache.get(&id, None).unwrap().is_none());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_kind_folder_that_is_a_link_loop_is_gone() {
+    // `ELOOP` is gone too: the open drops the row and removes the link.
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    cache
+        .commit(&fx.job("j1", &recipe("fp:1", 1), &transcript_bytes(3)))
+        .unwrap();
+    drop(cache);
+    let dir = fx.root().join("transcript");
+    fs::remove_dir_all(&dir).unwrap();
+    std::os::unix::fs::symlink(&dir, &dir).unwrap();
+    let (_cache, adopted) = fx.open(None);
+    assert_eq!((adopted.dropped, adopted.deleted), (1, 1));
+    assert!(fs::symlink_metadata(&dir).is_err());
+}
