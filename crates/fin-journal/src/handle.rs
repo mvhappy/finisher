@@ -211,8 +211,17 @@ impl Handle {
     /// `try_send`, counting what is queued so a control message knows what came before it:
     /// the enqueue and the count are one step for [`Handle::seen`] (#455).
     pub(crate) fn send_raw(&self, d: Data) -> bool {
-        let sending = &self.sh.sending[self.sh.epoch.load(SeqCst) & 1];
-        sending.fetch_add(1, SeqCst);
+        // Registered in the epoch still current after the count: a control message that
+        // flipped meanwhile may have drained this bucket already, so count in the new one.
+        let sending = loop {
+            let e = self.sh.epoch.load(SeqCst);
+            let b = &self.sh.sending[e & 1];
+            b.fetch_add(1, SeqCst);
+            if self.sh.epoch.load(SeqCst) == e {
+                break b;
+            }
+            b.fetch_sub(1, SeqCst);
+        };
         let ok = self.data.try_send(d).is_ok();
         if ok {
             self.sh.faults.mid_send();
