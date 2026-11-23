@@ -2,30 +2,35 @@
 // the plan/Q3a write check (`path-job.ts`) run in one long-lived worker thread per finisherd, never
 // on the event loop, so a request path on a dead mount (an NFS server gone) cannot block finisherd.
 //
-// - **One job at a time**, in order; its deadline (`GUARD_DEADLINE_MS`) runs from when it is
-//   posted to a loaded worker (a worker's start, its module loading, is not counted). `sandbox.ts`
-//   prewarms it when a session with a CLI home opens, and a replacement loads at once.
+// - **One job at a time**, in order. Each job's deadline (`GUARD_DEADLINE_MS`) runs from when it is
+//   asked (`run`): its wait in the queue, a worker's load and its run all count, on a monotonic
+//   clock. A reply that arrives past it is refused (denied), whatever the timer has done.
+//   `sandbox.ts` prewarms the worker when a session with a CLI home opens (`prewarm`).
 // - **Fail closed at the deadline**: the job is answered `DENIED` (the guard's `unresolvable`, the
-//   write outside), the worker is told to `terminate()` (not awaited: a thread in a syscall that
-//   never returns cannot stop) and counted stuck, and the next job gets a fresh worker. A slow but
-//   alive home is denied rather than allowed slowly. A worker that fails or exits denies its job.
+//   write outside). One that was running marks its worker stuck: it is told to `terminate()` (not
+//   awaited: a thread in a syscall that never returns cannot stop) and a fresh one loads at once.
+//   A slow but alive home is denied rather than allowed slowly. A worker that fails or exits
+//   denies its job; one that has not loaded within the deadline counts as stuck too, denies what
+//   waits for it, and is terminated (the next job starts another, bounded the same way).
 // - **The stuck cap**: while `STUCK_MAX` stuck workers have not exited, no worker is started and
 //   every job is denied at once; once one exits, jobs are run again.
-// - **Shutdown**: a worker is `unref()`ed once loaded (only a job waiting for it to load holds the
-//   loop, as a running job's deadline timer does), so an idle or stuck one never keeps finisherd's
-//   loop alive. That is not enough for a stuck one, which Node's exit would wait for forever: it is
-//   counted by the exit guard (`exit-guard.ts`), which ends the process by `SIGKILL` instead.
+// - **Shutdown**: a worker never holds the loop (`unref()`); a job does, by its deadline's timer.
+//   Node's exit waits for every thread, so an in-flight job (it may be blocked in a syscall) and
+//   every stuck worker are reported to the exit guard (`exit-guard.ts`), which then ends the
+//   process by `SIGKILL` instead of hanging.
+// - **What crosses** (`path-job.ts`): the request's paths only, never its content; each thread gets
+//   an empty environment (`env: {}`): the job reads none.
 // - **In-process**: a job on a test's virtual file system (a `PathEnv` object, which cannot be
 //   cloned to a thread) runs synchronously on the caller's thread, exactly as before.
 import { Worker } from "node:worker_threads";
 import type { PathEnv } from "./cli-kernel.ts";
-import { stuckBegan, stuckEnded } from "./exit-guard.ts";
+import { stuckSource } from "./exit-guard.ts";
 import { DENIED, type PathAnswer, type PathJob, runPathJob } from "./path-job.ts";
 
 /**
- * How long a path job may run (ms). A healthy guard over a full inventory (`SCAN_BUDGET`, 50,000
- * entries) and a search scan takes far longer than a single probe's 100 ms (`path-probe.ts`), so
- * the bound is wide; past it the home is treated as dead (module docs).
+ * How long a path job may take (ms), queue and load included. A healthy guard over a full
+ * inventory (`SCAN_BUDGET`, 50,000 entries) and a search scan takes far longer than a single
+ * probe's 100 ms (`path-probe.ts`), so the bound is wide; past it the home is treated as dead.
  */
 export const GUARD_DEADLINE_MS = 1000;
 /** The stuck workers (past their deadline, not yet exited) at which every job is denied at once. */
@@ -39,12 +44,29 @@ export interface PathWorkerOptions {
   /** Passed to each thread (tests). */
   readonly workerData?: unknown;
   readonly deadlineMs?: number;
+  /** How long a worker may take to load before it counts as stuck; default the deadline (tests on a loaded host lengthen it). */
+  readonly startMs?: number;
   readonly stuckMax?: number;
+  /** The monotonic clock deadlines are read on (ms; tests); default `performance.now`. */
+  readonly now?: () => number;
 }
 
-interface Queued {
+interface Asked {
   readonly job: PathJob;
   readonly resolve: (a: PathAnswer) => void;
+  /** On `now`: past it the job is denied. */
+  readonly deadline: number;
+  timer?: ReturnType<typeof setTimeout>;
+  id?: number;
+  done: boolean;
+}
+
+interface Thread {
+  readonly w: Worker;
+  ready: boolean;
+  readonly loaded: Promise<boolean>;
+  readonly settle: (ok: boolean) => void;
+  readonly startTimer: ReturnType<typeof setTimeout>;
 }
 
 /** The client of the path worker (module docs). */
@@ -52,19 +74,23 @@ export class PathWorker {
   readonly #entry: URL;
   readonly #workerData: unknown;
   readonly #deadlineMs: number;
+  readonly #startMs: number;
   readonly #stuckMax: number;
-  #worker: Worker | undefined;
-  #ready = false;
-  readonly #queue: Queued[] = [];
-  #current: { readonly q: Queued; readonly id: number; readonly timer: ReturnType<typeof setTimeout> } | undefined;
+  readonly #now: () => number;
+  #thread: Thread | undefined;
+  readonly #queue: Asked[] = [];
+  #current: Asked | undefined;
   readonly #stuck = new Set<Worker>();
   #next = 1;
+  #reported = false;
 
   constructor(o: PathWorkerOptions = {}) {
     this.#entry = o.entry ?? ENTRY;
     this.#workerData = o.workerData;
     this.#deadlineMs = o.deadlineMs ?? GUARD_DEADLINE_MS;
+    this.#startMs = o.startMs ?? this.#deadlineMs;
     this.#stuckMax = o.stuckMax ?? STUCK_MAX;
+    this.#now = o.now ?? (() => performance.now());
   }
 
   /** The workers past their deadline that have not exited yet. */
@@ -72,112 +98,147 @@ export class PathWorker {
     return this.#stuck.size;
   }
 
-  /** Starts the worker now, so the first job does not wait for it to load. */
-  prewarm(): void {
-    if (this.#stuck.size < this.#stuckMax) this.#spawn();
+  /** Starts the worker now, so a job does not wait for it to load; true once it has loaded. */
+  prewarm(): Promise<boolean> {
+    if (this.#stuck.size >= this.#stuckMax) return Promise.resolve(false);
+    try {
+      return this.#spawn().loaded;
+    } catch {
+      return Promise.resolve(false);
+    }
   }
 
   /** Answers `job`: in the worker, or in-process on a test's `PathEnv` (module docs). Never rejects. */
   run(job: PathJob, platform?: NodeJS.Platform | PathEnv): Promise<PathAnswer> {
     if (typeof platform === "object") return Promise.resolve(runPathJob(job, platform));
     return new Promise((resolve) => {
-      this.#queue.push({ job, resolve });
+      const a: Asked = { job, resolve, deadline: this.#now() + this.#deadlineMs, done: false };
+      a.timer = setTimeout(() => this.#late(a), this.#deadlineMs);
+      this.#queue.push(a);
       this.#pump();
     });
   }
 
-  #spawn(): Worker {
-    if (this.#worker !== undefined) return this.#worker;
-    const w = new Worker(this.#entry, { name: "path-worker", workerData: this.#workerData });
-    this.#worker = w;
-    this.#ready = false;
+  #answer(a: Asked, answer: PathAnswer): void {
+    if (a.done) return;
+    a.done = true;
+    clearTimeout(a.timer);
+    a.resolve(answer);
+  }
+
+  #denyQueue(): void {
+    for (const a of this.#queue.splice(0)) this.#answer(a, DENIED);
+  }
+
+  /** `a`'s deadline timer: running, its worker is stuck; still waiting, it is denied. */
+  #late(a: Asked): void {
+    if (a.done) return;
+    if (a === this.#current) return this.#abandon(this.#thread!, true);
+    const i = this.#queue.indexOf(a);
+    if (i >= 0) this.#queue.splice(i, 1);
+    this.#answer(a, DENIED);
+  }
+
+  #spawn(): Thread {
+    if (this.#thread !== undefined) return this.#thread;
+    if (!this.#reported) {
+      this.#reported = true;
+      stuckSource(() => this.#stuck.size + (this.#current === undefined ? 0 : 1));
+    }
+    const w = new Worker(this.#entry, { name: "path-worker", workerData: this.#workerData, env: {} });
+    let settle!: (ok: boolean) => void;
+    const loaded = new Promise<boolean>((r) => (settle = r));
+    const startTimer = setTimeout(() => {
+      if (this.#thread === t && !t.ready) this.#abandon(t, false);
+    }, this.#startMs);
+    startTimer.unref();
+    const t: Thread = { w, ready: false, loaded, settle, startTimer };
+    this.#thread = t;
     w.on("message", (m: { readonly ready?: true; readonly id?: number; readonly answer?: PathAnswer }) => {
-      if (w !== this.#worker) return;
+      if (this.#thread !== t) return;
       if (m.ready === true) {
-        this.#ready = true;
-        w.unref();
+        t.ready = true;
+        clearTimeout(startTimer);
+        settle(true);
         return this.#pump();
       }
       const c = this.#current;
       if (c === undefined || m.id !== c.id) return;
-      clearTimeout(c.timer);
       this.#current = undefined;
-      c.q.resolve(m.answer ?? DENIED);
+      // Past its deadline the answer is refused, whether or not the timer has run yet.
+      this.#answer(c, this.#now() > c.deadline ? DENIED : (m.answer ?? DENIED));
       this.#pump();
     });
     w.on("error", (e) => {
-      if (w === this.#worker) process.stderr.write(`finisherd: warning: the path worker failed: ${String(e)}\n`);
-      this.#gone(w);
+      if (this.#thread === t) process.stderr.write(`finisherd: warning: the path worker failed: ${String(e)}\n`);
+      this.#gone(t);
     });
-    w.once("exit", () => this.#gone(w));
-    // After the listeners: a `message` listener refs the worker again.
+    w.once("exit", () => this.#gone(t));
+    // After the listeners (a `message` listener refs the worker again): a job's timer holds the loop, never the worker.
     w.unref();
-    return w;
+    return t;
   }
 
-  /** `w` failed or exited: a stuck one frees its slot; the live one denies its job and is replaced on the next. */
-  #gone(w: Worker): void {
-    if (this.#stuck.delete(w)) stuckEnded();
-    if (w === this.#worker) {
-      const loaded = this.#ready;
-      this.#worker = undefined;
-      this.#ready = false;
+  /** `t` failed or exited: a stuck one frees its slot; the live one denies its job (and, unloaded, what waits). */
+  #gone(t: Thread): void {
+    this.#stuck.delete(t.w);
+    clearTimeout(t.startTimer);
+    t.settle(false);
+    if (t === this.#thread) {
+      this.#thread = undefined;
       const c = this.#current;
       this.#current = undefined;
-      if (c !== undefined) {
-        clearTimeout(c.timer);
-        c.q.resolve(DENIED);
-      }
+      if (c !== undefined) this.#answer(c, DENIED);
       // One that never loaded denies what waits for it (no restart loop); the next job tries again.
-      if (!loaded) for (const q of this.#queue.splice(0)) q.resolve(DENIED);
+      if (!t.ready) this.#denyQueue();
     }
     this.#pump();
   }
 
-  #expire(id: number): void {
+  /** `t` is stuck (a job past its deadline, or a load that did not finish in time): denied, terminated, replaced (module docs). */
+  #abandon(t: Thread, running: boolean): void {
+    if (t !== this.#thread) return;
+    this.#thread = undefined;
+    this.#stuck.add(t.w);
+    clearTimeout(t.startTimer);
+    t.settle(false);
     const c = this.#current;
-    const w = this.#worker;
-    if (c === undefined || c.id !== id || w === undefined) return;
     this.#current = undefined;
-    this.#worker = undefined;
-    this.#ready = false;
-    this.#stuck.add(w);
-    stuckBegan();
-    c.q.resolve(DENIED);
-    void w.terminate().catch(() => undefined);
+    if (c !== undefined) this.#answer(c, DENIED);
+    if (!running) this.#denyQueue();
+    void t.w.terminate().catch(() => undefined);
     // `terminate()` holds the loop while the thread has not stopped: let go of it again.
-    w.unref();
-    // The replacement loads now, so the next job does not wait for it.
-    if (this.#stuck.size < this.#stuckMax) this.#spawn();
+    t.w.unref();
+    // After a stuck job the replacement loads now; after a stuck load, only when a job asks.
+    if (running && this.#stuck.size < this.#stuckMax) void this.prewarm();
     this.#pump();
   }
 
   #pump(): void {
     if (this.#current !== undefined) return;
-    if (this.#stuck.size >= this.#stuckMax) {
-      for (const q of this.#queue.splice(0)) q.resolve(DENIED);
-      return;
-    }
+    if (this.#stuck.size >= this.#stuckMax) return this.#denyQueue();
     if (this.#queue.length === 0) return;
-    let w: Worker;
+    let t: Thread;
     try {
-      w = this.#spawn();
+      t = this.#spawn();
     } catch {
-      for (const q of this.#queue.splice(0)) q.resolve(DENIED);
-      return;
+      return this.#denyQueue();
     }
-    // A job waiting for the worker to load holds the loop, as its deadline's timer does after.
-    if (!this.#ready) return void w.ref();
-    const q = this.#queue.shift()!;
-    const id = this.#next++;
-    try {
-      w.postMessage({ id, job: q.job });
-    } catch {
-      // Not plain data (a function in an input): never judged, denied.
-      q.resolve(DENIED);
+    if (!t.ready) return;
+    const a = this.#queue.shift()!;
+    if (this.#now() >= a.deadline) {
+      this.#answer(a, DENIED);
       return this.#pump();
     }
-    this.#current = { q, id, timer: setTimeout(() => this.#expire(id), this.#deadlineMs) };
+    a.id = this.#next++;
+    try {
+      t.w.postMessage({ id: a.id, job: a.job });
+    } catch {
+      // Not plain data (a function in an input): never judged, denied.
+      this.#answer(a, DENIED);
+      return this.#pump();
+    }
+    this.#current = a;
   }
 }
 

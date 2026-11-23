@@ -108,7 +108,7 @@ import { type CliHomeRule, ruleFor } from "./cli-home-rule.ts";
 import type { PathEnv } from "./cli-kernel.ts";
 import { patchPaths } from "./cli-paths.ts";
 import { globMatch } from "./glob.ts";
-import { guardJob, type PathAnswer, type PathJob } from "./path-job.ts";
+import { guardJob, type PathAnswer, type PathJob, writeJob } from "./path-job.ts";
 import { pathRuleHit, RequestPaths } from "./path-rules.ts";
 import { pathWorker, type PathWorker } from "./path-worker.ts";
 import { exactlyRememberable } from "./remember.ts";
@@ -318,7 +318,7 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
           workspace: judged,
           platform: typeof d.platform === "string" ? d.platform : process.platform,
           ...(guarded ? { guard: guardJob(ruleFor(req.cliHome!, unconfined), req.tool, req.input) } : {}),
-          ...(named ? { write: { written: written!, ...(req.cliHome?.home === undefined ? {} : { home: req.cliHome.home }), resolved: unconfined } } : {}),
+          ...(named ? { write: writeJob(written!, req.cliHome?.home, unconfined) } : {}),
         };
         answer = yield* Effect.promise(() => (d.paths ?? pathWorker()).run(job, d.platform));
       }

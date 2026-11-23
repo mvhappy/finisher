@@ -277,6 +277,9 @@ const asCodexWrites = (v: unknown): boolean => typeof v === "string" && v !== ""
 /** The tools whose search root defaults to the cwd (Glob's and Grep's `getPath`). */
 const SEARCHES_CWD = new Set(["Glob", "Grep"]);
 
+/** The input fields the guard reads of `tool` (its table's; Glob's `pattern` and the patch's `changes` aside). */
+export const guardFields = (tool: string): readonly string[] => Object.keys(FIELDS[tool] ?? {});
+
 /** Whether `tool`'s fields are in this module's table. */
 export const guarded = (tool: string): boolean => Object.hasOwn(FIELDS, tool) || tool === PATCH_TOOL;
 

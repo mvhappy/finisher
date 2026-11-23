@@ -5,10 +5,10 @@
 path worker thread per finisherd with a 1 s deadline, failing closed, never on the event loop.
 
 ## Status
-- Implemented test-first: `path-worker.ts` (client), `path-worker-thread.ts` (entry), `path-job.ts`
-  (the job, shared with the in-process `PathEnv` path); `permissions.ts` awaits it.
-- `sandbox.ts` `writableNow` returns the roots as given; the worker spells them (`bothSpellings`).
-- `check-agent-spawn.mjs` exempts the two path-worker files (a thread, not a process).
+- Path worker, job, thread and exit guard implemented; `permissions.ts` awaits one job per decision.
+- Codex review round: per-job monotonic deadline from `run` (queue, load, run), late replies
+  refused, unloaded workers stuck at `startMs`, in-flight jobs and running probes reported at exit,
+  the job carries paths only (`guardInput`), threads get `env: {}`, writable roots spelled lazily.
 
 ## Next step
 - Coordinator: run the agent suite (guard, permissions, path-rules, sandbox and workspace suites
@@ -17,10 +17,11 @@ path worker thread per finisherd with a 1 s deadline, failing closed, never on t
 
 ## Blockers/questions
 - Owner to approve: the 137 exit status and the `THREADS_ONLY` lint exemption (merge held).
-- Exit: a stuck worker is counted by `exit-guard.ts`, a probe past its wait is asked at exit
-  (`stuckSource`); the `exit` event runs later listeners, then SIGKILL (137). For #289 F2: a stuck probe's pending pool
-  request keeps the loop alive, so an exit-0 drain (`runMain` without a signal) still hangs;
-  only `process.exit` reaches the guard. Moving the probes into the worker fixes it.
+- Exit: every in-flight worker job, stuck worker and running probe is reported to `exit-guard.ts`;
+  at exit it runs later listeners, then SIGKILL. For #289 F2: a stuck probe's pending pool request
+  keeps the loop alive, so an exit-0 drain (`runMain` without a signal) still hangs.
+- A cold worker's load counts against the 1 s deadline: without the sandbox's prewarm, the first
+  decisions of a busy host may deny. Synchronous work left around the worker: #530.
 - `agent-path-rules-cap` line 63 (seen once at c77efd16d): its whole-JSON card is the probes'
   100 ms wait missed (`path-rules.ts` `spelled === null`), reproduced by a 200 ms clock jump;
   permissions.ts does not touch that path. Timing, pre-existing; the F2 move removes the wait.
@@ -30,6 +31,6 @@ path worker thread per finisherd with a 1 s deadline, failing closed, never on t
   (not the server's case: wiring passes them).
 
 ## Last verification
-- Merged home/sp4c-edit-breadth (63394490a). tsc, check-file-size, check-agent-spawn (+ node test),
-  check-strip-types, check-module-escapes pass. vitest (globalSetup cli-homes only): path-worker,
-  workspace-capture, path-probe, cli-home 52/52; sandbox-seams, path-rules-cap pass.
+- tsc (src+test), check-file-size, check-agent-spawn (+ node test 16/16), check-strip-types,
+  check-module-escapes, check-worker-spawn pass. vitest (globalSetup cli-homes only):
+  agent-path-worker 12/12; workspace-capture, path-probe, cli-home(-patch), sandbox-seams 65/65.

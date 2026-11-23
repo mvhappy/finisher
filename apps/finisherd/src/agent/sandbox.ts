@@ -371,7 +371,7 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       if (built !== undefined && !b.host) refuseWritableInventory(built, writableNow(), b.harness, guardFs(platform));
       const rule = built === undefined || b.host ? built : { ...built, writableNow };
       // The guard's path worker loads now, before the session's first file tool (#288).
-      if (rule !== undefined) pathWorker().prewarm();
+      if (rule !== undefined) void pathWorker().prewarm();
       return {
         env,
         status: status.agent,

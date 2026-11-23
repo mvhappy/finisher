@@ -6,15 +6,20 @@
 //
 // - **Plain data only.** The rule crosses without `writableNow` (a function): the main thread
 //   reads it into `writable` first (`guardJob`), the list as given. Its spellings (the resolved
-//   place of each root, `bothSpellings`) are taken here, in the worker, so the main thread never
-//   resolves a path for the guard. `null`: the list could not be enumerated in full (the rule's
-//   own `workspaceUnlisted`), which fails closed exactly as before (`incomplete`, no folder named).
+//   place of each root, `bothSpellings`) are taken here, in the worker, and only when the guard
+//   reaches its overlap check (a URL or a path refused earlier resolves none). `null`: the list
+//   could not be enumerated in full (the rule's own `workspaceUnlisted`), which fails closed
+//   exactly as before (`incomplete`, no folder named).
+// - **Paths only, never content** (#288 review): the input crosses projected onto the fields the
+//   guard reads (`guardInput`: the tool's path fields, Glob's `pattern`, a patch's `path` and
+//   `move_path`), so a `Write`'s `content`, an `Edit`'s strings or a patch's `diff` never reach the
+//   thread; a field that is not a scalar crosses as `{}` (the guard refuses it alike).
 // - **Never throws**: anything that does is the deny answer (`DENIED`).
 import type { CliHomeRule } from "./cli-home-rule.ts";
 import { envOf, type PathEnv } from "./cli-kernel.ts";
 import { inventory } from "./cli-inventory.ts";
 import { bothSpellings, overlapOf } from "./cli-overlap.ts";
-import { type CliHomeVerdict, cliHomeVerdict, insideAsOpened } from "./cli-paths.ts";
+import { type CliHomeVerdict, cliHomeVerdict, guardFields, insideAsOpened } from "./cli-paths.ts";
 import type { WorkspaceOf } from "./session-workspace.ts";
 
 /** The guard's part: the rule in force (`ruleFor`) without its `writableNow`, and what it may write. */
@@ -50,6 +55,36 @@ export interface PathAnswer {
 /** The answer when a job cannot be answered (a deadline, a dead worker, an error): the guard denies, the write is outside. */
 export const DENIED: PathAnswer = Object.freeze({ verdict: "unresolvable", inside: false });
 
+const field = (input: unknown, key: string): unknown => (input !== null && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>)[key] : undefined);
+/** A value as it may cross (module docs): a scalar as it is, anything else `{}`. */
+const scalar = (v: unknown): unknown => (v === null || (typeof v !== "object" && typeof v !== "function") ? v : {});
+const put = (o: Record<string, unknown>, key: string, v: unknown) => {
+  if (v !== undefined) o[key] = scalar(v);
+};
+
+/** The fields of `input` the guard reads of `tool` (module docs), and nothing else. */
+export function guardInput(tool: string, input: unknown): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (tool === "apply_patch") {
+    const changes = field(input, "changes");
+    if (!Array.isArray(changes)) {
+      put(out, "changes", changes);
+      return out;
+    }
+    out.changes = changes.map((c) => {
+      const change: Record<string, unknown> = {};
+      put(change, "path", field(c, "path"));
+      const kind = field(c, "kind");
+      const move = field(kind, "move_path");
+      if (move !== undefined) change.kind = { move_path: scalar(move) };
+      return change;
+    });
+    return out;
+  }
+  for (const k of [...guardFields(tool), ...(tool === "Glob" ? ["pattern"] : [])]) put(out, k, field(input, k));
+  return out;
+}
+
 /** The guard's part of a job (module docs): reads `writableNow` here, on the caller's thread. */
 export function guardJob(rule: CliHomeRule, tool: string, input: unknown): GuardJob {
   const { writableNow, ...data } = rule;
@@ -59,7 +94,12 @@ export function guardJob(rule: CliHomeRule, tool: string, input: unknown): Guard
   } catch {
     writable = null;
   }
-  return { rule: data, ...(writable === undefined ? {} : { writable }), tool, input };
+  return { rule: data, ...(writable === undefined ? {} : { writable }), tool, input: guardInput(tool, input) };
+}
+
+/** The write check's part of a job: the written paths (a value that is not text crosses as null, refused alike). */
+export function writeJob(written: readonly unknown[], home: string | undefined, resolved: boolean): WriteJob {
+  return { written: written.map((w) => (typeof w === "string" ? w : null)), ...(home === undefined ? {} : { home }), resolved };
 }
 
 const unlisted = (): readonly string[] => {
@@ -71,15 +111,18 @@ export function runPathJob(job: PathJob, platform: NodeJS.Platform | PathEnv = j
   try {
     const env = envOf(platform);
     let verdict: CliHomeVerdict | undefined;
-    let folder: string | undefined;
     if (job.guard !== undefined) {
       const { writable, tool, input } = job.guard;
-      const spelled = writable === undefined || writable === null ? writable : bothSpellings(writable, env);
+      // Spelled once, and only when the guard asks (module docs).
+      let spelled: readonly string[] | undefined;
+      const spell = (list: readonly string[]) => (spelled ??= bothSpellings(list, env));
       const { writable: _w, ...base } = job.guard.rule;
-      const rule: CliHomeRule = spelled === undefined ? base : spelled === null ? { ...base, writableNow: unlisted } : { ...base, writable: spelled };
+      const rule: CliHomeRule = writable === undefined ? base : writable === null ? { ...base, writableNow: unlisted } : { ...base, writableNow: () => spell(writable) };
       verdict = cliHomeVerdict(rule, job.workspace, tool, input, platform);
-      if (verdict === "inventoryWritable" && spelled !== undefined && spelled !== null) folder = overlapOf(inventory(rule, env), spelled, env, true)?.folder;
-      if (verdict !== false) return { verdict, ...(folder === undefined ? {} : { folder }) };
+      if (verdict !== false) {
+        const folder = verdict === "inventoryWritable" && writable !== undefined && writable !== null ? overlapOf(inventory(rule, env), spell(writable), env, true)?.folder : undefined;
+        return { verdict, ...(folder === undefined ? {} : { folder }) };
+      }
     }
     if (job.write === undefined) return verdict === undefined ? {} : { verdict };
     const { written, home, resolved } = job.write;
