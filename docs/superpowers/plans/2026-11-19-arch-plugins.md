@@ -406,9 +406,9 @@ Not in this stream: #313 (waits for 8C). #300 (host API feature ids) was deferre
 3. **Device names** (`artifactKindReserved`): the check stays on the kind name; the encoded name of a reserved name cannot become another reserved name (reserved names have no uppercase in the check's folded comparison; to verify).
 
 **Steps.**
-- [ ] **12.1 Failing tests**: `dir_segments` of `@a/b:fAces` is `["@a", "b", "f_aces"]`, of `faces` `["@a","b","faces"]`; the decode round-trips every valid kind and refuses `fAces`, `f_`, `f__a`, `_a`; a cache holding artifacts of both spellings adopts both after the index is removed (fin-node test, on any OS since the encoding makes them distinct directories); a stray `fAces/` directory is deleted at adoption. Run: fail.
-- [ ] **12.2 Implement.**
-- [ ] **12.3 Specs.**
+- [x] **12.1 Failing tests**: `dir_segments` of `@a/b:fAces` is `["@a", "b", "f_aces"]`, of `faces` `["@a","b","faces"]`; the decode round-trips every valid kind and refuses `fAces`, `f_`, `f__a`, `_a`; a cache holding artifacts of both spellings adopts both after the index is removed (fin-node test, on any OS since the encoding makes them distinct directories); a stray `fAces/` directory is deleted at adoption. Run: fail.
+- [x] **12.2 Implement.**
+- [x] **12.3 Specs.**
 - [ ] **12.4 Verify**: `cargo test -p fin-core -p fin-node`, clippy, gates; full set before landing.
 
 **Decided (design review, 2026-11-23)** (Fable; overrides the recommendations above where they differ):
