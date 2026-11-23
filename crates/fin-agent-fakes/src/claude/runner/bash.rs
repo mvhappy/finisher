@@ -32,11 +32,71 @@ fn background(ask: &Ask) -> bool {
 }
 
 /// The CLI's shell (verified on 2.1.321, 7D Task 0, s3B): `$SHELL`, else the passwd shell (this
-/// fake stands in `/bin/sh`), as a login shell, which sources the rc files under `$HOME`.
+/// fake stands in `/bin/sh`), as a login shell, which sources the rc files under `$HOME`. On
+/// native Windows the CLI runs Git for Windows' `bash.exe` (`git_bash`, #487).
 fn login_shell(command: &str) -> (String, [String; 3]) {
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+    let shell = if cfg!(windows) {
+        git_bash()
+    } else {
+        std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())
+    };
     (shell, ["-l".into(), "-c".into(), command.into()])
 }
+
+/// The Git Bash the CLI uses on Windows, looked up as `finisherd`'s detection does
+/// (`apps/finisherd/src/agent/claude/git-bash.ts` `findGitBash`): `CLAUDE_CODE_GIT_BASH_PATH`
+/// when set (a rooted path to an existing `bash.exe`, as `win32.isAbsolute` also takes a
+/// drive-relative root such as `\\tools\\…`; else none at all), otherwise the
+/// `bin\\bash.exe` of the Git for Windows install whose `git.exe` is on `PATH` (never a bare
+/// `bash.exe` from `PATH`, which may be WSL's). None found: [`NO_GIT_BASH`], which no process can
+/// start, so the call's result is an error, as the CLI's would be.
+fn git_bash() -> String {
+    let is_bash = |p: &Path| {
+        p.has_root()
+            && p.file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("bash.exe"))
+            && p.is_file()
+    };
+    if let Some(set) = std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH").filter(|p| !p.is_empty()) {
+        let set = PathBuf::from(set);
+        return if is_bash(&set) {
+            set.to_string_lossy().into_owned()
+        } else {
+            NO_GIT_BASH.into()
+        };
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    for dir in std::env::split_paths(&path) {
+        if !dir.has_root() || !dir.join("git.exe").is_file() {
+            continue;
+        }
+        let leaf = dir
+            .file_name()
+            .map(|l| l.to_string_lossy().to_ascii_lowercase());
+        let parent = dir.parent();
+        let root = match (leaf.as_deref(), parent) {
+            (Some("bin"), Some(p))
+                if p.file_name()
+                    .is_some_and(|n| n.eq_ignore_ascii_case("mingw64")) =>
+            {
+                p.parent()
+            }
+            (Some("cmd" | "bin"), p) => p,
+            _ => None,
+        };
+        if let Some(bash) = root
+            .map(|r| r.join("bin").join("bash.exe"))
+            .filter(|b| is_bash(b))
+        {
+            return bash.to_string_lossy().into_owned();
+        }
+    }
+    NO_GIT_BASH.into()
+}
+
+/// What [`git_bash`] answers without one: a name no file can have (`<`, `>` and `:`), so its
+/// start fails (`program not found`, as a start of a missing Git Bash would).
+const NO_GIT_BASH: &str = "<no Git Bash: install Git for Windows or set CLAUDE_CODE_GIT_BASH_PATH>";
 
 impl Runner {
     /// The `assistant` line naming the call.

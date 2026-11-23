@@ -119,6 +119,8 @@ export interface SessionSandboxDeps {
   readonly parent?: NodeJS.ProcessEnv;
   /** How long a killed process group may take to go at scope close (default 5 s). */
   readonly killGraceMs?: number;
+  /** The server's log: a marked sweep at scope close that did not finish (`sandbox/marked-sweep.ts`). */
+  readonly log?: (message: string) => void;
   /** Windows: the server's ACL broker (plan 7C Task 10). */
   readonly acl?: AclBroker;
   /** Windows: admits a container SID on the server's pipe (`PipeServer.allow`). */

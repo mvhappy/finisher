@@ -5,8 +5,9 @@
 //! Checks:
 //! - every id an edit mints carries the tag of a namespace of the device that wrote it, and
 //!   no `MemIds` id reaches a record;
-//! - merge, cherry-pick and revert keep literal ids: every id their ops name was minted by
-//!   some record of the log (or is a genesis id), so no remap happened;
+//! - merge, cherry-pick and revert keep literal ids: every id their ops name, and every id a
+//!   non-edit record binds, was minted by an edit of the log (or is a genesis id), so no
+//!   remap happened;
 //! - no `ID_COLLISION` or `DUPLICATE_ID` (refused or quarantined) anywhere;
 //! - a follower importing the folder converges (heads, index, quarantine, undo stacks);
 //! - every store verifies.
@@ -153,13 +154,10 @@ proptest! {
 
         // Each record mints only under its writer's tags; no bare minted id.
         let recs = records(&s);
+        // The ids edits minted (and the genesis ids), found apart from the copies: a copy
+        // that remapped an id and bound the new one must not vouch for it (review, #430).
         let mut minted: BTreeSet<String> = ["t1", "t2", "tl1"].map(String::from).into();
-        // Edits mint; merge copies, picks, undos, redos and reverts bind the ids they copy or
-        // restore, minted by the record they copy.
         for (tx, kind, bindings, _) in &recs {
-            for id in bindings.values() {
-                minted.insert(id.clone());
-            }
             if kind != "edit" {
                 continue;
             }
@@ -170,14 +168,22 @@ proptest! {
                     t.is_some_and(|t| mine.contains(t)),
                     "{tx} by {} minted {id}, tags {mine:?}", by[tx]
                 );
+                minted.insert(id.clone());
             }
         }
         prop_assert_eq!(is::bare_minted_id(&s), None);
-        // Merges, picks and reverts name only ids some record minted: literal ids, no remap.
-        for (tx, kind, _, named) in &recs {
+        // Merge copies, picks, undos, redos and reverts bind and name only ids an edit minted:
+        // literal ids, no remap.
+        for (tx, kind, bindings, named) in &recs {
+            if kind == "edit" {
+                continue;
+            }
+            for id in bindings.values() {
+                prop_assert!(minted.contains(id), "{kind} {tx} binds {id}, minted by no edit");
+            }
             if ["merge", "cherryPick", "revert"].contains(&kind.as_str()) {
                 for id in named {
-                    prop_assert!(minted.contains(id), "{kind} {tx} names {id}, minted by no record");
+                    prop_assert!(minted.contains(id), "{kind} {tx} names {id}, minted by no edit");
                 }
             }
         }

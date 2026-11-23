@@ -16,7 +16,7 @@ import type { ChainHooks } from "../chain/hooks.ts";
 import type { PolicyRule } from "../chain/policy.ts";
 import type { Session } from "@finisher/contracts";
 import { chainHooks, type ReviewItems } from "./chain.ts";
-import type { HookRequest } from "@finisher/core-types";
+import type { PluginHookRequest } from "@finisher/core-types";
 import type { ConfiguredHook, HookConfig, PluginHookRow } from "./config.ts";
 import { type HookCredentialDeps, HookCredentials } from "./credential.ts";
 import { type HookAt, type HookEngineDeps, type HookEngineImpl, makeHookEngine, type PluginHookPort, type SessionNotices } from "./engine.ts";
@@ -49,7 +49,7 @@ export class PluginLayer implements PluginHookPort {
     return this.#source?.digest() ?? "";
   }
 
-  run(h: ConfiguredHook, req: HookRequest, at: HookAt, signal?: AbortSignal): Promise<HookRun> {
+  run(h: ConfiguredHook, req: PluginHookRequest, at: HookAt, signal?: AbortSignal): Promise<HookRun> {
     return this.#source === undefined ? Promise.resolve(notBound) : this.#source.run(h, req, at, signal);
   }
 }
