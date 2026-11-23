@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { addLibrary } from "../../src/library/admin.ts";
 import { exec } from "../../src/library/service.ts";
-import { type WatchEvent, Watches, dotPath, splitRaw, watchNeed } from "../../src/library/watch.ts";
+import { type WatchEvent, Watches, dotPath, eventTarget, splitRaw, watchNeed } from "../../src/library/watch.ts";
 import { until } from "../support/jobs.ts";
 import { grid, tree } from "./support/kinds.ts";
 import { closeLiveRigs, liveRig, liveRoots } from "./support/live.ts";
@@ -209,6 +209,24 @@ describe("Watches", () => {
     } finally {
       w.closeAll();
     }
+  });
+
+  test("event_target_routes_a_windows_change_of_a_live_directory_to_it_and_nothing_else", () => {
+    // #206 and its review: on Windows a `change` names the directory itself only when the
+    // catalog holds that exact path as a live directory; a historical row (the directory was
+    // deleted and a file now sits at its path) or any other event rescans the parent.
+    const enc = (p: string) => p.split("/").map((c) => new Uint8Array(Buffer.from(c, "utf8")));
+    const b = (p: string) => p.split("/").map(b64);
+    const known = (_lib: string, parts: ReadonlyArray<Uint8Array>) => parts.slice(0, 2).map((x) => Buffer.from(x).toString("base64"));
+    const live = (_lib: string, parts: ReadonlyArray<Uint8Array>) => Buffer.from(parts[parts.length - 1] as Uint8Array).toString() !== "clip.mov";
+    const at = (windows: boolean, type: string, path: string) => eventTarget("01lib", type, enc(path), { known, live, windows });
+    expect(at(true, "change", "parent/dir")).toEqual({ own: b("parent/dir") });
+    // `parent/clip.mov` was a directory, is `missing` now, and a file stands there.
+    expect(at(true, "change", "parent/clip.mov")).toEqual({ parent: enc("parent") });
+    expect(at(true, "rename", "parent/dir")).toEqual({ parent: enc("parent") });
+    expect(at(false, "change", "parent/dir")).toEqual({ parent: enc("parent") });
+    // Deeper than the catalog knows: the parent, as before.
+    expect(at(true, "change", "parent/dir/new")).toEqual({ parent: enc("parent/dir") });
   });
 
   test("a_known_directory_change_rescans_it_and_its_rename_the_parent", async () => {
