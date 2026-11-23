@@ -241,6 +241,72 @@ fn a_collision_leaves_the_smaller_device_hash() {
     collide(true);
 }
 
+/// Polls `s` (the clock moving) until it holds the lease.
+fn take_lease(e: &Env, s: &mut Store) {
+    for _ in 0..60 {
+        if held_epoch(s).is_some() && s.read_only().is_none() {
+            return;
+        }
+        e.advance(2);
+        e.poll(s);
+    }
+    panic!("never took the lease: {:?}", s.lease_state());
+}
+
+/// A twin found in one project holds for every project of that server id, and for its own
+/// database rebuilt: each drops its lease and refuses writes until the next open renews the
+/// id (#429 review).
+#[test]
+fn a_twin_found_in_one_project_stops_the_others_and_a_rebuild() {
+    let e = env();
+    let other = e.root.join("Other");
+    let mut p = Store::create_with(
+        &e.data("a"),
+        &other,
+        "Other",
+        fin_core::Rational::from_int(30),
+        None,
+        e.opts(),
+    )
+    .unwrap();
+    commit(&mut p, "o1", vec![asset("/m/o.mov")]);
+    let mut a = e.create("a");
+    commit(&mut a, "x1", vec![asset("/m/a.mov")]);
+    let path = devices(&e.dir).join(&claim_files(&e.dir)[0]);
+    let mut claim: Claim = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    claim.nonce = "twin".into();
+    fs::write(&path, serde_json::to_vec(&claim).unwrap()).unwrap();
+    a.close().unwrap();
+    let mut a = e.open("a");
+    assert_eq!(
+        try_commit(&mut a, "x2", vec![asset("/m/b.mov")])
+            .unwrap_err()
+            .code,
+        "SERVER_ID_SHARED"
+    );
+    // The other project, open all along under the same id.
+    assert!(held_epoch(&p).is_some());
+    assert_eq!(
+        try_commit(&mut p, "o2", vec![asset("/m/o2.mov")])
+            .unwrap_err()
+            .code,
+        "SERVER_ID_SHARED"
+    );
+    e.poll(&mut p);
+    assert_eq!(held_epoch(&p), None, "{:?}", p.lease_state());
+    // A rebuild replaces the database that recorded it: still refused.
+    a.rebuild().unwrap();
+    e.advance(30);
+    e.poll(&mut a);
+    assert_eq!(held_epoch(&a), None, "{:?}", a.lease_state());
+    assert_eq!(
+        try_commit(&mut a, "x3", vec![asset("/m/c.mov")])
+            .unwrap_err()
+            .code,
+        "SERVER_ID_SHARED"
+    );
+}
+
 /// A claim read back with a foreign `nonce`: two live servers share one id. The server
 /// refuses every write (a retry, another commit, another kind of write) with
 /// `SERVER_ID_SHARED` until the next open renews the id, and status says so.
@@ -256,7 +322,10 @@ fn a_twin_refuses_every_write_until_reopened() {
     fs::write(&path, serde_json::to_vec(&claim).unwrap()).unwrap();
     a.close().unwrap();
     let mut a = e.open("a");
-    assert!(held_epoch(&a).is_some(), "the reopened server holds the lease");
+    assert!(
+        held_epoch(&a).is_some(),
+        "the reopened server holds the lease"
+    );
     let err = try_commit(&mut a, "x2", vec![asset("/m/b.mov")]).unwrap_err();
     assert_eq!(err.code, "SERVER_ID_SHARED", "{err:?}");
     // The server drops its lease at detection (spec 4 §4.9.1), and no poll takes it back.
@@ -264,7 +333,10 @@ fn a_twin_refuses_every_write_until_reopened() {
     e.advance(30);
     e.poll(&mut a);
     assert_eq!(held_epoch(&a), None, "{:?}", a.lease_state());
-    let err = a.takeover(true).map_err(fin_core::CoreError::from).unwrap_err();
+    let err = a
+        .takeover(true)
+        .map_err(fin_core::CoreError::from)
+        .unwrap_err();
     assert_eq!(err.code, "SERVER_ID_SHARED", "{err:?}");
     // Every later write is refused too, not only the one that found the twin.
     let err = try_commit(&mut a, "x2b", vec![asset("/m/b2.mov")]).unwrap_err();
@@ -291,11 +363,10 @@ fn a_twin_refuses_every_write_until_reopened() {
             .iter()
             .any(|w| w.code == "SERVER_ID_SHARED")
     );
-    // Another server takes the project over at once: the lease was released, not left to
-    // go stale.
+    // Another server takes the project over before the twin's next open, once the dropped
+    // lease is stale (it is not released: an export past its fence must not land after).
     let mut b = e.open("b");
-    e.poll(&mut b);
-    assert!(held_epoch(&b).is_some(), "{:?}", b.lease_state());
+    take_lease(&e, &mut b);
     b.close().unwrap();
     // The next open renews the server id: a new device, with its own namespace.
     let old = a.server_id().to_string();

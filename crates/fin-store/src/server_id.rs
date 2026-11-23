@@ -234,6 +234,12 @@ pub(crate) fn mark_shared(server_data: &Path) -> Result<(), StoreError> {
         .map_err(StoreError::io(&marker))
 }
 
+/// Whether [`mark_shared`] named `id` and no open has renewed it yet: a twin's other
+/// projects, and a database rebuilt since, refuse as the one that found it (#429 review).
+pub(crate) fn marked_shared(server_data: &Path, id: &str) -> bool {
+    fs::read_to_string(server_data.join(SHARED_FILE)).is_ok_and(|s| s.trim() == id)
+}
+
 fn read_or_create(server_data: &Path) -> Result<String, StoreError> {
     let path = server_data.join(SERVER_ID_FILE);
     let io = StoreError::io(&path);

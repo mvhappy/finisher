@@ -18,9 +18,10 @@
 //!    nothing holds. Both record `DEVICE_TAG_COLLISION` (shown for 24 h).
 //! 3. The claim is read by name and written (`write_once`) when missing. Its `nonce` is kept
 //!    in `meta` `namespaceNonce.<n>`; a claim read back with another nonce means a twin (two
-//!    live servers with one id): `SERVER_ID_SHARED`. The store releases its lease at once
-//!    and takes none (no poll, no takeover), and every write is refused (each one finds
-//!    `meta` `serverIdShared`) until the next open renews the server id. A database that
+//!    live servers with one id): `SERVER_ID_SHARED`. The store drops its lease at once and
+//!    takes none (no poll, no takeover), and every write is refused (each one finds `meta`
+//!    `serverIdShared`, or the server data's `server-id.shared`, which the other projects of
+//!    this server id find too) until the next open renews the server id. A database that
 //!    never saw the nonce (rebuilt from the folder) adopts the claim's.
 //!
 //! `meta` `namespaceDevice` names the device the cached namespace belongs to: a server data
@@ -215,14 +216,32 @@ pub(crate) fn planned_tag(conn: &Connection, d: &Device<'_>) -> Result<String, S
 /// Whether this device found its server id shared with a live twin (`SERVER_ID_SHARED`):
 /// nothing it does may change the folder until the next open renews the id.
 pub(crate) fn shared_here(conn: &Connection, d: &Device<'_>) -> bool {
-    read_json::<Shared>(conn, SHARED).is_some_and(|s| s.device == d.hash())
+    shared_refusal(conn, d).is_some()
 }
 
 /// `SERVER_ID_SHARED` when [`shared_here`]: what every write and lease acquisition answers.
+/// Found by this database (`meta` `serverIdShared`) or by any project of the server data
+/// (`server_id::marked_shared`: another project of this server id, or this one before a
+/// rebuild replaced its database); the latter is kept in `meta` too, so it holds even after
+/// another open renews the id beside this one.
 pub(crate) fn shared_refusal(conn: &Connection, d: &Device<'_>) -> Option<StoreError> {
-    read_json::<Shared>(conn, SHARED)
-        .filter(|s| s.device == d.hash())
-        .map(|s| shared_error(&s.tag))
+    let me = d.hash();
+    if let Some(s) = read_json::<Shared>(conn, SHARED).filter(|s| s.device == me) {
+        return Some(shared_error(&s.tag));
+    }
+    if !crate::server_id::marked_shared(d.server_data, d.server_id) {
+        return None;
+    }
+    let tag = cached(conn, d.project_id, d.server_id).map_or_else(|| d.tag(0), |ns| ns.tag);
+    let s = Shared {
+        device: me,
+        tag: tag.clone(),
+        at: d.now,
+    };
+    if let Ok(v) = serde_json::to_string(&s) {
+        let _ = set_meta(conn, SHARED, &v);
+    }
+    Some(shared_error(&tag))
 }
 
 /// The device's current namespace, claimed in the folder (module docs).

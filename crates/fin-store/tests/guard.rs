@@ -556,30 +556,42 @@ fn end_credential_waits_for_writes_in_flight() {
         s.with_guard(as_credential(cred), |s| s.commit(tx)).unwrap();
         // Past the end: refused.
         let tx = tx_on(&s, "w1", MAIN, vec![insert(21, &tg(&s, "a1"))]);
-        let e = s.with_guard(as_credential(cred), |s| s.commit(tx)).unwrap_err();
+        let e = s
+            .with_guard(as_credential(cred), |s| s.commit(tx))
+            .unwrap_err();
         assert_eq!(CoreError::from(e).code, "CREDENTIAL_REVOKED");
     });
     parked
         .recv_timeout(Duration::from_secs(60))
         .expect("the write parks in flight");
     let ended = Arc::new(AtomicBool::new(false));
+    let (calling, called) = mpsc::channel();
     let ender = {
         let ended = ended.clone();
         std::thread::spawn(move || {
+            calling.send(()).unwrap();
             fin_store::end_credential(cred);
             ended.store(true, Ordering::SeqCst);
         })
     };
-    // `end_credential` waits for the write in flight, which has not committed.
+    // `end_credential` is called and waits for the write in flight, which has not committed.
+    called.recv().unwrap();
     std::thread::sleep(Duration::from_millis(300));
-    assert!(!ended.load(Ordering::SeqCst), "end_credential returned with a write in flight");
+    assert!(
+        !ended.load(Ordering::SeqCst),
+        "end_credential returned with a write in flight"
+    );
     assert_eq!(count(&db), before);
     go.send(()).unwrap();
     ender.join().unwrap();
     // The write in flight landed before `end_credential` returned, and nothing after.
     assert_eq!(count(&db), before + 1);
     writer.join().unwrap();
-    assert_eq!(count(&db), before + 1, "nothing landed after end_credential returned");
+    assert_eq!(
+        count(&db),
+        before + 1,
+        "nothing landed after end_credential returned"
+    );
 }
 
 /// 5E Decision 16: a protected branch (the policy stage's `denyBranches`, by id) stays

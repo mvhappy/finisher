@@ -83,12 +83,23 @@ pub(crate) fn list(project_dir: &Path) -> Result<Listing, StoreError> {
 /// [`list`] for an answer that depends on claim sets (a first claim, a collision move, a
 /// claim folded away, #431): a file that cannot be read, or a claim set that does not
 /// decode, is `IO_ERROR` (retried by the next write), never absent, as it may hold a claim
-/// whose tag or nonce decides. A set deleted while listing (compaction retired it into a
-/// newer set) lists the directory once more.
+/// whose tag or nonce decides; so is a claim file that cannot be read (a first claim then
+/// waits for it). A file deleted while listing (compaction retired it into a newer set)
+/// lists the directory once more; gone again (a listing cache that keeps showing it), it is
+/// `IO_ERROR` too, as the listing may miss the set that replaced it.
 pub(crate) fn list_strict(project_dir: &Path) -> Result<Listing, StoreError> {
     match list_in(project_dir, true)? {
         (l, false) => Ok(l),
-        (_, true) => list_in(project_dir, true).map(|(l, _)| l),
+        (_, true) => match list_in(project_dir, true)? {
+            (l, false) => Ok(l),
+            (_, true) => {
+                let d = dir(project_dir);
+                Err(StoreError::io(&d)(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "claim files listed are gone: the listing is stale, try again",
+                )))
+            }
+        },
     }
 }
 

@@ -281,6 +281,11 @@ impl Store {
         {
             self.recheck_result(r);
         }
+        // A twin found by another project of this server id (spec 4 §4.9.1).
+        if self.holding() && self.shared_refusal().is_some() {
+            self.drop_shared();
+            return false;
+        }
         if self.holding() {
             return false;
         }
