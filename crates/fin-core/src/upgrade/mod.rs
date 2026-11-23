@@ -16,7 +16,11 @@
 //! `fit` item parameter, `CaptionStyle.animation`; plan 6D Task 4) has [`snapshot_v6`] and
 //! [`record_v6`], frozen identities: each new field is absent at its default. Version 8 (the
 //! `asset.update` op; plan 7G Task 9) has [`snapshot_v7`] and [`record_v7`], frozen identities:
-//! a new op kind, and no model field. Adding version
+//! a new op kind, and no model field. Version 9 (an asset's `location`, the sampled `fp2`
+//! fingerprint and `contentHash`, and `asset.hash`; arch D40) has [`snapshot_v8`] and
+//! [`record_v8`], frozen: each asset's `path` becomes a `legacy` location, verbatim, and the
+//! client-op step from 8 ([`client_ops`]) refuses a schema-8 `asset.add` or `asset.update`.
+//! Adding version
 //! `n + 1` means bumping `SCHEMA_VERSION` and appending a `Step { from: n, class, .. }` to each
 //! table in [`steps`], with a golden test (frozen old shape in, expected new shape out). The
 //! class (arch D39) says whether older readers keep reading; [`steps`] holds the rule.
@@ -25,6 +29,7 @@
 //! (plan 4C Decision 5, [`diff_v1`]).
 
 pub mod client_ops;
+mod client_ops_v8;
 mod diff_v1;
 mod floor;
 mod record_v1;
@@ -34,6 +39,7 @@ mod record_v4;
 mod record_v5;
 mod record_v6;
 mod record_v7;
+mod record_v8;
 mod snapshot_v1;
 mod snapshot_v2;
 mod snapshot_v3;
@@ -41,6 +47,7 @@ mod snapshot_v4;
 mod snapshot_v5;
 mod snapshot_v6;
 mod snapshot_v7;
+mod snapshot_v8;
 mod steps;
 mod tolerant;
 
@@ -188,16 +195,21 @@ mod tests {
     use super::*;
 
     /// A schema bump decides whether its step is an identity for client txs: the table names
-    /// every step from 2 up but the new one, which fails here until it is added (or this test
-    /// is changed to leave it out on purpose).
+    /// every step from 2 up to 7, and 8 → 9 is left out on purpose (a client-op step reads it,
+    /// plan arch-schema9 Task 8 point 6); a new step fails here until it is decided.
     #[test]
     fn client_identity_table_decides_every_step() {
+        assert_eq!(CLIENT_TX_IDENTITY_FROM, &[2, 3, 4, 5, 6, 7]);
         assert_eq!(
-            CLIENT_TX_IDENTITY_FROM,
-            (2..SCHEMA_VERSION).collect::<Vec<_>>().as_slice()
+            SCHEMA_VERSION,
+            9,
+            "decide the step from {}",
+            SCHEMA_VERSION - 1
         );
         assert!(!client_tx_upgrades(1) && !client_tx_upgrades(SCHEMA_VERSION));
-        assert!(!client_tx_upgrades(SCHEMA_VERSION + 1) && client_tx_upgrades(2));
+        // Every older schema now crosses the non-identity step from 8.
+        assert!((1..SCHEMA_VERSION).all(|v| !client_tx_upgrades(v)));
+        assert!(!client_tx_upgrades(SCHEMA_VERSION + 1));
     }
 
     /// Synthetic v0 → v1: v0 called `author` `actor` and stored `committedAt` in seconds.
@@ -379,7 +391,9 @@ mod tests {
     /// `NEWER_FORMAT` instead of failing on an unknown op.
     #[test]
     fn older_reader_refuses_asset_update() {
-        let ops = json!([{ "op": "asset.update", "id": "a1", "kind": "media", "path": "media/v2.mov",
+        // In the current (schema 9) shape: the file by location.
+        let ops = json!([{ "op": "asset.update", "id": "a1", "kind": "media",
+                           "location": { "root": { "kind": "project" }, "path": "media/v2.mov" },
                            "fingerprint": "fp2", "duration": "10",
                            "video": { "width": 1280, "height": 720, "rate": "25" } }]);
         let mut v = golden_v0();
@@ -391,12 +405,44 @@ mod tests {
         v["resolved"] = ops;
         v.as_object_mut().unwrap().remove("actor");
         let record = upcast_record(v.clone()).unwrap();
-        assert_eq!(SCHEMA_VERSION, 8);
         assert_eq!(record.resolved[0].name(), "asset.update");
         let e = upcast(v, RECORD_STEPS, 7, "record").unwrap_err();
         assert_eq!(
             (e.code.as_str(), &e.details["schemaVersion"]),
-            ("NEWER_FORMAT", &json!(8))
+            ("NEWER_FORMAT", &json!(SCHEMA_VERSION))
+        );
+    }
+
+    /// Plan arch-schema9 Task 8.5: a schema-9 record (an `asset.add` with a location, an
+    /// `asset.hash`) met by a schema-8 reader (the same runner with target 8) is `NEWER_FORMAT`
+    /// `class: "breaking"`: the record names no floor, so the floor is its version, 9.
+    #[test]
+    fn a_schema_8_reader_refuses_a_schema_9_record_as_breaking() {
+        let ops = json!([
+            { "op": "asset.add", "id": "$a", "kind": "media",
+              "location": { "root": { "kind": "project" }, "path": "media/a.mov" },
+              "fingerprint": format!("fp2:{}", "a".repeat(64)), "duration": "10",
+              "audio": { "sampleRate": 48000, "channels": 2 } },
+            { "op": "asset.hash", "id": "$a", "fingerprint": format!("fp2:{}", "a".repeat(64)),
+              "contentHash": format!("blake3:{}", "b".repeat(64)) }
+        ]);
+        let mut v = golden_v0();
+        v["schemaVersion"] = json!(SCHEMA_VERSION);
+        v["author"] = json!("fixture");
+        v["committedAt"] = json!(1_700_000_000_000_i64);
+        v["intent"]["schemaVersion"] = json!(SCHEMA_VERSION);
+        v["intent"]["ops"] = ops.clone();
+        v["resolved"] = ops;
+        v.as_object_mut().unwrap().remove("actor");
+        assert_eq!(SCHEMA_VERSION, 9);
+        let record = upcast_record(v.clone()).unwrap();
+        assert_eq!(record.resolved[1].name(), "asset.hash");
+        let e = upcast(v, RECORD_STEPS, 8, "record").unwrap_err();
+        assert_eq!(e.code, "NEWER_FORMAT");
+        assert_eq!(
+            e.details,
+            json!({ "kind": "record", "schemaVersion": 9, "minSchemaVersion": 9,
+                    "supported": 8, "class": "breaking" })
         );
     }
 

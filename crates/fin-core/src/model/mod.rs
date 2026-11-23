@@ -43,8 +43,10 @@ pub use timeline::{
 /// the audio effect kinds `eq`, `compressor`, `gate` and `deEsser` (sub-project 6 §8.4, plan 6C
 /// Decision 13). 7: `matte` assets (a mask's matte is an asset id), the `fit` item parameter and
 /// `CaptionStyle.animation` (sub-project 6 §4.4, plan 6D Decision 2). 8: the `asset.update` op
-/// (plan 7G Task 9, Decision 11).
-pub const SCHEMA_VERSION: u32 = 8;
+/// (plan 7G Task 9, Decision 11). 9: an asset's `location` (a root and a relative path) in
+/// place of its `path`, the sampled `fp2` fingerprint, `contentHash` and `asset.hash` (arch
+/// D40; a breaking step, arch D39).
+pub const SCHEMA_VERSION: u32 = 9;
 
 /// The oldest model schema that reads every value this code writes (arch D39): one above the
 /// last breaking step of the upgrade tables.

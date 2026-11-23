@@ -1,0 +1,180 @@
+{
+  "author": "fixture",
+  "bindings": {},
+  "committedAt": 1700000000000,
+  "intent": {
+    "author": "fixture",
+    "baseRev": 2,
+    "branch": "main",
+    "ops": [
+      {
+        "audio": {
+          "channels": 1,
+          "sampleRate": 48000
+        },
+        "duration": "1201/10",
+        "fingerprint": "fp1:5555555555555555555555555555555555555555555555555555555555555555",
+        "id": "a2",
+        "kind": "media",
+        "location": {
+          "path": "media/voice-v2.wav",
+          "root": {
+            "kind": "legacy"
+          }
+        },
+        "op": "asset.update"
+      },
+      {
+        "fingerprint": "fp1:6666666666666666666666666666666666666666666666666666666666666666",
+        "font": {
+          "faces": [
+            {
+              "family": "Inter",
+              "index": 0,
+              "italic": false,
+              "scripts": [
+                "Latn",
+                "Cyrl"
+              ],
+              "weight": 700
+            }
+          ],
+          "format": "ttf",
+          "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "size": 345680
+        },
+        "id": "a4",
+        "kind": "font",
+        "location": {
+          "path": "/Library/Fonts/Inter-Bold-2.ttf",
+          "root": {
+            "kind": "legacy"
+          }
+        },
+        "op": "asset.update"
+      }
+    ],
+    "schemaVersion": 9,
+    "txId": "01JC0000000000000000000082"
+  },
+  "inverse": [
+    {
+      "fingerprint": "fp1:4444444444444444444444444444444444444444444444444444444444444444",
+      "font": {
+        "faces": [
+          {
+            "family": "Inter",
+            "index": 0,
+            "italic": false,
+            "scripts": [
+              "Latn",
+              "Cyrl"
+            ],
+            "weight": 700
+          }
+        ],
+        "format": "ttf",
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "size": 345678
+      },
+      "id": "a4",
+      "kind": "font",
+      "location": {
+        "path": "fonts/Inter-Bold.ttf",
+        "root": {
+          "kind": "legacy"
+        }
+      },
+      "op": "asset.update",
+      "pins": {
+        "inter-700-normal": {
+          "face": 0,
+          "family": "Inter",
+          "format": "ttf",
+          "italic": false,
+          "scripts": [
+            "Latn",
+            "Cyrl"
+          ],
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "size": 345678,
+          "source": {
+            "asset": "a4",
+            "type": "asset"
+          },
+          "weight": 700
+        }
+      }
+    },
+    {
+      "audio": {
+        "channels": 1,
+        "sampleRate": 44100
+      },
+      "duration": "1201/10",
+      "fingerprint": "fp1:2222222222222222222222222222222222222222222222222222222222222222",
+      "id": "a2",
+      "kind": "media",
+      "location": {
+        "path": "media/voice.wav",
+        "root": {
+          "kind": "legacy"
+        }
+      },
+      "op": "asset.update"
+    }
+  ],
+  "kind": "edit",
+  "parentHash": null,
+  "resolved": [
+    {
+      "audio": {
+        "channels": 1,
+        "sampleRate": 48000
+      },
+      "duration": "1201/10",
+      "fingerprint": "fp1:5555555555555555555555555555555555555555555555555555555555555555",
+      "id": "a2",
+      "kind": "media",
+      "location": {
+        "path": "media/voice-v2.wav",
+        "root": {
+          "kind": "legacy"
+        }
+      },
+      "op": "asset.update"
+    },
+    {
+      "fingerprint": "fp1:6666666666666666666666666666666666666666666666666666666666666666",
+      "font": {
+        "faces": [
+          {
+            "family": "Inter",
+            "index": 0,
+            "italic": false,
+            "scripts": [
+              "Latn",
+              "Cyrl"
+            ],
+            "weight": 700
+          }
+        ],
+        "format": "ttf",
+        "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "size": 345680
+      },
+      "id": "a4",
+      "kind": "font",
+      "location": {
+        "path": "/Library/Fonts/Inter-Bold-2.ttf",
+        "root": {
+          "kind": "legacy"
+        }
+      },
+      "op": "asset.update"
+    }
+  ],
+  "schemaVersion": 9,
+  "seq": 3,
+  "txId": "01JC0000000000000000000082"
+}

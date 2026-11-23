@@ -482,6 +482,9 @@ export type Op =
   | (AssetUpdate & {
       op: "asset.update";
     })
+  | (AssetHash & {
+      op: "asset.hash";
+    })
   | (TrackRestore & {
       op: "track.restore";
     })
@@ -594,6 +597,28 @@ export type Rational = string;
  * via the `definition` "FontFormat".
  */
 export type FontFormat = "ttf" | "otf" | "ttc";
+/**
+ * The folder an asset's path is relative to, by kind. A library or linked-folder id is a
+ * lower-case ULID, checked by shape only; the server maps it to a folder.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AssetRoot".
+ */
+export type AssetRoot =
+  | {
+      kind: "project";
+    }
+  | {
+      id: string;
+      kind: "library";
+    }
+  | {
+      id: string;
+      kind: "folder";
+    }
+  | {
+      kind: "legacy";
+    };
 /**
  * Clockwise display rotation in degrees, from the track matrix.
  *
@@ -4026,7 +4051,7 @@ export interface LogCommit {
 }
 /**
  * One transaction of an intent. Built only by [`IntentTx::from_tx`] (or decoded, which
- * refuses a raw `asset.add` path); its fields are read through accessors.
+ * refuses a raw `asset.add` or `asset.update` path); its fields are read through accessors.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "IntentTx".
@@ -4037,7 +4062,8 @@ export interface IntentTx {
   baseRev: number;
   branch?: BranchId;
   /**
-   * The ops, each `asset.add` path a keyed path token ([`PathRef::token`]).
+   * The ops, each `asset.add` and `asset.update` `location.path` a keyed path token
+   * ([`PathRef::token`]).
    */
   ops: Op[];
   schemaVersion: number;
@@ -4047,7 +4073,8 @@ export interface IntentTx {
  * `asset.add`: what probing found, by kind (plan 4C Task 7). Each kind carries its own
  * fields and none of the others': `media` a positive `duration` and its `video`/`audio`
  * streams; `image` and `svg` an `image`; `lottieTemplate` a positive `duration` and `lottie`;
- * `font` a `font` (with its whole-file SHA-256); `lut` a `lut`.
+ * `font` a `font` (with its whole-file SHA-256); `lut` a `lut`. The file is named by
+ * `location`, `fingerprint` and, when hashed at probe, `contentHash` (schema 9, arch D40).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AssetAdd".
@@ -4055,7 +4082,15 @@ export interface IntentTx {
 export interface AssetAdd {
   audio?: AudioInfo;
   bin?: string;
+  /**
+   * The whole file's BLAKE3, `blake3:` and 64 lowercase hex.
+   */
+  contentHash?: string;
   duration?: Rational;
+  /**
+   * From a client `fp2:` or `blake3:` and 64 lowercase hex; `fp1:` from replay and
+   * internal applies only.
+   */
   fingerprint: string;
   font?: FontFile;
   id: string;
@@ -4064,9 +4099,9 @@ export interface AssetAdd {
    * `media` when absent: a sub-project 4B (schema 1) `asset.add` names no kind.
    */
   kind?: "media" | "image" | "svg" | "lottieTemplate" | "font" | "lut" | "matte";
+  location: AssetLocation;
   lottie?: LottieInfo;
   lut?: LutInfo;
-  path: string;
   video?: VideoInfo;
 }
 /**
@@ -4112,6 +4147,20 @@ export interface FontFace {
 export interface ImageInfo {
   height: number;
   width: number;
+}
+/**
+ * An asset file's location: `path` below `root`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AssetLocation".
+ */
+export interface AssetLocation {
+  /**
+   * Relative to the root: `/`-separated, as given (no Unicode normalisation). For a
+   * `legacy` root, schema 8's `path` string verbatim (absolute or relative).
+   */
+  path: string;
+  root: AssetRoot;
 }
 /**
  * A dotLottie template: its canvas, timing, replaceable slots and the font families it names.
@@ -4522,14 +4571,21 @@ export interface AssetReprobe {
   video?: VideoInfo;
 }
 /**
- * `asset.update`: asset `id` now points at `path` with what probing it found.
+ * `asset.update`: asset `id` now points at `location` with what probing it found.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AssetUpdate".
  */
 export interface AssetUpdate {
   audio?: AudioInfo;
+  /**
+   * The new file's whole BLAKE3, `blake3:` and 64 lowercase hex; absent clears it.
+   */
+  contentHash?: string;
   duration?: Rational;
+  /**
+   * As `asset.add`'s: from a client `fp2:` or `blake3:`, `fp1:` from internal applies.
+   */
   fingerprint: string;
   font?: FontFile;
   id: string;
@@ -4538,9 +4594,9 @@ export interface AssetUpdate {
    * What the new file probed as; it must be the asset's kind (`kindChanged`).
    */
   kind: AssetKind;
+  location: AssetLocation;
   lottie?: LottieInfo;
   lut?: LutInfo;
-  path: string;
   /**
    * Internal (an inverse's): the font pins to put back as they were, by key.
    */
@@ -4574,6 +4630,24 @@ export interface FontPin {
   size: number;
   source: FontSource;
   weight: number;
+}
+/**
+ * `asset.hash`: asset `id`, whose fingerprint is `fingerprint`, has the whole-file hash
+ * `contentHash`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AssetHash".
+ */
+export interface AssetHash {
+  /**
+   * `blake3:` and 64 lowercase hex; absent only in an inverse (the asset had none).
+   */
+  contentHash?: string;
+  /**
+   * The asset's fingerprint the hash was computed for (`ASSET_CHANGED` otherwise).
+   */
+  fingerprint: string;
+  id: string;
 }
 /**
  * `track.restore` (internal): puts `track` back on `timeline` at `index`.
@@ -5833,15 +5907,24 @@ export interface Project {
 export interface Asset {
   audio?: AudioInfo;
   bin?: string;
+  /**
+   * The whole file's BLAKE3, `blake3:` and 64 lowercase hex, once hashed (schema 9).
+   */
+  contentHash?: string;
   duration?: Rational;
+  /**
+   * What the file is: `fp2:` and 64 hex (the sampled fingerprint), `blake3:` and 64 hex
+   * (the whole-file hash, after a sampled collision), or `fp1:` (a `legacy` asset). Cache
+   * keys and artifact ids name it.
+   */
   fingerprint: string;
   font?: FontFile;
   id: string;
   image?: ImageInfo;
   kind: AssetKind;
+  location: AssetLocation;
   lottie?: LottieInfo;
   lut?: LutInfo;
-  path: string;
   video?: VideoInfo;
 }
 /**
@@ -14078,4 +14161,4 @@ export interface WriteGuard {
 /**
  * The schema version of the model and ops (fin-core's `SCHEMA_VERSION`): a client's `Tx.schemaVersion`.
  */
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;

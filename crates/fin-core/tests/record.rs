@@ -612,9 +612,9 @@ fn drop_record_golden() {
         bytes,
         concat!(
             r#"{"txId":"tx-test","seq":7,"kind":"drop","from":"br2","drops":["o1","o2"],"#,
-            r#""undrops":["o3"],"schemaVersion":8,"parentHash":null,"author":"test","#,
+            r#""undrops":["o3"],"schemaVersion":9,"parentHash":null,"author":"test","#,
             r#""committedAt":1700000000000,"intent":{"txId":"tx-test","author":"test","#,
-            r#""branch":"main","baseRev":0,"schemaVersion":8,"ops":[]},"resolved":[],"#,
+            r#""branch":"main","baseRev":0,"schemaVersion":9,"ops":[]},"resolved":[],"#,
             r#""inverse":[],"bindings":{}}"#
         )
     );
@@ -647,10 +647,20 @@ fn drop_record_golden() {
 /// stable-keyframe-ids bump), so the lines are compared at the current one.
 #[test]
 fn other_kinds_byte_identical() {
-    let golden = include_str!("fixtures/record_kinds_4b.jsonl").replace(
-        r#""schemaVersion":2"#,
-        &format!(r#""schemaVersion":{SCHEMA_VERSION}"#),
-    );
+    // Schema 9 names the asset's file by location (arch D40): the lines' `asset.add` is
+    // compared in that shape, with the fixtures' project-relative path and fingerprint.
+    let golden = include_str!("fixtures/record_kinds_4b.jsonl")
+        .replace(
+            r#""schemaVersion":2"#,
+            &format!(r#""schemaVersion":{SCHEMA_VERSION}"#),
+        )
+        .replace(
+            r#""path":"/media/a.mov","fingerprint":"fp""#,
+            &format!(
+                r#""location":{{"root":{{"kind":"project"}},"path":"media/a.mov"}},"fingerprint":"{}""#,
+                fp('0')
+            ),
+        );
     let want: Vec<&str> = golden.lines().filter(|l| !l.is_empty()).collect();
     let got: Vec<String> = every_link()
         .iter()

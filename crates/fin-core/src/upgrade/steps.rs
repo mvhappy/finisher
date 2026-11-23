@@ -18,14 +18,16 @@
 //! of the log, so a step that adds one is breaking.
 //!
 //! The steps 1 → 2 through 7 → 8 are recorded breaking, as they shipped (each locked older
-//! binaries out). A writer says the floor in the data (`minSchemaVersion` on a record,
+//! binaries out); 8 → 9 (an asset's `location` in place of its `path`, arch D40) is breaking
+//! by the rule. A writer says the floor in the data (`minSchemaVersion` on a record,
 //! `minModelSchemaVersion` on a snapshot), omitted when it equals the version.
 
 use serde_json::Value;
 
 use super::{
-    record_v1, record_v2, record_v3, record_v4, record_v5, record_v6, record_v7, snapshot_v1,
-    snapshot_v2, snapshot_v3, snapshot_v4, snapshot_v5, snapshot_v6, snapshot_v7,
+    record_v1, record_v2, record_v3, record_v4, record_v5, record_v6, record_v7, record_v8,
+    snapshot_v1, snapshot_v2, snapshot_v3, snapshot_v4, snapshot_v5, snapshot_v6, snapshot_v7,
+    snapshot_v8,
 };
 use crate::error::CoreError;
 #[cfg(test)]
@@ -80,6 +82,7 @@ pub(crate) const RECORD_STEPS: &[Step] = &[
     breaking(5, record_v5::run),
     breaking(6, record_v6::run),
     breaking(7, record_v7::run),
+    breaking(8, record_v8::run),
 ];
 
 pub(crate) const SNAPSHOT_STEPS: &[Step] = &[
@@ -90,15 +93,18 @@ pub(crate) const SNAPSHOT_STEPS: &[Step] = &[
     breaking(5, snapshot_v5::run),
     breaking(6, snapshot_v6::run),
     breaking(7, snapshot_v7::run),
+    breaking(8, snapshot_v8::run),
 ];
 
 /// The schema versions `n` whose step to `n + 1` is an identity for a *client* transaction:
 /// every client tx valid at `n` is valid, with the same meaning, at `n + 1` (CORE-3). 1 → 2 is
 /// not (`ops::normalize` upgrades it); 2 → 3 is, for clients (a client's keyframe ops keep
 /// their time form, spec §5.12), though the stored record step is not; 3 → 4 through 7 → 8 are
-/// identities for records and snapshots too (the module docs of [`super`]). A bump adds its
-/// `from` here, or leaves it out when the step changes what a client tx means (then such a tx
-/// is `SCHEMA_VERSION`, as is any version above the current one).
+/// identities for records and snapshots too (the module docs of [`super`]). 8 → 9 is not: a
+/// schema-8 `asset.add` no longer decodes, and the client-op step from 8
+/// ([`super::client_ops`]) refuses it. A bump adds its `from` here, or leaves it out when the
+/// step changes what a client tx means (then such a tx is `SCHEMA_VERSION` unless a client-op
+/// step reads it, as is any version above the current one).
 pub(crate) const CLIENT_TX_IDENTITY_FROM: &[u32] = &[2, 3, 4, 5, 6, 7];
 
 /// The oldest model schema that reads every value this code writes: one above the last
@@ -158,12 +164,12 @@ mod tests {
         }
     }
 
-    /// 1 → 2 through 7 → 8 shipped breaking, so a reader needs schema 8 (9 after the step to
-    /// 9, which is breaking too).
+    /// 1 → 2 through 7 → 8 shipped breaking, and 8 → 9 is breaking too, so a reader needs
+    /// schema 9.
     #[test]
     fn min_reader_schema_is_one_above_the_last_breaking_step() {
         assert!(RECORD_STEPS.iter().all(|s| s.class == StepClass::Breaking));
-        assert_eq!(MIN_READER_SCHEMA, 8);
+        assert_eq!(MIN_READER_SCHEMA, 9);
         assert_eq!(min_reader(&[]), 1);
         let synthetic = [
             Step {

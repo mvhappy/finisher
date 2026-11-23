@@ -1,0 +1,91 @@
+{
+  "author": "fixture",
+  "bindings": {
+    "$a": "a5",
+    "$c": "c9"
+  },
+  "committedAt": 1700000000000,
+  "intent": {
+    "author": "fixture",
+    "baseRev": 1,
+    "branch": "main",
+    "ops": [
+      {
+        "audio": {
+          "channels": 2,
+          "sampleRate": 48000
+        },
+        "duration": "600",
+        "fingerprint": "fp1:1111111111111111111111111111111111111111111111111111111111111111",
+        "id": "$a",
+        "kind": "media",
+        "op": "asset.add",
+        "path": "/Volumes/Shoot/Day 1/A001.mov",
+        "video": {
+          "height": 1080,
+          "rate": "30",
+          "width": 1920
+        }
+      },
+      {
+        "asset": "$a",
+        "at": "0",
+        "duration": "8",
+        "id": "$c",
+        "kind": "clip",
+        "mode": "ripple",
+        "op": "item.insert",
+        "sourceIn": "0",
+        "track": "t1"
+      }
+    ],
+    "schemaVersion": 8,
+    "txId": "01JC0000000000000000000081"
+  },
+  "inverse": [
+    {
+      "id": "c9",
+      "mode": "ripple",
+      "op": "item.remove"
+    },
+    {
+      "id": "a5",
+      "op": "asset.remove"
+    }
+  ],
+  "kind": "edit",
+  "parentHash": null,
+  "resolved": [
+    {
+      "audio": {
+        "channels": 2,
+        "sampleRate": 48000
+      },
+      "duration": "600",
+      "fingerprint": "fp1:1111111111111111111111111111111111111111111111111111111111111111",
+      "id": "a5",
+      "kind": "media",
+      "op": "asset.add",
+      "path": "/Volumes/Shoot/Day 1/A001.mov",
+      "video": {
+        "height": 1080,
+        "rate": "30",
+        "width": 1920
+      }
+    },
+    {
+      "asset": "a5",
+      "at": "0",
+      "duration": "8",
+      "id": "c9",
+      "kind": "clip",
+      "mode": "ripple",
+      "op": "item.insert",
+      "sourceIn": "0",
+      "track": "t1"
+    }
+  ],
+  "schemaVersion": 8,
+  "seq": 2,
+  "txId": "01JC0000000000000000000081"
+}

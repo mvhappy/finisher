@@ -7,7 +7,7 @@
 use serde_json::json;
 
 use crate::error::CoreError;
-use crate::model::{AssetKind, ItemBody, SCHEMA_VERSION};
+use crate::model::{ItemBody, SCHEMA_VERSION};
 use crate::ops::util::{normalize_body, normalize_interp, normalize_value};
 use crate::ops::{DeleteMode, InsertMode, ItemDelete, ItemInsert, ItemTrim, Op, TrimMode};
 use crate::time::Rational;
@@ -64,12 +64,14 @@ pub(crate) fn to_item(op: &Op) -> Op {
 }
 
 /// A client tx as it is committed (plan 4C Decision 6): every `clip.*` alias rewritten to its
-/// `item.*` op. A schema-1 tx is accepted when it holds only schema-1 op kinds (`asset.add`,
-/// `clip.insert`, `clip.trim`, `clip.delete`): it becomes schema 2, and its `asset.add`s name
-/// `kind: "media"`. A schema-1 tx with another op is `SCHEMA_VERSION` (with `opIndex`). A tx at
-/// an older schema whose steps up are identities for client txs (2 to 6 today) is stamped with
-/// the current one; any other version is left for the apply to refuse. Ids, bindings and `argsHash` are
-/// untouched.
+/// `item.*` op. A schema-1 tx is accepted when it holds only the schema-1 alias ops
+/// (`clip.insert`, `clip.trim`, `clip.delete`): it is stamped with the current schema. A
+/// schema-1 `asset.add` is `SCHEMA_VERSION {reason: "assetLocation"}`, as the client-op step
+/// from 8 refuses a schema-8 one (schema 9 names the file by location, arch D40); a schema-1 tx
+/// with another op is `SCHEMA_VERSION` (with `opIndex`). A tx at an older schema whose steps up
+/// are identities for client txs (none since 8 → 9, `upgrade::client_tx_upgrades`) is stamped
+/// with the current one; any other version is left for the apply to refuse. Ids, bindings and
+/// `argsHash` are untouched.
 ///
 /// The values an op carries are made canonical too, so the stored intent's bytes match the
 /// state it made: every `-0.0` in an `item.insert` body (graphic slots, caption overrides)
@@ -78,7 +80,20 @@ pub fn normalize(mut tx: Tx) -> Result<Tx, CoreError> {
     if tx.schema_version == 1 {
         for (i, op) in tx.ops.iter_mut().enumerate() {
             match op {
-                Op::AssetAdd(a) => a.kind = AssetKind::Media,
+                Op::AssetAdd(_) => {
+                    return Err(CoreError::new(
+                        "SCHEMA_VERSION",
+                        "a schema 1 asset.add names its file by path; schema 9 names it by location",
+                    )
+                    .with_details(json!({
+                        "expected": SCHEMA_VERSION,
+                        "actual": 1,
+                        "op": "asset.add",
+                        "opIndex": i,
+                        "reason": "assetLocation",
+                    }))
+                    .with_fix("probe the file again and send the schema-9 shape"));
+                }
                 Op::ClipInsert { .. } | Op::ClipTrim { .. } | Op::ClipDelete { .. } => {}
                 other => {
                     return Err(CoreError::new(

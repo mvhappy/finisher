@@ -1502,10 +1502,15 @@
         "bin": {
           "type": "string"
         },
+        "contentHash": {
+          "description": "The whole file's BLAKE3, `blake3:` and 64 lowercase hex, once hashed (schema 9).",
+          "type": "string"
+        },
         "duration": {
           "$ref": "#/$defs/Rational"
         },
         "fingerprint": {
+          "description": "What the file is: `fp2:` and 64 hex (the sampled fingerprint), `blake3:` and 64 hex\n(the whole-file hash, after a sampled collision), or `fp1:` (a `legacy` asset). Cache\nkeys and artifact ids name it.",
           "type": "string"
         },
         "font": {
@@ -1520,14 +1525,14 @@
         "kind": {
           "$ref": "#/$defs/AssetKind"
         },
+        "location": {
+          "$ref": "#/$defs/AssetLocation"
+        },
         "lottie": {
           "$ref": "#/$defs/LottieInfo"
         },
         "lut": {
           "$ref": "#/$defs/LutInfo"
-        },
-        "path": {
-          "type": "string"
         },
         "video": {
           "$ref": "#/$defs/VideoInfo"
@@ -1536,13 +1541,13 @@
       "required": [
         "id",
         "kind",
-        "path",
+        "location",
         "fingerprint"
       ],
       "type": "object"
     },
     "AssetAdd": {
-      "description": "`asset.add`: what probing found, by kind (plan 4C Task 7). Each kind carries its own\nfields and none of the others': `media` a positive `duration` and its `video`/`audio`\nstreams; `image` and `svg` an `image`; `lottieTemplate` a positive `duration` and `lottie`;\n`font` a `font` (with its whole-file SHA-256); `lut` a `lut`.",
+      "description": "`asset.add`: what probing found, by kind (plan 4C Task 7). Each kind carries its own\nfields and none of the others': `media` a positive `duration` and its `video`/`audio`\nstreams; `image` and `svg` an `image`; `lottieTemplate` a positive `duration` and `lottie`;\n`font` a `font` (with its whole-file SHA-256); `lut` a `lut`. The file is named by\n`location`, `fingerprint` and, when hashed at probe, `contentHash` (schema 9, arch D40).",
       "properties": {
         "audio": {
           "$ref": "#/$defs/AudioInfo"
@@ -1550,10 +1555,15 @@
         "bin": {
           "type": "string"
         },
+        "contentHash": {
+          "description": "The whole file's BLAKE3, `blake3:` and 64 lowercase hex.",
+          "type": "string"
+        },
         "duration": {
           "$ref": "#/$defs/Rational"
         },
         "fingerprint": {
+          "description": "From a client `fp2:` or `blake3:` and 64 lowercase hex; `fp1:` from replay and\ninternal applies only.",
           "type": "string"
         },
         "font": {
@@ -1570,14 +1580,14 @@
           "default": "media",
           "description": "`media` when absent: a sub-project 4B (schema 1) `asset.add` names no kind."
         },
+        "location": {
+          "$ref": "#/$defs/AssetLocation"
+        },
         "lottie": {
           "$ref": "#/$defs/LottieInfo"
         },
         "lut": {
           "$ref": "#/$defs/LutInfo"
-        },
-        "path": {
-          "type": "string"
         },
         "video": {
           "$ref": "#/$defs/VideoInfo"
@@ -1585,7 +1595,28 @@
       },
       "required": [
         "id",
-        "path",
+        "location",
+        "fingerprint"
+      ],
+      "type": "object"
+    },
+    "AssetHash": {
+      "description": "`asset.hash`: asset `id`, whose fingerprint is `fingerprint`, has the whole-file hash\n`contentHash`.",
+      "properties": {
+        "contentHash": {
+          "description": "`blake3:` and 64 lowercase hex; absent only in an inverse (the asset had none).",
+          "type": "string"
+        },
+        "fingerprint": {
+          "description": "The asset's fingerprint the hash was computed for (`ASSET_CHANGED` otherwise).",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
         "fingerprint"
       ],
       "type": "object"
@@ -1602,6 +1633,23 @@
         "matte"
       ],
       "type": "string"
+    },
+    "AssetLocation": {
+      "description": "An asset file's location: `path` below `root`.",
+      "properties": {
+        "path": {
+          "description": "Relative to the root: `/`-separated, as given (no Unicode normalisation). For a\n`legacy` root, schema 8's `path` string verbatim (absolute or relative).",
+          "type": "string"
+        },
+        "root": {
+          "$ref": "#/$defs/AssetRoot"
+        }
+      },
+      "required": [
+        "root",
+        "path"
+      ],
+      "type": "object"
     },
     "AssetMove": {
       "description": "`asset.move`: puts `asset` in `bin` (at the top when absent).",
@@ -1636,16 +1684,86 @@
       ],
       "type": "object"
     },
+    "AssetRoot": {
+      "description": "The folder an asset's path is relative to, by kind. A library or linked-folder id is a\nlower-case ULID, checked by shape only; the server maps it to a folder.",
+      "oneOf": [
+        {
+          "description": "The project's own folder.",
+          "properties": {
+            "kind": {
+              "const": "project",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A media library's root (`library.add`).",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "library",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A linked folder: a folder outside the project and every library that the server\nregistered when a file below it was linked (owner decision 1, 2026-11-23).",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "folder",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The upcast of a schema-8 `path`: accepted by replay and internal applies, refused from\nclients.",
+          "properties": {
+            "kind": {
+              "const": "legacy",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "AssetUpdate": {
-      "description": "`asset.update`: asset `id` now points at `path` with what probing it found.",
+      "description": "`asset.update`: asset `id` now points at `location` with what probing it found.",
       "properties": {
         "audio": {
           "$ref": "#/$defs/AudioInfo"
+        },
+        "contentHash": {
+          "description": "The new file's whole BLAKE3, `blake3:` and 64 lowercase hex; absent clears it.",
+          "type": "string"
         },
         "duration": {
           "$ref": "#/$defs/Rational"
         },
         "fingerprint": {
+          "description": "As `asset.add`'s: from a client `fp2:` or `blake3:`, `fp1:` from internal applies.",
           "type": "string"
         },
         "font": {
@@ -1665,14 +1783,14 @@
           ],
           "description": "What the new file probed as; it must be the asset's kind (`kindChanged`)."
         },
+        "location": {
+          "$ref": "#/$defs/AssetLocation"
+        },
         "lottie": {
           "$ref": "#/$defs/LottieInfo"
         },
         "lut": {
           "$ref": "#/$defs/LutInfo"
-        },
-        "path": {
-          "type": "string"
         },
         "pins": {
           "additionalProperties": {
@@ -1688,7 +1806,7 @@
       "required": [
         "id",
         "kind",
-        "path",
+        "location",
         "fingerprint"
       ],
       "type": "object"
@@ -9844,7 +9962,7 @@
       "type": "string"
     },
     "IntentTx": {
-      "description": "One transaction of an intent. Built only by [`IntentTx::from_tx`] (or decoded, which\nrefuses a raw `asset.add` path); its fields are read through accessors.",
+      "description": "One transaction of an intent. Built only by [`IntentTx::from_tx`] (or decoded, which\nrefuses a raw `asset.add` or `asset.update` path); its fields are read through accessors.",
       "properties": {
         "argsHash": {
           "$ref": "#/$defs/Hashed"
@@ -9861,7 +9979,7 @@
           "$ref": "#/$defs/BranchId"
         },
         "ops": {
-          "description": "The ops, each `asset.add` path a keyed path token ([`PathRef::token`]).",
+          "description": "The ops, each `asset.add` and `asset.update` `location.path` a keyed path token\n([`PathRef::token`]).",
           "items": {
             "$ref": "#/$defs/Op"
           },
@@ -15789,7 +15907,27 @@
               "type": "object"
             }
           ],
-          "description": "Replaces an asset's file in place: same id, new path, fingerprint and probe fields\n(schema 8)."
+          "description": "Replaces an asset's file in place: same id, new location, fingerprint and probe fields\n(schema 8)."
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/AssetHash"
+            },
+            {
+              "properties": {
+                "op": {
+                  "const": "asset.hash",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "Sets an asset's whole-file hash, for the file its fingerprint names (schema 9)."
         },
         {
           "allOf": [
@@ -27918,6 +28056,6 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "FinCore",
-  "x-minReaderSchema": 8,
-  "x-schemaVersion": 8
+  "x-minReaderSchema": 9,
+  "x-schemaVersion": 9
 }

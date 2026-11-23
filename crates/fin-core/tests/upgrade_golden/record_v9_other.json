@@ -1,0 +1,60 @@
+{
+  "author": "fixture",
+  "bindings": {
+    "$m": "m1"
+  },
+  "committedAt": 1700000000000,
+  "intent": {
+    "author": "fixture",
+    "baseRev": 3,
+    "branch": "main",
+    "ops": [
+      {
+        "at": "1",
+        "id": "$m",
+        "label": "path: /x",
+        "op": "marker.add",
+        "timeline": "tl1"
+      },
+      {
+        "item": "c1",
+        "op": "param.set",
+        "path": "opacity",
+        "value": 0.5
+      }
+    ],
+    "schemaVersion": 9,
+    "txId": "01JC0000000000000000000083"
+  },
+  "inverse": [
+    {
+      "item": "c1",
+      "op": "param.set",
+      "path": "opacity"
+    },
+    {
+      "marker": "m1",
+      "op": "marker.remove"
+    }
+  ],
+  "kind": "edit",
+  "parentHash": null,
+  "resolved": [
+    {
+      "at": "1",
+      "id": "m1",
+      "label": "path: /x",
+      "op": "marker.add",
+      "timeline": "tl1"
+    },
+    {
+      "item": "c1",
+      "op": "param.set",
+      "path": "opacity",
+      "value": 0.5
+    }
+  ],
+  "schemaVersion": 9,
+  "seq": 4,
+  "txId": "01JC0000000000000000000083"
+}
