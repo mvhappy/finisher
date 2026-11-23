@@ -292,11 +292,17 @@ fn a_renumbered_device_keeps_the_server_id() {
     let first = server_identity(&data).unwrap();
     ident_fs("unix:2:100", "5", "ext4-uuid");
     let next = server_identity(&data).unwrap();
-    assert_eq!((next.id.as_str(), next.renewed_reason), (first.id.as_str(), None));
+    assert_eq!(
+        (next.id.as_str(), next.renewed_reason),
+        (first.id.as_str(), None)
+    );
     assert_eq!(origin(&data)["dir"].as_str(), Some("unix:2:100"));
     // XFS: its filesystem id follows the device number, so a re-attach renews there.
     ident_fs("unix:3:100", "5", "xfs-dev3");
-    assert_eq!(server_identity(&data).unwrap().renewed_reason, Some("otherDirectory"));
+    assert_eq!(
+        server_identity(&data).unwrap().renewed_reason,
+        Some("otherDirectory")
+    );
 }
 
 /// Two ext4 volume roots made in the same second share inode 2 and the birth time; a copy
@@ -326,7 +332,10 @@ fn a_copy_with_the_same_inode_on_another_volume_is_renewed() {
     assert_eq!(next.renewed_reason, Some("otherDirectory"));
     // The same directory with a new birth time but the same device: a restore in place.
     ident("unix:2:2", Some("11"));
-    assert_eq!(server_identity(&data).unwrap().renewed_reason, Some("otherDirectory"));
+    assert_eq!(
+        server_identity(&data).unwrap().renewed_reason,
+        Some("otherDirectory")
+    );
 }
 
 /// An origin written before birth times keeps its id on the same directory, and records the
@@ -339,7 +348,10 @@ fn an_origin_without_a_birth_time_fills_it_in_without_renewing() {
     assert!(origin(&data).get("dirBorn").is_none());
     ident("unix:1:100", Some("5"));
     let next = server_identity(&data).unwrap();
-    assert_eq!((next.id.as_str(), next.renewed_reason), (first.id.as_str(), None));
+    assert_eq!(
+        (next.id.as_str(), next.renewed_reason),
+        (first.id.as_str(), None)
+    );
     assert_eq!(origin(&data)["dirBorn"].as_str(), Some("5"));
 }
 
@@ -353,10 +365,16 @@ fn a_legacy_origin_in_a_container_survives_a_device_change_once() {
     let first = server_identity(&data).unwrap();
     ident("unix:2:100", Some("5"));
     let next = server_identity(&data).unwrap();
-    assert_eq!((next.id.as_str(), next.renewed_reason), (first.id.as_str(), None));
+    assert_eq!(
+        (next.id.as_str(), next.renewed_reason),
+        (first.id.as_str(), None)
+    );
     assert_eq!(origin(&data)["dirBorn"].as_str(), Some("5"));
     ident("unix:3:100", Some("7"));
-    assert_eq!(server_identity(&data).unwrap().renewed_reason, Some("otherDirectory"));
+    assert_eq!(
+        server_identity(&data).unwrap().renewed_reason,
+        Some("otherDirectory")
+    );
 }
 
 /// Outside a container a legacy origin compares whole: another device renews.
