@@ -53,24 +53,39 @@ pub enum What {
     Other,
 }
 
-/// One entry of [`SegmentStore::list`] or [`SegmentStore::stat`].
+/// What [`SegmentStore::stat`] and a listed entry report about a name (a link not followed).
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Meta {
+    pub what: What,
+    pub len: u64,
+    pub modified: Option<SystemTime>,
+    /// A cloud-sync placeholder whose data is not local (`fsio::is_placeholder`, or marked by
+    /// the scan's test hook).
+    pub placeholder: bool,
+}
+
+/// One entry of [`SegmentStore::list`]: named even when its metadata could not be read.
+#[derive(Debug)]
 pub struct Listed {
     /// The entry's key; `None` when its name is not a valid key segment (not UTF-8, or holding
     /// a `\`), which the scan treats as a foreign file.
     pub key: Option<FolderKey>,
-    /// The name (lossy where it is not UTF-8), for messages.
+    /// The name (lossy where it is not UTF-8).
     pub name: String,
-    pub what: What,
-    pub len: u64,
-    pub modified: Option<SystemTime>,
-    /// Device and inode on Unix; volume serial and file id on Windows (the scan cache's
-    /// identity). Only for a regular file that is not a placeholder, in a reserved directory
-    /// (where the scan uses it; on Windows it opens the file). `None`: unknown or not asked.
-    pub identity: Option<(u64, u128)>,
-    /// A cloud-sync placeholder whose data is not local (`fsio::is_placeholder`, or marked by
-    /// the scan's test hook).
-    pub placeholder: bool,
+    /// `Err(NotFound)` when the entry went between the listing and its metadata (the scan
+    /// leaves it out); another `Err` when its metadata could not be read (the scan fails,
+    /// callers that only need names use the name).
+    pub meta: io::Result<Meta>,
+}
+
+/// What [`SegmentStore::list`] found.
+#[derive(Debug, Default)]
+pub struct Listing {
+    /// Every entry met, sorted by name as the OS spells it (the scan sorts by path).
+    pub entries: Vec<Listed>,
+    /// The listing itself failed part way (the directory's iterator): `entries` are those met
+    /// before. The scan fails; callers that skip what they cannot read go on.
+    pub cut_short: Option<io::Error>,
 }
 
 /// Why [`SegmentStore::publish_replacing`] did not publish. The staged bytes are gone either
@@ -123,15 +138,17 @@ pub trait SegmentStore: Send + Sync + fmt::Debug {
     /// Reads `key` to its end, keeping nothing (a placeholder's download); the byte count.
     fn read_through(&self, key: &FolderKey) -> io::Result<u64>;
 
-    /// `key`'s entry, without following a link; `None` if it is missing.
-    fn stat(&self, key: &FolderKey) -> io::Result<Option<Listed>>;
+    /// `key`'s metadata, without following a link; `None` if it is missing.
+    fn stat(&self, key: &FolderKey) -> io::Result<Option<Meta>>;
 
-    /// The entries directly in `dir`. A missing `dir` (or one that is a file) lists empty; an
-    /// entry that vanishes while it is listed is left out. An entry that cannot be read is an
-    /// `Err` entry, so each caller keeps its own policy (the scan fails on the first, most
-    /// callers skip it): the `Err` entries first, in the order met (a failure of the listing
-    /// itself ends it), then the others sorted by name as the OS spells it.
-    fn list(&self, dir: &FolderKey) -> io::Result<Vec<io::Result<Listed>>>;
+    /// The file's identity for the scan's cache: device and inode on Unix, volume serial and
+    /// file id on Windows (which opens the file: asked only for a regular file that is not a
+    /// placeholder). `None`: missing, or unknown (a store without identities).
+    fn identity(&self, key: &FolderKey) -> io::Result<Option<(u64, u128)>>;
+
+    /// The entries directly in `dir` ([`Listing`]). A missing `dir` (or one that is a file)
+    /// lists empty. Each entry carries its own outcome, so each caller keeps its policy.
+    fn list(&self, dir: &FolderKey) -> io::Result<Listing>;
 
     /// Deletes the file `key`. `NotFound` if it is missing.
     fn remove(&self, key: &FolderKey) -> io::Result<()>;

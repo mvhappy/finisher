@@ -11,7 +11,7 @@ use std::io::ErrorKind;
 
 use fin_core::CoreError;
 
-use super::{FolderKey, Listed, PublishError, ReadHow, SegmentStore, What};
+use super::{FolderKey, Meta, PublishError, ReadHow, SegmentStore, What};
 
 type Case = fn(&dyn SegmentStore);
 
@@ -40,8 +40,8 @@ const CASES: &[(&str, Case)] = &[
     ),
     ("list_of_a_file_is_empty", list_of_a_file_is_empty),
     (
-        "list_leaves_out_entries_removed_while_listing",
-        list_leaves_out_entries_removed_while_listing,
+        "list_names_entries_removed_while_listing",
+        list_names_entries_removed_while_listing,
     ),
     (
         "stat_reports_files_dirs_and_missing",
@@ -76,6 +76,10 @@ const CASES: &[(&str, Case)] = &[
     ),
     ("validate_plain_dirs_is_ok", validate_plain_dirs_is_ok),
     ("describe_names_the_key", describe_names_the_key),
+    (
+        "identity_is_stable_and_none_when_missing",
+        identity_is_stable_and_none_when_missing,
+    ),
 ];
 
 /// Runs every case on a fresh folder from `make`; panics naming the first case that fails.
@@ -110,13 +114,31 @@ fn put(s: &dyn SegmentStore, dir: &FolderKey, name: &str, bytes: &[u8]) -> Folde
     key
 }
 
-/// `dir`'s entries, each of which must be readable.
-fn listed(s: &dyn SegmentStore, dir: &FolderKey) -> Vec<Listed> {
-    s.list(dir)
-        .unwrap()
+/// A readable entry: its key, name and metadata.
+#[derive(Debug)]
+struct Row {
+    key: Option<FolderKey>,
+    name: String,
+    m: Meta,
+}
+
+/// `dir`'s entries, each of which must be readable, the listing complete.
+fn listed(s: &dyn SegmentStore, dir: &FolderKey) -> Vec<Row> {
+    let got = s.list(dir).unwrap();
+    assert!(got.cut_short.is_none(), "{got:?}");
+    got.entries
         .into_iter()
-        .map(|e| e.unwrap())
+        .map(|l| Row {
+            m: l.meta.unwrap(),
+            key: l.key,
+            name: l.name,
+        })
         .collect()
+}
+
+fn is_empty(s: &dyn SegmentStore, dir: &FolderKey) -> bool {
+    let got = s.list(dir).unwrap();
+    got.cut_short.is_none() && got.entries.is_empty()
 }
 
 fn names(s: &dyn SegmentStore, dir: &FolderKey) -> Vec<String> {
@@ -188,8 +210,8 @@ fn list_reports_files_dirs_len_and_names(s: &dyn SegmentStore) {
         .map(|l| {
             (
                 l.name.clone(),
-                l.what,
-                (l.what == What::File).then_some(l.len),
+                l.m.what,
+                (l.m.what == What::File).then_some(l.m.len),
             )
         })
         .collect();
@@ -204,26 +226,28 @@ fn list_reports_files_dirs_len_and_names(s: &dyn SegmentStore) {
     );
     for l in &got {
         assert_eq!(l.key.as_ref(), Some(&child(&root, &l.name)), "{l:?}");
-        assert!(!l.placeholder, "{l:?}");
+        assert!(!l.m.placeholder, "{l:?}");
     }
     let main = listed(s, &seg("main"));
     assert_eq!(main.len(), 1);
-    assert_eq!((main[0].name.as_str(), main[0].len), ("b.fseg", 2));
-    assert!(main[0].modified.is_some());
+    assert_eq!((main[0].name.as_str(), main[0].m.len), ("b.fseg", 2));
+    assert!(main[0].m.modified.is_some());
 }
 
 fn list_of_a_missing_dir_is_empty(s: &dyn SegmentStore) {
-    assert!(s.list(&seg("main")).unwrap().is_empty());
-    assert!(s.list(&FolderKey::devices()).unwrap().is_empty());
+    assert!(is_empty(s, &seg("main")));
+    assert!(is_empty(s, &FolderKey::devices()));
 }
 
 fn list_of_a_file_is_empty(s: &dyn SegmentStore) {
     let key = put(s, &FolderKey::compaction(), "m.json", b"{}");
-    assert!(s.list(&key).unwrap().is_empty());
+    assert!(is_empty(s, &key));
 }
 
-/// Entries removed by another thread while the directory is listed never fail the listing.
-fn list_leaves_out_entries_removed_while_listing(s: &dyn SegmentStore) {
+/// Entries removed by another thread while the directory is listed never fail the listing:
+/// each is readable or, gone between the listing and its metadata, `NotFound` (still named,
+/// for the callers that only need names; the scan leaves it out).
+fn list_names_entries_removed_while_listing(s: &dyn SegmentStore) {
     let dir = seg("main");
     let all: BTreeSet<String> = (0..64).map(|i| format!("f{i:03}")).collect();
     for n in &all {
@@ -236,21 +260,25 @@ fn list_leaves_out_entries_removed_while_listing(s: &dyn SegmentStore) {
             }
         });
         while !remover.is_finished() {
-            for l in s.list(&dir).unwrap() {
-                let l = l.unwrap();
+            let got = s.list(&dir).unwrap();
+            assert!(got.cut_short.is_none(), "{got:?}");
+            for l in got.entries {
                 assert!(all.contains(&l.name), "{l:?}");
+                assert_eq!(l.key, Some(child(&dir, &l.name)));
+                if let Err(e) = &l.meta {
+                    assert_eq!(e.kind(), ErrorKind::NotFound, "{l:?}");
+                }
             }
         }
         remover.join().unwrap();
     });
-    assert!(s.list(&dir).unwrap().is_empty());
+    assert!(is_empty(s, &dir));
 }
 
 fn stat_reports_files_dirs_and_missing(s: &dyn SegmentStore) {
     let key = put(s, &seg("main"), "a.fseg", b"abc");
     let f = s.stat(&key).unwrap().unwrap();
-    assert_eq!((f.what, f.len, f.name.as_str()), (What::File, 3, "a.fseg"));
-    assert_eq!(f.key.as_ref(), Some(&key));
+    assert_eq!((f.what, f.len), (What::File, 3));
     assert_eq!(s.stat(&seg("main")).unwrap().unwrap().what, What::Dir);
     assert_eq!(s.stat(&child(&seg("main"), "gone")).unwrap(), None);
     assert_eq!(s.stat(&child(&seg("br4"), "gone")).unwrap(), None);
@@ -311,7 +339,7 @@ fn publish_replacing_io_error_leaves_nothing(s: &dyn SegmentStore) {
         other => panic!("{other:?}"),
     }
     assert_eq!(calls, 0, "nothing was staged, nothing to check");
-    assert!(s.list(&seg("main")).unwrap().is_empty());
+    assert!(is_empty(s, &seg("main")));
 }
 
 fn make_dir_is_idempotent(s: &dyn SegmentStore) {
@@ -319,7 +347,7 @@ fn make_dir_is_idempotent(s: &dyn SegmentStore) {
     s.make_dir(&dir).unwrap();
     s.make_dir(&dir).unwrap();
     assert_eq!(s.stat(&dir).unwrap().unwrap().what, What::Dir);
-    assert!(s.list(&dir).unwrap().is_empty());
+    assert!(is_empty(s, &dir));
 }
 
 fn sync_dir_of_a_dir_is_ok(s: &dyn SegmentStore) {
@@ -336,7 +364,7 @@ fn remove_empty_root_keeps_a_full_root(s: &dyn SegmentStore) {
 
 fn remove_empty_root_of_an_empty_root_is_ok(s: &dyn SegmentStore) {
     s.remove_empty_root().unwrap();
-    assert!(s.list(&FolderKey::root()).unwrap().is_empty());
+    assert!(is_empty(s, &FolderKey::root()));
 }
 
 fn refresh_listing_leaves_nothing_behind(s: &dyn SegmentStore) {
@@ -363,4 +391,14 @@ fn validate_plain_dirs_is_ok(s: &dyn SegmentStore) {
 fn describe_names_the_key(s: &dyn SegmentStore) {
     let key = child(&seg("main"), "a.fseg");
     assert!(s.describe(&key).contains("a.fseg"), "{}", s.describe(&key));
+}
+
+/// Asked again, a file has the same identity (`None` where a store keeps none); a missing key
+/// has none.
+fn identity_is_stable_and_none_when_missing(s: &dyn SegmentStore) {
+    let key = put(s, &seg("main"), "a.fseg", b"a");
+    assert_eq!(s.identity(&key).unwrap(), s.identity(&key).unwrap());
+    let dot = put(s, &FolderKey::dot(), "lease.json", b"{}");
+    assert_eq!(s.identity(&dot).unwrap(), s.identity(&dot).unwrap());
+    assert_eq!(s.identity(&child(&seg("main"), "gone")).unwrap(), None);
 }

@@ -139,14 +139,15 @@ const ALLOWED: &[(&str, &str, &str, usize, Class)] = &[
     ("export/step.rs", "write", "reserved::no_links", 2, Folder),
     ("folder/local.rs", "guard", "reserved::no_links", 1, LocalImpl),
     ("folder/local.rs", "guard_listing", "reserved::no_links", 1, LocalImpl),
+    ("folder/local.rs", "identity", "fs::symlink_metadata", 1, LocalImpl),
     ("folder/local.rs", "list", ".metadata", 1, LocalImpl),
     ("folder/local.rs", "list", "fs::read_dir", 1, LocalImpl),
-    ("folder/local.rs", "listed", ".file_type", 1, LocalImpl),
-    ("folder/local.rs", "listed", ".is_dir", 1, LocalImpl),
-    ("folder/local.rs", "listed", ".is_file", 2, LocalImpl),
-    ("folder/local.rs", "listed", "fs::Metadata", 1, LocalImpl),
-    ("folder/local.rs", "listed", "fsio::is_placeholder", 1, LocalImpl),
     ("folder/local.rs", "make_dir", "fs::create_dir_all", 1, LocalImpl),
+    ("folder/local.rs", "meta", ".file_type", 1, LocalImpl),
+    ("folder/local.rs", "meta", ".is_dir", 1, LocalImpl),
+    ("folder/local.rs", "meta", ".is_file", 1, LocalImpl),
+    ("folder/local.rs", "meta", "fs::Metadata", 1, LocalImpl),
+    ("folder/local.rs", "meta", "fsio::is_placeholder", 1, LocalImpl),
     ("folder/local.rs", "publish_replacing", "File::create", 1, LocalImpl),
     ("folder/local.rs", "publish_replacing", "fs::remove_file", 1, LocalImpl),
     ("folder/local.rs", "publish_replacing", "fs::rename", 1, LocalImpl),
@@ -416,16 +417,62 @@ const METHODS: &[&str] = &[
     ".file_type()",
     ".canonicalize()",
     ".read_dir(",
+    ".symlink_metadata(",
+    ".read_link(",
 ];
 
-/// `File`'s and `OpenOptions`' constructors.
-const TYPE_FNS: &[(&str, &str)] = &[
-    ("File", "open"),
-    ("File", "create"),
-    ("File", "create_new"),
-    ("File", "options"),
-    ("OpenOptions", "new"),
+/// The `std::fs` types whose constructors are counted, imported under another name or not.
+const FS_TYPES: &[&str] = &["File", "OpenOptions", "DirBuilder", "DirEntry"];
+
+/// Path methods as values (`.filter(Path::is_dir)`).
+const PATH_FNS: &[&str] = &[
+    "exists",
+    "try_exists",
+    "is_file",
+    "is_dir",
+    "is_symlink",
+    "metadata",
+    "symlink_metadata",
+    "read_dir",
+    "read_link",
+    "canonicalize",
 ];
+
+/// `File`'s, `OpenOptions`' and `DirBuilder`'s constructors, and `DirEntry`'s and the path
+/// methods named by type (called or passed as values).
+fn type_fn(ty: &str, f: &str) -> bool {
+    match ty {
+        "File" => matches!(f, "open" | "create" | "create_new" | "options"),
+        "OpenOptions" | "DirBuilder" => f == "new",
+        "DirEntry" => matches!(f, "metadata" | "file_type"),
+        "Path" | "PathBuf" => PATH_FNS.contains(&f),
+        _ => false,
+    }
+}
+
+/// Wrappers re-exported by `pub use`: the re-exporting module's name (`crate` for `lib.rs`)
+/// → the name it exports → the wrapper's label.
+type Reexports = BTreeMap<String, BTreeMap<String, String>>;
+
+/// The name other modules reach `file` by: `crate` for `lib.rs`, else its module name.
+fn module_name(file: &str) -> String {
+    if file == "lib.rs" {
+        return "crate".to_owned();
+    }
+    let p = file.trim_end_matches(".rs").trim_end_matches("/mod");
+    p.rsplit('/').next().unwrap_or(p).to_owned()
+}
+
+/// The wrappers `im` (of `file`) re-exports.
+fn reexports_of(im: &Imports, file: &str) -> Reexports {
+    let mut out = Reexports::new();
+    for (alias, label) in &im.reexported {
+        out.entry(module_name(file))
+            .or_default()
+            .insert(alias.clone(), label.clone());
+    }
+    out
+}
 
 /// What a file's `use` items bring in, by the name they are used under.
 #[derive(Default, Debug)]
@@ -434,21 +481,26 @@ struct Imports {
     modules: BTreeMap<String, String>,
     /// A function, as its label (`fs::symlink_metadata`, `reserved::no_links`).
     items: BTreeMap<String, String>,
-    /// `File`, `OpenOptions` under another name.
+    /// `File`, `OpenOptions`, `DirBuilder`, `DirEntry` under another name.
     types: BTreeMap<String, String>,
     /// `std::fs::Metadata` imported (under this name), counted where it is used.
     metadata: Option<String>,
+    /// Wrappers this file's `pub use` items re-export: `(name, label)`.
+    reexported: Vec<(String, String)>,
 }
 
 /// The counted module a `use` path names, if any: `std::fs`, or `fsio` and the wrappers'
-/// modules reached from `crate`, `super` or `self`. (Inside `fsio/`, `super::x` is `fsio`'s
-/// own item: those files are the local implementation and are not resolved.)
-fn module_of(path: &[String]) -> Option<String> {
+/// modules reached from `crate`, `super` or `self` (or directly, in `lib.rs`). (Inside
+/// `fsio/`, `super::x` is `fsio`'s own item: those files are the local implementation and are
+/// not resolved.)
+fn module_of(path: &[String], file: &str) -> Option<String> {
     let last = path.last()?.as_str();
     let first = path.first()?.as_str();
     let ok = match last {
         "fs" => first == "std",
-        m if MODULES.contains(&m) => matches!(first, "crate" | "super" | "self"),
+        m if MODULES.contains(&m) => {
+            matches!(first, "crate" | "super" | "self") || (file == "lib.rs" && path.len() == 1)
+        }
         _ => false,
     };
     ok.then(|| last.to_owned())
@@ -529,7 +581,7 @@ fn use_tree(body: &str) -> Vec<(Vec<String>, String)> {
 }
 
 /// `code` with its `use` items blanked, and what they import (for `file`).
-fn take_uses(code: &str, file: &str) -> (String, Imports) {
+fn take_uses(code: &str, file: &str, re: &Reexports) -> (String, Imports) {
     let mut c: Vec<char> = code.chars().collect();
     let mut im = Imports::default();
     let mut i = 0;
@@ -546,15 +598,28 @@ fn take_uses(code: &str, file: &str) -> (String, Imports) {
             break;
         };
         let body: String = c[i + 3..end].iter().collect();
+        let public = {
+            let head: String = c[i.saturating_sub(16)..i].iter().collect();
+            let head = head.trim_end();
+            head.ends_with("pub") || head.ends_with(')') && head.contains("pub(")
+        };
         for (path, alias) in use_tree(&body) {
-            if let Some(m) = module_of(&path) {
+            if let Some(m) = module_of(&path, file) {
                 im.modules.insert(alias, m);
                 continue;
             }
-            let Some(m) = module_of(&path[..path.len().saturating_sub(1)]) else {
+            let prefix = &path[..path.len().saturating_sub(1)];
+            let item = path.last().map_or("", String::as_str);
+            let Some(m) = module_of(prefix, file) else {
+                // A wrapper re-exported elsewhere (`use crate::read_project_file`).
+                let via = prefix.last().map_or("", String::as_str);
+                if let Some(label) = re.get(via).and_then(|r| r.get(item))
+                    && !file.starts_with(home(label.split("::").next().unwrap_or("")))
+                {
+                    im.items.insert(alias, label.clone());
+                }
                 continue;
             };
-            let item = path.last().unwrap().as_str();
             assert!(
                 item != "*",
                 "{file}: a glob import from {m}: name what is used"
@@ -562,7 +627,7 @@ fn take_uses(code: &str, file: &str) -> (String, Imports) {
             let label = format!("{m}::{item}");
             match m.as_str() {
                 "fs" if item == "Metadata" => im.metadata = Some(alias),
-                "fs" if item == "File" || item == "OpenOptions" => {
+                "fs" if FS_TYPES.contains(&item) => {
                     im.types.insert(alias, item.to_owned());
                 }
                 "fs" if item.starts_with(|ch: char| ch.is_lowercase()) => {
@@ -574,8 +639,13 @@ fn take_uses(code: &str, file: &str) -> (String, Imports) {
                 {
                     im.items.insert(alias, label);
                 }
-                _ if WRAPPERS.contains(&(m.as_str(), item)) && !file.starts_with(home(&m)) => {
-                    im.items.insert(alias, label);
+                _ if WRAPPERS.contains(&(m.as_str(), item)) => {
+                    if public {
+                        im.reexported.push((alias.clone(), label.clone()));
+                    }
+                    if !file.starts_with(home(&m)) {
+                        im.items.insert(alias, label);
+                    }
                 }
                 _ => {}
             }
@@ -813,7 +883,7 @@ fn starts(c: &[char], i: usize, pat: &str) -> bool {
 }
 
 /// The call matched at `i` of `c` (stripped code of `file`, importing `im`), if any.
-fn call_at(c: &[char], i: usize, file: &str, im: &Imports) -> Option<String> {
+fn call_at(c: &[char], i: usize, file: &str, im: &Imports, re: &Reexports) -> Option<String> {
     let before = if i == 0 { '\0' } else { c[i - 1] };
     for m in METHODS {
         if starts(c, i, m) {
@@ -822,6 +892,11 @@ fn call_at(c: &[char], i: usize, file: &str, im: &Imports) -> Option<String> {
     }
     if starts(c, i, ".scan_for(") && !file.starts_with("scan/") {
         return Some(".scan_for".to_owned());
+    }
+    // `Scanner::scan(dir)`: one argument (an iterator's `.scan(init, f)` has two, a plan's
+    // `.scan()` none).
+    if starts(c, i, ".scan(") && !file.starts_with("scan/") && one_argument(c, i + 6) {
+        return Some(".scan".to_owned());
     }
     // Paths and bare names start at a token; a method of a wrapper's name
     // (`SegmentStore::refresh_listing`) is not the wrapper.
@@ -835,16 +910,21 @@ fn call_at(c: &[char], i: usize, file: &str, im: &Imports) -> Option<String> {
         let next = ident_at(c, i + n + 2);
         let ty = im.types.get(&id).map_or(id.as_str(), String::as_str);
         if let Some(f) = &next
-            && TYPE_FNS.contains(&(ty, f.as_str()))
+            && type_fn(ty, f)
         {
             return Some(format!("{ty}::{f}"));
+        }
+        let f = next?;
+        if let Some(label) = re.get(&id).and_then(|r| r.get(&f))
+            && !file.starts_with(home(label.split("::").next().unwrap_or("")))
+        {
+            return Some(label.clone());
         }
         let module = match im.modules.get(&id) {
             Some(m) => m.as_str(),
             None if MODULES.contains(&id.as_str()) => id.as_str(),
             None => return None,
         };
-        let f = next?;
         let counted = match module {
             "fs" if f == "Metadata" => true,
             "fs" => f.starts_with(|ch: char| ch.is_lowercase()),
@@ -865,9 +945,32 @@ fn call_at(c: &[char], i: usize, file: &str, im: &Imports) -> Option<String> {
     im.items.get(&id).cloned()
 }
 
-/// `(enclosing fn, call)` → count for the stripped, test-free `code` of `file`.
+/// Whether the parentheses opened right before `i` hold exactly one argument.
+fn one_argument(c: &[char], i: usize) -> bool {
+    let mut depth = 0usize;
+    let mut any = false;
+    for &ch in &c[i.min(c.len())..] {
+        match ch {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' if depth == 0 => return any,
+            ')' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => return false,
+            ch if !ch.is_whitespace() => any = true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// [`calls_with`] with no re-exports known.
 fn calls(code: &str, file: &str) -> BTreeMap<(String, String), usize> {
-    let (code, im) = take_uses(code, file);
+    calls_with(code, file, &Reexports::new())
+}
+
+/// `(enclosing fn, call)` → count for the stripped, test-free `code` of `file`, given the
+/// crate's re-exported wrappers.
+fn calls_with(code: &str, file: &str, re: &Reexports) -> BTreeMap<(String, String), usize> {
+    let (code, im) = take_uses(code, file, re);
     let c: Vec<char> = code.chars().collect();
     let mut out = BTreeMap::new();
     let mut depth = 0usize;
@@ -909,7 +1012,7 @@ fn calls(code: &str, file: &str) -> BTreeMap<(String, String), usize> {
             ';' if pending.as_ref().is_some_and(|(_, p)| *p == parens) => pending = None,
             _ => {}
         }
-        if let Some(call) = call_at(&c, i, file, &im) {
+        if let Some(call) = call_at(&c, i, file, &im, re) {
             // A signature's parameter types belong to its fn.
             let f = pending
                 .as_ref()
@@ -927,10 +1030,23 @@ fn calls(code: &str, file: &str) -> BTreeMap<(String, String), usize> {
 fn found() -> BTreeMap<(String, String, String), usize> {
     let mut files = Vec::new();
     sources(&src_dir(), "", &mut files);
+    let codes: Vec<(String, String)> = files
+        .into_iter()
+        .map(|(rel, path)| {
+            let code = drop_test_modules(&strip(&std::fs::read_to_string(&path).unwrap()));
+            (rel, code)
+        })
+        .collect();
+    // First the wrappers each file re-exports, then the calls.
+    let mut re = Reexports::new();
+    for (rel, code) in &codes {
+        for (m, names) in reexports_of(&take_uses(code, rel, &Reexports::new()).1, rel) {
+            re.entry(m).or_default().extend(names);
+        }
+    }
     let mut out = BTreeMap::new();
-    for (rel, path) in files {
-        let code = drop_test_modules(&strip(&std::fs::read_to_string(&path).unwrap()));
-        for ((f, call), n) in calls(&code, &rel) {
+    for (rel, code) in codes {
+        for ((f, call), n) in calls_with(&code, &rel, &re) {
             out.insert((rel.clone(), f, call), n);
         }
     }
@@ -1087,6 +1203,38 @@ fn c() { p.try_exists(); p.is_symlink(); p.canonicalize(); File::create_new(p); 
             "c .try_exists 1",
             "c File::create_new 1",
             "c fs::read 1",
+        ]
+    );
+}
+
+/// Path methods, method paths passed as values, `DirBuilder`, a wrapper re-exported by
+/// `pub use` (counted where it is used), and the scanner's `.scan(` told apart from an
+/// iterator's `.scan(init, f)` and a plan's `.scan()`.
+#[test]
+fn the_scanner_counts_method_values_builders_and_reexports() {
+    let lib = "pub use project_file::{Genesis, ProjectFile, read_project_file};";
+    let (_, im) = take_uses(&strip(lib), "lib.rs", &Reexports::new());
+    let re = reexports_of(&im, "lib.rs");
+    let code = r#"
+use crate::read_project_file as rp;
+use std::fs::DirEntry;
+fn d() { p.symlink_metadata(); p.read_link(); v.filter(Path::is_dir); v.filter(|p| PathBuf::exists(p)); e.map(DirEntry::metadata); fs::DirBuilder::new(); crate::read_project_file(d); rp(d); s.scan(&dir); it.scan(0, |a, b| x); vplan.scan(); }
+"#;
+    let got: Vec<_> = calls_with(&drop_test_modules(&strip(code)), "x.rs", &re)
+        .into_iter()
+        .map(|((f, call), n)| format!("{f} {call} {n}"))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            "d .read_link 1",
+            "d .scan 1",
+            "d .symlink_metadata 1",
+            "d DirBuilder::new 1",
+            "d DirEntry::metadata 1",
+            "d Path::is_dir 1",
+            "d PathBuf::exists 1",
+            "d project_file::read_project_file 2",
         ]
     );
 }
