@@ -1,0 +1,55 @@
+// #531: what a plugin writes to the server log names no folder, whatever its delimiters or
+// spaces: the host's known roots go whole, and a path run opened by a bracket or a quote
+// extends to its closer.
+import { homedir, tmpdir } from "node:os";
+import { describe, expect, test } from "vitest";
+import { addLogRoots, scrubLogText } from "../src/plugins/host/log.ts";
+import { stripDelimitedPaths } from "../src/plugins/scrub.ts";
+
+describe("plugin log scrub (#531)", () => {
+  test("the issue's examples leave nothing of the path", () => {
+    expect(scrubLogText("open</private.mov>")).toBe("open<<path>>");
+    expect(scrubLogText("open(/home/user/My Project/source.mov) failed")).toBe("open(<path>) failed");
+  });
+
+  test("a run opened by a bracket, quote or backtick extends to its closer", () => {
+    expect(stripDelimitedPaths("a [/x/My Folder/b.mov] c")).toBe("a [<path>] c");
+    expect(stripDelimitedPaths(`read "C:\\Users\\Jane Doe\\a.mov" now`)).toBe(`read "<path>" now`);
+    expect(stripDelimitedPaths("at `/srv/My Share/x` then")).toBe("at `<path>` then");
+    expect(stripDelimitedPaths("see ('file:///a%20b/My Docs/c.mov')")).toBe("see ('<path>')");
+    // Not a path inside: kept.
+    expect(stripDelimitedPaths("a (note: b) and [1/2] and 'it is'")).toBe("a (note: b) and [1/2] and 'it is'");
+  });
+
+  test("an unclosed opener falls back to the whitespace rule", () => {
+    expect(scrubLogText("open(/x/My Project/a.mov")).toBe("open(<path> Project/a.mov");
+  });
+
+  test("the host's roots go whole, spaces and all", () => {
+    const home = homedir();
+    expect(scrubLogText(`open ${home}/My Project/a.mov`)).not.toContain(home);
+    expect(scrubLogText(`tmp ${tmpdir()}/x y/z`)).not.toContain(tmpdir());
+    const data = "/srv/Finisher Data";
+    addLogRoots([data]);
+    expect(scrubLogText(`at file://${encodeURI(data)}/plugins/p/index.mjs:2:7 and ${data}/x`)).toBe("at <path> and <path>");
+  });
+
+  test("Windows verbatim and UNC forms", () => {
+    expect(scrubLogText("open \\\\?\\C:\\a\\b.mov and \\\\srv\\share\\c.mov")).toBe("open <path> and <path>");
+  });
+
+  test("prose without a path is unchanged; a path stops at a space outside delimiters", () => {
+    expect(scrubLogText("rendered 3/4 frames (75%) in 1:02, ok")).toBe("rendered 3/4 frames (75%) in 1:02, ok");
+    expect(scrubLogText("key=/a b")).toBe("key=<path> b");
+  });
+
+  test("a cut stays well formed and a line of openers is not quadratic", () => {
+    const s = scrubLogText(`(${"/é".repeat(3000)}`);
+    expect(Buffer.byteLength(s)).toBeLessThanOrEqual(4096);
+    expect(s.includes("\uFFFD")).toBe(false);
+    const t0 = performance.now();
+    scrubLogText("(/".repeat(2048));
+    scrubLogText("(".repeat(4096));
+    expect(performance.now() - t0).toBeLessThan(500);
+  });
+});

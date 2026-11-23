@@ -28,6 +28,11 @@ const escapeRe = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * `Application Support`, a Windows user name) goes whole, which `stripPaths` alone cannot do.
  */
 export function stripRoots(text: string, roots: readonly string[]): string {
+  return stripPaths(rootStripper(roots)(text));
+}
+
+/** `stripRoots` without its `stripPaths`, compiled once for `roots` (one alternation, longest form first). */
+export function rootStripper(roots: readonly string[]): (text: string) => string {
   const forms = new Set<string>();
   for (const r of roots) {
     if (r.length < 2) continue;
@@ -39,11 +44,29 @@ export function stripRoots(text: string, roots: readonly string[]): string {
     for (const w of [r, verbatim]) for (const f of [w, esc(w), esc(esc(w))]) forms.add(f);
     for (const f of [slash, `file://${slash.startsWith("/") ? "" : "/"}${slash}`, pathToFileURL(r).href]) forms.add(f);
   }
-  let out = text;
+  if (forms.size === 0) return (t) => t;
   // What follows a root up to a space, a quote, a backtick or `]`, and short of an escaped quote (`\"` in JSON text; `\\` is a pair).
-  for (const f of [...forms].sort((a, b) => b.length - a.length)) out = out.replace(new RegExp(`${escapeRe(f)}(?:[^\\s"'\`\\]\\\\]|\\\\\\\\|\\\\(?!["']))*`, process.platform === "win32" ? "gi" : "g"), "<path>");
-  return stripPaths(out);
+  const alt = [...forms].sort((a, b) => b.length - a.length).map(escapeRe).join("|");
+  const re = new RegExp(`(?:${alt})(?:[^\\s"'\`\\]\\\\]|\\\\\\\\|\\\\(?!["']))*`, process.platform === "win32" ? "gi" : "g");
+  return (t) => t.replace(re, "<path>");
 }
+
+/**
+ * `text` with each path run opened by a bracket, a quote or a backtick replaced by `<path>` up to
+ * its closer on the line, spaces and all (`open(/x/My Project/a.mov)`, #531); an opener without
+ * its closer is left to the whitespace rules. Over-removes: for logs, not for what a plugin reads.
+ */
+export function stripDelimitedPaths(text: string): string {
+  return text.replace(DELIMITED, (m) => `${m[0]}<path>${m.at(-1)}`);
+}
+
+const PATH_START = String.raw`(?:file:|[A-Za-z]:[\\/]|[\\/])`;
+const DELIMITED = new RegExp(
+  [["(", ")"], ["<", ">"], ["[", "]"], ['"', '"'], ["'", "'"], ["`", "`"]]
+    .map(([o, c]) => `${escapeRe(o as string)}${PATH_START}[^${escapeRe(c as string)}\\n]*${escapeRe(c as string)}`)
+    .join("|"),
+  "g",
+);
 
 /** `text` with every path-like run replaced by `<path>` (the separator before it is kept). */
 export function stripPaths(text: string): string {
@@ -58,11 +81,14 @@ export function stripPaths(text: string): string {
  * that starts at a root (`/`, `\`, after a label's `:` too: `file:/x`, `asset:/x`), one part or
  * many, any script, or a drive (`C:x`, `C:\x`).
  */
-const PLUGIN_PATH = /(^|[\s"'(=:,`[])(?:[/\\][^\s"',;)\]]+|[A-Za-z]:[^\s"',;)\]]+)/;
+const PLUGIN_PATH = /(^|[\s"'(<=:,`[])(?:[/\\][^\s"',;)\]]+|[A-Za-z]:[^\s"',;)\]]+)/;
 
-/** `text` as a plugin's log or a reply to a plugin may hold it: every location is `<path>`. */
-export function stripPluginPaths(text: string): string {
-  return stripPaths(text).replace(new RegExp(PLUGIN_PATH.source, "g"), "$1<path>");
+/**
+ * `text` as a plugin's log or a reply to a plugin may hold it: every location is `<path>`.
+ * Delimited runs first, then `roots` (`rootStripper`: the host's folders, whole), then the patterns.
+ */
+export function stripPluginPaths(text: string, roots: (t: string) => string = (t) => t): string {
+  return stripPaths(roots(stripDelimitedPaths(text))).replace(new RegExp(PLUGIN_PATH.source, "g"), "$1<path>");
 }
 
 function cleanValue(v: unknown, has: (t: string) => boolean = hasPath): unknown {
