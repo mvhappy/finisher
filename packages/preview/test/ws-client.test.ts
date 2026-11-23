@@ -1,0 +1,318 @@
+// The browser's RPC client (#317, arch D49) against a scripted `/rpc` server
+// (`support/ws-server.ts`). The client runs on Node's own `WebSocket` (the WHATWG API a page
+// has); the refused upgrade's failure is a double that only errors and closes, as a browser
+// reports it (no status, no body).
+import { afterEach, describe, expect, it } from "vitest";
+import { isFinError } from "../src/session/rpc.ts";
+import { connect, type WireClient } from "../src/rpc/ws-client.ts";
+import { type Conn, type Frame, type ScriptedServer, startWsServer, WsClient } from "./support/ws-server.ts";
+
+const GEN = { incarnation: "inc-1", n: 0 };
+const SUB = { projectId: "p1", branch: "main", fromRev: 3, generation: GEN };
+const servers: ScriptedServer[] = [];
+const clients: WireClient[] = [];
+
+afterEach(async () => {
+  for (const c of clients.splice(0)) c.close();
+  for (const s of servers.splice(0)) await s.stop();
+});
+
+async function server(opts: Parameters<typeof startWsServer>[0] = {}): Promise<ScriptedServer> {
+  const s = await startWsServer(opts);
+  servers.push(s);
+  return s;
+}
+
+function client(opts: Parameters<typeof connect>[0]): WireClient {
+  const c = connect(opts);
+  clients.push(c);
+  return c;
+}
+
+/** Tickets `t1`, `t2`, …, and how many were asked for. */
+function tickets(): { next: () => Promise<string>; count: () => number } {
+  let n = 0;
+  return { next: async () => `t${++n}`, count: () => n };
+}
+
+const requests = (frames: Frame[]): Frame[] => frames.filter((f) => f._tag === "Request");
+const acks = (frames: Frame[]): number => frames.filter((f) => f._tag === "Ack").length;
+const tick = (ms = 30): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/** A WebSocket the server refused, as a page sees it: an `error`, then an abnormal `close`. */
+class RefusedSocket extends EventTarget {
+  static offered: string[][] = [];
+  readonly readyState: number = 3;
+  readonly protocol = "";
+  binaryType = "blob";
+  constructor(_url: string, protocols: string[]) {
+    super();
+    RefusedSocket.offered.push(protocols);
+    setTimeout(() => {
+      this.dispatchEvent(new Event("error"));
+      this.dispatchEvent(Object.assign(new Event("close"), { code: 1006, reason: "", wasClean: false }));
+    }, 5);
+  }
+  send(): void {
+    throw new Error("not open");
+  }
+  close(): void {}
+}
+
+describe("ws-client", () => {
+  it("offers_each_protocol_version", async () => {
+    const s = await server({ range: { min: 2, max: 4 }, onRequest: (conn, req) => conn.succeed(req.id, { protocolVersion: 3 }) });
+    const t = tickets();
+    const c = client({ url: s.url, ticket: t.next, protocol: { min: 2, max: 3 } });
+    await c.serverHello({});
+    const conn = await s.conn();
+    expect(conn.offered).toEqual(["finisher.v2", "finisher.v3", "finisher.ticket.t1"]);
+    // The hello states the client's range unless the caller gives one (arch D39).
+    expect(requests(conn.received)[0]).toEqual({ _tag: "Request", id: "1", tag: "server.hello", payload: { protocol: { min: 2, max: 3 } }, headers: [] });
+    expect(c.stats().protocol).toBe("finisher.v3");
+    // The default range is the contracts' (`PROTOCOL_MIN..PROTOCOL_VERSION`).
+    const d = client({ url: s.url, ticket: t.next });
+    await d.serverHello({});
+    expect((await s.conn(1)).offered).toEqual(["finisher.v2", "finisher.ticket.t2"]);
+  });
+
+  it("refused_upgrade_answers_426_with_range", async () => {
+    // The runner's side of a refused upgrade (`ws` reads what a page cannot): 426 with the range.
+    const s = await server({ range: { min: 3, max: 4 } });
+    const sock = new WsClient(s.url, ["finisher.v2", "finisher.ticket.t1"]);
+    const res = await new Promise<{ status: number; body: string; protocol: unknown }>((resolve, reject) => {
+      sock.once("unexpected-response", (_req, r) => {
+        let body = "";
+        r.on("data", (d: Buffer) => (body += String(d)));
+        r.on("end", () => resolve({ status: r.statusCode ?? 0, body, protocol: r.headers["sec-websocket-protocol"] }));
+      });
+      sock.once("open", () => reject(new Error("upgraded")));
+    });
+    expect(res.status).toBe(426);
+    expect(JSON.parse(res.body)).toEqual({ protocol: { min: 3, max: 4 } });
+    expect(res.protocol).toBe("finisher.v4");
+    // And the plain `GET /rpc` the client asks after a failed open answers the same.
+    const plain = await fetch(`http://127.0.0.1:${s.port}/rpc`);
+    expect(plain.status).toBe(426);
+    expect(await plain.json()).toEqual({ protocol: { min: 3, max: 4 } });
+  });
+
+  it("failed_open_then_http_range_is_mismatch", async () => {
+    const s = await server({ range: { min: 5, max: 6 } });
+    RefusedSocket.offered = [];
+    const c = client({ url: s.url, ticket: tickets().next, WebSocket: RefusedSocket });
+    const err = await c.projectList({}).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(isFinError(err)).toBe(true);
+    expect(err).toMatchObject({ code: "PROTOCOL_MISMATCH", details: { serverRange: { min: 5, max: 6 }, clientRange: { min: 2, max: 2 } } });
+    expect(RefusedSocket.offered).toEqual([["finisher.v2", "finisher.ticket.t1"]]);
+  });
+
+  it("failed_open_with_overlapping_range_is_transport_error", async () => {
+    // The ranges meet, so the refusal was something else (a ticket, an origin): not a mismatch.
+    const s = await server({ range: { min: 2, max: 3 } });
+    const c = client({ url: s.url, ticket: tickets().next, WebSocket: RefusedSocket });
+    const err = await c.projectList({}).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(Error);
+    expect(isFinError(err)).toBe(false);
+    // No answer at all (nothing listens) is a transport failure too.
+    await s.stop();
+    servers.length = 0;
+    const gone = client({ url: s.url, ticket: tickets().next, WebSocket: RefusedSocket });
+    const err2 = await gone.projectList({}).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(err2).toBeInstanceOf(Error);
+    expect(isFinError(err2)).toBe(false);
+  });
+
+  it("methods_send_their_tags", async () => {
+    const s = await server({ onRequest: (conn, req) => conn.succeed(req.id, { echo: req.tag }) });
+    const c = client({ url: s.url, ticket: tickets().next });
+    const tx = { txId: "x", author: "a", branch: "main", baseRev: 3, schemaVersion: 8, ops: [] };
+    const calls: Array<[string, () => Promise<unknown>, unknown]> = [
+      ["project.list", () => c.projectList({}), {}],
+      ["project.open", () => c.projectOpen({ projectId: "p1" }), { projectId: "p1" }],
+      ["project.create", () => c.projectCreate({ name: "N", rate: "30" }), { name: "N", rate: "30" }],
+      ["snapshot.get", () => c.snapshotGet({ projectId: "p1", branch: "main" }), { projectId: "p1", branch: "main" }],
+      ["tx.commit", () => c.txCommit({ projectId: "p1", tx, generation: GEN }), { projectId: "p1", tx, generation: GEN }],
+      ["media.url", () => c.mediaUrl({ projectId: "p1", asset: "a1", rung: "proxy540" } as never), { projectId: "p1", asset: "a1", rung: "proxy540" }],
+      ["media.previewFrames", () => c.mediaPreviewFrames({ projectId: "p1", timeline: "tl", at: ["0"] }), { projectId: "p1", timeline: "tl", at: ["0"] }],
+    ];
+    for (const [tag, call] of calls) expect(await call()).toEqual({ echo: tag });
+    const sent = requests((await s.conn()).received);
+    expect(sent.map((f) => [f.tag, f.payload])).toEqual(calls.map(([tag, , payload]) => [tag, payload]));
+    expect(sent.map((f) => f.id)).toEqual(["1", "2", "3", "4", "5", "6", "7"]);
+  });
+
+  it("unary_error_exit_throws_fin_error", async () => {
+    const s = await server({ onRequest: (conn, req) => conn.fail(req.id, { code: "CONFLICT", message: "moved", details: { reason: "headMoved" } }) });
+    const c = client({ url: s.url, ticket: tickets().next });
+    const err = await c.txCommit({ projectId: "p1", tx: {}, generation: GEN }).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(err).toEqual({ code: "CONFLICT", message: "moved", details: { reason: "headMoved" } });
+  });
+
+  it("stream_acks_after_consumer", async () => {
+    const s = await server();
+    const c = client({ url: s.url, ticket: tickets().next });
+    const it = c.opsSubscribe(SUB, new AbortController().signal)[Symbol.asyncIterator]();
+    const first = it.next();
+    const conn = await s.conn();
+    const [req] = requests(await conn.until((f) => requests(f).length === 1));
+    expect(req).toMatchObject({ tag: "ops.subscribe", payload: SUB });
+    conn.chunk(req!.id, [{ rev: 4 }, { rev: 5 }]);
+    expect((await first).value).toEqual({ rev: 4 });
+    expect((await it.next()).value).toEqual({ rev: 5 });
+    await tick();
+    // The consumer holds the last value: nothing is acknowledged until it asks for more.
+    expect(acks(conn.received)).toBe(0);
+    const third = it.next();
+    await conn.until((f) => acks(f) === 1);
+    expect(conn.received.at(-1)).toEqual({ _tag: "Ack", requestId: req!.id });
+    conn.chunk(req!.id, [{ rev: 6 }]);
+    expect((await third).value).toEqual({ rev: 6 });
+    const fourth = it.next();
+    await conn.until((f) => acks(f) === 2);
+    conn.succeed(req!.id, null);
+    expect(await fourth).toEqual({ done: true, value: undefined });
+    expect(conn.received.filter((f) => f._tag === "Interrupt")).toEqual([]);
+  });
+
+  it("patches_stream_and_unknown_frames", async () => {
+    const s = await server();
+    const c = client({ url: s.url, ticket: tickets().next });
+    const got: unknown[] = [];
+    const done = (async () => {
+      for await (const p of c.patchesSubscribe(SUB, new AbortController().signal)) got.push(p);
+    })();
+    const conn = await s.conn();
+    const [req] = requests(await conn.until((f) => requests(f).length === 1));
+    expect(req!.tag).toBe("patches.subscribe");
+    conn.sendRaw(`${JSON.stringify({ _tag: "Hint", requestId: req!.id })}\n${JSON.stringify({ _tag: "Chunk", requestId: req!.id, values: [{ rev: 4, txId: "t" }], extra: 1 })}\n`);
+    await conn.until((f) => acks(f) === 1);
+    conn.succeed(req!.id, null);
+    await done;
+    expect(got).toEqual([{ rev: 4, txId: "t" }]);
+    expect(c.stats().skipped).toBe(1);
+  });
+
+  it("stream_error_exit_throws_fin_error", async () => {
+    const s = await server();
+    const c = client({ url: s.url, ticket: tickets().next });
+    const got: unknown[] = [];
+    const run = (async () => {
+      for await (const tx of c.opsSubscribe(SUB, new AbortController().signal)) got.push(tx);
+    })();
+    const conn = await s.conn();
+    const [req] = requests(await conn.until((f) => requests(f).length === 1));
+    conn.chunk(req!.id, [{ rev: 4 }]);
+    await conn.until((f) => acks(f) === 1);
+    conn.fail(req!.id, { code: "HISTORY_REWOUND", message: "rewound", details: { branch: "main" }, fix: "read again" });
+    await expect(run).rejects.toEqual({ code: "HISTORY_REWOUND", message: "rewound", details: { branch: "main" }, fix: "read again" });
+    expect(got).toEqual([{ rev: 4 }]);
+  });
+
+  it("abort_ends_stream", async () => {
+    const s = await server();
+    const c = client({ url: s.url, ticket: tickets().next });
+    const ac = new AbortController();
+    const it = c.opsSubscribe(SUB, ac.signal)[Symbol.asyncIterator]();
+    const pending = it.next();
+    const conn = await s.conn();
+    const [req] = requests(await conn.until((f) => requests(f).length === 1));
+    ac.abort();
+    expect(await pending).toEqual({ done: true, value: undefined });
+    await conn.until((f) => f.some((x) => x._tag === "Interrupt"));
+    expect(conn.received.at(-1)).toEqual({ _tag: "Interrupt", requestId: req!.id });
+    // A late answer for the stopped stream is dropped; the connection still serves calls.
+    conn.chunk(req!.id, [{ rev: 4 }]);
+    // An already aborted signal sends nothing.
+    const none = c.opsSubscribe(SUB, ac.signal)[Symbol.asyncIterator]();
+    expect(await none.next()).toEqual({ done: true, value: undefined });
+    await tick();
+    expect(requests(conn.received)).toHaveLength(1);
+  });
+
+  it("abort_while_connecting_ends_stream", async () => {
+    // The embedder may hold the ticket (a reconnect it delays): an abort still ends the stream.
+    const s = await server();
+    let release!: (t: string) => void;
+    const c = client({ url: s.url, ticket: () => new Promise((r) => (release = r)) });
+    const ac = new AbortController();
+    const pending = c.opsSubscribe(SUB, ac.signal)[Symbol.asyncIterator]().next();
+    await tick();
+    ac.abort();
+    expect(await pending).toEqual({ done: true, value: undefined });
+    release("t1");
+    const conn = await s.conn();
+    await tick();
+    expect(requests(conn.received)).toEqual([]);
+  });
+
+  it("socket_close_is_transport_error", async () => {
+    const s = await server();
+    const t = tickets();
+    const c = client({ url: s.url, ticket: t.next });
+    const call = c.snapshotGet({ projectId: "p1", branch: "main" }).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    const stream = (async () => {
+      for await (const _ of c.opsSubscribe(SUB, new AbortController().signal)) void _;
+    })().then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    const conn = await s.conn();
+    await conn.until((f) => requests(f).length === 2);
+    conn.drop();
+    for (const err of [await call, await stream]) {
+      expect(err).toBeInstanceOf(Error);
+      expect(isFinError(err)).toBe(false);
+    }
+    // The next call opens a new socket with a new ticket and replays nothing.
+    const again = c.snapshotGet({ projectId: "p1", branch: "other" });
+    const conn2: Conn = await s.conn(1);
+    const [req] = requests(await conn2.until((f) => requests(f).length === 1));
+    conn2.succeed(req!.id, { rev: 1, project: {}, generation: GEN });
+    expect(await again).toEqual({ rev: 1, project: {}, generation: GEN });
+    expect(t.count()).toBe(2);
+    expect(conn2.ticket).toBe("t2");
+    expect(requests(conn2.received).map((f) => f.payload)).toEqual([{ projectId: "p1", branch: "other" }]);
+  });
+
+  it("protocol_violation_closes_the_socket", async () => {
+    const s = await server();
+    const c = client({ url: s.url, ticket: tickets().next });
+    const call = c.projectList({}).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    const conn = await s.conn();
+    await conn.until((f) => requests(f).length === 1);
+    conn.sendRaw("this is not json\n");
+    const err = await call;
+    expect(err).toBeInstanceOf(Error);
+    expect(isFinError(err)).toBe(false);
+    await conn.closed;
+  });
+
+  it("close_is_final", async () => {
+    const s = await server({ onRequest: (conn, req) => conn.succeed(req.id, {}) });
+    const c = client({ url: s.url, ticket: tickets().next });
+    await c.projectList({});
+    c.close();
+    await (await s.conn()).closed;
+    await expect(c.projectList({})).rejects.toBeInstanceOf(Error);
+    expect(s.conns).toHaveLength(1);
+  });
+});

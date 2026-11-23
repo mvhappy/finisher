@@ -1,8 +1,10 @@
 /**
- * The RPC surface the preview engine needs (6F Task 11). `PreviewRpc` is an interface: the test
- * harness passes an Effect RPC client over `ws` (ticket minted by the test runner through
- * `auth.ticket`), sub-project 9 passes its own. Payloads and results are the contracts' types
- * (`@finisher/contracts`, types only: nothing of Effect is loaded here).
+ * The RPC surface the preview engine needs (6F Task 11). `PreviewRpc` is an interface: the
+ * package ships its own client over the wire `fin` speaks (`../rpc/ws-client.ts`, #317), which
+ * the test harness runs over a ticketed WebSocket (ticket minted by the test runner through
+ * `auth.ticket`) and sub-project 9 ships; tests pass a fake. `ClientRpc` is the wider surface a
+ * client page needs beside it (connect, open, edit, patches, server frames). Payloads and results
+ * are the contracts' types (`@finisher/contracts`, types only: nothing of Effect is loaded here).
  *
  * Failures are thrown as `FinErrorLike` objects `{code, message, details, fix?}` (what the
  * RPC client decodes a `FinError` to). Anything thrown without a string `code` is a transport
@@ -12,14 +14,42 @@
  * member to `CapTarget` (`cap-urls.ts`); `CapUrls` mints through its `mint` option
  * (`CapUrlsOptions`, `cap-urls.ts`), so nothing else in the pool changes.
  */
-import type { CommittedTx } from "@finisher/core-types";
-import type { MediaUrlPayload, MediaUrlSuccess, SnapshotGetPayload, SnapshotGetSuccess, OpsSubscribePayload } from "@finisher/contracts";
+import type { CommittedTx, PatchRecord } from "@finisher/core-types";
+import type {
+  MediaPreviewFramesPayload,
+  MediaPreviewFramesSuccess,
+  MediaUrlPayload,
+  MediaUrlSuccess,
+  OpsSubscribePayload,
+  ProjectCreatePayload,
+  ProjectListPayload,
+  ProjectListSuccess,
+  ProjectOpenPayload,
+  ProjectRefSuccess,
+  ServerHelloPayload,
+  ServerHelloSuccess,
+  SnapshotGetPayload,
+  SnapshotGetSuccess,
+  TxCommitPayload,
+} from "@finisher/contracts";
 
 export type SnapshotGetParams = typeof SnapshotGetPayload.Type;
 export type SnapshotGetResult = typeof SnapshotGetSuccess.Type;
 export type OpsSubscribeParams = typeof OpsSubscribePayload.Type;
 export type MediaUrlParams = typeof MediaUrlPayload.Type;
 export type MediaUrlResult = typeof MediaUrlSuccess.Type;
+export type ServerHelloParams = typeof ServerHelloPayload.Type;
+export type ServerHelloResult = typeof ServerHelloSuccess.Type;
+export type ProjectListParams = typeof ProjectListPayload.Type;
+export type ProjectListResult = typeof ProjectListSuccess.Type;
+export type ProjectOpenParams = typeof ProjectOpenPayload.Type;
+export type ProjectCreateParams = typeof ProjectCreatePayload.Type;
+export type ProjectRefResult = typeof ProjectRefSuccess.Type;
+/** `generation` is required: the one read with the snapshot the tx was made against. */
+export type TxCommitParams = typeof TxCommitPayload.Type;
+export type MediaPreviewFramesParams = typeof MediaPreviewFramesPayload.Type;
+/** Untyped in the contracts (`{timeline, rev, frames: [{at, key, file, plan, …}], …}`, `media.ts`). */
+export type MediaPreviewFramesResult = typeof MediaPreviewFramesSuccess.Type;
 
 /** `{code, message, details, fix?}`: the shape of every error the server and `fin-wasm` give. */
 export interface FinErrorLike {
@@ -46,4 +76,19 @@ export interface PreviewRpc {
    */
   opsSubscribe(params: OpsSubscribeParams, signal: AbortSignal): AsyncIterable<CommittedTx>;
   mediaUrl(params: MediaUrlParams): Promise<MediaUrlResult>;
+}
+
+/**
+ * A client page's RPC surface (#317): `PreviewRpc` and what connecting, opening and editing
+ * need. `serverHello` states the client's protocol range when `params.protocol` is absent.
+ * `patchesSubscribe` (arch D50, #320) follows the same rules as `opsSubscribe`.
+ */
+export interface ClientRpc extends PreviewRpc {
+  serverHello(params: ServerHelloParams): Promise<ServerHelloResult>;
+  projectList(params: ProjectListParams): Promise<ProjectListResult>;
+  projectOpen(params: ProjectOpenParams): Promise<ProjectRefResult>;
+  projectCreate(params: ProjectCreateParams): Promise<ProjectRefResult>;
+  txCommit(params: TxCommitParams): Promise<CommittedTx>;
+  mediaPreviewFrames(params: MediaPreviewFramesParams): Promise<MediaPreviewFramesResult>;
+  patchesSubscribe(params: OpsSubscribeParams, signal: AbortSignal): AsyncIterable<PatchRecord>;
 }
