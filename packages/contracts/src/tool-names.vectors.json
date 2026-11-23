@@ -1,0 +1,12 @@
+{
+  "comment": "Registry names and their tool names (arch D54, #325). Read by tool-names.test.ts and by crates/fin's registry_names_tests.rs: `blake3` is the full BLAKE3 digest of the name's UTF-8 bytes, 64 lower-case hex digits, checked against the Rust crate; a plugin name over 48 characters takes its first 16.",
+  "vectors": [
+    { "name": "clip.insert", "blake3": "6d42f0cf29042914a840970e1f331c5bedf74af7ff5def47ffa3b3b6d6f4633d", "toolName": "clip_insert" },
+    { "name": "cherry-pick", "blake3": "8cb3f91ffc3440a91e3c9767ebddef0bfefa34233191a38c99007fce2e35d847", "toolName": "cherry-pick" },
+    { "name": "plugin:@example/rust-tools/trim-silence", "blake3": "da46715c9556e6c9a3a959a3c59fbe29e7d9bb40686e1430913a5e30737430dc", "toolName": "x_example_rust-tools_trim-silence" },
+    { "name": "plugin:@abcdefghij/klmnopqrstuvwxyz/abcdefghijklmnopqr", "blake3": "d8a888514695bcbac72d3281e32f2ee5ee473c8d794421ed77bf537ac60ecb41", "toolName": "x_abcdefghij_klmnopqrstuvwxyz_abcdefghijklmnopqr" },
+    { "name": "plugin:@abcdefghij/klmnopqrstuvwxyz/abcdefghijklmnopqrs", "blake3": "f81abc888ed46f3ac0b7db7b027de6ed4ecf6aeb6d260b5ac3dccc87d4153034", "toolName": "x_abcdefghij_klmnopqrstuvwxy_f81abc888ed46f3a" },
+    { "name": "plugin:@studio-tools/long-running-batch/export-everything", "blake3": "9d6ff93693f3e3b08602d47abd6e66873e813de7c989d0b802c44753d5ef6e93", "toolName": "x_studio-tools_long-running-_9d6ff93693f3e3b0" },
+    { "name": "plugin:@studio-tools/long-running-batch/export-everything-again", "blake3": "dc38cc05a13d8258542554e40de32786ac4a02fc6325881e3b5e339645b5c126", "toolName": "x_studio-tools_long-running-_dc38cc05a13d8258" }
+  ]
+}
