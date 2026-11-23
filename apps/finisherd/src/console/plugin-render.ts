@@ -114,20 +114,26 @@ export function installedLine(p: InstalledRow): string {
 }
 
 /**
- * A search hit as lines: the hit, then, when this host would refuse it (`incompatible`, the
- * `PLUGIN_HOST_API` details, #428), why, indented. The range is named as a need only when
- * nothing is missing: with `missing` it may admit this host.
+ * A search hit as lines: the hit, then why this host would refuse it, indented: its host API
+ * (`incompatible`, the `PLUGIN_HOST_API` details, #428), then its platform (`platformExcluded`,
+ * the `PLUGIN_PLATFORM` details, #481). The range is named as a need only when nothing is
+ * missing: with `missing` it may admit this host.
  */
 export function listingLines(l: Listing): string[] {
   const line = `${safe(l.id)} ${safe(l.latest)}  ${safe(l.kind)}  ${safe(l.license)}  registry ${safe(l.registryId)}`;
+  const out = [line];
   const i = l.incompatible;
-  if (i == null) return [line];
-  const missing = i.missing ?? [];
-  const why =
-    missing.length === 0
-      ? `needs host API ${safe(i.range)} (this host ${safe(i.host)})`
-      : `requires ${missing.map(safe).join(", ")}, which this host lacks (host API ${safe(i.range)}, this host ${safe(i.host)})`;
-  return [line, `  not installable here: ${why}`];
+  if (i != null) {
+    const missing = i.missing ?? [];
+    const why =
+      missing.length === 0
+        ? `needs host API ${safe(i.range)} (this host ${safe(i.host)})`
+        : `requires ${missing.map(safe).join(", ")}, which this host lacks (host API ${safe(i.range)}, this host ${safe(i.host)})`;
+    out.push(`  not installable here: ${why}`);
+  }
+  const p = l.platformExcluded;
+  if (p != null) out.push(`  not installable here: runs on ${p.platforms.map(safe).join(", ")} (this host ${safe(p.platform)})`);
+  return out;
 }
 
 /** A registry as lines for `registry ls` and `registry status`. */

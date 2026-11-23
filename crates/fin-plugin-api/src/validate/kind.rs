@@ -213,21 +213,10 @@ fn compatibility(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
         let details = serde_json::to_value(&i).expect("details serialise");
         out.push(Invalid::new("PLUGIN_HOST_API", i.message(), details));
     }
-    if m.kind == PluginKind::Code
-        && let Some(p) = ctx.platform
-        && !m.platforms.is_empty()
-        && !m.platforms.contains(&p)
-    {
-        let platforms: Vec<&str> = m.platforms.iter().map(|p| p.as_str()).collect();
-        out.push(Invalid::new(
-            "PLUGIN_PLATFORM",
-            format!(
-                "the plugin runs on {}, not {}",
-                platforms.join(", "),
-                p.as_str()
-            ),
-            json!({ "platforms": platforms }),
-        ));
+    // The same check as registry search's `platformExcluded` (#481).
+    if let Some(x) = super::compat::platform_excluded(m.kind, &m.platforms, ctx.platform) {
+        let details = serde_json::to_value(&x).expect("details serialise");
+        out.push(Invalid::new("PLUGIN_PLATFORM", x.message(), details));
     }
     if let (Some(Runtime::Node { node, .. }), Some(v)) = (&m.runtime, &ctx.node)
         && !node.matches(v)
