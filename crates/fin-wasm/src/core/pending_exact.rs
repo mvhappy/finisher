@@ -11,8 +11,11 @@
 //!   the concat's head part is not the exact prediction's, the head is drawn from the exact
 //!   prediction and the rest are rebased past it ([`Pending::draw_over_exact`]), as they will be
 //!   when its record arrives ([`crate::core::pending_resolve`]).
-//! - **Held.** When the exact prediction fails the queue is held; past
-//!   [`crate::core::pending::PREDICTION_WINDOW`] records it is no longer computed.
+//! - **Held.** When the exact prediction fails the queue is held. Past
+//!   [`crate::core::pending::PREDICTION_WINDOW`] records since its `baseRev` it is no longer
+//!   computed (a sent tx held then stays held until its answer), and past as many since the
+//!   frame of a held queue, which cannot move, the txs held behind the sent one are dropped
+//!   (`PENDING_FULL {what: "records"}`), so the records kept stay bounded (#586).
 
 use std::collections::BTreeMap;
 
@@ -22,9 +25,9 @@ use fin_core::{
     Applied, ApplyEnv, CoreError, MemIds, Op, Project, TextMeasurer, Tx, rebase_tx_env,
 };
 
-use crate::core::pending::Pending;
+use crate::core::pending::{Pending, State, full};
 use crate::core::pending_names::{ns, ns_ops, replace};
-use crate::core::pending_rebase::{Blamed, op_index, rebase_tail};
+use crate::core::pending_rebase::{Blamed, Frame, op_index, rebase_tail};
 
 /// The sent tx's prediction by the server's function.
 #[derive(Debug)]
@@ -32,6 +35,8 @@ pub(crate) struct Exact {
     /// The state at its `baseRev`; `None` once more records than the window arrived.
     pub(crate) base: Option<Project>,
     pub(crate) prediction: Option<Prediction>,
+    /// The window passed while the queue was held: it stays held until the sent tx's answer.
+    lapsed: bool,
 }
 
 /// The sent tx rebased to the head: its ops (positions mapped, its own placeholders) and their
@@ -47,6 +52,7 @@ impl Exact {
         Exact {
             base: Some(base.clone()),
             prediction: None,
+            lapsed: false,
         }
     }
 }
@@ -82,11 +88,12 @@ impl Pending {
     pub(crate) fn exact_failed(&self) -> bool {
         self.exact
             .as_ref()
-            .is_some_and(|x| x.base.is_some() && x.prediction.is_none())
+            .is_some_and(|x| x.lapsed || (x.base.is_some() && x.prediction.is_none()))
     }
 
-    /// Past the window, the sent tx is no longer predicted by the server's function.
-    pub(crate) fn check_window(&mut self) {
+    /// Past the window, the sent tx is no longer predicted by the server's function; a held
+    /// queue drops the txs behind it and moves its frame to the head (`committed`, `rev`).
+    pub(crate) fn check_window(&mut self, committed: &Project, rev: u64) {
         let Some(base_rev) = self
             .entries
             .first()
@@ -95,13 +102,32 @@ impl Pending {
         else {
             return;
         };
+        let held = self.entries[0].state == State::SentUnpredicted;
         let n = self.records.iter().filter(|c| c.rev > base_rev).count();
         if n > self.window
             && let Some(x) = &mut self.exact
         {
             x.base = None;
             x.prediction = None;
+            x.lapsed |= held;
             self.prune();
+        }
+        let since = self.records.iter().filter(|c| c.rev > self.frame().rev);
+        let n = since.count();
+        if held && n > self.window {
+            let because = Some(self.entries[0].tx_id.clone());
+            for t in (1..self.entries.len()).rev() {
+                let error = full(self.window, n, "records");
+                self.remove(t, Some((error, because.clone())));
+            }
+            if let Some(x) = &mut self.exact {
+                x.lapsed = true;
+            }
+            self.frame = Some(Frame {
+                project: committed.clone(),
+                rev,
+            });
+            self.records.clear();
         }
     }
 

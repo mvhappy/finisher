@@ -42,7 +42,8 @@
 //! - **Bounds.** At most [`PENDING_MAX`] txs and [`PENDING_MAX_BYTES`] of op JSON
 //!   (`PENDING_FULL {limit, have, what}`); past [`PREDICTION_WINDOW`] records since its
 //!   `baseRev` the sent tx is no longer predicted by the server's function (still `sent`, drawn
-//!   from its last prediction) until its answer.
+//!   from its last prediction; still held if it was) until its answer. A held queue past as many
+//!   records since its frame drops the txs behind the sent one (`PENDING_FULL` of `records`).
 //! - **In memory only.** Nothing here survives a reload (mobile decisions §1.4). A client on
 //!   `patches.subscribe` holds none: pending ops need `ops.subscribe`'s records.
 
@@ -269,9 +270,9 @@ fn reused(tx_id: &str, why: &str) -> CoreError {
         .with_fix("give each proposal a new txId")
 }
 
-/// `PENDING_FULL {limit, have, what}`: the queue would hold `have` of `what` (`transactions` or
-/// `bytes` of op JSON), past `limit`.
-fn full(limit: usize, have: usize, what: &str) -> CoreError {
+/// `PENDING_FULL {limit, have, what}`: the queue would hold `have` of `what` (`transactions`,
+/// `bytes` of op JSON, or `records` under a held queue), past `limit`.
+pub(super) fn full(limit: usize, have: usize, what: &str) -> CoreError {
     CoreError::new(
         "PENDING_FULL",
         format!("the pending queue would hold {have} {what}, past its limit of {limit}"),
@@ -530,11 +531,12 @@ impl Pending {
                 self.remember(&c.tx.tx_id, rev, &c.bindings);
                 self.remove(i, None);
                 self.records.push(c.clone());
+                self.check_window(committed, rev);
                 self.predict(committed, rev, m, 0);
             }
             None => {
                 self.records.push(c.clone());
-                self.check_window();
+                self.check_window(committed, rev);
                 self.predict(committed, rev, m, 0);
             }
         }
