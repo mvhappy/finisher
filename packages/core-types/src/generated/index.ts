@@ -12557,7 +12557,7 @@ export interface RebuildReport {
    */
   problem?: string | null;
   /**
-   * `missing`, `corrupt` or `manual`.
+   * `missing`, `corrupt`, `manual` or `seedDiffers`.
    */
   reason: string;
   /**

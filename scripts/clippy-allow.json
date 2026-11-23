@@ -72,6 +72,10 @@
     "reason": "Stats a file of the server's own font cache, and a job's granted asset font files, without following links: the cache's for fin_library::open_for_read's expectation, both to tell when bytes kept in memory are stale; its tests write a cache by path."
   },
   {
+    "path": "crates/fin-workers/src/media/svgs_tests.rs",
+    "reason": "Unit tests write a font cache, an SVG and a job manifest into a temporary directory by path and remove a font file between draws; never a library path."
+  },
+  {
     "path": "crates/fin-workers/src/media/escape.rs",
     "reason": "The media escape suite's probe makes file-system attempts by path inside a sandboxed media worker (test-hooks builds only)."
   },
