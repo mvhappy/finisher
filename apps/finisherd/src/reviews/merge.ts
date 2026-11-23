@@ -40,7 +40,7 @@ import { blake3Hex } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import { CREDENTIAL_AUTHOR, nothingLeft } from "./archive.ts";
-import { sessionIdOf, whenRewound } from "./plan.ts";
+import { ownerOf, sessionIdOf, whenRewound } from "./plan.ts";
 import { authorUnchanged, type Caller, principalKey, reviewClosed, sync, wrongKind, type ReviewWorkflow } from "./workflow.ts";
 
 export interface ReviewMergeReq {
@@ -157,7 +157,8 @@ function archiveIfFinished(w: ReviewWorkflow, c: Caller, item: ReviewItem, idemK
     // A retry never un-archives: the archive in effect may be a person's.
     if (source.state === "archived") return (mark(), true);
     const plan: ReviewPlan = yield* w.planner.now(item.projectId, item.source!, item.target!);
-    const authors = plan.entries.filter((e) => e.branch === source.id).map((e) => e.author);
+    // Whose each record is (`ownerOf`): a rollback's undo on a session's stack is that session's (#309).
+    const authors = plan.entries.filter((e) => e.branch === source.id).map(ownerOf);
     if (!nothingLeft(plan)) return false;
     const live = w.liveWriters(item.projectId, source.id);
     if (shared(authors, live)) return false;

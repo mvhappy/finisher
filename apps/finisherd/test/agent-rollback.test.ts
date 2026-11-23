@@ -669,8 +669,8 @@ describe("a rollback's undo stays with the session in its review (#309)", () => 
   /** A person's merge of `item`; the target before and after it. */
   async function merged(local: NdjsonClient, projectId: string, item: ReviewItem) {
     const before = await snapshot(local, projectId, item.target!);
-    const r = ok<{ merge: MergeReport }>(await local.call("review.merge", { itemId: item.id, expect: item.snapshot, idemKey: id(), acceptPending: true }));
-    return { before, after: await snapshot(local, projectId, item.target!), merge: r.merge };
+    const r = ok<{ merge: MergeReport; archived: boolean }>(await local.call("review.merge", { itemId: item.id, expect: item.snapshot, idemKey: id(), acceptPending: true }));
+    return { before, after: await snapshot(local, projectId, item.target!), merge: r.merge, archived: r.archived };
   }
 
   /** A parent running, its child (`coWriter`: on the parent's root) with run 1 (A) and run 2 (B). */
@@ -699,6 +699,10 @@ describe("a rollback's undo stays with the session in its review (#309)", () => 
     expect(m.merge.merged).toEqual(expect.arrayContaining([s.a, s.b]));
     expect(m.merge.merged).toHaveLength(3);
     expect(m.after).toEqual(m.before);
+    // The parent's undo on the child's stack is no second writer: the merged root is archived.
+    expect(m.archived).toBe(true);
+    const root = ok<{ branches: Array<{ id: string; state: string }> }>(await local.call("branch.list", { projectId, all: true })).branches.find((x) => x.id === s.root);
+    expect(root?.state).toBe("archived");
   });
 
   test("a person's rollback of a co-writer whose item is strict already (the parent wrote too): nothing of A or B reaches the target", async () => {
