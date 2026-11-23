@@ -1,0 +1,10 @@
+{
+  "$comment": "The asset file limits (plan 7G Decision 10; spec 7 §11.1). The one source of these numbers: fin-probe and fin read it at build time (crates/fin-probe/src/place.rs, crates/fin/src/limits.rs, include_str!), finisherd through @finisher/contracts/limits. A kind not listed has no size limit of its own (fonts and LUTs keep the probe's read limit).",
+  "version": 1,
+  "assetMaxBytes": {
+    "media": 2147483648,
+    "image": 2147483648,
+    "svg": 16777216,
+    "lottieTemplate": 16777216
+  }
+}

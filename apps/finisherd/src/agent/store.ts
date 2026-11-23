@@ -26,6 +26,7 @@ import { type Applied, addUsage, approvalExpired, INLINE_MAX, invalid, outboxOf,
 import { sessionInsertArgs, sessionListQuery, toApproval, toNode, toRun, toSession, ZERO_USAGE } from "./store-rows.ts";
 import { outboxItems, purgeTxRows, removeSessionRows } from "./store-ledger.ts";
 import { SessionNotes } from "./notes.ts";
+import { Placements } from "./workspace/placements.ts";
 import { SessionTxOutcomes } from "./store-outcomes.ts";
 import { SessionRollbacks } from "./store-rollback.ts";
 import { DbLedger, type SessionBranchState, SessionReviews, type SessionTx, SessionStates, SessionTree, SessionTxs, type TxOutcome } from "./store-tables.ts";
@@ -33,7 +34,7 @@ import { DbLedger, type SessionBranchState, SessionReviews, type SessionTx, Sess
 export type { Appended, Applied, NewApproval, NewNode, NewSession, OutboxEffect, OutboxItem, Recovery, RunStart, SessionQuery } from "./store-rows.ts";
 export type { SessionBranchState, SessionTx, SessionTryRow, TxOutcome } from "./store-tables.ts";
 
-registerChain("agent", [...AGENT_MIGRATIONS], { formatVersion: 12, minReaderVersion: 8 });
+registerChain("agent", [...AGENT_MIGRATIONS], { formatVersion: 13, minReaderVersion: 8 });
 
 const DAY_MS = 86_400_000;
 /** `agents.retentionDays` default (Decision 4). */
@@ -59,6 +60,7 @@ export class AgentStore {
   readonly rollbacks: SessionRollbacks; // rolled-back runs' nodes (7B Task 8)
   readonly reviews: SessionReviews; // the review items each session asked for (7B Task 11)
   readonly notes: SessionNotes; // `fin note`'s nodes (7G Task 7)
+  readonly placements: Placements; // `asset.probe {place}`'s copies (7G Task 10)
   #closed = 0; // synthetic results written since the store opened
   readonly root: string; // `<server-data>/agents`
 
@@ -75,6 +77,7 @@ export class AgentStore {
     this.rollbacks = new SessionRollbacks(control);
     this.reviews = new SessionReviews(control);
     this.notes = new SessionNotes(control);
+    this.placements = new Placements(control);
     this.#s = Object.fromEntries(Object.entries(STORE_SQL).map(([k, sql]) => [k, control.db.prepare(sql)]));
   }
 
