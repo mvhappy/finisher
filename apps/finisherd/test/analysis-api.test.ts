@@ -129,11 +129,12 @@ describe("AnalysisCache over napi", () => {
     const args = { ...job(r, text), artifact: ref };
     expect(await cache.commit(args)).toMatchObject({ existed: false, entry: { artifact: ref, kind } });
     const file = cache.fileOf(ref)!;
-    expect(file).toBe(join(realpathSync(join(serverData, "cache", "analysis")), "@acme", "vision", "faces", `${ref.slice(-16)}.json`));
+    // Compared by its tail: on Windows the binding answers the canonical `\\?\` form of the same path.
+    expect(file.endsWith(join("cache", "analysis", "@acme", "vision", "faces", `${ref.slice(-16)}.json`))).toBe(true);
     expect(readFileSync(file, "utf8")).toBe(text);
     // #460: `<kind>`'s uppercase letters are `_` and the lowercase letter in its directory name.
     const mixed = analysisArtifactRef(r, "@acme/vision:fAces");
-    expect(cache.fileOf(mixed)).toBe(join(realpathSync(join(serverData, "cache", "analysis")), "@acme", "vision", "f_aces", `${ref.slice(-16)}.json`));
+    expect(cache.fileOf(mixed)?.endsWith(join("cache", "analysis", "@acme", "vision", "f_aces", `${ref.slice(-16)}.json`))).toBe(true);
     expect(await cache.find("fp1", kind)).toMatchObject({ artifact: ref });
     await expect(cache.find("fp1", "nonsense")).rejects.toMatchObject({ code: "INVALID_REQUEST" });
     expect(await cache.status()).toMatchObject({ entries: 1, byKind: { [kind]: 1 } });

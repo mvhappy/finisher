@@ -930,7 +930,7 @@ fn pack_kinds_are_adopted_and_strays_at_the_at_levels_left_alone() {
         // case-insensitive disk does not alias them to `faces/`.
         root.join("@acme")
             .join("vision")
-            .join("Hands")
+            .join("Legs")
             .join("x.json"),
         root.join("@acme")
             .join("vision")
