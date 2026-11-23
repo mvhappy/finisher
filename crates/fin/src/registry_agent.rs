@@ -20,6 +20,8 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: crate::commands::apply::spec_schema,
+        id: None,
+        aliases: &[],
     },
     // Task 10: a project write a batch or apply line may hold (Decision 11, OD3).
     Command {
@@ -31,6 +33,8 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         mutates: true,
         composable: true,
         schema: || schema_of::<UpdateArgs>("asset.update"),
+        id: None,
+        aliases: &[],
     },
     // Task 6: reads of the server's `agent.context` view.
     Command {
@@ -42,6 +46,8 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         mutates: false,
         composable: false,
         schema: || schema_of::<context::NoArgs>("context"),
+        id: None,
+        aliases: &[],
     },
     Command {
         name: "budget",
@@ -52,6 +58,8 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         mutates: false,
         composable: false,
         schema: || schema_of::<context::NoArgs>("budget"),
+        id: None,
+        aliases: &[],
     },
     // Task 7: a note changes the session's own record, no project write: not keyed, no dry run.
     Command {
@@ -63,6 +71,8 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         mutates: true,
         composable: false,
         schema: || schema_of::<note::NoteArgs>("note"),
+        id: None,
+        aliases: &[],
     },
     // Task 8: a read of the server's bundled topics (`agent.guide`).
     Command {
@@ -74,6 +84,8 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         mutates: false,
         composable: false,
         schema: || schema_of::<GuideArgs>("guide"),
+        id: None,
+        aliases: &[],
     },
 ];
 

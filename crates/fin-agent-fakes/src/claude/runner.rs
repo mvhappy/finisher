@@ -119,6 +119,8 @@ struct Runner {
     /// An interrupt ended the turn: its remaining steps are skipped.
     interrupted: bool,
     eof: bool,
+    /// The foreground `Bash` command running now (`bash.rs`).
+    running: Option<std::process::Child>,
     last_is_error: bool,
     req_n: u64,
     /// The open turn's refused calls (`result.permission_denials`).
@@ -213,6 +215,7 @@ impl Runner {
             turn_open: false,
             interrupted: false,
             eof: false,
+            running: None,
             last_is_error: false,
             req_n: 0,
             denials: Vec::new(),
@@ -342,11 +345,15 @@ impl Runner {
         }
         let ended = self.turn_open;
         if ended {
+            // The CLI stops the command first, then writes the call's result (`bash.rs`).
+            self.stop_bash();
             let aborted_tools = self.abort_tools();
-            self.emit_result(Kind::Interrupted { aborted_tools });
+            if knob != OnInterrupt::ExitWithoutResult {
+                self.emit_result(Kind::Interrupted { aborted_tools });
+            }
             self.interrupted = true;
         }
-        if knob == OnInterrupt::Exit {
+        if matches!(knob, OnInterrupt::Exit | OnInterrupt::ExitWithoutResult) {
             let _ = std::io::stdout().flush();
             std::process::exit(self.finish_with(if sigint { 130 } else { 0 }));
         }
@@ -389,7 +396,7 @@ impl Runner {
                     }
                 }
                 Ok(None) | Err(RecvTimeoutError::Disconnected) => {
-                    self.eof = true;
+                    self.saw_eof();
                     return Ev::Eof;
                 }
                 Err(RecvTimeoutError::Timeout) => {}

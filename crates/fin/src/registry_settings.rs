@@ -23,6 +23,8 @@ const fn cmd(
         mutates: write,
         composable: write,
         schema,
+        id: None,
+        aliases: &[],
     }
 }
 

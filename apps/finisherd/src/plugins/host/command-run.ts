@@ -26,6 +26,7 @@ import { FinError, type JobView, type Principal } from "@finisher/contracts";
 import type { CommandRun, CommittedTx, PluginCommandRunRequest, PluginCommandRunResult } from "@finisher/core-types";
 import { pluginCommandOutcome } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
+import { branchNotAllowed } from "../../chain/fixes.ts";
 import { ulid } from "../../control/ulid.ts";
 import { finError } from "../../errors.ts";
 import type { JobEngine } from "../../jobs/api.ts";
@@ -34,7 +35,7 @@ import { type HostCalls, pinOf } from "./calls.ts";
 import { type CommandEntry, type CommandRegistry, parseCommandName } from "./commands.ts";
 import { principalClass } from "./keys.ts";
 import { scrubLogText } from "./log.ts";
-import { type Invoker, requirePermission } from "./rights.ts";
+import { type Invoker, requirePermission, type SessionReach } from "./rights.ts";
 import type { JobRights, Permission } from "@finisher/core-types";
 
 /**
@@ -76,7 +77,7 @@ export type CommitAsInvoker = (projectId: string, tx: unknown, generation: unkno
 export interface CommandRunDeps {
   readonly registry: CommandRegistry;
   readonly host: {
-    rightsOf(invoker: Invoker, grants: ReadonlyArray<Permission>, sessionRoot?: string): JobRights;
+    rightsOf(invoker: Invoker, grants: ReadonlyArray<Permission>, sessionRoot?: SessionReach): JobRights;
     readonly calls: Pick<HostCalls, "hold">;
   };
   readonly engine: Pick<JobEngine, "submit" | "wait" | "cancel">;
@@ -85,8 +86,8 @@ export interface CommandRunDeps {
     snapshot(projectId: string, branch: string): Effect.Effect<{ readonly rev: number; readonly project: unknown; readonly generation?: unknown }, FinError>;
   };
   readonly commit: CommitAsInvoker;
-  /** An agent session's root branch (its rights' branch reach). */
-  readonly sessionRootOf?: (p: Principal) => string | undefined;
+  /** An agent session's reach (`sessionReach`): its rights' branch reach. */
+  readonly sessionRootOf?: (p: Principal) => SessionReach | undefined;
   /** The author the invoker's records carry (the chain stamps a credential's own anyway). */
   readonly authorOf: (p: Principal) => string;
   readonly onRun?: (e: CommandRunEvent) => void;
@@ -174,6 +175,10 @@ export function makeCommandRun(d: CommandRunDeps) {
         if (denied !== undefined) return yield* Effect.fail(denied);
       }
       const branch = yield* d.projects.resolveBranch(req.projectId, req.branch ?? "main");
+      // A plan session's rights reach its base alone (`subtree: false`, #21): another branch is
+      // refused before its snapshot is read or the plugin learns of it. (A session's subtree is
+      // checked only at the plugin's host reads and its commit, after the job starts: #532.)
+      if (rights.branch?.subtree === false && branch !== rights.branch.root) return yield* Effect.fail(branchNotAllowed("plugin.command.run", req.branch ?? "main"));
       const snap = yield* d.projects.snapshot(req.projectId, branch);
       const pin = pinOf(snap);
       return yield* Effect.acquireUseRelease(
