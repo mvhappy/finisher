@@ -33,6 +33,8 @@ export interface Asker {
   readonly kind: string;
   readonly id: string;
   readonly human: boolean;
+  /** A person is present at the call (`personPresent`, #242): the planner's person checks ask this. */
+  readonly present: boolean;
 }
 
 export interface PluginsShape {

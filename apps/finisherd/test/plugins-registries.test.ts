@@ -15,8 +15,8 @@ import { pluginHandlers } from "../src/plugins/rpc.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
 
 const hooks = testHooks!;
-const CONSOLE = { kind: "console", id: "console", human: true } as const;
-const LOCAL = { kind: "local", id: "local", human: false } as const;
+const CONSOLE = { kind: "console", id: "console", human: true, present: true } as const;
+const LOCAL = { kind: "local", id: "local", human: false, present: false } as const;
 const DAY_MS = 86_400_000;
 
 let tmp: string;

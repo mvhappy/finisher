@@ -17,7 +17,7 @@ import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { CONSOLE as CONSOLE_P, LOCAL as LOCAL_P } from "../src/principal.ts";
 import { makePlugins, type MakePluginsOptions } from "../src/plugins/registries.ts";
 import { type ManifestCheck, refusalOf } from "../src/plugins/manifest-check.ts";
-import type { ValidationReport } from "@finisher/core-types";
+import type { InstallPlan, ValidationReport } from "@finisher/core-types";
 import { finError } from "../src/errors.ts";
 import { pluginHandlers } from "../src/plugins/rpc.ts";
 import { ReviewStore } from "../src/reviews/store.ts";
@@ -30,13 +30,13 @@ import { currentSandboxStatus } from "../src/sandbox/status.ts";
 const CONFINED = currentSandboxStatus().plugin.kind === "enforced";
 
 const hooks = testHooks!;
-const CONSOLE = { kind: "console", id: "console", human: true } as const;
+const CONSOLE = { kind: "console", id: "console", human: true, present: true } as const;
 /** An owner's paired device (5B): a person, holding the owner's scopes. */
-const DEVICE = { kind: "device", id: "01device00000000000000000a", human: true } as const;
-const LOCAL = { kind: "local", id: "local", human: false } as const;
-const AGENT = { kind: "agent", id: "01agent000000000000000000a", human: false } as const;
-const MCP = { kind: "mcp", id: "01mcp00000000000000000000a", human: false } as const;
-type Who = { readonly kind: string; readonly id: string; readonly human: boolean };
+const DEVICE = { kind: "device", id: "01device00000000000000000a", human: true, present: true } as const;
+const LOCAL = { kind: "local", id: "local", human: false, present: false } as const;
+const AGENT = { kind: "agent", id: "01agent000000000000000000a", human: false, present: false } as const;
+const MCP = { kind: "mcp", id: "01mcp00000000000000000000a", human: false, present: false } as const;
+type Who = { readonly kind: string; readonly id: string; readonly human: boolean; readonly present: boolean };
 const MINUTE = 60_000;
 
 let tmp: string;
@@ -461,6 +461,60 @@ describe("approval", () => {
     s.tables.addPlugin({ id: "@finisher/captions-basic", version: "1.0.0", source: "bundled", treeHash: "h", dir: "store/x", kind: "content", installedBy: "system:bundled", installedAt: now });
     expect(await codeOf(s.h["plugin.remove"]({ id: "@finisher/captions-basic" }, as(CONSOLE)))).toBe("PLUGIN_BUNDLED");
     expect(await codeOf(s.life.plan({ id: "@finisher/captions-basic", update: true }, CONSOLE))).toBe("PLUGIN_BUNDLED");
+  });
+});
+
+// Arch D53, #242: the planner's person checks ask whether a person is present, as the chain's
+// human-only rule does (`personPresent`): the owner's console key proved from a known agent
+// session's process, or from a peer that cannot be cleared, is not a person present.
+describe("a person present", () => {
+  /** pid 400 descends from session S1's CLI; 600's process cannot be cleared; 500 is a person's. */
+  const ORIGINS = [
+    ["agentSession", 400, { session: "S1" }],
+    ["unclearedPeer", 600, { unverified: "peerGone" }],
+  ] as const;
+  function chainedAt(s: Service, pid: number) {
+    const connections = new Connections("socket", () => "/sd/run/fin.sock");
+    connections.attach(1, { close() {}, closeAfterReply() {}, terminate() {} });
+    Object.assign(connections.get(1)!, { principal: { ...CONSOLE_P, scopes: [...SCOPES] }, peer: { pid }, peerStart: `${pid}0` });
+    connections.useLineage({
+      match: (p) => (p === 600 ? { unverified: "peerGone" } : p === 400 ? { session: "S1", pid: 200, start: "t:20" } : undefined),
+      lives: (m) => m.session === "S1",
+    });
+    const projects = { isOpen: () => false, dirOf: () => undefined, resolveBranch: () => Effect.succeed("main"), branches: () => Effect.succeed([]) };
+    const h = withChain(s.h, { connections, projects, audit: s.audit }) as unknown as Record<string, (p: unknown, o: unknown) => Effect.Effect<InstallPlan, FinError>>;
+    return (tag: string, payload: unknown) => h[tag]!(payload, { client: { id: 1 }, headers: {} });
+  }
+
+  test("a console principal cannot plan a downgrade", async () => {
+    const s = await setup({ packages: ["@acme/pack@1.0.0", "@acme/pack@1.1.0"] });
+    await install(s, "@acme/pack");
+    const req = { id: "@acme/pack", update: true, allowDowngrade: true, version: "1.0.0" };
+    for (const [name, pid, origin] of ORIGINS) {
+      // The chain refuses the escalated scope first; the planner refuses it again.
+      expect((await failure(chainedAt(s, pid)("plugin.plan", req)))?.details, name).toMatchObject({ reason: "agentProcess" });
+      // What the chain hands the handler: the principal and its connection's origin.
+      const handed = { ...as(CONSOLE, [...SCOPES]), origin: () => origin };
+      const e = await failure(s.h["plugin.plan"](req, handed));
+      expect([e?.code, (e?.details as { reason?: string }).reason], name).toEqual(["HUMAN_ONLY", "downgrade"]);
+      expect(await codeOf(s.life.plan(req, { ...CONSOLE, present: false })), name).toBe("HUMAN_ONLY");
+    }
+    expect(s.tables.installedOne("@acme/pack")?.version).toBe("1.1.0");
+  });
+
+  test("a plan it makes is not a person's plan and apply refuses it", async () => {
+    const s = await setup({ packages: ["@acme/pack@1.0.0"] });
+    for (const [name, pid] of ORIGINS) {
+      const plan = await run(chainedAt(s, pid)("plugin.plan", { id: "@acme/pack" }));
+      expect(s.tables.plan(plan.planId), name).toMatchObject({ byKind: "console", human: false, unusable: true });
+      const e = await failure(s.life.install({ planId: plan.planId, digest: plan.digest }, CONSOLE));
+      expect([e?.code, (e?.details as { reason?: string }).reason], name).toEqual(["HUMAN_ONLY", "planMaker"]);
+      expect(s.tables.installed(), name).toEqual([]);
+    }
+    // From a person's own process, it is a person's plan.
+    const mine = await run(chainedAt(s, 500)("plugin.plan", { id: "@acme/pack" }));
+    expect(s.tables.plan(mine.planId)).toMatchObject({ human: true, unusable: false });
+    expect((await run(s.life.install({ planId: mine.planId, digest: mine.digest }, CONSOLE))).plugin).toMatchObject({ id: "@acme/pack" });
   });
 });
 

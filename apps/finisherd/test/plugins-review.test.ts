@@ -109,7 +109,7 @@ describe("M2: what non-human principals may cost", () => {
     for (let i = 0; i < MAX_OPEN_PLANS; i++) await run(s.life.plan({ id: "@acme/pack" }, CONSOLE));
     expect(await codeOf(s.life.plan({ id: "@acme/pack" }, CONSOLE))).toBe("TOO_MANY_PLANS");
     // Nobody else's plans count against it, and a refused one leaves no staging behind.
-    await run(s.life.plan({ id: "@acme/pack" }, { kind: "device", id: "01device00000000000000000a", human: true }));
+    await run(s.life.plan({ id: "@acme/pack" }, { kind: "device", id: "01device00000000000000000a", human: true, present: true }));
     expect(readdirOrEmpty(join(f.serverData, "plugins", "staging")).length).toBe(MAX_OPEN_PLANS + 1);
     // An agent is capped too, though its plans hold no files.
     for (let i = 0; i < MAX_OPEN_PLANS; i++) await run(s.life.plan({ id: "@acme/pack" }, AGENT));
@@ -128,7 +128,7 @@ describe("M2: what non-human principals may cost", () => {
     for (let i = 0; i < MAX_OPEN_PLANS; i++) plans.push((await run(s.life.plan({ id: "@acme/pack" }, CONSOLE))).plan.planId);
     expect(await codeOf(s.life.plan({ id: "@acme/pack" }, CONSOLE))).toBe("TOO_MANY_PLANS");
     // Anyone else, however privileged, gets the answer a missing plan gets (a plan id is not probed).
-    const other = { kind: "device", id: "01device00000000000000000a", human: true };
+    const other = { kind: "device", id: "01device00000000000000000a", human: true, present: true };
     for (const stranger of [other, AGENT, LOCAL]) {
       expect(await codeOf(s.h["plugin.discard"]({ planId: plans[0]! }, as(stranger)))).toBe("PLAN_EXPIRED");
     }

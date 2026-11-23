@@ -67,7 +67,7 @@ export interface LifecycleDeps extends PlanDeps {
 }
 
 /** Who installs the plugins that come with Finisher. */
-export const BUNDLED_BY: Asker = { kind: "system", id: "bundled", human: false };
+export const BUNDLED_BY: Asker = { kind: "system", id: "bundled", human: false, present: false };
 
 const notInstalled = (id: string) => finError("PLUGIN_NOT_INSTALLED", `${id} is not installed`, { id }, "Check the plugin's id in the list of installed plugins.");
 
@@ -119,7 +119,8 @@ export function makeLifecycle(deps: LifecycleDeps) {
         yield* Effect.ignore(attempt(() => native.discardPlan(row.id)));
         return yield* Effect.fail(finError("PLAN_EXPIRED", `plan ${row.id} expired`, { reason: "expired", expiresAt: row.expiresAt }, "Make a new plan."));
       }
-      if (!row.human || !by.human) {
+      // The row's `human` is whether a person was present at the plan (`Asker.present`, #242).
+      if (!row.human || !by.present) {
         const who = row.human ? by.kind : row.byKind;
         return yield* Effect.fail(
           finError(
@@ -225,7 +226,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
   const autoUpdate = (id: string, by: Asker): Effect.Effect<Installed[], never> =>
     Effect.gen(function* () {
       const out: Installed[] = [];
-      if (!by.human) return out;
+      if (!by.present) return out;
       // Only what was verified under the root `id` has now updates by itself (review M1).
       const rows = tables
         .installed()
