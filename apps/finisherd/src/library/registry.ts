@@ -22,6 +22,7 @@ import { registerChain } from "../control/migrations.ts";
 import { libraries0001 } from "../control/migrations/libraries/0001.ts";
 import { ulid } from "../control/ulid.ts";
 import { attempt, finError, toFinError } from "../errors.ts";
+import { COLUMNS, type DbRow, effectiveStorage, parseRow } from "./registry-rows.ts";
 
 registerChain("libraries", [libraries0001], { formatVersion: 1, minReaderVersion: 1 });
 
@@ -131,32 +132,6 @@ export interface RegistryOptions {
   readonly clock?: () => number;
 }
 
-interface DbRow {
-  id: string;
-  name: string;
-  nameKey: string;
-  root: string;
-  rootKey: string;
-  aliases: string;
-  volume: string;
-  storage: string;
-  storageOverride: string | null;
-  state: LibraryState;
-  offlineReason: string | null;
-  include: string | null;
-  exclude: string;
-  kinds: string;
-  scan: string;
-  hydrate: number;
-  bandwidthMiBs: number | null;
-  stages: string;
-  gen: number;
-  createdBy: string;
-  createdAt: number;
-  lastPollAt: number | null;
-  lastFullAt: number | null;
-}
-
 const MAX_NAME = 64;
 export const STAGE_NAME = /^[a-z][a-zA-Z0-9.:-]{0,63}$/;
 
@@ -233,12 +208,6 @@ export function defaultScan(storage: LibraryStorage): LibraryScan {
   return { poll: "demand", full: "weekly" };
 }
 
-function effectiveStorage(detected: string, override: LibraryStorage | undefined): { storage: LibraryStorage; provider?: string } {
-  const [kind, provider] = detected.split(":") as [string, string | undefined];
-  const storage = override ?? (kind === "network" || kind === "sync" ? kind : "local");
-  return storage === "sync" && provider !== undefined && kind === "sync" ? { storage, provider } : { storage };
-}
-
 /**
  * Decision 14: a Linux FUSE sync root without a provider marker (the detected provider is
  * `unknown`) is catalogued from metadata only (`skipped`, `METADATA_ONLY`) unless the owner
@@ -262,41 +231,6 @@ export function metadataOnly(
 export function keyContains(outer: string, inner: string): boolean {
   return inner === outer || (inner.startsWith(outer) && (outer.endsWith("/") || inner[outer.length] === "/"));
 }
-
-function parseRow(r: DbRow): LibraryRow {
-  const override = r.storageOverride === null ? undefined : (r.storageOverride as LibraryStorage);
-  const { storage, provider } = effectiveStorage(r.storage, override);
-  return {
-    id: r.id,
-    name: r.name,
-    root: r.root,
-    rootKey: r.rootKey,
-    aliases: JSON.parse(r.aliases) as string[],
-    volume: JSON.parse(r.volume) as VolumeIdentity,
-    storage,
-    ...(provider === undefined ? {} : { provider }),
-    storageDetected: r.storage,
-    ...(override === undefined ? {} : { storageOverride: override }),
-    state: r.state,
-    ...(r.offlineReason === null ? {} : { offlineReason: r.offlineReason }),
-    ...(r.include === null ? {} : { include: JSON.parse(r.include) as string[] }),
-    exclude: JSON.parse(r.exclude) as string[],
-    kinds: JSON.parse(r.kinds) as string[] | "all",
-    scan: JSON.parse(r.scan) as LibraryScan,
-    hydrate: r.hydrate !== 0,
-    ...(r.bandwidthMiBs === null ? {} : { bandwidthMiBs: r.bandwidthMiBs }),
-    stages: JSON.parse(r.stages) as string[],
-    gen: r.gen,
-    createdBy: r.createdBy,
-    createdAt: r.createdAt,
-    ...(r.lastPollAt === null ? {} : { lastPollAt: r.lastPollAt }),
-    ...(r.lastFullAt === null ? {} : { lastFullAt: r.lastFullAt }),
-  };
-}
-
-const COLUMNS =
-  "id, name, nameKey, root, rootKey, aliases, volume, storage, storageOverride, state, offlineReason, include, exclude, kinds, scan, " +
-  "hydrate, bandwidthMiBs, stages, gen, createdBy, createdAt, lastPollAt, lastFullAt";
 
 function validateNew(input: NewLibrary) {
   const override = input.storage === undefined ? undefined : cleanOverride(input.storage);
