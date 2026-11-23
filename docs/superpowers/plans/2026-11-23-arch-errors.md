@@ -9,7 +9,7 @@
 | 1 | #323 | D51 | `arch-323-error-catalogue` | code (new crate, generator, gate; no behaviour change) |
 | 2 | #323 | D51 | `arch-323-catalogue-consumers` | code (`fin` and the console read the catalogue; the hand lists go) |
 | 3 | #323 | D51, D39 | `arch-323-typed-errors` | code (typed `FinError`, writer checks, the ratchet) |
-| 3b | #323 | D51, D39 | `arch-323-wire-class` | code (the optional `class` on the wire; **only if Owner question 1 is answered yes**) |
+| 3b | #323 | D51, D39 | `arch-323-wire-class` | code (the optional `class` on the wire; owner question 1 answered yes, 2026-11-23) |
 | 4a–4e | #323 | D51 | `arch-323-details-<feature>` | code (typed details per feature, parallel) |
 | 5 | #322 | D51, D39 | `arch-322-neutral-tool-calls` | code (node shape, read upcast, tolerant kinds) |
 | 6 | #322 | D51 | `arch-322-journal-tool-calls` | code (`agent.toolCall` v2, name tables) |
@@ -65,7 +65,7 @@ Each branch starts from `sp4c-edit-breadth` after its predecessors merged, unles
    - Decided (design review, 2026-11-23): (a).
 7. **What is generated.** `packages/contracts/errors.json`: `{version: 1, codes: [{code, class, feature, retired?, details: <JSON Schema>}], $defs}`, sorted by code. `packages/contracts/src/generated/errors.ts`: `ERROR_CLASS` (code → class), `ErrorCode` (the union), `ErrorDetails` (an interface keyed by code), one Effect schema per details type (through `effectSchemas`, as `schemas.ts`). The hand-written `error-catalogue.ts` holds `EXIT`, `exitCodeOf(code)`, `classOf`, `isKnownCode`.
 
-8. **History, not only equality.** The ledger test compares two files of one tree, so editing a class in both the row and the ledger, deleting a code from both, or adding a new `Open` row with a new `untyped.txt` line all pass it. New gate `scripts/check-error-ledger.mjs` (+ test; one row in `scripts/gates.mjs`), separate from the drift gates: against the merge base (`FIN_GATE_BASE`, else the integration branch, as `scripts/check-sdk-surface.mjs`), every `classes.txt` line of the base is still there unchanged (`ERROR_CLASS_CHANGED`, `ERROR_CODE_REMOVED`) and `untyped.txt` is a subset of the base's (`ERROR_NEWLY_UNTYPED`; a base without the file allows any content, once). The only exception is an entry in new `scripts/error-ledger-breaks.json` (`{code, from, to, issue}`, the shape of `scripts/dep-age-allow.json`).
+8. **History, not only equality.** The ledger test compares two files of one tree, so editing a class in both the row and the ledger, deleting a code from both, or adding a new `Open` row with a new `untyped.txt` line all pass it. New gate `scripts/check-error-ledger.mjs` (+ test; one row in `scripts/gates.mjs`), separate from the drift gates: against the merge base (`FIN_GATE_BASE`, else the integration branch, as `scripts/check-sdk-surface.mjs`), every `classes.txt` line of the base is still there unchanged (`ERROR_CLASS_CHANGED`, `ERROR_CODE_REMOVED`) and `untyped.txt` is a subset of the base's (`ERROR_NEWLY_UNTYPED`; a base without the file allows any content, once). No code has two `classes.txt` lines at the head (`ERROR_LEDGER_DUPLICATE`), so the gate does not lean on `ledger_holds` for that. The only exception is an entry in new `scripts/error-ledger-breaks.json` (`{code, from, to, issue}`, the shape of `scripts/dep-age-allow.json`): `from` and `to` classes for a changed class, or `from: "typed", to: "untyped"` for a code of the base ledger whose details type was dropped (a brand-new code never starts out untyped). No entry excuses a removed code: a code missing from the head ledger is always `ERROR_CODE_REMOVED`, since a removed code stays as a `retired: true` row (point 5). A malformed file, a duplicate entry or a code outside `^[A-Z][A-Z0-9_]*$` fails as `ERROR_LEDGER_BREAKS_INVALID`.
    - Decided (design review, 2026-11-23): as stated.
 
 **Steps.**
@@ -77,6 +77,7 @@ Each branch starts from `sp4c-edit-breadth` after its predecessors merged, unles
 - [ ] **1.6 Spec.** Amend arch §4 rule 4 (Spec correction 5: the catalogue's owner and the dependency direction). "Design (2026-11-23, #323): …" in arch §19 (source, generator, classes, ledger), control-plane §4.13, agent §15, plugins-first-class §9; arch §7 (the Rust/TypeScript boundary: `fin-errors` in the crate list).
 - [ ] **1.7 Verify.** `rtk cargo test -p fin-errors`, `rtk cargo clippy -p fin-errors --all-targets -- -D warnings`, `rtk pnpm regen` (no diff after), `rtk pnpm --filter @finisher/contracts test`, `rtk pnpm test:gates`, `rtk pnpm gates`. Commit `feat(errors): one catalogue of error codes in fin-errors, generated into contracts (#323)`.
 
+- **As built (2026-11-23).** The registries plan's Tasks 1–2 had not landed, so (index, lane B) `codes/mod.rs` is a hand-written index (one `mod` line and one `ALL` entry per feature, by name) and neither `scripts/registries/error-codes.mjs` nor `index_gen.rs` exists yet; switching to the emitter is that plan's Task 2's follow-up. `pnpm --filter @finisher/contracts test` is a new package script with the package's own `vitest.config.ts` (no global setup: the contracts' tests start no process). The generator's script is `pnpm --filter @finisher/core-types generate:errors`.
 - **Review fixes (Codex, 2026-11-23).** (1) The argument against a TypeScript source is gone (the registries plan now names `fin-errors`); arch §4 rule 4 is amended as part of this task, with the WASM and SDK rules stated. (2) `fin-errors` depends on `fin-core`, not the reverse, so D41's kernel details types stay in `seen.rs`. (3) No hand-written index: the emitter from the start; one owner per generated output; the regeneration order is the registries plan's (index in stage 1, catalogue export in stage 2). (4) A merge-base gate holds the history (point 8), with a shrink-only `untyped.txt` and a listed-exception file. (5) `merge=union` for the ledger is the registries plan's line (its Task 2), not an edit of this plan.
 
 ## Task 2: `fin` and the console read the catalogue (#323)
@@ -111,7 +112,7 @@ Each branch starts from `sp4c-edit-breadth` after its predecessors merged, unles
 
 **Open design points.**
 1. **The wire shape and unknown codes (D39).** (a) *Recommended:* `code` stays a string on the wire and in the type (`ErrorCode | (string & {})`); `details` stays `unknown` on the wire; the server stamps an optional **`class`** on every error it sends (from the catalogue; a plugin's own code inherits its carrier's). A reader that knows the code uses its own row; one that does not uses `class` (retry, wait, give up; `fin`: the exit), and with neither treats it as `internal`. Typed access is by narrowing: `detailsOf(e, "CONFLICT")` decodes with the generated schema and returns the typed details or `undefined`. (b) No `class`: an unknown code is always `internal` (a client one version behind shows a retryable error as a failure). (c) Close the `code` type to the union: an older reader then refuses a newer server's error, against D39.
-   - Decided (design review, 2026-11-23): the open `code` type and `detailsOf` are built in this task. **The `class` field is not**: it is Owner question 1 and, if approved, Task 3b. Until then an unknown code is `internal` everywhere, as today, and no test or spec line of this task mentions `class`.
+   - Decided (design review, 2026-11-23): the open `code` type and `detailsOf` are built in this task. **The `class` field is not**: it is Task 3b (owner question 1, answered yes on 2026-11-23). Until 3b lands an unknown code is `internal` everywhere, as today, and no test or spec line of this task mentions `class`.
 2. **Writers are strict, readers are tolerant.** A details type is closed for its writer (`deny_unknown_fields` in `check`; a field a raise site sends must be declared) and open for readers (generated Effect structs ignore fields they do not know; the raw `details` keeps them). Adding an optional field is additive; removing or retyping one is breaking.
    - Decided (design review, 2026-11-23): as stated.
 3. **Where writers are checked.** (a) *Recommended:* in tests, at the boundaries, never in production: (i) `finish()` (`crates/fin/tests/support/mod.rs:316`) runs `fin_errors::find(code).check(details)` on every error document any `fin` integration test prints; (ii) the server's one encode point checks every outgoing error when `FIN_STRICT_ERRORS=1` (set in `vitest.config.ts` and by `scripts/e2e.mjs`), failing the test with the code, the path and the reason; (iii) in production a mismatch is never turned into another error: it is sent as is. (b) Check in production and replace a mismatching error with `INTERNAL`: hides the real error from an agent.
@@ -128,7 +129,7 @@ Each branch starts from `sp4c-edit-breadth` after its predecessors merged, unles
 - [ ] **3.5 Verify.** `rtk pnpm --filter @finisher/contracts test`, `rtk pnpm --filter finisherd test`, `rtk cargo test -p fin`, typecheck, `rtk pnpm gates`. Commit `feat(errors): typed details by code, writers checked in tests (#323)`.
 - **Review fixes (Codex, 2026-11-23).** `details` stays optional where the schema admits `{}`; dynamic callers move to `finErrorRaw`; the Rust boundary is named (`output::error`); the strict-mode tests cover constructed, relayed, stream and nested errors; everything about `class` moved to Task 3b.
 
-## Task 3b: an optional `class` on the wire (#323; only after Owner question 1)
+## Task 3b: an optional `class` on the wire (#323; owner yes, 2026-11-23)
 
 **Problem.** A reader that does not know a code cannot tell "retry later" from "failed": `fin` classifies from the code alone (`output.rs:37-63`) and the preview's retry is a code list (`packages/preview/src/session/snapshot.ts:115-120`).
 
@@ -259,13 +260,16 @@ One branch per group, in parallel (each owns its feature files and deletes its o
 1. Agent spec §15, the D51 amendment: "today `crates/fin/src/output_codes.rs` and `output_codes_media.rs` … hold the lists" → "`output_codes.rs`, `output_codes_agent.rs`, `output_codes_media.rs` and `output_codes_analysis.rs`" (four files, `crates/fin/src/output.rs:21-28`).
 2. Control-plane spec §4.13, the D51 note: "listed by hand in `fin`'s `output_codes.rs`" → the same four files.
 3. Arch §2 row D51 cites §19 only; the tool-call half is decided in §8.1: add "(§8.1, §19)".
-4. Arch §19 first bullet, only if Owner question 1 is answered yes (Task 3b): "`{ code, message, details, fix? }`" → "`{ code, message, details, fix?, class? }` (`class` is stamped by the server from the catalogue)".
+4. Arch §19 first bullet (Task 3b; owner yes, 2026-11-23): "`{ code, message, details, fix? }`" → "`{ code, message, details, fix?, class? }` (`class` is stamped by the server from the catalogue)".
 5. Arch §4 rule 4: "model, op, diff and error types are owned by `fin-core`" → "model, op and diff types are owned by `fin-core`; the error catalogue (codes, classes and the details types of everything outside the kernel) by `fin-errors`, which depends on `fin-core` and never the reverse; both are exported as JSON Schema, from which TypeScript types are generated". Made in Task 1 step 1.6.
 6. Agent spec §12.2 lists `AGENT_TOOLS` as the tool kinds an entry holds; as built every Claude Code and Codex tool name but the shell-less built-in ones is journaled as `other` (`journal.ts:90`, `names.rs:462`). Record it as a known gap closed by #322 Task 6 (to confirm in step 6.1).
 
 ## Owner questions
 
+**Decided (owner, 2026-11-23; D1 question 10):** 1. Option 1: an optional `class` on wire errors, stamped by the server. Task 3b is built.
+
 1. **An optional `class` on the wire error.** Arch §19 fixes the shape `{code, message, details, fix?}`. A reader that does not know a code (a client one version behind, D39/D49) cannot tell "retry later" from "failed".
    1. Add an optional `class` (`usage | validation | conflict | unavailable | internal | denied | pending`), stamped by the server.
    2. No new field: an unknown code is always treated as `internal`.
    - **Recommendation: 1**: additive, one field, and it is what lets an older client behave correctly on a code added after it shipped. Nothing else in this plan waits for the answer: yes builds Task 3b, no drops it.
+   - Decided (owner, 2026-11-23): 1 (yes): Task 3b is built.

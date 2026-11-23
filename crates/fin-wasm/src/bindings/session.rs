@@ -2,6 +2,10 @@
 //! Documents cross as JSON text (the RPC client already holds them as text or plain objects);
 //! times are canonical rationals (`"15/4"`); revisions are JS numbers (exact integers to 2^53);
 //! a failure throws the error object `{code, message, details, fix?}`.
+//!
+//! Pending transactions (#321, arch D50): `propose`, `withdraw`, `pending`, `pendingBindings`,
+//! `sendForm`, `markSent` and `takeEvents` over [`crate::core::pending`]. Frames and audio show
+//! them; `stateHash` stays the committed state's and `speculativeHash` is what frames show.
 
 use fin_core::{CoreError, Rational};
 use serde::Serialize;
@@ -121,9 +125,60 @@ impl Session {
     }
 
     /// The project's state hash: the hash the tests compare with fin-store's head (no server RPC
-    /// exposes one).
+    /// exposes one). The committed state's, pending transactions excluded.
     #[wasm_bindgen(js_name = stateHash)]
     pub fn state_hash(&self) -> String {
         session::state_hash(self.0.project())
+    }
+
+    /// The state hash of what frames show: the committed state with the drawn pending txs.
+    #[wasm_bindgen(js_name = speculativeHash)]
+    pub fn speculative_hash(&self) -> String {
+        self.0.speculative_hash()
+    }
+
+    /// Applies a client tx (JSON `{txId, author, branch, schemaVersion, ops}`) speculatively and
+    /// queues it; returns `{txId, bindings}` as JSON. A refused one queues nothing.
+    pub fn propose(&mut self, tx_json: &str) -> Result<String, JsValue> {
+        let out = self.0.propose(tx_json).map_err(|e| throw(&e))?;
+        Ok(json_of(&out))
+    }
+
+    /// Removes a queued tx not yet sent; the ones after it are recomputed.
+    pub fn withdraw(&mut self, tx_id: &str) -> Result<(), JsValue> {
+        self.0.withdraw(tx_id).map_err(|e| throw(&e))
+    }
+
+    /// The pending txs in queue order, as JSON `[{txId, state, argsHash, proposedRev}]`.
+    pub fn pending(&self) -> String {
+        json_of(&self.0.pending())
+    }
+
+    /// A drawn pending tx's speculative bindings as JSON; `undefined` otherwise.
+    #[wasm_bindgen(js_name = pendingBindings)]
+    pub fn pending_bindings(&self, tx_id: &str) -> Option<String> {
+        self.0.pending_bindings(tx_id).map(json_of)
+    }
+
+    /// What to send for `tx_id`, as JSON `{tx, generation?}`; frozen once `markSent`.
+    #[wasm_bindgen(js_name = sendForm)]
+    pub fn send_form(&self, tx_id: &str) -> Result<String, JsValue> {
+        let form = self.0.send_form(tx_id).map_err(|e| throw(&e))?;
+        Ok(json_of(&form))
+    }
+
+    /// Freezes the send form of the head of the queue and returns it as JSON `{tx,
+    /// generation?}`: the sender sends what this returned (every retry the same bytes).
+    #[wasm_bindgen(js_name = markSent)]
+    pub fn mark_sent(&mut self, tx_id: &str) -> Result<String, JsValue> {
+        let form = self.0.mark_sent(tx_id).map_err(|e| throw(&e))?;
+        Ok(json_of(&form))
+    }
+
+    /// What happened since the last call, as a JSON array of `resolved`, `rebased` and
+    /// `dropped` events (an open union: skip a `type` you do not know).
+    #[wasm_bindgen(js_name = takeEvents)]
+    pub fn take_events(&mut self) -> String {
+        json_of(&self.0.take_events())
     }
 }
