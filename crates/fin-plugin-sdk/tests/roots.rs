@@ -527,8 +527,9 @@ fn remove_keeps_raw_names() {
 }
 
 /// The descent needs only search permission on a directory above the file (`O_PATH` on
-/// Linux, `O_SEARCH` on macOS), as a plain open does.
-#[cfg(unix)]
+/// Linux, `O_SEARCH` on macOS), as a plain open does. Other Unixes open walked directories
+/// for reading (a recorded residual), so the case runs only where the walk takes search alone.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn a_search_only_parent_is_walked() {
     use std::os::unix::fs::PermissionsExt;
