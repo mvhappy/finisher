@@ -43,14 +43,29 @@ export function stripPaths(text: string): string {
   });
 }
 
-function cleanValue(v: unknown): unknown {
-  if (typeof v === "string") return hasPath(v) ? undefined : v;
-  if (Array.isArray(v)) return v.map(cleanValue).filter((x) => x !== undefined);
+/**
+ * What a plugin may not see (#439, `fin_core::plugin_paths`), stricter than `PATH_LIKE`: any run
+ * that starts at a root (`/`, `\`, after a label's `:` too: `file:/x`, `asset:/x`), one part or
+ * many, any script, or a drive (`C:x`, `C:\x`).
+ */
+const PLUGIN_PATH = /(^|[\s"'(=:,`[])(?:[/\\][^\s"',;)\]]+|[A-Za-z]:[^\s"',;)\]]+)/;
+
+/** Whether `text` names a location a plugin may not see. */
+export const hasPluginPath = (text: string): boolean => hasPath(text) || PLUGIN_PATH.test(text);
+
+/** `text` as a plugin's log or a reply to a plugin may hold it: every location is `<path>`. */
+export function stripPluginPaths(text: string): string {
+  return stripPaths(text).replace(new RegExp(PLUGIN_PATH.source, "g"), "$1<path>");
+}
+
+function cleanValue(v: unknown, has: (t: string) => boolean = hasPath): unknown {
+  if (typeof v === "string") return has(v) ? undefined : v;
+  if (Array.isArray(v)) return v.map((x) => cleanValue(x, has)).filter((x) => x !== undefined);
   if (v !== null && typeof v === "object") {
     const out: Record<string, unknown> = {};
     for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
       if (PATH_KEYS.has(k)) continue;
-      const c = cleanValue(x);
+      const c = cleanValue(x, has);
       if (c !== undefined) out[k] = c;
     }
     return out;
@@ -62,14 +77,20 @@ function cleanValue(v: unknown): unknown {
 export const scrubbedMessage = (code: string): string => `${code}: the server could not complete this; where it failed is shown only to the server's owner`;
 
 /** `e` without server locations: its code stays. */
-export function scrubParts(e: { readonly code: string; readonly message: string; readonly details?: unknown; readonly fix?: string | undefined }): { code: string; message: string; details: unknown; fix?: string } {
-  const details = cleanValue(e.details ?? {}) ?? {};
-  const message = hasPath(e.message) ? scrubbedMessage(e.code) : e.message;
-  const fix = e.fix !== undefined && !hasPath(e.fix) ? e.fix : undefined;
+export function scrubParts(e: { readonly code: string; readonly message: string; readonly details?: unknown; readonly fix?: string | undefined }, has: (t: string) => boolean = hasPath): { code: string; message: string; details: unknown; fix?: string } {
+  const details = cleanValue(e.details ?? {}, has) ?? {};
+  const message = has(e.message) ? scrubbedMessage(e.code) : e.message;
+  const fix = e.fix !== undefined && !has(e.fix) ? e.fix : undefined;
   return { code: e.code, message, details, ...(fix === undefined ? {} : { fix }) };
 }
 
 export function scrubError(e: FinError): FinError {
   const p = scrubParts(e);
+  return finError(p.code, p.message, p.details, p.fix);
+}
+
+/** `e` as a plugin may see it (#439): no location by the stricter rule (`hasPluginPath`). */
+export function scrubErrorForPlugin(e: FinError): FinError {
+  const p = scrubParts(e, hasPluginPath);
   return finError(p.code, p.message, p.details, p.fix);
 }

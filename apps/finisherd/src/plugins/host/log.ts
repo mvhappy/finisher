@@ -5,7 +5,7 @@
 // 20 messages a second per process, the rest counted and reported once the window allows
 // again; stderr: at most 64 KiB a minute per process, likewise counted.
 import { createHmac, randomBytes } from "node:crypto";
-import { stripPaths } from "../scrub.ts";
+import { stripPluginPaths } from "../scrub.ts";
 
 export const LOG_MESSAGE_BYTES = 4096;
 export const LOG_PER_SECOND = 20;
@@ -19,18 +19,12 @@ export type ServerLog = (level: ServerLogLevel, message: string) => void;
 /** C0, DEL, C1, line and paragraph separators and bidi controls. */
 const CONTROL = new RegExp("[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]", "g");
 
-/**
- * What `stripPaths` leaves of the forms a plugin may not name (#439, `fin_core::plugin_paths`):
- * a one-part rooted path (`/x.mov`, `\\x.mov`) and a drive-relative one (`C:x.mov`).
- */
-const LOOSE_PATH = /(^|[\s"'(=,`[])(?:[/\\][^\s"',;)\]]+|[A-Za-z]:[^\s"',;)\]]+)/g;
-
 /** `text` scrubbed and cut to `max` UTF-8 bytes (an ellipsis marks a cut). */
 export function scrubLogText(text: string, max = LOG_MESSAGE_BYTES): string {
   // Control characters (C0, DEL, C1, line and paragraph separators, bidi controls) become a space.
   // At most `max` UTF-16 units go through the scrub (a UTF-8 byte is at least one of them).
   const truncated = text.length > max * 2;
-  const flat = stripPaths((truncated ? text.slice(0, max * 2) : text).replace(CONTROL, " ")).replace(LOOSE_PATH, "$1<path>");
+  const flat = stripPluginPaths((truncated ? text.slice(0, max * 2) : text).replace(CONTROL, " "));
   const size = Buffer.byteLength(flat);
   if (!truncated && size <= max) return flat;
   if (size <= max - 3) return `${flat}…`;

@@ -235,13 +235,15 @@ describe("host calls", () => {
 
   test("host_errors_name_no_host_path: a read that fails names no folder to the plugin (#439)", async () => {
     const r = await rig();
-    const dir = "/home/someone/Secret Project/p";
-    r.world.fail = finError("PROJECT_NOT_FOUND", `the folder ${dir} holds another project`, { projectId: "p1", dir, note: `at ${dir}` }, `open ${dir} again`);
-    const [snap, view] = await replies(r, [{ method: "project.snapshot" }, { method: "project.view" }]);
-    for (const x of [snap, view]) {
-      expect(x?.error?.code).toBe("PROJECT_NOT_FOUND");
-      expect(x?.error?.details).toMatchObject({ projectId: "p1" });
-      expect(JSON.stringify(x)).not.toContain("Secret");
+    // Any root a plugin may not see: a Unicode first part, one part, a drive-relative one.
+    for (const dir of ["/home/someone/Secret Project/p", "/Secret私用/Project", "/SecretProject", "C:SecretProject"]) {
+      r.world.fail = finError("PROJECT_NOT_FOUND", `the folder ${dir} holds another project`, { projectId: "p1", dir, note: `at ${dir}` }, `open ${dir} again`);
+      const [snap, view] = await replies(r, [{ method: "project.snapshot" }, { method: "project.view" }]);
+      for (const x of [snap, view]) {
+        expect(x?.error?.code).toBe("PROJECT_NOT_FOUND");
+        expect(x?.error?.details).toMatchObject({ projectId: "p1" });
+        expect(JSON.stringify(x)).not.toContain("Secret");
+      }
     }
   });
 
@@ -448,6 +450,7 @@ describe("host calls", () => {
     }
     // Every absolute form a plugin may not name (#439): drive-relative and one-part paths too.
     expect(scrubLogText("linked C:private.mov, /private.mov and \\x.mov; kept a/b and 1:2")).toBe("linked <path>, <path> and <path>; kept a/b and 1:2");
+    expect(scrubLogText("source file:/private.mov, asset:/private.mov at /私用/Project")).toBe("source file:<path>, asset:<path> at <path>");
     // Capped at 4 KiB; the dropped ones are counted once the next window opens.
     expect(Buffer.byteLength(scrubLogText("é".repeat(5000)))).toBeLessThanOrEqual(4096);
     let now = 0;

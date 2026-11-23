@@ -7,7 +7,12 @@ mod common;
 
 use common::{av_asset, project, secs, tx};
 use fin_core::plugin_paths::{check_plugin_ops, host_absolute, redact_for_plugin, redacted_path};
-use fin_core::{AssetUpdate, MemIds, Op, Project, apply_internal, apply_tx};
+use std::collections::BTreeMap;
+
+use fin_core::{
+    AssetUpdate, CaptionBlock, CaptionSource, InsertMode, ItemBody, ItemInsert, MemIds, Op,
+    Project, Track, TrackKind, Word, apply_internal, apply_tx,
+};
 use schemars::SchemaGenerator;
 use schemars::generate::SchemaSettings;
 use serde_json::{Map, Value, json};
@@ -36,6 +41,13 @@ const ABSOLUTE: &[(&str, &str)] = &[
     ("https://nas/media/j.mov#t=%2Fhome%2Fa", "j.mov"),
     ("https://nas.example", ""),
     ("https://nas.example?p=%2Fhome", ""),
+    (
+        "https://nas.example?source=/%2Fhome%2Falice%2Fprivate.mov",
+        "",
+    ),
+    ("https://nas.example#/%2Fhome", ""),
+    // A one-letter scheme is a drive (`C://x` is `C:` and a rooted path).
+    ("C://clip.mov", "clip.mov"),
 ];
 
 /// Kept as they are: project-relative media (`..` kept until the owner answers on #439).
@@ -103,6 +115,56 @@ fn a_plugin_reads_file_names_for_absolute_paths() {
     ] {
         assert!(!text.contains(dir), "{dir} in {text}");
     }
+}
+
+#[test]
+fn a_caption_source_naming_a_host_path_reads_as_its_file_name() {
+    // `CaptionSource.artifact` loads free strings written before 8C (review B3 of the re-review).
+    let mut p = project();
+    p.timelines[0]
+        .tracks
+        .push(Track::new("t3", TrackKind::Caption, "C1"));
+    let caption = |id: &str, at: i64, artifact: &str| -> Op {
+        ItemInsert {
+            id: id.into(),
+            track: "t3".into(),
+            at: secs(at),
+            duration: secs(1),
+            mode: InsertMode::Overwrite,
+            body: ItemBody::Caption {
+                block: CaptionBlock {
+                    words: vec![Word {
+                        text: "hi".into(),
+                        start: secs(0),
+                        end: secs(1),
+                    }],
+                    style: "preset:bold".into(),
+                    overrides: BTreeMap::new(),
+                    source: Some(CaptionSource {
+                        artifact: artifact.into(),
+                        word_range: [0, 1],
+                    }),
+                },
+            },
+        }
+        .into()
+    };
+    let refd = "ar:transcript:0123456789abcdef";
+    let ops = vec![
+        caption("$a", 0, "/home/editor/private/transcript.json"),
+        caption("$b", 2, refd),
+    ];
+    let applied = apply_tx(&p, &tx(ops), &mut MemIds::after(&p)).unwrap();
+    let seen = redact_for_plugin(&applied.project);
+    let artifacts: Vec<_> = seen.timelines[0].tracks[2]
+        .items
+        .iter()
+        .map(|i| match &i.body {
+            ItemBody::Caption { block } => block.source.as_ref().unwrap().artifact.clone(),
+            _ => unreachable!(),
+        })
+        .collect();
+    assert_eq!(artifacts, ["transcript.json", refd]);
 }
 
 /// `asset.add` of a media asset `id` at `path`.
@@ -225,7 +287,7 @@ fn an_update_reads_the_snapshot_until_the_tx_moves_the_asset() {
     let mut ops = vec![update(a, "media/new.mov"), update(a, "clip.mov")];
     check_plugin_ops(&p, &mut ops).unwrap();
     assert_eq!(ops, vec![update(a, "media/new.mov"), update(a, "clip.mov")]);
-    // The name twice (two fingerprints): the asset never moved, both keep the real path (review B3).
+    // The name twice: the asset never moved, both keep the real path (review B3).
     let mut ops = vec![update(a, "clip.mov"), update(a, "clip.mov")];
     check_plugin_ops(&p, &mut ops).unwrap();
     assert_eq!(ops, vec![update(a, real), update(a, real)]);
@@ -253,7 +315,7 @@ fn two_absolute_assets_of_one_file_name_each_keep_their_own_path() {
 fn path_like(name: &str) -> bool {
     const NAMES: &[&str] = &[
         "path", "paths", "dir", "dirs", "file", "files", "folder", "url", "uri", "lib", "src",
-        "location", "filename",
+        "location", "filename", "artifact", "source", "href", "root", "origin",
     ];
     let lower = name.to_ascii_lowercase();
     NAMES.contains(&lower.as_str())
@@ -311,19 +373,24 @@ fn asset_path_is_the_only_path_in_the_model() {
         defs.contains_key("Asset") && defs.contains_key("Item"),
         "the model is walked"
     );
-    // A new path-like field is redacted by `redact_for_plugin` before it joins this list.
-    assert_eq!(path_props(&defs), pairs(&[("Asset", "path")]));
+    // A new path-like field is redacted by `redact_for_plugin` before it joins this list:
+    // `Asset.path` and `CaptionSource.artifact` are; the `source` holders name no path (a
+    // caption's `CaptionSource`, flattened into `Item`; a font pin's catalog or asset id).
+    let model = [
+        ("Asset", "path"),
+        ("CaptionSource", "artifact"),
+        ("FontPin", "source"),
+        ("Item", "source"),
+    ];
+    assert_eq!(path_props(&defs), pairs(&model));
     // The walk finds what it looks for.
     let mut planted = defs.clone();
     planted.insert(
         "Planted".into(),
         json!({ "properties": { "nested": { "properties": { "sourcePath": {}, "dir": {} } } } }),
     );
-    let mut want = pairs(&[
-        ("Asset", "path"),
-        ("Planted", "dir"),
-        ("Planted", "sourcePath"),
-    ]);
+    let mut want = pairs(&model);
+    want.extend(pairs(&[("Planted", "dir"), ("Planted", "sourcePath")]));
     want.sort();
     assert_eq!(path_props(&planted), want);
 }
@@ -346,8 +413,19 @@ fn asset_add_and_update_are_the_only_ops_writing_a_file_path() {
         ("TimelineSet", "path"),
         ("TrackSet", "path"),
     ];
+    // A caption's transcript ref (`CaptionSource`, held as `source` by the ops that write a
+    // caption) and a font pin's catalog or asset id: what a plugin writes there is its own
+    // value, read back redacted, never a file the host opens for it.
+    let refs = [
+        ("CaptionSetWords", "source"),
+        ("CaptionSource", "artifact"),
+        ("FontPin", "source"),
+        ("Item", "source"),
+        ("ItemInsert", "source"),
+    ];
     let mut want = pairs(&files);
     want.extend(pairs(&members));
+    want.extend(pairs(&refs));
     want.sort();
     assert_eq!(path_props(&defs), want);
 }
