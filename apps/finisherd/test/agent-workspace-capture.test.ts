@@ -5,13 +5,14 @@
 // request with no captured workspace (no sandbox) keeps the per-request resolution.
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import type { Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { resolveCliHome } from "../src/agent/cli-home-core.ts";
 import { cliHomeRule, ruleFor } from "../src/agent/cli-home-rule.ts";
-import { cliHomeVerdict } from "../src/agent/cli-paths.ts";
+import { bothSpellings } from "../src/agent/cli-overlap.ts";
+import { cliHomeVerdict, hostEnv, type PathEnv } from "../src/agent/cli-paths.ts";
 import { requestContext } from "../src/agent/engine-harness.ts";
 import { type ProviderPermissions, providerPermissions, type ProviderRequest } from "../src/agent/permissions.ts";
 import { ProviderRequests, type RequestEvent } from "../src/agent/provider-requests.ts";
@@ -19,6 +20,7 @@ import type { RuleSource } from "../src/agent/rules.ts";
 import type { Live } from "../src/agent/runtime-live.ts";
 import type { SessionWorkspace } from "../src/agent/session-workspace.ts";
 import { DIR_LINK } from "./support/link-or-skip.ts";
+import { virtualFs } from "./support/virtual-fs.ts";
 
 const rule = (id: string, effect: Rule["effect"], command: string): Rule => ({ id, effect, command, layer: "local", source: "test", createdAt: 0 });
 const source = (rules: Rule[]): RuleSource => ({ layers: () => ({ rules, projects: new Map() }) });
@@ -116,6 +118,156 @@ describe.skipIf(process.platform === "win32")("#374: the workspace captured at s
     const write = (file_path: string) => explain([], { tool: "Write", input: { file_path, content: "x" }, unconfined: true });
     expect((await write(join(newWs, "n.txt"))).decision).toBe("allow");
     expect((await write(join(oldWs, "n.txt"))).decision).toBe("deny");
+  });
+});
+
+describe.skipIf(process.platform === "win32")("#374 review: the fallback and the live checks", () => {
+  const cliRule = async (mode: boolean, writableNow?: () => string[]) => {
+    const cfg = join(home, ".claude");
+    mkdirSync(join(cfg, "skills"), { recursive: true });
+    const h = (await resolveCliHome("claudeCode", process.platform, { HOME: home, USERPROFILE: home }))!;
+    return ruleFor({ ...cliHomeRule(h, oldWs), ...(writableNow === undefined ? {} : { writableNow }) }, mode);
+  };
+  /** `hostEnv` whose first `realpath` of `at` retargets the workspace link to `newWs` (mid-decision). */
+  const retargetingAt = (at: string): { env: PathEnv; fired: () => boolean } => {
+    const base = hostEnv();
+    let fired = false;
+    const env: PathEnv = {
+      ...base,
+      realpath: (p: string) => {
+        const real = base.realpath(p);
+        if (p === at && !fired) {
+          fired = true;
+          retarget(newWs);
+        }
+        return real;
+      },
+    };
+    return { env, fired: () => fired };
+  };
+
+  test("with no captured workspace, a link retargeted during the decision is still drift", async () => {
+    writeFileSync(join(newWs, "notes.txt"), "x");
+    for (const mode of [false, true]) {
+      const r = await cliRule(mode);
+      const { env, fired } = retargetingAt(join(oldWs, "notes.txt"));
+      expect(cliHomeVerdict(r, link, "Read", { file_path: "notes.txt" }, env), `unconfined=${mode}`).toBe("drift");
+      expect(fired()).toBe(true);
+      retarget(oldWs);
+    }
+  });
+
+  test("with a captured workspace, the same retarget is no drift: the CLI did not move", async () => {
+    writeFileSync(join(newWs, "notes.txt"), "x");
+    for (const mode of [false, true]) {
+      const r = await cliRule(mode);
+      const { env, fired } = retargetingAt(join(oldWs, "notes.txt"));
+      expect(cliHomeVerdict(r, captured, "Read", { file_path: "notes.txt" }, env), `unconfined=${mode}`).toBe(false);
+      expect(fired()).toBe(true);
+      retarget(oldWs);
+    }
+  });
+
+  test("with no captured workspace, a project folder lost during the decision denies the guard", async () => {
+    const r = await cliRule(false);
+    let asked = 0;
+    // The first lookup (the path rules') still knows the folder; the guard's no longer does.
+    const dirOf = () => (asked++ === 0 ? proj : undefined);
+    const why = await Effect.runPromise(providerPermissions({ rules: source([]), dirOf, home }).explain(session(), { tool: "Read", input: { file_path: "notes.txt" }, cliHome: r }));
+    expect(why).toMatchObject({ decision: "deny", reason: "cliHome", rule: "cliHome.unresolvable" });
+    expect(asked).toBeGreaterThan(1);
+  });
+
+  test("a parent `workspace` link retargeted mid-session: the live writable-root check still answers inventoryWritable", async () => {
+    // `<project2>/workspace` is the link; a CLI-home folder links into the other target's session folder.
+    const proj2 = join(root, "proj2"), a = join(root, "a"), b = join(root, "b");
+    for (const d of [proj2, join(a, "S1"), join(b, "S1", "store")]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(a, "S1", "notes.txt"), "x");
+    symlinkSync(a, join(proj2, "workspace"), DIR_LINK);
+    const cfg = join(home, ".claude");
+    mkdirSync(join(cfg, "skills"), { recursive: true });
+    symlinkSync(join(b, "S1", "store"), join(cfg, "unknown-folder"), DIR_LINK);
+    writeFileSync(join(cfg, "skills", "ordinary"), "x");
+    const given = join(proj2, "workspace", "S1");
+    const ws: SessionWorkspace = { real: realpathSync(given), given };
+    // The sandbox's own live roots (`sandbox.ts` `writableNow`): the configured spelling, resolved at each check.
+    const writableNow = () => bothSpellings([given], hostEnv());
+    for (const mode of [false, true]) {
+      const r = await cliRule(mode, writableNow);
+      expect(cliHomeVerdict(r, ws, "Read", { file_path: join(cfg, "skills", "ordinary") }), `before, unconfined=${mode}`).toBe(false);
+      unlinkSync(join(proj2, "workspace"));
+      symlinkSync(b, join(proj2, "workspace"), DIR_LINK);
+      // The captured cwd stays `a/S1`; the inventory check reads the roots live and sees `b/S1`.
+      expect(cliHomeVerdict(r, ws, "Read", { file_path: join(cfg, "skills", "ordinary") }), `after, unconfined=${mode}`).toBe("inventoryWritable");
+      unlinkSync(join(proj2, "workspace"));
+      symlinkSync(a, join(proj2, "workspace"), DIR_LINK);
+    }
+  });
+});
+
+describe("#374 review: a captured workspace on a mount that stops answering", () => {
+  /** A file system whose mount at `mount` (default the workspace's, `/m`) hangs off the loop, counting every synchronous call under it. */
+  function hungWorkspace(mount = "/m") {
+    const base = virtualFs("linux", { "/m/ws/a.txt": "file", "/m/ws/remote/b.txt": "file", "/p/workspace": "dir", "/h": "dir" });
+    const sync: string[] = [];
+    const under = (p: string) => p === mount || p.startsWith(`${mount}/`);
+    const env: PathEnv = {
+      ...base,
+      realpath: (p) => (under(p) && sync.push(`realpath ${p}`), base.realpath(p)),
+      lstat: (p) => (under(p) && sync.push(`lstat ${p}`), base.lstat(p)),
+      readlink: (p) => (under(p) && sync.push(`readlink ${p}`), base.readlink(p)),
+      realpathAsync: (p) => (under(p) ? new Promise<string>(() => {}) : Promise.resolve(base.realpath(p))),
+      lstatAsync: (p) => (under(p) ? new Promise<unknown>(() => {}) : Promise.resolve(base.lstat(p))),
+    };
+    return { env, sync };
+  }
+
+  test("a search rooted at the captured workspace walks nothing on the loop before its probe answers", async () => {
+    const { env, sync } = hungWorkspace();
+    const ws: SessionWorkspace = { real: "/m/ws", given: "/p/workspace/S1" };
+    const perms = providerPermissions({ rules: source([rule("f", "deny", "tool:Read(password*)")]), dirOf: () => "/p", home: "/h", platform: env });
+    for (const [tool, input] of [["Grep", { pattern: "x" }], ["Glob", { pattern: "**/*" }], ["LS", {}], ["Grep", { pattern: "x", path: "" }]] as const) {
+      // The probe never answers: the search does not normalise and meets the rule (fail closed).
+      expect((await Effect.runPromise(perms.explain(session(), { tool, input, workspace: ws }))).decision, `${tool} ${JSON.stringify(input)}`).toBe("deny");
+    }
+    expect(sync).toEqual([]);
+  });
+
+  test("a relative search past the captured workspace still waits for the workspace's own probe (merge review of #374)", async () => {
+    // Paths are judged as normalised (as Windows does): `/m/ws/../other` is the live sibling, while
+    // the workspace itself hangs; the kernel walk of `../other` starts at the workspace.
+    const base = virtualFs("linux", { "/m/ws/a.txt": "file", "/m/other/b.txt": "file", "/p/workspace": "dir", "/h": "dir" });
+    const sync: string[] = [];
+    const under = (p: string) => {
+      const n = posix.normalize(p);
+      return n === "/m/ws" || n.startsWith("/m/ws/");
+    };
+    const env: PathEnv = {
+      ...base,
+      realpath: (p) => (under(p) && sync.push(`realpath ${p}`), base.realpath(p)),
+      lstat: (p) => (under(p) && sync.push(`lstat ${p}`), base.lstat(p)),
+      readlink: (p) => (under(p) && sync.push(`readlink ${p}`), base.readlink(p)),
+      realpathAsync: (p) => (under(p) ? new Promise<string>(() => {}) : Promise.resolve(base.realpath(p))),
+      lstatAsync: (p) => (under(p) ? new Promise<unknown>(() => {}) : Promise.resolve(base.lstat(p))),
+    };
+    const ws: SessionWorkspace = { real: "/m/ws", given: "/p/workspace/S1" };
+    const perms = providerPermissions({ rules: source([rule("f", "deny", "tool:Read(password*)")]), dirOf: () => "/p", home: "/h", platform: env });
+    for (const [tool, input] of [["Grep", { pattern: "x", path: "../other" }], ["Read", { file_path: "../other/b.txt" }]] as const) {
+      expect((await Effect.runPromise(perms.explain(session(), { tool, input, workspace: ws }))).decision, `${tool} ${JSON.stringify(input)}`).toBe("deny");
+    }
+    expect(sync).toEqual([]);
+  });
+
+  test("a Glob with a blank `path` probes its pattern root under the workspace: a nested mount there is never walked on the loop", async () => {
+    // The workspace answers; `remote/` inside it is another mount, which hangs.
+    const { env, sync } = hungWorkspace("/m/ws/remote");
+    const ws: SessionWorkspace = { real: "/m/ws", given: "/p/workspace/S1" };
+    const perms = providerPermissions({ rules: source([rule("f", "deny", "tool:Read(password*)")]), dirOf: () => "/p", home: "/h", platform: env });
+    for (const path of ["", "  "]) {
+      const why = await Effect.runPromise(perms.explain(session(), { tool: "Glob", input: { path, pattern: "remote/*.txt" }, workspace: ws }));
+      expect(why.decision, JSON.stringify(path)).toBe("deny");
+    }
+    expect(sync).toEqual([]);
   });
 });
 

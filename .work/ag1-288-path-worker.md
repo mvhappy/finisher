@@ -16,8 +16,9 @@ path worker thread per finisherd with a 1 s deadline, failing closed, never on t
 - Later, out of scope here: #289 F3 and the final F2 (move `path-probe.ts`'s probes into the worker).
 
 ## Blockers/questions
-- Exit (design review: keep): a stuck worker or probe is counted by `exit-guard.ts`; the `exit`
-  event runs later listeners, then SIGKILL (137). For #289 F2: a stuck probe's pending pool
+- Owner to approve: the 137 exit status and the `THREADS_ONLY` lint exemption (merge held).
+- Exit: a stuck worker is counted by `exit-guard.ts`, a probe past its wait is asked at exit
+  (`stuckSource`); the `exit` event runs later listeners, then SIGKILL (137). For #289 F2: a stuck probe's pending pool
   request keeps the loop alive, so an exit-0 drain (`runMain` without a signal) still hangs;
   only `process.exit` reaches the guard. Moving the probes into the worker fixes it.
 - `agent-path-rules-cap` line 63 (seen once at c77efd16d): its whole-JSON card is the probes'
@@ -29,6 +30,6 @@ path worker thread per finisherd with a 1 s deadline, failing closed, never on t
   (not the server's case: wiring passes them).
 
 ## Last verification
-- tsc (apps/finisherd, src+test), check-file-size, check-agent-spawn (+ its node test 16/16),
-  check-strip-types, check-module-escapes: pass. vitest (globalSetup cli-homes only):
-  agent-path-worker 7/7 (2 runs), agent-sandbox-seams, agent-path-rules-cap (7 runs) pass.
+- Merged home/sp4c-edit-breadth (63394490a). tsc, check-file-size, check-agent-spawn (+ node test),
+  check-strip-types, check-module-escapes pass. vitest (globalSetup cli-homes only): path-worker,
+  workspace-capture, path-probe, cli-home 52/52; sandbox-seams, path-rules-cap pass.

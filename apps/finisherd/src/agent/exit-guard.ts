@@ -2,32 +2,56 @@
 // process exits (`process.exit` included): worker threads, and libuv's pool threads. One blocked in
 // a syscall that never returns (a path on a mount that does not answer) never joins, and the
 // process would hang at exit. The path worker (`path-worker.ts`) and the path probes
-// (`path-probe.ts`) count such threads here (`stuckBegan`/`stuckEnded`); while any is counted, the
+// (`path-probe.ts`) count such threads here (`stuckBegan`/`stuckEnded`, or `stuckSource` asked at
+// exit); while any is stuck, the
 // process's `exit` event runs the `exit` listeners registered after its own, writes one line to
 // stderr naming the intended exit code, and ends the process with `SIGKILL` (its own pid). The exit
 // status is then 137, not that code: only a native `_exit(code)` could keep it (not built).
 import { writeSync } from "node:fs";
 
-let stuck = 0;
+let counted = 0;
+const sources = new Set<() => number>();
 let hooked = false;
-
-/** One thread that may never join is stuck (module docs). */
-export function stuckBegan(): void {
-  stuck++;
+const hook = () => {
   if (hooked) return;
   hooked = true;
   process.on("exit", onExit);
+};
+/** Everything stuck now: the counted threads and what each source reports. */
+const stuckNow = (): number => {
+  let n = counted;
+  for (const f of sources) {
+    try {
+      n += f();
+    } catch {
+      // A source that fails reports nothing.
+    }
+  }
+  return n;
+};
+
+/** One thread that may never join is stuck (module docs). */
+export function stuckBegan(): void {
+  counted++;
+  hook();
+}
+
+/** Asked at exit how many threads are stuck then (the probes: those running past their wait). */
+export function stuckSource(f: () => number): void {
+  sources.add(f);
+  hook();
 }
 
 /** A thread counted by `stuckBegan` answered or exited. */
 export function stuckEnded(): void {
-  if (stuck > 0) stuck--;
+  if (counted > 0) counted--;
 }
 
-/** The threads counted now. */
-export const stuckThreads = (): number => stuck;
+/** The threads stuck now. */
+export const stuckThreads = (): number => stuckNow();
 
 function onExit(code: number): void {
+  const stuck = stuckNow();
   if (stuck === 0) return;
   // The later listeners would never run past the signal: they run now, as Node would have run them.
   const all = process.listeners("exit");

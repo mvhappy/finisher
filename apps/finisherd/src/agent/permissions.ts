@@ -20,8 +20,12 @@
 //   push a command past a `*…*` rule). An input whose text passes `TOOL_TEXT_MAX` (1 MiB) is
 //   not matched by its text and is never allowed: denied when a `deny` rule names the tool (its
 //   pattern before `(` matches `tool:<Tool>`), else asked (the `ask` rule that names the tool,
-//   else the server's `tool.oversized`). A file tool's path rule, whether it names the tool or
-//   its family, is matched by the input's paths instead (`path-rules.ts` "The cap", #289).
+//   else the server's `tool.oversized`). **A stated limit** (#289): a path rule naming the tool
+//   itself (`tool:apply_patch(~/.ssh/**)`) is one of those rules too, so it decides an oversized
+//   input by the tool's name, not by its paths (it fails closed: such a rule's argument may match
+//   the text, as Grep's query or a patch's diffs do). A family spelling that does not name the
+//   tool (`tool:Write(…)` for `apply_patch`) is matched by the input's paths (`path-rules.ts`
+//   "The cap").
 // - **The shell's names** (plan 7D/7E auto modes AM-7; 7D Task 20, Gitea #175): Claude Code's
 //   `Bash` and Codex's own `shell` are one shell for the rules, so a request of either is
 //   evaluated under both tool names: a rule written for `tool:Bash(...)` holds for Codex's
@@ -105,7 +109,7 @@ import type { PathEnv } from "./cli-kernel.ts";
 import { patchPaths } from "./cli-paths.ts";
 import { globMatch } from "./glob.ts";
 import { guardJob, type PathAnswer, type PathJob } from "./path-job.ts";
-import { isPathRule, pathRuleHit, RequestPaths } from "./path-rules.ts";
+import { pathRuleHit, RequestPaths } from "./path-rules.ts";
 import { pathWorker, type PathWorker } from "./path-worker.ts";
 import { exactlyRememberable } from "./remember.ts";
 import type { SessionWorkspace } from "./session-workspace.ts";
@@ -212,14 +216,11 @@ export function namesTool(command: string, tool: string): boolean {
 
 /**
  * The rules an input past `TOOL_TEXT_MAX` is decided by (module docs): the deny and ask rules
- * that name the tool, as rules of its plain name (`RuleSet` keeps their scope); a file tool's
- * path rules are left to `pathRuleHit`, which matches the input's paths.
+ * that name the tool, as rules of its plain name (`RuleSet` keeps their scope).
  */
 function naming(rules: readonly Rule[], tool: string): Rule[] {
   const names = aliasesOf(tool);
-  return rules
-    .filter((r) => (r.effect === "deny" || r.effect === "ask") && !isPathRule(r.command, tool, WRITE_TOOLS) && names.some((t) => namesTool(r.command, t)))
-    .map((r) => ({ ...r, command: `tool:${tool}` }));
+  return rules.filter((r) => (r.effect === "deny" || r.effect === "ask") && names.some((t) => namesTool(r.command, t))).map((r) => ({ ...r, command: `tool:${tool}` }));
 }
 
 /** Whether `path` (absolute, or relative to the workspace) lies inside `workspace`. */
@@ -261,8 +262,10 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       const big = text.length > TOOL_TEXT_MAX;
       const names = namesOf(req.tool, big ? "" : text);
       const dirOfSession = d.dirOf(s.projectId);
-      // The captured workspace, else its spelling, resolved per request (`session-workspace.ts`).
-      const workspace = req.workspace ?? (dirOfSession === undefined ? undefined : join(dirOfSession, "workspace", s.id));
+      // The captured workspace, else its spelling, resolved per request (`session-workspace.ts`);
+      // the fallback's project folder is looked up again where each check runs (after the waits).
+      const fallback = (dir = d.dirOf(s.projectId)) => (dir === undefined ? undefined : join(dir, "workspace", s.id));
+      const workspace = req.workspace ?? fallback(dirOfSession);
       const pathCtx = {
         workspace,
         home: d.home ?? homedir(),
@@ -290,9 +293,12 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       if (p?.effect === "deny") return { decision: "deny", reason: "rule", rule: p.rule.id, layer: p.rule.layer, command: p.command } satisfies Explained;
       const unconfined = req.unconfined === true || req.unconfined === "cli";
       const guarded = req.cliHome !== undefined && CLI_HOME_TOOLS.has(req.tool);
+      // The captured workspace, else its fallback with the project folder looked up again now,
+      // after the path rules' wait (#374): a folder lost meanwhile denies both checks below.
+      const judged = req.workspace ?? fallback();
       // An unknown workspace would judge the path against `/` and fail open (review 7D opt2 S3):
       // deny instead, since the CLI still resolves against its workspace.
-      if (guarded && workspace === undefined) return { decision: "deny", reason: "cliHome", rule: `${CLI_HOME_RULE}.unresolvable`, layer: "managed", command } satisfies Explained;
+      if (guarded && judged === undefined) return { decision: "deny", reason: "cliHome", rule: `${CLI_HOME_RULE}.unresolvable`, layer: "managed", command } satisfies Explained;
       // `plan`: the path as the CLI opens it (`insideAsOpened`), textually (7C's sandbox is the
       // real bound). Unconfined (either way, the CLI process holds its file tools' writes to the
       // workspace): its kernel path too, since nothing else stops a link. A shell command is
@@ -304,12 +310,12 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       // Both checks in one job, off the event loop (`path-worker.ts`, #288): the guard first, then
       // the write check (never when the guard denies).
       let answer: PathAnswer = {};
-      if (workspace !== undefined && (guarded || named)) {
+      if (judged !== undefined && (guarded || named)) {
         // Two layers (owner 2026-11-15, spec §8.6.2): confined, the OS bounds the CLI process and the
         // guard is its home's alone; unconfined, the guard is the only bound and also refuses the
         // profile's deny-read list (`ruleFor`, spec §8.6.4 trade-off 9).
         const job: PathJob = {
-          workspace,
+          workspace: judged,
           platform: typeof d.platform === "string" ? d.platform : process.platform,
           ...(guarded ? { guard: guardJob(ruleFor(req.cliHome!, unconfined), req.tool, req.input) } : {}),
           ...(named ? { write: { written: written!, ...(req.cliHome?.home === undefined ? {} : { home: req.cliHome.home }), resolved: unconfined } } : {}),
