@@ -127,7 +127,9 @@
 //!    `notifications/cancelled {requestId}`.
 //! 6. `notLoggedIn`: the unsigned turn of the CLI (a synthetic `assistant` with
 //!    `error: "authentication_failed"`, then `result {subtype: "success", is_error: true,
-//!    terminal_reason: "api_error", modelUsage: {}}`).
+//!    terminal_reason: "api_error", modelUsage: {}}`). `apiErrorStatus` (+ `text`): a turn
+//!    the API failed with that status, as 2.1.321's 529 (a synthetic `assistant` with the
+//!    error, then that `result` with `api_error_status`), e.g. 429 for a plan's rate limit.
 //!    `cumulativeUsage {inputTokens, outputTokens, cacheReadInputTokens,
 //!    cacheCreationInputTokens, costUsd}` (+ `text`): add this turn's delta to the process's
 //!    totals (restored from the transcript on `--resume`) and emit a `result` carrying the

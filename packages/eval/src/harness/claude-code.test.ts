@@ -245,6 +245,14 @@ describe("the claude variant", () => {
     expect(r.ledger).toEqual(["claude:tiny-format:1"]);
   }, 300_000);
 
+  it("plan_limit_stops_cli: a turn the API fails with 429 (api_error_status) is a plan limit: infra, and the CLI stops", async () => {
+    const r = await evalCli("run", [FORMAT, TWO], { steps: [{ expect: "user", apiErrorStatus: 429 }] });
+    expect(r.code, r.errs.join("\n")).toBe(0);
+    expect(r.results.map((e) => [e.key, e.score.status, e.score.process.stopReason, e.score.process.planLimit])).toEqual([["claude:tiny-format:1", "infra", "PROVIDER_RATE_LIMITED", true]]);
+    expect(r.guard?.stopped).toEqual({ claude: "planLimit" });
+    expect(r.ledger).toEqual(["claude:tiny-format:1"]); // no retry, no second task
+  }, 300_000);
+
   it("generate_needs_test_build: --cli claude goes through the test-hooks build preflight, and no CLI runs when it refuses", async () => {
     const GEN: EvalTask = { ...FORMAT, id: "tiny-generate", setup: [["--generate", "png", "media/x.png"], ...FORMAT.setup] };
     const missing = join(REPO, "archive", "no-such-test-build");

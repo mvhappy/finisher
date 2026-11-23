@@ -17,6 +17,11 @@ pub(super) enum Kind {
         model: Option<String>,
     },
     NotLoggedIn,
+    /// A turn the API failed with this status (`api_error_status`), and its text.
+    ApiError {
+        status: u16,
+        text: String,
+    },
     /// `aborted_tools`: a tool call was stopped (its error result already written).
     Interrupted {
         aborted_tools: bool,
@@ -117,6 +122,12 @@ impl Runner {
                     json!("stop_sequence"),
                 )
             }
+            Kind::ApiError { status, text } => {
+                self.totals.turns += 1;
+                over.insert("terminal_reason".into(), json!("api_error"));
+                over.insert("api_error_status".into(), json!(status));
+                ("success", true, Some(text.clone()), json!("stop_sequence"))
+            }
             Kind::Interrupted { aborted_tools } => {
                 // Verified on 2.1.321 (7D Task 0, s1b, s2b): an interrupt mid-tool ends the turn
                 // so, with no `result` key and a diagnostic in `errors`. TODO(7D Task 0 Step 1):
@@ -144,7 +155,7 @@ impl Runner {
         // cumulative per process (restored after a clean exit), `model_usage_since_last_result`
         // the turn's per model (`costBasis: "list"`) on every result, `usage` the turn's only
         // (all zeros on `error_max_budget_usd`), `result_index` from 0 per process.
-        let plain = !matches!(kind, Kind::NotLoggedIn);
+        let plain = !matches!(kind, Kind::NotLoggedIn | Kind::ApiError { .. });
         let model_usage = per_model(&t.models, None, plain);
         let since = per_model(&t.models, Some(&t.at_last_result), plain);
         let mut turn = ModelTotals::default();
@@ -206,6 +217,38 @@ impl Runner {
             "error": "authentication_failed", "is_api_error_message": true,
         }));
         self.emit_result(Kind::NotLoggedIn);
+    }
+
+    /// A turn the API failed, shaped as 2.1.321's 529 (7D Task 0, `api-retry.jsonl`): a
+    /// synthetic `assistant` with the error, then a `success` result with `is_error: true` and
+    /// the status in `api_error_status`. Other statuses (429's `rate_limit`) are modelled on it.
+    pub(super) fn api_error(&mut self, status: u16, text: Option<&str>) {
+        let text = text.map_or_else(
+            || match status {
+                429 => "API Error: 429 Rate limited. Your usage limit has been reached.".to_string(),
+                529 => "API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment.".to_string(),
+                s => format!("API Error: {s}"),
+            },
+            str::to_string,
+        );
+        let error = match status {
+            401 | 403 => "authentication_failed",
+            429 => "rate_limit",
+            _ => "server_error",
+        };
+        self.emit(&json!({
+            "type": "assistant",
+            "message": {
+                "id": fresh_uuid(), "container": null, "model": "<synthetic>", "role": "assistant",
+                "stop_reason": "stop_sequence", "stop_sequence": "", "type": "message",
+                "usage": usage(0, 0, 0, 0),
+                "content": [{"type": "text", "text": text}],
+                "context_management": null,
+            },
+            "parent_tool_use_id": null, "session_id": self.session_id, "uuid": fresh_uuid(),
+            "error": error, "is_api_error_message": true, "api_error_status": status,
+        }));
+        self.emit_result(Kind::ApiError { status, text });
     }
 }
 

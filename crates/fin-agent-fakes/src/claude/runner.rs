@@ -523,6 +523,9 @@ impl Runner {
         if s.not_logged_in {
             self.not_logged_in();
         }
+        if let Some(status) = s.api_error_status {
+            self.api_error(status, s.text.as_deref());
+        }
         if let Some(u) = s.hidden_usage {
             self.add_usage(&u, s.usage_model.as_deref());
         }

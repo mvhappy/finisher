@@ -133,6 +133,8 @@ pub struct Step {
     pub on_allow: Branch,
     pub on_deny: Branch,
     pub not_logged_in: bool,
+    /// The turn fails with this API status (`api_error_status` on its `result`), e.g. 429.
+    pub api_error_status: Option<u16>,
     pub cumulative_usage: Option<Usage>,
     /// One model call's usage as `stream_event` lines (`message_start` with the input side,
     /// `message_delta` with the output), added to the totals the next `result` reports.
