@@ -82,16 +82,35 @@ fn report_lists_every_codec_row() {
         assert!(codes(row).contains(&plugin), "{row:?}");
     }
     assert!(codes(rows(&r, ProRes)[0]).contains(&plugin));
-    let later = (GuidanceCode::LaterBatch, Some(Batch::B6b2));
-    for c in [H264, Hevc, Vp9] {
-        let has = codes(rows(&r, c)[0]).contains(&later);
-        assert_eq!(has, cfg!(target_os = "linux"), "{c:?}");
+    // No row waits on a later batch for its video decoder (6B-2 Task 10): Linux decodes H.264
+    // and HEVC through the codec plugin only, VP9 through libvpx (not in the software pair).
+    for row in &r.codecs {
+        assert!(
+            !row.guidance
+                .iter()
+                .any(|g| g.code == GuidanceCode::LaterBatch),
+            "{row:?}"
+        );
+    }
+    for c in [H264, Hevc] {
+        let decode_plugin = rows(&r, c)[0]
+            .guidance
+            .iter()
+            .any(|g| g.code == GuidanceCode::CodecPlugin && g.direction == Some(Direction::Decode));
+        assert_eq!(decode_plugin, cfg!(target_os = "linux"), "{c:?}");
     }
     if cfg!(target_os = "linux") {
         assert!(
             codes(rows(&r, H264)[0]).contains(&plugin),
             "H.264 export on Linux"
         );
+        // libvpx is built on x86_64 only; elsewhere (aarch64) VP9 takes the codec plugin.
+        let vp9 = codes(rows(&r, Vp9)[0]);
+        if cfg!(target_arch = "x86_64") {
+            assert!(vp9.is_empty(), "libvpx is built: {vp9:?}");
+        } else {
+            assert_eq!(vp9, [plugin], "no libvpx on this target");
+        }
     }
     // The software pair: SVT-AV1 listed with no clip; nothing left out.
     assert_eq!(r.encoders.len(), 1);
@@ -145,7 +164,7 @@ fn guidance_is_a_closed_table() {
     for (i, g) in GAPS.iter().enumerate() {
         assert_eq!(*g as usize, i, "{g:?}");
     }
-    assert_eq!(GAPS.len(), Gap::HeAacPluginLinux as usize + 1);
+    assert_eq!(GAPS.len(), Gap::Vp9PluginLinux as usize + 1);
     // Every code has a row and every row a fix: plain text, no path.
     let all = |c: GuidanceCode| match c {
         GuidanceCode::HevcExtensions
@@ -189,7 +208,7 @@ fn guidance_is_a_closed_table() {
     }
     // LTSC's list is unverified (plan Task 21 row 6).
     assert!(guidance::row(Gap::LtscStoreCodecs).fix.contains("may lack"));
-    let twice = guidance::lines(&[Gap::LinuxDecodeLater, Gap::LinuxDecodeLater]);
+    let twice = guidance::lines(&[Gap::H26xPluginLinux, Gap::H26xPluginLinux]);
     assert_eq!(twice.len(), 1);
 }
 
@@ -204,7 +223,8 @@ fn guidance_rows_name_their_direction() {
         | Gap::Av1Extension
         | Gap::GpuDriverDecode
         | Gap::ProResPlugin
-        | Gap::LinuxDecodeLater
+        | Gap::H26xPluginLinux
+        | Gap::Vp9PluginLinux
         | Gap::HeAacPluginLinux => Some(Decode),
         Gap::EncoderFailedClip
         | Gap::EncoderHungClip
@@ -644,4 +664,86 @@ fn caps_audio_rows_linux() {
 
 fn codes_audio(row: &fin_media::jobs::AudioCodecCaps) -> Vec<(GuidanceCode, Option<Batch>)> {
     row.guidance.iter().map(|g| (g.code, g.batch)).collect()
+}
+
+/// 6B-2 Task 10: Linux's backends are dav1d, libvpx and SVT-AV1, and its VP9 row decodes in
+/// software through libvpx (no fixture: libvpx is built in). Compiled everywhere, run on Linux
+/// x86_64 (libvpx is gated off on aarch64: `fin-vpx-sys`).
+#[test]
+#[cfg_attr(
+    not(all(target_os = "linux", target_arch = "x86_64")),
+    ignore = "the Linux x86_64 rows"
+)]
+fn vp9_decodes_with_libvpx() {
+    let b = probe::backends();
+    let dec: Vec<_> = b.decoders().iter().map(|d| d.entry().name).collect();
+    let enc: Vec<_> = b.encoders().iter().map(|e| e.entry().name).collect();
+    assert_eq!(dec, ["dav1d", "libvpx"]);
+    assert_eq!(enc, ["svt-av1"]);
+    let r = probe::probe(&b);
+    let vp9 = rows(&r, Vp9);
+    assert_eq!(vp9.len(), 1);
+    let row = vp9[0];
+    assert_eq!((row.decode, row.encode), (CapLevel::Sw, CapLevel::None));
+    assert_eq!(names(row, Direction::Decode), ["libvpx"]);
+    let b = &row.backends[0];
+    assert_eq!((b.class, b.hw), (VendorClass::Software, false));
+    assert!(row.guidance.is_empty(), "{row:?}");
+    assert!(
+        r.dropped.is_empty(),
+        "libvpx needs no fixture: {:?}",
+        r.dropped
+    );
+    // AV1 as before: dav1d decodes, SVT-AV1 encodes.
+    for row in rows(&r, Av1) {
+        assert_eq!(names(row, Direction::Decode), ["dav1d"]);
+    }
+}
+
+/// 6B-2 Task 10 (OD1): Finisher has no H.264 or HEVC decoder on Linux, so their rows carry no
+/// built-in backend and point decoding to the codec plugin (`codecPlugin`, about decoding).
+#[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "the Linux rows")]
+fn h264_hevc_point_to_plugin() {
+    let r = probe::probe(&probe::backends());
+    let want = guidance::guidance(Gap::H26xPluginLinux);
+    assert_eq!(want.code, GuidanceCode::CodecPlugin);
+    assert_eq!(want.batch, None);
+    assert_eq!(want.direction, Some(Direction::Decode));
+    assert!(
+        want.fix.contains("H.264") && want.fix.contains("HEVC"),
+        "{}",
+        want.fix
+    );
+    assert!(want.fix.contains("codec plugin"), "{}", want.fix);
+    for c in [H264, Hevc] {
+        for row in rows(&r, c) {
+            assert_eq!(row.decode, CapLevel::None, "{row:?}");
+            assert!(names(row, Direction::Decode).is_empty(), "{row:?}");
+            assert!(row.guidance.contains(&want), "{row:?}");
+        }
+    }
+    // H.264 also keeps its export line (the codec plugin exports H.264 on Linux).
+    let h264 = rows(&r, H264)[0];
+    assert!(
+        h264.guidance
+            .contains(&guidance::guidance(Gap::H264ExportPluginLinux)),
+        "{h264:?}"
+    );
+}
+
+/// 6B-2 Task 10: nothing in the report waits on 6B-2 any more; the `6B-2` batch is gone from the
+/// answer's vocabulary (the journal's `GuidanceBatch` keeps it for entries already written).
+#[test]
+fn no_later_batch_6b2_left() {
+    for g in GAPS {
+        let row = guidance::row(*g);
+        let line = serde_json::to_string(&guidance::guidance(*g)).unwrap();
+        assert!(!line.contains("6B-2"), "{g:?}: {line}");
+        assert!(!row.fix.contains("6B-2"), "{g:?}: {}", row.fix);
+    }
+    assert!(serde_json::from_value::<Batch>(serde_json::json!("6B-2")).is_err());
+    assert!(serde_json::from_value::<Batch>(serde_json::json!("6G")).is_ok());
+    let text = serde_json::to_string(&probe::probe(&probe::backends()).codecs).unwrap();
+    assert!(!text.contains("6B-2"), "{text}");
 }

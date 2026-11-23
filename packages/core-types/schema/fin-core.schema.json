@@ -207,6 +207,11 @@
           "const": "pinned",
           "description": "`FIN_GPU_ADAPTER` named it (`<backend>:<vendor>:<device>`, hex ids).",
           "type": "string"
+        },
+        {
+          "const": "softwareFallback",
+          "description": "`FIN_GPU=auto` without a pin: the GPU chosen enumerated but gave no device (a confined\nworker denied its device nodes), so a CPU adapter of the same enumeration was opened.",
+          "type": "string"
         }
       ]
     },
@@ -2276,9 +2281,8 @@
       "type": "string"
     },
     "Batch": {
-      "description": "The sub-project 6 batch that closes a `laterBatch` gap.",
+      "description": "The sub-project 6 batch that closes a `laterBatch` gap. (6B-2 closed its gaps: Linux VP9 is\nlibvpx, H.264 and HEVC take the codec plugin; the journal's `GuidanceBatch` keeps `6B-2`\nfor entries already written.)",
       "enum": [
-        "6B-2",
         "6C",
         "6D",
         "6E",

@@ -44,7 +44,8 @@ export type ActorKind = "user" | "agent" | "plugin" | "system" | "unknown";
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AdapterPick".
  */
-export type AdapterPick = "onlyOne" | "preferredType" | "tieBreak" | "software" | "forced" | "pinned";
+export type AdapterPick =
+  "onlyOne" | "preferredType" | "tieBreak" | "software" | "forced" | "pinned" | "softwareFallback";
 /**
  * Where the adapter's identity came from (6D): `none` when the worker chose by [`AdapterPick`]
  * alone, `env` when `FIN_GPU_ADAPTER` named it (set by `finisherd` from the first capability
@@ -1270,12 +1271,14 @@ export type Direction = "decode" | "encode";
  */
 export type CapLevel = "hw" | "sw" | "none";
 /**
- * The sub-project 6 batch that closes a `laterBatch` gap.
+ * The sub-project 6 batch that closes a `laterBatch` gap. (6B-2 closed its gaps: Linux VP9 is
+ * libvpx, H.264 and HEVC take the codec plugin; the journal's `GuidanceBatch` keeps `6B-2`
+ * for entries already written.)
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Batch".
  */
-export type Batch = "6B-2" | "6C" | "6D" | "6E" | "6F" | "6G";
+export type Batch = "6C" | "6D" | "6E" | "6F" | "6G";
 /**
  * What a gap in the report is about: one closed table (`fin-codecs`' `probe/guidance.rs`
  * holds the text).
