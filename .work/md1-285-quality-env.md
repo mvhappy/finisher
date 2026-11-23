@@ -5,24 +5,21 @@
 adapter's full UMD driver version + OS build with UBR); the worker backstop recomputes it.
 
 ## Status
-- Implemented and verified on Linux (fin-media, fin-codecs `quality_env`, fin-workers
-  backstop, finisherd key/format 2/requalify re-probe, regenerated types). Not merged.
+- Implemented; review round 1 fixed (live envId per answer via `caps::kept_live`; unbound
+  Windows encoder has no env; FFI in mf/sys/os.rs; mfplat by system directory; spec 335).
+- Awaiting MD1's re-review; not merged.
 
 ## Next step
-- Owner: sp6 spec line 335 (6E Tasks 30–32 as built) still says "keyed by encoder, adapter,
-  driver, OS build"; not edited (home/md1-226 changes that spec file).
-- Owner: fin-codecs lib.rs unsafe list should name `quality_env.rs` (Windows `win` module);
-  not edited (L3 owns lib.rs, home/sp6b2-w).
-- Full UMD version is read in `quality_env` by LUID, not added to `AdapterBinding`/`d3d.rs`
-  (home/sp6b2-w changes mf/sys/d3d.rs).
+- After the re-review: merge into sp4c-edit-breadth (issues #285, #391–#393 close on merge).
 
 ## Blockers/questions
 - Windows registry/DXGI/mfplat reads are type- and clippy-checked against windows 0.62.2
-  for x86_64-pc-windows-gnu in a scratch crate only; never run on Windows; the
-  cfg(windows) path of fin-codecs itself is not compiled here.
+  for x86_64-pc-windows-gnu in a scratch crate only; never run on Windows; fin-codecs'
+  cfg(windows) paths and the cfg(windows) test are not compiled here.
 
 ## Last verification
-- cargo test -p fin-codecs 259/0, -p fin-media 241/0, -p fin-workers --no-fail-fast 520/0;
-  fin-node --no-run ok; clippy -D warnings fin-codecs/fin-media ok, fin-workers only #512.
-- vitest media-encoder-quality 21/21, media-look 13/13; tsc ok; check-generated-types ok;
-  gates ok; pnpm e2e render PASS (lavapipe).
+- cargo test -p fin-codecs -p fin-media -p fin-workers --no-fail-fast: 1067/0; fmt ok;
+  clippy -D warnings fin-codecs/fin-media ok, fin-workers only #512; fin-node --no-run ok.
+- vitest media-encoder-quality 21/21; media-look 11/13 (the 2 expect sandbox "none", but
+  integration's #424 made the Linux worker profile ready: "landlock"; not this branch's);
+  tsc ok; check-generated-types ok; gates ok; pnpm e2e render PASS (lavapipe).
