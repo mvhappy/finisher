@@ -437,9 +437,9 @@ Not in this stream: #313 (waits for 8C). #300 (host API feature ids) was deferre
 3. **Approvals.** *Recommended:* unchanged: an approval of a plugin commit hashes `tx.commit`'s request args with the command name `plugin:<id>/<command>` already (`subjectOf`); a remembered exact allow of one plugin commit does not lift another (different args). A test pins it.
 
 **Steps.**
-- [x] ~~**13.1 Failing tests**: Rust `crates/fin` registry test: every RPC entry's effective identity names fields of its request; the dynamic entry's `tx.commit` identity is `projectId`/`tx.*`. TS `agent-command-of.test.ts`: the registry the server loads parses per-RPC identity. Run: fail.
+- [x] ~~**13.1 Failing tests**: Rust `crates/fin` registry test: every RPC entry's effective identity names fields of its request; the dynamic entry's `tx.commit` identity is `projectId`/`tx.*`. TS `agent-command-of.test.ts`: the registry the server loads parses per-RPC identity. Run: fail.~~ Dropped in design review.
 - [x] ~~**13.2 Implement**: `schema_registry.rs` (`rpc` takes an optional identity; `plugin_entry`), `packages/contracts/src/registry.ts` schema, regenerated `registry.json`.~~ Dropped in design review.
-- [x] **13.3 Specs**: spec 7 §7.2 "Design (2026-11-22, #186)": the trusted `via` is built (8B), the registry's per-RPC identity; spec 8 §24.4's 7B line marked done.
+- [x] **13.3 Specs**: spec 7 §7.2 "Design (2026-11-23, #186)": the trusted `via` is built (8B), `identity` is per command (decided); spec 8 §24.4's 7B line marked done.
 - [ ] **13.4 Verify**: `cargo test -p fin`, `pnpm --filter finisherd exec vitest run test/agent-command-of.test.ts test/agent-rules.test.ts`, `node scripts/check-registry.mjs`, gates; full set before landing.
 
 **Decided (design review, 2026-11-22; Fable): close #186 with docs only.** (overrides the open points above)
