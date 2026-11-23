@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { beforeEach, afterEach, expect, test } from "vitest";
 import { linkOrSkip } from "./support/link-or-skip.ts";
+import { withMountTable } from "./support/mount-table.ts";
 import { CLI_SECRET_NAMES } from "../src/agent/cli-secrets.ts";
 import { resolveCliHome } from "../src/agent/cli-home-core.ts";
 import { cliHomeRule, ruleFor, encodeProjectPath } from "../src/agent/cli-home-rule.ts";
@@ -57,7 +58,7 @@ for (const mode of [false,true]) {
  });
  test(`S3 a failure in the middle of a listing denies, never throws (${mode})`,async()=>{
   const creds=join(home,".config","anthropic","credentials");mkdirSync(creds,{recursive:true});const plain=put(join(cfg,"skills","plain"));
-  const env=hostEnv();const failing={...env,readdir:(p:string)=>p===creds?(function*(){throw Object.assign(new Error("injected EIO"),{code:"EIO"});yield {name:"x",isDir:false,isSymbolicLink:false};})():env.readdir(p)};
+  const env=withMountTable(hostEnv());const failing={...env,readdir:(p:string)=>p===creds?(function*(){throw Object.assign(new Error("injected EIO"),{code:"EIO"});yield {name:"x",isDir:false,isSymbolicLink:false};})():env.readdir(p)};
   const r=await rule(mode);
   expect(cliHomeVerdict(r,ws,"Read",{file_path:plain},failing)).toBe("incomplete");
   // A search scan's listing failing the same way is unscannable, never thrown.

@@ -539,9 +539,12 @@ describe("the host sandbox (detection and the probe)", () => {
       expect(box.warning?.fix).not.toMatch(/CLAUDE_CONFIG_DIR for finisherd and sign/);
       // The rule guards every known CLI home and state path, the session's own first (review 7D-3 S1).
       // The Anthropic stores and Claude's state paths as the union of every OS's (review 7D opus-r3 B2, PC run at 3963230d).
-      expect(box.cliHome?.roots.slice(0, 3)).toEqual(["/home/u/.claude", "/home/u/.claude.json", "/home/u/.codex"]);
+      // As written (#265): on a Mac `/home` resolves to `/System/Volumes/Data/home`, and the rule
+      // adds that spelling of each root and prefix as well.
+      const written = box.cliHome?.roots.filter((r) => !r.startsWith("/System/Volumes/Data/"));
+      expect(written?.slice(0, 3)).toEqual(["/home/u/.claude", "/home/u/.claude.json", "/home/u/.codex"]);
       expect(box.cliHome?.roots).toEqual(expect.arrayContaining(["/home/u/.config/anthropic", "/home/u/.config/anthropic/credentials/federation", "/home/u/AppData/Roaming/Anthropic", "/home/u/.cache/claude-cli-nodejs", "/home/u/.local/state/claude", "/home/u/Library/Caches/claude-cli-nodejs", "/home/u/AppData/Local/claude-cli-nodejs/Log"]));
-      expect(box.cliHome?.prefixes).toEqual(["/home/u/.claude.json"]);
+      expect(box.cliHome?.prefixes.filter((r) => !r.startsWith("/System/Volumes/Data/"))).toEqual(["/home/u/.claude.json"]);
       rmSync(request, { force: true });
       const cli = await collect(await Effect.runPromise(box.spawn(printEnv("HOME", "CLAUDE_CONFIG_DIR"), { cwd: box.workspace, stdio: "pipe", cliHome: true })));
       expect(lines(cli.stdout)).toEqual({ HOME: "/home/u", CLAUDE_CONFIG_DIR: "-" });
@@ -557,7 +560,8 @@ describe("the host sandbox (detection and the probe)", () => {
       expect(box.mode).toBe("launcher");
       await collect(await Effect.runPromise(box.spawn(["/bin/sh", "-c", "true"], { cwd: box.workspace, stdio: "pipe", cliHome: true })));
       const req = JSON.parse(readFileSync(request, "utf8")) as { input: Record<string, unknown> };
-      expect(req.input.cliHome).toEqual(["/home/u/.codex"]);
+      // Resolved, as the grant's paths (`/System/Volumes/Data/home/u/.codex` on a Mac, #265).
+      expect(req.input.cliHome).toEqual([await resolveNearest("/home/u/.codex")]);
     });
     expect(existsSync(join(d.serverData, "providers"))).toBe(false);
     // Under the real launcher: the CLI process reads and writes its home, another process not.
