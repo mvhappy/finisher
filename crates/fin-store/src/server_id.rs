@@ -46,7 +46,7 @@
 //! another node, a reboot that renumbers devices), and volume roots share an inode number, so
 //! on Linux the origin also records the directory's birth time (`dirBorn`) and filesystem id
 //! (`dirFs`, `identity::DirOrigin`). With both recorded and read now, the directory differs
-//! when its inode or birth time does, or its filesystem id and device number both do: a
+//! when its inode, birth time or filesystem id does, whatever the device number: a
 //! re-attach keeps the id where the filesystem id is stable (ext4, Btrfs: derived from the
 //! UUID), not on XFS (derived from the device). Plain `cp -a`, `rsync -a` and tar give a copy
 //! a new birth time; a Btrfs snapshot or a copy between volume roots made in the same second
@@ -251,9 +251,10 @@ fn unix_parts(id: &str) -> Option<(&str, &str)> {
 }
 
 /// Whether the server data is another directory than the one origin `o` recorded (module
-/// docs, #408). With a birth time and a filesystem id on both sides: another inode or birth
-/// time differs, and so does another filesystem id on another device; the device number
-/// alone (a re-attached volume, a renumbering reboot) does not. Without them, the recorded
+/// docs, #408). With a birth time and a filesystem id on both sides, the inode, birth time
+/// and filesystem id decide, and the device number is ignored (a re-attached volume, a
+/// renumbering reboot): another filesystem id differs even on the same device number (an
+/// image mounted where another was). Without them, the recorded
 /// identity compares whole, except that a legacy origin (no birth time yet) with the same
 /// inode on another device keeps the id inside a container (a migration trade-off: the
 /// upgrade's own pod restart may have moved the volume, and a copy of a legacy server data
@@ -262,13 +263,11 @@ fn dir_differs(o: &Origin, here: &crate::identity::DirOrigin, in_container: bool
     let (Some(then), Some(now)) = (&o.dir, &here.dir) else {
         return false;
     };
-    let (Some((dev0, ino0)), Some((dev1, ino1))) = (unix_parts(then), unix_parts(now)) else {
+    let (Some((_, ino0)), Some((_, ino1))) = (unix_parts(then), unix_parts(now)) else {
         return then != now;
     };
     match (&o.dir_born, &here.born, &o.dir_fs, &here.fs) {
-        (Some(b0), Some(b1), Some(f0), Some(f1)) => {
-            ino0 != ino1 || b0 != b1 || (f0 != f1 && dev0 != dev1)
-        }
+        (Some(b0), Some(b1), Some(f0), Some(f1)) => ino0 != ino1 || b0 != b1 || f0 != f1,
         (None, Some(_), _, _) if ino0 == ino1 && in_container => false,
         (Some(b0), Some(b1), _, _) if b0 != b1 => true,
         _ => then != now,

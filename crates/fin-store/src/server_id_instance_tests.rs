@@ -317,6 +317,13 @@ fn a_copy_onto_another_filesystem_with_the_same_inode_and_birth_time_is_renewed(
     let next = server_identity(&data).unwrap();
     assert_ne!(next.id, first.id);
     assert_eq!(next.renewed_reason, Some("otherDirectory"));
+    // The copy's image mounted on the device number the source had: still another
+    // filesystem (review of #408).
+    ident_fs("unix:2:2", "5", "fs-c");
+    assert_eq!(
+        server_identity(&data).unwrap().renewed_reason,
+        Some("otherDirectory")
+    );
 }
 
 /// Volume roots share an inode number: a copy onto another volume's root has the same inode
