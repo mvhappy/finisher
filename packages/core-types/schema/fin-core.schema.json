@@ -5066,6 +5066,10 @@
         "codec": {
           "$ref": "#/$defs/VideoCodec"
         },
+        "envId": {
+          "description": "A hardware encoder's quality environment (#285): the worker's `env_id` digest of its\nadapter's full driver version and the OS build, which `finisherd` keys its quality\nresults by. Absent for software encoders, and when the worker could not read them (the\nencoder is then never qualified: exports use software).",
+          "type": "string"
+        },
         "exportQuality": {
           "$ref": "#/$defs/ExportQuality"
         },
@@ -5123,6 +5127,10 @@
         },
         "codec": {
           "$ref": "#/$defs/VideoCodec"
+        },
+        "envId": {
+          "description": "The environment the check ran under: the worker's [`env_id`] for the encoder's adapter\n(absent when it could not be read). `finisherd` keeps a verdict only when it is the row's.",
+          "type": "string"
         },
         "failure": {
           "$ref": "#/$defs/QualifyFailure"
@@ -20736,7 +20744,7 @@
     },
     "QualifiedEncoder": {
       "additionalProperties": false,
-      "description": "A hardware encoder the export chooser took because it passed this machine's check (6E\nTask 31): what the host planned with, which the worker holds against its own probe before it\nopens the encoder (the check's version and the adapter; the driver and the OS build stay in\nthe host's data), and the measures the report names.",
+      "description": "A hardware encoder the export chooser took because it passed this machine's check (6E\nTask 31): what the host planned with, which the worker holds against its own facts before it\nopens the encoder (the check's version, the adapter and the `envId` digest, recomputed live:\na driver or OS update since the check is a mismatch), and the measures the report names.",
       "properties": {
         "adapter": {
           "$ref": "#/$defs/QualifiedAdapter"
@@ -20751,6 +20759,10 @@
         },
         "codec": {
           "$ref": "#/$defs/VideoCodec"
+        },
+        "envId": {
+          "description": "The row's [`env_id`] the check was kept under (absent from an older plan: never opened).",
+          "type": "string"
         },
         "psnr": {
           "format": "double",
