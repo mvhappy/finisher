@@ -1504,10 +1504,12 @@ No upcaster and no dual write path: there are no users. Each stage raises the pr
 | Stage | Records and ops | Segments | Project file | Database | Contracts |
 |---|---|---|---|---|---|
 | 1 | `SCHEMA_VERSION` 8 → 9 (7 → 8 is 7G's `asset.update`): literal ids take the tag. The 8 → 9 step is an identity on shapes and a client-tx identity (`CLIENT_TX_IDENTITY_FROM`). An older reader meets schema 9 as `NEWER_FORMAT` | versions follow content, unchanged | `formatVersion`/`minReaderVersion` 2/2; `devices/` | m0011: per-namespace counters (a new table; m0002's create-only rule), `meta` `namespaceN`; `DB_VERSION` and `MIN_READER_VERSION` 11 | `NOT_FOUND.details.didYouMean`, `BRANCH_AMBIGUOUS`, warnings `DEVICE_TAG_COLLISION` and `SERVER_ID_SHARED`; generated TS regenerated |
-| 2 | `branch`/`branchSet` on their own log: `RECORD_FORMAT` 4 for those kinds. **4, not 3:** 3 is `drop`'s (5E Decision 4). Quarantine reason `ORPHANED` | a file holding one is 4/4; non-`main` segments otherwise 2/2 as today; `READER_VERSION` 4 | 3/3 | m0012, version only (as m0003); 12/12 | `branches[].readOnly` (subtree reasons) |
-| 3 | none | `epoch` = its branch's lease epoch (shape unchanged) | 4/4; `leases/` | m0013: lease state keyed by branch (new table); 13/13 | `leases` map, `beat`, `takeover --branch`, reasons `REMOTE_OWNER` (reserved), `LEASE_HELD.details.branch`; generated TS regenerated |
+| 2 | `branch`/`branchSet` on their own log: `RECORD_FORMAT` 4 for those kinds. **4, not 3:** 3 is `drop`'s (5E Decision 4). Quarantine reason `ORPHANED` | a file holding one is 4/4; non-`main` segments otherwise 2/2 as today; `READER_VERSION` 4 | 3/3 | m0013, version only (as m0003); 13/13 | `branches[].readOnly` (subtree reasons) |
+| 3 | none | `epoch` = its branch's lease epoch (shape unchanged) | 4/4; `leases/` | m0014: lease state keyed by branch (new table); 14/14 | `leases` map, `beat`, `takeover --branch`, reasons `REMOTE_OWNER` (reserved), `LEASE_HELD.details.branch`; generated TS regenerated |
 
 *Amended (owner decision 2026-11-19, arch D40, D47):* stage 1's bump is model **v9** (8 → 9), not 7 → 8: model v8 lands first (§3.2, bump per change). It also carries arch D40's asset fields and the persisted parts of arch D47 (§4.9.6 stage 1), so its step is no longer an identity on shapes or for client txs. An older reader meets each stage's data as `NEWER_FORMAT`/`DB_TOO_NEW`, so each stage is a breaking step under arch D39 and keeps its refusals.
+
+*Amended (owner decision 2026-11-23, #298 D1 question 2):* schema 9 (arch D40, `m0012_schema9`, database 12/12) keeps migration `m0012`; stage 2 renumbers to `m0013` (13/13) and stage 3 to `m0014` (14/14). The table above gives the new numbers.
 
 #### 4.9.6 Stage plan
 
