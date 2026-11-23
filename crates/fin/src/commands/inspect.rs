@@ -281,3 +281,7 @@ pub fn effects(backend: &dyn Backend, g: &Globals, a: &EffectLsArgs) -> Result<V
     }
     Ok(with_rev(page("effects", rows, &a.page, &cmd)?, rev))
 }
+
+/// The declared outputs (arch D54, #325).
+#[path = "inspect_out.rs"]
+pub mod out;

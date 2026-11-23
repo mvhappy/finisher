@@ -276,6 +276,8 @@ export interface RuntimeDeps {
   readonly sessionEvents?: SessionEventTap;
   /** 6E Task 25: the sessions live outside an enforced sandbox (`media/vetted.ts`); none: not recorded. */
   readonly unconfined?: { seen(sessionId: string): void; ended(sessionId: string): void };
+  /** The model gateway (`secrets/gateway.ts`): told at a session's end for good, not at an interrupt (#399). */
+  readonly gateway?: { forget(sessionId: string): void };
   /** A test's pause after a child's open, before its spawn re-reads the parent (7B Task 6). */
   readonly afterChildOpened?: (childId: string) => Promise<void>;
   /** Where the engine reports what it could not do (an outbox effect, a late provider error). */

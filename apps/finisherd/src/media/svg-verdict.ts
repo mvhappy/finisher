@@ -17,6 +17,11 @@
 //   poll starts a check again. A server with no media checks at all fails the same way. A check
 //   whose answer is of other bytes (the file changed while it was staged) is `ASSET_CHANGED` too.
 // `blake3` is always the current bytes': the client draws only bytes whose BLAKE3 is a pass's.
+// **Faces** (#275): the verdict answered is the one for the faces the client converts with, and
+// the client's raster (fin-wasm's `rasterSvg`) converts with none, so it is the faceless verdict
+// (`checks.verdict(blake3)`) and the check started is a faceless one; a verdict kept only for a
+// project's pinned faces is never answered here. A client given pinned faces would need them in
+// the request or the answer (open question, spec §28).
 // Hashes are kept by file identity (device, inode, size, mtime and ctime in ns); files are read
 // and hashed one at a time (concurrent polls of one file share one read), each read at most
 // `SVG_READ_LIMIT + 1` bytes and under a deadline that fails that request only and frees the queue

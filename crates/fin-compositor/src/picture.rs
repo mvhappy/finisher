@@ -170,6 +170,13 @@ pub trait PictureProvider {
     /// pixels: a nested group's timeline and target (6D Decision 11) on entering it, the
     /// parent's again after its last child.
     fn nest(&mut self, _frame: Resolution, _out: Size) {}
+
+    /// What the picture of `layer` it last gave leaves out (an SVG's text in a family the
+    /// project does not pin: `FONT_UNPINNED`), asked once the layer is drawn: each is reported
+    /// as a part skip of the drawn layer (`drawn: true`). The default: nothing.
+    fn notes(&mut self, _layer: &Layer) -> Vec<LayerIssue> {
+        Vec::new()
+    }
 }
 
 /// Whether caption layer `l` may take word quads ([`PictureProvider::quad`]): drawn one over

@@ -5,7 +5,7 @@
 code, reviewed by Codex for gaps and spec contradictions, and carries its review fixes. Owner
 questions are listed at the end of each plan; the owner answered all 21 on 2026-11-23, recorded
 there as "Decided (owner, 2026-11-23)" and on each issue. Every answer is the recommended option
-except three: command aliases live until the next release only and there is no rename gate until
+except three: command aliases live until the next major release only and there is no rename gate until
 the first public release (D54 plan, Task 1), and presence also shows people's playhead and
 selection (D50 plan, Tasks 7 and 9).*
 

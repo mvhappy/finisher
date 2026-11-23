@@ -71,11 +71,15 @@ impl Writer {
         Ok(())
     }
 
-    /// A consent change (Decision 12): the gate word holds `to` already, and the entries
-    /// recorded before were written under it (the control channel catches up first).
+    /// A consent change (Decision 12): once the sender's `counting` hold ends the gate word
+    /// holds `to`, and the entries recorded before were written under the gate in force when
+    /// each was handled (the control channel catches up first).
     /// `consent.changed` goes in under the old consent (the new one when the old was off),
     /// whatever the new gate allows; the buffered lines are re-checked; then a flush.
     pub fn on_consent(&mut self, from: ConsentState, to: ConsentState) {
+        // The change sent this and stores the gate word under `counting`: once it is free,
+        // the word holds `to` or later (#521).
+        drop(self.sh.counting.lock().unwrap_or_else(|e| e.into_inner()));
         self.state = to;
         self.state_dirty = true;
         let (old, new) = (from.purposes(), to.purposes());

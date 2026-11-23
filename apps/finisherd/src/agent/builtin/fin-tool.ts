@@ -73,6 +73,26 @@ export interface FinCommand {
   readonly flags?: ReadonlyArray<FinFlag>;
   /** Its positionals' ids, in order. */
   readonly positionals?: ReadonlyArray<string>;
+  /** Its stable id (arch D54; absent: an older `fin`, the name). */
+  readonly id?: string;
+  /** Its old names: `fin` rewrites them to this command before clap (a retired one it refuses). */
+  readonly aliases?: ReadonlyArray<{ readonly name: string; readonly state: "live" | "retired" }>;
+}
+
+/**
+ * The commands by every dotted spelling, current names and aliases (arch D54: `fin` rewrites an
+ * alias's words to the current command's before clap, so an alias argv is read as the command),
+ * and every proper prefix of a spelling (a group word).
+ */
+export function commandWords(commands: ReadonlyArray<FinCommand>): { readonly byName: ReadonlyMap<string, FinCommand>; readonly prefixes: ReadonlySet<string> } {
+  const byName = new Map<string, FinCommand>(commands.map((c) => [c.name, c]));
+  for (const c of commands) for (const a of c.aliases ?? []) if (!byName.has(a.name)) byName.set(a.name, c);
+  const prefixes = new Set<string>();
+  for (const name of byName.keys()) {
+    const words = name.split(".");
+    for (let n = 1; n < words.length; n++) prefixes.add(words.slice(0, n).join("."));
+  }
+  return { byName, prefixes };
 }
 
 /** What the tool reads of an argv (`FinIndex.parse`). */
@@ -103,24 +123,20 @@ const findFlag = (flags: ReadonlyArray<FinFlag>, word: string): { flag: FinFlag;
 
 /** What the tool knows of `fin`'s commands: which write, their flags, which take paths (argKinds). */
 export class FinIndex {
+  readonly #commands: ReadonlyArray<FinCommand>;
   readonly #byName: ReadonlyMap<string, FinCommand>;
   readonly #prefixes: ReadonlySet<string>;
   readonly #globals: ReadonlyArray<FinFlag>;
 
   constructor(commands: ReadonlyArray<FinCommand>, globals: ReadonlyArray<FinFlag> = []) {
-    this.#byName = new Map(commands.map((c) => [c.name, c]));
-    const prefixes = new Set<string>();
-    for (const c of commands) {
-      const words = c.name.split(".");
-      for (let n = 1; n < words.length; n++) prefixes.add(words.slice(0, n).join("."));
-    }
-    this.#prefixes = prefixes;
+    this.#commands = commands;
+    ({ byName: this.#byName, prefixes: this.#prefixes } = commandWords(commands));
     this.#globals = globals;
   }
 
   /** The commands, in index order (`cli/attribution.ts` reads argv with them too). */
   get commands(): ReadonlyArray<FinCommand> {
-    return [...this.#byName.values()];
+    return this.#commands;
   }
 
   /** The flags that may come before or between the command words. */

@@ -107,6 +107,9 @@ pub enum OnInterrupt {
     Ignore,
     /// End the open turn's result, then exit (0; 130 for SIGINT).
     Exit,
+    /// Stop the running calls (their `user-rejected` results), then exit (0; 130 for SIGINT)
+    /// with no `result`: the exit-130 path (TODO(7D Task 0 Step 1): what 2.1.321 writes then).
+    ExitWithoutResult,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]

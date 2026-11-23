@@ -294,6 +294,21 @@ describe("the backstop and a Bash error result (7D Task 20, review B1)", () => {
     expect(m.unapproved(result("t8"))).toBeNull();
   });
 
+  test("an input-validation error has no mark in what is vendored: counted as run, its text never read (#390 residual)", () => {
+    // A missing `command`, a wrong type: refused before any prompt, nothing run; the result is an
+    // unmarked error with a string `tool_use_result`, as a call the CLI marked has too.
+    const rejected = (id: string) => dec({ type: "user", session_id: "s", parent_tool_use_id: null, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "<tool_use_error>InputValidationError: Bash failed</tool_use_error>", is_error: true }] }, tool_use_result: "InputValidationError: Bash failed" });
+    const m = new LineMapper(undefined, prompts(), plan("manual"));
+    m.map(use("v1", {}));
+    expect(m.unapproved(rejected("v1"))).toEqual({ tool: "Bash", toolUseId: "v1", why: "unapproved" });
+    m.map(use("v2", { command: 5 }));
+    expect(m.unapproved(rejected("v2"))).toEqual({ tool: "Bash", toolUseId: "v2", why: "unapproved" });
+    const auto = new LineMapper(undefined, prompts(), plan("auto"));
+    auto.map(use("v3", {}));
+    expect(auto.unapproved(rejected("v3"))).toBeNull();
+    expect(auto.map(rejected("v3"))[0]).toEqual({ type: "harnessDecision", providerId: "v3", decision: "allow", by: "harness" });
+  });
+
   test("an interrupt in flight changes nothing: an unmarked result is a completion", () => {
     // The session's wiring (no interrupt flag fed to the backstop) is checked over fake-claude in
     // agent-claude-session ("a stray completion while an interrupt is in flight kills").

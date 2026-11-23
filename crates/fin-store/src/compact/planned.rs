@@ -5,10 +5,13 @@ use super::{Fence, fence_at};
 use crate::Store;
 use crate::export;
 
+const SHARED: &str = "this server's id is shared with a live twin (SERVER_ID_SHARED)";
+
 /// Taken with the store when a run starts; checked again by every step with the store.
 pub(super) struct Planned {
     io_gen: u64,
     fence: export::Fence,
+    twin: crate::devices::TwinMark,
     #[cfg(any(test, feature = "test-hooks"))]
     hooks: crate::tick::hooks::TickHooks,
 }
@@ -18,6 +21,7 @@ impl Planned {
         Planned {
             io_gen: store.phase.io_gen,
             fence: store.export.lease.fence(),
+            twin: store.twin_mark(),
             #[cfg(any(test, feature = "test-hooks"))]
             hooks: store.phase.hooks.clone(),
         }
@@ -31,8 +35,11 @@ impl Planned {
     }
 
     /// The full lease check before a folder write or delete (folder I/O, without the store),
-    /// at `min_epoch` ([`fence_at`]).
+    /// at `min_epoch` ([`fence_at`]), and no twin marked since the run began (#523).
     pub(super) fn check(&self, min_epoch: u64) -> Fence {
+        if self.twin.marked() {
+            return Fence::Lost(SHARED.into());
+        }
         fence_at(self.fence.check(), min_epoch)
     }
 
@@ -44,9 +51,7 @@ impl Planned {
         }
         // A twin found since the run began (spec 4 §4.9.1) deletes nothing more.
         if crate::devices::shared_here(&store.conn, &store.device()) {
-            return Fence::Lost(
-                "this server's id is shared with a live twin (SERVER_ID_SHARED)".into(),
-            );
+            return Fence::Lost(SHARED.into());
         }
         fence_at(store.export.lease.quick_check(), min_epoch)
     }

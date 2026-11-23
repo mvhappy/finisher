@@ -82,6 +82,16 @@ function selfView(store: AgentStore, s: Session) {
 const sync = <A>(f: () => A) => Effect.try({ try: f, catch: toFinError });
 const promised = <A>(f: () => Promise<A>) => Effect.tryPromise({ try: f, catch: toFinError });
 
+/**
+ * Plan 7H Decision 12: only a person at the server (`console`, `local`) tags a session `eval`;
+ * an `agent` (before a spawn) or a `device` is refused. A kind check until arch D53's predicates.
+ */
+export const EVAL_TAGGERS: ReadonlySet<Principal["kind"]> = new Set(["console", "local"]);
+export function evalTagRefusal(p: Principal): FinError | undefined {
+  if (EVAL_TAGGERS.has(p.kind)) return undefined;
+  return finError("SCOPE_DENIED", "only a person at the server tags an eval session", { tag: "agent.session.start", scopes: [], principal: p.kind, reason: "evalTag" }, "start it from the console without eval");
+}
+
 const inReachOf = (p: Principal) => (projectId: string) => p.projects === "*" || p.projects.includes(projectId);
 
 /** `WATCH_LAGGING` with the last delivered node's id beside its seq (`fromNode` for the next watch). */
@@ -113,6 +123,8 @@ export function agentHandlers(deps: AgentRpcDeps) {
     "agent.session.start": (req: Parameters<typeof runtime.start>[0], options: Options) =>
       guard("agent.session.start", Effect.suspend(() => {
         const p = by(options);
+        const refused = req.eval === undefined ? undefined : evalTagRefusal(p);
+        if (refused !== undefined) return Effect.fail(refused);
         const parent = p.kind === "agent" ? store.get(p.id) : undefined;
         if (parent === undefined) {
           // A co-writer is a running session's child (arch D42): a person has no branch to share.

@@ -30,7 +30,7 @@ pub use apply::{
     ApplyEnv, ApplyMode, apply_internal, apply_tx, apply_tx_env, apply_tx_mode, canonicalize,
     hint_not_found,
 };
-pub use error::CoreError;
+pub use error::{CoreError, Details};
 pub use ids::{ID_KINDS, IdAlloc, IdKind, MemIds};
 pub use layout::{FaceRef, Measured, TextLayout, TextMeasurer, TextRequest, TextStyle};
 pub use model::*;

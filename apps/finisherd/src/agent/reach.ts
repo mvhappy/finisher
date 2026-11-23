@@ -230,6 +230,11 @@ export class BranchReach {
     });
   }
 
+  /** `branch` (a reference) as its id, when it is `session`'s base branch; else `BRANCH_NOT_ALLOWED` (a plan session's plugin reads, #21). */
+  isBase(session: Session, branch: string, tag: string): Effect.Effect<string, FinError> {
+    return Effect.flatMap(this.#projects.resolveBranch(session.projectId, branch), (id) => (id === session.base.branch ? Effect.succeed(id) : Effect.fail(branchNotAllowed(tag, id))));
+  }
+
   /** The policy rule (stage 5): sessions' writes stay in their subtree, in the guard too. */
   readonly policy: PolicyRule = ({ tag, principal, payload }) =>
     Effect.map(this.allowed(principal, projectOf(payload), tag, payload), (allow): Outcome | undefined =>

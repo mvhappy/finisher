@@ -8,7 +8,7 @@
 //   3. the trim is `HOOK_BLOCKED` (exit 7) with one `hook.block` row; 4. the context is a
 //      `notice {hookContext}` in `agent.watch`; 5. a person's `fin merge` is refused by `PreMerge`;
 //   6. editing the file turns the block off until trusted again; 7. `server.status.hooks`.
-// On Linux, with the `hook` profile ready (`FIN_TEST_SANDBOX_READY=hook`), the user-layer probe hook
+// On Linux, where the `hook` profile is ready (fin-sandbox's `READY`, #425), the user-layer probe hook
 // runs under the launcher: its write into the project folder fails and the profile is not disabled.
 // Observed through that probe and `server.status`, not a journal entry: the engine journals no
 // hook run. Skipped as to the launcher where the host cannot enforce the profile, unless
@@ -53,16 +53,14 @@ export async function run() {
       FIN_TEST_HOOKS: "1",
       FIN_NODE_BINARY_DIR: TEST_NATIVE_DIR,
       FIN_TEST_FAKE_SCRIPTS: scripts,
-      ...(linux ? { FIN_TEST_SANDBOX_READY: "hook" } : {}),
     });
     // The launcher: enforced unless the host cannot (Landlock disabled or too old).
     const warnings = ((await consoleRpc(server, "server.status", {}, { confirm: false })).warnings ?? []).filter((w) => w.details?.profile === "hook");
     const unenforced = warnings;
     // Only a host limit excuses the launcher checks; any other disabled state (`profileNotReady`
-    // with the profile made ready by FIN_TEST_SANDBOX_READY) is a regression. Off Linux the
-    // profile is not made ready, so `profileNotReady` is what it says there. That holds while
-    // fin-sandbox's `READY` (status.rs) names no hook row off Linux: when it does, set
-    // FIN_TEST_SANDBOX_READY there too and drop this exception.
+    // on Linux, where `READY` has the hook row) is a regression. Off Linux the profile is not
+    // ready, so `profileNotReady` is what it says there. That holds while fin-sandbox's `READY`
+    // (status.rs) names no hook row off Linux: when it does, drop this exception.
     const hostLimit = (w) => w.code === "SANDBOX_UNAVAILABLE" || w.details?.reason === "landlockDisabled" || (!linux && w.details?.reason === "profileNotReady");
     const regressions = unenforced.filter((w) => !hostLimit(w));
     need(regressions.length === 0, `the hook profile is not enforced for a reason other than the host: ${JSON.stringify(regressions)}`);

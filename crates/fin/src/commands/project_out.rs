@@ -1,0 +1,113 @@
+//! The `project` group's answers (arch D54 outputs, #325 Task 4a), as [`super::project`]
+//! builds them. The storage reports are the store's own, passed on as sent: `fin-store`'s
+//! `ProjectStatusView`, `VerifyReport`, `RebuildReport` and `CompactReport` take unknown keys,
+//! so they stay `Value`; a recover's `BranchView`, `RecoverGroup` and `SkippedFile` refuse
+//! them, so they are those types.
+
+use fin_core::Rational;
+use fin_store::wire::{BranchView, RecoverGroup, SkippedFile};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// `fin project create`: the project made, or (`--dry-run`) the one it would make.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum CreateOutput {
+    Created(Created),
+    Planned(Planned),
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Created {
+    pub project: ProjectRef,
+    pub resolved: CreateResolved,
+}
+
+/// The new project's model (`fin_core::Project`, its id `$project`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Planned {
+    pub dry_run: bool,
+    pub project: Value,
+    pub resolved: CreateResolved,
+}
+
+/// The folder (absolute), name and rate created with.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateResolved {
+    pub dir: String,
+    pub name: String,
+    pub rate: Rational,
+}
+
+/// A project the server holds, at its main branch's rev.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectRef {
+    pub project_id: String,
+    pub rev: u64,
+}
+
+/// `fin project open`.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OpenOutput {
+    pub project: ProjectRef,
+    pub resolved: OpenResolved,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OpenResolved {
+    pub dir: String,
+}
+
+/// `fin project status` and `fin project takeover`: the project's storage status
+/// (`ProjectStatusView`: lease, read-only reason, branches, export, quarantine, warnings, …).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StatusOutput {
+    pub status: Value,
+}
+
+/// `fin project verify` (`VerifyReport`, every check passed) and `fin project compact`
+/// (`CompactReport`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReportOutput {
+    pub report: Value,
+}
+
+/// `fin project rebuild`: the `RebuildReport`; `offline` when it ran in-process (no server).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RebuildOutput {
+    pub report: Value,
+    pub offline: bool,
+}
+
+/// `fin project recover`: fin-store's `RecoverReport` less its written records (`written`
+/// counts them).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RecoverOutput {
+    /// The groups of set-aside records as found.
+    pub groups: Vec<RecoverGroup>,
+    pub created: Vec<BranchView>,
+    pub written: usize,
+    pub imported: usize,
+    pub skipped_files: Vec<SkippedFile>,
+    pub dismissed: usize,
+    pub manual: Option<String>,
+    pub dry_run: bool,
+}
+
+/// `fin project acknowledge`.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AcknowledgeOutput {
+    pub acknowledged: bool,
+}

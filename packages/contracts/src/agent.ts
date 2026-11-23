@@ -55,6 +55,10 @@ export const BudgetState = Schema.Struct({
 });
 export type BudgetState = typeof BudgetState.Type;
 
+/** An eval session's tag (plan 7H Decision 12): ids and the variant only, never text (`console`/`local` set it). */
+export const EvalTag = Schema.Struct({ runId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/)), taskId: Schema.String.check(Schema.isPattern(/^[a-z0-9-]{1,64}$/)), variant: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][\x21-\x7e]{0,127}$/)) });
+export type EvalTag = typeof EvalTag.Type;
+
 /** Who started a session: the principal, and the actor it acted for (a device, a person), if known. */
 export const SessionCreator = Schema.Struct({
   principal: Schema.Struct({ kind: PrincipalKind, id: Id }),
@@ -93,8 +97,9 @@ export const Session = Schema.Struct({
   createdAt: Count,
   endedAt: Schema.optionalKey(Count),
   title: Schema.optionalKey(Schema.String),
-  /** `savedPrompt` when started from one (7B Task 10); absent otherwise. */
-  trigger: Schema.optionalKey(Schema.Literal("savedPrompt")),
+  /** `savedPrompt` when started from one (7B Task 10), `eval` with an eval tag (7H Task 6); absent otherwise. */
+  trigger: Schema.optionalKey(Schema.Literals(["savedPrompt", "eval"])),
+  eval: Schema.optionalKey(EvalTag),
 });
 export type Session = typeof Session.Type;
 
@@ -244,6 +249,7 @@ export const AgentSessionStartPayload = Schema.Struct({
   context: Schema.optionalKey(ClientContext),
   budget: Schema.optionalKey(BudgetSpec),
   coWriter: Schema.optionalKey(Schema.Boolean),
+  eval: Schema.optionalKey(EvalTag),
 });
 /**
  * A persistent status warning (spec §8.9, §15): never an error, the call went ahead. Before 7C
