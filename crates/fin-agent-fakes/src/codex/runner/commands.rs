@@ -10,6 +10,10 @@
 //!   `export K=V` lines only) when `shell_snapshot` is on, then `shell_environment_policy.set` on
 //!   top (the most restrictive reading of their order: UNOBSERVED(7E Task 0)), and nothing else.
 //!   Otherwise the step's `exit` and `output` are played.
+//! - **An interrupt while it runs** (§3.5 item 7): the fake keeps reading its stdin while the
+//!   child runs; `turn/interrupt` kills the child's process group and the turn ends interrupted
+//!   with the item left open (UNOBSERVED(7E Task 0): what 0.167.0 writes for an interrupted
+//!   command's item). The child's pid is recorded as `commandPids`.
 //!
 //! UNOBSERVED(7E Task 0): all of it signed in: the item's order against its review or request,
 //! `commandActions`, and the guardian's notification fields beyond the schema's.
@@ -130,8 +134,8 @@ impl Fake {
         env
     }
 
-    /// Runs `sh -c command` for real: (exit code, output).
-    fn run_child(&mut self, command: &str, cwd: &str) -> (i32, String) {
+    /// Runs `sh -c command` for real: (exit code, output), or `None` when an interrupt killed it.
+    fn run_child(&mut self, command: &str, cwd: &str) -> Option<(i32, String)> {
         let env = self.command_env();
         let mut cmd = std::process::Command::new("sh");
         cmd.arg("-c").arg(command).current_dir(cwd).env_clear();
@@ -147,13 +151,59 @@ impl Fake {
             "commandEnvs",
             json!({"command": command, "names": env.keys().collect::<Vec<_>>()}),
         );
-        match cmd.output() {
-            Ok(o) => {
-                let mut text = String::from_utf8_lossy(&o.stdout).into_owned();
-                text.push_str(&String::from_utf8_lossy(&o.stderr));
-                (o.status.code().unwrap_or(-1), text)
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => return Some((127, format!("sh: {e}\n"))),
+        };
+        self.obs.push("commandPids", json!(child.id()));
+        let read = |r: Option<Box<dyn std::io::Read + Send>>| {
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                if let Some(mut r) = r {
+                    let _ = r.read_to_end(&mut buf);
+                }
+                buf
+            })
+        };
+        let out = read(
+            child
+                .stdout
+                .take()
+                .map(|o| Box::new(o) as Box<dyn std::io::Read + Send>),
+        );
+        let err = read(
+            child
+                .stderr
+                .take()
+                .map(|o| Box::new(o) as Box<dyn std::io::Read + Send>),
+        );
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    let mut text =
+                        String::from_utf8_lossy(&out.join().unwrap_or_default()).into_owned();
+                    text.push_str(&String::from_utf8_lossy(&err.join().unwrap_or_default()));
+                    return Some((status.code().unwrap_or(-1), text));
+                }
+                Ok(None) => {}
+                Err(e) => return Some((127, format!("sh: {e}\n"))),
             }
-            Err(e) => (127, format!("sh: {e}\n")),
+            // Requests keep being answered while the command runs; an interrupt kills its group.
+            self.pump(Some(std::time::Duration::from_millis(20)));
+            if self.interrupted() {
+                #[cfg(unix)]
+                // SAFETY: a plain `kill(2)` of the child's own process group.
+                unsafe {
+                    libc::kill(-(child.id() as i32), libc::SIGKILL);
+                }
+                #[cfg(not(unix))]
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
         }
     }
 
@@ -201,7 +251,7 @@ impl Fake {
                 let req = self.server_request(
                     "item/commandExecution/requestApproval",
                     json!({"threadId": t, "turnId": u, "itemId": id, "startedAtMs": threads::now_ms(),
-                        "approvalId": null, "command": c.command, "cwd": cwd, "reason": null}),
+                        "approvalId": null, "command": c.command, "cwd": cwd, "reason": c.reason}),
                 );
                 match self.await_answer(
                     &req,
@@ -223,7 +273,10 @@ impl Fake {
         };
         if run {
             let (exit, output) = if c.run {
-                self.run_child(&c.command, &cwd)
+                match self.run_child(&c.command, &cwd) {
+                    Some(r) => r,
+                    None => return Some(End::Interrupted),
+                }
             } else {
                 (c.exit, c.output.concat())
             };
@@ -238,6 +291,7 @@ impl Fake {
                     json!({"threadId": t, "turnId": u, "itemId": id, "delta": delta}),
                 );
             }
+            self.stdin_writes(&id, c, &cwd);
             item["status"] = json!(if exit == 0 { "completed" } else { "failed" });
             item["exitCode"] = json!(exit);
             item["aggregatedOutput"] = json!(output);
@@ -251,5 +305,36 @@ impl Fake {
             return Some(End::Interrupted);
         }
         None
+    }
+
+    /// The step's stdin writes (`StdinWrite`): asked first with `write_stdin_approval` on.
+    fn stdin_writes(&mut self, id: &str, c: &CommandStep, cwd: &str) {
+        let (t, u) = self.ids();
+        for w in &c.writes {
+            let allowed = if self.eff.feature("write_stdin_approval") {
+                let req = self.server_request(
+                    "item/commandExecution/requestApproval",
+                    json!({"threadId": t, "turnId": u, "itemId": id, "startedAtMs": threads::now_ms(),
+                        "approvalId": w.approval_id, "kind": "writeStdin", "command": c.command,
+                        "cwd": cwd, "reason": null}),
+                );
+                match self.await_answer(
+                    &req,
+                    "item/commandExecution/requestApproval",
+                    super::requests::approval_problem,
+                ) {
+                    Answer::Result(r) => r["decision"] == "accept",
+                    _ => false,
+                }
+            } else {
+                true
+            };
+            if allowed || w.write_anyway {
+                self.notify(
+                    "item/commandExecution/terminalInteraction",
+                    json!({"threadId": t, "turnId": u, "itemId": id, "processId": "1", "stdin": w.stdin}),
+                );
+            }
+        }
     }
 }
