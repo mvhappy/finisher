@@ -79,9 +79,10 @@ export type FinRpcTag = RpcGroup.Rpcs<typeof FinRpcs>["_tag"];
  *   canonical; for an agent or MCP principal it must lie inside the call's project folder, for
  *   a device inside the server's allowed roots (5B Decision 32); `outFile`: an export's `out`, a
  *   file absolute or relative to the project's folder, checked as `outDir` and passed as sent;
- * - `libraryRoot` / `registryPaths`: `library.add`'s root (and `media.folder.map`'s),
- *   `registry.add`'s folder and root file: canonical, checked against a device's roots, never
- *   rewritten;
+ * - `libraryRoot` / `registryPaths`: `library.add`'s root, `registry.add`'s folder and root
+ *   file: canonical, checked against a device's roots, never rewritten;
+ * - `folderRoot`: `media.folder.map`'s root, checked as `libraryRoot` and, when absolute, handed
+ *   to the handler as that canonical folder (it writes what was checked);
  * - `branch`: the payload's branch references (a name, an id or `name#id`), as ids through
  *   the store, when a policy reads them (5A: the write targets of `agent`/`mcp` principals
  *   with branch limits; 5E: protected branches);
@@ -96,7 +97,7 @@ export type FinRpcTag = RpcGroup.Rpcs<typeof FinRpcs>["_tag"];
  *   `protectedNeeds` also gets `RuleFacts.protectedTarget` from the project's policy;
  * - `pluginCommand`: `plugin.command.run`'s `name` as whether it writes (`RuleFacts.commandWrites`).
  */
-export type ResolverName = "project" | "openDir" | "createDir" | "probePath" | "importDir" | "outDir" | "outFile" | "libraryRoot" | "registryPaths" | "txPaths" | "branch" | "jobProject" | "jobKind" | "job" | "review" | "pluginCommand";
+export type ResolverName = "project" | "openDir" | "createDir" | "probePath" | "importDir" | "outDir" | "outFile" | "libraryRoot" | "folderRoot" | "registryPaths" | "txPaths" | "branch" | "jobProject" | "jobKind" | "job" | "review" | "pluginCommand";
 
 /** Resolved facts an escalation may read. */
 export interface RuleFacts {

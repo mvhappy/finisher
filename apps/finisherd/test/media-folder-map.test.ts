@@ -3,12 +3,20 @@
 // `library.add` is: `library.admin` (human-only, with the console's challenge code) and the root
 // checked against a device's roots (`libraryRoot`; the device side is `device-roots.test.ts`).
 // The row logic itself is `media-roots.test.ts`'.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FinRpcs, HUMAN_ONLY, RPC_SCOPES } from "@finisher/contracts";
+import { type FinError, FinRpcs, HUMAN_ONLY, type MediaFolderMapRequest, RPC_SCOPES } from "@finisher/contracts";
+import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { RPC_ONLY } from "../src/agent/command-of.ts";
+import { issueChallenge } from "../src/auth/challenges.ts";
+import { withChain } from "../src/chain/chain.ts";
+import { Connections } from "../src/connections.ts";
+import type { Audit } from "../src/control/audit.ts";
+import { openControlStore } from "../src/control/db.ts";
+import { LinkedFolders, mediaFolderMap } from "../src/media/linked-folders.ts";
+import { CONSOLE } from "../src/principal.ts";
 import { confirmed, connectProved, type Exit, ok, type RunningServer, startServer } from "./support/ndjson-client.ts";
 
 let tmp: string;
@@ -27,14 +35,16 @@ afterEach(async () => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
+const WIN = process.platform === "win32";
 const ID = "01JF0000000000000000000007";
 const failed = (e: Exit) => (e.ok ? undefined : e.error);
 
 describe("media.folder.map's rule", () => {
   test("library_admin_human_only_root_checked_as_library_adds", () => {
     expect(FinRpcs.requests.has("media.folder.map")).toBe(true);
-    expect(RPC_SCOPES["media.folder.map"]).toEqual(RPC_SCOPES["library.add"]);
-    expect(RPC_SCOPES["media.folder.map"]).toMatchObject({ scopes: ["library.admin"], resolve: ["libraryRoot"] });
+    // Its own resolver (`folderRoot`): checked as `library.add`'s root, and handed on canonical.
+    expect(RPC_SCOPES["media.folder.map"]).toEqual({ ...RPC_SCOPES["library.add"], resolve: ["folderRoot"] });
+    expect(RPC_SCOPES["media.folder.map"]).toMatchObject({ scopes: ["library.admin"], resolve: ["folderRoot"] });
     expect(HUMAN_ONLY.has("library.admin")).toBe(true);
     // No `fin` command names it (a person's call, as `library.add`).
     expect(RPC_ONLY.has("media.folder.map")).toBe(true);
@@ -66,9 +76,68 @@ describe("media.folder.map on a running server", () => {
       [{ id: ID, root: join(tmp, "missing") }, "root", "notFound"],
       [{ id: ID, root: join(tmp, "file.mov") }, "root", "notDirectory"],
       [{ id: ID, root: "relative/dir" }, "root", "relative"],
+      // A Windows form is not absolute on POSIX: never resolved against the server's cwd.
+      ...(WIN ? [] : ([[{ id: ID, root: "C:/shoot" }, "root", "relative"]] as const)),
     ] as const) {
       expect(failed(await confirmed(owner, "media.folder.map", payload)), `${field} ${reason}`).toMatchObject({ code: "INVALID_REQUEST", details: { field, reason } });
     }
     await owner.close();
+  });
+});
+
+// Review of batch 2, blocker 1: the chain checks the root's canonical folder; the handler must
+// write that folder, never resolve the path it was sent again (a link retargeted in between
+// would map the id to a folder no check saw, and every asset under it with it).
+describe("media.folder.map writes the folder the chain checked", () => {
+  const by = { kind: "local", id: "console" };
+
+  function chained(folders: LinkedFolders, before: () => void) {
+    const connections = new Connections("socket", () => "/sd/run/fin.sock");
+    connections.attach(1, { close() {}, closeAfterReply() {}, terminate() {} });
+    connections.get(1)!.principal = CONSOLE;
+    const handlers = { "media.folder.map": (req: MediaFolderMapRequest) => Effect.suspend(() => (before(), mediaFolderMap(folders, req, by))) };
+    const audit = { append: () => undefined } as unknown as Audit;
+    const projects = { isOpen: () => false, dirOf: () => undefined, resolveBranch: () => Effect.succeed("main"), branches: () => Effect.succeed([]) };
+    const chain = withChain(handlers, { connections, projects, audit } as never) as unknown as Record<string, (p: unknown, o: unknown) => Effect.Effect<unknown, FinError>>;
+    return (root: string) => Effect.runPromise(chain["media.folder.map"]!({ id: ID, root, challenge: issueChallenge(connections.get(1)!).code }, { client: { id: 1 }, headers: {} }));
+  }
+
+  test.skipIf(WIN)("a_link_retargeted_after_the_check_does_not_move_the_write", async () => {
+    const store = openControlStore(serverData, { serverId: "sid", checkpoint: false });
+    try {
+      const folders = new LinkedFolders(store.db);
+      const inside = join(tmp, "inside");
+      const outside = join(tmp, "outside");
+      mkdirSync(inside);
+      mkdirSync(outside);
+      const link = join(tmp, "link");
+      symlinkSync(inside, link);
+      // Between the chain's check and the handler, the link moves out.
+      const call = chained(folders, () => {
+        rmSync(link);
+        symlinkSync(outside, link);
+      });
+      expect(await call(link)).toEqual({ folder: { id: ID.toLowerCase(), root: inside } });
+      expect(folders.get(ID.toLowerCase())?.root).toBe(inside);
+    } finally {
+      await store.close();
+    }
+  });
+
+  test.skipIf(WIN)("the_handler_refuses_a_root_that_is_not_the_canonical_folder", async () => {
+    const store = openControlStore(serverData, { serverId: "sid", checkpoint: false });
+    try {
+      const folders = new LinkedFolders(store.db);
+      const real = join(tmp, "real");
+      mkdirSync(real);
+      const link = join(tmp, "via");
+      symlinkSync(real, link);
+      // What the chain hands on is canonical; anything else changed after the check.
+      const e = await Effect.runPromise(Effect.flip(folders.map({ id: ID, root: link }, by)));
+      expect(e).toMatchObject({ code: "INVALID_REQUEST", details: { field: "root", reason: "notCanonical" } });
+      expect(folders.list()).toEqual([]);
+    } finally {
+      await store.close();
+    }
   });
 });

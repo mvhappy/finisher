@@ -8,13 +8,15 @@
 //   unconsumed one is dropped with its entry. Registering an id already here keeps its row.
 // - **Mapped** by the owner (`map`, `media.folder.map {id, root}`): another server's id under
 //   this server's folder, or a known id at a new folder, which relinks every asset under it
-//   at once. The id is a ULID in either case, kept lower-case; the root an existing directory,
-//   canonical.
+//   at once. The id is a ULID in either case, kept lower-case; the root an existing directory
+//   given by its canonical path (the chain's `folderRoot` hands on the folder it checked) and
+//   written as given: a root whose real path is another (a link, or one retargeted after the
+//   check) is refused, never resolved again. Absolute is the host's rule, as the chain's.
 // - A linked folder is not scanned, indexed or searchable, and grants nothing by itself: reach
 //   stays the vetted-originals rule (6E Task 25). `LIBRARY_OVERLAP` does not apply to it: a
 //   library may be added around or inside one later, and the rows stay as they are.
 import { stat } from "node:fs/promises";
-import { isAbsolute, win32 } from "node:path";
+import { isAbsolute } from "node:path";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import type { FinError, MediaFolderMapRequest, MediaFolderMapResult } from "@finisher/contracts";
 import { Effect } from "effect";
@@ -67,14 +69,18 @@ export function folderIdOf(id: unknown): string {
   return id.toLowerCase();
 }
 
-/** The canonical folder at `root`, else `INVALID_REQUEST {field: "root", reason}`. */
+/**
+ * `root` when it is an existing folder's canonical path, else `INVALID_REQUEST {field: "root",
+ * reason}`: `relative` (by the host's rule, as the chain's), `notFound`, `notDirectory`, or
+ * `notCanonical` (its real path is another: what was checked is not what is there now).
+ */
 async function canonicalFolder(root: unknown): Promise<string> {
-  if (typeof root !== "string" || root.includes("\0") || !(isAbsolute(root) || win32.isAbsolute(root))) throw invalid("root", "relative", "must be an absolute path");
-  const real = await canonicalPath(root);
-  const st = await stat(real).catch(() => undefined);
+  if (typeof root !== "string" || root.includes("\0") || !isAbsolute(root)) throw invalid("root", "relative", "must be an absolute path");
+  const st = await stat(root).catch(() => undefined);
   if (st === undefined) throw invalid("root", "notFound", "there is no such folder");
   if (!st.isDirectory()) throw invalid("root", "notDirectory", "must be a folder");
-  return real;
+  if ((await canonicalPath(root)) !== root) throw invalid("root", "notCanonical", "changed while it was checked");
+  return root;
 }
 
 const COLUMNS = "id, root, rootKey, createdAt, createdBy";

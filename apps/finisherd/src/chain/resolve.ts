@@ -369,11 +369,22 @@ export function resolve(
         if (pid !== undefined) pathsIn = pid;
       }
     }
-    // `library.add`'s root (and `media.folder.map`'s) is checked, never rewritten: the library
-    // canonicalises it natively (a network share's form). A relative one stays as given: it is
-    // inside no root.
+    // `library.add`'s root is checked, never rewritten: the library canonicalises it natively (a
+    // network share's form). A relative one stays as given: it is inside no root.
     const checkOnly = (p: unknown) => (typeof p !== "string" ? Effect.void : Effect.map(isAbsolute(p) ? canonical(p) : Effect.succeed(p), (c) => void paths.push(c)));
     if (want.has("libraryRoot")) yield* checkOnly(out.root);
+    // `media.folder.map`'s root is checked the same way and handed on as the canonical folder
+    // checked: the handler writes that one (it refuses any other), so a link retargeted after
+    // the check cannot move the mapping (review of arch-schema9 batch 2). A relative one stays
+    // as given, for the handler to refuse.
+    if (want.has("folderRoot")) {
+      const sent = out.root;
+      if (typeof sent === "string" && isAbsolute(sent)) {
+        const root = yield* canonical(sent);
+        paths.push(root);
+        out = { ...out, root };
+      } else yield* checkOnly(sent);
+    }
     // `registry.add`'s folder and root file: checked the same way (review of Task 11).
     if (want.has("registryPaths")) {
       yield* checkOnly((out.cfg as { path?: unknown } | undefined)?.path);
