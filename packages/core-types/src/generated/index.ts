@@ -3819,6 +3819,7 @@ export interface AnalyzerContribution {
    * The kind of artifact it makes (one per job in 8C).
    */
   artifact: ArtifactKind;
+  artifactSchema?: SchemaSubset;
   /**
    * The params' defaults: an object of values of `params` (its `required` aside). The host
    * merges a request over them (`resolveAnalyzerParams`) and hashes the resolved values.
@@ -3830,7 +3831,9 @@ export interface AnalyzerContribution {
   id: string;
   inputs: AnalyzerInputs;
   /**
-   * The version of that kind's format it writes (the transcript is kv 1).
+   * The version of that kind's format it writes (the transcript is kv 1). For a pack's kind,
+   * the version of its `artifactSchema`: every analyzer of the manifest making the kind
+   * declares the same.
    */
   kv: number;
   /**
@@ -9253,20 +9256,22 @@ export interface HookInput {
   toolchains?: string[];
 }
 /**
- * The project an event belongs to.
+ * The project an event belongs to, as a command hook reads it.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "HookProject".
  */
 export interface HookProject {
   /**
-   * The project folder (read-only to the hook).
+   * The project folder (read-only to the hook). The host always sends it to a command hook
+   * (one whose project is not open on the server does not run); never to a plugin
+   * ([`PluginHookProject`]).
    */
-  dir: string;
+  dir?: string;
   id: string;
 }
 /**
- * What a hook reads: one JSON line on stdin, then EOF (Decision 9).
+ * What a command hook reads: one JSON line on stdin, then EOF (Decision 9).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "HookRequest".
@@ -9319,7 +9324,43 @@ export interface HookSession {
  */
 export interface HookRun {
   handler: string;
-  request: HookRequest;
+  request: PluginHookRequest;
+}
+/**
+ * What a plugin handler reads (a [`HookRun`]'s request): [`HookRequest`] whose project is a
+ * [`PluginHookProject`], without the folder (#439).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginHookRequest".
+ */
+export interface PluginHookRequest {
+  event: HookEvent;
+  /**
+   * The event's payload (over the job envelope's limit: `{payloadOmitted: true, bytes}`).
+   */
+  payload: unknown;
+  /**
+   * As [`HookRequest::project`], without its folder.
+   */
+  project?: PluginHookProject;
+  /**
+   * As [`HookRequest::session`].
+   */
+  session?: HookSession;
+  /**
+   * [`HOOK_PROTOCOL_VERSION`].
+   */
+  v: number;
+}
+/**
+ * The project an event belongs to, as a plugin handler reads it: its id, never its folder
+ * (#439). An older host's `dir` is ignored.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginHookProject".
+ */
+export interface PluginHookProject {
+  id: string;
 }
 /**
  * `start`: the job, its limits, its mapped files, its helpers and directories.

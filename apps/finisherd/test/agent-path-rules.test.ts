@@ -17,6 +17,7 @@ import { remember } from "../src/agent/remember.ts";
 import type { RuleSource } from "../src/agent/rules.ts";
 import { PEOPLE } from "./support/runtime-doubles.ts";
 import { virtualFs } from "./support/virtual-fs.ts";
+import { DIR_LINK } from "./support/link-or-skip.ts";
 
 const rule = (id: string, effect: Rule["effect"], command: string): Rule => ({ id, effect, command, layer: "local", source: "test", createdAt: 0 });
 const source = (rules: Rule[]): RuleSource => ({ layers: () => ({ rules, projects: new Map() }) });
@@ -37,14 +38,14 @@ beforeAll(() => {
   home = join(root, "home");
   for (const d of [join(ws, "secret"), join(ws, "sub"), join(root, "dir", "deep"), join(root, "other"), join(home, "keys")]) mkdirSync(d, { recursive: true });
   for (const f of [join(ws, "secret", "a.txt"), join(ws, "notes.txt"), join(ws, ".env"), join(root, "dir", "x.txt"), join(root, "dir", "deep", "y.txt"), join(root, "other", "o.txt"), join(home, "keys", "k")]) writeFileSync(f, "x");
-  symlinkSync(join(root, "dir"), join(ws, "l"));
-  symlinkSync(join(root, "dir"), join(root, "alias"));
+  symlinkSync(join(root, "dir"), join(ws, "l"), DIR_LINK);
+  symlinkSync(join(root, "dir"), join(root, "alias"), DIR_LINK);
   proj2 = join(root, "proj2");
   realws = join(root, "realws");
   mkdirSync(join(proj2, "workspace"), { recursive: true });
   mkdirSync(join(realws, "sub"), { recursive: true });
-  symlinkSync(realws, join(proj2, "workspace", "S1"));
-  symlinkSync(join(root, "other"), join(realws, "link"));
+  symlinkSync(realws, join(proj2, "workspace", "S1"), DIR_LINK);
+  symlinkSync(join(root, "other"), join(realws, "link"), DIR_LINK);
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 

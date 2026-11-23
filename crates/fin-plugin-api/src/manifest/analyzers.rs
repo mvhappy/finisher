@@ -1,7 +1,8 @@
 //! The `analyzers` contribution (pl §4.2, §8.1; plan 8C Decisions 13, 19, 21, 24): an analyzer
 //! a code plugin runs in a cold `analyze` job, the artifact it makes, the input it reads, its
-//! parameters and the models it needs. Checked by `validate` (ids, models, the schema subset,
-//! languages, resources); consumed from the host API minor Task 15a takes.
+//! parameters and the models it needs, and a pack kind's artifact schema (#451). Checked by
+//! `validate` (ids, models, the schema subset, languages, resources); consumed from the host API
+//! minor Task 15a takes.
 
 use fin_core::analysis::ArtifactKind;
 use schemars::JsonSchema;
@@ -26,8 +27,20 @@ pub struct AnalyzerContribution {
     pub version: String,
     /// The kind of artifact it makes (one per job in 8C).
     pub artifact: ArtifactKind,
-    /// The version of that kind's format it writes (the transcript is kv 1).
+    /// The version of that kind's format it writes (the transcript is kv 1). For a pack's kind,
+    /// the version of its `artifactSchema`: every analyzer of the manifest making the kind
+    /// declares the same.
     pub kv: u32,
+    // A pack kind's format, in 8B's subset (#451): required when `artifact` is a pack's kind,
+    // refused for a built-in (whose format is fin-core's); the host checks every copy it commits
+    // against it (a plain comment, as `params` has). Present means a schema: `null` does not
+    // parse.
+    #[serde(
+        default,
+        deserialize_with = "crate::schema_subset::present_schema",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub artifact_schema: Option<SchemaSubset>,
     pub inputs: AnalyzerInputs,
     // The params' schema, in 8B's subset (a plain comment: a doc comment beside a `$ref` makes
     // the generated TypeScript repeat the type).

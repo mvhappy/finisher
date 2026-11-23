@@ -26,11 +26,14 @@ libc = "0.2.191"
 
 [target.'cfg(windows)'.dependencies]
 # The no-reparse-point walk (`CreateFileW(FILE_FLAG_OPEN_REPARSE_POINT)` per segment), handle
-# facts and the handle-based rename of `commit_output`.
+# facts and the handle-based rename of `commit_output` (a relative one through
+# `NtSetInformationFile`, #489).
 windows-sys = { version = "0.61", features = [
+    "Wdk_Storage_FileSystem",
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Storage_FileSystem",
+    "Win32_System_IO",
 ] }
 
 [dev-dependencies]

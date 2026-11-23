@@ -270,7 +270,7 @@ fn the_link_fallback_links_a_copy_never_the_jobs_file() {
     assert!(copied.get(), "the fallback copies");
     assert_eq!(std::fs::read(&to).unwrap(), b"movie");
     assert!(!from.exists());
-    // A replacing commit keeps its plain rename.
+    // A replacing commit keeps its plain rename (Unix; Windows copies a public-mode commit).
     let from2 = root.join("out/again.mp4");
     output(&from2, b"again");
     let flag = std::rc::Rc::new(std::cell::Cell::new(false));
@@ -286,7 +286,13 @@ fn the_link_fallback_links_a_copy_never_the_jobs_file() {
     };
     with(false, true, || commit_output_with(&from2, &to, CAP, &opts)).unwrap();
     hooks::on_copy_chunk(|_| {});
-    assert!(!flag.get(), "a replacing rename does not copy");
+    // Windows: a public-mode commit always copies, so the file takes the destination folder's
+    // inherited ACL (`commit_output_with`; #489).
+    assert_eq!(
+        flag.get(),
+        cfg!(windows),
+        "a replacing rename does not copy"
+    );
 }
 
 /// A file system with neither a no-replace rename nor hard links (some SMB and FAT volumes):

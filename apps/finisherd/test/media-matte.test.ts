@@ -40,6 +40,7 @@ import { type MatteStagings, matteStagings } from "../src/media/matte-staging.ts
 import { makeProjectRegistry, type ProjectRegistryShape } from "../src/projects.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
 import { makeAv1Fixture } from "./support/media.ts";
+import { DIR_LINK } from "./support/link-or-skip.ts";
 
 let work: string;
 let media: string;
@@ -209,7 +210,7 @@ describe("the job", () => {
   test("a server data below a link: the staging and the job's in/ resolve (review S1)", async () => {
     const real = mkdtempSync(join(work, "real-"));
     const linked = join(work, `linked-${Date.now()}`);
-    symlinkSync(real, linked);
+    symlinkSync(real, linked, DIR_LINK);
     const { p, encode } = await setup({ serverData: join(linked, "sd") });
     const r = (await encode("txl1")) as Record<string, unknown>;
     expect(r).toMatchObject({ txId: "txl1", frames: FRAMES });
