@@ -786,6 +786,7 @@ describe("a restart replays the matte hooks on a fresh server (review re-check 2
     expect(done.state).toBe("failed");
     expect(done.error?.code).toBe("CREDENTIAL_REVOKED");
     expect(m).toHaveLength(0);
-    expect(files).toEqual([]);
+    // The first server's placed file stays for the orphan sweep (#388, #363); nothing names it.
+    expect(files).toHaveLength(1);
   }, 300_000);
 });
