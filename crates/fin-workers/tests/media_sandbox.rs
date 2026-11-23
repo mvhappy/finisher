@@ -1006,9 +1006,9 @@ fn worker_writes_only_out() {
     }
 }
 
-/// Mesa's lavapipe: its installed ICD manifest (`lvp_icd.json`, or `lvp_icd.<arch>.json` as on
-/// Ubuntu 24.04) under `/usr/share/vulkan/icd.d` (granted by `gpu.txt`) and the library it
-/// names, a bare name resolved in the usual library directories.
+/// Mesa's lavapipe: its installed ICD manifest (`lvp_icd.json`, or this architecture's
+/// `lvp_icd.<arch>.json` as on Ubuntu 24.04) under `/usr/share/vulkan/icd.d` (granted by
+/// `gpu.txt`) and the library it names, a bare name resolved in the usual library directories.
 fn lavapipe() -> Option<(PathBuf, PathBuf)> {
     let dir = Path::new("/usr/share/vulkan/icd.d");
     let mut icds: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -1017,7 +1017,12 @@ fn lavapipe() -> Option<(PathBuf, PathBuf)> {
         .filter(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("lvp_icd") && n.ends_with(".json"))
+                .and_then(|n| n.strip_prefix("lvp_icd"))
+                .and_then(|n| n.strip_suffix(".json"))
+                // `lvp_icd.json`, or this architecture's `lvp_icd.<arch>.json` (not i686's).
+                .is_some_and(|arch| {
+                    arch.is_empty() || arch.strip_prefix('.') == Some(std::env::consts::ARCH)
+                })
         })
         .collect();
     icds.sort();
