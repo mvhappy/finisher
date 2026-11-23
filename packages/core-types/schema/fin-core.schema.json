@@ -1078,6 +1078,9 @@
           ],
           "description": "The kind of artifact it makes (one per job in 8C)."
         },
+        "artifactSchema": {
+          "$ref": "#/$defs/SchemaSubset"
+        },
         "defaults": {
           "description": "The params' defaults: an object of values of `params` (its `required` aside). The host\nmerges a request over them (`resolveAnalyzerParams`) and hashes the resolved values."
         },
@@ -1089,7 +1092,7 @@
           "$ref": "#/$defs/AnalyzerInputs"
         },
         "kv": {
-          "description": "The version of that kind's format it writes (the transcript is kv 1).",
+          "description": "The version of that kind's format it writes (the transcript is kv 1). For a pack's kind,\nthe version of its `artifactSchema`: every analyzer of the manifest making the kind\ndeclares the same.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
