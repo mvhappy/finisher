@@ -367,6 +367,11 @@ impl Compositor {
 
 - [ ] Tests → FAIL; implement; `rtk cargo test -p fin-codecs vpx`, `rtk node scripts/gates.mjs` → PASS. **Commit** `feat(media): libvpx VP9 decode on Linux`.
 
+**As built (Batch C landing review, 2026-11-20):** every frame's coded size is held to `max_pixels` (and 16384 a side) in Rust before libvpx sees the packet, which allocates context state for a size before any frame buffer: an inter frame's written-out size or its `found_ref` slot's, the 8 slots tracked from `refresh_frame_flags` (keyframes all, intra-only its own, shown existing frames none, emptied on flush); an unreadable header, a reference no frame filled and a superframe index whose sizes reach past its frames are refused, a packet without an index goes to libvpx as a one-frame superframe (libvpx would decode a frame after the first's end), and a picture out is checked before its planes are copied; the shim's pool bound stays as a second line. THIRD_PARTY_NOTICES.md also carries `x86inc.asm`'s own 2005–2019 header notice.
+Design (2026-11-20, Batch C landing review): a VP9 packet without a superframe index is one frame; libvpx gets it wrapped in a one-frame index and anything after that frame's end is not decoded (a frame's end is known only by decoding it, and the stateless parser reads such a chunk as one frame too; no muxer produces index-less packed frames).
+
+**Design (2026-11-20, Batch C landing review):** libvpx's generated config headers under crates/fin-vpx-sys/config/ are upstream's configure/rtcd output, exempt from the 600-line cap by path beside the vendored cros-codecs copy; the size gate now also caps hand-written C/C++ under crates/.
+
 ### Task 10: The Linux probe rows and guidance — tier: opus — C — hardware: software
 
 **Depends on:** Task 9.

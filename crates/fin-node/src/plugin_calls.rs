@@ -1,11 +1,14 @@
 //! The plugin host's call helpers (sp8b Task 7): each host call's params decode with the
 //! `fin-plugin-api` type the generated schema comes from, and `project.view` renders the same
 //! screenplay as `fin view` (fin-core's `view`), offline (no font file states). Task 9 adds a
-//! command's argument check and the check of what a command returned.
+//! command's argument check and the check of what a command returned. #439 (leak 2): a plugin
+//! reads the project redacted (`pluginRedactProject`) and its transaction's asset paths are
+//! checked before it applies (`fin_core::plugin_paths`).
 
 // napi registers the export; a `cargo test` build has no caller.
 #![cfg_attr(test, allow(dead_code))]
 
+use fin_core::plugin_paths::{check_plugin_ops, redact_for_plugin};
 use fin_core::upgrade::client_ops::{client_ops_readable, upcast_client_tx};
 use fin_core::{CoreError, MemIds, Project, SCHEMA_VERSION, Tx, Via, apply_tx, check_ops_fields};
 use fin_plugin_api::protocol::calls::{decode_params, reserved_method};
@@ -55,6 +58,39 @@ pub fn decode_plugin_call(method: String, params_json: String) -> Result<String>
     )
 }
 
+/// `pluginRedactProject`: `projectJson` (a snapshot's project) as a plugin reads it, as JSON:
+/// each absolute asset path is its file name (#439, `fin_core::plugin_paths`). The host pins
+/// both: the real project for the commit, this one for `project.snapshot` and `project.view`.
+#[napi(catch_unwind)]
+pub fn plugin_redact_project(project_json: String) -> Result<String> {
+    guarded(
+        || {
+            let project = decode_project(&project_json)?;
+            // Through a `Value`: keys sorted, as the real snapshot's. Not byte-identical to the
+            // host's `JSON.stringify` (an integral float is `1.0` here, `1` there): it parses
+            // the same, and `pages` count these bytes.
+            let seen = serde_json::to_value(redact_for_plugin(&project)).map_err(|e| {
+                reject(CoreError::new(
+                    "INTERNAL",
+                    format!("cannot encode result: {e}"),
+                ))
+            })?;
+            encode(&seen)
+        },
+        || {},
+    )
+}
+
+/// The snapshot's project, `INTERNAL` when it does not decode (the host made it).
+fn decode_project(project_json: &str) -> Result<Project> {
+    serde_json::from_str(project_json).map_err(|e| {
+        reject(CoreError::new(
+            "INTERNAL",
+            format!("the snapshot's project does not decode: {e}"),
+        ))
+    })
+}
+
 /// `pluginProjectView`: `{lines, elided, tokens}` of `projectJson` (a snapshot's project).
 #[napi(catch_unwind)]
 pub fn plugin_project_view(
@@ -64,12 +100,7 @@ pub fn plugin_project_view(
 ) -> Result<String> {
     guarded(
         || {
-            let project: Project = serde_json::from_str(&project_json).map_err(|e| {
-                reject(CoreError::new(
-                    "INTERNAL",
-                    format!("the snapshot's project does not decode: {e}"),
-                ))
-            })?;
+            let project = decode_project(&project_json)?;
             let budget = match budget {
                 None => None,
                 Some(b) if b.is_finite() && b >= 0.0 && b.fract() == 0.0 => Some(b as u64),
@@ -202,7 +233,7 @@ pub fn plugin_command_outcome(
                 Ok(o) => o,
                 Err(e) => return Ok(protocol(e).to_string()),
             };
-            let ops = match out {
+            let mut ops = match out {
                 CommandOut::Data { value } => {
                     return Ok(json!({ "ok": true, "kind": "data", "value": value }).to_string());
                 }
@@ -226,12 +257,12 @@ pub fn plugin_command_outcome(
                     format!("the command's tx fields do not decode: {e}"),
                 ))
             })?;
-            let project: Project = serde_json::from_str(&project_json).map_err(|e| {
-                reject(CoreError::new(
-                    "INTERNAL",
-                    format!("the snapshot's project does not decode: {e}"),
-                ))
-            })?;
+            let project = decode_project(&project_json)?;
+            // No absolute host path from a plugin; a redacted name written back is the real
+            // path again (#439), before the ops apply, so the tx, diff and inverse hold it.
+            if let Err(e) = check_plugin_ops(&project, &mut ops) {
+                return Ok(json!({ "ok": false, "invalid": e }).to_string());
+            }
             let tx = Tx {
                 tx_id: f.tx_id,
                 author: f.author,

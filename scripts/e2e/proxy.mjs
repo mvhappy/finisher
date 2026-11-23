@@ -5,8 +5,8 @@
 // machine: macOS and Windows proxy one written by the OS encoder once its backend reports H.264
 // (6B-1 Tasks 5 and 8 on macOS, 7 on Windows; skipped with a notice where the report names none,
 // `FIN_REQUIRE_PLATFORM_CODECS=1` fails),
-// and Linux refuses a container-only H.264 file with `CODEC_UNAVAILABLE` and `laterBatch` guidance
-// (6B-2 adds VA-API). Checked: the library's `proxy540` stage makes the `540` proxies by itself;
+// and Linux refuses a container-only H.264 file with `CODEC_UNAVAILABLE` and `codecPlugin` guidance
+// (6B-2 OD1: Finisher has no H.264 decoder of its own; the codec plugin decodes it). Checked: the library's `proxy540` stage makes the `540` proxies by itself;
 // `fin media proxy` answers them from the cache and makes the `1080` ones; `fin look` at seven
 // times (the VFR clip's exact midpoints included) reads the proxies (`source: proxy`) with the
 // frame ids and plans of `--originals`; `fin media thumbs --strip` and its index; `media.url` and
@@ -130,7 +130,7 @@ export async function run() {
       // The fields the refusal must carry, and (Task 8) its guidance.
       assertEqual([r.json.error.details?.codec, r.json.error.details?.direction], ["h264", "decode"], "CODEC_UNAVAILABLE details");
       if (TASK8) h264Guidance(h264Row(caps), r.json);
-      else log("NOTE: laterBatch 6B-2 guidance on the H.264 row and refusal waits on 6B-1 Task 8 (h264Guidance, TASK8 in proxy-lib.mjs)");
+      else log("NOTE: codecPlugin guidance on the H.264 row and refusal waits on 6B-1 Task 8 (h264Guidance, TASK8 in proxy-lib.mjs)");
     }
 
     step(4, `fin look --at ${AT.join(",")}: through the proxies, the frame ids and plans of --originals`);

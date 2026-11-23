@@ -231,6 +231,36 @@ describe("plugin commands", () => {
     expect(r.host.calls.heldSnapshots()).toBe(0);
   });
 
+  test("plugin_asset_paths: absolute asset.add is refused without the path; a redacted name written back keeps the real path (#439)", async () => {
+    const r = await rig();
+    const head = await r.head();
+    const secret = "/Users/someone/Secret Project/b.mov";
+    const refused = errorOf(await r.runCommand("edit", { out: txOut([addAsset("$ok", "media/ok.mov"), addAsset("$b", secret)]) }));
+    expect(refused?.code).toBe("PLUGIN_TX_INVALID");
+    expect((refused?.details as { problems: unknown[] }).problems).toMatchObject([{ code: "PLUGIN_TX_INVALID", details: { reason: "absolutePath", op: 1 } }]);
+    expect(JSON.stringify(refused)).not.toContain("Secret");
+    // The run's record keeps the caller's own args (the test plugin echoes `out` from them);
+    // nothing the host adds to it names the path.
+    expect(JSON.stringify({ ...r.runs.at(-1), args: undefined })).not.toContain("Secret");
+    expect(await r.head()).toBe(head);
+    // A project-relative path is the plugin's to add.
+    expect(value(await r.runCommand("edit", { out: txOut([addAsset("$ok", "media/ok.mov")]) }))).toMatchObject({ outcome: "accepted" });
+    // The rig's asset is linked at `/media/a.mov`: the plugin read `a.mov` and writes it back
+    // with a new fingerprint; the real path stays, in the project and in the journal.
+    const update = (path: string) => ({ op: "asset.update", id: r.ids["$a"], kind: "media", path, fingerprint: "fp2", duration: "600", video: { width: 1920, height: 1080, rate: "30" } });
+    const done = value(await r.runCommand("edit", { out: txOut([update("a.mov")]) }));
+    expect(done).toMatchObject({ outcome: "accepted" });
+    const got = (await Effect.runPromise(r.projects.txGet(r.projectId, done.txId!))) as CommittedTx;
+    expect(got.tx.ops).toMatchObject([{ op: "asset.update", path: "/media/a.mov", fingerprint: "fp2" }]);
+    expect(JSON.stringify(got)).not.toContain('"a.mov"');
+    const assets = ((await Effect.runPromise(r.projects.snapshot(r.projectId, "main"))).project as { assets: Record<string, { path: string; fingerprint: string }> }).assets;
+    expect(assets[r.ids["$a"]!]).toMatchObject({ path: "/media/a.mov", fingerprint: "fp2" });
+    // Another absolute path is refused.
+    const moved = errorOf(await r.runCommand("edit", { out: txOut([update("/elsewhere/a.mov")]) }));
+    expect((moved?.details as { problems: unknown[] }).problems).toMatchObject([{ details: { reason: "absolutePath", op: 0 } }]);
+    expect(JSON.stringify(moved)).not.toContain("elsewhere");
+  });
+
   test("plugin_error_fix_reaches_a_person: a plugin's code it may answer keeps its details, scrubbed and marked; its fix is the person's", async () => {
     const r = await rig();
     const fail = (e: object) => r.runCommand("look", { fail: JSON.stringify(e) });
