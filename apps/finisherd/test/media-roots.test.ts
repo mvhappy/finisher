@@ -115,6 +115,9 @@ describe("the root an added file is under (Task 7.1)", () => {
   test("a_path_the_grammar_refuses_falls_back_to_a_folder_at_the_parent", () => {
     expect(locationPathProblem("a/b.mov")).toBeUndefined();
     expect(locationPathProblem("é/ß.mov")).toBeUndefined();
+    // A surrogate pair is one character; a lone surrogate is no UTF-8 (fin-core's paths are `str`).
+    expect(locationPathProblem("a/\u{1F3AC}.mov")).toBeUndefined();
+    for (const p of ["a\uD800b.mov", "a/\uDC00.mov", "\uDFFF"]) expect(locationPathProblem(p), JSON.stringify(p)).toBe("notUtf8");
     for (const [p, why] of [["", "empty"], ["a\\b", "backslash"], ["a\u0007b", "control"], ["/a", "absolute"], ["C:a", "drivePrefix"], ["a//b", "emptyComponent"], ["a/../b", "dotComponent"], ["x".repeat(4097), "tooLong"]] as const) {
       expect(locationPathProblem(p), p).toBe(why);
     }
@@ -131,6 +134,18 @@ describe("the root an added file is under (Task 7.1)", () => {
     }
     expect(e).toBeInstanceOf(FinError);
     expect(e).toMatchObject({ code: "INVALID_REQUEST", details: { field: "path", reason: "control" } });
+  });
+
+  test("windows_roots_compare_case_exact_as_realpath_spells_them", () => {
+    // Review of batch 2, blocker 3: NTFS directories may be case-sensitive, so `C:\\Shoot` and
+    // `C:\\shoot` can be two folders. Every side is a native real path (true case), so a root
+    // holds a file only when the file's real path starts with the root's, case and all.
+    const s: RootSources = { project: "C:\\Film", libraries: [{ id: LIB, root: "C:\\Shoot" }], folders: [] };
+    expect(chooseRoot("C:\\Shoot\\day1\\take.mov", s, mint, true)).toEqual({ kind: "library", id: LIB, path: "day1/take.mov" });
+    const other = chooseRoot("C:\\shoot\\take.mov", s, mint, true);
+    expect(other).toMatchObject({ kind: "folder", path: "take.mov", pending: { root: "C:\\shoot" } });
+    // `/` and `\\` are one separator there.
+    expect(chooseRoot("C:/Film/media/a.png", s, mint, true)).toEqual({ kind: "project", path: "media/a.png" });
   });
 
   test("roots_json_for_fin_node", () => {

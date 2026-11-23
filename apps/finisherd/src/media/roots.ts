@@ -16,10 +16,12 @@
 // - **`locationPathProblem`**: a twin of `fin-core`'s `check_location_path` (the relative path
 //   grammar), with its reasons in its order, so a choice is never one the op would refuse.
 //
-// Canonical paths compare exactly (on Windows with `\` as `/` and without case). A library file
-// is still read only through its catalogued row (5D Decision 47): a root names a folder and
-// grants nothing.
-import { basename, dirname } from "node:path";
+// Canonical paths compare exactly, case and all (on Windows with `\` as `/`): every side is a
+// native real path (`fs.promises.realpath`, fin-node's `std::fs::canonicalize`), which spells
+// each component as the filesystem does, so a case-insensitive folder has one spelling and a
+// case-sensitive one (NTFS allows them) its own. A library file is still read only through its
+// catalogued row (5D Decision 47): a root names a folder and grants nothing.
+import { posix, win32 } from "node:path";
 import { ulid } from "../control/ulid.ts";
 import { finError } from "../errors.ts";
 import type { PendingFolder } from "./linked-folders.ts";
@@ -60,6 +62,8 @@ export interface Roots {
 /** Why `path` is not a relative location path (`fin-core`'s reasons), `undefined` when it is one. */
 export function locationPathProblem(path: string): string | undefined {
   if (path.length === 0) return "empty";
+  // A lone UTF-16 surrogate has no UTF-8 form: fin-core's path is a `str` and never holds one.
+  if (!path.isWellFormed()) return "notUtf8";
   if (Buffer.byteLength(path, "utf8") > MAX_LOCATION_PATH_BYTES) return "tooLong";
   if (path.includes("\\")) return "backslash";
   // Rust's `char::is_control`: C0, DEL and C1.
@@ -75,29 +79,32 @@ export function locationPathProblem(path: string): string | undefined {
 
 const WIN = process.platform === "win32";
 
-/** The components of `file` below `root` (both canonical), `undefined` when it is not below it. */
-function below(root: string, file: string): string[] | undefined {
+/** The components of `file` below `root` (both canonical: compared case-exact), `undefined` when it is not below it. */
+function below(root: string, file: string, win: boolean): string[] | undefined {
   const norm = (p: string): string => {
-    const u = WIN ? p.replace(/\\/g, "/") : p;
+    const u = win ? p.replace(/\\/g, "/") : p;
     return u.length > 1 ? u.replace(/\/+$/, "") : u;
   };
   const r = norm(root);
   const f = norm(file);
   const prefix = r.endsWith("/") ? r : `${r}/`;
-  const head = f.slice(0, prefix.length);
-  if (f.length <= prefix.length || (WIN ? head.toLowerCase() !== prefix.toLowerCase() : head !== prefix)) return undefined;
+  if (f.length <= prefix.length || !f.startsWith(prefix)) return undefined;
   return f.slice(prefix.length).split("/");
 }
 
 /** A folder's depth: its components (a drive or `/` alone is 0). */
-const depthOf = (root: string): number => root.split(WIN ? /[\\/]+/ : /\/+/).filter((c) => c !== "" && !(WIN && /^[A-Za-z]:$/.test(c))).length;
+const depthOf = (root: string, win: boolean): number => root.split(win ? /[\\/]+/ : /\/+/).filter((c) => c !== "" && !(win && /^[A-Za-z]:$/.test(c))).length;
 
-/** The root of `file` (canonical, absolute) among `s` (module docs); `mint` names a new folder. */
-export function chooseRoot(file: string, s: RootSources, mint: () => string = ulid): RootChoice {
+/**
+ * The root of `file` (canonical, absolute) among `s` (module docs); `mint` names a new folder.
+ * `win`: the path rules are Windows' (the host's unless a test says otherwise).
+ */
+export function chooseRoot(file: string, s: RootSources, mint: () => string = ulid, win: boolean = WIN): RootChoice {
+  const { basename, dirname } = win ? win32 : posix;
   const found: Array<{ readonly depth: number; readonly rank: number; readonly choice: RootChoice }> = [];
   const consider = (root: string, rank: number, choice: (path: string) => RootChoice): void => {
-    const parts = below(root, file);
-    if (parts !== undefined) found.push({ depth: depthOf(root), rank, choice: choice(parts.join("/")) });
+    const parts = below(root, file, win);
+    if (parts !== undefined) found.push({ depth: depthOf(root, win), rank, choice: choice(parts.join("/")) });
   };
   consider(s.project, 0, (path) => ({ kind: "project", path }));
   for (const l of s.libraries) consider(l.root, 1, (path) => ({ kind: "library", id: l.id, path }));
@@ -110,7 +117,7 @@ export function chooseRoot(file: string, s: RootSources, mint: () => string = ul
   const name = basename(file);
   const problem = locationPathProblem(name);
   if (problem !== undefined) {
-    throw finError("INVALID_REQUEST", `path: the file's name cannot be stored (${problem})`, { field: "path", reason: problem }, "Rename the file without control characters or a backslash.");
+    throw finError("INVALID_REQUEST", `path: the file's name cannot be stored (${problem})`, { field: "path", reason: problem }, "Rename the file without control characters, a backslash or an unpaired surrogate.");
   }
   const pending = { id: mint(), root: dirname(file) };
   return { kind: "folder", id: pending.id, path: name, pending };
