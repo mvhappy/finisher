@@ -411,9 +411,57 @@ pub(crate) fn probe_staged<R: Read + Seek>(
 ) -> Result<Probe, CoreError> {
     let probed = probe(file, size, path)?;
     if let Some(w) = stage {
-        file.seek(std::io::SeekFrom::Start(0))
+        let copied = file
+            .seek(std::io::SeekFrom::Start(0))
             .and_then(|_| std::io::copy(&mut file.take(size), w))
             .map_err(|e| crate::io_error(path, &e))?;
+        // A file that ended early is not the one probed (as the SVG stage refuses it).
+        if copied != size {
+            let e = std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "the file changed while read",
+            );
+            return Err(crate::io_error(path, &e));
+        }
     }
     Ok(probed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A stage copy shorter than the size the probe accepted is refused, as the SVG stage's is
+    /// (codex-o review of #469): `media.templateCheck` never loads a partial archive.
+    #[test]
+    fn a_short_stage_copy_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.lottie");
+        crate::fixtures::write_dotlottie(&path, &crate::fixtures::sample_lottie(), false);
+        let bytes = std::fs::read(&path).unwrap();
+        let len = bytes.len() as u64;
+        let mut whole = Vec::new();
+        probe_staged(
+            &mut std::io::Cursor::new(bytes.clone()),
+            len,
+            &path,
+            Some(&mut whole),
+        )
+        .unwrap();
+        assert_eq!(whole, bytes);
+        // The file ended before the size it was probed at: one byte short.
+        let mut short = Vec::new();
+        let e = probe_staged(
+            &mut std::io::Cursor::new(bytes),
+            len + 1,
+            &path,
+            Some(&mut short),
+        );
+        assert!(
+            e.is_err(),
+            "a short copy was staged: {} of {} bytes",
+            short.len(),
+            len + 1
+        );
+    }
 }
