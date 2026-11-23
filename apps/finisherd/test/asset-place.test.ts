@@ -424,6 +424,8 @@ describe("the commit handler", () => {
     const placements = server.core.store.placements;
     expect(placements.get(projectId, at)?.committedAt).toBeUndefined();
     expect(probed.location).toEqual({ root: { kind: "project" }, path: at });
+    // Arch D40: the answer carries the file's whole hash over the wire (a file of at most 256 MiB).
+    expect(probed.contentHash).toBe(`blake3:${blake3(png(4, 4))}`);
     ok(await commit(local, projectId, tx("01WSC00000000000000000000A", 0, [placedAdd(probed)])));
     expect(placements.get(projectId, at)?.committedAt).toBeTypeOf("number");
     // `s1` is a folder, not one of this server's sessions: no session is recorded.
