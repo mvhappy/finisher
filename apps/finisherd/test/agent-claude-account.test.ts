@@ -14,7 +14,7 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import { type Principal, type ProviderInfo, ruleOf, type Session } from "@finisher/contracts";
+import { type CredentialFile, type Principal, type ProviderInfo, ruleOf, type Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
@@ -31,7 +31,7 @@ import { exitCodeOf } from "../src/console/exit-codes.ts";
 import { runConsole } from "../src/console/main.ts";
 import type { Prompt } from "../src/console/prompt.ts";
 import { type SandboxStatus, setSandboxStatusSource } from "../src/sandbox/status.ts";
-import { AgentServer } from "./support/agent-server.ts";
+import { AgentServer, open } from "./support/agent-server.ts";
 import { chainHarness, codeOf, errorOf } from "./support/chain-harness.ts";
 import { addAsset, commit, confirmed, ok, tx } from "./support/ndjson-client.ts";
 import { person } from "./support/person.ts";
@@ -248,6 +248,57 @@ describe("the account hash", () => {
       else expect(readFileSync(f).includes(Buffer.from("label-7d11")), f).toBe(false);
     }
     expect(logged.join("")).not.toContain("label-7d11");
+  });
+
+  withFake("providers_fresh_reads_auth_status_again (#474): {fresh: true} asks the CLI again within AUTH_TTL_MS; {} reads the cache", async () => {
+    const { dir, bin } = installFake("cli", { account: LABEL_A });
+    const serverData = join(tmp, "server-data");
+    mkdirSync(serverData, { recursive: true, mode: 0o700 });
+    writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: true, path: bin } } }));
+    const server = new AgentServer(serverData);
+    await server.start();
+    try {
+      const local = await server.local();
+      const line = async (payload: object) => ok<{ providers: ProviderInfo[] }>(await local.call("agent.providers", payload)).providers.find((p) => p.harness === "claudeCode")!;
+      expect(await line({})).toMatchObject({ signedIn: true, authMethod: "claude.ai" });
+      // The person signs the same account in with a Console key in their own terminal: nothing in this process hears it.
+      writeFileSync(join(dir, "script.json"), JSON.stringify({ auth: { authMethod: "console" } }));
+      expect((await line({})).authMethod).toBe("claude.ai");
+      const fresh = await line({ fresh: true });
+      expect(fresh).toMatchObject({ signedIn: true, authMethod: "console" });
+      // The fresh answer is what the cache keeps now (a start right after it reads the same).
+      expect((await line({})).authMethod).toBe("console");
+    } finally {
+      await server.stop();
+    }
+  });
+
+  withFake("providers_fresh_is_a_persons (#474 review): an agent's or an MCP client's {fresh: true} reads the cache; it cannot make the server run the CLIs at will", async () => {
+    const { dir, bin } = installFake("cli", { account: LABEL_A });
+    const serverData = join(tmp, "server-data");
+    mkdirSync(serverData, { recursive: true, mode: 0o700 });
+    writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: true, path: bin } } }));
+    const server = new AgentServer(serverData);
+    await server.start();
+    try {
+      const local = await server.local();
+      const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
+      const agent = await server.agent((await open(server.core, local, projectId)).credentialPath);
+      const line = async (c: typeof local, payload: object) => ok<{ providers: ProviderInfo[] }>(await c.call("agent.providers", payload)).providers.find((p) => p.harness === "claudeCode")!;
+      expect(await line(local, {})).toMatchObject({ signedIn: true, authMethod: "claude.ai" });
+      writeFileSync(join(dir, "script.json"), JSON.stringify({ auth: { authMethod: "console" } }));
+      // The agent's `fresh` is ignored: it reads detection's cache, as `{}` does. An MCP client's too.
+      expect((await line(agent, { fresh: true })).authMethod).toBe("claude.ai");
+      const minted = ok<{ file: CredentialFile }>(await confirmed(await server.console(), "auth.credential.mint", { kind: "mcp", label: "m" })).file;
+      const mcp = await server.proveAs(minted);
+      ok(mcp.exit);
+      expect((await line(mcp.client, { fresh: true })).authMethod).toBe("claude.ai");
+      expect((await line(local, {})).authMethod).toBe("claude.ai");
+      // A person's still asks again.
+      expect((await line(local, { fresh: true })).authMethod).toBe("console");
+    } finally {
+      await server.stop();
+    }
   });
 });
 
