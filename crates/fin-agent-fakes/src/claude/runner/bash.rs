@@ -44,13 +44,25 @@ fn login_shell(command: &str) -> (String, [String; 3]) {
 }
 
 /// The Git Bash the CLI uses on Windows, looked up as `finisherd`'s detection does
-/// (`apps/finisherd/src/agent/claude/git-bash.ts`): `CLAUDE_CODE_GIT_BASH_PATH`, else the
-/// `bin\bash.exe` of the Git for Windows install whose `git.exe` is on `PATH` (never a bare
-/// `bash.exe` from `PATH`, which may be WSL's). None found: `bash.exe`, whose start fails as
-/// the CLI's would.
+/// (`apps/finisherd/src/agent/claude/git-bash.ts` `findGitBash`): `CLAUDE_CODE_GIT_BASH_PATH`
+/// when set (an absolute path to an existing `bash.exe`, else none at all), otherwise the
+/// `bin\\bash.exe` of the Git for Windows install whose `git.exe` is on `PATH` (never a bare
+/// `bash.exe` from `PATH`, which may be WSL's). None found: [`NO_GIT_BASH`], which no process can
+/// start, so the call's result is an error, as the CLI's would be.
 fn git_bash() -> String {
-    if let Some(p) = std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH").filter(|p| !p.is_empty()) {
-        return p.to_string_lossy().into_owned();
+    let is_bash = |p: &Path| {
+        p.is_absolute()
+            && p.file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("bash.exe"))
+            && p.is_file()
+    };
+    if let Some(set) = std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH").filter(|p| !p.is_empty()) {
+        let set = PathBuf::from(set);
+        return if is_bash(&set) {
+            set.to_string_lossy().into_owned()
+        } else {
+            NO_GIT_BASH.into()
+        };
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
     for dir in std::env::split_paths(&path) {
@@ -73,13 +85,17 @@ fn git_bash() -> String {
         };
         if let Some(bash) = root
             .map(|r| r.join("bin").join("bash.exe"))
-            .filter(|b| b.is_file())
+            .filter(|b| is_bash(b))
         {
             return bash.to_string_lossy().into_owned();
         }
     }
-    "bash.exe".into()
+    NO_GIT_BASH.into()
 }
+
+/// What [`git_bash`] answers without one: a name no file can have (`<`, `>` and `:`), so its
+/// start fails and says why.
+const NO_GIT_BASH: &str = "<no Git Bash: install Git for Windows or set CLAUDE_CODE_GIT_BASH_PATH>";
 
 impl Runner {
     /// The `assistant` line naming the call.

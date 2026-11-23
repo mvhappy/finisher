@@ -243,7 +243,10 @@ describe("the account hash", () => {
     // Windows: fin-node holds the ACL broker's lock file (empty, locked) for this process's life,
     // one broker per server data, so it cannot be read here after the stop (#499).
     const held = (f: string) => WIN && f === join(serverData, "run", "acl-broker.lock");
-    for (const f of files) if (!held(f)) expect(readFileSync(f).includes(Buffer.from("label-7d11")), f).toBe(false);
+    for (const f of files) {
+      if (held(f)) expect(statSync(f).size, f).toBe(0);
+      else expect(readFileSync(f).includes(Buffer.from("label-7d11")), f).toBe(false);
+    }
     expect(logged.join("")).not.toContain("label-7d11");
   });
 });
