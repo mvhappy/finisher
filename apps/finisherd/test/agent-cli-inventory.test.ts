@@ -10,6 +10,7 @@ import { resolveCliHome } from "../src/agent/cli-home-core.ts";
 import { type CliHomeRule, cliHomeRule, ruleFor } from "../src/agent/cli-home-rule.ts";
 import { cliHomeVerdict, hostEnv, type PathEnv } from "../src/agent/cli-paths.ts";
 import { linkOrSkip } from "./support/link-or-skip.ts";
+import { withMountTable } from "./support/mount-table.ts";
 
 const HOST = process.platform;
 const homeVar = (home: string): NodeJS.ProcessEnv => (HOST === "win32" ? { USERPROFILE: home } : { HOME: home });
@@ -28,7 +29,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 /** This host's file system, recording each listing; `fail` lists nothing (as an unreadable folder). */
 function listing(over: Partial<PathEnv> = {}, fail: (p: string) => boolean = () => false) {
-  const native = hostEnv();
+  const native = withMountTable(hostEnv());
   const listed: string[] = [];
   const env: PathEnv = { ...native, ...over, readdir: (p) => (listed.push(p), fail(p) ? null : native.readdir(p)) };
   return { env, listed };
