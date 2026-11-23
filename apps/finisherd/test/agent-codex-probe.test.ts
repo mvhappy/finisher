@@ -632,7 +632,7 @@ describe("config/read", () => {
     const { facts, plan } = await factsOf(binary, undefined, plantOff, "manual");
     expect(plan.enabledFeatures).toEqual(["write_stdin_approval"]);
     expect(checkConfig(facts.config, plan)).toBeNull();
-    type Raw = { config: { features: Record<string, unknown> }; origins: Record<string, { name: { type: string } }> };
+    type Raw = { config: { features: Record<string, unknown> }; origins: Record<string, { name: { type: string; file?: string }; version?: string }> };
     expect((facts.config as Raw).config.features.write_stdin_approval).toBe(true);
     expect((facts.config as Raw).origins["features.write_stdin_approval"]?.name.type).toBe("sessionFlags");
     // The same planted file without the `-c` (review #480 O3): off, from the user's file, so the
