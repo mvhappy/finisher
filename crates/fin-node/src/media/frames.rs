@@ -14,6 +14,7 @@ use fin_media::jobs::{FeedGpu, FramesPlanRequest, GpuAdapter, plan_frames};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
+use super::request_refusal;
 use crate::{encode, reject};
 
 fn bad(what: &str, e: serde_json::Error) -> Error {
@@ -21,13 +22,15 @@ fn bad(what: &str, e: serde_json::Error) -> Error {
 }
 
 /// `FramesPlanRequest` JSON → `FramesPlan` JSON; rejects `CODEC_UNAVAILABLE` when no listed
-/// backend decodes the source's codec, `JOB_PARAMS_INVALID` or `MEDIA_LIMIT` for a request the
-/// params would refuse, and `INVALID_REQUEST` for one that does not parse.
+/// backend decodes the source's codec, `MEDIA_LIMIT` past the entry's limits, and
+/// `INVALID_REQUEST` for one that does not parse or a field the params would refuse
+/// (`{field}` as `media.frames` takes it: every refusal of an RPC's request fields is
+/// `INVALID_REQUEST`, control-plane spec §4.3).
 #[napi(catch_unwind)]
 pub fn media_frames_plan(request_json: String) -> Result<String> {
     let req: FramesPlanRequest =
         serde_json::from_str(&request_json).map_err(|e| bad("mediaFramesPlan", e))?;
-    encode(&plan_frames(req).map_err(reject)?)
+    encode(&plan_frames(req).map_err(|e| reject(request_refusal("media.frames", e)))?)
 }
 
 /// The capability report's `GpuAdapter` JSON → its `FeedGpu` JSON, or `null` for an answer

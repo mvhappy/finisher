@@ -378,3 +378,25 @@ fn parse_id(s: &str) -> Option<(u64, u64)> {
     let (dev, ino) = s.split_once(':')?;
     Some((dev.parse().ok()?, ino.parse().ok()?))
 }
+
+/// A plan's `JOB_PARAMS_INVALID {field}` (fin-media's params checks, which a plan shares) as
+/// the refusal of the RPC that asked for the plan: `INVALID_REQUEST {field}`, shape and range
+/// alike (control-plane spec §4.3; #254). Its message and fix name the field as `rpc` takes it,
+/// without the params' `params.` prefix. Any other error passes through.
+pub(crate) fn request_refusal(rpc: &str, e: CoreError) -> CoreError {
+    if e.code != "JOB_PARAMS_INVALID" {
+        return e;
+    }
+    let Some(field) = e.details.get("field").and_then(|f| f.as_str()) else {
+        return CoreError::new("INVALID_REQUEST", format!("{rpc}: {}", e.message));
+    };
+    let why = e
+        .message
+        .strip_prefix(&format!("params.{field}: "))
+        .unwrap_or(&e.message);
+    CoreError::new("INVALID_REQUEST", format!("{rpc}: {field}: {why}"))
+        .with_details(json!({ "field": field }))
+        .with_fix(format!(
+            "correct {field} in the {rpc} request and ask again"
+        ))
+}

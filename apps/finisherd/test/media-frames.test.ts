@@ -169,6 +169,27 @@ describe("the kind", () => {
   });
 });
 
+describe("request refusals", () => {
+  test("a request field the plan refuses, shape or range, is INVALID_REQUEST {field} as the RPC names it, and submits nothing (#254)", async () => {
+    const f = fakes();
+    const cases: ReadonlyArray<[Record<string, unknown>, string]> = [
+      [{ maxSide: 1 }, "maxSide"],
+      [{ sample: { stride: { everyFrames: 0 } } }, "sample.everyFrames"],
+      [{ sample: { times: { times: [] } } }, "sample.times"],
+      [{ sample: { rate: { fps: "0" } } }, "sample.fps"],
+      [{ range: { start: "0", end: "1" } }, "range"],
+    ];
+    for (const [over, field] of cases) {
+      const e = await fail(f.service.request(OWNER, { ...REQ, ...over } as never));
+      expect(e).toMatchObject({ code: "INVALID_REQUEST", details: { field } });
+      expect(e.message.startsWith(`media.frames: ${field}: `)).toBe(true);
+      expect(e.message).not.toContain("params.");
+      expect(e.fix).toBeTruthy();
+    }
+    expect(f.submitted).toEqual([]);
+  });
+});
+
 describe("the GPU identity", () => {
   test("the key carries the pinned adapter's identity", async () => {
     const f = fakes();

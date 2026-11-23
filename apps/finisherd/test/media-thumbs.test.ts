@@ -19,7 +19,7 @@ import { mediaCapabilities } from "../src/media/caps.ts";
 import { BATCH_MEMORY, BATCH_MEMORY_LARGE } from "../src/media/memory.ts";
 import { makeProxyService } from "../src/media/proxy.ts";
 import type { MediaCacheService } from "../src/media/cache.ts";
-import { makeThumbsService } from "../src/media/thumbs.ts";
+import { MAX_THUMB_SIDE, MAX_TILE_HEIGHT, MIN_THUMB_SIDE, MIN_TILE_HEIGHT, makeThumbsService } from "../src/media/thumbs.ts";
 import { mediaWiring } from "../src/media/wiring.ts";
 import { jobDirs } from "../src/jobs/files.ts";
 import type { KindRegistry, KindSpec, PrepareCtx } from "../src/jobs/kinds.ts";
@@ -105,6 +105,19 @@ describe("the kind", () => {
     // What a retry submits: the params restricted to the items left.
     expect(validateJobParams(MEDIA_THUMBS, 1, params({ only: ["1", "2"] }))).toMatchObject({ ok: true });
     expect(validateJobParams(MEDIA_THUMBS, 1, { ...params(), path: "/etc/passwd" })).toMatchObject({ ok: false });
+  });
+
+  test("the RPC's bounds on maxSide and tileHeight are the params' own (#254)", () => {
+    const thumbsAt = (maxSide: number) => {
+      const p = planOf("fp-a1", { thumbs: { times: ["0"], maxSide } });
+      return validateJobParams(MEDIA_THUMBS, 1, params({ mode: p.mode, key: p.key })).ok;
+    };
+    const stripAt = (tileHeight: number) => {
+      const p = planOf("fp-a1", { strip: { tileHeight } }, "25");
+      return validateJobParams(MEDIA_THUMBS, 1, params({ mode: p.mode, key: p.key })).ok;
+    };
+    expect([MIN_THUMB_SIDE - 1, MIN_THUMB_SIDE, MAX_THUMB_SIDE, MAX_THUMB_SIDE + 1].map(thumbsAt)).toEqual([false, true, true, false]);
+    expect([MIN_TILE_HEIGHT - 1, MIN_TILE_HEIGHT, MAX_TILE_HEIGHT, MAX_TILE_HEIGHT + 1].map(stripAt)).toEqual([false, true, true, false]);
   });
 
   test("the key is planned with the report's decoder and a filmstrip's sprites from the duration", () => {
@@ -357,6 +370,18 @@ describe("the job and the RPC", () => {
     expect(await bad({ at: Array.from({ length: 65 }, () => "0") })).toBe("INVALID_REQUEST");
     expect(await bad({ strip: true, maxSide: 64 })).toBe("INVALID_REQUEST");
     expect(await bad({ at: ["0"], tileHeight: 64 })).toBe("INVALID_REQUEST");
+    // Out of range is the RPC's refusal too, before any plan or job (#254): INVALID_REQUEST {field}.
+    const refusal = (req: Record<string, unknown>) => fail(thumbs.request(OWNER, { projectId: pid, asset: ids.a1, ...req } as never));
+    for (const [req, field] of [
+      [{ at: ["0"], maxSide: MIN_THUMB_SIDE - 1 }, "maxSide"],
+      [{ at: ["0"], maxSide: MAX_THUMB_SIDE + 1 }, "maxSide"],
+      [{ at: ["0"], maxSide: 64.5 }, "maxSide"],
+      [{ strip: true, tileHeight: MIN_TILE_HEIGHT - 1 }, "tileHeight"],
+      [{ strip: true, tileHeight: MAX_TILE_HEIGHT + 1 }, "tileHeight"],
+      [{ at: ["0", "-1/5"] }, "at"],
+    ] as const) {
+      expect(await refusal(req)).toMatchObject({ code: "INVALID_REQUEST", details: { field } });
+    }
     expect(await bad({ asset: ids.a2, at: ["0"] })).toBe("ASSET_TYPE_UNSUPPORTED");
     expect(await bad({ asset: "a404", at: ["0"] })).toBe("ASSET_NOT_FOUND");
     const p = planOf("fp-old", THUMBS_MODE);

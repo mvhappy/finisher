@@ -1,5 +1,8 @@
 // Thumbnails and filmstrips of project assets (6B-1 plan Task 15, Decision 17; sub-project 6 spec
 // §3.2 item 6): the `media.thumbs` RPC.
+// - **Refusals first:** a request field of a bad shape or out of range (`ThumbsParams::check`'s
+//   bounds) is `INVALID_REQUEST {field}` before anything is read (cp §4.3; #254), never the
+//   submit's `JOB_PARAMS_INVALID`.
 // - **The cache first** (spec §7.2: a cached answer needs no original). The asset's content comes
 //   from the branch's snapshot (nothing read), then its current `1080` proxy entry (`currentProxy`,
 //   the one the job's manifest will list). With one, the key (Decision 11) is planned from what the
@@ -28,6 +31,13 @@ export const MAX_THUMBS = 64;
 /** The defaults: a thumbnail's longest side, a tile's height. */
 export const DEFAULT_MAX_SIDE = 256;
 export const DEFAULT_TILE_HEIGHT = 90;
+/** A thumbnail's longest side and a tile's height, bounded as `ThumbsParams::check` bounds them
+ * (fin-media's `MIN_THUMB_SIDE`…`MAX_THUMB_SIDE`, `MIN_TILE_HEIGHT`…`MAX_TILE_HEIGHT`; a test
+ * holds them to the params' check). */
+export const MIN_THUMB_SIDE = 2;
+export const MAX_THUMB_SIDE = 512;
+export const MIN_TILE_HEIGHT = 16;
+export const MAX_TILE_HEIGHT = 360;
 
 export interface ThumbsRequest {
   readonly projectId: string;
@@ -69,6 +79,9 @@ export interface ThumbsService {
 
 const MAKING = new Set(["queued", "running", "paused"]);
 
+const within = (v: number, min: number, max: number): boolean => Number.isInteger(v) && v >= min && v <= max;
+
+/** A refusal of a request field, shape or range alike (control-plane spec §4.3; #254). */
 const bad = (field: string, why: string): FinError => finError("INVALID_REQUEST", `media.thumbs: ${field}: ${why}`, { field }, "fin media thumbs <asset> --at <t>[,<t>…] | --strip");
 
 function errorOf(job: JobView): FinError {
@@ -86,6 +99,10 @@ export function makeThumbsService(deps: ThumbsServiceDeps): ThumbsService {
       if (strip && req.maxSide !== undefined) return yield* Effect.fail(bad("maxSide", "goes with `at`"));
       if (!strip && req.tileHeight !== undefined) return yield* Effect.fail(bad("tileHeight", "goes with `strip`"));
       if (req.at !== undefined && (req.at.length === 0 || req.at.length > MAX_THUMBS)) return yield* Effect.fail(bad("at", `1 to ${MAX_THUMBS} times`));
+      // Canonical rationals carry a sign only when negative; any other spelling fails the plan.
+      if (req.at?.some((t) => t.startsWith("-")) === true) return yield* Effect.fail(bad("at", "a time is not before 0"));
+      if (req.maxSide !== undefined && !within(req.maxSide, MIN_THUMB_SIDE, MAX_THUMB_SIDE)) return yield* Effect.fail(bad("maxSide", `a whole number from ${MIN_THUMB_SIDE} to ${MAX_THUMB_SIDE}, not ${req.maxSide}`));
+      if (req.tileHeight !== undefined && !within(req.tileHeight, MIN_TILE_HEIGHT, MAX_TILE_HEIGHT)) return yield* Effect.fail(bad("tileHeight", `a whole number from ${MIN_TILE_HEIGHT} to ${MAX_TILE_HEIGHT}, not ${req.tileHeight}`));
       const src = yield* deps.proxies.asset(req.projectId, req.asset, req.branch);
       const mode = strip ? { strip: { tileHeight: req.tileHeight ?? DEFAULT_TILE_HEIGHT } } : { thumbs: { times: [...(req.at ?? [])], maxSide: req.maxSide ?? DEFAULT_MAX_SIDE } };
       const cache = deps.cache();
