@@ -69,7 +69,7 @@
   },
   {
     "path": "crates/fin-workers/src/media/fonts.rs",
-    "reason": "Stats a file of the server's own font cache without following links, to give fin_library::open_for_read its expectation; its tests write a cache by path."
+    "reason": "Stats a file of the server's own font cache, and a job's granted asset font files, without following links: the cache's for fin_library::open_for_read's expectation, both to tell when bytes kept in memory are stale; its tests write a cache by path."
   },
   {
     "path": "crates/fin-workers/src/media/escape.rs",
