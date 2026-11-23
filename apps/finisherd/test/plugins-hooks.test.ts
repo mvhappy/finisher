@@ -18,7 +18,7 @@ import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { HookEvent, JobView, Node, Session } from "@finisher/contracts";
-import type { HookContribution, HookRequest, Permission } from "@finisher/core-types";
+import type { HookContribution, HookRequest, Permission, PluginHookRequest } from "@finisher/core-types";
 import { jobKindVersions, sandboxStatus, serverIdentity, validateJobParams } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
@@ -178,9 +178,9 @@ const edit = async (c: NdjsonClient, projectId: string, on: string, at = 0) => {
 const details = (e: Exit) => (e.ok ? undefined : (e.error.details as Record<string, unknown>));
 const hookJobs = async (b: Booted) => ok<{ jobs: JobView[] }>(await b.local.call("jobs.list", { kind: "plugin.hook" })).jobs.sort((x, y) => (x.id < y.id ? -1 : 1));
 /** What the probe's handlers received (their `plugin.hook` jobs' params), in order. */
-const received = async (b: Booted): Promise<Array<{ handler: string; event: HookEvent; request: HookRequest & { payload: Record<string, any> } }>> => // eslint-disable-line @typescript-eslint/no-explicit-any
+const received = async (b: Booted): Promise<Array<{ handler: string; event: HookEvent; request: PluginHookRequest & { payload: Record<string, any> } }>> => // eslint-disable-line @typescript-eslint/no-explicit-any
   (await hookJobs(b)).map((j) => {
-    const p = j.params as { handler: string; request: HookRequest & { payload: Record<string, any> } }; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const p = j.params as { handler: string; request: PluginHookRequest & { payload: Record<string, any> } }; // eslint-disable-line @typescript-eslint/no-explicit-any
     return { handler: p.handler, event: p.request.event, request: p.request };
   });
 
@@ -433,9 +433,32 @@ describe("timeouts and rights", () => {
     expect(kinds).not.toContain("plugin.hook");
   });
 
+  test("plugin_request_has_no_project_dir: in one chain a command hook reads the folder, the plugin's job and stdin never do (#439)", async () => {
+    const log = join(tmp, "cmd.log");
+    const folder = join(tmp, "P");
+    const b = await boot(
+      { hooks: [{ event: "PreCommand", handler: "look" }], grants: [observe("PreCommand")], handlers: { look: { lineHolds: ['"dir":', folder] } } },
+      [userHook("cmd", "PreCommand", ["--append", log])],
+    );
+    const { session, a } = await started(b);
+    const root = session.rootBranch!;
+    ok(await edit(a, b.projectId, root));
+    // The command hook (7F) keeps `project.dir`.
+    const [line] = readFileSync(log, "utf8").split("\n").filter((l) => l !== "");
+    expect((JSON.parse(line!) as HookRequest).project).toEqual({ id: b.projectId, dir: folder });
+    // The plugin's job params name the project by id only, with no folder anywhere.
+    const [job] = await hookJobs(b);
+    expect((job!.params as { request: PluginHookRequest }).request.project).toEqual({ id: b.projectId });
+    expect(JSON.stringify(job!.params)).not.toContain('"dir":');
+    expect(JSON.stringify(job!.params)).not.toContain(folder);
+    // Nor the `start` line the plugin read on its stdin.
+    const steered = await until(() => nodes(session.id).find((x) => x.kind === "userMessage" && payloadOf(x).trigger === "hook"), "the steer");
+    expect(String(payloadOf(steered).text)).toContain("[false,false]");
+  });
+
   test("plugin_hook_job_is_not_submittable_by_rpc: jobs.submit of plugin.hook is JOB_KIND_UNKNOWN", async () => {
     const b = await boot({ hooks: [{ event: "PreCommand", handler: "guard" }], grants: [observe("PreCommand")] });
-    const request: HookRequest = { event: "PreCommand", v: 1, project: { id: b.projectId, dir: "" }, payload: {} };
+    const request: PluginHookRequest = { event: "PreCommand", v: 1, project: { id: b.projectId }, payload: {} };
     expect(code(await b.local.call("jobs.submit", { kind: "plugin.hook", params: { handler: "guard", request }, project: b.projectId }))).toBe("JOB_KIND_UNKNOWN");
     expect(await hookJobs(b)).toEqual([]);
   });
@@ -465,7 +488,7 @@ describe("reach of an event (the source alone)", () => {
     return { host, submitted, close: () => control.close() };
   }
 
-  const req = (event: HookEvent, projectId?: string): HookRequest => ({ event, v: 1, ...(projectId === undefined ? {} : { project: { id: projectId, dir: "/p" } }), payload: {} });
+  const req = (event: HookEvent, projectId?: string): PluginHookRequest => ({ event, v: 1, ...(projectId === undefined ? {} : { project: { id: projectId } }), payload: {} });
   const row = (event: HookEvent, handler: string): ConfiguredHook => ({ layer: "plugin", source: PLUGIN, id: handler, event, plugin: PLUGIN });
 
   test("server_scoped_events_reach_only_rights_over_every_project: system yes, a project's agent no; out-of-reach projects no", async () => {
@@ -496,7 +519,7 @@ describe("reach of an event (the source alone)", () => {
 
   test("plugin_hook_params_are_rust_typed: fin-node validates plugin.hook v1 params as HookRun", () => {
     expect(jobKindVersions()).toContainEqual({ kind: "plugin.hook", version: 1 });
-    const request: HookRequest = { event: "JobDone", v: 1, payload: {} };
+    const request: PluginHookRequest = { event: "JobDone", v: 1, payload: {} };
     expect(validateJobParams("plugin.hook", 1, { handler: "done", request })).toMatchObject({ ok: true });
     expect(validateJobParams("plugin.hook", 1, { handler: "done", request: { ...request, event: "PreOp" } })).toMatchObject({ ok: false });
   });

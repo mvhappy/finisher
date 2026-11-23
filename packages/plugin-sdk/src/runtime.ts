@@ -18,7 +18,7 @@
 // `PLUGIN_PROTOCOL {reason: badResult}`, one over the line cap `{reason: tooLarge, bytes}`; an
 // error line that does not fit (or serialise) is sent again with its message cut to 1 KiB and
 // no details, and failing that as a fixed `PLUGIN_PROTOCOL {reason: tooLarge, bytes}`.
-import type { CommandOut, CommandRun, HookReply, HookRequest, HookRun, HostMethod, JobError, Op, PluginContext, PluginStart, WorkerMsg } from "@finisher/core-types";
+import type { CommandOut, CommandRun, HookReply, HookRun, HostMethod, JobError, Op, PluginContext, PluginHookRequest as HookRequest, PluginStart, WorkerMsg } from "@finisher/core-types";
 import { EXIT_HOST_GONE, Envelope, type EnvelopeIo, type Incoming, LineTooLong } from "./envelope.ts";
 import { cancelledError, codes, fromJobError, type PluginError, protocolError, toPluginError } from "./errors.ts";
 import { Host } from "./host.ts";
@@ -46,7 +46,7 @@ export type CommandHandler = (args: any, host: Host) => CommandResult | Promise<
 /** What a hook handler returns: a `HookReply`, or nothing for `allow`. */
 export type HookResult = HookReply | undefined | void;
 
-/** A hook handler: `req` is the event's request; `block` refuses a blocking event's action. */
+/** A hook handler: `req` is the event's request (the project by id, no folder: #439); `block` refuses a blocking event's action. */
 export type HookHandler = (req: HookRequest, host: Host) => HookResult | Promise<HookResult>;
 
 export interface PluginDefinition {

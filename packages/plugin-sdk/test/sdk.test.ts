@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { build as buildExample } from "../../../examples/plugins/ts-tools/build.mjs";
-import { CANCEL_GRACE_MS, ENVELOPE_VERSION, MAX_LINE_BYTES, PLUGIN_PROTOCOL, type PluginDefinition, SDK_MINOR, toHookOut } from "../src/index.ts";
+import { CANCEL_GRACE_MS, ENVELOPE_VERSION, MAX_LINE_BYTES, PLUGIN_PROTOCOL, type HookRequest, type PluginDefinition, SDK_MINOR, toHookOut } from "../src/index.ts";
 import { bundle } from "../tools/bundle.mjs";
 import { commandJob, context, FakeHost, hookJob } from "./fake-host.ts";
 
@@ -503,7 +503,7 @@ describe("hook handlers (7F Task 9)", () => {
     event,
     v: 1,
     session: { id: "s1", role: "editor", mode: "plan", harness: "builtin" },
-    project: { id: "p1", dir: "/projects/p1" },
+    project: { id: "p1" },
     payload,
   });
 
@@ -560,6 +560,16 @@ describe("hook handlers (7F Task 9)", () => {
       const out = await h.run(hookJob(name, request("PreCommand", {})));
       expect(out).toMatchObject({ t: "error", error: { code: "PLUGIN_PROTOCOL", details: { reason: "unknownHook", handler: name } } });
     }
+  });
+
+  test("a_handler_reads_no_project_dir: the exported HookRequest is the plugin's, the project without its folder (#439)", () => {
+    const def: PluginDefinition = {
+      hooks: {
+        // @ts-expect-error a plugin's request names the project by id only: no host path
+        typed: (req: HookRequest) => ({ reply: "context", text: `${req.project?.id} in ${req.project?.dir}` }),
+      },
+    };
+    expect(Object.keys(def.hooks ?? {})).toEqual(["typed"]);
   });
 
   test("modify_reply_cannot_be_returned", async () => {
