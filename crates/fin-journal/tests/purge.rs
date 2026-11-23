@@ -358,3 +358,36 @@ fn purge_all_zeroes_the_unreported_drops() {
     assert!(dropped >= 48, "{dropped}");
     assert_eq!(j.status().dropped, dropped);
 }
+
+/// A producer preempted between its enqueue and its count, and one queued behind it that
+/// returned before a purge of all was called: the purge comes after both, so neither entry
+/// survives it (#455). The purge waits for the parked producer.
+#[test]
+fn a_purge_comes_after_every_entry_queued_before_it() {
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    let c = clock();
+    let j = Arc::new(Journal::open(&events(&dir), diagnostics(), opts(&c)));
+    j.flush().unwrap();
+    let f = j.faults().unwrap();
+    f.park_next_send();
+    let a = {
+        let j = j.clone();
+        std::thread::spawn(move || j.record(Source::FinNode, None, commit(1)))
+    };
+    assert!(f.wait_send_parked(Duration::from_secs(10)), "A parks mid-send");
+    // B is queued behind A and counted; its call returns before the purge is called.
+    j.record(Source::FinNode, None, commit(2));
+    let purge = {
+        let j = j.clone();
+        std::thread::spawn(move || j.purge(PurgeSelector::All).unwrap())
+    };
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!purge.is_finished(), "the purge waits for A to be counted");
+    j.faults().unwrap().release_send();
+    a.join().unwrap();
+    purge.join().unwrap();
+    j.flush().unwrap();
+    let all = read_all(&j);
+    assert!(of_kind(&all, "log.commit").is_empty(), "{all:?}");
+}

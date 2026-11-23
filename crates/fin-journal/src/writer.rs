@@ -22,6 +22,7 @@ use serde_json::{Map, Value};
 use ulid::Ulid;
 
 use crate::blobs::Blobs;
+use crate::handle::Drops;
 use crate::consent::ConsentState;
 use crate::control::{Control, Data, Pending, SAMPLE_BYTES, gate_of, unpack};
 use crate::files::FileMeta;
@@ -320,7 +321,7 @@ impl Writer {
     pub fn report_drops(&mut self, force: bool) {
         if self.suspended.is_some()
             || self.gate().is_empty()
-            || self.sh.drop_count.load(Relaxed) == 0
+            || self.sh.lock_drops().count == 0
             || (!force
                 && self
                     .last_drops
@@ -329,8 +330,7 @@ impl Writer {
             return;
         }
         self.last_drops = Some(Instant::now());
-        let count = self.sh.drop_count.swap(0, Relaxed);
-        let bytes = self.sh.drop_bytes.swap(0, Relaxed);
+        let Drops { count, bytes } = self.sh.take_drops();
         let now = self.now();
         let since = std::mem::replace(&mut self.drops_since, now);
         let p = JournalDropped {

@@ -161,9 +161,7 @@ impl Writer {
         }
         let entries = self.lines.len() as u64;
         if entries > 0 {
-            self.sh.drop_count.fetch_add(entries, Relaxed);
-            self.sh.drop_bytes.fetch_add(self.buf.len() as u64, Relaxed);
-            self.sh.dropped_total.fetch_add(entries, Relaxed);
+            self.sh.dropped_n(entries, self.buf.len() as u64);
         }
         if let Some(m) = self.files.last_mut() {
             m.bytes = m.bytes.saturating_sub(self.buf.len() as u64);

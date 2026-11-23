@@ -42,9 +42,12 @@ pub(crate) struct Shared {
     pub(crate) inflight: AtomicUsize,
     /// Data messages queued so far (the writer counts those it handled).
     pub(crate) sent: AtomicU64,
-    /// Drops not yet reported, and all drops.
-    pub(crate) drop_count: AtomicU64,
-    pub(crate) drop_bytes: AtomicU64,
+    /// Held shared by a sender from its enqueue through counting it in `sent`, and taken
+    /// exclusively to read `sent` for a control message ([`Handle::seen`]): a count never
+    /// misses a message queued before it (#455).
+    pub(crate) sending: RwLock<()>,
+    /// Drops not yet reported, as one boundary (#455), and all drops.
+    pub(crate) drops: Mutex<Drops>,
     pub(crate) dropped_total: AtomicU64,
     /// Entries not written because their project was unknown (not a drop).
     pub(crate) skipped_unknown: AtomicU64,
@@ -65,11 +68,35 @@ pub(crate) struct Shared {
     pub(crate) caps_total: AtomicU64,
 }
 
+/// Drops not yet reported: entries and their bytes, changed and reset together.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Drops {
+    pub count: u64,
+    pub bytes: u64,
+}
+
 impl Shared {
     pub(crate) fn dropped(&self, bytes: usize) {
-        self.drop_count.fetch_add(1, Relaxed);
-        self.drop_bytes.fetch_add(bytes as u64, Relaxed);
-        self.dropped_total.fetch_add(1, Relaxed);
+        self.dropped_n(1, bytes as u64);
+    }
+
+    /// `count` entries of `bytes` in all were dropped.
+    pub(crate) fn dropped_n(&self, count: u64, bytes: u64) {
+        {
+            let mut d = self.lock_drops();
+            d.count += count;
+            d.bytes += bytes;
+        }
+        self.dropped_total.fetch_add(count, Relaxed);
+    }
+
+    /// The drops not reported yet, reset to none.
+    pub(crate) fn take_drops(&self) -> Drops {
+        std::mem::take(&mut *self.lock_drops())
+    }
+
+    pub(crate) fn lock_drops(&self) -> MutexGuard<'_, Drops> {
+        self.drops.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub(crate) fn lock_status(&self) -> MutexGuard<'_, Snapshot> {
@@ -152,10 +179,13 @@ impl Handle {
         self.waker.unpark();
     }
 
-    /// `try_send`, counting what is queued so a control message knows what came before it.
+    /// `try_send`, counting what is queued so a control message knows what came before it:
+    /// the enqueue and the count are one step for [`Handle::seen`] (#455).
     pub(crate) fn send_raw(&self, d: Data) -> bool {
+        let _sending = self.sh.sending.read().unwrap_or_else(|e| e.into_inner());
         let ok = self.data.try_send(d).is_ok();
         if ok {
+            self.sh.faults.mid_send();
             self.sh.sent.fetch_add(1, Relaxed);
         }
         ok
@@ -169,7 +199,10 @@ impl Handle {
 
     /// The data messages queued so far: a control message sent with this count is handled
     /// after them and before anything queued later.
+    /// It waits for a sender between its enqueue and its count, so a message queued before
+    /// is never handled after the control message (#455).
     pub(crate) fn seen(&self) -> u64 {
+        let _counting = self.sh.sending.write().unwrap_or_else(|e| e.into_inner());
         self.sh.sent.load(Relaxed)
     }
 
