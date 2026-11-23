@@ -661,3 +661,78 @@ fn current(v: &serde_json::Value) -> serde_json::Value {
 fn current_state(v: &serde_json::Value) -> serde_json::Value {
     serde_json::json!({ "rev": v["rev"], "project": current(&v["project"]) })
 }
+
+/// A seeded rebuild of `n` commits from a folder snapshot at seq `seed` whose state is wrong
+/// (on the chain, so it seeds): the store at once, and the snapshot's state.
+fn lied_at(n: usize, seed: u64) -> (Env, Store) {
+    let e = env();
+    let mut a = e.create("a");
+    commits(&mut a, n);
+    let id = a.project_id().to_string();
+    let hash = tx_hash_at(a.db_path(), seed);
+    let at = {
+        let mut p = a.project_at(MAIN, seed).unwrap();
+        p.name = "Wrong".into();
+        p
+    };
+    a.close().unwrap();
+    write_snapshot(&e.dir, &id, seed, &hash, &at);
+    let s = e.open("lied");
+    assert_eq!(s.last_rebuild().unwrap().seeded_from_snapshot, Some(seed));
+    (e, s)
+}
+
+fn seed_differs(s: &Store) -> Option<fin_store::Warning> {
+    s.status()
+        .warnings
+        .into_iter()
+        .find(|w| w.code == "SEED_DIFFERS")
+}
+
+/// #384: filling the diffs a seed skipped compares the seed with the replay, on a multiple
+/// of SNAPSHOT_EVERY or not, and a difference shows as `SEED_DIFFERS` (the row is kept).
+#[test]
+fn a_seed_that_differs_from_the_replay_is_reported_when_its_diffs_are_filled() {
+    for (n, seed) in [
+        (6, 4),
+        (
+            fin_store::SNAPSHOT_EVERY as usize + 2,
+            fin_store::SNAPSHOT_EVERY,
+        ),
+    ] {
+        let (_e, s) = lied_at(n, seed);
+        assert!(seed_differs(&s).is_none(), "nothing compared yet");
+        let _ = s.ops_since(MAIN, 0).unwrap();
+        let w =
+            seed_differs(&s).unwrap_or_else(|| panic!("seed {seed}: {:?}", s.status().warnings));
+        assert_eq!(w.details.unwrap()["seqs"][MAIN], seed, "seed {seed}");
+    }
+}
+
+/// A seed that matches the replay reports nothing.
+#[test]
+fn a_matching_seed_reports_nothing() {
+    let e = env();
+    let mut a = e.create("a");
+    commits(&mut a, 6);
+    let id = a.project_id().to_string();
+    let hash = tx_hash_at(a.db_path(), 4);
+    let at = a.project_at(MAIN, 4).unwrap();
+    a.close().unwrap();
+    write_snapshot(&e.dir, &id, 4, &hash, &at);
+    let s = e.open("b");
+    let _ = s.ops_since(MAIN, 0).unwrap();
+    assert!(seed_differs(&s).is_none(), "{:?}", s.status().warnings);
+}
+
+/// A seeded rebuild's own verify does not claim a replay it did not run: the replay checks
+/// name the span it took from the seed.
+#[test]
+fn a_seeded_rebuilds_verify_names_the_unreplayed_span() {
+    let (_e, s) = lied_at(6, 4);
+    let v = &s.last_rebuild().unwrap().verify;
+    for name in ["replay_matches_live", "diffs_match"] {
+        let c = check(v, name);
+        assert_eq!(c.details["unreplayed"][MAIN], 4, "{name}: {c:?}");
+    }
+}
