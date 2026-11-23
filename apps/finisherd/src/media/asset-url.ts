@@ -13,10 +13,11 @@
 // refused without being opened (opening a serial device or a FIFO has effects of its own). It is
 // then opened once, without blocking, and the handle's own stat (the authoritative one) must say
 // a regular, non-empty file. Its fingerprint is checked in place as fin-probe checks it
-// (`fingerprintMatches`, by the stored value's tag: `fp1:` or `fp2:` BLAKE3 of the size, for
-// `fp1` the mtime, and the bytes, sampled past 192 KiB; `blake3:` the whole file, only up to the
-// cap, so one over it answers `ASSET_CHANGED`) and must match the model's before a byte is copied, so a path that is not the model's file costs one sampled read and
-// answers as fast whatever it names. The model's own file past the cap is `ASSET_TOO_LARGE
+// (`fingerprintMatches`, by the stored value's tag: `fp1:` or `fp2:`, BLAKE3 of the size, for
+// `fp1` the mtime, and the bytes, sampled past 192 KiB; `blake3:`, the whole file, read only up
+// to the cap, so a file over it answers `ASSET_CHANGED`) and must match the model's before a
+// byte is copied, so a path that is not the model's file costs one sampled read (a whole one of
+// at most the cap for `blake3:`) and answers as fast whatever it names. The model's own file past the cap is `ASSET_TOO_LARGE
 // {asset, max}`. Else its bytes are copied through that handle into a private `.tmp` file under
 // `<server-data>/media/asset-urls/`, the handle's size, mtime, ctime, inode and device must be
 // unchanged after the copy, and the copy is fingerprinted again with the handle's size and
