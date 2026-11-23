@@ -255,9 +255,6 @@ fn own_lost_records_are_rewound_too_and_reported_as_own() {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
-        seen_rev: None,
-        stack: None,
-        subject: None,
         ops: vec![asset(&format!("/m/{id}.mov"))],
     };
     let e1: CoreError = a
@@ -534,9 +531,6 @@ fn a_second_store_on_the_database_sees_the_rewind() {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
-        seen_rev: None,
-        stack: None,
-        subject: None,
         ops: vec![asset("/m/x1.mov")],
     };
     let err: CoreError = f

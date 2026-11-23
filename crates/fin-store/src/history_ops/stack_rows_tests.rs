@@ -22,9 +22,6 @@ fn edit(s: &mut Store, b: &str, id: &str, author: &str, ops: Vec<Op>) {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
-        seen_rev: None,
-        stack: None,
-        subject: None,
         ops,
     })
     .unwrap();

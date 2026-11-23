@@ -194,9 +194,6 @@ fn reprobe_fills_rotation_of_portrait_clip() {
         schema_version: fin_core::SCHEMA_VERSION,
         args_hash: None,
         via: None,
-        seen_rev: None,
-        stack: None,
-        subject: None,
         ops,
     };
     let add = fin_core::AssetAdd::media(

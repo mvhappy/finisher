@@ -241,9 +241,6 @@ pub fn plugin_command_outcome(
                 ops,
                 args_hash: None,
                 via: Some(Box::new(f.via)),
-                seen_rev: None,
-                stack: None,
-                subject: None,
             };
             let out = match apply_tx(&project, &tx, &mut MemIds::after(&project)) {
                 Ok(a) => {

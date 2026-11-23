@@ -51,9 +51,6 @@ fn edit(s: &mut Store, b: &str, id: &str) -> u64 {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
-        seen_rev: None,
-        stack: None,
-        subject: None,
         ops: vec![asset(id)],
     })
     .unwrap()

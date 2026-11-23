@@ -22,7 +22,6 @@ use crate::{ProjectStatus, ServedTx, StoreEvent};
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
-#[allow(clippy::large_enum_variant)] // most events are records, moved out at once
 pub enum EngineEvent {
     /// A record imported from the folder.
     Applied { tx: CommittedTx },

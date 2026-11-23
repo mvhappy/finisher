@@ -226,9 +226,6 @@ impl Judge<'_> {
                 plugin: self.plugin.name(),
                 command: command.into(),
             })),
-            seen_rev: None,
-            stack: None,
-            subject: None,
         };
         let project = &self.snapshot.project;
         match apply_tx(project, &tx, &mut MemIds::after(project)) {

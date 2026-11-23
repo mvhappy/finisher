@@ -28,9 +28,6 @@ fn on(s: &mut Store, id: &str, branch: &str, ops: Vec<fin_core::Op>) -> Committe
         schema_version: fin_core::SCHEMA_VERSION,
         args_hash: None,
         via: None,
-        seen_rev: None,
-        stack: None,
-        subject: None,
         ops,
     })
     .unwrap()

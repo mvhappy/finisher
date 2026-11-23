@@ -157,9 +157,6 @@ fn salvage_marks_missing_branch_rows() {
             schema_version: fin_core::SCHEMA_VERSION,
             args_hash: None,
             via: None,
-            seen_rev: None,
-            stack: None,
-            subject: None,
             ops: vec![insert(0, &a1)],
         })
         .unwrap();
