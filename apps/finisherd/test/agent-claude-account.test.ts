@@ -249,6 +249,29 @@ describe("the account hash", () => {
     }
     expect(logged.join("")).not.toContain("label-7d11");
   });
+
+  withFake("providers_fresh_reads_auth_status_again (#474): {fresh: true} asks the CLI again within AUTH_TTL_MS; {} reads the cache", async () => {
+    const { dir, bin } = installFake("cli", { account: LABEL_A });
+    const serverData = join(tmp, "server-data");
+    mkdirSync(serverData, { recursive: true, mode: 0o700 });
+    writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: true, path: bin } } }));
+    const server = new AgentServer(serverData);
+    await server.start();
+    try {
+      const local = await server.local();
+      const line = async (payload: object) => ok<{ providers: ProviderInfo[] }>(await local.call("agent.providers", payload)).providers.find((p) => p.harness === "claudeCode")!;
+      expect(await line({})).toMatchObject({ signedIn: true, authMethod: "claude.ai" });
+      // The person signs the same account in with a Console key in their own terminal: nothing in this process hears it.
+      writeFileSync(join(dir, "script.json"), JSON.stringify({ auth: { authMethod: "console" } }));
+      expect((await line({})).authMethod).toBe("claude.ai");
+      const fresh = await line({ fresh: true });
+      expect(fresh).toMatchObject({ signedIn: true, authMethod: "console" });
+      // The fresh answer is what the cache keeps now (a start right after it reads the same).
+      expect((await line({})).authMethod).toBe("console");
+    } finally {
+      await server.stop();
+    }
+  });
 });
 
 // ---- a change stops new sessions ----

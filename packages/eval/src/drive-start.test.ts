@@ -15,7 +15,7 @@ import { readResults } from "./results.ts";
 import { runDirOf } from "./server.ts";
 
 /** What `agent.session.start` answers: the refusal's code, or a session; and how `agent.providers` reports the CLI's sign-in (`null`: the call fails). */
-const server = vi.hoisted(() => ({ refuse: undefined as string | undefined, starts: 0, authMethod: "claude.ai" as string | null, dieOnStart: false }));
+const server = vi.hoisted(() => ({ refuse: undefined as string | undefined, starts: 0, authMethod: "claude.ai" as string | null, dieOnStart: false, providers: [] as unknown[] }));
 
 vi.mock("./server.ts", async (actual) => {
   const real = await actual<typeof import("./server.ts")>();
@@ -28,9 +28,10 @@ vi.mock("./server.ts", async (actual) => {
     startServer: vi.fn(async (o: { dataDir: string }) => fake(o.dataDir)),
     attachServer: vi.fn(async () => undefined),
     stopServer: vi.fn(async () => {}),
-    consoleCall: vi.fn(async (s: { died: boolean }, tag: string) => {
+    consoleCall: vi.fn(async (s: { died: boolean }, tag: string, payload: unknown) => {
       if (tag === "agent.session.list") return { sessions: [] };
       if (tag === "agent.providers") {
+        server.providers.push(payload);
         if (server.authMethod === null) throw new Error(`agent.providers failed: ${JSON.stringify({ _tag: "Failure", cause: { _tag: "Fail", failure: { code: "INTERNAL", message: "x" } } })}`);
         return { providers: [{ harness: "claudeCode", detected: true, signedIn: true, authMethod: server.authMethod }] };
       }
@@ -88,6 +89,7 @@ beforeEach(() => {
   server.starts = 0;
   server.authMethod = "claude.ai";
   server.dieOnStart = false;
+  server.providers = [];
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -105,7 +107,7 @@ describe("the sign-in right before the start", () => {
   it.each([
     ["console", /^notSubscription \(claudeCode is signed in with console, not a plan/],
     [null, /^notSubscription \(agent\.providers failed \(INTERNAL\)\)$/],
-  ])("a CLI whose sign-in reads %s on the run's server starts nothing and counts nothing", async (authMethod, reason) => {
+  ])("a CLI whose sign-in reads %s on the run's server starts nothing and counts nothing; the read is fresh (#474)", async (authMethod, reason) => {
     server.authMethod = authMethod;
     let guard: SubscriptionGuard | undefined;
     const r = await runOf([A, B], (d) => (guard = subscriptionGuard(d)));
@@ -113,6 +115,8 @@ describe("the sign-in right before the start", () => {
     expect(server.starts).toBe(0);
     expect(r.results).toEqual([]);
     expect(guard!.stopped.get("claude")).toMatch(reason);
+    // Not detection's 30 s cache: a switch to a key just before the start is seen.
+    expect(server.providers).toEqual([{ fresh: true }]);
     expect(readLedger(join(root, "archive", "evals")).sessions).toEqual([]);
   });
 });

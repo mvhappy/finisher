@@ -448,7 +448,8 @@ class Driver {
    */
   async signIn(server: EvalServer, harness: string): Promise<SignInCheck> {
     try {
-      const { providers } = await consoleCall<{ providers: ProviderInfo[] }>(server, "agent.providers", {}, false);
+      // `fresh` (#474): the CLIs asked again, not detection's 30 s cache, which the start then reads.
+      const { providers } = await consoleCall<{ providers: ProviderInfo[] }>(server, "agent.providers", { fresh: true }, false);
       return checkSignIn(harness, providers);
     } catch (e) {
       if (server.dead()) throw e;

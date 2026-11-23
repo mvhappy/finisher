@@ -26,6 +26,8 @@ import { actorFor, type CallMeta } from "../diagnostics.ts";
 import { finError, toFinError } from "../errors.ts";
 import type { PolicyGate } from "../reviews/gate.ts";
 import { approvalHandlers } from "./approvals-rpc.ts";
+import { invalidateClaudeDetection } from "./claude/detect.ts";
+import { invalidateCodexDetection } from "./codex/detect.ts";
 import { agentContext, type ContextProjects } from "./context.ts";
 import { agentNote } from "./notes.ts";
 import { BUNDLED_TOPICS, guide } from "./guide.ts";
@@ -199,8 +201,18 @@ export function agentHandlers(deps: AgentRpcDeps) {
       ).pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
     // `agent.approval.list|wait|answer` (7B Task 5: waits, answers by kind, `remember`).
     ...approvalHandlers({ guard, store, lookup: agents.lookup, runtime, approvals: agents.approvals, principalOf: by }),
-    "agent.providers": (_: unknown, options: Options) =>
-      guard("agent.providers", Effect.suspend(() => admin.providers(agents.adapters, inReachOf(by(options))))),
+    // `fresh` (#474): the CLIs are asked again, not read from detection's 30 s cache.
+    "agent.providers": (req: { fresh?: boolean }, options: Options) =>
+      guard(
+        "agent.providers",
+        Effect.suspend(() => {
+          if (req.fresh === true) {
+            invalidateClaudeDetection();
+            invalidateCodexDetection();
+          }
+          return admin.providers(agents.adapters, inReachOf(by(options)));
+        }),
+      ),
     // 7G Task 6: where the caller is (`context.ts`); a session sees its own.
     "agent.context": (req: { projectId: string; only?: "budget" }, options: Options) =>
       guard("agent.context", agentContext({ store, projects: deps.projects, budget: (s) => runtime.budgetOf(s).readings(), now: deps.now }, by(options), req)),
