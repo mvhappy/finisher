@@ -6,18 +6,18 @@
 ## Status
 - READY has (Worker, Linux). An auto GPU that gives no device falls back to the software
   adapter (softwareFallback). Suites follow the host mechanism. Spec 6 and spec 7 §25 updated.
+- Re-review 2: Codex refused (usage limit), so did the Fable fallback account (weekly limit);
+  reviewed by a fresh-context Fable subagent. No blockers; its two should-fix points are fixed
+  (1d8417bed).
 
 ## Next step
-- Run the checks that were stopped (disk was under 25 GB free): fin-workers media_sandbox and
-  host_sandbox (FIN_REQUIRE_GPU=1 FIN_REQUIRE_LANDLOCK=1), clippy for fin-sandbox, fin-workers
-  and fin-node, vitest on jobhost/server/jobs, e2e auth sandbox look. Then review, land, close #424.
+- Land and close #424.
 
 ## Blockers/questions
-- Disk: the build host had 20 GB free at the stop.
+- None. Gates fail on integration too: RUSTSEC-2026-0592 (url 2.5.8, #504).
 
 ## Last verification
-- At e98a4f92b + fixes: fin-sandbox spawner_linux/status/escape_worker_linux ok; fin-compositor
-  ok; media_sandbox 11 + host_sandbox 7 (FIN_GPU=software FIN_REQUIRE_GPU=1
-  FIN_REQUIRE_LANDLOCK=1); clippy clean but #512 (media_look.rs, not this branch); vitest
-  jobs + jobhost + server + jobs-rpc + media-look-kind 402 passed, warm-sandbox control fixed
-  (11 passed); e2e auth, sandbox, look pass; gates only #456.
+- 1d8417bed: media_sandbox 11 (FIN_GPU=software FIN_REQUIRE_GPU=1 FIN_REQUIRE_LANDLOCK=1);
+  e2e look pass; clippy fin-workers clean but #512; gates 49/50 (advisory above).
+- At e98a4f92b + fixes: fin-sandbox, fin-compositor, host_sandbox 7, vitest 402 + warm-sandbox,
+  e2e auth/sandbox/look pass.
