@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, st
 import { join, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { main } from "./cli.ts";
 import { FIN, FIN_EVAL, FORMAT, killedItself, loaded, makeRoot, sessionCount } from "./drive.fixtures.ts";
 import { drive, type Harness } from "./drive.ts";
@@ -16,6 +16,13 @@ import { type FakeScriptJson, fakeHarness, finCallSteps } from "./harness/fake.t
 import { countSession, readLedger } from "./ledger.ts";
 import { readResults } from "./results.ts";
 import { berlinDate, runDirOf, startServer, stopServer } from "./server.ts";
+
+// `child_session_stops_run` takes the deny away for good: the driver's re-arming writes `{}`.
+const lift = vi.hoisted(() => ({ on: false }));
+vi.mock("./server.ts", async (orig) => {
+  const real = await orig<typeof import("./server.ts")>();
+  return { ...real, armNoChildren: (dataDir: string) => (lift.on ? writeFileSync(join(dataDir, "managed-settings.json"), "{}\n") : real.armNoChildren(dataDir)) };
+});
 
 const CAPS_DEFAULT = capsOf({});
 const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
@@ -104,10 +111,21 @@ describe("no child sessions (Decision 17, #464)", () => {
     expect(readLedger(join(root, "archive", "evals")).sessions.map((e) => e.key)).toEqual(["fake:tiny-format:1"]);
   }, 120_000);
 
-  it("child_session_stops_run: a child the server still reports stops the run with EVAL_CHILD_SESSION", async () => {
-    // The server's deny rule taken away after the boot, so the spawn goes through: the runner's own check is what is left.
+  it("deny_rearmed_before_each_start (#464 review): a deny taken away after the boot is back before the session starts", async () => {
     const harness: Harness = { ...fakeHarness({ scripts: { [FORMAT.id]: spawner } }), afterStart: async (server) => writeFileSync(join(server.dataDir, "managed-settings.json"), "{}\n") };
-    const run = guardedRun([FORMAT, TWO], {}, harness);
+    const { results, runDir } = await guardedRun([FORMAT], {}, harness);
+    expect(results.map((r) => [r.key, r.score.status])).toEqual([["fake:tiny-format:1", "ok"]]);
+    expect(sessionCount(runDir)).toBe(1);
+    expect(childNotices(runDir).join("\n")).toContain("RULE_DENIED");
+  }, 120_000);
+
+  it("child_session_stops_run: a child the server still reports stops the run with EVAL_CHILD_SESSION", async () => {
+    // The deny taken away for good (the re-arming writes `{}`), so the spawn goes through: the runner's own check is what is left.
+    lift.on = true;
+    const harness: Harness = { ...fakeHarness({ scripts: { [FORMAT.id]: spawner } }), afterStart: async (server) => writeFileSync(join(server.dataDir, "managed-settings.json"), "{}\n") };
+    const run = guardedRun([FORMAT, TWO], {}, harness).finally(() => {
+      lift.on = false;
+    });
     await expect(run).rejects.toMatchObject({ code: "EVAL_CHILD_SESSION" });
     await expect(run).rejects.toThrow(/fake:tiny-format:1.*child session/);
     const runDir = runDirOf(roots.at(-1)!, "2026-11-19", "g");

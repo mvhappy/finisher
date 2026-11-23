@@ -25,6 +25,7 @@ vi.mock("./server.ts", async (actual) => {
   };
   return {
     ...real,
+    armNoChildren: vi.fn(),
     startServer: vi.fn(async (o: { dataDir: string }) => fake(o.dataDir)),
     attachServer: vi.fn(async () => undefined),
     stopServer: vi.fn(async () => {}),

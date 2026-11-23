@@ -36,7 +36,7 @@ import { type FakeScriptJson, scriptsFile } from "./harness/fake.ts";
 import { emptyProcess, infraRecord, REFUSED_SESSION, readHistory, readLayouts, writeJson, writeWords } from "./inputs.ts";
 import { readRecord, type SessionView } from "./record.ts";
 import { appendResult, readResults, type ResultEntry, resultKey } from "./results.ts";
-import { type AgentCli, type EvalServer, attachServer, checkRunDir, consoleCall, localCall, portablePath, resolvePortable, startServer, stopServer } from "./server.ts";
+import { type AgentCli, type EvalServer, armNoChildren, attachServer, checkRunDir, consoleCall, localCall, portablePath, resolvePortable, startServer, stopServer } from "./server.ts";
 import { FixtureMissing, SetupError, buildReplays, makeProject, projectName, runSetup, taskFixtures } from "./setup.ts";
 import { resolveTask, usesTag } from "./tag.ts";
 
@@ -263,6 +263,7 @@ class Driver {
     if (this.server === undefined) {
       const attached = await attachServer(this.dataDir);
       if (attached !== undefined) {
+        armNoChildren(this.dataDir); // an older runner's server may have none (#464)
         this.server = attached;
         this.boot = { queue: undefined, scripts: [], opens: 0 };
         for (const h of this.o.harnesses) await h.afterStart?.(attached);
@@ -407,6 +408,7 @@ class Driver {
             return v.stop === "run" ? "stopRun" : "stopCli";
           }
           counted = true;
+          armNoChildren(this.dataDir); // the deny, written again right before the start (#464)
           const started = await this.start(i, p, attempt, projectId);
           if (typeof started !== "string") {
             this.log(`eval: ${key} start refused: ${started.refused}`);

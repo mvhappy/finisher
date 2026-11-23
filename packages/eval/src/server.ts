@@ -13,10 +13,12 @@
 // - **No child sessions** (Decision 17, #464): `managed-settings.json` holds one rule,
 //   `deny rpc:agent.session.start` (`EVAL_NO_CHILDREN`). Rules bind only `agent` principals, so it
 //   refuses every spawn (`fin agent spawn`, `RULE_DENIED`) whatever the session's role, while the
-//   runner (the console) and setup (`local`) start as before. The managed layer is read-only to
-//   the server and nothing lifts its deny (`apps/finisherd/src/agent/rules.ts`), so a session the
-//   plans pay for is always one the runner started, counted and guarded; the driver still stops the
-//   run on any child the server reports (`EVAL_CHILD_SESSION`, `drive.ts`).
+//   runner (the console) and setup (`local`) start as before. No RPC lifts a managed deny
+//   (`apps/finisherd/src/agent/rules.ts`), but the file is in server data, read at every decision:
+//   a process that can write there (an unconfined session) could take it away, so the driver writes
+//   it again before every start and on attach (`armNoChildren`). A deny taken away mid-session is
+//   caught only after it: the driver stops the run on any child the server reports
+//   (`EVAL_CHILD_SESSION`, `drive.ts`), once the child has run.
 // - **The environment** is the runner's and the harness's without any API-key variable
 //   (`API_KEY_VARS`, any `FIN_*_KEY`; Decision 17), so neither the server nor a child of it
 //   (`fin`, a CLI) sees one.
@@ -163,6 +165,15 @@ export const EVAL_NO_CHILDREN = { id: "eval.no-children", effect: "deny", comman
 
 /** The eval server's `managed-settings.json` (the managed rule layer): written before every start. */
 export const evalManagedSettings = (): Record<string, unknown> => ({ agents: { rules: [EVAL_NO_CHILDREN] } });
+
+/**
+ * Writes the eval server's managed layer (`EVAL_NO_CHILDREN`). The file is in server data and the
+ * server reads it at every decision, so a process that can write there could take the deny away:
+ * the driver writes it again before every session start and when it attaches to a running server.
+ */
+export function armNoChildren(dataDir: string): void {
+  writeFileSync(join(dataDir, "managed-settings.json"), `${JSON.stringify(evalManagedSettings(), null, 2)}\n`);
+}
 
 /** The agent CLIs an eval server can run: the harness names of `agents.<name>`. */
 export type AgentCli = "claudeCode" | "codex";
@@ -415,7 +426,7 @@ export async function startServer(o: StartOptions): Promise<EvalServer> {
   const serverData = shortServerData(o.dataDir);
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
   writeFileSync(join(o.dataDir, "settings.json"), `${JSON.stringify(settings, null, 2)}\n`);
-  writeFileSync(join(o.dataDir, "managed-settings.json"), `${JSON.stringify(evalManagedSettings(), null, 2)}\n`);
+  armNoChildren(o.dataDir);
   rmSync(join(o.dataDir, "finisherd.json"), { force: true });
   const [cmd, args] = lib.serverCommand(serverData);
   const logFd = openSync(join(o.dataDir, "server.log"), "a");
