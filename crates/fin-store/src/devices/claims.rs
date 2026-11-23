@@ -46,6 +46,8 @@ pub(crate) struct Listing {
     pub files: Vec<ClaimName>,
     /// The claim sets by name, oldest first.
     pub sets: Vec<ClaimSetName>,
+    /// Listed by [`list`], which skips what it cannot read; [`list_strict`] does not.
+    pub tolerant: bool,
 }
 
 impl Listing {
@@ -62,7 +64,12 @@ impl Listing {
 
 /// A claim file's content when it is well-formed and matches its name.
 fn read_claim(path: &Path, name: &ClaimName) -> Option<Claim> {
-    let c: Claim = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    decode_claim(&fs::read(path).ok()?, name)
+}
+
+/// [`read_claim`] of bytes already read.
+fn decode_claim(bytes: &[u8], name: &ClaimName) -> Option<Claim> {
+    let c: Claim = serde_json::from_slice(bytes).ok()?;
     (c.device.get(..12) == Some(name.hash12()) && c.n == name.n() && fin_core::ids::is_tag(&c.tag))
         .then_some(c)
 }
@@ -70,27 +77,87 @@ fn read_claim(path: &Path, name: &ClaimName) -> Option<Claim> {
 /// Lists `devices/`. A missing directory is empty. Unreadable or malformed files are skipped:
 /// a claim that does not decode holds nothing (its device writes it again by name).
 pub(crate) fn list(project_dir: &Path) -> Result<Listing, StoreError> {
+    list_in(project_dir, false).map(|(l, _)| l)
+}
+
+/// [`list`] for an answer that depends on claim sets (a first claim, a collision move, a
+/// claim folded away, #431): a file that cannot be read, or a claim set that does not
+/// decode, is `IO_ERROR` (retried by the next write), never absent, as it may hold a claim
+/// whose tag or nonce decides. A set deleted while listing (compaction retired it into a
+/// newer set) lists the directory once more.
+pub(crate) fn list_strict(project_dir: &Path) -> Result<Listing, StoreError> {
+    match list_in(project_dir, true)? {
+        (l, false) => Ok(l),
+        (_, true) => list_in(project_dir, true).map(|(l, _)| l),
+    }
+}
+
+/// The listing, and whether (strict) a listed file was gone when read.
+fn list_in(project_dir: &Path, strict: bool) -> Result<(Listing, bool), StoreError> {
     let d = dir(project_dir);
     let rd = match fs::read_dir(&d) {
         Ok(rd) => rd,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Listing::default()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let empty = Listing {
+                tolerant: !strict,
+                ..Listing::default()
+            };
+            return Ok((empty, false));
+        }
         Err(e) => return Err(StoreError::io(&d)(e)),
     };
-    let mut out = Listing::default();
+    let mut out = Listing {
+        tolerant: !strict,
+        ..Listing::default()
+    };
     let mut from_sets = Vec::new();
+    let mut gone = false;
+    // A strict read: `None` for a file gone since the listing, an error for any other failure.
+    let mut read = |path: &Path| -> Result<Option<Vec<u8>>, StoreError> {
+        match fs::read(path) {
+            Ok(b) => Ok(Some(b)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                gone = true;
+                Ok(None)
+            }
+            Err(e) => Err(StoreError::io(path)(e)),
+        }
+    };
     for entry in rd {
-        let Ok(entry) = entry else { continue };
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) if strict => return Err(StoreError::io(&d)(e)),
+            Err(_) => continue,
+        };
         let name = entry.file_name().to_string_lossy().into_owned();
+        let path = entry.path();
         if let Some(n) = ClaimName::parse(&name) {
-            if let Some(c) = read_claim(&entry.path(), &n) {
+            let bytes = if strict {
+                read(&path)?
+            } else {
+                fs::read(&path).ok()
+            };
+            if let Some(c) = bytes.and_then(|b| decode_claim(&b, &n)) {
                 out.claims.insert((c.device.clone(), c.n), c);
             }
             out.files.push(n);
         } else if let Some(s) = ClaimSetName::parse(&name) {
-            if let Some(set) = fs::read(entry.path())
-                .ok()
-                .and_then(|b| serde_json::from_slice::<ClaimSet>(&b).ok())
-            {
+            let set = if strict {
+                match read(&path)? {
+                    Some(b) => Some(serde_json::from_slice::<ClaimSet>(&b).map_err(|e| {
+                        StoreError::io(&path)(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("the claim set does not decode: {e}"),
+                        ))
+                    })?),
+                    None => None,
+                }
+            } else {
+                fs::read(&path)
+                    .ok()
+                    .and_then(|b| serde_json::from_slice::<ClaimSet>(&b).ok())
+            };
+            if let Some(set) = set {
                 from_sets.extend(set.claims);
             }
             out.sets.push(s);
@@ -103,7 +170,7 @@ pub(crate) fn list(project_dir: &Path) -> Result<Listing, StoreError> {
     }
     out.files.sort();
     out.sets.sort();
-    Ok(out)
+    Ok((out, gone))
 }
 
 /// Reads claim `name` by name, past any directory listing cache.
