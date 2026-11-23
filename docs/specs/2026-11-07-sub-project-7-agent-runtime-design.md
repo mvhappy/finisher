@@ -1697,6 +1697,7 @@ Task 13 is controller-run and needs a macOS (Apple silicon) host and a Windows 1
 - **Network:** on the Linux host used, the launcher has no namespaces (AppArmor), so the "no IP at all" assertions (`fin_hook_reaches_only_listener_port` and the `hook_cannot_reach_network` cases) ran only as Landlock TCP rules.
 - **Latency:** the numbers (p50 and p95) of `no_hooks_costs_a_lookup` and of a hook's start, `direct` and under the launcher, per OS, to be recorded here. Results and fixes land as `fix(hooks): <os> validation`.
 - **Decided (owner, 2026-11-18; Gitea #190), macOS figures:** a dispatch with no hook has p99 0.032 ms; a hook's start over 200 runs is p50/p95 36.5/41.7 ms direct and 177.7/239.2 ms under Seatbelt, so the launcher costs about 140 ms. The launcher must be optimised so that a sandboxed hook starts within p95 ≤ 100 ms for blocking events before this is accepted.
+- **Linux figures (2026-11-23, #425):** a blocking hook's start over 200 runs (interleaved, 6 CPUs, load 3.5, kernel 7.0, Landlock ABI 8 and seccomp) is p50/p95/p99 45.4/54.4/69.6 ms direct and 52.7/64.2/80.1 ms under the launcher; a `fin: true` hook fired through the engine (its credential minted on the first run) is 48.5/54.0/60.1 ms direct and 57.3/63.2/65.4 ms under the launcher. The Linux launcher is within #190's limit, so the `hook` row lands on Linux. *Residual (#547):* the launcher on that host had no user namespaces (AppArmor refuses `mount --make-rprivate /`), so the namespace path is unmeasured.
 
 ### 27.7 Where it is
 
