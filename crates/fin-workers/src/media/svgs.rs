@@ -16,7 +16,8 @@
 //! depth, and #130's bound before shaping), converted by `fin-graphics::svg` with those faces
 //! only, and rasterised at the ladder size of its effective scale (`fit` base box × transform
 //! scale × `out / timeline`; Decision 3). Rasters are cached by (checked BLAKE3, raster size,
-//! faces) in [`State`]; the parsed tree is not (Decision 14: parsing is cheap, the raster is
+//! faces) in [`State`], a faced one reused only while its faces are all still pinned and their
+//! bytes here, as a cold conversion finds them (#130 re-review, R3); the parsed tree is not (Decision 14: parsing is cheap, the raster is
 //! what is kept).
 //!
 //! **Fonts** (#275). The frame context carries the project's pins (`Ctx::project`) and the
@@ -356,20 +357,23 @@ pub(super) fn picture<'a>(
     // Both caches are keyed by the checked bytes' BLAKE3, so whatever they hold was drawn from
     // the bytes this job's check names.
     let key = check.blake3.as_str();
+    // What this frame converts with, as a cold conversion finds it, every frame: a cached raster
+    // is drawn only while all of its faces are still pinned and here (#130 re-review, R3: a font
+    // file removed between jobs or frames is drawn no more).
+    let faces = look_faces(ctx.fonts.bytes(), &named, ctx.project);
     // The intrinsic size: kept, else from this read's pre-pass (with the faces: the raster is
     // drawn from the same read).
-    let mut read_now: Option<(Vec<u8>, Faces)> = None;
+    let mut read_now: Option<Vec<u8>> = None;
     let intrinsic = match s.intrinsic.iter().find(|(k, _)| k == key) {
         Some(&(_, size)) => size,
         None => {
             let bytes = read_checked(asset, ctx, key, &src.asset)?;
-            let faces = look_faces(ctx.fonts.bytes(), &named, ctx.project);
             let size = prepare(&bytes, &faces).map_err(issue)?.size;
             if s.intrinsic.len() == SIZES_KEPT {
                 s.intrinsic.remove(0);
             }
             s.intrinsic.push((key.to_string(), size));
-            read_now = Some((bytes, faces));
+            read_now = Some(bytes);
             size
         }
     };
@@ -379,20 +383,20 @@ pub(super) fn picture<'a>(
         size.width.min(check.raster.width),
         size.height.min(check.raster.height),
     );
-    // A cached raster of these bytes and size, drawn with every face named.
+    // A cached raster of these bytes and size, drawn with every face named, all still here.
+    let whole = faces.loaded().len() == named.len();
     let cached = s.rasters.iter().position(|r| {
-        r.blake3 == key && r.size == size && r.named == named && r.faces.len() == named.len()
+        r.blake3 == key && r.size == size && r.named == named && whole && r.faces == faces.loaded()
     });
     let raster = match cached {
         Some(i) => s.rasters.remove(i),
         None => {
-            let (bytes, faces) = match read_now {
+            let bytes = match read_now {
                 Some(read) => read,
                 None => {
                     let b = read_checked(asset, ctx, key, &src.asset)?;
-                    let faces = look_faces(ctx.fonts.bytes(), &named, ctx.project);
                     prepare(&b, &faces).map_err(issue)?;
-                    (b, faces)
+                    b
                 }
             };
             let (rgba, families) = draw(&bytes, size, &faces).map_err(issue)?;
@@ -435,3 +439,7 @@ pub(super) fn picture<'a>(
         display: intrinsic,
     }))
 }
+
+#[cfg(test)]
+#[path = "svgs_tests.rs"]
+mod tests;
