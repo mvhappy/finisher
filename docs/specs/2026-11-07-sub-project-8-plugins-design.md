@@ -1418,4 +1418,4 @@ No cell is an accepted exception: 8B stays open until the owed cells run or the 
 - *Task 14 (built late in 8B):* `fin-plugin-test` and `fin-plugin test` (`command` profile, §7.4); its first macOS and Windows runs are CI's.
 - *Task 19:* cross-platform validation and the budgets of §15.4.
 - *Sub-project 11:* publication of the SDKs to crates.io and npm (both are MIT and unpublished now), and the packaging gate that keeps the harness out of the app.
-- *7B:* read the dynamic `plugin:<id>/<command>` entry's identity per entry, not per RPC (it also stands for its `tx.commit`). *Closed (2026-11-23, #186):* rules match plugin commands through the host's trusted `via` (8B Task 9), and `identity` is read per command entry as spec 7 §7.2 records.
+- *7B:* read the dynamic `plugin:<id>/<command>` entry's identity per entry, not per RPC (it also stands for its `tx.commit`). *Closed (2026-11-23, #186):* rules match plugin commands through the host's trusted `via` (8B Task 9), and `identity` is declared per command entry, with no behavioural consumer yet, as spec 7 §7.2 records.
