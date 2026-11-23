@@ -166,10 +166,12 @@ fn open_entry(
 }
 
 /// Test builds only (hosts clear a worker's environment, so the fault is named in the
-/// fingerprint): `test-crashonce-` aborts the first attempt once the peaks are built.
+/// fingerprint, `fp_faults`): `CrashOnce` aborts the first attempt once the peaks are built.
 #[cfg(feature = "test-hooks")]
 fn test_built(fingerprint: &str, attempt: u32) {
-    if fingerprint.starts_with("test-crashonce-") && attempt == 1 {
+    if super::fp_faults::fault_of(fingerprint) == Some(super::fp_faults::FpFault::CrashOnce)
+        && attempt == 1
+    {
         std::process::abort();
     }
 }

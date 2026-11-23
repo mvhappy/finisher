@@ -104,8 +104,17 @@ pub struct Probe {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub svg_fonts: Vec<String>,
     pub fingerprint: String,
+    /// `blake3:` + 64 hex of the whole file, read through the probe's own handle: filled by
+    /// `asset.probe`'s entries ([`probe_svg`], [`probe_with_svg`] with a `hash_max`) for a file
+    /// of at most [`CONTENT_HASH_MAX_BYTES`] (arch D40, plan arch-schema9 Task 9; a larger file
+    /// is hashed later, Task 11). `asset.add` carries it as the asset's `contentHash`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_hash: Option<String>,
     pub size: u64,
 }
+
+/// The largest file `asset.probe` hashes whole (256 MiB; arch D40, plan arch-schema9 Task 9).
+pub const CONTENT_HASH_MAX_BYTES: u64 = 256 << 20;
 
 impl Probe {
     /// A `kind` probe with no fields yet (no fingerprint, size 0).
@@ -122,6 +131,7 @@ impl Probe {
             media: None,
             svg_fonts: Vec::new(),
             fingerprint: String::new(),
+            content_hash: None,
             size: 0,
         }
     }
@@ -321,34 +331,55 @@ pub fn probe_with(
     path: &Path,
     open: impl FnOnce(&Path) -> io::Result<File>,
 ) -> Result<Probe, CoreError> {
-    probe_with_svg(path, open, None)
+    probe_with_svg(path, open, None, None)
 }
 
 /// [`probe_with`] that also copies an SVG's bytes to `stage`: exactly the bytes of the handle the
 /// fingerprint read, which `finisherd` hands to `media.svgCheck` (6D Decision 13). Nothing is
-/// written for another kind.
+/// written for another kind. With `hash_max` (`asset.probe` passes
+/// [`CONTENT_HASH_MAX_BYTES`]) a file of at most that many bytes is hashed whole through the
+/// same handle ([`Probe::content_hash`]).
 pub fn probe_with_svg(
     path: &Path,
     open: impl FnOnce(&Path) -> io::Result<File>,
     stage: svg::Stage<'_>,
+    hash_max: Option<u64>,
 ) -> Result<Probe, CoreError> {
     let mut file = open(path).map_err(|e| io_error(path, &e))?;
     let meta = file.metadata().map_err(|e| io_error(path, &e))?;
-    probe_reader_keeping(&mut file, FileMeta::of(&meta), path, stage).probe
+    let probed = probe_reader_keeping(&mut file, FileMeta::of(&meta), path, stage).probe?;
+    hashed(probed, &mut file, path, hash_max)
 }
 
 /// [`probe`] (no `root`) or [`probe_beneath`] (`root`) copying an SVG's bytes to `stage`, as
-/// [`probe_with_svg`].
+/// [`probe_with_svg`], `hash_max` included.
 pub fn probe_svg(
     root: Option<&Path>,
     path: &Path,
     stage: svg::Stage<'_>,
+    hash_max: Option<u64>,
 ) -> Result<Probe, CoreError> {
     let (mut file, meta) = match root {
         Some(root) => open::open_beneath(root, path).map_err(|r| r.into_core(path, Some(root)))?,
         None => open::open(path).map_err(|r| r.into_core(path, None))?,
     };
-    probe_reader_keeping(&mut file, FileMeta::of(&meta), path, stage).probe
+    let probed = probe_reader_keeping(&mut file, FileMeta::of(&meta), path, stage).probe?;
+    hashed(probed, &mut file, path, hash_max)
+}
+
+/// `probed` with the whole file's hash, read through `file` (the handle that probed it), when
+/// it is at most `hash_max` bytes.
+fn hashed(
+    mut probed: Probe,
+    file: &mut File,
+    path: &Path,
+    hash_max: Option<u64>,
+) -> Result<Probe, CoreError> {
+    if hash_max.is_some_and(|max| probed.size <= max) {
+        probed.content_hash =
+            Some(content_hash_reader(file, probed.size).map_err(|e| io_error(path, &e))?);
+    }
+    Ok(probed)
 }
 
 /// [`probe`] over any reader of `meta.size` bytes. The fingerprint is computed first and

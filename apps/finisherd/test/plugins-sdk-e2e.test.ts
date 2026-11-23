@@ -80,7 +80,7 @@ const hooks = () =>
 const SETUP = [
   (rev: number) =>
     tx("t-assets", rev, [
-      { op: "asset.add", id: "$a", path: "/media/a.mov", duration: "600", video: { width: 1920, height: 1080, rate: "30" }, audio: { sampleRate: 48000, channels: 2 }, fingerprint: "fp" },
+      { op: "asset.add", id: "$a", location: { root: { kind: "project" }, path: "media/a.mov" }, duration: "600", video: { width: 1920, height: 1080, rate: "30" }, audio: { sampleRate: 48000, channels: 2 }, fingerprint: `fp2:${"0".repeat(64)}` },
     ]),
   (rev: number, ids: Readonly<Record<string, string>>) =>
     tx("t-clips", rev, [

@@ -201,7 +201,7 @@ export class Engine {
   }
 
   prepareRenderJob(roots, branch, rev, timeline, from, to, inputDir, options) {
-    return call(this.#native.prepareRenderJob(roots, branch, rev, timeline, from, to, inputDir, { fontCache: options.fontCache ?? undefined, paramsJson: options.paramsJson, capsJson: options.capsJson ?? undefined }));
+    return call(this.#native.prepareRenderJob(roots, branch, rev, timeline, from, to, inputDir, { fontCache: options.fontCache ?? undefined, paramsJson: options.paramsJson, capsJson: options.capsJson ?? undefined, hardware: options.hardware ?? undefined }));
   }
 
   /** Where the project's font assets' locations lead (`media-jobs.d.ts`). */

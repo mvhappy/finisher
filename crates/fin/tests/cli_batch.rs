@@ -1060,5 +1060,6 @@ fn batch_line_asset_update() {
         .find(|a| a["id"] == t.id("a2").as_str())
         .cloned()
         .unwrap();
-    assert_eq!(a2["path"], path.as_str(), "{listed}");
+    // Arch D40: `asset ls` lists the location the record holds, below the project folder.
+    assert_eq!(a2["path"], "v2.mp4", "{listed}");
 }

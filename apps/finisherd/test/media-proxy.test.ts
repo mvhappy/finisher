@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
-import type { EntryMeta, ProxyParams, ProxyResult } from "@finisher/core-types";
+import { type EntryMeta, type ProxyParams, type ProxyResult, SCHEMA_VERSION } from "@finisher/core-types";
 import { blake3Hex, Engine, MediaCache, mediaProxyPlan, mediaVersions, resolveMemoryRule, validateJobParams } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
@@ -26,7 +26,7 @@ import { makeProjectRegistry } from "../src/projects.ts";
 import { PROXY540_STAGE, proxy540Stage } from "../src/media/stages.ts";
 import type { StageFile } from "../src/library/api.ts";
 import { closeTestEngines, testEngine, until } from "./support/jobs.ts";
-import { inProject, makeAv1Fixture } from "./support/media.ts";
+import { fakeFp2, inProject, makeAv1Fixture, projectLocation, testFaultFp, testRoots } from "./support/media.ts";
 import { libraryExpect } from "./support/library-expect.ts";
 import { closeCaches, openCache } from "./support/media-caches.ts";
 
@@ -81,7 +81,7 @@ function live(report: unknown, fp: string, tier: "540" | "1080" = "540") {
 
 /** `params()` as the live report plans them. */
 function liveParams(report: unknown, over: { [K in keyof ProxyParams]?: ProxyParams[K] | undefined } = {}): ProxyParams {
-  const l = live(report, (over.fingerprint as string | undefined) ?? "fp-a1", (over.tier as "540" | "1080" | undefined) ?? "540");
+  const l = live(report, (over.fingerprint as string | undefined) ?? fakeFp2("a1"), (over.tier as "540" | "1080" | undefined) ?? "540");
   return params({ codec: l.codec, decoderClass: l.decoderClass, key: l.key, ...over });
 }
 
@@ -90,7 +90,7 @@ function keyOf(fp: string, tier: "540" | "1080" = "540", codec: "av1" | "h264" =
 }
 
 function params(over: { [K in keyof ProxyParams]?: ProxyParams[K] | undefined } = {}): ProxyParams {
-  const p = { fingerprint: "fp-a1", tier: "540", codec: "av1", decoderClass: "software", audio: "none", key: keyOf("fp-a1"), asset: "a1", ...over } as Record<string, unknown>;
+  const p = { fingerprint: fakeFp2("a1"), tier: "540", codec: "av1", decoderClass: "software", audio: "none", key: keyOf(fakeFp2("a1")), asset: "a1", ...over } as Record<string, unknown>;
   for (const k of Object.keys(p)) if (p[k] === undefined) delete p[k];
   return p as unknown as ProxyParams;
 }
@@ -101,11 +101,11 @@ describe("the kind", () => {
   test("background, cold, a batch of the fingerprint, identity by the cache key, poison remembered", () => {
     const k = kind();
     expect(k).toMatchObject({ kind: MEDIA_PROXY, version: 1, family: "media", warm: false, defaultPriority: "background", qos: "background", rememberPoison: true });
-    expect(k.batch!.items(params())).toEqual(["fp-a1"]);
+    expect(k.batch!.items(params())).toEqual([fakeFp2("a1")]);
     expect(k.dedupe!(params())).toBe(proxyDedupe(params()));
-    expect(k.dedupe!(params())).toBe(JSON.stringify([MEDIA_PROXY, keyOf("fp-a1")]));
+    expect(k.dedupe!(params())).toBe(JSON.stringify([MEDIA_PROXY, keyOf(fakeFp2("a1"))]));
     // Another fingerprint (or RENDER_VERSION, which is in the key) is another job.
-    expect(k.dedupe!(params({ fingerprint: "fp-2", key: keyOf("fp-2") }))).not.toBe(k.dedupe!(params()));
+    expect(k.dedupe!(params({ fingerprint: fakeFp2("2"), key: keyOf(fakeFp2("2")) }))).not.toBe(k.dedupe!(params()));
     const memory = k.memory as (p: ProxyParams) => unknown;
     expect(memory(params())).toEqual(BATCH_MEMORY);
     expect(memory(params({ display: { width: 3840, height: 2160 } }))).toEqual(BATCH_MEMORY_LARGE);
@@ -247,11 +247,11 @@ describe("the kind", () => {
   });
 });
 
-const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
+const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
 
 /** A project with asset `a1` (fingerprint `fp`) on the clip, and `a2` audio-only. */
 // The clip is copied into the project folder: a relative original is granted whatever its
-// made-up (or `test-crash-*`) fingerprint (6E Task 7b re-check).
+// made-up (or `testFaultFp`) fingerprint (6E Task 7b re-check).
 async function project(serverData: string, fp: string): Promise<{ engine: Engine; dir: string; ids: { a1: string; a2: string } }> {
   const dir = join(mkdtempSync(join(work, "proj-")), "p");
   const engine = await Engine.create(serverData, dir, "Proxy", "30");
@@ -259,8 +259,8 @@ async function project(serverData: string, fp: string): Promise<{ engine: Engine
   const { bindings } = JSON.parse(
     await engine.commit(
       tx("t1", 0, [
-        { op: "asset.add", id: "$a1", path: inProject(dir, media), duration: "2/5", video: { width: 160, height: 90, rate: "30" }, fingerprint: fp },
-        { op: "asset.add", id: "$a2", path: inProject(dir, join(work, "sound.wav")), duration: "1", audio: { sampleRate: 48000, channels: 2 }, fingerprint: "fp-sound" },
+        { op: "asset.add", id: "$a1", location: projectLocation(inProject(dir, media)), duration: "2/5", video: { width: 160, height: 90, rate: "30" }, fingerprint: fp },
+        { op: "asset.add", id: "$a2", location: projectLocation(inProject(dir, join(work, "sound.wav"))), duration: "1", audio: { sampleRate: 48000, channels: 2 }, fingerprint: fakeFp2("sound") },
       ]),
     ),
   ) as { bindings: { $a1: string; $a2: string } };
@@ -268,14 +268,14 @@ async function project(serverData: string, fp: string): Promise<{ engine: Engine
 }
 
 /** A real engine with the media kinds, the cache and the proxy service over one project. */
-async function setup(fp = "fp-a1", engineOpts: { diagnostics?: () => boolean } = {}) {
+async function setup(fp = fakeFp2("a1"), engineOpts: { diagnostics?: () => boolean } = {}) {
   const serverData = realpathSync(mkdtempSync(join(work, "sd-")));
   const { engine, dir, ids } = await project(serverData, fp);
   const cache = await openCache(serverData);
   let caps: ReturnType<typeof mediaCapabilities> | undefined;
   const projects = {
-    onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string) => Promise<string>) =>
-      projectId !== engine.projectId ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(engine, branch)) as A, catch: toFinError }),
+    onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string, roots: string) => Promise<string>) =>
+      projectId !== engine.projectId ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(engine, branch, JSON.stringify(testRoots(dir)))) as A, catch: toFinError }),
     prepareMediaJob: () => Effect.die("unused"),
     dirOf: (projectId: string) => (projectId === engine.projectId ? dir : undefined),
   };
@@ -315,13 +315,13 @@ describe("the job and the RPCs", () => {
     if (made._tag === "Failure" && noGpu(made.failure)) return;
     if (made._tag === "Failure") throw made.failure;
     const a = made.success;
-    const l = live(report, "fp-a1");
+    const l = live(report, fakeFp2("a1"));
     expect(a).toMatchObject({ asset: ids.a1, tier: "540", codec: l.codec, state: "ready", key: l.key });
     const r = a.result as ProxyResult;
     expect(r).toMatchObject({ key: a.key, tier: "540", codec: l.codec, backend: l.encoder.backend, class: l.encoder.class, decoder: l.decoder, frames: 12, size: { width: 160, height: 90 } });
     // Committed for the project that asked.
     const meta = (await cache.lookup(a.key)) as EntryMeta;
-    expect(meta).toMatchObject({ recipe: "proxy-540", fingerprint: "fp-a1", decoderClass: l.decoderClass, encoder: { backend: l.encoder.backend, class: l.encoder.class } });
+    expect(meta).toMatchObject({ recipe: "proxy-540", fingerprint: fakeFp2("a1"), decoderClass: l.decoderClass, encoder: { backend: l.encoder.backend, class: l.encoder.class } });
     expect(meta.files.map((f) => f.name)).toEqual(["proxy.mp4", "table.bin"]);
     expect(await cache.projectsOf(a.key)).toEqual([pid]);
     expect(statSync(join(cache.entryDir(a.key)!, "proxy.mp4")).size).toBe(meta.files[0]!.bytes);
@@ -331,10 +331,10 @@ describe("the job and the RPCs", () => {
     const s = await run(proxies.status(OWNER, { projectId: pid, asset: ids.a1 }));
     expect(s).toEqual({
       asset: ids.a1,
-      fingerprint: "fp-a1",
+      fingerprint: fakeFp2("a1"),
       tiers: [
         { tier: "540", state: "ready", key: a.key, codec: l.codec },
-        { tier: "1080", state: "none", key: live(report, "fp-a1", "1080").key, codec: l.codec },
+        { tier: "1080", state: "none", key: live(report, fakeFp2("a1"), "1080").key, codec: l.codec },
       ],
     });
   }, 180_000);
@@ -350,7 +350,7 @@ describe("the job and the RPCs", () => {
     if (done.state === "failed" && noGpu(done.error)) return;
     expect(done.state, JSON.stringify(done.error)).toBe("succeeded");
     const meta = await run(proxies.ensure(OWNER, { projectId: pid, asset: ids.a1, tier: "1080" }));
-    expect(meta).toMatchObject({ recipe: "proxy-1080", fingerprint: "fp-a1" });
+    expect(meta).toMatchObject({ recipe: "proxy-1080", fingerprint: fakeFp2("a1") });
   }, 180_000);
 
   test("dedupe_coalesces_identical_requests", async () => {
@@ -366,8 +366,8 @@ describe("the job and the RPCs", () => {
   }, 180_000);
 
   test("poison_remembered_until_fingerprint_changes", async () => {
-    // Test builds of the worker abort on a fingerprint starting `test-crash-`.
-    const fp = "test-crash-a1";
+    // Test builds of the worker abort on a `crash` fingerprint (`testFaultFp`).
+    const fp = testFaultFp("crash", "a1");
     const { t, pid, report, ids } = await setup(fp);
     const p = liveParams(report, { fingerprint: fp, projectId: pid, asset: ids.a1 });
     const first = await t.runJob(MEDIA_PROXY, p, { project: pid });
@@ -377,7 +377,7 @@ describe("the job and the RPCs", () => {
     const again = await t.submit(MEDIA_PROXY, p, { project: pid });
     expect(again.id).toBe(first.id);
     // Another fingerprint (the content changed) is another key, and runs.
-    const fp2 = "test-crash-a2";
+    const fp2 = testFaultFp("crash", "a2");
     const other = await t.submit(MEDIA_PROXY, liveParams(report, { fingerprint: fp2, projectId: pid, asset: ids.a1 }), { project: pid });
     expect(other.id).not.toBe(first.id);
     await t.wait(other.id, 120_000);
@@ -408,7 +408,7 @@ describe("the job and the RPCs", () => {
     const { t, proxies, pid, ids } = await setup();
     expect((await fail(proxies.request(OWNER, { projectId: pid, asset: ids.a2 }))).code).toBe("ASSET_TYPE_UNSUPPORTED");
     expect((await fail(proxies.request(OWNER, { projectId: pid, asset: "a404" }))).code).toBe("ASSET_NOT_FOUND");
-    const v = await t.runJob(MEDIA_PROXY, params({ projectId: pid, asset: ids.a1, fingerprint: "fp-old", key: keyOf("fp-old") }), { project: pid });
+    const v = await t.runJob(MEDIA_PROXY, params({ projectId: pid, asset: ids.a1, fingerprint: fakeFp2("old"), key: keyOf(fakeFp2("old")) }), { project: pid });
     expect(v.error).toMatchObject({ code: "ASSET_CHANGED", details: { asset: ids.a1, reason: "fingerprint" } });
   }, 180_000);
 });
@@ -424,7 +424,7 @@ function stageFile(probe: unknown): StageFile {
     display: basename(media),
     expect: libraryExpect(media),
     hydrate: false,
-    fp: "fp-lib",
+    fp: fakeFp2("lib"),
     size: Number(s.size),
     kind: "media",
     probe,
@@ -434,13 +434,13 @@ function stageFile(probe: unknown): StageFile {
 
 describe("diagnostics (6B-1 Task 19)", () => {
   test("a media.proxy job's job.done carries the media object; its encoder is in it and in render.stats", async () => {
-    const { t, proxies, pid, serverData, report, ids } = await setup("fp-diag", { diagnostics: () => true });
+    const { t, proxies, pid, serverData, report, ids } = await setup(fakeFp2("diag"), { diagnostics: () => true });
     const made = await Effect.runPromise(Effect.result(proxies.request(OWNER, { projectId: pid, asset: ids.a1 })));
     if (made._tag === "Failure" && noGpu(made.failure)) return;
     if (made._tag === "Failure") throw made.failure;
     const done = await until(() => t.sink.done.find((d) => d.kind === MEDIA_PROXY));
     expect(done.outcome).toBe("succeeded");
-    const l = live(report, "fp-diag");
+    const l = live(report, fakeFp2("diag"));
     expect(done.extra?.["media"]).toEqual({ codec: "av1", backend: l.decoder, hw: l.decoderHw, resolution: "sd", frames: 12, rtFactorMilli: expect.any(Number), cacheHit: false, copyPath: "copy", encoder: { codec: l.codec, backend: l.encoder.backend, hw: l.encoder.hw } });
     const stats = t.sink.forwarded.filter((f) => f.kind === "render.stats").map((f) => f.payload as { phase: string; backend: string; histogram: { count: number } });
     const encode = stats.filter((s) => s.phase === "encode" && s.backend === l.encoder.backend).reduce((n, s) => n + s.histogram.count, 0);
@@ -449,7 +449,7 @@ describe("diagnostics (6B-1 Task 19)", () => {
   }, 180_000);
 
   test("with diagnostics off the proxy's job.done has no media object", async () => {
-    const { t, proxies, pid, ids } = await setup("fp-quiet");
+    const { t, proxies, pid, ids } = await setup(fakeFp2("quiet"));
     const made = await Effect.runPromise(Effect.result(proxies.request(OWNER, { projectId: pid, asset: ids.a1 })));
     if (made._tag === "Failure" && noGpu(made.failure)) return;
     if (made._tag === "Failure") throw made.failure;
@@ -472,7 +472,7 @@ describe("the proxy540 stage", () => {
     expect(s.appliesTo({ ...stageFile(video), kind: "image" })).toBe(false);
     expect(s.appliesTo(stageFile({ media: { video: { codec: "h264" } } }))).toBe(false);
     const p = s.params([stageFile(video)], { library: "l1", pools: {} as never }) as ProxyParams;
-    expect(p).toMatchObject({ fingerprint: "fp-lib", tier: "540", codec: "av1", decoderClass: "software", audio: "none", key: keyOf("fp-lib"), display: { width: 160, height: 90 } });
+    expect(p).toMatchObject({ fingerprint: fakeFp2("lib"), tier: "540", codec: "av1", decoderClass: "software", audio: "none", key: keyOf(fakeFp2("lib")), display: { width: 160, height: 90 } });
     expect(p.file).toMatchObject({ library: "l1", root: dirname(media), hydrate: false });
     expect(p.asset).toBeUndefined();
   });
@@ -480,14 +480,14 @@ describe("the proxy540 stage", () => {
   test("the stage runs for a library file: the entry is committed and isDone sees it", async () => {
     const { t, cache, report } = await setup();
     const s = proxy540Stage({ report: () => report, cache: () => cache });
-    expect(await Effect.runPromise(s.isDone!("fp-lib", stageFile(video)))).toBe(false);
+    expect(await Effect.runPromise(s.isDone!(fakeFp2("lib"), stageFile(video)))).toBe(false);
     const p = s.params([stageFile(video)], { library: "l1", pools: {} as never }) as ProxyParams;
     const v: JobView = await t.runJob(MEDIA_PROXY, p, { library: "l1" });
     if (v.state === "failed" && noGpu(v.error)) return;
     expect(v.state, JSON.stringify(v.error)).toBe("succeeded");
-    expect(((v.result as { items: Record<string, ProxyResult> }).items["fp-lib"])?.frames).toBe(12);
+    expect(((v.result as { items: Record<string, ProxyResult> }).items[fakeFp2("lib")])?.frames).toBe(12);
     expect(await cache.projectsOf(p.key)).toEqual([]);
-    expect(await Effect.runPromise(s.isDone!("fp-lib", stageFile(video)))).toBe(true);
+    expect(await Effect.runPromise(s.isDone!(fakeFp2("lib"), stageFile(video)))).toBe(true);
   }, 180_000);
 });
 
@@ -499,8 +499,8 @@ describe("first use", () => {
       generation: { incarnation: "i", n: 0 },
       project: {
         assets: {
-          a1: { kind: "media", path: media, fingerprint: "fp-a1", video: { width: 160, height: 90 } },
-          a2: { kind: "media", path: "/x.wav", fingerprint: "fp-sound", audio: {} },
+          a1: { kind: "media", location: projectLocation("clip.mp4"), fingerprint: fakeFp2("a1"), video: { width: 160, height: 90 } },
+          a2: { kind: "media", location: projectLocation("x.wav"), fingerprint: fakeFp2("sound"), audio: {} },
         },
       },
     };
@@ -523,7 +523,7 @@ describe("first use", () => {
     await new Promise((r) => setTimeout(r, 200));
     expect(submitted).toHaveLength(1);
     expect(submitted[0]!.owner).toEqual(MEDIA_SYSTEM_OWNER);
-    expect(submitted[0]!.req.params).toMatchObject({ tier: "1080", codec: "av1", fingerprint: "fp-a1", asset: "a1", key: keyOf("fp-a1", "1080") });
+    expect(submitted[0]!.req.params).toMatchObject({ tier: "1080", codec: "av1", fingerprint: fakeFp2("a1"), asset: "a1", key: keyOf(fakeFp2("a1"), "1080") });
     // The kind's background priority (no explicit one).
     expect(submitted[0]!.req.priority).toBeUndefined();
   }, 60_000);
@@ -548,9 +548,9 @@ const SNAP = {
   generation: { incarnation: "i", n: 0 },
   project: {
     assets: {
-      a1: { kind: "media", path: "clip.mp4", fingerprint: "fp-a1", video: { width: 160, height: 90 } },
-      a3: { kind: "media", path: "clip.mp4", fingerprint: "fp-a3", video: { width: 160, height: 90 } },
-      a2: { kind: "media", path: "x.wav", fingerprint: "fp-sound", audio: {} },
+      a1: { kind: "media", location: projectLocation("clip.mp4"), fingerprint: fakeFp2("a1"), video: { width: 160, height: 90 } },
+      a3: { kind: "media", location: projectLocation("clip.mp4"), fingerprint: fakeFp2("a3"), video: { width: 160, height: 90 } },
+      a2: { kind: "media", location: projectLocation("x.wav"), fingerprint: fakeFp2("sound"), audio: {} },
     },
   },
 };
@@ -689,14 +689,14 @@ describe("through the project registry", () => {
       const r = await Effect.runPromise(Scope.provide(scope)(makeProjectRegistry(sd, { onOpened: media.onOpened, onCommitted: media.onCommitted })));
       const { projectId } = await Effect.runPromise(r.create(join(sd, "p"), "Reg", "30"));
       const add = (txId: string, baseRev: number, id: string, fp: string) =>
-        Effect.runPromise(r.commit(projectId, { txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops: [{ op: "asset.add", id, path: media0(), duration: "2/5", video: { width: 160, height: 90, rate: "30" }, fingerprint: fp }] }));
-      await add("t1", 0, "$a1", "fp-r1");
+        Effect.runPromise(r.commit(projectId, { txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops: [{ op: "asset.add", id, location: projectLocation(inProject(join(sd, "p"), media0())), duration: "2/5", video: { width: 160, height: 90, rate: "30" }, fingerprint: fp }] }));
+      await add("t1", 0, "$a1", fakeFp2("r1"));
       await new Promise((res) => setTimeout(res, 50));
       expect(submitted).toHaveLength(0);
-      media.start(engine as never, { registerStage: () => {}, registry: { list: () => [] } } as never, r);
-      await vi.waitFor(() => expect(submitted.map((p) => p.fingerprint)).toEqual(["fp-r1"]), { timeout: 10_000 });
-      await add("t2", 1, "$a2", "fp-r2");
-      await vi.waitFor(() => expect(submitted.map((p) => p.fingerprint)).toEqual(["fp-r1", "fp-r2"]), { timeout: 10_000 });
+      media.start(engine as never, { registerStage: () => {}, registry: { list: () => [], onRootsChanged: () => () => undefined } } as never, r);
+      await vi.waitFor(() => expect(submitted.map((p) => p.fingerprint)).toEqual([fakeFp2("r1")]), { timeout: 10_000 });
+      await add("t2", 1, "$a2", fakeFp2("r2"));
+      await vi.waitFor(() => expect(submitted.map((p) => p.fingerprint)).toEqual([fakeFp2("r1"), fakeFp2("r2")]), { timeout: 10_000 });
       expect(submitted[1]).toMatchObject({ tier: "1080", projectId, branch: "main" });
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void));
@@ -722,7 +722,7 @@ function canonical(v: unknown): string {
 describe("the proxy540 stage's isDone", () => {
   /** Commits a `proxy-540` entry of `fp-lib` whose key input has `params` at those versions; its key. */
   const committer = (sd: string, cache: MediaCache) => async (renderVersion: number, recipeVersion: number, params: unknown) => {
-    const input = { fingerprint: "fp-lib", recipe: "proxy-540", recipeVersion, params, renderVersion, decoderClass: "software" };
+    const input = { fingerprint: fakeFp2("lib"), recipe: "proxy-540", recipeVersion, params, renderVersion, decoderClass: "software" };
     const key = blake3Hex(Buffer.from(canonical(input)));
     const out = join(sd, "jobs", key.slice(0, 12), "out");
     mkdirSync(join(out, key), { recursive: true });
@@ -745,10 +745,10 @@ describe("the proxy540 stage's isDone", () => {
     const params = { codec: "av1", audio: { decoded: "software" } };
     await commit(v.renderVersion - 1, recipe, params);
     await commit(v.renderVersion, recipe + 1, params);
-    expect(await Effect.runPromise(s.isDone!("fp-lib", opusFile()))).toBe(false);
+    expect(await Effect.runPromise(s.isDone!(fakeFp2("lib"), opusFile()))).toBe(false);
     const key = await commit(v.renderVersion, recipe, params);
     expect(key).toBe((s.params([opusFile()], { library: "l1", pools: {} as never }) as ProxyParams).key);
-    expect(await Effect.runPromise(s.isDone!("fp-lib", opusFile()))).toBe(true);
+    expect(await Effect.runPromise(s.isDone!(fakeFp2("lib"), opusFile()))).toBe(true);
   });
 
   // 6C Task 20 re-check: the entry must be the one the stage would plan now (its key), so a
@@ -761,11 +761,11 @@ describe("the proxy540 stage's isDone", () => {
     const s = proxy540Stage({ report: () => V1, cache: () => cache });
     const recipe = v.recipes["proxy-540"]!;
     await commit(v.renderVersion, recipe, { codec: "av1", audio: "unavailable" });
-    expect(await Effect.runPromise(s.isDone!("fp-lib", opusFile()))).toBe(false);
+    expect(await Effect.runPromise(s.isDone!(fakeFp2("lib"), opusFile()))).toBe(false);
     await commit(v.renderVersion, recipe, { codec: "av1", audio: "none" });
-    expect(await Effect.runPromise(s.isDone!("fp-lib", opusFile()))).toBe(false);
+    expect(await Effect.runPromise(s.isDone!(fakeFp2("lib"), opusFile()))).toBe(false);
     await commit(v.renderVersion, recipe, { codec: "av1", audio: { decoded: "software" } });
-    expect(await Effect.runPromise(s.isDone!("fp-lib", opusFile()))).toBe(true);
+    expect(await Effect.runPromise(s.isDone!(fakeFp2("lib"), opusFile()))).toBe(true);
   });
 
   test("a file without a video track throws without its name", () => {
@@ -776,11 +776,11 @@ describe("the proxy540 stage's isDone", () => {
 
 describe("a request while the first use makes the proxy", () => {
   test("media.proxy and ensure join a running background job: no job of the caller's", async () => {
-    const key = keyOf("fp-a1", "1080");
+    const key = keyOf(fakeFp2("a1"), "1080");
     const held = new Set<string>();
     const cache = { lookup: async (k: string) => (held.has(k) ? ({ key: k } as unknown) : null), serve: async () => undefined } as unknown as MediaCache;
     // The background job commits its proxy and succeeds while a request waits for it.
-    const done = (id: string) => (held.add(key), views.set(id, { id, state: "succeeded", result: { items: { "fp-a1": { key } } } } as unknown as JobView));
+    const done = (id: string) => (held.add(key), views.set(id, { id, state: "succeeded", result: { items: { [fakeFp2("a1")]: { key } } } } as unknown as JobView));
     const { proxies, submitted, views } = fakeService({ cache, onWait: done, submit: (n) => ({ id: `j${n}`, state: "running" }) as JobView });
     await proxies.used("p1", ["a1"]);
     expect(submitted.map((s) => s.owner)).toEqual([MEDIA_SYSTEM_OWNER]);
