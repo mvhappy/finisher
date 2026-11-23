@@ -4,4 +4,4 @@
 - Status: implemented test-first (subagent; finished and checked by the stream); Codex review and gates running.
 - Next step: act on review; land; then Task 16 (leak 2).
 - Blockers/questions: owner questions #511 (hook payload paths) and on #439 (.. relative paths, Task 16).
-- Last verification: cargo test + clippy fin-plugin-api, fin-plugin-sdk, fin-plugin-test ok; plugin-sdk 82 ok; finisherd typecheck ok; hook vitest (root) 120 ok; file-size, generated types, sdk-surface ok.
+- Last verification: after re-merge: cargo test + clippy (3 crates) ok; plugin-sdk 83 + tsc ok; finisherd typecheck ok; hook vitest 121 ok; gates 49/50 (#456).
