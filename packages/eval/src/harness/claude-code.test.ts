@@ -4,8 +4,8 @@
 // a subscription; no test reaches a real `claude` (a real-binary start is refused before any
 // process, and the "real" binary of `real_cli_needs_explicit_run` is a fake without its sidecar).
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, sep } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { join } from "node:path";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { findBinary } from "../attempts.ts";
 import { main } from "../cli.ts";
 import { FIN, FIN_EVAL, FORMAT, loaded, makeRoot, REPO } from "../drive.fixtures.ts";
@@ -14,24 +14,33 @@ import type { EvalTask } from "../generated/eval-types.ts";
 import { capsOf, SubscriptionGuard } from "../guard.ts";
 import { readLedger } from "../ledger.ts";
 import { readResults, type ResultEntry } from "../results.ts";
-import { attachServer, checkCliSwitches, evalSettings, runDirOf, ServerError, startServer, stopServer } from "../server.ts";
+import { checkCliSwitches, type EvalServer, evalSettings, runDirOf, ServerError, startServer, stopServer } from "../server.ts";
 import { claudeCodeHarness } from "./claude-code.ts";
 
 const FAKE_CLAUDE = findBinary("fake-claude", REPO);
 const VERSION = "2.1.321";
 const TWO: EvalTask = { ...FORMAT, id: "tiny-format-two" };
 
+/** Every server a test here started (the driver's and the preflight's too), as `startServer` answered it. */
+const started = vi.hoisted(() => [] as EvalServer[]);
+vi.mock("../server.ts", async (actual) => {
+  const real = await actual<typeof import("../server.ts")>();
+  return {
+    ...real,
+    startServer: async (...a: Parameters<typeof real.startServer>) => {
+      const s = await real.startServer(...a);
+      started.push(s);
+      return s;
+    },
+  };
+});
+
 const roots: string[] = [];
 afterAll(async () => {
-  for (const r of roots) {
-    // Only a server still running that a test here started: `attachServer` proves it by the
-    // console's key, so a stopped server's pid, since reused by another process, is never signalled.
-    for (const f of readdirSync(r, { recursive: true, encoding: "utf8" }).filter((p) => p.endsWith(`server${sep}server.json`))) {
-      const live = await attachServer(dirname(join(r, f))).catch(() => undefined);
-      if (live !== undefined) await stopServer(live);
-    }
-    rmSync(r, { recursive: true, force: true });
-  }
+  // Only a server a test here started, by the pid it started, while its own child handle says it
+  // still runs: also one hung past proving its console key, and never a reused pid.
+  for (const s of started) if (!s.dead()) await stopServer(s);
+  for (const r of roots) rmSync(r, { recursive: true, force: true });
 });
 
 /** `fn` with `vars` set in this process's environment (restored after). */
@@ -234,6 +243,14 @@ describe("the claude variant", () => {
     expect(r.results[0]!.record?.nodes.filter((n) => n.kind === "notice")).toEqual([expect.objectContaining({ kind: "notice", code: "rateLimit" })]);
     expect(r.guard?.stopped).toEqual({ claude: "planLimit" });
     expect(r.ledger).toEqual(["claude:tiny-format:1"]);
+  }, 300_000);
+
+  it("plan_limit_stops_cli: a turn the API fails with 429 (api_error_status) is a plan limit: infra, and the CLI stops", async () => {
+    const r = await evalCli("run", [FORMAT, TWO], { steps: [{ expect: "user", apiErrorStatus: 429 }] });
+    expect(r.code, r.errs.join("\n")).toBe(0);
+    expect(r.results.map((e) => [e.key, e.score.status, e.score.process.stopReason, e.score.process.planLimit])).toEqual([["claude:tiny-format:1", "infra", "PROVIDER_RATE_LIMITED", true]]);
+    expect(r.guard?.stopped).toEqual({ claude: "planLimit" });
+    expect(r.ledger).toEqual(["claude:tiny-format:1"]); // no retry, no second task
   }, 300_000);
 
   it("generate_needs_test_build: --cli claude goes through the test-hooks build preflight, and no CLI runs when it refuses", async () => {
