@@ -681,7 +681,7 @@ describe("asset URLs", () => {
     const r = await rig({ files, openOriginal: async (p, f) => (opened.push(p), hang(await open(p, f), 0, held.wait)) });
     expect(r.ids.img).not.toBe(r.ids.two);
     // The file changes (same size, new bytes): both are refused, after one shared copy.
-    writeFileSync(join(tmp, "real.png"), bytes(5000, 77));
+    writeFileSync(join(r.dir, "graphics/pic.png"), bytes(5000, 77));
     const a = r.fail(LOCAL, r.ids.img!);
     await until(() => opened.length === 1);
     const b = r.fail(LOCAL, r.ids.two!);
