@@ -5,7 +5,7 @@
 // pass when one is kept (else the faceless one, and starts the faced check). A faceless verdict's
 // key is unchanged, so verdicts kept before faces existed still answer (and `media.svgVerdict`,
 // whose client converts with no faces, answers only those).
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
@@ -17,7 +17,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
 import { MEDIA_SVG_CHECK, mediaSvgCheckKind } from "../src/jobs/kinds/media.svgCheck.ts";
 import { type CheckEngine, makeSvgChecks, type SvgCheckDeps, type SvgChecks, writeLookSvgChecks } from "../src/media/svg-check.ts";
-import { type FaceSource, facesFor, facesKey, faceSources, isGenericFamily } from "../src/media/svg-faces.ts";
+import { type FaceSource, facesFor, facesKey, faceSources, isGenericFamily, isRecorded } from "../src/media/svg-faces.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
 
 let work: string;
@@ -30,6 +30,13 @@ afterEach(async () => {
 });
 
 const sha = (c: string) => c.repeat(64);
+/** A file id as the catalog records it (fin-library): the inode as 8 big-endian bytes, on Windows the 16-byte FileIdInfo (NTFS: the 64-bit index, little-endian, zero-extended). */
+const recordedId = (ino: bigint): string => {
+  const id = Buffer.alloc(process.platform === "win32" ? 16 : 8);
+  if (process.platform === "win32") id.writeBigUInt64LE(ino);
+  else id.writeBigUInt64BE(ino);
+  return id.toString("base64");
+};
 const pin = (family: string, sha256: string, face = 0, weight = 400, italic = false) => ({ family, weight, italic, face, sha256, size: 10, format: "ttf", scripts: ["Latn"], source: { type: "asset", asset: "f" } });
 const pins = {
   "Test Sans|400|normal": pin("Test Sans", sha("b")),
@@ -73,9 +80,7 @@ describe("the faces of an SVG's families", () => {
       const path = join(dir, name);
       writeFileSync(path, text);
       const st = statSync(path, { bigint: true });
-      const id = Buffer.alloc(8);
-      id.writeBigUInt64BE(st.ino);
-      return { path, size: Number(st.size), mtimeNs: st.mtimeNs.toString(), fileId: id.toString("base64") };
+      return { path, size: Number(st.size), mtimeNs: st.mtimeNs.toString(), fileId: recordedId(st.ino) };
     };
     const [a, b, c, d] = ["font a", "font b", "font c", "font d"].map(sha256) as [string, string, string, string];
     // a: the cache's file. b: a corrupt cache file (other bytes under its name) shadows nothing:
@@ -97,19 +102,62 @@ describe("the faces of an SVG's families", () => {
       { sha256: b, face: 0, path: join(dir, "b.ttf") },
     ]);
     // A manifest file is taken only as the look's opener takes it (`open_original`): an absolute
-    // path, its recorded size, mtime and (where the host computes it as the worker does: not on
-    // Windows) file id. Same bytes, touched or copied back, are not read; the next candidate is.
+    // path, its recorded size, mtime and file id. Same bytes, touched or copied back, are not
+    // read; the next candidate is.
     const good = file("b2.ttf", "font b");
     const of = (...originals: Array<Record<string, unknown>>) => ({ fonts: { files: originals.map((original) => ({ sha256: b, original: { ...good, ...original } })) } });
     const one = [{ sha256: b, face: 0 }];
     expect(await faceSources(one, of({}))).toEqual([{ sha256: b, face: 0, path: good.path }]);
     expect(await faceSources(one, of({ size: 1 }))).toEqual([]);
     expect(await faceSources(one, of({ mtimeNs: (BigInt(good.mtimeNs) - 1_000_000_000n).toString() }))).toEqual([]);
-    if (process.platform !== "win32") expect(await faceSources(one, of({ fileId: Buffer.alloc(8, 7).toString("base64") }))).toEqual([]);
+    expect(await faceSources(one, of({ fileId: recordedId(0x0707_0707n) }))).toEqual([]);
     expect(await faceSources(one, of({ path: "b2.ttf" }))).toEqual([]);
     // A refused candidate falls through to the next.
     expect(await faceSources(one, of({ mtimeNs: "1" }, {}))).toEqual([{ sha256: b, face: 0, path: good.path }]);
     expect(await faceSources(faces, { fonts: { files: [] } })).toEqual([]);
+  });
+
+  test("a byte-identical copy keeping the mtime, put in the manifest file's place, is refused by its file id as the opener refuses it", async () => {
+    const dir = mkdtempSync(join(work, "copy-"));
+    const path = join(dir, "f.ttf");
+    const copy = join(dir, "copy.ttf");
+    writeFileSync(path, "font f");
+    copyFileSync(path, copy);
+    const at = new Date(1_700_000_000_000);
+    utimesSync(path, at, at);
+    utimesSync(copy, at, at);
+    const st = statSync(path, { bigint: true });
+    const original = { path, size: Number(st.size), mtimeNs: st.mtimeNs.toString(), fileId: recordedId(st.ino) };
+    const manifest = { fonts: { files: [{ sha256: createHash("sha256").update("font f").digest("hex"), original }] } };
+    const one = [{ sha256: manifest.fonts.files[0]!.sha256, face: 0 }];
+    expect(await faceSources(one, manifest)).toEqual([{ ...one[0], path }]);
+    renameSync(copy, path);
+    expect(statSync(path, { bigint: true }).mtimeNs.toString()).toBe(original.mtimeNs);
+    expect(await faceSources(one, manifest)).toEqual([]);
+  });
+
+  test("on Windows the file id is the opener's 128-bit FileIdInfo, compared with Node's 64-bit file index (its low half, little-endian)", () => {
+    const st = { size: 6n, mtimeNs: 5n, ino: 0x1122_3344_5566n };
+    const win = (lo: bigint, hi = 0n) => {
+      const b = Buffer.alloc(16);
+      b.writeBigUInt64LE(lo, 0);
+      b.writeBigUInt64LE(hi, 8);
+      return b.toString("base64");
+    };
+    const unix = (ino: bigint) => {
+      const b = Buffer.alloc(8);
+      b.writeBigUInt64BE(ino);
+      return b.toString("base64");
+    };
+    expect(isRecorded(st, { size: 6, mtimeNs: "5", fileId: win(st.ino) }, "win32")).toBe(true);
+    expect(isRecorded(st, { size: 6, mtimeNs: "5", fileId: win(st.ino + 1n) }, "win32")).toBe(false);
+    // Another encoding than the opener's 16 bytes is never its id.
+    expect(isRecorded(st, { fileId: unix(st.ino) }, "win32")).toBe(false);
+    expect(isRecorded(st, { fileId: unix(st.ino) }, "linux")).toBe(true);
+    expect(isRecorded(st, { fileId: unix(st.ino + 1n) }, "darwin")).toBe(false);
+    expect(isRecorded(st, { fileId: null }, "win32")).toBe(true);
+    // A 128-bit id (ReFS) is more than Node's 64-bit index says: not compared, size and mtime are.
+    expect(isRecorded(st, { size: 6, mtimeNs: "5", fileId: win(st.ino + 1n, 1n) }, "win32")).toBe(true);
   });
 });
 

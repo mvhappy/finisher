@@ -7,8 +7,8 @@
 // `media/fonts.rs`), checked as it checks them: the server's font cache's `<cache>/<sha256>` (a
 // regular file, not a link, of at most 64 MiB, whose bytes hash to its name), else a manifest font
 // asset file of that SHA-256 as the look's opener (`open_original`) takes it (an absolute path, its
-// recorded size, mtime and, where the host reads it as the worker does, file id: the inode as 8
-// big-endian bytes, not on Windows) whose bytes hash to it; a file failing that
+// recorded size, mtime and file id: `isRecorded`, on Windows the file index as the opener's
+// `FileIdInfo` id, a ReFS 128-bit id not compared) whose bytes hash to it; a file failing that
 // is passed over for the next (#130 review, 4: a corrupt cache file never shadows a good asset
 // file). A face with none is left out, as the look cannot draw it either (its family's part skip
 // there is `faceMissing`, not retryable, when none of its faces has bytes). A file's hash is kept
@@ -99,14 +99,20 @@ interface Recorded {
   readonly fileId?: string | null;
 }
 
-/** Whether `st` is the recorded file, as fin-library's `Expect::matches` (a file id compared where the host reads it as the worker does). */
-function isRecorded(st: { size: bigint; mtimeNs: bigint; ino: bigint }, r: Recorded): boolean {
+/**
+ * Whether `st` is the recorded file, as fin-library's `Expect::matches`: the inode as 8 big-endian
+ * bytes; on Windows the opener's 16-byte `FileIdInfo` id, which Node's `ino` (libuv: the handle's
+ * 64-bit file index) is on NTFS and SMB: its low half, little-endian, the high half zero. A
+ * 128-bit id (ReFS) is beyond what Node reads, so it is not compared (only size and mtime are).
+ */
+export function isRecorded(st: { size: bigint; mtimeNs: bigint; ino: bigint }, r: Recorded, platform: NodeJS.Platform = process.platform): boolean {
   if (r.size !== undefined && st.size !== BigInt(r.size)) return false;
   if (r.mtimeNs !== undefined && st.mtimeNs.toString() !== r.mtimeNs) return false;
-  if (r.fileId == null || process.platform === "win32") return true;
-  const id = Buffer.alloc(8);
-  id.writeBigUInt64BE(st.ino);
-  return id.toString("base64") === r.fileId;
+  if (r.fileId == null) return true;
+  const want = Buffer.from(r.fileId, "base64");
+  if (platform !== "win32") return want.length === 8 && want.readBigUInt64BE(0) === st.ino;
+  if (want.length !== 16) return false;
+  return want.readBigUInt64LE(8) !== 0n || want.readBigUInt64LE(0) === st.ino;
 }
 
 /** The SHA-256 of the regular file at `path` (at most 64 MiB, and the `recorded` file), or none. */
