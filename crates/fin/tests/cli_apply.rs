@@ -175,7 +175,7 @@ fn apply_expect_rev_against_server() {
 
 /// A person's commit deletes the clip the spec trims: the moved head is the answer (exit 4
 /// `headMoved`), not the edit it broke (`APPLY_INVALID … NOT_FOUND`), for a commit and a dry
-/// run alike, which name the same branch (the store's branch id).
+/// run alike, which name the store's own branch id (`fin branch ls`).
 #[test]
 fn moved_head_that_breaks_an_edit_is_head_moved() {
     let Some(server) = Server::start("moved_head_that_breaks_an_edit_is_head_moved") else {
@@ -205,7 +205,32 @@ fn moved_head_that_breaks_an_edit_is_head_moved() {
         branches.push(d["branch"].clone());
     }
     assert_eq!(rev(sd, &dir), head, "nothing committed");
-    assert!(branches.iter().all(|b| *b == branches[0]), "{branches:?}");
+    // The store's own id for the branch, not one fin derived the same way three times.
+    let listed = ok(fin(sd, &dir, &["branch", "ls"]));
+    let main = (listed["branches"].as_array().unwrap().iter())
+        .find(|v| v["name"] == "main")
+        .map(|v| v["id"].clone())
+        .unwrap_or_else(|| panic!("no main: {listed}"));
+    assert!(main.is_string(), "{listed}");
+    assert!(
+        branches.iter().all(|b| *b == main),
+        "{branches:?} vs {main}"
+    );
+    // An `expect.rev` ahead of the head (another server's rev, a typo): the broken edit is
+    // `headMoved` for a commit too, as for the dry run (#477).
+    let ahead = json!(head.as_u64().unwrap() + 5);
+    for args in [&["--dry-run"][..], &[][..]] {
+        let r = apply(sd, &dir, args, &spec(trim.clone(), Some(&ahead)));
+        assert_error(&r, 4, "CONFLICT");
+        let d = &r.json["error"]["details"];
+        assert_eq!(d["reason"], "headMoved", "{args:?}: {}", r.stdout);
+        assert_eq!(
+            (&d["expected"], &d["head"]),
+            (&ahead, &head),
+            "{}",
+            r.stdout
+        );
+    }
 }
 
 /// The same with a key: the refused attempt committed nothing, so the key is free for the spec

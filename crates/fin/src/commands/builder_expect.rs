@@ -13,7 +13,7 @@ impl Builder<'_> {
     /// a key that already committed answers its commit instead. A dry run compares with `!=`
     /// (it predicts the commit's refusal from the snapshot); a commit refuses here only a head
     /// past `expected` (revs only grow), and leaves a snapshot behind it (a lagging read) to
-    /// the server's `expectRev`.
+    /// the server's `expectRev`, unless an edit fails against it ([`Builder::behind_expected`]).
     pub(crate) fn expect_head(
         &mut self,
         globals: &Globals,
@@ -36,6 +36,25 @@ impl Builder<'_> {
                 _ => {}
             }
         }
+        Err(self.head_moved(globals, expected))
+    }
+
+    /// The answer to an edit's failure in a commit whose snapshot is behind `expected` (a
+    /// lagging read, another server's rev, a typo): `headMoved`, as a dry run answers before
+    /// planning, since the edit failed against a state older than the spec's (#477). `None` when
+    /// the snapshot is at or past `expected`, or for a dry run (refused before planning).
+    pub(crate) fn behind_expected(
+        &self,
+        globals: &Globals,
+        expected: Option<u64>,
+    ) -> Option<CoreError> {
+        let dry = globals.dry_run || self.backend.dry_run_only();
+        let expected = expected.filter(|e| !dry && *e > self.base.rev)?;
+        Some(self.head_moved(globals, expected))
+    }
+
+    /// `CONFLICT {reason: headMoved, expected, head, txId, branch}` for the snapshot's head.
+    fn head_moved(&self, globals: &Globals, expected: u64) -> CoreError {
         let mut tx = self.tx(Vec::new());
         tx.tx_id = (globals.idem_key.clone()).unwrap_or_else(|| ulid::Ulid::new().to_string());
         // The store names the branch by id; the reference resolves to it when it can.
@@ -45,6 +64,6 @@ impl Builder<'_> {
         {
             tx.branch = id;
         }
-        Err(fin_store::head_moved(&tx, expected, head))
+        fin_store::head_moved(&tx, expected, self.base.rev)
     }
 }

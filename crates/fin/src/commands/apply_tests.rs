@@ -12,16 +12,21 @@ use super::*;
 use crate::backend::{Probed, Snapshot, TxLookup};
 
 /// A server holding one project at `rev` that counts what is sent: each `tx.commit` (with its
-/// options) is recorded and refused, every key is unknown.
+/// options) is recorded and refused. Every key is unknown, unless `landed` holds a commit: the
+/// key's first `tx.get` answers `Unknown`, every later one that commit (it lands meanwhile).
 struct Counting {
     rev: u64,
     sent: RefCell<Vec<(Tx, CommitOpts)>>,
+    landed: Option<CommittedTx>,
+    asked: RefCell<usize>,
 }
 
 fn counting(rev: u64) -> Counting {
     Counting {
         rev,
         sent: RefCell::new(Vec::new()),
+        landed: None,
+        asked: RefCell::new(0),
     }
 }
 
@@ -38,7 +43,11 @@ impl Backend for Counting {
         Err(CoreError::new("RECORDED", "recorded, not committed"))
     }
     fn tx_get(&self, _tx_id: &str) -> Result<TxLookup, CoreError> {
-        Ok(TxLookup::Unknown)
+        *self.asked.borrow_mut() += 1;
+        Ok(match (&self.landed, *self.asked.borrow()) {
+            (Some(c), 2..) => TxLookup::Committed(Box::new(c.clone())),
+            _ => TxLookup::Unknown,
+        })
     }
     fn project_call(&self, tag: &str, _payload: Value) -> Result<Value, CoreError> {
         Err(CoreError::new("SERVER_UNAVAILABLE", tag))
@@ -270,5 +279,57 @@ fn dry_run_predicts_head_moved() {
     assert_eq!(crate::output::exit_code(&e.code), 4);
     let doc = apply(&backend, &dry, &spec(five(), Some(9))).unwrap();
     assert_eq!(doc["dryRun"], true, "{doc}");
+    assert!(backend.sent.borrow().is_empty());
+}
+
+/// A snapshot behind `expect.rev` (a lagging read, another server's rev, a typo) whose edit
+/// fails against it: a real apply answers `headMoved` as the dry run does, not the edit the
+/// older snapshot broke, and sends nothing; with or without a key (#477).
+#[test]
+fn snapshot_behind_expect_that_breaks_an_edit_is_head_moved() {
+    let broken = vec![edit("clip.trim", json!({ "clip": "c99", "end": "-1s" }))];
+    let dry = Globals {
+        dry_run: true,
+        ..Globals::default()
+    };
+    for globals in [dry, Globals::default(), keyed("k-behind")] {
+        let backend = counting(7);
+        let e = apply(&backend, &globals, &spec(broken.clone(), Some(8))).unwrap_err();
+        assert_eq!(e.code, "CONFLICT", "{e:?}");
+        assert_eq!(e.details["reason"], "headMoved", "{e:?}");
+        assert_eq!(e.details["expected"], 8);
+        assert_eq!(e.details["head"], 7);
+        assert_eq!(crate::output::exit_code(&e.code), 4);
+        assert!(backend.sent.borrow().is_empty());
+    }
+}
+
+/// A keyed apply whose key commits between `look_up` and `expect_head` (another attempt's
+/// commit moved the head past `expect.rev`): `expect_head` looks again and answers that commit,
+/// not `headMoved`, and nothing is sent (#477).
+#[test]
+fn key_committed_before_expect_head_answers_the_commit() {
+    let globals = keyed("k-raced");
+    let s = spec(five(), Some(8));
+    // The tx an attempt against head 8 sends: the commit that lands at rev 9.
+    let first = counting(8);
+    apply(&first, &globals, &s).unwrap_err();
+    let tx = first.sent.borrow()[0].0.clone();
+    let landed: CommittedTx = serde_json::from_value(json!({
+        "rev": 9, "tx": tx, "bindings": {}, "diff": { "changes": [], "shifts": [] },
+    }))
+    .unwrap();
+    let backend = Counting {
+        landed: Some(landed),
+        ..counting(9)
+    };
+    let doc = apply(&backend, &globals, &s).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(doc["rev"], 9, "{doc}");
+    assert_eq!(doc["txId"], "k-raced", "{doc}");
+    assert_eq!(
+        *backend.asked.borrow(),
+        2,
+        "looked up, then again by expect_head"
+    );
     assert!(backend.sent.borrow().is_empty());
 }
