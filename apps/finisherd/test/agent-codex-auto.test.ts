@@ -9,6 +9,7 @@ import { join } from "node:path";
 import type { ProviderEvent } from "@finisher/contracts";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { invalidateCodexDetection } from "../src/agent/codex/detect.ts";
+import { procIsOurs } from "../src/sandbox/marked-sweep.ts";
 import { processStart } from "../src/sandbox/process-start.ts";
 import { setSandboxStatusSource } from "../src/sandbox/status.ts";
 import { approvals, type Ctx, codexServer, content, enforced, errors, itemNote, kinds, nodesOf, notices, openWatched, runEffect as run, settle, start, typed, until, waitFor, withAgent } from "./support/codex-session.ts";
@@ -330,7 +331,7 @@ describe("the interrupt ends Codex's command", () => {
     // Its command ended and its group with it; the orphan is still there until the close.
     expect(alive()).toBe(true);
     ok(await r.local.call("agent.session.end", { sessionId: s.id }));
-    if (process.platform === "linux") await until(() => (alive() ? undefined : true));
+    if (process.platform === "linux" && procIsOurs()) await until(() => (alive() ? undefined : true));
     else {
       await new Promise((res) => setTimeout(res, 200));
       expect(alive()).toBe(true);

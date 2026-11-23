@@ -27,6 +27,7 @@ import { ensureSessionDirs, sessionDirs } from "../src/agent/session-dirs.ts";
 import { resolveFinPath } from "../src/agent/settings.ts";
 import { childEnv } from "../src/env.ts";
 import { processStart } from "../src/sandbox/process-start.ts";
+import { procIsOurs } from "../src/sandbox/marked-sweep.ts";
 import { type SandboxStatus, setSandboxStatusSource } from "../src/sandbox/status.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { addAsset, commit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
@@ -624,7 +625,7 @@ describe("a CLI session's processes (the fake harness's spawn step)", () => {
     expect(freeStart).not.toBeNull();
     expect(alive(free)).toBe(true);
     ok(await direct.local.call("agent.session.end", { sessionId: direct.session!.id }));
-    if (process.platform === "linux") await until(() => (alive(free) ? undefined : true));
+    if (process.platform === "linux" && procIsOurs()) await until(() => (alive(free) ? undefined : true));
     else {
       await new Promise((res) => setTimeout(res, 200));
       expect(alive(free)).toBe(true);

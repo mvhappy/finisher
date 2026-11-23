@@ -16,6 +16,8 @@ import { type Marked, procIsOurs, SCAN_SHARE, SCOPE_ENV, type Scan, scanMarked, 
 import { processStart } from "../src/sandbox/process-start.ts";
 
 const LINUX = process.platform === "linux";
+// A host whose /proc passes the guard (review r4 O3: an older kernel or an inherited /proc skips, correctly).
+const SWEEPS = LINUX && procIsOurs();
 const marker = () => randomBytes(16).toString("hex");
 const done = async (hits: Marked[]): Promise<Scan> => ({ hits, complete: true });
 /** Linux, its `/proc` taken as finisherd's own (the namespace check has its own case). */
@@ -172,7 +174,7 @@ describe("the marked sweep", () => {
     expect(procIsOurs(root)).toBe(false);
     // Unreadable: not ours either.
     expect(procIsOurs(join(root, "missing"))).toBe(false);
-    if (LINUX) expect(procIsOurs()).toBe(true);
+    if (SWEEPS) expect(procIsOurs()).toBe(true);
     let scans = 0;
     const calls: number[] = [];
     const got = await sweepMarked(marker(), { platform: "linux", root, scan: async () => (scans++, done([{ pid: 95, start: "s" }])), recheck: () => true, spared: SAFE, kill: (p) => void calls.push(p) });
@@ -229,6 +231,10 @@ describe("the marked sweep", () => {
     const order: number[] = [];
     await scanMarked(m, "linux", { list: () => [1, 2, 3, 4], read: (pid) => (order.push(pid), ""), start: () => "s", from: 3 });
     expect(order).toEqual([3, 4, 1, 2]);
+    // In numeric order, whatever order /proc lists in (review r4 O1: [1, 10, 2] from 2 visits 2 next).
+    const unsorted: number[] = [];
+    await scanMarked(m, "linux", { list: () => [1, 10, 2], read: (pid) => (unsorted.push(pid), ""), start: () => "s", from: 2 });
+    expect(unsorted).toEqual([2, 10, 1]);
   });
 
   test("a re-check that overruns the budget sends no signal", async () => {
@@ -316,7 +322,7 @@ async function setsidSleep(env: Record<string, string>): Promise<{ pid: number; 
   return { pid, start: start! };
 }
 
-describe.runIf(LINUX)("the marked sweep on Linux", () => {
+describe.runIf(SWEEPS)("the marked sweep on Linux", () => {
   test("a setsid process carrying the marker is swept; one with another marker survives", async () => {
     const [mine, theirs] = [marker(), marker()];
     const hit = await setsidSleep({ [SCOPE_ENV]: mine });

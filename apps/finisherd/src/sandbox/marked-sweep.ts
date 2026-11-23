@@ -133,7 +133,8 @@ export async function scanMarked(marker: string, platform: NodeJS.Platform = pro
   const start = deps.start ?? ((pid: number) => startOf(pid, root));
   let pids: readonly number[];
   try {
-    const all = list();
+    // Numeric order, so the resume cursor (`from`) moves forward whatever order /proc lists in (review r4 O1).
+    const all = [...list()].sort((a, b) => a - b);
     const at = deps.from === undefined ? -1 : all.findIndex((p) => p >= deps.from!);
     pids = at <= 0 ? all : [...all.slice(at), ...all.slice(0, at)];
   } catch {
