@@ -127,9 +127,9 @@ pub struct Rebased {
     pub applied: Applied,
     /// On a history path, one per ripple restore or move, in op order (`placement`).
     pub placements: Vec<Placement>,
-    /// The tx's diff in the frame it was written for ([`Rebase::own`]: for a stale commit, its
-    /// apply at its base), so the store judges the seen-rev window on the intent the engine
-    /// applied, with no second apply (`rebase::seen`, D41).
+    /// From [`rebase_tx`], the tx's diff at its base ([`Rebase::own`]), so the store judges the
+    /// seen-rev window on the intent the engine applied, with no second apply (`rebase::seen`,
+    /// D41). Empty from [`rebase_apply`], whose caller holds `own` already.
     pub own: Diff,
 }
 
@@ -278,7 +278,7 @@ pub fn rebase_prepared(
             fp.puts_back(&rm.id);
         }
         if let Some((reason, against)) = entity_conflict_in(&fp, &created, &theirs) {
-            return Err(Conflict::new(tx_id, k, reason, Some(against)));
+            return Err(Conflict::new(tx_id, k, reason, Some(against.to_string())));
         }
         let rerun = match run.op(k, &op, ids) {
             Ok(d) => d,
@@ -302,7 +302,7 @@ pub fn rebase_prepared(
         // of a file and place already held) loses nothing.
         let wrote = !(rerun.changes.is_empty() && rerun.shifts.is_empty());
         if wrote && let Some((reason, against)) = overwrite_conflict(&fp, &created, &theirs) {
-            return Err(Conflict::new(tx_id, k, reason, Some(against)));
+            return Err(Conflict::new(tx_id, k, reason, Some(against.to_string())));
         }
         // A refusal (`NEIGHBOURS_GONE`) only once the entity rules and the re-run passed.
         if let (Some(p), Some((_, item))) = (pending, &placing) {
@@ -333,7 +333,7 @@ pub fn rebase_prepared(
         tx,
         applied,
         placements,
-        own: r.own.clone(),
+        own: Diff::default(),
     })
 }
 
@@ -419,6 +419,7 @@ pub fn rebase_tx_env(
         .with_anchors(&anchors);
     let mut out = rebase_apply(head, &r, ids, ApplyMode::Client)
         .map_err(|c| CoreError::from(Conflicts::one(c)))?;
+    out.own = own.diff;
     if let Some(last) = newer.last() {
         out.tx.base_rev = last.rev;
     }
@@ -478,7 +479,7 @@ fn failed_at_base(
     };
     match entity_conflict_in(&footprint(failed, &Diff::default()), &created, &theirs) {
         Some((reason, against)) => {
-            Conflicts::one(Conflict::new(&tx.tx_id, i, reason, Some(against))).into()
+            Conflicts::one(Conflict::new(&tx.tx_id, i, reason, Some(against.into()))).into()
         }
         None => e,
     }
@@ -529,7 +530,7 @@ fn mirrored(steps: &[Prepared]) -> Result<Vec<bool>, CoreError> {
     Ok(out)
 }
 
-fn overflow() -> CoreError {
+pub(super) fn overflow() -> CoreError {
     CoreError::new("TIME_OVERFLOW", "time overflowed while mapping a position")
         .with_fix("use smaller times, or a frame rate with a smaller denominator")
 }

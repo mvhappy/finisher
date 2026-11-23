@@ -139,7 +139,8 @@ pub fn seen_conflicts(
 /// The conflict of a write with `seenRev` whose rebase over `after` (the records of
 /// `(baseRev, head]`) changed its ops (`sent`, canonical at the base, against `rebased`): it is
 /// never remapped (D41), so the first op that differs is `MOVED_SINCE_SEEN`, naming the first
-/// record of `after` whoever its author is. `None` when the ops are unchanged.
+/// record of `after` whoever its author is, with what of it met that op ([`remap_met`]).
+/// `None` when the ops are unchanged.
 pub fn remap_conflict(
     tx_id: &str,
     sent: &[Op],
@@ -159,14 +160,36 @@ pub fn remap_conflict(
             None,
         )));
     };
+    // One of the two lists holds op `k`: the shorter ends there.
+    let (changes, shifts) = sent.get(k).or_else(|| rebased.get(k)).map_or_else(
+        || (Vec::new(), first.diff.shifts.clone()),
+        |op| remap_met(first, op),
+    );
     let h = Hit {
         op: k,
         reason: reasons::MOVED_SINCE_SEEN,
         rec: 0,
-        changes: Vec::new(),
-        shifts: Vec::new(),
+        changes,
+        shifts,
     };
     Some(Conflicts::one(conflict(tx_id, first, h)))
+}
+
+/// What of record `c` met `op`, the first op a remap changed: its shifts on the tracks the
+/// op's positions name (every shift when it names none), its changes of the entities the op
+/// names.
+fn remap_met(c: &CommittedTx, op: &Op) -> (Vec<Change>, Vec<Shift>) {
+    let mut op = op.clone();
+    let tracks: Vec<String> = op.positions_mut().into_iter().map(|(t, _)| t).collect();
+    let shifts = c
+        .diff
+        .shifts
+        .iter()
+        .filter(|s| tracks.is_empty() || tracks.contains(&s.track))
+        .cloned()
+        .collect();
+    let ids: Vec<String> = op.ids().into_iter().map(str::to_string).collect();
+    (met(c, &ids), shifts)
 }
 
 /// The tier of a finding's reason, then its record: lower wins.
@@ -193,13 +216,13 @@ fn conflict(tx_id: &str, c: &CommittedTx, h: Hit) -> Conflict {
 
 /// The entity rule's findings, op by op (module docs).
 fn entity_hits(tx: &Tx, own: &[Diff], records: &[&CommittedTx], theirs: &Theirs) -> Vec<Hit> {
-    let tagged: Vec<(&str, &Footprint)> = records
+    // Each footprint tagged with its record's index in the window.
+    let tagged: Vec<(usize, &Footprint)> = theirs
         .iter()
-        .zip(theirs)
-        .filter_map(|(c, f)| Some((c.tx.tx_id.as_str(), f.as_ref()?)))
-        .flat_map(|(t, fs)| fs.iter().map(move |f| (t, f)))
+        .enumerate()
+        .filter_map(|(i, f)| Some((i, f.as_ref()?)))
+        .flat_map(|(i, fs)| fs.iter().map(move |f| (i, f)))
         .collect();
-    let rec_of = |t: &str| records.iter().position(|c| c.tx.tx_id == t).unwrap_or(0);
     let mut created = BTreeSet::new();
     let mut out = Vec::new();
     for (k, (op, d)) in tx.ops.iter().zip(own).enumerate() {
@@ -223,14 +246,18 @@ fn entity_hits(tx: &Tx, own: &[Diff], records: &[&CommittedTx], theirs: &Theirs)
                 .collect(),
         );
         let wrote = !(d.changes.is_empty() && d.shifts.is_empty());
-        if let Some((reason, t)) = entity_conflict_in(&fp, &created, &tagged) {
-            let rec = rec_of(&t);
-            out.push(hit(k, reason, rec, met(records[rec], &named, false)));
+        if let Some((reason, rec)) = entity_conflict_in(&fp, &created, &tagged) {
+            out.push(hit(k, reason, rec, met(records[rec], &named)));
         }
-        if wrote && let Some((reason, t)) = overwrite_conflict(&fp, &created, &tagged) {
-            let rec = rec_of(&t);
+        if wrote && let Some((reason, rec)) = overwrite_conflict(&fp, &created, &tagged) {
             let put_back = ours(fp.overwrites.iter().collect());
-            out.push(hit(k, reason, rec, met(records[rec], &put_back, true)));
+            let fs = theirs[rec].as_deref().unwrap_or_default();
+            out.push(hit(
+                k,
+                reason,
+                rec,
+                put_back_met(records[rec], fs, &put_back),
+            ));
         }
         // The wider rule: what ours changes, removes or puts back (not what it follows).
         let changed = ours(
@@ -247,7 +274,7 @@ fn entity_hits(tx: &Tx, own: &[Diff], records: &[&CommittedTx], theirs: &Theirs)
                 .is_some_and(|fs| fs.iter().any(|f| changed.iter().any(|x| meets(x, f))))
         });
         if let Some(rec) = first {
-            let changes = met(records[rec], &changed, false);
+            let changes = met(records[rec], &changed);
             out.push(hit(k, reasons::CHANGED_SINCE_SEEN, rec, changes));
         }
         created.extend(fp.creates.iter().cloned());
@@ -276,17 +303,31 @@ fn meets(x: &str, f: &Footprint) -> bool {
         || f.creates.iter().chain(&f.removes).any(|y| within(x, y))
 }
 
-/// The changes of record `c` on the entities `names` (or nested in them), and with `on_track`
-/// also the changes of what lies on one of them (a put-back track).
-fn met(c: &CommittedTx, names: &[String], on_track: bool) -> Vec<Change> {
+/// The changes of record `c` on the entities `names` (or nested in them).
+fn met(c: &CommittedTx, names: &[String]) -> Vec<Change> {
     c.diff
         .changes
         .iter()
-        .filter(|ch| {
-            names
-                .iter()
-                .any(|x| within(x, &ch.id) || (on_track && ch.track.as_deref() == Some(x.as_str())))
-        })
+        .filter(|ch| names.iter().any(|x| within(x, &ch.id)))
+        .cloned()
+        .collect()
+}
+
+/// The changes of record `c` (`fs`: its ops' footprints) on what ours puts back (`names`): of
+/// one of them or nested in it, on a put-back track or timeline, or made by an op that placed
+/// something on one (a marker's change names neither: its op uses the timeline).
+fn put_back_met(c: &CommittedTx, fs: &[Footprint], names: &[String]) -> Vec<Change> {
+    let on = |ch: &Change, x: &String| {
+        let f = usize::try_from(ch.op).ok().and_then(|o| fs.get(o));
+        within(x, &ch.id)
+            || ch.track.as_ref() == Some(x)
+            || ch.timeline.as_ref() == Some(x)
+            || f.is_some_and(|f| f.tracks.contains(x) || f.uses.contains(x))
+    };
+    c.diff
+        .changes
+        .iter()
+        .filter(|ch| names.iter().any(|x| on(ch, x)))
         .cloned()
         .collect()
 }

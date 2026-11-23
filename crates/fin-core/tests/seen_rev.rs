@@ -13,9 +13,10 @@ use fin_core::rebase::{Conflict, Since, Window, reasons, remap_conflict, seen_co
 use fin_core::{
     ApplyMode, AssetKind, AssetMove, AssetUpdate, BinAdd, ChangeKind, CommittedTx, DeleteMode,
     Edge, FontFace, FontFile, FontFormat, FontRepin, FontUnpin, InsertMode, ItemBody, ItemDelete,
-    ItemInsert, ItemMove, ItemSplit, ItemTrim, MemIds, Op, ParamSet, ParamValue, Project, Rational,
-    Shift, TrackAdd, TrackKind, TrackMove, TrackRemove, TrackRestore, TrimMode, Tx, apply_tx,
-    apply_tx_mode, rebase_tx,
+    ItemInsert, ItemMove, ItemSplit, ItemTrim, MarkerAdd, MemIds, Op, ParamSet, ParamValue,
+    Project, Rational, Resolution, Shift, TimelineAdd, TimelineRemove, TimelineRestore, TrackAdd,
+    TrackKind, TrackMove, TrackRemove, TrackRestore, TrimMode, Tx, apply_tx, apply_tx_mode,
+    rebase_tx,
 };
 use proptest::prelude::*;
 
@@ -616,6 +617,161 @@ fn lift_before_the_last_item_refuses_too() {
     log.commit("bob", "b1", vec![lift("c1")]);
     let got = end_moved(log.judge(0, 1, vec![ins("$x", 20, 5)]), "b1");
     assert_eq!(got, [("c1".into(), ChangeKind::Removed)]);
+}
+
+// ---- since: the record named and what of it met ours ----
+
+/// Two records share a txId: the one that met ours is named by its own rev and diff.
+#[test]
+fn duplicate_tx_ids_name_the_record_that_met() {
+    let mut log = Log::new(with_clips(&[10, 10]));
+    log.commit("bob", "dup", vec![opacity("c2", 0.5)]);
+    log.commit("bob", "dup", vec![opacity("c1", 0.5)]);
+    let all = log.judge(0, 0, vec![opacity("c1", 0.3)]);
+    let c = all.clone().expect("a conflict")[0].clone();
+    assert_eq!(
+        one(all),
+        (0, reasons::SAME_PARAM.into(), Some("dup".into()))
+    );
+    let s = since(&c);
+    assert_eq!(s.rev, 2);
+    assert!(s.changes.iter().all(|ch| ch.id == "c1"), "{:?}", s.changes);
+    assert!(!s.changes.is_empty());
+}
+
+fn timeline(id: &str) -> Op {
+    TimelineAdd {
+        id: id.into(),
+        name: "Second".into(),
+        rate: secs(25),
+        resolution: Resolution {
+            width: 1920,
+            height: 1080,
+        },
+    }
+    .into()
+}
+
+/// Ours puts back a timeline as alice saw it; bob added a marker on it in between: the marker
+/// is what `since.changes` names, though its change names no track or timeline.
+#[test]
+fn put_back_timeline_names_a_marker_added_on_it() {
+    let mut log = Log::new(with_clips(&[10]));
+    log.commit("alice", "a1", vec![timeline("$t")]);
+    let tl = log.head().timelines[1].clone();
+    let marker: Op = MarkerAdd {
+        id: "$m".into(),
+        timeline: tl.id.clone(),
+        at: secs(2),
+        duration: None,
+        label: "intro".into(),
+        color: None,
+    }
+    .into();
+    log.commit("bob", "b1", vec![marker]);
+    let remove: Op = TimelineRemove {
+        timeline: tl.id.clone(),
+    }
+    .into();
+    log.commit("alice", "a2", vec![remove]);
+    let restore: Op = TimelineRestore {
+        timeline: tl,
+        index: 1,
+    }
+    .into();
+    let all = log.judge(1, 3, vec![restore]);
+    let c = all.clone().expect("a conflict")[0].clone();
+    assert_eq!(one(all), (0, reasons::SAME_PARAM.into(), Some("b1".into())));
+    let changes = since(&c).changes;
+    assert!(
+        changes.iter().any(|ch| ch.change == ChangeKind::Added),
+        "{changes:?}"
+    );
+}
+
+/// A remap names the first record after the base with its shifts on the op's track and its
+/// changes of the entities the op names.
+#[test]
+fn remap_names_the_shifts_and_changes_that_met() {
+    let p = with_v2(with_clips(&[10, 10]));
+    let mut log = Log::new(p);
+    log.commit(
+        "bob",
+        "b1",
+        vec![
+            ins("$y", 0, 3),
+            insert("$z", "t3", secs(0), "a1", secs(0), secs(5)),
+            opacity("c2", 0.5),
+        ],
+    );
+    let ops = vec![opacity("c2", 0.3), overwrite("$x", 25, 5)];
+    let t = mine("alice", "tx-mine", 0, ops);
+    let (base, head) = (&log.states[0], log.head());
+    let sent = fin_core::canonicalize(base, &t).unwrap();
+    // The rebase over bob's opacity is a conflict of its own; judge the move alone.
+    let moved = mine("alice", "tx-mine", 0, vec![overwrite("$x", 25, 5)]);
+    let rb = rebase_tx(base, head, &moved, &log.records, &mut MemIds::after(head)).unwrap();
+    let all = remap_conflict(&t.tx_id, &moved.ops, &rb.tx.ops, &log.records).unwrap();
+    let s = since(all.first());
+    assert_eq!(
+        s.shifts,
+        [Shift {
+            track: "t1".into(),
+            from: secs(0),
+            by: secs(3),
+            op: 0,
+        }]
+    );
+    assert!(s.changes.is_empty(), "{:?}", s.changes);
+    // An op that names an entity bob changed: his changes of it, every shift (no position).
+    let mut differ = sent.ops.clone();
+    differ[0] = opacity("c2", 0.4);
+    let all = remap_conflict(&t.tx_id, &sent.ops, &differ, &log.records).unwrap();
+    let s = since(all.first());
+    assert_eq!(s.shifts.len(), log.records[0].diff.shifts.len());
+    assert!(!s.changes.is_empty());
+    assert!(s.changes.iter().all(|ch| ch.id == "c2"), "{:?}", s.changes);
+}
+
+/// A stale write rebased over another author's record on another track is unchanged: no
+/// remap.
+#[test]
+fn rebase_over_another_track_is_no_remap() {
+    let mut log = Log::new(with_v2(with_clips(&[10])));
+    log.commit(
+        "bob",
+        "b1",
+        vec![insert("$y", "t3", secs(0), "a1", secs(0), secs(5))],
+    );
+    let t = mine("alice", "tx-mine", 0, vec![overwrite("$x", 5, 5)]);
+    let (base, head) = (&log.states[0], log.head());
+    let sent = fin_core::canonicalize(base, &t).unwrap();
+    let rb = rebase_tx(base, head, &t, &log.records, &mut MemIds::after(head)).unwrap();
+    assert_eq!(
+        remap_conflict(&t.tx_id, &sent.ops, &rb.tx.ops, &log.records),
+        None
+    );
+}
+
+/// A position whose walk back to the base overflows is an error, never skipped: op 0 ripples
+/// by a time whose denominator, with op 1's, overflows the frame mapping.
+#[test]
+fn overflowing_position_is_an_error() {
+    let mut log = Log::new(with_v2(with_clips(&[10])));
+    log.commit("bob", "b1", vec![opacity("c1", 0.5)]);
+    let t = |n: i64, d: i64| Rational::new(n, d).unwrap();
+    let (p, q) = (4_294_967_291, 4_294_967_279);
+    let ops = vec![
+        insert("$x", "t3", secs(0), "a1", secs(0), t(p + 1, p)),
+        insert("$y", "t3", t(2 * q + 1, q), "a1", secs(0), secs(1)),
+    ];
+    let mine = mine("alice", "tx-mine", 1, ops);
+    let frame = &log.states[1];
+    let own = apply_tx(frame, &mine, &mut MemIds::after(frame))
+        .unwrap()
+        .diff;
+    let got = seen_conflicts(&mine, &own, &log.window(0, 1));
+    assert_eq!(got.unwrap_err().code, "TIME_OVERFLOW");
 }
 
 // ---- properties ----

@@ -14,9 +14,11 @@ judgment in `fin-core` (`rebase::seen`), pure, for Task 3's store to call.
   `anchors`/`places` need the base frame).
 
 ## Next step
-- Review (Batch 1 Codex review with Tasks 1 and 3), then merge into `sp4c-edit-breadth`.
+- Review fixes done; Batch 1 Codex review with Tasks 1 and 3, then merge into `sp4c-edit-breadth`.
 - Task 3 calls `seen_conflicts` with `Window { base, before, after }` and, for a stale tx,
   `remap_conflict(tx_id, canonical sent ops, rebased.tx.ops, after)`.
+- Task 3: pass the project at `w` in `Window` to make the track-end rule exact (today a lift
+  or move of a non-last item refuses an append; refuses more, never less).
 
 ## Blockers/questions
 - `Since`/`SeenWindow` are not in the schema export yet (the D51 plan registers them).
@@ -26,8 +28,9 @@ judgment in `fin-core` (`rebase::seen`), pure, for Task 3's store to call.
   at `seenRev` cannot be rebuilt; an exact rule needs the project at `w` from the store).
 
 ## Last verification (2026-11-23)
-- Pass: `cargo test -p fin-core --test seen_rev` (30), `cargo test -p fin-core` (1153),
-  `cargo clippy -p fin-core --all-targets -- -D warnings`, `cargo fmt --check`.
+- Pass (after review fixes): `cargo test -p fin-core --test seen_rev` (35),
+  `cargo test -p fin-core` (1158), `cargo clippy -p fin-core --all-targets -- -D warnings`,
+  `cargo fmt --check`, `node scripts/check-file-size.mjs`.
 - `node scripts/gates.mjs`: 46 of 50 pass. Not run to the end, environment only: disk full
   (generated types, registry), third_party submodules absent (native deps, clippy of the
   media crates). Rerun the gates on a machine with the submodules before merging.

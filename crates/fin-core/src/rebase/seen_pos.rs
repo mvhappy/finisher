@@ -33,7 +33,7 @@ use crate::tx::{CommittedTx, Shift, Tx};
 use super::anchors::{Anchor, anchors};
 use super::conflict::reasons;
 use super::footprint::{Footprint, Touch};
-use super::map::{Assoc, Mapping, StepMap};
+use super::map::{Assoc, Mapping, StepMap, Unmapped};
 use super::places::places;
 use super::seen::{Hit, Theirs};
 use super::seen_end::end_hit;
@@ -83,8 +83,11 @@ pub(super) fn hits(
                     out.extend(end_hit(k, base, &track, before, theirs));
                 }
             }
-            let Ok(at) = mapping.map_from(n - k, &track, *p, Assoc::After) else {
-                continue;
+            // Inside a range our own earlier op removed: no place on the branch to judge.
+            let at = match mapping.map_from(n - k, &track, *p, Assoc::After) {
+                Ok(at) => at,
+                Err(Unmapped::Deleted { .. }) => continue,
+                Err(Unmapped::Overflow) => return Err(super::engine::overflow()),
             };
             let at_end = a.is_some_and(|a| a.track_end);
             out.extend(walk(k, &track, at, at_end, before, theirs)?);
