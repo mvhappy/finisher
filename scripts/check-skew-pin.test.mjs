@@ -94,6 +94,47 @@ test("a pin merged in from a side branch is judged by the merge that follows it"
   assert.equal(last.code, 0, last.out);
 });
 
+test("a branch that merged integration at the pin and later merges the step passes", () => {
+  const { root } = history(8);
+  git(root, "checkout", "-q", "-b", "feat");
+  put(root, "f1.txt", "f\n");
+  commit(root, "f1");
+  git(root, "checkout", "-q", "main");
+  put(root, "c.txt", "c\n");
+  const c = commit(root, "C at 8");
+  git(root, "checkout", "-q", "feat");
+  git(root, "merge", "-q", "--no-ff", "-m", "merge: main into feat", "main");
+  put(root, "f2.txt", "f\n");
+  commit(root, "f2");
+  git(root, "checkout", "-q", "main");
+  schema(root, 9);
+  pin(root, { commit: c });
+  commit(root, "S: step to 9, pin C");
+  git(root, "checkout", "-q", "feat");
+  git(root, "merge", "-q", "--no-ff", "-m", "merge: main into feat", "main");
+  const r = gate(root);
+  assert.equal(r.code, 0, r.out);
+});
+
+test("a pin inside a side branch with a later side commit at its schema fails", () => {
+  const { root } = history(8);
+  git(root, "checkout", "-q", "-b", "side");
+  put(root, "s1.txt", "s\n");
+  const s1 = commit(root, "s1 at 8");
+  put(root, "s2.txt", "s\n");
+  commit(root, "s2 at 8");
+  git(root, "checkout", "-q", "main");
+  put(root, "b.txt", "b\n");
+  commit(root, "b at 8");
+  git(root, "merge", "-q", "--no-ff", "-m", "merge: side", "side");
+  schema(root, 9);
+  commit(root, "step");
+  pin(root, { commit: s1 });
+  const r = gate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /SKEW_PIN_NOT_LAST: /);
+});
+
 test("two_steps_behind_fails", () => {
   const { root, commits } = history(8, 9, 10);
   pin(root, { commit: commits[0] });

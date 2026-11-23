@@ -122,21 +122,28 @@ export function check(root) {
   const then = at.ok ? schemaVersionOf(at.out) : null;
   if (then !== pinned)
     return [`SKEW_PIN_SCHEMA_AT_COMMIT: ${SCHEMA} at ${commit.slice(0, 12)} says ${then ?? "nothing"} but the pin says ${pinned}`];
-  // The last commit at `schemaVersion`: the first commit after it on HEAD's first-parent path
-  // (the merge that brought it in, for a side-branch commit) is already one schema above. None
-  // means HEAD is the commit and the step is in the working tree, which the step check covers.
-  const path = git(root, ["rev-list", "--first-parent", "--ancestry-path", "--reverse", `${commit}..HEAD`]);
-  if (!path.ok) return [`SKEW_PIN_HISTORY_UNAVAILABLE: git rev-list ${commit.slice(0, 12)}..HEAD failed: ${path.err}`];
-  const next = path.out.split("\n")[0];
-  if (next) {
-    const nextAt = git(root, ["show", `${next}:${SCHEMA}`]);
-    const nextV = nextAt.ok ? schemaVersionOf(nextAt.out) : null;
-    if (nextV !== pinned + 1)
-      return [
-        `SKEW_PIN_NOT_LAST: ${commit.slice(0, 12)} is not the last commit at schema ${pinned}: the next commit on HEAD's ` +
-          `first-parent path, ${next.slice(0, 12)}, is at schema ${nextV ?? "nothing"}; pin the last commit at schema ${pinned}`,
-      ];
-  }
+  // The last commit at `schemaVersion`: some child of it (a commit in `commit..HEAD` with it as a
+  // parent) is already one schema above. A merge that only brought it into a branch is a child at
+  // the same schema, so any one child at the next schema is enough. None, with HEAD at the commit,
+  // means the step is in the working tree, which the step check covers.
+  const list = git(root, ["rev-list", "--parents", `${commit}..HEAD`]);
+  if (!list.ok) return [`SKEW_PIN_HISTORY_UNAVAILABLE: git rev-list ${commit.slice(0, 12)}..HEAD failed: ${list.err}`];
+  const children = list.out
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => line.split(" "))
+    .filter(([, ...parents]) => parents.includes(commit))
+    .map(([c]) => c);
+  if (children.length === 0) return [];
+  const versions = children.map((c) => {
+    const at = git(root, ["show", `${c}:${SCHEMA}`]);
+    return at.ok ? schemaVersionOf(at.out) : null;
+  });
+  if (!versions.includes(pinned + 1))
+    return [
+      `SKEW_PIN_NOT_LAST: ${commit.slice(0, 12)} is not the last commit at schema ${pinned}: no commit after it ` +
+        `(${children.map((c) => c.slice(0, 12)).join(", ")}) is at schema ${pinned + 1}; pin the last commit at schema ${pinned}`,
+    ];
   return [];
 }
 

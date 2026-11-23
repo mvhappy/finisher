@@ -330,7 +330,7 @@ export function connect(opts: ConnectOptions): WireClient {
                   { tag, timeoutMs: callTimeoutMs },
                   tag === "tx.commit"
                     ? "check that finisherd is responsive; the commit may have landed, so retry it with the same txId"
-                    : "check that finisherd is responsive, then retry",
+                    : "check that finisherd is responsive and whether the call took effect before retrying it",
                 ),
               ),
             );
