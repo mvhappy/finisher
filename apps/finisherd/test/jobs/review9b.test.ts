@@ -90,6 +90,40 @@ describe("B1: nothing a worker planted is followed by a hook", () => {
     expect(readFileSync(secret, "utf8")).toBe("secret key");
   });
 
+  test.skipIf(win)("a_link_directly_in_a_mapped_out_before_the_hook_fails_the_job", async () => {
+    // The same with `out/` itself mapped (test.files now maps out/scratch/; #424).
+    const secret = join(tmp(), "id_ed25519");
+    writeFileSync(secret, "secret key");
+    let hookRan = false;
+    const fake = scripted("test.files", (host, proc, msg, req) => {
+      symlinkSync(secret, join(req.cwd as string, "out", "result"));
+      host.emit({ type: "message", proc, msg: { t: "result", job: jobOf(msg), value: {} } });
+      host.exit(proc, { reason: "exited", code: 0 });
+    });
+    const t = await testEngine({
+      jobHost: fake.factory,
+      testKinds: {
+        overrides: {
+          "test.files": {
+            files: [
+              { name: "in/data.txt", mode: "read" },
+              { name: "out/", mode: "write" },
+            ],
+            onSucceeded: (ctx) =>
+              Effect.promise(async () => {
+                hookRan = true;
+                await (await ctx.open("out/result")).close();
+              }),
+          },
+        },
+      },
+    });
+    const v = await t.runJob("test.files", {});
+    expect(v).toMatchObject({ state: "failed", error: { code: "JOB_FAILED", details: { file: "out/result", problem: "link" } } });
+    expect(hookRan).toBe(false);
+    expect(readFileSync(secret, "utf8")).toBe("secret key");
+  });
+
   test.skipIf(win)("the_restart_rerun_checks_the_directory_too", async () => {
     const serverData = tmp();
     const control = openControlStore(serverData, { serverId: "sid-test", checkpoint: false });
