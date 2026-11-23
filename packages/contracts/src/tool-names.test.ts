@@ -50,6 +50,12 @@ describe("toolNameOf", () => {
     expect(toolNameOf(at49, hash)).toHaveLength(45);
   });
 
+  test("a 26th character `_` is dropped, so the hashed form never holds `__` (44 characters)", () => {
+    const n = "plugin:@abcdefghijklmnopqrstuvwxy/n/very-long-command-name-here";
+    expect(toolNameOf(n, hash)).toBe(`x_abcdefghijklmnopqrstuvwxy_${vector(n).blake3.slice(0, 16)}`);
+    expect(toolNameOf(n, hash)).toHaveLength(44);
+  });
+
   test("two long plugin names sharing their first 26 characters differ", () => {
     const a = toolNameOf("plugin:@studio-tools/long-running-batch/export-everything", hash)!;
     const b = toolNameOf("plugin:@studio-tools/long-running-batch/export-everything-again", hash)!;
@@ -96,6 +102,16 @@ describe("toolNameOf", () => {
       expect(v.blake3, v.name).toMatch(/^[0-9a-f]{64}$/);
       expect(toolNameOf(v.name, hash), v.name).toBe(v.toolName);
     }
+  });
+
+  test("no tool name, built-in or vector, holds `__` (a client's `mcp__<server>__<tool>` delimiter)", () => {
+    const tools = [
+      ...REGISTRY.commands.flatMap((c) => (c.toolName === undefined ? [] : [c.toolName])),
+      ...VECTORS.map((v) => toolNameOf(v.name, hash)!),
+      ...fixturePluginNames().map((n) => toolNameOf(n, hash)!),
+    ];
+    expect(tools.length).toBeGreaterThan(100);
+    for (const t of tools) expect(t, t).not.toContain("__");
   });
 });
 

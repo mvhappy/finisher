@@ -7,8 +7,8 @@ use serde_json::Value;
 
 use crate::registry::commands;
 
-/// Our own tool-name limit: 64 (the model APIs' and MCP's intersection) less a client's
-/// `mcp__finisher__` prefix.
+/// Our own tool-name limit: room for a client that adds a prefix such as `mcp__finisher__` (15)
+/// and calls an API capped at 64, such as an OpenAI function.
 const TOOL_NAME_MAX: usize = 48;
 
 fn word(s: &str) -> bool {
@@ -109,7 +109,7 @@ fn the_shared_vectors_hold() {
             } else {
                 assert_eq!(
                     tool,
-                    format!("x_{}_{}", &flat[..26], &digest[..16]),
+                    format!("x_{}_{}", flat[..26].trim_end_matches('_'), &digest[..16]),
                     "{name}"
                 );
             }
