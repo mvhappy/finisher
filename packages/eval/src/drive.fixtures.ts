@@ -96,6 +96,14 @@ export function sessionCount(runDir: string): number {
   }
 }
 
+/**
+ * Whether a runner process killed itself (`crashPoint`'s `process.kill(pid, "SIGKILL")`): on POSIX
+ * it ends by that signal; Windows has no signals, so it ends with none and a non-zero exit code.
+ */
+export function killedItself(r: { readonly status: number | null; readonly signal: string | null }, platform: NodeJS.Platform = process.platform): boolean {
+  return platform === "win32" ? r.signal === null && r.status !== null && r.status !== 0 : r.signal === "SIGKILL";
+}
+
 /** What a scripted runner process takes: a drive's plain options and the fake's scripts. */
 export interface ScriptedRun {
   readonly root: string;

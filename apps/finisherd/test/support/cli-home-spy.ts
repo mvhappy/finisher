@@ -10,6 +10,11 @@
 // program and its arguments are recorded too (a process started inside the home, or handed a
 // path in it).
 //
+// One exception it does not model (spec §8.6.2, #290): Codex's exec-policy check lists
+// `<codex home>/rules/` and reads its regular `*.rules` files' text; entries are `lstat`ed, and a
+// link entry is not opened. No Codex
+// session runs under the spy; one that does must allow those calls under `rules/` alone.
+//
 // Use it from `vi.hoisted` (it must exist before the mocks):
 //   const spy = await vi.hoisted(async () => (await import("./support/cli-home-spy.ts")).cliHomeSpy());
 //   vi.mock("node:fs", async (orig) => spy.mockFs(await orig()));

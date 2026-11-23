@@ -4,7 +4,7 @@
 //! a failure throws the error object `{code, message, details, fix?}`.
 //!
 //! Pending transactions (#321, arch D50): `propose`, `withdraw`, `pending`, `pendingBindings`,
-//! `sendForm`, `markSent` and `takeEvents` over [`crate::core::pending`]. Frames and audio show
+//! `sendForm`, `markSent`, `reject` and `takeEvents` over [`crate::core::pending`]. Frames and audio show
 //! them; `stateHash` stays the committed state's and `speculativeHash` is what frames show.
 
 use fin_core::{CoreError, Rational};
@@ -173,6 +173,20 @@ impl Session {
     pub fn mark_sent(&mut self, tx_id: &str) -> Result<String, JsValue> {
         let form = self.0.mark_sent(tx_id).map_err(|e| throw(&e))?;
         Ok(json_of(&form))
+    }
+
+    /// The server definitively refused the sent tx `tx_id` with the error `errorJson` (`{code,
+    /// message, details, fix?}`): it is dropped with what names its entities, and the rest are
+    /// rebased without it (`takeEvents` reports each).
+    pub fn reject(&mut self, tx_id: &str, error_json: &str) -> Result<(), JsValue> {
+        let error: CoreError = serde_json::from_str(error_json).map_err(|e| {
+            throw(
+                &CoreError::new("INVALID_FORMAT", format!("the error does not decode: {e}"))
+                    .with_details(serde_json::json!({ "what": "error", "reason": e.to_string() }))
+                    .with_fix("pass the server's error object as it arrived"),
+            )
+        })?;
+        self.0.reject(tx_id, error).map_err(|e| throw(&e))
     }
 
     /// What happened since the last call, as a JSON array of `resolved`, `rebased` and

@@ -12,7 +12,7 @@
 //! after the pack is disabled or removed.
 
 use clap::{Args, Subcommand};
-use fin_core::captions::presets;
+use fin_core::captions::presets::presets;
 use fin_core::layout::style_key;
 use std::collections::BTreeMap;
 

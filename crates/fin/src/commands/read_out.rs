@@ -1,0 +1,293 @@
+//! The `read` group's answers (arch D54 outputs, #325 Task 4a): `look`, `listen`, `render`
+//! and `view` (`status` is [`super::view::StatusOutput`]). The parts a worker or the server
+//! makes are their values as sent (`fin-media`'s `LookResult`, `ListenResult` and
+//! `ExportReport`, the server's job view), named in each field's documentation. A report's
+//! `file` is `fin-media`'s `ExportFile`, which refuses unknown keys; `fin` does not depend on
+//! `fin-media`, so it stays `Value` here.
+
+use fin_core::Rational;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// `fin look`: the frames drawn, or (`--no-wait`) the job drawing them; `timeline` and `at`
+/// as resolved.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum LookOutput {
+    Drawn(LookDrawn),
+    Queued(LookQueued),
+}
+
+/// `media.look`'s result (`fin-media`'s `LookResult`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LookDrawn {
+    pub timeline: String,
+    pub at: Vec<Rational>,
+    /// In `at` order: each frame's file, size, plan digest and source.
+    pub frames: Vec<Value>,
+    /// The layers left out, and why.
+    pub skipped: Vec<Value>,
+    /// The GPU adapter that drew them.
+    pub adapter: Value,
+    pub stats: Value,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LookQueued {
+    pub timeline: String,
+    pub at: Vec<Rational>,
+    /// The server's job view.
+    pub job: Value,
+}
+
+/// `fin listen`: a line per measurement, the whole result (`--json`), or (`--no-wait`) the
+/// job measuring.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum ListenOutput {
+    Lines(ListenLines),
+    Result(ListenResult),
+    Queued(ListenQueued),
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ListenLines {
+    pub timeline: String,
+    pub from: Rational,
+    pub to: Rational,
+    /// The mix, each track and each note, one line each.
+    pub lines: Vec<String>,
+}
+
+/// `media.listen`'s result (`fin-media`'s `ListenResult`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ListenResult {
+    pub timeline: String,
+    /// The branch rev measured.
+    pub rev: u64,
+    pub from: Rational,
+    pub to: Rational,
+    pub mix: Value,
+    pub tracks: Vec<Value>,
+    pub notes: Vec<Value>,
+    pub stats: Value,
+}
+
+/// `from` and `to` when given.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ListenQueued {
+    pub timeline: String,
+    /// The server's job view.
+    pub job: Value,
+    #[serde(default)]
+    pub from: Option<Rational>,
+    #[serde(default)]
+    pub to: Option<Rational>,
+}
+
+/// `fin render`: the templates (`--list-templates`), the preflight (`--check`, `--dry-run`),
+/// the job (`--no-wait`, or a principal that cannot follow it), the file and its lines, or the
+/// whole report (`--json`). `picked`: the template chosen when none was named.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum RenderOutput {
+    Templates(RenderTemplates),
+    Checked(RenderChecked),
+    Queued(RenderQueued),
+    Unfollowed(RenderUnfollowed),
+    Done(RenderDone),
+    Report(Box<RenderReport>),
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RenderTemplates {
+    pub templates: Vec<Template>,
+    pub lines: Vec<String>,
+}
+
+/// A format template (`media.templates`); `note` says why it is not supported here,
+/// `unsupported` is the refusal.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Template {
+    pub name: String,
+    pub title: String,
+    pub version: u32,
+    pub video: String,
+    pub audio: String,
+    #[serde(default)]
+    pub pack: Option<TemplatePack>,
+    pub supported: bool,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub unsupported: Option<Value>,
+}
+
+/// The content pack serving a template.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TemplatePack {
+    pub id: String,
+    pub version: String,
+}
+
+/// The preflight (`{refusals, warnings}`, none refused) and its lines.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RenderChecked {
+    pub preflight: Value,
+    pub lines: Vec<String>,
+    #[serde(default)]
+    pub picked: Option<Picked>,
+}
+
+/// `next`: the command that follows the job.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RenderQueued {
+    /// The server's job view.
+    pub job: Value,
+    pub next: String,
+    #[serde(default)]
+    pub picked: Option<Picked>,
+}
+
+/// The job runs on; this principal cannot follow it (it needs `jobs.read`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RenderUnfollowed {
+    /// The server's job view.
+    pub job: Value,
+    pub notice: String,
+    pub next: String,
+}
+
+/// The export written: the job's id, the file and the report's lines.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RenderDone {
+    pub job: String,
+    /// The report's `file` (`fin-media`'s `ExportFile`).
+    pub file: Value,
+    pub lines: Vec<String>,
+    #[serde(default)]
+    pub picked: Option<Picked>,
+}
+
+/// The template a render picked, and why.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Picked {
+    pub template: String,
+    #[serde(default)]
+    pub wanted: Option<String>,
+    #[serde(default)]
+    pub aspect: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+    pub why: String,
+}
+
+/// The export report (`fin-media`'s `ExportReport`, spec §9.3), as the worker made it.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RenderReport {
+    pub file: Value,
+    pub bytes: u64,
+    pub blake3: String,
+    pub duration: Rational,
+    pub frames: u64,
+    pub rate: Rational,
+    pub size: Value,
+    pub range: Value,
+    pub template: Value,
+    pub purpose: String,
+    pub video: Value,
+    pub audio: Value,
+    pub av_offset_samples: f64,
+    pub fell_back: Vec<Value>,
+    pub verify: Value,
+    pub digests: Value,
+    pub warnings: Vec<Value>,
+    pub render_version: u32,
+    pub audio_version: u32,
+    #[serde(default)]
+    pub text_engine: Option<String>,
+    pub plan_samples: Vec<Value>,
+    pub rev: u64,
+    pub branch: String,
+}
+
+/// `fin view`: the screenplay lines that fit the budget, what was left out (`elided`) and
+/// the token counts; `resolved` echoes the flags given.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ViewOutput {
+    pub rev: u64,
+    /// `--timeline` as given (`null`: every timeline).
+    pub timeline: Option<String>,
+    pub lines: Vec<String>,
+    pub elided: Vec<Elided>,
+    pub line_tokens: u64,
+    /// `ceil(chars / 4)` of this document.
+    pub response_tokens: u64,
+    #[serde(default)]
+    pub resolved: Option<ViewResolved>,
+}
+
+/// What a budget step left out: `items` lines (`detail`, `text`, `merge`, …), or a timeline's
+/// `tail` from `offset`, with `next` (the `fin view` that shows it) or, when none can,
+/// `next: null` and `blocked`.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Elided {
+    pub step: String,
+    pub items: u64,
+    #[serde(default)]
+    pub timeline: Option<String>,
+    #[serde(default)]
+    pub from: Option<Rational>,
+    #[serde(default)]
+    pub to: Option<Rational>,
+    #[serde(default)]
+    pub offset: Option<u64>,
+    #[serde(default)]
+    pub header: Option<bool>,
+    #[serde(default)]
+    pub next: Option<String>,
+    #[serde(default)]
+    pub blocked: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ViewResolved {
+    #[serde(default)]
+    pub track: Option<String>,
+    #[serde(default)]
+    pub range: Option<ViewRange>,
+    #[serde(default)]
+    pub budget: Option<u64>,
+    #[serde(default)]
+    pub detail: Option<bool>,
+    #[serde(default)]
+    pub full: Option<bool>,
+    #[serde(default)]
+    pub offset: Option<u64>,
+}
+
+/// `--range` resolved; an open end is `null`.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ViewRange {
+    pub from: Option<Rational>,
+    pub to: Option<Rational>,
+}
