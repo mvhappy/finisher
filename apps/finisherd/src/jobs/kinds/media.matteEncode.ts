@@ -330,7 +330,7 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
           if (logged !== undefined) return { ...result, asset: logged.asset, path: logged.path, rev: logged.rev, txId } satisfies MatteCommitted;
           const meta = matteCaller(ctx.host);
           if (meta === undefined) return yield* Effect.fail(noCaller());
-          // Before anything is placed: a revoked caller leaves no file (#388: a placed one stays).
+          // Before anything is placed: a caller already revoked here leaves no file (#388: a placed one stays).
           yield* liveCaller(deps, meta);
           const placed = yield* Effect.tryPromise({ try: () => placeMatte(ctx as PrepareCtx<unknown>, dir, ctx.job.id, matteFileCap(p)), catch: toFinError });
           // Whatever fails from here, the file stays (#388): the orphan sweep's (#363).

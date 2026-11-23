@@ -217,14 +217,15 @@ describe("the job", () => {
     expect(readdirSync(join(real, "sd", "media", "mattes"))).toEqual([]);
   }, 300_000);
 
-  test("a credential revoked during the encode refuses its commit: CREDENTIAL_REVOKED, nothing committed (review S2)", async () => {
+  test("a credential revoked during the encode refuses its commit: CREDENTIAL_REVOKED, nothing committed, its file left for the sweep (review S2, #388)", async () => {
     const { p, serverData, encode } = await setup();
     const meta = caller(U(2));
     endCredential(meta.guard!.credential!);
     const e = (await encode("txr1", true, meta).catch((x: unknown) => x)) as FinError;
     expect(e.code).toBe("CREDENTIAL_REVOKED");
     expect(await mattes(p)).toHaveLength(0);
-    expect(readdirSync(join(p.dir, "assets")).filter((n) => MATTE_FILE.test(n)), "the placed file goes with the refusal").toEqual([]);
+    // The engine's guard refuses after placement: the file stays for the orphan sweep (#388, #363).
+    expect(readdirSync(join(p.dir, "assets")).filter((n) => MATTE_FILE.test(n)), "the placed file stays for the sweep").toHaveLength(1);
     await until(() => readdirSync(join(serverData, "media", "mattes")).length === 0, "the staging is gone");
   }, 300_000);
 
