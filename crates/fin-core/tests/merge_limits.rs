@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use common::memlog::MemLog;
 use common::*;
 use fin_core::history::{
-    EntryStatus, LogView, MergeLimits, MergePlan, ReviewEntry, plan_merge_limited,
+    EntryStatus, LogView, MergeLimits, MergePlan, ReviewEntry, plan_merge_limited, stack_key,
 };
 use fin_core::rebase::reasons;
 use fin_core::{CoreError, Edge, Op, Project, Rational};
@@ -419,4 +419,37 @@ proptest! {
         sorted.sort_by_key(|(seq, _)| *seq);
         prop_assert_eq!(order, sorted);
     }
+}
+
+/// An undo or redo entry names the stack it acts on when that is not its author's own (a
+/// rollback, arch D44, #309): `StackKey::of_record`'s display form. Every other entry has none.
+#[test]
+fn an_entry_names_a_stack_other_than_its_authors() {
+    const BOB: &str = "agent:editor:bob";
+    let mut log = MemLog::new(genesis());
+    log.fork("br1", "main", 0);
+    log.commit("br1", "e1", BOB, vec![delete("c1")]);
+    log.commit("br1", "e2", BOB, vec![delete("c2")]);
+    log.undo_as("br1", &stack_key(BOB), "alice", "u1").unwrap();
+    log.undo("br1", BOB, "u2").unwrap();
+    log.redo("br1", BOB, "r2").unwrap();
+    let (_, entries) = plan(&log, "br1", "main", MergeLimits::default(), true);
+    let stacks: Vec<_> = entries
+        .iter()
+        .map(|e| (e.tx_id.as_str(), e.author.as_str(), e.stack.as_deref()))
+        .collect();
+    assert_eq!(
+        stacks,
+        [
+            ("e1", BOB, None),
+            ("e2", BOB, None),
+            ("u1", "alice", Some(BOB)),
+            ("u2", BOB, None),
+            ("r2", BOB, None),
+        ]
+    );
+    // Absent, the member is not written: an entry without a stack keeps its bytes.
+    let json = serde_json::to_value(&entries[0]).unwrap();
+    assert!(json.get("stack").is_none());
+    assert_eq!(serde_json::to_value(&entries[2]).unwrap()["stack"], BOB);
 }

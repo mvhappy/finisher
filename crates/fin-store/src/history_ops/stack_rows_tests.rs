@@ -1,12 +1,16 @@
 //! `SqlLog::stack_records` and `crate::link_records` (plan 4B Task 20) read the stacks' and the
 //! merged state's view of a branch from `txs` and `record_links` without parsing records; they
-//! must equal the records parsed whole.
+//! must equal the records parsed whole, the stack a record is on included (arch D44: legacy
+//! person authors, a cross-device undo and an undo naming a session's `stack`).
 
-use fin_core::history::{LogView, StackRec};
+use fin_core::history::{LogView, StackKey, StackRec};
 use fin_core::{Edge, Op, Rational, SCHEMA_VERSION, Tx, VideoInfo};
 
 use super::SqlLog;
 use crate::{BranchCreate, HistoryReq, MAIN, MergeReq, Store};
+
+/// An agent session: a stack of its own.
+const BOB: &str = "agent:editor:bob";
 
 fn secs(n: i64) -> Rational {
     Rational::from_int(n)
@@ -52,6 +56,7 @@ fn history(id: &str, author: &str, b: &str) -> HistoryReq {
     HistoryReq {
         tx_id: id.into(),
         author: author.into(),
+        stack: None,
         branch: b.into(),
         dry_run: false,
         args_hash: None,
@@ -121,9 +126,17 @@ fn stack_records_equal_the_parsed_records() {
         .branch
         .id;
     edit(&mut s, &side, "e1", "alice", vec![trim(&c1, 1)]);
-    edit(&mut s, &side, "e2", "bob", vec![trim(&c2, 2)]);
+    edit(&mut s, &side, "e2", BOB, vec![trim(&c2, 2)]);
     s.undo(history("u1", "alice", &side)).unwrap();
     s.redo(history("r1", "alice", &side)).unwrap();
+    // A person acting on the session's stack (a rollback): the record names it.
+    s.undo(HistoryReq {
+        stack: Some(BOB.into()),
+        ..history("u3", "alice", &side)
+    })
+    .unwrap();
+    // Another device takes alice's redo off the owner's stack.
+    s.undo(history("u4", "device:d1", &side)).unwrap();
     edit(&mut s, MAIN, "m1", "carol", vec![trim(&c3, 1)]);
     s.merge(MergeReq {
         tx_id: "mg".into(),
@@ -155,6 +168,18 @@ fn stack_records_equal_the_parsed_records() {
         assert!(cheap.iter().any(|r| r.merge_id.is_some()) || b != MAIN);
         assert!(cheap.iter().any(|r| !r.undoes.is_empty()));
         assert!(cheap.iter().any(|r| r.redoes.is_some()));
+        if b == side {
+            let u3 = cheap.iter().find(|r| r.tx_id == "u3").unwrap();
+            assert_eq!(
+                (u3.author.as_str(), &u3.key),
+                ("alice", &StackKey::Own(BOB.into()))
+            );
+            let u4 = cheap.iter().find(|r| r.tx_id == "u4").unwrap();
+            assert_eq!(
+                (u4.undoes.as_slice(), &u4.key),
+                (&["r1".to_string()][..], &StackKey::Owner)
+            );
+        }
         let links = |r: &fin_core::Record| {
             (
                 r.tx_id.clone(),

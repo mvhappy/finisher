@@ -21,6 +21,10 @@ use integration_support::{self as is, Env, asset, insert};
 use proptest::prelude::*;
 use rusqlite::Connection;
 
+/// The reviewer who drops: an agent session (arch D44), so the person's merges are not on
+/// its stack and "a drop is no unit" reads one stack of drops only.
+const REV: &str = "agent:reviewer:rev";
+
 fn edit(s: &mut Store, branch: &str, id: &str, ops: Vec<Op>) -> CommittedTx {
     let base = s.head(branch);
     s.commit(Tx {
@@ -58,7 +62,7 @@ fn req(id: &str, from: &str, into: &str, drops: &[&str], undrops: &[&str]) -> Dr
     let ids = |l: &[&str]| l.iter().map(|s| s.to_string()).collect();
     DropReq {
         tx_id: id.into(),
-        author: "rev".into(),
+        author: REV.into(),
         into: into.into(),
         from: from.into(),
         drops: ids(drops),
@@ -217,7 +221,7 @@ fn drop_validates_origins_on_source() {
         })
     );
     assert!(c.tx.ops.is_empty());
-    assert_eq!((c.tx.branch.as_str(), c.tx.author.as_str()), (MAIN, "rev"));
+    assert_eq!((c.tx.branch.as_str(), c.tx.author.as_str()), (MAIN, REV));
     assert_eq!(dropped(&s, MAIN), ["e1", "e2"]);
     assert!(dropped(&s, &br1).is_empty(), "a drop binds its own branch");
 
@@ -291,7 +295,7 @@ fn drop_only_of_unmerged_origins() {
     // e2, still dropped, is picked into main and br1 is archived: the undrop stays possible.
     s.cherry_pick(CherryPickReq {
         tx_id: "p1".into(),
-        author: "rev".into(),
+        author: REV.into(),
         origin: "e2".into(),
         into: MAIN.into(),
         dry_run: false,
@@ -300,7 +304,7 @@ fn drop_only_of_unmerged_origins() {
     .unwrap();
     s.set_branch(BranchSet {
         tx_id: "a1".into(),
-        author: "rev".into(),
+        author: REV.into(),
         branch: br1.clone(),
         name: None,
         archived: Some(true),
@@ -380,7 +384,9 @@ fn drop_is_idempotent() {
     assert!(dropped(&s, MAIN).is_empty());
     assert_eq!(merge(&mut s, "m", &br1, MAIN).merged, ["e1", "e2", "e3"]);
     // A drop is no unit on the undo stacks.
-    let stacks = s.undo_stacks(MAIN, "rev").unwrap();
+    let stacks = s
+        .undo_stacks(MAIN, &fin_core::history::stack_key(REV))
+        .unwrap();
     assert!(stacks.undo.is_empty(), "{stacks:?}");
     assert_verifies(&s);
 }

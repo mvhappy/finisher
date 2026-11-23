@@ -250,6 +250,7 @@ fn history_op(h: &mut History, id: &str, redo: bool) {
     let r = HistoryReq {
         tx_id: id.into(),
         author: "test".into(),
+        stack: None,
         branch: MAIN.into(),
         dry_run: false,
         args_hash: None,

@@ -1,15 +1,15 @@
 //! Undo and redo derived from the log (spec §4.5, arch §6.4; plan 4B Decisions 2, 22–25).
 //!
-//! **Stacks** ([`derive_stacks`]) are never stored. For one author on one branch they come
-//! from the branch's own records (seq above its fork), oldest first:
-//! - the author's `edit`, `cherryPick` or `revert` record, or the first record of a `merge`
-//!   group, pushes a unit on the undo stack (a whole merge group is one unit, its id the
-//!   `mergeId`) and clears the redo stack;
-//! - the author's `undo` pops the units it `undoes` and pushes the undo record on the redo
-//!   stack;
-//! - the author's `redo` pops its undo from the redo stack and pushes **the redo record** as a
-//!   unit of its own, `source = Redo` (Decision 23);
-//! - everything else (other authors, `checkpoint`, `branch`, `branchSet`) is skipped;
+//! **Stacks** ([`derive_stacks`]) are never stored. For one stack ([`StackKey`]: the owner's,
+//! every person author's, or one agent's, arch D44) on one branch they come from the branch's
+//! own records (seq above its fork) on that stack ([`StackKey::of_record`]), oldest first:
+//! - an `edit`, `cherryPick` or `revert` record, or the first record of a `merge` group,
+//!   pushes a unit on the undo stack (a whole merge group is one unit, its id the `mergeId`)
+//!   and clears the redo stack;
+//! - an `undo` pops the units it `undoes` and pushes the undo record on the redo stack;
+//! - a `redo` pops its undo from the redo stack and pushes **the redo record** as a unit of
+//!   its own, `source = Redo` (Decision 23);
+//! - everything else (other stacks, `checkpoint`, `branch`, `branchSet`) is skipped;
 //! - last, a unit with a record that was merged away ([`LogView::merged_away`]) drops the undo
 //!   stack from that unit down, and an undo record merged away drops the redo stack from it
 //!   down (Decision 22; arch §6.4 drops both stacks when the branch is merged).
@@ -32,6 +32,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::stack_key::StackKey;
 use super::{LogRec, LogView, Planned};
 use crate::apply::{ApplyMode, apply_tx_mode};
 use crate::error::CoreError;
@@ -74,7 +75,7 @@ pub enum UnitSource {
     Redo { tx_id: String },
 }
 
-/// An author's undo and redo stacks on a branch, bottom first (the top is the last entry).
+/// A stack's undo and redo stacks on a branch, bottom first (the top is the last entry).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Stacks {
@@ -88,8 +89,10 @@ pub struct StackRec {
     pub seq: u64,
     pub tx_id: String,
     pub kind: RecordKind,
-    /// The intent's author (Decision 25).
+    /// The intent's author (Decision 25), for messages.
     pub author: String,
+    /// The stack the record is on ([`StackKey::of_record`]).
+    pub key: StackKey,
     pub merge_id: Option<String>,
     /// The units an `undo` names (`undoes`), newest first.
     pub undoes: Vec<String>,
@@ -105,6 +108,7 @@ impl StackRec {
             tx_id: r.tx_id.clone(),
             kind: r.kind,
             author: r.intent.author.clone(),
+            key: StackKey::of_record(r.kind, &r.intent.author, r.intent.stack.as_deref()),
             merge_id: r.merge_id.clone(),
             undoes: r.undoes.clone().unwrap_or_default(),
             redoes: r.redoes.clone(),
@@ -112,9 +116,9 @@ impl StackRec {
     }
 }
 
-/// The stacks of `author` from a branch's own records `own` (oldest first), dropping from the
+/// The stacks `key` from a branch's own records `own` (oldest first), dropping from the
 /// top-most unit with a record in `merged_away` down (module docs).
-pub fn derive_stacks(own: &[StackRec], author: &str, merged_away: &HashSet<String>) -> Stacks {
+pub fn derive_stacks(own: &[StackRec], key: &StackKey, merged_away: &HashSet<String>) -> Stacks {
     let mut s = Stacks::default();
     // The merge group the top unit is, while its records follow one another.
     let mut group: Option<&str> = None;
@@ -128,7 +132,7 @@ pub fn derive_stacks(own: &[StackRec], author: &str, merged_away: &HashSet<Strin
             continue;
         }
         group = None;
-        if r.author != author {
+        if r.key != *key {
             continue;
         }
         let unit = |id: &str, source: UnitSource| UnitEntry {
@@ -185,7 +189,7 @@ pub fn derive_stacks(own: &[StackRec], author: &str, merged_away: &HashSet<Strin
     s
 }
 
-/// What a planner reads first: the branch's fork and head, and the author's stacks.
+/// What a planner reads first: the branch's fork and head, and the stacks of one key.
 pub(super) struct Read {
     pub(super) fork: u64,
     pub(super) head_seq: u64,
@@ -193,11 +197,11 @@ pub(super) struct Read {
     pub(super) stacks: Stacks,
 }
 
-pub(super) fn read(log: &dyn LogView, branch: &str, author: &str) -> Result<Read, CoreError> {
+pub(super) fn read(log: &dyn LogView, branch: &str, key: &StackKey) -> Result<Read, CoreError> {
     let fork = log.lineage(branch)?.fork_seq();
     let (head_seq, head) = log.head(branch)?;
     let own = log.stack_records(branch, fork, head_seq)?;
-    let stacks = derive_stacks(&own, author, &log.merged_away(branch)?);
+    let stacks = derive_stacks(&own, key, &log.merged_away(branch)?);
     Ok(Read {
         fork,
         head_seq,
@@ -206,19 +210,22 @@ pub(super) fn read(log: &dyn LogView, branch: &str, author: &str) -> Result<Read
     })
 }
 
-/// The `undo` record of `author`'s top unit on `branch` (module docs): `Undo { undoes: [id] }`
-/// with the unit's inverses rebased to the head. `NOTHING_TO_UNDO` when the undo stack is
-/// empty; `CONFLICT` (`details.conflicts`) when an op cannot be carried to the head.
+/// The `undo` record, written by `author`, of the top unit of stack `key` on `branch` (module
+/// docs): `Undo { undoes: [id] }` with the unit's inverses rebased to the head, and `stack`
+/// when `key` is not the author's own ([`StackKey::written_for`]). `NOTHING_TO_UNDO` when the
+/// undo stack is empty; `CONFLICT` (`details.conflicts`) when an op cannot be carried to the
+/// head.
 pub fn plan_undo(
     log: &dyn LogView,
     branch: &str,
+    key: &StackKey,
     author: &str,
     tx_id: &str,
     ids: &mut dyn IdAlloc,
 ) -> Result<Planned, CoreError> {
-    let r = read(log, branch, author)?;
+    let r = read(log, branch, key)?;
     let Some(unit) = r.stacks.undo.last() else {
-        return Err(nothing("NOTHING_TO_UNDO", "undo", branch, author));
+        return Err(nothing("NOTHING_TO_UNDO", "undo", branch, key, author));
     };
     let sources = match &unit.source {
         UnitSource::Records => unit.records.clone(),
@@ -239,23 +246,28 @@ pub fn plan_undo(
     let link = Link::Undo {
         undoes: vec![unit.id.clone()],
     };
-    let tx = intent(tx_id, author, branch, unit.last_seq, ops);
+    let tx = Tx {
+        stack: key.written_for(author),
+        ..intent(tx_id, author, branch, unit.last_seq, ops)
+    };
     rebase_inverse(log, &r, &read, unit.last_seq, (tx, &absorbs), link, ids)
 }
 
-/// The `redo` record of `author`'s top undo on `branch`: `Redo { redoes: <undo txId> }` with
-/// that undo record's inverse rebased to the head. `NOTHING_TO_REDO` when the redo stack is
-/// empty (a new edit by the author clears it); `CONFLICT` as for [`plan_undo`].
+/// The `redo` record, written by `author`, of the top undo of stack `key` on `branch`:
+/// `Redo { redoes: <undo txId> }` with that undo record's inverse rebased to the head, and
+/// `stack` as for [`plan_undo`]. `NOTHING_TO_REDO` when the redo stack is empty (a new edit
+/// on the stack clears it); `CONFLICT` as for [`plan_undo`].
 pub fn plan_redo(
     log: &dyn LogView,
     branch: &str,
+    key: &StackKey,
     author: &str,
     tx_id: &str,
     ids: &mut dyn IdAlloc,
 ) -> Result<Planned, CoreError> {
-    let r = read(log, branch, author)?;
+    let r = read(log, branch, key)?;
     let Some(undo) = r.stacks.redo.last() else {
-        return Err(nothing("NOTHING_TO_REDO", "redo", branch, author));
+        return Err(nothing("NOTHING_TO_REDO", "redo", branch, key, author));
     };
     let read = log.records(branch, undo.last_seq.saturating_sub(1), r.head_seq)?;
     let rec = own_record(&read, &undo.id)?;
@@ -264,7 +276,10 @@ pub fn plan_redo(
     let link = Link::Redo {
         redoes: undo.id.clone(),
     };
-    let tx = intent(tx_id, author, branch, undo.last_seq, ops);
+    let tx = Tx {
+        stack: key.written_for(author),
+        ..intent(tx_id, author, branch, undo.last_seq, ops)
+    };
     rebase_inverse(log, &r, &read, undo.last_seq, (tx, &absorbs), link, ids)
 }
 
@@ -374,17 +389,34 @@ pub(super) fn own_record<'a>(own: &'a [LogRec], tx_id: &str) -> Result<&'a LogRe
     })
 }
 
-pub(super) fn nothing(code: &'static str, what: &str, branch: &str, author: &str) -> CoreError {
+/// `NOTHING_TO_UNDO` / `NOTHING_TO_REDO` on stack `key`: `details` name the branch, the
+/// author asking and the stack (`owner` or the agent's author).
+pub(super) fn nothing(
+    code: &'static str,
+    what: &str,
+    branch: &str,
+    key: &StackKey,
+    author: &str,
+) -> CoreError {
     CoreError::new(
         code,
-        format!("{author} has nothing to {what} on branch {branch}"),
+        format!("{} on branch {branch}", nothing_msg(what, key)),
     )
-    .with_details(json!({ "branch": branch, "author": author }))
+    .with_details(json!({ "branch": branch, "author": author, "stack": key.to_string() }))
     .with_fix(match what {
         "undo" => {
-            "undo takes the author's own edits made on this branch since its fork, newest first; \
-             check the author ($FIN_AUTHOR) and the branch (--branch)"
+            "undo takes the edits on this stack made on this branch since its fork, newest \
+                 first (a person's from every device, an agent session's its own); check the \
+                 branch (--branch)"
         }
-        _ => "redo follows an undo by the same author; a new edit by that author clears it",
+        _ => "redo follows an undo on the same stack; a new edit on that stack clears it",
     })
+}
+
+/// `<who> has nothing to <what>`, without the branch.
+pub(super) fn nothing_msg(what: &str, key: &StackKey) -> String {
+    match key {
+        StackKey::Owner => format!("the owner has nothing to {what}"),
+        StackKey::Own(a) => format!("{a} has nothing to {what}"),
+    }
 }

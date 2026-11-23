@@ -55,6 +55,7 @@ pub struct Planned {
 #[derive(Debug, Clone, Default)]
 pub struct Model {
     pub br: [MBranch; 2],
+    /// By branch and stack ([`super::stack_of`]).
     pub stacks: BTreeMap<(usize, usize), Stacks>,
     /// Side records copied into main by a merge (Decision 22: they drop the side's stacks).
     pub merged_away: HashSet<String>,
@@ -78,7 +79,8 @@ impl Model {
 
     /// The stacks as derived: each drops from its top-most entry with a merged-away record.
     pub fn stacks(&self, b: usize, a: usize) -> Stacks {
-        let mut s = self.stacks.get(&(b, a)).cloned().unwrap_or_default();
+        let key = (b, super::stack_of(a));
+        let mut s = self.stacks.get(&key).cloned().unwrap_or_default();
         if b == SIDE {
             for stack in [&mut s.undo, &mut s.redo] {
                 if let Some(i) = stack
@@ -93,7 +95,7 @@ impl Model {
     }
 
     pub fn raw(&mut self, b: usize, a: usize) -> &mut Stacks {
-        self.stacks.entry((b, a)).or_default()
+        self.stacks.entry((b, super::stack_of(a))).or_default()
     }
 
     pub fn push(&mut self, b: usize, rec: ARec) {
