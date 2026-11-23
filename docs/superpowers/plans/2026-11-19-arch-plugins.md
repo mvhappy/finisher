@@ -388,3 +388,25 @@ Not in this stream: #313 (waits for 8C). #300 (host API feature ids) was deferre
 - 4 Decided (a)+parity: TS `JobFiles.open/list/remove` under strict handles run the parent lstat walk (share `refuseLinkedParents` with files.ts); Linux post-open `readlinkSync(/proc/self/fd/<fd>)` must equal realpath(root)+segments, also in `openChecked`; /proc unreadable → fall back to the walk, never fail. Residual: macOS/Windows; mkdir/list/remove in TS.
 - 5 Decided: codes unchanged (`PLUGIN_PROTOCOL {reason: link, handle, path}`).
 - Steps: no #[cfg(test)] hook. Integration tests on a pre-planted parent link for open (read, write-with-mkdir), list, remove in both SDKs (fail today); unit test in open_at.rs: hold parent fd, swap dir for link, final open lands in original; TS post-open check exported internal, tested directly; remove test: link inside removed tree unlinked, target untouched. Specs: module headers and plugins §3.5 "As built (#312)" "a final link" → "a link at any segment under the root"; "Design (2026-11-22, #447)" with per-platform residual table. No changelog, no protocol bump. Verify: `cargo check -p fin-plugin-sdk --target x86_64-pc-windows-msvc` if installed; disclose Windows tests need a Windows run. Escalate: no.
+
+---
+
+## Task 12: two spellings of one pack kind never share a cache directory (#460, arch D47)
+
+**Branch.** `plug-460-kind-case`, from integration (after #313, Task 8).
+
+**Problem.** A pack kind's `<kind>` is `[a-z][A-Za-z0-9]{0,63}` and becomes a cache directory (`crates/fin-core/src/analysis/kind.rs` `dir_segments`, `crates/fin-node/src/analysis/store.rs` `kind_dir`: `@<publisher>/<name>/<kind>/`). `artifactKindCase` refuses two kinds differing only in ASCII case within one manifest, not across versions: v1 makes `@a/b:faces`, v2 `@a/b:fAces`. On macOS and Windows (case-insensitive by default) both write into one directory. When the index is replaced and rebuilt, `analysis/adopt.rs` builds refs from the on-disk spelling, `verify` fails on the `meta.artifact` mismatch for the other spelling's pairs and deletes them. Low impact (a regenerable cache); pack kinds are not served before 8C Task 16, so the layout can still change without a migration. Plugin ids are lowercase already; only `<kind>` carries case.
+
+**Files.** `crates/fin-core/src/analysis/kind.rs` (`dir_segments`, a decoder for adoption), `crates/fin-node/src/analysis/adopt.rs`, tests `crates/fin-core` kind tests, `crates/fin-node/tests/` analysis cache tests (adoption of both spellings); specs: the sections that record #313 Decision 4 (the cache layout; grep "dir_segments"/"Decision 4" in `docs/specs/`), "Design (2026-11-23, #460)".
+
+**Open design points** (recommendation first):
+
+1. **The directory name of `<kind>`.** (a) *Recommended:* an injective, case-free encoding: each ASCII uppercase letter `X` becomes `_x` (`fAces` → `f_aces`; `_` is outside the kind grammar, so the map is one-to-one and every segment is lowercase), so two spellings are two directories on every OS and adoption decodes the name back. (b) Fold `<kind>` to lower case: one directory for both spellings on every OS (consistent), with adoption reading the kind from `meta.artifact`; two kinds' files share a directory and differ only by `hex16`. (c) Keep the layout and read the kind from `meta.artifact` during adoption only: macOS/Windows still share a directory and Linux does not (layout differs by OS).
+2. **Adoption.** *Recommended:* with (a), a `<kind>` directory whose name does not decode (has uppercase, a `_` not followed by a lowercase letter, or decodes to an invalid kind) is a leftover and deleted as any non-kind name under a plugin directory is today; `verify` keeps checking `meta.artifact` against the decoded ref. An existing un-encoded mixed-case directory from a build between #313 and this task is not a valid name under (a) and is deleted (pack kinds are unserved, so none exist outside tests).
+3. **Device names** (`artifactKindReserved`): the check stays on the kind name; the encoded name of a reserved name cannot become another reserved name (reserved names have no uppercase in the check's folded comparison; to verify).
+
+**Steps.**
+- [ ] **12.1 Failing tests**: `dir_segments` of `@a/b:fAces` is `["@a", "b", "f_aces"]`, of `faces` `["@a","b","faces"]`; the decode round-trips every valid kind and refuses `fAces`, `f_`, `f__a`, `_a`; a cache holding artifacts of both spellings adopts both after the index is removed (fin-node test, on any OS since the encoding makes them distinct directories); a stray `fAces/` directory is deleted at adoption. Run: fail.
+- [ ] **12.2 Implement.**
+- [ ] **12.3 Specs.**
+- [ ] **12.4 Verify**: `cargo test -p fin-core -p fin-node`, clippy, gates; full set before landing.
