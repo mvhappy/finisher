@@ -167,7 +167,7 @@ fn journal_has_no_path() {
     let (sd, root) = (&server.sd, &server.root);
     // A folder outside the project (and outside the server's root) with a name of its own.
     let outside = tempfile::tempdir().unwrap();
-    let outside_root = std::fs::canonicalize(outside.path()).unwrap();
+    let outside_root = dunce::canonicalize(outside.path()).unwrap();
     let outside_dir = outside_root.join("zqxfaraway5512");
     std::fs::create_dir(&outside_dir).unwrap();
     let outside_file = outside_dir.join("zqxoutside5512.mp4");

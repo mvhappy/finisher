@@ -252,6 +252,7 @@ describe("the managed rule while the agent profile is not enforced (owner Q3a)",
   describe("symlinks never carry an unconfined write outside the workspace (review of Task 8)", () => {
     let root: string;
     let ws: string;
+    let fileLinks = true;
     const at = (p: string, platform?: NodeJS.Platform) =>
       Effect.runPromise(providerPermissions({ rules: source([]), dirOf: () => join(root, "P"), ...(platform === undefined ? {} : { platform }) }).explain(s("draft"), { tool: "Write", input: { file_path: p }, unconfined: true }));
     const decide = (tool: string, mode: Session["mode"], p: string) =>
@@ -263,15 +264,24 @@ describe("the managed rule while the agent profile is not enforced (owner Q3a)",
       mkdirSync(join(root, "outside", "dir"), { recursive: true });
       writeFileSync(join(root, "outside", "secret.txt"), "x");
       writeFileSync(join(ws, "real.txt"), "x");
-      symlinkSync(join(root, "outside", "secret.txt"), join(ws, "link.txt"));
-      symlinkSync(join(root, "outside", "dir"), join(ws, "linkdir"));
-      symlinkSync(join(ws, "real.txt"), join(ws, "inner.txt"));
-      symlinkSync(join(root, "outside", "nowhere.txt"), join(ws, "dangling.txt"));
-      symlinkSync(join(ws, "loop"), join(ws, "loop"));
+      symlinkSync(join(root, "outside", "dir"), join(ws, "linkdir"), WIN ? "junction" : "dir");
+      // File symlinks on Windows need SeCreateSymbolicLinkPrivilege (elevation or Developer Mode);
+      // a non-elevated run skips the cases that need them.
+      fileLinks = true;
+      try {
+        symlinkSync(join(root, "outside", "secret.txt"), join(ws, "link.txt"));
+        symlinkSync(join(ws, "real.txt"), join(ws, "inner.txt"));
+        symlinkSync(join(root, "outside", "nowhere.txt"), join(ws, "dangling.txt"));
+        symlinkSync(join(ws, "loop"), join(ws, "loop"));
+      } catch (e) {
+        if (!WIN || (e as NodeJS.ErrnoException).code !== "EPERM") throw e;
+        fileLinks = false;
+      }
     });
     afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-    test("each write tool, every mode: a symlinked file or parent dir that leads outside is denied", async () => {
+    test("each write tool, every mode: a symlinked file or parent dir that leads outside is denied", async (ctx) => {
+      if (!fileLinks) ctx.skip("no file symlink privilege on this host (EPERM)");
       const outside = [
         "link.txt",
         join(ws, "link.txt"),
@@ -294,7 +304,8 @@ describe("the managed rule while the agent profile is not enforced (owner Q3a)",
       }
     });
 
-    test("Codex's apply_patch, unconfined or in plan: every path and move_path must lie inside (#175)", async () => {
+    test("Codex's apply_patch, unconfined or in plan: every path and move_path must lie inside (#175)", async (ctx) => {
+      if (!fileLinks) ctx.skip("no file symlink privilege on this host (EPERM)");
       const patch = (mode: Session["mode"], changes: unknown) =>
         Effect.runPromise(providerPermissions({ rules: source([]), dirOf: () => join(root, "P") }).explain(s(mode), { tool: "apply_patch", input: { changes }, unconfined: true }));
       const add = (path: string) => ({ path, kind: { type: "add" }, diff: "x\n" });

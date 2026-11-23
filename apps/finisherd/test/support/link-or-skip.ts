@@ -13,14 +13,24 @@ beforeEach((ctx) => {
 
 /** The note a skipped case carries (`--reporter=verbose` shows it). */
 export const NO_SYMLINK_PRIVILEGE = "no file symlink privilege on this host (EPERM); the guard was not asked";
+/** The general note: the case needs a file symlink this host may not make. */
+export const NO_FILE_SYMLINK = "no file symlink privilege on this host (EPERM)";
+
+/** The `symlinkSync` type of a directory link: a junction on Windows, which needs no privilege (the target must be absolute). */
+export const DIR_LINK = process.platform === "win32" ? "junction" : "dir";
 
 /** Links `at` to `target` (a junction for a Windows directory link), or skips the test where the host may not. */
 export function linkOrSkip(target: string, at: string, dir = false): void {
   mkdirSync(dirname(at), { recursive: true });
+  symlinkOrSkip(target, at, dir, NO_SYMLINK_PRIVILEGE);
+}
+
+/** As `linkOrSkip` without creating the parent, and with the skip note the caller chooses. */
+export function symlinkOrSkip(target: string, at: string, dir: boolean, note: string = NO_FILE_SYMLINK): void {
   try {
     symlinkSync(target, at, dir ? (process.platform === "win32" ? "junction" : "dir") : "file");
   } catch (e) {
-    if (process.platform === "win32" && !dir && (e as NodeJS.ErrnoException).code === "EPERM" && current !== undefined) current.skip(NO_SYMLINK_PRIVILEGE);
+    if (process.platform === "win32" && !dir && (e as NodeJS.ErrnoException).code === "EPERM" && current !== undefined) current.skip(note);
     throw e;
   }
 }

@@ -7,7 +7,7 @@
 // `NOT_FOUND`; every file that is not the one the model fingerprinted is one `ASSET_CHANGED`.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { open, stat, type FileHandle } from "node:fs/promises";
 import type { BigIntStats } from "node:fs";
 import { request } from "node:http";
@@ -26,6 +26,17 @@ import { makeMediaHttp } from "../src/media/http.ts";
 import { LOCAL } from "../src/principal.ts";
 import { makeTicketedWebSocketServer } from "../src/upgrade.ts";
 import { fastFingerprint } from "./support/media.ts";
+import { symlinkOrSkip } from "./support/link-or-skip.ts";
+
+const WIN = process.platform === "win32";
+
+/** Moves `path`'s ctime and nothing else: a mode change, which on Windows only the read-only bit is (set, then cleared; #495). */
+function moveCtime(path: string): void {
+  if (WIN) {
+    chmodSync(path, 0o444);
+    chmodSync(path, 0o666);
+  } else chmodSync(path, 0o640);
+}
 
 const MIB = 1024 * 1024;
 const agentOf = (id: string, projects: Principal["projects"]): Principal => ({ kind: "agent", id, scopes: ["project.read"], projects, branches: "*", human: false });
@@ -130,7 +141,7 @@ async function rig(options: RigOptions = {}): Promise<Rig> {
     // Two assets may name one file (through links): it is written once, so one fingerprint holds for both.
     if (f.link === undefined || !existsSync(at)) writeFileSync(at, f.data);
     if (f.sparse !== undefined) truncateSync(at, f.sparse);
-    if (f.link !== undefined && !existsSync(join(dir, f.path))) symlinkSync(at, join(dir, f.path));
+    if (f.link !== undefined && !existsSync(join(dir, f.path))) symlinkOrSkip(at, join(dir, f.path), false);
     return { op: "asset.add", id: `$${k}`, path: f.path, fingerprint: fastFingerprint(join(dir, f.path)), ...f.add };
   });
   const committed = JSON.parse(await engine.commit(tx("t1", 0, ops))) as { bindings?: Record<string, string> };
@@ -346,7 +357,7 @@ describe("asset URLs", () => {
     const lut = join(r.dir, FILES.lut!.path);
     writeFileSync(join(tmp, "elsewhere.cube"), CUBE);
     rmSync(lut);
-    symlinkSync(join(tmp, "elsewhere.cube"), lut);
+    symlinkOrSkip(join(tmp, "elsewhere.cube"), lut, false);
     answers.push(await answer("lut"));
     // Gone.
     rmSync(join(r.dir, FILES.mat!.path));
@@ -409,7 +420,7 @@ describe("asset URLs", () => {
             // Its mode changes between two reads: size, mtime and bytes stay, the ctime does not.
             if (!touched && path.endsWith("pic.png")) {
               touched = true;
-              chmodSync(path, 0o640);
+              moveCtime(path);
             }
             return Reflect.apply(fh.read, fh, args) as Promise<unknown>;
           },
@@ -466,7 +477,7 @@ describe("asset URLs", () => {
     expect(b.url.split("/").pop()).toBe(sha(SVG));
     expect((await r.get(b.url)).body.equals(SVG)).toBe(true);
     // The original's ctime moved (same bytes, same mtime): checked again, so read again.
-    chmodSync(join(r.dir, FILES.svg!.path), 0o640);
+    moveCtime(join(r.dir, FILES.svg!.path));
     await r.url(LOCAL, r.ids.svg!);
     expect(opened.filter((p) => p.endsWith("logo.svg"))).toHaveLength(2);
     // Once no live token names the copy, the original is read again.
@@ -491,11 +502,15 @@ describe("asset URLs", () => {
   test("asset_url_stat_before_open: a path that is no regular file is refused without opening it", async () => {
     const opened: string[] = [];
     const r = await rig({ openOriginal: (p, f) => (opened.push(p), open(p, f)) });
-    rmSync(join(r.dir, FILES.bigsvg!.path));
-    execFileSync("mkfifo", [join(r.dir, FILES.bigsvg!.path)]);
+    // Windows has no FIFO to make (#499): the folder case alone there.
+    const notFiles = WIN ? ["lot"] : ["bigsvg", "lot"];
+    if (!WIN) {
+      rmSync(join(r.dir, FILES.bigsvg!.path));
+      execFileSync("mkfifo", [join(r.dir, FILES.bigsvg!.path)]);
+    }
     rmSync(join(r.dir, FILES.lot!.path));
     mkdirSync(join(r.dir, FILES.lot!.path));
-    for (const k of ["bigsvg", "lot"]) expect((await r.fail(LOCAL, r.ids[k]!)).code, k).toBe("ASSET_CHANGED");
+    for (const k of notFiles) expect((await r.fail(LOCAL, r.ids[k]!)).code, k).toBe("ASSET_CHANGED");
     expect(opened).toEqual([]);
   });
 
@@ -567,7 +582,8 @@ describe("asset URLs", () => {
     expect(logs.join("\n")).toMatch(/stage/);
   });
 
-  test("asset_url_log_escapes_the_path: a newline in the model's path cannot forge a log line", async () => {
+  // No Windows file name holds a newline (#499).
+  test.skipIf(WIN)("asset_url_log_escapes_the_path: a newline in the model's path cannot forge a log line", async () => {
     const logs: string[] = [];
     const r = await rig({ logs, files: { img: { ...FILES.img!, path: "graphics/evil\nFORGED line.png" } } });
     rmSync(join(r.dir, "graphics/evil\nFORGED line.png"));

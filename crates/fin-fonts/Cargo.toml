@@ -28,6 +28,10 @@ serde_json = "1"
 sha2 = "0.11"
 zip = { version = "9", optional = true, default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
+# The cache's file identity on Windows (`file_id.rs`, #495).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
 [dev-dependencies]
 # Without default features, so `--no-default-features` tests the crate without `fetch`.
 fin-fonts = { path = ".", default-features = false, features = ["test-hooks"] }

@@ -9,7 +9,7 @@
 // check can run; records imported from another server are never gated.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, JobView, Principal } from "@finisher/contracts";
@@ -26,6 +26,7 @@ import { type CommitGate, type CommitReach, templateAdds, templateGate } from ".
 import type { CataloguedFile } from "../src/library/reach.ts";
 import { makeProjectRegistry, type ProjectRegistryShape, type RegistryOptions } from "../src/projects.ts";
 import { lottieTemplate, writeDotLottie } from "./support/dotlottie.ts";
+import { symlinkOrSkip } from "./support/link-or-skip.ts";
 import { templateTwins } from "./support/fingerprint-twins.ts";
 import { libraryExpect } from "./support/library-expect.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
@@ -496,7 +497,7 @@ describe("the commit gate", () => {
     const reach: CommitReach = { principal: restricted("agent", [projectId]), projects: { ...projects, dirOf: (id: string) => r.dirOf(id) } };
     const outside = write();
     const link = join(dir, "link.lottie");
-    symlinkSync(outside, link);
+    symlinkOrSkip(outside, link, false);
     const tx = await addTemplate(r, projectId, outside, "tx-1");
     const refusals: FinError[] = [];
     for (const path of [outside, join(work, "missing.lottie"), link, "link.lottie"]) {
