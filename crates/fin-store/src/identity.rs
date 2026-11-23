@@ -126,49 +126,86 @@ pub(crate) fn dir_identity(_p: &Path) -> Option<String> {
     None
 }
 
-/// The birth time of directory `p` in ns since the epoch (Linux `statx` `btime`), the half
-/// of [`dir_identity`] a re-attached volume or a reboot that renumbers devices keeps and a
-/// copy (`cp -a`, rsync, a restore) cannot (spec 4 §4.9.1, #408). `None` off Linux and on a
-/// filesystem without birth times.
-pub(crate) fn dir_born(p: &Path) -> Option<String> {
+/// What the server id's clone check reads of the server-data directory (spec 4 §4.9.1,
+/// #408): [`dir_identity`], the birth time (`born`: ns since the epoch, Linux `statx`
+/// `btime`) and the filesystem id (`fs`: Linux `statfs` `f_fsid`). A re-attached volume or a
+/// renumbering reboot keeps the birth time, and on ext4 and Btrfs (derived from the
+/// filesystem UUID, and the subvolume) the filesystem id; a copy (`cp -a`, `rsync -a`) gets a
+/// new birth time, and a copy onto another volume or a Btrfs snapshot another filesystem
+/// id. On XFS the filesystem id follows the device number. Each `None` off Linux and where
+/// the filesystem does not say.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct DirOrigin {
+    pub dir: Option<String>,
+    pub born: Option<String>,
+    pub fs: Option<String>,
+}
+
+/// [`DirOrigin`] of `p` (the test hook's value when set).
+pub(crate) fn dir_origin(p: &Path) -> DirOrigin {
     #[cfg(any(test, feature = "test-hooks"))]
     if let Some(d) = DIR.with(|d| d.borrow().clone()) {
-        return d.1;
+        return d;
     }
-    #[cfg(target_os = "linux")]
-    {
-        let t = std::fs::metadata(p).ok()?.created().ok()?;
-        let ns = t.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
-        (ns != 0).then(|| ns.to_string())
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = p;
-        None
+    DirOrigin {
+        dir: dir_identity(p),
+        born: dir_born(p),
+        fs: dir_fs(p),
     }
 }
 
-/// [`dir_identity`] for the server id's clone check: the test hook's value when set.
-pub(crate) fn server_dir_identity(p: &Path) -> Option<String> {
-    #[cfg(any(test, feature = "test-hooks"))]
-    if let Some(d) = DIR.with(|d| d.borrow().clone()) {
-        return d.0;
+#[cfg(target_os = "linux")]
+fn dir_born(p: &Path) -> Option<String> {
+    // `created` fails where statx gives no birth time.
+    let t = std::fs::metadata(p).ok()?.created().ok()?;
+    let ns = t.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+    (ns != 0).then(|| ns.to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn dir_fs(p: &Path) -> Option<String> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(p.as_os_str().as_bytes()).ok()?;
+    // SAFETY: an all-zero `statfs` is a valid value of that plain struct.
+    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `c` is a NUL-terminated path and `st` is writable for the call.
+    if unsafe { libc::statfs(c.as_ptr(), &mut st) } != 0 {
+        return None;
     }
-    dir_identity(p)
+    // SAFETY: `fsid_t` is two `c_int`s (its fields are private in `libc`).
+    let v: [libc::c_int; 2] = unsafe { std::mem::transmute(st.f_fsid) };
+    (v != [0, 0]).then(|| format!("{:08x}{:08x}", v[0] as u32, v[1] as u32))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn dir_born(_p: &Path) -> Option<String> {
+    None
+}
+
+#[cfg(not(target_os = "linux"))]
+fn dir_fs(_p: &Path) -> Option<String> {
+    None
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
 thread_local! {
-    #[allow(clippy::type_complexity)]
-    static DIR: std::cell::RefCell<Option<(Option<String>, Option<String>)>> = const { std::cell::RefCell::new(None) };
+    static DIR: std::cell::RefCell<Option<DirOrigin>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Test hook: on this thread, the server id's clone check reads directory identity `dir`
-/// (`unix:<dev>:<ino>`) and birth time `born` for any server data.
+/// (`unix:<dev>:<ino>`), birth time `born` and filesystem id `fs` for any server data;
+/// `None` for `dir` clears the hook.
 #[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]
-pub fn set_dir_identity_for_test(dir: Option<&str>, born: Option<&str>) {
-    DIR.with(|d| *d.borrow_mut() = Some((dir.map(str::to_string), born.map(str::to_string))));
+pub fn set_dir_identity_for_test(dir: Option<&str>, born: Option<&str>, fs: Option<&str>) {
+    let o = |v: Option<&str>| v.map(str::to_string);
+    DIR.with(|d| {
+        *d.borrow_mut() = dir.map(|_| DirOrigin {
+            dir: o(dir),
+            born: o(born),
+            fs: o(fs),
+        })
+    });
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
@@ -375,6 +412,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let a = tmp.path().join("a");
         std::fs::create_dir(&a).unwrap();
+        set_dir_identity_for_test(None, None, None);
         let Some(born) = dir_born(&a) else {
             return; // a filesystem without birth times
         };

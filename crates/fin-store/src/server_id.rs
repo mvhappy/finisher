@@ -44,18 +44,25 @@
 //!
 //! **The directory identity** (#408): device numbers are not stable (a volume re-attached on
 //! another node, a reboot that renumbers devices), and volume roots share an inode number, so
-//! on Linux the origin also records the directory's birth time (`dirBorn`,
-//! `identity::dir_born`), which a copy cannot carry. With a birth time recorded and read now,
-//! the directory differs when its inode or birth time does, whatever the device number.
-//! Without one on either side (an origin from before it, a filesystem without birth times,
-//! macOS, Windows) the identity compares whole, as before, with one exception: a legacy origin
-//! whose inode matches on another device keeps the id while a container id is readable (the
-//! upgrade that first records the birth time is often itself a pod moved to another node).
-//! A block-level clone (a VM or volume snapshot) carries inode and birth time: the machine
-//! id, `product_uuid` and twin rules catch it.
+//! on Linux the origin also records the directory's birth time (`dirBorn`) and filesystem id
+//! (`dirFs`, `identity::DirOrigin`). With both recorded and read now, the directory differs
+//! when its inode or birth time does, or its filesystem id and device number both do: a
+//! re-attach keeps the id where the filesystem id is stable (ext4, Btrfs: derived from the
+//! UUID), not on XFS (derived from the device). Plain `cp -a`, `rsync -a` and tar give a copy
+//! a new birth time; a Btrfs snapshot or a copy between volume roots made in the same second
+//! keeps inode and birth time but not the filesystem id. Tools that set birth times
+//! (`rsync --crtimes` where supported, SMB, `debugfs`) can carry them, and a block-level
+//! clone carries all three: the machine id, `product_uuid` and twin rules catch those.
+//! Without them on either side (an origin from before them, a filesystem without birth
+//! times, macOS, Windows) the identity compares whole, as before, with one migration
+//! exception: a legacy origin whose inode matches on another device keeps the id while a
+//! container id is readable (the upgrade that first records them is often itself a pod
+//! moved to another node; a legacy copy between volume roots opened in a container is taken
+//! for it).
 //!
 //! The directory identity and machine id are rewritten with what is read now; the birth
-//! time, like the instance ids, keeps its recorded value while it cannot be read.
+//! time and filesystem id, like the instance ids, keep their recorded values while they
+//! cannot be read.
 //!
 //! # Twins ([`mark_shared`])
 //!
@@ -107,6 +114,9 @@ struct Origin {
     /// before it (#408).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     dir_born: Option<String>,
+    /// The filesystem id ([`crate::identity::DirOrigin::fs`]), recorded with `dir_born`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dir_fs: Option<String>,
     machine: Option<String>,
     /// Absent in origins written before instance ids (module docs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -152,8 +162,8 @@ fn lock(server_data: &Path) -> Result<std::fs::File, StoreError> {
 pub fn server_identity(server_data: &Path) -> Result<ServerIdentity, StoreError> {
     let _lock = lock(server_data)?;
     let mut id = read_or_create(server_data)?;
-    let dir = crate::identity::server_dir_identity(server_data);
-    let born = crate::identity::dir_born(server_data);
+    let here = crate::identity::dir_origin(server_data);
+    let dir = here.dir.clone();
     let machine = crate::identity::machine_id();
     let instance = crate::identity::instance();
     let origin_path = server_data.join(ORIGIN_FILE);
@@ -171,7 +181,7 @@ pub fn server_identity(server_data: &Path) -> Result<ServerIdentity, StoreError>
     let clone = origin.as_ref().filter(|o| o.server_id == id).and_then(|o| {
         let machine_differs = differs(&o.machine, &machine);
         let uuid_differs = differs(&o.product_uuid, &instance.product_uuid);
-        if dir_differs(o, &dir, &born, instance.container.is_some()) {
+        if dir_differs(o, &here, instance.container.is_some()) {
             // A copy: the instance values only name the reason.
             Some(if machine_differs {
                 "otherMachine"
@@ -213,7 +223,8 @@ pub fn server_identity(server_data: &Path) -> Result<ServerIdentity, StoreError>
     let now = Origin {
         server_id: id.clone(),
         dir: dir.clone(),
-        dir_born: keep(born, |o| &o.dir_born),
+        dir_born: keep(here.born.clone(), |o| &o.dir_born),
+        dir_fs: keep(here.fs.clone(), |o| &o.dir_fs),
         machine: machine.clone(),
         container: keep(instance.container, |o| &o.container),
         product_uuid: keep(instance.product_uuid, |o| &o.product_uuid),
@@ -234,32 +245,32 @@ pub fn server_identity(server_data: &Path) -> Result<ServerIdentity, StoreError>
     })
 }
 
-/// The inode of a `unix:<dev>:<ino>` directory identity.
-fn unix_inode(id: &str) -> Option<&str> {
-    let mut parts = id.strip_prefix("unix:")?.splitn(2, ':');
-    let (_dev, ino) = (parts.next()?, parts.next()?);
-    Some(ino)
+/// The device and inode of a `unix:<dev>:<ino>` directory identity.
+fn unix_parts(id: &str) -> Option<(&str, &str)> {
+    id.strip_prefix("unix:")?.split_once(':')
 }
 
 /// Whether the server data is another directory than the one origin `o` recorded (module
-/// docs, #408): with a birth time on both sides, the inode and the birth time decide and the
-/// device number is ignored (a re-attached volume, a renumbering reboot); without one, the
-/// recorded identity as a whole, except that a legacy origin (no birth time yet) with the
-/// same inode on another device inside a container keeps the id once (the upgrade's own pod
-/// restart may have moved the volume).
-fn dir_differs(o: &Origin, dir: &Option<String>, born: &Option<String>, in_container: bool) -> bool {
-    let (Some(then), Some(now)) = (&o.dir, dir) else {
+/// docs, #408). With a birth time and a filesystem id on both sides: another inode or birth
+/// time differs, and so does another filesystem id on another device; the device number
+/// alone (a re-attached volume, a renumbering reboot) does not. Without them, the recorded
+/// identity compares whole, except that a legacy origin (no birth time yet) with the same
+/// inode on another device keeps the id inside a container (a migration trade-off: the
+/// upgrade's own pod restart may have moved the volume, and a copy of a legacy server data
+/// between volume roots, opened in a container, is taken for it).
+fn dir_differs(o: &Origin, here: &crate::identity::DirOrigin, in_container: bool) -> bool {
+    let (Some(then), Some(now)) = (&o.dir, &here.dir) else {
         return false;
     };
-    let same_inode = matches!(
-        (unix_inode(then), unix_inode(now)),
-        (Some(a), Some(b)) if a == b
-    );
-    match (&o.dir_born, born) {
-        (Some(b0), Some(b1)) if unix_inode(then).is_some() && unix_inode(now).is_some() => {
-            !same_inode || b0 != b1
+    let (Some((dev0, ino0)), Some((dev1, ino1))) = (unix_parts(then), unix_parts(now)) else {
+        return then != now;
+    };
+    match (&o.dir_born, &here.born, &o.dir_fs, &here.fs) {
+        (Some(b0), Some(b1), Some(f0), Some(f1)) => {
+            ino0 != ino1 || b0 != b1 || (f0 != f1 && dev0 != dev1)
         }
-        (None, Some(_)) if same_inode && in_container => false,
+        (None, Some(_), _, _) if ino0 == ino1 && in_container => false,
+        (Some(b0), Some(b1), _, _) if b0 != b1 => true,
         _ => then != now,
     }
 }
