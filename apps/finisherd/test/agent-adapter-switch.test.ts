@@ -10,6 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { sandboxStatus } from "@finisher/fin-node";
+import { agentEnforced, sandboxEnv } from "./support/sandbox-env.ts";
 import { BUNDLED_CATALOGUE, Catalogue } from "../src/agent/catalogue/catalogue.ts";
 import { claudeProviderInfo } from "../src/agent/claude/detect.ts";
 import { codexProviderInfo } from "../src/agent/codex/detect.ts";
@@ -27,12 +29,20 @@ const ADAPTERS: readonly Adapter[] = ["claudeCode", "codex"];
 // The markers are shell scripts; a read error needs a file mode root ignores.
 const POSIX = process.platform !== "win32";
 const ROOT = process.getuid?.() === 0;
+/** The status with the `agent` profile not ready on this OS (as before its row). */
+const NOT_READY = () => ({ ...sandboxStatus(), agent: { kind: "disabled" as const, reason: "profileNotReady" as const } });
 
 let dir: string;
+/** The fake CLIs, outside the server data (`dir`), which the agent profile denies. */
+let bins: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "agent-adapter-switch-"));
+  bins = mkdtempSync(join(tmpdir(), "agent-adapter-switch-bins-"));
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(bins, { recursive: true, force: true });
+});
 
 const settingsFile = () => join(dir, "settings.json");
 const settings = (v: unknown) => writeFileSync(settingsFile(), JSON.stringify(v));
@@ -55,7 +65,7 @@ const UNUSABLE: readonly { name: string; write: (adapter: Adapter) => void; skip
 
 /** A CLI that records it was run (`ran`, a file next to it) and answers nothing usable. */
 function marker(name: string): { bin: string; ran: string } {
-  const bin = join(dir, `${name}-bin`);
+  const bin = join(bins, `${name}-bin`);
   mkdirSync(bin, { recursive: true });
   const ran = join(bin, "ran");
   writeFileSync(join(bin, name), `#!/bin/sh\necho "$@" >> '${ran}'\n`, { mode: 0o755 });
@@ -63,8 +73,8 @@ function marker(name: string): { bin: string; ran: string } {
 }
 
 /** The adapter's providers line and the planner over it, both on markers. */
-function chain() {
-  const sandbox = { serverData: dir } as SessionSandboxDeps;
+function chain(status?: SessionSandboxDeps["status"]) {
+  const sandbox = { serverData: dir, ...(status === undefined ? {} : { status }) } as SessionSandboxDeps;
   const claude = marker("claude");
   const codex = marker("codex");
   const pin = { env: { FIN_CODEX_BIN: join(codex.bin, "codex") }, testHooks: true, devCheckout: false, platform: process.platform, arch: process.arch, resourcesDir: join(dir, "none"), cacheRoot: join(dir, "none"), version: "0.0.0", exists: () => true };
@@ -107,10 +117,22 @@ describe.skipIf(!POSIX).each(ADAPTERS)("%s fails closed", (adapter) => {
   }
 
   test("the marker sees a run: with no settings.json the adapter is on and detection runs the CLI", async () => {
-    const { info, ran } = chain();
+    // Pinned to the agent profile not ready (the CLI runs `direct`): the marker writes beside
+    // itself (its twin follows).
+    const { info, ran } = chain(NOT_READY);
     expect(readAgentSettings(dir).settings[adapter]).toEqual({ enabled: true });
     const line = await info[adapter]();
     expect(line).toMatchObject({ harness: adapter, enabled: true });
     expect(existsSync(ran[adapter])).toBe(true);
+  });
+
+  test("with the agent row forced, detection runs the CLI confined: its write beside itself is refused (twin, #425)", async ({ skip }) => {
+    sandboxEnv({ ready: "agent" });
+    agentEnforced(sandboxStatus(), `${adapter} detection twin`, skip);
+    const { info, ran } = chain();
+    // It ran (detected; its `--version` failed: the marker's write was refused, so the shell
+    // exited non-zero) and wrote nothing.
+    expect(await info[adapter]()).toMatchObject({ harness: adapter, enabled: true, detected: true, problem: { code: "PROVIDER_PROTOCOL", message: expect.stringContaining("--version failed") } });
+    expect(existsSync(ran[adapter])).toBe(false);
   });
 });
