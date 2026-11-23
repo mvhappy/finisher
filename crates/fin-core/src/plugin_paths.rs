@@ -9,7 +9,7 @@
 //!   in `tests/plugin_paths.rs` keeps it so).
 //! - [`check_plugin_ops`]: a plugin transaction's prepass before fin-core applies it.
 //!   `asset.add` takes a path inside the project only; `asset.update` (whose `path` is
-//!   required) whose path is the redacted form of the asset's current absolute path means
+//!   required) whose path is the redacted form of the asset's current path outside the project means
 //!   "unchanged", and the real path is put back, so the journal, diff and inverse hold it;
 //!   any other path follows `asset.add`'s rule. A refusal is `PLUGIN_TX_INVALID {reason:
 //!   absolutePath, op}` and never echoes the path.

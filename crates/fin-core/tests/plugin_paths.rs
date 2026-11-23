@@ -61,6 +61,13 @@ const ABSOLUTE: &[(&str, &str)] = &[
     ("..", ""),
     ("../..", ""),
     ("../a/..", "a"),
+    ("a\\../..\\b.mov", "b.mov"),
+    ("../a/", "a"),
+    ("./././..", ""),
+    ("a/./../../b", "b"),
+    ("../C:x.mov", "x.mov"),
+    ("..\\C:", ""),
+    ("../é/клип.mov", "клип.mov"),
 ];
 
 /// Kept as they are: media inside the project (a `..` that stays inside included; the check is
@@ -74,6 +81,8 @@ const RELATIVE: &[&str] = &[
     "..a/b.mov",
     ".../b.mov",
     "%2e%2e/b.mov",
+    "a/C:/../../x",
+    "a/b/../../c.mov",
     "./c.png",
     "clip:1.mov",
     "",
@@ -236,7 +245,10 @@ fn a_plugin_adds_media_by_a_relative_path_only() {
         // The path is never echoed, in the message, the details or the fix.
         let text = serde_json::to_string(&e).unwrap();
         // (`..` and `../..` are in the fix's words.)
-        assert!(path.len() < 6 || !text.contains(path), "{text}");
+        assert!(
+            matches!(*path, ".." | "../..") || !text.contains(path),
+            "{text}"
+        );
         let name = redacted_path(path);
         // (A one-letter name is in any text.)
         assert!(name.len() < 3 || !text.contains(&*name), "{text}");
@@ -302,7 +314,9 @@ fn an_update_with_the_redacted_name_keeps_the_real_path() {
         let mut ops = vec![update(rel, "media/new.mov"), update(abs, path)];
         let e = check_plugin_ops(&p, &mut ops).unwrap_err();
         absolute_path_error(&e, 1);
-        assert!(path.len() < 6 || !serde_json::to_string(&e).unwrap().contains(path));
+        assert!(
+            matches!(*path, ".." | "../..") || !serde_json::to_string(&e).unwrap().contains(path)
+        );
     }
     // A relative path is the plugin's to set; the name of another asset's path is just a
     // relative path; an asset the snapshot lacks (a placeholder) follows `asset.add`'s rule.
