@@ -8,6 +8,7 @@ use crate::commands::asset_update::UpdateArgs;
 use crate::commands::guide::GuideArgs;
 use crate::commands::{context, note};
 use crate::registry::{Command, schema_of};
+use crate::registry_output::{Output, output_of};
 
 pub const AGENT7G_COMMANDS: &[Command] = &[
     // Task 4: a declarative edit list, planned like a batch, committed as one tx.
@@ -22,6 +23,7 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         schema: crate::commands::apply::spec_schema,
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     // Task 10: a project write a batch or apply line may hold (Decision 11, OD3).
     Command {
@@ -35,6 +37,7 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         schema: || schema_of::<UpdateArgs>("asset.update"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     // Task 6: reads of the server's `agent.context` view.
     Command {
@@ -48,6 +51,7 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         schema: || schema_of::<context::NoArgs>("context"),
         id: None,
         aliases: &[],
+        output: output_of::<context::ContextOutput>(),
     },
     Command {
         name: "budget",
@@ -60,6 +64,7 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         schema: || schema_of::<context::NoArgs>("budget"),
         id: None,
         aliases: &[],
+        output: output_of::<context::BudgetOutput>(),
     },
     // Task 7: a note changes the session's own record, no project write: not keyed, no dry run.
     Command {
@@ -73,6 +78,7 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         schema: || schema_of::<note::NoteArgs>("note"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     // Task 8: a read of the server's bundled topics (`agent.guide`).
     Command {
@@ -86,6 +92,7 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         schema: || schema_of::<GuideArgs>("guide"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
 ];
 

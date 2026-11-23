@@ -157,6 +157,20 @@ fn schema_of_an_alias_is_the_current_command_s() {
         assert_eq!(without_notice(alias), current);
     }
     assert_error(&offline(&["schema", "track.create"]), 2, "COMMAND_RETIRED");
+    // `--output` the same way: the current command's output schema, flagged (arch D54, #325).
+    let current = ok(offline(&["schema", "track.add", "--output"]));
+    let mut alias = ok(offline(&["schema", "lane.add", "--output"]));
+    assert_eq!(alias["deprecated"], true, "{alias}");
+    assert_eq!(alias["x-deprecated"], notice(), "{alias}");
+    let map = alias.as_object_mut().unwrap();
+    map.remove("deprecated");
+    map.remove("x-deprecated");
+    assert_eq!(alias, current);
+    assert_error(
+        &offline(&["schema", "track.create", "--output"]),
+        2,
+        "COMMAND_RETIRED",
+    );
     // `fin lane add --help` is the current command's help.
     let help = ok(offline(&["lane", "add", "--help"]));
     assert_eq!(help["commands"][0]["name"], "track.add", "{help}");

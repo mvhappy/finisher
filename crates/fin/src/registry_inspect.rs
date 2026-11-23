@@ -3,6 +3,7 @@
 
 use crate::commands::{inspect, log};
 use crate::registry::{Command, schema_of};
+use crate::registry_output::Output;
 use crate::registry_rpcs::{Row, RpcUse, row, rpc};
 
 const fn read(
@@ -23,6 +24,7 @@ const fn read(
         schema,
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     }
 }
 

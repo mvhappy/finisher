@@ -1,8 +1,10 @@
-//! The one command registry: ids, names, command aliases, groups, usage lines, summaries and
-//! input schemas. The map, `fin help` and `fin schema` are all generated from it.
+//! The one command registry: ids, names, command aliases, groups, usage lines, summaries, input
+//! schemas and declared outputs. The map, `fin help` and `fin schema` are all generated from it.
 
 use schemars::JsonSchema;
 use serde_json::{Value, json};
+
+use crate::registry_output::Output;
 
 #[derive(Clone, Copy)]
 pub struct Command {
@@ -32,6 +34,10 @@ pub struct Command {
     /// The command's old names, live or retired ([`crate::registry_alias`]); never in the map
     /// or `fin help`. None may exist before the first public release (#541).
     pub aliases: &'static [crate::registry_alias::Alias],
+    /// What the command answers on success ([`crate::registry_output`]): checked against what
+    /// it prints in every CLI test; `Untyped` only while listed in
+    /// `tests/data/untyped-outputs.txt`.
+    pub output: crate::registry_output::Output,
 }
 
 impl Command {
@@ -103,6 +109,7 @@ pub const COMMANDS: &[Command] = &[
         schema: batch_line,
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "help",
@@ -115,6 +122,7 @@ pub const COMMANDS: &[Command] = &[
         schema: none,
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "whoami",
@@ -127,6 +135,7 @@ pub const COMMANDS: &[Command] = &[
         schema: none,
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "schema",
@@ -139,6 +148,7 @@ pub const COMMANDS: &[Command] = &[
         schema: none,
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "schema.param",
@@ -151,6 +161,7 @@ pub const COMMANDS: &[Command] = &[
         schema: none,
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
 ];
 
