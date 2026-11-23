@@ -11,22 +11,26 @@ use common::moves::{slide, with_v2};
 use common::*;
 use fin_core::rebase::{Conflict, Since, Window, reasons, remap_conflict, seen_conflicts};
 use fin_core::{
-    ApplyMode, AssetKind, AssetMove, AssetUpdate, BinAdd, CommittedTx, Edge, FontFace, FontFile,
-    FontFormat, FontRepin, FontUnpin, InsertMode, ItemBody, ItemInsert, ItemSplit, MemIds, Op,
-    ParamSet, ParamValue, Project, Rational, Shift, TrackAdd, TrackKind, TrackMove, TrackRemove,
-    TrackRestore, Tx, apply_tx, apply_tx_mode, rebase_tx,
+    ApplyMode, AssetKind, AssetMove, AssetUpdate, BinAdd, ChangeKind, CommittedTx, DeleteMode,
+    Edge, FontFace, FontFile, FontFormat, FontRepin, FontUnpin, InsertMode, ItemBody, ItemDelete,
+    ItemInsert, ItemMove, ItemSplit, ItemTrim, MemIds, Op, ParamSet, ParamValue, Project, Rational,
+    Shift, TrackAdd, TrackKind, TrackMove, TrackRemove, TrackRestore, TrimMode, Tx, apply_tx,
+    apply_tx_mode, rebase_tx,
 };
 use proptest::prelude::*;
 
-/// A branch's records and the state after each (`states[rev]`).
+/// A branch's records and the state after each (`states[rev]`). Ids are allocated as a store
+/// does, never reused: an item removed and a new one never share an id.
 struct Log {
     states: Vec<Project>,
     records: Vec<CommittedTx>,
+    ids: MemIds,
 }
 
 impl Log {
     fn new(p: Project) -> Log {
         Log {
+            ids: MemIds::after(&p),
             states: vec![p],
             records: Vec::new(),
         }
@@ -40,8 +44,8 @@ impl Log {
     fn commit(&mut self, author: &str, tx_id: &str, ops: Vec<Op>) {
         let rev = self.records.len() as u64 + 1;
         let t = mine(author, tx_id, rev - 1, ops);
-        let p = self.head();
-        let a = apply_tx(p, &t, &mut MemIds::after(p)).unwrap_or_else(|e| panic!("{tx_id}: {e}"));
+        let p = self.states.last().unwrap();
+        let a = apply_tx(p, &t, &mut self.ids).unwrap_or_else(|e| panic!("{tx_id}: {e}"));
         self.records.push(CommittedTx {
             rev,
             tx: t,
@@ -473,6 +477,145 @@ fn slot_in_a_list_another_author_reordered() {
         one(log.judge(0, 1, vec![add])),
         (0, reasons::SAME_PARAM.into(), Some("b1".into()))
     );
+}
+
+// ---- the track end before the base ----
+//
+// Alice appends at the end, resolved at the head (her base); another author's record before
+// it moved the end she saw at `seenRev` with no shift.
+
+fn lift(item: &str) -> Op {
+    ItemDelete {
+        item: item.into(),
+        mode: DeleteMode::Lift,
+    }
+    .into()
+}
+
+fn strict_trim(item: &str, edge: Edge, by: i64) -> Op {
+    ItemTrim {
+        item: item.into(),
+        edge,
+        delta: secs(by),
+        mode: TrimMode::Overwrite,
+        alone: false,
+    }
+    .into()
+}
+
+/// The one conflict of `all`, as [`one`], and the ids and kinds its `since.changes` name.
+fn end_moved(all: Option<Vec<Conflict>>, rec: &str) -> Vec<(String, ChangeKind)> {
+    let c = all.clone().expect("a conflict")[0].clone();
+    assert_eq!(
+        one(all),
+        (0, reasons::CHANGED_SINCE_SEEN.into(), Some(rec.into()))
+    );
+    since(&c)
+        .changes
+        .into_iter()
+        .map(|ch| (ch.id, ch.change))
+        .collect()
+}
+
+/// c1 [0,10) c2 [10,20); bob lifts c2: the end alice saw (20) is 10 now, with no shift.
+#[test]
+fn shiftless_removal_of_the_last_item_moves_the_end() {
+    let mut log = Log::new(with_clips(&[10, 10]));
+    log.commit("bob", "b1", vec![lift("c2")]);
+    for op in [ins("$x", 10, 5), overwrite("$x", 10, 5)] {
+        let got = end_moved(log.judge(0, 1, vec![op]), "b1");
+        assert_eq!(got, [("c2".into(), ChangeKind::Removed)]);
+    }
+    // Read after it: nothing to judge.
+    assert_eq!(log.judge(1, 1, vec![ins("$x", 10, 5)]), None);
+    // Its own lift only moves the frame.
+    let mut log = Log::new(with_clips(&[10, 10]));
+    log.commit("alice", "a1", vec![lift("c2")]);
+    assert_eq!(log.judge(0, 1, vec![ins("$x", 10, 5)]), None);
+}
+
+/// The last item lifted leaves the track empty: the position has an `empty` anchor.
+#[test]
+fn shiftless_removal_of_the_only_item_moves_the_end() {
+    let mut log = Log::new(with_clips(&[10]));
+    log.commit("bob", "b1", vec![lift("c1")]);
+    let got = end_moved(log.judge(0, 1, vec![ins("$x", 0, 5)]), "b1");
+    assert_eq!(got, [("c1".into(), ChangeKind::Removed)]);
+}
+
+/// Bob's strict trim takes the end from 20 to 16, carol appends after it: the end alice
+/// reads at her base is carol's new item, and the trim is what moved the one she saw.
+#[test]
+fn shiftless_trim_of_the_last_item_then_an_append_moves_the_end() {
+    let mut log = Log::new(with_clips(&[10, 10]));
+    log.commit("bob", "b1", vec![strict_trim("c2", Edge::End, -4)]);
+    // The trimmed item is the end at the base: its edge is the anchor.
+    let got = end_moved(log.judge(0, 1, vec![ins("$x", 16, 5)]), "b1");
+    assert_eq!(got, [("c2".into(), ChangeKind::Updated)]);
+    log.commit("carol", "k1", vec![overwrite("$y", 16, 5)]);
+    let got = end_moved(log.judge(0, 2, vec![ins("$x", 21, 5)]), "b1");
+    assert_eq!(got, [("c2".into(), ChangeKind::Updated)]);
+    // Seen after the trim: carol's append alone passes.
+    assert_eq!(log.judge(1, 2, vec![ins("$x", 21, 5)]), None);
+}
+
+/// A strict trim of an item an unchanged one follows never moved the end.
+#[test]
+fn shiftless_trim_before_the_last_item_passes() {
+    let mut log = Log::new(with_clips(&[10, 10]));
+    log.commit("bob", "b1", vec![strict_trim("c1", Edge::End, -4)]);
+    assert_eq!(log.judge(0, 1, vec![ins("$x", 20, 5)]), None);
+}
+
+/// Bob moves the last item to another track: the end of t1 is c1's now.
+#[test]
+fn last_item_moved_away_moves_the_end() {
+    let mut log = Log::new(with_v2(with_clips(&[10, 10])));
+    let moved: Op = ItemMove {
+        item: "c2".into(),
+        track: "t3".into(),
+        at: secs(0),
+        mode: InsertMode::Overwrite,
+    }
+    .into();
+    log.commit("bob", "b1", vec![moved]);
+    let got = end_moved(log.judge(0, 1, vec![ins("$x", 10, 5)]), "b1");
+    assert!(got.iter().any(|(id, _)| id == "c2"), "{got:?}");
+}
+
+/// Bob replaces the last item in one record (a lift, then a longer item where it was): the
+/// end alice reads is bob's new item, and the one she saw is gone.
+#[test]
+fn last_item_replaced_moves_the_end() {
+    let mut log = Log::new(with_clips(&[10, 10]));
+    log.commit("bob", "b1", vec![lift("c2"), overwrite("$y", 10, 15)]);
+    let got = end_moved(log.judge(0, 1, vec![ins("$x", 25, 5)]), "b1");
+    assert!(got.contains(&("c2".into(), ChangeKind::Removed)), "{got:?}");
+}
+
+/// Several records: bob lifts the last item, then appends; the lift is the record named.
+/// After alice's own lift, bob's append alone passes.
+#[test]
+fn end_moved_by_an_earlier_record_of_the_window_is_named() {
+    let mut log = Log::new(with_clips(&[10, 10]));
+    log.commit("bob", "b1", vec![lift("c2")]);
+    log.commit("bob", "b2", vec![overwrite("$y", 10, 5)]);
+    let got = end_moved(log.judge(0, 2, vec![ins("$x", 15, 5)]), "b1");
+    assert_eq!(got, [("c2".into(), ChangeKind::Removed)]);
+    let mut log = Log::new(with_clips(&[10, 10]));
+    log.commit("alice", "a1", vec![lift("c2")]);
+    log.commit("bob", "b1", vec![overwrite("$y", 10, 5)]);
+    assert_eq!(log.judge(0, 2, vec![ins("$x", 15, 5)]), None);
+}
+
+/// The limit: a lift is judged without the extent it had, so one before the last item refuses
+/// an append too (refuses more, never less).
+#[test]
+fn lift_before_the_last_item_refuses_too() {
+    let mut log = Log::new(with_clips(&[10, 10]));
+    log.commit("bob", "b1", vec![lift("c1")]);
+    let got = end_moved(log.judge(0, 1, vec![ins("$x", 20, 5)]), "b1");
+    assert_eq!(got, [("c1".into(), ChangeKind::Removed)]);
 }
 
 // ---- properties ----

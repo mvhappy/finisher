@@ -12,6 +12,9 @@
 //! - moved the item edge a position is anchored to (a trim of that edge, a slide or move of the
 //!   item), or created or removed the anchor item (`CHANGED_SINCE_SEEN`). The last item of a
 //!   track-end anchor may be new: the end is what the position names;
+//! - could have moved, with no shift, the end a track-end position (or one on an empty track)
+//!   names: a removal, move or end trim of an item on that track (`CHANGED_SINCE_SEEN`,
+//!   `seen_end`);
 //! - used the list a slot is in (`SAME_PARAM`, as the engine's slot rule).
 //!
 //! Without the frames between the records, a track-end position is known only at the base: an
@@ -33,6 +36,7 @@ use super::footprint::{Footprint, Touch};
 use super::map::{Assoc, Mapping, StepMap};
 use super::places::places;
 use super::seen::{Hit, Theirs};
+use super::seen_end::end_hit;
 
 /// The parameter an item move or slide records (`item.move`, `item.slide`: its start).
 const START: &str = "start";
@@ -73,6 +77,11 @@ pub(super) fn hits(
                 .and_then(Option::as_ref);
             if let Some(a) = a {
                 out.extend(anchor_hit(k, a, before, theirs));
+                // The end as resolved here; an end our own earlier op made is ours.
+                let end = a.track_end && !a.end.as_deref().is_some_and(|x| x.starts_with('$'));
+                if end || a.empty.is_some() {
+                    out.extend(end_hit(k, base, &track, before, theirs));
+                }
             }
             let Ok(at) = mapping.map_from(n - k, &track, *p, Assoc::After) else {
                 continue;

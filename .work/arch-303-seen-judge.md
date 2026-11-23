@@ -6,7 +6,8 @@ judgment in `fin-core` (`rebase::seen`), pure, for Task 3's store to call.
 
 ## Status
 - Built: `rebase/seen.rs` (`Window`, `seen_conflicts`, `remap_conflict`, `Since`,
-  `SeenWindow`), `rebase/seen_pos.rs` (addresses before the base), reasons
+  `SeenWindow`), `rebase/seen_pos.rs` (addresses before the base), `rebase/seen_end.rs`
+  (a track end moved with no shift: review fix), reasons
   `CHANGED_SINCE_SEEN`, `MOVED_SINCE_SEEN`, `SEEN_TOO_OLD`, `engine::own_frame`,
   `Rebased.own`; tests `crates/fin-core/tests/seen_rev.rs`.
 - Interface differs from the plan's block: `Window` carries `base: &Project` (the readers
@@ -19,11 +20,13 @@ judgment in `fin-core` (`rebase::seen`), pure, for Task 3's store to call.
 
 ## Blockers/questions
 - `Since`/`SeenWindow` are not in the schema export yet (the D51 plan registers them).
-- Known limit: an overwrite append (no shift) followed by a ripple append before the base
-  reads as a move of the track end (refuses more, never less).
+- Known limits (refuse more, never less): an overwrite append (no shift) followed by a ripple
+  append before the base reads as a move of the track end; a lift, move or slide anywhere on
+  the track before the base refuses an append (`seen_end`: diffs hold no extents, so the end
+  at `seenRev` cannot be rebuilt; an exact rule needs the project at `w` from the store).
 
 ## Last verification (2026-11-23)
-- Pass: `cargo test -p fin-core --test seen_rev` (22), `cargo test -p fin-core` (1145),
+- Pass: `cargo test -p fin-core --test seen_rev` (30), `cargo test -p fin-core` (1153),
   `cargo clippy -p fin-core --all-targets -- -D warnings`, `cargo fmt --check`.
 - `node scripts/gates.mjs`: 46 of 50 pass. Not run to the end, environment only: disk full
   (generated types, registry), third_party submodules absent (native deps, clippy of the

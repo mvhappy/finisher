@@ -12,8 +12,10 @@
 //! - **Addresses, before the base `(w, baseRev]`** (`seen_pos`). The ops are the ones sent, so
 //!   the rule is about what their author could not have seen, read in each op's own frame with
 //!   the engine's readers: a shift that moved a position (`MOVED_SINCE_SEEN`), a change of the
-//!   item edge a position is anchored to (`CHANGED_SINCE_SEEN`), a use of the list a slot is in
-//!   (`SAME_PARAM`). A content offset is the entity rule's: a start trim touches the item.
+//!   item edge a position is anchored to (`CHANGED_SINCE_SEEN`), a change that could have
+//!   moved a track end with no shift (`CHANGED_SINCE_SEEN`, `seen_end`), a use of the list a
+//!   slot is in (`SAME_PARAM`). A content offset is the entity rule's: a start trim touches the
+//!   item.
 //! - **After the base `(baseRev, head]`: identity.** The engine rebases the write as any stale
 //!   commit, and the store commits it only when the rebased ops are the ones sent
 //!   ([`remap_conflict`], whoever wrote the records between).

@@ -19,6 +19,7 @@ pub mod placement;
 pub mod places;
 mod rerun;
 pub mod seen;
+mod seen_end;
 mod seen_pos;
 mod steps;
 
