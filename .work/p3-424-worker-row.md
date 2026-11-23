@@ -16,5 +16,8 @@
 - Disk: the build host had 20 GB free at the stop.
 
 ## Last verification
-- fin-compositor test and clippy ok; fin-sandbox spawner_linux and status ok;
-  check-generated-types and check-file-size ok.
+- At e98a4f92b + fixes: fin-sandbox spawner_linux/status/escape_worker_linux ok; fin-compositor
+  ok; media_sandbox 11 + host_sandbox 7 (FIN_GPU=software FIN_REQUIRE_GPU=1
+  FIN_REQUIRE_LANDLOCK=1); clippy clean but #512 (media_look.rs, not this branch); vitest
+  jobs + jobhost + server + jobs-rpc + media-look-kind 402 passed, warm-sandbox control fixed
+  (11 passed); e2e auth, sandbox, look pass; gates only #456.

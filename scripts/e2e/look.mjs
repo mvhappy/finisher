@@ -421,7 +421,9 @@ async function killedLook(sd, project, tmp, jobs, root) {
   const warm = mediaWorkers(root);
   const pending = finAsync(sd, project, ["look", "--at", at.join(","), "--size", "540x960", "--out", out, "--originals"]);
   await waitFor("the first PNG of the job", () => pngsBelow(jobs).length > 0, 60_000, () => `: ${pngsBelow(jobs).length} found`, 5);
-  const workers = warm.length > 0 ? warm : mediaWorkers(root);
+  // Under the worker profile (Linux, #424) a look reading outside the project's sources runs
+  // cold, in a process started after the listing above: both are killed.
+  const workers = [...new Set([...warm, ...mediaWorkers(root)])];
   if (workers.length === 0) throw new Error("no fin-workers media process to kill");
   for (const pid of workers) process.kill(pid, "SIGKILL");
   log(`killed media worker(s) ${workers.join(", ")}`);
