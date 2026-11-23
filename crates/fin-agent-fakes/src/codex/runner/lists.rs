@@ -35,6 +35,8 @@ fn with_home(v: &mut Value, home: &str) {
         // A path (it starts at the home): the template's own separators first, so the home is
         // left as given. Prose that names the home keeps its `/`.
         Value::String(s) if s.starts_with("$CODEX_HOME") => {
+            // A home ending in its separator joins as a component join would: once.
+            let home = home.trim_end_matches(['/', std::path::MAIN_SEPARATOR]);
             *s = s
                 .replace('/', std::path::MAIN_SEPARATOR_STR)
                 .replace("$CODEX_HOME", home);
