@@ -1,16 +1,19 @@
 // Branch and history RPCs through the ProjectRegistry (plan 4B Task 18): hubs are keyed by
 // branch id, every record of a result reaches its own branch's hub in rev order, dry runs
-// publish nothing.
+// publish nothing. Undo per person (arch D44, #309): a device undoes the local `fin`'s edit, and
+// through the chain a person's principal neither stores a client `stack` nor writes as a session.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { FinError } from "@finisher/contracts";
+import { type FinError, type Principal, SCOPES } from "@finisher/contracts";
 import type { BranchCreated, CommittedTx, HistoryResult, MergeReport, RecoverReport } from "@finisher/core-types";
 import { Effect, Exit, Fiber, Scope, Stream } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { publishResult } from "../src/history.ts";
 import { Hubs } from "../src/hubs.ts";
+import { LOCAL } from "../src/principal.ts";
 import { makeProjectRegistry, type ProjectRegistryShape } from "../src/projects.ts";
+import { chainHarness } from "./support/chain-harness.ts";
 import { addAsset, insert, tx } from "./support/ndjson-client.ts";
 
 let tmp: string;
@@ -128,11 +131,12 @@ describe("branch and history RPCs", () => {
     await project();
     const br = (await create("b1", "feature")).branch.id;
     await run(r.commit(projectId, branchTx("t-b1", br, 2, [{ op: "clip.delete", clip }])));
-    await run(r.commit(projectId, { ...tx("t-m", 3, [{ op: "clip.delete", clip }]), author: "bob" }));
+    await run(r.commit(projectId, { ...tx("t-m", 3, [{ op: "clip.delete", clip }]), author: SESSION }));
     const err = await failure(r.history(projectId, "merge", { projectId, txId: "m1", author, from: br, into: "main" }));
     expect(err.code).toBe("CONFLICT");
     expect(Array.isArray((err.details as { conflicts?: unknown }).conflicts)).toBe(true);
-    // Undoing an insert whose clip another author removed meanwhile: refused, nothing published.
+    // Undoing an insert whose clip an agent session removed meanwhile (not a unit of the
+    // person's, arch D44): refused, nothing published.
     const onMain = watch("main", 4);
     await settle();
     const undo = await failure(r.history(projectId, "undo", { projectId, txId: "u1", author: "test", branch: "main" }));
@@ -269,5 +273,90 @@ describe("branch and history RPCs", () => {
     // A dry run reaches nobody.
     await run(r.history(projectId, "merge", { projectId, txId: "m2", author, from: "feature", into: "main", dryRun: true }));
     expect(hooked).toHaveLength(seen.length);
+  });
+});
+
+/** An agent session's author (agent/reach.ts `sessionAuthor`). */
+const SESSION = "agent:editor:01sess000000000000000000000";
+const DEVICE: Principal = { kind: "device", id: "01dev00000000000000000000a", scopes: [...SCOPES], projects: "*", branches: "*", human: true };
+
+/** The chain over the real registry: client 1 is the local `fin`, client 2 a paired device. */
+function chained() {
+  const projects = {
+    isOpen: r.isOpen,
+    dirOf: r.dirOf,
+    resolveBranch: r.resolveBranch,
+    branches: (id: string) => Effect.map(r.branches(id, true), (b) => b.branches),
+  };
+  const h = chainHarness({ 1: LOCAL, 2: DEVICE }, { projects }, () => ({
+    "tx.commit": (p: { projectId: string; tx: unknown }) => r.commit(p.projectId, p.tx),
+    "history.undo": (p: { projectId: string }) => r.history(p.projectId, "undo", p),
+  }));
+  const answer = async (client: number, tag: string, payload: unknown) => {
+    const exit = await h.call(client, tag, payload);
+    return Exit.isSuccess(exit) ? { ok: exit.value as never } : { err: (Exit.findErrorOption(exit) as { value: FinError }).value };
+  };
+  return { answer };
+}
+
+describe("undo per person through the chain (arch D44, #309)", () => {
+  test("a device's history.undo takes the local fin's edit", async () => {
+    await project();
+    const c = chained();
+    const e1 = (await c.answer(1, "tx.commit", { projectId, tx: { ...tx("e1", 2, [edit(10)]), author: "fin" } })).ok as unknown as CommittedTx;
+    expect(e1.tx.author).toBe("fin");
+    const u = (await c.answer(2, "history.undo", { projectId, txId: "u1", author: "fin", branch: "main" })).ok as unknown as HistoryResult;
+    expect(u.undone).toEqual(["e1"]);
+    // The chain stamps the device's own author; the record names no stack.
+    expect(u.committed[0]!.tx.author).toBe(`device:${DEVICE.id}`);
+    expect("stack" in u.committed[0]!.tx).toBe(false);
+  });
+
+  test("a client stack (or subject) in the payload is not stored", async () => {
+    await project();
+    const c = chained();
+    const sent = { ...tx("e1", 2, [edit(10)]), author: "fin", stack: SESSION, subject: "owner" };
+    const got = await c.answer(1, "tx.commit", { projectId, tx: sent });
+    expect(got.err).toBeUndefined();
+    const stored = (await run(r.txGet(projectId, "e1"))) as unknown as CommittedTx;
+    expect("stack" in stored.tx || "subject" in stored.tx).toBe(false);
+    // An undo naming a session's stack acts on the caller's own (the owner's).
+    await run(r.commit(projectId, { ...tx("s1", 3, [edit(20)]), author: SESSION }));
+    const u = (await c.answer(1, "history.undo", { projectId, txId: "u1", author: "fin", branch: "main", stack: SESSION })).ok as unknown as HistoryResult;
+    expect(u.undone).toEqual(["e1"]);
+    expect("stack" in u.committed[0]!.tx).toBe(false);
+  });
+
+  test("a local caller sending a live session's exact author is refused reservedAuthor, and the session's stack is unchanged", async () => {
+    await project();
+    const c = chained();
+    await run(r.commit(projectId, { ...tx("s1", 2, [edit(10)]), author: SESSION }));
+    const commit = await c.answer(1, "tx.commit", { projectId, tx: { ...tx("x1", 3, [edit(20)]), author: SESSION } });
+    expect(commit.err).toMatchObject({ code: "INVALID_REQUEST", details: { field: "author", reason: "reservedAuthor", author: SESSION } });
+    const undo = await c.answer(1, "history.undo", { projectId, txId: "x2", author: SESSION, branch: "main" });
+    expect(undo.err).toMatchObject({ code: "INVALID_REQUEST", details: { field: "author", reason: "reservedAuthor" } });
+    for (const author of ["mcp:01m", "plugin:p", "policy:autoMerge", "system:x"]) {
+      const refused = await c.answer(1, "tx.commit", { projectId, tx: { ...tx("x3", 3, [edit(20)]), author } });
+      expect(refused.err?.code, author).toBe("INVALID_REQUEST");
+    }
+    expect((await run(r.snapshot(projectId, "main"))).rev).toBe(3);
+    // The session's own undo still finds its edit on top of its stack.
+    const own = (await run(r.history(projectId, "undo", { projectId, txId: "su", author: SESSION, branch: "main" }))) as HistoryResult;
+    expect(own.undone).toEqual(["s1"]);
+    // A device's author is stamped, whatever it sends: not refused.
+    const device = await c.answer(2, "tx.commit", { projectId, tx: { ...tx("d1", 4, [edit(30)]), author: SESSION } });
+    expect((device.ok as unknown as CommittedTx).tx.author).toBe(`device:${DEVICE.id}`);
+  });
+
+  test("a local caller's own retry under its plain author still answers its record", async () => {
+    await project();
+    const c = chained();
+    const body = { projectId, tx: { ...tx("e1", 2, [edit(10)]), author: "alice" } };
+    const first = (await c.answer(1, "tx.commit", body)).ok as unknown as CommittedTx;
+    const again = (await c.answer(1, "tx.commit", body)).ok as unknown as CommittedTx;
+    expect([again.rev, again.tx.txId, again.tx.author]).toEqual([first.rev, "e1", "alice"]);
+    const u = (await c.answer(1, "history.undo", { projectId, txId: "u1", author: "alice", branch: "main" })).ok as unknown as HistoryResult;
+    const retry = (await c.answer(1, "history.undo", { projectId, txId: "u1", author: "alice", branch: "main" })).ok as unknown as HistoryResult;
+    expect(retry.committed[0]!.rev).toBe(u.committed[0]!.rev);
   });
 });

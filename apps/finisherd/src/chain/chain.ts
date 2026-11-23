@@ -39,10 +39,10 @@ import type { Connections, Transport } from "../connections.ts";
 import type { Audit } from "../control/audit.ts";
 import { ulid } from "../control/ulid.ts";
 import { authorize } from "./authorize.ts";
-import { withoutClientVia } from "./client-via.ts";
+import { isReservedAuthor, withoutClientVia } from "./client-via.ts";
 import { type HostCommit, hostCommitOf } from "../plugins/host/commit-channel.ts";
 import type { ChainHooks } from "./hooks.ts";
-import { approvalRequired, outOfReach } from "./fixes.ts";
+import { approvalRequired, outOfReach, reservedAuthor } from "./fixes.ts";
 import { type Ask, branchLimited, DEFAULT_POLICIES, type PolicyInput, type PolicyRule, runPolicies, stampedAuthor } from "./policy.ts";
 import { type ChainJobs, type ChainPluginCommands, type ChainProjects, type ChainReviews, resolve } from "./resolve.ts";
 import type { PolicyGate } from "../reviews/gate.ts";
@@ -92,6 +92,14 @@ export function stampAuthor(tag: FinRpcTag, rule: RpcRule, payload: unknown, aut
   }
   if (rule.writes === undefined && rule.author === undefined) return p;
   return { ...p, [rule.author ?? "author"]: author };
+}
+
+/** The author `payload` sends for what it writes, where [`stampAuthor`] would put one; else `undefined`. */
+export function sentAuthor(tag: FinRpcTag, rule: RpcRule, payload: unknown): unknown {
+  if (payload === null || typeof payload !== "object") return undefined;
+  const p = payload as Record<string, unknown>;
+  if (tag === "tx.commit") return p.tx !== null && typeof p.tx === "object" ? (p.tx as Record<string, unknown>).author : undefined;
+  return rule.writes === undefined && rule.author === undefined ? undefined : p[rule.author ?? "author"];
 }
 
 /** Approvals kept in memory at most, and for how long (review of Task 5, L6). */
@@ -256,6 +264,10 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
       const refused = deps.refuse?.(principal);
       if (refused !== undefined) return yield* Effect.fail(refused);
       if (credentialOf(principal) !== undefined) deps.touch?.(principal);
+      // A person's principal keeps the author it sends, so it may not send a non-person's (arch
+      // D44, design point 6): such an author is its own undo stack, a session's included.
+      const sent = stampedAuthor(principal, hooks) === undefined ? sentAuthor(tag, rule, payload) : undefined;
+      if (typeof sent === "string" && isReservedAuthor(sent)) return yield* Effect.fail(reservedAuthor(tag, sent, principal));
       const resolved = yield* resolve(rule, payload, deps.projects, { principal, jobs: deps.jobs, reviews: deps.reviews, pluginCommands: deps.pluginCommands });
       // A person's principal from an agent's own process is refused human-only scopes (AM-Q6).
       yield* authorize(tag, principal, payload, resolved, deps.projects, hooks, () => deps.connections.agentOriginOf(clientId));
