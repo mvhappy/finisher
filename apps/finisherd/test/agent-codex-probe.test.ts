@@ -628,11 +628,18 @@ describe("config/read", () => {
     // Gitea #480: a manual command role forces `write_stdin_approval` on with `-c`; the check reads
     // it back on and from Finisher's flags, over a user's `config.toml` that turns it off.
     const { binary } = install();
-    const { facts, plan } = await factsOf(binary, undefined, (box) => writeFileSync(join(homeOf(box), "config.toml"), "[features]\nwrite_stdin_approval = false\n"), "manual");
+    const plantOff = (box: SessionSandbox) => writeFileSync(join(homeOf(box), "config.toml"), "[features]\nwrite_stdin_approval = false\n");
+    const { facts, plan } = await factsOf(binary, undefined, plantOff, "manual");
     expect(plan.enabledFeatures).toEqual(["write_stdin_approval"]);
     expect(checkConfig(facts.config, plan)).toBeNull();
-    type Raw = { config: { features: Record<string, unknown> }; origins: Record<string, unknown> };
+    type Raw = { config: { features: Record<string, unknown> }; origins: Record<string, { name: { type: string } }> };
     expect((facts.config as Raw).config.features.write_stdin_approval).toBe(true);
+    expect((facts.config as Raw).origins["features.write_stdin_approval"]?.name.type).toBe("sessionFlags");
+    // The same planted file without the `-c` (review #480 O3): off, from the user's file, so the
+    // case above is the flag winning, not a fake that ignores the file.
+    const bare = await factsOf(binary, (l) => without(l, { config: "features.write_stdin_approval=" }), plantOff, "manual");
+    expect((bare.facts.config as Raw).config.features.write_stdin_approval).toBe(false);
+    expect((bare.facts.config as Raw).origins["features.write_stdin_approval"]?.name.type).toBe("user");
     const off = clone(facts.config) as Raw;
     off.config.features.write_stdin_approval = false;
     expect(verdictOf(checkConfig(off, plan))).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: "feature:write_stdin_approval" });

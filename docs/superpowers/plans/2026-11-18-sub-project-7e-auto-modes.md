@@ -989,8 +989,9 @@ Codex adapter in `wiring.ts` with AM-0's `attribution` deps field. Changes to it
   seen at completion; (N2) stdin-write allowances are counted per item, not matched by
   `approvalId`; (N3) a guardian review of a stdin write under the command's `targetItemId` can
   become the item's last review (a denial there fails the start closed). Still unverified
-  signed in (#480; with the 7E plan's item 21 real-CLI checks): S2 (`patchChanged` compares
-  `item/completed`'s diffs byte for byte with the last `patchUpdated`) and S3 (0.167.0 asks before
+  signed in (#480; with the 7E plan's item 21 real-CLI checks): S2 (`patchChanged`, the post-write guard: it compares the changes it sees, `item/completed`'s
+  and the retained per-path ones, recorded before the backstop runs, so a completion naming the
+  approved diff replaces an unshown `patchUpdated` diff for that path) and S3 (0.167.0 asks before
   every non-empty stdin write in manual mode, `write_stdin_approval` forced on): each fails closed,
   a false kill at worst. S1 (the answer's `patchChangedWhileAsked`) is best effort; S2 is the guard.
 

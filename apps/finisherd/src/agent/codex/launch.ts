@@ -277,8 +277,9 @@ const VENDOR = new URL("../../../../../vendor/codex/", import.meta.url);
  * mode: there the backstop (`backstop.ts`) kills a stdin write no `writeStdin` callback allowed as
  * `unapproved`, so a user's `[features] write_stdin_approval = false` (Codex then writes unasked)
  * would make the first interactive write a stray kill. Auto mode keeps the user's or Codex's
- * value, as the plain CLI: a stdin write there is the guardian's and the sandbox's, never judged
- * by the backstop, so forcing the ask would change only who is asked, not what is safe.
+ * value, as the plain CLI: there a write no callback named is the guardian's and the sandbox's and
+ * is not judged `unapproved`; one whose callback Finisher denied or still holds stays `notAllowed`
+ * in either mode (`backstop.ts`), so forcing the ask would change only who is asked.
  */
 export function forcedFeatures(c: FeatureContext): string[] {
   return c.commands && c.mode === "manual" ? ["write_stdin_approval"] : [];
