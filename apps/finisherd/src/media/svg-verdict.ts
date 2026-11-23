@@ -27,12 +27,12 @@
 // it is `ORIGINALS_MISSING {reason: io}`, as any file that cannot be read.
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import type { EnsureOutcome, SvgChecks, SvgVerdict } from "./svg-check.ts";
+import { assetFile } from "./roots.ts";
 
 /** The largest SVG read (the workers' `READ_LIMIT`, `fin-workers/src/media/svgs.rs`). */
 export const SVG_READ_LIMIT = 256 * 1024 * 1024;
@@ -46,7 +46,7 @@ const HASHES_KEPT = 1024;
 const OUTCOMES_KEPT = 4096;
 
 export interface SvgVerdictDeps {
-  readonly registry: Pick<ProjectRegistryShape, "ensure" | "resolveBranch" | "snapshot" | "dirOf">;
+  readonly registry: Pick<ProjectRegistryShape, "ensure" | "resolveBranch" | "snapshot" | "dirOf" | "rootsOf">;
   /** `media.svgCheck`'s verdicts; absent: no check can start (`SVG_UNCHECKED`). */
   readonly checks?: Pick<SvgChecks, "verdict" | "ensure"> | undefined;
   /** The digest of a file's bytes (tests); default fin-node's BLAKE3. */
@@ -242,12 +242,11 @@ export function makeSvgVerdicts(deps: SvgVerdictDeps): SvgVerdicts {
       const assets = isObj(snap.project) && isObj(snap.project.assets) ? snap.project.assets : {};
       const a = Object.hasOwn(assets, req.asset) ? assets[req.asset] : undefined;
       if (!isObj(a)) return yield* Effect.fail(finError("ASSET_NOT_FOUND", `no asset ${req.asset} on ${branch}`, { asset: req.asset, branch }, "use the id of an existing asset"));
-      if (a.kind !== "svg" || typeof a.fingerprint !== "string" || typeof a.path !== "string") {
+      if (a.kind !== "svg" || typeof a.fingerprint !== "string") {
         return yield* Effect.fail(finError("ASSET_TYPE_UNSUPPORTED", `asset ${req.asset} is not an SVG asset`, { asset: req.asset, kind: a.kind ?? null }, "ask for the verdict of an svg asset"));
       }
       const fingerprint = a.fingerprint;
-      const dir = deps.registry.dirOf(req.projectId);
-      const path = isAbsolute(a.path) || dir === undefined ? a.path : join(dir, a.path);
+      const path = yield* assetFile(deps.registry, req.projectId, req.asset, a);
       const checks = deps.checks;
       if (checks === undefined) return yield* Effect.fail(unchecked(fingerprint, "workerUnavailable", SVG_VERDICT_RETRY_MS));
       const blake3 = yield* Effect.tryPromise({ try: () => hashOf(path), catch: (e) => unreadable(req.asset, e) });

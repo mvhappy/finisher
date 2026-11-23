@@ -21,7 +21,7 @@ import { MEDIA_RENDER } from "../src/jobs/kinds/media.render.ts";
 import { closeTestEngines, failure, testEngine } from "./support/jobs.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
 import { commit, type Exit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
-import { fastFingerprint, inProject } from "./support/media.ts";
+import { fastFingerprint, inProject, projectLocation } from "./support/media.ts";
 
 const GPU_REQUIRED = process.env.FIN_REQUIRE_GPU === "1";
 const READ_KINDS = ["media.look", "media.listen", "media.thumbs", "media.waveform", "media.proxy", "media.pcm", "media.probeDeep"];
@@ -166,7 +166,7 @@ async function setUp(seconds = 3) {
   const path = inProject(dir, tone);
   // Its real fingerprint: a render's preflight checks the file is the one added.
   const fingerprint = fastFingerprint(join(dir, path));
-  ok(await commit(local, projectId, tx(txId(), 0, [{ op: "asset.add", id: "$a1", path, duration: String(Math.max(seconds, 4)), audio: { sampleRate: 48000, channels: 2 }, fingerprint }])));
+  ok(await commit(local, projectId, tx(txId(), 0, [{ op: "asset.add", id: "$a1", location: projectLocation(path), duration: String(Math.max(seconds, 4)), audio: { sampleRate: 48000, channels: 2 }, fingerprint }])));
   const snap = ok<{ rev: number; project: { assets: object } }>(await local.call("snapshot.get", { projectId, branch: "main" }));
   const asset = Object.keys(snap.project.assets)[0]!;
   ok(await commit(local, projectId, tx(txId(), snap.rev, [{ op: "item.insert", id: "$i1", track: "t2", at: "0", duration: String(seconds), mode: "overwrite", kind: "clip", asset, sourceIn: "0" }])));

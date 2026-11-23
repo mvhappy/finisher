@@ -69,6 +69,11 @@ impl IntentTx {
             args_hash,
             // Not journaled: a third-party plugin id would need a keyed hash (spec §11).
             via: _,
+            // Not journaled yet (#303, #309): the event schema stays as it is; a subject would
+            // need a keyed hash, as the author.
+            seen_rev: _,
+            stack: _,
+            subject: _,
         } = tx;
         for op in &mut ops {
             if let Some(location) = file_location(op) {

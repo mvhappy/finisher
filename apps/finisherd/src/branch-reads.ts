@@ -4,26 +4,27 @@ import type { AudioPlan, FontsPlan, FramePlan } from "@finisher/core-types";
 import type { FinError, HistoryLogResult } from "@finisher/contracts";
 import type { Engine } from "@finisher/fin-node";
 import { Effect } from "effect";
-import type { MediaJobPrepared, ProjectRegistryShape } from "./projects.ts";
+import type { MediaJobPrepared } from "./open-project.ts";
+import type { ProjectRegistryShape } from "./projects.ts";
 
 type Resolve = (projectId: string, branch: string) => Effect.Effect<string, FinError>;
-type On = <A>(projectId: string, f: (engine: Engine) => Promise<string>) => Effect.Effect<A, FinError>;
+type On = <A>(projectId: string, f: (engine: Engine, roots: string) => Promise<string>) => Effect.Effect<A, FinError>;
 
 export function branchReads(
   resolveBranch: Resolve,
   on: On,
 ): Pick<ProjectRegistryShape, "evalFrame" | "evalAudio" | "fontsPlan" | "prepareMediaJob" | "historyLog" | "onBranch"> {
-  const at = <A>(projectId: string, requested: string, f: (engine: Engine, branch: string) => Promise<string>) =>
-    Effect.flatMap(resolveBranch(projectId, requested), (branch) => on<A>(projectId, (e) => f(e, branch)));
+  const at = <A>(projectId: string, requested: string, f: (engine: Engine, branch: string, roots: string) => Promise<string>) =>
+    Effect.flatMap(resolveBranch(projectId, requested), (branch) => on<A>(projectId, (e, roots) => f(e, branch, roots)));
   return {
     evalFrame: (projectId, requested, timeline, t, rev) => at<FramePlan>(projectId, requested, (e, b) => e.evalFrame(b, timeline, t, rev)),
     evalAudio: (projectId, requested, timeline, from, to, rev) =>
       at<AudioPlan>(projectId, requested, (e, b) => e.evalAudio(b, timeline, from, to, rev)),
     fontsPlan: (projectId, requested, ops) => at<FontsPlan>(projectId, requested, (e, b) => e.fontsPlan(b, JSON.stringify(ops))),
     prepareMediaJob: (projectId, requested, timeline, times, inputDir, fontCache, paramsJson) =>
-      at<MediaJobPrepared>(projectId, requested, (e, b) =>
+      at<MediaJobPrepared>(projectId, requested, (e, b, roots) =>
         // napi's `Option<String>` takes `undefined`, not `null`: an absent `paramsJson` is left out (6F Task 19).
-        e.prepareMediaJob(b, timeline, [...times], inputDir, { fontCache: fontCache ?? null, ...(paramsJson === undefined ? {} : { paramsJson }) }),
+        e.prepareMediaJob(roots, b, timeline, [...times], inputDir, { fontCache: fontCache ?? null, ...(paramsJson === undefined ? {} : { paramsJson }) }),
       ),
     // Review batch L: resolved like every other branch read.
     historyLog: (projectId, requested, before, limit) => at<HistoryLogResult>(projectId, requested, (e, b) => e.log(b, before, limit)),

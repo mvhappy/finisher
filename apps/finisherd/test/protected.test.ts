@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultScopes, type FinError, HUMAN_ONLY, MINT_DEFAULT_SCOPES, type Principal, SCOPES, type Scope, WRITE_RPCS, ruleOf } from "@finisher/contracts";
-import type { WriteGuard } from "@finisher/core-types";
+import { SCHEMA_VERSION, type WriteGuard } from "@finisher/core-types";
 import { Engine } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -211,7 +211,7 @@ describe("inside the write transaction", () => {
     rmSync(tmp, { recursive: true, force: true });
   });
 
-  const addAsset = { op: "asset.add", id: "$a", path: "/media/a.mov", duration: "600", video: { width: 1920, height: 1080, rate: "30" }, audio: null, fingerprint: "fp" };
+  const addAsset = { op: "asset.add", id: "$a", location: { root: { kind: "project" }, path: "media/a.mov" }, duration: "600", video: { width: 1920, height: 1080, rate: "30" }, audio: null, fingerprint: `fp2:${"0".repeat(64)}` };
   /** The asset `project()` added, as minted (ids carry the device tag). */
   let asset = "";
   const insert = () => ({ op: "clip.insert", id: "$c", track: "t1", at: "0", asset, sourceIn: "0", duration: "5" });
@@ -220,7 +220,7 @@ describe("inside the write transaction", () => {
   async function project(): Promise<{ e: Engine; projects: ChainProjects }> {
     const e = await Engine.create(join(tmp, "sd"), join(tmp, "p"), "Demo", "30");
     engine = e;
-    asset = (JSON.parse(await e.commit(JSON.stringify({ txId: "t0", author: "u", branch: "main", baseRev: 0, schemaVersion: 2, ops: [addAsset] }))) as { bindings: Record<string, string> }).bindings.$a!;
+    asset = (JSON.parse(await e.commit(JSON.stringify({ txId: "t0", author: "u", branch: "main", baseRev: 0, schemaVersion: SCHEMA_VERSION, ops: [addAsset] }))) as { bindings: Record<string, string> }).bindings.$a!;
     for (const [txId, name] of [["b1", "feature"], ["b2", "release"]]) await e.branchCreate(JSON.stringify({ txId, author: "u", name, from: "main" }));
     const projects: ChainProjects = {
       ...fakeProjects,
@@ -234,7 +234,7 @@ describe("inside the write transaction", () => {
     "tx.commit": (payload: { tx: Record<string, unknown> }, options: object) =>
       Effect.flatMap(writeGuardOf(options), (guard) =>
         Effect.tryPromise({
-          try: async () => JSON.parse(await e.commit(JSON.stringify({ ...payload.tx, baseRev: await e.head(String(payload.tx.branch)).catch(() => 0), schemaVersion: 2 }), undefined, JSON.stringify({ guard }))),
+          try: async () => JSON.parse(await e.commit(JSON.stringify({ ...payload.tx, baseRev: await e.head(String(payload.tx.branch)).catch(() => 0), schemaVersion: SCHEMA_VERSION }), undefined, JSON.stringify({ guard }))),
           catch: (x) => x as FinError,
         }),
       ),
@@ -257,7 +257,7 @@ describe("inside the write transaction", () => {
     expect(codeOf(await seeing.call(1, "tx.commit", commitTo("feature", "w2")))).toBeUndefined();
     expect(guard).toEqual({ denyBranches: ["main"], credential: `agent:${AGENT_ID}` });
     // ...so with the stage bypassed, the store refuses the write into `main` in its transaction.
-    const tx = { txId: "w3", author: "a", branch: "main", baseRev: before, schemaVersion: 2, ops: [insert()] };
+    const tx = { txId: "w3", author: "a", branch: "main", baseRev: before, schemaVersion: SCHEMA_VERSION, ops: [insert()] };
     expect(await refusal(e.commit(JSON.stringify(tx), undefined, JSON.stringify({ guard })))).toMatchObject({ code: "BRANCH_PROTECTED" });
     expect(await e.head("main")).toBe(before);
     // `local` writes it (owner decision 5).

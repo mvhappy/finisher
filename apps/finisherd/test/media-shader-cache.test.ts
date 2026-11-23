@@ -363,7 +363,7 @@ describe.runIf(LINUX)("end to end", () => {
     const run = <A>(f: () => Promise<string>) => Effect.tryPromise({ try: async () => JSON.parse(await f()) as A, catch: toFinError });
     const projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf"> = {
       prepareMediaJob: (id, branch, timeline, at, inputDir, fontCache, paramsJson) =>
-        id === pid ? run(() => p.engine.prepareMediaJob(branch, timeline, [...at], inputDir, { fontCache: fontCache ?? null, paramsJson: paramsJson ?? null })) : Effect.fail(toFinError(new Error("unknown project"))),
+        id === pid ? run(() => p.engine.prepareMediaJob(JSON.stringify(p.roots), branch, timeline, [...at], inputDir, { fontCache: fontCache ?? null, paramsJson: paramsJson ?? null })) : Effect.fail(toFinError(new Error("unknown project"))),
       dirOf: (id) => (id === pid ? dir : undefined),
     };
     const lookParams = { timeline: "tl1", at: ["0"], size: { width: 80, height: 45 }, outName: "look", projectId: pid, branch: "main", rev: 1 };

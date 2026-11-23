@@ -52,7 +52,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { type BigIntStats, constants } from "node:fs";
 import { mkdir, open, readdir, rename, rm, stat, type FileHandle } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { blake3Hex } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -60,6 +60,7 @@ import { finError } from "../errors.ts";
 import type { Principal } from "../principal.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { type AssetUrlService, type CapTokens, reaches } from "./cap-tokens.ts";
+import { assetFile } from "./roots.ts";
 
 /** The asset kinds whose originals the browser may read (Decision 17). */
 export const GRAPHIC_ASSET_KINDS: ReadonlySet<string> = new Set(["image", "svg", "lottieTemplate", "lut", "matte"]);
@@ -85,7 +86,7 @@ export interface AssetUrlRequest {
 }
 
 export interface AssetUrlsDeps {
-  readonly registry: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf">;
+  readonly registry: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "rootsOf">;
   readonly tokens: CapTokens;
   /** Where staged bytes live (`<server-data>/media/asset-urls`, made 0700). */
   readonly stageDir: string;
@@ -114,7 +115,7 @@ export interface AssetUrls extends AssetUrlService {
 
 interface AssetJson {
   readonly kind?: unknown;
-  readonly path?: unknown;
+  readonly location?: unknown;
   readonly fingerprint?: unknown;
 }
 
@@ -530,9 +531,8 @@ export function makeAssetUrls(deps: AssetUrlsDeps): AssetUrls {
       const snap = yield* deps.registry.snapshot(req.projectId, branch);
       const assets = isObj(snap.project) && isObj(snap.project.assets) ? snap.project.assets : {};
       const a = Object.hasOwn(assets, req.asset) ? (assets[req.asset] as AssetJson) : undefined;
-      if (a === undefined || typeof a.kind !== "string" || !GRAPHIC_ASSET_KINDS.has(a.kind) || typeof a.path !== "string" || typeof a.fingerprint !== "string") return yield* Effect.fail(notFound());
-      const dir = deps.registry.dirOf(req.projectId);
-      const path = isAbsolute(a.path) || dir === undefined ? a.path : join(dir, a.path);
+      if (a === undefined || typeof a.kind !== "string" || !GRAPHIC_ASSET_KINDS.has(a.kind) || typeof a.fingerprint !== "string") return yield* Effect.fail(notFound());
+      const path = yield* Effect.mapError(assetFile(deps.registry, req.projectId, req.asset, a), () => notFound());
       const fingerprint = a.fingerprint;
       const minted = yield* Effect.promise(() => stageAndMint(principal, req.asset, path, fingerprint));
       if (!("url" in minted)) return yield* Effect.fail(minted);

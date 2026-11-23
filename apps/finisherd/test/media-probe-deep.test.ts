@@ -19,7 +19,7 @@ import { BATCH_MEMORY, BATCH_MEMORY_LARGE } from "../src/media/memory.ts";
 import { capsDigest, probeDeep } from "../src/media/probe-deep.ts";
 import type { ProjectRegistryShape } from "../src/projects.ts";
 import { closeTestEngines, testEngine } from "./support/jobs.ts";
-import { type LookProject, lookProject, makeAv1Fixture } from "./support/media.ts";
+import { fakeFp2, type LookProject, lookProject, makeAv1Fixture } from "./support/media.ts";
 
 let work: string;
 let media: string;
@@ -41,15 +41,15 @@ afterAll(() => rmSync(work, { recursive: true, force: true }));
 const OWNER = { kind: "person", id: "p1" } as const;
 const GiB = 1024 ** 3;
 
-const params = (over: Partial<ProbeDeepParams> = {}): ProbeDeepParams => ({ asset: "a1", fingerprint: "fp-a1", ...over });
+const params = (over: Partial<ProbeDeepParams> = {}): ProbeDeepParams => ({ asset: "a1", fingerprint: fakeFp2("a1"), ...over });
 
 /** `onBranch` over one project's engine. */
 function projectsOf(p: LookProject): Pick<ProjectRegistryShape, "onBranch" | "prepareMediaJob" | "dirOf"> {
   return {
-    onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string) => Promise<string>) =>
+    onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string, roots: string) => Promise<string>) =>
       projectId !== p.engine.projectId
         ? Effect.fail(toFinError(new Error("unknown project")))
-        : Effect.tryPromise({ try: async () => JSON.parse(await f(p.engine, branch)) as A, catch: toFinError }),
+        : Effect.tryPromise({ try: async () => JSON.parse(await f(p.engine, branch, JSON.stringify(p.roots))) as A, catch: toFinError }),
     prepareMediaJob: () => Effect.die("unused"),
     dirOf: (projectId) => (projectId === p.engine.projectId ? p.dir : undefined),
   };
@@ -83,7 +83,7 @@ describe("the kind", () => {
   test("dedupe is the project, the asset, the fingerprint, the render version and the capability digest", () => {
     const withProject = (over: Partial<ProbeDeepParams>) => params({ projectId: "p1", ...over });
     const a = probeDeepDedupe(withProject({ renderVersion: 1, capsDigest: "c1" }));
-    expect(a).toBe(JSON.stringify(["media.probeDeep", "p1", "a1", "fp-a1", 1, "c1"]));
+    expect(a).toBe(JSON.stringify(["media.probeDeep", "p1", "a1", fakeFp2("a1"), 1, "c1"]));
     // The result names its asset and prepare reads that project's manifest: another asset or
     // project with the same content does not coalesce, nor does another report or render version.
     expect(probeDeepDedupe(withProject({ asset: "a9", renderVersion: 1, capsDigest: "c1" }))).not.toBe(a);
@@ -123,7 +123,7 @@ describe("the kind", () => {
 describe("the job", () => {
   async function setup() {
     const serverData = mkdtempSync(join(work, "sd-"));
-    // The clip inside the project, stored relative: granted with the fixture's `fp-a1`.
+    // The clip inside the project, stored relative: granted with the fixture's `FP_A1`.
     const dir = join(realpathSync(mkdtempSync(join(work, "proj-"))), "p");
     const clip = join(dir, "sources", "clip.mp4");
     mkdirSync(dirname(clip), { recursive: true });
@@ -141,7 +141,7 @@ describe("the job", () => {
     const r = v.result as ProbeDeepResult;
     // The worker's first AV1 decoder (6B-1 Task 8): VideoToolbox (NV12) on a Mac that decodes
     // AV1, else dav1d (I420).
-    expect(r).toMatchObject({ asset: p.ids.a1, fingerprint: "fp-a1", codec: "av1", decodable: true });
+    expect(r).toMatchObject({ asset: p.ids.a1, fingerprint: fakeFp2("a1"), codec: "av1", decodable: true });
     const vt = r.backend === "videotoolbox";
     expect(r).toMatchObject(vt ? { class: "os", hw: true } : { backend: "dav1d", class: "software", hw: false });
     if (vt) expect(process.platform).toBe("darwin");
@@ -160,24 +160,24 @@ describe("the job", () => {
     expect(k.reads!(out, job.params)).toEqual([clip]);
     const m = JSON.parse(readFileSync(join(jobsRoot, "j1", "in", "manifest.json"), "utf8")) as RenderManifest;
     expect(m.assets).toHaveLength(1);
-    expect(m.assets[0]).toMatchObject({ asset: p.ids.a1, kind: "media", fingerprint: "fp-a1", original: { path: clip } });
+    expect(m.assets[0]).toMatchObject({ asset: p.ids.a1, kind: "media", fingerprint: fakeFp2("a1"), original: { path: clip } });
   }, 60_000);
 
   test("a fingerprint that changed is ASSET_CHANGED, before any worker runs", async () => {
     const { p, t, serverData } = await setup();
-    const v = await t.runJob(MEDIA_PROBE_DEEP, params({ projectId: p.engine.projectId, asset: p.ids.a1, fingerprint: "fp-old" }), { project: p.engine.projectId });
+    const v = await t.runJob(MEDIA_PROBE_DEEP, params({ projectId: p.engine.projectId, asset: p.ids.a1, fingerprint: fakeFp2("old") }), { project: p.engine.projectId });
     expect(v.state).toBe("failed");
     expect(v.error).toMatchObject({ code: "ASSET_CHANGED", details: { asset: p.ids.a1, reason: "fingerprint" } });
     // `prepare` wrote the one-asset manifest it compared against.
     const m = JSON.parse(readFileSync(join(serverData, "jobs", v.id, "in", "manifest.json"), "utf8")) as RenderManifest;
-    expect(m.assets.map((a) => [a.asset, a.fingerprint])).toEqual([[p.ids.a1, "fp-a1"]]);
+    expect(m.assets.map((a) => [a.asset, a.fingerprint])).toEqual([[p.ids.a1, fakeFp2("a1")]]);
   }, 60_000);
 
   test("an unknown asset is ASSET_NOT_FOUND; a missing file is ORIGINALS_MISSING", async () => {
     const { p, t } = await setup();
     const unknown = await t.runJob(MEDIA_PROBE_DEEP, params({ projectId: p.engine.projectId, asset: "a404" }), { project: p.engine.projectId });
     expect(unknown.error?.code).toBe("ASSET_NOT_FOUND");
-    const gone = await t.runJob(MEDIA_PROBE_DEEP, params({ projectId: p.engine.projectId, asset: p.ids.a2, fingerprint: "fp-a2" }), { project: p.engine.projectId });
+    const gone = await t.runJob(MEDIA_PROBE_DEEP, params({ projectId: p.engine.projectId, asset: p.ids.a2, fingerprint: fakeFp2("a2") }), { project: p.engine.projectId });
     expect(gone.error).toMatchObject({ code: "ORIGINALS_MISSING", details: { asset: p.ids.a2, reason: "notFound" } });
   }, 120_000);
 });
@@ -187,8 +187,8 @@ describe("the RPC", () => {
     rev: 3,
     project: {
       assets: {
-        a1: { id: "a1", kind: "media", fingerprint: "fp-a1", video: { width: 3840, height: 2160, rate: "30" } },
-        f1: { id: "f1", kind: "font", fingerprint: "fp-f" },
+        a1: { id: "a1", kind: "media", fingerprint: fakeFp2("a1"), video: { width: 3840, height: 2160, rate: "30" } },
+        f1: { id: "f1", kind: "font", fingerprint: fakeFp2("f") },
       },
     },
   };
@@ -222,7 +222,7 @@ describe("the RPC", () => {
       {
         kind: MEDIA_PROBE_DEEP,
         project: "p1",
-        params: { asset: "a1", fingerprint: "fp-a1", projectId: "p1", branch: "main", display: { width: 3840, height: 2160 }, renderVersion: 1, capsDigest: capsDigest(report) },
+        params: { asset: "a1", fingerprint: fakeFp2("a1"), projectId: "p1", branch: "main", display: { width: 3840, height: 2160 }, renderVersion: 1, capsDigest: capsDigest(report) },
       },
     ]);
     expect(capsDigest(report)).toMatch(/^[0-9a-f]{64}$/);

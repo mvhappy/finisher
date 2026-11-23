@@ -56,7 +56,7 @@ describe("fonts.url through the chain", () => {
         projectId,
         tx("01T00000000000000000000001", 0, [
           { op: "font.pin", key: "Face|400|normal", pin: face("Face", CACHED, { type: "catalog", entry: "face", style: "regular", catalog: "2026.11.1" }) },
-          { op: "asset.add", id: "$f", path: "fonts/imported.ttf", fingerprint: fastFingerprint(assetFile), kind: "font", font: { sha256: sha(FROM_ASSET), size: FROM_ASSET.length, format: "ttf", faces: [{ family: "Imported", index: 0, italic: false, scripts: ["Latn"], weight: 400 }] } },
+          { op: "asset.add", id: "$f", location: { root: { kind: "project" }, path: "fonts/imported.ttf" }, fingerprint: fastFingerprint(assetFile), kind: "font", font: { sha256: sha(FROM_ASSET), size: FROM_ASSET.length, format: "ttf", faces: [{ family: "Imported", index: 0, italic: false, scripts: ["Latn"], weight: 400 }] } },
           { op: "font.pin", key: "Imported|400|normal", pin: face("Imported", FROM_ASSET, { type: "asset", asset: "$f" }) },
         ]),
       ),

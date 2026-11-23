@@ -509,9 +509,8 @@ fn committed_echo_finds_the_clip_by_placeholder() {
             branch: "main".into(),
             base_rev: 1,
             schema_version: fin_core::SCHEMA_VERSION,
-            args_hash: None,
-            via: None,
             ops: ops.to_vec(),
+            ..landed("K").tx
         },
         diff: Default::default(),
         bindings: Default::default(),

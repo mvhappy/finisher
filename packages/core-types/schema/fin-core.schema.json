@@ -5374,7 +5374,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "A record imported from the folder.",
+          "description": "A record imported from the folder, as the follow stream serves it ([`ServedTx`]: a\nnewer record's stored JSON, arch D39).",
           "properties": {
             "tx": {
               "$ref": "#/$defs/CommittedTx"
@@ -16630,6 +16630,11 @@
           "const": "io",
           "description": "The file could not be stat'ed, opened or read.",
           "type": "string"
+        },
+        {
+          "const": "unmapped",
+          "description": "The asset's location names a library or linked folder this server has no folder for\n(`ASSET_ROOT_UNMAPPED`, schema 9): offline here until it is mapped or relinked.",
+          "type": "string"
         }
       ]
     },
@@ -19532,6 +19537,10 @@
       "properties": {
         "audio": {
           "$ref": "#/$defs/AudioInfo"
+        },
+        "contentHash": {
+          "description": "`blake3:` + 64 hex of the whole file, read through the probe's own handle: filled by\n`asset.probe`'s entries ([`probe_svg`], [`probe_with_svg`] with a `hash_max`) for a file\nof at most [`CONTENT_HASH_MAX_BYTES`] (arch D40, plan arch-schema9 Task 9; a larger file\nis hashed later, Task 11). `asset.add` carries it as the asset's `contentHash`.",
+          "type": "string"
         },
         "duration": {
           "allOf": [

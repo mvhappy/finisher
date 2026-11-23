@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, Principal } from "@finisher/contracts";
 import { FinRpcs, requiredScopes, ruleOf } from "@finisher/contracts";
+import { SCHEMA_VERSION } from "@finisher/core-types";
 import { Engine } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -69,7 +70,7 @@ const NOT_CACHED = bytes(4000, 4);
 const FROM_ASSET = bytes(6000, 5);
 const ASSET_KEY = "Imported|400|normal";
 
-const tx = (txId: string, branch: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch, baseRev, schemaVersion: 2, ops });
+const tx = (txId: string, branch: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch, baseRev, schemaVersion: SCHEMA_VERSION, ops });
 const pin = (family: string, file: Buffer) => ({
   op: "font.pin",
   key: `${family}|400|normal`,
@@ -78,7 +79,7 @@ const pin = (family: string, file: Buffer) => ({
 
 /** Adds `FROM_ASSET` as a font asset (`$f`) and pins its face from it. */
 const assetOps = (path: string) => [
-  { op: "asset.add", id: "$f", path: "fonts/imported.ttf", fingerprint: fastFingerprint(path), kind: "font", font: { sha256: sha(FROM_ASSET), size: FROM_ASSET.length, format: "ttf", faces: [{ family: "Imported", index: 0, italic: false, scripts: ["Latn"], weight: 400 }] } },
+  { op: "asset.add", id: "$f", location: { root: { kind: "project" }, path: "fonts/imported.ttf" }, fingerprint: fastFingerprint(path), kind: "font", font: { sha256: sha(FROM_ASSET), size: FROM_ASSET.length, format: "ttf", faces: [{ family: "Imported", index: 0, italic: false, scripts: ["Latn"], weight: 400 }] } },
   { op: "font.pin", key: ASSET_KEY, pin: { family: "Imported", weight: 400, italic: false, face: 0, sha256: sha(FROM_ASSET), size: FROM_ASSET.length, format: "ttf", scripts: ["Latn"], source: { type: "asset", asset: "$f" } } },
 ];
 

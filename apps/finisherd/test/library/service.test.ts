@@ -10,7 +10,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import { acceptVolume } from "../../src/library/admin.ts";
 import { emptyCounts } from "../../src/library/catalog/core/apply.ts";
 import { libraryScanPayload, log2Bucket, recordScan } from "../../src/library/events.ts";
-import { librariesHolding, underRoot } from "../../src/library/layer.ts";
+import { libraryIdsOf } from "../../src/open-project.ts";
 import { ACTOR, cleanupHarnesses, type Harness, harness, identity, settle } from "./support/service.ts";
 
 const S = 1000;
@@ -314,15 +314,13 @@ describe("journal", () => {
 });
 
 describe("use", () => {
+  // Arch D40: an open project holds the libraries its assets' locations name, by id
+  // (`open-project.ts` `holdLibraries`, test/media-roots.test.ts); no path is matched to a root.
   test("open_projects_hold_the_libraries_their_assets_live_in", async () => {
     const h = await rig();
-    const a = await h.add("/nas/a", { aliases: ["/Volumes/media/a"] });
+    await h.add("/nas/a", { aliases: ["/Volumes/media/a"] });
     const b = await h.add("/nas/b");
-    expect(underRoot("/nas/a", "/nas/a/x.mov")).toBe(true);
-    expect(underRoot("/nas/a", "/nas/ab/x.mov")).toBe(false);
-    expect(librariesHolding(h.registry, ["/nas/ab/x.mov", "/Volumes/media/a/clip.mov"])).toEqual([a.id]);
-    expect(librariesHolding(h.registry, ["/nas/b/y.mov", "/nas/a/z.mov"]).sort()).toEqual([a.id, b.id].sort());
-    const held = h.svc.use(librariesHolding(h.registry, ["/nas/b/y.mov"]));
+    const held = h.svc.use(libraryIdsOf({ x: { location: { root: { kind: "library", id: b.id }, path: "y.mov" } } }));
     expect(h.svc.status(b.id)).toMatchObject({ inUse: true, holders: 1 });
     held.release();
     held.release();

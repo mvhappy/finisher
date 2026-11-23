@@ -35,6 +35,34 @@ pub struct Tx {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Via")]
     pub via: Option<Box<Via>>,
+    /// The rev the write's author last read on `branch` (arch D41, #303); `baseRev` stays the
+    /// head the tx was applied to. Stored as stamped. A write that carries it is to be judged
+    /// over `(min(seenRev, baseRev), head]` against other authors' records and never remapped
+    /// (until that judgment lands, nothing reads it). A rebase keeps it (the same write); a
+    /// record a history planner makes (undo, redo, rollback, merge, pick, revert) has none.
+    /// Absent: not written, so records keep their bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_rev: Option<u64>,
+    /// The undo stack an `undo` or `redo` record acts on (`agent:<role>:<session>`), only when
+    /// it differs from its author's own stack key: a rollback recorded as the person acting
+    /// (arch D44, #309). Only the server sets it. Absent: not written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack: Option<String>,
+    /// Reserved for the identity seam (arch D44, D53): the person the record was written by, a
+    /// subject id (`fin_core::subject_id_ok`). Absent means the owner, before and after. The
+    /// open core never writes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+}
+
+/// Whether `s` is a subject id (`Tx.subject`): 1 to 64 characters of `[a-z0-9_-]`, starting
+/// with a letter or a digit, so `subject-<id>` is a plain path part.
+pub fn subject_id_ok(s: &str) -> bool {
+    let b = s.as_bytes();
+    (1..=64).contains(&b.len())
+        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b'-'))
 }
 
 /// The plugin command a transaction came from: `plugin` is `<id>@<version>`. Only the host's

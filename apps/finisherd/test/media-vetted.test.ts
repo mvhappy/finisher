@@ -1,13 +1,14 @@
 // The server's record of vetted originals (6E Task 25, OD2): a row only for an asset whose file
 // this server probed for that project and saw committed by the same principal with the probe's
-// canonical path and fingerprint; kept in `control.db`, never in the project. Over a real project
-// engine and fin-node's real probe; the agent runtime's unconfined stamp over the fake provider.
+// location and fingerprint (arch D40, plan arch-schema9 Task 9.3), keeping the file's canonical
+// path; kept in `control.db`, never in the project. Over a real project engine and fin-node's
+// real probe; the agent runtime's unconfined stamp over the fake provider.
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import type { FinError, Principal, Probe } from "@finisher/contracts";
-import type { CommittedTx } from "@finisher/core-types";
-import { Engine, probe } from "@finisher/fin-node";
+import { type AssetLocation, type CommittedTx, SCHEMA_VERSION } from "@finisher/core-types";
+import { blake3Hex, Engine, probe } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
@@ -32,6 +33,7 @@ let engine: Engine;
 let dir: string;
 let now: number;
 let vetted: VettedOriginals;
+let folders: LinkedFolders;
 
 beforeEach(async () => {
   work = realpathSync(mkdtempSync(join(tmpdir(), "fin-vetted-")));
@@ -40,7 +42,8 @@ beforeEach(async () => {
   dir = join(work, "projects", "film");
   engine = await Engine.create(join(work, "engine-sd"), dir, "P", "25");
   now = 1_000_000;
-  vetted = new VettedOriginals(control.db, { clock: () => now });
+  folders = new LinkedFolders(control.db, () => now);
+  vetted = new VettedOriginals(control.db, { clock: () => now, folders, roots: () => ({ project: dir, libraries: [] }) });
 });
 
 afterEach(async () => {
@@ -57,28 +60,26 @@ const png = (path: string): string => {
 };
 const projects = (): ChainProjects => ({ isOpen: () => true, dirOf: () => dir, resolveBranch: (_p, b) => Effect.succeed(b), branches: () => Effect.succeed([]) });
 
+type Answer = Probe & { readonly path?: string; readonly location?: AssetLocation };
 /** `asset.probe` for `principal`, as the handler runs it after the chain (fin-node's real probe). */
-const probeAs = (principal: Principal, path: string, projectId = engine.projectId): Promise<Probe> =>
-  Effect.runPromise(assetProbe({ registry: { ensure: () => Effect.void, snapshot: () => Effect.die("unused") }, projects: projects(), vetted }, principal, projectId, path) as Effect.Effect<Probe, FinError>);
+const probeAs = (principal: Principal, path: string, projectId = engine.projectId): Promise<Answer> =>
+  Effect.runPromise(assetProbe({ registry: { ensure: () => Effect.void, snapshot: () => Effect.die("unused") }, projects: projects(), vetted }, principal, projectId, path) as Effect.Effect<Answer, FinError>);
 
 let txs = 0;
 /** Commits `ops` on `main` and runs the handler's step after `tx.commit` for `principal`. */
 async function commit(principal: Principal, ops: unknown[]): Promise<CommittedTx> {
   const baseRev = JSON.parse(await engine.snapshot("main")).rev as number;
-  const c = JSON.parse(await engine.commit(JSON.stringify({ txId: `t${++txs}`, author: "test", branch: "main", baseRev, schemaVersion: 3, ops }))) as CommittedTx;
-  await Effect.runPromise(vetted.committed(engine.projectId, principal, c, dir));
+  const c = JSON.parse(await engine.commit(JSON.stringify({ txId: `t${++txs}`, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops }))) as CommittedTx;
+  await Effect.runPromise(vetted.committed(engine.projectId, principal, c));
   vetted.recorded(engine.projectId, c);
   return c;
 }
-const add = (p: Probe, path: string, id = "$a") => ({ op: "asset.add", id, kind: "image", path, fingerprint: p.fingerprint, image: p.image });
+/** The `asset.add` of probe `p` at `location` (the answer's own by default). */
+const add = (p: Answer, id = "$a", location: AssetLocation | undefined = p.location) => ({ op: "asset.add", id, kind: "image", location, fingerprint: p.fingerprint, image: p.image });
+const FOLDER_ELSEWHERE = "01jf00000000000000000000ee";
+const FP_OTHER = "fp2:" + "0".repeat(64);
 
 describe("the pending linked folder (arch-schema9 Task 7.2)", () => {
-  let folders: LinkedFolders;
-  beforeEach(() => {
-    folders = new LinkedFolders(control.db, () => now);
-    vetted = new VettedOriginals(control.db, { clock: () => now, folders, roots: () => ({ project: dir, libraries: [] }) });
-  });
-
   test("the_commit_that_consumes_the_probe_writes_the_folder", async () => {
     const take = png(join(work, "home", "shoot", "take.png"));
     const p = await probeAs(CONSOLE, take);
@@ -88,17 +89,19 @@ describe("the pending linked folder (arch-schema9 Task 7.2)", () => {
     const chosen = await Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, sibling, p.fingerprint));
     const first = vetted.ledger.pending();
     expect(first).toEqual([{ id: first[0]!.id, root: join(work, "home", "shoot") }]);
-    expect(chosen).toEqual({ kind: "folder", id: first[0]!.id, path: "sub/b.png", pending: first[0] });
+    expect(chosen).toEqual({ path: sibling, root: { kind: "folder", id: first[0]!.id, path: "sub/b.png", pending: first[0] } });
+    // The answer names the location a record holds, and the canonical path for display.
+    expect(p).toMatchObject({ path: take, location: { root: { kind: "folder", id: first[0]!.id }, path: "take.png" } });
     // A commit by another principal consumes nothing.
-    await commit(LOCAL, [add(p, take)]);
+    await commit(LOCAL, [add(p)]);
     expect(folders.list()).toEqual([]);
-    await commit(CONSOLE, [add(p, take, "$b")]);
+    await commit(CONSOLE, [add(p, "$b")]);
     expect(folders.list()).toEqual([{ id: first[0]!.id, root: join(work, "home", "shoot"), rootKey: join(work, "home", "shoot"), createdAt: now, createdBy: "console:console" }]);
     // Registered: a later probe below it names it without a pending folder.
-    expect(await Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, take, p.fingerprint))).toEqual({ kind: "folder", id: first[0]!.id, path: "take.png" });
+    expect((await Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, take, p.fingerprint)))?.root).toEqual({ kind: "folder", id: first[0]!.id, path: "take.png" });
     // Inside the project folder: no folder at all.
     const inside = png(join(dir, "media", "c.png"));
-    expect(await Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, inside, p.fingerprint))).toEqual({ kind: "project", path: "media/c.png" });
+    expect((await Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, inside, p.fingerprint)))?.root).toEqual({ kind: "project", path: "media/c.png" });
   });
 
   test("an_unconsumed_probe_leaves_no_row", async () => {
@@ -107,7 +110,7 @@ describe("the pending linked folder (arch-schema9 Task 7.2)", () => {
     expect(vetted.ledger.pending()).toHaveLength(1);
     now += PROBE_LEDGER_TTL_MS + 1;
     expect(vetted.ledger.pending()).toEqual([]);
-    await commit(CONSOLE, [add(p, take)]);
+    await commit(CONSOLE, [add(p)]);
     expect(folders.list()).toEqual([]);
     // Without the server's roots (`roots` unset) a probe chooses nothing.
     const plain = new VettedOriginals(control.db, { clock: () => now, folders });
@@ -129,7 +132,6 @@ describe("roots read as they are spelled now", () => {
   };
 
   test.skipIf(process.platform === "win32")("a_root_whose_spelling_went_stale_still_holds_its_files", async () => {
-    const folders = new LinkedFolders(control.db, () => now);
     const shoot = join(work, "media", "Shoot");
     const lib = join(work, "media", "Lib");
     const other = join(work, "media", "Other");
@@ -143,17 +145,17 @@ describe("roots read as they are spelled now", () => {
     recase(shoot, join(work, "media", "shoot"));
     recase(lib, join(work, "media", "lib"));
     const take = png(join(work, "media", "shoot", "day1", "take.png"));
-    expect(await Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, take, FP))).toEqual({ kind: "folder", id: FOLDER, path: "day1/take.png" });
+    const rootOf = async (f: string) => (await Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, f, FP)))?.root;
+    expect(await rootOf(take)).toEqual({ kind: "folder", id: FOLDER, path: "day1/take.png" });
     const clip = png(join(work, "media", "lib", "clip.png"));
-    expect(await Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, clip, FP))).toEqual({ kind: "library", id: LIB, path: "clip.png" });
+    expect(await rootOf(clip)).toEqual({ kind: "library", id: LIB, path: "clip.png" });
     const away = png(join(work, "media", "other", "x.png"));
-    expect(await Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, away, FP))).toMatchObject({ kind: "folder", path: "x.png", pending: { root: join(work, "media", "other") } });
+    expect(await rootOf(away)).toMatchObject({ kind: "folder", path: "x.png", pending: { root: join(work, "media", "other") } });
   });
 
   // Blocker 1's rule where the choice's inputs are read: a file whose real path has no UTF-8
   // spelling chooses no root (its string names a sibling).
   test.skipIf(process.platform !== "linux")("a_file_whose_real_path_has_no_utf8_spelling_chooses_no_root", async () => {
-    const folders = new LinkedFolders(control.db, () => now);
     const logged: string[] = [];
     vetted = new VettedOriginals(control.db, { clock: () => now, folders, log: (m) => logged.push(m), roots: () => ({ project: dir, libraries: [] }) });
     const raw = Buffer.concat([Buffer.from(join(work, "a")), Buffer.from([0xff])]);
@@ -167,12 +169,57 @@ describe("roots read as they are spelled now", () => {
   });
 });
 
+describe("asset.probe answers the location (arch-schema9 Task 9.3)", () => {
+  const LIB = "01jd00000000000000000000aa";
+
+  test("probe_answers_per_root", async () => {
+    const lib = join(work, "nas", "lib");
+    mkdirSync(lib, { recursive: true });
+    vetted = new VettedOriginals(control.db, { clock: () => now, folders, roots: () => ({ project: dir, libraries: [{ id: LIB, root: lib }] }) });
+    const inProject = await probeAs(CONSOLE, png(join(dir, "media", "a.png")));
+    expect(inProject).toMatchObject({ kind: "image", path: join(dir, "media", "a.png"), location: { root: { kind: "project" }, path: "media/a.png" } });
+    const inLibrary = await probeAs(CONSOLE, png(join(lib, "day 1", "b.png")));
+    expect(inLibrary).toMatchObject({ path: join(lib, "day 1", "b.png"), location: { root: { kind: "library", id: LIB }, path: "day 1/b.png" } });
+    const outside = await probeAs(CONSOLE, png(join(work, "desk", "c.png")));
+    const [pending] = vetted.ledger.pending();
+    expect(outside).toMatchObject({ path: join(work, "desk", "c.png"), location: { root: { kind: "folder", id: pending!.id }, path: "c.png" } });
+    // Each commits as probed and is vetted by its location; the row keeps the canonical path.
+    const c = await commit(CONSOLE, [add(inProject, "$p"), add(inLibrary, "$l"), add(outside, "$f")]);
+    for (const [ref, file] of [["$p", inProject], ["$l", inLibrary], ["$f", outside]] as const) {
+      expect(vetted.get(engine.projectId, c.bindings[ref]!)).toMatchObject({ path: file.path, fingerprint: file.fingerprint, by: "person" });
+    }
+    // The model holds the locations, never the absolute paths.
+    const assets = (JSON.parse(await engine.snapshot("main")) as { project: { assets: Record<string, { location?: unknown; path?: unknown }> } }).project.assets;
+    expect(assets[c.bindings.$l!]).toMatchObject({ location: inLibrary.location });
+    expect(Object.values(assets).some((a) => a.path !== undefined)).toBe(false);
+  });
+
+  test("a_commit_of_another_location_than_probed_is_not_vetted", async () => {
+    const file = png(join(dir, "x.png"));
+    const p = await probeAs(CONSOLE, file);
+    const c = await commit(CONSOLE, [add(p, "$a", { root: { kind: "project" }, path: "elsewhere/x.png" })]);
+    expect(vetted.get(engine.projectId, c.bindings.$a!)).toBeUndefined();
+    // The probe was not consumed by that commit: the right location still vets.
+    const d = await commit(CONSOLE, [add(p, "$b")]);
+    expect(vetted.get(engine.projectId, d.bindings.$b!)).toMatchObject({ path: file });
+  });
+
+  test("probe_answers_the_content_hash_and_the_asset_keeps_it", async () => {
+    // Plan arch-schema9 Task 9 point 2: a file of at most 256 MiB is hashed at probe, whole.
+    const p = await probeAs(CONSOLE, png(join(dir, "media", "h.png")));
+    expect(p.contentHash).toBe(`blake3:${blake3Hex(PNG)}`);
+    const c = await commit(CONSOLE, [{ ...add(p), contentHash: p.contentHash }]);
+    const assets = (JSON.parse(await engine.snapshot("main")) as { project: { assets: Record<string, { contentHash?: string }> } }).project.assets;
+    expect(assets[c.bindings.$a!]!.contentHash).toBe(p.contentHash);
+  });
+});
+
 describe("the vetted-originals record (6E Task 25)", () => {
   test("vetted_after_probe_and_add", async () => {
     // A person's file anywhere, by its absolute path.
     const outside = png(join(work, "home", "footage", "take.png"));
     const p = await probeAs(CONSOLE, outside);
-    const c = await commit(CONSOLE, [add(p, outside)]);
+    const c = await commit(CONSOLE, [add(p)]);
     const id = c.bindings.$a!;
     const st = statSync(outside, { bigint: true });
     expect(vetted.get(engine.projectId, id)).toEqual({
@@ -186,19 +233,25 @@ describe("the vetted-originals record (6E Task 25)", () => {
       how: "probe",
       declined: [],
     });
-    // An agent's file inside its project, added by a path relative to the project's folder.
+    // An agent's file inside its project, named below the project folder.
     const inside = png(join(dir, "clip.png"));
     const q = await probeAs(agent(engine.projectId), inside);
-    const d = await commit(agent(engine.projectId), [add(q, "clip.png", "$b")]);
+    expect(q.location).toEqual({ root: { kind: "project" }, path: "clip.png" });
+    const d = await commit(agent(engine.projectId), [add(q, "$b")]);
     expect(vetted.get(engine.projectId, d.bindings.$b!)).toMatchObject({ path: inside, by: "agent", how: "probe" });
+    // A principal no record trusts (a plugin) vets nothing, though its probe answers a location.
+    const plugin: Principal = { kind: "plugin", id: "p1", scopes: ["project.write"], projects: "*", branches: "*", human: false };
+    const r = await probeAs(plugin, png(join(dir, "plug.png")));
+    expect(r.location).toEqual({ root: { kind: "project" }, path: "plug.png" });
+    expect(vetted.get(engine.projectId, (await commit(plugin, [add(r, "$c")])).bindings.$c!)).toBeUndefined();
   });
 
   test("replayed_commit_keeps_the_row", async () => {
     // A retried `txId` returns the same committed tx after its probe was used: the row stays.
     const file = png(join(work, "home", "again.png"));
     const p = await probeAs(CONSOLE, file);
-    const c = await commit(CONSOLE, [add(p, file)]);
-    await Effect.runPromise(vetted.committed(engine.projectId, CONSOLE, c, dir));
+    const c = await commit(CONSOLE, [add(p)]);
+    await Effect.runPromise(vetted.committed(engine.projectId, CONSOLE, c));
     expect(vetted.get(engine.projectId, c.bindings.$a!)).toMatchObject({ path: file, fingerprint: p.fingerprint });
   });
 
@@ -206,13 +259,13 @@ describe("the vetted-originals record (6E Task 25)", () => {
     const file = png(join(work, "home", "take.png"));
     // The right fingerprint, read here, not by a probe the server made: a raw commit.
     const p = JSON.parse(await probe(file)) as Probe;
-    const raw = await commit(CONSOLE, [add(p, file)]);
+    const raw = await commit(CONSOLE, [add(p, "$a", { root: { kind: "folder", id: FOLDER_ELSEWHERE }, path: "take.png" })]);
     expect(vetted.get(engine.projectId, raw.bindings.$a!)).toBeUndefined();
     // Probed by one principal, committed by another; probed, then committed with another fingerprint.
-    await probeAs(CONSOLE, file);
-    const other = await commit(LOCAL, [add(p, file)]);
+    const probed = await probeAs(CONSOLE, file);
+    const other = await commit(LOCAL, [add(probed)]);
     expect(vetted.get(engine.projectId, other.bindings.$a!)).toBeUndefined();
-    const wrong = await commit(CONSOLE, [add({ ...p, fingerprint: "fp1:00" }, file)]);
+    const wrong = await commit(CONSOLE, [add({ ...probed, fingerprint: FP_OTHER })]);
     expect(vetted.get(engine.projectId, wrong.bindings.$a!)).toBeUndefined();
     expect(vetted.list(engine.projectId)).toEqual([]);
   });
@@ -223,7 +276,7 @@ describe("the vetted-originals record (6E Task 25)", () => {
     const file = png(join(work, "home", "take.png"));
     const p = JSON.parse(await probe(file)) as Probe;
     const baseRev = JSON.parse(await engine.snapshot("main")).rev as number;
-    const c = JSON.parse(await engine.commit(JSON.stringify({ txId: "copied", author: "elsewhere", branch: "main", baseRev, schemaVersion: 3, ops: [add(p, file)] }))) as CommittedTx;
+    const c = JSON.parse(await engine.commit(JSON.stringify({ txId: "copied", author: "elsewhere", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops: [add(p, "$a", { root: { kind: "folder", id: FOLDER_ELSEWHERE }, path: "take.png" })] }))) as CommittedTx;
     const media = mediaWiring({} as never, { onDrop: () => undefined }, () => undefined, undefined, control.db);
     await engine.close();
     engine = await Engine.open(join(work, "engine-sd"), dir);
@@ -233,19 +286,19 @@ describe("the vetted-originals record (6E Task 25)", () => {
   });
 
   test("probe_ledger_is_per_project_and_expires", async () => {
-    const file = png(join(work, "home", "take.png"));
     // A probe for another project vets nothing here.
+    const file = png(join(dir, "take.png"));
     const p = await probeAs(CONSOLE, file, "01otherproject000000000000");
-    expect((await commit(CONSOLE, [add(p, file)])).bindings.$a).toSatisfy((id: string) => vetted.get(engine.projectId, id) === undefined);
+    expect((await commit(CONSOLE, [add(p)])).bindings.$a).toSatisfy((id: string) => vetted.get(engine.projectId, id) === undefined);
     // Older than 10 minutes: nothing; within them: vetted, once (the commit consumes the probe).
     await probeAs(CONSOLE, file);
     now += PROBE_LEDGER_TTL_MS + 1;
-    expect(vetted.get(engine.projectId, (await commit(CONSOLE, [add(p, file)])).bindings.$a!)).toBeUndefined();
+    expect(vetted.get(engine.projectId, (await commit(CONSOLE, [add(p)])).bindings.$a!)).toBeUndefined();
     await probeAs(CONSOLE, file);
     now += PROBE_LEDGER_TTL_MS - 1;
-    const first = await commit(CONSOLE, [add(p, file)]);
+    const first = await commit(CONSOLE, [add(p)]);
     expect(vetted.get(engine.projectId, first.bindings.$a!)).toMatchObject({ fingerprint: p.fingerprint });
-    const again = await commit(CONSOLE, [add(p, file)]);
+    const again = await commit(CONSOLE, [add(p)]);
     expect(vetted.get(engine.projectId, again.bindings.$a!)).toBeUndefined();
     expect(vetted.ledger.size).toBe(0);
   });
@@ -253,11 +306,11 @@ describe("the vetted-originals record (6E Task 25)", () => {
   test("vetted_record_not_in_the_project", async () => {
     const file = png(join(work, "home", "take.png"));
     const p = await probeAs(CONSOLE, file);
-    const c = await commit(CONSOLE, [add(p, file)]);
+    const c = await commit(CONSOLE, [add(p)]);
     const row = vetted.get(engine.projectId, c.bindings.$a!)!;
     expect(row).toBeDefined();
     await engine.close();
-    // The model keeps the asset's own path and fingerprint (its `asset.add`); the record of
+    // The model keeps the asset's own location and fingerprint (its `asset.add`); the record of
     // having vetted them is the server's: no file of the folder (`.finisher/` included) is a
     // control database or holds the record's file identity.
     const files = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(d, e.name)) : [join(d, e.name)]));
@@ -276,8 +329,8 @@ describe("the vetted-originals record (6E Task 25)", () => {
     const b = png(join(work, "home", "b.png"));
     const pa = await probeAs(CONSOLE, a);
     const pb = await probeAs(CONSOLE, b);
-    const ca = await commit(CONSOLE, [add(pa, a)]);
-    const cb = await commit(CONSOLE, [add(pb, b)]);
+    const ca = await commit(CONSOLE, [add(pa)]);
+    const cb = await commit(CONSOLE, [add(pb)]);
     const [ia, ib] = [ca.bindings.$a!, cb.bindings.$a!];
     expect(vetted.list(engine.projectId).map((r) => r.asset).sort()).toEqual([ia, ib].sort());
     await commit(CONSOLE, [{ op: "asset.remove", id: ia }]);

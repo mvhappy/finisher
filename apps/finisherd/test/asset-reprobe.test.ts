@@ -5,7 +5,8 @@
 // non-media asset and a dry run commit nothing.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { SCHEMA_VERSION } from "@finisher/core-types";
 import type { FinError, JobView, Principal } from "@finisher/contracts";
 import { Engine, probe, testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -29,7 +30,10 @@ afterEach(async () => {
 });
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
-const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 3, ops });
+const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
+/** The linked folder at `work` the fixtures' files are named below (arch D40). */
+const WORK_FOLDER = "01jf0000000000000000000wk1";
+const inWork = (file: string) => ({ root: { kind: "folder", id: WORK_FOLDER }, path: basename(file) });
 
 interface Asset {
   readonly kind: string;
@@ -49,8 +53,8 @@ async function setup() {
   const { width, height, rate } = p.video;
   const engine = await Engine.create(serverData, dir, "P", "25");
   engines.push(engine);
-  const add = { op: "asset.add", id: "$a", kind: "media", path: clip, fingerprint: p.fingerprint, duration: p.duration, video: { width, height, rate }, audio: p.audio };
-  const still = { op: "asset.add", id: "$i", kind: "image", path: png, fingerprint: i.fingerprint, image: i.image };
+  const add = { op: "asset.add", id: "$a", kind: "media", location: inWork(clip), fingerprint: p.fingerprint, duration: p.duration, video: { width, height, rate }, audio: p.audio };
+  const still = { op: "asset.add", id: "$i", kind: "image", location: inWork(png), fingerprint: i.fingerprint, image: i.image };
   const { bindings } = JSON.parse(await engine.commit(tx("t-add", 0, [add, still]))) as { bindings: Record<string, string> };
   // The whole ids the store minted (`a1_7kq3`): a bare `a1` names nothing.
   const ids = { a1: bindings["$a"]!, a2: bindings["$i"]! };
@@ -64,6 +68,7 @@ async function setup() {
       txGet: (_: string, id: string) => Effect.tryPromise({ try: async () => JSON.parse((await engine.txGet(id)) ?? "null"), catch: toFinError }),
       commit: (_: string, t: unknown) => Effect.tryPromise({ try: async () => JSON.parse(await engine.commit(JSON.stringify(t))), catch: toFinError }),
       dirOf: () => dir,
+      rootsOf: () => ({ project: dir, libraries: {}, folders: { [WORK_FOLDER]: work } }),
     },
     engine: {
       submit: (_owner: unknown, req: unknown) => {
@@ -95,10 +100,10 @@ describe("asset.reprobe", () => {
     const want = { width: 320, height: 180, rate: "25", display: { width: 180, height: 320 }, rotation: 90, pixelAspect: "1" };
     expect(r.video).toEqual(want);
     expect((await asset(ids.a1)).video).toEqual(want);
-    // One record, of the one op, at the current schema (8: the asset.update bump).
+    // One record, of the one op, at the current schema (9: the asset location step).
     const records = JSON.parse(await engine.opsSince("main", r0)) as { tx: { schemaVersion: number; ops: { op: string }[] } }[];
     expect(records).toHaveLength(1);
-    expect(records[0]!.tx.schemaVersion).toBe(8);
+    expect(records[0]!.tx.schemaVersion).toBe(SCHEMA_VERSION);
     expect(records[0]!.tx.ops.map((o) => o.op)).toEqual(["asset.reprobe"]);
   }, 60_000);
 

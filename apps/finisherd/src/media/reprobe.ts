@@ -12,7 +12,6 @@
 // A `txId` already in the log is answered from its record before anything is probed (a retry
 // whose first answer was lost meets neither a moved file nor a full job queue); a probe that
 // finds the streams the model holds commits nothing (`unchanged: true`).
-import { isAbsolute, join } from "node:path";
 import type { FinError, JobOwner, Principal, Probe } from "@finisher/contracts";
 import type { CommittedTx } from "@finisher/core-types";
 import { Effect } from "effect";
@@ -24,6 +23,7 @@ import { probeFor } from "../probe.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { deadlineIn } from "./deadline.ts";
 import { PROBE_WAIT_MS, type ProbeDeepDeps, probeDeep } from "./probe-deep.ts";
+import { assetFile } from "./roots.ts";
 
 export interface ReprobeRequest {
   readonly projectId: string;
@@ -37,13 +37,13 @@ export interface ReprobeRequest {
 }
 
 export interface ReprobeDeps extends ProbeDeepDeps {
-  readonly registry: ProbeDeepDeps["registry"] & Pick<ProjectRegistryShape, "commit" | "dirOf" | "txGet">;
+  readonly registry: ProbeDeepDeps["registry"] & Pick<ProjectRegistryShape, "commit" | "dirOf" | "rootsOf" | "txGet">;
   readonly projects: ChainProjects;
 }
 
 interface AssetJson {
   readonly kind?: string;
-  readonly path?: string;
+  readonly location?: unknown;
   readonly fingerprint?: string;
   readonly video?: unknown;
   readonly audio?: unknown;
@@ -127,11 +127,10 @@ export function reprobe(
     if (a === undefined) {
       return yield* Effect.fail(finError("ASSET_NOT_FOUND", `no asset ${req.asset} on ${branch}`, { asset: req.asset, branch }, "use the id of an existing asset"));
     }
-    if (a.kind !== "media" || typeof a.path !== "string" || typeof a.fingerprint !== "string") {
+    if (a.kind !== "media" || typeof a.fingerprint !== "string") {
       return yield* Effect.fail(finError("ASSET_TYPE_UNSUPPORTED", `asset ${req.asset} is not a media asset`, { asset: req.asset, kind: a.kind ?? null }, "reprobe a video or audio asset"));
     }
-    const dir = deps.registry.dirOf(req.projectId);
-    const path = isAbsolute(a.path) || dir === undefined ? a.path : join(dir, a.path);
+    const path = yield* assetFile(deps.registry, req.projectId, req.asset, a);
     const probed: Probe = yield* probeFor(principal, deps.projects, req.projectId, path);
     if (probed.fingerprint !== a.fingerprint || probed.kind !== "media") {
       const reason = probed.fingerprint !== a.fingerprint ? "fingerprint" : "kind";

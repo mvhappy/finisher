@@ -4,9 +4,9 @@
 // gathered over a real engine (`media/preflight.ts`) into fin-node's `exportPreflight`.
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
-import type { FormatTemplate, RangeRefs } from "@finisher/core-types";
+import { type FormatTemplate, type RangeRefs, SCHEMA_VERSION } from "@finisher/core-types";
 import { blake3Hex, Engine, templateFind } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
@@ -332,7 +332,10 @@ describe("templates", () => {
 
 // ---- The facts over a real engine ----
 
-const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
+const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
+/** The linked folder at `work` the fixtures' files outside the project are named below (arch D40). */
+const WORK_FOLDER = "01jf0000000000000000000wk1";
+const inWork = (name: string) => ({ root: { kind: "folder", id: WORK_FOLDER }, path: name });
 
 /** A 16-bit stereo WAV at 48 kHz, `frames` of silence. */
 function writeWav(path: string, frames: number): void {
@@ -354,13 +357,12 @@ function writeWav(path: string, frames: number): void {
   writeFileSync(path, Buffer.concat([h, data]));
 }
 
-/** The fast fingerprint of a file under 192 KiB: BLAKE3 of size, mtime and the whole file. */
+/** The fast fingerprint of a file under 192 KiB (`fp2`): BLAKE3 of its size and the whole file. */
 function smallFingerprint(path: string): string {
   const bytes = readFileSync(path);
-  const head = Buffer.alloc(16);
+  const head = Buffer.alloc(8);
   head.writeBigUInt64LE(BigInt(bytes.length), 0);
-  head.writeBigInt64LE(statSync(path, { bigint: true }).mtimeNs, 8);
-  return `fp1:${blake3Hex(Buffer.concat([head, bytes]))}`;
+  return `fp2:${blake3Hex(Buffer.concat([head, bytes]))}`;
 }
 
 /** Every entry below `dir`, as relative paths. */
@@ -377,13 +379,14 @@ async function setup() {
   engines.push(engine);
   const wav = join(work, `tone-${engines.length}.wav`);
   writeWav(wav, 24_000);
-  await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", path: wav, duration: "1/2", audio: { sampleRate: 48000, channels: 2 }, fingerprint: smallFingerprint(wav) }]));
+  const roots = JSON.stringify({ project: dir, libraries: {}, folders: { [WORK_FOLDER]: work } });
+  await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", location: inWork(basename(wav)), duration: "1/2", audio: { sampleRate: 48000, channels: 2 }, fingerprint: smallFingerprint(wav) }]));
   const snap = JSON.parse(await engine.snapshot("main")) as { rev: number; project: { assets: object } };
   const asset = Object.keys(snap.project.assets)[0]!;
   await engine.commit(tx("t2", snap.rev, [{ op: "item.insert", id: "$i1", track: "t2", at: "0", duration: "1/2", mode: "overwrite", kind: "clip", asset, sourceIn: "0" }]));
   const projects = {
-    onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string) => Promise<string>) =>
-      projectId !== engine.projectId ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(engine, branch)) as A, catch: toFinError }),
+    onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string, roots: string) => Promise<string>) =>
+      projectId !== engine.projectId ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(engine, branch, roots)) as A, catch: toFinError }),
     dirOf: () => dir,
   };
   // A capability cache over an engine that counts what it is asked to run: preflight reads the
@@ -490,7 +493,7 @@ describe("the facts gathered (Decision 9)", () => {
     await s.engine.commit(
       tx("t4", snap2.rev, [
         { op: "track.add", id: "$v2", timeline: "tl1", kind: "video" },
-        { op: "asset.add", id: "$img", kind: "image", path: join(work, "gone.png"), fingerprint: "fp1:x", image: { width: 4, height: 3 } },
+        { op: "asset.add", id: "$img", kind: "image", location: inWork("gone.png"), fingerprint: `fp2:${"0".repeat(64)}`, image: { width: 4, height: 3 } },
         { op: "item.insert", id: "$im", track: "$v2", at: "0", duration: "1/2", mode: "overwrite", kind: "image", asset: "$img" },
       ]),
     );
