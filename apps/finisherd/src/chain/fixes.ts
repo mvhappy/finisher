@@ -37,13 +37,20 @@ export function humanOnly(tag: string, scope: Scope, principal: Principal): FinE
  */
 export function agentProcess(tag: string, scope: Scope | undefined, principal: Principal, origin: AgentOrigin): FinError {
   const from = "session" in origin ? { session: origin.session } : { cause: origin.unverified };
+  // A Linux peer whose pid is invisible from finisherd's PID namespace is never cleared, so it
+  // gets its own words: answering "from the Finisher app" there is what the person already did (#252).
+  const outside = !("session" in origin) && origin.unverified === "otherNamespace";
   return finError(
     "HUMAN_ONLY",
     "session" in origin
       ? `${tag} needs a person: this request came from a process agent session ${origin.session} started`
-      : `${tag} needs a person: this request came from a local process that could not be told apart from an agent's (${origin.unverified})`,
+      : outside
+        ? `${tag} needs a person: this request came from a process whose pid is invisible from the server's PID namespace (otherNamespace)`
+        : `${tag} needs a person: this request came from a local process that could not be told apart from an agent's (${origin.unverified})`,
     { tag, ...(scope === undefined ? {} : { scope }), principal: principal.kind, reason: "agentProcess", ...from, where: "console" satisfies Where },
-    "This request came from a program an agent session started; answer it from the Finisher app or the server's console.",
+    outside
+      ? "This connection comes from a process whose pid the Finisher server cannot see (another PID namespace, such as a container), so Finisher cannot tell whether an agent started it; connect from a Finisher app or console in the server's own namespace."
+      : "This request came from a program an agent session started; answer it from the Finisher app or the server's console.",
   );
 }
 

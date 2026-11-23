@@ -8,6 +8,7 @@ import { Effect, Exit, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { finError } from "../src/errors.ts";
 import { placeProject, safeFolderName } from "../src/project-place.ts";
+import { DIR_LINK } from "./support/link-or-skip.ts";
 
 let tmp: string;
 beforeEach(() => {
@@ -102,9 +103,9 @@ describe("placeProject", () => {
     const made: string[] = [];
     const real = join(tmp, "real");
     mkdirSync(join(real, "elsewhere"), { recursive: true });
-    symlinkSync(real, join(tmp, "link"));
-    symlinkSync(join(real, "elsewhere"), join(real, "Reel"));
-    symlinkSync(join(tmp, "missing"), join(real, "Reel 2"));
+    symlinkSync(real, join(tmp, "link"), DIR_LINK);
+    symlinkSync(join(real, "elsewhere"), join(real, "Reel"), DIR_LINK);
+    symlinkSync(join(tmp, "missing"), join(real, "Reel 2"), DIR_LINK);
     await Effect.runPromise(placeProject([join(tmp, "link")], "Reel", "30", undefined, fakeCreate(made)));
     expect(made).toEqual([join(real, "Reel 3")]);
   });

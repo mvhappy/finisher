@@ -55,6 +55,7 @@ fn host() -> HostCaps {
     HostCaps {
         features: fin_plugin_api::host_features(),
         host_api: fin_plugin_api::host_api(),
+        platform: None,
     }
 }
 

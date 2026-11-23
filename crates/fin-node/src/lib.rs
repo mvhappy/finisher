@@ -47,6 +47,7 @@ use serde_json::json;
 
 mod acl_broker;
 mod analysis;
+mod asset_place;
 mod auto;
 mod bundled;
 mod cert;
@@ -96,6 +97,9 @@ mod vault;
 mod worker;
 
 pub use analysis::{AnalysisCache, analysis_artifact_ref, analysis_cache_open};
+#[cfg(feature = "test-hooks")]
+pub use asset_place::asset_stage_rewrite_for_test;
+pub use asset_place::{AssetPlaceTask, asset_check, asset_place, asset_stage};
 pub use create_beneath::{CreateBeneathTask, create_beneath};
 pub use engine::Engine;
 pub use fonts::napi::FontManager;

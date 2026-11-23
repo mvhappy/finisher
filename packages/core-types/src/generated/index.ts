@@ -44,7 +44,8 @@ export type ActorKind = "user" | "agent" | "plugin" | "system" | "unknown";
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AdapterPick".
  */
-export type AdapterPick = "onlyOne" | "preferredType" | "tieBreak" | "software" | "forced" | "pinned";
+export type AdapterPick =
+  "onlyOne" | "preferredType" | "tieBreak" | "software" | "forced" | "pinned" | "softwareFallback";
 /**
  * Where the adapter's identity came from (6D): `none` when the worker chose by [`AdapterPick`]
  * alone, `env` when `FIN_GPU_ADAPTER` named it (set by `finisherd` from the first capability
@@ -1270,12 +1271,14 @@ export type Direction = "decode" | "encode";
  */
 export type CapLevel = "hw" | "sw" | "none";
 /**
- * The sub-project 6 batch that closes a `laterBatch` gap.
+ * The sub-project 6 batch that closes a `laterBatch` gap. (6B-2 closed its gaps: Linux VP9 is
+ * libvpx, H.264 and HEVC take the codec plugin; the journal's `GuidanceBatch` keeps `6B-2`
+ * for entries already written.)
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Batch".
  */
-export type Batch = "6B-2" | "6C" | "6D" | "6E" | "6F" | "6G";
+export type Batch = "6C" | "6D" | "6E" | "6F" | "6G";
 /**
  * What a gap in the report is about: one closed table (`fin-codecs`' `probe/guidance.rs`
  * holds the text).
@@ -2688,6 +2691,13 @@ export type ListenNote =
       samples: number;
     };
 /**
+ * The shipped OS and architecture pairs (the triples of `deny.toml`), in Node's spelling.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Platform".
+ */
+export type Platform = "darwin-arm64" | "darwin-x64" | "linux-x64" | "linux-arm64" | "win32-x64" | "win32-arm64";
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "LogLevel".
  */
@@ -2713,13 +2723,6 @@ export type LookSource = "proxy" | "original";
  * via the `definition` "PluginId".
  */
 export type PluginId = string;
-/**
- * The shipped OS and architecture pairs (the triples of `deny.toml`), in Node's spelling.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "Platform".
- */
-export type Platform = "darwin-arm64" | "darwin-x64" | "linux-x64" | "linux-arm64" | "win32-x64" | "win32-arm64";
 /**
  * How a code plugin runs (spec §3.2). `python` and `wasm` are after v1.
  *
@@ -3819,6 +3822,7 @@ export interface AnalyzerContribution {
    * The kind of artifact it makes (one per job in 8C).
    */
   artifact: ArtifactKind;
+  artifactSchema?: SchemaSubset;
   /**
    * The params' defaults: an object of values of `params` (its `required` aside). The host
    * merges a request over them (`resolveAnalyzerParams`) and hashes the resolved values.
@@ -3830,7 +3834,9 @@ export interface AnalyzerContribution {
   id: string;
   inputs: AnalyzerInputs;
   /**
-   * The version of that kind's format it writes (the transcript is kv 1).
+   * The version of that kind's format it writes (the transcript is kv 1). For a pack's kind,
+   * the version of its `artifactSchema`: every analyzer of the manifest making the kind
+   * declares the same.
    */
   kv: number;
   /**
@@ -9253,20 +9259,22 @@ export interface HookInput {
   toolchains?: string[];
 }
 /**
- * The project an event belongs to.
+ * The project an event belongs to, as a command hook reads it.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "HookProject".
  */
 export interface HookProject {
   /**
-   * The project folder (read-only to the hook).
+   * The project folder (read-only to the hook). The host always sends it to a command hook
+   * (one whose project is not open on the server does not run); never to a plugin
+   * ([`PluginHookProject`]).
    */
-  dir: string;
+  dir?: string;
   id: string;
 }
 /**
- * What a hook reads: one JSON line on stdin, then EOF (Decision 9).
+ * What a command hook reads: one JSON line on stdin, then EOF (Decision 9).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "HookRequest".
@@ -9319,7 +9327,43 @@ export interface HookSession {
  */
 export interface HookRun {
   handler: string;
-  request: HookRequest;
+  request: PluginHookRequest;
+}
+/**
+ * What a plugin handler reads (a [`HookRun`]'s request): [`HookRequest`] whose project is a
+ * [`PluginHookProject`], without the folder (#439).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginHookRequest".
+ */
+export interface PluginHookRequest {
+  event: HookEvent;
+  /**
+   * The event's payload (over the job envelope's limit: `{payloadOmitted: true, bytes}`).
+   */
+  payload: unknown;
+  /**
+   * As [`HookRequest::project`], without its folder.
+   */
+  project?: PluginHookProject;
+  /**
+   * As [`HookRequest::session`].
+   */
+  session?: HookSession;
+  /**
+   * [`HOOK_PROTOCOL_VERSION`].
+   */
+  v: number;
+}
+/**
+ * The project an event belongs to, as a plugin handler reads it: its id, never its folder
+ * (#439). An older host's `dir` is ignored.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginHookProject".
+ */
+export interface PluginHookProject {
+  id: string;
 }
 /**
  * `start`: the job, its limits, its mapped files, its helpers and directories.
@@ -10475,11 +10519,32 @@ export interface Listing {
   kind: PluginKind;
   latest: string;
   license: string;
+  /**
+   * Why this host's platform would refuse `latest` (`PLUGIN_PLATFORM`'s details, #481);
+   * absent when it would not. A listing may carry both marks.
+   */
+  platformExcluded?: PlatformExcluded;
   registryId: string;
   /**
    * Versions offered to new installs (not yanked), oldest first.
    */
   versions: string[];
+}
+/**
+ * Why this host's platform would refuse a package: exactly `PLUGIN_PLATFORM`'s plan-time details.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PlatformExcluded".
+ */
+export interface PlatformExcluded {
+  /**
+   * This host's platform.
+   */
+  platform: Platform;
+  /**
+   * The package's platforms, sorted by spelling, once each.
+   */
+  platforms: Platform[];
 }
 /**
  * `log`: rate-limited, scrubbed and capped by the host, written to the server log, never

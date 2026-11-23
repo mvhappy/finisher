@@ -23,7 +23,7 @@ export { placeContentOnce, probeAsMatte } from "./media-matte.js";
 export { mediaProxyPlan, mediaVersions } from "./media-proxy.js";
 export { checkExportOutput, exportCommitBound, exportFileMatches, exportPreflight, exportTemplateSupport, exportVideoHardware, renderFactsDigest, templateFind, templateList } from "./media-export.js";
 export { PipeClient, PipeServer, pipeClientOpenFlags } from "./pipe.js";
-export { decodePluginCall, permissionRisks, PluginCommandArgs, pluginCommandOutcome, pluginHostFeatures, pluginProjectView } from "./plugin-calls.js";
+export { decodePluginCall, permissionRisks, PluginCommandArgs, pluginCommandOutcome, pluginHostFeatures, pluginProjectView, pluginRedactProject } from "./plugin-calls.js";
 export { checkServerDataLocal, serverId } from "./server-data.js";
 export * from "./sandbox.js";
 export * from "./vault.js"; // 5B: the vault, the identity key; certificates and QR codes (`tls.js`)
@@ -302,3 +302,4 @@ export function validateManifest(dir, source) {
 }
 
 export * from "./beneath.js"; // arch D52: a small file read beneath a root
+export * from "./asset-place.js"; // 7G Task 10: asset limits and placing

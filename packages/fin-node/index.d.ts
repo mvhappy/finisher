@@ -307,53 +307,7 @@ export declare class FontManager {
  */
 export declare function validateManifest(dir: string, source?: "registry" | "bundled" | "dev"): Promise<string>;
 
-/**
- * Each permission's risk within the whole set (`fin_plugin_api::risks`: combinations count), in
- * order (sp8b Task 11: the developer-mode approval screen).
- */
-export declare function permissionRisks(permissions: ReadonlyArray<unknown>): Array<"low" | "medium" | "high">;
-
-/**
- * A plugin host call's params decoded by its `fin-plugin-api` type (unknown fields refused): `{ok: true, params}`
- * (canonical), `{ok: false, feature}` (a reserved method's `call:` id, arch D39), `{ok: false, unknown: true}` or `{ok: false, error}`.
- */
-export declare function decodePluginCall(
-  method: string,
-  params: unknown,
-): { ok: true; params: unknown } | { ok: false; feature: string } | { ok: false; unknown: true } | { ok: false; error: string };
-
-/** The host-API feature ids this host has (`features::HOST_FEATURES`, sorted; arch D39): what `PluginContext.features` announces. */
-export declare function pluginHostFeatures(): string[];
-
-/**
- * `fin view`'s screenplay of `projectJson` (a snapshot's project) without font file states:
- * every timeline, limited to `range` (`2s..5s`), within `budget` tokens. Throws
- * `INVALID_RANGE`/`INVALID_TIME` for a bad range.
- */
-export declare function pluginProjectView(projectJson: string, range?: string, budget?: number): { lines: string[]; elided: unknown[]; tokens: number };
-
-/**
- * A command's argument schema (a manifest's `args`), compiled once (sp8b Task 9). The
- * constructor throws `PLUGIN_MANIFEST_INVALID {at, problem}` for a schema outside the subset.
- */
-export declare class PluginCommandArgs {
-  constructor(schema: unknown);
-  validate(args: unknown): { ok: true } | { ok: false; problems: Array<{ path: string; reason: string; message: string }> };
-}
-
-/**
- * A `plugin.command` job's result (`CommandOut`) decoded; a transaction is built on `txFields`
- * and applied to `projectJson` (the project the plugin saw, at `baseRev`).
- */
-export declare function pluginCommandOutcome(
-  projectJson: string,
-  out: unknown,
-  txFields: { txId: string; author: string; branch: string; baseRev: number; via: { plugin: string; command: string } },
-):
-  | { ok: true; kind: "data"; value: unknown }
-  | { ok: true; kind: "tx"; tx: import("@finisher/core-types").Tx; bindings: Record<string, string>; diff: unknown }
-  | { ok: false; protocol: string }
-  | { ok: false; invalid: { code: string; message: string; details?: Record<string, unknown>; fix?: string } };
+export * from "./plugin-calls.js";
 
 /** A held exclusive file lock; the descriptor stays open until `release()` or process exit. */
 export declare class ServerLock {
@@ -595,5 +549,6 @@ export declare const testHooks:
       publishToRegistry(dir: string, keysDir: string, specJson: string): void;
     }
   | undefined;
-// Reading a small file beneath a root (`beneath.js`, arch D52).
+// Reading a small file beneath a root (`beneath.js`, arch D52); asset limits and placing (`asset-place.js`, 7G Task 10).
 export * from "./beneath.js";
+export * from "./asset-place.js";

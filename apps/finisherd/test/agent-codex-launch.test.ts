@@ -191,6 +191,7 @@ function golden(os: Os, web: "disabled" | "live" = "disabled", mode: CodexMode =
     ...["-c", 'shell_environment_policy.inherit="none"'],
     ...["-c", tomlSet(envOf(os))],
     ...["-c", "agents.enabled=false"],
+    ...(commands && mode === "manual" ? ["-c", "features.write_stdin_approval=true"] : []),
     ...offFor(commands, mode).flatMap((f) => ["--disable", f]),
   ];
 }
@@ -243,6 +244,30 @@ describe("Codex launch plan", () => {
         expect(disables(l.argv)).not.toContain("shell_snapshot");
         expect(disables(l.argv)).not.toContain("shell_tool");
       }
+    }
+  });
+
+  test("manual_command_role_forces_write_stdin_approval", () => {
+    // Gitea #480: in manual mode the backstop kills a stdin write no callback allowed, so a user's
+    // `[features] write_stdin_approval = false` must not stop Codex asking: `-c` (sessionFlags)
+    // forces it on for a command role there, and the probe reads it back (`enabledFeatures`).
+    const FORCED = "features.write_stdin_approval=true";
+    for (const tools of [["fin"], ["Bash"], EDITOR, CRITIC]) {
+      const m = launch("linux", { tools }, {}, undefined, "manual");
+      expect(overrides(m.argv), tools.join(",")).toContain(FORCED);
+      expect(m.enabledFeatures).toEqual(["write_stdin_approval"]);
+      expect(disables(m.argv)).not.toContain("write_stdin_approval");
+      // Auto mode leaves it to the user or Codex (the guardian's, never judged by the backstop).
+      const a = launch("linux", { tools }, {}, undefined, "auto");
+      expect(overrides(a.argv), tools.join(",")).not.toContain(FORCED);
+      expect(a.enabledFeatures).toEqual([]);
+    }
+    // A role without commands has the row `--disable`d in both modes, never forced on.
+    for (const mode of ["auto", "manual"] as const) {
+      const l = launch("linux", { tools: ["Read", "Edit"] }, {}, undefined, mode);
+      expect(overrides(l.argv).some((c) => c.startsWith("features.")), mode).toBe(false);
+      expect(l.enabledFeatures).toEqual([]);
+      expect(disables(l.argv)).toContain("write_stdin_approval");
     }
   });
 

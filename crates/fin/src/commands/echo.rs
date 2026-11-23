@@ -30,6 +30,7 @@ pub(super) fn planned_is_committed(sent: &[Op], base_rev: u64, committed: &Commi
 /// rate, a probe, an asset): the plan's echo holds, even planned a second time.
 const INPUT_ONLY: &[&str] = &[
     "asset.add",
+    "asset.update",
     "asset.move",
     "asset.remove",
     "bin.add",

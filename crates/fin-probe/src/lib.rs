@@ -16,6 +16,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 
 mod audio;
+mod bounded;
 pub mod create;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
@@ -26,9 +27,11 @@ pub mod lottie;
 mod lut;
 mod ogg_opus;
 mod open;
+pub mod place;
 pub mod read;
 pub mod svg;
 mod table;
+mod text;
 mod wav;
 
 use fin_container::{Demuxer, Limits};
@@ -241,34 +244,6 @@ pub(crate) fn read_all<R: Read + Seek>(
     Ok(all)
 }
 
-/// SVG when the text's first markup is `<` and its first 64 KiB hold `<svg` (a sniff:
-/// `svg.rs`), else `.cube` when its first keyword is one; anything else is not a kind (other
-/// markup is refused unread: a `.cube` never starts with `<`).
-fn probe_text<R: Read + Seek>(
-    file: &mut R,
-    size: u64,
-    path: &Path,
-    stage: svg::Stage<'_>,
-) -> Result<Probe, CoreError> {
-    // Before the sniff: a text file of white space past the limit is never read to its end.
-    if size > READ_LIMIT {
-        return Err(unsupported(path, "file too large"));
-    }
-    match svg::markup(file, path)? {
-        svg::Markup::Svg => return svg::probe(file, size, path, stage),
-        svg::Markup::Other => return Err(unsupported(path, "unknown file type")),
-        svg::Markup::None => {}
-    }
-    let bytes = read_all(file, size, path)?;
-    let text = std::str::from_utf8(&bytes).map_err(|_| unsupported(path, "text is not UTF-8"))?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    if lut::is_cube(text) {
-        lut::probe(text, path)
-    } else {
-        Err(unsupported(path, "unknown file type"))
-    }
-}
-
 /// What a reader's identity is: its length and modification time, the two the fingerprint
 /// folds in. For a file, [`FileMeta::of`] its metadata.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -368,7 +343,8 @@ pub fn probe_svg(
 }
 
 /// [`probe`] over any reader of `meta.size` bytes. The fingerprint is computed first and
-/// survives a failed probe (a probe failure never loses it); both read through `r` alone.
+/// survives a failed probe (a probe failure never loses it); both read through `r` alone, and
+/// neither reads past `meta.size` (a reader holding more is probed as its first `size` bytes).
 /// Equal bytes and `meta` give the same [`Probe`] as [`probe`] of a file holding them.
 pub fn probe_reader<R: Read + Seek + Send + Sync>(
     r: R,
@@ -385,7 +361,10 @@ fn probe_reader_keeping<R: Read + Seek + Send + Sync>(
     stage: svg::Stage<'_>,
 ) -> ProbeOutcome {
     let fp = fingerprint_reader(&mut r, meta);
-    let parsed = probe_kind(&mut r, meta.size, path, stage);
+    // Every parser reads the captured `meta.size` bytes only, as the fingerprint did (#469).
+    let parsed = bounded::Bounded::new(&mut r, meta.size)
+        .map_err(|e| io_error(path, &e))
+        .and_then(|mut file| probe_kind(&mut file, path, stage));
     let probe = match (parsed, &fp) {
         (Err(e), _) => Err(e),
         (Ok(_), Err(e)) => Err(io_error(path, e)),
@@ -401,13 +380,13 @@ fn probe_reader_keeping<R: Read + Seek + Send + Sync>(
     }
 }
 
-/// The kind and its fields, from the reader's first bytes.
+/// The kind and its fields, from the bounded reader's first bytes.
 fn probe_kind<R: Read + Seek + Send + Sync>(
-    file: &mut R,
-    size: u64,
+    file: &mut bounded::Bounded<'_, R>,
     path: &Path,
     stage: svg::Stage<'_>,
 ) -> Result<Probe, CoreError> {
+    let size = file.len();
     let mut head = Vec::with_capacity(16);
     file.seek(SeekFrom::Start(0))
         .and_then(|_| file.take(16).read_to_end(&mut head))
@@ -428,20 +407,17 @@ fn probe_kind<R: Read + Seek + Send + Sync>(
         Sniffed::Wav => wav::probe(file, size, path),
         // symphonia's readers are not fuzzed here: a panic is a corrupt file, never the
         // server's end (the same guard as MP4).
-        Sniffed::Audio(kind) => {
-            catch_unwind(AssertUnwindSafe(|| audio::probe(file, size, path, kind))).unwrap_or_else(
-                |_| {
-                    Err(with_path(
-                        CoreError::new("MEDIA_CORRUPT", "the audio container could not be read"),
-                        path,
-                    ))
-                },
-            )
-        }
+        Sniffed::Audio(kind) => catch_unwind(AssertUnwindSafe(|| audio::probe(file, path, kind)))
+            .unwrap_or_else(|_| {
+                Err(with_path(
+                    CoreError::new("MEDIA_CORRUPT", "the audio container could not be read"),
+                    path,
+                ))
+            }),
         Sniffed::Zip => lottie::probe_staged(file, size, path, stage),
         Sniffed::Font(format) => font::probe(file, size, format, path),
         Sniffed::Woff => Err(unsupported(path, "WOFF and WOFF2 fonts are not supported")),
-        Sniffed::Text => probe_text(file, size, path, stage),
+        Sniffed::Text => text::probe(file, size, path, stage),
         Sniffed::Unknown => Err(unsupported(path, "unknown file type")),
     }
 }

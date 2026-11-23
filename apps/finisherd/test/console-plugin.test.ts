@@ -175,6 +175,25 @@ describe("plugin search", () => {
     expect(lines[1]).toBe("  not installable here: requires call:media.pcm, call:x[2J, which this host lacks (host API ^1.0, this host 1.6.0)");
   });
 
+  // #481: a platform the plan refuses (`platformExcluded`, the `PLUGIN_PLATFORM` details): its
+  // own line, after the host API's when both apply.
+  test("listing_lines_mark_a_platform_this_host_is_not", () => {
+    const base: Listing = { registryId: "team", id: "@acme/tool", latest: "1.0.0", versions: ["1.0.0"], kind: "code", license: "MIT" };
+    expect(listingLines({ ...base, platformExcluded: { platforms: ["darwin-arm64", "linux-x64"], platform: "win32-x64" } })).toEqual([
+      "@acme/tool 1.0.0  code  MIT  registry team",
+      "  not installable here: runs on darwin-arm64, linux-x64 (this host win32-x64)",
+    ]);
+    const both = listingLines({ ...base, incompatible: { range: "^2.0", host: "1.6.0" }, platformExcluded: { platforms: ["darwin-arm64"], platform: "linux-x64" } });
+    expect(both.slice(1)).toEqual(["  not installable here: needs host API ^2.0 (this host 1.6.0)", "  not installable here: runs on darwin-arm64 (this host linux-x64)"]);
+    // Hostile spellings go through `safe()`.
+    const odd = listingLines({ ...base, platformExcluded: { platforms: ["x\u001b[2J" as never], platform: "y\u001b[2J" as never } });
+    expect(odd[1]).toBe("  not installable here: runs on x[2J (this host y[2J)");
+  });
+
+  /** This host's plugin platform, and one it is not. */
+  const here = `${process.platform}-${process.arch}`;
+  const elsewhere = here === "darwin-arm64" ? "win32-x64" : "darwin-arm64";
+
   test("search_marks_and_json_passes_incompatible_through", { timeout: 60_000 }, async () => {
     await start();
     const reg = registry({
@@ -182,6 +201,8 @@ describe("plugin search", () => {
         "@acme/pack@1.0.0",
         { id: "@acme/needs", version: "1.0.0", signed: { requires: ["call:media.pcm", "kind:captionStyles"] } },
         { id: "@acme/later", version: "1.0.0", signed: { hostApi: "^2.0" } },
+        // #481: a code plugin for a platform other than this host's, whatever host runs this.
+        { id: "@acme/elsewhere", version: "1.0.0", signed: { kind: "code", platforms: [elsewhere] } },
       ],
     });
     await addTeam(reg);
@@ -196,6 +217,10 @@ describe("plugin search", () => {
     const plain = await run(["plugin", "search", "acme"], NOT_A_TERMINAL);
     expect(plain.out).toMatch(/@acme\/later 1\.0\.0 .*\n  not installable here: needs host API \^2\.0 \(this host \d+\.\d+\.\d+\)\n/);
     expect(plain.out).toContain("  not installable here: requires call:media.pcm, which this host lacks (host API ^1.0, this host ");
+    const marked = (hits as Array<{ id: string; platformExcluded?: { platforms: string[]; platform: string } }>).find((h) => h.id === "@acme/elsewhere");
+    expect(marked?.platformExcluded).toEqual({ platforms: [elsewhere], platform: here });
+    expect(by("@acme/pack")).not.toHaveProperty("platformExcluded");
+    expect(plain.out).toContain(`  not installable here: runs on ${elsewhere} (this host ${here})`);
   });
 });
 

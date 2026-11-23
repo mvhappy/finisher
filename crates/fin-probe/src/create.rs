@@ -74,7 +74,9 @@ mod tests {
     #[test]
     fn creates_exclusively_beneath_the_root() {
         let t = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(t.path()).unwrap();
+        // The plain canonical form, as `finisherd` passes its roots (Node's `realpath`): below a
+        // Windows verbatim root (`\\?\C:\…`) `join` resolves `a/../x.md` to `x.md` itself (#490).
+        let root = dunce::canonicalize(t.path()).unwrap();
         std::fs::create_dir_all(root.join("a/b")).unwrap();
         create_beneath(&root, &root.join("a/b/n.md"), b"note").unwrap();
         assert_eq!(std::fs::read(root.join("a/b/n.md")).unwrap(), b"note");

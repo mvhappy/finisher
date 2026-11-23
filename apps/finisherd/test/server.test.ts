@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { lockExclusive } from "@finisher/fin-node";
+import { lockExclusive, sandboxStatus } from "@finisher/fin-node";
 import { socketPath } from "../src/config.ts";
 import { childEnv } from "../src/env.ts";
 import { until } from "./support/jobs.ts";
@@ -57,9 +57,12 @@ async function createProject(c: NdjsonClient, name = "Demo"): Promise<string> {
 describe("finisherd", () => {
   test("server_starts_with_the_job_engine", async () => {
     const { stderr } = await start();
-    // One start line with the host's capabilities: the sandbox spawner, applying no profile
-    // until one is ready on this OS (plan 7C Tasks 7 and 16).
-    await until(() => /finisherd job engine: killTree=\w+ .*sandboxed=false/.test(stderr()));
+    // One start line with the host's capabilities: the sandbox spawner, sandboxed when both of
+    // its profiles (worker, plugin) are enforced here (plan 7C Tasks 7 and 16; on Linux where
+    // Landlock and seccomp are, #424), as the host's status reports them.
+    const status = sandboxStatus();
+    const sandboxed = status.worker.kind === "enforced" && status.plugin.kind === "enforced";
+    await until(() => new RegExp(`finisherd job engine: killTree=\\w+ .*sandboxed=${sandboxed}`).test(stderr()));
     const line = stderr().split("\n").find((l) => l.includes("finisherd job engine:")) ?? "";
     // Job Objects on Windows; a delegated cgroup or process groups on Linux; process groups on macOS.
     expect(line).toMatch(WIN ? /killTree=jobObject/ : process.platform === "linux" ? /killTree=(cgroup|processGroup)/ : /killTree=processGroup/);
