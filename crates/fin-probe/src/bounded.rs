@@ -90,6 +90,31 @@ mod tests {
         assert_eq!(b.read_to_end(&mut all).unwrap(), 0);
     }
 
+    /// At or past the captured length nothing is asked of the handle: a reader that refuses an
+    /// empty read (codex-o review of #469) still reads to its end.
+    #[test]
+    fn bounded_never_asks_the_handle_for_nothing() {
+        struct NoEmpty(io::Cursor<Vec<u8>>);
+        impl Read for NoEmpty {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                if buf.is_empty() {
+                    return Err(io::Error::other("an empty read"));
+                }
+                self.0.read(buf)
+            }
+        }
+        impl Seek for NoEmpty {
+            fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+                self.0.seek(to)
+            }
+        }
+        let mut raw = NoEmpty(io::Cursor::new(b"<svg/>".to_vec()));
+        let mut b = Bounded::new(&mut raw, 6).unwrap();
+        let mut all = Vec::new();
+        assert_eq!(b.read_to_end(&mut all).unwrap(), 6);
+        assert_eq!(b.read(&mut [0u8; 4]).unwrap(), 0);
+    }
+
     /// The probe's handles are `Send + Sync` (`probe_reader`'s bound), so the bounded one is.
     #[test]
     fn bounded_is_send_and_sync() {
