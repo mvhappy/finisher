@@ -36,7 +36,7 @@ use std::collections::HashSet;
 use crate::apply::ApplyEnv;
 use crate::error::CoreError;
 use crate::layout::TextMeasurer;
-use crate::model::Project;
+use crate::model::{Project, SCHEMA_VERSION};
 use crate::record::{Link, Record, RecordKind};
 use crate::tx::{Applied, CommittedTx, Diff, Tx};
 
@@ -146,6 +146,41 @@ pub trait LogView {
     fn when_lost(&self) -> crate::rebase::placement::WhenLost {
         crate::rebase::placement::WhenLost::Snap
     }
+    /// Whether `rec` is a record of a newer model this reader read only in part (arch D39:
+    /// its tolerant read or replay left something out). `false` by default: a log of this
+    /// code's own records.
+    fn partial(&self, rec: &LogRec) -> Result<bool, CoreError> {
+        let _ = rec;
+        Ok(false)
+    }
+}
+
+/// The intent of `rec` as a copy (merge, cherry-pick) re-runs it, under `tx_id`. A newer
+/// record this reader understood in full is copied at this version (the step was additive:
+/// the same value means the same at both); one it read only in part is `NEWER_FORMAT`
+/// `{class: "additive"}`, since a copy would drop what it does not know (arch D39).
+pub(crate) fn copied_intent(log: &dyn LogView, rec: &LogRec, tx_id: &str) -> Result<Tx, CoreError> {
+    let r = &rec.record;
+    if r.schema_version > SCHEMA_VERSION && log.partial(rec)? {
+        return Err(CoreError::new(
+            "NEWER_FORMAT",
+            format!(
+                "record {} was written by Finisher model {}; this Finisher (model \
+                 {SCHEMA_VERSION}) reads it only in part and cannot copy it",
+                r.tx_id, r.schema_version
+            ),
+        )
+        .with_details(serde_json::json!({
+            "kind": "record", "txId": r.tx_id, "branch": rec.branch, "class": "additive",
+            "sinceSeq": rec.seq, "schemaVersion": r.schema_version, "supported": SCHEMA_VERSION,
+        }))
+        .with_fix("update Finisher to copy this change"));
+    }
+    Ok(Tx {
+        tx_id: tx_id.to_string(),
+        schema_version: r.intent.schema_version.min(SCHEMA_VERSION),
+        ..r.intent.clone()
+    })
 }
 
 /// Who wrote the records a plan names as causes: `recs` (the records the plan read: their

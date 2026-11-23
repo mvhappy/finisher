@@ -201,6 +201,29 @@ fn a_newer_snapshot_decodes_leniently() {
     );
 }
 
+/// Review blocker 1: a key this reader does not know inside an object that decodes to its
+/// default (`fonts`, omitted again on encode) is still found: the walk descends into keys the
+/// re-encoded value lacks, so the snapshot is not taken as fully understood.
+#[test]
+fn an_unknown_key_inside_a_defaulted_object_counts() {
+    let mut p = serde_json::to_value(project()).unwrap();
+    p["schemaVersion"] = json!(S + 1);
+    p[SNAPSHOT_FLOOR_KEY] = json!(S);
+    p["fonts"] = json!({ "futureSetting": true });
+    let (read, dropped) = read_snapshot(p.clone()).unwrap();
+    assert_eq!((read, dropped), (project(), true));
+    // A known object written at its default hides nothing.
+    p["fonts"] = json!({});
+    assert!(!read_snapshot(p).unwrap().1);
+
+    // The same inside a record: an op's defaulted object holding an unknown key.
+    let (r, _) = committed(&project(), 1, vec![marker("$m", 1, "one")]).unwrap();
+    let mut v = future(&r);
+    v["intent"]["novelBlock"] = json!({ "x": 1 });
+    let (_, partial) = read_record(v).unwrap();
+    assert_eq!(partial.map(|p| p.ignored_keys), Some(1));
+}
+
 /// One tx of a random log: markers added, and later ones set or removed by index.
 #[derive(Debug, Clone)]
 enum Step {

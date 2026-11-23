@@ -231,17 +231,39 @@ pub(crate) fn insert_snapshot(
     rev: u64,
     project: &Project,
 ) -> Result<(), StoreError> {
+    insert_snapshot_marked(conn, branch, rev, project, None)
+}
+
+/// [`insert_snapshot`] of a state this Finisher built only in part (`partial`): a branch's
+/// fork snapshot taken from a partial parent, which says so under
+/// [`crate::partial::PARTIAL_KEY`] (arch D39). No other snapshot is ever written from a
+/// partial state.
+pub(crate) fn insert_snapshot_marked(
+    conn: &Connection,
+    branch: &str,
+    rev: u64,
+    project: &Project,
+    partial: Option<crate::partial::Mark>,
+) -> Result<(), StoreError> {
     // The floor rides in the row's JSON when it is below the version (arch D39); otherwise the
     // project's own bytes, unchanged.
-    let json = match fin_core::upgrade::floor_for(project.schema_version) {
-        None => serde_json::to_string(project)?,
-        Some(floor) => {
-            let mut v = serde_json::to_value(project)?;
-            if let serde_json::Value::Object(map) = &mut v {
+    let floor = fin_core::upgrade::floor_for(project.schema_version);
+    let json = if floor.is_none() && partial.is_none() {
+        serde_json::to_string(project)?
+    } else {
+        let mut v = serde_json::to_value(project)?;
+        if let serde_json::Value::Object(map) = &mut v {
+            if let Some(floor) = floor {
                 map.insert(fin_core::upgrade::SNAPSHOT_FLOOR_KEY.into(), floor.into());
             }
-            serde_json::to_string(&v)?
+            if let Some(m) = partial {
+                map.insert(
+                    crate::partial::PARTIAL_KEY.into(),
+                    serde_json::json!({ "seq": m.since_seq, "schemaVersion": m.schema_version }),
+                );
+            }
         }
+        serde_json::to_string(&v)?
     };
     conn.execute(
         "INSERT INTO snapshots (branch, seq, json) VALUES (?1, ?2, ?3)",

@@ -369,10 +369,7 @@ pub fn plan_merge_limited(
         }
         let steps = paths.steps(i, &copies);
         let same_origin = binders.same_origin(&src.committed()?)?;
-        let tx = Tx {
-            tx_id: r.tx_id.clone(),
-            ..r.intent.clone()
-        };
+        let tx = super::copied_intent(log, src, &r.tx_id)?;
         let mode = rerun_mode(r, roots.root_kind[i]);
         let absorbs = super::absorbs::of_ops(log, src)?;
         let prev = i.checked_sub(1).map(|j| &source[j]);

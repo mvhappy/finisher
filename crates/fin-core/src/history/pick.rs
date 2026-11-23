@@ -111,10 +111,7 @@ pub fn plan_cherry_pick(
     let same_origin = Binders::new(&source, &roots.source, &target, &roots.target)
         .same_origin(&rec.committed()?)?;
     let r = &rec.record;
-    let tx = Tx {
-        tx_id: tx_id.to_string(),
-        ..r.intent.clone()
-    };
+    let tx = super::copied_intent(log, &rec, tx_id)?;
     let mode = rerun_mode(r, root_rec.as_ref().map(|h| h.record.kind));
     let absorbs = super::absorbs::of_ops(log, &rec)?;
     let reads = super::source_frame(log, &rec, &tx, mode)?;

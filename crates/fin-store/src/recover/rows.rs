@@ -330,7 +330,7 @@ impl Runner<'_, '_, '_> {
             ));
             return Ok(Ok((0, false)));
         }
-        if let Some(ctx) = self.ctx.as_deref() {
+        if let Some(ctx) = self.ctx.as_deref_mut() {
             // A change to an existing branch: guarded as `Store::set_branch` is.
             ctx.guarded(info)?;
             let link = Link::BranchSet {
@@ -404,7 +404,7 @@ impl Runner<'_, '_, '_> {
             ));
             return Ok(Ok((0, false)));
         }
-        if let Some(ctx) = self.ctx.as_deref() {
+        if let Some(ctx) = self.ctx.as_deref_mut() {
             ctx.guarded(info)?;
             self.no_op_record(&target, link)?;
         }

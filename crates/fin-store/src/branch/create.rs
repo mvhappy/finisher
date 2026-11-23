@@ -288,6 +288,8 @@ pub(crate) fn plan_create_with(
     crate::history_ops::merge_id_taken(txn, &r.tx_id)?;
     // The parent is only read (the fork): not a target of the guard (`crate::guard`).
     let parent = writable(txn, &r.from)?.id;
+    // Its `branch` record goes on the parent's log: a write to the parent.
+    ctx.refuse_partial(&parent)?;
     let head = ctx.head(&parent)?;
     let head_rev = head.rev;
     let fork_seq = match &r.at {

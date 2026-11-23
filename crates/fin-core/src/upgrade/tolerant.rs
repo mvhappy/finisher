@@ -28,6 +28,7 @@ use crate::model::{Project, SCHEMA_VERSION};
 use crate::ops::Op;
 use crate::record::{Record, decode_record};
 use crate::strict::count_unread;
+use crate::tx::Diff;
 
 /// What the tolerant read of one record left out: `skipped_ops` of its intent (that did not
 /// decode, or, counted by the caller, did not apply) and `ignored_keys` anywhere in its
@@ -123,6 +124,31 @@ pub fn read_snapshot(v: Value) -> Result<(Project, bool), CoreError> {
     let dropped = count_unread::<Project>(&v, &decoded, &[SNAPSHOT_FLOOR_KEY]) > 0;
     project.schema_version = SCHEMA_VERSION;
     Ok((project, dropped))
+}
+
+/// The stored diff of a record one model version up: [`super::upcast_diff`] when it reads,
+/// else the entries of `changes` and `shifts` that decode on their own (a change of a kind
+/// this code does not know is left out, never `INVALID_FORMAT`). A diff is derived data.
+pub fn read_diff(diff: Value) -> Diff {
+    if let Ok(d) = super::upcast_diff(diff.clone(), &[]) {
+        return d;
+    }
+    let keep = |key: &str| -> Vec<Value> {
+        diff.get(key)
+            .and_then(Value::as_array)
+            .map(|xs| xs.to_vec())
+            .unwrap_or_default()
+    };
+    Diff {
+        changes: keep("changes")
+            .into_iter()
+            .filter_map(|c| serde_json::from_value(c).ok())
+            .collect(),
+        shifts: keep("shifts")
+            .into_iter()
+            .filter_map(|c| serde_json::from_value(c).ok())
+            .collect(),
+    }
 }
 
 #[cfg(test)]

@@ -258,6 +258,31 @@ impl LogView for SqlLog<'_> {
         self.measurer
     }
 
+    /// A newer record whose tolerant read left something out, or one the branch's partial
+    /// mark covers (its replay may have skipped an op): arch D39, `crate::partial`.
+    fn partial(&self, rec: &LogRec) -> Result<bool, CoreError> {
+        if rec.record.schema_version <= fin_core::SCHEMA_VERSION {
+            return Ok(false);
+        }
+        let bytes: Option<Vec<u8>> = self
+            .conn
+            .query_row(
+                "SELECT record_bytes FROM txs WHERE branch = ?1 AND seq = ?2",
+                rusqlite::params![rec.branch, crate::db::to_i64(rec.seq)?],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(StoreError::from)?;
+        let read_left = match bytes {
+            Some(b) => crate::db::parse_record_partial(Some(rec.seq), &b)?
+                .1
+                .is_some(),
+            None => false,
+        };
+        Ok(read_left
+            || crate::partial::mark(self.conn, &rec.branch)?.is_some_and(|m| m.covers(rec.seq)))
+    }
+
     fn when_lost(&self) -> fin_core::rebase::placement::WhenLost {
         self.when_lost
     }

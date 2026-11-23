@@ -20,7 +20,9 @@ use crate::partial::Mark;
 use crate::{Head, StoreError};
 
 pub(super) enum Stop {
-    Newer,
+    /// A record that needs a newer Finisher: the `NEWER_FORMAT` refusal, with its versions,
+    /// floor, class, seq and segment.
+    Newer(CoreError),
     Failed(CoreError),
     Db(StoreError),
 }
@@ -146,7 +148,7 @@ fn read_partial(
     };
     let (record, partial) = match db::parse_record_partial(Some(meta.seq), bytes) {
         Ok(r) => r,
-        Err(e) if e.code == "NEWER_FORMAT" => return Err(Stop::Newer),
+        Err(e) if e.code == "NEWER_FORMAT" => return Err(Stop::Newer(with(e))),
         Err(e) => return Err(Stop::Failed(with(e))),
     };
     if record.tx_id != meta.tx_id || record.seq != meta.seq || record.intent.branch != branch {
@@ -167,9 +169,8 @@ fn read_partial(
 
 /// Upcasts, replays and stores one record; returns the state after it, the committed tx and
 /// the branch's partial mark after it (arch D39, `crate::partial`). A newer record is read and
-/// replayed tolerantly. One whose known ops do not all apply on a lineage that is not partial
-/// yet, with nothing left out by its read, would leave the state wrong with nothing to say so
-/// (damage, or a step classified additive that is not): it stops the branch `NEWER_FORMAT`.
+/// replayed tolerantly: what its read or replay left out (an op that did not decode or did
+/// not apply) marks the branch partial from it, and the import goes on.
 pub(super) fn one(
     ctx: &mut Ctx,
     branch: &str,
@@ -189,9 +190,6 @@ pub(super) fn one(
     let (record, read_left) = read_partial(branch, slice, bytes, meta)?;
     let (applied, skipped) =
         db::apply_record(&h.project, &record).map_err(|e| Stop::Failed(with(e)))?;
-    if skipped > 0 && read_left.is_none() && h.partial.is_none() {
-        return Err(Stop::Newer);
-    }
     let partial = h
         .partial
         .or(db::left_out(read_left, &record, skipped).map(Mark::from));

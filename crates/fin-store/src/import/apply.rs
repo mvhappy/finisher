@@ -244,13 +244,15 @@ pub(super) fn branch(
                             tip: Some(meta.tx_hash.clone()),
                             project,
                             partial,
+                            seen: None,
                         };
                         tip_hash = Some(meta.tx_hash.clone());
                         applied.push(tx);
                         changed = true;
                     }
-                    Err(Stop::Newer) => {
+                    Err(Stop::Newer(why)) => {
                         verdict.newer = true;
+                        verdict.newer_error = Some(why);
                         break 'slices;
                     }
                     Err(Stop::Failed(e)) => {

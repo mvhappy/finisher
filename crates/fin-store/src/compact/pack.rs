@@ -342,10 +342,16 @@ pub(super) fn snapshot_matches(
     path: &Path,
     snap: &snapfile::Snapshot,
 ) -> Result<Result<(), String>, StoreError> {
+    let at = crate::db::hash_at(&store.conn, branch, snap.header.seq)?;
+    let on_chain = at.as_deref() == Some(snap.header.tx_hash.as_str());
+    // A snapshot of a newer model holds what this Finisher may not read: skew, never damage
+    // (arch D39). On the chain it is the newer writer's, and is kept as it is.
+    if snap.header.model_schema_version > fin_core::SCHEMA_VERSION && on_chain {
+        return Ok(Ok(()));
+    }
     let ours = view::state_at(store, branch, snap.header.seq)?;
     let theirs = snapfile::body_value(snap).and_then(|v| fin_core::upcast_snapshot(v).ok());
-    let at = crate::db::hash_at(&store.conn, branch, snap.header.seq)?;
-    if theirs.as_ref() != Some(&ours) || at.as_deref() != Some(snap.header.tx_hash.as_str()) {
+    if theirs.as_ref() != Some(&ours) || !on_chain {
         return Ok(Err(format!(
             "{} does not hold the state at seq {}",
             path.display(),

@@ -4,7 +4,8 @@
 //! ([`Store::open`](crate::Store::open); never into an old layout).
 //!
 //! Fields:
-//! - `id`, `name`, `schemaVersion` (sub-project 2): a file at a newer schema version opens
+//! - `id`, `name`, `schemaVersion` (sub-project 2), `minSchemaVersion` (arch D39, absent
+//!   while it equals `schemaVersion`): a file whose floor is above this code's model opens
 //!   read-only (`NEWER_FORMAT`), like a newer `minReaderVersion`;
 //! - `formatVersion`, `minReaderVersion` ([`FORMAT_VERSION`], [`MIN_READER_VERSION`]): a file
 //!   whose `minReaderVersion` is above ours opens read-only (`NEWER_FORMAT`); one whose
@@ -119,6 +120,11 @@ pub struct ProjectFile {
     pub id: String,
     pub name: String,
     pub schema_version: u32,
+    /// The oldest model schema that reads this project (arch D39): absent while it equals
+    /// `schemaVersion` (`fin_core::upgrade::floor_for`), so a file written up to the first
+    /// additive step keeps its bytes. [`Self::is_newer`] compares it, not `schemaVersion`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_schema_version: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format_version: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -154,6 +160,7 @@ impl ProjectFile {
             id: id.to_string(),
             name: genesis.name.clone(),
             schema_version: SCHEMA_VERSION,
+            min_schema_version: fin_core::upgrade::floor_for(SCHEMA_VERSION),
             format_version: Some(FORMAT_VERSION),
             min_reader_version: Some(MIN_READER_VERSION),
             storage: Some(storage),
@@ -165,11 +172,13 @@ impl ProjectFile {
         }
     }
 
-    /// Written by a newer Finisher that this one cannot fully read: a `minReaderVersion`
-    /// above our format version, or a `schemaVersion` above ours. Either opens read-only
-    /// (`NEWER_FORMAT`).
+    /// Written by a newer Finisher that this one cannot read: a `minReaderVersion` above our
+    /// format version, or a model floor (`minSchemaVersion`, absent: `schemaVersion`) above
+    /// ours. Either opens read-only (`NEWER_FORMAT`). A newer model whose floor this code
+    /// meets is an additive step: the project opens, and its records are read tolerantly
+    /// (arch D39).
     pub fn is_newer(&self) -> bool {
-        self.schema_version > SCHEMA_VERSION
+        self.min_schema_version.unwrap_or(self.schema_version) > SCHEMA_VERSION
             || self.min_reader_version.is_some_and(|v| v > FORMAT_VERSION)
     }
 

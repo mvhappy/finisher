@@ -83,20 +83,30 @@ pub(super) fn fold(
     } else {
         index::save(txn, &info)?;
     }
-    born(ctx, &id, info.fork_seq, &state)
+    born(ctx, &id, branch, info.fork_seq, &state)
 }
 
 /// Branch `id` starts (again) here: its fork state is stored as its snapshot at `fork_seq`,
 /// the rewinds recorded under the id are marked as an earlier branch's
 /// (`crate::history::retire_rewinds`: status says so; the generation and the records stay,
 /// so a caller holding the old one is refused), and it joins the pass's worklist.
-fn born(ctx: &mut Ctx, id: &str, fork_seq: u64, state: &Project) -> Result<(), StoreError> {
+///
+/// A fork state taken from a `parent` that is partial there (arch D39) is stored marked so
+/// ([`db::insert_snapshot_marked`]): the branch is partial from the parent's mark.
+fn born(
+    ctx: &mut Ctx,
+    id: &str,
+    parent: &str,
+    fork_seq: u64,
+    state: &Project,
+) -> Result<(), StoreError> {
     let txn = ctx.txn;
     txn.execute(
         "DELETE FROM snapshots WHERE branch = ?1 AND seq = ?2",
         params![id, to_i64(fork_seq)?],
     )?;
-    db::insert_snapshot(txn, id, fork_seq, state)?;
+    let partial = crate::partial::mark(txn, parent)?.filter(|m| m.covers(fork_seq));
+    db::insert_snapshot_marked(txn, id, fork_seq, state, partial)?;
     crate::history::retire_rewinds(txn, id)?;
     if !ctx.born.iter().any(|b| b == id) {
         ctx.born.push(id.to_string());
@@ -122,7 +132,7 @@ pub(super) fn restore_stateless(ctx: &mut Ctx) -> Result<(), StoreError> {
         let Ok(state) = lineage::state_at(ctx.txn, parent, info.fork_seq) else {
             continue;
         };
-        born(ctx, id, info.fork_seq, &state)?;
+        born(ctx, id, parent, info.fork_seq, &state)?;
     }
     Ok(())
 }

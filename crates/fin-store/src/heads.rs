@@ -18,6 +18,15 @@ pub(crate) struct Head {
     /// Where the branch's state stopped being all of its history (arch D39, [`partial`]): a
     /// newer record or snapshot this code read only in part. Read-only from there.
     pub(crate) partial: Option<Mark>,
+    /// The connection's `PRAGMA data_version` when `partial` was last derived from the
+    /// database (`None`: never). Another connection's write (a snapshot row at the same rev, a
+    /// row this head did not replay) changes it, and the mark is derived again.
+    pub(crate) seen: Option<i64>,
+}
+
+/// The connection's `PRAGMA data_version`: changed by every commit of another connection.
+fn data_version(conn: &rusqlite::Connection) -> Result<i64, StoreError> {
+    Ok(conn.query_row("PRAGMA data_version", [], |r| r.get(0))?)
 }
 
 /// Brings the cached head of `branch` up to the newest rev in the database: replays the txs
@@ -26,8 +35,8 @@ pub(crate) struct Head {
 /// built from: an import (here or through another `Store` on the same database) may have
 /// replaced rows. A branch at its fork has no row there: its tip is the fork hash
 /// ([`branch::lineage::hash_at`]). Drops the cache entry when the branch does not exist. The
-/// partial mark comes from the lineage on a fresh load ([`partial::mark`]) and from each row
-/// replayed after it.
+/// partial mark comes from the lineage ([`partial::mark`]) on a fresh load and whenever another
+/// connection wrote since, and from each row replayed after it.
 pub(crate) fn refresh(
     conn: &rusqlite::Connection,
     heads: &mut HashMap<String, Head>,
@@ -48,6 +57,11 @@ pub(crate) fn refresh(
             head.rev = row.0;
             head.tip = Some(db::hash_bytes(&row.2));
         }
+        let seen = data_version(conn)?;
+        if head.seen != Some(seen) {
+            head.partial = partial::mark(conn, branch)?;
+            head.seen = Some(seen);
+        }
         return Ok(());
     }
     let (mut rev, mut project) =
@@ -58,6 +72,7 @@ pub(crate) fn refresh(
         rev = row.0;
         tip = Some(db::hash_bytes(&row.2));
     }
+    let seen = Some(data_version(conn)?);
     let partial = partial::mark(conn, branch)?;
     heads.insert(
         branch.to_string(),
@@ -66,6 +81,7 @@ pub(crate) fn refresh(
             tip,
             project,
             partial,
+            seen,
         },
     );
     Ok(())

@@ -365,23 +365,35 @@ fn parse_record_full(
             .with_details(serde_json::json!({ "kind": "record", "reason": e.to_string() })),
         )
     })?;
+    // The record first: a newer one is refused (or read tolerantly) before its diff is read.
+    let raw = diff.map(|_| value.clone());
+    let (record, partial) = read_record(value).map_err(with_seq)?;
     let diff = diff
-        .map(|d| {
-            stored_diff(&value, d).map_err(|e| match e {
+        .zip(raw)
+        .map(|(d, raw)| {
+            stored_diff(&raw, d).map_err(|e| match e {
                 StoreError::Core(e) => with_seq(e).into(),
                 e => e,
             })
         })
         .transpose()?;
-    let (record, partial) = read_record(value).map_err(with_seq)?;
     Ok((record, partial, diff))
 }
 
 /// A row's `txs.diff` in the current shape, for its record's raw JSON `record` (plan 4C
 /// Decision 5). Every reader of `txs.diff` goes through here: a diff stored by 4B or earlier
 /// (v1-shaped, never rewritten) is upcast against the record's raw v1 `intent.ops`.
+///
+/// The diff of a record one model version up is read tolerantly
+/// (`fin_core::upgrade::read_diff`, arch D39).
 pub(crate) fn stored_diff(record: &Value, diff: &str) -> Result<Diff, StoreError> {
     let diff: Value = serde_json::from_str(diff)?;
+    if record["schemaVersion"]
+        .as_u64()
+        .is_some_and(|v| v > u64::from(SCHEMA_VERSION))
+    {
+        return Ok(fin_core::upgrade::read_diff(diff));
+    }
     let v1_ops: &[Value] = if record["schemaVersion"] == 1 {
         record["intent"]["ops"]
             .as_array()

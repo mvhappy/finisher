@@ -94,7 +94,7 @@ pub(crate) struct WriteCtx<'a> {
 impl WriteCtx<'_> {
     /// The branch this write changes, for reference `r`: [`writable`], then the guard
     /// ([`crate::guard`]: `BRANCH_PROTECTED`, `BRANCH_NOT_ALLOWED`), inside the transaction.
-    pub(crate) fn target(&self, r: &str) -> Result<BranchInfo, StoreError> {
+    pub(crate) fn target(&mut self, r: &str) -> Result<BranchInfo, StoreError> {
         let info = writable(self.txn, r)?;
         self.guarded(&info)?;
         Ok(info)
@@ -102,8 +102,22 @@ impl WriteCtx<'_> {
 
     /// The guard's check of `info`, a branch this write changes through another branch's
     /// log (a `branchSet` on its parent's).
-    pub(crate) fn guarded(&self, info: &BranchInfo) -> Result<(), StoreError> {
-        crate::guard::check(&self.guard, info)
+    ///
+    /// A branch this Finisher reads only in part (arch D39, `crate::partial`) is refused here,
+    /// before anything is applied: `NEWER_FORMAT` `{class: "additive"}`.
+    pub(crate) fn guarded(&mut self, info: &BranchInfo) -> Result<(), StoreError> {
+        crate::guard::check(&self.guard, info)?;
+        self.refuse_partial(&info.id)
+    }
+
+    /// `NEWER_FORMAT` `{class: "additive"}` when branch `id` is partial (`crate::partial`):
+    /// older code writes after an additive step only while it has understood every record
+    /// (owner decision 2026-11-23).
+    pub(crate) fn refuse_partial(&mut self, id: &str) -> Result<(), StoreError> {
+        match self.head(id)?.partial {
+            Some(mark) => Err(mark.refusal(id)),
+            None => Ok(()),
+        }
     }
 
     /// The head of `branch` as this write sees it: moved by its own appends, else the
@@ -212,6 +226,7 @@ impl WriteCtx<'_> {
                 tip: Some(tip),
                 project: d.project,
                 partial: None,
+                seen: None,
             },
         );
         Ok(CommittedTx {

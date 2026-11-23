@@ -274,3 +274,7 @@ pub(crate) fn run(
     // `Direct` always has the store: the run goes to its end.
     Ok(run_with(&mut Direct(store), now_ms, force, usize::MAX)?.unwrap_or_default())
 }
+
+#[cfg(test)]
+#[path = "skew_tests.rs"]
+mod skew_tests;

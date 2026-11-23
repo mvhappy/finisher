@@ -323,4 +323,8 @@ impl LogView for Known<'_> {
     fn merged_away(&self, branch: &str) -> Result<HashSet<String>, CoreError> {
         self.log.merged_away(branch)
     }
+
+    fn partial(&self, rec: &LogRec) -> Result<bool, CoreError> {
+        self.log.partial(rec)
+    }
 }

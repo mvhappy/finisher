@@ -388,6 +388,7 @@ fn build(
             tip: None,
             project: rev0,
             partial: None,
+            seen: None,
         },
     )]);
     let mut store = Store::new(

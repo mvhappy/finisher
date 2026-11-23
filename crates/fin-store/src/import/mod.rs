@@ -128,6 +128,8 @@ struct Verdict {
     /// `txHash`es this verdict sets aside.
     quarantined: BTreeSet<String>,
     newer: bool,
+    /// The refusal of the record that set `newer`, when a record did.
+    newer_error: Option<CoreError>,
     error: Option<CoreError>,
 }
 
@@ -392,6 +394,9 @@ impl Store {
             waiting.extend(v.waiting.iter().cloned());
             pending.extend(v.pending.iter().cloned());
             newer |= v.newer;
+            if report.newer_error.is_none() {
+                report.newer_error = v.newer_error.clone();
+            }
             if report.error.is_none() {
                 report.error = v.error.clone();
             }

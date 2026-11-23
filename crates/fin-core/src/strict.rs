@@ -74,36 +74,55 @@ fn check_known_fields<T: DeserializeOwned + PartialEq>(
     path: &mut Vec<String>,
     outer: usize,
 ) -> Result<(), CoreError> {
-    walk::<T>(doc, input, decoded, path, outer, &mut |p, k| {
+    walk::<T>(doc, input, decoded, path, outer, false, &mut |p, k| {
         Err(unknown(p, k))
     })
 }
 
 /// The keys of `doc` (a stored value) that decoding as `T` ignored (`decoded` is `doc`
 /// decoded and encoded again), anywhere but under the top-level keys in `skip`: the counting
-/// mode of the strict walk, for the tolerant read of a newer value (arch D39).
+/// mode of the strict walk, for the tolerant read of a newer value (arch D39). It also
+/// descends into a value the re-encoding left out although a field read it (an object that
+/// decoded to its default, which is omitted), so a key inside it is not missed.
 pub(crate) fn count_unread<T: DeserializeOwned + PartialEq>(
     doc: &Value,
     decoded: &Value,
     skip: &[&str],
 ) -> usize {
-    let (Value::Object(a), Value::Object(b)) = (doc, decoded) else {
+    let Value::Object(a) = doc else {
         return 0;
     };
+    let view: serde_json::Map<String, Value> = a
+        .iter()
+        .filter(|(k, _)| !skip.contains(&k.as_str()))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
     let mut n = 0;
     let mut count = |_: &[String], _: &str| {
         n += 1;
         Ok(())
     };
-    for (k, va) in a.iter().filter(|(k, _)| !skip.contains(&k.as_str())) {
-        // Counting never fails.
-        let _ = match b.get(k) {
-            None if unread::<T>(doc, &[], 0, k) => count(&[], k),
-            None => Ok(()),
-            Some(vb) => walk::<T>(doc, va, vb, &mut vec![k.clone()], 0, &mut count),
-        };
-    }
+    // Counting never fails.
+    let _ = walk::<T>(
+        doc,
+        &Value::Object(view),
+        decoded,
+        &mut vec![],
+        0,
+        true,
+        &mut count,
+    );
     n
+}
+
+/// A value of `v`'s shape with nothing in it: what a walk compares a left-out value with, so
+/// every key inside it is probed.
+fn hollow(v: &Value) -> Value {
+    match v {
+        Value::Object(_) => Value::Object(serde_json::Map::new()),
+        Value::Array(xs) => Value::Array(xs.iter().map(hollow).collect()),
+        _ => Value::Null,
+    }
 }
 
 /// What the walk does with an unread key at a path: refuse it, or count it.
@@ -111,34 +130,43 @@ type Found<'a> = dyn FnMut(&[String], &str) -> Result<(), CoreError> + 'a;
 
 /// Walks `input` (at `path` of `doc`) against `decoded`, calling `found` with each key
 /// `decoded` lacks that no field of `T` reads ([`unread`]).
+/// With `deep`, a key `decoded` lacks that a field does read is walked against [`hollow`].
 fn walk<T: DeserializeOwned + PartialEq>(
     doc: &Value,
     input: &Value,
     decoded: &Value,
     path: &mut Vec<String>,
     outer: usize,
+    deep: bool,
     found: &mut Found<'_>,
 ) -> Result<(), CoreError> {
     match (input, decoded) {
         (Value::Object(a), Value::Object(b)) => {
             for (k, va) in a {
-                match b.get(k) {
-                    None if unread::<T>(doc, path, outer, k) => found(path, k)?,
-                    None => {}
-                    Some(vb) => {
-                        path.push(k.clone());
-                        let r = walk::<T>(doc, va, vb, path, outer, found);
-                        path.pop();
-                        r?;
+                let hollowed;
+                let vb = match b.get(k) {
+                    None if unread::<T>(doc, path, outer, k) => {
+                        found(path, k)?;
+                        continue;
                     }
-                }
+                    None if deep => {
+                        hollowed = hollow(va);
+                        &hollowed
+                    }
+                    None => continue,
+                    Some(vb) => vb,
+                };
+                path.push(k.clone());
+                let r = walk::<T>(doc, va, vb, path, outer, deep, found);
+                path.pop();
+                r?;
             }
             Ok(())
         }
         (Value::Array(a), Value::Array(b)) => {
             for (i, (va, vb)) in a.iter().zip(b).enumerate() {
                 path.push(i.to_string());
-                let r = walk::<T>(doc, va, vb, path, outer, found);
+                let r = walk::<T>(doc, va, vb, path, outer, deep, found);
                 path.pop();
                 r?;
             }

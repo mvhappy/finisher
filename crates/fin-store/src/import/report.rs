@@ -29,6 +29,10 @@ pub struct ImportReport {
     pub foreign: Vec<ForeignFile>,
     /// A file (or a record) needs a newer Finisher (`NEWER_FORMAT`).
     pub newer: bool,
+    /// The first record's refusal behind `newer`: `NEWER_FORMAT` naming the writer's model
+    /// version, its floor, the step's class and `supported`, with the record's `seq` and
+    /// `segment` (a newer file sets `newer` alone).
+    pub newer_error: Option<CoreError>,
     /// Placeholders read this pass to hydrate them; the next pass imports them.
     pub hydrated: Vec<PathBuf>,
     /// A record on the resolved chain that cannot be applied (`REPLAY_FAILED`,

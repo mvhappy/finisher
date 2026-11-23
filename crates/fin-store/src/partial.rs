@@ -14,17 +14,20 @@
 //! - nothing state-derived is written at or after `sinceSeq`: no DB snapshot row, no `.fsnap`.
 //!   Stored record bytes are never re-encoded, so nothing it did not know is lost.
 //!
-//! The mark is derived, never stored: from the lineage's rows above this model version and its
-//! snapshot rows at a newer version ([`mark`]), and from each row a cached head replays
-//! (`crate::heads::refresh`). An import stores a newer record whose known ops do not all apply
-//! only on a lineage already partial (`crate::import`), so both ways agree.
+//! The mark is derived, never stored ([`mark`]): from the lineage's rows above this model
+//! version, replayed from the state before the first of them (a record whose read or replay
+//! left anything out: an op that did not decode, a key nobody read, an op that did not apply),
+//! from its snapshot rows at a newer version that dropped something, and from a fork snapshot
+//! taken from a partial parent ([`PARTIAL_KEY`]: a branch needs a snapshot at its fork, so
+//! that one is written, and says so). A cached head keeps it and recomputes it whenever
+//! another connection changed the database (`crate::heads::refresh`).
 
 use fin_core::upgrade::{Partial, read_snapshot};
 use fin_core::{CoreError, SCHEMA_VERSION};
 use rusqlite::{Connection, params};
 use serde_json::json;
 
-use crate::branch::lineage::lineage;
+use crate::branch::lineage::{self, lineage};
 use crate::db::{self, to_i64, to_u64};
 use crate::{Store, StoreError, refresh};
 
@@ -78,33 +81,45 @@ fn earliest(a: Option<Mark>, b: Option<Mark>) -> Option<Mark> {
     }
 }
 
+/// The key of a fork snapshot row taken from a partial parent: `{seq, schemaVersion}` of the
+/// parent's [`Mark`]. The state in it is what this Finisher could build; a reader marks the
+/// branch partial from there.
+pub(crate) const PARTIAL_KEY: &str = "partialSince";
+
 /// The partial mark of `branch` (module docs): the earliest seq of its lineage where a newer
-/// record's tolerant read left something out, or a newer snapshot row dropped something.
+/// record's tolerant read or replay left something out, a newer snapshot row dropped
+/// something, or a fork snapshot says its parent was partial.
 pub(crate) fn mark(conn: &Connection, branch: &str) -> Result<Option<Mark>, StoreError> {
     let mut found = None;
     let version = i64::from(SCHEMA_VERSION);
     for seg in lineage(conn, branch)? {
         let through = seg.through.map_or(Ok(i64::MAX), to_i64)?;
         let after = to_i64(seg.after)?;
-        let mut rows = conn.prepare_cached(
-            "SELECT seq, record_bytes FROM txs WHERE branch = ?1 AND seq > ?2 AND seq <= ?3
-             AND schema_version > ?4 ORDER BY seq",
-        )?;
-        let rows: Vec<(i64, Vec<u8>)> = rows
-            .query_map(params![seg.branch, after, through, version], |r| {
+        let (first, last): (Option<i64>, Option<i64>) = conn
+            .prepare_cached(
+                "SELECT MIN(seq), MAX(seq) FROM txs WHERE branch = ?1 AND seq > ?2
+                 AND seq <= ?3 AND schema_version > ?4",
+            )?
+            .query_row(params![seg.branch, after, through, version], |r| {
                 Ok((r.get(0)?, r.get(1)?))
-            })?
-            .collect::<Result<_, _>>()?;
-        for (seq, bytes) in rows {
-            let seq = to_u64(seq)?;
-            if let Some(p) = db::parse_record_partial(Some(seq), &bytes)?.1 {
-                found = earliest(found, Some(p.into()));
-                break;
+            })?;
+        if let (Some(first), Some(last)) = (first, last) {
+            // The state before the first newer row, then each row up to the last newer one.
+            let from = to_u64(first)? - 1;
+            let mut project = lineage::state_at(conn, &seg.branch, from)?;
+            for row in db::record_rows_in(conn, &seg.branch, from, Some(to_u64(last)?))? {
+                let (applied, _, left) = db::replay_row_partial(&project, &seg.branch, &row)?;
+                if let Some(p) = left {
+                    found = earliest(found, Some(p.into()));
+                    break;
+                }
+                project = applied.project;
             }
         }
         let mut snaps = conn.prepare_cached(
             "SELECT seq, json FROM snapshots WHERE branch = ?1 AND seq >= ?2 AND seq <= ?3
-             AND json_extract(json, '$.schemaVersion') > ?4 ORDER BY seq",
+             AND (json_extract(json, '$.schemaVersion') > ?4
+                  OR json_extract(json, '$.partialSince') IS NOT NULL) ORDER BY seq",
         )?;
         let snaps: Vec<(i64, String)> = snaps
             .query_map(params![seg.branch, after, through, version], |r| {
@@ -113,8 +128,18 @@ pub(crate) fn mark(conn: &Connection, branch: &str) -> Result<Option<Mark>, Stor
             .collect::<Result<_, _>>()?;
         for (seq, json) in snaps {
             let value: serde_json::Value = serde_json::from_str(&json)?;
-            let schema_version = value["schemaVersion"]
-                .as_u64()
+            let num = |v: &serde_json::Value| v.as_u64();
+            if let Some(since) = value.get(PARTIAL_KEY) {
+                let at = Mark {
+                    since_seq: num(&since["seq"]).unwrap_or(to_u64(seq)?),
+                    schema_version: num(&since["schemaVersion"])
+                        .and_then(|v| u32::try_from(v).ok())
+                        .unwrap_or(SCHEMA_VERSION),
+                };
+                found = earliest(found, Some(at));
+                break;
+            }
+            let schema_version = num(&value["schemaVersion"])
                 .and_then(|v| u32::try_from(v).ok())
                 .unwrap_or(SCHEMA_VERSION);
             // One that does not decode is passed over (`db::decode_snapshot`).
