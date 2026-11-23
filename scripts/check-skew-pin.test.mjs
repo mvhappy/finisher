@@ -43,6 +43,7 @@ function history(...versions) {
   git(root, "init", "-q", "-b", "main");
   const commits = versions.map((v, i) => {
     schema(root, v);
+    put(root, `c${i}.txt`, `${i}\n`); // so two commits at one schema still differ
     return commit(root, `c${i}`);
   });
   return { root, commits };
@@ -60,6 +61,37 @@ test("a pin one step behind at a commit of that schema passes", () => {
   pin(root, { commit: commits[0] });
   const r = gate(root);
   assert.equal(r.code, 0, r.out);
+});
+
+test("a mid-range commit at the pinned schema fails: the pin is the last commit at it", () => {
+  const { root, commits } = history(8, 8, 9);
+  pin(root, { commit: commits[0] });
+  const r = gate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, new RegExp(`SKEW_PIN_NOT_LAST: .*${commits[1].slice(0, 12)}.*schema 8`));
+  pin(root, { commit: commits[1] });
+  const last = gate(root);
+  assert.equal(last.code, 0, last.out);
+});
+
+test("a pin merged in from a side branch is judged by the merge that follows it", () => {
+  const { root } = history(8);
+  git(root, "checkout", "-q", "-b", "side");
+  put(root, "side.txt", "s\n");
+  const side = commit(root, "side at 8");
+  git(root, "checkout", "-q", "main");
+  put(root, "main.txt", "m\n");
+  commit(root, "main at 8");
+  git(root, "merge", "-q", "--no-ff", "-m", "merge: side", "side");
+  schema(root, 9);
+  commit(root, "step");
+  pin(root, { commit: side });
+  const r = gate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /SKEW_PIN_NOT_LAST: /);
+  pin(root, { commit: git(root, "rev-parse", "HEAD~1") });
+  const last = gate(root);
+  assert.equal(last.code, 0, last.out);
 });
 
 test("two_steps_behind_fails", () => {
