@@ -1,7 +1,8 @@
 # arch-d40-schema9
 
+Status: batch 1 (Tasks 1-4) committed; full set + Codex review pending.
+Next step: batch 1 review fixes; then batch 2 (Tasks 5-7).
+Blockers/questions: Task 8 boundary waits on owner answer to D1 stream riders (D41 seenRev, D44 subject/stack, D47 generator/transition) and m0012 numbering vs U2 stage 2.
+Open: Task 3 gaps - streams/tx.get serve decoded tx not stored JSON (pt 6); fin-wasm has no floor; additive derived tables stale under older writer.
 Goal: model step 8 -> 9 (arch D39 #298, D40 #301, #302): step classes, unknown members kept, asset identity/location, content-identity cache keys, client-op upcaster step.
-Status: batch 1 Tasks 1, 2, 4 committed (cc3ab3b8c, 1072c4933); Task 3 in progress.
-Next step: batch 1 (Tasks 1-4, #298) test-first, then Codex review; batches 2-4; Task 16 specs.
-Blockers/questions: none.
 Last verification: none (no code yet).
