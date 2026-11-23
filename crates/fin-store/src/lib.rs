@@ -214,7 +214,7 @@ pub(crate) fn unwritable(path: &Path) -> impl FnOnce(std::io::Error) -> StoreErr
 #[derive(Debug, Clone, PartialEq)]
 #[allow(
     clippy::large_enum_variant,
-    reason = "Tx grew by its optional schema 9 members (seenRev, stack, subject); boxing would churn call sites other streams own"
+    reason = "Tx carries optional schema 9 members (seenRev, stack, subject); these values are built once and moved, so boxing buys nothing"
 )]
 pub enum TxStatus {
     /// On its branch's history, as `tx.get` serves it ([`ServedTx`]: a newer record's stored
