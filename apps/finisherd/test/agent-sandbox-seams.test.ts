@@ -694,11 +694,15 @@ describe("the spawn gate (scripts/check-agent-spawn.mjs)", () => {
     const repo = fileURLToPath(new URL("../../../", import.meta.url));
     const gate = (await import(new URL("../../../scripts/check-agent-spawn.mjs", import.meta.url).href)) as {
       ALLOWED: Set<string>;
+      THREADS_ONLY: Set<string>;
       checked: (p: string) => boolean;
       findings: (p: string, text: string) => string[];
     };
     // `sandbox.ts` stays the only spawner of `agent/` (beside our own `fin`'s two).
     expect([...gate.ALLOWED].sort()).toEqual(["apps/finisherd/src/agent/builtin/environment.ts", "apps/finisherd/src/agent/builtin/fin-tool.ts", "apps/finisherd/src/agent/sandbox.ts"]);
+    // The path worker (#288) may start a thread, never a process: `worker_threads` only.
+    expect([...gate.THREADS_ONLY].sort()).toEqual(["apps/finisherd/src/agent/path-worker-thread.ts", "apps/finisherd/src/agent/path-worker.ts"]);
+    for (const f of gate.THREADS_ONLY) expect(gate.findings(f, 'import { spawn } from "node:child_process";\n'), f).toHaveLength(1);
     // Its helpers start nothing, and nothing the Claude Code adapter has does (whatever is there yet).
     const claude = join(repo, "apps/finisherd/src/agent/claude");
     const files = ["apps/finisherd/src/agent/sandbox-input.ts", "apps/finisherd/src/agent/sandbox-env.ts", "apps/finisherd/src/agent/session-dirs.ts", ...(existsSync(claude) ? readdirSync(claude, { recursive: true, encoding: "utf8" }).map((f) => `apps/finisherd/src/agent/claude/${f.split(sep).join("/")}`) : [])].filter((f) => /\.(?:[cm]?[jt]s|tsx)$/.test(f));
@@ -721,6 +725,52 @@ describe("the workspace captured at open (#374)", () => {
     await within(openSessionSandbox(session("claudeCode"), "claudeCode", d), async (box) => {
       expect(box.workspace).toBe(join(elsewhere, SESSION_ID));
       expect(box.workspaceGiven).toBe(join(tmp, "P", "workspace", SESSION_ID));
+    });
+  });
+});
+
+// Plan 7C Task 20 decision B (#425): with the Linux `agent` row (forced by this file's
+// `FIN_TEST_SANDBOX_READY=agent` until it is in `READY`, #551), what each harness's session
+// sandbox confines on the real status and launcher (spec §25.3, §8.6.3). Linux only, and
+// skipped unless the profile is enforced here (a failure under `FIN_REQUIRE_LANDLOCK=1`).
+describe.runIf(process.platform === "linux")("each harness under the Linux agent row (#425)", () => {
+  const real = () => {
+    const s = sandboxStatus();
+    if (s.agent.kind === "enforced") return s;
+    expect(require, `FIN_REQUIRE_LANDLOCK=1 but the agent profile is ${JSON.stringify(s.agent)}`).toBe(false);
+    return undefined;
+  };
+
+  test("codex: its app server and its commands start under the launcher", async ({ skip }) => {
+    if (real() === undefined) return skip("the agent profile is not enforced here");
+    await within(openSessionSandbox(session("codex"), "codex", deps({ status: sandboxStatus, agentListener: async () => "tcp:127.0.0.1:4711" })), async (box) => {
+      expect(box.mode).toBe("launcher");
+      expect(box.cliUnconfined).toBeUndefined();
+      expect(unconfinedOf(box)).toBe(false);
+      expect(box.warning).toBeUndefined();
+      // `fin` reaches the server over the agent listener, not the socket.
+      expect(box.env.FIN_SERVER).toBe("tcp:127.0.0.1:4711");
+    });
+  });
+
+  test("claudeCode with CLAUDE_CONFIG_DIR: confined, the home granted", async ({ skip }) => {
+    if (real() === undefined) return skip("the agent profile is not enforced here");
+    await within(openSessionSandbox(session("claudeCode"), "claudeCode", deps({ status: sandboxStatus, agentListener: async () => "tcp:127.0.0.1:4711" })), async (box) => {
+      expect(box.mode).toBe("launcher");
+      expect(box.cliUnconfined).toBeUndefined();
+      expect(unconfinedOf(box)).toBe(false);
+      expect(box.cliHome?.roots).toContain(cliHome());
+    });
+  });
+
+  test("claudeCode on the default home (O5): the CLI alone starts direct, cliHomeNotGranted", async ({ skip }) => {
+    if (real() === undefined) return skip("the agent profile is not enforced here");
+    const { CLAUDE_CONFIG_DIR: _c, ...noVar } = parent();
+    await within(openSessionSandbox(session("claudeCode"), "claudeCode", deps({ status: sandboxStatus, agentListener: async () => "tcp:127.0.0.1:4711", parent: noVar })), async (box) => {
+      expect(box.mode).toBe("launcher");
+      expect(box.cliUnconfined).toBe("O5");
+      expect(unconfinedOf(box)).toBe("cli");
+      expect(box.warning).toMatchObject({ code: "SANDBOX_DISABLED", details: { profile: "agent", reason: "cliHomeNotGranted" } });
     });
   });
 });

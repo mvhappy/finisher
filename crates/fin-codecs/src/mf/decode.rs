@@ -416,6 +416,9 @@ impl VideoDecoder for MfDecoder {
             .key(pts)
             .unwrap_or_else(|| self.framing.is_key(data));
         self.sent += 1;
+        if !self.framing.well_formed(data) {
+            return Err(format::corrupt_sample(self.name(), self.sent - 1));
+        }
         self.history
             .push(data, pts, key, &self.pending, &mut self.given);
         match self.feed(data, pts, key) {

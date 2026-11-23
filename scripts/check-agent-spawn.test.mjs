@@ -44,6 +44,21 @@ test("allows the sandbox, the built-in fin tool and its command map, comments an
   assert.equal(r.code, 0, r.out);
 });
 
+test("the path worker's files may import worker_threads, and nothing else that starts anything (#288)", () => {
+  for (const f of ["path-worker.ts", "path-worker-thread.ts"]) {
+    const path = `apps/finisherd/src/agent/${f}`;
+    assert.equal(gate(fixtureRoot({ [path]: FORBIDDEN.workers + 'const w = await import("node:worker_threads");\n' })).code, 0, f);
+    for (const [name, text] of Object.entries(FORBIDDEN)) {
+      if (name === "workers") continue;
+      const r = gate(fixtureRoot({ [path]: FORBIDDEN.workers + text }));
+      assert.equal(r.code, 1, `${f} ${name}: ${r.out}`);
+      assert.match(r.out, new RegExp(`AGENT_SPAWN apps/finisherd/src/agent/${f.replace(".", "\\.")}:2: `));
+    }
+  }
+  // Any other agent file still may not.
+  assert.equal(gate(fixtureRoot({ "apps/finisherd/src/agent/path-job.ts": FORBIDDEN.workers })).code, 1);
+});
+
 test("the repository passes", () => {
   const r = gate(repo);
   assert.equal(r.code, 0, r.out);

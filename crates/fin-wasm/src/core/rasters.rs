@@ -50,8 +50,10 @@ pub struct SvgRaster {
     pub fonts: Vec<String>,
 }
 
-/// No font bytes: the look's SVG conversion has no pinned faces yet (`fin-workers`
-/// `media/svgs.rs` `NoFonts`, same rule: text draws nothing, never a fallback face).
+/// No font bytes: the preview converts an SVG with no faces, as its faceless `media.svgCheck`
+/// pass did (`media.svgVerdict` answers only that one), so its text draws nothing, never a system
+/// or fallback face (a look converts with the project's pinned faces: `fin-workers`
+/// `media/svgs.rs`, #275).
 struct NoFonts;
 
 impl FontBytes for NoFonts {
