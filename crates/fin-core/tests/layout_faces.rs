@@ -6,7 +6,7 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::*;
-use fin_core::captions::preset;
+use fin_core::captions::presets::preset;
 use fin_core::layout::{faces_for, font_needs, scripts_of};
 use fin_core::{
     CaptionBlock, CaptionStyle, FaceRef, FontFormat, FontPin, FontSource, InsertMode, ItemBody,

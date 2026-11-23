@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use common::ids_json::ids_cover_every_id_in_json;
 use common::stale::{conflict_reason, rebase_over};
 use common::*;
-use fin_core::captions::preset;
+use fin_core::captions::presets::preset;
 use fin_core::rebase::{Touch, footprint, split_diff};
 use fin_core::{
     Anchor, ApplyMode, CaptionBlock, CaptionStyle, ChangeKind, CoreError, EntityKind, InsertMode,

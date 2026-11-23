@@ -5,7 +5,8 @@
 //! **The layout box** is written down here once, and both the measurer's request
 //! ([`captions::caption_request`](crate::captions::caption_request): the wrap width) and the
 //! paint's origin use it. On a frame of the timeline's resolution, with `zone` the style's
-//! safe zone ([`safe_box`] of the frozen v1 zone the name means, [`frozen_v1::zone`]) and `p` the background's padding (0 without a background):
+//! safe zone ([`safe_box`] of the frozen v1 zone the name means, [`frozen_v1::zone`]) and `p`
+//! the background's padding (0 without a background):
 //!
 //! - the box is `[zone.x + p, zone.y + p, max(zone.width − 2p, 0), max(zone.height − 2p, 0)]`;
 //!   lines are wrapped at its width and aligned inside it, so the layout's left edge is the

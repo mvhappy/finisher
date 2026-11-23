@@ -3,7 +3,7 @@
 
 use serde_json::json;
 
-use crate::captions::{PRESET_PREFIX, blocks, find_style, preset};
+use crate::captions::{PRESET_PREFIX, blocks, find_style, presets};
 use crate::compose::Composed;
 use crate::error::CoreError;
 use crate::model::{CaptionBlock, CaptionStyle, ItemBody, Project, Word};
@@ -14,11 +14,12 @@ use crate::time::Rational;
 /// Ops for importing `words` (times from the transcript's start) as captions of `style` (a
 /// preset or a project style) on `track`, the transcript's time 0 at `at`: the words split
 /// into blocks by the style's rule ([`blocks`]; a preset's is the catalogue's, as a builder
-/// reads it, while the name stored renders from the frozen table, arch D48), each an `item.insert` in `overwrite` mode
-/// named `$cap<n>` (n from 1, in time order) with its words relative to its start. `echo` is
-/// `{ mode: "overwrite", style, blocks }`. `NOT_FOUND` for an unknown track or style,
-/// `TIME_OVERFLOW` when a block's times overflow (the whole import fails); every
-/// other check is the inserts' own (a caption track, a block at least one frame long).
+/// reads it, while the name stored renders from the frozen table, arch D48), each an
+/// `item.insert` in `overwrite` mode named `$cap<n>` (n from 1, in time order) with its words
+/// relative to its start. `echo` is `{ mode: "overwrite", style, blocks }`. `NOT_FOUND` for
+/// an unknown track or style, `TIME_OVERFLOW` when a block's times overflow (the whole import
+/// fails); every other check is the inserts' own (a caption track, a block at least one frame
+/// long).
 pub fn caption_import(
     project: &Project,
     track: &str,
@@ -58,10 +59,10 @@ pub fn caption_import(
 }
 
 /// The style whose `maxChars`, `maxLines`, `gap` and `maxDuration` split the import: a preset
-/// from the catalogue ([`preset`]: import is a builder), a project style as stored.
+/// from the catalogue ([`presets::preset`]: import is a builder), a project style as stored.
 fn splitting_rule<'a>(project: &'a Project, style: &str) -> Result<&'a CaptionStyle, CoreError> {
     if style.starts_with(PRESET_PREFIX) {
-        preset(style).ok_or_else(|| not_found("style", style))
+        presets::preset(style).ok_or_else(|| not_found("style", style))
     } else {
         find_style(project, style)
     }

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 /// "Mine" (preset:clean in TestSans 400), pinned from a3.
 pub fn snapshot() -> Value {
     let mut st1 =
-        serde_json::to_value(fin_core::captions::preset("preset:clean").unwrap()).unwrap();
+        serde_json::to_value(fin_core::captions::presets::preset("preset:clean").unwrap()).unwrap();
     st1["id"] = json!("st1");
     st1["name"] = json!("Mine");
     st1["text"]["family"] = json!("TestSans");

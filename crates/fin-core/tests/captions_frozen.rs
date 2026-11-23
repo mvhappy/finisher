@@ -232,6 +232,18 @@ fn frozen_tables_hash() {
     assert_eq!(frozen_v1::default_style(), CaptionStyle::default());
 }
 
+/// **Temporary, removed by Task 4** (plan `2026-11-23-arch-vocabularies.md`): the shipped
+/// catalogue equals the frozen tables. Until Task 4 makes builders copy a built-in's values into
+/// the project, a catalogue-only change breaks builders: `caption import` would split a
+/// preset's words by catalogue values that the stored name, rendering frozen, refuses. Kept
+/// apart from the hash gate (`frozen_tables_hash`), which stays.
+#[test]
+fn catalogue_equals_frozen_until_task_4() {
+    assert_eq!(presets(), frozen_v1::presets());
+    assert_eq!(safe_zones(), frozen_v1::zones());
+    assert_eq!(default_style(), frozen_v1::default_style());
+}
+
 /// A catalogue-only retune is what the frozen tables allow: it moves neither them nor what a
 /// stored name renders or replays to (`preset_reference_resolves_frozen`,
 /// `zone_name_resolves_frozen`, `style_add_from_preset_replays_frozen`,

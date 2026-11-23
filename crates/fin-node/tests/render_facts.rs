@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use facts::{Read, facts, read};
-use fin_core::captions::preset;
+use fin_core::captions::presets::preset;
 use fin_core::eval::UnmeasuredReason;
 use fin_core::layout::testing::FakeMeasurer;
 use fin_core::{

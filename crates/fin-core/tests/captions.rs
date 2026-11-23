@@ -4,9 +4,9 @@
 mod common;
 
 use common::*;
+use fin_core::captions::presets::{preset, presets, safe_zones};
 use fin_core::captions::{
-    BlockDraft, SafeZone, align_text, blocks, frozen_v1, parse_srt, preset, presets, safe_box,
-    safe_zones,
+    BlockDraft, SafeZone, align_text, blocks, frozen_v1, parse_srt, safe_box,
 };
 use fin_core::compose::caption_import;
 use fin_core::params::{ScopeOf, check_range, check_shape, find, get_style};

@@ -179,7 +179,7 @@ fn font_catalog(ids: &[String]) -> Result<Vec<u8>> {
 
 /// A caption style file: the built-in `clean` style named after the style and the version.
 fn style_file(name: &str, version: &str) -> Result<Vec<u8>> {
-    let clean = fin_core::captions::preset("preset:clean")
+    let clean = fin_core::captions::presets::preset("preset:clean")
         .ok_or_else(|| fail("the clean preset", "missing"))?;
     let mut v = serde_json::to_value(clean).map_err(|e| fail("a caption style", e))?;
     if let Some(o) = v.as_object_mut() {

@@ -394,7 +394,7 @@ Whatever canonical state, a render or a session depends on is, at the moment of 
 
 | Thing | At use | Precedent (as built or planned) |
 |---|---|---|
-| Caption style | copied into the project by `style.add` | pl §4.2, built 8A |
+| Caption style | copied into the project by `style.add` (pack styles; built-in presets with arch D48's plan) | pl §4.2, built 8A |
 | Font | pinned by hash (`font.pin`) | 4C |
 | Format template | resolved and copied into the render job's params | 6E plan (`RenderParams.template`, "resolved, copied in") |
 | Ducking rule | compiled into gain keyframes | media §8.5 |

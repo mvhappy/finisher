@@ -1,6 +1,7 @@
 //! Captions (plan 4C Task 18, spec §5.5): splitting words into blocks by a style's rule
 //! ([`blocks`]), SubRip import ([`parse_srt`]), re-timing edited text ([`align_text`]), the
-//! built-in styles and safe zones builders offer (the catalogue: [`presets`], [`safe_zones`]),
+//! built-in styles and safe zones builders offer (the catalogue, [`presets`]; named only as
+//! `presets::…`, never re-exported here, so no render or replay path reads it by a bare name),
 //! the frozen tables stored names mean ([`frozen_v1`], arch D48), a caption's effective style
 //! ([`resolve_style`]), which of its words are shown ([`shown_words`]), and which captions a
 //! transaction's overflow check measures ([`to_check`]).
@@ -29,7 +30,7 @@ pub use blocks::{BlockDraft, blocks};
 pub use check::{LayoutInputs, is_layout_path, is_restore, to_check, to_check_at};
 pub use file::parse_style_file;
 pub use overflow::{caption_request, check_overflow, measure_caption};
-pub use presets::{SafeZone, preset, presets, safe_box, safe_zone, safe_zones};
+pub use presets::{SafeZone, safe_box};
 pub use shown::{hidden_after_end, hidden_before_start, is_shown, shown_words};
 pub use srt::{Srt, SrtWarning, parse_srt};
 
