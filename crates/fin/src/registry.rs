@@ -115,7 +115,7 @@ pub const COMMANDS: &[Command] = &[
         schema: batch_line,
         id: None,
         aliases: &[],
-        output: Output::Untyped,
+        output: output_of::<crate::commands::edit::out::BatchOutput>(),
     },
     Command {
         name: "help",
