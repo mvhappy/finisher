@@ -103,8 +103,8 @@ export function mediaProbeDeepKind(deps: ProbeDeepKindDeps): KindSpec<ProbeDeepP
         if (p.projectId == null) return yield* Effect.fail(invalid("projectId", "required"));
         const dirs = jobDirs(root, ctx.job.id);
         yield* Effect.tryPromise({ try: () => mkdirSafe(dirs.job, "in"), catch: toFinError });
-        const done = yield* deps.projects.onBranch<AssetJobPrepared>(p.projectId, p.branch ?? "main", (engine, branch) =>
-          engine.prepareAssetJob(branch, p.asset, join(dirs.job, "in")),
+        const done = yield* deps.projects.onBranch<AssetJobPrepared>(p.projectId, p.branch ?? "main", (engine, branch, roots) =>
+          engine.prepareAssetJob(roots, branch, p.asset, join(dirs.job, "in")),
         );
         if (done.fingerprint !== p.fingerprint) {
           return yield* Effect.fail(

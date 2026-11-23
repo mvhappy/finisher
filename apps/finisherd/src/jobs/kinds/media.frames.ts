@@ -114,8 +114,8 @@ export function mediaFramesKind(deps: FramesKindDeps): KindSpec<FramesParams, un
         const dirs = jobDirs(root, ctx.job.id);
         yield* Effect.tryPromise({ try: () => mkdirSafe(dirs.job, "in"), catch: toFinError });
         const asset = p.source.asset;
-        const done = yield* deps.projects.onBranch<{ rev: number; fingerprint: string; sources: ReadonlyArray<string> }>(p.projectId, p.branch ?? "main", (engine, branch) =>
-          engine.prepareAssetJob(branch, asset, join(dirs.job, "in")),
+        const done = yield* deps.projects.onBranch<{ rev: number; fingerprint: string; sources: ReadonlyArray<string> }>(p.projectId, p.branch ?? "main", (engine, branch, roots) =>
+          engine.prepareAssetJob(roots, branch, asset, join(dirs.job, "in")),
         );
         if (done.fingerprint !== p.source.fingerprint) {
           return yield* Effect.fail(finError("ASSET_CHANGED", `asset ${asset} changed since the frame feed was asked for`, { asset, reason: "fingerprint" }, "ask again"));

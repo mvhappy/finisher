@@ -53,11 +53,11 @@
 //   (trusted) project-file rules of every project its call names (stage 3's resolved projects:
 //   `projectId`, `pinned`, a job's `project`, an opened folder's, and any `projectId`).
 import { stat } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
 import type { FinError, Principal, Rule, RuleLayer, RuleWhere, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { Outcome, PolicyInput, PolicyRule } from "../chain/policy.ts";
-import { indexedProjectDir, resolveWrites } from "../chain/resolve.ts";
+import { indexedProjectDir, opFilePath, opFiles, resolveWrites } from "../chain/resolve.ts";
+import { projectRoots } from "../media/roots.ts";
 import { finError } from "../errors.ts";
 import { type GrantPort, isDryRun } from "./approvals.ts";
 import { commandsOf } from "./command-of.ts";
@@ -351,27 +351,28 @@ async function diskSize(path: string): Promise<number | undefined> {
 }
 
 /**
- * The files a call adds (every `asset.add` op of a transaction), a relative path in the project
- * folder as the store resolves it (a closed project's from the index, never opening it: #342);
- * `undefined` when one cannot be named (fail closed).
+ * The files a call adds (every `asset.add` op of a transaction), each op's `location` resolved
+ * under the project's folder (a closed project's from the index, never opening it: #342) and the
+ * server's roots (arch D40, `ChainProjects.assetRoots`); `undefined` when one cannot be named
+ * (fail closed: an unmapped root too).
  */
 function addedPaths(input: PolicyInput): Effect.Effect<string[] | undefined> {
   return Effect.gen(function* () {
     if (input.tag !== "tx.commit") return [];
     const ops = field(field(input.payload, "tx"), "ops");
     if (!Array.isArray(ops)) return [];
-    const paths = ops.filter((o) => field(o, "op") === "asset.add").map((o) => field(o, "path"));
-    if (paths.length === 0) return [];
-    if (paths.some((p) => typeof p !== "string" || p === "")) return undefined;
+    const added = ops.filter((o) => field(o, "op") === "asset.add");
+    if (added.length === 0) return [];
+    const files = opFiles(added);
+    if (files.length !== added.length) return undefined;
     const projectId = field(input.payload, "projectId");
-    const relative = (paths as string[]).some((p) => !isAbsolute(p));
-    let dir: string | undefined;
-    if (relative && typeof projectId === "string") dir = input.projects.dirOf(projectId) ?? (yield* indexedProjectDir(input.projects, projectId));
+    const dir = typeof projectId === "string" ? (input.projects.dirOf(projectId) ?? (yield* indexedProjectDir(input.projects, projectId))) : undefined;
+    const roots = dir === undefined ? undefined : projectRoots(dir, input.projects.assetRoots?.());
     const out: string[] = [];
-    for (const p of paths as string[]) {
-      if (isAbsolute(p)) out.push(p);
-      else if (dir === undefined) return undefined;
-      else out.push(join(dir, p));
+    for (const f of files) {
+      const path = opFilePath(f, roots);
+      if (path === undefined) return undefined;
+      out.push(path);
     }
     return out;
   });

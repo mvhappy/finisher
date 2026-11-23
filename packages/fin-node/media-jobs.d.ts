@@ -1,6 +1,12 @@
 // The media job calls of `Engine` (re-exported and merged into the class by `index.d.ts`): the
 // inputs `finisherd`'s media kinds prepare before a worker runs, and an export's pre-submit
 // facts. Types only; the calls are `Engine` methods in `index.js`.
+//
+// Schema 9 (arch D40): a record names an asset's file by a root and a path below it. Each call
+// that reads originals takes `roots` first, the `Roots` JSON `{project, libraries: {id: dir},
+// folders: {id: dir}}` (`apps/finisherd/src/media/roots.ts` `rootsOf`), and rejects
+// `INVALID_REQUEST {field: "roots"}` for one that does not parse; an asset whose root has no
+// folder there is `unmapped` (its original missing, as `ORIGINALS_MISSING {reason}` refuses).
 
 /** The optional inputs of `Engine.prepareMediaJob`. */
 export interface PrepareMediaOptions {
@@ -46,6 +52,7 @@ export interface EngineMediaJobs {
    * (`INVALID_RANGE` past the timeline's end, `NOT_FOUND` for an unknown timeline).
    */
   prepareMediaJob(
+    roots: string,
     branch: string,
     timeline: string,
     at: string[],
@@ -60,11 +67,11 @@ export interface EngineMediaJobs {
    * original's path (none when missing). Rejects `ASSET_NOT_FOUND`, and `ASSET_TYPE_UNSUPPORTED`
    * for an asset that is not `media`.
    */
-  prepareAssetJob(branch: string, asset: string, inputDir: string): Promise<string>;
+  prepareAssetJob(roots: string, branch: string, asset: string, inputDir: string): Promise<string>;
   /** 6D Task 17 (`matte_job.rs`): a video asset's matte shape, `{rev, fingerprint, frames, width, height}` JSON. */
-  matteSource(branch: string, source: string): Promise<string>;
+  matteSource(roots: string, branch: string, source: string): Promise<string>;
   /** A `media.matteEncode`'s `in/`: `table.bin` and the staged chunks, checked; `{rev, fingerprint, frames, chunks}` JSON. */
-  prepareMatteJob(branch: string, paramsJson: string, stagedDir: string, inputDir: string): Promise<string>;
+  prepareMatteJob(roots: string, branch: string, paramsJson: string, stagedDir: string, inputDir: string): Promise<string>;
   /**
    * Prepares a `media.listen` (6C Task 21): writes `snapshot.json`, `manifest.json` (the assets
    * the audio plan of `[from, to)` references) and, with `paramsJson` (the job's `ListenParams`),
@@ -72,14 +79,14 @@ export interface EngineMediaJobs {
    * Resolves to `{ rev, planSamples, sources }` as JSON: one sample per 10 s window of the range.
    * `INVALID_RANGE` past the timeline's end or over a day; `rev` is the one the caller read.
    */
-  prepareListenJob(branch: string, timeline: string, from: string, to: string, inputDir: string, paramsJson?: string | null, rev?: number | null): Promise<string>;
+  prepareListenJob(roots: string, branch: string, timeline: string, from: string, to: string, inputDir: string, paramsJson?: string | null, rev?: number | null): Promise<string>;
   /**
    * Resolves to the `RenderFacts` JSON (6E Task 7a) of `[from, to)` (rational seconds; `[0, end)`
    * by default) of `timeline` on `branch`, at the head or `options.rev`: the range, what it
    * reaches, each original's state and fast fingerprint, the media originals' codecs. Writes
    * nothing. Rejects `NOT_FOUND`, `INVALID_RANGE`, `INVALID_TIME`, `REV_UNAVAILABLE`.
    */
-  renderFacts(branch: string, timeline: string, from?: string | null, to?: string | null, options?: RenderFactsOptions | null): Promise<string>;
+  renderFacts(roots: string, branch: string, timeline: string, from?: string | null, to?: string | null, options?: RenderFactsOptions | null): Promise<string>;
   /**
    * Prepares a `media.render` job's inputs (6E Task 7b) at the rev preflight checked: reads
    * `branch` at `rev` (`REV_UNAVAILABLE` when the store cannot reconstruct it), reads the
@@ -95,5 +102,12 @@ export interface EngineMediaJobs {
    * preflight's first refusal by its code, `PLAN_MISMATCH {reason: "hash"}` for facts that moved
    * otherwise; a refused prepare writes nothing.
    */
-  prepareRenderJob(branch: string, rev: number, timeline: string, from: string, to: string, inputDir: string, options: PrepareRenderOptions): Promise<string>;
+  prepareRenderJob(roots: string, branch: string, rev: number, timeline: string, from: string, to: string, inputDir: string, options: PrepareRenderOptions): Promise<string>;
+  /**
+   * Sets where the project's font assets' locations lead (the `Roots` JSON, as above) and reads
+   * what every branch pins again with them. Until it is called the project folder alone is
+   * mapped. Call it after open and whenever a library or linked folder is added, mapped or
+   * removed. Resolves to `null` JSON; rejects `INVALID_REQUEST {field: "roots"}`.
+   */
+  setRoots(roots: string): Promise<string>;
 }

@@ -12,7 +12,9 @@
 // same kind of throwaway worker: a refusal, crash or hang there is `TEMPLATE_INVALID`, a check
 // that cannot run `TEMPLATE_UNCHECKED` (the commit gate asks the same kept verdict). 7G Task 10:
 // the limits come first (`ASSET_TOO_LARGE`, `ASSET_TYPE_UNSUPPORTED`), and `place: true` places a
-// workspace file into `assets/` (`agent/workspace/place.ts`) instead of linking it.
+// workspace file into `assets/` (`agent/workspace/place.ts`) instead of linking it. Arch D40: the
+// answer names the file's `location` (the root the server chose, `media/vetted.ts` `noteProbe`)
+// and echoes its canonical `path` for display.
 import { join } from "node:path";
 import type { AssetProbeAnswer, FinError, Principal, Probe } from "@finisher/contracts";
 import { Effect } from "effect";
@@ -21,7 +23,8 @@ import { finError } from "./errors.ts";
 import { requireAbsolute } from "./paths.ts";
 import type { SvgChecks } from "./media/svg-check.ts";
 import { type TemplateChecks, templateUnchecked } from "./media/template-check.ts";
-import type { VettedOriginals } from "./media/vetted.ts";
+import { locationOf } from "./media/roots.ts";
+import type { ProbedFile, VettedOriginals } from "./media/vetted.ts";
 import { assetLimits, probeFor, probeLimit } from "./probe.ts";
 import { LOCAL } from "./principal.ts";
 import { type PlaceDeps, placeWorkspaceFile, workspaceTarget } from "./agent/workspace/place.ts";
@@ -116,7 +119,11 @@ export function assetProbe(
     const run = Effect.flatMap(Effect.flatMap(probe(who, deps.projects, projectId, file, as, stage), (p) => checked(p, stage, file)), pinned);
     return stage === undefined || stager === undefined ? run : Effect.ensuring(run, Effect.promise(() => stager.discard(stage)));
   };
-  const note = (p: string, fingerprint: string) => deps.vetted?.noteProbe(principal, projectId, p, fingerprint) ?? Effect.void;
+  // The probe joins the ledger, and its answer names where the file is (arch D40).
+  const located = <A extends AssetProbeAnswer>(probed: A, p: string): Effect.Effect<AssetProbeAnswer> =>
+    Effect.map(deps.vetted?.noteProbe(principal, projectId, p, probed.fingerprint) ?? Effect.succeed<ProbedFile | undefined>(undefined), (f) =>
+      f === undefined ? probed : { ...probed, path: f.path, location: locationOf(f.root) },
+    );
   return Effect.andThen(
     deps.registry.ensure(projectId),
     Effect.flatMap(requireAbsolute("path", path), (p) =>
@@ -127,11 +134,11 @@ export function assetProbe(
         if (w?.target !== undefined && deps.place !== undefined) {
           // The staged copy is the server's own file: probed as the server (no roots), never the workspace file.
           const placing = placeWorkspaceFile(deps.place, projectId, w.dir, w.target, (staged) => probedWithStage(LOCAL, staged));
-          return Effect.tap(placing, (a) => note(join(w.dir, a.placed!.path), a.fingerprint));
+          return Effect.flatMap(placing, (a) => located(a, join(w.dir, a.placed!.path)));
         }
         // Suspended: no stage is made and nothing probes the file until the limits pass.
         const linked = Effect.andThen(assetLimits(principal, deps.projects, projectId, p), Effect.suspend(() => probedWithStage(principal, p)));
-        return Effect.tap(linked, (probed) => note(p, probed.fingerprint));
+        return Effect.flatMap(linked, (probed) => located(probed, p));
       }),
     ),
   );

@@ -5,42 +5,44 @@
 // brings no rows, and neither does a raw commit without a probe.
 //
 // - **The probe ledger** (in memory, at most `PROBE_LEDGER_MAX` entries, each for
-//   `PROBE_LEDGER_TTL_MS`): `asset.probe` notes `(projectId, canonical path, fingerprint,
-//   principal)` and the file's identity after a probe that passed the chain's reach check; the
-//   commit consumes it. A probe for another project, by another principal, of another
-//   fingerprint or older than 10 minutes vets nothing. With the server's roots (`roots`), the
-//   entry also holds the root the file is under (`media/roots.ts`, arch-schema9 Task 7): a new
-//   linked folder stays pending in it, and the commit that consumes the entry registers it
-//   (`linked-folders.ts`); an entry that expires or is never consumed drops its pending id.
+//   `PROBE_LEDGER_TTL_MS`): `asset.probe` notes `(projectId, location, fingerprint, principal)`
+//   with the file's canonical path and identity after a probe that passed the chain's reach
+//   check; the commit consumes it. A probe for another project, by another principal, of
+//   another fingerprint or older than 10 minutes vets nothing. The location is the root the
+//   file is under among the server's roots (`roots`, `media/roots.ts`, arch-schema9 Tasks 7
+//   and 9), which `asset.probe` answers: a new linked folder stays pending in the entry, and
+//   the commit that consumes it registers the folder (`linked-folders.ts`, for any principal:
+//   the record names it); an entry that expires or is never consumed drops its pending id.
 //   The file and each root that may hold it are read as they are spelled now (`liveSources`);
 //   a file whose real path has no UTF-8 spelling gets no root (its string names a sibling).
+//   Without the server's roots nothing is noted (a probe answers no location).
 // - **A row is written** when a client's `tx.commit` (the handler after the commit) holds an
-//   `asset.add`, or an `asset.update` (7G Task 9), whose canonical path and fingerprint match a
-//   ledger entry of the committing principal for that project. Such an op without a match drops
-//   the asset's row (its file is no longer one this server vetted). A refresh moves the row to
-//   the new fingerprint (`refreshed`, Tasks 27–28).
+//   `asset.add`, or an `asset.update` (7G Task 9), whose `(location, fingerprint)` match a
+//   ledger entry of the committing principal for that project; the row keeps the file's
+//   canonical absolute path (server-local). Such an op without a match drops the asset's row
+//   (its file is no longer one this server vetted). A refresh moves the row to the new
+//   fingerprint (`refreshed`, Tasks 27–28).
 // - **A row is dropped** when any record removes its asset (`asset.remove`, the undo of an
 //   `asset.add`, a revert): `recorded`, from the registry's `onCommitted`.
 // - **`lastUnconfinedSessionAt`** (server-wide: an unconfined shell can reach any file): stamped
 //   when an agent session starts or takes a prompt while its sandbox is not enforced (the
 //   runtime's `unconfinedOf`), and at start when the last run left such a session live.
 import { stat } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import type { Principal } from "@finisher/contracts";
-import type { CommittedTx } from "@finisher/core-types";
+import type { AssetLocation, CommittedTx } from "@finisher/core-types";
 import { Effect } from "effect";
 import { canonicalPath, canonicalPathUtf8, realPathUtf8 } from "../chain/resolve.ts";
 // The `media` chain registers there (its migration 0002 is the linked folders).
 import "./linked-folders.ts";
 import type { LinkedFolders, PendingFolder } from "./linked-folders.ts";
-import { chooseRoot, liveSources, type RootChoice, type RootSources } from "./roots.ts";
+import { asLocation, chooseRoot, liveSources, locationOf, locationPath, projectRoots, type RootChoice, type RootSources } from "./roots.ts";
 
 /** How long a probe can be consumed by a commit: 10 minutes. */
 export const PROBE_LEDGER_TTL_MS = 10 * 60_000;
 /** The most probes the ledger holds; the oldest go first. */
 export const PROBE_LEDGER_MAX = 4096;
-/** The ops whose `path` and `fingerprint` record an asset's original. */
+/** The ops whose `location` and `fingerprint` record an asset's original. */
 export const VETTED_OPS: ReadonlySet<string> = new Set(["asset.add", "asset.update"]);
 
 export type VettedBy = "person" | "agent" | "mcp" | "system";
@@ -83,13 +85,24 @@ export function vettedBy(p: Pick<Principal, "kind"> | undefined): VettedBy | und
 
 const principalKey = (p: Pick<Principal, "kind" | "id">): string => `${p.kind}:${p.id}`;
 
+/** A location as a ledger key: its root's kind and id and its path. */
+export const locationKey = (l: AssetLocation): string => JSON.stringify([l.root.kind, (l.root as { id?: unknown }).id ?? null, l.path]);
+
 /** A probe the ledger holds. */
 export interface Probed {
   readonly key: string;
   readonly fileId: FileId;
   readonly at: number;
-  /** The root the file is under, when the server's roots were given. */
-  readonly root?: RootChoice;
+  /** The file's canonical absolute path (the vetted row's). */
+  readonly path: string;
+  /** The root the file is under, which the location names. */
+  readonly root: RootChoice;
+}
+
+/** Where `asset.probe` found a file: its canonical path and the root it is under (the answer's `location`). */
+export interface ProbedFile {
+  readonly path: string;
+  readonly root: RootChoice;
 }
 
 /** `asset.probe`'s recent probes, consumed by the commit that adds what was probed. */
@@ -105,15 +118,15 @@ export class ProbeLedger {
     this.max = max;
   }
 
-  static key(projectId: string, path: string, fingerprint: string, principal: string): string {
-    return JSON.stringify([projectId, path, fingerprint, principal]);
+  static key(projectId: string, location: AssetLocation, fingerprint: string, principal: string): string {
+    return JSON.stringify([projectId, locationKey(location), fingerprint, principal]);
   }
 
-  note(projectId: string, path: string, fingerprint: string, principal: Pick<Principal, "kind" | "id">, fileId: FileId, root?: RootChoice): void {
+  note(projectId: string, file: ProbedFile, fingerprint: string, principal: Pick<Principal, "kind" | "id">, fileId: FileId): void {
     this.#prune();
-    const key = ProbeLedger.key(projectId, path, fingerprint, principalKey(principal));
+    const key = ProbeLedger.key(projectId, locationOf(file.root), fingerprint, principalKey(principal));
     this.#entries.delete(key);
-    this.#entries.set(key, { key, fileId, at: this.clock(), ...(root === undefined ? {} : { root }) });
+    this.#entries.set(key, { key, fileId, at: this.clock(), path: file.path, root: file.root });
     for (const k of this.#entries.keys()) {
       if (this.#entries.size <= this.max) break;
       this.#entries.delete(k);
@@ -121,9 +134,9 @@ export class ProbeLedger {
   }
 
   /** The probe, once: the entry is consumed. */
-  take(projectId: string, path: string, fingerprint: string, principal: Pick<Principal, "kind" | "id">): Probed | undefined {
+  take(projectId: string, location: AssetLocation, fingerprint: string, principal: Pick<Principal, "kind" | "id">): Probed | undefined {
     this.#prune();
-    const key = ProbeLedger.key(projectId, path, fingerprint, principalKey(principal));
+    const key = ProbeLedger.key(projectId, location, fingerprint, principalKey(principal));
     const e = this.#entries.get(key);
     this.#entries.delete(key);
     return e;
@@ -133,7 +146,7 @@ export class ProbeLedger {
   pending(): PendingFolder[] {
     this.#prune();
     const out = new Map<string, PendingFolder>();
-    for (const e of this.#entries.values()) if (e.root?.kind === "folder" && e.root.pending !== undefined) out.set(e.root.pending.id, e.root.pending);
+    for (const e of this.#entries.values()) if (e.root.kind === "folder" && e.root.pending !== undefined) out.set(e.root.pending.id, e.root.pending);
     return [...out.values()];
   }
 
@@ -242,22 +255,23 @@ export class VettedOriginals {
   }
 
   /**
-   * `asset.probe` succeeded for `principal`: the probe joins the ledger (a regular file only),
-   * with the root the file is under when the server's roots are known (module docs), which it
-   * answers. A file name no location can hold chooses no root (logged).
+   * `asset.probe` succeeded for `principal`: the file's canonical path and the root it is under
+   * among the server's roots (module docs), which the probe answers; the probe joins the ledger
+   * (a regular file only). Without the server's roots, or for a file name no location can hold
+   * (logged), `undefined`: nothing is noted.
    */
-  noteProbe(principal: Principal | undefined, projectId: string, path: string, fingerprint: string): Effect.Effect<RootChoice | undefined> {
-    if (principal === undefined || vettedBy(principal) === undefined) return Effect.succeed(undefined);
+  noteProbe(principal: Principal | undefined, projectId: string, path: string, fingerprint: string): Effect.Effect<ProbedFile | undefined> {
+    if (principal === undefined) return Effect.succeed(undefined);
     return Effect.promise(async () => {
+      const file = await this.#rootOf(projectId, path);
+      if (file === undefined) return undefined;
       const fileId = await fileIdOf(path);
-      if (fileId === undefined) return undefined;
-      const root = await this.#rootOf(projectId, path);
-      this.ledger.note(projectId, path, fingerprint, principal, fileId, root);
-      return root;
+      if (fileId !== undefined) this.ledger.note(projectId, file, fingerprint, principal, fileId);
+      return file;
     });
   }
 
-  async #rootOf(projectId: string, path: string): Promise<RootChoice | undefined> {
+  async #rootOf(projectId: string, path: string): Promise<ProbedFile | undefined> {
     const known = this.#roots?.(projectId);
     if (known === undefined || this.#folders === undefined) return undefined;
     try {
@@ -265,7 +279,7 @@ export class VettedOriginals {
       // that may hold the file read now too (a registry keeps the spelling it was added with).
       const [file, project] = await Promise.all([canonicalPathUtf8(path), canonicalPathUtf8(known.project)]);
       const sources = await liveSources(file, { project, libraries: known.libraries, folders: this.#folders.list(), pending: this.ledger.pending() }, realPathUtf8);
-      return chooseRoot(file, sources);
+      return { path: file, root: chooseRoot(file, sources) };
     } catch (e) {
       this.#log(`media: no root was chosen for a probed file: ${e instanceof Error ? e.message : String(e)}`);
       return undefined;
@@ -273,14 +287,15 @@ export class VettedOriginals {
   }
 
   /**
-   * After a client's `tx.commit` by `principal`: each `VETTED_OPS` op whose canonical path and
-   * fingerprint the same principal probed for this project vets its asset; any other drops the
-   * asset's row. Never fails the commit (it has landed): a failure is logged, and vets nothing.
+   * After a client's `tx.commit` by `principal`: each `VETTED_OPS` op whose location and
+   * fingerprint the same principal probed for this project vets its asset (a person, agent or
+   * MCP principal: `vettedBy`; the folder a probe chose is registered for any); any other drops
+   * the asset's row. Never fails the commit (it has landed): a failure is logged, and vets nothing.
    */
-  committed(projectId: string, principal: Principal | undefined, c: CommittedTx, dir: string | undefined): Effect.Effect<void> {
+  committed(projectId: string, principal: Principal | undefined, c: CommittedTx): Effect.Effect<void> {
     return Effect.promise(async () => {
       try {
-        await this.#vet(projectId, principal, c, dir);
+        await this.#vet(projectId, principal, c);
       } catch (e) {
         this.#log(`media: the vetted-originals record was not updated for a commit: ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -296,7 +311,7 @@ export class VettedOriginals {
     }
   }
 
-  async #vet(projectId: string, principal: Principal | undefined, c: CommittedTx, dir: string | undefined): Promise<void> {
+  async #vet(projectId: string, principal: Principal | undefined, c: CommittedTx): Promise<void> {
     const by = vettedBy(principal);
     const taken = new Map<string, Probed | undefined>();
     for (const op of c.tx.ops as unknown[]) {
@@ -305,28 +320,36 @@ export class VettedOriginals {
       const ref = field(op, "id");
       const asset = typeof ref === "string" && kind === "asset.add" ? (c.bindings[ref] ?? ref) : ref;
       if (typeof asset !== "string") continue;
-      const path = field(op, "path");
+      const location = asLocation(field(op, "location"));
       const fingerprint = field(op, "fingerprint");
-      const abs = typeof path !== "string" ? undefined : isAbsolute(path) ? path : dir === undefined ? undefined : join(dir, path);
-      if (principal === undefined || by === undefined || abs === undefined || typeof fingerprint !== "string") {
+      if (principal === undefined || location === undefined || typeof fingerprint !== "string") {
         this.drop(projectId, asset);
         continue;
       }
-      const canonical = await canonicalPath(abs);
       // One probe vets every op of the tx naming that file (a batch adding it twice).
-      const key = JSON.stringify([canonical, fingerprint]);
-      if (!taken.has(key)) taken.set(key, this.ledger.take(projectId, canonical, fingerprint, principal));
+      const key = JSON.stringify([locationKey(location), fingerprint]);
+      if (!taken.has(key)) taken.set(key, this.ledger.take(projectId, location, fingerprint, principal));
       const probed = taken.get(key);
       if (probed === undefined) {
         // A replayed `txId` returns its committed tx again after its probe was used: the row it
-        // vetted (same path, same fingerprint) stays; any other unprobed op drops the row.
+        // vetted (the file there now, same fingerprint) stays; any other unprobed op drops the row.
         const had = this.get(projectId, asset);
-        if (had === undefined || had.path !== canonical || had.fingerprint !== fingerprint) this.drop(projectId, asset);
+        if (had === undefined || had.fingerprint !== fingerprint || had.path !== (await this.#pathOf(projectId, location))) this.drop(projectId, asset);
         continue;
       }
-      this.#write({ projectId, asset, path: canonical, fileId: probed.fileId, fingerprint, vettedAt: this.#clock(), by, how: "probe", declined: this.get(projectId, asset)?.declined ?? [] });
-      if (probed.root?.kind === "folder" && probed.root.pending !== undefined) this.#folders?.register(probed.root.pending, principal);
+      if (probed.root.kind === "folder" && probed.root.pending !== undefined) this.#folders?.register(probed.root.pending, principal);
+      if (by === undefined) this.drop(projectId, asset);
+      else this.#write({ projectId, asset, path: probed.path, fileId: probed.fileId, fingerprint, vettedAt: this.#clock(), by, how: "probe", declined: this.get(projectId, asset)?.declined ?? [] });
     }
+  }
+
+  /** The canonical path `location` leads to under the server's roots now, `undefined` when it leads nowhere. */
+  async #pathOf(projectId: string, location: AssetLocation): Promise<string | undefined> {
+    const known = this.#roots?.(projectId);
+    if (known === undefined) return undefined;
+    const folders = Object.fromEntries((this.#folders?.list() ?? []).map((f) => [f.id, f.root]));
+    const abs = locationPath(projectRoots(known.project, { libraries: Object.fromEntries(known.libraries.map((l) => [l.id, l.root])), folders }), location);
+    return abs === undefined ? undefined : canonicalPath(abs);
   }
 
   #write(r: VettedRow): void {

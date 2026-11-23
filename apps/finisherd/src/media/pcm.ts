@@ -19,7 +19,6 @@
 // - **The `pcm16m` stage** (after `probe`): every library media file with an audio track this
 //   build decodes; its version is `<recipe version>.<RENDER_VERSION>.<AUDIO_VERSION>`, so either
 //   version moving makes every feed again (their keys move too).
-import { isAbsolute, join } from "node:path";
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { CommittedTx, EntryMeta, PcmParams, PcmResult } from "@finisher/core-types";
 import { type MediaCache, mediaPcmPlan, mediaVersions, probe as probeFile } from "@finisher/fin-node";
@@ -32,6 +31,7 @@ import type { StageFile, StageSpec } from "../library/api.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { isMaking, isSuperseded, joinedView, systemJobs } from "./join.ts";
 import { CONTENT_FAILURES, MEDIA_SYSTEM_OWNER, scrubPath } from "./proxy.ts";
+import { assetFile } from "./roots.ts";
 
 /** How long `media.pcm` waits for its job. */
 export const PCM_WAIT_MS = 10 * 60_000;
@@ -60,7 +60,7 @@ export interface PcmAnswer {
 }
 
 export interface PcmServiceDeps {
-  readonly registry: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf">;
+  readonly registry: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "rootsOf">;
   readonly engine: Pick<JobEngine, "submit" | "wait" | "get" | "failQueued">;
   readonly cache: () => MediaCache | undefined;
   /** fin-node's `probe` (JSON); tests replace it. */
@@ -87,7 +87,7 @@ export interface PcmService {
 
 interface AssetJson {
   readonly kind?: string;
-  readonly path?: string;
+  readonly location?: unknown;
   readonly fingerprint?: string;
   readonly duration?: string;
   readonly audio?: { readonly channels?: number } | null;
@@ -177,11 +177,10 @@ export function makePcmService(deps: PcmServiceDeps): PcmService {
     Effect.gen(function* () {
       if (a === undefined) return yield* Effect.fail(finError("ASSET_NOT_FOUND", `no asset ${asset} on ${branch}`, { asset, branch }, "use the id of an existing asset"));
       const channels = isObj(a.audio) && typeof a.audio.channels === "number" ? a.audio.channels : 0;
-      if (a.kind !== "media" || typeof a.fingerprint !== "string" || typeof a.path !== "string" || channels < 1) {
+      if (a.kind !== "media" || typeof a.fingerprint !== "string" || channels < 1) {
         return yield* Effect.fail(finError("ASSET_TYPE_UNSUPPORTED", `asset ${asset} has no audio`, { asset, kind: a.kind ?? null }, "make PCM feeds of assets with an audio track"));
       }
-      const dir = deps.registry.dirOf(projectId);
-      const path = isAbsolute(a.path) || dir === undefined ? a.path : join(dir, a.path);
+      const path = yield* assetFile(deps.registry, projectId, asset, a);
       const codec = yield* sourceCodec(path, a.fingerprint, asset);
       const fingerprint = a.fingerprint;
       const duration = typeof a.duration === "string" ? a.duration : undefined;
