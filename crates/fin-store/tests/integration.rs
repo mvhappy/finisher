@@ -476,6 +476,9 @@ fn idem_args_hash_is_checked_on_other_servers() {
         ops: vec![asset("/m/a.mov")],
         args_hash: h,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
     };
     let e = env();
     let mut a = e.create("a");

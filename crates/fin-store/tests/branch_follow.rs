@@ -76,6 +76,9 @@ fn commit_on(s: &mut Store, id: &str, branch: &str, ops: Vec<Op>) -> CommittedTx
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     })
     .unwrap()
@@ -905,6 +908,9 @@ fn branch_ambiguous_after_an_import_of_two_same_named_branches() {
             schema_version: SCHEMA_VERSION,
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
             ops: vec![insert(&is::tg(&x, "a1"), 0)],
         })
         .unwrap_err();

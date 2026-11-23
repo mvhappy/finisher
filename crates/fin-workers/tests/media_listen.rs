@@ -130,6 +130,9 @@ fn fixture_with(shared: bool) -> Fixture {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     };
     let project = apply_internal(&p, &tx, &mut MemIds::after(&p))
