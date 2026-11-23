@@ -694,11 +694,15 @@ describe("the spawn gate (scripts/check-agent-spawn.mjs)", () => {
     const repo = fileURLToPath(new URL("../../../", import.meta.url));
     const gate = (await import(new URL("../../../scripts/check-agent-spawn.mjs", import.meta.url).href)) as {
       ALLOWED: Set<string>;
+      THREADS_ONLY: Set<string>;
       checked: (p: string) => boolean;
       findings: (p: string, text: string) => string[];
     };
     // `sandbox.ts` stays the only spawner of `agent/` (beside our own `fin`'s two).
     expect([...gate.ALLOWED].sort()).toEqual(["apps/finisherd/src/agent/builtin/environment.ts", "apps/finisherd/src/agent/builtin/fin-tool.ts", "apps/finisherd/src/agent/sandbox.ts"]);
+    // The path worker (#288) may start a thread, never a process: `worker_threads` only.
+    expect([...gate.THREADS_ONLY].sort()).toEqual(["apps/finisherd/src/agent/path-worker-thread.ts", "apps/finisherd/src/agent/path-worker.ts"]);
+    for (const f of gate.THREADS_ONLY) expect(gate.findings(f, 'import { spawn } from "node:child_process";\n'), f).toHaveLength(1);
     // Its helpers start nothing, and nothing the Claude Code adapter has does (whatever is there yet).
     const claude = join(repo, "apps/finisherd/src/agent/claude");
     const files = ["apps/finisherd/src/agent/sandbox-input.ts", "apps/finisherd/src/agent/sandbox-env.ts", "apps/finisherd/src/agent/session-dirs.ts", ...(existsSync(claude) ? readdirSync(claude, { recursive: true, encoding: "utf8" }).map((f) => `apps/finisherd/src/agent/claude/${f.split(sep).join("/")}`) : [])].filter((f) => /\.(?:[cm]?[jt]s|tsx)$/.test(f));
