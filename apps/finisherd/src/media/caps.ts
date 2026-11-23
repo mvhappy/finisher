@@ -38,7 +38,9 @@
 // - **Export quality** (6E Task 30): given `quality` (`encoder-quality.ts`), each answer kept is
 //   handed to it (it checks the hardware encoders without a current result), and every answer
 //   served carries each hardware encoder's `exportQuality` from the server's data; `requalify`
-//   (`fin media caps --requalify`) checks them again.
+//   (`fin media caps --requalify`) asks for a fresh answer first (it replaces the one kept,
+//   final or not: a driver or OS update since the first probe changes the rows' `envId`, #285),
+//   then checks them again.
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { MediaCapabilities } from "@finisher/core-types";
 import { Cause, Effect, Exit, Option } from "effect";
@@ -142,7 +144,7 @@ export type CapabilitiesCache = ((owner: JobOwner) => Effect.Effect<MediaCapabil
   readonly adapterMissing: (wanted: string) => void;
   /** Cancels the pending re-probe and schedules no more (server shutdown). */
   readonly dispose: () => void;
-  /** The answer, with its hardware encoders' export quality checked again (6E Task 30): `requalifying` names the check's job, a new one or the one already running (which may cover only the keys it was started for, #286). */
+  /** A fresh answer (#285: asked for again, replacing the one kept), with its hardware encoders' export quality checked again (6E Task 30): `requalifying` names the check's job, a new one or the one already running (which may cover only the keys it was started for, #286). */
   readonly requalify: (owner: JobOwner) => Effect.Effect<MediaCapabilities & { requalifying?: string }, FinError>;
   /** The encoders of `codec` whose check is running or about to, when only hardware ones encode it (`EncoderQuality.checking`). */
   readonly checking: (codec: string) => ReadonlyArray<string>;
@@ -294,9 +296,15 @@ export function mediaCapabilities(deps: {
     cancel = undefined;
   };
   const ask = (): Effect.Effect<MediaCapabilities, FinError> => Effect.map(raw(), served);
+  /** A fresh answer: the probe in flight, else a new one, whose answer replaces the one kept (final or not). */
+  const fresh = (): Effect.Effect<MediaCapabilities, FinError> =>
+    Effect.suspend(() => {
+      kept = undefined;
+      return Effect.flatten(Effect.promise(() => probe()));
+    });
   const requalify = (): Effect.Effect<MediaCapabilities & { requalifying?: string }, FinError> =>
     Effect.gen(function* () {
-      const answer = yield* raw();
+      const answer = yield* fresh();
       const job = deps.quality === undefined ? undefined : yield* deps.quality.requalify(answer);
       return { ...served(answer), ...(job === undefined ? {} : { requalifying: job }) };
     });

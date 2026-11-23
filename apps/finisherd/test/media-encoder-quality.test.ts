@@ -1,7 +1,8 @@
 // The hardware export encoders' per-machine quality check (6E Task 30, OD4): its results kept in
-// server data only, keyed by the driver and the OS build, and the `exportQuality` they put on
-// the capability answer the server serves.
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+// server data only, keyed by each row's `envId` (the worker's digest of its adapter's driver
+// build and the OS build, #285), and the `exportQuality` they put on the capability answer the
+// server serves.
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EncoderCaps, EncoderQualityResult, MediaCapabilities } from "@finisher/core-types";
@@ -22,29 +23,31 @@ const serverData = (): string => {
   return d;
 };
 
-const encoder = (backend: string, cls: EncoderCaps["class"], hw: boolean, adapter = true): EncoderCaps => ({
+const encoder = (backend: string, cls: EncoderCaps["class"], hw: boolean, adapter = true, envId: string | null = "e1"): EncoderCaps => ({
   backend,
   class: cls,
   codec: backend === "svt-av1" ? "av1" : "h264",
   hw,
   intraOnly: false,
   ...(adapter ? { adapter: { vendorId: 0x1002, deviceId: 0x7550, driverMajor: 32 } } : {}),
+  // The worker digests a hardware row's environment (#285); software rows carry none.
+  ...((hw || cls === "gpu") && envId !== null ? { envId } : {}),
 });
 
 // The hardware encoder of these fixtures is VideoToolbox's (on an AMD adapter, to exercise the
 // keys): `mf-hw` is not qualified until 6E Task 33 (`mf_hw_is_not_qualified_yet`).
-const answer = (driverId = "d1", qualityCheck: number | null = 1): MediaCapabilities =>
+const answer = (envId = "e1", qualityCheck: number | null = 1): MediaCapabilities =>
   ({
     codecs: [],
     audio: [],
-    encoders: [encoder("videotoolbox", "os", true), encoder("mf-ms", "os", false, false), encoder("svt-av1", "software", false, false)],
-    gpu: { backend: "dx12", deviceType: "discrete", name: "GPU", vendor: 0x1002, device: 0x7550, software: false, adaptersSeen: 1, pick: "best", pinned: false, pinSource: "probe", driverId },
+    encoders: [encoder("videotoolbox", "os", true, true, envId), encoder("mf-ms", "os", false, false), encoder("svt-av1", "software", false, false)],
+    gpu: { backend: "dx12", deviceType: "discrete", name: "GPU", vendor: 0x1002, device: 0x7550, software: false, adaptersSeen: 1, pick: "best", pinned: false, pinSource: "probe", driverId: "d1" },
     worker: { version: "0.0.0", renderVersion: 4, sandbox: "none", ...(qualityCheck === null ? {} : { qualityCheck }) },
   }) as unknown as MediaCapabilities;
 
-const result = (pass: boolean, psnr = pass ? 50.4 : 31.2): EncoderQualityResult => ({
+const result = (pass: boolean, psnr = pass ? 50.4 : 31.2, envId = "e1"): EncoderQualityResult => ({
   checkVersion: 1,
-  checks: [{ backend: "videotoolbox", class: "os", codec: "h264", adapter: { vendorId: 0x1002, deviceId: 0x7550, driverMajor: 32 }, pass, worst: { psnr, ssim: pass ? 0.997 : 0.9 }, fps: 342, frames: 60, bytes: 1_900_000, ...(pass ? {} : { failure: "psnr", frame: 3 }) }],
+  checks: [{ backend: "videotoolbox", class: "os", codec: "h264", adapter: { vendorId: 0x1002, deviceId: 0x7550, driverMajor: 32 }, envId, pass, worst: { psnr, ssim: pass ? 0.997 : 0.9 }, fps: 342, frames: 60, bytes: 1_900_000, ...(pass ? {} : { failure: "psnr", frame: 3 }) }],
 });
 
 const row = (a: MediaCapabilities, backend: string) => a.encoders.find((e) => e.backend === backend);
@@ -58,17 +61,17 @@ describe("media.encoderQuality (6E Task 30)", () => {
   });
 
   test("unchecked_encoder_has_no_quality", () => {
-    const q = encoderQuality({ serverData: serverData(), osBuild: "os 1" });
+    const q = encoderQuality({ serverData: serverData() });
     const a = q.annotate(answer());
     for (const e of a.encoders) expect(e.exportQuality).toBeUndefined();
     // Only the hardware encoder is checked: software and the OS's software MFT never are.
     expect(q.unchecked(answer())).toEqual([{ backend: "videotoolbox", codec: "h264" }]);
     // An older worker (no check version) is neither annotated nor checked.
-    expect(q.unchecked(answer("d1", null))).toEqual([]);
+    expect(q.unchecked(answer("e1", null))).toEqual([]);
   });
 
   test("caps_answer_carries_export_quality", () => {
-    const q = encoderQuality({ serverData: serverData(), osBuild: "os 1", now: () => AT });
+    const q = encoderQuality({ serverData: serverData(), now: () => AT });
     q.record(answer(), result(true));
     const a = q.annotate(answer());
     expect(row(a, "videotoolbox")?.exportQuality).toEqual({ pass: true, psnr: 50.4, ssim: 0.997, at: "2026-11-18T16:00:00.000Z" });
@@ -85,7 +88,7 @@ describe("media.encoderQuality (6E Task 30)", () => {
     // Review of Task 31: a hung, unopened or unreadable check judged nothing; nothing is kept,
     // so the next capability answer checks it again.
     const sd = serverData();
-    const q = encoderQuality({ serverData: sd, osBuild: "os 1", now: () => AT });
+    const q = encoderQuality({ serverData: sd, now: () => AT });
     for (const [failure, code] of [["encode", "ENCODER_HUNG"], ["encode", "CODEC_UNAVAILABLE"], ["decode", "MEDIA_CORRUPT"]] as const) {
       q.record(answer(), { checkVersion: 1, checks: [{ backend: "videotoolbox", class: "os", codec: "h264", pass: false, fps: 0, frames: 0, bytes: 0, failure, code }] } as EncoderQualityResult);
       expect(row(q.annotate(answer()), "videotoolbox")?.exportQuality).toBeUndefined();
@@ -101,41 +104,105 @@ describe("media.encoderQuality (6E Task 30)", () => {
     expect(isVerdict({ pass: false, failure: "encode" })).toBe(false);
   });
 
-  test("result_keyed_by_driver_and_os", () => {
+  test("result_keyed_by_environment", () => {
+    // #285: the row's `envId` (the worker's digest of the encoder adapter's full driver
+    // version and the OS build with its update revision) is the key's environment.
     const sd = serverData();
-    const q = encoderQuality({ serverData: sd, osBuild: "os 1", now: () => AT });
-    q.record(answer("d1"), result(true));
-    expect(row(q.annotate(answer("d1")), "videotoolbox")?.exportQuality?.pass).toBe(true);
-    // A new driver: stale, checked again.
-    expect(row(q.annotate(answer("d2")), "videotoolbox")?.exportQuality).toBeUndefined();
-    expect(q.unchecked(answer("d2"))).toEqual([{ backend: "videotoolbox", codec: "h264" }]);
+    const q = encoderQuality({ serverData: sd, now: () => AT });
+    q.record(answer("e1"), result(true));
+    expect(row(q.annotate(answer("e1")), "videotoolbox")?.exportQuality?.pass).toBe(true);
+    // A driver or OS update (another digest): stale, checked again.
+    expect(row(q.annotate(answer("e2")), "videotoolbox")?.exportQuality).toBeUndefined();
+    expect(q.unchecked(answer("e2"))).toEqual([{ backend: "videotoolbox", codec: "h264" }]);
     // A new check version: stale.
-    expect(q.unchecked(answer("d1", 2))).toEqual([{ backend: "videotoolbox", codec: "h264" }]);
-    // Another OS build reading the same file: stale.
-    const other = encoderQuality({ serverData: sd, osBuild: "os 2" });
-    expect(row(other.annotate(answer("d1")), "videotoolbox")?.exportQuality).toBeUndefined();
-    // The same build in a later run: kept.
-    const again = encoderQuality({ serverData: sd, osBuild: "os 1" });
-    expect(row(again.annotate(answer("d1")), "videotoolbox")?.exportQuality?.pass).toBe(true);
-    // A new driver's result replaces the old one (one entry per encoder).
-    q.record(answer("d2"), result(true));
-    const kept = JSON.parse(readFileSync(join(sd, ENCODER_QUALITY_FILE), "utf8")) as { entries: Array<{ key: { driver: string } }> };
-    expect(kept.entries.map((e) => e.key.driver)).toEqual(["d2"]);
+    expect(q.unchecked(answer("e1", 2))).toEqual([{ backend: "videotoolbox", codec: "h264" }]);
+    // The same environment in a later run: kept.
+    const again = encoderQuality({ serverData: sd });
+    expect(row(again.annotate(answer("e1")), "videotoolbox")?.exportQuality?.pass).toBe(true);
+    // A new environment's result replaces the old one (one entry per encoder).
+    q.record(answer("e2"), result(true, 50.4, "e2"));
+    const kept = JSON.parse(readFileSync(join(sd, ENCODER_QUALITY_FILE), "utf8")) as { entries: Array<{ key: { env: string } }> };
+    expect(kept.entries.map((e) => e.key.env)).toEqual(["e2"]);
+  });
+
+  test("an_encoder_off_the_answers_gpu_goes_stale_with_its_environment", () => {
+    // #392: an encoder on another adapter than `answer.gpu` was keyed by its driver major only;
+    // its own environment (its adapter's full driver version) is its key now.
+    const IGPU = { vendorId: 0x8086, deviceId: 0x46a6, driverMajor: 31 };
+    const off = (envId: string): MediaCapabilities => ({ ...answer(), encoders: [{ ...encoder("videotoolbox", "os", true, false, envId), adapter: IGPU }] }) as MediaCapabilities;
+    const r = result(true);
+    const onIgpu = (envId: string): EncoderQualityResult => ({ ...r, checks: [{ ...r.checks[0]!, adapter: IGPU, envId }] });
+    const q = encoderQuality({ serverData: serverData(), now: () => AT });
+    q.record(off("e1"), onIgpu("e1"));
+    expect(row(q.annotate(off("e1")), "videotoolbox")?.exportQuality?.pass).toBe(true);
+    // Same driver major, another driver build: stale.
+    expect(row(q.annotate(off("e2")), "videotoolbox")?.exportQuality).toBeUndefined();
+    expect(q.unchecked(off("e2"))).toEqual([{ backend: "videotoolbox", codec: "h264" }]);
+  });
+
+  test("a_row_without_an_environment_is_never_qualified", () => {
+    // The worker could not read its driver or OS build: no quality, no check; exports use
+    // software.
+    const bare = (): MediaCapabilities => ({ ...answer(), encoders: [encoder("videotoolbox", "os", true, true, null)] }) as MediaCapabilities;
+    const submitted: string[] = [];
+    const engine = {
+      submit: (_o: unknown, spec: { kind: string }) => Effect.sync(() => (submitted.push(spec.kind), { id: `j${submitted.length}` })),
+      wait: () => Effect.never,
+    } as never;
+    const q = encoderQuality({ serverData: serverData(), engine, now: () => AT });
+    expect(q.unchecked(bare())).toEqual([]);
+    q.answered(bare());
+    expect(submitted).toEqual([]);
+    q.record(bare(), result(true));
+    expect(row(q.annotate(bare()), "videotoolbox")?.exportQuality).toBeUndefined();
+  });
+
+  test("a_check_of_another_environment_is_not_kept", () => {
+    // The check ran under another environment than the row's (an update between the probe and
+    // the check): it vouches for neither.
+    const logs: string[] = [];
+    const q = encoderQuality({ serverData: serverData(), now: () => AT, log: (m) => logs.push(m) });
+    q.record(answer("e1"), result(true, 50.4, "e2"));
+    expect(logs).toEqual(["finisherd: the quality check of videotoolbox ran under another driver or OS build than the capability answer's; not kept (fin media caps --requalify)"]);
+    expect(row(q.annotate(answer("e1")), "videotoolbox")?.exportQuality).toBeUndefined();
+    expect(row(q.annotate(answer("e2")), "videotoolbox")?.exportQuality).toBeUndefined();
+    // A check that records none is not kept either.
+    const r = result(true);
+    const { envId: _, ...bare } = r.checks[0]!;
+    q.record(answer("e1"), { ...r, checks: [bare] });
+    expect(row(q.annotate(answer("e1")), "videotoolbox")?.exportQuality).toBeUndefined();
+  });
+
+  test("a_format_1_file_is_ignored", () => {
+    // Format 1 keyed by the driver id and Node's OS build: each hardware encoder is checked
+    // again once.
+    const sd = serverData();
+    mkdirSync(join(sd, "media"), { recursive: true });
+    const key = { backend: "videotoolbox", codec: "h264", adapter: { vendorId: 0x1002, deviceId: 0x7550 }, driver: "d1", osBuild: "os 1", checkVersion: 1 };
+    const entry = { key, pass: true, worst: { psnr: 50.4, ssim: 0.997 }, fps: 342, at: AT.toISOString() };
+    writeFileSync(join(sd, ENCODER_QUALITY_FILE), JSON.stringify({ format: 1, entries: [entry, { ...entry, key: { ...key, env: "e1" } }] }));
+    const q = encoderQuality({ serverData: sd });
+    expect(row(q.annotate(answer()), "videotoolbox")?.exportQuality).toBeUndefined();
+    expect(q.unchecked(answer())).toEqual([{ backend: "videotoolbox", codec: "h264" }]);
+    q.record(answer(), result(true));
+    expect((JSON.parse(readFileSync(join(sd, ENCODER_QUALITY_FILE), "utf8")) as { format: number }).format).toBe(2);
   });
 
   test("result_kept_in_server_data_only", () => {
     const sd = serverData();
-    const q = encoderQuality({ serverData: sd, osBuild: "os 1", now: () => AT });
+    const q = encoderQuality({ serverData: sd, now: () => AT });
     q.record(answer(), result(true));
     // One file, under the server's own data.
     expect(readdirSync(sd)).toEqual(["media"]);
     expect(readdirSync(join(sd, "media"))).toEqual(["encoder-quality.json"]);
     const doc = JSON.parse(readFileSync(join(sd, ENCODER_QUALITY_FILE), "utf8")) as { entries: Array<{ key: unknown }> };
-    expect(doc.entries[0]?.key).toEqual({ backend: "videotoolbox", codec: "h264", adapter: { vendorId: 0x1002, deviceId: 0x7550 }, driver: "d1", osBuild: "os 1", checkVersion: 1 });
-    // The answer served carries no driver or OS string.
-    const text = JSON.stringify(q.annotate(answer()).encoders);
-    expect(text).not.toContain("os 1");
-    expect(row(q.annotate(answer()), "videotoolbox")?.exportQuality).not.toHaveProperty("driver");
+    expect(doc.entries[0]?.key).toEqual({ backend: "videotoolbox", codec: "h264", adapter: { vendorId: 0x1002, deviceId: 0x7550 }, env: "e1", checkVersion: 1 });
+    // The answer served carries the row's digest only, as the worker sent it: no driver or OS
+    // string (owner decision 7), and the quality names no key.
+    const served = row(q.annotate(answer()), "videotoolbox");
+    expect(served?.envId).toBe("e1");
+    expect(served?.exportQuality).not.toHaveProperty("driver");
+    expect(served?.exportQuality).not.toHaveProperty("env");
   });
 
   test("the capability cache checks unchecked hardware encoders and serves the result", async () => {
@@ -154,7 +221,7 @@ describe("media.encoderQuality (6E Task 30)", () => {
           return [{ id: ids[0], kind: spec?.kind, state: "succeeded", result: res }];
         }),
     } as never;
-    const quality = encoderQuality({ serverData: sd, engine, osBuild: "os 1", now: () => AT });
+    const quality = encoderQuality({ serverData: sd, engine, now: () => AT });
     const caps = mediaCapabilities({ engine, quality });
     const first = await Effect.runPromise(caps(OWNER));
     expect(submitted.map((s) => s.kind)).toEqual(["media.capabilities", MEDIA_ENCODER_QUALITY]);
@@ -163,11 +230,12 @@ describe("media.encoderQuality (6E Task 30)", () => {
     await quality.settled();
     expect(row(caps.current()!, "videotoolbox")?.exportQuality).toMatchObject({ pass: true, psnr: 50.4 });
     expect(row(await Effect.runPromise(caps(OWNER)), "videotoolbox")?.exportQuality?.pass).toBe(true);
-    // `--requalify` drops the result and checks again.
+    // `--requalify` asks for a fresh answer first (#285: a driver or OS update since the first
+    // probe reaches the key), drops the result and checks again.
     const re = await Effect.runPromise(caps.requalify(OWNER));
-    expect(re.requalifying).toBe("j3");
+    expect(submitted.map((s) => s.kind)).toEqual(["media.capabilities", MEDIA_ENCODER_QUALITY, "media.capabilities", MEDIA_ENCODER_QUALITY]);
+    expect(re.requalifying).toBe("j4");
     expect(row(re, "videotoolbox")?.exportQuality).toBeUndefined();
-    expect(submitted.map((s) => s.kind)).toEqual(["media.capabilities", MEDIA_ENCODER_QUALITY, MEDIA_ENCODER_QUALITY]);
     await quality.settled();
     expect(row(caps.current()!, "videotoolbox")?.exportQuality?.pass).toBe(true);
   });
@@ -181,7 +249,7 @@ describe("media.encoderQuality (6E Task 30)", () => {
       submit: (_o: unknown, spec: { kind: string }) => Effect.sync(() => (submitted.push(spec.kind), { id: `j${submitted.length}` })),
       wait: () => Effect.never,
     } as never;
-    const q = encoderQuality({ serverData: serverData(), engine, osBuild: "os 1", now: () => AT });
+    const q = encoderQuality({ serverData: serverData(), engine, now: () => AT });
     // A software encoder of the codec beside it: nothing is named, nothing submitted.
     expect(q.checking(answer(), "h264")).toEqual([]);
     expect(submitted).toEqual([]);
@@ -205,7 +273,7 @@ describe("media.encoderQuality (6E Task 30)", () => {
   test("no_check_is_running_without_an_engine_to_submit_it", () => {
     // 6E Task 31 review S2: only a check this server can submit is reported as running.
     const hwOnly = { ...answer(), encoders: [encoder("videotoolbox", "os", true)] } as MediaCapabilities;
-    const q = encoderQuality({ serverData: serverData(), osBuild: "os 1", now: () => AT });
+    const q = encoderQuality({ serverData: serverData(), now: () => AT });
     expect(q.unchecked(hwOnly)).toEqual([{ backend: "videotoolbox", codec: "h264" }]);
     expect(q.checking(hwOnly, "h264")).toEqual([]);
   });
@@ -220,7 +288,7 @@ describe("media.encoderQuality (6E Task 30)", () => {
       submit: (_o: unknown, spec: { kind: string }) => Effect.sync(() => (submitted.push(spec.kind), { id: `j${submitted.length}` })),
       wait: (ids: ReadonlyArray<string>) => Effect.sync(() => [{ id: ids[0], kind: MEDIA_ENCODER_QUALITY, state: "succeeded", result: hung }]),
     } as never;
-    const q = encoderQuality({ serverData: sd, engine, osBuild: "os 1", now: () => AT });
+    const q = encoderQuality({ serverData: sd, engine, now: () => AT });
     q.answered(answer());
     await q.settled();
     expect(submitted).toHaveLength(1);
@@ -232,7 +300,7 @@ describe("media.encoderQuality (6E Task 30)", () => {
     expect(q.checking({ ...answer(), encoders: [encoder("videotoolbox", "os", true)] } as MediaCapabilities, "h264")).toEqual([]);
     expect((JSON.parse(readFileSync(join(sd, ENCODER_QUALITY_FILE), "utf8")) as { entries: unknown[] }).entries).toEqual([]);
     // A new run checks it again.
-    const next = encoderQuality({ serverData: sd, engine, osBuild: "os 1", now: () => AT });
+    const next = encoderQuality({ serverData: sd, engine, now: () => AT });
     next.answered(answer());
     await next.settled();
     expect(submitted).toHaveLength(2);
@@ -252,7 +320,7 @@ describe("media.encoderQuality (6E Task 30)", () => {
       submit: (_o: unknown, spec: { kind: string }) => Effect.sync(() => (submitted.push(spec.kind), { id: `j${submitted.length}` })),
       wait: (ids: ReadonlyArray<string>) => Effect.promise(() => ended.then(() => [{ id: ids[0], kind: MEDIA_ENCODER_QUALITY, state: "failed" }])),
     } as never;
-    const q = encoderQuality({ serverData: serverData(), engine, osBuild: "os 1", now: () => AT });
+    const q = encoderQuality({ serverData: serverData(), engine, now: () => AT });
     q.answered(answer());
     expect(submitted).toHaveLength(1);
     expect(await Effect.runPromise(q.requalify(answer()))).toBe("j1");
@@ -265,15 +333,15 @@ describe("media.encoderQuality (6E Task 30)", () => {
     // 6E Batch J re-review: check version 2 needs the session's own hardware report and the
     // check's adapter; a pass kept by a v1 worker is stale, never served, and checked again.
     const sd = serverData();
-    const v1 = encoderQuality({ serverData: sd, osBuild: "os 1", now: () => AT });
-    v1.record(answer("d1", 1), result(true));
-    expect(row(v1.annotate(answer("d1", 1)), "videotoolbox")?.exportQuality?.pass).toBe(true);
-    const v2 = encoderQuality({ serverData: sd, osBuild: "os 1", now: () => AT });
-    expect(row(v2.annotate(answer("d1", 2)), "videotoolbox")?.exportQuality).toBeUndefined();
-    expect(v2.unchecked(answer("d1", 2))).toEqual([{ backend: "videotoolbox", codec: "h264" }]);
+    const v1 = encoderQuality({ serverData: sd, now: () => AT });
+    v1.record(answer("e1", 1), result(true));
+    expect(row(v1.annotate(answer("e1", 1)), "videotoolbox")?.exportQuality?.pass).toBe(true);
+    const v2 = encoderQuality({ serverData: sd, now: () => AT });
+    expect(row(v2.annotate(answer("e1", 2)), "videotoolbox")?.exportQuality).toBeUndefined();
+    expect(v2.unchecked(answer("e1", 2))).toEqual([{ backend: "videotoolbox", codec: "h264" }]);
     // A v1 result arriving for a v2 answer is not kept either.
-    v2.record(answer("d1", 2), result(true));
-    expect(row(v2.annotate(answer("d1", 2)), "videotoolbox")?.exportQuality).toBeUndefined();
+    v2.record(answer("e1", 2), result(true));
+    expect(row(v2.annotate(answer("e1", 2)), "videotoolbox")?.exportQuality).toBeUndefined();
   });
 
   test("mf_hw_is_not_qualified_yet", async () => {
@@ -287,7 +355,7 @@ describe("media.encoderQuality (6E Task 30)", () => {
       submit: (_o: unknown, spec: { kind: string }) => Effect.sync(() => (submitted.push(spec.kind), { id: `j${submitted.length}` })),
       wait: () => Effect.never,
     } as never;
-    const q = encoderQuality({ serverData: serverData(), engine, osBuild: "os 1", now: () => AT });
+    const q = encoderQuality({ serverData: serverData(), engine, now: () => AT });
     expect(q.unchecked(windows())).toEqual([]);
     q.answered(windows());
     expect(submitted).toEqual([]);
@@ -318,7 +386,7 @@ describe("media.encoderQuality (6E Task 30)", () => {
         submit: (_o: unknown, spec: { kind: string }) => Effect.sync(() => (submitted.push(spec.kind), { id: `j${submitted.length}` })),
         wait: (ids: ReadonlyArray<string>) => Effect.sync(() => [{ id: ids[0], kind: MEDIA_ENCODER_QUALITY, state: "succeeded", result: checkedOn(DGPU) }]),
       } as never;
-      const q = encoderQuality({ serverData: sd, engine, osBuild: "os 1", now: () => AT, log: (m) => logs.push(m) });
+      const q = encoderQuality({ serverData: sd, engine, now: () => AT, log: (m) => logs.push(m) });
       q.answered(onRow(IGPU));
       await q.settled();
       expect(submitted).toHaveLength(1);
@@ -333,27 +401,27 @@ describe("media.encoderQuality (6E Task 30)", () => {
     });
 
     test("a_check_without_an_adapter_is_not_kept_for_a_bound_row", () => {
-      const q = encoderQuality({ serverData: serverData(), osBuild: "os 1", now: () => AT });
+      const q = encoderQuality({ serverData: serverData(), now: () => AT });
       q.record(onRow(IGPU), checkedOn(undefined));
       expect(row(q.annotate(onRow(IGPU)), "videotoolbox")?.exportQuality).toBeUndefined();
     });
 
     test("a_check_on_an_adapter_is_not_kept_for_an_unbound_row", () => {
-      const q = encoderQuality({ serverData: serverData(), osBuild: "os 1", now: () => AT });
+      const q = encoderQuality({ serverData: serverData(), now: () => AT });
       q.record(onRow(undefined), checkedOn(IGPU));
       expect(row(q.annotate(onRow(undefined)), "videotoolbox")?.exportQuality).toBeUndefined();
     });
 
     test("a_check_on_the_rows_adapter_is_kept", () => {
-      const q = encoderQuality({ serverData: serverData(), osBuild: "os 1", now: () => AT });
+      const q = encoderQuality({ serverData: serverData(), now: () => AT });
       q.record(onRow(IGPU), checkedOn(IGPU));
       expect(row(q.annotate(onRow(IGPU)), "videotoolbox")?.exportQuality?.pass).toBe(true);
       // Another driver major on the same GPU is another adapter state: not kept.
-      const r = encoderQuality({ serverData: serverData(), osBuild: "os 1", now: () => AT });
+      const r = encoderQuality({ serverData: serverData(), now: () => AT });
       r.record(onRow(IGPU), checkedOn({ ...IGPU, driverMajor: 30 }));
       expect(row(r.annotate(onRow(IGPU)), "videotoolbox")?.exportQuality).toBeUndefined();
       // Neither bound: kept.
-      const n = encoderQuality({ serverData: serverData(), osBuild: "os 1", now: () => AT });
+      const n = encoderQuality({ serverData: serverData(), now: () => AT });
       n.record(onRow(undefined), checkedOn(undefined));
       expect(row(n.annotate(onRow(undefined)), "videotoolbox")?.exportQuality?.pass).toBe(true);
     });
