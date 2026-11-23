@@ -41,11 +41,10 @@ import { FixtureMissing, SetupError, buildReplays, makeProject, projectName, run
 import { resolveTask, usesTag } from "./tag.ts";
 
 /**
- * Task 6: the server takes `eval {runId, taskId, variant}` on `agent.session.start` (and records
- * `trigger: eval`) once Task 6 lands; until then the start payload must not carry it (the
- * contract refuses unknown keys). Task 6: set this to true and assert the tag in the driver test.
+ * The server takes `eval {runId, taskId, variant}` on `agent.session.start` and records the
+ * session with `trigger: eval` (Task 6, Decision 12), so every eval session is tagged.
  */
-export const EVAL_TAG_SUPPORTED = false;
+export const EVAL_TAG_SUPPORTED = true;
 
 /** What the server can do that a task may need (`needs`); unmet needs skip the task. Task 12 adds `8C`. */
 export const MET_NEEDS: ReadonlySet<string> = new Set<string>();
@@ -463,7 +462,7 @@ class Driver {
       title: `eval ${t.id}`,
       prompt: t.brief,
       ...(Object.keys(budget).length > 0 ? { budget } : {}),
-      // Task 6: the tag goes on the start payload (Decision 12).
+      // The tag goes on the start payload (Decision 12, Task 6).
       ...(EVAL_TAG_SUPPORTED ? { eval: { runId: this.o.runId, taskId: t.id, variant: p.variant } } : {}),
     };
     let started: { session: { id: string } };
