@@ -207,6 +207,11 @@
           "const": "pinned",
           "description": "`FIN_GPU_ADAPTER` named it (`<backend>:<vendor>:<device>`, hex ids).",
           "type": "string"
+        },
+        {
+          "const": "softwareFallback",
+          "description": "`FIN_GPU=auto` without a pin: the GPU chosen enumerated but gave no device (a confined\nworker denied its device nodes), so a CPU adapter of the same enumeration was opened.",
+          "type": "string"
         }
       ]
     },
