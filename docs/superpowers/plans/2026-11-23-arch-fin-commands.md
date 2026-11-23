@@ -229,7 +229,7 @@ Tasks 1, 3 and 5 all edit `registry.rs`, the row files, `schema_registry.rs`, `r
 - Task 2 after Task 1. Task 3 after Task 1. Tasks 4a–4d after Task 3, in parallel. Task 6 last: after Tasks 1–5, 7G Task 11 and the registries plan's Task 2.
 - **7G:** Close Task 15 waits for Tasks 1–3 (step 1.0 writes that into the 7G plan); it gains one step (a fixture alias is not in a release binary: instead assert `fin schema --registry` rows carry `id` and `fin schema status --output` is a schema); Task 16 (spec as built) records D54 from this plan. Tasks 11, 12 and 14 do not wait for this plan, but Task 11 declares typed outputs if Task 3 merged first. Task 5 (paper edits) is re-checked against 8C at Close.
 - **D51 plan** (`2026-11-23-arch-errors.md`): `COMMAND_RETIRED` is declared there once its Task 2 has merged; its Task 5 (neutral tool calls) calls Task 2's `resolveCommand` for old names. Neither blocks the other.
-- **D41 (`-arch-seen-rev.md`)** adds the rev to every read's answer: if it lands after Task 4, it adds the field to the typed outputs (an additive change the gate passes); if before, Task 4 types it.
+- **D41 (`-arch-seen-rev.md`)** adds the rev to every read's answer: if it lands after Task 4, it adds the field to the typed outputs (additive; the history gate is #541); if before, Task 4 types it.
 - Not needed: schema 9 (U2 stage 1), 6F, 8C.
 
 ## Collisions
@@ -262,6 +262,6 @@ Tasks 1, 3 and 5 all edit `registry.rs`, the row files, `schema_registry.rs`, `r
    - **Recommendation: 1**: the mechanism is exercised from now and bundled content stays honest, without carrying aliases nobody outside the repository could depend on.
    - **Decided (owner, 2026-11-23): 3, no gate until the first public release.** Before it a rename is a plain rename (name and id both change, no alias; the id freezes at the first release) and no alias may exist (`ALIAS_BEFORE_FIRST_RELEASE`). The ledger, its sub-commands and every history code are deferred to Gitea #541, built before that release (Task 1 points 1, 4 and 7).
 3. **Follow-up decisions (owner, 2026-11-23, on #325 and #541).**
-   - **(a)** An alias is live in the release that ships the rename and retired in the release after it.
+   - **(a)** An alias is live in the release that ships the rename and retired at the next major release cut after it.
    - **(b)** Only **major** releases count for (a). The rule: at a **major** release cut, every alias live in the latest release tag before the cut retires; a minor or patch cut changes no alias state.
    - **(c)** Q12 also defers Task 3's output-schema history differ (`OUTPUT_SCHEMA_BREAKING`, `OUTPUT_SCHEMA_UNCLASSIFIED`, `fin-output-breaks.json`) to #541.
