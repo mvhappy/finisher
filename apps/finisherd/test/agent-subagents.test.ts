@@ -23,7 +23,7 @@ import { exitCodeOf } from "../src/console/exit-codes.ts";
 import { openControlStore } from "../src/control/db.ts";
 import { agentEntries, flush, openStores, P1 } from "./support/agent-journal.ts";
 import { AgentServer, code } from "./support/agent-server.ts";
-import { addAsset, commit, confirmed, type Exit, insert, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, confirmed, type Exit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
 let tmp: string;
 let serverData: string;
@@ -71,6 +71,9 @@ afterEach(async () => {
 let n = 0;
 const id = () => `01T${String(++n).padStart(23, "0")}`;
 
+/** The asset the setup added, as minted (ids carry the device tag). */
+let asset = "";
+
 /** A server whose fake opens `scripts` in order (the last repeats); `agents` settings beside. */
 async function boot(scripts: readonly FakeScript[], agents?: Record<string, unknown>, options: AgentServeOptions & { privacy?: object } = {}) {
   const { privacy, ...rest } = options;
@@ -79,7 +82,7 @@ async function boot(scripts: readonly FakeScript[], agents?: Record<string, unkn
   await server.start();
   const local = await server.local();
   const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
-  ok(await commit(local, projectId, tx(id(), 0, [addAsset()])));
+  asset = minted(await commit(local, projectId, tx(id(), 0, [addAsset()])));
   return { local, projectId };
 }
 
@@ -118,7 +121,7 @@ async function spawn(parent: NdjsonClient, projectId: string, role = "fixer", mo
 const branches = async (c: NdjsonClient, projectId: string) =>
   ok<{ branches: Array<{ id: string; name: string; parent?: string; head: number }> }>(await c.call("branch.list", { projectId, all: true })).branches;
 
-const write = (c: NdjsonClient, projectId: string, branch: string, at = 0) => commit(c, projectId, { ...tx(id(), 1, [insert(at)]), branch });
+const write = (c: NdjsonClient, projectId: string, branch: string, at = 0) => commit(c, projectId, { ...tx(id(), 1, [insert(at, 1, asset)]), branch });
 
 const details = (e: Exit) => (e.ok ? undefined : (e.error.details as Record<string, unknown>));
 
@@ -357,7 +360,7 @@ describe("own children only", () => {
     const p = await root(local, projectId);
     const c = await spawn(p.client, projectId, "fixer");
     const txId = id();
-    ok(await commit(c.client, projectId, { ...tx(txId, 1, [insert(0)]), branch: c.session.rootBranch! }));
+    ok(await commit(c.client, projectId, { ...tx(txId, 1, [insert(0, 1, asset)]), branch: c.session.rootBranch! }));
     // While the child lives: its branch is read, the parent's written.
     const merged = ok<{ committed: Array<{ tx: { txId: string } }> }>(await p.client.call("history.merge", { txId: id(), author: "x", projectId, from: c.session.rootBranch!, into: p.session.rootBranch! }));
     expect(merged.committed.length).toBeGreaterThan(0);
@@ -633,5 +636,160 @@ describe("the journal", () => {
       await stores.close();
       await control.close();
     }
+  });
+});
+
+describe("a spawn racing its parent's end (#349)", () => {
+  /**
+   * Holds the next `createSession` (the child's record) until `release`; `waiting` settles once a spawn is
+   * there; `recorded` settles with what the record did (the error it threw, or undefined). The spawn's own
+   * answer is not the place to see it: an ended parent's connection is closed (`CREDENTIAL_REVOKED`).
+   */
+  function pauseRecord() {
+    const store = server.core.store;
+    const real = store.createSession.bind(store);
+    let release!: () => void;
+    let reached!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const waiting = new Promise<void>((r) => (reached = r));
+    let done!: (e: unknown) => void;
+    const recorded = new Promise<unknown>((r) => (done = r));
+    store.createSession = async (s) => {
+      reached();
+      await gate;
+      try {
+        const made = await real(s);
+        done(undefined);
+        return made;
+      } catch (e) {
+        done(e);
+        throw e;
+      }
+    };
+    return { waiting, release, recorded };
+  }
+
+  const branchViews = async (c: NdjsonClient, projectId: string) => ok<{ branches: Array<{ id: string; state?: string }> }>(await c.call("branch.list", { projectId, all: true })).branches;
+  /** The branch's state once the failed record's cleanup had its chance (archived, or still what it was). */
+  const archivedBy = async (c: NdjsonClient, projectId: string, branch: string, wait = 3000) => {
+    let state: string | undefined;
+    for (let t = 0; t < wait && state !== "archived"; t += 10) {
+      state = (await branchViews(c, projectId)).find((b) => b.id === branch)?.state;
+      if (state !== "archived") await new Promise((r) => setTimeout(r, 10));
+    }
+    return state;
+  };
+  const money = (sessionId: string) => server.core.store.ledger().read(sessionId, "money");
+  const tokens = (sessionId: string) => server.core.store.ledger().read(sessionId, "tokens");
+  const rows = (sql: string, ...args: string[]) => {
+    const db = new DatabaseSync(join(serverData, "control.db"), { readOnly: true });
+    try {
+      return db.prepare(sql).all(...args);
+    } finally {
+      db.close();
+    }
+  };
+
+  test("the parent ended meanwhile: the child's record is SESSION_ENDED, nothing of it recorded", async () => {
+    const { local, projectId } = await boot([PARENT, WORKING]);
+    const r = await root(local, projectId);
+    const mid = await spawn(r.client, projectId, "clip-finder");
+    const before = (await branches(local, projectId)).map((b) => b.id);
+    const gate = pauseRecord();
+    const racing = spawnRaw(mid.client, projectId, "clip-finder");
+    await gate.waiting;
+    ok(await local.call("agent.session.end", { sessionId: mid.session.id }));
+    const settled = { top: [tokens(r.session.id), money(r.session.id)], mid: [tokens(mid.session.id), money(mid.session.id)] };
+    gate.release();
+    const failed = (await gate.recorded) as { code?: string; details?: unknown };
+    expect(failed.code).toBe("SESSION_ENDED");
+    expect(failed.details).toEqual({ sessionId: mid.session.id });
+    // The spawn's own answer is the revoked parent's connection, never the record's error.
+    expect(code(await racing)).toBe("CREDENTIAL_REVOKED");
+    // Nothing of the child is recorded, and the ledgers stand as after the parent's settle.
+    const kids = rows("SELECT id FROM sessions WHERE parent = ?", mid.session.id);
+    expect(kids).toEqual([]);
+    expect(rows("SELECT sessionId FROM budgets WHERE sessionId NOT IN (SELECT id FROM sessions)")).toEqual([]);
+    expect(rows("SELECT sessionId FROM budget_carves WHERE parentId = ?", mid.session.id)).toEqual([]);
+    expect([tokens(r.session.id), money(r.session.id)]).toEqual(settled.top);
+    expect([tokens(mid.session.id), money(mid.session.id)]).toEqual(settled.mid);
+    expect(settled.mid[0]!.reserved).toBe(0);
+    const made = (await branches(local, projectId)).filter((b) => !before.includes(b.id));
+    expect(made.length).toBe(1);
+    // The branch made for the spawn is archived by the server, though the starter's credential is revoked.
+    expect(await archivedBy(local, projectId, made[0]!.id)).toBe("archived");
+  });
+
+  test("a branch protected while the spawn was paused is not archived by the cleanup; the spawn still fails", async () => {
+    const { local, projectId } = await boot([PARENT, WORKING]);
+    const r = await root(local, projectId);
+    const mid = await spawn(r.client, projectId, "clip-finder");
+    const before = (await branches(local, projectId)).map((b) => b.id);
+    const gate = pauseRecord();
+    const racing = spawnRaw(mid.client, projectId, "clip-finder");
+    await gate.waiting;
+    const made = (await branches(local, projectId)).filter((b) => !before.includes(b.id));
+    expect(made.length).toBe(1);
+    ok(await confirmed(await server.console(), "review.policy", { projectId, protected: [made[0]!.id] }));
+    ok(await local.call("agent.session.end", { sessionId: mid.session.id }));
+    gate.release();
+    expect(((await gate.recorded) as { code?: string }).code).toBe("SESSION_ENDED");
+    expect(code(await racing)).toBe("CREDENTIAL_REVOKED");
+    // Give the cleanup its chance: the guard denies the protected branch, so it stays.
+    expect(await archivedBy(local, projectId, made[0]!.id, 500)).toBe("active");
+  });
+
+  test("a deleted parent is SESSION_ENDED too", async () => {
+    const { local, projectId } = await boot([PARENT, WORKING]);
+    const r = await root(local, projectId);
+    const mid = await spawn(r.client, projectId, "clip-finder");
+    const gate = pauseRecord();
+    const racing = spawnRaw(mid.client, projectId, "clip-finder");
+    await gate.waiting;
+    ok(await local.call("agent.session.end", { sessionId: mid.session.id }));
+    const db = new DatabaseSync(join(serverData, "control.db"));
+    try {
+      db.exec("PRAGMA foreign_keys = OFF");
+      db.prepare("DELETE FROM sessions WHERE id = ?").run(mid.session.id);
+    } finally {
+      db.close();
+    }
+    gate.release();
+    expect(((await gate.recorded) as { code?: string }).code).toBe("SESSION_ENDED");
+    await racing;
+  });
+
+  test("an interrupted parent still carves (it may resume and settle later)", async () => {
+    const { local, projectId } = await boot([PARENT, WORKING]);
+    const r = await root(local, projectId);
+    const mid = await spawn(r.client, projectId, "clip-finder");
+    const gate = pauseRecord();
+    const racing = spawnRaw(mid.client, projectId, "clip-finder");
+    await gate.waiting;
+    ok(await local.call("agent.session.interrupt", { sessionId: mid.session.id }));
+    gate.release();
+    // Whatever else the interrupt did to the spawn, the record was not refused as ended.
+    expect(await gate.recorded).toBeUndefined();
+    await racing;
+    expect(rows("SELECT sessionId FROM budget_carves WHERE parentId = ? AND settled = 0", mid.session.id).length).toBeGreaterThan(0);
+  });
+
+  test("a co-writer child of an ended parent: SESSION_ENDED, no branch made, the branch not archived", async () => {
+    const { local, projectId } = await boot([PARENT, WORKING]);
+    const r = await root(local, projectId);
+    const mid = await spawn(r.client, projectId, "clip-finder");
+    const before = await branches(local, projectId);
+    const gate = pauseRecord();
+    const racing = spawnRaw(mid.client, projectId, "clip-finder", { coWriter: true });
+    await gate.waiting;
+    ok(await local.call("agent.session.end", { sessionId: mid.session.id }));
+    gate.release();
+    expect(((await gate.recorded) as { code?: string }).code).toBe("SESSION_ENDED");
+    expect(code(await racing)).toBe("CREDENTIAL_REVOKED");
+    expect(rows("SELECT id FROM sessions WHERE parent = ?", mid.session.id)).toEqual([]);
+    expect(server.core.store.tree.liveRoots(projectId).filter((o) => o.rootBranch === mid.session.rootBranch).map((o) => o.id)).toEqual([]);
+    const after = await branches(local, projectId);
+    expect(after.map((b) => b.id).sort()).toEqual(before.map((b) => b.id).sort());
+    expect((await branchViews(local, projectId)).find((b) => b.id === mid.session.rootBranch)?.state).not.toBe("archived");
   });
 });

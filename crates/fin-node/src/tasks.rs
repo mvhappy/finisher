@@ -8,6 +8,11 @@ use serde_json::json;
 use crate::engine::{Shared, State, lock, with_store};
 use crate::{encode, guarded, reject};
 
+/// `patchesPageAt`'s page bounds when the caller gives none: an op batch's (256 records,
+/// 1 MiB).
+pub(crate) const PATCH_PAGE_RECORDS: u64 = 256;
+pub(crate) const PATCH_PAGE_BYTES: u64 = 1 << 20;
+
 pub(crate) enum Call {
     Head {
         branch: String,
@@ -16,6 +21,8 @@ pub(crate) enum Call {
         tx_json: String,
         generation_json: Option<String>,
         meta_json: Option<String>,
+        /// `planCommit`: the plan, nothing kept (spec 4 §4.9.7 question 10).
+        plan: bool,
     },
     Snapshot {
         branch: String,
@@ -29,6 +36,14 @@ pub(crate) enum Call {
         branch: String,
         after: f64,
         limit: Option<f64>,
+    },
+    /// A page of records as patches (`patchesPageAt`, #320): at most `limit` records and
+    /// `max_bytes` of JSON (defaults [`PATCH_PAGE_RECORDS`], [`PATCH_PAGE_BYTES`]).
+    PatchesPageAt {
+        branch: String,
+        after: f64,
+        limit: Option<f64>,
+        max_bytes: Option<f64>,
     },
     /// `at`: with the last event number the status covers (`statusAt`).
     Status {
@@ -94,6 +109,11 @@ pub(crate) enum Call {
         meta_json: Option<String>,
     },
     Drop {
+        req_json: String,
+        meta_json: Option<String>,
+    },
+    // finisherd's review workflow only (#375): no RPC of its own.
+    DropMany {
         req_json: String,
         meta_json: Option<String>,
     },
@@ -322,6 +342,7 @@ fn run(store: &Shared, call: Call) -> Result<Reply> {
             tx_json,
             generation_json,
             meta_json,
+            plan,
         } => {
             let tx = parse_tx(&tx_json)?;
             let generation = generation_json
@@ -336,7 +357,9 @@ fn run(store: &Shared, call: Call) -> Result<Reply> {
                     tx,
                     generation.as_ref(),
                     meta_json.as_deref(),
-                    // Decision 34: a commit that changed the pins fetches what they lack.
+                    plan,
+                    // Decision 34: a commit that changed the pins fetches what they lack (a plan
+                    // changed nothing).
                     |s, c| store.fonts.committed(s, c),
                 )
                 .map_err(reject)?;
@@ -378,6 +401,25 @@ fn run(store: &Shared, call: Call) -> Result<Reply> {
                 .map_err(reject)?;
                 Ok(Reply::Json(encode(
                     &json!({ "generation": generation, "ops": ops }),
+                )?))
+            })
+        }
+        Call::PatchesPageAt {
+            branch,
+            after,
+            limit,
+            max_bytes,
+        } => {
+            let after = parse_count("rev", after)?;
+            let limit = limit.map_or(Ok(PATCH_PAGE_RECORDS), |l| parse_count("limit", l))?;
+            let max_bytes =
+                max_bytes.map_or(Ok(PATCH_PAGE_BYTES), |b| parse_count("maxBytes", b))?;
+            with_store(store, |s| {
+                let (generation, patches) = s
+                    .patches_page_at(&branch, after, limit, max_bytes)
+                    .map_err(reject)?;
+                Ok(Reply::Json(encode(
+                    &json!({ "generation": generation, "patches": patches }),
                 )?))
             })
         }
@@ -430,6 +472,7 @@ fn run(store: &Shared, call: Call) -> Result<Reply> {
         | Call::CherryPick { .. }
         | Call::Revert { .. }
         | Call::Drop { .. }
+        | Call::DropMany { .. }
         | Call::ReviewPlan { .. }) => crate::history::run(store, call),
         call @ (Call::EvalFrame { .. } | Call::EvalAudio { .. } | Call::FontsPlan { .. }) => {
             crate::eval::run(store, call)
@@ -454,7 +497,8 @@ impl Call {
             | Call::Merge { meta_json, .. }
             | Call::CherryPick { meta_json, .. }
             | Call::Revert { meta_json, .. }
-            | Call::Drop { meta_json, .. } => meta_json.as_deref(),
+            | Call::Drop { meta_json, .. }
+            | Call::DropMany { meta_json, .. } => meta_json.as_deref(),
             _ => None,
         }
     }
@@ -465,6 +509,7 @@ impl Call {
             Call::Commit { .. } => "tx.commit",
             Call::Snapshot { .. } => "snapshot.get",
             Call::OpsSince { .. } | Call::OpsSinceAt { .. } => "ops.subscribe",
+            Call::PatchesPageAt { .. } => "patches.subscribe",
             Call::Status { .. } => "project.status",
             Call::TxGet { .. } => "tx.get",
             Call::Log { .. } => "history.log",
@@ -479,7 +524,8 @@ impl Call {
             Call::Merge { .. } => "history.merge",
             Call::CherryPick { .. } => "history.cherryPick",
             Call::Revert { .. } => "history.revert",
-            Call::Drop { .. } => "history.drop",
+            // A review's rejection: counted with the drops (`RPC_METHODS` has no other key).
+            Call::Drop { .. } | Call::DropMany { .. } => "history.drop",
             Call::EvalFrame { .. } => "eval.frame",
             Call::EvalAudio { .. } => "eval.audio",
             Call::FontsPlan { .. } => "fonts.plan",

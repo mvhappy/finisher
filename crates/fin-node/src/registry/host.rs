@@ -132,6 +132,7 @@ pub(crate) fn platform() -> Option<Platform> {
 pub(crate) fn ctx(source: SourceClass, node: Option<semver::Version>) -> ValidateCtx<'static> {
     ValidateCtx {
         host_api: host_api(),
+        features: fin_plugin_api::host_features(),
         platform: platform(),
         source,
         node,

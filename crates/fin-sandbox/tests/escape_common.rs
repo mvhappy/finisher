@@ -288,6 +288,12 @@ mod unix {
         v
     }
 
+    fn plugin_system() -> Vec<PathBuf> {
+        let mut v = fin_sandbox::data::plugin_system_resolved(os());
+        v.push(std::fs::canonicalize(PROBE).unwrap());
+        v
+    }
+
     fn agent(t: &Tree, harness: Harness, cli: bool) -> LaunchRequest {
         let home: &[&str] = match (cli, harness) {
             (false, _) => &[],
@@ -343,7 +349,8 @@ mod unix {
             runtime: vec![],
             // The system roots, as `escape_macos.rs` gives them (Seatbelt reads them for the
             // already running probe; Landlock does not need them).
-            system: toolchains(),
+            // The profile's own list (plan 7C Task 16: controls use the production shape).
+            system: plugin_system(),
             onnx_runtime: None,
             models: vec![],
             call_dir: t.p("data/jobs/p1"),

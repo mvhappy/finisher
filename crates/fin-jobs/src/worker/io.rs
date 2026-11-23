@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use crate::codec::{self, CodecError, Decoded, Line, MAX_LINE};
 use crate::msg_host::{Attach, HostMsg, Start};
 use crate::msg_worker::WorkerMsg;
+use crate::plugin_wire::{PluginFile, PluginHostMsg};
 use crate::worker::calls::Calls;
 use crate::worker::ctx::CancelToken;
 use crate::{CancelReason, DEFAULT_ALIVE_MS, EXIT_HOST_GONE, EXIT_HOST_PROTOCOL};
@@ -43,10 +44,17 @@ impl Channel {
     }
 }
 
+/// A job the reader decoded: the envelope's `start`, or a plugin's (its files by handle in
+/// `plugin_files`, the `start` without files or directories).
+pub(crate) struct Started {
+    pub start: Start,
+    pub plugin_files: Vec<PluginFile>,
+}
+
 /// What the reader hands the run loop.
 pub(crate) enum Inbound {
     /// The job is already registered for `cancel` with this token.
-    Start(Box<Start>, CancelToken),
+    Start(Box<Started>, CancelToken),
     Attach(Attach, CancelToken),
     Shutdown,
     HostGone,
@@ -164,9 +172,9 @@ pub(crate) struct Shared {
     hard_exit: bool,
     /// A helper: `shutdown` also cancels the running `run`.
     shutdown_cancels: bool,
-    /// A plugin process (plan 8B Decision 21): a host message of an unknown type is dropped,
-    /// not a protocol error.
-    lenient_host: AtomicBool,
+    /// A plugin process (plan 8B Decision 21; arch D46): a host message of an unknown type is
+    /// dropped, not a protocol error, and `start` is the plugin-facing `PluginStart`.
+    plugin: AtomicBool,
 }
 
 impl Shared {
@@ -188,13 +196,14 @@ impl Shared {
             stop_reading: AtomicBool::new(false),
             hard_exit,
             shutdown_cancels,
-            lenient_host: AtomicBool::new(false),
+            plugin: AtomicBool::new(false),
         })
     }
 
-    /// Drops host messages of unknown types from here on (a plugin process).
-    pub(crate) fn set_lenient_host(&self) {
-        self.lenient_host.store(true, Ordering::Relaxed);
+    /// Reads the plugin wire from here on (a plugin process): unknown host types dropped,
+    /// `start` decoded as `PluginStart`.
+    pub(crate) fn set_plugin(&self) {
+        self.plugin.store(true, Ordering::Relaxed);
     }
 
     /// The job whose `cancel` messages reach `token`.
@@ -315,14 +324,26 @@ fn read_loop(input: Box<dyn Read + Send>, shared: &Shared, tx: &Sender<Inbound>)
                 return protocol(shared, tx, &CodecError::TooLong { len });
             }
         };
-        let decoded = if shared.lenient_host.load(Ordering::Relaxed) {
-            codec::decode_host_lenient(line, seq)
+        let decoded = if shared.plugin.load(Ordering::Relaxed) {
+            codec::decode_plugin_host(line, seq)
         } else {
-            codec::decode_host(line, seq).map(Decoded::Msg)
+            codec::decode_host(line, seq).map(|m| Decoded::Msg(PluginHostMsg::Host(m)))
         };
         seq += 1;
         let msg = match decoded {
-            Ok(Decoded::Msg(m)) => m,
+            Ok(Decoded::Msg(PluginHostMsg::Start(s))) => {
+                let token = shared.register(&s.job.id);
+                let (start, plugin_files) = s.into_start();
+                let started = Started {
+                    start,
+                    plugin_files,
+                };
+                if tx.send(Inbound::Start(Box::new(started), token)).is_err() {
+                    return;
+                }
+                continue;
+            }
+            Ok(Decoded::Msg(PluginHostMsg::Host(m))) => m,
             Ok(Decoded::Unknown { t, .. }) => {
                 if !dropped.contains(&t) {
                     eprintln!("fin-jobs: dropped host messages of unknown type {t:?}");
@@ -341,9 +362,21 @@ fn read_loop(input: Box<dyn Read + Send>, shared: &Shared, tx: &Sender<Inbound>)
                 shared.cancel(Some(&job), reason);
                 continue;
             }
-            HostMsg::Start(s) => {
-                let token = shared.register(&s.job.id);
-                Inbound::Start(Box::new(s), token)
+            HostMsg::Start(start) => {
+                let token = shared.register(&start.job.id);
+                let started = Started {
+                    start,
+                    plugin_files: Vec::new(),
+                };
+                Inbound::Start(Box::new(started), token)
+            }
+            // No plugin protocol 1.0 message (the TS SDK drops it too): dropped before it can
+            // take the running job's cancel slot.
+            HostMsg::Attach(_) if shared.plugin.load(Ordering::Relaxed) => {
+                if dropped.insert("attach".to_owned()) {
+                    eprintln!("fin-jobs: a plugin process got `attach`; ignored");
+                }
+                continue;
             }
             HostMsg::Attach(a) => {
                 let token = shared.register(&a.job);

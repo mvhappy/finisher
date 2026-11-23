@@ -1,0 +1,57 @@
+{
+  "note": "T0 hashes (BLAKE3 of the CPU reference's RGBA8, drawn by `fin-workers media --replay --reference` over the worker's own pictures) of the e2e layers scenario, per fixture set. An entry is keyed by the SHA-256 of every generated asset (the AV1 clips and matte from make_fixture, whose SVT-AV1 bytes may differ between machine classes, and the PNG, SVG, LUT and template written in code) and names the machine class it was recorded on: SVG rasters (resvg's tiny-skia SIMD) are not cross-architecture T0 (6D Decision 25), so an entry is compared only on its own class. A machine with no entry compares nothing (E2E_LAYERS_REQUIRE_T0=1 fails instead); E2E_LAYERS_BLESS=1 records one.",
+  "entries": [
+    {
+      "class": "linux-x86_64",
+      "fixtures": "ee08741e5241c930c5e40b479668a71c319626ecf5be197b8c406f8c9c6d70c1",
+      "frames": [
+        {
+          "at": "19/40",
+          "blake3": "d9fa486d1a57b8843d5e25f9c717a90d3f870101a9cc417d9be8c3d53b154fd6"
+        },
+        {
+          "at": "1.25s",
+          "blake3": "965a11189d22fe8c5a3733a88fad7230ec4fbf22db6c2ff2e57eab5d91055253"
+        },
+        {
+          "at": "2s",
+          "blake3": "45f198fa5df607b2dfbd419c593751e111a5df2309d8ce8fcf70675c136bea3e"
+        },
+        {
+          "at": "2.6s",
+          "blake3": "6f360641c67aa013ede45c51556eba48ac9235075a7a4c26fc9c55b997f1a025"
+        },
+        {
+          "at": "3.5s",
+          "blake3": "0db54d50150f62253b77e49de268cc80b6915bcb8f0bc3a589a8675993b1640b"
+        }
+      ]
+    },
+    {
+      "class": "macos-aarch64",
+      "fixtures": "ee08741e5241c930c5e40b479668a71c319626ecf5be197b8c406f8c9c6d70c1",
+      "frames": [
+        {
+          "at": "19/40",
+          "blake3": "d9fa486d1a57b8843d5e25f9c717a90d3f870101a9cc417d9be8c3d53b154fd6"
+        },
+        {
+          "at": "1.25s",
+          "blake3": "965a11189d22fe8c5a3733a88fad7230ec4fbf22db6c2ff2e57eab5d91055253"
+        },
+        {
+          "at": "2s",
+          "blake3": "45f198fa5df607b2dfbd419c593751e111a5df2309d8ce8fcf70675c136bea3e"
+        },
+        {
+          "at": "2.6s",
+          "blake3": "6f360641c67aa013ede45c51556eba48ac9235075a7a4c26fc9c55b997f1a025"
+        },
+        {
+          "at": "3.5s",
+          "blake3": "0db54d50150f62253b77e49de268cc80b6915bcb8f0bc3a589a8675993b1640b"
+        }
+      ]
+    }
+  ]
+}

@@ -137,6 +137,19 @@ fn update<T>(sd: &Path, f: impl FnOnce(&mut Value) -> T) -> Result<T, CoreError>
     })
 }
 
+/// The try branch ids recorded for `project_id`, newest first (`fin context`, 7G Task 6): by
+/// the number of the id (`br10` after `br2`, `br3_7kq3` too; the file's keys come back sorted as strings), an
+/// id of another shape last.
+pub fn tries(sd: &Path, project_id: &str) -> Result<Vec<String>, CoreError> {
+    let mut ids: Vec<String> = load(sd)?["tries"][project_id]
+        .as_object()
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default();
+    let n = fin_core::branch::id_number;
+    ids.sort_by(|a, b| n(b).cmp(&n(a)).then_with(|| a.cmp(b)));
+    Ok(ids)
+}
+
 /// The default branch reference stored for `project_id`.
 pub fn default_branch(sd: &Path, project_id: &str) -> Result<Option<String>, CoreError> {
     Ok(load(sd)?["defaultBranch"][project_id]
@@ -265,6 +278,22 @@ mod tests {
         let doc: Value =
             serde_json::from_str(&std::fs::read_to_string(sd.join(FILE)).unwrap()).unwrap();
         assert!(doc["defaultBranch"].is_object() && doc["tries"].is_object());
+    }
+
+    /// `fin context`: newest first by the id's number, not as strings (`br10` after `br2`).
+    #[test]
+    fn tries_newest_first_by_number() {
+        let dir = tempfile::tempdir().unwrap();
+        let sd = dir.path();
+        for b in ["br2", "br10", "br9", "x", "br3_7kq3", "br11_7kq3"] {
+            start_try(sd, "p", b, "main").unwrap();
+        }
+        // Device-tagged ids (spec 4 §4.9.1) sort by their number too.
+        assert_eq!(
+            tries(sd, "p").unwrap(),
+            ["br11_7kq3", "br10", "br9", "br3_7kq3", "br2", "x"]
+        );
+        assert!(tries(sd, "q").unwrap().is_empty());
     }
 
     /// Review #50: a default another fin selected after the check is never overwritten.

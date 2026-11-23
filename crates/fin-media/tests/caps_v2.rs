@@ -72,6 +72,7 @@ fn report() -> MediaCapabilities {
                 device_id: 0x7550,
                 driver_major: Some(32),
             }),
+            export_quality: None,
         }],
         excluded: vec![ExcludedEncoder {
             backend: "mf-hw".into(),
@@ -93,6 +94,7 @@ fn report() -> MediaCapabilities {
             render_version: 1,
             sandbox: WorkerSandbox::Landlock,
             shader_digest: None,
+            quality_check: None,
         },
     }
 }

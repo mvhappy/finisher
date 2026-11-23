@@ -1,5 +1,5 @@
 // Helpers of the "render" e2e scenario (6E Task 18): the goldens (`render-golden/`: the plan
-// samples exactly, the export report's deterministic fields with tolerances for what an encoder
+// samples exactly (render.mjs pins their plans with device tags as `<tag>`), the export report's deterministic fields with tolerances for what an encoder
 // that is not bit-exact run to run decides, Decision 14), T5's floors, the flash/beep sync
 // detectors and the platform-template rule.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -254,6 +254,20 @@ export function beepWav(seconds, at, { len = 4800, amp = 0.25, rate = 48_000 } =
 export function platformTemplateMode(platform, env = process.env) {
   if (platform === "linux") return "refuse";
   return env.FIN_REQUIRE_PLATFORM_CODECS === "1" ? "export" : "either";
+}
+
+/** The video and audio encoders an H.264 export takes on `platform` (6E Tasks 20–21), or `undefined` where it has none built in. */
+export function h264ExportEncoders(platform) {
+  return { darwin: { video: "videotoolbox", audio: "audiotoolbox" }, win32: { video: "mf-ms", audio: "mediafoundation" } }[platform];
+}
+
+/**
+ * Whether step 5 runs the real H.264 export where the template is supported: macOS only. Windows
+ * keeps logging "supported" until its first run (Windows validation backlog, issue #234) has
+ * verified the Media Foundation export end to end; Linux has no built-in H.264 export.
+ */
+export function runsH264Export(platform) {
+  return platform === "darwin";
 }
 
 /** Whether an `EXPORT_TEMPLATE_UNSUPPORTED` refusal names the codec plugin and `av1-web` (its fix and its offer). */

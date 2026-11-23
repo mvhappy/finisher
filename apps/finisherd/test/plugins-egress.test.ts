@@ -408,6 +408,25 @@ describe("egress broker", () => {
     }
   });
 
+  test("system_resolver_localhost_is_private: no test hooks, the host's own resolver (8B Task 19 row 5)", async (ctx) => {
+    // The production broker resolves `localhost` itself: whatever this OS answers (127.0.0.1,
+    // ::1 or both) is a private address, so the request never reaches the listener. A host whose
+    // resolver answers nothing for `localhost`, or not within 2 s, cannot show it: skipped, said.
+    const { lookup } = await import("node:dns/promises");
+    const answer = await Promise.race([lookup("localhost", { all: true }).catch(() => []), new Promise<[]>((r) => setTimeout(() => r([]), 2000))]);
+    if (answer.length === 0) {
+      console.warn("system_resolver_localhost_is_private: the system resolver answers nothing for localhost here; not verified");
+      return ctx.skip();
+    }
+    const e = makeEgress();
+    seen.length = 0;
+    for (const o of ["https://localhost", `https://localhost:${port}`]) {
+      const err = await failure(e.fetch(call([o]), get(`${o}/hello`)));
+      expect(err.code, o).toBe("EGRESS_PRIVATE_ADDRESS");
+    }
+    expect(seen).toHaveLength(0);
+  });
+
   test("connect_falls_back_to_the_next_checked_address", async () => {
     const e = makeEgress({
       hooks: hooks({ lookup: async () => ["::1", "127.0.0.1"], allow: [{ host: API, address: "::1" }, { host: API, address: "127.0.0.1" }] }),

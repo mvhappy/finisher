@@ -8,9 +8,11 @@ import type {
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { TxSetAsideSchema } from "./tx-set-aside.ts";
+import { ProjectListPayload, ProjectListSuccess } from "./project-rpcs.ts";
 import {
   CommittedTxSchema,
   CompactReportSchema,
+  PatchRecordSchema,
   ProbeSchema,
   ProjectStatusViewSchema,
   RebuildReportSchema,
@@ -30,6 +32,7 @@ import {
   FramePlanSchema,
 } from "./media.ts";
 import { MEDIA_RPCS } from "./media-rpcs.ts";
+import { MODEL_RPCS } from "./analysis-models.ts";
 import {
   AgentApprovalAnswerPayload,
   AgentApprovalAnswerSuccess,
@@ -72,6 +75,9 @@ import {
   AgentRulesRemoveSuccess,
 } from "./rules.ts";
 import { AgentHooksListPayload, AgentHooksListSuccess } from "./hooks.ts";
+import { AgentContextPayload, AgentContextSuccess } from "./agent-context.ts";
+import { AgentNotePayload, AgentNoteSuccess } from "./agent-note.ts";
+import { AgentGuidePayload, AgentGuideSuccess } from "./agent-guide.ts";
 import { AgentSavedPromptListPayload, AgentSavedPromptListSuccess, AgentSavedPromptRunPayload, AgentSavedPromptRunSuccess } from "./saved-prompts.ts";
 import {
   AgentAccountConfirmPayload,
@@ -235,7 +241,8 @@ export type CommittedTxPayload = CommittedTx;
  * than `PROJECT_EXISTS`; the same key with another name or rate is `IDEM_KEY_REUSED`.
  */
 export const ProjectCreatePayload = Schema.Struct({
-  dir: Schema.String,
+  /** Absent (#318): the project goes into the server's first project folder, named after it. */
+  dir: Schema.optional(Schema.String),
   name: Schema.String,
   rate: Schema.String,
   idemKey: Schema.optional(Schema.String),
@@ -246,7 +253,9 @@ export const ProjectCreatePayload = Schema.Struct({
  * automatically.
  */
 export const ProjectOpenPayload = Schema.Struct({
-  dir: Schema.String,
+  /** The project's folder, or `projectId` (arch D50, #318): exactly one of them. */
+  dir: Schema.optional(Schema.String),
+  projectId: Schema.optional(Schema.String),
   relocate: Schema.optional(Schema.Boolean),
   /** The console's challenge code of a relocation (5A Decision 30). */
   challenge: ChallengeField,
@@ -291,13 +300,10 @@ export const GenerationSchema = Schema.Struct({
  * `generation`: the generation the client read the branch at (from `snapshot.get`). With it
  * the commit is refused with `HISTORY_REWOUND` when that history was rewound or the database
  * rebuilt since, instead of being rebased over a history the client never saw. Required since
- * protocol 2 (spec §3.6).
+ * protocol 2 (spec §3.6). `dryRun` (`isDryRunCommit`, `tx-commit.ts`): see `tx.commit`.
  */
-export const TxCommitPayload = Schema.Struct({
-  projectId: Schema.String,
-  tx: Schema.Unknown,
-  generation: GenerationSchema,
-});
+const ExpectRev = Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))); // 7G: the head the tx was written against; another is CONFLICT {reason: headMoved}
+export const TxCommitPayload = Schema.Struct({ projectId: Schema.String, tx: Schema.Unknown, generation: GenerationSchema, expectRev: ExpectRev, dryRun: Schema.optional(Schema.Boolean) });
 /** A committed record, passed through (fin-core validated it), typed as the generated `CommittedTx`. */
 export { CommittedTxSchema };
 
@@ -415,6 +421,7 @@ export const FinRpcs = RpcGroup.make(
   Rpc.make("auth.credential.rotateMaster", { payload: CredentialRotateMasterPayload, success: CredentialRotateMasterSuccess, error: FinError }),
   Rpc.make("project.create", { payload: ProjectCreatePayload, success: ProjectRefSuccess, error: FinError }),
   Rpc.make("project.open", { payload: ProjectOpenPayload, success: ProjectRefSuccess, error: FinError }),
+  Rpc.make("project.list", { payload: ProjectListPayload, success: ProjectListSuccess, error: FinError }),
   /** Review #11: closes the engine now (flushed, lease released); `false` when it was not open. The next call reopens it. */
   Rpc.make("project.close", { payload: ProjectIdPayload, success: Schema.Struct({ closed: Schema.Boolean }), error: FinError }),
   Rpc.make("asset.probe", {
@@ -431,7 +438,10 @@ export const FinRpcs = RpcGroup.make(
    * fingerprint, reason: crashed|hung|memory|loadFailed|slots|renderFailed}` (exit 3), one that
    * cannot run `TEMPLATE_UNCHECKED {asset, fingerprint, reason}` (exit 5, retryable), a file that is
    * not the template the op names `ASSET_CHANGED`; nothing commits. Records arriving by sync or
-   * import are not gated.
+   * import are not gated. `dryRun: true` (spec 4 §4.9.7 question 10; `server.hello` announces
+   * `tx.commit.dryRun`): the `CommittedTx` the commit would make (its minted bindings under the
+   * project's tag), nothing kept, claimed or published, the write guard still checked, the
+   * template gate not run; it needs only `project.read`. Errors are the commit's.
    */
   Rpc.make("tx.commit", {
     payload: TxCommitPayload,
@@ -449,6 +459,8 @@ export const FinRpcs = RpcGroup.make(
     error: FinError,
     stream: true,
   }),
+  /** Arch D50 (#320): `ops.subscribe`'s stream as entity-level patches (changed values), for a client that does not replay ops. */
+  Rpc.make("patches.subscribe", { payload: OpsSubscribePayload, success: PatchRecordSchema, error: FinError, stream: true }),
   Rpc.make("project.status", { payload: ProjectIdPayload, success: ProjectStatusSchema, error: FinError }),
   Rpc.make("project.takeover", { payload: ProjectTakeoverPayload, success: ProjectStatusSchema, error: FinError }),
   /** fin-store's `VerifyReport`: `{ ok, checks: [{ name, ok, details }] }`. */
@@ -560,6 +572,9 @@ export const FinRpcs = RpcGroup.make(
   Rpc.make("agent.providers", { payload: Schema.Struct({}), success: AgentProvidersSuccess, error: FinError }),
   Rpc.make("agent.self", { payload: Schema.Struct({}), success: AgentSelfSuccess, error: FinError }),
   Rpc.make("agent.self.try", { payload: AgentSelfTryPayload, success: AgentSelfSuccess, error: FinError }),
+  Rpc.make("agent.context", { payload: AgentContextPayload, success: AgentContextSuccess, error: FinError }), // 7G Task 6
+  Rpc.make("agent.note", { payload: AgentNotePayload, success: AgentNoteSuccess, error: FinError }), // 7G Task 7
+  Rpc.make("agent.guide", { payload: AgentGuidePayload, success: AgentGuideSuccess, error: FinError }), // 7G Task 8
   // Command rules and project trust (7B Task 2); saved prompts (Task 10).
   Rpc.make("agent.rules.list", { payload: AgentRulesListPayload, success: AgentRulesListSuccess, error: FinError }),
   Rpc.make("agent.rules.add", { payload: AgentRulesAddPayload, success: AgentRulesAddSuccess, error: FinError }),
@@ -580,4 +595,5 @@ export const FinRpcs = RpcGroup.make(
   Rpc.make("training.closedTargets.set", { payload: TrainingClosedTargetsSetPayload, success: TrainingClosedTargetsSuccess, error: FinError }),
   ...DEVICE_RPCS, // 5B: pairing, devices, the environment and settings writes (`device-rpcs.ts`)
   ...REVIEW_RPCS, // 5E: the review workflow, its policy and `history.drop` (`review-rpcs.ts`)
+  ...MODEL_RPCS, // 8C: the model manager (`analysis-models.ts`)
 );

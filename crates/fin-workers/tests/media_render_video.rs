@@ -114,6 +114,8 @@ fn params(fx: &Fixture, from: Rational, to: Rational, fixed: Option<[u32; 2]>) -
                 blake3: plan_hash(&fx.plan(t)),
             })
             .collect(),
+        qualified: vec![],
+        software: None,
         audio_plan: None,
     }
 }
@@ -376,17 +378,25 @@ fn skip_refuses_by_severity() {
     assert!(out_is_empty(&job));
     // A clip whose source cannot be decoded refuses too (a look skips it): the H.264 stub is
     // `CODEC_UNAVAILABLE` where nothing decodes H.264 (Linux), and `MEDIA_CORRUPT` (its `avcC`
-    // is a stub) where Media Foundation does (Windows, 6B-1 Task 8).
+    // is a stub) where Media Foundation (Windows, 6B-1 Task 8) or VideoToolbox (macOS, 6B-1
+    // Task 4) does.
     let fx = small(ClipSpec::default());
     let p = params(&fx, r("1"), r("3"), None);
     let job = fx.job(None);
     let e = run(&job, &p).error().clone();
     // Spec §17's top-level shape, then where and what.
     assert_eq!(e.details["asset"], json!(fx.h264_id), "{e:?}");
-    if cfg!(windows) && e.code == "MEDIA_CORRUPT" {
+    let platform = if cfg!(windows) {
+        Some("mf-ms")
+    } else if cfg!(target_os = "macos") {
+        Some("videotoolbox")
+    } else {
+        None
+    };
+    if let (Some(backend), "MEDIA_CORRUPT") = (platform, e.code.as_str()) {
         assert_eq!(
             (&e.details["backend"], &e.details["box"]),
-            (&json!("mf-ms"), &json!("avcC"))
+            (&json!(backend), &json!("avcC"))
         );
     } else {
         assert_eq!(e.code, "CODEC_UNAVAILABLE", "{e:?}");

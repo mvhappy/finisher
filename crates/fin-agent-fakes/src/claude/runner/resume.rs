@@ -7,6 +7,7 @@
 //! when allowed, and its result (or a denial's) goes into the transcript.
 
 use serde_json::{Value, json};
+use std::io::Write;
 
 use super::Runner;
 use super::ask::Outcome;
@@ -31,12 +32,19 @@ impl Runner {
                 cancel_after_ms: None,
                 tool_use_id: Some(id.clone()),
                 run: false,
+                // In auto mode a re-asked call escalates (its verdict is the host's to give).
+                classifier: Some(crate::claude::script::Classifier::Ask),
+                reason_type: None,
+                reason: None,
+                slow_ms: None,
+                hook_answers_first: false,
+                commit_before_result_ack: true,
             };
             let outcome = self.ask_as(&ask, false).0;
             let key = match outcome {
                 Outcome::Allowed => "reran",
                 Outcome::Denied | Outcome::Refused => "rerunDenied",
-                Outcome::Cancelled | Outcome::Interrupted => "rerunDropped",
+                Outcome::Cancelled | Outcome::Interrupted | Outcome::HookRan(_) => "rerunDropped",
             };
             // Recorded before the call runs again: a test sees a re-run at once.
             self.observed.push(key, json!(id));
@@ -68,9 +76,11 @@ impl Runner {
     pub(super) fn abort_tools(&mut self) -> bool {
         let open = self.transcript.open_calls();
         for (id, _, _) in &open {
+            // The CLI marks the call its interrupt stopped (2.1.321 `interrupt.jsonl`).
             let line = json!({"type": "user", "session_id": self.session_id, "parent_tool_use_id": null,
                 "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "is_error": true,
-                    "content": "Error: the tool was stopped while running"}]}});
+                    "content": "Error: the tool was stopped while running"}]},
+                "tool_result_meta": [{"id": id, "non_execution_kind": "user-rejected"}]});
             self.emit_script_line(&line);
         }
         if !open.is_empty() {
@@ -79,5 +89,30 @@ impl Runner {
             self.emit_script_line(&text);
         }
         !open.is_empty()
+    }
+
+    /// A script `crash`: the process ends by `signal` or with `code`.
+    pub(super) fn crash(&self, signal: Option<&str>, code: Option<i32>) {
+        let _ = std::io::stdout().flush();
+        #[cfg(unix)]
+        if let Some(name) = signal {
+            let sig = match name {
+                "KILL" => libc::SIGKILL,
+                "TERM" => libc::SIGTERM,
+                "SEGV" => libc::SIGSEGV,
+                "INT" => libc::SIGINT,
+                "HUP" => libc::SIGHUP,
+                _ => libc::SIGABRT,
+            };
+            // SAFETY: raise only delivers a signal to this thread's process.
+            unsafe {
+                libc::signal(sig, libc::SIG_DFL);
+                libc::raise(sig);
+            }
+            std::process::exit(128 + sig);
+        }
+        #[cfg(not(unix))]
+        let _ = signal;
+        std::process::exit(code.unwrap_or(1));
     }
 }

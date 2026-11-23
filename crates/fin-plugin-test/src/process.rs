@@ -1,8 +1,10 @@
 //! A plugin process started as the real host starts it (sp8b Task 4's family): the runtime's
 //! program with a trailing `--warm` for a warm process, the environment allow-list plus
-//! `FIN_PLUGIN_PROTOCOL` and the private temp as `TMPDIR`/`TEMP`/`TMP` and working directory,
-//! and stdio only. Its stdout is decoded strictly as the envelope's worker side (a plugin whose
-//! `hello` names a newer minor gets unknown types dropped, Decision 21); its stderr is kept.
+//! `FIN_PLUGIN_PROTOCOL=1.0`, the roots of its handles (`FIN_PLUGIN_ROOT_PKG|TMP|DATA`, arch
+//! D46, as `family.ts` sets them) and the private temp as `TMPDIR`/`TEMP`/`TMP` and working
+//! directory, and stdio only. Its stdout is decoded strictly as the envelope's worker side (a
+//! plugin whose `hello` names a newer plugin protocol minor gets unknown types dropped,
+//! Decision 21); its stderr is kept. Its `start` is the plugin-facing [`PluginStart`].
 
 use std::ffi::OsString;
 use std::io::{BufReader, Read, Write};
@@ -13,15 +15,18 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use fin_jobs::codec::{self, Decoded, Line, MAX_LINE};
+use fin_jobs::plugin_wire::{self, PLUGIN_PROTOCOL_MINOR, PluginStart};
 use fin_jobs::{HostMsg, WorkerMsg};
+use fin_plugin_api::protocol::Handle;
+use fin_plugin_api::protocol::handles::root_env_name;
 
 use crate::HarnessError;
 use crate::plugin::{Plugin, Program};
 
 /// The argument that makes a process warm: the last one.
 pub const WARM_ARG: &str = "--warm";
-/// The plugin protocol the process speaks (`FIN_PLUGIN_PROTOCOL`).
-pub const PLUGIN_PROTOCOL: &str = "1";
+/// The plugin protocol the process speaks (`FIN_PLUGIN_PROTOCOL`, informational).
+pub const PLUGIN_PROTOCOL: &str = plugin_wire::PLUGIN_PROTOCOL;
 /// Lines of stderr kept per process.
 const STDERR_LINES: usize = 1000;
 
@@ -46,8 +51,23 @@ const ALLOWED_WINDOWS: &[&str] = &[
     "LOCALAPPDATA",
 ];
 
-/// The environment a plugin process gets: the allow-list, then the protocol and its temp.
-pub fn child_env(tmp: &Path) -> Vec<(OsString, OsString)> {
+/// The roots of a process's handles (`family.ts`): `pkg` its package, `tmp` its temp, `data`
+/// its `pluginData` when declared; the same directories its grants (Node's flags) name.
+pub fn roots(plugin_dir: &Path, dirs: &RunDirs) -> Vec<(Handle, PathBuf)> {
+    let mut r = vec![
+        (Handle::Pkg, plugin_dir.to_path_buf()),
+        (Handle::Tmp, dirs.tmp.clone()),
+    ];
+    if let Some((d, _)) = &dirs.data {
+        r.push((Handle::Data, d.clone()));
+    }
+    r
+}
+
+/// The environment a plugin process gets: the allow-list, then the protocol, the roots of its
+/// handles and its temp.
+pub fn child_env(plugin_dir: &Path, dirs: &RunDirs) -> Vec<(OsString, OsString)> {
+    let tmp = dirs.tmp.as_path();
     let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
         .filter(|(k, _)| {
             let k = k.to_string_lossy();
@@ -58,6 +78,9 @@ pub fn child_env(tmp: &Path) -> Vec<(OsString, OsString)> {
         .collect();
     env.retain(|(k, _)| !["TMPDIR", "TEMP", "TMP"].contains(&k.to_string_lossy().as_ref()));
     env.push(("FIN_PLUGIN_PROTOCOL".into(), PLUGIN_PROTOCOL.into()));
+    for (h, root) in roots(plugin_dir, dirs) {
+        env.push((root_env_name(&h).into(), root.into()));
+    }
     for k in ["TMPDIR", "TEMP", "TMP"] {
         env.push((k.into(), tmp.into()));
     }
@@ -157,7 +180,7 @@ impl PluginProcess {
         let mut child = Command::new(program)
             .args(&args)
             .env_clear()
-            .envs(child_env(&dirs.tmp))
+            .envs(child_env(&plugin.dir, dirs))
             .current_dir(&dirs.tmp)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -192,7 +215,18 @@ impl PluginProcess {
     /// Sends `msg`: [`Sent::Gone`] when the process no longer reads (it exited),
     /// [`Sent::TooLarge`] (nothing sent, `seq` unchanged) when it does not fit one line.
     pub fn send(&mut self, msg: &HostMsg) -> Sent {
-        let Ok(line) = codec::encode(self.seq + 1, msg) else {
+        let line = codec::encode(self.seq + 1, msg);
+        self.write(line)
+    }
+
+    /// Sends the plugin-facing `start` ([`Sent`] as [`PluginProcess::send`]).
+    pub fn send_start(&mut self, start: &PluginStart) -> Sent {
+        let line = plugin_wire::encode_start(self.seq + 1, start);
+        self.write(line)
+    }
+
+    fn write<E>(&mut self, line: Result<Vec<u8>, E>) -> Sent {
+        let Ok(line) = line else {
             return Sent::TooLarge;
         };
         self.seq += 1;
@@ -273,14 +307,19 @@ fn read_worker(stdout: impl Read, tx: &mpsc::Sender<Event>) {
     let mut r = BufReader::new(stdout);
     let mut buf = Vec::new();
     let mut seq = 1;
-    // Decided by `hello`: a newer minor's unknown types are dropped.
+    // Decided by `hello`: a newer plugin protocol minor's unknown types are dropped (the job
+    // host's rule for the `plugin` family).
     let mut lenient = false;
     loop {
         let event = match codec::read_line(&mut r, &mut buf, MAX_LINE) {
             Ok(Line::Line) => match codec::decode_worker(&buf, seq, lenient) {
                 Ok(Decoded::Msg(m)) => {
                     if let WorkerMsg::Hello(h) = &m {
-                        lenient = h.minor > fin_jobs::MINOR;
+                        lenient = h
+                            .plugin
+                            .as_ref()
+                            .and_then(|p| plugin_wire::parse_protocol(&p.protocol))
+                            .is_some_and(|(_, minor)| minor > PLUGIN_PROTOCOL_MINOR);
                     }
                     Event::Msg(m)
                 }
@@ -309,5 +348,52 @@ fn read_stderr(stderr: impl Read, lines: &Mutex<Vec<String>>) {
         {
             l.push(line);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The roots in the environment are the directories the grants name (`family.ts`'s rule).
+    #[test]
+    fn roots_are_the_grants() {
+        let dirs = RunDirs {
+            tmp: PathBuf::from("/run/tmp"),
+            data: Some((PathBuf::from("/run/data"), false)),
+        };
+        let env: Vec<(String, String)> = child_env(Path::new("/pkg"), &dirs)
+            .into_iter()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.to_string_lossy().into_owned(),
+                )
+            })
+            .collect();
+        let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("FIN_PLUGIN_PROTOCOL"), Some("1.0"));
+        assert_eq!(get("FIN_PLUGIN_ROOT_PKG"), Some("/pkg"));
+        assert_eq!(get("FIN_PLUGIN_ROOT_TMP"), Some("/run/tmp"));
+        assert_eq!(get("FIN_PLUGIN_ROOT_DATA"), Some("/run/data"));
+        let roots: Vec<_> = env
+            .iter()
+            .filter(|(k, _)| k.starts_with("FIN_PLUGIN_ROOT_"))
+            .collect();
+        assert_eq!(roots.len(), 3);
+        let args = node_args(Path::new("/pkg"), Path::new("/pkg/main.mjs"), &dirs).unwrap();
+        let args: Vec<String> = args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        for (_, root) in roots {
+            assert!(args.contains(&format!("--allow-fs-read={root}")), "{root}");
+        }
+        let none = RunDirs {
+            tmp: PathBuf::from("/run/tmp"),
+            data: None,
+        };
+        let env = child_env(Path::new("/pkg"), &none);
+        assert!(!env.iter().any(|(k, _)| k == "FIN_PLUGIN_ROOT_DATA"));
     }
 }

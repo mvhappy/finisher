@@ -13,7 +13,8 @@
 //!   [`job_grants`] the same for the job host's `worker` and `plugin` processes.
 //! - [`appcontainer`], [`job`], [`desktop`], [`wer`], [`apply`]: the Win32 parts.
 //! - [`launcher`]: `fin-sandbox-exec` on Windows (agents and hooks).
-//! - [`acl`]: allow-only ACE grants and revokes (the broker's primitives, Task 10).
+//! - [`acl`]: allow-only ACE grants and revokes (the broker's primitives, Task 10), one DACL
+//!   writer at a time in the logon session ([`dacl_lock`], #454).
 //! - [`token`]: what this process's token says (the self-sandbox check of workers).
 
 pub mod capability;
@@ -28,6 +29,8 @@ pub mod acl;
 pub mod appcontainer;
 #[cfg(windows)]
 pub mod apply;
+#[cfg(windows)]
+pub mod dacl_lock;
 #[cfg(windows)]
 pub mod desktop;
 #[cfg(windows)]

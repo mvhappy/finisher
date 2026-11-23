@@ -23,11 +23,7 @@ mod archive;
 mod cache;
 mod catalog;
 #[cfg(feature = "fetch")]
-mod download;
-#[cfg(feature = "fetch")]
 mod fetch;
-#[cfg(feature = "fetch")]
-mod http;
 mod lock;
 mod merge;
 pub mod plan;

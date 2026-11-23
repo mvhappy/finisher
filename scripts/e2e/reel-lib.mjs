@@ -5,6 +5,7 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { log } from "./lib.mjs";
+import { untag } from "./ids.mjs";
 
 export const GOLDEN_DIR = fileURLToPath(new URL("./reel-golden", import.meta.url));
 
@@ -23,9 +24,11 @@ export function blessing(env = process.env) {
  * A mismatch names the first differing entry and leaves the actual value beside the golden
  * (`<name>.actual`, git-ignored by its suffix) for a diff; with `plans` (the full plans the
  * golden summarises) it also writes them to `<name without .json>.plans.actual.json`, so a
- * difference between hosts can be bisected down to the plan field.
+ * difference between hosts can be bisected down to the plan field. Device tags (random per run)
+ * are compared as `<tag>` (`untag`).
  */
-export function checkGolden(name, actual, { dir = GOLDEN_DIR, bless = blessing(), plans } = {}) {
+export function checkGolden(name, tagged, { dir = GOLDEN_DIR, bless = blessing(), plans } = {}) {
+  const actual = untag(tagged);
   const path = join(dir, name);
   const text = `${JSON.stringify(actual, null, 2)}\n`;
   if (bless) {
@@ -41,7 +44,7 @@ export function checkGolden(name, actual, { dir = GOLDEN_DIR, bless = blessing()
   let where = `${name}.actual`;
   if (plans !== undefined) {
     const plansName = `${name.replace(/\.json$/, "")}.plans.actual.json`;
-    writeFileSync(join(dir, plansName), `${JSON.stringify(plans, null, 2)}\n`);
+    writeFileSync(join(dir, plansName), `${JSON.stringify(untag(plans), null, 2)}\n`);
     where += ` and ${plansName}`;
   }
   throw new Error(`${name} differs from its golden: ${firstDifference(actual, expected)} (actual in ${where})`);
@@ -71,11 +74,11 @@ export const withoutEngine = ({ textEngine, ...rest }) => rest;
 
 /**
  * One frame's golden entry: `{t, sha256, captions, layers}`. `sha256` digests the plan without
- * its `textEngine`; `captions` is the measured shape of each caption layer, so a change of
+ * its `textEngine` and with its device tags as `<tag>` (`untag`), so it is the same every run; `captions` is the measured shape of each caption layer, so a change of
  * layout shows without hashing.
  */
 export function frameGolden(t, plan) {
-  return { t, sha256: digest(withoutEngine(plan)), captions: captionSummary(plan), layers: layerSummary(plan) };
+  return { t, sha256: digest(untag(withoutEngine(plan))), captions: captionSummary(plan), layers: layerSummary(plan) };
 }
 
 /** The measured shape of each caption layer of a frame plan (`layout` is null when unmeasured). */
@@ -154,4 +157,28 @@ export function hashTree(dir, keep = () => true) {
   };
   walk(dir);
   return out;
+}
+
+/**
+ * The plans of `times` as the look, render and layers goldens hold them. The server's BLAKE3 plan
+ * hashes cover device-tagged ids, random per run (spec 4 §4.9.1), so no golden of them holds from
+ * one run to the next; a golden pins instead each plan `fin eval frame` gives (`evalPlan(at)`),
+ * digested with its tags as `<tag>`. The worker already refuses a plan whose hash is not the
+ * server's (`PLAN_MISMATCH`); `hashes` (the run's, one per time) must group the times exactly as
+ * the digests do, so a hash and its plan still answer for each other.
+ */
+export function planGolden(evalPlan, times, hashes) {
+  const entries = times.map((at) => ({ at, sha256: digest(untag(evalPlan(at))) }));
+  if (hashes !== undefined) {
+    if (hashes.length !== times.length) throw new Error(`${hashes.length} plan hashes for ${times.length} times`);
+    for (let i = 0; i < times.length; i++) {
+      if (!/^[0-9a-f]{64}$/.test(hashes[i])) throw new Error(`plan hash at ${times[i]} is not a BLAKE3 digest: ${hashes[i]}`);
+      for (let j = i + 1; j < times.length; j++) {
+        if ((hashes[i] === hashes[j]) !== (entries[i].sha256 === entries[j].sha256)) {
+          throw new Error(`the plan hashes at ${times[i]} and ${times[j]} ${hashes[i] === hashes[j] ? "are equal" : "differ"} but their plans ${entries[i].sha256 === entries[j].sha256 ? "are equal" : "differ"}`);
+        }
+      }
+    }
+  }
+  return entries;
 }

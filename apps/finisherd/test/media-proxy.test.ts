@@ -39,7 +39,7 @@ let media: string;
 const engines: Engine[] = [];
 
 beforeAll(() => {
-  process.env.FIN_GPU ??= "software";
+  if (process.platform === "linux") process.env.FIN_GPU ??= "software";
   work = realpathSync(mkdtempSync(join(tmpdir(), "fin-proxy-")));
   media = join(work, "clip.mp4");
   makeAv1Fixture(media, 12);
@@ -252,23 +252,25 @@ const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ t
 /** A project with asset `a1` (fingerprint `fp`) on the clip, and `a2` audio-only. */
 // The clip is copied into the project folder: a relative original is granted whatever its
 // made-up (or `test-crash-*`) fingerprint (6E Task 7b re-check).
-async function project(serverData: string, fp: string): Promise<{ engine: Engine; dir: string }> {
+async function project(serverData: string, fp: string): Promise<{ engine: Engine; dir: string; ids: { a1: string; a2: string } }> {
   const dir = join(mkdtempSync(join(work, "proj-")), "p");
   const engine = await Engine.create(serverData, dir, "Proxy", "30");
   engines.push(engine);
-  await engine.commit(
-    tx("t1", 0, [
-      { op: "asset.add", id: "$a1", path: inProject(dir, media), duration: "2/5", video: { width: 160, height: 90, rate: "30" }, fingerprint: fp },
-      { op: "asset.add", id: "$a2", path: inProject(dir, join(work, "sound.wav")), duration: "1", audio: { sampleRate: 48000, channels: 2 }, fingerprint: "fp-sound" },
-    ]),
-  );
-  return { engine, dir };
+  const { bindings } = JSON.parse(
+    await engine.commit(
+      tx("t1", 0, [
+        { op: "asset.add", id: "$a1", path: inProject(dir, media), duration: "2/5", video: { width: 160, height: 90, rate: "30" }, fingerprint: fp },
+        { op: "asset.add", id: "$a2", path: inProject(dir, join(work, "sound.wav")), duration: "1", audio: { sampleRate: 48000, channels: 2 }, fingerprint: "fp-sound" },
+      ]),
+    ),
+  ) as { bindings: { $a1: string; $a2: string } };
+  return { engine, dir, ids: { a1: bindings.$a1, a2: bindings.$a2 } };
 }
 
 /** A real engine with the media kinds, the cache and the proxy service over one project. */
 async function setup(fp = "fp-a1", engineOpts: { diagnostics?: () => boolean } = {}) {
   const serverData = realpathSync(mkdtempSync(join(work, "sd-")));
-  const { engine, dir } = await project(serverData, fp);
+  const { engine, dir, ids } = await project(serverData, fp);
   const cache = await openCache(serverData);
   let caps: ReturnType<typeof mediaCapabilities> | undefined;
   const projects = {
@@ -292,7 +294,7 @@ async function setup(fp = "fp-a1", engineOpts: { diagnostics?: () => boolean } =
   const proxies = makeProxyService({ registry, engine: t.engine, capabilities: caps, cache: () => cache });
   // The live report (the worker's backends, 6B-1 Task 8), asked once: the plans follow it.
   const report: unknown = await Effect.runPromise(caps(OWNER));
-  return { t, cache, engine, proxies, caps, report, registry, serverData, pid: engine.projectId };
+  return { t, cache, engine, proxies, caps, report, registry, serverData, ids, pid: engine.projectId };
 }
 
 const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
@@ -308,13 +310,13 @@ function noGpu(e: { code: string } | null | undefined): boolean {
 
 describe("the job and the RPCs", () => {
   test("a proxy is made, committed and served; the second ask is a cache hit", async () => {
-    const { cache, proxies, pid, report } = await setup();
-    const made = await Effect.runPromise(Effect.result(proxies.request(OWNER, { projectId: pid, asset: "a1" })));
+    const { cache, proxies, pid, report, ids } = await setup();
+    const made = await Effect.runPromise(Effect.result(proxies.request(OWNER, { projectId: pid, asset: ids.a1 })));
     if (made._tag === "Failure" && noGpu(made.failure)) return;
     if (made._tag === "Failure") throw made.failure;
     const a = made.success;
     const l = live(report, "fp-a1");
-    expect(a).toMatchObject({ asset: "a1", tier: "540", codec: l.codec, state: "ready", key: l.key });
+    expect(a).toMatchObject({ asset: ids.a1, tier: "540", codec: l.codec, state: "ready", key: l.key });
     const r = a.result as ProxyResult;
     expect(r).toMatchObject({ key: a.key, tier: "540", codec: l.codec, backend: l.encoder.backend, class: l.encoder.class, decoder: l.decoder, frames: 12, size: { width: 160, height: 90 } });
     // Committed for the project that asked.
@@ -324,11 +326,11 @@ describe("the job and the RPCs", () => {
     expect(await cache.projectsOf(a.key)).toEqual([pid]);
     expect(statSync(join(cache.entryDir(a.key)!, "proxy.mp4")).size).toBe(meta.files[0]!.bytes);
     // Asked again: answered from the cache, no job.
-    expect(await run(proxies.request(OWNER, { projectId: pid, asset: "a1" }))).toEqual({ asset: "a1", tier: "540", codec: l.codec, key: a.key, state: "ready", cached: true });
+    expect(await run(proxies.request(OWNER, { projectId: pid, asset: ids.a1 }))).toEqual({ asset: ids.a1, tier: "540", codec: l.codec, key: a.key, state: "ready", cached: true });
     // The status: 540 ready, 1080 none (the preferred codec's key).
-    const s = await run(proxies.status(OWNER, { projectId: pid, asset: "a1" }));
+    const s = await run(proxies.status(OWNER, { projectId: pid, asset: ids.a1 }));
     expect(s).toEqual({
-      asset: "a1",
+      asset: ids.a1,
       fingerprint: "fp-a1",
       tiers: [
         { tier: "540", state: "ready", key: a.key, codec: l.codec },
@@ -338,26 +340,26 @@ describe("the job and the RPCs", () => {
   }, 180_000);
 
   test("a consumer needing a proxy being made gets PROXY_UNAVAILABLE, then the entry", async () => {
-    const { t, proxies, pid } = await setup();
-    const e = await fail(proxies.ensure(OWNER, { projectId: pid, asset: "a1", tier: "1080" }));
-    expect(e).toMatchObject({ code: "PROXY_UNAVAILABLE", details: { asset: "a1", tier: "1080" } });
+    const { t, proxies, pid, ids } = await setup();
+    const e = await fail(proxies.ensure(OWNER, { projectId: pid, asset: ids.a1, tier: "1080" }));
+    expect(e).toMatchObject({ code: "PROXY_UNAVAILABLE", details: { asset: ids.a1, tier: "1080" } });
     const job = (e.details as { job: string }).job;
-    const s = await run(proxies.status(OWNER, { projectId: pid, asset: "a1" }));
+    const s = await run(proxies.status(OWNER, { projectId: pid, asset: ids.a1 }));
     expect(s.tiers[1]).toMatchObject({ tier: "1080", job });
     const done = await t.wait(job, 120_000);
     if (done.state === "failed" && noGpu(done.error)) return;
     expect(done.state, JSON.stringify(done.error)).toBe("succeeded");
-    const meta = await run(proxies.ensure(OWNER, { projectId: pid, asset: "a1", tier: "1080" }));
+    const meta = await run(proxies.ensure(OWNER, { projectId: pid, asset: ids.a1, tier: "1080" }));
     expect(meta).toMatchObject({ recipe: "proxy-1080", fingerprint: "fp-a1" });
   }, 180_000);
 
   test("dedupe_coalesces_identical_requests", async () => {
-    const { t, pid, report } = await setup();
-    const p = liveParams(report, { projectId: pid, branch: "main" });
+    const { t, pid, report, ids } = await setup();
+    const p = liveParams(report, { projectId: pid, branch: "main", asset: ids.a1 });
     const [a, b] = await Promise.all([t.submit(MEDIA_PROXY, p, { project: pid }), t.submit(MEDIA_PROXY, p, { project: pid })]);
     expect(b.id).toBe(a.id);
     // Another tier is another key, so another job.
-    const c = await t.submit(MEDIA_PROXY, liveParams(report, { projectId: pid, tier: "1080" }), { project: pid });
+    const c = await t.submit(MEDIA_PROXY, liveParams(report, { projectId: pid, tier: "1080", asset: ids.a1 }), { project: pid });
     expect(c.id).not.toBe(a.id);
     await t.wait(a.id, 120_000);
     await t.wait(c.id, 120_000);
@@ -366,8 +368,8 @@ describe("the job and the RPCs", () => {
   test("poison_remembered_until_fingerprint_changes", async () => {
     // Test builds of the worker abort on a fingerprint starting `test-crash-`.
     const fp = "test-crash-a1";
-    const { t, pid, report } = await setup(fp);
-    const p = liveParams(report, { fingerprint: fp, projectId: pid });
+    const { t, pid, report, ids } = await setup(fp);
+    const p = liveParams(report, { fingerprint: fp, projectId: pid, asset: ids.a1 });
     const first = await t.runJob(MEDIA_PROXY, p, { project: pid });
     expect(first.state).toBe("failed");
     expect(first.error?.code).toBe("POISON_ITEM");
@@ -376,38 +378,38 @@ describe("the job and the RPCs", () => {
     expect(again.id).toBe(first.id);
     // Another fingerprint (the content changed) is another key, and runs.
     const fp2 = "test-crash-a2";
-    const other = await t.submit(MEDIA_PROXY, liveParams(report, { fingerprint: fp2, projectId: pid }), { project: pid });
+    const other = await t.submit(MEDIA_PROXY, liveParams(report, { fingerprint: fp2, projectId: pid, asset: ids.a1 }), { project: pid });
     expect(other.id).not.toBe(first.id);
     await t.wait(other.id, 120_000);
   }, 180_000);
 
   test("an H.264 proxy without a hardware encoder fails CODEC_UNAVAILABLE with guidance", async () => {
     if (process.platform !== "linux") return;
-    const { proxies, pid } = await setup();
-    const e = await fail(proxies.request(OWNER, { projectId: pid, asset: "a1", codec: "h264" }));
+    const { proxies, pid, ids } = await setup();
+    const e = await fail(proxies.request(OWNER, { projectId: pid, asset: ids.a1, codec: "h264" }));
     if (noGpu(e)) return;
     expect(e).toMatchObject({ code: "CODEC_UNAVAILABLE", details: { direction: "encode" } });
     expect(e.fix).toBeTruthy();
   }, 180_000);
 
   test("an explicit codec whose encoder the probe left out is refused before any job", async () => {
-    const { t, cache, registry, report, pid } = await setup();
+    const { t, cache, registry, report, pid, ids } = await setup();
     // The live report with H.264's encoders left out (VideoToolbox's test clip hung, say).
     const r = report as { encoders: Array<{ codec: string }> };
     const starved = { ...r, encoders: r.encoders.filter((e) => e.codec !== "h264"), excluded: [{ backend: "videotoolbox", class: "os", codec: "h264", reason: "hung", code: "ENCODER_HUNG" }] };
     const capabilities = Object.assign(() => Effect.succeed(starved as never), { current: () => starved as never, dispose: () => undefined });
     const proxies = makeProxyService({ registry, engine: t.engine, capabilities, cache: () => cache });
-    const e = await fail(proxies.request(OWNER, { projectId: pid, asset: "a1", codec: "h264" }));
+    const e = await fail(proxies.request(OWNER, { projectId: pid, asset: ids.a1, codec: "h264" }));
     expect(e).toMatchObject({ code: "CODEC_UNAVAILABLE", details: { codec: "h264", direction: "encode" } });
     expect(t.engine.list({ kind: MEDIA_PROXY }).jobs).toHaveLength(0);
   }, 180_000);
 
   test("an audio asset, an unknown asset and a moved fingerprint are refused", async () => {
-    const { t, proxies, pid } = await setup();
-    expect((await fail(proxies.request(OWNER, { projectId: pid, asset: "a2" }))).code).toBe("ASSET_TYPE_UNSUPPORTED");
+    const { t, proxies, pid, ids } = await setup();
+    expect((await fail(proxies.request(OWNER, { projectId: pid, asset: ids.a2 }))).code).toBe("ASSET_TYPE_UNSUPPORTED");
     expect((await fail(proxies.request(OWNER, { projectId: pid, asset: "a404" }))).code).toBe("ASSET_NOT_FOUND");
-    const v = await t.runJob(MEDIA_PROXY, params({ projectId: pid, fingerprint: "fp-old", key: keyOf("fp-old") }), { project: pid });
-    expect(v.error).toMatchObject({ code: "ASSET_CHANGED", details: { asset: "a1", reason: "fingerprint" } });
+    const v = await t.runJob(MEDIA_PROXY, params({ projectId: pid, asset: ids.a1, fingerprint: "fp-old", key: keyOf("fp-old") }), { project: pid });
+    expect(v.error).toMatchObject({ code: "ASSET_CHANGED", details: { asset: ids.a1, reason: "fingerprint" } });
   }, 180_000);
 });
 
@@ -432,8 +434,8 @@ function stageFile(probe: unknown): StageFile {
 
 describe("diagnostics (6B-1 Task 19)", () => {
   test("a media.proxy job's job.done carries the media object; its encoder is in it and in render.stats", async () => {
-    const { t, proxies, pid, serverData, report } = await setup("fp-diag", { diagnostics: () => true });
-    const made = await Effect.runPromise(Effect.result(proxies.request(OWNER, { projectId: pid, asset: "a1" })));
+    const { t, proxies, pid, serverData, report, ids } = await setup("fp-diag", { diagnostics: () => true });
+    const made = await Effect.runPromise(Effect.result(proxies.request(OWNER, { projectId: pid, asset: ids.a1 })));
     if (made._tag === "Failure" && noGpu(made.failure)) return;
     if (made._tag === "Failure") throw made.failure;
     const done = await until(() => t.sink.done.find((d) => d.kind === MEDIA_PROXY));
@@ -447,8 +449,8 @@ describe("diagnostics (6B-1 Task 19)", () => {
   }, 180_000);
 
   test("with diagnostics off the proxy's job.done has no media object", async () => {
-    const { t, proxies, pid } = await setup("fp-quiet");
-    const made = await Effect.runPromise(Effect.result(proxies.request(OWNER, { projectId: pid, asset: "a1" })));
+    const { t, proxies, pid, ids } = await setup("fp-quiet");
+    const made = await Effect.runPromise(Effect.result(proxies.request(OWNER, { projectId: pid, asset: ids.a1 })));
     if (made._tag === "Failure" && noGpu(made.failure)) return;
     if (made._tag === "Failure") throw made.failure;
     const done = await until(() => t.sink.done.find((d) => d.kind === MEDIA_PROXY));

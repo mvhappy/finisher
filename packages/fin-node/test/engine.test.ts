@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { Engine, type FinNodeError, probe, testHooks } from "../index.js";
+import { minted, Tag } from "./tagged.ts";
 
 let tmp: string;
 let serverData: string;
@@ -35,8 +36,9 @@ const addAsset = {
   fingerprint: "fp",
 };
 
-function insert(at: number, duration = 1): object {
-  return { op: "clip.insert", id: "$c", track: "t1", at: String(at), asset: "a1", sourceIn: "0", duration: String(duration) };
+/** `asset`: the whole id `addAsset` was minted as (`a1_<tag>`, spec 4 §4.9.1). */
+function insert(asset: string, at: number, duration = 1): object {
+  return { op: "clip.insert", id: "$c", track: "t1", at: String(at), asset, sourceIn: "0", duration: String(duration) };
 }
 
 async function rejection(p: Promise<unknown>): Promise<FinNodeError> {
@@ -56,14 +58,16 @@ describe("Engine", () => {
 
     const c1 = JSON.parse(await engine.commit(tx("tx-1", 0, [addAsset])));
     expect(c1.rev).toBe(1);
-    expect(c1.bindings).toEqual({ $a: "a1" });
-    const c2 = JSON.parse(await engine.commit(tx("tx-2", 1, [insert(0, 5)])));
-    expect(c2.bindings).toEqual({ $c: "c1" });
+    // Minted ids carry the project's device tag; every later one carries the same tag.
+    expect(c1.bindings).toEqual({ $a: minted("a1") });
+    const tag = Tag.of(c1.bindings.$a);
+    const c2 = JSON.parse(await engine.commit(tx("tx-2", 1, [insert(c1.bindings.$a, 0, 5)])));
+    expect(c2.bindings).toEqual({ $c: tag.id("c1") });
 
     const snap = JSON.parse(await engine.snapshot("main"));
     expect(snap.rev).toBe(2);
     expect(snap.project.rate).toBe("30000/1001");
-    expect(snap.project.timelines[0].tracks[0].items).toMatchObject([{ id: "c1", start: "0", duration: "5" }]);
+    expect(snap.project.timelines[0].tracks[0].items).toMatchObject([{ id: tag.id("c1"), start: "0", duration: "5" }]);
 
     const since = JSON.parse(await engine.opsSince("main", 1));
     expect(since.map((c: { rev: number }) => c.rev)).toEqual([2]);
@@ -82,11 +86,11 @@ describe("Engine", () => {
 
   test("a conflicting stale commit rejects with CONFLICT and details.againstTx", async () => {
     engine = await Engine.create(serverData, projectDir, "Demo", "30");
-    await engine.commit(tx("tx-asset", 0, [addAsset]));
-    await engine.commit(tx("tx-base", 1, [insert(0, 5)]));
-    await engine.commit(tx("tx-del", 2, [{ op: "clip.delete", clip: "c1" }]));
+    const asset = JSON.parse(await engine.commit(tx("tx-asset", 0, [addAsset]))).bindings.$a;
+    const clip = JSON.parse(await engine.commit(tx("tx-base", 1, [insert(asset, 0, 5)]))).bindings.$c;
+    await engine.commit(tx("tx-del", 2, [{ op: "clip.delete", clip }]));
 
-    const err = await rejection(engine.commit(tx("tx-late", 2, [{ op: "clip.delete", clip: "c1" }])));
+    const err = await rejection(engine.commit(tx("tx-late", 2, [{ op: "clip.delete", clip }])));
     expect(err).toBeInstanceOf(Error);
     expect(err.code).toBe("CONFLICT");
     expect(err.finNode).toBe(true);
@@ -129,7 +133,7 @@ describe("Engine", () => {
 
   test("the event loop keeps ticking during 500 commits", async () => {
     engine = await Engine.create(serverData, projectDir, "Demo", "30");
-    await engine.commit(tx("tx-asset", 0, [addAsset]));
+    const asset = JSON.parse(await engine.commit(tx("tx-asset", 0, [addAsset]))).bindings.$a;
 
     const gaps: number[] = [];
     let last = performance.now();
@@ -140,7 +144,7 @@ describe("Engine", () => {
     }, 1);
     try {
       for (let i = 0; i < 500; i++) {
-        await engine.commit(tx(`tx-${i}`, i + 1, [insert(i)]));
+        await engine.commit(tx(`tx-${i}`, i + 1, [insert(asset, i)]));
       }
     } finally {
       clearInterval(timer);

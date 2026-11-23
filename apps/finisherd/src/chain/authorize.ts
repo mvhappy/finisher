@@ -106,25 +106,32 @@ export function authorize(
       const outside = resolved.projects.find((p) => !allowed.includes(p));
       if (outside !== undefined) return yield* Effect.fail(outOfReach(outside));
     }
+    // The session's own refusals (a mode that forbids the call), then the payload's scopes, before
+    // its paths: a call the principal may not make at all (a real `tx.commit` by a reader) is
+    // `SCOPE_DENIED`, whatever it names.
+    if (hooks.authorize !== undefined) yield* hooks.authorize(tag, principal, resolved);
+    const escalated = checkScopes(tag, escalatedScopes(tag, payload, resolved.facts), principal, agentProcess);
+    if (escalated !== undefined) return yield* Effect.fail(escalated);
     // A device's `project.open` folder (5B Decision 32), and the recorded folder of a project
     // its call reopens by id (a reopened folder would join its roots; review of Task 11).
     // Other principals' folders are reach by their project's id.
-    const paths = [...resolved.paths];
+    // A folder named by id is refused as recorded, never as where a link in its place leads (#318).
+    const checks: Array<{ readonly path: string; readonly shown: string }> = resolved.paths.map((p) => ({ path: p, shown: p }));
     if (principal.kind === "device") {
-      if (resolved.openDir !== undefined) paths.push(resolved.openDir);
+      if (resolved.openDir !== undefined) checks.push({ path: resolved.openDir, shown: resolved.openDirShown ?? resolved.openDir });
       if (resolved.facts.reopens === true) {
         for (const id of resolved.projects) {
           const dir = deps.isOpen(id) ? undefined : deps.indexedDirOf?.(id);
-          if (dir !== undefined) paths.push(yield* Effect.promise(() => canonicalPath(dir)));
+          if (dir !== undefined) checks.push({ path: yield* Effect.promise(() => canonicalPath(dir)), shown: dir });
         }
       }
     }
     // Roots are worked out only for a call that names a path.
-    const folders = paths.length === 0 ? undefined : yield* rootsOf(principal, deps, resolved.pathsIn);
+    const folders = checks.length === 0 ? undefined : yield* rootsOf(principal, deps, resolved.pathsIn);
     if (folders !== undefined) {
       // Sub-project 7A: an agent session also reaches the libraries its project references.
       const roots = [...folders, ...(hooks.extraRoots === undefined ? [] : yield* hooks.extraRoots(principal, resolved.pathsIn))];
-      for (const p of paths) {
+      for (const { path: p, shown } of checks) {
         if (roots.some((r) => inside(p, r))) continue;
         // 5D Decision 47: a library file is reached by its catalogued row, in a library the
         // principal reaches (never by a prefix, never through an alias).
@@ -132,12 +139,9 @@ export function authorize(
           const row = yield* deps.libraryFile(p);
           if (row !== undefined && libraryReach(principal, row.library)) continue;
         }
-        return yield* Effect.fail(pathNotAllowed(tag, p));
+        return yield* Effect.fail(pathNotAllowed(tag, shown));
       }
     }
-    if (hooks.authorize !== undefined) yield* hooks.authorize(tag, principal, resolved);
-    const escalated = checkScopes(tag, escalatedScopes(tag, payload, resolved.facts), principal, agentProcess);
-    if (escalated !== undefined) return yield* Effect.fail(escalated);
     if (principal.projects !== "*" && ruleOf(tag).allProjects?.(payload as never) === true) return yield* Effect.fail(reachDenied(tag, principal));
   });
 }

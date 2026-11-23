@@ -555,7 +555,7 @@ media.render { projectId, timeline?, branch, from?, to?, template?, purpose?: "e
 
 ## Batch I: refreshing a changed original (OD2, owner, 2026-11-17)
 
-Every task is test-first. Task 24 is the precondition and runs first and alone: automatic refresh is only safe if an agent cannot get an absolute path of its choosing recorded as an asset. Each task re-counts its files (`wc -l`) before editing and splits first if an edit would pass 600 lines. **OD2a (owner, 2026-11-18): there is no `asset.refresh` op.** Every refresh, automatic or confirmed, commits 7G's `asset.update` naming the asset's own path. The batch's progress lives in `.work/sp6e-i.md` and its leftovers in Gitea issues, not in a tracked tracker.
+Every task is test-first. Task 24 is the precondition and runs first and alone: automatic refresh is only safe if an agent cannot get an absolute path of its choosing recorded as an asset. Each task re-counts its files (`wc -l`) before editing and splits first if an edit would pass 600 lines. **OD2a (owner, 2026-11-18): there is no `asset.refresh` op.** Every refresh, automatic or confirmed, commits 7G's `asset.update` naming the asset's own path. **OD2c (owner, 2026-11-19, #247): allow, as today.** An agent or MCP credential without a project limit has no path roots, so the files it names are vetted like a person's (`by: agent | mcp`) and Task 27 may refresh them; recorded as a residual in spec 6 §9.4. The batch's progress lives in `.work/sp6e-i.md` and its leftovers in Gitea issues, not in a tracked tracker.
 
 ### Task 24: Precondition: an agent cannot record an original outside its roots — tier: opus — I (first)
 
@@ -612,7 +612,7 @@ An asset that reached the project any other way (a project folder opened or copi
 
 **Depends on:** Tasks 25, 26.
 
-**Behaviour** (`apps/finisherd/src/media/refresh.ts`): the server looks at an asset when `locate.rs` reports `changed` for it (any manifest or the render facts) and, at project open, in a background sweep of that project's vetted rows (one fingerprint at a time, on the libuv pool). It refreshes on its own **only if every condition holds**:
+**Behaviour** (`apps/finisherd/src/media/refresh.ts`): the server looks at an asset when `locate.rs` reports `changed` for it (any manifest or the render facts) and, at project open, in a background sweep of that project's vetted rows (one fingerprint at a time, on the libuv pool). It refreshes on its own **only if every condition holds** (rows vetted by an all-projects agent or MCP credential included, OD2c):
 1. a vetted row exists whose fingerprint is the model's, and the path still resolves to the row's canonical path and `fileId`'s device;
 2. the canonical path is outside every agent write root: every project's `workspace/` (each session's and `shared/`), every session's own folder and the sign-in stores (the grants of `crates/fin-sandbox/src/profile/agent.rs:128-138`);
 3. no unconfined session ran since the row was vetted (`lastUnconfinedSessionAt < vettedAt`);
@@ -680,6 +680,16 @@ Royalty-free codecs and the encoders the OS or the GPU driver provides only; **n
 **Files:** Modify `crates/fin-media/src/backend.rs` (290 lines), `crates/fin-media/src/export/choose.rs` (400 lines), `crates/fin-media/src/jobs/render.rs`, `crates/fin-workers/src/media/render_encode.rs`, `crates/fin-media/tests/export_choose.rs`, `crates/fin-media/tests/` policy tests, the spec 6 §6.1 note.
 
 **Acceptance:** `rtk cargo test -p fin-media -p fin-workers --features testing` → PASS. **Commit** `feat(media): exports take a qualified hardware encoder, else software`.
+
+**As decided in review (coordinator, 2026-11-19):** no export waits for a quality check. While the check of an export's only (hardware) encoders is running or not yet started, the `notQualified` refusal says so (`details.checking: true`, fix "a quality check of <encoder> is running; retry in a minute, or `fin media caps --requalify`") and a check is submitted if none runs; a check that judged nothing (an open, encode, hang or decode error) stores no verdict and is not retried until the next server run or a requalify. Hardware is the probe row's `hw` for the chooser, the check and the worker alike: `RenderParams.software` carries the chooser's software list to the worker. `prepare` keeps no hardware encoder when the job's pools hold no `hwenc` slot.
+
+**Design (2026-11-20, Windows dual GPU):** a quality result is kept only under a capability row whose adapter equals the adapter the check reports; the check worker and the cold render bind the compositor GPU before they probe or select an encoder; the worker's backstop requires the planned adapter to equal its own. No LUID in the request or result, no schema change.
+
+**Design (2026-11-20, VideoToolbox session mode):** a backend that prefers hardware but is planned as software is opened through a software-held variant (VideoToolbox with EnableHardwareAcceleratedVideoEncoder = false, confirmed by UsingHardwareAcceleratedVideoEncoder after the primer, on every open and restart); the quality check keeps no verdict from a session that is not hardware; an export whose session is hardware on an unqualified backend fails. A qualified row stays "hardware preferred"; no RequireHardware key. *Measured on macOS arm64 (2026-11-20):* with hardware disabled VideoToolbox still gives a hardware H.264 session for an export, so the hold refuses it (`ENCODE_FAILED {reason: hardwareSession}`): on such a Mac an unqualified or software-template H.264 export is refused until Task 34 adds a real software row (#147).
+
+**Design (2026-11-20, mf-hw held back):** `finisherd`'s encoder-quality rows leave out `mf-hw` (no check, no `exportQuality`) until 6E Task 33 (#146) lands: Media Foundation's encoder has no H.264 level or peak-rate handling yet and render verification does not check the level, so Windows exports stay on `mf-ms` as before OD4.
+
+**As built (re-review, 2026-11-20):** qualifying needs the session's own `UsingHardwareAcceleratedVideoEncoder` answer (`EncoderSession::hw_reported` `Some(true)`; an unknown mode is `ENCODER_NOT_HARDWARE`, no verdict), `vouch` takes an unknown mode on an OS or GPU backend as hardware and runs before every encode pass (a restart's too), and `QUALITY_CHECK_VERSION` is 2, so v1 verdicts are stale.
 
 ### Task 32: The template's software opt-out — tier: sonnet — J (parallel with 30)
 

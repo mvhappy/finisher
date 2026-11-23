@@ -6,8 +6,9 @@
 // - **The version**: `codex --version` must print `codex-cli <x.y.z>` within 10 s (anything else is
 //   `PROVIDER_PROTOCOL`) and equal the pin (`PROVIDER_VERSION {version, pinned}`).
 // - **Signed in**: a short app-server (`initialize`, `initialized`, `account/read`, then stdin
-//   closed) with the launch plan's session-independent `-c` flags and its `off` features'
-//   `--disable`s (`launch.ts` `DETECT_CONFIG`; no `--strict-config`: the user's `config.toml` may
+//   closed) with the launch plan's session-independent `-c` flags and the `--disable`s of a role
+//   without commands in manual mode (`launch.ts` `DETECT_CONFIG`, `DETECT_FEATURES`: Decision 6's
+//   `off` rows, Codex's shell, its snapshot and the guardian; no `--strict-config`: the user's `config.toml` may
 //   hold keys the pin does not know), only through `rpc.ts`, so only `ALLOWED_METHODS`;
 //   `account/read` never carries
 //   `refreshToken`. `chatgpt` is signed in (the plan type is shown; the e-mail only ever goes into
@@ -22,6 +23,7 @@
 // person, the CLI's own `login` with no variable or directory (Decision 21 as amended).
 import { homeOverlapProblem } from "../cli-overlap.ts";
 import { realpathSync, statSync } from "node:fs";
+import { dirname } from "node:path";
 import type { FinError, ProviderInfo } from "@finisher/contracts";
 import { Cause, Effect, Exit } from "effect";
 import { safe } from "../../console/safe.ts";
@@ -30,7 +32,7 @@ import type { Capabilities } from "../adapter.ts";
 import { accountChanged, accountKey, accountProblem, accountsOf, type AuthStatus } from "../cli/account.ts";
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../sandbox.ts";
 import { type CodexSettings, codexSettings } from "../settings.ts";
-import { appServerArgs, DETECT_CONFIG, disabledFeatures, pinnedFeatures } from "./launch.ts";
+import { appServerArgs, DETECT_CONFIG, DETECT_FEATURES, disabledFeatures, pinnedFeatures } from "./launch.ts";
 import { type PinDeps, codexBinary, defaultPinDeps } from "./pin.ts";
 import { codexRpc } from "./rpc.ts";
 import type { ResultOf } from "./rpc.ts";
@@ -242,7 +244,8 @@ function probe(deps: CodexDetectDeps, real: string, key: string | undefined, pin
   const accountKeyOf = key === undefined ? undefined : `${deps.sandbox.serverData}\0${key}`;
   // `account/read` runs on the user's own Codex home (`cliHome`, plan 7D Task 19); `--version` not.
   // TODO(owner O6): the pinned Codex on a home the user's own (maybe newer) Codex also uses.
-  const spawn = (box: SessionSandbox, args: readonly string[], cliHome = false) => box.spawn([real, ...args], { cwd: box.workspace, stdio: "pipe", extraRead: [real], ...(cliHome ? { cliHome: true as const } : {}) });
+  // The bundled directory is read, as for a session (`adapter.ts`): it holds only the pin's kept files.
+  const spawn = (box: SessionSandbox, args: readonly string[], cliHome = false) => box.spawn([real, ...args], { cwd: box.workspace, stdio: "pipe", extraRead: [dirname(real)], ...(cliHome ? { cliHome: true as const } : {}) });
   return Effect.scoped(
     Effect.gen(function* () {
       const gen = generation;
@@ -262,7 +265,7 @@ function probe(deps: CodexDetectDeps, real: string, key: string | undefined, pin
         if (version === pinned && answer === undefined) {
           const readAt = Date.now();
           const read = yield* Effect.result(
-            sync(() => appServerArgs(DETECT_CONFIG, disabledFeatures(pinnedFeatures(pinned)))).pipe(
+            sync(() => appServerArgs(DETECT_CONFIG, disabledFeatures(pinnedFeatures(pinned), DETECT_FEATURES))).pipe(
               Effect.flatMap((argv) => spawn(box, argv, true)),
               Effect.flatMap((child) => Effect.tryPromise({ try: () => readAccount(child, ms), catch: (e) => e as FinError })),
               Effect.flatMap((r) => sync(() => accountAnswer(deps.sandbox.serverData, r.account))),

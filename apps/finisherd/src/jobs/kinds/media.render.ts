@@ -8,8 +8,8 @@
 //   from frame 0 in an emptied `out/`, a server stop ends the job `JOB_INTERRUPTED`, and a pause
 //   lets a running export finish. Identity (`dedupe`): the project, branch, rev, timeline, range,
 //   template (name, version, pack), purpose and destination.
-// - `prepare` makes `in/` and asks the project's engine for the inputs at the rev preflight
-//   checked (`Engine.prepareRenderJob`: the facts re-checked, originals only, the plan samples,
+// - `prepare` (every attempt: its encoder plan follows that attempt's pools) makes `in/` and asks
+//   the project's engine for the inputs at the rev preflight checked (`Engine.prepareRenderJob`: the facts re-checked, originals only, the plan samples,
 //   the audio plan, the commit's size cap). The worker reads exactly the originals and font files
 //   it returned (`reads`), never a cache entry, never the destination.
 // - `onSucceeded` (after the worker exited; at least once, rerun after a server stop) commits the
@@ -33,6 +33,7 @@ import type { ExportReport, FormatTemplate, RenderParams, RenderResult } from "@
 import { checkExportOutput, CommitCancel, commitJobOutput, exportCommitBound, exportFileMatches, exportVideoHardware } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
+import { explainChecking } from "../../media/encoder-quality.ts";
 import { exportDestination, inside, readExportRecord, recordExport } from "../../media/destination.ts";
 import { avoidExtra } from "../../media/avoid.ts";
 import { BATCH_MEMORY_LARGE, mediaBatchMemory } from "../../media/memory.ts";
@@ -65,6 +66,8 @@ export interface RenderKindDeps {
   readonly jobsRoot?: string;
   /** The cached capability answer (v2): the encoder choice, the preflight in `prepare`, `extra.avoid`. */
   readonly report?: () => unknown;
+  /** The encoders of a codec whose check is running or about to, when only hardware ones encode it (`CapabilitiesCache.checking`): a `notQualified` refusal says so. */
+  readonly checking?: (codec: string) => ReadonlyArray<string>;
   /** `PostRender`'s binder (absent: no hooks). */
   readonly hooks?: RenderHooks;
   /** The start-up sweep of commit temporaries (`sweepExportTemporaries`): every commit waits for it. */
@@ -231,6 +234,10 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
     dedupe: renderDedupe,
     journal: mediaJournal,
     hookTimeoutS: renderHookTimeoutS,
+    // Every attempt plans by its own pools (`ctx.resources`): a retry or a restart re-resolves
+    // them from a newer answer, and the plan must not keep a hardware encoder without `hwenc`
+    // (6E Task 31 review). At the same rev `prepare` reads the same facts and rewrites `in/`.
+    prepareEachAttempt: true,
     prepare: (ctx) =>
       Effect.gen(function* () {
         const p = ctx.job.params;
@@ -239,17 +246,21 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
         const inDir = join(dirs.job, "in");
         yield* Effect.tryPromise({ try: () => mkdirSafe(dirs.job, "in"), catch: toFinError });
         const caps = deps.report?.();
-        const done = yield* deps.projects.onBranch<{ rev: number; planSamples: unknown; audioPlan: string; sources: ReadonlyArray<string>; sizeCap: number }>(p.projectId, p.branch, (engine, branch) =>
+        const done = yield* deps.projects.onBranch<{ rev: number; planSamples: unknown; audioPlan: string; sources: ReadonlyArray<string>; sizeCap: number; qualified?: unknown; software?: unknown }>(p.projectId, p.branch, (engine, branch) =>
           engine.prepareRenderJob(branch, p.rev, p.timeline, String(p.from), String(p.to), inDir, {
             fontCache: join(deps.serverData, "fonts"),
             paramsJson: JSON.stringify(p),
             capsJson: caps === undefined ? null : JSON.stringify(caps),
+            // The pools came from an earlier answer: without an `hwenc` slot the plan keeps no hardware encoder (6E Task 31).
+            hardware: ctx.resources?.includes("hwenc") === true,
           }),
-        );
+        ).pipe(Effect.mapError((e) => (deps.checking === undefined ? e : explainChecking(e, deps.checking))));
         const reads = yield* Effect.promise(() => canonical(done.sources));
         const extra: RenderExtra = { planSamples: done.planSamples, audioPlan: done.audioPlan, rev: done.rev, reads, sizeCap: done.sizeCap };
-        // What the capability report left out, which the worker must not open (6B-1 Task 8).
-        return { extra: { ...extra, ...avoidExtra(caps) } };
+        // What the capability report left out, which the worker must not open (6B-1 Task 8), and
+        // the hardware encoders the chooser took as qualified, the only ones it may open, and the
+        // ones it took as software by the answer's row (6E Task 31).
+        return { extra: { ...extra, ...avoidExtra(caps), qualified: done.qualified ?? [], ...(done.software === undefined ? {} : { software: done.software }) } };
       }),
     reads: (extra) => {
       const reads = (extra as { reads?: unknown } | null | undefined)?.reads;

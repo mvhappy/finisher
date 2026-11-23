@@ -138,7 +138,8 @@ pub enum WorkerScope {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PluginInput {
-    /// The plugin's package directory inside `<serverData>/plugins/store/` (read-only).
+    /// The plugin's package directory (read-only): inside `<serverData>/plugins/store/`, or a
+    /// `@dev` row's own folder outside server data (sp8b Task 16).
     pub store_dir: PathBuf,
     /// The runtime: finisherd's Node or the Electron framework, for `node` plugins.
     #[serde(default)]

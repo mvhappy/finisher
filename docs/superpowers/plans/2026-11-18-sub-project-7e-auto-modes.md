@@ -120,7 +120,10 @@ The owner's decisions fix the shape; these fix the details. Each is cited by the
 
 - **AM-1 One setting per CLI, read per use.** `agents.claudeCode.autoMode` (boolean, default `true`)
   and `agents.codex.guardian` (boolean, default `true`), in `agent/settings.ts` beside `enabled`,
-  `chargePlanMoney`, `idleCloseS`; a non-boolean is a reported problem and reads as the default.
+  `chargePlanMoney`, `idleCloseS`; a non-boolean is one reported problem (naming the key and that it
+  takes a boolean) and fails safe, as `enabled` does: a bad `autoMode` or `guardian` reads as
+  **manual mode** (*amended owner, 2026-11-18, review S3 of AM-0*; it read as the default before);
+  a bad `bashSandbox` (AM-18) reads as on.
   The mode is fixed per instance at launch (it is in the argv, the probe's flags hash and the
   thread parameters); a change applies to the next instance. The session records the mode it ran
   in on every instance (`notice {permissionMode: "auto" | "manual", harness}` once per instance),
@@ -881,15 +884,19 @@ launch/probe/protocol tests and `fake-codex`'s config, thread and policy code
    else a fixed `sh` literal. Expected: auto (a) ok, (b) refused, (c) ok; manual (a) refused,
    (b) refused, (c) ok. Recorded per mode as `CodexProbe.codexSandbox: "ok" | "unavailable" |
    "blocksFin"` (`"notProbed"` on Windows, where the proof is not run: item 8, Q-W).
-   `unavailable` (the sandbox does not start) → AM-8's fallback. `blocksFin`: for a
-   socket, `-c sandbox_workspace_write.writable_roots=[<socket dir>]` if that fixes (c) on re-run;
-   for loopback TCP, no narrower Codex setting exists (only `network_access=true`, which opens
-   every host), so → the fallback (`danger-full-access` + `untrusted`), which is acceptable there
-   exactly because a sandboxed session's app server, and so its commands, are inside Finisher's
-   enforced sandbox, and every non-safe command still reaches the guardian or a person. Manual mode
-   with (c) blocked would make every `fin` call need a person: recorded, and its effect depends on
-   §3.8's open question (does a person-approved command then run read-only-sandboxed or
-   unsandboxed). `TODO(7E Task 0 / Task 20)`: confirm on a signed-in run that a model command meets
+   `unavailable` (the sandbox does not start) → AM-8's fallback. `blocksFin` → the fallback too
+   (`danger-full-access` + `untrusted`), in both modes and for every `FIN_SERVER` kind: every
+   non-safe command still reaches the guardian or a person. *Amended 2026-11-19 (review B1, Gitea
+   #292):* no `-c sandbox_workspace_write.writable_roots=[<socket dir>]` re-run for a socket: the
+   folder is `<server-data>/run`, and in auto mode an unreviewed command could then replace
+   `fin.sock` and impersonate the server; `<server-data>/run` is never among Codex's writable
+   roots (tested, with its mutant). For loopback TCP no narrower Codex setting exists anyway (only
+   `network_access=true`, which opens every host). The fallback is acceptable on a sandboxed
+   session because its app server, and so its commands, are inside Finisher's enforced sandbox.
+   (Per the 0.167.0 source, §3.8, a command a person approved under `read-only` + `untrusted` that
+   the sandbox denies is run again unsandboxed with no second request.) *Review S4:* the probe
+   records the mode and `FIN_SERVER` kind it was taken for, and `codexLaunch` refuses a probe of
+   another. `TODO(7E Task 0 / Task 20)`: confirm on a signed-in run that a model command meets
    the same sandbox.
 5. **Probe and instance checks:** `checkThread` compares `approvalsReviewer`, `sandbox` and
    `approvalPolicy` per mode (a reviewer mismatch is AM-11's refusal with the fix);
@@ -974,6 +981,14 @@ Codex adapter in `wiring.ts` with AM-0's `attribution` deps field. Changes to it
 - Dropped: `resume_refused_for_shell_role_without_pin_fact`, `shell_free_role_resumes_without_pin_fact`.
 - Mutants added: a command item killed as unexpected; guardian review dropped; the fileChange
   backstop applied in auto mode; a known-safe command killed in manual mode.
+- *As built (review residuals, accepted):* a patch's allow covers the changes its card showed
+  (path, move path, kind, diff): one that changes while its card is open is declined, one that
+  changes after is stray `patchChanged`; in manual mode a stdin write no allowed callback covers
+  is stray `unapproved`. Left open, each fail-closed or invisible only: (N1) any allowed start
+  covers the whole item, so a declined escalation retry of the same item that runs anyway is not
+  seen at completion; (N2) stdin-write allowances are counted per item, not matched by
+  `approvalId`; (N3) a guardian review of a stdin write under the command's `targetItemId` can
+  become the item's last review (a denial there fails the start closed).
 
 **Task 11 (permissions): changed.** `codex/permissions.ts` now has three live request kinds in manual
 mode (§3.2's table). Step 1 changes: `command_approval_declined_and_noticed` → **`command_approval_reaches_runtime`**

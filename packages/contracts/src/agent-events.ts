@@ -25,6 +25,7 @@ export const NodeKind = Schema.Literals([
   "notice",
   "error",
   "summary",
+  "note", // `fin note` (7G Task 7): payload `{text}`
 ]);
 export type NodeKind = typeof NodeKind.Type;
 
@@ -73,6 +74,22 @@ const Plan = ev("plan", {
 const ToolStarted = ev("toolStarted", { providerId: Schema.String, tool: Schema.String, input: Schema.Unknown });
 const ToolOutputDelta = ev("toolOutputDelta", { providerId: Schema.String, text: Schema.String });
 const ToolCompleted = ev("toolCompleted", { providerId: Schema.String, ok: Schema.Boolean, output: Schema.Unknown });
+/** The most characters a CLI's word on a decision may hold (its reason; a type or code is shorter). */
+export const DECISION_REASON_MAX = 4096;
+const DECISION_CODE_MAX = 128;
+const Capped = (n: number) => Schema.String.check(Schema.isMaxLength(n));
+/**
+ * Why a CLI escalated a call to the host (plan 7D/7E auto modes, AM-0): Claude Code's
+ * `can_use_tool` `decision_reason_type`, `decision_reason`, `decision_reason_code` and
+ * `classifier_approvable`. The CLI's data, carried to the card's subject; Codex's is its request's `reason` (`type: "codexReason"`).
+ */
+export const Escalation = Schema.Struct({
+  type: Capped(64),
+  reason: Schema.optionalKey(Capped(DECISION_REASON_MAX)),
+  code: Schema.optionalKey(Capped(DECISION_CODE_MAX)),
+  classifierApprovable: Schema.optionalKey(Schema.Boolean),
+});
+export type Escalation = typeof Escalation.Type;
 const Request = ev("request", {
   id: Schema.String,
   kind: Schema.Literals(["approval", "userInput"]),
@@ -80,6 +97,23 @@ const Request = ev("request", {
   input: Schema.optionalKey(Schema.Unknown),
   /** The tool call it asks about (its `toolStarted.providerId`), when the provider names it. */
   providerId: Schema.optionalKey(Schema.String),
+  /** Why the CLI asks (an escalation in auto mode), when it says. */
+  escalation: Schema.optionalKey(Escalation),
+});
+/**
+ * A CLI's own decision on one of its calls (plan 7D/7E auto modes, AM-3): Claude Code's
+ * classifier, Codex's guardian, or `harness` when the CLI ran a call Finisher was never asked
+ * about (a classifier allow, a shortcut, a sandbox permit, a known-safe command). The runtime
+ * records it as an `approval` session node `by: "harness"`; it opens no card and is never
+ * journaled. `providerId` joins it to its call, which may come after it.
+ */
+const HarnessDecision = ev("harnessDecision", {
+  providerId: Schema.String,
+  decision: Schema.Literals(["allow", "deny"]),
+  by: Schema.Literals(["classifier", "guardian", "harness"]),
+  reason: Schema.optionalKey(Capped(DECISION_REASON_MAX)),
+  code: Schema.optionalKey(Capped(DECISION_CODE_MAX)),
+  risk: Schema.optionalKey(Capped(64)),
 });
 /**
  * The provider withdrew request `id` before it was answered (Claude Code's
@@ -130,6 +164,7 @@ export const ProviderEvent = Schema.Union([
   ToolCompleted,
   Request,
   RequestCancelled,
+  HarnessDecision,
   UsageEvent,
   TurnCompleted,
   TurnFailed,
@@ -154,6 +189,7 @@ export const PROVIDER_EVENT_TYPES = [
   "toolCompleted",
   "request",
   "requestCancelled",
+  "harnessDecision",
   "usage",
   "turnCompleted",
   "turnFailed",

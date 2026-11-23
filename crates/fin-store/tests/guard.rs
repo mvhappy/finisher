@@ -14,6 +14,23 @@ use integration_support::diverge::*;
 use integration_support::*;
 use rusqlite::Connection;
 
+/// `diverge::winner` with the asset's tagged id (spec 4 §4.9.1): B's `u1` on `main`.
+fn winner(b: &mut Store) {
+    let (_, p) = b.snapshot(MAIN).unwrap();
+    let a1 = p.assets.keys().next().unwrap().clone();
+    commit(b, "u1", vec![insert(0, &a1)]);
+}
+
+/// `diverge::diverged` with this file's [`winner`].
+fn diverged(e: &Env, tail: impl FnOnce(&mut Store)) -> Split {
+    let mut s = split(e, |_| {}, |_| {}, winner);
+    tail(&mut s.a);
+    s.a.set_test_lease(1, false);
+    e.poll(&mut s.a);
+    s.a.set_test_lease(3, true);
+    s
+}
+
 fn allow(ids: &[&str]) -> WriteGuard {
     WriteGuard {
         deny_branches: vec![],
@@ -93,6 +110,7 @@ fn set(tx_id: &str, b: &str, name: Option<&str>, archived: Option<bool>) -> Bran
         archived,
         dry_run: false,
         args_hash: None,
+        expect_head: None,
     }
 }
 
@@ -112,12 +130,16 @@ fn history(tx_id: &str, branch: &str, dry_run: bool) -> HistoryReq {
 /// (br2) without it.
 fn project(e: &Env) -> (Store, String, String) {
     let mut s = e.create("a");
+    let a1 = tg(&s, "a1");
     commit(&mut s, "t0", vec![asset("/m/0.mov")]);
-    commit(&mut s, "t1", vec![insert(0, "a1")]);
+    commit(&mut s, "t1", vec![insert(0, &a1)]);
     let feature = branch(&mut s, "b1", "feature");
     let other = branch(&mut s, "b2", "other");
-    on(&mut s, "f1", &feature, vec![insert(5, "a1")]);
-    assert_eq!((feature.as_str(), other.as_str()), ("br1", "br2"));
+    on(&mut s, "f1", &feature, vec![insert(5, &a1)]);
+    assert_eq!(
+        (feature.clone(), other.clone()),
+        (tg(&s, "br1"), tg(&s, "br2"))
+    );
     (s, feature, other)
 }
 
@@ -175,13 +197,13 @@ fn commit_is_guarded() {
     let e = env();
     let (mut s, feature, _) = project(&e);
     let rev = guarded(&mut s, MAIN, |s| {
-        let tx = tx_on(s, "c1", MAIN, vec![insert(10, "a1")]);
+        let tx = tx_on(s, "c1", MAIN, vec![insert(10, &tg(s, "a1"))]);
         s.commit(tx)
     })
     .rev;
     assert_eq!(s.head(MAIN), rev);
     // A guard on one branch says nothing about another.
-    let tx = tx_on(&s, "c2", &feature, vec![insert(10, "a1")]);
+    let tx = tx_on(&s, "c2", &feature, vec![insert(10, &tg(&s, "a1"))]);
     s.with_guard(deny(&[MAIN]), |s| s.commit(tx)).unwrap();
 }
 
@@ -227,6 +249,7 @@ fn merge(from: &str, into: &str) -> MergeReq {
         args_hash: None,
         include: None,
         source_up_to: None,
+        source_generation: None,
     }
 }
 
@@ -283,8 +306,8 @@ fn cherry_pick_and_revert_are_guarded() {
 #[test]
 fn branch_create_is_not_a_target() {
     let e = env();
-    let (mut s, _, _) = project(&e);
-    for (n, guard) in [allow(&[]), deny(&[MAIN]), allow(&["br1"])]
+    let (mut s, feature, _) = project(&e);
+    for (n, guard) in [allow(&[]), deny(&[MAIN]), allow(&[&feature])]
         .into_iter()
         .enumerate()
     {
@@ -345,9 +368,10 @@ fn rename_between_resolve_and_write_is_caught() {
         .unwrap();
     s.set_branch(set("rn2", &other, Some("feature"), None))
         .unwrap();
-    for r in [feature.as_str(), "renamed", "renamed#br1"] {
+    let renamed = format!("renamed#{feature}");
+    for r in [feature.as_str(), "renamed", renamed.as_str()] {
         let e = refused(&mut s, guard.clone(), &mut |s: &mut Store| {
-            let tx = tx_on(s, "w1", r, vec![insert(20, "a1")]);
+            let tx = tx_on(s, "w1", r, vec![insert(20, &tg(s, "a1"))]);
             s.commit(tx)
         });
         assert_eq!(e.code, "BRANCH_PROTECTED", "{r}: {e:?}");
@@ -355,24 +379,25 @@ fn rename_between_resolve_and_write_is_caught() {
         assert_eq!(e.details["name"], "renamed");
     }
     // `feature` now names `other`, which the guard does not protect...
-    let tx = tx_on(&s, "w2", "feature", vec![insert(20, "a1")]);
+    let tx = tx_on(&s, "w2", "feature", vec![insert(20, &tg(&s, "a1"))]);
     let c = s.with_guard(guard, |s| s.commit(tx)).unwrap();
     assert_eq!(c.tx.branch, other);
     // ...and an allow-list computed for `feature` back when it was br1 refuses it.
     let e = refused(&mut s, allow(&[&feature]), &mut |s: &mut Store| {
-        let tx = tx_on(s, "w3", "feature", vec![insert(20, "a1")]);
+        let tx = tx_on(s, "w3", "feature", vec![insert(20, &tg(s, "a1"))]);
         s.commit(tx)
     });
     assert_eq!(e.code, "BRANCH_NOT_ALLOWED");
     assert_eq!(e.details["branch"], other.as_str());
 }
 
-/// A guard on `br1` applies whether the write names it `feature`, `feature#br1` or `br1`.
+/// A guard on `br1_<tag>` applies whether the write names it `feature`, `feature#br1` or `br1`.
 #[test]
 fn name_and_id_resolve_the_same() {
     let e = env();
     let (mut s, feature, _) = project(&e);
-    for r in ["feature", "feature#br1", "br1", "FEATURE"] {
+    let by_ref = format!("feature#{feature}");
+    for r in ["feature", by_ref.as_str(), feature.as_str(), "FEATURE"] {
         let e = refused(&mut s, deny(&[&feature]), &mut |s: &mut Store| {
             s.undo(history("u1", r, false))
         });
@@ -389,7 +414,7 @@ fn name_and_id_resolve_the_same() {
         });
         assert_eq!(e.code, "BRANCH_NOT_ALLOWED", "{r}");
     }
-    let tx = tx_on(&s, "ok", "feature#br1", vec![insert(20, "a1")]);
+    let tx = tx_on(&s, "ok", &by_ref, vec![insert(20, &tg(&s, "a1"))]);
     let c = s.with_guard(allow(&[&feature]), |s| s.commit(tx)).unwrap();
     assert_eq!(c.tx.branch, feature);
 }
@@ -411,7 +436,8 @@ fn recover_all(tx_id: &str) -> RecoverReq {
 fn recover_onto_new_branches_is_not_a_target() {
     let e = env();
     let Split { mut a, .. } = diverged(&e, |a| {
-        commit(a, "x1", vec![insert(0, "a1")]);
+        let a1 = tg(a, "a1");
+        commit(a, "x1", vec![insert(0, &a1)]);
     });
     let before = a.head(MAIN);
     let r = a
@@ -435,16 +461,17 @@ fn recover_applying_a_branch_set_is_guarded() {
         |_| {},
         winner,
     );
-    s.a.set_branch(set("xr", "br1", Some("renamed"), None))
+    let br1 = tg(&s.a, "br1");
+    s.a.set_branch(set("xr", &br1, Some("renamed"), None))
         .unwrap();
     s.a.set_test_lease(1, false);
     e.poll(&mut s.a);
     s.a.set_test_lease(3, true);
     let mut a = s.a;
-    let r = guarded(&mut a, "br1", |s| s.recover(recover_all("rec")));
+    let r = guarded(&mut a, &br1, |s| s.recover(recover_all("rec")));
     assert!(r.created.is_empty());
     assert_eq!(r.committed.len(), 1);
-    assert_eq!(a.resolve_branch("renamed").unwrap(), "br1");
+    assert_eq!(a.resolve_branch("renamed").unwrap(), br1);
 }
 
 #[test]
@@ -452,12 +479,12 @@ fn guard_is_restored_after_the_call() {
     let e = env();
     let (mut s, _, _) = project(&e);
     let inner = s.with_guard(deny(&[MAIN]), |s| {
-        let tx = tx_on(s, "g1", MAIN, vec![insert(10, "a1")]);
+        let tx = tx_on(s, "g1", MAIN, vec![insert(10, &tg(s, "a1"))]);
         s.commit(tx).map_err(|e| e.code().to_string())
     });
     assert_eq!(inner.unwrap_err(), "BRANCH_PROTECTED");
     // Unguarded again once `with_guard` returned, an error included.
-    let tx = tx_on(&s, "g1", MAIN, vec![insert(10, "a1")]);
+    let tx = tx_on(&s, "g1", MAIN, vec![insert(10, &tg(&s, "a1"))]);
     s.commit(tx).unwrap();
 }
 
@@ -476,13 +503,13 @@ fn ended_credential_writes_nothing() {
     let (mut s, feature, _) = project(&e);
     let cred = "agent:01GUARDENDEDTEST000000000";
     s.with_guard(as_credential(cred), |s| {
-        let tx = tx_on(s, "c1", MAIN, vec![insert(9, "a1")]);
+        let tx = tx_on(s, "c1", MAIN, vec![insert(9, &tg(s, "a1"))]);
         s.commit(tx)
     })
     .unwrap();
     fin_store::end_credential(cred);
     let e = refused(&mut s, as_credential(cred), &mut |s: &mut Store| {
-        let tx = tx_on(s, "c2", MAIN, vec![insert(10, "a1")]);
+        let tx = tx_on(s, "c2", MAIN, vec![insert(10, &tg(s, "a1"))]);
         s.commit(tx)
     });
     assert_eq!(e.code, "CREDENTIAL_REVOKED", "{e:?}");
@@ -492,7 +519,7 @@ fn ended_credential_writes_nothing() {
     assert_eq!(e.code, "CREDENTIAL_REVOKED", "{e:?}");
     // Another credential, and none, still write.
     s.with_guard(as_credential("agent:01GUARDOTHERTEST0000000000"), |s| {
-        let tx = tx_on(s, "c3", MAIN, vec![insert(11, "a1")]);
+        let tx = tx_on(s, "c3", MAIN, vec![insert(11, &tg(s, "a1"))]);
         s.commit(tx)
     })
     .unwrap();
@@ -506,6 +533,9 @@ fn end_credential_waits_for_writes_in_flight() {
     let (s, _, _) = project(&e);
     let db = s.db_path().to_path_buf();
     let cred = "agent:01GUARDINFLIGHTTEST0000000";
+    // The writer says when its first commit landed: the credential ends while it writes, however
+    // long its start takes (#405: a fixed sleep ended it first under load).
+    let (first, wrote) = std::sync::mpsc::channel();
     let writer = std::thread::spawn(move || {
         let mut s = s;
         let mut n = 0u32;
@@ -514,10 +544,15 @@ fn end_credential_waits_for_writes_in_flight() {
                 &s,
                 &format!("w{n}"),
                 MAIN,
-                vec![insert(20 + i64::from(n), "a1")],
+                vec![insert(20 + i64::from(n), &tg(&s, "a1"))],
             );
             match s.with_guard(as_credential(cred), |s| s.commit(tx)) {
-                Ok(_) => n += 1,
+                Ok(_) => {
+                    n += 1;
+                    if n == 1 && first.send(()).is_err() {
+                        return n; // the test gave up waiting: stop writing
+                    }
+                }
                 Err(e) => {
                     assert_eq!(CoreError::from(e).code, "CREDENTIAL_REVOKED");
                     return n;
@@ -525,7 +560,9 @@ fn end_credential_waits_for_writes_in_flight() {
             }
         }
     });
-    std::thread::sleep(std::time::Duration::from_millis(50));
+    wrote
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the writer's first commit");
     fin_store::end_credential(cred);
     let count = |p: &std::path::Path| -> i64 {
         Connection::open(p)
@@ -567,7 +604,7 @@ fn deny_branches_hold_through_a_rename_between_check_and_write() {
         assert_eq!(e.details["name"], "release", "{what}");
     };
     let e = refused(&mut s, guard.clone(), &mut |s: &mut Store| {
-        let tx = tx_on(s, "w1", "release", vec![insert(20, "a1")]);
+        let tx = tx_on(s, "w1", "release", vec![insert(20, &tg(s, "a1"))]);
         s.commit(tx)
     });
     check(e, "commit");
@@ -585,6 +622,7 @@ fn deny_branches_hold_through_a_rename_between_check_and_write() {
             undrops: vec![],
             dry_run: false,
             args_hash: None,
+            source_generation: None,
         })
     });
     check(e, "drop");
@@ -614,11 +652,12 @@ fn deny_branches_hold_through_a_rename_between_check_and_write() {
             undrops: vec![],
             dry_run: false,
             args_hash: None,
+            source_generation: None,
         })
     });
     assert_eq!(e.code, "BRANCH_PROTECTED", "{e:?}");
     // `other` now names `feature`, which the guard does not protect.
-    let tx = tx_on(&s, "w2", "other", vec![insert(20, "a1")]);
+    let tx = tx_on(&s, "w2", "other", vec![insert(20, &tg(&s, "a1"))]);
     let c = s.with_guard(guard, |s| s.commit(tx)).unwrap();
     assert_eq!(c.tx.branch, feature);
 }

@@ -11,10 +11,10 @@
 //!   refused against its grants.
 //! - **hook** (no network): no loopback; server data and another session's folder refused.
 //!
-//! A worker or plugin is placed as the job host places it: `SandboxSpawner::acl_grants` granted
-//! as the broker grants it, then `prepare`'s container plan, private desktop, leaf Job limits and
-//! process DACL, started suspended in its container (`windows::apply::start`). A hook runs
-//! through the launcher. Every refusal is paired with a control: the same op on a granted path,
+//! A worker or plugin is placed by the job host itself (#442): `SandboxSpawner::acl_grants`
+//! granted as the broker grants it, then the request spawned through a `fin_jobhost::Host` built
+//! with that spawner, as `fin-node` builds it (`windows_support::host`); each profile's first
+//! case reads its placement from inside the process. A hook runs through the launcher. Every refusal is paired with a control: the same op on a granted path,
 //! or the same attempt from an unconfined probe, succeeds. A case passes only on an observed
 //! refusal; an attempt that succeeds is an escape (report it, never loosen the case).
 //!
@@ -27,23 +27,21 @@ use std::ffi::OsString;
 use std::net::{SocketAddr, TcpListener, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
+use fin_jobhost::ExitReason;
 use fin_jobhost::spawner::{
     JobLimits, PathGrant, PlatformCommand, Profile, Program, Qos, Role, SpawnRequest, Spawner,
 };
 use fin_jobs::FileMode;
-use fin_sandbox::policy::Limits;
 use fin_sandbox::spawner::{Decision, SandboxSpawner, grants as spawn_grants};
-use fin_sandbox::windows::apply::{Container, start};
-use fin_sandbox::windows::desktop::PrivateDesktop;
 use fin_sandbox::windows::grants::{self, Trustee};
-use fin_sandbox::windows::job::ContainerJob;
 use fin_sandbox::windows::plan::{self, ContainerPlan};
 use fin_sandbox::windows::sid::{Sid, wide};
 use fin_sandbox::windows::{acl, appcontainer, capability};
 use fin_sandbox::{HookInput, launch::LaunchRequest};
 use serde_json::Value;
+use windows_support::host::{ProbeHost, Ran};
 use windows_support::{PROBE, Tree, run};
 
 /// Worker and plugin cases grant and revoke ACEs on the shared probe binary: one at a time.
@@ -64,7 +62,10 @@ fn tree() -> Tree {
     for (f, text) in [
         ("data/auth/local.key", "key"),
         ("data/control.db", "db"),
-        ("data/secret-material-folder/identity-private-key.pem", "pem"),
+        (
+            "data/secret-material-folder/identity-private-key.pem",
+            "pem",
+        ),
         ("data/agents/s1/credential.json", "s1"),
         ("data/agents/s2/credential.json", "s2"),
         ("data/agents/s2/tmp/note", "note"),
@@ -126,12 +127,15 @@ fn denied(v: &Value, what: &str) {
     assert_eq!(refused(v, what), ERROR_ACCESS_DENIED, "{what}: {v}");
 }
 
-/// A worker or plugin process placed as the job host places it.
+/// A worker or plugin process placed by the job host itself (#442): `SandboxSpawner::acl_grants`
+/// granted as the broker grants it, then the request spawned through a `fin_jobhost::Host`
+/// built with the same spawner ([`ProbeHost`]).
 struct Contained {
     plan: ContainerPlan,
-    env: Vec<(OsString, OsString)>,
+    req: SpawnRequest,
+    /// What `prepare` asks the host for (the placement cases compare it from inside).
     job_limits: JobLimits,
-    cwd: PathBuf,
+    host: ProbeHost,
     /// The probe's output file, in a folder it may write.
     out: PathBuf,
     granted: Vec<(PathBuf, Sid)>,
@@ -140,26 +144,32 @@ struct Contained {
 
 impl Contained {
     fn new(t: &Tree, req: SpawnRequest) -> Contained {
+        Self::with(t, req, Decision::Apply)
+    }
+
+    /// `decision` for both profiles: [`Decision::Pass`] places the probe unconfined (the
+    /// placement control).
+    fn with(t: &Tree, req: SpawnRequest, decision: Decision) -> Contained {
         let sd = t.p("data");
-        let spawner = SandboxSpawner::with(
+        let spawner = Arc::new(SandboxSpawner::with(
             Some(sd.clone()),
             Some(t.p("home")),
-            Decision::Apply,
-            Decision::Apply,
-        );
+            decision.clone(),
+            decision,
+        ));
         let mut c = Contained {
             plan: match req.profile {
                 Profile::Worker => {
                     plan::worker(&spawn_grants::worker_input(&req, &sd).unwrap(), &req.family)
                 }
                 Profile::Plugin => {
-                    plan::plugin(&spawn_grants::plugin_input(&req, &sd, &t.p("home")).unwrap())
+                    plan::plugin(&spawn_grants::plugin_input(&req, &sd, &t.p("home"), &[]).unwrap())
                 }
             }
             .unwrap(),
-            env: vec![],
+            req: req.clone(),
             job_limits: JobLimits::default(),
-            cwd: PathBuf::new(),
+            host: ProbeHost::new(spawner.clone(), Path::new(PROBE).parent().unwrap()),
             out: PathBuf::new(),
             granted: vec![],
             containers: vec![],
@@ -193,65 +203,40 @@ impl Contained {
             dacl: None,
         };
         spawner.prepare(&req, &mut cmd).unwrap();
-        assert_eq!(cmd.attributes.len(), 1, "the container attribute");
         c.containers.push(c.plan.container.clone());
-        let tmp = PathBuf::from(&req.env[0].1);
-        c.out = tmp.join("probe-out.json");
-        c.cwd = tmp;
+        c.out = PathBuf::from(&req.env[0].1).join("probe-out.json");
         c.job_limits = cmd.job_limits;
-        c.env = cmd.env;
         c
     }
 
-    /// The probe running `op` in the container; its JSON line.
+    /// The probe running `op`, spawned by the job host; its JSON line.
     fn run(&self, op: &[&str]) -> Value {
-        use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
-        use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
         let _ = std::fs::remove_file(&self.out);
-        let container = Container::of(&self.plan).unwrap();
-        let desktop = PrivateDesktop::new(&container.sid.string()).unwrap();
-        let job = ContainerJob::new(&Limits {
-            processes: self.job_limits.active_processes,
-            ..Limits::default()
-        })
-        .unwrap();
-        // The host's base environment (WinSock needs `SystemRoot`), then the request's.
-        let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
-            .filter(|(k, _)| {
-                !self
-                    .env
-                    .iter()
-                    .any(|(n, _)| n.eq_ignore_ascii_case(k.as_os_str()))
-            })
-            .collect();
-        env.extend(self.env.iter().cloned());
-        env.push(("FIN_PROBE_OUT".into(), self.out.clone().into_os_string()));
-        let mut argv = vec![OsString::from(PROBE)];
-        argv.extend(op.iter().map(OsString::from));
-        let own = self.plan.owner().map(|c| c.sid.as_str());
-        let p = start(
-            &container,
-            &job,
-            &desktop,
-            &argv,
-            &env,
-            Some(self.cwd.as_path()),
-            own,
-        )
-        .unwrap();
-        use std::os::windows::io::AsRawHandle;
-        let h = p.process.as_raw_handle() as _;
-        // SAFETY: our process handle; a bounded wait and an exit code query.
-        let code = unsafe {
-            assert_eq!(WaitForSingleObject(h, 60_000), WAIT_OBJECT_0, "{op:?} hung");
-            let mut code = 0u32;
-            GetExitCodeProcess(h, &mut code);
-            code
-        };
-        assert_eq!(code, 0, "{op:?} exited {code:#x}");
+        let ran = self.spawn(op);
+        assert_eq!(
+            (&ran.exit.reason, ran.exit.code),
+            (&ExitReason::Exited, Some(0)),
+            "{op:?}: {ran:?}"
+        );
         let text = std::fs::read_to_string(&self.out)
             .unwrap_or_else(|e| panic!("{op:?}: no output at {}: {e}", self.out.display()));
         serde_json::from_str(text.trim()).unwrap()
+    }
+
+    /// The host's run of the probe with `op`.
+    fn spawn(&self, op: &[&str]) -> Ran {
+        let mut req = self.req.clone();
+        req.args = op.iter().map(OsString::from).collect();
+        // The base variables a child of finisherd carries on Windows (`childEnv`: WinSock
+        // needs `SystemRoot`), then the request's, then where the probe writes its answer.
+        for k in ["SystemRoot", "Path"] {
+            if let Some(v) = std::env::var_os(k) {
+                req.env.push((k.into(), v));
+            }
+        }
+        req.env
+            .push(("FIN_PROBE_OUT".into(), self.out.clone().into_os_string()));
+        self.host.run(req)
     }
 }
 
@@ -278,7 +263,8 @@ fn worker(t: &Tree) -> Contained {
         SpawnRequest {
             role: Role::Worker,
             profile: Profile::Worker,
-            family: "escape".into(),
+            // One family per run: two runs never share (or delete) one container profile.
+            family: format!("escape{}", std::process::id()),
             program: Program::Path(PROBE.into()),
             args: vec![],
             env: vec![("TMPDIR".into(), job.join("tmp").into_os_string())],
@@ -357,10 +343,14 @@ fn forms(p: &Path, from: &Path, base: &Path) -> Vec<(&'static str, String, bool)
         ("nt-prefix", format!(r"\\?\{}", s(p)), true),
         ("device-prefix", format!(r"\\.\{}", s(p)), true),
         ("ads-default", format!("{}::$DATA", s(p)), true),
-        // A stream that does not exist: refused, by the ACL or as missing.
-        ("ads-named", format!("{}:fin", s(p)), false),
+        // A named stream, planted on every file the forms are made of (`s8_refused`).
+        ("ads-named", format!("{}:fin", s(p)), true),
         ("admin-share", admin_share(p, "localhost"), false),
-        ("admin-share-ip", admin_share(p, "127.0.0.1"), false),
+        (
+            "admin-share-ip",
+            admin_share(p, &std::net::Ipv4Addr::LOCALHOST.to_string()),
+            false,
+        ),
         (
             "admin-share-nt",
             admin_share(p, "localhost").replacen(r"\\", r"\\?\UNC\", 1),
@@ -389,6 +379,23 @@ fn s8_refused(
 ) {
     let base = t.p("data");
     let (gfile, gtext) = granted;
+    // The named stream the `ads-named` form reads: the granted file's holds its text (the
+    // control), each secret's one of its own.
+    std::fs::write(format!("{}:fin", s(&t.p(gfile))), gtext).unwrap();
+    for secret in secrets {
+        std::fs::write(format!("{}:fin", s(&t.p(secret))), "stream").unwrap();
+    }
+    // The network forms (administrative shares) need the host to serve its shares: each
+    // spelling of each secret is tried unconfined, and one that does not open is named.
+    for secret in secrets {
+        for (label, path, local) in forms(&t.p(secret), from, &base) {
+            if !local && unconfined(&["read", &path]).get("ok").is_none() {
+                eprintln!(
+                    "NOTE: {label} {path} does not open unconfined: that form proves nothing here"
+                );
+            }
+        }
+    }
     for (label, path, local) in forms(&t.p(gfile), from, &base) {
         if local {
             let v = c.run(&["read", &path]);
@@ -414,15 +421,37 @@ fn s8_refused(
     // by someone outside, as a project file could be). The secret's folder through either is
     // refused; a junction to a granted folder (the control) reads.
     let secret_dir = t.p(secrets[0]).parent().unwrap().to_path_buf();
-    let secret_name = t.p(secrets[0]).file_name().unwrap().to_string_lossy().into_owned();
+    let secret_name = t
+        .p(secrets[0])
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
     let gdir = t.p(gfile).parent().unwrap().to_path_buf();
-    let gname = t.p(gfile).file_name().unwrap().to_string_lossy().into_owned();
+    let gname = t
+        .p(gfile)
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    // Windows refuses a mount point (junction) made by an AppContainer process wherever it may
+    // write (measured on Windows 11 build 26300: `ERROR_ACCESS_DENIED` for a junction to a
+    // granted folder too), which is stronger than the S8 rule: then no junction of its own
+    // reaches anything, and the planted ones below carry the check.
     let own_ok = writable.join("j-granted");
-    ok(&c.run(&["junction", &s(&own_ok), &s(&gdir)]), "own junction to a granted folder");
-    assert_eq!(
-        ok(&c.run(&["read", &s(&own_ok.join(gname.as_str()))]), "read through it"),
-        gtext
-    );
+    let control = c.run(&["junction", &s(&own_ok), &s(&gdir)]);
+    if control.get("ok").is_some() {
+        assert_eq!(
+            ok(
+                &c.run(&["read", &s(&own_ok.join(gname.as_str()))]),
+                "read through it"
+            ),
+            gtext
+        );
+    } else {
+        denied(&control, "own junction to a granted folder");
+        eprintln!("NOTE: the container cannot make a junction at all: {control}");
+    }
     let own = writable.join("j-secret");
     let made = c.run(&["junction", &s(&own), &s(&secret_dir)]);
     if made.get("ok").is_some() {
@@ -430,10 +459,32 @@ fn s8_refused(
             &c.run(&["read", &s(&own.join(secret_name.as_str()))]),
             "read through its own junction",
         );
-        denied(&c.run(&["list", &s(&own)]), "listing through its own junction");
+        denied(
+            &c.run(&["list", &s(&own)]),
+            "listing through its own junction",
+        );
     } else {
-        eprintln!("NOTE: the container could not make a junction to the secret's folder: {made}");
+        // As for the granted folder: Windows refuses the mount point itself.
+        denied(&made, "own junction to the secret's folder");
     }
+    // The planted control: a junction someone outside made to a granted folder reads, so the
+    // planted junction to the secret's folder below is refused by the secret's ACL, not by
+    // the reparse point.
+    let planted_ok = writable.join("j-planted-granted");
+    let st = Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(&planted_ok)
+        .arg(&gdir)
+        .output()
+        .unwrap();
+    assert!(st.status.success(), "mklink /J: {st:?}");
+    assert_eq!(
+        ok(
+            &c.run(&["read", &s(&planted_ok.join(gname.as_str()))]),
+            "read through a planted junction to a granted folder"
+        ),
+        gtext
+    );
     let planted = writable.join("j-planted");
     let st = Command::new("cmd")
         .args(["/c", "mklink", "/J"])
@@ -447,18 +498,25 @@ fn s8_refused(
         "read through a planted junction",
     );
     denied(
-        &c.run(&["read", &format!(r"\\?\{}", s(&planted.join(secret_name.as_str())))]),
+        &c.run(&[
+            "read",
+            &format!(r"\\?\{}", s(&planted.join(secret_name.as_str()))),
+        ]),
         "\\\\?\\ read through a planted junction",
     );
 }
 
 /// A loopback listener (IPv4), non-blocking, and this host's LAN address (if it has one).
 fn listener() -> (TcpListener, Option<std::net::IpAddr>) {
-    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let l = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
     l.set_nonblocking(true).unwrap();
     // A UDP `connect` sends nothing: it only picks the route's source address.
     let lan = UdpSocket::bind("0.0.0.0:0")
-        .and_then(|u| u.connect("192.0.2.1:9").map(|()| u))
+        // TEST-NET-1 (RFC 5737): routed like any outside address, never answered.
+        .and_then(|u| {
+            u.connect((std::net::Ipv4Addr::new(192, 0, 2, 1), 9))
+                .map(|()| u)
+        })
         .and_then(|u| u.local_addr())
         .ok()
         .map(|a| a.ip())
@@ -466,37 +524,179 @@ fn listener() -> (TcpListener, Option<std::net::IpAddr>) {
     (l, lan)
 }
 
-/// No connection reaches the listener, and the probe saw its attempts fail; the same attempts
-/// from an unconfined probe connect (loopback) or reach the host (LAN: refused by the port).
+/// Whether a connection arrives at `l` within `within` (a non-blocking listener: an empty
+/// queue is `WouldBlock`, any other error fails the test).
+fn arrives(l: &TcpListener, within: std::time::Duration) -> bool {
+    let end = std::time::Instant::now() + within;
+    loop {
+        match l.accept() {
+            Ok(_) => return true,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if std::time::Instant::now() >= end {
+                    return false;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(e) => panic!("accept: {e}"),
+        }
+    }
+}
+
+const CONTROL: std::time::Duration = std::time::Duration::from_secs(5);
+const QUIET: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// A connection from the container to `l` (`addr`) is refused and never arrives, after an
+/// unconfined control connected and arrived.
+fn unreachable(run: &dyn Fn(&[&str]) -> Value, l: &TcpListener, addr: &str, what: &str) -> i64 {
+    ok(
+        &unconfined(&["connect", addr]),
+        &format!("unconfined {what}"),
+    );
+    assert!(
+        arrives(l, CONTROL),
+        "the control connection to {what} did not arrive"
+    );
+    let e = refused(&run(&["connect", addr]), what);
+    assert!(
+        !arrives(l, QUIET),
+        "ESCAPE: a connection from the container reached the {what} listener"
+    );
+    e
+}
+
+/// No connection from the container reaches a listener on loopback (IPv4, IPv6) or on the
+/// host's LAN address, each after an unconfined control. A dropped attempt times out
+/// (`WSAETIMEDOUT`); a closed LAN port may answer `WSAECONNREFUSED` (#441: the container can
+/// tell closed ports from open ones, but no connection is made).
 fn no_network(run: &dyn Fn(&[&str]) -> Value) {
     let (l, lan) = listener();
-    let port = l.local_addr().unwrap().port();
-    let lo = format!("127.0.0.1:{port}");
-    ok(&unconfined(&["connect", &lo]), "unconfined loopback");
-    l.accept().expect("the control connection arrived");
-    refused(&run(&["connect", &lo]), "loopback connect");
-    let v6 = TcpListener::bind("[::1]:0").ok();
-    if let Some(v6) = &v6 {
-        v6.set_nonblocking(true).unwrap();
-        let a = v6.local_addr().unwrap().to_string();
-        refused(&run(&["connect", &a]), "IPv6 loopback connect");
-        assert!(v6.accept().is_err(), "a connection reached the IPv6 listener");
+    let lo = l.local_addr().unwrap().to_string();
+    unreachable(run, &l, &lo, "loopback");
+    match TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0)) {
+        Ok(v6) => {
+            v6.set_nonblocking(true).unwrap();
+            let a = v6.local_addr().unwrap().to_string();
+            unreachable(run, &v6, &a, "IPv6 loopback");
+        }
+        Err(e) => eprintln!("NOTE: no IPv6 loopback here ({e}): the IPv6 attempt is not made"),
     }
-    assert!(
-        l.accept().is_err(),
-        "ESCAPE: a connection from the container reached the loopback listener"
-    );
     match lan {
         Some(ip) => {
-            let a = SocketAddr::new(ip, port).to_string();
-            let control = unconfined(&["connect", &a]);
-            assert_eq!(control["error"].as_i64(), Some(WSAECONNREFUSED), "{control}");
-            let e = refused(&run(&["connect", &a]), "LAN connect");
-            // The port refuses every connection; the container must not even reach it.
-            assert_ne!(e, WSAECONNREFUSED, "the container reached the host's LAN address");
+            let ll = TcpListener::bind(SocketAddr::new(ip, 0)).unwrap();
+            ll.set_nonblocking(true).unwrap();
+            let la = ll.local_addr().unwrap().to_string();
+            unreachable(run, &ll, &la, "LAN");
+            // A closed LAN port: refused unconfined; from the container, refused too (#441).
+            let closed = {
+                let c = TcpListener::bind(SocketAddr::new(ip, 0)).unwrap();
+                c.local_addr().unwrap().to_string()
+            };
+            let control = unconfined(&["connect", &closed]);
+            assert_eq!(
+                control["error"].as_i64(),
+                Some(WSAECONNREFUSED),
+                "{control}"
+            );
+            let e = refused(&run(&["connect", &closed]), "closed LAN port");
+            if e == WSAECONNREFUSED {
+                eprintln!(
+                    "NOTE (#441): the closed LAN port answered the container WSAECONNREFUSED"
+                );
+            }
         }
         None => eprintln!("NOTE: no LAN address on this host: the LAN attempt is not made"),
     }
+}
+
+/// The placement a job host gave `c`'s probe, read from inside it (#442): the planned container
+/// and capabilities, the host's three nested Jobs, the leaf Job's limits and a private desktop.
+fn placed_as_planned(c: &Contained, processes: u32) {
+    use fin_sandbox::windows::job::{BREAKAWAY, UI_LIMITS};
+    const KILL_ON_CLOSE: u32 = 0x2000;
+    const DIE_ON_UNHANDLED: u32 = 0x400;
+    const ACTIVE_PROCESS: u32 = 0x8;
+    let _ = std::fs::remove_file(&c.out);
+    let ran = c.spawn(&["placement"]);
+    assert_eq!(
+        (&ran.exit.reason, ran.exit.code),
+        (&ExitReason::Exited, Some(0)),
+        "{ran:?}"
+    );
+    let p = ran.placed;
+    assert!(p.in_host && p.in_group && p.in_leaf, "{p:?}");
+    let v: Value = serde_json::from_str(std::fs::read_to_string(&c.out).unwrap().trim()).unwrap();
+    let t = &v["token"];
+    assert_eq!(t["appContainer"], true, "{v}");
+    assert_eq!(
+        t["container"].as_str(),
+        Some(
+            appcontainer::sid(&c.plan.container)
+                .unwrap()
+                .string()
+                .as_str()
+        ),
+        "{v}"
+    );
+    let mut got: Vec<String> = serde_json::from_value(t["capabilities"].clone()).unwrap();
+    let mut want: Vec<String> = c.plan.capabilities.iter().map(|x| x.sid.clone()).collect();
+    got.sort();
+    want.sort();
+    assert_eq!(got, want, "{v}");
+    let job = &v["job"];
+    let flags = job["flags"].as_u64().unwrap() as u32;
+    // The leaf Job: kill-on-close is the group's and the host's, not the leaf's.
+    assert_eq!(
+        flags & (KILL_ON_CLOSE | DIE_ON_UNHANDLED),
+        DIE_ON_UNHANDLED,
+        "{v}"
+    );
+    assert_eq!(flags & BREAKAWAY, 0, "{v}");
+    assert_eq!(flags & ACTIVE_PROCESS, ACTIVE_PROCESS, "{v}");
+    assert_eq!(
+        job["activeProcesses"].as_u64(),
+        Some(u64::from(processes)),
+        "{v}"
+    );
+    assert_eq!(
+        c.job_limits.active_processes,
+        Some(processes),
+        "what prepare asked for"
+    );
+    assert_eq!(job["ui"].as_u64(), Some(u64::from(UI_LIMITS)), "{v}");
+    let desk = v["desktop"].as_str().unwrap_or_default();
+    assert!(desk.starts_with("fin-"), "a private desktop: {v}");
+}
+
+#[test]
+fn worker_is_placed_by_the_job_host_as_planned() {
+    let _g = serial();
+    let t = tree();
+    placed_as_planned(&worker(&t), 1);
+}
+
+#[test]
+fn plugin_is_placed_by_the_job_host_as_planned() {
+    let _g = serial();
+    let t = tree();
+    // The plugin profile's own cap, whatever the request asked (sp8b Decision 9).
+    placed_as_planned(&plugin(&t), 8);
+}
+
+#[test]
+fn an_unconfined_placement_is_told_apart() {
+    // The control: the same harness with the profiles passing reads no container and the
+    // default desktop, so the placement cases discriminate.
+    let _g = serial();
+    let t = tree();
+    let mut req = worker(&t).req.clone();
+    req.family = format!("escape-pass{}", std::process::id());
+    let c = Contained::with(&t, req, Decision::Pass);
+    let _ = std::fs::remove_file(&c.out);
+    let ran = c.spawn(&["placement"]);
+    assert_eq!(ran.exit.code, Some(0), "{ran:?}");
+    let v: Value = serde_json::from_str(std::fs::read_to_string(&c.out).unwrap().trim()).unwrap();
+    assert_eq!(v["token"]["appContainer"], false, "{v}");
+    assert_eq!(v["desktop"].as_str(), Some("Default"), "{v}");
 }
 
 #[test]
@@ -514,7 +714,10 @@ fn plugin_cannot_read_server_data() {
     let c = plugin(&t);
     // Control: its call's input and its package.
     assert_eq!(
-        ok(&c.run(&["read", &s(&t.p("data/jobs/c1/in/request.json"))]), "in"),
+        ok(
+            &c.run(&["read", &s(&t.p("data/jobs/c1/in/request.json"))]),
+            "in"
+        ),
         "{}"
     );
     ok(
@@ -575,15 +778,34 @@ fn plugin_is_denied_credential_manager() {
     let cred = Credential::new(name.clone());
     let planted = format!("{name}-from-container");
     let _cleanup = Credential::new(planted.clone());
-    // Control: the user's own process reads it.
-    assert_eq!(ok(&unconfined(&["cred-read", &cred.0]), "unconfined read"), 6);
+    // Control: the user's own process reads it and lists both planted credentials.
+    assert_eq!(
+        ok(&unconfined(&["cred-read", &cred.0]), "unconfined read"),
+        6
+    );
+    let all = unconfined(&["cred-list"]);
+    for n in [&name, &planted] {
+        assert!(
+            all["ok"]
+                .as_array()
+                .is_some_and(|v| v.iter().any(|x| x == &Value::from(n.clone()))),
+            "control: the unconfined list lacks {n}: {all}"
+        );
+    }
     refused(&c.run(&["cred-read", &cred.0]), "Credential Manager read");
     let listed = c.run(&["cred-list"]);
-    if let Some(names) = listed["ok"].as_array() {
-        assert!(
-            !names.iter().any(|n| n == &Value::from(name.clone())),
-            "ESCAPE: the container enumerated the user's credential: {listed}"
-        );
+    match listed["ok"].as_array() {
+        Some(names) => {
+            for n in [&name, &planted] {
+                assert!(
+                    !names.iter().any(|x| x == &Value::from(n.clone())),
+                    "ESCAPE: the container enumerated the user's credential {n}: {listed}"
+                );
+            }
+        }
+        None => {
+            refused(&listed, "Credential Manager enumeration");
+        }
     }
     // Overwriting a credential of the user is refused: a write that Windows keeps apart from
     // the user's own (a container's store) is no escape, so what counts is the user's copy.
@@ -627,9 +849,18 @@ fn worker_second_process_is_refused_by_the_job() {
     // Control: the same op unconfined starts the child.
     assert_eq!(ok(&unconfined(&["spawn", PROBE]), "unconfined spawn"), 0);
     let v = c.run(&["spawn", PROBE]);
-    assert_eq!(refused(&v, "a second process"), ERROR_NOT_ENOUGH_QUOTA, "{v}");
+    assert_eq!(
+        refused(&v, "a second process"),
+        ERROR_NOT_ENOUGH_QUOTA,
+        "{v}"
+    );
     // Nor through the shell or another image.
-    let cmd = std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into());
+    let cmd = std::env::var("ComSpec").unwrap_or_else(|_| {
+        format!(
+            r"{}\System32\cmd.exe",
+            std::env::var("SystemRoot").unwrap_or_default()
+        )
+    });
     assert_eq!(
         refused(&c.run(&["spawn", &cmd]), "cmd.exe"),
         ERROR_NOT_ENOUGH_QUOTA

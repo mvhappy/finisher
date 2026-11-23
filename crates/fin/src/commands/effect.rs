@@ -82,7 +82,7 @@ pub fn plan(b: &mut Builder<'_>, cmd: &EffectCmd, suffix: &str) -> Result<Value,
             let (tl, _, _) = addr::item(&b.work, &item)?;
             let rate = tl.rate;
             let params = parse_sets(&ScopeOf::Effect { kind: &a.kind }, &a.set, rate)?;
-            let id = format!("$fx{suffix}");
+            let id = super::builder::suffixed("$fx", suffix);
             b.push(Op::EffectAdd(EffectAdd {
                 item: a.item.clone(),
                 id: id.clone(),

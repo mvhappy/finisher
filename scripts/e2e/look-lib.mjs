@@ -4,7 +4,7 @@
 // killing the worker and copying a job directory aside.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, readFileSync, readdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
@@ -29,13 +29,23 @@ export function filesDigest(paths) {
 /** `{os}-{arch}` as the encode golden names a machine class. */
 export const machineClass = () => `${process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : process.platform}-${process.arch === "x64" ? "x86_64" : process.arch === "arm64" ? "aarch64" : process.arch}`;
 
-/** Decodes an 8-bit RGBA, non-interlaced PNG (what the worker writes): `{width, height, rgba}`. */
+/**
+ * The scenarios' timeline size, named on each look that checks frames at it: a default look is
+ * fitted to about 1.3 MP (#362), so 1080x1920 would be drawn at 844x1500.
+ */
+export const TIMELINE_SIZE = "1080x1920";
+
+/**
+ * Decodes an 8-bit, non-interlaced PNG the worker writes, RGBA or (a fully opaque frame, #362)
+ * RGB: `{width, height, rgba}`, RGB expanded with alpha 255.
+ */
 export function readPng(path) {
   const b = readFileSync(path);
   if (b.readUInt32BE(0) !== 0x89504e47) throw new Error(`${path}: not a PNG`);
   let pos = 8;
   let width = 0;
   let height = 0;
+  let bpp = 4;
   const idat = [];
   while (pos < b.length) {
     const len = b.readUInt32BE(pos);
@@ -44,21 +54,22 @@ export function readPng(path) {
     if (type === "IHDR") {
       width = data.readUInt32BE(0);
       height = data.readUInt32BE(4);
-      if (data[8] !== 8 || data[9] !== 6 || data[12] !== 0) throw new Error(`${path}: not 8-bit RGBA, non-interlaced (depth ${data[8]}, colour ${data[9]})`);
+      if (data[8] !== 8 || (data[9] !== 6 && data[9] !== 2) || data[12] !== 0) throw new Error(`${path}: not 8-bit RGB or RGBA, non-interlaced (depth ${data[8]}, colour ${data[9]})`);
+      bpp = data[9] === 6 ? 4 : 3;
     } else if (type === "IDAT") idat.push(data);
     else if (type === "IEND") break;
     pos += 12 + len;
   }
   const raw = inflateSync(Buffer.concat(idat));
-  const stride = width * 4;
-  const rgba = Buffer.alloc(stride * height);
+  const stride = width * bpp;
+  const px = Buffer.alloc(stride * height);
   for (let y = 0; y < height; y++) {
     const filter = raw[y * (stride + 1)];
     const line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
     for (let x = 0; x < stride; x++) {
-      const left = x >= 4 ? rgba[y * stride + x - 4] : 0;
-      const up = y > 0 ? rgba[(y - 1) * stride + x] : 0;
-      const upLeft = x >= 4 && y > 0 ? rgba[(y - 1) * stride + x - 4] : 0;
+      const left = x >= bpp ? px[y * stride + x - bpp] : 0;
+      const up = y > 0 ? px[(y - 1) * stride + x] : 0;
+      const upLeft = x >= bpp && y > 0 ? px[(y - 1) * stride + x - bpp] : 0;
       let v = line[x];
       if (filter === 1) v += left;
       else if (filter === 2) v += up;
@@ -68,9 +79,12 @@ export function readPng(path) {
         const [pa, pb, pc] = [Math.abs(p - left), Math.abs(p - up), Math.abs(p - upLeft)];
         v += pa <= pb && pa <= pc ? left : pb <= pc ? up : upLeft;
       } else if (filter !== 0) throw new Error(`${path}: PNG filter ${filter}`);
-      rgba[y * stride + x] = v & 0xff;
+      px[y * stride + x] = v & 0xff;
     }
   }
+  if (bpp === 4) return { width, height, rgba: px };
+  const rgba = Buffer.alloc(width * height * 4, 255);
+  for (let i = 0; i < width * height; i++) px.copy(rgba, i * 4, i * 3, i * 3 + 3);
   return { width, height, rgba };
 }
 
@@ -246,18 +260,39 @@ export function pngsBelow(dir) {
 }
 
 /**
- * Copies a running look's job directory aside as soon as its `in/` holds the snapshot, the
- * manifest and the params (the files `--replay` and `reference_render` read): `dest/in/…`.
- * Resolves with the job directory's path, or `undefined` when none showed up before `stop()`.
+ * Copies a running look's job directory aside as soon as its `in/` holds `files` (by default
+ * the snapshot, the manifest and the params: the files `--replay` and `reference_render` read;
+ * the layers scenario adds the SVG and template checks): `dest/in/…`. Resolves with the job
+ * directory's path, or `undefined` when none showed up before `stop()`.
  */
-export async function copyJobAside(jobsRoot, dest, stop) {
+export async function copyJobAside(jobsRoot, dest, stop, files = ["snapshot.json", "manifest.json", "params.json"]) {
   while (!stop()) {
     for (const name of safeList(jobsRoot)) {
       const inDir = join(jobsRoot, name, "in");
-      if (["snapshot.json", "manifest.json", "params.json"].every((f) => existsSync(join(inDir, f)))) {
+      if (files.every((f) => existsSync(join(inDir, f)))) {
         try {
-          cpSync(inDir, join(dest, "in"), { recursive: true });
-          if (["snapshot.json", "manifest.json", "params.json"].every((f) => existsSync(join(dest, "in", f)))) return join(jobsRoot, name);
+          // File by file: Node's native recursive `cpSync` aborts the whole process (an uncaught
+          // C++ filesystem_error) when the directory goes away mid-copy.
+          mkdirSync(join(dest, "in"), { recursive: true });
+          const copied = [];
+          for (const e of readdirSync(inDir, { withFileTypes: true })) {
+            if (!e.isFile()) continue;
+            copyFileSync(join(inDir, e.name), join(dest, "in", e.name));
+            copied.push(e.name);
+          }
+          // The host's writes are not atomic: a JSON file copied mid-write is taken again. Only
+          // this pass's files are judged: one a vanished job left in the shared `dest/in` (and
+          // this job lacks) must not hold the loop until `stop()` (#282).
+          const whole = (f) => {
+            if (!f.endsWith(".json")) return true;
+            try {
+              JSON.parse(readFileSync(join(dest, "in", f), "utf8"));
+              return true;
+            } catch {
+              return false;
+            }
+          };
+          if (files.every((f) => copied.includes(f)) && copied.every(whole)) return join(jobsRoot, name);
         } catch {
           // The job finished and its directory went away mid-copy: the caller runs the look again.
         }

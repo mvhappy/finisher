@@ -11,6 +11,7 @@ import type { CredentialFile, Node, Run, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { BuiltinAdapter } from "../src/agent/builtin/loop.ts";
+import { fixedGateway } from "../src/secrets/gateway.ts";
 import type { ModelClient, ModelResult, ModelStreamEvent } from "../src/agent/builtin/compat.ts";
 import type { ModelRequest } from "../src/agent/builtin/request.ts";
 import { Catalogue, ZERO_USAGE } from "../src/agent/catalogue/catalogue.ts";
@@ -26,7 +27,7 @@ import { cataloguePricing, type ToolCall, type ToolOutcome } from "../src/agent/
 import { AgentStore } from "../src/agent/store.ts";
 import { openControlStore } from "../src/control/db.ts";
 import { AgentServer, code } from "./support/agent-server.ts";
-import { addAsset, commit, confirmed, type Exit, insert, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, confirmed, type Exit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 import { FakeRegistry, makeRuntime, META, PEOPLE } from "./support/runtime-doubles.ts";
 
 let tmp: string;
@@ -85,6 +86,9 @@ const fakeTools = {
   },
 };
 
+/** The asset the setup added, as minted (ids carry the device tag). */
+let asset = "";
+
 async function boot(scripts: readonly FakeScript[]) {
   work.clear();
   firstWork.length = 0;
@@ -93,7 +97,7 @@ async function boot(scripts: readonly FakeScript[]) {
   await s.start();
   const local = await s.local();
   const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
-  ok(await commit(local, projectId, tx(id(), 0, [addAsset()])));
+  asset = minted(await commit(local, projectId, tx(id(), 0, [addAsset()])));
   return { local, projectId };
 }
 
@@ -138,7 +142,7 @@ async function runWith(by: NdjsonClient, sessionId: string, f: () => Promise<voi
 /** A commit on `branch` as `c`; its txId. */
 async function edit(c: NdjsonClient, projectId: string, branch: string, at = 0): Promise<string> {
   const txId = id();
-  ok(await commit(c, projectId, { ...tx(txId, 1, [insert(at)]), branch }));
+  ok(await commit(c, projectId, { ...tx(txId, 1, [insert(at, 1, asset)]), branch }));
   return txId;
 }
 
@@ -237,7 +241,7 @@ describe("rollback through the runtime and the engine", () => {
     let clip = "";
     await runWith(local, s.session.id, async () => {
       tryId = await tryBranch(s.client, projectId, root, "try-1");
-      const c = ok<{ bindings: Record<string, string> }>(await commit(s.client, projectId, { ...tx(id(), 1, [insert(2)]), branch: tryId }));
+      const c = ok<{ bindings: Record<string, string> }>(await commit(s.client, projectId, { ...tx(id(), 1, [insert(2, 1, asset)]), branch: tryId }));
       clip = c.bindings.$c!;
     });
     // Run 3's on the root: the root's undo is the newest, so it is made first.
@@ -423,7 +427,7 @@ describe("after the undos land", () => {
     let clip = "";
     await runWith(local, s.session.id, async () => {
       tryId = await tryBranch(s.client, projectId, root, "try-1");
-      clip = ok<{ bindings: Record<string, string> }>(await commit(s.client, projectId, { ...tx(id(), 1, [insert(2)]), branch: tryId })).bindings.$c!;
+      clip = ok<{ bindings: Record<string, string> }>(await commit(s.client, projectId, { ...tx(id(), 1, [insert(2, 1, asset)]), branch: tryId })).bindings.$c!;
     });
     let b = "";
     await runWith(local, s.session.id, async () => void (b = await edit(s.client, projectId, root, 1)));
@@ -622,7 +626,7 @@ describe("the built-in loop", () => {
       outcomes,
       ids: systemIds(clock),
     });
-    const adapter = BuiltinAdapter({ catalogue: CATALOGUE, finPath: "/x", client: () => client, nodes: (sid) => store.nodes(sid, 1, 1000) });
+    const adapter = BuiltinAdapter({ catalogue: CATALOGUE, finPath: "/x", gateway: fixedGateway(() => client), nodes: (sid) => store.nodes(sid, 1, 1000) });
     const h = makeRuntime({ store, control }, adapter, { clock, registry, rollbacks, pricing: cataloguePricing(CATALOGUE) });
     try {
       await h.runtime.boot();

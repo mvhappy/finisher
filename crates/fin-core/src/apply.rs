@@ -210,7 +210,7 @@ impl<'e> Applier<'e> {
                  transition.set, transition.remove, track.add, track.remove, track.move, \
                  track.set, timeline.add, timeline.set, timeline.remove, marker.add, \
                  marker.set, marker.remove, bin.add, bin.move, bin.remove, asset.move, \
-                 asset.remove, asset.reprobe, param.set, effect.add, effect.remove, \
+                 asset.remove, asset.reprobe, asset.update, param.set, effect.add, effect.remove, \
                  effect.move, keyframe.set, keyframe.remove, style.add, style.set, style.remove, font.pin, \
                  font.unpin, font.repin, caption.setText, caption.split, caption.merge, \
                  caption.setStyle, mask.set or mask.remove",
@@ -245,7 +245,8 @@ impl<'e> Applier<'e> {
                 Ok(inverse)
             })
         };
-        self.inverses.push(applied.map_err(|e| at_op(e, index))?);
+        let applied = applied.map_err(|e| at_op(hint_not_found(e, &self.project), index))?;
+        self.inverses.push(applied);
         self.ran.push(op.clone());
         Ok(self.own_diff(changes_before, before))
     }
@@ -294,6 +295,25 @@ impl<'e> Applier<'e> {
 /// An op index as a diff records it (a transaction never holds `u32::MAX` ops).
 fn op_index(index: usize) -> u32 {
     u32::try_from(index).unwrap_or(u32::MAX)
+}
+
+/// A `NOT_FOUND` literal id gets `details.didYouMean`: the ids in `project` with its prefix and
+/// number under another tag, or bare (spec 4 §4.9.1). Without one it is left as it is.
+pub fn hint_not_found(mut e: CoreError, project: &Project) -> CoreError {
+    if e.code != "NOT_FOUND" || e.details.get("didYouMean").is_some() {
+        return e;
+    }
+    let Some(id) = e.details.get("id").and_then(Value::as_str) else {
+        return e;
+    };
+    let near = crate::ids::did_you_mean(id, project.entity_ids());
+    if near.is_empty() {
+        return e;
+    }
+    if let Value::Object(map) = &mut e.details {
+        map.insert("didYouMean".to_string(), json!(near));
+    }
+    e.with_fix("ids carry their device tag; copy the whole id")
 }
 
 fn at_op(mut e: CoreError, index: usize) -> CoreError {

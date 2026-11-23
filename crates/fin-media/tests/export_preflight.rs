@@ -432,6 +432,28 @@ fn preflight_size_refusal_is_a_template_refusal() {
     assert_eq!(r.refusals[0].details["template"], "av1-web");
 }
 
+/// A macOS v2 capability answer: AV1 in software, H.264 through VideoToolbox, AAC through
+/// AudioToolbox.
+fn macos_caps() -> Value {
+    json!({
+        "codecs": [{ "codec": "av1", "profile": "main", "bitDepth": 8, "decode": "sw", "encode": "sw",
+                     "backends": [{ "name": "dav1d", "class": "software", "direction": "decode", "hw": false },
+                                  { "name": "svt-av1", "class": "software", "direction": "encode", "hw": false }] },
+                   { "codec": "h264", "profile": "high", "bitDepth": 8, "decode": "hw", "encode": "hw",
+                     "backends": [{ "name": "videotoolbox", "class": "os", "direction": "decode", "hw": true },
+                                  { "name": "videotoolbox", "class": "os", "direction": "encode", "hw": true }] }],
+        "audio": [{ "codec": "aac", "decode": "sw", "encode": "hw",
+                    "backends": [{ "name": "audiotoolbox", "class": "os", "direction": "encode", "hw": true }] },
+                  { "codec": "opus", "decode": "sw", "encode": "sw",
+                    "backends": [{ "name": "libopus", "class": "software", "direction": "decode", "hw": false }] }],
+        // Qualified on this machine (OD4, 6E Task 31), so the level alone refuses.
+        "encoders": [{ "backend": "videotoolbox", "class": "os", "codec": "h264", "hw": true, "intraOnly": true,
+                       "exportQuality": { "pass": true, "psnr": 45.0, "ssim": 0.99, "at": "2026-11-18T16:00:00Z" } }],
+        "gpu": null,
+        "worker": { "version": "0", "renderVersion": 2, "sandbox": "none", "qualityCheck": 1 }
+    })
+}
+
 /// H.264 through an OS encoder (a macOS v2 answer) at a size no level admits: Task 3's level
 /// refusal, with the template and the highest level in its details.
 #[test]
@@ -445,21 +467,7 @@ fn preflight_level_refusal_names_template_and_level() {
     f["render"]["resolution"] = json!({ "width": 8192, "height": 8192 });
     f["render"]["range"]["rate"] = json!("60");
     f["render"]["range"]["frames"] = json!(600);
-    f["caps"] = json!({
-        "codecs": [{ "codec": "av1", "profile": "main", "bitDepth": 8, "decode": "sw", "encode": "sw",
-                     "backends": [{ "name": "dav1d", "class": "software", "direction": "decode", "hw": false },
-                                  { "name": "svt-av1", "class": "software", "direction": "encode", "hw": false }] },
-                   { "codec": "h264", "profile": "high", "bitDepth": 8, "decode": "hw", "encode": "hw",
-                     "backends": [{ "name": "videotoolbox", "class": "os", "direction": "decode", "hw": true },
-                                  { "name": "videotoolbox", "class": "os", "direction": "encode", "hw": true }] }],
-        "audio": [{ "codec": "aac", "decode": "sw", "encode": "hw",
-                    "backends": [{ "name": "audiotoolbox", "class": "os", "direction": "encode", "hw": true }] },
-                  { "codec": "opus", "decode": "sw", "encode": "sw",
-                    "backends": [{ "name": "libopus", "class": "software", "direction": "decode", "hw": false }] }],
-        "encoders": [{ "backend": "videotoolbox", "class": "os", "codec": "h264", "hw": true, "intraOnly": true }],
-        "gpu": null,
-        "worker": { "version": "0", "renderVersion": 2, "sandbox": "none" }
-    });
+    f["caps"] = macos_caps();
     let r = check(&f);
     assert_eq!(
         codes(&r.refusals),
@@ -473,6 +481,44 @@ fn preflight_level_refusal_names_template_and_level() {
     assert_eq!(e.details["missing"][0]["codec"], "h264");
     assert_eq!(e.details["missing"][0]["profile"], "high");
     assert_eq!(e.details["missing"][0]["level"], 62);
+}
+
+/// VideoToolbox names H.264 High 3.0 to 5.2 only (6E Task 20): an 8K export needs 6.0, which
+/// Table A-1 has but no macOS encoder signals, so the preflight refuses it as a level
+/// refusal naming the template, the encoder and its highest level, instead of letting the
+/// worker fail at open.
+#[test]
+fn preflight_refuses_a_level_past_videotoolbox() {
+    let mut f = base();
+    let mut t = serde_json::to_value(template::find("master-16x9-1080p").unwrap()).unwrap();
+    t["name"] = json!("h264-8k");
+    t["video"]["size"] = json!({ "fixed": { "width": 7680, "height": 4320 } });
+    f["template"] = t;
+    f["os"] = json!("macos");
+    f["caps"] = macos_caps();
+    f["render"]["resolution"] = json!({ "width": 7680, "height": 4320 });
+    let r = check(&f);
+    assert_eq!(
+        codes(&r.refusals),
+        ["EXPORT_TEMPLATE_UNSUPPORTED"],
+        "{:#?}",
+        r.refusals
+    );
+    let e = &r.refusals[0];
+    assert_eq!(e.details["reason"], "level");
+    assert_eq!(e.details["template"], "h264-8k");
+    assert_eq!(e.details["needs"], 60);
+    assert_eq!(e.details["backends"], json!(["videotoolbox"]));
+    let row = &e.details["missing"][0];
+    assert_eq!(row["codec"], "h264");
+    assert_eq!(row["profile"], "high");
+    assert_eq!(row["level"], 52);
+    assert!(e.message.starts_with("h264-8k: "), "{}", e.message);
+    // 4K (level 5.1) is within VideoToolbox's levels.
+    f["template"]["video"]["size"] = json!({ "fixed": { "width": 3840, "height": 2160 } });
+    f["render"]["resolution"] = json!({ "width": 3840, "height": 2160 });
+    let r = check(&f);
+    assert!(r.refusals.is_empty(), "{:#?}", r.refusals);
 }
 
 /// Two template problems are one refusal listing both.
@@ -497,8 +543,9 @@ fn preflight_template_problems_merge() {
     assert_eq!(reasons, ["noEncoder", "size"]);
 }
 
+/// OD4 (6E Task 31): a GPU encoder this machine has not qualified is never offered.
 #[test]
-fn preflight_policy_never_offers_a_gpu_encoder() {
+fn preflight_policy_never_offers_an_unqualified_gpu_encoder() {
     let mut f = base();
     f["template"] = json!(template::find("master-16x9-1080p").unwrap());
     f["os"] = json!("windows");
@@ -522,7 +569,7 @@ fn preflight_policy_never_offers_a_gpu_encoder() {
             "{purpose}"
         );
         assert_eq!(
-            r.refusals[0].details["missing"][0]["reason"], "gpuForDistributed",
+            r.refusals[0].details["missing"][0]["reason"], "notQualified",
             "{purpose}"
         );
     }

@@ -7,9 +7,29 @@
 //!   `FILE_FLAG_BACKUP_SEMANTICS`. A zero volume serial or file index (FAT/exFAT, some
 //!   redirectors) is unknown (`None`). A hard-linked copy (`cp -al`, rsnapshot) has new
 //!   directories, so it is never the same directory.
+//! - `file_identity` (Windows): a regular file the same way, for the scan cache (Unix takes
+//!   device and inode from the listing itself).
 //! - [`machine_id`]: the OS's machine id: `/etc/machine-id` (or `/var/lib/dbus/machine-id`)
 //!   on Linux, the host UUID (`gethostuuid`, the IOPlatformUUID) on macOS, `MachineGuid`
 //!   under `HKLM\SOFTWARE\Microsoft\Cryptography` on Windows. `None` when it cannot be read.
+//! - [`instance`] (spec §4.9.1 "Clones mint a server id at first run"): clone signals the
+//!   machine id misses (an image's baked-in `/etc/machine-id`, an un-sysprepped VM). The
+//!   server id belongs to the server-data directory ([`dir_identity`]); these values name why
+//!   a copied directory is renewed, and a container id that differs on the same directory is
+//!   a recreated container, which keeps the id (`server_id::server_identity`). On Linux only,
+//!   each field `None` when absent or unreadable:
+//!   - the container id: the 64-hex id a runtime (Docker, containerd/CRI, CRI-O, Podman) gives
+//!     the container, found as the last 64-hex component of a `/proc/self/cgroup` path, bare
+//!     (`/docker/<id>`, cgroup v1, Kubernetes) or as a scope (`docker-<id>.scope`,
+//!     `cri-containerd-`, `crio-`, `libpod-`); with a cgroup namespace (`0::/`, cgroup v2) the
+//!     path names nothing, so `/proc/self/mountinfo` is read: the runtime's bind mount of
+//!     `/etc/hostname`, `/etc/hosts` or `/etc/resolv.conf` from a `containers/<id>`,
+//!     `overlay-containers/<id>` or (CRI, the pod's sandbox) `sandboxes/<id>` directory;
+//!   - `/sys/class/dmi/id/product_uuid`, the hypervisor's or firmware's system UUID, which a
+//!     hypervisor renews in a clone. Usually readable by root only. Firmware placeholders (one
+//!     repeated digit, not a UUID) are `None`.
+//!
+//!   [`InstanceProbe`] names the files read, so tests give their own.
 
 use std::path::Path;
 
@@ -23,16 +43,37 @@ pub(crate) fn dir_identity(p: &Path) -> Option<String> {
 #[cfg(windows)]
 pub(crate) fn dir_identity(p: &Path) -> Option<String> {
     use std::os::windows::fs::OpenOptionsExt;
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_INFO, FileIdInfo,
-        GetFileInformationByHandle, GetFileInformationByHandleEx,
-    };
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
     let f = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
         .open(p)
         .ok()?;
+    Some(match win_id(&f)? {
+        (serial, WinId::Full(id)) => {
+            let hex: String = id.iter().map(|b| format!("{b:02x}")).collect();
+            format!("win:{serial}:{hex}")
+        }
+        (serial, WinId::Index(index)) => format!("win:{serial}:{index:x}"),
+    })
+}
+
+/// A Windows file id: the 128-bit `FileIdInfo` id (ReFS), or the 64-bit file index.
+#[cfg(windows)]
+enum WinId {
+    Full([u8; 16]),
+    Index(u64),
+}
+
+/// The volume serial number and file id of the file or directory open as `f`; `None` when
+/// either is zero (unknown: FAT/exFAT, some redirectors).
+#[cfg(windows)]
+fn win_id(f: &std::fs::File) -> Option<(u64, WinId)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_ID_INFO, FileIdInfo, GetFileInformationByHandle,
+        GetFileInformationByHandleEx,
+    };
     let h = f.as_raw_handle() as _;
     // SAFETY: an all-zero FILE_ID_INFO is a valid value of that plain struct.
     let mut id: FILE_ID_INFO = unsafe { std::mem::zeroed() };
@@ -46,20 +87,38 @@ pub(crate) fn dir_identity(p: &Path) -> Option<String> {
         )
     };
     if ok != 0 && id.VolumeSerialNumber != 0 && id.FileId.Identifier.iter().any(|b| *b != 0) {
-        let hex: String = id
-            .FileId
-            .Identifier
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        return Some(format!("win:{}:{hex}", id.VolumeSerialNumber));
+        return Some((id.VolumeSerialNumber, WinId::Full(id.FileId.Identifier)));
     }
     // SAFETY: as above, for the older call.
     let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
     let ok = unsafe { GetFileInformationByHandle(h, &mut info) };
     let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
     (ok != 0 && info.dwVolumeSerialNumber != 0 && index != 0)
-        .then(|| format!("win:{}:{index:x}", info.dwVolumeSerialNumber))
+        .then_some((u64::from(info.dwVolumeSerialNumber), WinId::Index(index)))
+}
+
+/// A regular file's identity for the scan cache (`crate::scan`): on Windows the volume serial
+/// number and file id, from a handle opened for attributes only (no data access, every
+/// sharing mode, so a file another program holds open still answers). Unlike the creation
+/// time, it changes when a file is renamed over the name, also within NTFS tunnelling's
+/// 15 s or by `ReplaceFile`. `None`: unknown.
+#[cfg(windows)]
+pub(crate) fn file_identity(p: &Path) -> Option<(u64, u128)> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE,
+    };
+    let f = std::fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(p)
+        .ok()?;
+    Some(match win_id(&f)? {
+        (serial, WinId::Full(id)) => (serial, u128::from_le_bytes(id)),
+        (serial, WinId::Index(index)) => (serial, u128::from(index)),
+    })
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -149,9 +208,218 @@ fn os_machine_id() -> Option<String> {
     None
 }
 
+/// This process's instance: the container it runs in and the hypervisor's (or firmware's)
+/// system UUID (module docs). `None` fields: none, or not readable.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Instance {
+    pub container: Option<String>,
+    pub product_uuid: Option<String>,
+}
+
+/// Where [`instance`] reads from: the OS's files, or a test's.
+#[derive(Debug, Clone)]
+pub(crate) struct InstanceProbe {
+    pub cgroup: std::path::PathBuf,
+    pub mountinfo: std::path::PathBuf,
+    pub product_uuid: std::path::PathBuf,
+}
+
+impl InstanceProbe {
+    /// The Linux files; on other OSes nothing (no container ids, no DMI file).
+    fn os() -> Option<Self> {
+        cfg!(any(target_os = "linux", target_os = "android")).then(|| Self {
+            cgroup: "/proc/self/cgroup".into(),
+            mountinfo: "/proc/self/mountinfo".into(),
+            product_uuid: "/sys/class/dmi/id/product_uuid".into(),
+        })
+    }
+
+    pub(crate) fn read(&self) -> Instance {
+        let text = |p: &Path| std::fs::read_to_string(p).unwrap_or_default();
+        let uuid = std::fs::read_to_string(&self.product_uuid)
+            .ok()
+            .and_then(|s| {
+                let u = s.trim().to_ascii_lowercase();
+                let hex: Vec<u8> = u.bytes().filter(|b| *b != b'-').collect();
+                // Firmware placeholders (all zeros, all ones, "Not Settable") are no identity.
+                let real = hex.len() == 32
+                    && hex.iter().all(u8::is_ascii_hexdigit)
+                    && hex.iter().any(|b| *b != hex[0]);
+                real.then_some(u)
+            });
+        Instance {
+            container: container_id(&text(&self.cgroup), &text(&self.mountinfo)),
+            product_uuid: uuid,
+        }
+    }
+}
+
+/// A container runtime's 64-hex id, lowercased.
+fn container_hex(s: &str) -> Option<String> {
+    (s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())).then(|| s.to_ascii_lowercase())
+}
+
+/// The container id in `/proc/self/cgroup` (`cgroup`) or else `/proc/self/mountinfo`
+/// (module docs).
+pub(crate) fn container_id(cgroup: &str, mountinfo: &str) -> Option<String> {
+    // cgroup lines are `<id>:<controllers>:<path>`; the path's last 64-hex component, bare
+    // (`/docker/<id>`, `/kubepods/.../<id>`) or as a systemd scope (`docker-<id>.scope`).
+    let from_cgroup = cgroup.lines().find_map(|line| {
+        let path = line.splitn(3, ':').nth(2)?;
+        path.split('/').rev().find_map(|part| {
+            let part = part.strip_suffix(".scope").unwrap_or(part);
+            let id = part.rsplit('-').next().unwrap_or(part);
+            container_hex(id)
+        })
+    });
+    if from_cgroup.is_some() {
+        return from_cgroup;
+    }
+    // mountinfo lines are `<id> <parent> <dev> <root> <mount point> ...`: the runtime's bind
+    // mounts of the files it writes per container name the container's directory.
+    mountinfo.lines().find_map(|line| {
+        let mut fields = line.split(' ').skip(3);
+        let (root, point) = (fields.next()?, fields.next()?);
+        if !matches!(point, "/etc/hostname" | "/etc/hosts" | "/etc/resolv.conf") {
+            return None;
+        }
+        let parts: Vec<&str> = root.split('/').collect();
+        parts.windows(2).find_map(|w| {
+            matches!(w[0], "containers" | "overlay-containers" | "sandboxes")
+                .then(|| container_hex(w[1]))
+                .flatten()
+        })
+    })
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+thread_local! {
+    static INSTANCE: std::cell::RefCell<Option<Instance>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Test hook: on this thread, [`instance`] returns these (`None`: none, or unreadable).
+#[cfg(any(test, feature = "test-hooks"))]
+#[doc(hidden)]
+pub fn set_instance_for_test(container: Option<&str>, product_uuid: Option<&str>) {
+    INSTANCE.with(|i| {
+        *i.borrow_mut() = Some(Instance {
+            container: container.map(str::to_string),
+            product_uuid: product_uuid.map(str::to_string),
+        })
+    });
+}
+
+pub(crate) fn instance() -> Instance {
+    #[cfg(any(test, feature = "test-hooks"))]
+    if let Some(i) = INSTANCE.with(|i| i.borrow().clone()) {
+        return i;
+    }
+    InstanceProbe::os().map(|p| p.read()).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const HEX: &str = "4f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8";
+
+    /// cgroup v1 as Docker, Kubernetes and systemd-managed Docker write it.
+    #[test]
+    fn the_container_id_is_read_from_cgroup_v1() {
+        let docker = format!(
+            "12:memory:/docker/{HEX}\n11:cpu,cpuacct:/docker/{HEX}\n1:name=systemd:/docker/{HEX}\n"
+        );
+        assert_eq!(container_id(&docker, "").as_deref(), Some(HEX));
+        let kube =
+            format!("4:pids:/kubepods/burstable/pod0b7e3a2c-1d2f-4a5b-8c9d-0e1f2a3b4c5d/{HEX}\n");
+        assert_eq!(container_id(&kube, "").as_deref(), Some(HEX));
+        let scope = format!("3:devices:/system.slice/docker-{HEX}.scope\n");
+        assert_eq!(container_id(&scope, "").as_deref(), Some(HEX));
+    }
+
+    /// cgroup v2 without a cgroup namespace names the container's scope.
+    #[test]
+    fn the_container_id_is_read_from_cgroup_v2_scopes() {
+        for prefix in ["docker-", "cri-containerd-", "crio-", "libpod-"] {
+            let line = format!(
+                "0::/kubepods.slice/kubepods-besteffort.slice/kubepods-besteffort-pod1.slice/{prefix}{HEX}.scope\n"
+            );
+            assert_eq!(container_id(&line, "").as_deref(), Some(HEX), "{prefix}");
+        }
+        let upper = format!("0::/docker/{}\n", HEX.to_ascii_uppercase());
+        assert_eq!(container_id(&upper, "").as_deref(), Some(HEX), "lowercased");
+    }
+
+    /// With a cgroup namespace (`0::/`), the runtime's bind mounts of /etc/hostname,
+    /// /etc/hosts and /etc/resolv.conf still name the container.
+    #[test]
+    fn the_container_id_is_read_from_mountinfo_when_cgroup_is_namespaced() {
+        let docker = format!(
+            "736 735 0:150 / / rw,relatime master:1 - overlay overlay rw\n\
+             750 736 259:1 /var/lib/docker/containers/{HEX}/resolv.conf /etc/resolv.conf rw,relatime - ext4 /dev/root rw\n"
+        );
+        assert_eq!(container_id("0::/\n", &docker).as_deref(), Some(HEX));
+        let podman = format!(
+            "60 50 0:40 /containers/storage/overlay-containers/{HEX}/userdata/hostname /etc/hostname rw - tmpfs tmpfs rw\n"
+        );
+        assert_eq!(container_id("0::/\n", &podman).as_deref(), Some(HEX));
+        let cri = format!(
+            "61 50 259:1 /var/lib/containerd/io.containerd.grpc.v1.cri/sandboxes/{HEX}/hosts /etc/hosts rw - ext4 /dev/root rw\n"
+        );
+        assert_eq!(container_id("0::/\n", &cri).as_deref(), Some(HEX));
+    }
+
+    /// A host process has no container id, and a container path mounted elsewhere is no clue.
+    #[test]
+    fn a_host_has_no_container_id() {
+        let host = "0::/user.slice/user-1000.slice/session-3.scope\n";
+        let mounts = format!(
+            "29 1 259:1 / / rw,relatime shared:1 - ext4 /dev/root rw\n\
+             90 29 259:1 /var/lib/docker/containers/{HEX} /mnt/inspect rw - ext4 /dev/root rw\n"
+        );
+        assert_eq!(container_id(host, &mounts), None);
+        assert_eq!(container_id("12:memory:/docker/not-an-id\n", ""), None);
+        assert_eq!(
+            container_id(&format!("0::/docker/{}\n", &HEX[..63]), ""),
+            None
+        );
+    }
+
+    /// The probe reads its three files; an unreadable DMI file (root-only) is `None`.
+    #[test]
+    fn the_probe_reads_the_container_and_the_dmi_product_uuid() {
+        let tmp = tempfile::tempdir().unwrap();
+        let probe = InstanceProbe {
+            cgroup: tmp.path().join("cgroup"),
+            mountinfo: tmp.path().join("mountinfo"),
+            product_uuid: tmp.path().join("product_uuid"),
+        };
+        assert_eq!(probe.read(), Instance::default(), "nothing readable");
+        std::fs::write(&probe.cgroup, format!("0::/docker/{HEX}\n")).unwrap();
+        std::fs::write(&probe.mountinfo, "").unwrap();
+        std::fs::write(
+            &probe.product_uuid,
+            "4C4C4544-0042-3510-8048-B4C04F4E4B32\n",
+        )
+        .unwrap();
+        assert_eq!(
+            probe.read(),
+            Instance {
+                container: Some(HEX.to_string()),
+                product_uuid: Some("4c4c4544-0042-3510-8048-b4c04f4e4b32".to_string()),
+            }
+        );
+        // Placeholders some firmwares ship are no identity.
+        for junk in [
+            "00000000-0000-0000-0000-000000000000",
+            "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF",
+            "Not Settable",
+            "",
+        ] {
+            std::fs::write(&probe.product_uuid, junk).unwrap();
+            assert_eq!(probe.read().product_uuid, None, "{junk}");
+        }
+    }
 
     /// The OS's own id, in the shape each source gives (spec §3.13 item 9).
     #[test]

@@ -15,6 +15,12 @@
 //! its body read through `net.read`, `log`) are [`Host`]'s methods. Plugins propose
 //! transactions of fin-core ops; the host validates and commits them under the invoker.
 //!
+//! **Files** are named by handle and a relative path, never by a host path (plugin protocol
+//! 1.0, arch D46): [`Host::open`], [`Host::list`] and [`Host::remove`] under the handles the
+//! job's [`PluginContext::handles`] lists, their roots read from the spawn environment once
+//! ([`roots`]); a cold job's own files are [`Host::input`] and [`Host::output`] (feature
+//! `files`).
+//!
 //! ```no_run
 //! use fin_plugin_sdk::prelude::*;
 //!
@@ -48,7 +54,10 @@ pub mod files;
 pub mod hook;
 pub mod host;
 mod macros;
+pub mod model;
+mod open_at;
 pub mod prelude;
+pub mod roots;
 pub mod runtime;
 pub mod snapshot;
 
@@ -60,14 +69,16 @@ pub use fin_plugin_api::protocol::{
 };
 pub use hook::HookCall;
 pub use host::{Host, HttpResponse, http_get};
+pub use roots::{DirEntry, EntryKind, FileMode, HandleFile};
 pub use snapshot::{SetAside, Snapshot};
 
-/// Re-exported so a plugin builds ops and reads snapshots without its own dependency.
-pub use fin_core;
+/// The `fin-core` types a plugin builds ops and reads snapshots with are [`model`]'s, named one
+/// by one (arch D45); these crates are re-exported whole.
 pub use fin_plugin_api;
 pub use serde_json;
 
-/// The envelope minor this SDK speaks, sent in `hello.minor` (5C Decision 3: a host older than
-/// this answers or drops what it does not know by the minor rule). It is the envelope's own
-/// minor: the SDK knows no message the tree's runtime does not.
-pub const MINOR: u32 = fin_jobs::MINOR;
+/// The plugin protocol minor this SDK speaks (arch D46), sent in `hello.plugin.protocol` as
+/// `1.<minor>` ([`fin_jobs::plugin_wire::PLUGIN_PROTOCOL`]). It is the plugin protocol's own,
+/// never the envelope's (`fin_jobs::MINOR`): an envelope bump leaves a rebuilt plugin at 1.0,
+/// and `hello.v`/`minor` are the frozen `PLUGIN_WIRE_V`/`PLUGIN_WIRE_MINOR`.
+pub const PROTOCOL_MINOR: u32 = fin_jobs::plugin_wire::PLUGIN_PROTOCOL_MINOR;

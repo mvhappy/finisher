@@ -92,6 +92,7 @@ impl crate::backend::Backend for Answers {
         &self,
         _tx: &fin_core::Tx,
         _generation: Option<&Value>,
+        _opts: &crate::backend::CommitOpts,
     ) -> Result<CommittedTx, fin_core::CoreError> {
         unreachable!()
     }

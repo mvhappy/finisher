@@ -52,15 +52,15 @@ fn backups(s: &Store) -> Vec<PathBuf> {
 fn records_imported_at_open_are_announced_by_the_first_tick() {
     let e = env();
     let mut a = e.create("a");
-    commit(&mut a, "t0", vec![asset("/m/a.mov")]);
+    let a1 = commit(&mut a, "t0", vec![asset("/m/a.mov")]).bindings["$a"].clone();
     e.flush(&mut a);
     // B has no database: open builds one (a rebuild), announced as such.
     let mut b = e.open("b");
     let first = e.poll(&mut b).events;
     assert!(matches!(first[0], StoreEvent::Rebuilt { .. }), "{first:?}");
     drop(b);
-    commit(&mut a, "t1", vec![insert(0, "a1")]);
-    commit(&mut a, "t2", vec![insert(1, "a1")]);
+    commit(&mut a, "t1", vec![insert(0, &a1)]);
+    commit(&mut a, "t2", vec![insert(1, &a1)]);
     e.flush(&mut a);
     // Reopened, B imports inside open.
     let mut b = e.open("b");

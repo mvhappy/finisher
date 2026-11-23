@@ -74,6 +74,7 @@ fn rename(s: &mut Store, tx_id: &str, b: &str, name: &str) {
         archived: None,
         dry_run: false,
         args_hash: None,
+        expect_head: None,
     })
     .unwrap();
 }
@@ -109,12 +110,30 @@ fn split(
     late: impl FnOnce(&mut Store),
     won: impl FnOnce(&mut Store),
 ) -> Split {
+    split_with(e, false, before, late, won)
+}
+
+/// [`split`]; with `twin`, B is a clone of A: A's `server-id` copied into B's server data
+/// before B first opens (without `server-id.origin`, so it is kept), so B adopts A's claim and
+/// mints A's tagged ids (spec 4 §4.9.1, cloned server ids).
+fn split_with(
+    e: &Env,
+    twin: bool,
+    before: impl FnOnce(&mut Store),
+    late: impl FnOnce(&mut Store),
+    won: impl FnOnce(&mut Store),
+) -> Split {
     let mut a = e.create("a");
     commit(&mut a, "t0", vec![asset("/m/0.mov")]);
     before(&mut a);
     e.flush(&mut a);
     let mut f = e.open("f");
+    if twin {
+        fs::create_dir_all(e.data("b")).unwrap();
+        fs::copy(e.data("a").join("server-id"), e.data("b").join("server-id")).unwrap();
+    }
     let mut b = e.open("b");
+    assert_eq!(twin, b.server_id() == a.server_id());
     freeze(&a);
     poll_until_held(e, &mut b, 80);
     assert_eq!(held_epoch(&b), Some(2));
@@ -236,21 +255,31 @@ fn rows_of(s: &Store, branch: &str) -> (i64, i64, i64) {
     (n("txs"), n("snapshots"), n("segments"))
 }
 
+/// The project's first asset (A's `a1_<tag>`), as `s` sees it.
+fn a1(s: &Store) -> String {
+    let (_, p) = s.snapshot(MAIN).unwrap();
+    p.assets.keys().next().unwrap().clone()
+}
+
 fn late_child(a: &mut Store) {
-    assert_eq!(branch(a, "xb", "side", MAIN), "br1");
-    on(a, "x1", "br1", vec![insert(0, "a1")]);
+    let br1 = tg(a, "br1");
+    assert_eq!(branch(a, "xb", "side", MAIN), br1);
+    let a1 = a1(a);
+    on(a, "x1", &br1, vec![insert(0, &a1)]);
 }
 
 fn winner(b: &mut Store) {
-    commit(b, "u1", vec![insert(0, "a1")]);
+    let a1 = a1(b);
+    commit(b, "u1", vec![insert(0, &a1)]);
 }
 
 #[test]
 fn rewind_cascades_to_child() {
     let e = env();
-    let Split { b, mut f, .. } = split(&e, |_| {}, late_child, winner);
+    let Split { a, b, mut f } = split(&e, |_| {}, late_child, winner);
+    let br1 = tg(&a, "br1");
     assert_eq!(
-        (f.head(MAIN), f.head("br1")),
+        (f.head(MAIN), f.head(&br1)),
         (2, 2),
         "F applied the late line"
     );
@@ -259,7 +288,7 @@ fn rewind_cascades_to_child() {
         rewound(&r.events),
         [
             (MAIN.to_string(), 2, 1, false, 1),
-            ("br1".to_string(), 0, 1, false, 1)
+            (br1.clone(), 0, 1, false, 1)
         ],
         "{:?}",
         r.events
@@ -269,13 +298,13 @@ fn rewind_cascades_to_child() {
     assert_eq!(f.snapshot(MAIN).unwrap(), b.snapshot(MAIN).unwrap());
     assert_eq!(names(&f), [(MAIN.to_string(), MAIN.to_string())]);
     assert_eq!(
-        rows_of(&f, "br1"),
+        rows_of(&f, &br1),
         (0, 0, 0),
         "rows, snapshots and segments rows gone"
     );
-    assert_eq!(f.generation("br1"), 1);
+    assert_eq!(f.generation(&br1), 1);
     let q = |id: &str, b: &str| (id.into(), b.into(), "SUPERSEDED".into(), "folder".into());
-    assert_eq!(quarantine(&f), [q("x1", "br1"), q("xb", MAIN)]);
+    assert_eq!(quarantine(&f), [q("x1", &br1), q("xb", MAIN)]);
     assert!(f.status().unknown_branches.is_empty());
 
     // G saw every file at once: the same state, quarantine set and index.
@@ -289,30 +318,32 @@ fn rewind_cascades_to_child() {
     let r = e.poll(&mut f);
     assert!(rewound(&r.events).is_empty());
     assert_eq!(quarantine(&f).len(), 2);
-    assert_eq!(f.generation("br1"), 1);
+    assert_eq!(f.generation(&br1), 1);
 }
 
 #[test]
 fn rewind_keeps_child_whose_branch_record_survives() {
     let e = env();
-    let Split { mut f, .. } = split(
+    let Split { a, mut f, .. } = split(
         &e,
         late_child,
         |a| {
             commit(a, "t1", vec![asset("/m/1.mov")]);
-            on(a, "x2", "br1", vec![insert(1, "a1")]);
+            let (br1, a1) = (tg(a, "br1"), a1(a));
+            on(a, "x2", &br1, vec![insert(1, &a1)]);
         },
         winner,
     );
-    assert_eq!((f.head(MAIN), f.head("br1")), (3, 3));
+    let br1 = tg(&a, "br1");
+    assert_eq!((f.head(MAIN), f.head(&br1)), (3, 3));
     let r = e.poll(&mut f);
     assert_eq!(rewound(&r.events), [(MAIN.to_string(), 3, 1, false, 1)]);
-    assert_eq!(f.generation("br1"), 0);
-    assert_eq!(f.head("br1"), 3, "the child keeps its rows");
+    assert_eq!(f.generation(&br1), 0);
+    assert_eq!(f.head(&br1), 3, "the child keeps its rows");
     assert_eq!(names(&f).len(), 2);
     let g = e.open("g");
     assert_eq!(g.snapshot(MAIN).unwrap(), f.snapshot(MAIN).unwrap());
-    assert_eq!(g.snapshot("br1").unwrap(), f.snapshot("br1").unwrap());
+    assert_eq!(g.snapshot(&br1).unwrap(), f.snapshot(&br1).unwrap());
     assert_eq!(aside(&g), aside(&f));
     assert_eq!(names(&g), names(&f));
 }
@@ -321,6 +352,7 @@ fn rewind_keeps_child_whose_branch_record_survives() {
 fn diverged_tail_with_branch_record_cascades_to_child() {
     let e = env();
     let Split { mut a, b, .. } = split(&e, |_| {}, |_| {}, winner);
+    let (br1, br2) = (tg(&a, "br1"), tg(&a, "br2"));
     late_child(&mut a); // never exported
     a.set_test_lease(1, false);
     let r = e.poll(&mut a);
@@ -328,15 +360,15 @@ fn diverged_tail_with_branch_record_cascades_to_child() {
         rewound(&r.events),
         [
             (MAIN.to_string(), 2, 1, true, 1),
-            ("br1".to_string(), 0, 1, true, 1)
+            (br1.clone(), 0, 1, true, 1)
         ]
     );
     assert_eq!(applied(&r.events), ["u1"]);
     assert_eq!(a.snapshot(MAIN).unwrap(), b.snapshot(MAIN).unwrap());
     assert_eq!(names(&a), [(MAIN.to_string(), MAIN.to_string())]);
-    assert_eq!(rows_of(&a, "br1"), (0, 0, 0));
+    assert_eq!(rows_of(&a, &br1), (0, 0, 0));
     let q = |id: &str, b: &str| (id.into(), b.into(), "DIVERGED_TAIL".into(), "local".into());
-    assert_eq!(quarantine(&a), [q("x1", "br1"), q("xb", MAIN)]);
+    assert_eq!(quarantine(&a), [q("x1", &br1), q("xb", MAIN)]);
     assert!(
         links(&a).is_empty(),
         "the lost branch record's link is gone"
@@ -344,35 +376,37 @@ fn diverged_tail_with_branch_record_cascades_to_child() {
 
     // A writes again later: the id the lost record used is never handed out again.
     a.set_test_lease(3, true);
-    assert_eq!(branch(&mut a, "zb", "again", MAIN), "br2");
+    assert_eq!(branch(&mut a, "zb", "again", MAIN), br2);
 }
 
 #[test]
 fn cascade_recurses_to_grandchildren() {
     let e = env();
-    let Split { b, mut f, .. } = split(
+    let Split { a, b, mut f } = split(
         &e,
         |_| {},
         |a| {
             late_child(a);
-            assert_eq!(branch(a, "xg", "deeper", "br1"), "br2");
-            on(a, "x2", "br2", vec![insert(2, "a1")]);
+            let (br1, br2, a1) = (tg(a, "br1"), tg(a, "br2"), a1(a));
+            assert_eq!(branch(a, "xg", "deeper", &br1), br2);
+            on(a, "x2", &br2, vec![insert(2, &a1)]);
         },
         winner,
     );
+    let (br1, br2) = (tg(&a, "br1"), tg(&a, "br2"));
     assert_eq!(names(&f).len(), 3, "F applied the late line");
     let r = e.poll(&mut f);
     assert_eq!(
         rewound(&r.events),
         [
             (MAIN.to_string(), 2, 1, false, 1),
-            ("br1".to_string(), 0, 2, false, 1),
-            ("br2".to_string(), 0, 1, false, 1),
+            (br1.clone(), 0, 2, false, 1),
+            (br2.clone(), 0, 1, false, 1),
         ]
     );
     assert_eq!(f.snapshot(MAIN).unwrap(), b.snapshot(MAIN).unwrap());
     assert_eq!(names(&f).len(), 1);
-    assert_eq!(rows_of(&f, "br2"), (0, 0, 0));
+    assert_eq!(rows_of(&f, &br2), (0, 0, 0));
     let ids: Vec<String> = quarantine(&f).into_iter().map(|q| q.0).collect();
     assert_eq!(ids, ["x1", "x2", "xb", "xg"]);
     let g = e.open("g");
@@ -468,24 +502,27 @@ fn record_links_follow_rewound_rows() {
     // seq: the link of the lost record goes, B's takes its seq, and the index forgets the
     // rename.
     let e = env();
-    let Split { b, mut f, .. } = split(
+    // Each device mints its own ids (spec 4 §4.9.1): B's branch is its own `br1`.
+    let Split { a, b, mut f } = split(
         &e,
-        |a| assert_eq!(branch(a, "xb", "side", MAIN), "br1"),
-        |a| rename(a, "xs", "br1", "renamed"),
-        |b| assert_eq!(branch(b, "yb", "b-side", MAIN), "br2"),
+        |a| assert_eq!(branch(a, "xb", "side", MAIN), tg(a, "br1")),
+        |a| rename(a, "xs", &tg(a, "br1"), "renamed"),
+        |b| assert_eq!(branch(b, "yb", "b-side", MAIN), tg(b, "br1")),
     );
+    let (br1, br2) = (tg(&a, "br1"), tg(&b, "br1"));
+    assert_ne!(br1, br2);
     assert_eq!(names(&f)[1].1, "renamed");
     let r = e.poll(&mut f);
     assert_eq!(rewound(&r.events), [(MAIN.to_string(), 3, 1, false, 1)]);
-    assert_eq!(f.generation("br1"), 0, "its branch record survives");
-    assert_eq!(
-        names(&f),
-        [
-            (MAIN.to_string(), MAIN.to_string()),
-            ("br1".to_string(), "side".to_string()),
-            ("br2".to_string(), "b-side".to_string()),
-        ]
-    );
+    assert_eq!(f.generation(&br1), 0, "its branch record survives");
+    // Listed by (number, tag): the two `br1`s in their tags' order.
+    let mut want = vec![
+        (br1.clone(), "side".to_string()),
+        (br2.clone(), "b-side".to_string()),
+    ];
+    want.sort();
+    want.insert(0, (MAIN.to_string(), MAIN.to_string()));
+    assert_eq!(names(&f), want);
     let link = |id: &str, seq: i64| (id.into(), MAIN.into(), seq, "branch".into());
     assert_eq!(links(&f), [link("xb", 2), link("yb", 3)]);
     assert_eq!(links(&b), links(&f));
@@ -496,35 +533,41 @@ fn record_links_follow_rewound_rows() {
 
 /// The cascaded child's subscribers learn of it from the child's own `Rewound` event, and a
 /// caller holding the child's old generation is refused even when the winner made a branch
-/// under the same id at the same fork point.
+/// under the same id at the same fork point. Since spec 4 §4.9.1 only a clone mints the same
+/// id (B is A's twin here); two devices' branches never share one.
 #[test]
 fn subscriber_on_cascaded_branch_gets_history_rewound() {
     let e = env();
-    let Split { b, mut f, .. } = split(
+    let Split { a, b, mut f } = split_with(
         &e,
+        true,
         |_| {},
         |a| {
-            assert_eq!(branch(a, "xb", "a-side", MAIN), "br1");
-            on(a, "x1", "br1", vec![insert(0, "a1")]);
+            let (br1, a1) = (tg(a, "br1"), a1(a));
+            assert_eq!(branch(a, "xb", "a-side", MAIN), br1);
+            on(a, "x1", &br1, vec![insert(0, &a1)]);
         },
         |b| {
-            assert_eq!(branch(b, "yb", "b-side", MAIN), "br1");
-            on(b, "y1", "br1", vec![insert(4, "a1")]);
+            let (br1, a1) = (tg(b, "br1"), a1(b));
+            assert_eq!(branch(b, "yb", "b-side", MAIN), br1);
+            on(b, "y1", &br1, vec![insert(4, &a1)]);
         },
     );
-    let (old, ops) = f.ops_since_at("br1", 0).unwrap();
+    let (br1, a1) = (tg(&a, "br1"), a1(&a));
+    assert_eq!(br1, tg(&b, "br1"));
+    let (old, ops) = f.ops_since_at(&br1, 0).unwrap();
     assert_eq!(ops.last().unwrap().tx.tx_id, "x1");
     let r = e.poll(&mut f);
     assert_eq!(
         rewound(&r.events),
         [
             (MAIN.to_string(), 2, 1, false, 1),
-            ("br1".to_string(), 0, 1, false, 1)
+            (br1.clone(), 0, 1, false, 1)
         ]
     );
     assert_eq!(applied(&r.events), ["yb", "y1"]);
-    assert_eq!(names(&f)[1], ("br1".to_string(), "b-side".to_string()));
-    assert_eq!(f.snapshot("br1").unwrap(), b.snapshot("br1").unwrap());
+    assert_eq!(names(&f)[1], (br1.clone(), "b-side".to_string()));
+    assert_eq!(f.snapshot(&br1).unwrap(), b.snapshot(&br1).unwrap());
     let ids: Vec<(String, String)> = quarantine(&f).into_iter().map(|q| (q.0, q.2)).collect();
     assert_eq!(
         ids,
@@ -533,20 +576,20 @@ fn subscriber_on_cascaded_branch_gets_history_rewound() {
             ("xb".to_string(), "SUPERSEDED".to_string())
         ]
     );
-    let (now, _) = f.ops_since_at("br1", 0).unwrap();
+    let (now, _) = f.ops_since_at(&br1, 0).unwrap();
     assert_eq!(now.n, 1);
 
     // A commit made against the old child is refused, whatever its base.
     f.set_test_lease(9, true);
     let err: CoreError = f
-        .commit_at_generation(tx("s1", "br1", 1, vec![insert(1, "a1")]), Some(&old))
+        .commit_at_generation(tx("s1", &br1, 1, vec![insert(1, &a1)]), Some(&old))
         .unwrap_err()
         .into();
     assert_eq!(err.code, "HISTORY_REWOUND", "{err:?}");
     assert_eq!(err.details["rev"], 0);
-    let base = f.head("br1");
+    let base = f.head(&br1);
     let ok = f
-        .commit_at_generation(tx("s2", "br1", base, vec![insert(1, "a1")]), Some(&now))
+        .commit_at_generation(tx("s2", &br1, base, vec![insert(1, &a1)]), Some(&now))
         .unwrap();
     assert_eq!(ok.rev, base + 1);
 }
@@ -556,7 +599,7 @@ fn subscriber_on_cascaded_branch_gets_history_rewound() {
 #[test]
 fn holder_with_own_edits_on_a_lost_child_does_not_rewind() {
     let e = env();
-    let Split { b, mut f, .. } = split(&e, |_| {}, late_child, winner);
+    let Split { a, b, mut f } = split(&e, |_| {}, late_child, winner);
     let won: Vec<PathBuf> = segments(&e.dir)
         .iter()
         .filter(|s| s.1.epoch() == 2)
@@ -572,13 +615,14 @@ fn holder_with_own_edits_on_a_lost_child_does_not_rewind() {
     assert!(epoch >= 3);
     e.advance(10);
     e.poll(&mut f);
-    on(&mut f, "f1", "br1", vec![insert(3, "a1")]);
+    let (br1, a1) = (tg(&a, "br1"), a1(&f));
+    on(&mut f, "f1", &br1, vec![insert(3, &a1)]);
     for p in &won {
         fin_store::scan::unhide_for_test(p);
     }
     let r = e.poll(&mut f);
     assert!(rewound(&r.events).is_empty(), "{:?}", r.events);
     assert_eq!(f.read_only(), Some(ReadOnlyReason::ChainFork));
-    assert_eq!(f.head("br1"), 3, "nothing taken out");
-    assert_eq!(f.generation("br1"), 0);
+    assert_eq!(f.head(&br1), 3, "nothing taken out");
+    assert_eq!(f.generation(&br1), 0);
 }

@@ -1,22 +1,45 @@
 // A cold kind's job files (8C onward; plan 8B Decision 5, spec §3.5): 5C maps `in/` and `out/`
-// files of the job directory into `start.files`. A Node plugin reads inputs only by position
+// files of the job directory into `start.files`, which reach a plugin by handle (`in`, `out`)
+// and a path relative to its root (plugin protocol 1.0, `host.input(name)` and
+// `host.output(name)`; `roots.ts` joins the path, never exported). A Node plugin reads inputs only by position
 // (`fs.readSync` at an offset: no mapping, no rings) and writes outputs only inside the size
 // 5C created them at, never growing or truncating them; the host validates a copy of what it
-// reads back. Files are opened without following a final symlink where the OS can refuse one,
-// and must be regular files of their declared size. An output opens write-only, so a Node
-// grant of `--allow-fs-write` alone suffices.
+// reads back. Files are opened as `fin-shm` opens them, as far as Node can: no link at any
+// segment under the handle's root (each directory `lstat`ed from the root down, the final
+// one refused by `O_NOFOLLOW` where the OS has it), non-blocking (a FIFO is never waited on),
+// a regular file of its declared size, and an input with one link only (a hard link is
+// `link`). The segment checks run before the open; on Linux the opened descriptor is then
+// held to the root's real path and the segments (`/proc/self/fd`, #447), so a parent swapped
+// for a link in between is `link` too; elsewhere (macOS, Windows) it is not seen, and the
+// host's validation of its own copy of an output is the real guard. An output opens
+// write-only, so a Node grant of `--allow-fs-write` alone suffices.
 //
 // Errors (the cross-SDK contract): a grant of the wrong mode is `PLUGIN_PERMISSION_DENIED
 // {perm: "fs", access}`; an output of the wrong size, truncated, a link or not a regular file
 // is `PLUGIN_OUTPUT_INVALID {reason}` (the plugin's fault), the same of an input
 // `PLUGIN_PROTOCOL {reason}` (the host's); an I/O failure is `PLUGIN_COMMAND_FAILED {reason:
 // io, nodeCode}`. Details name the grant (`file`), never its path.
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, writeSync } from "node:fs";
-import type { FileGrant } from "@finisher/core-types";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readlinkSync, readSync, realpathSync, writeSync } from "node:fs";
+import { join } from "node:path";
 import { codes, PluginError, toPluginError } from "./errors.ts";
+
+/** A job file with its joined path: built by `roots.ts`, never public (no path reaches a plugin's code). */
+export interface Grant {
+  readonly name: string;
+  readonly path: string;
+  readonly mode: "read" | "write" | "readWrite";
+  readonly bytes?: number;
+  /**
+   * The handle's root and the path under it, whose directories are checked for links, and the
+   * root's real path (`realRoot`) for the post-open check where it could be read.
+   */
+  readonly under?: { readonly root: string; readonly path: string; readonly real?: string };
+}
 
 /** `O_NOFOLLOW` where the OS has it; Windows has none (`refuseLink` stands in there). */
 const NOFOLLOW: number | undefined = constants.O_NOFOLLOW;
+/** `O_NONBLOCK` where the OS has it (`roots.ts`' `NONBLOCK`; Windows has no FIFOs). */
+const NONBLOCK: number = constants.O_NONBLOCK ?? 0;
 
 /** An output's problem is the plugin's (`PLUGIN_OUTPUT_INVALID`); an input's the host's (`PLUGIN_PROTOCOL`). */
 type Side = "input" | "output";
@@ -53,17 +76,73 @@ export function refuseLink(path: string, side: Side, file: string): void {
   if (isLink) throw fileError(side, file, "link", `${file} is a link`);
 }
 
-function openChecked(grant: FileGrant, flags: number, side: Side): { readonly fd: number; readonly size: number } {
+/**
+ * Throws `link()` when a directory of `path` below `root` is a link (each `lstat`ed from the
+ * root down; with `last`, the final segment too). An `lstat` failure is thrown as it is, for
+ * the caller to name. The check runs before the open: on Linux `openedPathMatches` then holds
+ * the descriptor to the path, elsewhere a link swapped in between is not seen.
+ */
+export function refuseLinkedParents(root: string, path: string, link: () => PluginError, last = false): void {
+  const segments = path.split("/");
+  if (!last) segments.pop();
+  let at = root;
+  for (const s of segments) {
+    at = join(at, s);
+    if (lstatSync(at).isSymbolicLink()) throw link();
+  }
+}
+
+/** `root`'s real path (taken once per job by `JobFiles`), or `undefined` when it cannot be read. */
+export function realRoot(root: string): string | undefined {
+  try {
+    return realpathSync(root);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Linux only: whether the descriptor `fd` is the file at `expected` (the root's real path and
+ * the segments under it), by `/proc/self/fd/<fd>`, the kernel's name for what was opened: a
+ * parent swapped for a link after the `lstat` walk is seen here. `undefined` where that cannot
+ * be read (another OS, no `/proc`, Node's permission model): the walk then stands alone,
+ * never failing the open.
+ */
+export function openedPathMatches(fd: number, expected: string): boolean | undefined {
+  if (process.platform !== "linux") return undefined;
+  try {
+    return readlinkSync(`/proc/self/fd/${fd}`) === expected;
+  } catch {
+    return undefined;
+  }
+}
+
+function openChecked(grant: Grant, flags: number, side: Side): { readonly fd: number; readonly size: number } {
+  const linked = (): PluginError => fileError(side, grant.name, "link", `${grant.name} is a link`);
+  if (grant.under !== undefined) {
+    try {
+      refuseLinkedParents(grant.under.root, grant.under.path, linked);
+    } catch (e) {
+      throw fsError(e, side, grant.name);
+    }
+  }
   if (NOFOLLOW === undefined) refuseLink(grant.path, side, grant.name);
+  const notRegular = (): PluginError => fileError(side, grant.name, "notRegular", `${grant.name} is not a regular file`);
   let fd: number;
   try {
-    fd = openSync(grant.path, flags | (NOFOLLOW ?? 0));
+    fd = openSync(grant.path, flags | NONBLOCK | (NOFOLLOW ?? 0));
   } catch (e) {
+    // A FIFO with no reader opened for writing, a socket, a device with no driver.
+    if ((e as { code?: unknown }).code === "ENXIO") throw notRegular();
     throw fsError(e, side, grant.name);
   }
   try {
+    const under = grant.under;
+    if (under?.real !== undefined && openedPathMatches(fd, join(under.real, ...under.path.split("/"))) === false) throw linked();
     const st = fstatSync(fd);
-    if (!st.isFile()) throw fileError(side, grant.name, "notRegular", `${grant.name} is not a regular file`);
+    if (!st.isFile()) throw notRegular();
+    // `fin-shm`'s `hardLinked`, which the Rust SDK reports as `link`.
+    if (side === "input" && st.nlink !== 1) throw fileError(side, grant.name, "link", `${grant.name} has more than one link`);
     if (grant.bytes !== undefined && st.size !== grant.bytes) throw fileError(side, grant.name, "size", `${grant.name} is not its declared size`, { declared: grant.bytes, got: st.size });
     return { fd, size: st.size };
   } catch (e) {
@@ -78,7 +157,7 @@ export class InputFile {
   readonly size: number;
   #fd: number | undefined;
 
-  constructor(grant: FileGrant) {
+  constructor(grant: Grant) {
     if (grant.mode === "write") throw modeError(grant.name, "read");
     const { fd, size } = openChecked(grant, constants.O_RDONLY, "input");
     this.name = grant.name;
@@ -123,7 +202,7 @@ export class OutputFile {
   readonly size: number;
   #fd: number | undefined;
 
-  constructor(grant: FileGrant) {
+  constructor(grant: Grant) {
     if (grant.mode === "read") throw modeError(grant.name, "write");
     if (grant.bytes === undefined) throw fileError("output", grant.name, "size", `${grant.name} has no declared size`);
     const { fd, size } = openChecked(grant, constants.O_WRONLY, "output");
@@ -161,13 +240,4 @@ export class OutputFile {
     }
     if (size !== this.size) throw fileError("output", this.name, "truncated", `${this.name} is no longer its declared size`, { declared: this.size, got: size });
   }
-}
-
-/** The grant named `name` in a start's `files`, opened for its mode. */
-export function openGrant(files: ReadonlyArray<FileGrant> | undefined, name: string, as: "input"): InputFile;
-export function openGrant(files: ReadonlyArray<FileGrant> | undefined, name: string, as: "output"): OutputFile;
-export function openGrant(files: ReadonlyArray<FileGrant> | undefined, name: string, as: "input" | "output"): InputFile | OutputFile {
-  const g = files?.find((f) => f.name === name);
-  if (g === undefined) throw new PluginError(codes.PLUGIN_PROTOCOL, `the job has no file ${JSON.stringify(name)}`, { reason: "noFile", file: name });
-  return as === "input" ? new InputFile(g) : new OutputFile(g);
 }

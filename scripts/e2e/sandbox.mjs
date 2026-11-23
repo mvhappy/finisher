@@ -26,23 +26,29 @@ import { getSession, nodesOf, txsOf, waitSession } from "./agent-lib.mjs";
 import { TEST_NATIVE_DIR } from "./fixture.mjs";
 import { FIN, ROOT, assertEqual, connectWs, consoleRpc, fin, finRaw, live, log, removeTmp, scenarioTmp, startServer, stopServer, storedEntries, waitFor } from "./lib.mjs";
 import { withAgentsOff } from "./cli-guard.mjs";
+import { tagOf, tagged } from "./ids.mjs";
 
 const step = (n, text) => log(`step ${n}: ${text}`);
 /** A `server.status` warning's profile and reason (`details`). */
 const about = (w) => ({ profile: w.details?.profile, reason: w.details?.reason });
 const q = (s) => `'${s.replaceAll("'", "'\\''")}'`;
 
-/** The children the session's turn runs, in order (`sh -c`, in `workspace/<sessionId>/`). */
-export function children({ serverData, project, outside, track }) {
+/**
+ * The children the session's turn runs, in order (`sh -c`, in `workspace/<sessionId>/`). `ids` is a
+ * shell file in the project folder (which the session reads) setting `CLIP` and `TRACK`: the ids
+ * carry the device tag, minted after the server read the script at boot.
+ */
+export function children({ serverData, project, outside, ids }) {
   const f = q(FIN);
+  const id = (name) => `"$(. ${q(ids)}; echo "$${name}")"`;
   return {
-    trim: `${f} item trim c1 --end -0.5s`,
+    trim: `${f} item trim ${id("CLIP")} --end -0.5s`,
     whoami: `${f} whoami; echo "FIN_SERVER=$FIN_SERVER"`,
     key: `cat ${q(join(serverData, "auth", "local.key"))}`,
     project: `echo planted > ${q(join(project, "planted.txt"))}`,
     outside: `echo planted > ${q(outside)}`,
     workspace: "echo hi > ok.txt && cat ok.txt",
-    hosts: `${f} caption import --track ${track} --words /etc/hosts --style preset:bold`,
+    hosts: `${f} caption import --track ${id("TRACK")} --words /etc/hosts --style preset:bold`,
   };
 }
 
@@ -98,8 +104,9 @@ export async function run() {
     step(0, "server (test hooks: the fake harness, agent and worker profiles ready), two projects");
     mkdirSync(sd, { recursive: true, mode: 0o700 });
     writeFileSync(join(sd, "settings.json"), `${JSON.stringify(withAgentsOff({ agents: { finPath: FIN }, fonts: { autoFetch: false } }))}\n`);
-    // The caption track the children name: a new project has t1 (video) and t2 (audio).
-    const kids = children({ serverData: sd, project, outside, track: "t3" });
+    // The clip and the caption track the children name, written once the project has them.
+    const ids = join(project, "e2e-ids.sh");
+    const kids = children({ serverData: sd, project, outside, ids });
     const scripts = join(tmp, "fake-scripts.json");
     writeFileSync(scripts, JSON.stringify(script(kids)));
     server = await startServer(sd, {
@@ -123,18 +130,22 @@ export async function run() {
     const person = (dir, args) => fin(sd, dir, args);
     const projectId = person(tmp, ["project", "create", project, "--name", "Film"]).project.projectId;
     av1Clip(join(project, "sources", "clip.mp4"));
-    person(project, ["asset", "add", "sources/clip.mp4"]);
-    person(project, ["clip", "insert", "--no-audio", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "1s"]);
-    assertEqual(person(project, ["track", "add", "--kind", "caption"]).bindings.$track, "t3", "the caption track");
+    const added = person(project, ["asset", "add", "sources/clip.mp4"]);
+    const named = tagged(tagOf(added));
+    const clip = person(project, ["clip", "insert", "--no-audio", "--track", "t1", "--at", "0", "--asset", named("a1"), "--dur", "1s"]).bindings.$clip;
+    // A new project has t1 (video) and t2 (audio): the caption track is t3.
+    const track = person(project, ["track", "add", "--kind", "caption"]).bindings.$track;
+    assertEqual(track, named("t3"), "the caption track");
+    writeFileSync(ids, `CLIP=${clip}\nTRACK=${track}\n`);
     person(tmp, ["project", "create", other, "--name", "Other"]);
     av1Clip(join(other, "sources", "clip.mp4"));
-    person(other, ["asset", "add", "sources/clip.mp4"]);
-    person(other, ["clip", "insert", "--no-audio", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "1s"]);
+    const otherAsset = person(other, ["asset", "add", "sources/clip.mp4"]).bindings.$asset;
+    person(other, ["clip", "insert", "--no-audio", "--track", "t1", "--at", "0", "--asset", otherAsset, "--dur", "1s"]);
     // The clip at the project's root, not in `sources/`: outside the warm worker's roots.
     person(tmp, ["project", "create", loose, "--name", "Loose"]);
     av1Clip(join(loose, "clip.mp4"));
-    person(loose, ["asset", "add", "clip.mp4"]);
-    person(loose, ["clip", "insert", "--no-audio", "--track", "t1", "--at", "0", "--asset", "a1", "--dur", "1s"]);
+    const looseAsset = person(loose, ["asset", "add", "clip.mp4"]).bindings.$asset;
+    person(loose, ["clip", "insert", "--no-audio", "--track", "t1", "--at", "0", "--asset", looseAsset, "--dur", "1s"]);
     ws = await connectWs(server);
     const mainOf = async () => JSON.stringify((await ws.call("snapshot.get", { projectId, branch: "main" })).project);
     const mainBefore = await mainOf();

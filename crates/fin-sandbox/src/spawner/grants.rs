@@ -8,8 +8,10 @@ use std::path::{Component, Path, PathBuf};
 use fin_jobhost::spawner::{PathGrant, Role, SpawnRequest};
 use fin_jobs::FileMode;
 
-use crate::inputs::{PluginData, PluginInput, WorkerInput, WorkerScope};
-use crate::policy::{DeviceAccess, DeviceRule, under};
+#[cfg(test)]
+use crate::inputs::{PluginData, PluginInput};
+use crate::inputs::{WorkerInput, WorkerScope};
+use crate::policy::{DeviceRule, under};
 
 /// The family whose workers get the GPU rows (sp6 §3.5.1).
 pub const MEDIA_FAMILY: &str = "media";
@@ -20,10 +22,10 @@ pub const CACHE_DIRS: &[&str] = &["fonts", "cache", "gpu-shader-cache"];
 /// Where a plugin's model files are (`<serverData>/plugins/models`, sp8 8C): the only `read`
 /// grants inside server data a plugin may get besides its package.
 pub const MODELS_DIR: &str = "plugins/models";
-/// The two roots of a plugin's data directory in server data (sp8 §3.5 as built) and the
-/// depth of the directory under each: `plugins/data/@pub/name/<project|_>` (shared) and
-/// `plugins/authdata/@pub/name/<project|_>/<authorityKey>` (per authority).
-pub const PLUGIN_DATA_ROOTS: &[(&str, usize)] = &[("plugins/data", 3), ("plugins/authdata", 4)];
+/// The root of a plugin's data directories in server data and the depth of a directory under
+/// it (sp8 §5.1, arch D53, #310): `plugins/pdata/@pub/name/<project|_>/<holder>`, one per
+/// holder (`owner`, an agent tree's `session-<root>`, `cred-<kind>-<id>`).
+pub const PLUGIN_DATA_ROOTS: &[(&str, usize)] = &[("plugins/pdata", 4)];
 /// The device nodes a plugin may be granted: render nodes only (never `card*`, a tty or
 /// `/dev/fuse`).
 const RENDER_NODE_PREFIX: &str = "renderD";
@@ -35,15 +37,30 @@ fn is_render_node(p: &Path) -> bool {
             .is_some_and(|n| n.starts_with(RENDER_NODE_PREFIX))
 }
 
+/// Whether `part` is a plain name as finisherd writes one (`[A-Za-z0-9_][A-Za-z0-9._-]*`).
+fn is_plain_part(part: &str) -> bool {
+    let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-');
+    part.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') && part.chars().all(ok)
+}
+
 /// Whether `p` is exactly a plugin data directory under one of [`PLUGIN_DATA_ROOTS`]: plain
-/// parts only, the first a `@publisher`.
+/// parts only (finisherd's grammar, review of #310), the first a `@publisher`.
 fn is_plugin_data(p: &Path, server_data: &Path) -> bool {
     PLUGIN_DATA_ROOTS.iter().any(|(root, depth)| {
         p.strip_prefix(under(server_data, root)).is_ok_and(|rest| {
             let parts: Vec<_> = rest.components().collect();
             parts.len() == *depth
-                && parts.iter().all(|c| matches!(c, Component::Normal(_)))
-                && rest.to_str().is_some_and(|r| r.starts_with('@'))
+                && parts.iter().enumerate().all(|(i, c)| {
+                    let Component::Normal(n) = c else {
+                        return false;
+                    };
+                    let n = n.to_str().unwrap_or("");
+                    is_plain_part(if i == 0 {
+                        n.strip_prefix('@').unwrap_or("")
+                    } else {
+                        n
+                    })
+                })
         })
     })
 }
@@ -184,95 +201,9 @@ fn gpu_devices() -> Vec<DeviceRule> {
     vec![]
 }
 
-/// The `plugin` input of a request (sp8 §16.1; sp8b Task 16's grants): `cwd` is the call's or
-/// job's directory, the one `read` grant inside `<serverData>/plugins/store/` the package, and
-/// at most one plugin data directory (one of [`PLUGIN_DATA_ROOTS`], read or read-write).
-pub fn plugin_input(
-    req: &SpawnRequest,
-    server_data: &Path,
-    home: &Path,
-) -> Result<PluginInput, String> {
-    let call_dir = &req.cwd;
-    let jobs = under(server_data, "jobs");
-    if !call_dir.starts_with(server_data) || call_dir == server_data || call_dir == &jobs {
-        return Err(format!(
-            "the call's directory {} is not one directory of server data",
-            call_dir.display()
-        ));
-    }
-    let tmp = tmp(req)?;
-    let store = under(server_data, "plugins/store");
-    let models_dir = under(server_data, MODELS_DIR);
-    let mut store_dir = None;
-    let mut models = Vec::new();
-    let mut system = Vec::new();
-    let mut gpu = Vec::new();
-    let mut plugin_data = None;
-    for g in &req.grants {
-        if g.path == tmp || covered(call_dir, g) {
-            continue;
-        }
-        match g.mode {
-            // `fs pluginData` (read or readWrite): finisherd's directory in server data.
-            FileMode::Read | FileMode::ReadWrite if is_plugin_data(&g.path, server_data) => {
-                let d = PluginData {
-                    dir: g.path.clone(),
-                    write: g.mode == FileMode::ReadWrite,
-                };
-                if plugin_data.replace(d).is_some() {
-                    return Err(refuse(g, "a second plugin data directory"));
-                }
-            }
-            FileMode::Read if g.path.starts_with(&store) => {
-                if store_dir.replace(g.path.clone()).is_some() {
-                    return Err(refuse(g, "a second package directory in the store"));
-                }
-            }
-            FileMode::Read if g.path.starts_with(call_dir) => {
-                return Err(refuse(g, "only in/ of the call's directory is read"));
-            }
-            FileMode::Read if g.path.starts_with(&models_dir) => models.push(g.path.clone()),
-            FileMode::Read if g.path.starts_with(server_data) => {
-                return Err(refuse(
-                    g,
-                    "inside server data but not the plugin's package or a model",
-                ));
-            }
-            FileMode::Read => system.push(g.path.clone()),
-            FileMode::ReadWrite if is_render_node(&g.path) => gpu.push(DeviceRule {
-                path: g.path.clone(),
-                access: DeviceAccess::ReadWrite,
-            }),
-            // The per-project data directory: never in server data (another job, the jobs
-            // root, the store) and never a device.
-            FileMode::ReadWrite
-                if plugin_data.is_none()
-                    && !g.path.starts_with(server_data)
-                    && !g.path.starts_with("/dev") =>
-            {
-                plugin_data = Some(PluginData {
-                    dir: g.path.clone(),
-                    write: true,
-                });
-            }
-            _ => return Err(refuse(g, "not a place the plugin profile grants")),
-        }
-    }
-    Ok(PluginInput {
-        store_dir: store_dir.ok_or("no package directory in the plugin store is granted")?,
-        runtime: vec![],
-        system,
-        onnx_runtime: None,
-        models,
-        call_dir: call_dir.clone(),
-        tmp,
-        plugin_data,
-        gpu,
-        memory_bytes: None,
-        server_data: server_data.to_owned(),
-        home: home.to_owned(),
-    })
-}
+/// The `plugin` input of a request: [`plugin::plugin_input`].
+mod plugin;
+pub use plugin::{PACKAGE_ENV, plugin_input};
 
 #[cfg(all(test, unix))]
 #[path = "grants_data_tests.rs"]
@@ -503,10 +434,13 @@ mod tests {
                 g("/usr/lib", FileMode::Read),
                 g("/srv/fin/plugins/models/m.onnx", FileMode::Read),
                 g("/dev/dri/renderD128", FileMode::ReadWrite),
-                g("/home/u/p/.finisher/plugins/acme.tool", FileMode::ReadWrite),
+                g(
+                    "/srv/fin/plugins/pdata/@acme/tool/proj-1/owner",
+                    FileMode::ReadWrite,
+                ),
             ],
         );
-        let i = plugin_input(&r, Path::new(SD), Path::new("/home/u")).unwrap();
+        let i = plugin_input(&r, Path::new(SD), Path::new("/home/u"), &[]).unwrap();
         assert_eq!(
             i.store_dir,
             Path::new("/srv/fin/plugins/store/acme.tool@1.0.0")
@@ -517,7 +451,7 @@ mod tests {
         assert_eq!(
             i.plugin_data,
             Some(PluginData {
-                dir: "/home/u/p/.finisher/plugins/acme.tool".into(),
+                dir: "/srv/fin/plugins/pdata/@acme/tool/proj-1/owner".into(),
                 write: true
             })
         );
@@ -534,6 +468,15 @@ mod tests {
                 g("/home/u/a", FileMode::ReadWrite),
                 g("/home/u/b", FileMode::ReadWrite),
             ],
+            // A read-write grant outside server data is no data directory (the plugin's data
+            // lives under `plugins/pdata/`, #310): not home, not a folder in it (review of
+            // plan 7C Task 16).
+            with_pkg(g("/home/u", FileMode::ReadWrite)),
+            with_pkg(g(
+                "/home/u/p/.finisher/plugins/acme.tool",
+                FileMode::ReadWrite,
+            )),
+            with_pkg(g("/opt/x", FileMode::ReadWrite)),
             with_pkg(g("/srv/fin/auth", FileMode::Read)),
             with_pkg(g("/srv/fin/jobs/other/in", FileMode::Read)),
             with_pkg(g("/srv/fin/jobs", FileMode::ReadWrite)),
@@ -546,7 +489,7 @@ mod tests {
             gs.extend(extra.clone());
             let r = req("x", "/srv/fin/jobs/c1", "/srv/fin/jobs/c1/tmp", gs);
             assert!(
-                plugin_input(&r, Path::new(SD), Path::new("/home/u")).is_err(),
+                plugin_input(&r, Path::new(SD), Path::new("/home/u"), &[]).is_err(),
                 "{extra:?}"
             );
         }
@@ -554,47 +497,9 @@ mod tests {
         for cwd in ["/home/u/x", "/srv/fin", "/srv/fin/jobs"] {
             let r = req("x", cwd, "/srv/fin/jobs/c1/tmp", r.grants.clone());
             assert!(
-                plugin_input(&r, Path::new(SD), Path::new("/home/u")).is_err(),
+                plugin_input(&r, Path::new(SD), Path::new("/home/u"), &[]).is_err(),
                 "{cwd}"
             );
         }
-    }
-
-    /// The request 8B's `plugin` family sends (sp8b Task 4; `apps/finisherd/src/plugins/host/`,
-    /// whose test pins the same shape): `cwd` and `TMPDIR` its key's private temp under
-    /// `<serverData>/plugins/tmp/`, the package as the one store grant, the Node runtime read
-    /// outside server data, and with `fs pluginData` the caller's data directory: exactly
-    /// `plugins/data/@pub/name/<project|_>` or `plugins/authdata/@pub/name/<project|_>/<key>`,
-    /// read or read-write (audit PLUG-2).
-    #[cfg(unix)]
-    #[test]
-    fn the_plugin_familys_request_maps_onto_the_plugin_input() {
-        let tmp = "/srv/fin/plugins/tmp/0123456789abcdef0123456789abcdef";
-        let pkg = "/srv/fin/plugins/store/@acme/tool/1.0.0-abc";
-        let mut r = req(
-            "plugin",
-            tmp,
-            tmp,
-            vec![
-                g(tmp, FileMode::ReadWrite),
-                g(pkg, FileMode::Read),
-                g("/opt/node/bin/node", FileMode::Read),
-            ],
-        );
-        r.profile = Profile::Plugin;
-        let i = plugin_input(&r, Path::new(SD), Path::new("/home/u")).unwrap();
-        assert_eq!(i.store_dir, Path::new(pkg));
-        assert_eq!(i.tmp, Path::new(tmp));
-        assert_eq!(i.call_dir, Path::new(tmp));
-        assert_eq!(i.system, [PathBuf::from("/opt/node/bin/node")]);
-        assert_eq!(i.plugin_data, None);
-        // With `fs pluginData`, its data directory (every case: `grants_data_tests.rs`).
-        let mut data = r.clone();
-        data.grants.push(g(
-            "/srv/fin/plugins/data/@acme/tool/p1",
-            FileMode::ReadWrite,
-        ));
-        let i = plugin_input(&data, Path::new(SD), Path::new("/home/u")).unwrap();
-        assert!(i.plugin_data.is_some_and(|d| d.write));
     }
 }

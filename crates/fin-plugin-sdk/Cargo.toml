@@ -23,7 +23,14 @@ base64 = "0.23"
 serde = "1"
 serde_json = "1"
 
+# Opens under a handle without blocking on a FIFO (`O_NONBLOCK`, `O_NOFOLLOW`; as `fin-shm`).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
 [dev-dependencies]
 # The tests cover `files` too.
 fin-plugin-sdk = { path = ".", features = ["files"] }
 tempfile = "3"
+# The public-surface gate parses `src/model.rs` (arch D45; already locked, no new crate).
+syn = { version = "=2.0.119", features = ["full", "parsing", "printing"] }
+quote = "=1.0.47"

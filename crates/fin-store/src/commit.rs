@@ -26,7 +26,10 @@ impl Store {
     ///   stored intent holds the id. An unknown one is `BRANCH_NOT_FOUND`, an archived one
     ///   `BRANCH_ARCHIVED` (both checked after the dedupe, the read-only state and the fence).
     /// - A `txId` that is already committed returns that `CommittedTx` unchanged (idempotent
-    ///   retries); the head does not move. When both carry an `argsHash` and they differ, the
+    ///   retries); the head does not move. Another author's key (both authors non-empty) is
+    ///   `IDEM_KEY_REUSED` first (`details {txId, rev, author, requestedAuthor}`, D3, #305), then
+    ///   a key a record of another kind holds (a checkpoint, an undo, …: `details {txId, rev,
+    ///   branch, kind}`, #340). When both carry an `argsHash` and they differ, the
     ///   key was reused for another command: `IDEM_KEY_REUSED` (`details {txId, rev,
     ///   committedOps}`). The same txId sent to another branch (a reference that resolves to
     ///   another branch id) is `IDEM_KEY_REUSED` too, hash or not (`details {txId, rev,
@@ -74,16 +77,66 @@ impl Store {
         tx: Tx,
         generation: Option<&Generation>,
     ) -> Result<CommittedTx, StoreError> {
-        self.commit_in(tx, generation, false)
+        self.commit_expecting(tx, generation, &CommitOpts::default())
+    }
+
+    /// [`Store::commit_at_generation`] with [`CommitOpts`]: with `expect_rev`, a branch head
+    /// other than that rev refuses the commit with `CONFLICT {reason: headMoved, expected,
+    /// head, txId, branch}` instead of rebasing it (plan 7G Decision 6). Checked under the
+    /// database lock after the dedupe (a retry of a txId that committed answers that commit,
+    /// whatever the head is now), the read-only state, the fence and the generation.
+    pub fn commit_expecting(
+        &mut self,
+        tx: Tx,
+        generation: Option<&Generation>,
+        opts: &CommitOpts,
+    ) -> Result<CommittedTx, StoreError> {
+        self.commit_with(tx, generation, opts, false)
+    }
+
+    /// The plan of [`Store::commit_at_generation`] (`tx.commit {dryRun: true}`, spec 4 §4.9.7
+    /// question 10): the `CommittedTx` the commit would make, under the namespace the device's
+    /// claim would take, against the local database and rolled back. Nothing is kept, claimed
+    /// or cached, and the read-only, lease and fence checks are skipped (a follower plans too).
+    /// A txId already committed answers that commit.
+    pub fn plan_commit_at_generation(
+        &mut self,
+        tx: Tx,
+        generation: Option<&Generation>,
+    ) -> Result<CommittedTx, StoreError> {
+        self.plan_commit_expecting(tx, generation, &CommitOpts::default())
+    }
+
+    /// [`Store::plan_commit_at_generation`] with [`CommitOpts`]: a dry run of
+    /// [`Store::commit_expecting`], so with `expect_rev` another head is refused as the commit
+    /// would be (`CONFLICT {reason: headMoved}`).
+    pub fn plan_commit_expecting(
+        &mut self,
+        tx: Tx,
+        generation: Option<&Generation>,
+        opts: &CommitOpts,
+    ) -> Result<CommittedTx, StoreError> {
+        self.commit_with(tx, generation, opts, true)
     }
 
     /// [`Store::commit_at_generation`], or with `dry_run` its plan: the commit as it would be
     /// made, against the local database, rolled back, with no read-only or lease check (so on
     /// a follower too; Decision 26).
+    #[cfg(test)]
     pub(crate) fn commit_in(
         &mut self,
         tx: Tx,
         generation: Option<&Generation>,
+        dry_run: bool,
+    ) -> Result<CommittedTx, StoreError> {
+        self.commit_with(tx, generation, &CommitOpts::default(), dry_run)
+    }
+
+    fn commit_with(
+        &mut self,
+        tx: Tx,
+        generation: Option<&Generation>,
+        opts: &CommitOpts,
         dry_run: bool,
     ) -> Result<CommittedTx, StoreError> {
         check_shape(&tx)?;
@@ -104,7 +157,9 @@ impl Store {
         // Everything in `plan` runs under the write lock, against the head as stored: another
         // `Store` on this database may have committed since our cache was filled.
         loop {
-            if let Some(c) = self.write(&tx.tx_id, dry_run, |ctx| plan(ctx, &tx, generation))? {
+            if let Some(c) =
+                self.write(&tx.tx_id, dry_run, |ctx| plan(ctx, &tx, generation, opts))?
+            {
                 return Ok(c);
             }
             // Deduped: answer with the committed tx. Gone again (rewound by an import between
@@ -122,6 +177,7 @@ fn plan(
     ctx: &mut WriteCtx<'_>,
     tx: &Tx,
     generation: Option<&Generation>,
+    opts: &CommitOpts,
 ) -> Result<CommittedTx, StoreError> {
     let txn = ctx.txn;
     // A txId that names a merge group would make the group's undo unit ambiguous.
@@ -138,6 +194,11 @@ fn plan(
     let head = ctx.head(&tx.branch)?;
     if let Some(g) = generation {
         crate::history::check(txn, &tx.branch, g, tx.base_rev)?;
+    }
+    if let Some(expected) = opts.expect_rev
+        && expected != head.rev
+    {
+        return Err(head_moved(tx, expected, head.rev).into());
     }
     if tx.base_rev > head.rev {
         return Err(CoreError::new("BASE_REV_AHEAD", format!("baseRev {} is ahead of head {}", tx.base_rev, head.rev))
@@ -176,6 +237,33 @@ fn plan(
     })
 }
 
+/// How a commit is made, beyond the tx itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommitOpts {
+    /// The branch head the tx was written against (`tx.commit`'s `expectRev`): another head
+    /// refuses the commit rather than rebasing it.
+    pub expect_rev: Option<u64>,
+}
+
+/// `CONFLICT {reason: headMoved, expected, head, txId, branch}` (exit 4): the store's refusal
+/// of an `expectRev` that is not the head, and `fin apply`'s when its snapshot shows it moved.
+pub fn head_moved(tx: &Tx, expected: u64, head: u64) -> CoreError {
+    CoreError::new(
+        "CONFLICT",
+        format!("the branch head is rev {head}, not the expected rev {expected}"),
+    )
+    .with_details(json!({
+        "reason": "headMoved",
+        "expected": expected,
+        "head": head,
+        "txId": tx.tx_id,
+        "branch": tx.branch,
+    }))
+    .with_fix(format!(
+        "read the branch at rev {head} (fin log), check the edits still hold, and send them with expect rev {head}; or leave expect out to rebase them"
+    ))
+}
+
 pub(crate) fn now_ms() -> i64 {
     let ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -191,33 +279,75 @@ fn with_tx_id(mut e: CoreError, tx_id: &str) -> CoreError {
 }
 
 /// `existing`, the commit `tx`'s id names, unless it is outside the commit's scope
-/// ([`same_scope`]: D3, readiness audit NODE-7).
+/// ([`same_scope`]: D3, readiness audit NODE-7, #305): another author's first, then a record
+/// of another kind than an edit (`IDEM_KEY_REUSED {txId, rev, branch, kind}`, as history writes
+/// answer, #340), then the `argsHash` and the branch.
 fn same_args(
     conn: &rusqlite::Connection,
     tx: &Tx,
     existing: CommittedTx,
 ) -> Result<CommittedTx, StoreError> {
+    let existing = same_author(&tx.author, existing)?;
+    // An edit's record holds no link (`db::committed_link`); `Link::Edit` is the same kind.
+    if !matches!(existing.link.as_deref(), None | Some(Link::Edit)) {
+        return Err(crate::branch::create::key_reused(&existing));
+    }
     let bound = existing.tx.branch.clone();
-    same_scope(conn, tx.args_hash.as_deref(), &tx.branch, &bound, existing)
+    let args = tx.args_hash.as_deref();
+    same_scope(conn, &tx.author, args, &tx.branch, &bound, existing)
 }
 
 /// `existing` (the record a keyed request's idempotency key names), unless the request is
 /// outside the key's scope (owner decision D3: principal + project + branch + kind + args
-/// hash; the project is the store's, the kind each caller's own `Link` check): both hold an
-/// `argsHash` and they differ (`IDEM_KEY_REUSED {txId, rev, committedOps}`), or `requested`,
-/// the request's branch reference, resolves to another branch than `bound`, the one the key is
-/// bound to (`IDEM_KEY_REUSED {txId, rev, branch, requestedBranch}`). `bound` is the record's
-/// own branch (a commit's, an undo's, a merge's or pick's target, a fork's parent), or the
-/// branch a `branchSet` sets. One check for every keyed write: a commit and each history write.
+/// hash; the project is the store's, the kind each caller's own `Link` check, made after the
+/// author and before this: [`same_args`] for a commit, the history handlers for theirs).
+/// Checked in this order:
+/// - `author`, the request's (the principal as the store knows it: the server stamps every
+///   credential principal's, `chain.ts` `stampAuthor`), and the record's differ, both
+///   non-empty: `IDEM_KEY_REUSED {txId, rev, author, requestedAuthor}`, first, so another
+///   principal's ops never appear (#305);
+/// - both hold an `argsHash` and they differ: `IDEM_KEY_REUSED {txId, rev, committedOps}`;
+/// - `requested`, the request's branch reference, resolves to another branch than `bound`, the
+///   one the key is bound to (the record's own: a commit's, an undo's, a merge's or pick's
+///   target, a fork's parent; or the branch a `branchSet` sets): `IDEM_KEY_REUSED {txId, rev,
+///   branch, requestedBranch}`.
+///
+/// One check for every keyed write: a commit and each history write.
 pub(crate) fn same_scope(
     conn: &rusqlite::Connection,
+    author: &str,
     args_hash: Option<&str>,
     requested: &str,
     bound: &str,
     existing: CommittedTx,
 ) -> Result<CommittedTx, StoreError> {
+    let existing = same_author(author, existing)?;
     let existing = same_args_hash(args_hash, existing)?;
     same_branch(conn, requested, bound, existing)
+}
+
+/// `existing`, unless `author` and the record's author are both non-empty and differ: the key
+/// is another principal's (D3, #305). The details name both authors, never the record's ops.
+pub(crate) fn same_author(author: &str, existing: CommittedTx) -> Result<CommittedTx, StoreError> {
+    let theirs = existing.tx.author.as_str();
+    if author.is_empty() || theirs.is_empty() || author == theirs {
+        return Ok(existing);
+    }
+    Err(CoreError::new(
+        "IDEM_KEY_REUSED",
+        format!(
+            "txId {} already committed by another author at rev {}",
+            existing.tx.tx_id, existing.rev
+        ),
+    )
+    .with_details(json!({
+        "txId": existing.tx.tx_id,
+        "rev": existing.rev,
+        "author": theirs,
+        "requestedAuthor": author,
+    }))
+    .with_fix("use a new idempotency key (txId): this one is another author's")
+    .into())
 }
 
 /// `existing`, unless the branch reference `r` resolves to another branch than `bound`, the one

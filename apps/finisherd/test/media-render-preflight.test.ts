@@ -198,8 +198,24 @@ describe("confinement by file identity (Task 14 review)", () => {
     const dir = join(base, "project");
     const sibling = join(base, "Project");
     mkdirSync(dir);
-    mkdirSync(sibling);
-    if (statSync(dir).ino === statSync(sibling).ino) return; // a case-insensitive volume: one folder
+    let oneFolder = false;
+    try {
+      mkdirSync(sibling);
+      oneFolder = statSync(dir).ino === statSync(sibling).ino;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      oneFolder = true; // a case-insensitive volume (APFS's default): `Project` is `project`
+    }
+    if (oneFolder) {
+      // Here `Project` is the project folder itself, spelled otherwise: a confined export there
+      // passes, and its commit walks from the project's real root, never from the other spelling.
+      const st = statSync(dir, { bigint: true });
+      expect(statSync(sibling, { bigint: true }).ino).toBe(st.ino);
+      const there = await exportDestination(dir, join(sibling, "x.mp4"), "export", "x", false, [], { confine: true });
+      expect(there.problem).toBeUndefined();
+      expect(there.confined).toEqual({ root: realpathSync(dir), rootId: `${st.dev}:${st.ino}`, path: join(realpathSync(dir), "x.mp4") });
+      return;
+    }
     const before = process.env.FIN_TEST_FOLD_PATHS;
     process.env.FIN_TEST_FOLD_PATHS = "1";
     vi.resetModules();
@@ -493,5 +509,35 @@ describe("the look destination, moved", () => {
     expect(await lookDestination(dir, undefined)).toBe(join(dir, "workspace", "shared", "look"));
     const code = async (out: string): Promise<string> => ((await lookDestination(dir, out).catch((e: FinError) => e)) as FinError).code;
     for (const out of [".finisher", "assets/frames", ".FINISHER/x"]) expect(await code(out), out).toBe("EXPORT_DESTINATION");
+  });
+});
+
+describe("a check that is running (6E Task 31 review)", () => {
+  test("not_qualified_while_its_check_runs_says_so", async () => {
+    // No export waits for a check: while the only H.264 encoder's check runs, the refusal says so.
+    const s = await setup();
+    const vt = { name: "videotoolbox", class: "os", direction: "encode", hw: true };
+    const caps = {
+      codecs: [{ codec: "h264", profile: "high", bitDepth: 8, decode: "hw", encode: "hw", backends: [{ ...vt, direction: "decode" }, vt] }],
+      audio: [{ codec: "aac", decode: "sw", encode: "sw", backends: [{ name: "vo-aacenc", class: "software", direction: "encode", hw: false }] }],
+      encoders: [{ backend: "videotoolbox", class: "os", codec: "h264", hw: true, intraOnly: false }],
+      gpu: null,
+      worker: { version: "0", renderVersion: 2, sandbox: "none", qualityCheck: 1 },
+    } as never;
+    const social = templateFind("social-9x16-1080p") as FormatTemplate;
+    const req = { projectId: s.pid, branch: "main", timeline: "tl1", template: social, purpose: "export" } as const;
+    const deps = { serverData: s.serverData, projects: s.projects, caps: () => caps, freeBytes: async () => 1e12 };
+    const asked: string[] = [];
+    const checking = (codec: string) => (asked.push(codec), codec === "h264" ? ["videotoolbox"] : []);
+    const r = await run(exportPreflightOf({ ...deps, checking }, req));
+    const e = r.report.refusals.find((x) => x.code === "EXPORT_TEMPLATE_UNSUPPORTED");
+    expect((e?.details as { missing: Array<{ reason: string }> }).missing[0]?.reason).toBe("notQualified");
+    expect(e?.details).toMatchObject({ checking: true });
+    expect(e?.fix).toMatch(/^a quality check of videotoolbox is running; retry in a minute, or `fin media caps --requalify`/);
+    expect(asked).toEqual(["h264"]);
+    // No check running: the plain refusal.
+    const plain = await run(exportPreflightOf({ ...deps, checking: () => [] }, req));
+    const p = plain.report.refusals.find((x) => x.code === "EXPORT_TEMPLATE_UNSUPPORTED");
+    expect(p?.details).not.toHaveProperty("checking");
   });
 });

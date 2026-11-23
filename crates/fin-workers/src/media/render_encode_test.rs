@@ -24,6 +24,7 @@ use fin_media::VideoCodec;
 use fin_media::colour::{Matrix, Primaries, Range, Transfer};
 use fin_media::export::template::find;
 use fin_media::jobs::render::RenderRange;
+use fin_media::jobs::{QUALITY_CHECK_VERSION, QualifiedAdapter};
 use fin_media::testing::{pattern, read_id_y};
 use fin_shm::JobDir;
 
@@ -102,6 +103,7 @@ fn mux<'a>(j: &JobDir, range: &RenderRange, audio: Option<&'a AudioPackets>) -> 
         },
         reserve: ExportMux::reserve_for(range.frames, audio),
         audio,
+        qualified: &[],
     }
 }
 
@@ -454,7 +456,13 @@ fn hang_restarts_from_zero_with_next_candidate() {
         .arc();
     let h264 = FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264]).arc();
     let caps = probe(vec![h264.clone(), Arc::new(SvtBackend), hung.clone()]);
-    let m = mux(&j.job, &rg, Some(&a));
+    let plan = [QualifiedEncoder {
+        codec: VideoCodec::Av1,
+        ..qualified("svt-av1")
+    }];
+    let mut m = mux(&j.job, &rg, Some(&a));
+    // The hardware fake is the plan's (a pass on unlisted hardware is refused, `vouch`).
+    m.qualified = &plan;
     let mut src = Pattern::new(SMALL, rg.frames);
     let out = export(
         &caps,
@@ -514,7 +522,13 @@ fn hang_falls_back_within_h264() {
         .arc();
     let ms = FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264]).arc();
     let caps = probe(vec![ms, vt]);
-    let m = mux(&j.job, &rg, None);
+    let plan = [QualifiedEncoder {
+        codec: VideoCodec::H264,
+        ..qualified("videotoolbox")
+    }];
+    let mut m = mux(&j.job, &rg, None);
+    // The hardware fake is the plan's (a pass on unlisted hardware is refused, `vouch`).
+    m.qualified = &plan;
     let mut src = Pattern::new(size, rg.frames);
     src.flat = true;
     let out = export(
@@ -547,7 +561,13 @@ fn hang_without_candidate_fails_encoder_hung() {
     let hung = FakeEncoderBackend::new("svt-av1", true, &[VideoCodec::Av1])
         .behaving(EncodeBehaviour::HangAfter(5))
         .arc();
-    let m = mux(&j.job, &rg, None);
+    let plan = [QualifiedEncoder {
+        codec: VideoCodec::Av1,
+        ..qualified("svt-av1")
+    }];
+    let mut m = mux(&j.job, &rg, None);
+    // The hardware fake is the plan's (a pass on unlisted hardware is refused, `vouch`).
+    m.qualified = &plan;
     let mut src = Pattern::new(SMALL, rg.frames);
     let e = export(
         &probe(vec![hung]),
@@ -560,6 +580,67 @@ fn hang_without_candidate_fails_encoder_hung() {
     .unwrap_err();
     assert_eq!(e.code, "ENCODER_HUNG");
     assert_eq!(e.details["backend"], "svt-av1");
+    assert!(!m.path.exists(), "no partial export left in out/");
+}
+
+/// macOS (6E Task 20): VideoToolbox is the only H.264 encoder this machine's export may open,
+/// so a hang in it has nowhere to go: `ENCODER_HUNG`, never another codec (an export never
+/// switches codec). The machine's own encoders, VideoToolbox's replaced by a fake under its
+/// name that hangs and SVT-AV1's by one that counts its opens.
+#[cfg(target_os = "macos")]
+#[test]
+fn vt_hang_falls_back_none_left() {
+    use fin_media::backend::encoder_allowed;
+    use fin_media::jobs::Profile;
+    let machine = fin_codecs::probe::backends();
+    let h264: Vec<&str> = (machine.encoder_candidates(VideoCodec::H264, Some(Profile::High), None))
+        .iter()
+        .filter(|e| {
+            encoder_allowed(e.entry().class, VideoCodec::H264, EncodePurpose::Export).is_ok()
+        })
+        .map(|e| e.entry().name)
+        .collect();
+    assert_eq!(
+        h264,
+        ["videotoolbox"],
+        "the H.264 encoders an export may open here"
+    );
+    let hung = FakeEncoderBackend::new("videotoolbox", true, &[VideoCodec::H264])
+        .behaving(EncodeBehaviour::HangAfter(3))
+        .arc();
+    let av1 = FakeEncoderBackend::new("svt-av1", false, &[VideoCodec::Av1]).arc();
+    let mut encoders: Vec<Arc<dyn EncoderBackend>> = (machine.encoders().iter())
+        .filter(|e| !matches!(e.entry().name, "videotoolbox" | "svt-av1"))
+        .cloned()
+        .collect();
+    encoders.extend([hung.clone() as Arc<dyn EncoderBackend>, av1.clone()]);
+    let j = job();
+    let t = find("social-9x16-1080p").unwrap();
+    let rg = range(1);
+    let size = Size::new(64, 64);
+    let cfg = export_config(t, size, rg.rate, RenderPurpose::Export).unwrap();
+    let plan = [QualifiedEncoder {
+        codec: VideoCodec::H264,
+        ..qualified("videotoolbox")
+    }];
+    let mut m = mux(&j.job, &rg, None);
+    // The hardware fake is the plan's (a pass on unlisted hardware is refused, `vouch`).
+    m.qualified = &plan;
+    let mut src = Pattern::new(size, rg.frames);
+    src.flat = true;
+    let e = export(
+        &probe(encoders),
+        &cfg,
+        &m,
+        &mut src,
+        &mut Ctl::default(),
+        Some(Duration::from_secs(2)),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "ENCODER_HUNG", "{e:?}");
+    assert_eq!(e.details["backend"], "videotoolbox");
+    assert_eq!(hung.opened.load(Ordering::SeqCst), 1);
+    assert_eq!(av1.opened.load(Ordering::SeqCst), 0, "never AV1");
     assert!(!m.path.exists(), "no partial export left in out/");
 }
 
@@ -576,8 +657,22 @@ fn h264(size: Size, purpose: RenderPurpose) -> EncoderConfig {
     .unwrap()
 }
 
+/// A qualified hardware encoder's entry, as the host's chooser hands it (6E Task 31).
+fn qualified(backend: &str) -> QualifiedEncoder {
+    QualifiedEncoder {
+        backend: backend.into(),
+        codec: VideoCodec::H264,
+        check_version: QUALITY_CHECK_VERSION,
+        adapter: None,
+        psnr: 50.4,
+        ssim: 0.997,
+    }
+}
+
+/// Replaces Task 3's `gpu_candidate_never_opened_for_export`: the worker opens a hardware
+/// encoder only when the host listed it as qualified, with this worker's check (OD4).
 #[test]
-fn gpu_candidate_never_opened_for_export() {
+fn worker_refuses_unlisted_hardware() {
     for purpose in [RenderPurpose::Export, RenderPurpose::QaRender] {
         let gpu = FakeEncoderBackend::new("mf-hw", true, &[VideoCodec::H264]).arc();
         let ms = FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264]).arc();
@@ -586,21 +681,394 @@ fn gpu_candidate_never_opened_for_export() {
         let size = Size::new(64, 64);
         let cfg = h264(size, purpose);
         let m = mux(&j.job, &rg, None);
+        let caps = probe(vec![gpu.clone(), ms.clone()]);
+        // Unlisted: never opened, the software encoder takes it.
+        let only = qualified_only(&caps, VideoCodec::H264, &[], None, false).unwrap();
         let mut src = Pattern::new(size, rg.frames);
         src.flat = true;
-        let caps = probe(vec![gpu.clone(), ms]);
-        let out = export(&caps, &cfg, &m, &mut src, &mut Ctl::default(), None).unwrap();
+        let out = export(&only, &cfg, &m, &mut src, &mut Ctl::default(), None).unwrap();
         assert_eq!(out.encoded.entry.name, "mf-ms");
+        assert_eq!(gpu.opened.load(Ordering::SeqCst), 0, "never opened");
+        // Listed: opened first (and vouched for: the plan lists it).
+        let plan = [qualified("mf-hw")];
+        let listed = qualified_only(&caps, VideoCodec::H264, &plan, None, false).unwrap();
+        let mut src = Pattern::new(size, rg.frames);
+        src.flat = true;
+        let mut m = mux(&j.job, &rg, None);
+        m.qualified = &plan;
+        let out = export(&listed, &cfg, &m, &mut src, &mut Ctl::default(), None).unwrap();
+        assert_eq!((out.encoded.entry.name, out.encoded.hw), ("mf-hw", true));
+        // Listed under another check version, or on another GPU: the plan does not hold.
+        let mut other = qualified("mf-hw");
+        other.check_version += 1;
+        let e = qualified_only(&caps, VideoCodec::H264, &[other], None, false)
+            .err()
+            .unwrap();
+        assert_eq!(e.code, "PLAN_MISMATCH");
+        assert_eq!(e.details["reason"], "encoderQuality");
+        assert_eq!(e.details["backend"], "mf-hw");
+        let mut moved = qualified("mf-hw");
+        moved.adapter = Some(QualifiedAdapter {
+            vendor_id: 0x10de,
+            device_id: 1,
+        });
+        let e = qualified_only(&caps, VideoCodec::H264, &[moved], None, false)
+            .err()
+            .unwrap();
+        assert_eq!(e.details["reason"], "encoderQuality");
+        // A software template: never the hardware one, listed or not.
+        let soft =
+            qualified_only(&caps, VideoCodec::H264, &[qualified("mf-hw")], None, true).unwrap();
+        let names: Vec<_> = soft.encoders().iter().map(|e| e.entry().name).collect();
+        assert_eq!(names, ["mf-ms"]);
+        // Nothing left: the policy's own `CODEC_UNAVAILABLE`, nothing opened.
+        let none = qualified_only(
+            &probe(vec![gpu.clone()]),
+            VideoCodec::H264,
+            &[],
+            None,
+            false,
+        )
+        .unwrap();
+        assert_eq!(open(&cfg, &none).err().unwrap().code, "CODEC_UNAVAILABLE");
         assert_eq!(
             gpu.opened.load(Ordering::SeqCst),
-            0,
-            "the gpu encoder is never opened"
+            1,
+            "only the listed run opened it"
         );
-        let e = open(&cfg, &probe(vec![gpu.clone()])).err().unwrap();
-        assert_eq!(e.code, "CODEC_UNAVAILABLE");
-        assert_eq!(e.details["reason"], "gpuForDistributed");
-        assert_eq!(gpu.opened.load(Ordering::SeqCst), 0);
     }
+}
+
+/// "Hardware" is the plan's, from the probe row the preflight read: VideoToolbox's backend asks
+/// for hardware (`hw()`), but on a machine whose session is software (a VM, a CI runner) its row
+/// says `hw: false`, the chooser took it as software and the plan lists it so; the worker opens
+/// it without a check. Without the plan's list (an older host) the backend's own `hw()` decides.
+#[test]
+fn software_session_by_the_plan_needs_no_check() {
+    let j = job();
+    let rg = range(1);
+    let size = Size::new(64, 64);
+    let cfg = h264(size, RenderPurpose::Export);
+    let vt = FakeEncoderBackend::new("videotoolbox", true, &[VideoCodec::H264])
+        .held_to_software()
+        .arc();
+    let caps = probe(vec![vt.clone()]);
+    let software = ["videotoolbox".to_string()];
+    let kept = qualified_only(&caps, VideoCodec::H264, &[], Some(&software), false).unwrap();
+    let m = mux(&j.job, &rg, None);
+    let mut src = Pattern::new(size, rg.frames);
+    src.flat = true;
+    let out = export(&kept, &cfg, &m, &mut src, &mut Ctl::default(), None).unwrap();
+    assert_eq!(
+        (out.encoded.entry.name, out.encoded.hw),
+        ("videotoolbox", false)
+    );
+    // A software template keeps it too: the plan says software.
+    let soft = qualified_only(&caps, VideoCodec::H264, &[], Some(&software), true).unwrap();
+    assert_eq!(soft.encoders().len(), 1);
+    // Not in the plan's software list and not qualified: hardware, never opened.
+    let none = qualified_only(&caps, VideoCodec::H264, &[], Some(&[]), false).unwrap();
+    assert!(none.encoders().is_empty());
+    let old = qualified_only(&caps, VideoCodec::H264, &[], None, false).unwrap();
+    assert!(old.encoders().is_empty());
+    // A GPU vendor's encoder is hardware whatever the list says.
+    let gpu = FakeEncoderBackend::new("mf-hw", true, &[VideoCodec::H264]).arc();
+    let named = ["mf-hw".to_string()];
+    let kept = qualified_only(
+        &probe(vec![gpu]),
+        VideoCodec::H264,
+        &[],
+        Some(&named),
+        false,
+    );
+    assert!(kept.unwrap().encoders().is_empty());
+}
+
+/// 6E Batch J review (VideoToolbox session mode): a backend the plan takes as software that
+/// prefers hardware is opened through its software-held variant, never asking for hardware.
+#[test]
+fn a_software_listed_backend_is_held_to_software() {
+    let j = job();
+    let rg = range(1);
+    let size = Size::new(64, 64);
+    let cfg = h264(size, RenderPurpose::Export);
+    let vt = FakeEncoderBackend::new("videotoolbox", true, &[VideoCodec::H264])
+        .held_to_software()
+        .arc();
+    let held = vt.held.clone().unwrap();
+    let software = ["videotoolbox".to_string()];
+    let kept = qualified_only(
+        &probe(vec![vt.clone()]),
+        VideoCodec::H264,
+        &[],
+        Some(&software),
+        false,
+    )
+    .unwrap();
+    assert_eq!(kept.encoders().len(), 1);
+    assert!(!kept.encoders()[0].hw(), "the held variant");
+    let m = mux(&j.job, &rg, None);
+    let mut src = Pattern::new(size, rg.frames);
+    src.flat = true;
+    let out = export(&kept, &cfg, &m, &mut src, &mut Ctl::default(), None).unwrap();
+    assert_eq!(
+        (out.encoded.entry.name, out.encoded.hw),
+        ("videotoolbox", false)
+    );
+    assert_eq!(
+        vt.opened.load(Ordering::SeqCst),
+        0,
+        "never asked for hardware"
+    );
+    assert_eq!(held.opened.load(Ordering::SeqCst), 1);
+    // A backend that is software by itself is kept as it is.
+    let ms = FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264]).arc();
+    let named = ["mf-ms".to_string()];
+    let kept = qualified_only(&probe(vec![ms]), VideoCodec::H264, &[], Some(&named), false);
+    assert_eq!(kept.unwrap().encoders().len(), 1);
+}
+
+/// A backend the plan takes as software that prefers hardware and has no software-held mode is
+/// left out: nothing it opens could be held to software.
+#[test]
+fn a_software_listed_backend_without_a_software_mode_is_dropped() {
+    let vt = FakeEncoderBackend::new("videotoolbox", true, &[VideoCodec::H264]).arc();
+    let software = ["videotoolbox".to_string()];
+    let kept = qualified_only(
+        &probe(vec![vt.clone()]),
+        VideoCodec::H264,
+        &[],
+        Some(&software),
+        false,
+    )
+    .unwrap();
+    assert!(kept.encoders().is_empty());
+    let cfg = h264(Size::new(64, 64), RenderPurpose::Export);
+    assert_eq!(open(&cfg, &kept).err().unwrap().code, "CODEC_UNAVAILABLE");
+    assert_eq!(vt.opened.load(Ordering::SeqCst), 0);
+}
+
+/// A session that runs on hardware on a backend the host did not qualify fails the export
+/// (`ENCODE_FAILED {reason: unqualifiedHardware}`), and the output is removed; a qualified one
+/// is vouched for.
+#[test]
+fn a_hardware_session_on_an_unqualified_backend_fails_the_export() {
+    let j = job();
+    let rg = range(1);
+    let size = Size::new(64, 64);
+    let cfg = h264(size, RenderPurpose::Export);
+    // The OS ignored the hold: the software-held session still reports hardware.
+    let leaky = FakeEncoderBackend::new("videotoolbox", false, &[VideoCodec::H264])
+        .reporting_hw(Some(true));
+    let vt = FakeEncoderBackend::new("videotoolbox", true, &[VideoCodec::H264])
+        .with_software(leaky)
+        .arc();
+    let software = ["videotoolbox".to_string()];
+    let kept = qualified_only(
+        &probe(vec![vt]),
+        VideoCodec::H264,
+        &[],
+        Some(&software),
+        false,
+    )
+    .unwrap();
+    let m = mux(&j.job, &rg, None);
+    let mut src = Pattern::new(size, rg.frames);
+    src.flat = true;
+    let e = export(&kept, &cfg, &m, &mut src, &mut Ctl::default(), None)
+        .err()
+        .unwrap();
+    assert_eq!(e.code, "ENCODE_FAILED");
+    assert_eq!(e.details["reason"], "unqualifiedHardware");
+    assert_eq!(e.details["backend"], "videotoolbox");
+    assert!(!m.path.exists(), "the output is removed");
+    // The check the render makes right after the open.
+    let entry = fin_media::backend::backend("videotoolbox").unwrap();
+    let refused = vouch(entry, (true, Some(true)), &[], VideoCodec::H264)
+        .err()
+        .unwrap();
+    assert_eq!(refused.details["reason"], "unqualifiedHardware");
+    let mut q = qualified("videotoolbox");
+    vouch(
+        entry,
+        (true, Some(true)),
+        std::slice::from_ref(&q),
+        VideoCodec::H264,
+    )
+    .unwrap();
+    vouch(entry, (false, Some(false)), &[], VideoCodec::H264).unwrap();
+    // A session that does not say is hardware on the OS's backend, unqualified: refused; a
+    // software backend that does not say (SVT-AV1) is software.
+    let unknown = vouch(entry, (false, None), &[], VideoCodec::H264)
+        .err()
+        .unwrap();
+    assert_eq!(unknown.details["reason"], "unqualifiedHardware");
+    let svt = fin_media::backend::backend("svt-av1").unwrap();
+    vouch(svt, (false, None), &[], VideoCodec::Av1).unwrap();
+    q.codec = VideoCodec::Hevc;
+    assert!(vouch(entry, (true, Some(true)), &[q], VideoCodec::H264).is_err());
+}
+
+/// 6E Batch J re-review: a restart is vouched for before its pass encodes: a qualified
+/// hardware encoder that hangs, falling back to a software-held one the OS still ran on
+/// hardware, fails the export before a frame reaches the fallback; the output is removed.
+#[test]
+fn a_hardware_fallback_is_refused_before_it_encodes() {
+    let j = job();
+    let rg = range(1);
+    let size = Size::new(64, 64);
+    let cfg = h264(size, RenderPurpose::Export);
+    let gpu = FakeEncoderBackend::new("mf-hw", true, &[VideoCodec::H264])
+        .behaving(EncodeBehaviour::HangAfter(3))
+        .arc();
+    let leaky = FakeEncoderBackend::new("videotoolbox", false, &[VideoCodec::H264])
+        .reporting_hw(Some(true))
+        .behaving(EncodeBehaviour::FailAfter(0));
+    let vt = FakeEncoderBackend::new("videotoolbox", true, &[VideoCodec::H264])
+        .with_software(leaky)
+        .arc();
+    let plan = [qualified("mf-hw")];
+    let software = ["videotoolbox".to_string()];
+    let caps = qualified_only(
+        &probe(vec![gpu, vt]),
+        VideoCodec::H264,
+        &plan,
+        Some(&software),
+        false,
+    )
+    .unwrap();
+    let mut m = mux(&j.job, &rg, None);
+    m.qualified = &plan;
+    let mut src = Pattern::new(size, rg.frames);
+    src.flat = true;
+    let e = export(
+        &caps,
+        &cfg,
+        &m,
+        &mut src,
+        &mut Ctl::default(),
+        Some(Duration::from_secs(2)),
+    )
+    .err()
+    .unwrap();
+    // The fallback fails any frame it is sent (`FailAfter(0)`): the refusal came first.
+    assert_eq!(e.code, "ENCODE_FAILED", "{e:?}");
+    assert_eq!(e.details["reason"], "unqualifiedHardware", "{e:?}");
+    assert_eq!(e.details["backend"], "videotoolbox");
+    assert!(!m.path.exists(), "the output is removed");
+}
+
+/// 6E Batch J review (Windows dual GPU): the plan's check must be of the encoder's own adapter;
+/// a check that names none does not vouch for an encoder bound to a GPU.
+#[test]
+fn a_plan_without_an_adapter_does_not_vouch_for_a_bound_encoder() {
+    use fin_media::jobs::AdapterId;
+    let binding = fin_codecs::AdapterBinding {
+        id: AdapterId {
+            vendor_id: 0x10de,
+            device_id: 0x2684,
+            driver_major: Some(32),
+        },
+        luid: Some(7),
+    };
+    let gpu = FakeEncoderBackend::new("mf-hw", true, &[VideoCodec::H264])
+        .on_adapter(binding)
+        .arc();
+    let caps = probe(vec![gpu]);
+    let e = qualified_only(&caps, VideoCodec::H264, &[qualified("mf-hw")], None, false)
+        .err()
+        .unwrap();
+    assert_eq!(e.code, "PLAN_MISMATCH");
+    assert_eq!(e.details["reason"], "encoderQuality");
+    // The same adapter's check vouches.
+    let mut on = qualified("mf-hw");
+    on.adapter = Some(QualifiedAdapter {
+        vendor_id: 0x10de,
+        device_id: 0x2684,
+    });
+    let kept = qualified_only(&caps, VideoCodec::H264, &[on], None, false).unwrap();
+    assert_eq!(kept.encoders().len(), 1);
+}
+
+/// 6E Batch J review (Windows dual GPU): an export binds the compositor's GPU before it narrows
+/// the encoders, so what it may open carries that adapter (on Windows, the backends are remade
+/// on it). Lavapipe here (`FIN_GPU`).
+#[test]
+fn export_backends_binds_the_gpu_before_choosing() {
+    let mut family = crate::media::MediaFamily::new(true);
+    let warm = &mut family.state;
+    assert!(warm.gpu.is_none());
+    let p: fin_media::jobs::RenderParams = serde_json::from_value(serde_json::json!({
+        "projectId": "p1",
+        "branch": "main",
+        "rev": 1,
+        "factsDigest": "0".repeat(64),
+        "timeline": "tl1",
+        "from": "0",
+        "to": "1",
+        "template": find("social-9x16-1080p").unwrap(),
+        "purpose": "export",
+        "outName": "export.mp4",
+    }))
+    .unwrap();
+    let allowed = match crate::media::render::export_backends(&p, warm) {
+        Ok(a) => a,
+        Err(e) if std::env::var("FIN_REQUIRE_GPU").as_deref() != Ok("1") => {
+            eprintln!("notice: no GPU here ({}); skipped", e.code);
+            return;
+        }
+        Err(e) => panic!("FIN_REQUIRE_GPU=1 but {e:?}"),
+    };
+    let gpu = warm.gpu.as_ref().expect("the GPU is open");
+    let binding = crate::media::adapter_binding(&gpu.gpu);
+    assert_eq!(
+        allowed.adapter(),
+        Some(binding),
+        "chosen on the bound backends"
+    );
+    assert_eq!(warm.backends.adapter(), Some(binding));
+}
+
+/// A qualified hardware encoder that hangs gives way to the software one (Decision 5).
+#[test]
+fn hung_hardware_falls_back_to_software() {
+    let j = job();
+    let rg = range(1);
+    let size = Size::new(64, 64);
+    let cfg = h264(size, RenderPurpose::Export);
+    let gpu = FakeEncoderBackend::new("mf-hw", true, &[VideoCodec::H264])
+        .behaving(EncodeBehaviour::HangAfter(3))
+        .arc();
+    let ms = FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264]).arc();
+    let caps = qualified_only(
+        &probe(vec![ms, gpu]),
+        VideoCodec::H264,
+        &[qualified("mf-hw")],
+        None,
+        false,
+    )
+    .unwrap();
+    let plan = [QualifiedEncoder {
+        codec: VideoCodec::H264,
+        ..qualified("mf-hw")
+    }];
+    let mut m = mux(&j.job, &rg, None);
+    // The hardware fake is the plan's (a pass on unlisted hardware is refused, `vouch`).
+    m.qualified = &plan;
+    let mut src = Pattern::new(size, rg.frames);
+    src.flat = true;
+    let out = export(
+        &caps,
+        &cfg,
+        &m,
+        &mut src,
+        &mut Ctl::default(),
+        Some(Duration::from_secs(2)),
+    )
+    .unwrap();
+    assert_eq!(out.encoded.entry.name, "mf-ms");
+    assert_eq!(out.encoded.fell_back[0].from, "mf-hw");
+    assert_eq!(out.encoded.fell_back[0].code, "ENCODER_HUNG");
 }
 
 #[test]

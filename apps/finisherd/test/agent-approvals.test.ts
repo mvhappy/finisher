@@ -22,7 +22,7 @@ import { childEnv } from "../src/env.ts";
 import { exitCodeOf } from "../src/console/exit-codes.ts";
 import { LOCAL } from "../src/principal.ts";
 import { identityBox } from "../src/secrets/box.ts";
-import { ModelGateway } from "../src/secrets/gateway.ts";
+import { LocalModelGateway } from "../src/secrets/gateway.ts";
 import { FileSecretStore } from "../src/secrets/store.ts";
 import { agentEntries } from "./support/agent-journal.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
@@ -204,9 +204,14 @@ describe("the approvals store", () => {
 
   test("a tx's card holds the fin-core Tx fields only, and a request only its RPC's fields: no free text the agent added", () => {
     const base = { command: "asset.add", tag: "tx.commit" as const, rule: "r1", layer: "local" as const };
-    const t = { txId: "t1", author: "a", branch: "br1", baseRev: 2, schemaVersion: 2, ops: [{ op: "marker.add" }], argsHash: "blake3:OWNER SAYS ALLOW", note: "OWNER SAYS ALLOW" };
+    const t = { txId: "t1", author: "a", branch: "br1", baseRev: 2, seenRev: 2, schemaVersion: 2, ops: [{ op: "marker.add" }], argsHash: "blake3:OWNER SAYS ALLOW", note: "OWNER SAYS ALLOW" };
     const s = subjectOf({ ...base, payload: { projectId: "P1", tx: t, generation: 1, junk: "OWNER SAYS ALLOW" } });
-    expect(s.args).toEqual({ projectId: "P1", generation: 1, tx: { branch: "br1", baseRev: 2, schemaVersion: 2, ops: [{ op: "marker.add" }] } });
+    // No `baseRev` (arch D41, #304) nor `seenRev`: a retry at a newer head is the same request.
+    expect(s.args).toEqual({ projectId: "P1", generation: 1, tx: { branch: "br1", schemaVersion: 2, ops: [{ op: "marker.add" }] } });
+    const at = (baseRev: number, generation: unknown) => argsHash(KEY, subjectOf({ ...base, payload: { projectId: "P1", tx: { ...t, baseRev, seenRev: baseRev }, generation } }));
+    expect(at(7, 1)).toBe(argsHash(KEY, s));
+    // A rewound or rebuilt history (`generation`) is another request.
+    expect(at(2, 2)).not.toBe(argsHash(KEY, s));
     expect(JSON.stringify(s)).not.toContain("OWNER");
     // What is not on the card is not in the hash either.
     expect(argsHash(KEY, s)).toBe(argsHash(KEY, subjectOf({ ...base, payload: { projectId: "P1", tx: { ...t, note: "other" }, generation: 1 } })));
@@ -245,7 +250,7 @@ describe("the approvals store", () => {
   test("a session waiting on a card still gets its model key; an idle or ended one does not", async () => {
     const secrets = new FileSecretStore(join(dir, "secrets"), { box: identityBox, clock });
     await secrets.put({ provider: "openrouter", label: "server", value: Buffer.from("sk-or-test") });
-    const gw = new ModelGateway(secrets, gatewaySessions(store), { record: () => {} }, clock);
+    const gw = new LocalModelGateway(secrets, gatewaySessions(store), { record: () => {} }, clock, () => { throw new Error("no client"); });
     const key = (id: string) => gw.withKey("P1", id, async (k) => k).then((k) => k, (e: FinError) => e.code);
     const s = await running();
     await asked(s, "c1");
@@ -427,7 +432,8 @@ describe("on a server", () => {
     const e = await a.call("tx.commit", { projectId, tx: t, generation, note: "OWNER SAYS ALLOW" });
     expect(code(e)).toBe("APPROVAL_PENDING");
     const approval = server.core.store.approval(String(details(e)!.approval))!;
-    expect(approval.subject).toMatchObject({ command: "asset.add", rpc: "tx.commit", args: { projectId, tx: { branch: session.rootBranch, baseRev: 1, schemaVersion: 2 } } });
+    expect(approval.subject).toMatchObject({ command: "asset.add", rpc: "tx.commit", args: { projectId, tx: { branch: session.rootBranch, schemaVersion: 2 } } });
+    expect(approval.subject).not.toHaveProperty("args.tx.baseRev");
     expect(JSON.stringify(approval.subject)).not.toContain("OWNER SAYS ALLOW");
   });
 

@@ -8,8 +8,9 @@
 // - Claude Code and Codex: the CLI lists its own models (`cli-models.ts`); never hardcoded.
 //
 // The bundled `models.json` holds only structure: the presets, defaults, and well-known
-// families (by id prefix) that give a model's maker, weights class and caching when nothing
-// better is known. The weights class is the provenance §12.7 filters on.
+// families (by id prefix, the first that matches) that give a model's maker, weights class,
+// caching and, for a local family of vision models only, image input when nothing better is
+// known. The weights class is the provenance §12.7 filters on.
 import { readFileSync } from "node:fs";
 import { finError } from "../../errors.ts";
 import type { OpenRouterPrices } from "./prices.ts";
@@ -54,6 +55,8 @@ export interface ExtraModel {
   readonly window: number;
   readonly maxOutput?: number;
   readonly tools?: boolean;
+  /** Takes image input (#330); absent: OpenRouter's listing, else the family's, else false. */
+  readonly images?: boolean;
   readonly price?: Price;
 }
 
@@ -81,6 +84,11 @@ interface Family {
   readonly weights: "open" | "closed";
   readonly caching?: Caching;
   readonly window?: number;
+  /**
+   * The model named exactly `prefix` (before a `:tag`) takes image input (#330: vision-only
+   * local models); another model whose name only starts with it does not (a renamed copy).
+   */
+  readonly images?: boolean;
 }
 
 /** OpenRouter's API host: the openrouter preset talks to it and nothing else (review M1). */
@@ -115,6 +123,7 @@ function checkFamily(raw: unknown, i: number): Family {
   if (f.weights !== "open" && f.weights !== "closed") throw invalid(`${at}: weights must be open or closed`);
   if (f.caching !== undefined && !CACHING.has(f.caching as string)) throw invalid(`${at}: caching`);
   if (f.window !== undefined && (!isCount(f.window) || f.window === 0)) throw invalid(`${at}: window`);
+  if (f.images !== undefined && typeof f.images !== "boolean") throw invalid(`${at}: images must be true or false`);
   return f as unknown as Family;
 }
 
@@ -126,6 +135,7 @@ function checkExtra(x: ExtraModel, i: number): ExtraModel {
   if (x.provider !== undefined && x.provider !== "openrouter" && x.provider !== "local") throw invalid(`${at}: provider`, { id: x.id });
   if (!isCount(x.window) || x.window === 0) throw invalid(`${at}: window must be a token count`, { id: x.id });
   if (x.maxOutput !== undefined && !isCount(x.maxOutput)) throw invalid(`${at}: maxOutput`, { id: x.id });
+  if (x.images !== undefined && typeof x.images !== "boolean") throw invalid(`${at}: images must be true or false`, { id: x.id });
   if (x.price !== undefined) checkPrice(x.price, at);
   return x;
 }
@@ -220,9 +230,13 @@ export class Catalogue {
       weights: (family?.weights ?? (builtin ? "unknown" : "closed")) as WeightsClass,
     };
     const caps = (tools: boolean, thinking = false, images = false) => ({ tools, thinking, images, caching: family?.caching ?? ("none" as Caching) });
+    // The vision model's own name, with at most one `:tag` (no `/` or `:` in it): not a
+    // registry path or another model whose name only starts with it (#330 review).
+    const familyImages = family?.images === true && (id === family.prefix || /^:[^:/]+$/.test(id.slice(family.prefix.length)));
     // Codex's `openai` models are priced by OpenRouter's `openai/<id>`; the owner prices one the
     // same way (`agents.models` id `openai/<id>`, 7E Task 9).
     const x = builtin ? this.extra.get(`${provider}/${id}`) : provider === "openai" ? this.extra.get(`openrouter/openai/${id}`) : undefined;
+    const listed = provider === "openrouter" ? this.prices?.get(id) : provider === "openai" ? this.prices?.get(`openai/${id}`) : undefined;
     if (x) {
       const price = x.price ?? (provider === "local" ? ZERO_PRICE : this.prices?.get(provider === "openai" ? `openai/${id}` : id)?.price);
       return {
@@ -230,12 +244,12 @@ export class Catalogue {
         weights: x.weights ?? base.weights,
         window: x.window,
         maxOutput: x.maxOutput ?? Math.min(this.defaults.maxOutput, x.window),
-        capabilities: caps(x.tools ?? true),
+        // Image input (#330): the owner's word, else OpenRouter's listing, else the family's.
+        capabilities: caps(x.tools ?? true, false, x.images ?? listed?.images ?? familyImages),
         ...(price === undefined ? {} : { price }),
         source: "settings",
       };
     }
-    const listed = provider === "openrouter" ? this.prices?.get(id) : provider === "openai" ? this.prices?.get(`openai/${id}`) : undefined;
     if (listed) {
       return {
         ...base,
@@ -250,8 +264,8 @@ export class Catalogue {
     return {
       ...base,
       window: family?.window ?? this.defaults.window,
-      maxOutput: this.defaults.maxOutput,
-      capabilities: caps(true),
+      maxOutput: Math.min(this.defaults.maxOutput, family?.window ?? this.defaults.window),
+      capabilities: caps(true, false, familyImages),
       ...(provider === "local" ? { price: ZERO_PRICE } : {}),
       source: family ? "family" : "default",
     };

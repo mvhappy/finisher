@@ -274,6 +274,8 @@ export interface RuntimeDeps {
   readonly hooks?: SessionHookPort;
   /** Every status change, card and 80 % budget notice, watched or not (7F Decision 18). */
   readonly sessionEvents?: SessionEventTap;
+  /** 6E Task 25: the sessions live outside an enforced sandbox (`media/vetted.ts`); none: not recorded. */
+  readonly unconfined?: { seen(sessionId: string): void; ended(sessionId: string): void };
   /** A test's pause after a child's open, before its spawn re-reads the parent (7B Task 6). */
   readonly afterChildOpened?: (childId: string) => Promise<void>;
   /** Where the engine reports what it could not do (an outbox effect, a late provider error). */

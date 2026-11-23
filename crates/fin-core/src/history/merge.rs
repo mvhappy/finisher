@@ -16,12 +16,13 @@
 //!   positions inside an original come back through its copy (Decision 24). An original with
 //!   no copy (skipped, excluded) stays an unmirrored inverse: what depends on it conflicts.
 //! - **Copies** keep the source's entity ids: the re-run binds the source record's bindings
-//!   ([`BoundIds`]), in `Client` mode for client ops, `Internal` for inverses
-//!   ([`rerun_mode`]). A `DUPLICATE_ID` there is `ALREADY_PRESENT` when both paths have the
-//!   id from the same origin root, or neither binds it (a literal id older than C: a restore
-//!   of the same entity), else `ID_COLLISION` ([`Binders`]; Decisions 18, 33). The copy is a
-//!   `merge` record `<mergeId>-<n>` with `origin` = the source txId; its intent and record
-//!   author are the merging author (Decision 20), its bindings the source's.
+//!   ([`BoundIds`]), in `Client` mode for client ops, `Internal` for inverses and their
+//!   copies at any hop, by origin root ([`rerun_mode`]). A `DUPLICATE_ID` there is
+//!   `ALREADY_PRESENT` when both paths have the id from the same origin root, or neither binds
+//!   it (a literal id older than C: a restore of the same entity), else `ID_COLLISION`
+//!   ([`Binders`]; Decisions 18, 33). The copy is a `merge` record `<mergeId>-<n>` with
+//!   `origin` = the source txId; its intent and record author are the merging author
+//!   (Decision 20), its bindings the source's.
 //! - **Conflicts.** A failing candidate is recorded and treated as skipped; planning goes on,
 //!   so the full list comes back. A conflict blamed on a skipped or excluded candidate's
 //!   inverse (its insert gone, say) is `DEPENDS_ON_SKIPPED`, and so is an `undo`, `redo` or
@@ -372,7 +373,7 @@ pub fn plan_merge_limited(
             tx_id: r.tx_id.clone(),
             ..r.intent.clone()
         };
-        let mode = rerun_mode(r);
+        let mode = rerun_mode(r, roots.root_kind[i]);
         let absorbs = super::absorbs::of_ops(log, src)?;
         let prev = i.checked_sub(1).map(|j| &source[j]);
         let reads = frames.reads(log, src, prev, &tx, mode)?;
@@ -490,11 +491,14 @@ pub(super) fn on_skipped(c: Conflict, skipped: &HashSet<&str>) -> Conflict {
     }
 }
 
-/// The mode a copy of `r` re-runs in: `Client` for an edit, and for a pick or merge copy of
-/// client ops (full client policy); `Internal` for an undo, redo or revert, or a copy of one
-/// (inverses may remove and restore, and name the ids they bring back).
-pub(super) fn rerun_mode(r: &Record) -> ApplyMode {
-    match r.kind {
+/// The mode a copy of `r` re-runs in, by `root`, the kind of its origin root when the log
+/// holds the root ([`Roots::root_kind`]): `Client` for an edit (full client policy);
+/// `Internal` for an undo, redo or revert, or a copy of one however many times copied
+/// (inverses may remove and restore, name the ids they bring back, and carry inverse-only
+/// fields). A copy whose root the log does not hold is `Client` unless one of its ops is
+/// internal.
+pub(super) fn rerun_mode(r: &Record, root: Option<RecordKind>) -> ApplyMode {
+    match root.unwrap_or(r.kind) {
         RecordKind::Edit => ApplyMode::Client,
         RecordKind::CherryPick | RecordKind::Merge
             if !r.intent.ops.iter().any(|o| o.is_internal()) =>

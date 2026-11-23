@@ -410,7 +410,8 @@ async function claudeServer(script: Record<string, unknown>, status: () => Sandb
   copyFileSync(FAKE, binary);
   writeFileSync(join(dir, "script.json"), JSON.stringify(script));
   writeFileSync(join(dir, "fake-claude.json"), JSON.stringify({ script: "script.json", observed: "@config/observed.json", version: VERSION }));
-  writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: true, path: binary }, finPath: FIN } }));
+  // Manual mode (7D Task 20): each Bash call is a card a person allows, which these cases answer.
+  writeFileSync(join(serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { enabled: true, path: binary, autoMode: false }, finPath: FIN } }));
   signInClaude(serverData);
   server = new AgentServer(serverData, { timers: false });
   await server.start();
@@ -488,20 +489,28 @@ describe("over fake-claude", () => {
   withFake("the CLI's run_in_background is refused before any prompt: no card, no window, nothing runs", async () => {
     const r = await claudeServer(bashTurn({ command: `${q(FIN)} bin add --name never`, run_in_background: true }));
     const s = await start(r);
-    expect((await settle(s.id)).status).toBe("idle");
+    await settle(s.id);
+    // The rejection carries no `non_execution_kind`, and the flag is the model's: in manual mode
+    // the backstop takes the call as run without an allow and stops the instance (review of 7D
+    // Task 20; agent-claude-auto).
+    const killed = nodes(s.id).filter((n) => n.kind === "notice" && Object.hasOwn(n.payload as object, "unapprovedTool"));
+    expect(killed).toHaveLength(1);
     expect(store().approvals(s.id)).toEqual([]);
     expect(results(s.id)).toEqual([expect.objectContaining({ ok: false })]);
     await new Promise((res) => setTimeout(res, 500));
     expect(store().txsOfSession(s.id)).toEqual([]);
   }, 60_000);
 
-  withFake("enforced (launcher): a policy allow opens the window too", async () => {
+  withFake("enforced (launcher): an allowed call opens the window too", async () => {
+    // 7D Task 20 (AM-2): no policy allow is left for Claude Code; under the launcher a person's
+    // card (`harness.ask`, not the unconfined shell's) is what allows the call.
     if (!enforced()) return;
     const real = sandboxStatus();
     const r = await claudeServer(bashTurn({ command: `${q(FIN)} bin add --name policy` }), () => real);
     const s = await start(r);
+    await allowCards(r, s.id, 1);
     expect((await settle(s.id)).status).toBe("idle");
-    expect(store().approvals(s.id)).toEqual([]);
+    expect(store().approvals(s.id).map((a) => (a.subject as { rule?: string }).rule)).toEqual(["harness.ask"]);
     const [call] = callIds(s.id);
     expect(store().txsOfSession(s.id)).toEqual([expect.objectContaining({ callId: call, attribution: "inferred" })]);
   }, 60_000);
@@ -517,4 +526,170 @@ describe("over fake-claude", () => {
       [calls[1], "inferred"],
     ]);
   }, 60_000);
+});
+
+// --- Windows open at the announcement (plan 7D/7E auto modes, AM-0: AM-5) ------------------
+
+describe("announced windows (AM-5)", () => {
+  // A small index of its own: these tests need no `fin` binary.
+  const cmd = (name: string) => ({ name, write: true, paths: [], flags: [], positionals: [] });
+  const MINI: CommandIndex = { commands: [cmd("undo"), cmd("redo")], globals: [] };
+  const M = (argv: string[]) => argsHashOf(argv, MINI)!;
+  const ready = async () => {
+    const a = new ShellAttribution({ index: async () => MINI, shellTools: new Set(["Bash", "shell"]) });
+    await a.ready();
+    return a;
+  };
+  const result = (j: RuntimeJournal, callId: string, sessionId = "S1") => j.toolResult({ sessionId, runId: "R1", callId, ok: true, output: null, synthetic: false });
+
+  test("window_opens_at_announcement: a write with no FIN_CALL after announced and before any allow is inferred", async () => {
+    const a = await ready();
+    expect(a.match("S1", M(["undo"]), ["t0"])).toEqual({ callId: null, attribution: "none" });
+    a.announced("S1", "toolu_1", "Bash", { command: "fin undo" });
+    // Not bound yet: inferred, with no call on the commit.
+    expect(a.match("S1", M(["undo"]), ["t1"])).toEqual({ callId: null, attribution: "inferred" });
+    a.bind("S1", "toolu_1", "C1");
+    expect(a.match("S1", M(["undo"]), ["t2"])).toEqual({ callId: "C1", attribution: "inferred" });
+    expect(a.isOpen("S1", "C1")).toBe(true);
+    // Codex's shell, by its announcement.
+    a.announced("S1", "item_2", "shell", { command: "fin redo" });
+    a.bind("S1", "item_2", "C2");
+    expect(a.match("S1", M(["redo"]), ["t3"])).toEqual({ callId: "C2", attribution: "inferred" });
+    // Not a shell tool: nothing opens.
+    a.announced("S1", "toolu_3", "Read", { command: "fin undo" });
+    a.bind("S1", "toolu_3", "C3");
+    expect(a.isOpen("S1", "C3")).toBe(false);
+  });
+
+  test("window_keyed_by_provider_id_then_bound: two sessions' equal provider ids are two windows", async () => {
+    const a = await ready();
+    const { journal, results } = recording();
+    const j = a.journal(journal);
+    a.announced("S1", "p1", "Bash", { command: "fin undo" });
+    a.announced("S2", "p1", "Bash", { command: "fin undo" });
+    a.bind("S1", "p1", "C1");
+    a.bind("S2", "p1", "C9");
+    expect(a.match("S1", M(["undo"]), ["t1"])).toEqual({ callId: "C1", attribution: "inferred" });
+    expect(a.match("S2", M(["undo"]), ["t2"])).toEqual({ callId: "C9", attribution: "inferred" });
+    result(j, "C1");
+    expect(a.isOpen("S1", "C1")).toBe(false);
+    expect(a.isOpen("S2", "C9")).toBe(true);
+    expect(results).toEqual([{ callId: "C1" }]);
+  });
+
+  test("match_before_bind_names_txids_on_result: the commit's txIds reach the call's tool result", async () => {
+    const a = await ready();
+    const { journal, results } = recording();
+    const j = a.journal(journal);
+    a.announced("S1", "p1", "Bash", { command: "fin undo" });
+    expect(a.match("S1", M(["undo"]), ["T1", "T2"])).toEqual({ callId: null, attribution: "inferred" });
+    a.bind("S1", "p1", "C1");
+    result(j, "C1");
+    expect(results).toEqual([{ callId: "C1", ambiguous: ["T1", "T2"] }]);
+  });
+
+  test("pending_window_is_ambiguous_not_inferred: announced before the index loads", async () => {
+    let load!: (i: CommandIndex) => void;
+    const a = new ShellAttribution({ index: () => new Promise<CommandIndex>((r) => (load = r)) });
+    a.announced("S1", "p1", "Bash", { command: "fin undo" });
+    a.bind("S1", "p1", "C1");
+    expect(a.match("S1", M(["undo"]), ["T1"])).toEqual({ callId: null, attribution: "ambiguous" });
+    load(MINI);
+    await a.ready();
+    expect(a.match("S1", M(["undo"]), ["T2"])).toEqual({ callId: "C1", attribution: "inferred" });
+    // A window announced once the index is in derives at once.
+    a.announced("S1", "p2", "Bash", { command: "fin redo" });
+    a.bind("S1", "p2", "C2");
+    expect(a.match("S1", M(["redo"]), ["T3"])).toEqual({ callId: "C2", attribution: "inferred" });
+  });
+
+  test("window_closes_at_result: a live or synthetic result closes it", async () => {
+    const a = await ready();
+    const j = a.journal(NO_JOURNAL);
+    a.announced("S1", "p1", "Bash", { command: "fin undo" });
+    a.bind("S1", "p1", "C1");
+    result(j, "C1");
+    expect(a.isOpen("S1", "C1")).toBe(false);
+    expect(a.match("S1", M(["undo"]), ["t1"])).toEqual({ callId: null, attribution: "none" });
+    a.announced("S1", "p2", "Bash", { command: "fin undo" });
+    a.bind("S1", "p2", "C2");
+    j.toolResult({ sessionId: "S1", runId: "R1", callId: "C2", ok: false, output: null, synthetic: true });
+    expect(a.isOpen("S1", "C2")).toBe(false);
+  });
+
+  test("announced_then_denied_closes_window: a denied call matches nothing; its result still ends it", async () => {
+    const a = await ready();
+    const { journal, results } = recording();
+    const j = a.journal(journal);
+    a.announced("S1", "p1", "Bash", { command: "fin undo" });
+    a.bind("S1", "p1", "C1");
+    a.announced("S1", "p2", "Bash", { command: "./script.sh" });
+    a.bind("S1", "p2", "C2");
+    // Two candidates (one exact, one opaque): ambiguous.
+    expect(a.match("S1", M(["undo"]), ["T1"]).attribution).toBe("ambiguous");
+    a.denied("S1", "p2");
+    expect(a.isOpen("S1", "C2")).toBe(false);
+    expect(a.match("S1", M(["undo"]), ["T2"])).toEqual({ callId: "C1", attribution: "inferred" });
+    // The denied call's error result still carries what was named on it while it was open.
+    result(j, "C2");
+    expect(results).toEqual([{ callId: "C2", ambiguous: ["T1"] }]);
+  });
+
+  test("journal_tool_call_binds_the_window (S2a): the runtime's stored call binds its announced window", async () => {
+    const a = await ready();
+    const j = a.journal(NO_JOURNAL);
+    a.announced("S1", "p1", "Bash", { command: "fin undo" });
+    j.toolCall({ session: { id: "S1" } as Session, runId: "R1", callId: "C1", providerId: "p1", tool: "Bash", input: { command: "fin undo" } });
+    expect(a.match("S1", M(["undo"]), ["t1"])).toEqual({ callId: "C1", attribution: "inferred" });
+    result(j, "C1");
+    expect(a.isOpen("S1", "C1")).toBe(false);
+  });
+
+  test("index_read_once_with_backoff (N6): one read for many calls; a failed read is not retried at every announcement", async () => {
+    let reads = 0;
+    let fail = true;
+    let now = 1_000_000;
+    const a = new ShellAttribution({
+      index: async () => {
+        reads++;
+        if (fail) throw new Error("fin schema commands failed");
+        return MINI;
+      },
+      now: () => now,
+    });
+    await a.ready();
+    expect(reads).toBe(1);
+    for (let i = 0; i < 5; i++) a.announced("S1", `p${i}`, "Bash", { command: "fin undo" });
+    await a.allowed("S1", "C9", "Bash", { command: "fin redo" });
+    await a.ready();
+    expect(reads).toBe(1);
+    // Within the back-off the windows are complete, opaque where they may run `fin`: ambiguous, never pending.
+    a.bind("S1", "p0", "C0");
+    expect(a.match("S1", M(["undo"]), ["t1"]).attribution).toBe("ambiguous");
+    // Past it, one more read; once it succeeds the index is kept.
+    now += 61_000;
+    fail = false;
+    a.announced("S1", "q1", "Bash", { command: "fin undo" });
+    await a.ready();
+    expect(reads).toBe(2);
+    for (let i = 0; i < 5; i++) a.announced("S2", `r${i}`, "Bash", { command: "fin undo" });
+    await a.allowed("S2", "C8", "Bash", { command: "fin redo" });
+    now += 10 * 61_000;
+    await a.ready();
+    expect(reads).toBe(2);
+  });
+
+  test("allowed_does_not_open_a_second_window: the fallback opens one only where none was announced", async () => {
+    const a = await ready();
+    a.announced("S1", "p1", "Bash", { command: "fin undo" });
+    a.bind("S1", "p1", "C1");
+    await a.allowed("S1", "C1", "Bash", { command: "fin undo" }, "p1");
+    await a.allowed("S1", "C1", "Bash", { command: "fin undo" });
+    // A second window on the same hash would make this ambiguous.
+    expect(a.match("S1", M(["undo"]), ["t1"])).toEqual({ callId: "C1", attribution: "inferred" });
+    // No announcement (an adapter that does not announce yet): the allow opens it.
+    await a.allowed("S1", "C5", "Bash", { command: "fin redo" }, "p5");
+    expect(a.isOpen("S1", "C5")).toBe(true);
+    expect(a.match("S1", M(["redo"]), ["t2"])).toEqual({ callId: "C5", attribution: "inferred" });
+  });
 });

@@ -119,7 +119,8 @@ pub fn out_dir(ctx: &JobCtx<'_>, dir: &JobDir) -> Result<(), JobError> {
 }
 
 /// Writes an 8-bit RGBA frame as a PNG `out/<file>` of the job with fixed settings, so the same
-/// pixels are always the same bytes. The file is made new, `O_EXCL` and no-follow, below an
+/// pixels are always the same bytes ([`super::png_out`]: RGB when every alpha is 255, else RGBA,
+/// so one job's files may mix the two, #362). The file is made new, `O_EXCL` and no-follow, below an
 /// `out/` that is a real directory (a link at any segment is `SHM_REFUSED`, review B3); a
 /// retried attempt's earlier output of that name, whatever it is, is unlinked first unless
 /// `replace` is false (`--replay`: an existing output is refused, never overwritten). The file
@@ -145,16 +146,7 @@ pub fn write_png(
     }
     .map_err(|e| relative_refusal(dir, e))?;
     let mut w = BufWriter::new(f);
-    {
-        let mut enc = png::Encoder::new(&mut w, width, height);
-        enc.set_color(png::ColorType::Rgba);
-        enc.set_depth(png::BitDepth::Eight);
-        enc.set_compression(png::Compression::Fast);
-        enc.set_filter(png::Filter::Adaptive);
-        let mut png = enc.write_header().map_err(|e| io(&e))?;
-        png.write_image_data(rgba).map_err(|e| io(&e))?;
-        png.finish().map_err(|e| io(&e))?;
-    }
+    super::png_out::encode(&mut w, width, height, rgba).map_err(|e| io(&e))?;
     let f = w.into_inner().map_err(|e| io(&e.error()))?;
     drop(f);
     Ok(())

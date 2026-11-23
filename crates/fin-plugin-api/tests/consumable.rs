@@ -1,20 +1,22 @@
-//! The consumable table (spec §3.14 Decision P3; 8C Task 15a): which kinds each host-API minor
-//! consumes. Every earlier minor's set is pinned, so a later batch's row never changes one.
+//! The consumable kinds (spec §3.14 Decision P3; 8C Task 15a; arch D39, #300): a host consumes
+//! the kinds whose `kind:` id it has. The legacy baseline of every 1.x minor is pinned, so the
+//! frozen table never changes one.
 
-use fin_plugin_api::contribution::{FEATURES, Feature};
+use fin_plugin_api::features::{Feature, LEGACY_MINORS, host_features, legacy_features};
 use fin_plugin_api::{ContributionKind as K, HOST_API, consumable, host_api};
 use semver::Version;
 
-fn at(minor: u64) -> &'static [K] {
-    consumable(&Version::new(1, minor, 0))
+fn at(minor: u64) -> Vec<K> {
+    consumable(&legacy_features(minor))
 }
 
-/// The minor that made `kind` consumable, from [`FEATURES`] (1.0's kinds have no row).
+/// The minor that made `kind` consumable, from [`LEGACY_MINORS`].
 fn added_in(kind: K) -> u64 {
-    FEATURES
+    LEGACY_MINORS
         .iter()
         .find(|(_, f)| *f == Feature::Kind(kind))
-        .map_or(0, |(m, _)| *m)
+        .map(|(m, _)| *m)
+        .expect("a legacy row")
 }
 
 #[test]
@@ -35,13 +37,14 @@ fn consumable_table_matches_history() {
             K::FormatTemplates
         ]
     );
-    // The host API is the newest minor, and each kind of `FEATURES` is consumed from its row on.
-    assert_eq!(HOST_API.0, 1);
-    assert_eq!(host_api(), Version::new(1, HOST_API.1, 0));
-    for (minor, f) in FEATURES {
+    // The host API stays 1.6.0 for the rest of 1.x (D39), and each kind of the legacy table is
+    // consumed from its row on.
+    assert_eq!(HOST_API, (1, 6, 0));
+    assert_eq!(host_api(), Version::new(1, 6, 0));
+    for (minor, f) in LEGACY_MINORS {
         assert!(*minor <= HOST_API.1, "{f:?}");
         if let Feature::Kind(k) = f {
-            assert!(consumable(&host_api()).contains(k), "{k:?}");
+            assert!(consumable(&host_features()).contains(k), "{k:?}");
             assert!(at(*minor).contains(k), "{k:?}");
             assert!(*minor == 0 || !at(*minor - 1).contains(k), "{k:?}");
         }
@@ -55,12 +58,15 @@ fn analyzers_consumable_from_this_minor() {
     assert!(at(m).contains(&K::Analyzers));
     assert!(at(m + 5).contains(&K::Analyzers));
     // 1.4 is 1.3 plus analyzers, nothing else.
-    let mut want = at(3).to_vec();
+    let mut want = at(3);
     want.push(K::Analyzers);
-    assert_eq!(at(m), want);
-    assert!(consumable(&host_api()).contains(&K::Analyzers));
-    // A different major consumes nothing.
-    assert!(consumable(&Version::new(2, 0, 0)).is_empty());
+    want.sort();
+    let mut got = at(m);
+    got.sort();
+    assert_eq!(got, want);
+    assert!(consumable(&host_features()).contains(&K::Analyzers));
+    // An empty set consumes nothing.
+    assert!(consumable(&Default::default()).is_empty());
 }
 
 #[test]

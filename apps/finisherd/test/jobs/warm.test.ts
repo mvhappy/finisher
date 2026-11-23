@@ -5,7 +5,7 @@
 import type { HostMsg, JobGroupSpec, JobHostEvent, JobSpawnRequest, TestWarmResult } from "@finisher/core-types";
 import type { JobView } from "@finisher/contracts";
 import { Effect } from "effect";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { Engine } from "../../src/jobs/engine.ts";
 import type { JobHostFactory } from "../../src/jobs/host.ts";
 import { makeKindRegistry } from "../../src/jobs/kinds.ts";
@@ -13,6 +13,23 @@ import { makePools } from "../../src/jobs/pools.ts";
 import { QueueIndex, type QueuedJob, schedule } from "../../src/jobs/schedule.ts";
 import { FakeHost } from "../support/fake-host.ts";
 import { closeTestEngines, failure, hostOf, OWNER, run, type TestEngine, testClock, testEngine, until } from "../support/jobs.ts";
+
+// The `testplugin` family runs fin-workers' test program under the `plugin` profile with the
+// test family's grants, which are no plugin's (no package in the store): the pool's rules are
+// tested here with the profile off; confined plugins are the plugin family's tests
+// (`plugins-*.test.ts`, sp8b Task 16).
+// `disabled` (the mechanism off) runs every profile unconfined, production `READY` rows too.
+const savedReady = process.env.FIN_TEST_SANDBOX_READY;
+const savedStatus = process.env.FIN_TEST_SANDBOX_STATUS;
+beforeAll(() => {
+  delete process.env.FIN_TEST_SANDBOX_READY;
+  process.env.FIN_TEST_SANDBOX_STATUS = "disabled";
+});
+afterAll(() => {
+  if (savedReady !== undefined) process.env.FIN_TEST_SANDBOX_READY = savedReady;
+  if (savedStatus === undefined) delete process.env.FIN_TEST_SANDBOX_STATUS;
+  else process.env.FIN_TEST_SANDBOX_STATUS = savedStatus;
+});
 
 /** A plugin family's job names its plugin and carries rights for its owner (sp8b Task 6). */
 const PLUGIN_JOB = { via: { plugin: "@test/plugin@1.0.0" }, rights: { principal: OWNER, class: "person", scopes: [], projects: "all", libraries: [], grants: [], rightsHash: "0".repeat(32), generation: 0 } } as const;
@@ -278,7 +295,9 @@ describe("pool", () => {
       jobHost: factory,
       testKinds: {
         families: { test: { memory: { interactive: { fixedMiB: 300 }, batch: { fixedMiB: 100 } } } },
-        overrides: { "test.helper": { warm: true, defaultPriority: "interactive", memory: { fixedMiB: 50 } } },
+        // 150 MiB, not less: a Windows job object limits commit, and the helper's own start needs
+        // more than 50 MiB there (#445); production limits start at 512 MiB.
+        overrides: { "test.helper": { warm: true, defaultPriority: "interactive", memory: { fixedMiB: 150 } } },
       },
     });
     const v = await t.runJob("test.helper", {});
@@ -288,7 +307,7 @@ describe("pool", () => {
     const limit = (group: number | undefined) => rec.groups.find((g) => g.group === group)?.spec.memoryBytes;
     // The worker's group takes the family's interactive rule; the job's helper group the kind's.
     expect(limit(worker?.group)).toBe(300 * MiB);
-    expect(limit(helper?.group)).toBe(50 * MiB);
+    expect(limit(helper?.group)).toBe(150 * MiB);
     const start = rec.sent.find((s) => s.msg.t === "start")?.msg;
     expect(start?.t === "start" ? start.limits.memoryBytes : undefined).toBe(300 * MiB);
   });
