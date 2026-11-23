@@ -66,7 +66,9 @@
 //   still spelled and matched against the path rules, so a 17-file `apply_patch` in the workspace
 //   meets only the rules its paths meet, but nothing about it is lifted (`targets` is null, a hit
 //   says `remember: false`), since a remembered lift is held to the cap too. Past
-//   `TARGETS_HARD_MAX` (1024) the request is one that does not normalise (fail closed).
+//   `TARGETS_HARD_MAX` (1024) the request is one that does not normalise (fail closed). An
+//   oversized input meets a rule naming its tool itself by that name first (`permissions.ts`
+//   "Length", a stated limit); only its family spellings reach this matching.
 //   **Interim limit** (until the path worker, #288): every distinct path is probed first, at
 //   most `PROBE_STUCK_MAX` at a time within one `PROBE_WAIT_MS` wait (`path-probe.ts`), so a
 //   request naming several hundred distinct paths can miss that wait under load and then fails
@@ -77,7 +79,7 @@
 // best effort (spec §7.4). A swap of a link after the decision is the race the module docs of
 // `cli-paths.ts` describe.
 import type { Rule, Session } from "@finisher/contracts";
-import { cliResolve, globRoot, guarded, homeLike, PATH_MAX, patchPaths, type Spelled, spell, windowsRefused } from "./cli-paths.ts";
+import { cliResolve, globRoot, globRootText, guarded, patchPaths, refusedUnread, type Spelled, spell } from "./cli-paths.ts";
 import { envOf, foldFor, type PathEnv } from "./cli-kernel.ts";
 import { globMatch } from "./glob.ts";
 import { answered, kernelPathAsync } from "./path-probe.ts";
@@ -155,24 +157,11 @@ function split(command: string): { readonly tool: string; readonly path: string 
 }
 
 /** Whether `command` is a path rule of `tool`'s family (module docs, "Families"), decided by `pathRuleHit`. */
-export function isPathRule(command: string, tool: string, writes: ReadonlySet<string>): boolean {
+function isPathRule(command: string, tool: string, writes: ReadonlySet<string>): boolean {
   const family = familyOf(tool, writes);
   const parts = split(command);
   if (family === undefined || parts === undefined) return false;
   return parts.tool.includes("*") ? family.some((t) => globMatch(parts.tool, `tool:${t}`)) : family.includes(parts.tool.slice("tool:".length));
-}
-
-/** The file tools whose rules also match a text that is no path (Grep's query, Glob's pattern; spec §7.4). */
-const TEXT_MATCHED: ReadonlySet<string> = new Set(["Grep", "Glob"]);
-
-/**
- * Whether every text a rule of `tool` can match is a path (the write family, `apply_patch`, Read,
- * LS, `workspace_read|list`): an oversized input of it is decided by its path rules through
- * `pathRuleHit`, not by their tool name (`permissions.ts` `naming`, #289). A Grep or Glob rule
- * may match the query, so it stays in that fallback.
- */
-export function pathOnly(tool: string, writes: ReadonlySet<string>): boolean {
-  return familyOf(tool, writes) !== undefined && !TEXT_MATCHED.has(tool);
 }
 
 /** The family of `tool`, or undefined when it is no file tool. */
@@ -395,41 +384,43 @@ export function liftClass(tool: string, writes: ReadonlySet<string>, guards: (to
   return guards(tool) && !NON_FILE_TOOLS.has(tool) ? "never" : "text";
 }
 
-/** The paths a request names as written (a Glob's pattern too), and how many targets they are; null when it names none. */
-function rawOf(tool: string, input: unknown): { readonly raw: readonly unknown[]; readonly targets: number } | null {
+/** The paths a request names as written, and Glob's pattern; how many targets they are; null when it names none. */
+function rawOf(tool: string, input: unknown): { readonly raw: readonly unknown[]; readonly targets: number; readonly pattern?: string } | null {
   const read = READS[tool];
   if (read === undefined) {
     const raw = tool === "apply_patch" ? patchPaths(input) : [WRITE_FIELDS.map((k) => field(input, k)).find((x) => x !== undefined && x !== null && x !== "")];
     return raw === null ? null : { raw, targets: raw.length };
   }
-  const base = field(input, read.field);
   const pattern = tool === "Glob" ? field(input, "pattern") : undefined;
-  if (typeof pattern !== "string") return { raw: [base], targets: 1 };
-  // The pattern's literal part, under the search's root when relative (`globRoot`'s, roughly: a
-  // probe); a blank root is the workspace, so the literal stays relative and is probed under it.
-  const literal = pattern.trim().slice(0, pattern.trim().search(/[*?[\]{}]|$/));
-  const rooted = typeof base === "string" && base.trim() !== "" && !literal.startsWith("~") && !/^([\\/]|[A-Za-z]:)/.test(literal) ? `${base.trim()}/${literal}` : literal;
-  return { raw: [base, rooted], targets: 1 };
+  return { raw: [field(input, read.field)], targets: 1, ...(typeof pattern === "string" ? { pattern } : {}) };
 }
 
 /**
- * What a probe of `raw` touches (`path-probe.ts` `answered`): the workspace (a captured one by its
- * real path, #374, only where a spelling walks it: a search rooted at it by default), each text
- * as written and, with `..`, as the CLI normalises it, a relative one under the workspace.
+ * What a probe of a request touches (`path-probe.ts` `answered`; review #289 r5): the workspace
+ * (a captured one by its real path, #374, only where a search is rooted at it by default),
+ * and every text `spell` will walk, both as written and as the CLI resolves it lexically
+ * (`cliResolve`: `~`, Windows' `/x/`, `..`). A Glob's root is the very text `globRoot` spells
+ * (`globRootText`, on the base as the CLI resolves it). A text is skipped only when `spell`
+ * refuses it before touching the file system (`refusedUnread`), so nothing skipped is walked.
  */
-function probesOf(raw: readonly unknown[], ws: WorkspaceOf, home: string | undefined, env: PathEnv): string[] {
+function probesOf(raw: readonly unknown[], pattern: string | undefined, ws: WorkspaceOf, home: string | undefined, env: PathEnv): string[] {
   const workspace = typeof ws === "string" ? ws : ws.real;
+  const walked = (v: unknown): v is string => typeof v === "string" && !v.includes("\0") && !refusedUnread(v, home, env);
+  const texts = raw.filter(walked);
+  if (pattern !== undefined) {
+    const b = raw[0];
+    const base = b === undefined || b === null ? workspace : walked(b) ? cliResolve(b, workspace, home ?? "", env) : null;
+    const root = base === null ? null : globRootText(pattern, base, env);
+    if (walked(root)) texts.push(root);
+  }
+  // A captured workspace (#374) by its real path, probed only where a spelling walks it as such:
+  // a search rooted there by default (a non-string base); every other text's probe covers it.
   const out = typeof ws === "string" || raw.some((v) => typeof v !== "string") ? [workspace] : [];
-  for (const v of raw) {
-    if (typeof v !== "string" || v.length > PATH_MAX || v.includes("\0")) continue;
+  for (const v of texts) {
     const t = v.trim();
-    // What `spell` refuses before it touches the file system (`~user/`, Windows' `C:foo`) is never probed.
-    if (homeLike(t) || (env.platform === "win32" && windowsRefused(t))) continue;
-    if ((t === "~" || t.startsWith("~/")) && home === undefined) continue;
     const text = t === "~" ? home! : t.startsWith("~/") ? env.path.join(home!, t.slice(2)) : t;
     out.push(env.path.isAbsolute(text) ? text : `${workspace}${env.path.sep}${text}`);
-    // With `..` the CLI's normalised path is another walk than the text's (else the same components).
-    const lexical = /(^|[\\/])\.\.([\\/]|$)/.test(text) ? cliResolve(v, workspace, home ?? "", env) : null;
+    const lexical = cliResolve(v, workspace, home ?? "", env);
     if (lexical !== null) out.push(lexical);
   }
   return out;
@@ -465,10 +456,10 @@ export class RequestPaths {
   async #resolve(): Promise<{ readonly spelled: Spelling; readonly cwd: string | undefined; readonly resolved: boolean }> {
     const none = { spelled: null, cwd: undefined, resolved: false };
     const { workspace } = this.#ctx;
+    const env = envOf(this.#ctx.platform);
     const raw = rawOf(this.#tool, this.#input);
     if (workspace === undefined || raw === null || raw.targets > TARGETS_HARD_MAX) return none;
-    const env = envOf(this.#ctx.platform);
-    if (!(await answered(probesOf(raw.raw, workspace, this.#ctx.requestHome, env), env))) return none;
+    if (!(await answered(probesOf(raw.raw, raw.pattern, workspace, this.#ctx.requestHome, env), env))) return none;
     const { cwd, resolved } = cwdOf(this.#ctx, env);
     const spelled = spellingOf(this.#tool, this.#input, this.#ctx, env, cwd);
     return { spelled: spelled !== null && this.#capped(raw) ? { ...spelled, capped: true } : spelled, cwd, resolved };

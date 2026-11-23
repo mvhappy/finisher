@@ -27,17 +27,32 @@ function fs(hung = false): PathEnv {
   return { ...base, realpathAsync: async (p) => (p === "/v/alias" || p.startsWith("/v/alias/") ? new Promise<string>(() => {}) : base.realpath(p)) };
 }
 
-/** The link's lookups wait until `release()`; `hang()` makes the next ones wait again. */
+/**
+ * The link's lookups wait until `release()`; `hang()` makes the next ones wait again, and
+ * `retarget(dir)` points the link elsewhere for the lookups that answer after it. Counts them.
+ */
 function fsCtl() {
   const base = fs();
   let hung = true;
+  let target = "/v/dir";
+  const lookups = { alias: 0 };
   const waiting: (() => void)[] = [];
+  const isAlias = (p: string) => p === "/v/alias" || p.startsWith("/v/alias/");
+  const view = (p: string) => target + p.slice("/v/alias".length).replace(/\/$/, "");
   const env: PathEnv = {
     ...base,
-    realpathAsync: async (p) => (hung && (p === "/v/alias" || p.startsWith("/v/alias/")) ? new Promise<string>((done) => waiting.push(() => done(base.realpath(p)))) : base.realpath(p)),
+    realpathAsync: async (p) => {
+      if (!isAlias(p)) return base.realpath(p);
+      lookups.alias++;
+      return hung ? new Promise<string>((done) => waiting.push(() => done(view(p)))) : view(p);
+    },
   };
   return {
     env,
+    lookups,
+    retarget: (dir: string) => {
+      target = dir;
+    },
     release: () => {
       hung = false;
       for (const go of waiting.splice(0)) go();
@@ -118,18 +133,33 @@ describe("path rules are matched past MAX_TARGETS (#289 F1)", () => {
   });
 });
 
-describe("an oversized input's path rules are matched by its paths, under either spelling (#289 review)", () => {
+describe("an oversized input: rules naming its tool decide by name, its family spellings by its paths (#289)", () => {
   // One workspace file whose diff passes TOOL_TEXT_MAX.
   const big = () => patch([add(`${WS}/out/a.txt`, "x".repeat(TOOL_TEXT_MAX))]);
-  for (const tool of ["apply_patch", "Write"]) {
-    test(`tool:${tool}(…): an unrelated rule leaves the size ask, a matching one decides`, async () => {
-      expect(await explain(source([rule("ssh", "deny", `tool:${tool}(~/.ssh/**)`)]), big())).toMatchObject({ decision: "ask", reason: "size", rule: "tool.oversized" });
-      expect(await explain(source([rule("out", "deny", `tool:${tool}(${WS}/out/*)`)]), big())).toMatchObject({ decision: "deny", reason: "rule", rule: "out", command: `tool:apply_patch(${WS}/out/a.txt)` });
-      // An ask: the matching one asks, never lifted; the unrelated one leaves the size ask.
-      expect(await explain(source([rule("out", "ask", `tool:${tool}(${WS}/out/*)`)], named([`${WS}/out/a.txt`])), big())).toMatchObject({ decision: "ask", reason: "rule", rule: "out", remember: false });
-      expect(await explain(source([rule("ssh", "ask", `tool:${tool}(~/.ssh/**)`)]), big())).toMatchObject({ decision: "ask", reason: "size", rule: "tool.oversized" });
-    });
-  }
+
+  test("tool:apply_patch(…) is matched by the tool's name (a stated limit: its argument may match the diffs)", async () => {
+    const marker = () => rule("marker", "deny", "tool:apply_patch(*review-marker*)");
+    // Under 1 MiB the rule matches the patch's text, diffs included.
+    expect(await explain(source([marker()]), patch([add(`${WS}/out/a.txt`, "+ review-marker")]))).toMatchObject({ decision: "deny", rule: "marker" });
+    // Over it, any rule naming the tool decides by that name: it fails closed.
+    expect(await explain(source([marker()]), big())).toMatchObject({ decision: "deny", reason: "rule", rule: "marker" });
+    expect(await explain(source([rule("ssh", "deny", "tool:apply_patch(~/.ssh/**)")]), big())).toMatchObject({ decision: "deny", reason: "rule", rule: "ssh" });
+  });
+
+  test("tool:Write(…), the family spelling: an unrelated rule leaves the size ask, a matching one decides", async () => {
+    expect(await explain(source([rule("ssh", "deny", "tool:Write(~/.ssh/**)")]), big())).toMatchObject({ decision: "ask", reason: "size", rule: "tool.oversized" });
+    expect(await explain(source([rule("out", "deny", `tool:Write(${WS}/out/*)`)]), big())).toMatchObject({ decision: "deny", reason: "rule", rule: "out", command: `tool:apply_patch(${WS}/out/a.txt)` });
+    // An ask: the matching one asks, never lifted; the unrelated one leaves the size ask.
+    expect(await explain(source([rule("out", "ask", `tool:Write(${WS}/out/*)`)], named([`${WS}/out/a.txt`])), big())).toMatchObject({ decision: "ask", reason: "rule", rule: "out", remember: false });
+    expect(await explain(source([rule("ssh", "ask", "tool:Write(~/.ssh/**)")]), big())).toMatchObject({ decision: "ask", reason: "size", rule: "tool.oversized" });
+  });
+
+  test("an oversized Glob is decided by its own rules' name too", async () => {
+    const glob: ProviderRequest = { tool: "Glob", input: { pattern: `**/*.key${"x".repeat(TOOL_TEXT_MAX)}` } };
+    expect(await explain(source([rule("key", "deny", "tool:Glob(**/*.key*)")]), glob)).toMatchObject({ decision: "deny", reason: "rule", rule: "key" });
+    // An unrelated read-family path rule is matched by the search's root (the workspace): the size ask stands.
+    expect(await explain(source([rule("else", "deny", "tool:Read(/v/elsewhere/*)")]), glob)).toMatchObject({ decision: "ask", reason: "size", rule: "tool.oversized" });
+  });
 
   test("an oversized Grep keeps the text fallback for its own rules, which may match the query", async () => {
     // The query passes TOOL_TEXT_MAX; the search is rooted at the workspace.
@@ -173,27 +203,39 @@ describe("a rule whose folder never answered holds for every request (#289 revie
   });
 
   test("recovery on the same file system: the answer clears the blanket hold; a timed-out refresh keeps the previous answer", async () => {
-    const { env, release, hang } = fsCtl();
+    const { env, lookups, release, hang, retarget } = fsCtl();
     const rules = () => source([alias("deny")]);
-    const outside = patch([...files(16), "/v/dir/x.txt"]);
+    const dir = patch([...files(16), "/v/dir/x.txt"]);
+    const other = patch([...files(16), "/v/other/y.txt"]);
     // Never answered: every request meets the rule.
     expect(await explain(rules(), patch(files(17)), env)).toMatchObject({ decision: "deny", rule: "alias" });
+    expect(lookups.alias).toBe(1);
     // The original lookup answers: the next request is matched by the folder's real path.
     release();
     await flush();
     expect(await explain(rules(), patch(files(17)), env)).toMatchObject({ decision: "allow" });
-    expect(await explain(rules(), outside, env)).toMatchObject({ decision: "deny", rule: "alias" });
-    // Past its TTL the refresh hangs: the previous answer stands meanwhile, and after the new one.
+    expect(await explain(rules(), dir, env)).toMatchObject({ decision: "deny", rule: "alias" });
+    expect(await explain(rules(), other, env)).toMatchObject({ decision: "allow" });
+    // Within the TTL nothing is looked up again.
+    expect(lookups.alias).toBe(1);
+    // Past it the link points elsewhere and the refresh hangs: the previous answer stands meanwhile.
     hang();
+    retarget("/v/other");
     const real = Date.now.bind(Date);
     const spy = vi.spyOn(Date, "now").mockImplementation(() => real() + RESOLVE_TTL_MS);
     try {
       expect(await explain(rules(), patch(files(17)), env)).toMatchObject({ decision: "allow" });
-      expect(await explain(rules(), outside, env)).toMatchObject({ decision: "deny", rule: "alias" });
+      expect(lookups.alias).toBe(2);
+      expect(await explain(rules(), dir, env)).toMatchObject({ decision: "deny", rule: "alias" });
+      expect(await explain(rules(), other, env)).toMatchObject({ decision: "allow" });
+      // One refresh at a time.
+      expect(lookups.alias).toBe(2);
+      // The refresh answers: the verdict follows the new target.
       release();
       await flush();
+      expect(await explain(rules(), dir, env)).toMatchObject({ decision: "allow" });
+      expect(await explain(rules(), other, env)).toMatchObject({ decision: "deny", rule: "alias" });
       expect(await explain(rules(), patch(files(17)), env)).toMatchObject({ decision: "allow" });
-      expect(await explain(rules(), outside, env)).toMatchObject({ decision: "deny", rule: "alias" });
     } finally {
       spy.mockRestore();
     }

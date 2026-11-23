@@ -203,6 +203,41 @@ describe("a shared probe counts only within its own deadline (#289 review, contr
   });
 });
 
+describe("a timer that wakes early never fails a probe before its deadline (#289 re-check)", () => {
+  test("a probe answering at 99.5 ms after a 99.1 ms wake still counts", async () => {
+    const { clock, advance } = manualProbeClock(0, 0.9);
+    const restore = useProbeClock(clock);
+    try {
+      const { env, release } = hungMount();
+      const result = watch(answered(["/m/p"], env));
+      // The timer wakes at 99.1 ms: the deadline is still ahead, so it waits on.
+      await advance(99.1);
+      expect(result()).toBeUndefined();
+      await advance(0.4);
+      release("/m/p");
+      await advance(0);
+      expect(result()).toBe(true);
+    } finally {
+      restore();
+    }
+  });
+
+  test("woken early and still unanswered, it fails at its deadline", async () => {
+    const { clock, advance } = manualProbeClock(0, 0.9);
+    const restore = useProbeClock(clock);
+    try {
+      const { env } = hungMount();
+      const late = watch(answered(["/m/p"], env));
+      await advance(PROBE_WAIT_MS - 1);
+      expect(late()).toBeUndefined();
+      await advance(1);
+      expect(late()).toBe(false);
+    } finally {
+      restore();
+    }
+  });
+});
+
 describe("what spell refuses unread is never probed (#289 nit)", () => {
   const session = { id: "S1", projectId: "P1", mode: "draft", role: "editor", provider: "openrouter" } as unknown as Session;
   const deny: Rule = { id: "d", effect: "deny", command: "tool:Read(/elsewhere/*)", layer: "local", source: "test", createdAt: 0 };
