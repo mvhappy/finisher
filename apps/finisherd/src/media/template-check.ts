@@ -34,13 +34,18 @@
 // `in/template-checks.json` (`writeLookTemplateChecks`), and the worker loads only bytes of the
 // listed BLAKE3, else skips the layer `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes}`. A look
 // meeting a template with no listed pass starts its check in the background (`ensure`: from the
-// original, one staging at a time, after hashing it in place to skip bytes with a kept verdict),
-// which is how a template that arrived by sync or import is checked when first rendered here
-// (Decision 27). A look that found no pass to list (a kept refusal, a file that is not the one
-// the project names, a check that kept no pass such as a hang) backs that fingerprint off for
-// looks (`TEMPLATE_LOOK_BACKOFF_MS`). A listed pass whose bytes are no longer the file's
-// (`otherBytes`) is not retried: the pass stays listed until the asset's fingerprint changes
-// (re-added or reprobed), as for SVGs (plan 6D Decision 29).
+// original, after hashing it in place to skip bytes with a kept verdict), which is how a
+// template that arrived by sync or import is checked when first rendered here (Decision 27).
+// Looks' checks run whole, one at a time per server (`look-check-queue.ts`, #253): a fingerprint
+// waiting there is joined by later looks and starts nothing more, its layers are skipped
+// `{noVerdict}` meanwhile with no back-off, and its wait starts when it runs; when it runs, a
+// pass or a kept verdict of its bytes found by then (the gate's, a twin's) starts no job. Past
+// `LOOK_CHECKS_QUEUED` waiting, a look starts nothing and backs nothing off. `asset.probe` and
+// the commit gate call `check` directly, never behind looks. A look that found no pass to list
+// (a kept refusal, a file that is not the one the project names, a check that kept no pass such
+// as a hang) backs that fingerprint off for looks (`TEMPLATE_LOOK_BACKOFF_MS`). A listed pass
+// whose bytes are no longer the file's (`otherBytes`) is not retried: the pass stays listed
+// until the asset's fingerprint changes (re-added or reprobed), as for SVGs (plan 6D Decision 29).
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -53,6 +58,7 @@ import { Context, Effect, Exit } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import { MEDIA_TEMPLATE_CHECK, MEDIA_TEMPLATE_CHECK_VERSION, TEMPLATE_CHECK_MEMORY, TEMPLATE_CHECK_RULES } from "../jobs/kinds/media.templateCheck.ts";
 import { type Deadline, deadlineIn, waitLeft } from "./deadline.ts";
+import { LOOK_CHECKS_QUEUED, makeLookCheckQueue } from "./look-check-queue.ts";
 import { type CheckEngine, memoryPolicy } from "./svg-check.ts";
 import { crashOf, makeVerdictStore } from "./verdict-store.ts";
 
@@ -164,6 +170,8 @@ export interface TemplateCheckDeps {
   /** Tests watch a look's reads of an original: its in-place hash (`stagedBlake3`) and its staging probe (`probe`). */
   readonly hash?: (path: string) => Promise<string>;
   readonly stage?: (path: string, stage: string) => Promise<string>;
+  /** Tests shorten the looks' queue (`LOOK_CHECKS_QUEUED`). */
+  readonly queueMax?: number;
 }
 
 export interface TemplateChecks {
@@ -208,8 +216,8 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
   const backoffUntil = new Map<string, number>();
   const hashOriginal = deps.hash ?? stagedBlake3;
   const stageProbe = deps.stage ?? probe;
-  /** Looks' reads and stagings, one at a time: each reads a whole file on the libuv pool. */
-  let staging: Promise<unknown> = Promise.resolve();
+  /** Looks' checks, whole and one at a time (module docs): each reads a whole file on the libuv pool. */
+  const looks = makeLookCheckQueue(deps.queueMax ?? LOOK_CHECKS_QUEUED);
   /** Each BLAKE3's staged copies, one per waiting check: any of them is the job's input. */
   const stagedBy = new Map<string, Set<string>>();
   let versions: ReturnType<typeof mediaVersions> | undefined;
@@ -313,49 +321,49 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
       return yield* settle(v.verdict, fingerprint, asset);
     });
 
-  /** One look read at a time (`staging`); its own failure is `undefined`. */
-  const queued = <A>(f: () => Promise<A>): Promise<A | undefined> => {
-    const p = staging.then(f);
-    staging = p.catch(() => undefined);
-    return p.catch(() => undefined);
+  /** A look's read of the original; its own failure is `undefined`. */
+  const quiet = <A>(f: () => Promise<A>): Promise<A | undefined> => f().catch(() => undefined);
+  /** One look-started check, run from the looks' queue: a pass or kept verdict found by now starts nothing. */
+  const ensureNow = async (fingerprint: string, path: string): Promise<void> => {
+    const stage = join(stageDir, `${randomUUID()}.lottie`);
+    try {
+      if ((await passing(fingerprint)) !== undefined) return;
+      // Bytes with a kept verdict start nothing: a pass is pointed to, a refusal stays out.
+      // Only a regular file is read (`lstat`: a FIFO or a device is never opened here).
+      const now = await quiet(async () => {
+        const st = await lstat(path);
+        return st.isFile() && st.size <= TEMPLATE_MAX_BYTES ? hashOriginal(path) : undefined;
+      });
+      if (now === undefined) return;
+      const kept = await known(now);
+      if (kept !== undefined) {
+        await point(fingerprint, now, kept);
+        // A kept refusal: the next looks leave these bytes alone too, not re-read them each time.
+        if (!kept.ok) backOff(fingerprint);
+        return;
+      }
+      await mkdir(stageDir, { recursive: true, mode: 0o700 });
+      const probed = JSON.parse((await quiet(() => stageProbe(path, stage))) ?? "{}") as { kind?: string; fingerprint?: string };
+      // The file is not the one the project names (it changed since it was added): every look
+      // would meet it again under the same fingerprint, so they leave it alone for a while.
+      if (probed.kind !== "lottieTemplate" || probed.fingerprint !== fingerprint) return backOff(fingerprint);
+      const done = await Effect.runPromiseExit(check(fingerprint, stage));
+      // No pass to list (a refusal, a hang, a pass not kept): the next looks leave it alone.
+      if (Exit.isFailure(done) || (await passing(fingerprint)) === undefined) backOff(fingerprint);
+    } catch (e) {
+      deps.log?.(`template check: ${fingerprint} was not checked: ${toFinError(e).message}`);
+    } finally {
+      await rm(stage, { force: true }).catch(() => undefined);
+    }
   };
   const ensure = (fingerprint: string, path: string): Promise<void> => {
     const running = ensuring.get(fingerprint);
     if (running !== undefined) return running;
     if (backedOff(fingerprint)) return Promise.resolve();
-    const stage = join(stageDir, `${randomUUID()}.lottie`);
-    const p = (async () => {
-      try {
-        if ((await passing(fingerprint)) !== undefined) return;
-        // Bytes with a kept verdict start nothing: a pass is pointed to, a refusal stays out.
-        // Only a regular file is read (`lstat`: a FIFO or a device is never opened here).
-        const now = await queued(async () => {
-          const st = await lstat(path);
-          return st.isFile() && st.size <= TEMPLATE_MAX_BYTES ? hashOriginal(path) : undefined;
-        });
-        if (now === undefined) return;
-        const kept = await known(now);
-        if (kept !== undefined) {
-          await point(fingerprint, now, kept);
-          // A kept refusal: the next looks leave these bytes alone too, not re-read them each time.
-          if (!kept.ok) backOff(fingerprint);
-          return;
-        }
-        await mkdir(stageDir, { recursive: true, mode: 0o700 });
-        const probed = JSON.parse((await queued(() => stageProbe(path, stage))) ?? "{}") as { kind?: string; fingerprint?: string };
-        // The file is not the one the project names (it changed since it was added): every look
-        // would meet it again under the same fingerprint, so they leave it alone for a while.
-        if (probed.kind !== "lottieTemplate" || probed.fingerprint !== fingerprint) return backOff(fingerprint);
-        const done = await Effect.runPromiseExit(check(fingerprint, stage));
-        // No pass to list (a refusal, a hang, a pass not kept): the next looks leave it alone.
-        if (Exit.isFailure(done) || (await passing(fingerprint)) === undefined) backOff(fingerprint);
-      } catch (e) {
-        deps.log?.(`template check: ${fingerprint} was not checked: ${toFinError(e).message}`);
-      } finally {
-        ensuring.delete(fingerprint);
-        await rm(stage, { force: true }).catch(() => undefined);
-      }
-    })();
+    // Past the cap: nothing starts and nothing is backed off; a later look asks again.
+    const queued = looks.offer(() => ensureNow(fingerprint, path));
+    if (queued === undefined) return Promise.resolve();
+    const p = queued.finally(() => ensuring.delete(fingerprint));
     ensuring.set(fingerprint, p);
     return p;
   };
