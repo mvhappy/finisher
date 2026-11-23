@@ -36,11 +36,13 @@
 // O5 CLI process) a process that leaves its group outlives both; so every sandbox's environment
 // carries a marker of its own (`FIN_SANDBOX_SCOPE`, random per opened sandbox, never per session),
 // which every process it starts inherits, Codex's own commands too (`shell_environment_policy.set`
-// is the sandbox's `env`), and the scope's close, after the group kills, kills by pid every
-// process still carrying it (`sandbox/marked-sweep.ts`, issue #478). **Residual:** a process that
-// drops its environment (`env -i`, an `execve` with a new one) or whose environment cannot be read
-// is missed; a pid recycled between the re-check and the kill could be hit (the start time is
-// re-read just before); a `finisherd` killed with `SIGKILL` never closes the scope (follow-up:
+// is the sandbox's `env`), and on Linux the scope's close, after the group kills, kills by pid
+// every process still carrying it (`sandbox/marked-sweep.ts`, issue #478; the marker is no secret
+// and grants nothing, see there). **Residual:** on macOS direct mode keeps the escape (`ps -E`
+// mixes argv into the environment; a structured read, `KERN_PROCARGS2` through fin-node, would
+// close it); a process that drops its environment (`env -i`, an `execve` with a new one) is
+// missed; a pid recycled in the instant between the synchronous re-check and the kill could be
+// hit (Node has no pidfd); a `finisherd` killed with `SIGKILL` never closes the scope (follow-up:
 // keep the marker beside `provider.pid` for `recoverAfterCrash`). Unconfined anyway. Windows
 // closes it with the launcher's job object (Task 9).
 // What the launcher itself reports, a failure to apply the policy (its line written back on
@@ -433,9 +435,9 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
     Effect.promise(async () => {
       closed.v = true;
       await killAll(children, deps.killGraceMs ?? 5_000);
-      // What left its group without the launcher (module docs), read on this host (`platform`
-      // may be a test's); Windows is the job object's.
-      if (unlaunched.v && process.platform !== "win32") await sweepMarked(marker).catch(() => []);
+      // What left its group without the launcher (module docs), on this host (`platform` may be
+      // a test's): Linux only.
+      if (unlaunched.v && process.platform === "linux") await sweepMarked(marker).catch(() => []);
       await gone();
     }),
   );

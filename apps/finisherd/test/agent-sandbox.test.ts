@@ -26,6 +26,7 @@ import { sessionKeys, sessionShell } from "../src/agent/sandbox-env.ts";
 import { ensureSessionDirs, sessionDirs } from "../src/agent/session-dirs.ts";
 import { resolveFinPath } from "../src/agent/settings.ts";
 import { childEnv } from "../src/env.ts";
+import { processStart } from "../src/sandbox/process-start.ts";
 import { type SandboxStatus, setSandboxStatusSource } from "../src/sandbox/status.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { addAsset, commit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
@@ -609,16 +610,21 @@ describe("a CLI session's processes (the fake harness's spawn step)", () => {
     // Task 11's review: a `setsid` grandchild left its group and outlived the session. The
     // Linux and macOS launchers stay the parent and reap it (Decision 3 as amended).
     const escape = sh(`${setsid("echo $$ > pid; exec sleep 300")} >/dev/null 2>&1 < /dev/null & while [ ! -s pid ]; do sleep 0.05; done; cat pid`);
-    // Without the launcher (the profile not ready on this OS) the sandbox's marker sweep finds it
-    // at the close (issue #478).
+    // Without the launcher (the profile not ready on this OS): on Linux the sandbox's marker
+    // sweep finds it at the close (issue #478); on macOS it outlives the session (no structured
+    // environment read there yet).
     const direct = await run(() => [escape], NOT_READY);
     const free = Number(direct.children[0]!.stdout.trim());
     expect(free).toBeGreaterThan(0);
-    try {
-      ok(await direct.local.call("agent.session.end", { sessionId: direct.session!.id }));
-      await until(() => (alive(free) ? undefined : true));
-    } finally {
-      if (alive(free)) process.kill(free, "SIGKILL");
+    const freeStart = processStart(free);
+    onTestFinished(() => {
+      if (freeStart !== null && alive(free) && processStart(free) === freeStart) process.kill(free, "SIGKILL");
+    });
+    ok(await direct.local.call("agent.session.end", { sessionId: direct.session!.id }));
+    if (process.platform === "linux") await until(() => (alive(free) ? undefined : true));
+    else {
+      await new Promise((res) => setTimeout(res, 200));
+      expect(alive(free)).toBe(true);
     }
     await server!.stop();
     if (restore !== undefined) setSandboxStatusSource(restore);
@@ -902,10 +908,17 @@ function setsid(script: string): string {
   return process.platform === "darwin" ? `perl -MPOSIX -e 'POSIX::setsid() > 0 or die; exec "/bin/sh", "-c", $ARGV[0]' '${script}'` : `setsid sh -c '${script}'`;
 }
 
+/** Signalable and, on Linux, not a zombie (a killed orphan its new parent has not reaped yet). */
 function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
+  } catch {
+    return false;
+  }
+  if (process.platform !== "linux") return true;
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return !stat.slice(stat.lastIndexOf(")") + 2).startsWith("Z");
   } catch {
     return false;
   }

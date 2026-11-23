@@ -9,6 +9,7 @@ import { join } from "node:path";
 import type { ProviderEvent } from "@finisher/contracts";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { invalidateCodexDetection } from "../src/agent/codex/detect.ts";
+import { processStart } from "../src/sandbox/process-start.ts";
 import { setSandboxStatusSource } from "../src/sandbox/status.ts";
 import { approvals, type Ctx, codexServer, content, enforced, errors, itemNote, kinds, nodesOf, notices, openWatched, runEffect as run, settle, start, typed, until, waitFor, withAgent } from "./support/codex-session.ts";
 import { FAKE_CODEX } from "./support/fake-codex.ts";
@@ -289,7 +290,8 @@ describe("the interrupt ends Codex's command", () => {
     await interruptEnds(withAgent(sandboxStatus().agent));
   });
   // Issue #478: under `direct` a command's child that left its group (`setsid`) outlived the group
-  // kill; the sandbox's marker, in every command's environment, finds it at the close.
+  // kill; on Linux the sandbox's marker, in every command's environment, finds it at the close
+  // (macOS keeps the escape: no structured environment read there yet).
   withFake("native_command_orphan_swept (direct)", async () => {
     const away = "echo $$ > orphan.pid; exec sleep 300";
     const setsid = process.platform === "darwin" ? `perl -MPOSIX -e 'POSIX::setsid() > 0 or die; exec "/bin/sh", "-c", $ARGV[0]' '${away}'` : `setsid sh -c '${away}'`;
@@ -298,21 +300,26 @@ describe("the interrupt ends Codex's command", () => {
     expect((await settle(r, s.id)).status, JSON.stringify(errors(nodes(s.id)))).toBe("idle");
     const pid = Number(readFileSync(join(ctx.tmp, "P", "workspace", s.id, "orphan.pid"), "utf8").trim());
     expect(pid).toBeGreaterThan(0);
+    const begun = processStart(pid);
+    // Signalable, not a zombie, and still the orphan (not a recycled pid).
     const alive = () => {
       try {
         process.kill(pid, 0);
-        return true;
       } catch {
         return false;
       }
+      return begun !== null && processStart(pid) === begun;
     };
-    try {
-      // Its command ended and its group with it; the orphan is still there until the close.
-      expect(alive()).toBe(true);
-      ok(await r.local.call("agent.session.end", { sessionId: s.id }));
-      await until(() => (alive() ? undefined : true));
-    } finally {
+    ctx.cleanups.push(async () => {
       if (alive()) process.kill(pid, "SIGKILL");
+    });
+    // Its command ended and its group with it; the orphan is still there until the close.
+    expect(alive()).toBe(true);
+    ok(await r.local.call("agent.session.end", { sessionId: s.id }));
+    if (process.platform === "linux") await until(() => (alive() ? undefined : true));
+    else {
+      await new Promise((res) => setTimeout(res, 200));
+      expect(alive()).toBe(true);
     }
   });
 

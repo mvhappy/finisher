@@ -979,7 +979,8 @@ Codex adapter in `wiring.ts` with AM-0's `attribution` deps field. Changes to it
   after the group kill in `direct` and `launcher`; under `direct` a child that `setsid`s is found by
   the orphan sweep: `native_command_orphan_swept`). *As built (#478):* the sweep is the sandbox's
   marker (`FIN_SANDBOX_SCOPE`, per opened sandbox, in Codex's commands through
-  `shell_environment_policy.set`), swept by pid at the scope's close (`sandbox/marked-sweep.ts`);
+  `shell_environment_policy.set`), swept by pid at the scope's close on Linux only (`sandbox/marked-sweep.ts`; macOS keeps the
+  escape until a structured environment read exists);
   the fake needs no `setsid` option: the test's command runs `setsid` itself.
 - Dropped: `resume_refused_for_shell_role_without_pin_fact`, `shell_free_role_resumes_without_pin_fact`.
 - Mutants added: a command item killed as unexpected; guardian review dropped; the fileChange

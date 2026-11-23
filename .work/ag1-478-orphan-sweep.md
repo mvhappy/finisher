@@ -5,19 +5,20 @@ Issue #478: under `direct` sandbox mode a process that `setsid`s away from its g
 the sandbox's close, found by a per-box marker (`FIN_SANDBOX_SCOPE`) in its environment.
 
 ## Status
-- Built: `apps/finisherd/src/sandbox/marked-sweep.ts`, the marker in `openBox`'s env, the sweep in
-  its release (direct or O5 CLI-direct, off Windows), `assertSessionEnv`/`assertSpawnEnv` updated.
-- Tests: `agent-marked-sweep.test.ts`; direct control flipped in `agent-sandbox.test.ts`;
-  `native_command_orphan_swept` and `marker_reaches_codex_command_env` in `agent-codex-auto.test.ts`.
+- Built: `apps/finisherd/src/sandbox/marked-sweep.ts` (Linux only), the marker in `openBox`'s env,
+  the sweep in its release (direct or O5 CLI-direct), `assertSessionEnv`/`assertSpawnEnv` updated.
+- Review round 1 addressed: Linux only (macOS `ps -E` mixes argv), marker-copy rationale in docs,
+  sync recheck right before the kill, deadline inside scans, shared fd budget, EMFILE = incomplete,
+  zombie-aware test helpers with start-time-checked cleanups.
 
 ## Next step
-- Review, then merge into the integration branch.
+- Run the targeted vitest files on a less loaded host, then review and merge.
 
 ## Blockers/questions
-- macOS `ps -E` showing same-uid environments is unverified (no Mac run).
+- macOS direct mode keeps the escape until a structured env read (KERN_PROCARGS2 via fin-node).
 - Follow-up: persist the marker beside `provider.pid` so `recoverAfterCrash` sweeps after a
   SIGKILLed finisherd (file a Gitea issue at merge).
 
 ## Last verification
-- tsc (finisherd) passed; check-file-size, cloud-imports, agent-spawn, worker-spawn, strip-types passed.
-- NOT yet run to completion: the targeted vitest files (cargo build starved on a loaded host).
+- tsc (finisherd) and gate scripts timed out on the loaded host after the review fixes: re-run.
+- NOT run: vitest files agent-marked-sweep, agent-sandbox, agent-sandbox-seams, agent-codex-auto.
