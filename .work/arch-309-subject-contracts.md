@@ -11,4 +11,4 @@ Next step: Batch A Codex review with Tasks 2, 3, 5a; merge in order 1, 2, 3, 5a.
 Blockers/questions:
 - `isProved` is in `principal-is.ts`; `apps/finisherd/src/principal.ts` keeps its copy until Task 3 moves the callers (principal.ts is Task 2's).
 
-Last verification: vitest packages/contracts + chain + agent-reach 161/161; tsc contracts and finisherd clean; gates: see the PR/final report.
+Last verification: vitest packages/contracts + chain + agent-reach 161/161; tsc contracts and finisherd clean; scripts/gates.mjs all 50 passed (2026-11-24).
