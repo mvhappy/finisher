@@ -373,3 +373,46 @@ fn a_manifest_arriving_after_its_pack_was_deleted_stops_blocking_the_branch() {
     assert_eq!((r.finished.len(), r.deleted), (1, 4), "{r:?}");
     assert_verifies(&a.verify());
 }
+
+/// #283: a manifest whose packs are here while its snapshot is still syncing, listed by a
+/// server that did not write it, is arriving, not abandoned as "its packs never arrived".
+/// Once the snapshot lands it finishes as any compaction does.
+#[test]
+fn a_manifest_whose_snapshot_is_still_syncing_is_not_abandoned() {
+    let e = env();
+    let mut a = e.create("a");
+    segs(&e, &mut a, "t", 4);
+    a.compact(true).unwrap();
+    let snaps = e.dir.join(".finisher").join("snapshots").join(MAIN);
+    let snap: Vec<PathBuf> = fs::read_dir(&snaps)
+        .unwrap()
+        .map(|d| d.unwrap().path())
+        .collect();
+    assert_eq!(snap.len(), 1, "{snap:?}");
+    let away = e.root.join("syncing.fsnap");
+    fs::rename(&snap[0], &away).unwrap();
+    a.close().unwrap();
+    // Another server takes the folder over and lists the manifest before its snapshot.
+    let mut b = e.open("b");
+    short_grace(&mut b);
+    poll_until_held(&e, &mut b);
+    for _ in 0..2 {
+        let r = after_grace(&e, &mut b);
+        assert!(r.deleted == 0 && r.finished.is_empty(), "{r:?}");
+        let st = b.compaction_status();
+        assert_eq!(st.pending[0].state, "arriving", "{st:?}");
+        assert_eq!(st.pending[0].reason, None, "{st:?}");
+    }
+    assert_eq!(manifests(&e.dir).len(), 1);
+    // The snapshot lands: the compaction finishes.
+    fs::rename(&away, &snap[0]).unwrap();
+    e.poll(&mut b);
+    let mut finished = 0;
+    for _ in 0..3 {
+        let r = after_grace(&e, &mut b);
+        finished += r.finished.len();
+    }
+    assert_eq!(finished, 1);
+    assert_eq!(originals(&e.dir).len(), 0);
+    assert_verifies(&b.verify());
+}

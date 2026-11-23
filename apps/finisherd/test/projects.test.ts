@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { toFinError } from "../src/errors.ts";
 import { makeProjectRegistry, type ProjectRegistryShape, type RegistryOptions } from "../src/projects.ts";
 import { addAsset, tx } from "./support/ndjson-client.ts";
+import { DIR_LINK } from "./support/link-or-skip.ts";
 
 let tmp: string;
 let scope: Scope.Closeable | undefined;
@@ -171,7 +172,7 @@ describe("ProjectRegistry", () => {
     expect(seen.find((e) => e.type === "rewound")).toMatchObject({ fromRev: 7 });
     expect(events.pollUnsafe()).toBeUndefined();
     // A link to the new folder is the same project, the same engine.
-    symlinkSync(to, join(tmp, "link"));
+    symlinkSync(to, join(tmp, "link"), DIR_LINK);
     const now = r.engineOf(projectId);
     expect((await run(r.open(join(tmp, "link")))).projectId).toBe(projectId);
     expect(r.engineOf(projectId)).toBe(now);
@@ -210,7 +211,7 @@ describe("ProjectRegistry", () => {
     const [from, to, link] = [join(tmp, "a"), join(tmp, "b"), join(tmp, "link")];
     const { projectId } = await run(r.create(from, "Demo", "30"));
     renameSync(from, to);
-    symlinkSync(to, link);
+    symlinkSync(to, link, DIR_LINK);
     const [x, y] = await Promise.all([run(r.open(to)), run(r.open(link))]);
     expect([x.projectId, y.projectId]).toEqual([projectId, projectId]);
     await run(r.commit(projectId, tx("tx-0", 0, [addAsset("$a0")])));

@@ -68,9 +68,9 @@
 //!
 //! Two live servers sharing one id (a clone run beside its source, found by a foreign claim
 //! nonce) cannot be told apart from files. The server that finds it calls [`mark_shared`],
-//! which writes `server-id.shared` holding the current id; the next [`server_identity`] mints
-//! a new id (`sharedId`) under the same lock, then removes the marker. A marker naming another
-//! id (a crash after the new id was written) is removed without renewing again.
+//! which adds the current id to `server-id.shared`; the next [`server_identity`] mints a new
+//! id (`sharedId`) under the same lock. The marker is kept: stores still open under the old
+//! id find it there ([`marked_shared`]), and a renewed id is not in it.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write};
@@ -171,9 +171,10 @@ pub fn server_identity(server_data: &Path) -> Result<ServerIdentity, StoreError>
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok());
     let shared_path = server_data.join(SHARED_FILE);
+    // Any line naming the current id renews it (the marker lists every id found shared).
     let shared = fs::read_to_string(&shared_path)
         .ok()
-        .map(|s| s.trim() == id);
+        .map(|s| s.lines().any(|l| l.trim() == id));
     // Only a value recorded and read now, and different, tells a clone.
     let differs = |then: &Option<String>, now: &Option<String>| {
         then.is_some() && now.is_some() && then != now
@@ -233,10 +234,6 @@ pub fn server_identity(server_data: &Path) -> Result<ServerIdentity, StoreError>
         let bytes = serde_json::to_vec(&now)?;
         crate::paths::write_atomic(&origin_path, &bytes).map_err(StoreError::io(&origin_path))?;
     }
-    if shared.is_some() {
-        // The marker goes last: left behind, it names an id that is no longer this one.
-        let _ = fs::remove_file(&shared_path);
-    }
     Ok(ServerIdentity {
         id,
         renewed: renewed_reason.map(|r| renewal_message(r).to_string()),
@@ -276,21 +273,34 @@ fn dir_differs(o: &Origin, here: &crate::identity::DirOrigin, in_container: bool
 
 /// Records that this server's current id is shared with another live server (spec §4.9.1
 /// "Twins detected at run time"): the next [`server_identity`] renews it (`sharedId`). The
-/// marker holds the id, written atomically under the `server-id.lock`; no id yet, no marker.
-pub(crate) fn mark_shared(server_data: &Path) -> Result<(), StoreError> {
-    let path = server_data.join(SERVER_ID_FILE);
-    if !path.exists() {
+/// marker lists every id found shared, one per line, rewritten atomically under the
+/// `server-id.lock` and never removed: a store still open under an old id (another project
+/// of this server data, or a database rebuilt) keeps finding its id there after another open
+/// renewed it (#429 re-check). `id` is the id the detecting store runs under, not the one
+/// on disk now (another open may have renewed it since: the fresh id is not shared). No
+/// id file yet, no marker.
+pub(crate) fn mark_shared(server_data: &Path, id: &str) -> Result<(), StoreError> {
+    if !server_data.join(SERVER_ID_FILE).exists() {
         return Ok(());
     }
     let _lock = lock(server_data)?;
-    let id = match read(&path) {
-        Ok(id) => id,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(StoreError::io(&path)(e)),
-    };
     let marker = server_data.join(SHARED_FILE);
-    crate::paths::write_atomic(&marker, format!("{id}\n").as_bytes())
-        .map_err(StoreError::io(&marker))
+    let mut ids = fs::read_to_string(&marker).unwrap_or_default();
+    if ids.lines().any(|l| l.trim() == id) {
+        return Ok(());
+    }
+    if !ids.is_empty() && !ids.ends_with('\n') {
+        ids.push('\n');
+    }
+    ids.push_str(&format!("{id}\n"));
+    crate::paths::write_atomic(&marker, ids.as_bytes()).map_err(StoreError::io(&marker))
+}
+
+/// Whether [`mark_shared`] listed `id`: a twin's other projects, and a database rebuilt
+/// since, refuse as the one that found it (#429 review).
+pub(crate) fn marked_shared(server_data: &Path, id: &str) -> bool {
+    fs::read_to_string(server_data.join(SHARED_FILE))
+        .is_ok_and(|s| s.lines().any(|l| l.trim() == id))
 }
 
 fn read_or_create(server_data: &Path) -> Result<String, StoreError> {
