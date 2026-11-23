@@ -4,4 +4,4 @@
 - Status: implemented test-first (subagent, checked); Codex review and full set running.
 - Next step: act on review; land.
 - Blockers/questions: none.
-- Last verification: cargo test fin-schema-subset, fin-plugin-api, fin-node, fin-plugin-cli, fin-plugin-test 414 ok; clippy, fmt ok; analysis-api vitest 12/12; typecheck, file-size, generated types, sdk-surface ok.
+- Last verification: after re-merge: cargo test (5 crates) ok; clippy ok; fin-node build, analysis-api 12/12, typecheck ok; gates 49/50 (#456).
