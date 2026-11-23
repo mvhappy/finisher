@@ -5,7 +5,7 @@
 // `scope-checks.ts`.
 import { Schema } from "effect";
 import type { Rpc, RpcGroup } from "effect/rpc";
-import type { PrincipalKind } from "./auth.ts";
+import type { RuleWho } from "./principal-is.ts";
 import type { FinRpcs } from "./rpc.ts";
 import { MODEL_RULES } from "./analysis-models.ts";
 import { AGENT_RPC_SCOPES } from "./scopes-agent.ts";
@@ -186,13 +186,13 @@ export interface RuleOf<T extends FinRpcTag> {
    */
   readonly unconfirmedIf?: (payload: PayloadOf<T>) => "readOnly" | "service" | undefined;
   /**
-   * The principal kinds that may call it, whatever scopes they hold; any other kind is
-   * `SCOPE_DENIED` (reason `principalKind`), before the human-only check. `agent.self` is the
-   * calling session's own, so only an `agent` credential has one; in 7A the session-driving
-   * calls are a person's, so an `agent` credential cannot hold them (7B opens them to a parent
-   * for its own children).
+   * Who may call it, whatever scopes they hold (arch D53: a named rule predicate, `RULE_WHO`);
+   * any other principal is `SCOPE_DENIED` (reason `principalKind`, the predicate's kinds in
+   * `allowed`), before the human-only check. `agent.self` is the calling session's own, so only
+   * an `agent` credential has one; in 7A the session-driving calls are a person's, so an
+   * `agent` credential cannot hold them (7B opens them to a parent for its own children).
    */
-  readonly kinds?: ReadonlyArray<PrincipalKind>;
+  readonly only?: RuleWho;
   /**
    * True for a payload only a `device` may send (the app's onboarding question: training on).
    * Every other principal is `CONSENT_UI_ONLY`, before the human-only check (Decision 21).
@@ -218,7 +218,7 @@ export interface RpcRule {
   readonly author?: string;
   readonly unconfirmed?: "readOnly" | "service";
   readonly unconfirmedIf?: (payload: never) => "readOnly" | "service" | undefined;
-  readonly kinds?: ReadonlyArray<PrincipalKind>;
+  readonly only?: RuleWho;
   readonly deviceOnly?: (payload: never) => boolean;
   readonly allProjects?: (payload: never) => boolean;
 }

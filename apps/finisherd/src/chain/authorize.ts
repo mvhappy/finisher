@@ -1,8 +1,8 @@
 // Stage 4 of the chain (spec §4.4, §4.5, §4.6; plan 5A Decisions 18–21): every scope the RPC
 // needs (all of them), the human-only rule, and reach (the principal's projects and, for
 // principals with roots, every resolved path). In this order:
-//   0a. the principal kinds a rule allows (`kinds`: a session's own state, 7A's session driving):
-//      `SCOPE_DENIED` for any other kind, whatever scopes it holds;
+//   0a. who a rule admits (`only`, a named rule predicate of `RULE_WHO`, arch D53: a session's
+//      own state, 7A's session driving): `SCOPE_DENIED` for anyone else, whatever scopes it holds;
 //   0. device-only payloads (training on, Decision 21): `CONSENT_UI_ONLY` for every other
 //      principal, the console too, before the human check;
 //   1. human-only, over every scope the call needs: its refusal tells a person what to do,
@@ -27,6 +27,7 @@ import {
   HUMAN_ONLY,
   type Principal,
   requiredScopes,
+  RULE_WHO,
   ruleOf,
   type Scope,
 } from "@finisher/contracts";
@@ -85,8 +86,8 @@ export function authorize(
 ): Effect.Effect<void, FinError> {
   const agentProcess = once(peerAgent);
   return Effect.gen(function* () {
-    const kinds = ruleOf(tag).kinds;
-    if (kinds !== undefined && !kinds.includes(principal.kind)) return yield* Effect.fail(wrongKind(tag, principal, kinds));
+    const only = ruleOf(tag).only;
+    if (only !== undefined && !RULE_WHO[only].test(principal)) return yield* Effect.fail(wrongKind(tag, principal, only));
     if (principal.kind !== "device" && ruleOf(tag).deviceOnly?.(payload as never) === true) {
       return yield* Effect.fail(consentUiOnly(tag, principal));
     }

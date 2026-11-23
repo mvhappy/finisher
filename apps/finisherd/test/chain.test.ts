@@ -234,6 +234,37 @@ describe("the chain", () => {
     expect(code(await harness(agent({ scopes: MINT })).call("agent.session.list", {}))).toBe("SCOPE_DENIED");
   });
 
+  test("a rule predicate's refusal keeps its body: one rule of each RuleWho (arch D53, #309)", async () => {
+    open = new Set([A]);
+    const device: Principal = { kind: "device", id: "d1", scopes: SCOPES, projects: "*", branches: "*", human: true };
+    const driver = "Agent sessions are started and driven by a person, from the Finisher app or the console.";
+    const own = "This call is for a running agent session's own credential only.";
+    const CASES = [
+      // sessionDrivers
+      { tag: "agent.session.delete", payload: { sessionId: "s" }, p: agent({ scopes: [...MINT, "agent.admin"] }), allowed: ["local", "console", "device"], fix: driver },
+      // childDrivers
+      { tag: "agent.session.prompt", payload: { sessionId: "s", text: "go" }, p: mcp(), allowed: ["local", "console", "device", "agent"], fix: own },
+      // sessionOwn
+      { tag: "agent.self", payload: {}, p: LOCAL, allowed: ["agent"], fix: own },
+      // people
+      { tag: "agent.rules.remove", payload: { id: "01eeeeeeeeeeeeeeeeeeeeeeee" }, p: LOCAL, allowed: ["console", "device"], fix: driver },
+      // consoleOnly
+      { tag: "agent.account.confirm", payload: { harness: "claudeCode" }, p: device, allowed: ["console"], fix: driver },
+    ] as const;
+    for (const c of CASES) {
+      let reached = false;
+      const h = harness(c.p, {}, { [c.tag]: () => Effect.sync(() => (reached = true)) });
+      const e = error(await h.call(c.tag, c.payload));
+      expect({ code: e.code, message: e.message, details: e.details, fix: e.fix }, c.tag).toEqual({
+        code: "SCOPE_DENIED",
+        message: `${c.tag} is not available to a ${c.p.kind} principal`,
+        details: { tag: c.tag, scopes: [], principal: c.p.kind, allowed: c.allowed, reason: "principalKind" },
+        fix: c.fix,
+      });
+      expect(reached, c.tag).toBe(false);
+    }
+  });
+
   test("all_listed_scopes_are_required", async () => {
     open = new Set();
     // Loading a project needs project.read and project.write: holding one is not enough.

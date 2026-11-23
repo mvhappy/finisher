@@ -21,7 +21,8 @@ import {
 } from "./agent.ts";
 import { AgentSavedPromptRunPayload, SavedPrompt } from "./saved-prompts.ts";
 import { ProviderKey } from "./agent-admin.ts";
-import { defaultScopes } from "./auth.ts";
+import { defaultScopes, PrincipalKind } from "./auth.ts";
+import { RULE_WHO, type RuleWho } from "./principal-is.ts";
 import { MINT_DEFAULT_SCOPES } from "./credentials.ts";
 import { HistoryUndoPayload } from "./history.ts";
 import { STREAM_RPCS } from "./diagnostics.ts";
@@ -212,30 +213,32 @@ describe("the group", () => {
   });
 });
 
+const KINDS = PrincipalKind.literals;
+
 /** Every agent RPC: its own scopes and who may call it (spec §3.5; plan 7A Task 2). */
-const TABLE: Record<AgentTag, { scopes: string[]; kinds?: string[]; confirmed?: boolean }> = {
-  "agent.session.start": { scopes: ["agent.run"], kinds: ["local", "console", "device", "agent"] },
-  "agent.session.prompt": { scopes: ["agent.run"], kinds: ["local", "console", "device", "agent"] },
-  "agent.session.steer": { scopes: ["agent.run"], kinds: ["local", "console", "device", "agent"] },
-  "agent.session.interrupt": { scopes: ["agent.run"], kinds: ["local", "console", "device", "agent"] },
+const TABLE: Record<AgentTag, { scopes: string[]; only?: RuleWho; kinds?: string[]; confirmed?: boolean }> = {
+  "agent.session.start": { scopes: ["agent.run"], only: "childDrivers", kinds: ["local", "console", "device", "agent"] },
+  "agent.session.prompt": { scopes: ["agent.run"], only: "childDrivers", kinds: ["local", "console", "device", "agent"] },
+  "agent.session.steer": { scopes: ["agent.run"], only: "childDrivers", kinds: ["local", "console", "device", "agent"] },
+  "agent.session.interrupt": { scopes: ["agent.run"], only: "childDrivers", kinds: ["local", "console", "device", "agent"] },
   // 7B Decision 16 as amended (2026-11-13): a parent resumes a child it interrupted (stage 4).
-  "agent.session.resume": { scopes: ["agent.run"], kinds: ["local", "console", "device", "agent"] },
-  "agent.session.end": { scopes: ["agent.run"], kinds: ["local", "console", "device", "agent"] },
+  "agent.session.resume": { scopes: ["agent.run"], only: "childDrivers", kinds: ["local", "console", "device", "agent"] },
+  "agent.session.end": { scopes: ["agent.run"], only: "childDrivers", kinds: ["local", "console", "device", "agent"] },
   // 7B Decision 16: a parent drives its own children (the stage-4 check); waits on them too.
-  "agent.session.wait": { scopes: ["agent.run"], kinds: ["local", "console", "device", "agent"] },
+  "agent.session.wait": { scopes: ["agent.run"], only: "childDrivers", kinds: ["local", "console", "device", "agent"] },
   // 7B Decision 23: a parent rolls back its own direct children (the stage-4 check).
-  "agent.session.rollback": { scopes: ["agent.run"], kinds: ["local", "console", "device", "agent"] },
+  "agent.session.rollback": { scopes: ["agent.run"], only: "childDrivers", kinds: ["local", "console", "device", "agent"] },
   "agent.session.list": { scopes: ["agent.read"] },
   "agent.session.get": { scopes: ["agent.read"] },
-  "agent.session.delete": { scopes: ["agent.admin"], kinds: ["local", "console", "device"], confirmed: true },
+  "agent.session.delete": { scopes: ["agent.admin"], only: "sessionDrivers", kinds: ["local", "console", "device"], confirmed: true },
   "agent.watch": { scopes: ["agent.read"] },
   "agent.approval.list": { scopes: ["agent.read"] },
   "agent.approval.answer": { scopes: ["agent.approve"], confirmed: true },
   // A session waits on its own cards (7B Task 5); people on any in reach.
-  "agent.approval.wait": { scopes: ["agent.read"], kinds: ["local", "console", "device", "agent"] },
+  "agent.approval.wait": { scopes: ["agent.read"], only: "childDrivers", kinds: ["local", "console", "device", "agent"] },
   "agent.providers": { scopes: ["server.read"] },
-  "agent.self": { scopes: ["project.read"], kinds: ["agent"] },
-  "agent.self.try": { scopes: ["project.write"], kinds: ["agent"] },
+  "agent.self": { scopes: ["project.read"], only: "sessionOwn", kinds: ["agent"] },
+  "agent.self.try": { scopes: ["project.write"], only: "sessionOwn", kinds: ["agent"] },
   // 7G Task 6: any principal; a session sees its own (the handler's).
   "agent.context": { scopes: ["project.read"] },
   // 7G Task 7: a session's own; a person is the handler's `noSession`.
@@ -243,12 +246,12 @@ const TABLE: Record<AgentTag, { scopes: string[]; kinds?: string[]; confirmed?: 
   // 7G Task 8: anyone with the project's read reads the topics.
   "agent.guide": { scopes: ["project.read"] },
   "agent.rules.list": { scopes: ["agent.read"] },
-  "agent.rules.add": { scopes: ["agent.admin"], kinds: ["console", "device"], confirmed: true },
-  "agent.rules.remove": { scopes: ["agent.admin"], kinds: ["console", "device"], confirmed: true },
-  "agent.project.trust": { scopes: ["agent.admin"], kinds: ["console", "device"], confirmed: true },
+  "agent.rules.add": { scopes: ["agent.admin"], only: "people", kinds: ["console", "device"], confirmed: true },
+  "agent.rules.remove": { scopes: ["agent.admin"], only: "people", kinds: ["console", "device"], confirmed: true },
+  "agent.project.trust": { scopes: ["agent.admin"], only: "people", kinds: ["console", "device"], confirmed: true },
   // Saved prompts (7B Task 10): anyone reads the list; a run is a person's (`SESSION_DRIVERS`).
   "agent.savedPrompt.list": { scopes: ["agent.read"] },
-  "agent.savedPrompt.run": { scopes: ["agent.run", "project.read", "project.write"], kinds: ["local", "console", "device"] },
+  "agent.savedPrompt.run": { scopes: ["agent.run", "project.read", "project.write"], only: "sessionDrivers", kinds: ["local", "console", "device"] },
 };
 
 describe("scopes", () => {
@@ -257,7 +260,10 @@ describe("scopes", () => {
       const rule = ruleOf(tag);
       const want = TABLE[tag];
       expect(rule.scopes, tag).toEqual(want.scopes);
-      expect(rule.kinds, tag).toEqual(want.kinds);
+      // Arch D53: a named rule predicate, admitting exactly the kinds the rule listed before it.
+      expect(rule.only, tag).toEqual(want.only);
+      expect(KINDS.filter((k) => rule.only === undefined || RULE_WHO[rule.only].test({ kind: k })), tag).toEqual(want.kinds ?? KINDS);
+      if (rule.only !== undefined) expect(RULE_WHO[rule.only].kinds, tag).toEqual(want.kinds);
       // None writes through the store's guard: a session's branch is made by `branch.create`.
       expect(WRITE_RPCS.has(tag), tag).toBe(false);
       expect(rule.targets, tag).toBeUndefined();

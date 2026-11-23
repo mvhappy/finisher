@@ -18,6 +18,7 @@ export * from "./saved-prompts.ts";
 export * from "./hooks.ts";
 export * from "./diagnostics.ts";
 export * from "./auth.ts";
+export * from "./principal-is.ts";
 export * from "./credentials.ts";
 export * from "./scope-checks.ts";
 export * from "./scopes.ts";
