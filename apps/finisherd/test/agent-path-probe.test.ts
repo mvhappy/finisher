@@ -4,10 +4,11 @@
 // that many are stuck no new probe is asked.
 import type { Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { PathEnv } from "../src/agent/cli-paths.ts";
 import { providerPermissions } from "../src/agent/permissions.ts";
-import { answered, PROBE_STUCK_MAX, PROBE_WAIT_MS } from "../src/agent/path-probe.ts";
+import { answered, PROBE_STUCK_MAX, PROBE_WAIT_MS, useProbeClock } from "../src/agent/path-probe.ts";
+import { flush, manualProbeClock } from "./support/probe-clock.ts";
 import { virtualFs } from "./support/virtual-fs.ts";
 
 /**
@@ -46,9 +47,23 @@ function hungMount() {
   return { env, calls, release };
 }
 
-const tick = () => new Promise((r) => setTimeout(r, 5));
+/** The value `p` has settled to so far (undefined while it is pending). */
+function watch<T>(p: Promise<T>): () => T | undefined {
+  let v: T | undefined;
+  void p.then((x) => (v = x));
+  return () => v;
+}
 
-describe("probes in flight are capped (#289 F2)", () => {
+describe("probes in flight are capped (#289 F2, controlled clock)", () => {
+  let advance: (ms: number) => Promise<void>;
+  let restore: () => void;
+  beforeEach(() => {
+    const m = manualProbeClock();
+    advance = m.advance;
+    restore = useProbeClock(m.clock);
+  });
+  afterEach(() => restore());
+
   test("PROBE_STUCK_MAX is 2, below libuv's pool of 4", () => {
     expect(PROBE_STUCK_MAX).toBe(2);
   });
@@ -56,14 +71,16 @@ describe("probes in flight are capped (#289 F2)", () => {
   test("one request on a hung mount starts at most PROBE_STUCK_MAX probes", async () => {
     const { env, calls, release } = hungMount();
     const paths = Array.from({ length: 33 }, (_, i) => `/hung/f${i}`);
-    const t0 = performance.now();
-    expect(await answered(paths, env)).toBe(false);
-    expect(performance.now() - t0).toBeLessThan(PROBE_WAIT_MS * 10);
+    const result = watch(answered(paths, env));
+    await advance(PROBE_WAIT_MS - 1);
+    expect(result()).toBeUndefined();
+    await advance(1);
+    expect(result()).toBe(false);
     expect(calls.realpath.length).toBe(PROBE_STUCK_MAX);
     expect(calls.maxInFlight).toBe(PROBE_STUCK_MAX);
     // The mount comes back: the slots free, and the probes that waited past their deadline never start.
     release();
-    await tick();
+    await flush();
     expect(calls.realpath.length).toBe(PROBE_STUCK_MAX);
     expect(calls.inFlight).toBe(0);
     // A later request probes afresh.
@@ -72,13 +89,14 @@ describe("probes in flight are capped (#289 F2)", () => {
 
   test("once PROBE_STUCK_MAX probes are stuck, a new probe fails at once and is never started", async () => {
     const { env, calls, release } = hungMount();
-    expect(await answered(["/hung/a", "/hung/b"], env)).toBe(false);
-    const t0 = performance.now();
+    const first = answered(["/hung/a", "/hung/b"], env);
+    await advance(PROBE_WAIT_MS);
+    expect(await first).toBe(false);
+    // No time passes: it fails without waiting.
     expect(await answered(["/ok/a"], env)).toBe(false);
-    expect(performance.now() - t0).toBeLessThan(PROBE_WAIT_MS / 2);
     expect(calls.realpath).toEqual(["/hung/a", "/hung/b"]);
     release();
-    await tick();
+    await flush();
     expect(await answered(["/ok/a"], env)).toBe(true);
   });
 
@@ -90,45 +108,67 @@ describe("probes in flight are capped (#289 F2)", () => {
     expect(calls.maxInFlight).toBe(0);
   });
 
+  test("a request that joins a probe near its deadline fails at that deadline, not at its fresh probe's", async () => {
+    const { env } = hungMount();
+    const first = watch(answered(["/hung/a"], env));
+    await advance(PROBE_WAIT_MS - 1);
+    const second = watch(answered(["/hung/a", "/ok/a"], env));
+    await advance(1);
+    expect(first()).toBe(false);
+    expect(second()).toBe(false);
+  });
+
   test("a hung probe holds its slot: a later live path waits and fails closed at its deadline", async () => {
     const { env, calls, release } = hungMount();
     // Neither probe is stuck yet, but together they fill the pool.
-    const first = answered(["/hung/a", "/hung/b"], env);
-    const t0 = performance.now();
-    const second = await answered(["/ok/a"], env);
-    expect(second).toBe(false);
-    expect(performance.now() - t0).toBeGreaterThanOrEqual(PROBE_WAIT_MS - 5);
-    expect(await first).toBe(false);
+    const first = watch(answered(["/hung/a", "/hung/b"], env));
+    const second = watch(answered(["/ok/a"], env));
+    await advance(PROBE_WAIT_MS - 1);
+    expect(second()).toBeUndefined();
+    await advance(1);
+    expect(second()).toBe(false);
+    expect(first()).toBe(false);
     expect(calls.realpath).not.toContain("/ok/a");
     release();
-    await tick();
+    await flush();
     expect(calls.realpath).not.toContain("/ok/a");
   });
 });
 
 describe("a shared probe counts only within its own deadline (#289 review, controlled clock)", () => {
-  /** A asks for `/m/p` at 0 ms; B joins at 80 ms with `/m/p` and a fresh `/m/q` (answered at once); `/m/p` answers at `at` ms. */
-  async function run(at: number) {
-    vi.useFakeTimers({ now: 0, toFake: ["Date", "setTimeout", "clearTimeout"] });
+  /** Runs `body` under a controlled probe clock (and `Date.now` stepped back by `rollback` ms once `step()` is called). */
+  async function controlled<T>(body: (c: { advance: (ms: number) => Promise<void>; step: () => void }) => Promise<T>, rollback = 3_600_000): Promise<T> {
+    const { clock, advance } = manualProbeClock();
+    const restore = useProbeClock(clock);
+    const real = Date.now.bind(Date);
+    const spy = vi.spyOn(Date, "now");
     try {
+      return await body({ advance, step: () => spy.mockImplementation(() => real() - rollback) });
+    } finally {
+      spy.mockRestore();
+      restore();
+    }
+  }
+
+  /** A asks for `/m/p` at 0 ms; B joins at 80 ms with `/m/p` and a fresh `/m/q` (answered at once); `/m/p` answers at `at` ms. */
+  const run = (at: number, step = false) =>
+    controlled(async (c) => {
       const { env, release } = hungMount();
       const a = answered(["/m/p"], env);
-      await vi.advanceTimersByTimeAsync(80);
+      await c.advance(80);
+      if (step) c.step();
       const b = answered(["/m/p", "/m/q"], env);
       release("/m/q");
       let aIs: boolean | undefined;
       let bIs: boolean | undefined;
       void a.then((v) => (aIs = v));
       void b.then((v) => (bIs = v));
-      await vi.advanceTimersByTimeAsync(at - 80);
+      await c.advance(at - 80);
       release("/m/p");
       // Settled before B's own timer (180 ms) could decide.
-      await vi.advanceTimersByTimeAsync(1);
+      await c.advance(1);
       return { a: aIs, b: bIs };
-    } finally {
-      vi.useRealTimers();
-    }
-  }
+    });
 
   test("answered at 120 ms, after A timed out at 100 ms: false for B too", async () => {
     expect(await run(120)).toEqual({ a: false, b: false });
@@ -136,6 +176,30 @@ describe("a shared probe counts only within its own deadline (#289 review, contr
 
   test("answered at 90 ms: true for both", async () => {
     expect(await run(90)).toEqual({ a: true, b: true });
+  });
+
+  test("a rollback of Date.now changes no outcome", async () => {
+    expect(await run(120, true)).toEqual({ a: false, b: false });
+    expect(await run(90, true)).toEqual({ a: true, b: true });
+    // A timed out; the wall clock steps back an hour; B asks for the same probe: still expired.
+    expect(
+      await controlled(async (c) => {
+        const { env, release } = hungMount();
+        const a = answered(["/m/p"], env);
+        await c.advance(PROBE_WAIT_MS);
+        const aIs = await a;
+        c.step();
+        await c.advance(10);
+        const b = answered(["/m/p"], env);
+        release("/m/p");
+        await c.advance(1);
+        const bIs = await b;
+        // Once it answered, a fresh ask probes afresh.
+        const fresh = answered(["/m/p"], env);
+        await c.advance(1);
+        return { a: aIs, b: bIs, fresh: await fresh };
+      }),
+    ).toEqual({ a: false, b: false, fresh: true });
   });
 });
 

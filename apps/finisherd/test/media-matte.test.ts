@@ -9,7 +9,7 @@
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { BranchView, MatteEncodeParams } from "@finisher/core-types";
 import { blake3Hex, Engine, endCredential, Journal, probe, validateJobParams } from "@finisher/fin-node";
@@ -20,7 +20,7 @@ import type { CallMeta } from "../src/diagnostics.ts";
 import { Credentials } from "../src/auth/credentials.ts";
 import { Audit } from "../src/control/audit.ts";
 import { openControlStore } from "../src/control/db.ts";
-import { toFinError } from "../src/errors.ts";
+import { finError, toFinError } from "../src/errors.ts";
 import { CONSOLE } from "../src/principal.ts";
 import { makeKindRegistry } from "../src/jobs/kinds.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
@@ -218,14 +218,15 @@ describe("the job", () => {
     expect(readdirSync(join(real, "sd", "media", "mattes"))).toEqual([]);
   }, 300_000);
 
-  test("a credential revoked during the encode refuses its commit: CREDENTIAL_REVOKED, nothing committed (review S2)", async () => {
+  test("a credential revoked during the encode refuses its commit: CREDENTIAL_REVOKED, nothing committed, its file left for the sweep (review S2, #388)", async () => {
     const { p, serverData, encode } = await setup();
     const meta = caller(U(2));
     endCredential(meta.guard!.credential!);
     const e = (await encode("txr1", true, meta).catch((x: unknown) => x)) as FinError;
     expect(e.code).toBe("CREDENTIAL_REVOKED");
     expect(await mattes(p)).toHaveLength(0);
-    expect(readdirSync(join(p.dir, "assets")).filter((n) => MATTE_FILE.test(n)), "the placed file goes with the refusal").toEqual([]);
+    // The engine's guard refuses after placement: the file stays for the orphan sweep (#388, #363).
+    expect(readdirSync(join(p.dir, "assets")).filter((n) => MATTE_FILE.test(n)), "the placed file stays for the sweep").toHaveLength(1);
     await until(() => readdirSync(join(serverData, "media", "mattes")).length === 0, "the staging is gone");
   }, 300_000);
 
@@ -392,11 +393,11 @@ const place = (file: string, bytes: Buffer | string) => {
 const matteFiles = (p: Project) => (existsSync(join(p.dir, "assets")) ? readdirSync(join(p.dir, "assets")).filter((n) => MATTE_FILE.test(n)) : []);
 
 describe("onSucceeded", () => {
-  test("a protected branch refuses the commit as the caller's: BRANCH_PROTECTED, the file it placed gone (review S2)", async () => {
+  test("a protected branch refuses the commit as the caller's: BRANCH_PROTECTED, the file it placed left for the sweep (review S2, #388)", async () => {
     const { p, file, run } = await hook({ txId: "txp1", host: host(caller(U(3), { denyBranches: ["main"] })) });
     expect((await run()).error?.code).toBe("BRANCH_PROTECTED");
     expect(await mattes(p)).toHaveLength(0);
-    expect(existsSync(file)).toBe(false);
+    expect(existsSync(file), "a failed commit removes nothing (#388)").toBe(true);
   }, 120_000);
 
   test("a record on main refuses a job of another branch before it places a file; a refused first job leaves the key unbound (D3, #351)", async () => {
@@ -493,6 +494,54 @@ describe("onSucceeded", () => {
     }, 120_000);
   });
 
+  describe("a failed commit removes no file, which a record may name (#388)", () => {
+    const protectedMain = () => host(caller(U(3), { denyBranches: ["main"] }));
+    /** Adds the placed file to `p` as a media asset whose stored path is `spell(file)`. */
+    const nameIt = async (p: Project, spell: (file: string) => string): Promise<void> => {
+      const file = join(p.dir, "assets", matteFiles(p)[0]!);
+      const pr = JSON.parse(await probe(file)) as { fingerprint: string; duration: string; video: unknown };
+      const head = JSON.parse(await p.engine.snapshot("main")) as { rev: number };
+      const op = { op: "asset.add", id: "$b", path: spell(file), kind: "media", fingerprint: pr.fingerprint, duration: pr.duration, video: pr.video };
+      await p.engine.commit(JSON.stringify({ txId: "named", author: "test", branch: "main", baseRev: head.rev, schemaVersion: 7, ops: [op] }));
+    };
+
+    test.each([
+      ["an absolute path", (f: string) => f],
+      ["a ./ path", (f: string) => `./assets/${basename(f)}`],
+    ])("a file an asset names by %s is kept", async (_, spell) => {
+      const p = await project(mkdtempSync(join(work, "sd-")));
+      // Another write names the placed file, then this job's commit fails.
+      const commit: Project["registry"]["commit"] = () => Effect.promise(() => nameIt(p, spell)).pipe(Effect.andThen(Effect.fail(finError("CONFLICT", "the head moved"))));
+      const { file, run } = await hook({ txId: "txn1", p, projects: { commit } });
+      expect((await run()).error?.code).toBe("CONFLICT");
+      expect(existsSync(file), "an asset names the file").toBe(true);
+    }, 120_000);
+
+    test("a file another writer named and undid before the cleanup is kept for a redo", async () => {
+      const p = await project(mkdtempSync(join(work, "sd-")));
+      // Named, then undone, then this job's commit fails: no head names it, the log does.
+      const commit: Project["registry"]["commit"] = () =>
+        Effect.promise(async () => {
+          await nameIt(p, (f) => f);
+          await p.engine.undo(JSON.stringify({ txId: "un", author: "test", branch: "main" }));
+        }).pipe(Effect.andThen(Effect.fail(finError("CONFLICT", "the head moved"))));
+      const { file, run } = await hook({ txId: "txh9", p, projects: { commit } });
+      expect((await run()).error?.code).toBe("CONFLICT");
+      expect(existsSync(file), "the undone record's file stays for a redo").toBe(true);
+    }, 120_000);
+
+    test("a replay's failed commit keeps the same bytes' file, whose record was undone", async () => {
+      const { p, run, file } = await hook({ txId: "txr1", author: "test" });
+      await run();
+      await p.engine.undo(JSON.stringify({ txId: "u3", author: "test", branch: "main" }));
+      expect(await mattes(p), "the matte is undone on main").toHaveLength(0);
+      const replay = await hook({ txId: "txr2", p, rerun: true, job: "jr", author: "test", host: protectedMain() });
+      expect((await replay.run()).error?.code).toBe("BRANCH_PROTECTED");
+      expect(existsSync(file), "the undone record's file stays for a redo").toBe(true);
+    }, 120_000);
+
+  });
+
   test("a job without a caller is refused, never committed under an open guard", async () => {
     const { p, run } = await hook({ txId: "txc0", host: null });
     expect((await run()).error).toMatchObject({ code: "INTERNAL", details: { field: "host" } });
@@ -560,12 +609,11 @@ describe("onSucceeded", () => {
     expect(matteFiles(p)).toEqual([asset.path.slice("assets/".length)]);
   }, 120_000);
 
-  test("an attempt whose commit answers another attempt's record removes only its own new file (review B1)", async () => {
+  test("an attempt whose commit answers another attempt's record keeps its own file for the sweep (review B1, #388)", async () => {
     const other = { tx: { txId: "txe1", ops: [{ op: "asset.add", kind: "matte", path: "assets/matte-" + "0".repeat(64) + ".mp4" }] }, rev: 9, diff: { changes: [{ kind: "asset", change: "added", id: "aOther" }] } };
     const { p, file, run } = await hook({ txId: "txe1", projects: { commit: () => Effect.succeed(other as never) } });
     expect((await run()).value).toMatchObject({ asset: "aOther", rev: 9, path: other.tx.ops[0]!.path, txId: "txe1" });
-    expect(existsSync(file), "this attempt's unreferenced file is gone").toBe(false);
-    expect(matteFiles(p)).toEqual([]);
+    expect(existsSync(file), "this attempt's file stays for the sweep (#388)").toBe(true);
   }, 120_000);
 
   test("a txId another command committed is IDEM_KEY_REUSED", async () => {
@@ -740,6 +788,7 @@ describe("a restart replays the matte hooks on a fresh server (review re-check 2
     expect(done.state).toBe("failed");
     expect(done.error?.code).toBe("CREDENTIAL_REVOKED");
     expect(m).toHaveLength(0);
-    expect(files).toEqual([]);
+    // The first server's placed file stays for the orphan sweep (#388, #363); nothing names it.
+    expect(files).toHaveLength(1);
   }, 300_000);
 });

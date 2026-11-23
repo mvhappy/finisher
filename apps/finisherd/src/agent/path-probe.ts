@@ -15,7 +15,9 @@
 //   wait no new one is asked and every probe fails at once (the pool stays free for the rest of
 //   the server). A probe joined by a later request counts only if it answered by its own
 //   deadline (`PROBE_WAIT_MS` from when it was first asked): a late answer is a slow mount, false
-//   for every request waiting on it, and each request waits only for the time it has left.
+//   for every request waiting on it, and a request fails as soon as any of its probes reaches its
+//   own deadline unanswered (`allInTime`), whatever deadline its other probes have. Every
+//   time here is the monotonic clock's (`ProbeClock`, `performance.now`), never the wall clock's.
 //   **Interim** (until the path worker, #288, replaces these probes): the queue is one FIFO per
 //   file system, so a small request behind a big healthy batch can spend its wait in the queue
 //   and fail closed. A mount that dies between the probe and the walk is the race that remains.
@@ -25,6 +27,33 @@ import type { PathEnv } from "./cli-kernel.ts";
 export const PROBE_WAIT_MS = 100;
 /** The probes that run at once per file system, and the running ones past their wait (stuck) after which no new probe is asked. */
 export const PROBE_STUCK_MAX = 2;
+
+/**
+ * The probes' clock (module docs): monotonic milliseconds and a timer. A wall-clock step (NTP, a
+ * suspend) never moves a deadline, nor admits a late answer.
+ */
+export interface ProbeClock {
+  now(): number;
+  /** Calls `fire` once, `ms` from now; the function returned cancels it. */
+  after(ms: number, fire: () => void): () => void;
+}
+const MONOTONIC: ProbeClock = {
+  now: () => performance.now(),
+  after: (ms, fire) => {
+    const t = setTimeout(fire, ms);
+    return () => clearTimeout(t);
+  },
+};
+let clock: ProbeClock = MONOTONIC;
+
+/** Replaces the probes' clock (a test's); the function returned restores the one before. */
+export function useProbeClock(c: ProbeClock): () => void {
+  const before = clock;
+  clock = c;
+  return () => {
+    clock = before;
+  };
+}
 
 /** `kernelPath` off the event loop: `realpath` of the longest existing prefix, the rest as written; null where it cannot be resolved. */
 export async function kernelPathAsync(p: string, env: PathEnv): Promise<string | null> {
@@ -76,7 +105,7 @@ const expired = (p: Probe, now: number): boolean => p.at + PROBE_WAIT_MS <= now;
 
 function settle(pool: Pool, p: Probe, ok: boolean): void {
   if (pool.probes.get(p.path) === p) pool.probes.delete(p.path);
-  if (ok) p.answeredAt = Date.now();
+  if (ok) p.answeredAt = clock.now();
   p.settle(ok);
 }
 
@@ -84,7 +113,7 @@ function settle(pool: Pool, p: Probe, ok: boolean): void {
 function pump(pool: Pool, env: PathEnv): void {
   while (pool.running < PROBE_STUCK_MAX && pool.queue.length > 0) {
     const p = pool.queue.shift()!;
-    if (expired(p, Date.now())) {
+    if (expired(p, clock.now())) {
       settle(pool, p, false);
       continue;
     }
@@ -107,7 +136,7 @@ function pump(pool: Pool, env: PathEnv): void {
 export async function answered(paths: Iterable<string>, env: PathEnv): Promise<boolean> {
   let pool = pools.get(env);
   if (pool === undefined) pools.set(env, (pool = { probes: new Map(), queue: [], running: 0 }));
-  const now = Date.now();
+  const now = clock.now();
   // A probe still waiting past its deadline never starts: a later ask queues it afresh.
   const live: Probe[] = [];
   for (const p of pool.queue) {
@@ -124,8 +153,7 @@ export async function answered(paths: Iterable<string>, env: PathEnv): Promise<b
     const probe = pool.probes.get(p);
     if (probe === undefined ? stuck >= PROBE_STUCK_MAX : expired(probe, now)) return false;
   }
-  const waits: Promise<boolean>[] = [];
-  let deadline = now;
+  const mine: Probe[] = [];
   for (const p of asked) {
     let probe = pool.probes.get(p);
     if (probe === undefined) {
@@ -134,17 +162,44 @@ export async function answered(paths: Iterable<string>, env: PathEnv): Promise<b
       pool.probes.set(p, probe);
       pool.queue.push(probe);
     }
-    // Only an answer within this probe's own deadline counts (module docs), however late this request joined.
-    const own = probe;
-    waits.push(own.done.then((ok) => ok && own.answeredAt! <= own.at + PROBE_WAIT_MS));
-    deadline = Math.max(deadline, own.at + PROBE_WAIT_MS);
+    mine.push(probe);
   }
   pump(pool, env);
-  if (waits.length === 0) return true;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  // The time this request has left.
-  const left = Math.max(0, deadline - Date.now());
-  const ok = await Promise.race([Promise.all(waits).then((rs) => rs.every(Boolean)), new Promise<boolean>((done) => (timer = setTimeout(() => done(false), left)))]);
-  clearTimeout(timer);
-  return ok;
+  return mine.length === 0 ? true : allInTime(mine);
+}
+
+/**
+ * Whether every probe answers within its own deadline (module docs): false as soon as one
+ * answers late, fails to start, or reaches its deadline unanswered, however late this request
+ * joined it and whatever deadline its other probes have.
+ */
+function allInTime(probes: readonly Probe[]): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    const accepted = new Set<Probe>();
+    let over = false;
+    let cancel: (() => void) | undefined;
+    const finish = (ok: boolean) => {
+      if (over) return;
+      over = true;
+      cancel?.();
+      resolve(ok);
+    };
+    // One timer at a time, at the earliest deadline of a probe not yet answered.
+    const arm = () => {
+      cancel?.();
+      let next: Probe | undefined;
+      for (const p of probes) if (!accepted.has(p) && (next === undefined || p.at < next.at)) next = p;
+      if (next === undefined) return;
+      const due = next;
+      cancel = clock.after(Math.max(0, due.at + PROBE_WAIT_MS - clock.now()), () => (accepted.has(due) ? arm() : finish(false)));
+    };
+    for (const p of probes) {
+      void p.done.then((ok) => {
+        if (!ok || p.answeredAt! > p.at + PROBE_WAIT_MS) return finish(false);
+        accepted.add(p);
+        if (accepted.size === probes.length) finish(true);
+      });
+    }
+    arm();
+  });
 }
