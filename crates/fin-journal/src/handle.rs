@@ -105,7 +105,7 @@ impl Shared {
 
     /// `count` entries of `bytes` in all were dropped.
     pub(crate) fn dropped_n(&self, count: u64, bytes: u64) {
-        let _ = self.drops.fetch_update(SeqCst, SeqCst, |w| {
+        let _ = self.drops.try_update(SeqCst, SeqCst, |w| {
             let d = Drops::unpack(w);
             Some(
                 Drops {

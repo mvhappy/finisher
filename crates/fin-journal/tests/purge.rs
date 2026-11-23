@@ -397,10 +397,7 @@ fn a_purge_comes_after_every_entry_queued_before_it() {
     let t = Instant::now();
     // Waiting for the purge would hang here (A is released below); slack for a loaded host.
     j.record(Source::FinNode, None, commit(3));
-    assert!(
-        t.elapsed() < Duration::from_secs(5),
-        "a sender never waits"
-    );
+    assert!(t.elapsed() < Duration::from_secs(5), "a sender never waits");
     j.faults().unwrap().release_send();
     a.join().unwrap();
     purge.join().unwrap();
