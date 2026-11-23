@@ -66,7 +66,7 @@ export function checkBranch(rights: JobRights, projectId: string, branch: string
   const limit = rights.branch;
   if (limit == null) return rights.principal.kind === "agent" ? Effect.fail(branchNotAllowed(TAG, branch)) : Effect.succeed(branch);
   const inside = deps.subtree(rights.principal, limit.root, projectId, branch);
-  // `subtree: false` (never built today) would be the root alone.
+  // `subtree: false` (a plan session's read-only base, `rightsFor`) is the root alone.
   return limit.subtree ? inside : Effect.flatMap(inside, (id) => (id === limit.root ? Effect.succeed(id) : Effect.fail(branchNotAllowed(TAG, branch))));
 }
 

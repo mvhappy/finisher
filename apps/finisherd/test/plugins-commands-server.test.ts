@@ -30,6 +30,8 @@ const COMMANDS = [
   { name: "look", title: "cmd.look", args: ARGS },
 ];
 const txOut = (ops: unknown[]): string => JSON.stringify({ kind: "tx", ops });
+/** The ids of the server's plugin.command jobs. */
+const commandJobs = async (c: NdjsonClient): Promise<string[]> => ok<{ jobs: Array<{ id: string }> }>(await c.call("jobs.list", { kind: "plugin.command" })).jobs.map((j) => j.id).sort();
 
 let dir: string;
 let server: AgentServer;
@@ -154,16 +156,22 @@ describe("plugin commands on a server", () => {
     expect(code(await run(a, projectId, "plugin:@test/probe/edit", txOut([insert(15, 5, asset)]), { branch: root }))).toBe("RULE_DENIED");
   });
 
-  test("plan_session_runs_read_plugin_command (#21): a read-only command reads the plan session's base branch", async () => {
+  test("plan_session_runs_read_plugin_command (#21): a read-only command reads the plan session's base branch, and only it", async () => {
     const { local, projectId } = await setUp();
-    const opened = await open(server.core, local, projectId, { mode: "plan" });
+    // A base other than `main`: the session's reach is that branch, not the default one.
+    const base = ok<{ branch: { id: string; head: number } }>(await local.call("branch.create", { projectId, txId: "b-base", author: "ann", name: "base", from: "main" })).branch;
+    const opened = await open(server.core, local, projectId, { mode: "plan", base: base.id });
     const a = await server.agent(opened.credentialPath);
     // The host's plugin.command job passes the mode (`via`), and its rights reach the base read-only.
     const read = '{"kind":"data","value":{"rev":$REV}}';
-    expect(ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/look", read, {}, { read: true }))).toEqual({ outcome: "data", data: { rev: 2 } });
-    // Another branch is out of its reach: the plugin's snapshot read is refused (the probe answers -2).
-    const other = ok<{ branch: { id: string } }>(await local.call("branch.create", { projectId, txId: "b-other", author: "ann", name: "other", from: "main" })).branch.id;
-    expect(ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/look", read, { branch: other }, { read: true }))).toEqual({ outcome: "data", data: { rev: -2 } });
+    expect(ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/look", read, { branch: base.id }, { read: true }))).toEqual({ outcome: "data", data: { rev: base.head } });
+    // Another branch is out of its reach: refused before its snapshot is read or a job runs.
+    const before = await commandJobs(local);
+    for (const more of [{}, { branch: "main" }]) {
+      const e = await run(a, projectId, "plugin:@test/probe/look", read, more, { read: true });
+      expect(e.ok ? undefined : e.error.code).toBe("BRANCH_NOT_ALLOWED");
+    }
+    expect(await commandJobs(local)).toEqual(before);
   });
 
   test("plan_session_write_plugin_command_refused (#21): a writing command is refused by the chain before it runs; nothing is committed", async () => {
@@ -172,6 +180,7 @@ describe("plugin commands on a server", () => {
     const a = await server.agent(opened.credentialPath);
     const heads = async () => ok<{ branches: Array<{ id: string; head: number }> }>(await local.call("branch.list", { projectId, all: true })).branches.map((b) => [b.id, b.head]);
     const before = await heads();
+    const jobs = await commandJobs(local);
     for (const more of [{}, { dryRun: true }]) {
       const e = await run(a, projectId, "plugin:@test/probe/edit", txOut([insert(5, 5)]), more);
       // The plugin has project:write; a writing command escalates to project.write, which a plan
@@ -179,6 +188,8 @@ describe("plugin commands on a server", () => {
       // (behind it, the host's own check would answer PLUGIN_PERMISSION_DENIED: plan rights hold no project.write).
       expect(e.ok ? undefined : { code: e.error.code, details: e.error.details }).toEqual({ code: "SCOPE_DENIED", details: { principal: "agent", scopes: ["project.write"], tag: "plugin.command.run" } });
     }
+    // Neither ran the plugin: no plugin.command job was submitted.
+    expect(await commandJobs(local)).toEqual(jobs);
     // A read-only command whose answer is a transaction is refused too.
     expect(code(await run(a, projectId, "plugin:@test/probe/look", txOut([insert(5, 5)])))).toBe("PLUGIN_TX_INVALID");
     expect(await heads()).toEqual(before);
