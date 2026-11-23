@@ -718,3 +718,105 @@ fn validate_capped_keeps_messages_short() {
     let (found, _) = c.validate_capped(&json!({ "items": [{ "n": 3 }] }), 16);
     assert_eq!(found[0].reason, "enum");
 }
+
+#[test]
+fn validate_capped_is_bounded_on_large_valid_input() {
+    // A valid array of a million items under a 128 KiB property name: no path is built for an
+    // item that passes (before: the full parent path per item, ~122 GiB of copying).
+    let name = "n".repeat(128 * 1024);
+    let s = schema(json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": { name.clone(): { "type": "array", "items": { "type": "integer" } } }
+    }));
+    let c = CompiledArgs::new(&s).unwrap();
+    let mut v = json!({});
+    v[name.as_str()] = json!(vec![1; 1_000_000]);
+    let t = Instant::now();
+    assert_eq!(c.validate_capped(&v, 16), (Vec::new(), false));
+    assert!(
+        t.elapsed() < Duration::from_secs(5),
+        "took {:?}",
+        t.elapsed()
+    );
+}
+
+#[test]
+fn validate_capped_stops_early_in_a_wide_object() {
+    let c = CompiledArgs::new(&one(json!({ "type": "integer" }))).unwrap();
+    let wide: serde_json::Map<String, Value> =
+        (0..500_000).map(|i| (format!("k{i}"), json!(i))).collect();
+    let v = Value::Object(wide);
+    let t = Instant::now();
+    let (found, truncated) = c.validate_capped(&v, 16);
+    assert!(
+        t.elapsed() < Duration::from_secs(5),
+        "took {:?}",
+        t.elapsed()
+    );
+    assert!(truncated);
+    assert_eq!(found.len(), 16);
+    assert!(found.iter().all(|p| p.reason == "additionalProperties"));
+    assert!(
+        found.windows(2).all(|w| w[0].path <= w[1].path),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn validate_capped_paths_and_messages_are_bounded() {
+    use fin_schema_subset::CAPPED_PATH_BYTES;
+    let c = CompiledArgs::new(&one(json!({ "type": "integer" }))).unwrap();
+    // A long rejected key: its path is cut to the cap, its message to a short quote.
+    let key = "k/~".repeat(400_000);
+    let mut v = json!({});
+    v[key.as_str()] = json!(1);
+    let (found, _) = c.validate_capped(&v, 16);
+    assert_eq!(found.len(), 1);
+    assert!(
+        found[0].path.len() <= CAPPED_PATH_BYTES,
+        "{}",
+        found[0].path.len()
+    );
+    assert!(
+        found[0].path.starts_with("/k~1~0k~1~0"),
+        "{}",
+        &found[0].path[..20]
+    );
+    assert!(found[0].message.len() < 256, "{}", found[0].message.len());
+    // The cut never splits a character: `/` then 2-byte `é`s put byte 256 inside one.
+    let key = "é".repeat(1000);
+    let mut v = json!({});
+    v[key.as_str()] = json!(1);
+    let (found, _) = c.validate_capped(&v, 16);
+    assert_eq!(found[0].path.len(), CAPPED_PATH_BYTES - 1);
+    // `validate` keeps the whole path.
+    assert_eq!(c.validate(&v).unwrap_err()[0].path, format!("/{key}"));
+    // `const` and `required` messages render schema values briefly too.
+    let long = "c".repeat(100_000);
+    let c2 = CompiledArgs::new(&one(json!({ "type": "string", "const": long }))).unwrap();
+    let (found, _) = c2.validate_capped(&json!({ "x": "y" }), 16);
+    assert_eq!(found[0].reason, "const");
+    assert!(found[0].message.len() < 256, "{}", found[0].message.len());
+    assert!(
+        c2.validate(&json!({ "x": "y" })).unwrap_err()[0]
+            .message
+            .contains(&long)
+    );
+    let name = "r".repeat(100_000);
+    let c3 = CompiledArgs::new(&schema(json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": [name.clone()],
+        "properties": { name.clone(): { "type": "integer" } }
+    })))
+    .unwrap();
+    let (found, _) = c3.validate_capped(&json!({}), 16);
+    assert_eq!(found[0].reason, "required");
+    assert!(found[0].message.len() < 256, "{}", found[0].message.len());
+    assert!(
+        c3.validate(&json!({})).unwrap_err()[0]
+            .message
+            .contains(&name)
+    );
+}

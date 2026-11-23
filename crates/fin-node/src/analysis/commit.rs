@@ -35,7 +35,10 @@
 //!   `problems: [{path, reason}]`, at most [`MAX_SCHEMA_PROBLEMS`], each path cut to
 //!   [`MAX_PROBLEM_PATH`] bytes, and `truncated`; no message per problem, since it would carry the
 //!   plugin's values). A recommit of an existing ref is checked the same way, against the schema
-//!   passed with it.
+//!   passed with it, and never answers a cached copy outside that schema: a cached copy with
+//!   another BLAKE3 is read and checked, and one that fails is replaced by the new copy
+//!   (`existed: false`, the entry's projects and pins carried; `store.rs`). A present `null`
+//!   `schema` does not parse.
 //!
 //! The details carry `reason` (and `rule` or `cause` where named), never a path. A bad `out/`
 //! (not absolute, with `.` or `..`) is the host's own mistake, `INVALID_REQUEST`, as is a pack
@@ -85,8 +88,12 @@ pub struct CommitArgs {
     #[serde(default)]
     pub projects: Vec<String>,
     // The producing analyzer's `artifactSchema` (#451): required for a pack's kind, refused for a
-    // built-in (a plain comment, as the manifest's `params` has).
-    #[serde(default)]
+    // built-in (a plain comment, as the manifest's `params` has). Present means a schema: `null`
+    // does not parse.
+    #[serde(
+        default,
+        deserialize_with = "fin_plugin_api::schema_subset::present_schema"
+    )]
     pub schema: Option<SchemaSubset>,
 }
 
@@ -249,6 +256,18 @@ pub fn read_output(
     Ok(buf)
 }
 
+/// The plugin's file name quoted, cut to 64 bytes (it may be any length when refused).
+fn brief_name(name: &str) -> String {
+    if name.len() <= 64 {
+        return format!("{name:?}");
+    }
+    let mut end = 64;
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{:?}…", &name[..end])
+}
+
 /// `path` cut to at most [`MAX_PROBLEM_PATH`] bytes, at a character boundary.
 fn cut_path(mut path: String) -> String {
     if path.len() > MAX_PROBLEM_PATH {
@@ -365,7 +384,10 @@ pub fn checked_copy(
     if !plain_name(&a.file) {
         let mut e = invalid(
             "schema",
-            format!("{:?} is not a plain file name of this job's out/", a.file),
+            format!(
+                "{} is not a plain file name of this job's out/",
+                brief_name(&a.file)
+            ),
         );
         e.details["rule"] = json!("file");
         return Err(e);

@@ -302,6 +302,20 @@ fn a_builtin_kind_declares_no_schema() {
 }
 
 #[test]
+fn a_present_null_schema_does_not_parse() {
+    // On a built-in it is not the absent field (no way around `artifactSchemaBuiltin` and
+    // `featureUndeclared`); on a pack kind it is a refusal of the value, not a missing schema.
+    let v = set(speech(), &format!("{A}/artifactSchema"), Value::Null);
+    assert_eq!(reasons(bundled(&v)), ["schema"]);
+    let v = set(
+        making("@finisher/speech:faces"),
+        &format!("{A}/artifactSchema"),
+        Value::Null,
+    );
+    assert_eq!(reasons(bundled(&v)), ["schema"]);
+}
+
+#[test]
 fn a_schema_outside_the_subset_is_refused() {
     for (schema, at, problem) in [
         (json!({ "type": "object" }), "", "additionalProperties"),

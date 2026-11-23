@@ -1,12 +1,62 @@
 //! Checking arguments against a compiled schema: every problem is reported, or, capped
-//! ([`Sink::capped`]), the first ones found, with the values in messages cut short.
+//! ([`Sink::capped`]), the first ones found, with the values in messages cut short. A path is a
+//! stack of segments borrowed from the value, rendered only for a problem that is kept (capped:
+//! at most [`CAPPED_PATH_BYTES`]), so a valid value costs no path at all.
 
 use std::cmp::Ordering;
+use std::fmt::Write as _;
 use std::io::Write;
 
 use serde_json::{Number, Value};
 
-use super::{ArgProblem, Kind, Node, escape, sorted_keys};
+use super::{ArgProblem, Kind, Node, sorted_keys};
+
+/// The longest path a capped check renders, in bytes (cut at a character boundary).
+pub const CAPPED_PATH_BYTES: usize = 256;
+
+/// One step of a JSON pointer into the value.
+#[derive(Clone, Copy)]
+pub(super) enum Seg<'v> {
+    Key(&'v str),
+    Index(usize),
+}
+
+/// `path` as a JSON pointer (RFC 6901 escaping), at most `cap` bytes, never splitting a
+/// character; nothing past the cap is rendered.
+fn render(path: &[Seg], cap: usize) -> String {
+    let mut s = String::new();
+    'segs: for seg in path {
+        match seg {
+            Seg::Key(k) => {
+                s.push('/');
+                for c in k.chars() {
+                    if s.len() > cap {
+                        break 'segs;
+                    }
+                    match c {
+                        '~' => s.push_str("~0"),
+                        '/' => s.push_str("~1"),
+                        c => s.push(c),
+                    }
+                }
+            }
+            Seg::Index(i) => {
+                let _ = write!(s, "/{i}");
+            }
+        }
+        if s.len() > cap {
+            break;
+        }
+    }
+    if s.len() > cap {
+        let mut end = cap;
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        s.truncate(end);
+    }
+    s
+}
 
 /// `n` exactly, when it is an integer of `i64` or `u64` range.
 fn as_int(n: &Number) -> Option<i128> {
@@ -85,7 +135,8 @@ pub(super) struct Sink {
     max: usize,
     /// A problem past `max` was found: the check stops.
     pub(super) truncated: bool,
-    /// Values in messages are cut to [`BRIEF_BYTES`].
+    /// Capped: values in messages are cut to [`BRIEF_BYTES`], paths to [`CAPPED_PATH_BYTES`],
+    /// and an object's keys are walked in the value's order (only kept problems are sorted).
     brief: bool,
 }
 
@@ -164,15 +215,20 @@ impl Sink {
     }
 }
 
-/// Adds a problem; its message is made only when it is kept.
-fn push(out: &mut Sink, path: &str, reason: &str, message: impl FnOnce(&Sink) -> String) {
+/// Adds a problem; its path and message are made only when it is kept.
+fn push(out: &mut Sink, path: &[Seg], reason: &str, message: impl FnOnce(&Sink) -> String) {
     if out.list.len() >= out.max {
         out.truncated = true;
         return;
     }
     let message = message(out);
+    let cap = if out.brief {
+        CAPPED_PATH_BYTES
+    } else {
+        usize::MAX
+    };
     out.list.push(ArgProblem {
-        path: path.into(),
+        path: render(path, cap),
         reason: reason.into(),
         message,
     });
@@ -201,7 +257,7 @@ fn bounds<T: PartialOrd + std::fmt::Display + Copy>(
 }
 
 impl Node {
-    pub(super) fn validate(&self, v: &Value, path: &str, out: &mut Sink) {
+    pub(super) fn validate<'v>(&self, v: &'v Value, path: &mut Vec<Seg<'v>>, out: &mut Sink) {
         if out.truncated {
             return;
         }
@@ -221,7 +277,7 @@ impl Node {
         if let Some(c) = &self.konst
             && !json_eq(c, v)
         {
-            push(out, path, "const", |_| format!("expected {c}"));
+            push(out, path, "const", |o| format!("expected {}", o.show(c)));
         }
         let found = match (&self.kind, v) {
             (
@@ -232,21 +288,28 @@ impl Node {
                 Value::Object(o),
             ) => {
                 for name in required.iter().filter(|n| !o.contains_key(*n)) {
-                    push(out, path, "required", |_| {
-                        format!("missing required argument {name:?}")
+                    push(out, path, "required", |o| {
+                        format!("missing required argument {}", o.key(name))
                     });
                 }
-                for k in sorted_keys(o) {
+                // Capped: in the value's order, nothing collected; all: sorted, as before.
+                let keys: Box<dyn Iterator<Item = (&'v String, &'v Value)>> = if out.brief {
+                    Box::new(o.iter())
+                } else {
+                    Box::new(sorted_keys(o).into_iter().map(move |k| (k, &o[k])))
+                };
+                for (k, item) in keys {
                     if out.truncated {
                         break;
                     }
-                    let here = format!("{path}/{}", escape(k));
+                    path.push(Seg::Key(k));
                     match properties.get(k) {
-                        Some(child) => child.validate(&o[k], &here, out),
-                        None => push(out, &here, "additionalProperties", |o| {
+                        Some(child) => child.validate(item, path, out),
+                        None => push(out, path, "additionalProperties", |o| {
                             format!("unknown argument {}", o.key(k))
                         }),
                     }
+                    path.pop();
                 }
                 Vec::new()
             }
@@ -279,7 +342,9 @@ impl Node {
                     if out.truncated {
                         break;
                     }
-                    items.validate(item, &format!("{path}/{i}"), out);
+                    path.push(Seg::Index(i));
+                    items.validate(item, path, out);
+                    path.pop();
                 }
                 bounds(
                     a.len() as u64,

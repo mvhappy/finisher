@@ -964,6 +964,17 @@ fn a_pack_kind_copy_outside_its_schema_is_refused_with_its_problems() {
     assert_eq!(problems[0]["path"], "/faces/0/label");
     let cut = problems[1]["path"].as_str().unwrap();
     assert!(cut.len() <= 256 && cut.starts_with("/kkk"), "{}", cut.len());
+    // A cut that would land inside a character stops before it.
+    let mut v = json!({});
+    v["é".repeat(1000).as_str()] = json!(1);
+    let bytes = serde_json::to_vec(&v).unwrap();
+    let e = cache
+        .commit(&pack_job(&fx, "j4", &faces(), &r, &bytes))
+        .unwrap_err();
+    assert_eq!(
+        e.details["problems"][0]["path"].as_str().unwrap().len(),
+        255
+    );
     assert_eq!(cache.status().unwrap().entries, 0);
 }
 
@@ -1035,6 +1046,77 @@ fn the_schema_argument_is_the_hosts_and_checked_first() {
     }))
     .unwrap();
     assert!(a.schema.is_some());
+    // A present `null` does not parse (a built-in's commit cannot carry the key).
+    let napi = |schema: serde_json::Value| {
+        serde_json::from_value::<CommitArgs>(json!({
+            "outDir": "/x", "file": "a.json", "bytes": 2, "contentBlake3": "c",
+            "artifact": r.artifact_ref(BuiltinArtifactKind::Transcript).to_string(),
+            "recipe": r, "durationMs": 1, "schema": schema
+        }))
+    };
+    assert!(napi(serde_json::Value::Null).is_err());
+}
+
+/// A schema of one property `x` of type `ty`.
+fn x_of(ty: &str) -> SchemaSubset {
+    SchemaSubset::new(json!({
+        "type": "object", "additionalProperties": false, "required": ["x"],
+        "properties": { "x": { "type": ty } }
+    }))
+}
+
+#[test]
+fn a_recommit_never_answers_a_cached_copy_outside_the_schema_passed() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    let mut a = pack_job(&fx, "j1", &faces(), &r, br#"{"x":1}"#);
+    a.schema = Some(x_of("integer"));
+    a.projects = vec!["p1".into()];
+    let first = cache.commit(&a).unwrap();
+    assert!(!first.existed);
+    let id = first.entry.artifact.to_string();
+    assert!(cache.pin(&id, "job:7").unwrap());
+    // The same ref, another copy under another schema: the cached `{"x":1}` fails it, so the new
+    // valid copy replaces it (a fresh commit), keeping the entry's projects and pins.
+    let new = br#"{"x":"face"}"#;
+    let mut b = pack_job(&fx, "j2", &faces(), &r, new);
+    b.schema = Some(x_of("string"));
+    b.projects = vec!["p2".into()];
+    let second = cache.commit(&b).unwrap();
+    assert!(!second.existed);
+    assert_eq!(second.entry.artifact, first.entry.artifact);
+    assert_eq!(second.entry.content_blake3, b.content_blake3);
+    assert_eq!(fs::read(cache.file_of(&first.entry.artifact)).unwrap(), new);
+    assert_eq!(cache.status().unwrap().entries, 1);
+    assert_eq!(cache.projects_of(&id).unwrap(), ["p1", "p2"]);
+    assert_eq!(cache.pins_of(&id).unwrap(), ["job:7"]);
+    // A different copy the cached one also satisfies: the cached entry is answered.
+    let mut c = pack_job(&fx, "j3", &faces(), &r, br#"{"x":"other"}"#);
+    c.schema = Some(x_of("string"));
+    let third = cache.commit(&c).unwrap();
+    assert!(third.existed);
+    assert_eq!(fs::read(cache.file_of(&first.entry.artifact)).unwrap(), new);
+    // The adoption at the next open accepts the replaced pair (its meta was rewritten).
+    drop(cache);
+    let root = fx.root();
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = fs::remove_file(root.join(format!("index.db{suffix}")));
+    }
+    let (_, adopted) = fx.open(None);
+    assert_eq!(adopted.adopted, 1, "{adopted:?}");
+}
+
+#[test]
+fn a_bad_file_name_is_refused_briefly() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    let mut a = fx.job("j1", &r, &transcript_bytes(1));
+    a.file = "A".repeat(1 << 20);
+    let e = cache.commit(&a).unwrap_err();
+    assert_eq!(e.details["rule"], "file");
+    assert!(e.message.len() < 256, "{}", e.message.len());
 }
 
 #[test]

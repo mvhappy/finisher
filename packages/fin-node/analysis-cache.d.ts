@@ -92,7 +92,9 @@ export declare class AnalysisCache {
    * The checked commit (call it once the job's process has exited): plain name, `fin-shm`'s
    * checks, exactly the declared size, a positional-read copy, its BLAKE3, the copy parsed and
    * validated, then renamed into place and indexed; evicts down to the cap. The same ref again is
-   * checked the same way and answers the existing entry (`existed: true`), adding the projects.
+   * checked the same way and answers the existing entry (`existed: true`), adding the projects,
+   * unless the cached copy of a pack kind fails the `schema` passed: the new copy then replaces
+   * it (`existed: false`, its projects and pins kept; #451).
    */
   commit(args: AnalysisCommitArgs): Promise<AnalysisCommitted>;
   /** The entry, its last use set to now; `null` when there is none or, with `projectId`, when it does not serve it. */

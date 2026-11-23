@@ -34,16 +34,17 @@
 #![allow(clippy::disallowed_methods)]
 
 use std::collections::BTreeMap;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fin_core::CoreError;
 use fin_core::analysis::{ArtifactKind, ArtifactRef, RuntimeClass};
+use fin_plugin_api::schema_subset::CompiledArgs;
 use serde_json::json;
 
 use super::adopt::Adopted;
-use super::commit::{CommitArgs, Committed, Meta, check_args};
+use super::commit::{CommitArgs, Committed, MAX_ARTIFACT_BYTES, Meta, check_args, parse_content};
 use super::index::{Entry, Index, cache_io};
 
 /// The clock (unix ms); tests pass their own.
@@ -221,7 +222,11 @@ impl Cache {
         is_file(&self.file_of(artifact)) && is_file(&self.meta_of(artifact))
     }
 
-    /// Commits one artifact of a job that has exited (`commit.rs`; module docs).
+    /// Commits one artifact of a job that has exited (`commit.rs`; module docs). An existing
+    /// entry is answered (`existed: true`) unless, for a pack kind, its cached copy fails the
+    /// schema passed (`cached_fails`): the new copy then replaces it as a fresh commit,
+    /// carrying its projects and pins (#451). An old file that cannot be removed now fails the
+    /// commit as `CACHE_IO` with nothing changed.
     pub fn commit(&mut self, a: &CommitArgs) -> Result<Committed, CoreError> {
         let schema = check_args(a)?;
         let projects = check_projects(&a.projects)?;
@@ -231,8 +236,10 @@ impl Cache {
         let hook = None;
         let bytes = super::commit::checked_copy(a, schema.as_ref(), hook)?;
         let id = a.artifact.to_string();
+        // The projects and pins of an entry replaced below, carried to the new one.
+        let mut carried = None;
         if self.index.contains(&id)? {
-            if self.present(&a.artifact) {
+            if self.present(&a.artifact) && !self.cached_fails(a, &id, schema.as_ref())? {
                 self.index.add_projects(&id, &projects)?;
                 self.index.touch(&id, self.now())?;
                 let entry = self.index.get(&id)?.ok_or_else(|| {
@@ -242,6 +249,18 @@ impl Cache {
                     entry,
                     existed: true,
                 });
+            }
+            if self.present(&a.artifact) {
+                // The cached copy fails the schema passed: the new copy (which passed it)
+                // replaces it. The artifact first (`evict`'s order); one that cannot go now
+                // (Windows: a file still open) fails the commit with nothing changed.
+                carried = Some((self.index.projects_of(&id)?, self.index.pinned(&id)?));
+                remove_any(&self.file_of(&a.artifact)).map_err(|e| {
+                    io(format!(
+                        "cannot replace a cached artifact outside its schema: {e}"
+                    ))
+                })?;
+                let _ = remove_any(&self.meta_of(&a.artifact));
             }
             self.index.delete(&id)?;
         }
@@ -292,11 +311,46 @@ impl Cache {
         }
         sync_dir(&dir);
         self.index.insert(&entry, &projects)?;
+        if let Some((old_projects, pins)) = carried {
+            self.index.add_projects(&id, &old_projects)?;
+            for holder in pins {
+                self.index.pin(&id, &holder)?;
+            }
+        }
         self.evict(self.cap, Some(&id))?;
         Ok(Committed {
             entry,
             existed: false,
         })
+    }
+
+    /// Whether the cached copy of `id` fails `schema`, the one a recommit passes (#451): a
+    /// recommit never answers an entry outside it. The same BLAKE3 as the copy just checked
+    /// passes; otherwise the cached file is read (at most `MAX_ARTIFACT_BYTES`) and checked. No
+    /// schema (a built-in kind): its content was checked by its fin-core type at its commit.
+    fn cached_fails(
+        &self,
+        a: &CommitArgs,
+        id: &str,
+        schema: Option<&CompiledArgs>,
+    ) -> Result<bool, CoreError> {
+        let Some(schema) = schema else {
+            return Ok(false);
+        };
+        let Some(entry) = self.index.get(id)? else {
+            return Ok(false);
+        };
+        if entry.content_blake3 == a.content_blake3 {
+            return Ok(false);
+        }
+        let mut bytes = Vec::new();
+        let read = std::fs::File::open(self.file_of(&a.artifact))
+            .and_then(|f| f.take(MAX_ARTIFACT_BYTES + 1).read_to_end(&mut bytes));
+        // A cached file that cannot be read is no answer either: it is replaced.
+        if read.is_err() {
+            return Ok(true);
+        }
+        Ok(parse_content(&a.artifact.kind, &bytes, entry.duration_ms, Some(schema)).is_err())
     }
 
     /// Writes `bytes` to a new staging file `.tmp-<pid>-<n>-<hex16>.<ext>` (made `O_EXCL`, no

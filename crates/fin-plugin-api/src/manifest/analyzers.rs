@@ -33,8 +33,13 @@ pub struct AnalyzerContribution {
     pub kv: u32,
     // A pack kind's format, in 8B's subset (#451): required when `artifact` is a pack's kind,
     // refused for a built-in (whose format is fin-core's); the host checks every copy it commits
-    // against it (a plain comment, as `params` has).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    // against it (a plain comment, as `params` has). Present means a schema: `null` does not
+    // parse.
+    #[serde(
+        default,
+        deserialize_with = "crate::schema_subset::present_schema",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub artifact_schema: Option<SchemaSubset>,
     pub inputs: AnalyzerInputs,
     // The params' schema, in 8B's subset (a plain comment: a doc comment beside a `$ref` makes
