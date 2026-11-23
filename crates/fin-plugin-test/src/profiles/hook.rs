@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 
 use fin_jobs::KindVersion;
 use fin_plugin_api::protocol::{
-    DEFAULT_HOOK_TIMEOUT_S, HOOK_KIND, HOOK_KIND_VERSION, HookEvent, HookProject, HookReply,
-    HookRequest, HookSession,
+    DEFAULT_HOOK_TIMEOUT_S, HOOK_KIND, HOOK_KIND_VERSION, HookEvent, HookReply, HookSession,
+    PluginHookProject, PluginHookRequest,
 };
 use serde_json::{Value, json};
 
@@ -31,8 +31,9 @@ use crate::plugin::Plugin;
 use crate::process::PluginProcess;
 use crate::report::{Finding, HookReport, Report, RunSummary};
 
-/// A request of `event` as the hook engine sends it, with a plausible payload.
-pub fn sample_request(event: HookEvent, project: &str, dir: &str) -> HookRequest {
+/// A request of `event` as the hook engine sends a plugin handler, with a plausible payload: the
+/// project by id, never its folder (#439).
+pub fn sample_request(event: HookEvent, project: &str) -> PluginHookRequest {
     let session = HookSession {
         id: "s-fin-plugin-test".into(),
         role: "editor".into(),
@@ -61,17 +62,19 @@ pub fn sample_request(event: HookEvent, project: &str, dir: &str) -> HookRequest
         HookEvent::Notification => json!({ "kind": "status", "status": "idle" }),
     };
     let session = (event != HookEvent::JobDone).then_some(session);
-    let project = HookProject {
-        id: project.into(),
-        dir: dir.into(),
-    };
-    HookRequest::new(event, session, Some(project), payload)
+    PluginHookRequest {
+        event,
+        v: fin_plugin_api::protocol::hook::HOOK_PROTOCOL_VERSION,
+        session,
+        project: Some(PluginHookProject { id: project.into() }),
+        payload,
+    }
 }
 
 struct Hook {
     handler: String,
     timeout_s: u16,
-    request: HookRequest,
+    request: PluginHookRequest,
     report: HookReport,
 }
 
@@ -255,7 +258,6 @@ impl Runner<'_> {
 pub fn run(plugin: &Plugin, snapshot: &Snapshot) -> Result<Report, HarnessError> {
     let m = &plugin.manifest;
     let mut runner = Runner::new(plugin, snapshot)?;
-    let dir = runner.host.dirs().tmp.display().to_string();
     let mut hooks: Vec<Hook> = m
         .contributes
         .hooks
@@ -263,7 +265,7 @@ pub fn run(plugin: &Plugin, snapshot: &Snapshot) -> Result<Report, HarnessError>
         .flatten()
         .map(|h| {
             let timeout_s = h.timeout_s.unwrap_or(DEFAULT_HOOK_TIMEOUT_S);
-            let request = sample_request(h.event, &snapshot.project.id, &dir);
+            let request = sample_request(h.event, &snapshot.project.id);
             Hook {
                 handler: h.handler.clone(),
                 timeout_s,

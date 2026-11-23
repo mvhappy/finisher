@@ -3,7 +3,6 @@
 //! and size caps, suspension and close.
 
 use std::io::{self, ErrorKind};
-use std::sync::atomic::Ordering::Relaxed;
 
 use crate::files::{self, DAY_MS, FileMeta};
 use crate::writer::{RETRY_MS, Suspension, Writer};

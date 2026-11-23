@@ -3,7 +3,7 @@
 //! install key and the consent the settings resolved to.
 
 use std::path::PathBuf;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::Ordering::{Relaxed, SeqCst};
 use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::mpsc::{self, Sender, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
@@ -42,12 +42,16 @@ pub(crate) struct Shared {
     pub(crate) inflight: AtomicUsize,
     /// Data messages queued so far (the writer counts those it handled).
     pub(crate) sent: AtomicU64,
-    /// Held shared by a sender from its enqueue through counting it in `sent`, and taken
-    /// exclusively to read `sent` for a control message ([`Handle::seen`]): a count never
-    /// misses a message queued before it (#455).
-    pub(crate) sending: RwLock<()>,
-    /// Drops not yet reported, as one boundary (#455), and all drops.
-    pub(crate) drops: Mutex<Drops>,
+    /// Senders between their enqueue and counting it in `sent`, per epoch (#455): a control
+    /// message flips `epoch` and reads `sent` once the old epoch's senders are done
+    /// ([`Handle::seen`]). Senders never wait for it.
+    pub(crate) sending: [AtomicUsize; 2],
+    pub(crate) epoch: AtomicUsize,
+    /// One control message counts at a time (their epoch flips must not interleave).
+    pub(crate) counting: Mutex<()>,
+    /// Drops not yet reported, as one boundary (#455): [`Drops`] packed in one word, so a
+    /// sender that drops never waits.
+    pub(crate) drops: AtomicU64,
     pub(crate) dropped_total: AtomicU64,
     /// Entries not written because their project was unknown (not a drop).
     pub(crate) skipped_unknown: AtomicU64,
@@ -68,11 +72,30 @@ pub(crate) struct Shared {
     pub(crate) caps_total: AtomicU64,
 }
 
-/// Drops not yet reported: entries and their bytes, changed and reset together.
+/// Drops not yet reported: entries and their bytes, changed and reset together. Packed in
+/// one `u64` ([`Shared::drops`]): the count in the high [`DROP_COUNT_BITS`], the bytes
+/// below, each saturating.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Drops {
     pub count: u64,
     pub bytes: u64,
+}
+
+const DROP_COUNT_BITS: u32 = 24;
+const DROP_BYTES_MAX: u64 = (1 << (64 - DROP_COUNT_BITS)) - 1;
+const DROP_COUNT_MAX: u64 = (1 << DROP_COUNT_BITS) - 1;
+
+impl Drops {
+    fn unpack(w: u64) -> Drops {
+        Drops {
+            count: w >> (64 - DROP_COUNT_BITS),
+            bytes: w & DROP_BYTES_MAX,
+        }
+    }
+
+    fn pack(self) -> u64 {
+        (self.count.min(DROP_COUNT_MAX) << (64 - DROP_COUNT_BITS)) | self.bytes.min(DROP_BYTES_MAX)
+    }
 }
 
 impl Shared {
@@ -82,21 +105,27 @@ impl Shared {
 
     /// `count` entries of `bytes` in all were dropped.
     pub(crate) fn dropped_n(&self, count: u64, bytes: u64) {
-        {
-            let mut d = self.lock_drops();
-            d.count += count;
-            d.bytes += bytes;
-        }
+        let _ = self.drops.try_update(SeqCst, SeqCst, |w| {
+            let d = Drops::unpack(w);
+            Some(
+                Drops {
+                    count: d.count.saturating_add(count),
+                    bytes: d.bytes.saturating_add(bytes),
+                }
+                .pack(),
+            )
+        });
         self.dropped_total.fetch_add(count, Relaxed);
     }
 
     /// The drops not reported yet, reset to none.
     pub(crate) fn take_drops(&self) -> Drops {
-        std::mem::take(&mut *self.lock_drops())
+        Drops::unpack(self.drops.swap(0, SeqCst))
     }
 
-    pub(crate) fn lock_drops(&self) -> MutexGuard<'_, Drops> {
-        self.drops.lock().unwrap_or_else(|e| e.into_inner())
+    /// The drops not reported yet.
+    pub(crate) fn pending_drops(&self) -> Drops {
+        Drops::unpack(self.drops.load(SeqCst))
     }
 
     pub(crate) fn lock_status(&self) -> MutexGuard<'_, Snapshot> {
@@ -182,12 +211,23 @@ impl Handle {
     /// `try_send`, counting what is queued so a control message knows what came before it:
     /// the enqueue and the count are one step for [`Handle::seen`] (#455).
     pub(crate) fn send_raw(&self, d: Data) -> bool {
-        let _sending = self.sh.sending.read().unwrap_or_else(|e| e.into_inner());
+        // Registered in the epoch still current after the count: a control message that
+        // flipped meanwhile may have drained this bucket already, so count in the new one.
+        let sending = loop {
+            let e = self.sh.epoch.load(SeqCst);
+            let b = &self.sh.sending[e & 1];
+            b.fetch_add(1, SeqCst);
+            if self.sh.epoch.load(SeqCst) == e {
+                break b;
+            }
+            b.fetch_sub(1, SeqCst);
+        };
         let ok = self.data.try_send(d).is_ok();
         if ok {
             self.sh.faults.mid_send();
-            self.sh.sent.fetch_add(1, Relaxed);
+            self.sh.sent.fetch_add(1, SeqCst);
         }
+        sending.fetch_sub(1, SeqCst);
         ok
     }
 
@@ -199,11 +239,20 @@ impl Handle {
 
     /// The data messages queued so far: a control message sent with this count is handled
     /// after them and before anything queued later.
-    /// It waits for a sender between its enqueue and its count, so a message queued before
-    /// is never handled after the control message (#455).
+    ///
+    /// It flips the epoch, then waits (yielding) until every sender of the old epoch is done
+    /// (#455). A message queued before the flip was sent in the old epoch, so it is then
+    /// counted, and everything queued after it comes after it in the channel: the first
+    /// `sent` handled hold every message queued before this call, and one queued before is
+    /// never handled after the control message. Senders never wait; only the control caller
+    /// does, for senders already mid-send (new ones count in the new epoch).
     pub(crate) fn seen(&self) -> u64 {
-        let _counting = self.sh.sending.write().unwrap_or_else(|e| e.into_inner());
-        self.sh.sent.load(Relaxed)
+        let _one = self.sh.counting.lock().unwrap_or_else(|e| e.into_inner());
+        let old = self.sh.epoch.fetch_add(1, SeqCst) & 1;
+        while self.sh.sending[old].load(SeqCst) != 0 {
+            std::thread::yield_now();
+        }
+        self.sh.sent.load(SeqCst)
     }
 
     /// [`Handle::control`] with a count read earlier (a consent change reads it before it
@@ -279,5 +328,28 @@ impl Handle {
                 "the journal writer did not answer",
             ))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Drops;
+
+    #[test]
+    fn drops_pack_together_and_saturate() {
+        let d = Drops {
+            count: 3,
+            bytes: 4096,
+        };
+        assert_eq!(Drops::unpack(d.pack()), d);
+        let big = Drops {
+            count: u64::MAX,
+            bytes: u64::MAX,
+        };
+        let back = Drops::unpack(big.pack());
+        assert_eq!(
+            (back.count, back.bytes),
+            (super::DROP_COUNT_MAX, super::DROP_BYTES_MAX)
+        );
     }
 }

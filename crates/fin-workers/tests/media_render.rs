@@ -743,8 +743,9 @@ fn render_stats_export_phases() {
 }
 
 /// Task 16 review: `job.done.media.hw` is the decoder that opened, not the one first in line.
-/// A hardware decoder that fails to open (a fake under VideoToolbox's name, test-hooks) gives
-/// way to the software one, and the entry says so: that backend, `hw: false`.
+/// A hardware decoder that fails to open (a fake, test-hooks) gives way to the next in line, and
+/// the entry says so: that backend and whether it is hardware (dav1d, `hw: false`, unless the
+/// OS decodes AV1 itself).
 #[test]
 fn job_media_hw_is_the_decoder_that_opened() {
     if !gpu_or_skip("job_media_hw_is_the_decoder_that_opened") {
@@ -753,11 +754,16 @@ fn job_media_hw_is_the_decoder_that_opened() {
     let fx = fixture();
     let params = fx.params(s(0), s(1), RenderPurpose::Export);
     let job = fx.job();
+    // VideoToolbox decodes AV1 itself on Apple M3 and later (#233): there the fake takes another
+    // hardware name of its class (`os`, tried in probe order before the real one), so the real
+    // VideoToolbox is next in line and tells the two apart.
+    #[cfg(target_os = "macos")]
+    let vt_av1 = fin_codecs::apple::av1_decode_available();
+    #[cfg(not(target_os = "macos"))]
+    let vt_av1 = false;
+    let fake = if vt_av1 { "mf-ms" } else { "videotoolbox" };
     let mut env = worker_env();
-    env.push((
-        "FIN_TEST_FAKE_DECODER",
-        "videotoolbox:av1:failOpen".to_string(),
-    ));
+    env.push(("FIN_TEST_FAKE_DECODER", format!("{fake}:av1:failOpen")));
     let mut p = spawn_with(&["media"], &env);
     p.hello();
     let mut start = job.start(KIND, serde_json::to_value(&params).unwrap(), &FILES);
@@ -768,16 +774,36 @@ fn job_media_hw_is_the_decoder_that_opened() {
     let media = &run.result()["media"];
     assert_eq!(media["codec"], "av1", "{media}");
     // The next in line opened: Microsoft's decoder on Windows (DXVA, hardware) where its AV1
-    // extension is installed, else dav1d (software).
+    // extension is installed, VideoToolbox (hardware) on a Mac that decodes AV1, else dav1d
+    // (software).
     #[cfg(windows)]
     let mf_av1 = fin_codecs::mf::decodes(fin_media::VideoCodec::Av1);
     #[cfg(not(windows))]
     let mf_av1 = false;
     let (backend, hw) = if mf_av1 {
         ("mf-ms", true)
+    } else if vt_av1 {
+        ("videotoolbox", true)
     } else {
         ("dav1d", false)
     };
     assert_eq!(media["backend"], backend, "{media}");
     assert_eq!(media["hw"], hw, "{media}");
+    // Where the real decoder next in line is hardware too, the fake must have been tried: one
+    // that opens but fails every packet ends the job (review of #233).
+    if vt_av1 {
+        let job = fx.job();
+        let mut env = worker_env();
+        env.push(("FIN_TEST_FAKE_DECODER", format!("{fake}:av1")));
+        let mut p = spawn_with(&["media"], &env);
+        p.hello();
+        let start = job.start(KIND, serde_json::to_value(&params).unwrap(), &FILES);
+        p.send(&HostMsg::Start(start));
+        let e = p.drive(no_calls).error().clone();
+        assert_eq!(
+            (e.code.as_str(), &e.details["backend"]),
+            ("DECODE_FAILED", &json!(fake)),
+            "{e:?}"
+        );
+    }
 }
