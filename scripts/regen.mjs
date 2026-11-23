@@ -7,6 +7,7 @@
 //   4. fixpoint: stages 1-3 run again and must change no generated file (REGEN_NOT_A_FIXPOINT);
 //      an exporter that read a mirror would see the new mirror and write something else.
 // A row whose `input` does not exist yet is skipped (the sibling plans' exporters and emitters).
+// Rows run sorted by stage (a stable sort: the array order within a stage).
 //
 // The generated set is the union of the declared `outputs` of every row that runs and the declared
 // files of every emitter that runs (`gen-registries.mjs --list --stage <s>` prints `[{ path, empty }]`);
@@ -18,22 +19,29 @@
 // while a mirror it includes is not yet regenerated. No exporter may read a mirror (stage 4 proves
 // it). An unmerged ledger is refused (REGEN_LEDGER_CONFLICT: its `merge=union` should have merged
 // it; one side's copy would drop the other's lines). A generated path that is, or lies under, a
-// symlink is refused before anything is written (REGEN_SYMLINK).
+// symlink is refused before anything is written (REGEN_SYMLINK). A broken file whose index copy
+// (stage 0) carries conflict markers is refused (REGEN_MARKERS_STAGED: someone staged them).
+// Every generated file that was unmerged or bootstrapped must be written by one of its rows in the
+// final pass (REGEN_NOT_REGENERATED: a declared output its generator does not write, so the
+// bootstrap would stand as the resolution). Any failure, or SIGINT/SIGTERM (REGEN_INTERRUPTED),
+// puts every generated file back as it was before the run (conflicts stay conflicts) and the lock.
+// Without `--merge`, a tree with any unmerged path is refused (REGEN_USE_MERGE).
 //
 // `--merge`: inside a conflicted merge. Refuses (REGEN_SOURCES_UNMERGED) while any path outside the
 // generated set is unmerged, since stage 2 compiles the sources; afterwards stages exactly the
 // generated set (never picks a side by hand). No generator may change Cargo.lock (cargo without
-// `--locked`): REGEN_LOCK_CHANGED, the lock is put back. With `--lock` the final lock is checked
-// against both parents again right before staging, and any failure after the seed puts the
-// conflicted lock back, still unmerged. `--lock` (opt-in, with `--merge`): takes our side of
-// Cargo.lock (`:2:`), runs `cargo update --workspace --offline`, and fails closed when the result
-// holds a `(name, version, source)` absent from both parents' locks (REGEN_LOCK_NEW_VERSION: the
-// conflicted file is put back for hand resolution).
+// `--locked`): REGEN_LOCK_CHANGED after the row that did, the lock is put back. `--lock` (opt-in,
+// with `--merge`): seeds Cargo.lock from the integration side, runs `cargo update --workspace
+// --offline`, and checks the result against both parents after the resolver and after every row
+// (`scripts/regen/lock.mjs`: REGEN_LOCK_NO_INTEGRATION, REGEN_LOCK_NEW_VERSION, REGEN_LOCK_DOWNGRADE).
 // `--generators <file.mjs>` replaces ROWS and LOCK by that module's `rows` and `lock` (the tests' stubs).
-import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { Fail, git, has, runCommand, spawnCapture, trapSignals } from "./regen/common.mjs";
+import { integrationStage, LOCK_FILE, lockGuard, lockStage } from "./regen/lock.mjs";
+
+export { lockPackages } from "./regen/lock.mjs";
 
 const GEN_REGISTRIES = "scripts/gen-registries.mjs";
 
@@ -102,15 +110,7 @@ export const ROWS = [
 /** Stage 0: the lock resolver (`--merge --lock` only). */
 export const LOCK = { input: "Cargo.lock", run: ["cargo", "update", "--workspace", "--offline"] };
 
-const LOCK_FILE = "Cargo.lock";
 const MARKERS = /^(<{7}|>{7}|\|{7}) |^={7}$/m;
-
-class Fail extends Error {
-  constructor(message, code = 1) {
-    super(message);
-    this.code = code;
-  }
-}
 
 function parseArgs(argv) {
   const opts = { root: process.cwd(), generators: null, merge: false, lock: false };
@@ -125,42 +125,23 @@ function parseArgs(argv) {
   return opts;
 }
 
-function spawn(root, argv, opts = {}) {
-  const [cmd, ...args] = argv;
-  return spawnSync(cmd === "node" ? process.execPath : cmd, args, {
-    cwd: root,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-    ...opts,
-  });
-}
-
-function git(root, ...args) {
-  const r = spawnSync("git", args, { cwd: root, encoding: "buffer", maxBuffer: 256 * 1024 * 1024 });
-  return { ok: r.status === 0, out: r.stdout, err: r.stderr?.toString() ?? "" };
-}
-
-/** Runs one row with its output passed through; a failure stops the run. */
-function runRow(root, row) {
-  console.log(`regen: stage ${row.stage} ${row.name}`);
-  const r = spawn(root, row.run, { stdio: ["ignore", "inherit", "inherit"] });
-  if (r.status !== 0) throw new Fail(`REGEN_GENERATOR_FAILED ${row.name} (exit ${r.status ?? r.signal ?? r.error?.message})`);
-}
-
 const present = (root, row) => existsSync(join(root, row.input));
 const slashes = (p) => p.replaceAll("\\", "/");
 
-/** The generated set of the rows that run: path -> { empty (null when none is declared), ledger }. */
+/** The rows in stage order; within a stage, the array order. */
+export const byStage = (rows) => rows.map((row, i) => ({ row, i })).sort((a, b) => a.row.stage - b.row.stage || a.i - b.i).map(({ row }) => row);
+
+/** The generated set of the rows that run: path -> { empty (null when none is declared), ledger, rows }. */
 function inventory(root, rows) {
   const set = new Map();
-  const add = (p, empty, ledger) => {
+  const add = (p, empty, ledger, row) => {
     const prev = set.get(p);
-    set.set(p, { empty: empty ?? prev?.empty ?? null, ledger: ledger || !!prev?.ledger });
+    set.set(p, { empty: empty ?? prev?.empty ?? null, ledger: ledger || !!prev?.ledger, rows: new Set([...(prev?.rows ?? []), row]) });
   };
   for (const row of rows) {
-    for (const o of row.outputs ?? []) add(slashes(typeof o === "string" ? o : o.path), null, typeof o === "object" && !!o.ledger);
+    for (const o of row.outputs ?? []) add(slashes(typeof o === "string" ? o : o.path), null, typeof o === "object" && !!o.ledger, row);
     if (!row.list) continue;
-    const r = spawn(root, row.list);
+    const r = spawnCapture(root, row.list);
     if (r.status !== 0) throw new Fail(`REGEN_GENERATOR_FAILED ${row.name} --list (exit ${r.status})\n${r.stdout}${r.stderr}`);
     let files;
     try {
@@ -168,7 +149,7 @@ function inventory(root, rows) {
     } catch (e) {
       throw new Fail(`REGEN_GENERATOR_FAILED ${row.name} --list printed no JSON: ${e.message}`);
     }
-    for (const f of files) add(slashes(f.path), typeof f.empty === "string" ? f.empty : null, false);
+    for (const f of files) add(slashes(f.path), typeof f.empty === "string" ? f.empty : null, false, row);
   }
   return set;
 }
@@ -205,113 +186,84 @@ function unmergedPaths(root) {
   return [...new Set(r.out.toString("utf8").split("\0").filter(Boolean))].sort();
 }
 
-const has = (root, rev) => git(root, "cat-file", "-e", rev).ok;
-
-/** Restores each generated file that is unmerged, missing or carries conflict markers. */
-function bootstrap(root, set, unmerged) {
+/** The bootstrap of each generated file that is unmerged, missing or carries conflict markers:
+ * `[path, bytes, from]`. A broken file whose index copy has markers is refused before any write. */
+function bootstrapPlan(root, set, unmerged) {
+  const plan = [];
+  const staged = [];
   for (const [p, { empty }] of set) {
     const full = join(root, p);
     const broken = unmerged.has(p) || !existsSync(full) || MARKERS.test(readFileSync(full, "utf8"));
     if (!broken) continue;
-    let text = null;
-    let from = null;
     if (!unmerged.has(p) && has(root, `:0:${p}`)) {
-      text = git(root, "show", `:0:${p}`).out;
-      from = "the index";
-    } else if (unmerged.has(p) && has(root, `HEAD:${p}`)) {
-      text = git(root, "show", `HEAD:${p}`).out;
-      from = "HEAD";
-    } else if (empty !== null) {
-      text = empty;
-      from = "its empty form";
-    }
-    if (text === null) continue; // an exporter's new output: the exporter writes it
+      const text = git(root, "show", `:0:${p}`).out;
+      if (MARKERS.test(text.toString("utf8"))) staged.push(p);
+      else plan.push([p, text, "the index"]);
+    } else if (unmerged.has(p) && has(root, `HEAD:${p}`)) plan.push([p, git(root, "show", `HEAD:${p}`).out, "HEAD"]);
+    else if (empty !== null) plan.push([p, empty, "its empty form"]);
+    // else: an exporter's new output; the exporter writes it
+  }
+  if (staged.length) throw new Fail(staged.map((p) => `REGEN_MARKERS_STAGED ${p}`).join("\n") + "\nthe index holds conflict markers for these: unstage them (git restore --staged) or resolve by hand");
+  return plan;
+}
+
+function bootstrap(root, plan) {
+  for (const [p, text, from] of plan) {
+    const full = join(root, p);
     mkdirSync(dirname(full), { recursive: true });
     writeFileSync(full, text);
     console.log(`regen: bootstrap ${p} from ${from}`);
   }
 }
 
-function snapshot(root, set) {
+/** Each generated file's bytes (null when missing). */
+function snapshot(root, paths) {
   const s = new Map();
-  for (const p of set.keys()) s.set(p, existsSync(join(root, p)) ? readFileSync(join(root, p), "utf8") : null);
+  for (const p of paths) s.set(p, existsSync(join(root, p)) ? readFileSync(join(root, p)) : null);
   return s;
 }
 
-/** Cargo.lock's packages as `name version source` keys. */
-export function lockPackages(text) {
-  const keys = new Map();
-  for (const block of text.split(/^\[\[package\]\]\s*$/m).slice(1)) {
-    const field = (k) => block.match(new RegExp(`^${k} = "([^"]*)"`, "m"))?.[1] ?? "";
-    const name = field("name");
-    if (!name) continue;
-    keys.set(`${name} ${field("version")} ${field("source")}`, { name, version: field("version") });
-  }
-  return keys;
-}
+const sameBytes = (a, b) => a === b || (a !== null && b !== null && a.equals(b));
 
-/** Stage 0. Returns `{ conflicted, parents }` when the lock was re-resolved (and must be staged). */
-function lockStage(root, lock, unmerged) {
-  if (!unmerged.has(LOCK_FILE)) {
-    console.log("regen: stage 0 lock: Cargo.lock is not unmerged; nothing to resolve");
-    return null;
-  }
-  const full = join(root, LOCK_FILE);
-  const conflicted = readFileSync(full);
-  const ours = git(root, "show", `:2:${LOCK_FILE}`);
-  const theirs = git(root, "show", `:3:${LOCK_FILE}`);
-  if (!ours.ok || !theirs.ok) throw new Fail(`REGEN_LOCK_NO_PARENTS: Cargo.lock has no ours/theirs stage to resolve from\n${ours.err}${theirs.err}`);
-  const parents = new Set([...lockPackages(ours.out.toString("utf8")).keys(), ...lockPackages(theirs.out.toString("utf8")).keys()]);
-  writeFileSync(full, ours.out);
-  console.log("regen: stage 0 lock");
-  const r = spawn(root, lock.run, { stdio: ["ignore", "inherit", "inherit"] });
-  if (r.status !== 0) {
-    writeFileSync(full, conflicted);
-    throw new Fail(`REGEN_GENERATOR_FAILED lock (exit ${r.status}); Cargo.lock is left conflicted for hand resolution`);
-  }
-  const state = { conflicted, parents };
-  checkLockAdds(root, state);
-  return state;
-}
-
-/** lock_adds_no_version: the lock on disk holds no package absent from both parents. */
-function checkLockAdds(root, { conflicted, parents }) {
-  const full = join(root, LOCK_FILE);
-  const added = [...lockPackages(readFileSync(full, "utf8"))].filter(([k]) => !parents.has(k));
-  if (added.length) {
-    writeFileSync(full, conflicted);
-    throw new Fail(
-      added.map(([, p]) => `REGEN_LOCK_NEW_VERSION ${p.name} ${p.version}`).join("\n") +
-        "\nCargo.lock is left conflicted for hand resolution (the re-resolve chose a version neither parent locks)",
-    );
+/** Puts every file of the snapshot back as it was. */
+function restore(root, snap) {
+  for (const [p, bytes] of snap) {
+    const full = join(root, p);
+    const now = existsSync(full) ? readFileSync(full) : null;
+    if (sameBytes(now, bytes)) continue;
+    if (bytes === null) rmSync(full, { force: true });
+    else {
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileSync(full, bytes);
+    }
   }
 }
 
-/** Guards Cargo.lock through the generator passes. With a resolved lock: `check` re-runs the parent
- * rule on the final lock and `restore` puts the conflicted lock back. Without: no generator may
- * change it (REGEN_LOCK_CHANGED), and `restore` puts the bytes it started with back. */
-function lockGuard(root, resolved) {
-  const full = join(root, LOCK_FILE);
-  if (resolved) return { check: () => checkLockAdds(root, resolved), restore: () => writeFileSync(full, resolved.conflicted) };
-  const read = () => (existsSync(full) ? readFileSync(full) : null);
-  const before = read();
-  const same = () => {
-    const now = read();
-    return now === before || (now && before && now.equals(before));
-  };
-  const restore = () => {
-    if (same()) return;
-    if (before) writeFileSync(full, before);
-    else rmSync(full, { force: true });
-  };
-  return {
-    check: () => {
-      if (same()) return;
-      restore();
-      throw new Fail("REGEN_LOCK_CHANGED: a generator changed Cargo.lock (cargo ran without --locked); it is put back. Update the lock first (or pass --merge --lock for a conflicted one)");
-    },
-    restore,
-  };
+/** A file's write stamp: its mtime and bytes (null when missing). */
+function stamp(full) {
+  if (!existsSync(full)) return null;
+  return { mtime: statSync(full, { bigint: true }).mtimeNs, bytes: readFileSync(full) };
+}
+
+const written = (a, b) => (a === null) !== (b === null) || (a !== null && (a.mtime !== b.mtime || !a.bytes.equals(b.bytes)));
+
+/** One pass over the rows; returns path -> the rows that wrote it. The lock guard runs after each row. */
+async function pass(root, rows, set, guard) {
+  const paths = [...set.keys()];
+  const writers = new Map();
+  for (const row of rows) {
+    const before = paths.map((p) => stamp(join(root, p)));
+    console.log(`regen: stage ${row.stage} ${row.name}`);
+    const r = await runCommand(root, row.run);
+    if (r.status !== 0) throw new Fail(`REGEN_GENERATOR_FAILED ${row.name} (exit ${r.status ?? r.signal ?? r.error?.message})`);
+    guard.check();
+    paths.forEach((p, i) => {
+      if (!written(before[i], stamp(join(root, p)))) return;
+      if (!writers.has(p)) writers.set(p, new Set());
+      writers.get(p).add(row);
+    });
+  }
+  return writers;
 }
 
 function stage(root, paths) {
@@ -320,6 +272,26 @@ function stage(root, paths) {
   const r = git(root, "add", "-A", "--", ...add);
   if (!r.ok) throw new Fail(`REGEN_GIT_FAILED: git add\n${r.err}`);
   console.log(`regen: staged ${add.length} generated file(s)`);
+}
+
+/** The checks that run before anything is written. */
+function refuse(root, opts, allRows, set, unmerged) {
+  if (!opts.merge && unmerged.size) {
+    throw new Fail(`REGEN_USE_MERGE: a merge is in progress (${[...unmerged].join(", ")}); run \`pnpm regen --merge\` (it refuses until the sources are resolved)`);
+  }
+  refuseSymlinks(root, [...set.keys(), ...(opts.lock ? [LOCK_FILE] : [])]);
+  const ledgers = [...set].filter(([p, o]) => o.ledger && unmerged.has(p)).map(([p]) => p);
+  if (ledgers.length) {
+    throw new Fail(ledgers.map((p) => `REGEN_LEDGER_CONFLICT ${p}`).join("\n") + "\nan append-only ledger is unmerged (its merge=union line missing?): merge both sides' lines by hand; regen never takes one side");
+  }
+  if (!opts.merge) return;
+  const handled = (p) => set.has(p) || (opts.lock && p === LOCK_FILE);
+  const sources = [...unmerged].filter((p) => !handled(p));
+  if (!sources.length) return;
+  const skipped = new Set(skippedOutputs(allRows, set));
+  throw new Fail(
+    `REGEN_SOURCES_UNMERGED: resolve these first (stage 2 compiles them)${sources.includes(LOCK_FILE) ? "; or pass --lock for Cargo.lock" : ""}:\n${sources.map((p) => `  ${p}${skipped.has(p) ? " (output of a skipped generator)" : ""}`).join("\n")}`,
+  );
 }
 
 export async function main(argv) {
@@ -333,44 +305,40 @@ export async function main(argv) {
     lock = mod.lock ?? LOCK;
   }
   for (const row of allRows) if (!present(root, row)) console.log(`regen: skip ${row.name} (no ${row.input})`);
-  const rows = allRows.filter((row) => present(root, row));
+  const rows = byStage(allRows.filter((row) => present(root, row)));
   const set = inventory(root, rows);
   const unmerged = new Set(unmergedPaths(root));
-  refuseSymlinks(root, [...set.keys(), ...(opts.lock ? [LOCK_FILE] : [])]);
-  const ledgers = [...set].filter(([p, o]) => o.ledger && unmerged.has(p)).map(([p]) => p);
-  if (ledgers.length) {
-    throw new Fail(ledgers.map((p) => `REGEN_LEDGER_CONFLICT ${p}`).join("\n") + "\nan append-only ledger is unmerged (its merge=union line missing?): merge both sides' lines by hand; regen never takes one side");
-  }
-  if (opts.merge) {
-    const handled = (p) => set.has(p) || (opts.lock && p === LOCK_FILE);
-    const sources = [...unmerged].filter((p) => !handled(p));
-    if (sources.length) {
-      const skipped = new Set(skippedOutputs(allRows, set));
-      throw new Fail(
-        `REGEN_SOURCES_UNMERGED: resolve these first (stage 2 compiles them)${sources.includes(LOCK_FILE) ? "; or pass --lock for Cargo.lock" : ""}:\n${sources.map((p) => `  ${p}${skipped.has(p) ? " (output of a skipped generator)" : ""}`).join("\n")}`,
-      );
-    }
-  }
-  const resolved = opts.lock ? lockStage(root, lock, unmerged) : null;
-  const guard = lockGuard(root, resolved);
+  refuse(root, opts, allRows, set, unmerged);
+  const plan = bootstrapPlan(root, set, unmerged);
+  const seed = opts.lock && unmerged.has(LOCK_FILE) ? integrationStage(root) : null;
+  const before = snapshot(root, set.keys());
+  const untrap = trapSignals();
+  let guard = null;
   try {
-    bootstrap(root, set, unmerged);
-    const pass = () => {
-      for (const row of rows) runRow(root, row);
-    };
-    pass();
-    const first = snapshot(root, set);
+    const resolved = opts.lock ? await lockStage(root, lock, unmerged, seed) : null;
+    guard = lockGuard(root, resolved);
+    bootstrap(root, plan);
+    await pass(root, rows, set, guard);
+    const first = snapshot(root, set.keys());
     console.log("regen: stage 4 fixpoint");
-    pass();
-    const changed = [...snapshot(root, set)].filter(([p, t]) => first.get(p) !== t).map(([p]) => p);
+    const writers = await pass(root, rows, set, guard);
+    const changed = [...snapshot(root, set.keys())].filter(([p, t]) => !sameBytes(first.get(p), t)).map(([p]) => p);
     if (changed.length) {
       throw new Fail(changed.map((p) => `REGEN_NOT_A_FIXPOINT ${p}`).join("\n") + "\na second run changed these: a generator reads a file generated after it (an exporter read a mirror?)");
+    }
+    const required = new Set([...plan.map(([p]) => p), ...[...unmerged].filter((p) => set.has(p))]);
+    const stale = [...required].filter((p) => ![...set.get(p).rows].some((row) => writers.get(p)?.has(row))).sort();
+    if (stale.length) {
+      throw new Fail(stale.map((p) => `REGEN_NOT_REGENERATED ${p}`).join("\n") + "\nno row that declares these wrote them, so the bootstrap would stand as the resolution; fix the row's outputs or its generator");
     }
     guard.check();
     if (opts.merge) stage(root, [...set.keys(), ...(resolved ? [LOCK_FILE] : [])]);
   } catch (e) {
-    guard.restore();
+    guard?.restore();
+    restore(root, before);
     throw e;
+  } finally {
+    untrap();
   }
 }
 

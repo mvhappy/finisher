@@ -2,7 +2,7 @@
 // generators replaced by one stub script (`gen.mjs <role>`) through `--generators <file>`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,11 +23,14 @@ const REGEN = fileURLToPath(new URL("./regen.mjs", import.meta.url));
 // STUB_EXPORT_LOCK=1: the exporter also adds `evil 9.9.9` to Cargo.lock (cargo without --locked).
 // STUB_BACKSLASH=1: list-mirror prints its path with a Windows separator.
 // STUB_FAIL=<role> makes that role exit 3.
+// STUB_LOCK_PIN="<name> <version>": the lock role also sets that package to that version (a resolver
+// that moves a package back). STUB_SLEEP=<role>: that role waits 60 s after logging (signal tests).
 const GEN = String.raw`
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 const role = process.argv[2];
 appendFileSync("log.txt", role + "\n");
 if (process.env.STUB_FAIL === role) { console.error("stub " + role + " broke"); process.exit(3); }
+if (process.env.STUB_SLEEP === role) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000);
 const compiled = (p) => {
   if (!existsSync(p)) { console.error("compile: " + p + " is missing"); process.exit(4); }
   const t = readFileSync(p, "utf8");
@@ -59,6 +62,10 @@ if (role === "lock") {
   let t = readFileSync("Cargo.lock", "utf8");
   if (!t.includes("name = \"bar\"")) t += "\n" + pkg("bar", "2.0.0");
   if (process.env.STUB_LOCK_ADD) t += "\n" + pkg("evil", "9.9.9");
+  if (process.env.STUB_LOCK_PIN) {
+    const [n, v] = process.env.STUB_LOCK_PIN.split(" ");
+    t = t.replace(new RegExp("(name = \"" + n + "\"\\nversion = \")[^\"]*"), "$1" + v);
+  }
   writeFileSync("Cargo.lock", t);
 }
 `;
@@ -114,7 +121,8 @@ function regen(root, args = [], env = {}) {
   const r = spawnSync(process.execPath, [REGEN, "--root", root, "--generators", join(root, "gens.mjs"), ...args], {
     cwd: root,
     encoding: "utf8",
-    env: { ...gitEnv(root), ...env },
+    // The integration branch of the fixtures is `main` (the gates' FIN_GATE_BASE).
+    env: { ...gitEnv(root), FIN_GATE_BASE: "main", FIN_GATE_HEAD: "", ...env },
   });
   const log = existsSync(join(root, "log.txt")) ? readFileSync(join(root, "log.txt"), "utf8").split("\n").filter(Boolean) : [];
   return { code: r.status, out: r.stdout + r.stderr, log };
@@ -444,4 +452,198 @@ test("the default rows mark the two ledgers", async () => {
   const { ROWS } = await import("./regen.mjs");
   const ledgers = ROWS.flatMap((r) => r.outputs ?? []).filter((o) => typeof o === "object" && o.ledger).map((o) => o.path).sort();
   assert.deepEqual(ledgers, ["crates/fin-errors/tests/data/classes.txt", "packages/contracts/registry-ledger.txt"]);
+});
+
+// Second review fixes (2026-11-23).
+
+/** Rewrites the (git-ignored) generator table: `edit` maps the default rows to new ones. */
+function setRows(root, edit) {
+  const mod = GENERATORS.replace(/export const rows = (\[[\s\S]*?\n\]);/, (_, rows) => `export const rows = (${edit})(${rows});`);
+  writeFileSync(join(root, "gens.mjs"), mod);
+}
+
+/** Integration (`main`) bumps foo 1.0.0 -> `mainFoo` in Cargo.lock, the feature branch adds bar
+ * (and moves foo to `featFoo` when given); `into` is the branch checked out for the merge. The
+ * lock is `-merge` in the fixture so the two edits conflict; the feature lists conflict too. */
+function lockMerge({ into, mainFoo = "1.0.1", featFoo = null }) {
+  const root = repo();
+  writeFileSync(join(root, ".gitattributes"), "Cargo.lock -merge\n");
+  writeFileSync(join(root, "Cargo.lock"), `${LOCK_BASE}\n${cargoPkg("foo", "1.0.0")}`);
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "foo");
+  git(root, "switch", "-q", "-c", "feat");
+  writeFileSync(join(root, "src/features/b.txt"), "b\n");
+  writeFileSync(join(root, "Cargo.lock"), `${LOCK_BASE}\n${cargoPkg("foo", featFoo ?? "1.0.0")}\n${cargoPkg("bar", "2.0.0")}`);
+  generate(root);
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "feat");
+  git(root, "switch", "-q", "main");
+  writeFileSync(join(root, "src/features/c.txt"), "c\n");
+  writeFileSync(join(root, "Cargo.lock"), `${LOCK_BASE}\n${cargoPkg("foo", mainFoo)}`);
+  generate(root);
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "main");
+  if (into === "feat") git(root, "switch", "-q", "feat");
+  assert.notEqual(git(root, "merge", "--no-edit", into === "feat" ? "main" : "feat").code, 0, "the fixture merge must conflict");
+  assert.ok(unmerged(root).includes("Cargo.lock"));
+  return root;
+}
+
+const fooVersion = (root) => read(root, "Cargo.lock").match(/name = "foo"\nversion = "([^"]*)"/)?.[1];
+
+for (const into of ["feat", "main"]) {
+  test(`lock_keeps_integration_upgrades (merging ${into === "feat" ? "integration into a feature" : "a feature into integration"})`, () => {
+    const root = lockMerge({ into });
+    const r = regen(root, ["--merge", "--lock"]);
+    assert.equal(r.code, 0, r.out);
+    assert.equal(fooVersion(root), "1.0.1", "integration's foo 1.0.1 is kept, not reverted to 1.0.0");
+    assert.match(read(root, "Cargo.lock"), /name = "bar"/);
+    assert.deepEqual(unmerged(root), []);
+    assert.ok(staged(root).includes("Cargo.lock"));
+  });
+}
+
+test("lock_refuses_a_resolver_that_moves_a_package_back", () => {
+  // foo 1.0.0 is in a parent (the union check passes), but integration moved it to 1.0.1.
+  const root = lockMerge({ into: "main" });
+  const conflicted = read(root, "Cargo.lock");
+  const r = regen(root, ["--merge", "--lock"], { STUB_LOCK_PIN: "foo 1.0.0" });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /REGEN_LOCK_DOWNGRADE foo 1\.0\.0/);
+  assert.equal(read(root, "Cargo.lock"), conflicted);
+  assert.ok(unmerged(root).includes("Cargo.lock"));
+});
+
+test("lock_both_parents_moved_a_package: the higher version is required", () => {
+  // main 1.0.1, feat 1.0.2: the stub keeps main's seed (1.0.1), lower than feat's.
+  const root = lockMerge({ into: "main", featFoo: "1.0.2" });
+  const r = regen(root, ["--merge", "--lock"]);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /REGEN_LOCK_DOWNGRADE foo 1\.0\.1/);
+  assert.equal(regen(root, ["--merge", "--lock"], { STUB_LOCK_PIN: "foo 1.0.2" }).code, 0);
+  assert.equal(fooVersion(root), "1.0.2");
+});
+
+test("lock_refuses_without_an_integration_parent", () => {
+  const none = lockMerge({ into: "main" });
+  const r = regen(none, ["--merge", "--lock"], { FIN_GATE_BASE: "" });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /REGEN_LOCK_NO_INTEGRATION/);
+  assert.deepEqual(r.log.filter((l) => !l.startsWith("list-")), [], "nothing runs");
+  // A base neither parent contains.
+  const root = lockMerge({ into: "main" });
+  const head = git(root, "rev-parse", "HEAD").stdout.trim();
+  git(root, "merge", "--abort");
+  git(root, "switch", "-q", "-c", "elsewhere", "HEAD~1");
+  git(root, "commit", "-q", "--allow-empty", "-m", "elsewhere");
+  git(root, "switch", "-q", "main");
+  assert.equal(git(root, "rev-parse", "HEAD").stdout.trim(), head);
+  git(root, "merge", "--no-edit", "feat");
+  const r2 = regen(root, ["--merge", "--lock"], { FIN_GATE_BASE: "elsewhere" });
+  assert.equal(r2.code, 1, r2.out);
+  assert.match(r2.out, /REGEN_LOCK_NO_INTEGRATION/);
+  assert.ok(unmerged(root).includes("Cargo.lock"));
+});
+
+test("not_regenerated_declared_output_is_refused", () => {
+  // The export row declares out/extra.json but never writes it: HEAD's side must not be staged.
+  const root = conflictedMerge({ "out/extra.json": ["main\n", "feat\n"] });
+  setRows(root, `(rows) => rows.map((r) => (r.name === "export" ? { ...r, outputs: [...r.outputs, "out/extra.json"] } : r))`);
+  const before = read(root, "out/extra.json");
+  const stagedBefore = staged(root);
+  const r = regen(root, ["--merge"]);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /REGEN_NOT_REGENERATED out\/extra\.json/);
+  assert.equal(read(root, "out/extra.json"), before, "the conflict is left as it was");
+  assert.ok(unmerged(root).includes("out/extra.json"));
+  assert.deepEqual(staged(root), stagedBefore, "nothing staged");
+});
+
+test("plain_regen_in_a_conflicted_merge_refuses", () => {
+  const root = conflictedMerge();
+  const before = read(root, "gen/mirror.txt");
+  const r = regen(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /REGEN_USE_MERGE/);
+  assert.deepEqual(r.log.filter((l) => !l.startsWith("list-")), [], "nothing runs");
+  assert.equal(read(root, "gen/mirror.txt"), before);
+});
+
+test("lock_checked_after_each_row", () => {
+  // The exporter changes the lock: the mirror (a later row) never runs.
+  const plain = regen(repo(), [], { STUB_EXPORT_LOCK: "1" });
+  assert.match(plain.out, /REGEN_LOCK_CHANGED/);
+  assert.ok(!plain.log.includes("mirror"), plain.log.join(","));
+  const root = conflictedMerge(LOCK_EDIT);
+  const r = regen(root, ["--merge", "--lock"], { STUB_EXPORT_LOCK: "1" });
+  assert.match(r.out, /REGEN_LOCK_NEW_VERSION evil 9\.9\.9/);
+  assert.ok(!r.log.includes("mirror"), r.log.join(","));
+});
+
+/** The generated files' bytes (null when missing). */
+const generatedFiles = (root) => Object.fromEntries(["gen/index.txt", "gen/mirror.txt", "out/schema.json"].map((p) => [p, existsSync(join(root, p)) ? read(root, p) : null]));
+
+test("fixpoint_failure_restores_the_generated_files", () => {
+  const root = conflictedMerge();
+  const before = generatedFiles(root);
+  const stagedBefore = staged(root);
+  const r = regen(root, ["--merge"], { STUB_READ_MIRROR: "1" });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /REGEN_NOT_A_FIXPOINT/);
+  assert.deepEqual(generatedFiles(root), before, "conflict markers are back");
+  assert.deepEqual(unmerged(root), ["gen/index.txt", "gen/mirror.txt", "out/schema.json"]);
+  assert.deepEqual(staged(root), stagedBefore);
+  // A failing generator in --merge restores them too.
+  const r2 = regen(root, ["--merge"], { STUB_FAIL: "mirror" });
+  assert.equal(r2.code, 1, r2.out);
+  assert.deepEqual(generatedFiles(root), before);
+  // Plain mode: a fixpoint failure puts back the files it started with.
+  const clean = repo();
+  writeFileSync(join(clean, "src/features/b.txt"), "b\n");
+  const cleanBefore = generatedFiles(clean);
+  assert.equal(regen(clean, [], { STUB_READ_MIRROR: "1" }).code, 1);
+  assert.deepEqual(generatedFiles(clean), cleanBefore);
+});
+
+test("rows_run_in_stage_order_whatever_their_array_order", () => {
+  const root = repo();
+  setRows(root, "(rows) => [...rows].reverse()");
+  const r = regen(root);
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(r.log.filter((l) => !l.startsWith("list-")), ["index", "export", "mirror", "index", "export", "mirror"]);
+});
+
+test("markers_in_the_index_are_refused", () => {
+  const root = repo();
+  writeFileSync(join(root, "gen/mirror.txt"), "<<<<<<< ours\nm:a.txt\n=======\nm:b.txt\n>>>>>>> theirs\n");
+  git(root, "add", "gen/mirror.txt");
+  const r = regen(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /REGEN_MARKERS_STAGED gen\/mirror\.txt/);
+  assert.deepEqual(r.log.filter((l) => !l.startsWith("list-")), [], "nothing runs");
+});
+
+test("a signal restores the lock and the generated files", async () => {
+  const root = conflictedMerge(LOCK_EDIT);
+  const conflicted = read(root, "Cargo.lock");
+  const before = generatedFiles(root);
+  rmSync(join(root, "log.txt"), { force: true });
+  const child = spawn(process.execPath, [REGEN, "--root", root, "--generators", join(root, "gens.mjs"), "--merge", "--lock"], {
+    cwd: root,
+    env: { ...gitEnv(root), FIN_GATE_BASE: "main", FIN_GATE_HEAD: "", STUB_SLEEP: "export" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let out = "";
+  child.stdout.on("data", (d) => (out += d));
+  child.stderr.on("data", (d) => (out += d));
+  const logged = () => existsSync(join(root, "log.txt")) && read(root, "log.txt").includes("export");
+  for (let i = 0; i < 200 && !logged(); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.ok(logged(), "the exporter started");
+  child.kill("SIGTERM");
+  const code = await new Promise((r) => child.on("close", (c, s) => r(c ?? s)));
+  assert.notEqual(code, 0, out);
+  assert.match(out, /REGEN_INTERRUPTED SIGTERM/);
+  assert.equal(read(root, "Cargo.lock"), conflicted);
+  assert.deepEqual(generatedFiles(root), before);
+  assert.ok(unmerged(root).includes("Cargo.lock"));
 });

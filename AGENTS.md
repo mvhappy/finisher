@@ -2,7 +2,7 @@
 
 - Prefix shell commands with `rtk`.
 - Conventional Commits (`merge:` or git's own merge subject for merges), never a `wip` commit (`scripts/check-commit-messages.mjs`, in `pnpm gates`).
-- After a merge, run `pnpm regen` instead of resolving generated files by hand.
+- After a merge, run `pnpm regen --merge` instead of resolving generated files by hand.
 - Pin GitHub Actions to commit SHAs.
 - No GPL/LGPL/AGPL/SSPL/EUPL dependencies in shipped code. One exception: the desktop app's browser runtime (Electron, with its open-codecs ffmpeg), shipped unmodified as a replaceable component that Finisher's code never links or calls (arch D10, §18).
 - Primitive ops live only in `fin-core`, one module per op.
