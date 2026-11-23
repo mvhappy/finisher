@@ -122,6 +122,10 @@ pub trait StatelessBackend {
     /// Waits for `s` (under the session deadline) and copies it out as NV12/P010 planes.
     fn download(&mut self, s: SurfaceId, deadline: Duration) -> Result<DecodedFrame, CoreError>;
     fn backend(&self) -> BackendId;
+    /// The LUID of the adapter the backend's device is on (`DECODER_HUNG` names it).
+    fn device_luid(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// The codec half of a stateless decoder (Tasks 6–7): parses each packet (the framing checks
