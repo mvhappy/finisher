@@ -5,6 +5,7 @@ use crate::commands::{
     branch, drop, history, listen, look, project, render, review, try_cmd, view,
 };
 use crate::registry::{Command, one_of, schema_of};
+use crate::registry_output::{Output, output_of};
 
 pub const CORE_COMMANDS: &[Command] = &[
     Command {
@@ -18,6 +19,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<project::CreateArgs>("project.create"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "project.open",
@@ -30,6 +32,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<project::OpenArgs>("project.open"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "project.status",
@@ -42,6 +45,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<project::NoArgs>("project.status"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "project.takeover",
@@ -54,6 +58,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<project::TakeoverArgs>("project.takeover"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "project.verify",
@@ -66,6 +71,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<project::NoArgs>("project.verify"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "project.rebuild",
@@ -78,6 +84,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<project::NoArgs>("project.rebuild"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "project.compact",
@@ -90,6 +97,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<project::NoArgs>("project.compact"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "project.recover",
@@ -102,6 +110,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<project::RecoverArgs>("project.recover"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "project.acknowledge",
@@ -120,6 +129,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         },
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "status",
@@ -132,6 +142,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<view::StatusArgs>("status"),
         id: None,
         aliases: &[],
+        output: output_of::<view::StatusOutput>(),
     },
     Command {
         name: "look",
@@ -144,6 +155,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<look::LookArgs>("look"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "listen",
@@ -156,6 +168,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<listen::ListenArgs>("listen"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "render",
@@ -168,6 +181,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<render::RenderArgs>("render"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "view",
@@ -180,6 +194,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<view::ViewArgs>("view"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "branch.new",
@@ -192,6 +207,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<branch::NewArgs>("branch.new"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "branch.ls",
@@ -204,6 +220,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<branch::LsArgs>("branch.ls"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "branch.rename",
@@ -216,6 +233,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<branch::RenameArgs>("branch.rename"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "branch.archive",
@@ -228,6 +246,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<branch::ArchiveArgs>("branch.archive"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "branch.default",
@@ -240,6 +259,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<branch::DefaultArgs>("branch.default"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "checkpoint",
@@ -252,6 +272,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<history::CheckpointArgs>("checkpoint"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "undo",
@@ -264,6 +285,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<history::UndoArgs>("undo"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "redo",
@@ -276,6 +298,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<project::NoArgs>("redo"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "merge",
@@ -288,6 +311,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<history::MergeArgs>("merge"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "cherry-pick",
@@ -300,6 +324,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<history::CherryPickArgs>("cherry-pick"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "drop",
@@ -312,6 +337,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<drop::DropArgs>("drop"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "review.request",
@@ -324,6 +350,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<review::RequestArgs>("review.request"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "review.ls",
@@ -336,6 +363,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<review::LsArgs>("review.ls"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "review.show",
@@ -348,6 +376,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<review::IdArgs>("review.show"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "review.refresh",
@@ -360,6 +389,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<review::IdArgs>("review.refresh"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "review.comment",
@@ -372,6 +402,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<review::CommentArgs>("review.comment"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "review.decide",
@@ -384,6 +415,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<review::DecideArgs>("review.decide"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "review.merge",
@@ -396,6 +428,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<review::MergeArgs>("review.merge"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "review.close",
@@ -408,6 +441,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<review::CloseArgs>("review.close"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "revert",
@@ -420,6 +454,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<history::RevertArgs>("revert"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "try",
@@ -432,6 +467,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<try_cmd::NameArgs>("try"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "try.keep",
@@ -444,6 +480,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<try_cmd::NoArgs>("try.keep"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
     Command {
         name: "try.drop",
@@ -456,5 +493,6 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<try_cmd::NoArgs>("try.drop"),
         id: None,
         aliases: &[],
+        output: Output::Untyped,
     },
 ];

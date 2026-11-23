@@ -130,12 +130,24 @@ pub fn help(topic: &str) -> Result<Value, CoreError> {
 
 /// The input JSON Schema of a command: `fin schema clip.insert` or `fin schema clip insert`.
 pub fn schema(words: &[String]) -> Result<Value, CoreError> {
+    schema_by(words, |c| (c.schema)())
+}
+
+/// The output JSON Schema of a command (arch D54, #325): `fin schema status --output`.
+pub fn output(words: &[String]) -> Result<Value, CoreError> {
+    schema_by(words, crate::registry_output::schema_of_output)
+}
+
+fn schema_by(
+    words: &[String],
+    of: impl Fn(&crate::registry::Command) -> Value,
+) -> Result<Value, CoreError> {
     let name = words.join(".");
     match registry_alias::resolve(&name) {
-        Resolved::Current(c) => Ok((c.schema)()),
+        Resolved::Current(c) => Ok(of(c)),
         // The current command's schema, saying so (D54): the notice is a key of the object.
         Resolved::Alias(c, a) => {
-            let mut schema = (c.schema)();
+            let mut schema = of(c);
             if let Some(map) = schema.as_object_mut() {
                 map.insert("deprecated".into(), registry_alias::notice(c, a));
             }

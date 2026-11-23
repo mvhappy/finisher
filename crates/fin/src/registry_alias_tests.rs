@@ -18,6 +18,7 @@ const fn row(name: &'static str, group: &'static str, aliases: &'static [Alias])
         schema: || Value::Null,
         id: None,
         aliases,
+        output: crate::registry_output::Output::Untyped,
     }
 }
 
