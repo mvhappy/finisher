@@ -420,4 +420,42 @@ describe("media.svgVerdict", () => {
     expect(submitted).not.toBe(first.blake3);
     expect((await checks.verdict(submitted))?.ok).toBe(true);
   });
+
+  // #275: the client's raster converts with no faces (fin-wasm's `rasterSvg`), so its answer is
+  // the faceless verdict of the bytes: a pass kept only for pinned faces is never answered, and
+  // the check started is the faceless one.
+  test("svg_verdict_answers_the_faceless_verdict_only", async () => {
+    writeFileSync(join(dir, "fc.svg"), svg("#f0c"));
+    const submitted: Array<Record<string, unknown>> = [];
+    const engine = {
+      submit: (_owner: unknown, spec: { params: { blake3: string; faces?: unknown } }) => {
+        submitted.push(spec.params);
+        return Effect.succeed({ id: `j-fc${submitted.length}` });
+      },
+      wait: () => {
+        const p = submitted.at(-1) as { blake3: string; faces?: unknown };
+        const result = { fingerprint: "fp1:fc", blake3: p.blake3, size: { width: 64, height: 32 }, fonts: ["Test Sans"], raster: { width: 4096, height: 2048 }, ...(p.faces === undefined ? {} : { faces: p.faces }), millis: 1 };
+        return Effect.succeed([{ id: `j-fc${submitted.length}`, state: "succeeded", result }]);
+      },
+    } as unknown as CheckEngine;
+    const checks = makeSvgChecks({
+      serverData: mkdtempSync(join(dir, "sd-")),
+      engine: () => engine,
+      stage: async (from, to) => (copyFileSync(from, to), JSON.stringify({ kind: "svg", fingerprint: "fp1:fc" })),
+    });
+    const faces = [{ sha256: "a".repeat(64), face: 0, path: "/fonts/a.ttf" }];
+    await Effect.runPromise(checks.check("fp1:fc", join(dir, "fc.svg"), faces));
+    expect(submitted).toHaveLength(1);
+    const { deps } = fixture({ fc: { id: "fc", kind: "svg", path: "fc.svg", fingerprint: "fp1:fc" } }, new Map());
+    const real: SvgVerdictDeps = { registry: deps.registry, checks };
+    const first = await ok(real, "fc");
+    expect(first.state).toBe("checking");
+    let next = first;
+    for (let i = 0; i < 100 && next.state === "checking"; i++) {
+      await settle();
+      next = await ok(real, "fc");
+    }
+    expect(next).toEqual({ state: "pass", blake3: first.blake3, raster: { width: 4096, height: 2048 } });
+    expect(submitted.at(-1)).toEqual({ fingerprint: "fp1:fc", blake3: first.blake3 });
+  });
 });
