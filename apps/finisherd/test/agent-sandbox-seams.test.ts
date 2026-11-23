@@ -710,3 +710,17 @@ describe("the spawn gate (scripts/check-agent-spawn.mjs)", () => {
     }
   });
 });
+
+describe("the workspace captured at open (#374)", () => {
+  test.skipIf(WIN)("a session sandbox keeps the workspace's real path and its configured spelling", async () => {
+    const d = deps();
+    // The user put `<project>/workspace` on another disk: a link.
+    const elsewhere = join(tmp, "elsewhere");
+    mkdirSync(elsewhere, { recursive: true });
+    symlinkSync(elsewhere, join(tmp, "P", "workspace"), "dir");
+    await within(openSessionSandbox(session("claudeCode"), "claudeCode", d), async (box) => {
+      expect(box.workspace).toBe(join(elsewhere, SESSION_ID));
+      expect(box.workspaceGiven).toBe(join(tmp, "P", "workspace", SESSION_ID));
+    });
+  });
+});

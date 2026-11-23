@@ -5,8 +5,8 @@
 //! decoder core (`stateless`, no `unsafe`) and hardware decoder sessions with `DECODER_HUNG`
 //! (`session_decode`). Linked only by
 //! `fin-workers`. `unsafe` lives only in `av1/dav1d_ffi.rs`, `av1/svt_ffi.rs`,
-//! `audio/opus.rs`, `audio/aac_linux.rs` (Linux), `apple/sys.rs` with its submodules
-//! (macOS) and `mf/sys.rs` with its submodules (Windows), each module marked
+//! `audio/opus.rs`, `audio/aac_linux.rs` and `vpx/ffi.rs` (Linux; `vpx/` on x86_64 only),
+//! `apple/sys.rs` with its submodules (macOS) and `mf/sys.rs` with its submodules (Windows), each module marked
 //! `#[allow(unsafe_code)]`: `unsafe_code` is denied elsewhere, and every `unsafe` block
 //! carries a `// SAFETY:` comment (`clippy::undocumented_unsafe_blocks`).
 
@@ -38,6 +38,10 @@ mod stateless;
 #[cfg(feature = "testing")]
 pub mod testing;
 mod traits;
+/// libvpx's VP9 decoder (6B-2 Task 9), Linux x86_64 only (gated off on aarch64 until it can be
+/// built and tested there: `fin-vpx-sys`).
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod vpx;
 
 pub use audio::{
     AudioConfig, AudioDecoder, AudioEncoder, AudioEncoderConfig, AudioLimits, AudioReader,
