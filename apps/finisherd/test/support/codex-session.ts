@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Node, ProviderEvent, Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
-import { Effect, Exit, Scope, Stream } from "effect";
+import { Cause, Effect, Exit, Scope, Stream } from "effect";
 import { expect } from "vitest";
 import type { ProviderSession, SessionSpec } from "../../src/agent/adapter.ts";
 import { CodexAdapter, type CodexDeps, type CodexRequests } from "../../src/agent/codex/adapter.ts";
@@ -210,9 +210,9 @@ export async function rigFor(ctx: Ctx, script: Record<string, unknown>): Promise
   return { serverData, box, sandboxDeps, fake, session };
 }
 
-export async function openWatched(ctx: Ctx, script: Record<string, unknown>, opts: WatchOptions & { mayFail: true }): Promise<{ failure?: { code: string; details: Record<string, unknown> }; spawns: Watched["spawns"] }>;
+export async function openWatched(ctx: Ctx, script: Record<string, unknown>, opts: WatchOptions & { mayFail: true }): Promise<{ failure?: { code: string; details: Record<string, unknown> }; error?: unknown; spawns: Watched["spawns"] }>;
 export async function openWatched(ctx: Ctx, script: Record<string, unknown>, opts?: WatchOptions): Promise<Watched>;
-export async function openWatched(ctx: Ctx, script: Record<string, unknown>, opts: WatchOptions = {}): Promise<Watched | { failure?: { code: string; details: Record<string, unknown> }; spawns: Watched["spawns"] }> {
+export async function openWatched(ctx: Ctx, script: Record<string, unknown>, opts: WatchOptions = {}): Promise<Watched | { failure?: { code: string; details: Record<string, unknown> }; error?: unknown; spawns: Watched["spawns"] }> {
   const rig = opts.rig ?? (await rigFor(ctx, script));
   if (opts.rig !== undefined) rig.fake.script(script);
   const kills: Watched["kills"] = [];
@@ -281,7 +281,8 @@ export async function openWatched(ctx: Ctx, script: Record<string, unknown>, opt
     await Effect.runPromise(Scope.close(scope, Exit.void));
     if (opts.mayFail !== true) throw new Error(`open failed: ${JSON.stringify(exit.cause)}`);
     const m = /"code":"([A-Z_]+)".*?"details":(\{[^{}]*\})/.exec(JSON.stringify(exit.cause));
-    return { failure: { code: m?.[1] ?? "", details: m === null ? {} : (JSON.parse(m[2]!) as Record<string, unknown>) }, spawns };
+    // `error`: the failure itself, for details the pattern cannot take (nested objects).
+    return { failure: { code: m?.[1] ?? "", details: m === null ? {} : (JSON.parse(m[2]!) as Record<string, unknown>) }, error: Cause.squash(exit.cause), spawns };
   }
   const provider = exit.value;
   const events: ProviderEvent[] = [];

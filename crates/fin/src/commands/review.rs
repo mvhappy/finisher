@@ -390,3 +390,7 @@ mod tests {
         assert!(rc.get("decisions").is_none());
     }
 }
+
+/// The declared outputs (arch D54, #325).
+#[path = "review_out.rs"]
+pub mod out;
