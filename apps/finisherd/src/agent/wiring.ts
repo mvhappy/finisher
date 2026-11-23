@@ -338,8 +338,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const rules = new LayeredRules({ serverData, store: ruleStore, roles, dirOf });
     // Advisory only: rules that cannot be read give no notice (the calls' own checks report them).
     const toolRules = (sessionId: string) => {
-      const s = core.store.get(sessionId);
       try {
+        const s = core.store.get(sessionId);
         return s === undefined ? 0 : toolRuleCount(rules.layers({ session: s }).rules);
       } catch (e) {
         log(`agent rules: the rulesAdvisory count could not be read: ${e instanceof Error ? e.message : String(e)}`);
