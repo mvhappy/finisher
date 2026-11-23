@@ -11,4 +11,4 @@ Blockers/questions:
 - Lane B: the emitter interface is the plan's Task 2 "Emitter interface" paragraph (files carry `stage`; `outputs(root, stage)`; static imports `node:` only).
 - Comment on #230 when this lands: union applies to generated mirrors only (spec correction 4).
 
-Last verification (2026-11-23): gen-registries+check-registries+regen tests 50/50 on Node 24.22 and 26.13; check-registries clean (from root and from a subdirectory); gates.mjs: see the commit after this one if it differs.
+Last verification (2026-11-23): gen-registries+check-registries+regen tests 50/50 on Node 24.22 and 26.13; check-registries clean (from root and from a subdirectory); gates.mjs 51/51.
