@@ -274,3 +274,150 @@ fn racing_opens_of_a_shared_id_mint_once() {
             .all(|r| r.id == results[0].id && r.id != first.id)
     );
 }
+
+/// #408: identities the tests give, for one server data.
+fn ident(dir: &str, born: Option<&str>) {
+    // One filesystem id per device number unless a test says otherwise.
+    let fs = dir.split(':').nth(1).map(|d| format!("fs{d}"));
+    crate::identity::set_dir_identity_for_test(Some(dir), born, fs.as_deref());
+}
+
+fn ident_fs(dir: &str, born: &str, fs: &str) {
+    crate::identity::set_dir_identity_for_test(Some(dir), Some(born), Some(fs));
+}
+
+fn setup(container: Option<&str>) -> (tempfile::TempDir, std::path::PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    set_machine_id_for_test(Some("machine-1"));
+    set_instance_for_test(container, None);
+    (tmp, data)
+}
+
+/// A volume re-attached on another node, or a reboot that renumbers devices: the device
+/// number changes, the inode, birth time and filesystem id do not, and the id is kept (#408).
+#[test]
+fn a_renumbered_device_keeps_the_server_id() {
+    let (_t, data) = setup(None);
+    ident_fs("unix:1:100", "5", "ext4-uuid");
+    let first = server_identity(&data).unwrap();
+    ident_fs("unix:2:100", "5", "ext4-uuid");
+    let next = server_identity(&data).unwrap();
+    assert_eq!(
+        (next.id.as_str(), next.renewed_reason),
+        (first.id.as_str(), None)
+    );
+    assert_eq!(origin(&data)["dir"].as_str(), Some("unix:2:100"));
+    // XFS: its filesystem id follows the device number, so a re-attach renews there.
+    ident_fs("unix:3:100", "5", "xfs-dev3");
+    assert_eq!(
+        server_identity(&data).unwrap().renewed_reason,
+        Some("otherDirectory")
+    );
+}
+
+/// Two ext4 volume roots made in the same second share inode 2 and the birth time; a copy
+/// from one to the other (or a Btrfs snapshot, whose inodes keep their birth times) is on
+/// another filesystem and device, and is renewed (review of #408).
+#[test]
+fn a_copy_onto_another_filesystem_with_the_same_inode_and_birth_time_is_renewed() {
+    let (_t, data) = setup(Some("c1"));
+    ident_fs("unix:1:2", "5", "fs-a");
+    let first = server_identity(&data).unwrap();
+    ident_fs("unix:2:2", "5", "fs-b");
+    let next = server_identity(&data).unwrap();
+    assert_ne!(next.id, first.id);
+    assert_eq!(next.renewed_reason, Some("otherDirectory"));
+    // The copy's image mounted on the device number the source had: still another
+    // filesystem (review of #408).
+    ident_fs("unix:2:2", "5", "fs-c");
+    assert_eq!(
+        server_identity(&data).unwrap().renewed_reason,
+        Some("otherDirectory")
+    );
+}
+
+/// Volume roots share an inode number: a copy onto another volume's root has the same inode
+/// and another birth time, so it is renewed.
+#[test]
+fn a_copy_with_the_same_inode_on_another_volume_is_renewed() {
+    let (_t, data) = setup(Some("c1"));
+    ident("unix:1:2", Some("5"));
+    let first = server_identity(&data).unwrap();
+    ident("unix:2:2", Some("9"));
+    let next = server_identity(&data).unwrap();
+    assert_ne!(next.id, first.id);
+    assert_eq!(next.renewed_reason, Some("otherDirectory"));
+    // The same directory with a new birth time but the same device: a restore in place.
+    ident("unix:2:2", Some("11"));
+    assert_eq!(
+        server_identity(&data).unwrap().renewed_reason,
+        Some("otherDirectory")
+    );
+}
+
+/// An origin written before birth times keeps its id on the same directory, and records the
+/// birth time from then on.
+#[test]
+fn an_origin_without_a_birth_time_fills_it_in_without_renewing() {
+    let (_t, data) = setup(None);
+    ident("unix:1:100", None);
+    let first = server_identity(&data).unwrap();
+    assert!(origin(&data).get("dirBorn").is_none());
+    ident("unix:1:100", Some("5"));
+    let next = server_identity(&data).unwrap();
+    assert_eq!(
+        (next.id.as_str(), next.renewed_reason),
+        (first.id.as_str(), None)
+    );
+    assert_eq!(origin(&data)["dirBorn"].as_str(), Some("5"));
+}
+
+/// The upgrade that first records the birth time is often a pod moved to another node: a
+/// legacy origin with the same inode on another device keeps the id inside a container, once;
+/// after that the birth time decides.
+#[test]
+fn a_legacy_origin_in_a_container_survives_a_device_change_once() {
+    let (_t, data) = setup(Some("c1"));
+    ident("unix:1:100", None);
+    let first = server_identity(&data).unwrap();
+    ident("unix:2:100", Some("5"));
+    let next = server_identity(&data).unwrap();
+    assert_eq!(
+        (next.id.as_str(), next.renewed_reason),
+        (first.id.as_str(), None)
+    );
+    assert_eq!(origin(&data)["dirBorn"].as_str(), Some("5"));
+    ident("unix:3:100", Some("7"));
+    assert_eq!(
+        server_identity(&data).unwrap().renewed_reason,
+        Some("otherDirectory")
+    );
+}
+
+/// Outside a container a legacy origin compares whole: another device renews.
+#[test]
+fn a_legacy_origin_outside_a_container_still_renews_on_another_device() {
+    let (_t, data) = setup(None);
+    ident("unix:1:100", None);
+    let first = server_identity(&data).unwrap();
+    ident("unix:2:100", Some("5"));
+    let next = server_identity(&data).unwrap();
+    assert_ne!(next.id, first.id);
+    assert_eq!(next.renewed_reason, Some("otherDirectory"));
+}
+
+/// Without a birth time read now (a filesystem without one), device and inode decide as
+/// before, and a recorded birth time is kept for a later readable read.
+#[test]
+fn without_a_birth_time_the_device_and_inode_decide() {
+    let (_t, data) = setup(None);
+    ident("unix:1:100", Some("5"));
+    let first = server_identity(&data).unwrap();
+    ident("unix:1:100", None);
+    assert_eq!(server_identity(&data).unwrap().id, first.id);
+    assert_eq!(origin(&data)["dirBorn"].as_str(), Some("5"));
+    ident("unix:2:100", None);
+    let next = server_identity(&data).unwrap();
+    assert_eq!(next.renewed_reason, Some("otherDirectory"));
+}
