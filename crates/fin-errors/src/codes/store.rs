@@ -1,0 +1,62 @@
+//! The store feature's error codes (#323): seeded from the old exit tables, with the comments
+//! they stood under there; details `Open` until typed (errors plan Task 4).
+
+use crate::Class::*;
+use crate::Entry;
+
+const F: &str = "store";
+
+pub const CODES: &[Entry] = &[
+    Entry::open(F, "SCHEMA_VERSION", Validation),
+    // The media engine's (sub-project 6) are `MEDIA_VALIDATION_CODES`, `output_codes_media.rs`.
+    Entry::open(F, "PROJECT_NOT_FOUND", Validation),
+    Entry::open(F, "PROJECT_EXISTS", Validation),
+    Entry::open(F, "PROJECT_INVALID", Validation),
+    Entry::open(F, "BRANCH_NOT_FOUND", Validation),
+    // A branch name two active branches hold, after an import (spec 4 §4.9.1).
+    Entry::open(F, "BRANCH_AMBIGUOUS", Validation),
+    Entry::open(F, "PROJECT_DB_MISSING", Validation),
+    Entry::open(F, "PROJECT_DB_MISMATCH", Validation),
+    Entry::open(F, "PROJECT_DIR_UNWRITABLE", Validation),
+    // Stored history that this code cannot or will not read (sub-project 4).
+    Entry::open(F, "DB_TOO_NEW", Validation),
+    Entry::open(F, "NOT_A_PROJECT_DB", Validation),
+    // `fin project verify` found a problem (`details.failed`, `details.report`).
+    Entry::open(F, "VERIFY_FAILED", Validation),
+    // A project file or segment naming a hash algorithm this build does not know.
+    Entry::open(F, "UNSUPPORTED_HASH", Validation),
+    // A damaged database with no way to rebuild it (no rev 0 anywhere).
+    Entry::open(F, "DB_CORRUPT", Validation),
+    // A manual rebuild that would drop records the folder no longer holds; a project
+    // folder written under another genesis than the project file's.
+    Entry::open(F, "REBUILD_WOULD_LOSE", Validation),
+    Entry::open(F, "GENESIS_MISMATCH", Validation),
+    Entry::open(F, "NEWER_FORMAT", Validation),
+    Entry::open(F, "INVALID_FORMAT", Validation),
+    Entry::open(F, "REPLAY_FAILED", Validation),
+    // A stored (migrated) record too large for a segment: export stops at it.
+    Entry::open(F, "RECORD_TOO_LARGE", Validation),
+    // A copy of a project folder opened by the server that uses the original (plan
+    // Decision 6), or one whose original cannot be reached to tell.
+    Entry::open(F, "PROJECT_COPY", Validation),
+    Entry::open(F, "PROJECT_ORIGINAL_UNREACHABLE", Validation),
+    // Branches (sub-project 4B): a display name an active or merged branch holds; a write to
+    // an archived branch (`fix`: restore it).
+    Entry::open(F, "NAME_TAKEN", Validation),
+    Entry::open(F, "BRANCH_ARCHIVED", Validation),
+    // History (sub-project 4B): the author has nothing to undo or redo on the branch.
+    Entry::open(F, "NOTHING_TO_UNDO", Validation),
+    Entry::open(F, "NOTHING_TO_REDO", Validation),
+    Entry::open(F, "BASE_REV_AHEAD", Conflict),
+    Entry::open(F, "SEGMENT_COLLISION", Conflict),
+    Entry::open(F, "PROJECT_READ_ONLY", Conflict),
+    Entry::open(F, "LEASE_TAKEOVER_REFUSED", Conflict),
+    Entry::open(F, "LEASE_LOST", Conflict),
+    Entry::open(F, "HISTORY_REWOUND", Conflict),
+    Entry::open(F, "TX_SET_ASIDE", Conflict),
+    Entry::open(F, "TX_TOO_LARGE", Usage),
+    Entry::open(F, "DB_IN_USE", Unavailable),
+    // A damaged project database whose automatic rebuild waits for the project folder to read
+    // in full (`details.importError`); the next open tries again (SYNC-7).
+    Entry::open(F, "REBUILD_DEFERRED", Unavailable),
+];

@@ -136,6 +136,25 @@ fn device_on(luid: Option<u64>) -> Result<(ID3D11Device, ID3D11DeviceContext), H
     }
 }
 
+/// A D3D11 device with video support on exactly the adapter `luid` names, its immediate
+/// context and the adapter's info: what `d3d11va` decodes on (6B-2 Task 11). Made as Media
+/// Foundation's devices are ([`device_on`]), without the multithread protection and device
+/// manager MF needs: a `d3d11va` device is used from its session's thread only.
+#[cfg_attr(not(feature = "testing"), allow(dead_code))]
+pub(crate) fn video_device(
+    luid: u64,
+) -> Result<(ID3D11Device, ID3D11DeviceContext, AdapterInfo), Hr> {
+    let info = adapter(Some(luid))?;
+    let (device, context) = device_on(Some(luid))?;
+    Ok((device, context, info))
+}
+
+/// The adapter a session naming none uses ([`preferred`]), by LUID.
+#[cfg_attr(not(feature = "testing"), allow(dead_code))]
+pub(crate) fn default_luid() -> Option<u64> {
+    preferred()
+}
+
 /// Whether the adapter `luid` names (else the default one) decodes `profile` (a
 /// `D3D11_DECODER_PROFILE_*`) to NV12, or P010 when `p010`, in hardware (DXVA): what Microsoft's
 /// decoder MFT runs on there.
