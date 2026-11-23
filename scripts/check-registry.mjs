@@ -1,6 +1,9 @@
 // Drift gate: regenerates the exported command registry with `fin schema --registry` (built by
 // `cargo run --locked`) and fails if the committed packages/contracts/registry.json
-// differs (REGISTRY_DRIFT). `--write` rewrites the file instead. `--generator <script.mjs>` runs
+// differs (REGISTRY_DRIFT). Before the first public release a rename is a plain rename (arch
+// D54, owner Q12), so a row of the fresh export with `aliases` fails
+// (ALIAS_BEFORE_FIRST_RELEASE; the export is built without `test-hooks`, so the fixture never
+// appears); #541 replaces this check with the release-tag rename gate. `--write` rewrites the file instead. `--generator <script.mjs>` runs
 // that script for the registry instead of cargo (the gate's own tests). `--locked` refuses a
 // Cargo.lock that needs updating (a fresh machine may still fetch the locked crates).
 import { spawnSync } from "node:child_process";
@@ -28,7 +31,15 @@ if (run.status !== 0) {
     console.log(`REGISTRY_DRIFT: fin schema --registry printed no JSON: ${e.message}`);
     process.exit(1);
   }
-  if (process.argv.includes("--write")) {
+  const aliased = (JSON.parse(fresh).commands ?? []).filter((c) => Array.isArray(c.aliases) && c.aliases.length > 0);
+  if (aliased.length > 0) {
+    report(
+      aliased.map(
+        (c) =>
+          `ALIAS_BEFORE_FIRST_RELEASE: ${c.name} has aliases (${c.aliases.map((a) => a.name).join(", ")}); before the first public release a rename is a plain rename with no alias (#541)`,
+      ),
+    );
+  } else if (process.argv.includes("--write")) {
     writeFileSync(join(root, FILE), fresh);
   } else {
     const committed = existsSync(join(root, FILE)) ? readFileSync(join(root, FILE), "utf8") : null;

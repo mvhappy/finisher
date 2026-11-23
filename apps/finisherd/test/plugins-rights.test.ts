@@ -19,7 +19,7 @@ import { Audit } from "../src/control/audit.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
 import { agentSubtree, authorizeCall, authorizeMethod, type ReachDeps } from "../src/plugins/host/reach.ts";
-import { type Invoker, liveInvokers, METHOD_PERMISSION, narrowRights, PLUGIN_SCOPES, pluginActor, requirePermission, rightsFor, type ServedMethod } from "../src/plugins/host/rights.ts";
+import { type Invoker, liveInvokers, METHOD_PERMISSION, narrowRights, PLUGIN_SCOPES, pluginActor, requirePermission, rightsFor, type ServedMethod, type SessionReach, sessionReach } from "../src/plugins/host/rights.ts";
 
 /** A check's error code, or `undefined` when it passes. */
 const code = (e: Effect.Effect<unknown, FinError>): Promise<string | undefined> =>
@@ -49,6 +49,8 @@ const projects: ChainProjects = {
 };
 
 const SESSION = { id: "01S0000000000000000000000S", projectId: P_OWN, role: "editor", rootBranch: "br1" } as unknown as Session;
+/** A `plan` session (#21): no root branch; it reads its base, `main`. */
+const PLAN = { id: "01S0000000000000000000000P", projectId: P_OWN, role: "planner", mode: "plan", base: { branch: "main", seq: 0 } } as unknown as Session;
 const CHILD = { id: "01S0000000000000000000000C", projectId: P_OWN, role: "fixer", rootBranch: "kid", parent: SESSION.id } as unknown as Session;
 
 function sessionSource(live: Session[]): SessionSource {
@@ -67,7 +69,7 @@ function deps(live: Session[] = [SESSION]): ReachDeps {
 const MCP: Invoker = { kind: "mcp", id: "01MCP", scopes: ["project.read", "project.write", "library.read", "jobs.submit"], projects: [P_OWN] };
 const AGENT: Invoker = { kind: "agent", id: SESSION.id, scopes: ["project.read", "project.write"], projects: [P_OWN] };
 
-const rightsOf = (invoker: Invoker, grants: ReadonlyArray<Permission>, sessionRoot?: string): JobRights => rightsFor({ invoker, grants, class: "x", sessionRoot });
+const rightsOf = (invoker: Invoker, grants: ReadonlyArray<Permission>, sessionRoot?: SessionReach): JobRights => rightsFor({ invoker, grants, class: "x", sessionRoot });
 
 describe("rights", () => {
   test("rights_are_invoker_intersect_grants: an agent without project.write cannot commit through a plugin that has project:write", () => {
@@ -216,6 +218,45 @@ describe("reach", () => {
     expect(await code((authorizeMethod(stale, "project.view", { project: P_OWN, branch: "br2" }, deps())))).toBe("BRANCH_NOT_ALLOWED");
     // The answer names the branch, as the chain's own `BRANCH_NOT_ALLOWED` does.
     expect((await failure(read("br3"))).details).toMatchObject({ branch: "br3" });
+  });
+});
+
+describe("plan sessions (#21)", () => {
+  const PLANNER: Invoker = { kind: "agent", id: PLAN.id, scopes: ["project.read", "project.write", "library.read", "jobs.submit"], projects: [P_OWN] };
+
+  test("plan_session_reach_is_read_only: its base branch alone, never project.write, whatever the invoker and grants hold", async () => {
+    expect(sessionReach(PLAN)).toEqual({ root: "main", readOnly: true });
+    // A plan session's credential has no project.write; the reach drops it even when the invoker had it.
+    const r = rightsOf(PLANNER, ALL_GRANTS, sessionReach(PLAN));
+    expect(r).toMatchObject({ projects: [P_OWN], branch: { root: "main", subtree: false }, libraries: "all" });
+    expect(r.scopes).toEqual(["project.read", "library.read", "jobs.submit"]);
+    expect(requirePermission(r, "project:write")).toMatchObject({ code: "PLUGIN_PERMISSION_DENIED" });
+    // Narrowed by the live invoker it stays read-only.
+    const n = narrowRights(r, PLANNER) as JobRights;
+    expect(n.scopes).not.toContain("project.write");
+    expect(n.branch).toEqual({ root: "main", subtree: false });
+    // Reads: the base branch only, not a branch beneath it nor another.
+    const read = (branch: string, rights = r) => authorizeMethod(rights, "project.view", { project: P_OWN, branch }, deps([PLAN, SESSION]));
+    expect(await code(read("main"))).toBeUndefined();
+    for (const b of ["br1", "br3", "nope"]) expect(await code(read(b)), b).toBe("BRANCH_NOT_ALLOWED");
+    // Rights that claim the base's subtree still read the base alone.
+    expect(await code(read("br1", { ...r, branch: { root: "main", subtree: true } }))).toBe("BRANCH_NOT_ALLOWED");
+    expect(await code(authorizeMethod(r, "project.view", { project: P_OTHER, branch: "main" }, deps([PLAN])))).toBe("PROJECT_NOT_FOUND");
+  });
+
+  test("only a plan session's base: an editing session, a sessionless agent and a plan session without a base reach nothing more", async () => {
+    expect(sessionReach(SESSION)).toBe("br1");
+    expect(sessionReach(undefined)).toBeUndefined();
+    // A non-plan session without a root (never stored) gets no base reach.
+    expect(sessionReach({ ...SESSION, rootBranch: undefined, mode: "draft", base: { branch: "main", seq: 0 } } as unknown as Session)).toBeUndefined();
+    // A sessionless agent credential still reaches no project.
+    expect(rightsOf(PLANNER, ALL_GRANTS)).toMatchObject({ projects: [], libraries: [] });
+    // An editing session's rights pointed at `main` read-only reach nothing: the base path is a plan session's only.
+    const forged = rightsOf(AGENT, ALL_GRANTS, { root: "main", readOnly: true });
+    expect(await code(authorizeMethod(forged, "project.view", { project: P_OWN, branch: "main" }, deps()))).toBe("BRANCH_NOT_ALLOWED");
+    // A plan session's rights naming another branch than its base reach nothing.
+    const stale = rightsOf(PLANNER, ALL_GRANTS, { root: "br3", readOnly: true });
+    expect(await code(authorizeMethod(stale, "project.view", { project: P_OWN, branch: "br3" }, deps([PLAN])))).toBe("BRANCH_NOT_ALLOWED");
   });
 });
 

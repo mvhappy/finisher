@@ -21,9 +21,24 @@ export const RegistryRpcSchema = Schema.Struct({
 });
 export type RegistryRpc = typeof RegistryRpcSchema.Type;
 
+/**
+ * A command's old name (arch D54): `live` runs the command (its answer carries
+ * `deprecated: {command, use}`), `retired` is `COMMAND_RETIRED`. A retired alias stays for ever.
+ * None exists before the first public release (`scripts/check-registry.mjs`).
+ */
+export const RegistryAliasSchema = Schema.Struct({
+  name: Schema.String,
+  state: Schema.Literals(["live", "retired"]),
+});
+export type RegistryAlias = typeof RegistryAliasSchema.Type;
+
 export const RegistryCommandSchema = Schema.Struct({
   /** `item.trim`, or the plugin-command pattern `plugin:<id>/<command>` (`dynamic`). */
   name: Schema.String,
+  /** The stable id (arch D54): the first shipped name, frozen from the first public release. */
+  id: Schema.String,
+  /** The command's old names, when it has any. */
+  aliases: Schema.optionalKey(Schema.Array(RegistryAliasSchema)),
   group: Schema.String,
   /** Any one of these is the command; none: a client-side command or a shared helper's. */
   rpcs: Schema.Array(RegistryRpcSchema),

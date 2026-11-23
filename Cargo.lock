@@ -1309,6 +1309,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fin-errors"
+version = "0.0.0"
+dependencies = [
+ "fin-core",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "fin-eval"
 version = "0.0.0"
 dependencies = [

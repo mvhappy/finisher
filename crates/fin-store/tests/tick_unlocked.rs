@@ -292,3 +292,54 @@ fn a_project_file_read_overtaken_by_set_collect_is_not_installed() {
         fin_store::CollectPolicy::Never
     );
 }
+
+/// Marks `s`'s server id shared in its server data, as another project of the id that found
+/// a twin does (`server-id.shared`).
+fn mark_shared(e: &Env, s: &Shared) {
+    let id = s.call(|st| st.server_id().to_string());
+    std::fs::write(e.data("a").join("server-id.shared"), format!("{id}\n")).unwrap();
+}
+
+/// An export parked before its final fence when another project of its server id finds a
+/// twin does not publish: the fence checks the marker too (#523).
+#[test]
+fn an_export_past_its_entry_checks_stops_at_the_fence_once_the_id_is_shared() {
+    let e = env();
+    let a = Shared::new(e.create("a"));
+    a.call(|s| commit(s, "t1", vec![asset("/m/a.mov")]));
+    a.call(|s| e.poll(s)); // starts the export delay
+    e.advance(3);
+    let hooks = a.call(|s| s.tick_hooks());
+    hooks.hang(TickPoint::ExportWrite);
+    let tick = spawn_tick(&e, &a);
+    hooks.wait_hung();
+    mark_shared(&e, &a);
+    hooks.release();
+    let r = tick.join().unwrap().unwrap().expect("the tick ran");
+    assert_eq!(r.export.segments_written, 0, "{r:?}");
+    assert!(folder_tx_ids(&e.dir).is_empty());
+    e.advance(5);
+    a.call(|s| e.poll(s));
+    assert!(folder_tx_ids(&e.dir).is_empty());
+    assert_eq!(a.call(|s| held_epoch(s)), None);
+}
+
+/// The id marked while the tick imports, after the tick's own twin check: the export does not
+/// publish (its entry check drops the lease; the fence would stop it too) (#523).
+#[test]
+fn an_id_shared_during_the_import_pass_stops_the_export() {
+    let e = env();
+    let a = Shared::new(e.create("a"));
+    a.call(|s| commit(s, "t1", vec![asset("/m/a.mov")]));
+    a.call(|s| e.poll(s));
+    e.advance(3);
+    let hooks = a.call(|s| s.tick_hooks());
+    hooks.hang(TickPoint::ImportRead);
+    let tick = spawn_tick(&e, &a);
+    hooks.wait_hung();
+    mark_shared(&e, &a);
+    hooks.release();
+    let r = tick.join().unwrap().unwrap().expect("the tick ran");
+    assert_eq!(r.export.segments_written, 0, "{r:?}");
+    assert!(folder_tx_ids(&e.dir).is_empty());
+}

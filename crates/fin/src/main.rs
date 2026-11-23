@@ -34,6 +34,8 @@ mod private_windows;
 mod probed;
 mod registry;
 mod registry_agent;
+mod registry_alias;
+mod registry_core;
 mod registry_edit;
 mod registry_inspect;
 mod registry_library;
@@ -300,6 +302,8 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         let backend = backend::select(inv.project.as_deref())?;
         return commands::plugin_cmd::run(backend.as_ref(), &inv);
     }
+    // A command alias's words become the current command's before anything reads them (D54).
+    let args = registry_alias::rewrite(args)?;
     // `--help` (or `-h`) anywhere before `--`: the help of the command or group it follows
     // (CLI-8), never a USAGE error.
     if let Some(help) = help_for(&args) {
