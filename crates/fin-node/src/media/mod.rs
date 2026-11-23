@@ -192,6 +192,7 @@ impl Engine {
     /// resolves to `{rev, planSamples}` JSON: the rev snapshotted and the plan hash at
     /// every time.
     #[napi(catch_unwind, ts_return_type = "Promise<string>")]
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare_media_job<'e>(
         &self,
         env: &'e Env,
