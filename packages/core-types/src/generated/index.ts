@@ -44,7 +44,8 @@ export type ActorKind = "user" | "agent" | "plugin" | "system" | "unknown";
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AdapterPick".
  */
-export type AdapterPick = "onlyOne" | "preferredType" | "tieBreak" | "software" | "forced" | "pinned";
+export type AdapterPick =
+  "onlyOne" | "preferredType" | "tieBreak" | "software" | "forced" | "pinned" | "softwareFallback";
 /**
  * Where the adapter's identity came from (6D): `none` when the worker chose by [`AdapterPick`]
  * alone, `env` when `FIN_GPU_ADAPTER` named it (set by `finisherd` from the first capability
@@ -2690,6 +2691,13 @@ export type ListenNote =
       samples: number;
     };
 /**
+ * The shipped OS and architecture pairs (the triples of `deny.toml`), in Node's spelling.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Platform".
+ */
+export type Platform = "darwin-arm64" | "darwin-x64" | "linux-x64" | "linux-arm64" | "win32-x64" | "win32-arm64";
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "LogLevel".
  */
@@ -2715,13 +2723,6 @@ export type LookSource = "proxy" | "original";
  * via the `definition` "PluginId".
  */
 export type PluginId = string;
-/**
- * The shipped OS and architecture pairs (the triples of `deny.toml`), in Node's spelling.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "Platform".
- */
-export type Platform = "darwin-arm64" | "darwin-x64" | "linux-x64" | "linux-arm64" | "win32-x64" | "win32-arm64";
 /**
  * How a code plugin runs (spec §3.2). `python` and `wasm` are after v1.
  *
@@ -10518,11 +10519,32 @@ export interface Listing {
   kind: PluginKind;
   latest: string;
   license: string;
+  /**
+   * Why this host's platform would refuse `latest` (`PLUGIN_PLATFORM`'s details, #481);
+   * absent when it would not. A listing may carry both marks.
+   */
+  platformExcluded?: PlatformExcluded;
   registryId: string;
   /**
    * Versions offered to new installs (not yanked), oldest first.
    */
   versions: string[];
+}
+/**
+ * Why this host's platform would refuse a package: exactly `PLUGIN_PLATFORM`'s plan-time details.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PlatformExcluded".
+ */
+export interface PlatformExcluded {
+  /**
+   * This host's platform.
+   */
+  platform: Platform;
+  /**
+   * The package's platforms, sorted by spelling, once each.
+   */
+  platforms: Platform[];
 }
 /**
  * `log`: rate-limited, scrubbed and capped by the host, written to the server log, never

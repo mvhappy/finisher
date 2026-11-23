@@ -72,7 +72,7 @@ to Task 2's spec file when it lands). The remaining 6F tasks (#148) are 6F's.
 - **Batch 2 (Tasks 4–6):** skew. Task 4 after schema-9 plan Tasks 1–3 land; Task 5 any time after
   Task 2; Task 6 after both. Ends with a Codex review.
 - **Batch 3 (Tasks 3, 7):** the composited frame (after 6F Tasks 9 and 16) and the gate wiring
-  (after #148 closes; owner question 3). Ends with a Codex review; #317 closes with the merge of Task 7.
+  (after 6F through its Task 23; owner question 3, answered 2). Ends with a Codex review; #317 closes with the merge of Task 7.
 
 Each task is its own branch from `sp4c-edit-breadth`, landed before the next of its batch starts.
 
@@ -527,8 +527,8 @@ same project works.
 **Problem.** A harness spec that nothing requires is not a gate: browser rows skip without
 Chromium unless `FIN_REQUIRE_BROWSER=1` (6F Task 23), and `scripts/gates.mjs` cannot start one.
 
-**Depends on:** Tasks 2, 3, 6; **#148 closed** (all of 6F: arch §24 and #317 say "after 6F
-lands"; owner question 3 asks whether a narrower prerequisite is acceptable).
+**Depends on:** Tasks 2, 3, 6; **6F through its Task 23** (the Linux CI job; owner question 3, answered 2 on 2026-11-23: the host rows
+follow in #148 and do not block this task).
 
 **Files.** `.github/workflows/ci.yml` (the 6F browser job runs `client-path` and `skew` with
 `FIN_REQUIRE_BROWSER=1` and `FIN_REQUIRE_BROWSER_GPU=1`; a step fetches the pinned commit and
@@ -553,7 +553,7 @@ what `scripts/check-ci-tests.mjs` checks), `docs/specs` notes.
   skipped results on the Linux job; the static half stays for local `pnpm gates`. Test added:
   `runtime_skip_in_report_fails`, `row_missing_from_report_fails`. (4) **Required for real.**
   The task ends with the two checks marked required in the forge's branch protection for the
-  integration branch (an owner action; owner question 1) and a note in the handoff that it was
+  integration branch (an owner action; owner question 1, answered: required from the day this task lands) and a note in the handoff that it was
   seen refusing a red run.
 
 - [ ] **7.1 Failing test:** `check-client-gates.test.mjs` `skipped_row_fails`,
@@ -633,6 +633,8 @@ what `scripts/check-ci-tests.mjs` checks), `docs/specs` notes.
    harness does not pass an Effect RPC client; the package ships its own.
 
 ## Owner questions
+
+**Decided (owner, 2026-11-23; D1 questions 15–17):** 1. Option 1: both runs are required checks on the integration branch from the day Task 7 lands. 2. Option 1: #317, and the start of sub-project 9, wait for the schema 9 step; S1 is not waived. 3. Option 2: "after 6F" means 6F through its Task 23; the desktop host rows follow in #148.
 
 1. **From when do the two runs block merges?**
    1. From the day Task 7 lands: required checks on the integration branch.

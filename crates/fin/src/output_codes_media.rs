@@ -51,9 +51,10 @@ pub(super) const MEDIA_UNAVAILABLE_CODES: &[&str] = &[
     // (6B-1 plan Decision 20): `details.backend`, `details.adapter` (numeric ids or null).
     "ENCODER_HUNG",
     // A hardware decoder (D3D11VA) stopped answering twice in one job, or with no other decoder
-    // left (6B-2 plan Decision 9): `details.backend`, `details.adapter`. A removed device is
-    // `GPU_UNAVAILABLE {reason: deviceRemoved}` from the decoder, which its session handles as
-    // a hang.
+    // left (6B-2 plan Decision 9): `details.backend`, `details.adapter`. A removed device
+    // (`GPU_UNAVAILABLE {reason: deviceRemoved}`) or a GPU that never finished the backend's own
+    // wait (`GPU_UNAVAILABLE {reason: stalled, stalledMs}`) from the decoder is handled by its
+    // session as a hang.
     "DECODER_HUNG",
     // The media cache could not take or keep an entry (6B-1 plan Decision 12): its volume is
     // full (`details.reason: full`, `freeBytes`, `neededBytes`; the job fails without a retry),

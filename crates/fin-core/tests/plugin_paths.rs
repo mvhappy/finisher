@@ -6,7 +6,7 @@
 mod common;
 
 use common::{av_asset, project, secs, tx, with_clips};
-use fin_core::plugin_paths::{check_plugin_ops, host_absolute, redact_for_plugin, redacted_path};
+use fin_core::plugin_paths::{check_plugin_ops, outside_project, redact_for_plugin, redacted_path};
 use std::collections::BTreeMap;
 
 use fin_core::{
@@ -48,14 +48,41 @@ const ABSOLUTE: &[(&str, &str)] = &[
     ("https://nas.example#/%2Fhome", ""),
     // A one-letter scheme is a drive (`C://x` is `C:` and a rooted path).
     ("C://clip.mov", "clip.mov"),
+    // A name is never empty-but-for `.` or `..` (#439 follow-up).
+    ("/a/b/..", "b"),
+    ("/a/.", "a"),
+    ("/a/C:..", "a"),
+    ("/..", ""),
+    // A relative path whose `..` leaves the project is outside it too (owner, #439).
+    ("../x/a.mov", "a.mov"),
+    ("a/../../b.mov", "b.mov"),
+    ("..\\x\\c.mov", "c.mov"),
+    ("./../d.mov", "d.mov"),
+    ("..", ""),
+    ("../..", ""),
+    ("../a/..", "a"),
+    ("a\\../..\\b.mov", "b.mov"),
+    ("../a/", "a"),
+    ("./././..", ""),
+    ("a/./../../b", "b"),
+    ("../C:x.mov", "x.mov"),
+    ("..\\C:", ""),
+    ("../é/клип.mov", "клип.mov"),
 ];
 
-/// Kept as they are: project-relative media (`..` kept until the owner answers on #439).
+/// Kept as they are: media inside the project (a `..` that stays inside included; the check is
+/// lexical: nothing decoded, no link resolved).
 const RELATIVE: &[&str] = &[
     "media/a.mov",
     "a.mov",
     "media\\b.wav",
-    "../x/a.mov",
+    "a/../b.mov",
+    "a/..",
+    "..a/b.mov",
+    ".../b.mov",
+    "%2e%2e/b.mov",
+    "a/C:/../../x",
+    "a/b/../../c.mov",
     "./c.png",
     "clip:1.mov",
     "",
@@ -64,13 +91,14 @@ const RELATIVE: &[&str] = &[
 #[test]
 fn the_rule_redacts_absolute_paths_to_their_file_name() {
     for (path, name) in ABSOLUTE {
-        assert!(host_absolute(path), "{path:?} is absolute");
+        assert!(outside_project(path), "{path:?} is outside the project");
         assert_eq!(redacted_path(path), *name, "{path:?}");
-        // What a plugin reads is never absolute itself.
-        assert!(!host_absolute(&redacted_path(path)), "{path:?}");
+        // What a plugin reads is never outside the project itself, and reads the same again.
+        assert!(!outside_project(&redacted_path(path)), "{path:?}");
+        assert_eq!(redacted_path(&redacted_path(path)), *name, "{path:?}");
     }
     for path in RELATIVE {
-        assert!(!host_absolute(path), "{path:?} is relative");
+        assert!(!outside_project(path), "{path:?} is inside");
         assert_eq!(redacted_path(path), *path);
     }
 }
@@ -95,7 +123,7 @@ fn a_plugin_reads_file_names_for_absolute_paths() {
     let paths: Vec<&str> = ABSOLUTE
         .iter()
         .map(|(p, _)| *p)
-        .chain(["media/a.mov", "../x/a.mov"])
+        .chain(["media/a.mov", "a/../b.mov"])
         .collect();
     let (p, ids) = with_assets(&paths);
     let seen = redact_for_plugin(&p);
@@ -216,9 +244,14 @@ fn a_plugin_adds_media_by_a_relative_path_only() {
         absolute_path_error(&e, 1);
         // The path is never echoed, in the message, the details or the fix.
         let text = serde_json::to_string(&e).unwrap();
-        assert!(!text.contains(path), "{text}");
+        // (`..` and `../..` are in the fix's words.)
+        assert!(
+            matches!(*path, ".." | "../..") || !text.contains(path),
+            "{text}"
+        );
         let name = redacted_path(path);
-        assert!(name.is_empty() || !text.contains(&*name), "{text}");
+        // (A one-letter name is in any text.)
+        assert!(name.len() < 3 || !text.contains(&*name), "{text}");
     }
     for path in RELATIVE.iter().filter(|p| !p.is_empty()) {
         let mut ops = vec![add("$x", path)];
@@ -281,7 +314,9 @@ fn an_update_with_the_redacted_name_keeps_the_real_path() {
         let mut ops = vec![update(rel, "media/new.mov"), update(abs, path)];
         let e = check_plugin_ops(&p, &mut ops).unwrap_err();
         absolute_path_error(&e, 1);
-        assert!(!serde_json::to_string(&e).unwrap().contains(path));
+        assert!(
+            matches!(*path, ".." | "../..") || !serde_json::to_string(&e).unwrap().contains(path)
+        );
     }
     // A relative path is the plugin's to set; the name of another asset's path is just a
     // relative path; an asset the snapshot lacks (a placeholder) follows `asset.add`'s rule.
@@ -325,14 +360,19 @@ fn an_update_reads_the_snapshot_until_the_tx_moves_the_asset() {
 
 #[test]
 fn two_absolute_assets_of_one_file_name_each_keep_their_own_path() {
-    let (p, ids) = with_assets(&["/one/take.mov", "/two/take.mov"]);
-    let mut ops = vec![update(&ids[1], "take.mov"), update(&ids[0], "take.mov")];
+    let (p, ids) = with_assets(&["/one/take.mov", "/two/take.mov", "../three/take.mov"]);
+    let mut ops = vec![
+        update(&ids[1], "take.mov"),
+        update(&ids[0], "take.mov"),
+        update(&ids[2], "take.mov"),
+    ];
     check_plugin_ops(&p, &mut ops).unwrap();
     assert_eq!(
         ops,
         vec![
             update(&ids[1], "/two/take.mov"),
-            update(&ids[0], "/one/take.mov")
+            update(&ids[0], "/one/take.mov"),
+            update(&ids[2], "../three/take.mov")
         ]
     );
 }
