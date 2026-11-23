@@ -322,6 +322,29 @@ describe("the policy", () => {
     expect(stats).toBe(1);
   });
 
+  test("branch_default_is_resolved (#501): a call omitting a branch its RPC defaults is held at main", async () => {
+    const asked: string[] = [];
+    const counting: ChainProjects = { ...PROJECTS, resolveBranch: (p, ref) => (asked.push(ref), PROJECTS.resolveBranch(p, ref)) };
+    const run = (rules: readonly Rule[], tag: string, payload: Record<string, unknown>) =>
+      Effect.runPromise(commandRules(source(rules), { get: (id) => (id === SESSION.id ? SESSION : undefined) })({ ...policyInput(tag, payload), projects: counting }));
+    const run1 = { projectId: "01P", name: "plugin:@acme/tools/go", args: {} };
+    const onMain = [rule("user", "deny", "plugin:@acme/*", { branch: "main" })];
+    // A data-only run names no branch: the rule holds on the runner's `main`.
+    expect(await run(onMain, "plugin.command.run", run1)).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    expect(asked).toContain("main");
+    // Another branch: neither the default nor an explicit branch is held by it.
+    expect(await run([rule("user", "deny", "plugin:@acme/*", { branch: "review" })], "plugin.command.run", run1)).toBeUndefined();
+    expect(await run(onMain, "plugin.command.run", { ...run1, branch: "br1" })).toBeUndefined();
+    // A read with the default.
+    expect(await run([rule("user", "deny", "rpc:media.look", { branch: "main" })], "media.look", { projectId: "01P", timeline: "tl1", at: "0" })).toMatchObject({ deny: {} });
+    // `media.url`'s `{key, file}` form names no project: no branch, the session's project notwithstanding.
+    asked.length = 0;
+    expect(await run([rule("user", "deny", "rpc:media.url", { branch: "main" })], "media.url", { key: "k", file: "f" })).toBeUndefined();
+    // A call whose RPC declares no default (`project.list`, `snapshot.get` without its branch) resolves nothing (#342).
+    expect(await run([rule("user", "deny", "**", { branch: "main" })], "project.list", {})).toBeUndefined();
+    expect(asked).toEqual([]);
+  });
+
   test("closed_project_sizes_from_the_index (#342 review): a relative add's size is read from the indexed folder while it names the project", async () => {
     const dir = mkdtempSync(join(tmpdir(), "finisher-rules-closed-"));
     onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
