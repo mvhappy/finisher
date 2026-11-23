@@ -87,6 +87,11 @@
 //   (`ProviderRequest.workspace`: the real path the CLI runs in, plus its configured spelling),
 //   never a realpath taken per request, so a `<project>/workspace` link retargeted mid-session
 //   moves none of them. A request with no sandbox resolves `workspace/<session>/` per request.
+// - **Off the event loop** (#288, `path-worker.ts`): the CLI-home guard, its `inventoryWritable`
+//   folder and the write check above resolve paths synchronously, so they run as one job in the
+//   path worker, a thread with a 1 s deadline (`GUARD_DEADLINE_MS`): past it, or with the worker
+//   failed or `STUCK_MAX` workers stuck, the guard denies `cliHome.unresolvable` and the write is
+//   outside. A test's injected `PathEnv` runs the same job in-process.
 // - A layer that cannot be read denies (its synthetic `deny **`, `trust.ts`), so a broken file
 //   never opens a tool.
 import { homedir } from "node:os";
@@ -96,12 +101,12 @@ import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import { canonicalJson } from "./approvals.ts";
 import { type CliHomeRule, ruleFor } from "./cli-home-rule.ts";
-import { envOf, type PathEnv } from "./cli-kernel.ts";
-import { cliHomeVerdict, insideAsOpened, patchPaths } from "./cli-paths.ts";
-import { inventory } from "./cli-inventory.ts";
-import { overlapOf } from "./cli-overlap.ts";
+import type { PathEnv } from "./cli-kernel.ts";
+import { patchPaths } from "./cli-paths.ts";
 import { globMatch } from "./glob.ts";
+import { guardJob, type PathAnswer, type PathJob } from "./path-job.ts";
 import { isPathRule, pathRuleHit, RequestPaths } from "./path-rules.ts";
+import { pathWorker, type PathWorker } from "./path-worker.ts";
 import { exactlyRememberable } from "./remember.ts";
 import type { SessionWorkspace } from "./session-workspace.ts";
 import { HARNESS_ASK_RULE, harnessLift, type Layer, NOTHING_RESOLVED, type RuleSource, RuleSet } from "./rules.ts";
@@ -236,6 +241,8 @@ export interface PermissionsDeps {
   readonly home?: string;
   /** The folder of a project (its session's workspace is `workspace/<sessionId>/` in it). */
   readonly dirOf: (projectId: string) => string | undefined;
+  /** Runs the guard and the write check off the event loop (`path-worker.ts`); default this finisherd's. */
+  readonly paths?: PathWorker;
 }
 
 export interface ProviderPermissions {
@@ -282,37 +289,39 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       });
       if (p?.effect === "deny") return { decision: "deny", reason: "rule", rule: p.rule.id, layer: p.rule.layer, command: p.command } satisfies Explained;
       const unconfined = req.unconfined === true || req.unconfined === "cli";
-      if (req.cliHome !== undefined && CLI_HOME_TOOLS.has(req.tool)) {
-        // An unknown workspace would judge the path against `/` and fail open (review 7D opt2 S3):
-        // deny instead, since the CLI still resolves against its workspace.
-        if (workspace === undefined) return { decision: "deny", reason: "cliHome", rule: `${CLI_HOME_RULE}.unresolvable`, layer: "managed", command } satisfies Explained;
-        // Two layers (owner 2026-11-15, spec §8.6.2): confined, the OS bounds the CLI process and the
-        // guard is its home's alone; unconfined, the guard is the only bound and also refuses the
-        // profile's deny-read list (`ruleFor`, spec §8.6.4 trade-off 9).
-        const rule = ruleFor(req.cliHome, unconfined);
-        const verdict = cliHomeVerdict(rule, workspace, req.tool, req.input, d.platform);
-        if (verdict === "inventoryWritable") {
-          let writable: readonly string[] | undefined;
-          try {
-            writable = rule.writableNow?.() ?? rule.writable;
-          } catch {
-            writable = undefined;
-          }
-          const o = writable === undefined ? undefined : overlapOf(inventory(rule, envOf(d.platform)), writable, envOf(d.platform), true);
-          return { decision: "deny", reason: "cliHome", rule: `${CLI_HOME_RULE}.inventoryWritable`, layer: "managed", command, ...(o === undefined ? {} : { folder: o.folder }) } satisfies Explained;
-        }
-        if (verdict !== false) return { decision: "deny", reason: "cliHome", rule: verdict === "home" ? CLI_HOME_RULE : `${CLI_HOME_RULE}.${verdict}`, layer: "managed", command } satisfies Explained;
-      }
+      const guarded = req.cliHome !== undefined && CLI_HOME_TOOLS.has(req.tool);
+      // An unknown workspace would judge the path against `/` and fail open (review 7D opt2 S3):
+      // deny instead, since the CLI still resolves against its workspace.
+      if (guarded && workspace === undefined) return { decision: "deny", reason: "cliHome", rule: `${CLI_HOME_RULE}.unresolvable`, layer: "managed", command } satisfies Explained;
       // `plan`: the path as the CLI opens it (`insideAsOpened`), textually (7C's sandbox is the
       // real bound). Unconfined (either way, the CLI process holds its file tools' writes to the
       // workspace): its kernel path too, since nothing else stops a link. A shell command is
       // asked only where Finisher's shell is unconfined too.
-      if ((s.mode === "plan" || unconfined) && WRITE_TOOLS.has(req.tool)) {
-        // Codex's `apply_patch` writes every path of its `changes` (each `path`, each `move_path`).
-        const written = req.tool === "apply_patch" ? patchPaths(req.input) : [PATH_FIELDS.map((k) => field(req.input, k)).find((v) => v !== undefined && v !== null && v !== "")];
-        const inside = workspace !== undefined && written !== null && written.every((w) => w !== undefined && w !== null && w !== "" && insideAsOpened(workspace, w, req.cliHome?.home, unconfined, d.platform));
-        if (!inside) return { decision: "deny", reason: s.mode === "plan" ? "mode" : "unconfined", command } satisfies Explained;
+      const writeChecked = (s.mode === "plan" || unconfined) && WRITE_TOOLS.has(req.tool);
+      // Codex's `apply_patch` writes every path of its `changes` (each `path`, each `move_path`).
+      const written = !writeChecked ? undefined : req.tool === "apply_patch" ? patchPaths(req.input) : [PATH_FIELDS.map((k) => field(req.input, k)).find((v) => v !== undefined && v !== null && v !== "")];
+      const named = written !== undefined && written !== null && written.every((w) => w !== undefined && w !== null && w !== "");
+      // Both checks in one job, off the event loop (`path-worker.ts`, #288): the guard first, then
+      // the write check (never when the guard denies).
+      let answer: PathAnswer = {};
+      if (workspace !== undefined && (guarded || named)) {
+        // Two layers (owner 2026-11-15, spec §8.6.2): confined, the OS bounds the CLI process and the
+        // guard is its home's alone; unconfined, the guard is the only bound and also refuses the
+        // profile's deny-read list (`ruleFor`, spec §8.6.4 trade-off 9).
+        const job: PathJob = {
+          workspace,
+          platform: typeof d.platform === "string" ? d.platform : process.platform,
+          ...(guarded ? { guard: guardJob(ruleFor(req.cliHome!, unconfined), req.tool, req.input) } : {}),
+          ...(named ? { write: { written: written!, ...(req.cliHome?.home === undefined ? {} : { home: req.cliHome.home }), resolved: unconfined } } : {}),
+        };
+        answer = yield* Effect.promise(() => (d.paths ?? pathWorker()).run(job, d.platform));
       }
+      if (guarded) {
+        const verdict = answer.verdict ?? "unresolvable";
+        if (verdict === "inventoryWritable") return { decision: "deny", reason: "cliHome", rule: `${CLI_HOME_RULE}.inventoryWritable`, layer: "managed", command, ...(answer.folder === undefined ? {} : { folder: answer.folder }) } satisfies Explained;
+        if (verdict !== false) return { decision: "deny", reason: "cliHome", rule: verdict === "home" ? CLI_HOME_RULE : `${CLI_HOME_RULE}.${verdict}`, layer: "managed", command } satisfies Explained;
+      }
+      if (writeChecked && !(named && answer.inside === true)) return { decision: "deny", reason: s.mode === "plan" ? "mode" : "unconfined", command } satisfies Explained;
       // A CLI's own shell is its child: under "cli" it is unconfined too (AM-7), and nothing lifts
       // its managed ask, so it is decided there before any other ask (AM-2).
       const shell = SHELL_TOOLS.includes(req.tool);

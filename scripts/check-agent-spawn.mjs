@@ -3,7 +3,9 @@
 // `fin` tool (`builtin/fin-tool.ts`, our own `fin` with the session's credential, outside the OS
 // sandbox as spec §8.9 says) and the built-in environment's `fin` command map
 // (`builtin/environment.ts`: our own `fin` with no credential and only `PATH`). Each finding is
-// `AGENT_SPAWN <path>:<line>: <module>`. Hooks (7F plan Task 3) start their processes through
+// `AGENT_SPAWN <path>:<line>: <module>`. The path worker (`path-worker.ts` and its thread's entry
+// `path-worker-thread.ts`, #288) is exempt too: it starts a thread, never a process, and runs only
+// the permission engine's path checks. Hooks (7F plan Task 3) start their processes through
 // `apps/finisherd/src/sandbox/launch.ts` only: no file under `apps/finisherd/src/hooks/` is exempt.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,7 +14,7 @@ import { report, rootArg, walk } from "./walk.mjs";
 
 export const ROOT = "apps/finisherd/src/agent/";
 export const ROOTS = [ROOT, "apps/finisherd/src/hooks/"];
-export const ALLOWED = new Set([`${ROOT}sandbox.ts`, `${ROOT}builtin/fin-tool.ts`, `${ROOT}builtin/environment.ts`]);
+export const ALLOWED = new Set([`${ROOT}sandbox.ts`, `${ROOT}builtin/fin-tool.ts`, `${ROOT}builtin/environment.ts`, `${ROOT}path-worker.ts`, `${ROOT}path-worker-thread.ts`]);
 
 /** A static or dynamic import, or a `require`, of a module that starts processes. */
 const MODULE = String.raw`(?:node:)?(?:child_process|cluster|worker_threads)`;

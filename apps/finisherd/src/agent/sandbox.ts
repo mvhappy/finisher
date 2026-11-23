@@ -79,7 +79,8 @@ import { SCOPE_ENV, sweepMarked } from "../sandbox/marked-sweep.ts";
 import { currentSandboxStatus, profileWarning, type SandboxWarning } from "../sandbox/status.ts";
 import { type CliHome, cliEnv, cliHomeRule, ownHome, resolveCliHome, type Unconfinable } from "./cli-home.ts";
 import { unconfinedGuard } from "./cli-unconfined.ts";
-import { bothSpellings, refuseWritableInventory, serverWideRoots } from "./cli-overlap.ts";
+import { refuseWritableInventory, serverWideRoots } from "./cli-overlap.ts";
+import { pathWorker } from "./path-worker.ts";
 import { hostEnv as guardFs } from "./cli-paths.ts";
 import { assertSessionEnv, assertSpawnEnv, harnessExtra, hostEnv, sessionEnv } from "./sandbox-env.ts";
 import {
@@ -362,12 +363,15 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       // this session's own roots and the server-wide ones (`cli-overlap.ts`), at the start (a clear
       // refusal) and at every check (`CliHomeRule.writable`). A host sandbox runs no agent: no check.
       // The server-wide roots are read afresh (the known projects, their sessions): review 7D codexo-14.
+      // As given: the guard spells them in its path worker (`path-job.ts`, #288), off the event loop.
       const writableNow = () =>
         built === undefined || home === undefined
           ? []
-          : bothSpellings([...p.roots, join(base.sessionDir, "tmp"), join(base.sessionDir, "provider"), ...built.write, ...serverWideRoots(deps.serverData, home, deps.projectDirs?.() ?? [], guardFs(platform), deps.sessionRoots?.())], guardFs(platform));
+          : [...p.roots, join(base.sessionDir, "tmp"), join(base.sessionDir, "provider"), ...built.write, ...serverWideRoots(deps.serverData, home, deps.projectDirs?.() ?? [], guardFs(platform), deps.sessionRoots?.())];
       if (built !== undefined && !b.host) refuseWritableInventory(built, writableNow(), b.harness, guardFs(platform));
       const rule = built === undefined || b.host ? built : { ...built, writableNow };
+      // The guard's path worker loads now, before the session's first file tool (#288).
+      if (rule !== undefined) pathWorker().prewarm();
       return {
         env,
         status: status.agent,
