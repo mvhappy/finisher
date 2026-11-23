@@ -1,7 +1,7 @@
 // The RPC handlers of plugin commands (sp8b Task 9): `plugin.commands` and `plugin.command.run`,
 // served once the plugin host runs (`PluginCommandsTag`; without it both answer
 // `PLUGIN_RUNTIME_UNAVAILABLE`). The commit goes through the chain's `tx.commit` (`commitVia`).
-import type { FinError, Principal } from "@finisher/contracts";
+import type { FinError, Principal, Session } from "@finisher/contracts";
 import type { PluginCommandRunRequest } from "@finisher/core-types";
 import { Context, Effect } from "effect";
 import { chainOf } from "../../chain/chain.ts";
@@ -16,7 +16,7 @@ import { pluginCommandKind } from "../../jobs/kinds/plugin.command.ts";
 import type { PluginTables } from "../tables.ts";
 import { withHostCommit } from "./commit-channel.ts";
 import type { PluginHost } from "./processes.ts";
-import type { SessionReach } from "./rights.ts";
+import { sessionReach } from "./rights.ts";
 
 export interface PluginCommandsService {
   readonly registry: CommandRegistry;
@@ -37,7 +37,8 @@ export interface CommandHandlerDeps {
   readonly projects: Pick<ProjectRegistryShape, "resolveBranch" | "snapshot">;
   /** The chained handlers (`withChain`'s result), read when a run commits. */
   readonly chained: () => Record<string, Handler>;
-  readonly sessionRootOf?: (p: Principal) => SessionReach | undefined;
+  /** An `agent` principal's session: its rights' branch reach (`sessionReach`, Gitea #21). */
+  readonly sessionOf?: (p: Principal) => Session | undefined;
   readonly authorOf?: (p: Principal) => string | undefined;
   readonly guard: <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 }
@@ -62,7 +63,7 @@ export function commandHandlers(d: CommandHandlerDeps) {
       engine: s.engine,
       projects: d.projects,
       commit,
-      ...(d.sessionRootOf === undefined ? {} : { sessionRootOf: d.sessionRootOf }),
+      ...(d.sessionOf === undefined ? {} : { sessionRootOf: (p: Principal) => (p.kind === "agent" ? sessionReach(d.sessionOf?.(p)) : undefined) }),
       authorOf: (p) => stampedAuthor(p, d) ?? authorOf(p),
       ...(s.onRun === undefined ? {} : { onRun: s.onRun }),
     });

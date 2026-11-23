@@ -69,7 +69,6 @@ import { commandHandlers, PluginCommandsTag } from "./plugins/host/command-rpc.t
 import { SvgChecksTag } from "./media/svg-check.ts";
 import { TemplateChecksTag } from "./media/template-check.ts";
 import { txToCommit } from "./plugins/host/commit-channel.ts";
-import { sessionReach } from "./plugins/host/rights.ts";
 import type { CommittedTx, PluginCommandRunRequest } from "@finisher/core-types";
 import { PluginsTag } from "./plugins/registries.ts";
 import { assetProbe } from "./handlers-asset.ts";
@@ -233,7 +232,7 @@ export const HandlersLive = FinRpcs.toLayer(
       service: pluginCommands,
       projects: registry,
       chained: () => chained,
-      sessionRootOf: (p) => (p.kind === "agent" ? sessionReach(agents.store.get(p.id)) : undefined),
+      sessionOf: (p) => agents.store.get(p.id),
       authorOf: (p) => hooks.authorOf?.(p),
       guard,
     });
