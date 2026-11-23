@@ -75,7 +75,7 @@
 // best effort (spec §7.4). A swap of a link after the decision is the race the module docs of
 // `cli-paths.ts` describe.
 import type { Rule, Session } from "@finisher/contracts";
-import { cliResolve, globRoot, guarded, homeLike, PATH_MAX, patchPaths, type Spelled, spell, windowsRefused } from "./cli-paths.ts";
+import { cliResolve, globRoot, globRootText, guarded, patchPaths, refusedUnread, type Spelled, spell } from "./cli-paths.ts";
 import { envOf, foldFor, type PathEnv } from "./cli-kernel.ts";
 import { globMatch } from "./glob.ts";
 import { answered, kernelPathAsync } from "./path-probe.ts";
@@ -376,50 +376,39 @@ export function liftClass(tool: string, writes: ReadonlySet<string>, guards: (to
   return guards(tool) && !NON_FILE_TOOLS.has(tool) ? "never" : "text";
 }
 
-/** The paths a request names as written (a Glob's pattern too), and how many targets they are; null when it names none. */
-function rawOf(tool: string, input: unknown, win = false): { readonly raw: readonly unknown[]; readonly targets: number } | null {
+/** The paths a request names as written, and Glob's pattern; how many targets they are; null when it names none. */
+function rawOf(tool: string, input: unknown): { readonly raw: readonly unknown[]; readonly targets: number; readonly pattern?: string } | null {
   const read = READS[tool];
   if (read === undefined) {
     const raw = tool === "apply_patch" ? patchPaths(input) : [WRITE_FIELDS.map((k) => field(input, k)).find((x) => x !== undefined && x !== null && x !== "")];
     return raw === null ? null : { raw, targets: raw.length };
   }
-  const base = field(input, read.field);
   const pattern = tool === "Glob" ? field(input, "pattern") : undefined;
-  if (typeof pattern !== "string") return { raw: [base], targets: 1 };
-  // The pattern's literal root as `globRoot` takes it (review #289 r4: the segments before the
-  // first wildcard segment, or the dirname without one), under the search's root when relative:
-  // the probe covers exactly the folder the synchronous walk reaches (`Z:\archive` for `Z:\archive\report.*`).
-  const literal = globLiteral(pattern.trim(), win);
-  const rooted = typeof base === "string" && !literal.startsWith("~") && !/^([\\/]|[A-Za-z]:)/.test(literal) ? `${base.trim()}/${literal}` : literal;
-  return { raw: [base, rooted], targets: 1 };
+  return { raw: [field(input, read.field)], targets: 1, ...(typeof pattern === "string" ? { pattern } : {}) };
 }
 
-/** A Glob pattern's literal root (`cli-paths.ts` `globRoot`): the segments before its first wildcard segment, or its dirname; split as `globRoot` splits on `win`. */
-function globLiteral(t: string, win: boolean): string {
-  const segments = t.split(win ? /[\\/]+/ : /\/+/);
-  const first = segments.findIndex((x) => /[*?[\]{}]/.test(x));
-  const lead = (win ? /^[\\/]/ : /^\//).test(t) ? "/" : "";
-  if (first < 0) {
-    const cut = win ? Math.max(t.lastIndexOf("/"), t.lastIndexOf("\\")) : t.lastIndexOf("/");
-    return cut < 0 ? "" : cut === 0 ? t.slice(0, 1) : t.slice(0, cut);
+/**
+ * What a probe of a request touches (`path-probe.ts` `answered`; review #289 r5): the workspace,
+ * and every text `spell` will walk, both as written and as the CLI resolves it lexically
+ * (`cliResolve`: `~`, Windows' `/x/`, `..`). A Glob's root is the very text `globRoot` spells
+ * (`globRootText`, on the base as the CLI resolves it). A text is skipped only when `spell`
+ * refuses it before touching the file system (`refusedUnread`), so nothing skipped is walked.
+ */
+function probesOf(raw: readonly unknown[], pattern: string | undefined, workspace: string, home: string | undefined, env: PathEnv): string[] {
+  const walked = (v: unknown): v is string => typeof v === "string" && !v.includes("\0") && !refusedUnread(v, home, env);
+  const texts = raw.filter(walked);
+  if (pattern !== undefined) {
+    const b = raw[0];
+    const base = b === undefined || b === null ? workspace : walked(b) ? cliResolve(b, workspace, home ?? "", env) : null;
+    const root = base === null ? null : globRootText(pattern, base, env);
+    if (walked(root)) texts.push(root);
   }
-  const head = segments.slice(0, first).join("/");
-  return head === "" ? lead : head;
-}
-
-/** What a probe of `raw` touches (`path-probe.ts` `answered`): the workspace, each text as written and, with `..`, as the CLI normalises it. */
-function probesOf(raw: readonly unknown[], workspace: string, home: string | undefined, env: PathEnv): string[] {
   const out = [workspace];
-  for (const v of raw) {
-    if (typeof v !== "string" || v.length > PATH_MAX || v.includes("\0")) continue;
+  for (const v of texts) {
     const t = v.trim();
-    // What `spell` refuses before it touches the file system (`~user/`, Windows' `C:foo`) is never probed.
-    if (homeLike(t) || (env.platform === "win32" && windowsRefused(t))) continue;
-    if ((t === "~" || t.startsWith("~/")) && home === undefined) continue;
     const text = t === "~" ? home! : t.startsWith("~/") ? env.path.join(home!, t.slice(2)) : t;
     out.push(env.path.isAbsolute(text) ? text : `${workspace}${env.path.sep}${text}`);
-    // With `..` the CLI's normalised path is another walk than the text's (else the same components).
-    const lexical = /(^|[\\/])\.\.([\\/]|$)/.test(text) ? cliResolve(v, workspace, home ?? "", env) : null;
+    const lexical = cliResolve(v, workspace, home ?? "", env);
     if (lexical !== null) out.push(lexical);
   }
   return out;
@@ -456,9 +445,9 @@ export class RequestPaths {
     const none = { spelled: null, cwd: undefined, resolved: false };
     const { workspace } = this.#ctx;
     const env = envOf(this.#ctx.platform);
-    const raw = rawOf(this.#tool, this.#input, env.platform === "win32");
+    const raw = rawOf(this.#tool, this.#input);
     if (workspace === undefined || raw === null || raw.targets > TARGETS_HARD_MAX) return none;
-    if (!(await answered(probesOf(raw.raw, workspace, this.#ctx.requestHome, env), env))) return none;
+    if (!(await answered(probesOf(raw.raw, raw.pattern, workspace, this.#ctx.requestHome, env), env))) return none;
     const { cwd, resolved } = cwdOf(this.#ctx, env);
     const spelled = spellingOf(this.#tool, this.#input, this.#ctx, env, cwd);
     return { spelled: spelled !== null && this.#capped(raw) ? { ...spelled, capped: true } : spelled, cwd, resolved };

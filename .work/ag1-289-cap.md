@@ -15,4 +15,4 @@
 - A rule folder whose first lookup is slower than 100 ms holds for every request of its family (fail closed) until it answers; a later refresh that hangs keeps the previous answer.
 
 ## Last verification
-- tsc, check-file-size pass; vitest (globalSetup cli-homes only), 9 files (path-rules-cap, path-probe, path-rules, file-tool-classes, lift-cost, permissions, codex-, claude-permissions, cli-home): 134 passed, 14 skipped, 3 runs at load ~20.
+- tsc, check-file-size pass; vitest (globalSetup cli-homes only): 12 agent path/permission files 176 passed, 17 skipped (2 runs); the 16 cli-paths-codexo files 1366 passed.
