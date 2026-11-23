@@ -18,7 +18,10 @@
  *   every open call with `INTERNAL` (as `fin`); so does an exit that died (`wire.ts`).
  * - **Unary calls** fail with `SERVER_TIMEOUT` (`fin`'s code) when no answer came within
  *   `callTimeoutMs` (default 30 s, counted from the call, so a socket that never opens is
- *   covered too), and the call is interrupted on the server. Streams have no timeout.
+ *   covered too), and the call is interrupted on the server; only `tx.commit`'s fix text says to
+ *   retry with the same txId. Streams have no timeout. The client sends no `Ping`: a connection
+ *   that dies without closing is noticed by a unary call's timeout alone, and a stream on it
+ *   waits until the socket closes.
  * - **Streams** (`opsSubscribe`, `patchesSubscribe`) acknowledge a chunk once the consumer took
  *   its last value and asks for more (back-pressure reaches the server), end on a clean `Exit`,
  *   throw the `FinErrorLike` of a failed one, and on `signal` (or a consumer that stops) end and
@@ -325,7 +328,9 @@ export function connect(opts: ConnectOptions): WireClient {
                   "SERVER_TIMEOUT",
                   `finisherd did not answer ${tag} within ${callTimeoutMs / 1000} s`,
                   { tag, timeoutMs: callTimeoutMs },
-                  "check that finisherd is responsive; a commit may have landed, so retry it with the same txId",
+                  tag === "tx.commit"
+                    ? "check that finisherd is responsive; the commit may have landed, so retry it with the same txId"
+                    : "check that finisherd is responsive, then retry",
                 ),
               ),
             );
