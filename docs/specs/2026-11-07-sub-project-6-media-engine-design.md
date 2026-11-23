@@ -215,7 +215,7 @@ The manifest says what an asset *is*; the plan says what to do with it. It is bu
 
 *As built (6B-1 Task 16):* `proxies` is `[{tier, key, dir, codec}]` (`ManifestProxy`), filled after `prepareMediaJob` by `MediaCache.attachProxies` (the cache lives on its own `fin-node` thread, not the engine's) for the `1080` tier only, the newest entry at this build's recipe and render versions, pinned for the job and served for the job's project. `media.look` and `media.thumbs` list it; `--originals` lists none. The worker verifies the entry before reading it (§26.1, Task 16 row).
 
-*Design (2026-11-23, #327; cp §6.4):* manifest version 2, no reader for 1. `ManifestAsset.original` and `refused` become `input` (`asset:<assetId>`), `ManifestProxy.dir` and `ManifestPcm.dir` become `input` (`cache:<key>`), `ManifestFonts.cache` becomes `input` (`fonts`), and `fonts.files` is `[{sha256, input: font:<assetId>}]`, one per candidate asset; `OriginalFile`'s facts move to the binding's `present` entry. `RenderManifest::check` refuses a name missing from `in/inputs.json`.
+*Design (2026-11-23, #327; cp §6.4):* manifest version 2, no reader for 1. `ManifestAsset.original` and `refused` become `input` (`asset:<assetId>`), `ManifestProxy.dir` and `ManifestPcm.dir` become `input` (`cache:<key>`), `ManifestFonts.cache` names the `fonts` input (`cache: Option<InputName>`), and `fonts.files` is `[{sha256, input: font:<assetId>}]`, one per candidate asset; `OriginalFile`'s facts move to the binding's `present` entry. `RenderManifest::check` refuses a name missing from `in/inputs.json`.
 
 ### 4.3 Plan contract gaps closed in sub-project 6
 
