@@ -375,9 +375,9 @@ Not in this stream: #313 (waits for 8C). #300 (host API feature ids) was deferre
 5. **Error shape.** *Recommended:* unchanged codes: a link met anywhere on the path under a strict handle is `PLUGIN_PROTOCOL {reason: link, handle, path}` as today.
 
 **Steps.**
-- [ ] **11.1 Failing tests**: (Rust, Unix) a test hook between resolve and open (a `#[cfg(test)]` callback, or a crafted tree where a parent is already a link, which today's lexical check passes because only the final segment is checked in Rust) → refused `link`; `mkdir`-on-write under a parent link → refused; `list`/`remove` through a parent link → refused; (Rust, Windows) final reparse point refused after the open; (TS, Linux) a parent swapped after the `lstat` walk via a hook → refused by the post-open check. Run: fail.
-- [ ] **11.2 Implement** per the decisions.
-- [ ] **11.3 Spec**: "Design (2026-11-22, #447): …", residuals named per platform.
+- [x] **11.1 Failing tests**: (Rust, Unix) a test hook between resolve and open (a `#[cfg(test)]` callback, or a crafted tree where a parent is already a link, which today's lexical check passes because only the final segment is checked in Rust) → refused `link`; `mkdir`-on-write under a parent link → refused; `list`/`remove` through a parent link → refused; (Rust, Windows) final reparse point refused after the open; (TS, Linux) a parent swapped after the `lstat` walk via a hook → refused by the post-open check. Run: fail.
+- [x] **11.2 Implement** per the decisions.
+- [x] **11.3 Spec**: "Design (2026-11-22, #447): …", residuals named per platform.
 - [ ] **11.4 Verify**: `cargo test -p fin-plugin-sdk`, `pnpm --filter @finisher/plugin-sdk test`, clippy, gates; full set before landing.
 
 **Decided (design review, 2026-11-22)** (Fable; these override the recommendations above where they differ):
