@@ -223,13 +223,13 @@ impl Cache {
 
     /// Commits one artifact of a job that has exited (`commit.rs`; module docs).
     pub fn commit(&mut self, a: &CommitArgs) -> Result<Committed, CoreError> {
-        check_args(a)?;
+        let schema = check_args(a)?;
         let projects = check_projects(&a.projects)?;
         #[cfg(any(test, feature = "test-hooks"))]
         let hook = self.faults.after_open.take();
         #[cfg(not(any(test, feature = "test-hooks")))]
         let hook = None;
-        let bytes = super::commit::checked_copy(a, hook)?;
+        let bytes = super::commit::checked_copy(a, schema.as_ref(), hook)?;
         let id = a.artifact.to_string();
         if self.index.contains(&id)? {
             if self.present(&a.artifact) {

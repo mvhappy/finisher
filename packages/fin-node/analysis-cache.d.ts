@@ -8,6 +8,7 @@ import type {
   ArtifactKind,
   Recipe,
   RuntimeClass,
+  SchemaSubset,
 } from "@finisher/core-types";
 
 export type { AnalysisCacheStatus, AnalysisCommitted, AnalysisEntry, AnalysisGcResult };
@@ -50,6 +51,12 @@ export interface AnalysisCommitArgs {
   readonly durationMs: number;
   /** The projects the artifact serves (none for a library stage). */
   readonly projects?: ReadonlyArray<string>;
+  /**
+   * The producing analyzer's `artifactSchema` (8B's subset; #451): required for a pack's kind
+   * and refused for a built-in (`INVALID_REQUEST {reason: artifactSchema}`, before the file is
+   * read); fin-node compiles it per commit.
+   */
+  readonly schema?: SchemaSubset;
 }
 
 /**
@@ -58,17 +65,19 @@ export interface AnalysisCommitArgs {
  * cache path. `<kind>/` is a built-in's name (`transcript/`) or, for a pack's kind
  * `@<publisher>/<name>:<kind>`, `@<publisher>/<name>/<kind>/` (no `:` in a path segment; #313), `<kind>` with each uppercase
  * letter written `_` and its lowercase (`fAces` → `f_aces/`; #460).
- * A pack's kind is opaque here: its commit checks only that the copy is a JSON object (at most
- * 64 MiB), and its entries are listed, counted in `status().byKind` under the full name, served
- * by ref and evicted whether or not the pack is installed. Every call runs in order on the
- * cache's own thread. Errors:
+ * A pack kind's commit checks that the copy is a JSON object (at most 64 MiB, `rule: object`) and
+ * matches the `schema` passed with it (`rule: artifactSchema`, with `problems: [{path, reason}]`,
+ * at most 16, and `truncated`); its entries are listed, counted in `status().byKind` under the
+ * full name, served by ref and evicted whether or not the pack is installed, and an entry adopted
+ * at open is not validated. Every call runs in order on the cache's own thread. Errors:
  * `PLUGIN_OUTPUT_INVALID {reason: link | notRegular | linked | size | truncated | schema, rule?,
- * cause?}` (a commit's refusal of the plugin's output, never retried; `notRegular` also covers an
+ * problems?, truncated?, cause?}` (a commit's refusal of the plugin's output, never retried; `notRegular` also covers an
  * output the host cannot open or read, any I/O failure on the plugin's own file, `EACCES` and
  * `EMFILE` included, with the OS error as `cause`: attributed to the plugin and never retried;
  * neither the details nor the message name a host path), `CACHE_IO {reason: io | index}` (the host's staging, rename or index),
  * `INVALID_REQUEST` (the host's own mistake: a recipe that does not make its ref, an `outDir`
- * that is not absolute, a malformed holder or project id).
+ * that is not absolute, a malformed holder or project id, a pack kind's commit without a `schema`,
+ * a built-in's with one, or a `schema` outside the subset).
  */
 export declare class AnalysisCache {
   private constructor();

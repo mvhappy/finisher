@@ -648,3 +648,73 @@ fn a_pattern_has_a_size_limit_of_its_own() {
         assert_eq!(s.check_pinned(), Ok(()), "{p}");
     }
 }
+
+/// An object schema whose `items` are records `{n: integer}`, for many problems at once.
+fn records() -> CompiledArgs {
+    CompiledArgs::new(&schema(json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": { "n": { "type": "integer", "enum": [1, 2] } }
+                }
+            }
+        }
+    })))
+    .unwrap()
+}
+
+#[test]
+fn validate_capped_stops_at_the_cap() {
+    let c = records();
+    // Under the cap: the same problems as `validate`, not truncated.
+    let v = json!({ "items": [{ "n": "a" }, { "n": 3 }, { "m": 1 }] });
+    let (found, truncated) = c.validate_capped(&v, 16);
+    assert!(!truncated);
+    assert_eq!(found, c.validate(&v).unwrap_err());
+    assert_eq!(
+        c.validate_capped(&json!({ "items": [] }), 16),
+        (Vec::new(), false)
+    );
+    // Exactly at the cap: nothing more was found.
+    let three = json!({ "items": [{ "n": 3 }, { "n": 3 }, { "n": 3 }] });
+    let (found, truncated) = c.validate_capped(&three, 3);
+    assert_eq!((found.len(), truncated), (3, false));
+    // Over it: `max` problems, sorted by path, and `truncated`.
+    let many = json!({ "items": vec![json!({ "n": "x" }); 1000] });
+    let (found, truncated) = c.validate_capped(&many, 16);
+    assert!(truncated);
+    assert_eq!(found.len(), 16);
+    assert!(
+        found.windows(2).all(|w| w[0].path <= w[1].path),
+        "{found:?}"
+    );
+    assert!(found.iter().all(|p| p.reason == "type"));
+    // `validate` still reports every one.
+    assert_eq!(c.validate(&many).unwrap_err().len(), 1000);
+}
+
+#[test]
+fn validate_capped_keeps_messages_short() {
+    let c = records();
+    let huge = "q".repeat(1 << 20);
+    let s = one(json!({ "type": "string", "enum": ["a"] }));
+    let c2 = CompiledArgs::new(&s).unwrap();
+    let (found, _) = c2.validate_capped(&json!({ "x": huge }), 16);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].reason, "enum");
+    assert!(found[0].message.len() < 512, "{}", found[0].message.len());
+    // `validate` is unchanged: its message names the value.
+    assert!(
+        c2.validate(&json!({ "x": huge })).unwrap_err()[0]
+            .message
+            .contains(&huge)
+    );
+    // An enum over records: the offending value is cut too.
+    let (found, _) = c.validate_capped(&json!({ "items": [{ "n": 3 }] }), 16);
+    assert_eq!(found[0].reason, "enum");
+}

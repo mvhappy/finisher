@@ -202,11 +202,25 @@ impl CompiledArgs {
         Ok(CompiledArgs { root })
     }
 
+    /// Every problem of `args`, sorted by path.
     pub fn validate(&self, args: &Value) -> Result<(), Vec<ArgProblem>> {
-        let mut out = Vec::new();
+        let mut out = args::Sink::all();
         self.root.validate(args, "", &mut out);
-        out.sort_by(|a, b| a.path.cmp(&b.path));
-        if out.is_empty() { Ok(()) } else { Err(out) }
+        let mut list = out.list;
+        list.sort_by(|a, b| a.path.cmp(&b.path));
+        if list.is_empty() { Ok(()) } else { Err(list) }
+    }
+
+    /// At most `max` problems of `value` (the first found, in key and index order), sorted by
+    /// path, and whether there were more: the check stops at the first one past `max`, and a
+    /// value a message names is cut to 64 bytes, so the answer is small whatever the value's
+    /// size (an artifact's copy, #451). [`CompiledArgs::validate`] is unchanged.
+    pub fn validate_capped(&self, value: &Value, max: usize) -> (Vec<ArgProblem>, bool) {
+        let mut out = args::Sink::capped(max);
+        self.root.validate(value, "", &mut out);
+        let mut list = out.list;
+        list.sort_by(|a, b| a.path.cmp(&b.path));
+        (list, out.truncated)
     }
 }
 

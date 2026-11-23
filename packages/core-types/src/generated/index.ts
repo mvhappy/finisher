@@ -3799,6 +3799,7 @@ export interface AnalyzerContribution {
    * The kind of artifact it makes (one per job in 8C).
    */
   artifact: ArtifactKind;
+  artifactSchema?: SchemaSubset;
   /**
    * The params' defaults: an object of values of `params` (its `required` aside). The host
    * merges a request over them (`resolveAnalyzerParams`) and hashes the resolved values.
@@ -3810,7 +3811,9 @@ export interface AnalyzerContribution {
   id: string;
   inputs: AnalyzerInputs;
   /**
-   * The version of that kind's format it writes (the transcript is kv 1).
+   * The version of that kind's format it writes (the transcript is kv 1). For a pack's kind,
+   * the version of its `artifactSchema`: every analyzer of the manifest making the kind
+   * declares the same.
    */
   kv: number;
   /**

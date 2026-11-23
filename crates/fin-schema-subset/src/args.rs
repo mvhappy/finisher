@@ -1,6 +1,8 @@
-//! Checking arguments against a compiled schema: every problem is reported.
+//! Checking arguments against a compiled schema: every problem is reported, or, capped
+//! ([`Sink::capped`]), the first ones found, with the values in messages cut short.
 
 use std::cmp::Ordering;
+use std::io::Write;
 
 use serde_json::{Number, Value};
 
@@ -74,8 +76,102 @@ impl Kind {
     }
 }
 
-fn push(out: &mut Vec<ArgProblem>, path: &str, reason: &str, message: String) {
-    out.push(ArgProblem {
+/// The most bytes of a value a capped check's message shows.
+const BRIEF_BYTES: usize = 64;
+
+/// Where a check puts its problems: all of them, or at most `max`.
+pub(super) struct Sink {
+    pub(super) list: Vec<ArgProblem>,
+    max: usize,
+    /// A problem past `max` was found: the check stops.
+    pub(super) truncated: bool,
+    /// Values in messages are cut to [`BRIEF_BYTES`].
+    brief: bool,
+}
+
+/// A writer that takes at most `cap` bytes, then fails.
+struct Capped {
+    buf: Vec<u8>,
+    cap: usize,
+}
+
+impl Write for Capped {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        let room = self.cap - self.buf.len();
+        if room == 0 {
+            return Err(std::io::Error::other("full"));
+        }
+        let n = room.min(b.len());
+        self.buf.extend_from_slice(&b[..n]);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Sink {
+    pub(super) fn all() -> Sink {
+        Sink {
+            list: Vec::new(),
+            max: usize::MAX,
+            truncated: false,
+            brief: false,
+        }
+    }
+
+    pub(super) fn capped(max: usize) -> Sink {
+        Sink {
+            list: Vec::new(),
+            max,
+            truncated: false,
+            brief: true,
+        }
+    }
+
+    /// `v` as JSON, cut to [`BRIEF_BYTES`] (never rendering more) when brief.
+    fn show(&self, v: &Value) -> String {
+        if !self.brief {
+            return v.to_string();
+        }
+        let mut w = Capped {
+            buf: Vec::new(),
+            cap: BRIEF_BYTES,
+        };
+        let whole = serde_json::to_writer(&mut w, v).is_ok();
+        let text = match std::str::from_utf8(&w.buf) {
+            Ok(t) => t,
+            Err(e) => std::str::from_utf8(&w.buf[..e.valid_up_to()]).unwrap_or_default(),
+        };
+        if whole {
+            text.to_string()
+        } else {
+            format!("{text}…")
+        }
+    }
+
+    /// `k` quoted, cut to [`BRIEF_BYTES`] when brief.
+    fn key(&self, k: &str) -> String {
+        if !self.brief || k.len() <= BRIEF_BYTES {
+            return format!("{k:?}");
+        }
+        let mut end = BRIEF_BYTES;
+        while !k.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{:?}…", &k[..end])
+    }
+}
+
+/// Adds a problem; its message is made only when it is kept.
+fn push(out: &mut Sink, path: &str, reason: &str, message: impl FnOnce(&Sink) -> String) {
+    if out.list.len() >= out.max {
+        out.truncated = true;
+        return;
+    }
+    let message = message(out);
+    out.list.push(ArgProblem {
         path: path.into(),
         reason: reason.into(),
         message,
@@ -105,25 +201,27 @@ fn bounds<T: PartialOrd + std::fmt::Display + Copy>(
 }
 
 impl Node {
-    pub(super) fn validate(&self, v: &Value, path: &str, out: &mut Vec<ArgProblem>) {
+    pub(super) fn validate(&self, v: &Value, path: &str, out: &mut Sink) {
+        if out.truncated {
+            return;
+        }
         if !self.kind.admits(v) {
-            push(out, path, "type", format!("expected {}", self.kind.name()));
+            push(out, path, "type", |_| {
+                format!("expected {}", self.kind.name())
+            });
             return;
         }
         if let Some(values) = &self.one_of
             && !values.iter().any(|e| json_eq(e, v))
         {
-            push(
-                out,
-                path,
-                "enum",
-                format!("{v} is not one of the listed values"),
-            );
+            push(out, path, "enum", |o| {
+                format!("{} is not one of the listed values", o.show(v))
+            });
         }
         if let Some(c) = &self.konst
             && !json_eq(c, v)
         {
-            push(out, path, "const", format!("expected {c}"));
+            push(out, path, "const", |_| format!("expected {c}"));
         }
         let found = match (&self.kind, v) {
             (
@@ -134,23 +232,20 @@ impl Node {
                 Value::Object(o),
             ) => {
                 for name in required.iter().filter(|n| !o.contains_key(*n)) {
-                    push(
-                        out,
-                        path,
-                        "required",
-                        format!("missing required argument {name:?}"),
-                    );
+                    push(out, path, "required", |_| {
+                        format!("missing required argument {name:?}")
+                    });
                 }
                 for k in sorted_keys(o) {
+                    if out.truncated {
+                        break;
+                    }
                     let here = format!("{path}/{}", escape(k));
                     match properties.get(k) {
                         Some(child) => child.validate(&o[k], &here, out),
-                        None => push(
-                            out,
-                            &here,
-                            "additionalProperties",
-                            format!("unknown argument {k:?}"),
-                        ),
+                        None => push(out, &here, "additionalProperties", |o| {
+                            format!("unknown argument {}", o.key(k))
+                        }),
                     }
                 }
                 Vec::new()
@@ -181,6 +276,9 @@ impl Node {
             }
             (Kind::Array { items, min, max }, Value::Array(a)) => {
                 for (i, item) in a.iter().enumerate() {
+                    if out.truncated {
+                        break;
+                    }
                     items.validate(item, &format!("{path}/{i}"), out);
                 }
                 bounds(
@@ -194,7 +292,7 @@ impl Node {
             _ => Vec::new(),
         };
         for (reason, message) in found {
-            push(out, path, &reason, message);
+            push(out, path, &reason, |_| message);
         }
     }
 }
