@@ -13,6 +13,8 @@ fin-core = { path = "../fin-core" }
 # The argument and slot schema subset and its checker (audit PLUG-8: a leaf crate fin-core can
 # call at replay), re-exported as `schema_subset`.
 fin-schema-subset = { path = "../fin-schema-subset" }
+# Stage ABI 1's seed (arch D48, #315); the version fin-core and fin-compositor already lock.
+blake3 = "1"
 schemars = { version = "1", features = ["semver1"] }
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
