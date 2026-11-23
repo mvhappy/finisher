@@ -37,6 +37,11 @@ export const RegistryCommandSchema = Schema.Struct({
   name: Schema.String,
   /** The stable id (arch D54): the first shipped name, frozen from the first public release. */
   id: Schema.String,
+  /**
+   * The tool name for a model API or an MCP client (arch D54, `tool-names.ts`): the id with
+   * `.` → `_`. Every command has one; the plugin pattern row has none.
+   */
+  toolName: Schema.optionalKey(Schema.String),
   /** The command's old names, when it has any. */
   aliases: Schema.optionalKey(Schema.Array(RegistryAliasSchema)),
   group: Schema.String,
