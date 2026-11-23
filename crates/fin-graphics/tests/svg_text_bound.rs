@@ -260,6 +260,110 @@ fn marker_text_is_charged_per_placement() {
     svg::sanitise_for(&circle(r#"<rect width="2" height="2"/>"#), &faces).unwrap();
 }
 
+/// The `marker-mid` placements charged are the ones usvg draws (#130 re-review, R1): a path's
+/// segments as tiny-skia's path builder keeps them (a move after a move replaces it, a close
+/// after a close is dropped, a close is no placement), arcs as the cubics kurbo makes of them.
+#[test]
+fn mid_marker_placements_are_the_ones_usvg_draws() {
+    let _serial = serial();
+    let (bytes, pins) = complex();
+    let faces = Faces::new(&bytes, &pins);
+    // The marker draws a filled square (what usvg's tree shows per placement) and a character.
+    let marked = |d: &str, mid: bool| {
+        let set = if mid { r##"marker-mid="url(#m)""## } else { "" };
+        doc(&format!(
+            r##"<defs><marker id="m" overflow="visible"><rect width="1" height="1"/><text y="5">a</text></marker></defs><path d="{d}" fill="none" stroke="black" {set}/>"##
+        ))
+    };
+    fn filled(g: &usvg::Group) -> usize {
+        g.children()
+            .iter()
+            .map(|n| match n {
+                usvg::Node::Group(g) => filled(g),
+                usvg::Node::Path(p) => usize::from(p.fill().is_some()),
+                _ => 0,
+            })
+            .sum()
+    }
+    for d in [
+        "M0 0 L10 0 L10 10 Z",
+        "M0 0 L10 0 L10 10 Z L20 20",
+        "M0 0 L10 0 Z Z M5 5 L6 6",
+        "M0 0 M1 1 L2 2 L3 3",
+        "m0 0 l10 0 z l5 5 z m3 3 l1 1",
+        "M0 0 A5 5 0 1 0 10 0 L20 0",
+        "M0 0 a5 5 0 0 1 10 0 a5 5 0 0 1 -10 0 a5 3 30 1 1 7 7 l1 1",
+        "M0 0 A0 5 0 0 1 10 0 L5 5",
+        "M0 0 Q5 5 10 0 T20 0 S30 5 40 0 H50 V10 h5 v5 Z",
+        "M0 0 A1000000 1000000 0 1 0 1 0 L2 2",
+        "M0 0 L10 0 L10 10 L20 20 # 5 5",
+    ] {
+        let tree = usvg::Tree::from_str(&marked(d, true), &usvg::Options::default()).unwrap();
+        let drawn = filled(tree.root()) as u64;
+        let once = svg::sanitise_for(&marked(d, false), &faces)
+            .unwrap()
+            .text_bytes;
+        let all = svg::sanitise_for(&marked(d, true), &faces)
+            .unwrap()
+            .text_bytes;
+        assert_eq!(all % once, 0, "{d}");
+        assert_eq!(all / once - 1, drawn, "{d}");
+    }
+}
+
+/// The pre-pass's own heap peak for `svg` with `faces`, over what it was before (bytes).
+fn prepass_peak(svg: &str, faces: &Faces) -> usize {
+    let before = LIVE.load(Ordering::Relaxed);
+    PEAK.store(before, Ordering::Relaxed);
+    let verdict = svg::sanitise_for(svg, faces).map(|s| s.text_bytes);
+    let peak = PEAK.load(Ordering::Relaxed);
+    drop(verdict);
+    peak - before
+}
+
+/// Counting `marker-mid` placements expands no arc (#130 re-review, R1): a path no mid marker
+/// is drawn on (here in `defs`, unused) is not read, and where one is drawn an arc's cubics are
+/// counted, never built (svgtypes builds every cubic of an arc before it yields the first),
+/// within a budget: past it the path's placements are not counted, so text there is refused.
+#[test]
+fn mid_marker_counting_expands_no_arc() {
+    let _serial = serial();
+    let (bytes, pins) = complex();
+    let faces = Faces::new(&bytes, &pins);
+    let unused = |r: &str| {
+        doc(&format!(
+            r##"{}{}<defs><path d="M0 0 A{r} {r} 0 1 1 {r} {r}"/></defs>"##,
+            marker("a"),
+            marked_path(10, r##"marker-mid="url(#m)""##)
+        ))
+    };
+    let small = prepass_peak(&unused("1"), &faces);
+    let huge = prepass_peak(&unused("1e24"), &faces);
+    assert!(huge < small + (64 << 10), "{small} B, then {huge} B");
+    svg::sanitise_for(&unused("1e300"), &faces).unwrap();
+    // Drawn on: counted without building its cubics (about 11,000 here) ...
+    let used = |r: &str| {
+        doc(&format!(
+            r##"{}<path d="M0 0 A{r} {r} 0 1 1 {r} {r}" stroke="black" marker-mid="url(#m)"/>"##,
+            marker("a")
+        ))
+    };
+    let small = prepass_peak(&used("1"), &faces);
+    let huge = prepass_peak(&used("1e24"), &faces);
+    assert!(huge < small + (64 << 10), "{small} B, then {huge} B");
+    // ... and past the budget (about 350,000 cubics, which took svgtypes minutes) refused at
+    // once. A radius kurbo's subdivision overflows on makes no cubic (nothing drawn), as usvg.
+    let started = std::time::Instant::now();
+    let e = svg::sanitise_for(&used("1e33"), &faces).unwrap_err();
+    assert_eq!(e.code, "SVG_UNSAFE", "{e:?}");
+    let once = svg::sanitise_for(&used("1"), &faces).unwrap().text_bytes;
+    let none = svg::sanitise_for(&used("1e300"), &faces)
+        .unwrap()
+        .text_bytes;
+    assert!(none < once, "{none} B, {once} B with a small arc");
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+}
+
 /// usvg keeps every `font-variation-settings` entry (duplicates too) and copies the list into
 /// each text chunk and span it lays out: 40,000 positioned characters under one list of 1,000
 /// entries copy it 40,000 times. Such a list is refused before anything is laid out.

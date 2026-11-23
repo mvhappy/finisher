@@ -20,6 +20,7 @@ svg = [
     "dep:memchr",
     "dep:skrifa",
     "dep:svgtypes",
+    "dep:kurbo",
 ]
 # `lottie` takes `png` too: slot images reach thorvg as PNGs Finisher encodes; and `image`:
 # image slots are decoded within the frame's budget (`lottie::budget`).
@@ -60,6 +61,9 @@ simplecss = { version = "0.2", optional = true }
 # charges a marker's text per (`svg/prepass/marks.rs`): usvg's own parser, the same version (no
 # new crate in the lock).
 svgtypes = { version = "0.16", optional = true }
+# Its arcs' cubics counted one by one, never built (`svg/prepass/marks.rs`): svgtypes' own arc
+# subdivision, the same version and features (no new crate in the lock).
+kurbo = { version = "0.13", default-features = false, features = ["std"], optional = true }
 # Glyph outline points for the text bound with pinned faces (`svg/faces.rs`, #130): usvg's own
 # outline reader, the same version and features (no new crate in the lock).
 skrifa = { version = "0.44", default-features = false, features = ["std"], optional = true }

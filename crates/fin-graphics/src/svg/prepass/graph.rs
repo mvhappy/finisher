@@ -469,10 +469,14 @@ pub(crate) fn check(
     if g.full() {
         return Err(too_many_edges());
     }
-    // Where markers are set, the shapes' marker placements (their paths parsed only then).
+    // Where markers are set, the shapes' marker placements (their paths read only then, and
+    // only where a `marker-mid` can be drawn on them).
     if g.sets.iter().any(|s| s & 0b11100 != 0) {
+        let mid = walk::under_mid(&g.edges);
+        let mut budget = super::marks::MAX_ARC_CUBICS;
         for e in &elements {
-            (g.own[idx(*e)].shapes, g.own[idx(*e)].mids) = super::marks::placements(*e);
+            let i = idx(*e);
+            (g.own[i].shapes, g.own[i].mids) = super::marks::placements(*e, mid[i], &mut budget);
         }
     }
     let total = walk::walk(idx(doc.root_element()), &g.edges, &g.own, n)?;

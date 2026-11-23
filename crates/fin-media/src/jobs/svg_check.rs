@@ -44,8 +44,11 @@ pub const SVG_STACK: &str = "usvg 0.49.0, resvg 0.49.0";
 /// bump: it applies only with faces, which a verdict's key names. 6 (#130 review): a marker's
 /// text counted once per placement (start and end once a shape, mid at each inner segment; a
 /// text-bearing mid marker on a `rect`, `circle` or `ellipse` refused), and
-/// `font-variation-settings` lists of more than 16 entries refused.
-pub const SVG_PREPASS_VERSION: u32 = 6;
+/// `font-variation-settings` lists of more than 16 entries refused. 7 (#130 re-review, R1): mid
+/// placements counted only on the shapes a `marker-mid` can be drawn on, as usvg draws them (a
+/// close no placement, a move after a move one), arcs' cubics counted within a budget, never
+/// built.
+pub const SVG_PREPASS_VERSION: u32 = 7;
 
 /// The job's one input file (in `in/`).
 pub const SVG_CHECK_INPUT: &str = "in/svg.svg";

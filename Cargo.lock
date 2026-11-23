@@ -1365,6 +1365,7 @@ dependencies = [
  "image-webp",
  "imagesize",
  "kamadak-exif",
+ "kurbo",
  "memchr",
  "png",
  "resvg",

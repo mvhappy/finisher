@@ -136,3 +136,23 @@ fn placements(flags: u8, at: &Own) -> u64 {
     let mid = if flags & MARK_MID != 0 { at.mids } else { 0 };
     ends.saturating_mul(at.shapes).saturating_add(mid)
 }
+
+/// The nodes a `marker-mid` may be drawn on: each node with a `marker-mid` edge and what it
+/// holds (children and `<use>` copies, transitively), the shapes whose mid placements the walk
+/// multiplies a marker's text by (#130 re-review, R1).
+pub(super) fn under_mid(edges: &[Vec<Edge>]) -> Vec<bool> {
+    let mut seen: Vec<bool> = edges
+        .iter()
+        .map(|out| out.iter().any(|e| e.flags & MARK_MID != 0))
+        .collect();
+    let mut stack: Vec<usize> = (0..edges.len()).filter(|&i| seen[i]).collect();
+    while let Some(i) = stack.pop() {
+        for e in edges[i].iter().filter(|e| e.flags & TREE != 0) {
+            if !seen[e.to as usize] {
+                seen[e.to as usize] = true;
+                stack.push(e.to as usize);
+            }
+        }
+    }
+    seen
+}
