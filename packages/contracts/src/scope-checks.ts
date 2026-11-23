@@ -66,7 +66,8 @@ export function requiredScopes(tag: FinRpcTag, payload: unknown, facts: RuleFact
  * (`only`); a device-only payload from any other principal; a human-only scope needs a human;
  * every scope the call needs held. A UI hint only: it cannot see the chain's later checks (a
  * parent's own children, reach, command rules, whether a person is present), and the chain
- * stays the authority.
+ * stays the authority. Without `facts` it also misses the escalations that read resolved facts
+ * (`RuleFacts`, e.g. a protected target).
  */
 export function mayCall(
   principal: { readonly kind: PrincipalKind; readonly human: boolean; readonly scopes: ReadonlyArray<Scope> },
