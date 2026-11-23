@@ -16,7 +16,13 @@ SVG pinned fonts in looks: #130 (text bound with the faces before shaping) and #
 
 ## Next step
 - Re-review R1-R6 fixed (da5998b04..14d1ba17e), targeted checks green; Codex review of those
-  commits (codex_o out until 01:34 CET 2026-11-24), land.
+  commits (codex_o out until 01:34 CET 2026-11-24), Opus review (claude-o) of the fixes: one must-fix (R3 per-frame font re-hash), being fixed; then land.
+
+## Open (become issues at landing)
+- Opus review opt 3: a drifted font's back-off is keyed on the SVG file, not the font (svg-check.ts:407,451).
+- Opus review opt 5: an unpinned check face is faceMissing (final), otherFaces would fit (svgs.rs:139).
+- Opus review opt 6: marks.rs:170 relies on kurbo's doc-hidden ArcAppendIter.
+- svg-check.ts is 599 lines (cap 600): split before the next change.
 
 ## Blockers/questions
 - None open.
