@@ -72,7 +72,7 @@ to Task 2's spec file when it lands). The remaining 6F tasks (#148) are 6F's.
 - **Batch 2 (Tasks 4–6):** skew. Task 4 after schema-9 plan Tasks 1–3 land; Task 5 any time after
   Task 2; Task 6 after both. Ends with a Codex review.
 - **Batch 3 (Tasks 3, 7):** the composited frame (after 6F Tasks 9 and 16) and the gate wiring
-  (after 6F Task 23). Ends with a Codex review; #317 closes with the merge of Task 7.
+  (after #148 closes; owner question 3). Ends with a Codex review; #317 closes with the merge of Task 7.
 
 Each task is its own branch from `sp4c-edit-breadth`, landed before the next of its batch starts.
 
@@ -111,8 +111,12 @@ wider interface `ClientRpc extends PreviewRpc`, so `PreviewSession`'s `Pick` is 
      byte-equal (key order) is compared as parsed JSON, and the test says which.
 3. **Connection.** One WebSocket to `/rpc` offering one `finisher.v<n>` per version of
    `{PROTOCOL_MIN..PROTOCOL_VERSION}` and `finisher.ticket.<ticket>` (the upgrade picks the
-   highest, client-contract plan D-5). A refused upgrade (426) is read as
-   `PROTOCOL_MISMATCH {serverRange, clientRange}` from its body. After a close the client opens
+   highest, client-contract plan D-5). A browser cannot read a refused upgrade (the
+   WebSocket API gives an error and an abnormal close, no status or body), so when the socket
+   fails before it opens the client asks the same origin's plain `/rpc` over HTTP, which answers
+   426 with `{protocol: {min, max}}` (`apps/finisherd/src/http/front.ts:168`): a server range
+   that excludes every offered version is `PROTOCOL_MISMATCH {serverRange, clientRange}`;
+   anything else (no answer, an overlapping range) stays a transport failure. After a close the client opens
    a new socket (a new ticket) on the next call and never replays a call or a stream:
    `PreviewSession` already owns re-snapshot and backoff (`snapshot.ts:72-78`).
    - Decided (design review, 2026-11-23): as written. The ticket comes from the embedder
@@ -122,6 +126,17 @@ wider interface `ClientRpc extends PreviewRpc`, so `PreviewSession`'s `Pick` is 
    `Exit`, throw the `FinErrorLike` of a failed one, and stop on `signal`.
 5. **Unknown members (arch D39).** A frame of an unknown `_tag` is skipped and counted
    (`stats().skipped`); an unknown field is ignored.
+
+- **Review fixes (Codex, 2026-11-23).** (1) The 426 body is read by an HTTP check, not
+  from the WebSocket (point 3, rewritten): `apps/finisherd/src/upgrade.ts:110` puts the range in
+  a response browser script never sees. Tests: the refused upgrade itself is asserted on the
+  runner side with `ws` (`refused_upgrade_answers_426_with_range`); the client's error is
+  asserted through the real browser API in the harness (Task 6 row S4) and, in vitest, against a
+  WebSocket double that only errors and closes (`failed_open_then_http_range_is_mismatch`,
+  `failed_open_with_overlapping_range_is_transport_error`), replacing
+  `refused_upgrade_is_protocol_mismatch`. (2) `ClientRpc` also wraps `server.hello`,
+  `project.list` and `media.previewFrames` (Task 2 uses them), and every `txCommit` takes the
+  `generation` read with the snapshot (`packages/contracts/src/rpc.ts:289`).
 
 ### Steps
 
@@ -196,6 +211,26 @@ against this server; binary resolved as the test-infra plan Task 2 resolves it),
 3. **Shells.** Chromium (headless, SwiftShader) is the gate; the two Electron projects of
    `playwright.config.ts` run the same spec and are reported, required from Task 7 on.
 
+- **Review fixes (Codex, 2026-11-23).** (1) **An isolated project.** `project.create`
+  without a folder goes to the first project root, by default the user's own Finisher folder
+  (`apps/finisherd/src/net/server-settings.ts:120`, `:148`), and the harness hands the server
+  its inherited environment (`fixtures.ts`). `startHarness` therefore writes a settings file in
+  its throwaway server-data folder with `server.projectRoots` set to a folder beside it, and the
+  spec asserts the created project's folder is under it. `project.ts` seeds the timeline, a
+  track and the generated source media there (6F Task 13's generator when it has landed), and
+  makes the proxies the frame step needs through the route 6F names (`proxy540`,
+  `fin media proxy`). (2) **Edits.** Every commit passes the snapshot's `generation`; a later tx
+  names an earlier tx's new entity by the id in the returned record's `bindings`. (3)
+  **Resync.** The page holds the reconnect (the `ticket()` promise) until both `fin` writes
+  have finished, releases it, sees the `snapshot` event, and then one more `fin` edit must
+  arrive as a streamed `applied` event on the reopened stream. (4) **Reds.** Step 2.1 is red
+  eight times, once per step, each for its own reason (the step list is run with the page-side
+  step stubbed to a no-op, one at a time); 2.3 gains the two missing mutations: apply the fourth
+  edit twice before hashing (`state` must fail) and answer the plan of another branch (`frame`
+  must fail). (5) The step names live in `packages/preview/harness/gate-steps.json` (new, owned
+  by this task), which the spec asserts it ran in full and Task 7's checker reads; later plans
+  add a name there, not in the checker.
+
 ### Steps
 
 - [ ] **2.1 Failing test.** `client-path.spec.ts` with the eight steps → FAIL at `connect`
@@ -229,6 +264,13 @@ does not exist yet: 6F Task 16, on 6F Tasks 8–9 and 13.
   `fin look` at that time) plus T0 parity where the 6F parity suite (Task 21) has landed. After
   the `edit` step's trim the frame at the trimmed time differs from the one before it (the edit
   reached the picture). The plan-hash check stays as the first half of the step.
+- **Review fixes (Codex, 2026-11-23).** Frame ids and plan hashes pass when nothing is
+  presented, so the drawn half asserts pixels: the 6F compositor presented a frame on the
+  canvas (its presented-frame counter advanced and a readback of the canvas is not the clear
+  colour), the readback at the trimmed time differs between before and after the trim, and the
+  frame id sampled for that presentation equals `fin look`'s. Media reaches the page through
+  the proxies of Task 2's fixture and `media.url`. T0 parity is not part of this gate: it is
+  6F Task 21's parity build, run by its own job.
 
 - [ ] **3.1 Failing test:** the `frame` step's new half → FAIL (no canvas output). **3.2**
   implement. **3.3 Spec:** the Task 2 notes gain "a drawn frame equal to `fin look`'s".
@@ -279,6 +321,22 @@ new `scripts/check-skew-features.mjs` (a gate).
    (`packages/fin-node/native.js:11`). Nothing in the default profile dirs
    changes.
 
+- **Review fixes (Codex, 2026-11-23).** (1) **The whole step.** The synthetic row is
+  added to **both** step tables (records and snapshots) and, for the additive class, its `from`
+  to `CLIENT_TX_IDENTITY_FROM` (schema-9 plan Task 1 points 1–2); the breaking class adds a
+  non-identity `ClientOpStep` instead, so an older client's tx is refused by the step, not by a
+  constant. The new member is added to the model (`crates/fin-core/src/model/`), the op to the
+  `Op` enum (`crates/fin-core/src/ops/defs.rs:53`) and to `ops/dispatch.rs`, all under the
+  features. Files gain those three. (2) **No newer `fin`.** Nothing builds a feature-matched
+  `fin`, and none is needed: the newer writer in Task 6 is a runner-side fixture
+  (`harness/skew-writer.ts`) that sends explicit txs at the synthetic version through the real
+  RPC. (3) **Reds.** The commands are unfiltered and named per class:
+  `rtk cargo test -p fin-core --features test-skew-additive` and
+  `rtk cargo test -p fin-core --features test-skew-breaking` (a filter `upgrade` would skip the
+  probe op's tests under `ops`); added tests `ops::skew_probe::tests::applies_and_replays`,
+  `upgrade::client_ops::tests::skew_breaking_refuses_older_client_tx`,
+  `skew_additive_accepts_older_client_tx`.
+
 ### Steps
 
 - [ ] **4.1 Failing tests.** `crates/fin-core`: with `--features test-skew-additive`,
@@ -313,27 +371,41 @@ and is not an older client.
    `SCHEMA_VERSION` is one below the tree's. (b) A pinned older package: none exists. (c) A
    downgraded step table in today's tree: not older code.
    - Decided (design review, 2026-11-23): (a). The pin is
-     `{commit, schemaVersion, firstClientSchema, distSha256?}`: `commit` is the last commit of
-     the integration branch at `schemaVersion` that contains Task 2's `clientPath` namespace.
-2. **Before an N−1 client exists.** The client path first exists at the schema Task 2 lands
-   on. If that is already the tree's schema, there is no older client to build.
-   - Decided (design review, 2026-11-23): then `commit` is `null` and `firstClientSchema` equals
-     `schemaVersion`; row S1 of Task 6 reports "no N−1 client yet" and only then may be absent.
+     `{commit, schemaVersion, firstClientSchema, seam, distSha256?}`: `commit` is the last commit
+     of the integration branch at `schemaVersion`.
+2. **What the old build must contain.** Not this plan's harness driver: the row drives the old
+   build's **production modules** from the current page, unpatched, through the interfaces 6F
+   froze (`PreviewSession`, `SessionHandle`, `PreviewRpc`, and the wasm `Session` bindings:
+   `fromSnapshot`, `apply`, `rev`, `generation`, `frameHash`, `stateHash`). They exist at schema
+   8 since `7b9cdfade`, so a schema-8 pin exists the day the tree reaches 9.
+   - Decided (design review, 2026-11-23; review fix): `seam` lists those export names; the
+     build script and row S1 check at execution that the old dist exports each of them and fail
+     otherwise. `commit` is `null` only while `SCHEMA_VERSION` equals `firstClientSchema` (8:
+     no client existed at 7); from the first step on, S1 is required and never absent.
      `check-skew-pin.mjs` fails when: `SCHEMA_VERSION` (read from
-     `packages/core-types/schema/fin-core.schema.json` `x-schemaVersion`) is more than one above
-     `pin.schemaVersion`; it is one above and `commit` is `null`; `commit` is not an ancestor of
-     `HEAD`; or the schema file at `commit` does not say `pin.schemaVersion`. So a model bump
-     cannot merge without moving the pin to the last commit before it. *Sequencing note:* if
-     Task 2 lands before the schema-9 step merges, S1 is real from the first day (schema 8
-     against 9, breaking).
+     `packages/core-types/schema/fin-core.schema.json` `x-schemaVersion`) is not exactly one
+     above `pin.schemaVersion` (or equal to it with a `null` commit at `firstClientSchema`);
+     `commit` is not an ancestor of `HEAD`; or the schema file at `commit` does not say
+     `pin.schemaVersion`. So a model bump cannot merge without moving the pin to the last commit
+     before it.
 3. **How it is built.** `git worktree add --detach <target>/skew-client/<commit>/src <commit>`,
    `pnpm install --frozen-lockfile --offline` there, its own `CARGO_TARGET_DIR`
    (`<target>/skew-client/<commit>/target`), then that tree's two build scripts; the result is
    `<…>/src/packages/preview/dist`, cached by commit (a second run only checks it). The script
    removes the worktree registration on failure and has `--clean`.
-   - Decided (design review, 2026-11-23): as written. CI fetches the pinned commit explicitly
-     (a shallow clone does not have it). `distSha256` is recorded when wasm builds are
+   - Decided (design review, 2026-11-23): as written. CI checks out with full history (the
+     ancestry check needs it; fetching one commit proves nothing about ancestry), and seeds the
+     pnpm store from the **pin's** lockfile before the offline install (`pnpm fetch` in the old
+     worktree, cached by that lockfile's hash). `distSha256` is recorded when wasm builds are
      reproducible on the CI image, else omitted (not asserted across hosts).
+
+- **Review fixes (Codex, 2026-11-23).** S1 could be absent, and a pin taken when Task 2
+  landed would have lacked the `probe()` Task 6 adds: both are gone with point 2 (the old build
+  is driven through frozen production interfaces, checked at execution; S1 is required once the
+  tree is past schema 8). Tests added: `seam_export_missing_fails`,
+  `equal_schema_with_commit_fails`, `shallow_history_is_refused_not_passed`;
+  `null_pin_builds_nothing` holds only at `firstClientSchema`. A later **additive** step's plan
+  moves the pin and registers the edit S1 then needs (Task 6, review fix 3).
 
 ### Steps
 
@@ -354,7 +426,9 @@ and is not an older client.
 **Problem.** No test runs two builds against each other. What an older client shows is whatever
 falls out: a retry loop, "damaged history", or the right "update needed".
 
-**Depends on:** Tasks 2, 4, 5; schema-9 plan Tasks 1–3.
+**Depends on:** Tasks 2, 4, 5; schema-9 plan Tasks 1–3 and its step to 9 (S1 needs a tree one
+step past the pin); 6F Tasks 9, 13, 16 and Task 3 for the drawn-frame halves of S2 (the rows land
+without them and gain them with Task 3).
 
 **Files.** New `packages/preview/harness/specs/skew.spec.ts`,
 `packages/preview/harness/skew.ts` (starts the harness with another dist or another addon).
@@ -366,7 +440,7 @@ reports what the client ended with: last event, error code and details, frames d
 
 | Row | Client | Server | Class | Must hold |
 |---|---|---|---|---|
-| S1 | pinned N−1 dist (Task 5) | this tree | the real last step's (read from the schema file's `x-minReaderSchema`, schema-9 plan Task 1) | the expectations of that class, below |
+| S1 | pinned N−1 production modules (Task 5), driven by this tree's page | this tree | the real last step's (read from the schema file's `x-minReaderSchema`, schema-9 plan Task 1) | the expectations of that class, below |
 | S2 | this tree | `skew-next` additive (Task 4) | additive | see below |
 | S3 | this tree | `skew-next` breaking (Task 4) | breaking | see below |
 | S4 | this tree, offering only `finisher.v<PROTOCOL_VERSION+1>` | this tree | protocol | the upgrade is refused 426; the client reports `PROTOCOL_MISMATCH` naming both ranges |
@@ -401,6 +475,37 @@ same project works.
 3. **Skew in the other direction** (a client one step ahead of the server): out of D49's
    wording; recorded as a follow-up issue when Task 6 lands, not built here.
 
+- **Review fixes (Codex, 2026-11-23).** (1) **S1 is real and required.** The page loads
+  the pinned build's production modules from a second folder of the served harness directory
+  (`skew.ts` composes `<dist>/` plus `n-1/` in the target dir) and drives them with the current
+  wire client; `probe()` is current-page code. Stated limit: the transport is this tree's; the
+  old code is the wasm core, the session logic and the model types. #317 does not close without
+  S1 having run (Dependencies). (2) **A guarded write.** Raw `ClientRpc.txCommit` checks
+  nothing, and the session handle only reads (`packages/preview/src/session/snapshot.ts:39-46`).
+  This task adds the format-aware entry point: `Session::writable()` in `fin-wasm`
+  (`core/session.rs`, bindings; the partial mark of schema-9 plan Task 3) and
+  `commitGuarded(session, rpc, tx)` in new `packages/preview/src/session/write.ts`, which
+  refuses `NEWER_FORMAT {class: "additive"}` before any frame is sent. The D50 plan's `propose`
+  calls the same check. S2 asserts: zero `tx.commit` frames on the wire after the refusal
+  (counted by the wire client's `stats()`), later known ops still apply, and a client
+  reconnected onto the partial branch is read-only again. (3) **Who writes what.** The newer
+  writer is `harness/skew-writer.ts` (runner side, the wire client over `ws`), which commits
+  txs at the synthetic version, `skew.probe` included; no newer `fin`. S2 proves the older
+  client **writes at N−1** and the server stores it (`schemaVersion` of the returned record's
+  tx). S3 sends, from the runner, a valid tx at the older version with the project's
+  `generation` read by a current client outside the failed session, and it is refused by the
+  non-identity client-op step (`SCHEMA_VERSION` naming both). When the real last step is
+  additive, S1's server is a production build with no `skew.probe`: the plan of that step
+  registers a real new-feature edit in `harness/skew-edits.json` (new, keyed by schema
+  version), and S1 covers both a write that uses nothing new and the first record that does;
+  fixtures use the edit shape of each schema (assets differ across 8 → 9, schema-9 plan
+  Task 8). (4) **Reds.** 6.1 is red per row for its behaviour, not for a missing option: the
+  fixture options land first in their own commit, then each row is seen failing (S1: seam not
+  served; S2: the guard does not exist, a commit frame is sent; S3: no refusal by a step;
+  S4: the error is a transport failure). Files gain `harness/skew-writer.ts`,
+  `harness/skew-edits.json`, `packages/preview/src/session/write.ts`,
+  `crates/fin-wasm/src/{core,bindings}/session.rs`.
+
 ### Steps
 
 - [ ] **6.1 Failing tests.** `skew.spec.ts` `s1_real_previous_client`, `s2_additive_keeps_working`,
@@ -422,7 +527,8 @@ same project works.
 **Problem.** A harness spec that nothing requires is not a gate: browser rows skip without
 Chromium unless `FIN_REQUIRE_BROWSER=1` (6F Task 23), and `scripts/gates.mjs` cannot start one.
 
-**Depends on:** Tasks 2, 3, 6; 6F Task 23 (the Linux CI job that installs the pinned Chromium).
+**Depends on:** Tasks 2, 3, 6; **#148 closed** (all of 6F: arch §24 and #317 say "after 6F
+lands"; owner question 3 asks whether a narrower prerequisite is acceptable).
 
 **Files.** `.github/workflows/ci.yml` (the 6F browser job runs `client-path` and `skew` with
 `FIN_REQUIRE_BROWSER=1` and `FIN_REQUIRE_BROWSER_GPU=1`; a step fetches the pinned commit and
@@ -435,6 +541,20 @@ what `scripts/check-ci-tests.mjs` checks), `docs/specs` notes.
   Task 2's list (matched by name), or when no workflow job runs both with the two `REQUIRE`
   variables. The specs run on every push to the integration branch and every pull request, not
   nightly. Electron rows are required in the same job from this task on.
+
+- **Review fixes (Codex, 2026-11-23).** (1) **Early work and activation are apart.**
+  Tasks 1–6 land when their own dependencies allow; the runs become required, and #317 closes,
+  only after #148. (2) **Shells.** 6F Task 23 installs Chromium only; this task also provisions
+  both Electron shells and the open-codecs library (`scripts/fetch-electron-ffmpeg.mjs`) in the
+  job. (3) **Executed, not named.** A static name match misses a runtime skip such as
+  `fixtures.ts:189-192` (`testInfo.skip` for the open-codecs shell off Linux). The job writes
+  Playwright's JSON report and `check-client-gates.mjs --report <file>` fails unless every name
+  of `gate-steps.json` and every row S1–S4 **ran and passed** in each required shell, with zero
+  skipped results on the Linux job; the static half stays for local `pnpm gates`. Test added:
+  `runtime_skip_in_report_fails`, `row_missing_from_report_fails`. (4) **Required for real.**
+  The task ends with the two checks marked required in the forge's branch protection for the
+  integration branch (an owner action; owner question 1) and a note in the handoff that it was
+  seen refusing a red run.
 
 - [ ] **7.1 Failing test:** `check-client-gates.test.mjs` `skipped_row_fails`,
   `missing_step_fails`, `workflow_without_require_fails` → FAIL. **7.2** implement, wire CI.
@@ -452,11 +572,11 @@ what `scripts/check-ci-tests.mjs` checks), `docs/specs` notes.
 | Task | Creates | Edits |
 |---|---|---|
 | 1 | `packages/preview/src/rpc/*`, `test/{wire,ws-client}.test.ts`, `test/support/ws-server.ts` | `packages/preview/src/{index.ts, session/rpc.ts}` |
-| 2 | `packages/preview/harness/{client-path.ts, project.ts, specs/client-path.spec.ts}` | `harness/{harness.ts, fixtures.ts, README.md}` |
+| 2 | `packages/preview/harness/{client-path.ts, project.ts, gate-steps.json, specs/client-path.spec.ts}` | `harness/{harness.ts, fixtures.ts, README.md}` |
 | 3 | — | `harness/{client-path.ts, specs/client-path.spec.ts}` |
-| 4 | `crates/fin-core/src/ops/skew_probe.rs`, `scripts/{build-skew-next,check-skew-features}.mjs` (+ tests) | `crates/fin-core/{Cargo.toml, src/model/mod.rs, src/upgrade/steps.rs, src/ops/mod.rs}`, `crates/fin-node/Cargo.toml`, `scripts/gates.mjs` |
+| 4 | `crates/fin-core/src/ops/skew_probe.rs`, `scripts/{build-skew-next,check-skew-features}.mjs` (+ tests) | `crates/fin-core/{Cargo.toml, src/model/mod.rs, src/upgrade/steps.rs, src/upgrade/client_ops.rs, src/ops/{mod,defs,dispatch}.rs}`, `crates/fin-node/Cargo.toml`, `scripts/gates.mjs` |
 | 5 | `third_party/skew-client.json`, `scripts/{build-skew-client,check-skew-pin}.mjs` (+ tests) | `scripts/gates.mjs` |
-| 6 | `harness/{skew.ts, specs/skew.spec.ts}` | `harness/{fixtures.ts, client-path.ts}` |
+| 6 | `harness/{skew.ts, skew-writer.ts, skew-edits.json, specs/skew.spec.ts}`, `packages/preview/src/session/write.ts` | `harness/{fixtures.ts, client-path.ts}`, `crates/fin-wasm/src/{core,bindings}/session.rs` |
 | 7 | `scripts/check-client-gates.mjs` (+ test) | `.github/workflows/ci.yml`, `scripts/gates.mjs` |
 
 ## Collisions
@@ -466,7 +586,8 @@ what `scripts/check-ci-tests.mjs` checks), `docs/specs` notes.
   adds its own namespace file and one registration line; whoever lands second merges the
   registration. Task 2's `project.ts` is the RPC-made project; if 6F Task 13 lands first, reuse
   its generator and drop the duplicate.
-- **A1 schema 9 (`arch-d40-schema9`).** Task 4 edits `upgrade/steps.rs` (created there) and
+- **A1 schema 9 (`arch-d40-schema9`).** Task 6 edits `crates/fin-wasm/src/core/session.rs`
+  (`writable()`), which that branch's Task 3 also changes: after it. Task 4 edits `upgrade/steps.rs` (created there) and
   `model/mod.rs` `SCHEMA_VERSION`: strictly after that branch merges. Task 6's expectations use
   its error details.
 - **`2026-11-23-arch-client-additions.md`.** Its pending-op and presence tasks edit
@@ -489,12 +610,15 @@ what `scripts/check-ci-tests.mjs` checks), `docs/specs` notes.
 
 ## Dependencies
 
-- **Can start now:** Task 1, Task 2 (stage 1), Task 5.
-- **After schema-9 plan Tasks 1–3 land:** Task 4, then Task 6.
-- **After 6F Tasks 9, 13, 16:** Task 3. **After 6F Task 23:** Task 7. #317 stays blocked by
-  #148 for these two only.
+- **Can start now:** Task 1, Task 2 (stage 1), Task 5 (the pin stays `null` until the tree is
+  at schema 9).
+- **After schema-9 plan Tasks 1–3 and its step to 9 land:** Task 4, then Task 6.
+- **After 6F Tasks 9, 13, 16:** Task 3 and the drawn halves of S2.
+- **After #148 closes:** Task 7; #317 closes with it, and only with S1 having run.
 - Test-infra plan Task 2 (`apps/finisherd/test/support/fresh-bins.ts`, landed): the `fin` binary
   Task 2 runs is resolved as it resolves it.
+- The D50 plan's Tasks 5 and 9 add step names to `gate-steps.json`; its Task 3 reuses Task 6's
+  `Session::writable()`.
 
 ## Spec corrections
 
@@ -514,9 +638,14 @@ what `scripts/check-ci-tests.mjs` checks), `docs/specs` notes.
    1. From the day Task 7 lands: required checks on the integration branch.
    2. Only before sub-project 9 starts: run on every push, reported, required later.
    *Recommended: 1.* A gate that is only reported is red by the time it is needed.
-2. **S1 without an N−1 client.** If schema 9 merges before Task 2, the first real N−1 row comes
-   only with the step to 10 (S2 and S3 cover both classes synthetically meanwhile).
-   1. Accept that.
-   2. Hold the schema-9 step's merge until Task 2 is in, so the 8-against-9 row exists.
-   *Recommended: 1.* The synthetic rows test the same code paths; holding A1 costs more than the
-   row gives.
+2. **If the schema-9 step slips.** S1 needs a tree one step past a schema-8 client, so #317
+   cannot close before the 8 → 9 step merges.
+   1. Accept: #317 (and the start of sub-project 9) waits for schema 9.
+   2. Waive S1 until then: close #317 on the synthetic rows, reopen with the step.
+   *Recommended: 1.* D49 asks for a real older client; the synthetic rows run this tree's reader.
+3. **What "after 6F lands" means for the gate.** #148 still holds Batches C, D, E, G and H
+   (the macOS, Windows and Linux desktop hosts).
+   1. All of #148, hosts included.
+   2. Through 6F Task 23 (the Linux CI job); host rows follow in #148.
+   *Recommended: 2.* The gate proves the client contract, which the Linux browser rows do; host
+   validation proves decoders and GPUs.

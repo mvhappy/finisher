@@ -155,11 +155,8 @@ D41's seen-rev reads.
 **Depends on:** Task 1; `2026-11-23-arch-seen-rev.md` Tasks 4 and 7 (read cursors; every read
 returns its rev).
 
-**Drafted twice.** The seen-rev plan holds the same work as its Task 9 (branch
-`arch-319-context-rev`). Build it once. **Proposed: here**, because it edits the renderer and the
-history rebuild that Task 1 delivers through, and must land after Task 1 (before it the block
-reaches no provider). The decisions below take the seen-rev plan's shape and add what delivery
-needs; that plan's Task 9 then becomes a pointer to this task.
+**Owner of the work (coordinator, 2026-11-23):** this task only; the seen-rev plan's Task 9
+points here.
 
 **Files.** `packages/contracts/src/client-context.ts` and its test;
 `apps/finisherd/src/agent/{client-context.ts, runtime.ts}`;
@@ -184,6 +181,23 @@ needs; that plan's Task 9 then becomes a pointer to this task.
      The read-cursor table is untouched by a prompt.
 3. **Additive (arch D39).** Older servers drop the unknown fields; older stored nodes have
    neither; no protocol or schema bump.
+
+- **Review fixes (Codex, 2026-11-23).** The "moved since" line would have disclosed
+  the head of any branch a client names: `#head` (`apps/finisherd/src/agent/runtime.ts:356-359`)
+  reads the registry with no check of the caller. Rule: the head is read, and the line written,
+  only when **both** hold: the calling principal passes the chain's checks for a read of
+  `{projectId, branch}` (the resolution and authorisation `snapshot.get` gets,
+  `apps/finisherd/src/chain/chain.ts:259-261`), and the branch is inside the session's reach
+  (`apps/finisherd/src/agent/reach.ts`), since the provider is who learns it. The branch is
+  resolved to its id by that same resolution. Otherwise the `read at` line is rendered as given
+  and nothing else. The check runs where the head is read: at delivery for a prompt, a resume
+  and a steer on an idle session; when the steer is taken for a live, queued or held steer, with
+  the caller recorded beside the held steer. Tests added:
+  `branch_outside_callers_reach_discloses_no_head`,
+  `branch_outside_session_reach_discloses_no_head`, `held_steer_checks_its_own_caller`. The red
+  phase runs the delivery tests too: `rtk pnpm vitest run
+  packages/contracts/src/client-context.test.ts apps/finisherd/test/agent-client-context.test.ts`.
+  Files gain `apps/finisherd/src/agent/rpc.ts` (hands the check in).
 
 ### Steps
 
@@ -253,6 +267,18 @@ Modify `crates/fin-wasm/src/core/{mod.rs, session.rs}`, `src/bindings/session.rs
 6. **In memory only.** Pending transactions do not survive a reload. Offline editing is a
    branch that syncs and merges (mobile decisions §1.4), not a persisted queue.
    - Decided (design review, 2026-11-23): as written.
+
+- **Review fixes (Codex, 2026-11-23).** (1) **The send form.** The API had no accessor
+  for what the sender transmits. `send_form(txId) → {tx, generation}` returns the tx to send
+  (rebased, real ids, `baseRev`, with the snapshot's `generation`); `mark_sent(txId)` **freezes**
+  it, and every retry sends those bytes. (2) **States.** `queued`, `sent`, and
+  `sentUnpredicted` (the sent tx's local prediction failed: it is no longer drawn, it is
+  **not** dropped and its successors are **not** released, because the server may still commit
+  it). A sent tx leaves the queue only by its own record arriving, a definitive refusal
+  (`reject`) or a change of history (Task 5). (3) `propose` first calls `Session::writable()`
+  (gates-plan Task 6): on a partial branch it is `NEWER_FORMAT {class: "additive"}`. Tests
+  added: `send_form_frozen_after_mark_sent`, `failed_prediction_keeps_sent_and_holds_successors`,
+  `own_record_after_failed_prediction_resolves`, `propose_on_partial_branch_refused`.
 
 ### Steps
 
@@ -339,6 +365,39 @@ that just re-applies its ops draws something the server will not commit.
    positions: it holds no pending transactions. Pending ops need `ops.subscribe`.
    - Decided (design review, 2026-11-23): as written (media §12 asked how the two meet).
 
+- **Review fixes (Codex, 2026-11-23).** (1) **What the prediction can promise.** The
+  store allocates from persistent `Counters` and applies with its measurer
+  (`crates/fin-store/src/commit.rs:192-193`, `:210`), while `rebase_tx` uses the default
+  environment (`crates/fin-core/src/rebase/engine.rs:370-378`). The promise is therefore: the
+  **mapped intent** (`Rebased.tx`) and the resulting state **modulo allocated ids** equal the
+  store's, when the core rebases with `rebase_tx_env` under the session's measurer. A refusal
+  only the server can make (caption overflow under its fonts, the template gate, policy) is
+  legitimate and arrives as `reject`. `predicts` is restated so, and gains
+  `server_only_refusal_drops` and `allocated_ids_differ_states_equal`. (2) **Queued
+  transactions need the base-frame preparation.** `rebase_tx_env` canonicalises keyframe ops and
+  derives `places` and `anchors` from the base frame before it builds the `Rebase`
+  (`engine.rs:393-401`); a bare `Rebase::new` leaves both empty. That preparation is extracted
+  in `fin-core` as one public function used by `rebase_tx_env` and by the queue (files gain
+  `crates/fin-core/src/rebase/engine.rs`, 521 lines; no behaviour change, the rebase suites
+  stay green). (3) **Mirrors are exact inverses and are not judged for conflicts**
+  (`rebase/steps.rs:15-22`), so a predecessor whose rebased form differs from its first form is
+  not a mirror of its inverse. Step 4.0 must therefore run **separate** edits, not only a split
+  corpus: a changed prediction of the predecessor, id reconciliation after it resolves,
+  insertion neighbours, keyframe anchors, and a rejected predecessor. If mirrors do not hold for
+  a changed predecessor, queued edits are rebased as: inverse of the predecessor's first form
+  (unmirrored, judged), the foreign records, the predecessor's current form (unmirrored); the
+  spike decides and the result goes on #321 before 4.1. (4) **Arch D41, concretely.** The
+  seen-rev judgment looks at `(min(seenRev, baseRev), head]` and skips records by the effective
+  (stamped) author. Each pending tx keeps its **proposing rev** as `seenRev` for its whole life,
+  also when an earlier own edit resolving advances the `baseRev` it is sent with; the core
+  predicts with the author the server will stamp (given by the embedder from `auth.whoami`).
+  Once D41's refusal is on, a position moved by **another** author is a refusal
+  (`MOVED_SINCE_SEEN`), not a mapped edit: `foreign_ripple_moves_queued_trim` is kept for the
+  unstamped case and for the user's own second device, and `foreign_ripple_drops_when_stamped`
+  is added. When the window's records are no longer held (point 6's cap), the tx is sent as it
+  is and the server decides. The follow-up is checked against the real store (`fin-store` as
+  the server in `pending_rebase.rs`) before parity is claimed in a spec.
+
 ### Steps
 
 - [ ] **4.0 Spike** (point 2), result on #321.
@@ -367,8 +426,9 @@ that just re-applies its ops draws something the server will not commit.
 `PreviewRpc` has no `tx.commit` (`session/rpc.ts:40-49`), and a re-snapshot replaces the handle
 (`snapshot.ts:16-18`), which would silently lose a queue kept inside it.
 
-**Depends on:** Task 4; gates-plan Tasks 1–2 (`ClientRpc.txCommit`, the client-path spec); 6F
-Task 16 for the drawn check.
+**Depends on:** Task 4; gates-plan Tasks 1–2 (`ClientRpc.txCommit`, the client-path spec,
+`gate-steps.json`); gates-plan Task 3 (stage 2, on 6F Task 16) for the drawn half of the
+`pending` step.
 
 **Files.** New `packages/preview/src/session/pending.ts`,
 `packages/preview/test/pending.test.ts`. Modify `packages/preview/src/session/snapshot.ts`
@@ -385,13 +445,42 @@ Task 16 for the drawn check.
      failure leaves the transaction `sent`; it is sent again with the same `txId` and
      `argsHash` after the reconnect (`commit.rs:28`: an already committed `txId` answers that
      commit).
-  3. A new handle (any re-snapshot): an acknowledged transaction at or below the snapshot's
+  3. *(Replaced by the review fixes below, point 1.)* A new handle (any re-snapshot): an acknowledged transaction at or below the snapshot's
      rev is resolved from its answer; an unacknowledged sent one is re-sent and then treated the
      same; queued ones are proposed again on the new handle in order when the generation is the
      same (positions are not mapped across a re-snapshot; one that no longer applies is
      dropped), and dropped with `reason: "historyChanged"` when it is not.
   4. No pending transaction is ever applied to a handle of another epoch (the rule of
      `snapshot.ts:16-18`).
+
+- **Review fixes (Codex, 2026-11-23).** (1) **Decision 3 is replaced.** Proposing a
+  queued edit again on a new snapshot can succeed on another range (a skipped ripple), and a
+  rev is only meaningful with its generation (`packages/contracts/src/rpc.ts:297-301`; revs are
+  reused after a rewind). New rule: while anything is pending, a lost stream does **not**
+  re-snapshot: the session subscribes again from its committed rev and generation and keeps the
+  handle, so the records in between arrive and the queue is rebased by Task 4. Only when that
+  is refused (`HISTORY_REWOUND`, `REV_UNAVAILABLE`, a replay failure) is a new snapshot taken,
+  and then every **queued** edit is dropped (`reason: "resync"`, or `"historyChanged"` on
+  another generation); none is re-proposed unmapped. (2) **A generation fence.** The sent tx
+  is re-sent with its frozen payload, generation included, so a server on another history
+  refuses it; an acknowledgement resolves a tx only when its generation equals the handle's and
+  its rev is at or below the handle's committed rev. (3) **Settlement.** A local prediction
+  failure never settles a sent tx (Task 3, review fix 2); `settled` resolves on the own record,
+  rejects on a definitive refusal or a history change. (4) **Becoming partial.** When replay
+  first meets something unknown (schema-9 plan Task 3), queued edits are dropped with
+  `NEWER_FORMAT {class: "additive"}`, the sent one waits for its own settlement, and later
+  known records keep applying. (5) **Tests.** Replaced:
+  `resnapshot_reproposes_queued_same_generation` → `lost_stream_resubscribes_and_rebases_queue`,
+  `forced_resnapshot_drops_queued`. Added: `record_before_answer` and `answer_before_record`
+  (both orders settle once), `reply_lost_before_commit_resends_and_commits_once`,
+  `reply_lost_after_commit_resend_answers_same_record`,
+  `own_record_after_failed_prediction_settles`, `same_generation_ripple_is_mapped_not_retargeted`,
+  `changed_generation_lost_ack_rejects`, `partial_mid_queue_drops_queued_keeps_applying`. (6)
+  **The harness step.** The harness delays the **commit record on the stream** as well as the
+  reply (a hold in the page's wire client for `ops.subscribe` chunks), so a changed frame can
+  only be speculative. Hash half: `frameHash` changes before the record is released. Drawn half
+  (needs gates-plan Task 3): the canvas readback changes before the record is released. (7) The
+  step name `pending` is added to `gate-steps.json`, not to the checker.
 
 - [ ] **5.1 Failing tests** (`pending.test.ts`, with `FakeRpc` and a fake handle):
   `one_in_flight`, `settles_on_stream_not_on_answer`, `refusal_rejects_and_sends_next`,
@@ -404,7 +493,7 @@ Task 16 for the drawn check.
 - [ ] **5.2 Implement.** **5.3 Spec:** media §12: "Design (2026-11-23, #321): the client
   settles a pending transaction when its record arrives; resends are idempotent by `txId`;
   queued ones survive a re-snapshot of the same generation." `harness/README.md`; the
-  `pending` step is added to `scripts/check-client-gates.mjs`'s list.
+  `pending` step is added to `packages/preview/harness/gate-steps.json`.
 - [ ] **5.4 Verify.** `rtk pnpm --filter @finisher/preview test`,
   `rtk pnpm --filter @finisher/preview harness -- client-path`, `rtk pnpm test`,
   `rtk pnpm gates`. **Commit**
@@ -495,6 +584,32 @@ fixture `crates/fin/tests/fixtures/rpc/hello.response.ndjson` (parked: re-captur
 7. **Detection (arch D39).** `server.hello`'s `capabilities` names both RPCs; a client on an
    older server shows no presence.
 
+- **Review fixes (Codex, 2026-11-23).** (1) **Authority.** A scope name does not
+  resolve reach (`apps/finisherd/src/chain/chain.ts:259-261`). The rows are
+  `"presence.subscribe": {scopes: ["project.read"], resolve: PROJECT}` (as `project.events`,
+  `scopes.ts:294`) and `"presence.update": {scopes: ["project.read", "project.write"], resolve:
+  BRANCH, writes: ["tx.branch"]}` (as `tx.commit`, `scopes.ts:261`), so the chain resolves the
+  project, canonicalises the branch to its id and refuses a branch the caller may not write
+  (protected, outside an agent's reach). A subscriber is sent only the states of branches it
+  could read. (2) **A spatial frame.** `state` gains `at: {generation, rev}`: the sender's
+  committed position. A sender publishes a drag only when its ops name committed entities
+  (nothing of its own pending queue). A receiver draws a drag only on the same generation and
+  once its own committed rev is at least `at.rev`; a state on another generation is ignored.
+  (3) **Publisher key and cleanup.** The key is the server's connection (the `clientId` of
+  `apps/finisherd/src/connections.ts`) with the project; `connection` in items is a random id
+  the hub mints per key. The hub is told of a close by the same finaliser that closes
+  `Connections` (`apps/finisherd/src/protocol.ts:234-239`), which also covers a revoked
+  credential. (4) **Delivery.** Subscribing registers and reads the current states in one
+  synchronous step, so no change falls between. Per subscriber the hub holds, per sender, the
+  latest of *state or left*: a removal (clear, expiry, close) is never coalesced away and is
+  delivered before the entry is forgotten. (5) **Tests** (over the real RPC, `ws-client.ts`
+  support): `two_projects_do_not_see_each_other`, `update_on_unwritable_branch_refused`,
+  `subscriber_without_branch_read_sees_nothing_of_it`, `two_windows_one_person_are_two_senders`,
+  `socket_close_emits_left`, `revoked_credential_emits_left`,
+  `slow_subscriber_still_gets_left`, `no_gap_between_initial_states_and_changes`,
+  `stale_generation_state_is_tagged`. Files gain `apps/finisherd/src/protocol.ts` (one call in
+  the finaliser).
+
 ### Steps
 
 - [ ] **7.1 Failing tests.** Contracts (`presence.test.ts`): state bounds, unknown fields
@@ -539,6 +654,27 @@ Modify `apps/finisherd/src/agent/wiring.ts` (binds it), `apps/finisherd/src/engi
   run has a state with no `focus` ("working, nowhere yet"). The role and name of the session
   are not in the item: a client that may read them asks `agent.session.get`.
 
+- **Review fixes (Codex, 2026-11-23).** (1) **Attribution and timing** come from the
+  runtime, not from parsing `tx.author`: the committing principal's session as the chain stamps
+  it (`apps/finisherd/src/chain/chain.ts`), and run start and end from the engine's own
+  transitions (`apps/finisherd/src/agent/runtime-engine.ts:206-230`, `:544-546`); files gain
+  `runtime-engine.ts` (two calls; 575 lines). (2) **Focus.** A `CommittedTx` names no timeline
+  (`crates/fin-core/src/tx.rs:151-161`; `Change.timeline` exists only for track moves and
+  removals, `:110-114`). `focus.items` are the items the record changed; `focus.timeline` is set
+  only when every one of them resolves, through its track, to one timeline, read from that
+  rev's `PatchRecord` (items carry their track, tracks their timeline;
+  `crates/fin-core/src/patch.rs`), computed for the latest commit of a session at most twice a
+  second. Several timelines: `timeline` omitted. No item change (assets, bins): a state without
+  `focus`. (3) **Visibility, decided.** A principal with `project.read` sees a session id and
+  its focus without `agent.read`: it can already read that session's committed records and
+  their author on `ops.subscribe`. Recorded in control-plane §9 with the design. (4) **The
+  browser fixture.** The `fake` harness exists only with the test-hooks addon and
+  `FIN_TEST_HOOKS=1` (`apps/finisherd/src/agent/wiring.ts:138-154`): Task 9's harness starts the
+  server with both and a `FIN_TEST_FAKE_SCRIPTS` script whose turn commits one edit (as the e2e
+  `hooks` scenario's turns run `fin item trim`) and then waits on a file the spec removes. Tests
+  added: `interrupted_run_emits_left`, `person_commit_on_agent_branch_sets_nothing`,
+  `focus_timeline_omitted_across_timelines`, `asset_only_commit_has_no_focus`.
+
 - [ ] **8.1 Failing tests:** `agent_commit_sets_focus`, `focus_capped_at_16`,
   `refreshed_while_run_is_live`, `run_end_emits_left`, `no_focus_before_first_commit`,
   `person_commit_sets_nothing` → FAIL. **8.2** implement. **8.3 Spec:** agent-runtime §5 (a
@@ -550,7 +686,8 @@ Modify `apps/finisherd/src/agent/wiring.ts` (binds it), `apps/finisherd/src/engi
 
 ## Task 9 (#321, arch D50): presence in the client; gate rows
 
-**Depends on:** Tasks 5–8; gates-plan Task 2.
+**Depends on:** Tasks 5–8; gates-plan Task 2 (`gate-steps.json`) and Task 3 (stage 2) for the
+drawn half of the `presence` step.
 
 **Files.** New `packages/preview/src/session/presence.ts`,
 `packages/preview/test/presence.test.ts`. Modify `packages/preview/src/session/rpc.ts`
@@ -566,6 +703,24 @@ Modify `apps/finisherd/src/agent/wiring.ts` (binds it), `apps/finisherd/src/engi
   list (`presence.others()`), not drawn by the engine. A sender's ops are data: they are
   applied only inside the core's client-mode apply, bounded by Task 6, and a failure draws
   nothing.
+
+- **Review fixes (Codex, 2026-11-23).** (1) **Reconnect.** The wire client resumes no
+  stream (gates-plan Task 1 point 3), so `Presence` does: when `presence.subscribe` ends it
+  removes every foreign overlay, subscribes again with the session's backoff, and republishes
+  the local state. (2) **The last clear always goes out**: the throttle is trailing-edge, and a
+  clear bypasses it. (3) **Stale and overlapping drags.** A foreign drag is drawn only under
+  Task 7's frame rule (same generation, `at.rev` reached). Overlays are applied in ascending
+  `(at, connection)` order, each on the result of the one before, `"self"` last; one that does
+  not apply on that state is skipped; when more than 8 are live the 8 newest are drawn. The
+  order is deterministic for one receiver; two receivers may resolve two drags of one item
+  differently, which is acceptable for a preview and stated in the spec. (4) **Tests added:**
+  `stream_end_drops_overlays_and_resubscribes`, `republishes_after_reconnect`,
+  `final_clear_bypasses_throttle`, `stale_generation_drag_not_drawn`,
+  `drag_ahead_of_receiver_waits_for_rev`, `two_drags_one_item_deterministic_order`,
+  `ninth_overlay_not_drawn`. (5) **The step.** Hash half: page B's `frameHash` changes and
+  reverts. Drawn half (needs gates-plan Task 3): page B's canvas readback shows the drag and
+  reverts. The step name goes into `gate-steps.json`; the Files line's
+  `scripts/check-client-gates.mjs` edit is dropped. The agent row uses Task 8's fixture.
 
 - [ ] **9.1 Failing tests:** `publishes_self_transient_throttled`, `clears_on_drop`,
   `foreign_drag_becomes_overlay`, `left_removes_overlay`, `other_branch_listed_not_drawn`,
@@ -594,7 +749,7 @@ Modify `apps/finisherd/src/agent/wiring.ts` (binds it), `apps/finisherd/src/engi
 | 6 | maybe `core/transient.rs` | `core/pending.rs`, `bindings/session.rs`, `tests/pending.rs`, `packages/preview/src/session/pending.ts` |
 | 7 | `packages/contracts/src/presence.ts`, `apps/finisherd/src/{presence,presence-rpc}.ts`, tests | `contracts/src/{rpc,index,scopes}.ts`, `fin-core/src/events/names_rpc.rs`, `finisherd/src/handlers.ts`, the hello fixture |
 | 8 | `apps/finisherd/src/agent/presence.ts`, test | `agent/wiring.ts`, `engine-events.ts` |
-| 9 | `packages/preview/src/session/presence.ts`, test | `session/rpc.ts`, `rpc/ws-client.ts`, `index.ts`, harness files, `scripts/check-client-gates.mjs` |
+| 9 | `packages/preview/src/session/presence.ts`, test | `session/rpc.ts`, `rpc/ws-client.ts`, `index.ts`, harness files, `harness/gate-steps.json` |
 
 ## Collisions
 
@@ -604,9 +759,9 @@ Modify `apps/finisherd/src/agent/wiring.ts` (binds it), `apps/finisherd/src/engi
   `sp7g-f21-plan-reach`, `sp7e2-t10`, `sp7h-c`, `sp7h-t9-claude`, `sp7h-t13-e2e`). AG1's branch
   is unknown: it is the likeliest to edit `runtime.ts` (approvals, limits). Land Task 1 in one
   sitting and tell that stream before starting; whoever is second rebases.
-- **`2026-11-23-arch-seen-rev.md` (D41).** Its Task 9 and this plan's Task 2 are the same
-  work on the same four `client-context` files: keep one (proposed: this one, after Task 1).
-  Task 4 point 5 sends its `Tx.seenRev` (its Task 1 changes every `Tx` literal in `crates/`,
+- **`2026-11-23-arch-seen-rev.md` (D41).** Its Task 9 points to this plan's Task 2
+  (coordinator, 2026-11-23). Its Tasks 1–2 edit `crates/fin-core/src/rebase/{engine,mod}.rs`,
+  as Task 4's extraction does: seen-rev first, Task 4 rebases. Task 4 point 5 sends its `Tx.seenRev` (its Task 1 changes every `Tx` literal in `crates/`,
   `crates/fin-wasm/tests` included) and reuses its judgment (`fin-core` `rebase/seen.rs`).
   Its Task 4 adds a row to `handlers.ts` (596 lines) as this plan's Task 7 does: seen-rev
   first, and Task 7 re-measures.
@@ -631,14 +786,18 @@ Modify `apps/finisherd/src/agent/wiring.ts` (binds it), `apps/finisherd/src/engi
 
 ## Dependencies
 
-- **Can start now:** Task 1 (subject to owner question 1), Tasks 3, 4 (step 4.0 first).
+- **Can start now:** Task 1 (subject to owner question 1), Task 3 (its `writable()` call lands
+  with gates-plan Task 6, a stub that always allows until then), Task 4 (step 4.0 first).
 - **After seen-rev plan Tasks 4 and 7:** Task 2. **After its Tasks 1–3:** the `seenRev` half of
-  Task 4 point 5 (a follow-up commit on the pending code if Task 4 landed first).
-- **After gates-plan Tasks 1–2 and 6F Task 16:** Task 5, then 6, 9.
+  Task 4 (a follow-up commit on the pending code if Task 4 landed first), checked against the
+  real store.
+- **After gates-plan Tasks 1–2:** Task 5's queue and the hash halves of the `pending` and
+  `presence` steps. **After gates-plan Task 3 (6F Tasks 9, 13, 16):** their drawn halves; #321
+  does not close without them.
 - **Task 7** needs nothing unbuilt; it is ordered after Batch 2 only to keep the parked
-  contract files quiet. **Task 8** after 7.
-- #321 says "blocked by #148": true for Tasks 5 and 9 (they need the player to show anything);
-  Tasks 3, 4, 6 (core), 7 and 8 do not need the rest of 6F.
+  contract files quiet. **Task 8** after 7. **Task 9** after 5–8.
+- Gates-plan Task 7's checker reads `gate-steps.json`, so Tasks 5 and 9 never edit it and may
+  land before or after it.
 
 ## Spec corrections
 
