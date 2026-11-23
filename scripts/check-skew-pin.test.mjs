@@ -10,6 +10,7 @@ const SCHEMA = "packages/core-types/schema/fin-core.schema.json";
 const PIN = "third_party/skew-client.json";
 const SEAM = { "packages/preview/dist/wasm/fin_wasm.js": ["Session"] };
 const gate = (root) => runGate("./check-skew-pin.mjs", ["--root", root]);
+const mainlineGate = (root) => runGate("./check-skew-pin.mjs", ["--root", root, "--mainline"]);
 
 function git(root, ...args) {
   const r = spawnSync(
@@ -66,11 +67,12 @@ test("a pin one step behind at a commit of that schema passes", () => {
 test("a mid-range commit at the pinned schema fails: the pin is the last commit at it", () => {
   const { root, commits } = history(8, 8, 9);
   pin(root, { commit: commits[0] });
-  const r = gate(root);
+  assert.equal(gate(root).code, 0, "off the integration branch the last-commit rule is not judged");
+  const r = mainlineGate(root);
   assert.equal(r.code, 1, r.out);
-  assert.match(r.out, new RegExp(`SKEW_PIN_NOT_LAST: .*${commits[1].slice(0, 12)}.*schema 8`));
+  assert.match(r.out, new RegExp(`SKEW_PIN_NOT_LAST: .*${commits[1].slice(0, 12)} is`));
   pin(root, { commit: commits[1] });
-  const last = gate(root);
+  const last = mainlineGate(root);
   assert.equal(last.code, 0, last.out);
 });
 
@@ -86,11 +88,11 @@ test("a pin merged in from a side branch is judged by the merge that follows it"
   schema(root, 9);
   commit(root, "step");
   pin(root, { commit: side });
-  const r = gate(root);
+  const r = mainlineGate(root);
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /SKEW_PIN_NOT_LAST: /);
   pin(root, { commit: git(root, "rev-parse", "HEAD~1") });
-  const last = gate(root);
+  const last = mainlineGate(root);
   assert.equal(last.code, 0, last.out);
 });
 
@@ -130,9 +132,45 @@ test("a pin inside a side branch with a later side commit at its schema fails", 
   schema(root, 9);
   commit(root, "step");
   pin(root, { commit: s1 });
-  const r = gate(root);
+  const r = mainlineGate(root);
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /SKEW_PIN_NOT_LAST: /);
+});
+
+test("a bump branch's fork point is not the last commit once integration moved on", () => {
+  const { root } = history(8);
+  const a = git(root, "rev-parse", "HEAD");
+  git(root, "checkout", "-q", "-b", "bump");
+  schema(root, 9);
+  commit(root, "X: step to 9");
+  git(root, "checkout", "-q", "main");
+  put(root, "b.txt", "b\n");
+  commit(root, "B at 8");
+  put(root, "c.txt", "c\n");
+  const c = commit(root, "C at 8");
+  git(root, "merge", "-q", "--no-ff", "-m", "merge: bump", "bump");
+  pin(root, { commit: a });
+  const r = mainlineGate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, new RegExp(`SKEW_PIN_NOT_LAST: .*${c.slice(0, 12)} is`));
+  pin(root, { commit: c });
+  assert.equal(mainlineGate(root).code, 0);
+});
+
+test("a no-ff bump forked from the last commit whose first commit stays at the schema passes", () => {
+  const { root } = history(8);
+  put(root, "c.txt", "c\n");
+  const c = commit(root, "C at 8");
+  git(root, "checkout", "-q", "-b", "bump");
+  put(root, "x1.txt", "x\n");
+  commit(root, "X1 at 8");
+  schema(root, 9);
+  commit(root, "X2: step to 9");
+  git(root, "checkout", "-q", "main");
+  git(root, "merge", "-q", "--no-ff", "-m", "merge: bump", "bump");
+  pin(root, { commit: c });
+  const r = mainlineGate(root);
+  assert.equal(r.code, 0, r.out);
 });
 
 test("two_steps_behind_fails", () => {

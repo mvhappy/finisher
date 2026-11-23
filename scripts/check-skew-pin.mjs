@@ -7,9 +7,11 @@
 // It fails when the tree's `SCHEMA_VERSION` (the generated schema's `x-schemaVersion`) is not
 // exactly one above `schemaVersion`, or equal to it with a null `commit` at `firstClientSchema`
 // (no client existed below it); when `commit` is not an ancestor of HEAD; when the schema file
-// at `commit` does not say `schemaVersion`; or when `commit` is not the last commit at it (the next
-// commit on HEAD's first-parent path is not at `schemaVersion + 1`). So a model bump cannot merge without moving the pin to
-// the last commit before it. A non-null pin needs the whole history: a shallow clone fails
+// at `commit` does not say `schemaVersion`. So a model bump cannot merge without moving the pin.
+// With `--mainline` (or FIN_SKEW_PIN_MAINLINE=1: CI on the integration branch itself), `commit`
+// must also be the last commit at `schemaVersion` on HEAD's first-parent chain, the one directly
+// below the first commit at the next schema. Only there is the chain the integration branch: on
+// a feature branch git cannot tell which parent of a merge is integration, so it is not judged. A non-null pin needs the whole history: a shallow clone fails
 // (SKEW_PIN_HISTORY_UNAVAILABLE) instead of passing. CI checks out with `fetch-depth: 0`.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -85,8 +87,8 @@ export function readPin(root) {
   return problems.length ? { error: `SKEW_PIN_INVALID: ${PIN}: ${problems.join("; ")}` } : { pin };
 }
 
-/** The findings for `root`'s pin against its tree and history. */
-export function check(root) {
+/** The findings for `root`'s pin; `mainline` when HEAD is the integration branch itself. */
+export function check(root, { mainline = false } = {}) {
   const { pin, error } = readPin(root);
   if (error) return [error];
   const schemaFile = join(root, SCHEMA);
@@ -122,29 +124,24 @@ export function check(root) {
   const then = at.ok ? schemaVersionOf(at.out) : null;
   if (then !== pinned)
     return [`SKEW_PIN_SCHEMA_AT_COMMIT: ${SCHEMA} at ${commit.slice(0, 12)} says ${then ?? "nothing"} but the pin says ${pinned}`];
-  // The last commit at `schemaVersion`: some child of it (a commit in `commit..HEAD` with it as a
-  // parent) is already one schema above. A merge that only brought it into a branch is a child at
-  // the same schema, so any one child at the next schema is enough. None, with HEAD at the commit,
-  // means the step is in the working tree, which the step check covers.
-  const list = git(root, ["rev-list", "--parents", `${commit}..HEAD`]);
-  if (!list.ok) return [`SKEW_PIN_HISTORY_UNAVAILABLE: git rev-list ${commit.slice(0, 12)}..HEAD failed: ${list.err}`];
-  const children = list.out
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => line.split(" "))
-    .filter(([, ...parents]) => parents.includes(commit))
-    .map(([c]) => c);
-  if (children.length === 0) return [];
-  const versions = children.map((c) => {
+  if (!mainline) return [];
+  // The last commit at `schemaVersion` on the integration branch: walking HEAD's first-parent
+  // chain back from HEAD, the first commit at `schemaVersion`.
+  const chain = git(root, ["rev-list", "--first-parent", "HEAD"]);
+  if (!chain.ok) return [`SKEW_PIN_HISTORY_UNAVAILABLE: git rev-list --first-parent HEAD failed: ${chain.err}`];
+  for (const c of chain.out.split("\n").filter(Boolean)) {
     const at = git(root, ["show", `${c}:${SCHEMA}`]);
-    return at.ok ? schemaVersionOf(at.out) : null;
-  });
-  if (!versions.includes(pinned + 1))
+    const v = at.ok ? schemaVersionOf(at.out) : null;
+    if (v === pinned + 1) continue;
+    if (v === pinned && c === commit) return [];
     return [
-      `SKEW_PIN_NOT_LAST: ${commit.slice(0, 12)} is not the last commit at schema ${pinned}: no commit after it ` +
-        `(${children.map((c) => c.slice(0, 12)).join(", ")}) is at schema ${pinned + 1}; pin the last commit at schema ${pinned}`,
+      `SKEW_PIN_NOT_LAST: ${commit.slice(0, 12)} is not the last commit at schema ${pinned} on the integration branch: ` +
+        (v === pinned ? `${c.slice(0, 12)} is` : `no first-parent commit below the step is`) +
+        `; pin the last commit at schema ${pinned}`,
     ];
-  return [];
+  }
+  return [`SKEW_PIN_NOT_LAST: no commit at schema ${pinned} on HEAD's first-parent chain`];
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) report(check(rootArg()));
+if (process.argv[1] === fileURLToPath(import.meta.url))
+  report(check(rootArg(), { mainline: process.argv.includes("--mainline") || process.env.FIN_SKEW_PIN_MAINLINE === "1" }));
