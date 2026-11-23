@@ -139,7 +139,8 @@ describe("plugin commands on a server", () => {
     expect(dry).toMatchObject({ outcome: "data", dryRun: true });
     expect(server.core.store.approvals(opened.session.id).length).toBe(before);
     expect(code(await run(a, projectId, "plugin:@test/probe/edit", txOut([insert(10, 5, asset)]), { branch: root }))).toBe("APPROVAL_PENDING");
-    // The card names the plugin command (from the host's `via`), not just the RPC.
+    // The card names the command of the rule that asked (here the session's `ask rpc:tx.commit`);
+    // the plugin command's name comes from the host's `via` and is evaluated with it.
     const card = server.core.store.approvals(opened.session.id).at(-1)!;
     expect((card.subject as { command: string }).command).toBe("rpc:tx.commit");
     // An empty transaction asks as any commit does; its dry run, as any dry run, does not.
