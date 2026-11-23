@@ -6,9 +6,9 @@
 ## Status
 - READY has (Worker, Linux). An auto GPU that gives no device falls back to the software
   adapter (softwareFallback). Suites follow the host mechanism. Spec 6 and spec 7 §25 updated.
-- Re-review 2: Codex refused (usage limit), so did the Fable fallback account (weekly limit);
-  reviewed by a fresh-context Fable subagent. No blockers; its two should-fix points are fixed
-  (1d8417bed).
+- Re-review 2 (Codex, at 125d5c3fb, after its usage limit reset; a fresh-context Fable
+  subagent also reviewed): one blocker, the Windows re-list race in killedLook; fixed with the
+  i686 manifest pick in 1d8417bed.
 
 ## Next step
 - Land and close #424.
