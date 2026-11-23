@@ -402,6 +402,9 @@ fn replacement_by_rename_detected() {
         .unwrap()
         .set_modified(mtime)
         .unwrap();
+    // Windows renames over no read-only file: the replacer clears the bit first (#499).
+    #[cfg(windows)]
+    store::set_writable(&file, true).unwrap();
     fs::rename(&swap, &file).unwrap();
     store::set_writable(&dir, false).unwrap();
     assert_ne!(
