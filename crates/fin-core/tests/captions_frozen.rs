@@ -10,11 +10,12 @@ use std::collections::BTreeMap;
 
 use fin_core::captions::presets::{Catalogue, default_style, presets, safe_zones, with_catalogue};
 use fin_core::captions::{frozen_v1, resolve_style};
+use fin_core::compose::caption_import;
 use fin_core::eval::{caption_origin, eval_frame, layout_width};
 use fin_core::layout::testing::FakeMeasurer;
 use fin_core::{
     ApplyMode, CaptionBlock, CaptionStyle, ItemBody, MemIds, Op, ParamValue, Project, Resolution,
-    StyleAdd, StyleSet, TrackKind, apply_tx_mode,
+    StyleAdd, StyleSet, TrackKind, Word, apply_tx_mode,
 };
 
 use serde_json::{Value, json};
@@ -227,11 +228,91 @@ fn blake3_hex(v: &Value) -> String {
 fn frozen_tables_hash() {
     let v = frozen_json();
     assert_eq!(blake3_hex(&v), FROZEN_V1_HASH, "{v:#}");
-    // Equal to the catalogue today (not required: the catalogue may change).
-    assert_eq!(frozen_v1::presets(), presets());
-    assert_eq!(frozen_v1::zones(), safe_zones());
-    assert_eq!(frozen_v1::default_style(), default_style());
+    // The model's default is the frozen one; the catalogue is free to differ (by hash alone).
     assert_eq!(frozen_v1::default_style(), CaptionStyle::default());
+}
+
+/// A catalogue-only retune is what the frozen tables allow: it moves neither them nor what a
+/// stored name renders or replays to (`preset_reference_resolves_frozen`,
+/// `zone_name_resolves_frozen`, `style_add_from_preset_replays_frozen`,
+/// `default_add_and_reset_replay_frozen`).
+#[test]
+fn catalogue_retune_leaves_the_frozen_tables() {
+    with_catalogue(retuned(), || {
+        assert_ne!(presets(), frozen_v1::presets());
+        assert_ne!(safe_zones(), frozen_v1::zones());
+        assert_ne!(default_style(), frozen_v1::default_style());
+        assert_eq!(blake3_hex(&frozen_json()), FROZEN_V1_HASH);
+        assert_eq!(CaptionStyle::default(), frozen_v1::default_style());
+    });
+}
+
+/// The catalogue with `preset:bold`'s splitting rule changed by `f`.
+fn bold_split(f: impl FnOnce(&mut CaptionStyle)) -> Catalogue {
+    let mut presets = presets().to_vec();
+    f(presets.iter_mut().find(|s| s.id == "preset:bold").unwrap());
+    Catalogue {
+        presets,
+        zones: safe_zones().to_vec(),
+        default: default_style(),
+    }
+}
+
+/// Import is a builder: it splits by the catalogue's `maxChars`, `maxLines` and `gap`, while the
+/// name it stores renders from the frozen table.
+#[test]
+fn caption_import_splits_by_the_catalogue() {
+    // Frozen bold (24 chars, 2 lines, gap 1/2 s): one block. A 1/5 s pause before `cc`.
+    let words: Vec<Word> = [
+        ("aa", "0", "1/2"),
+        ("bb", "1/2", "1"),
+        ("cc", "6/5", "3/2"),
+        ("dd", "3/2", "2"),
+    ]
+    .iter()
+    .map(|(t, s, e)| Word {
+        text: (*t).into(),
+        start: common::r(s),
+        end: common::r(e),
+    })
+    .collect();
+    let p = caption_project("preset:bold", None);
+    let import = || caption_import(&p, "t1", common::secs(10), &words, "preset:bold").unwrap();
+    assert_eq!(import().ops.len(), 1);
+    let cases: [(&str, Catalogue, usize); 4] = [
+        ("gap", bold_split(|s| s.gap = common::r("1/5")), 2),
+        ("maxChars", bold_split(|s| s.max_chars = 2), 2),
+        (
+            "maxLines",
+            bold_split(|s| (s.max_chars, s.max_lines) = (5, 1)),
+            2,
+        ),
+        (
+            "fits",
+            bold_split(|s| (s.max_chars, s.max_lines) = (5, 2)),
+            1,
+        ),
+    ];
+    let frozen = rendered(&p).0;
+    for (what, catalogue, n) in cases {
+        let (ops, after) = with_catalogue(catalogue, || {
+            let ops = import().ops;
+            let after = replay(&p, ops.clone());
+            let styles: Vec<CaptionStyle> = after.timelines[0].tracks[0]
+                .items
+                .iter()
+                .map(|i| match &i.body {
+                    ItemBody::Caption { block } => resolve_style(&after, block).unwrap(),
+                    _ => unreachable!(),
+                })
+                .collect();
+            (ops, styles)
+        });
+        assert_eq!(ops.len(), n, "{what}");
+        // The stored name still renders the frozen preset.
+        assert_eq!(after.len(), n + 1, "{what}");
+        assert!(after.iter().all(|s| *s == frozen), "{what}");
+    }
 }
 
 /// Every animation kind on `preset:bold` (its highlight colours karaoke) at five item-local

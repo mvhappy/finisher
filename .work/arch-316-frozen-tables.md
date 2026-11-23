@@ -11,6 +11,8 @@ safe-zone names, `style.add` without `from` and resets read frozen v1 tables, no
   `with_catalogue` behind the `test-work` feature for retune tests; Task 4 reuses it).
 - Tests: new `tests/captions_frozen.rs` (frozen hash gate, preset/zone render, preset/default/reset
   replay under a retuned catalogue, animation kinds golden); `tests/captions.rs` checks both tables.
+- Review fixes: the hash gate no longer asserts frozen == catalogue (a retune test instead);
+  `compose::caption_import` splits a preset by the catalogue (a builder), the name renders frozen.
 - Specs: Task 1 design notes in sub-project 4 §5.5, media §11.4, plugins-first-class §2.5 and §4.1.
 - Generated core-types regenerated (doc text of `CaptionStyle` only).
 - Not merged; branch is from `sp4c-edit-breadth`.
@@ -21,11 +23,11 @@ safe-zone names, `style.add` without `from` and resets read frozen v1 tables, no
 ## Blockers/questions
 - `check-clippy-config` fails on the integration branch already (unlisted allows in fin-node tests).
 - `check-native-deps` and the gates' clippy step need the third_party submodules, absent here.
-- `compose::caption_import` splits blocks via `find_style`, so it now reads the frozen preset too
-  (consistent with what the stored name renders); Task 4 moves it to the catalogue copy.
 
 ## Last verification
-- `cargo test -p fin-core` pass; `cargo test --no-fail-fast -p fin-node -p fin -p fin-media -p fin-eval`
+- 2026-11-23 review fixes: `cargo test -p fin-core` (1131) pass, clippy `--all-targets` clean,
+  `cargo fmt --check` clean, `node scripts/check-file-size.mjs` pass.
+- Before: `cargo test -p fin-core` pass; `cargo test --no-fail-fast -p fin-node -p fin -p fin-media -p fin-eval`
   pass with `FIN_SKIP_SERVER_TESTS=1` (no fin-node binary built here).
 - `cargo clippy -p fin-core --all-targets -- -D warnings` and `--lib` clean; `cargo fmt --check` clean.
 - `node scripts/gates.mjs`: 47 of 50 pass after regenerating types; the 3 failures are listed above.
