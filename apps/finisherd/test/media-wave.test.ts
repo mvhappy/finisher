@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
 import { finError, toFinError } from "../src/errors.ts";
-import type { EntryMeta, WaveParams, WaveResult } from "@finisher/core-types";
+import { type EntryMeta, type WaveParams, type WaveResult, SCHEMA_VERSION } from "@finisher/core-types";
 import { Engine, MediaCache, mediaPcmPlan, mediaWavePlan, validateJobParams } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
@@ -17,7 +17,7 @@ import { MEDIA_WAVEFORM, mediaWaveformKind, waveDedupe } from "../src/jobs/kinds
 import { BATCH_MEMORY } from "../src/media/memory.ts";
 import { makePcmService } from "../src/media/pcm.ts";
 import { makeWaveService } from "../src/media/wave.ts";
-import { inProject } from "./support/media.ts";
+import { fakeFp2, inProject, projectLocation, testRoots } from "./support/media.ts";
 import { closeCaches, openCache } from "./support/media-caches.ts";
 import { closeTestEngines, testEngine } from "./support/jobs.ts";
 
@@ -72,7 +72,7 @@ const pcmPlan = (fp: string) => mediaPcmPlan({ fingerprint: fp, recipe: "pcm48",
 const wavePlan = (fp: string) => mediaWavePlan({ fingerprint: fp, decoderClass: pcmPlan(fp).decoderClass });
 
 function params(over: { [K in keyof WaveParams]?: WaveParams[K] | undefined } = {}): WaveParams {
-  const fp = over.fingerprint ?? "fp-a1";
+  const fp = over.fingerprint ?? fakeFp2("a1");
   const out = { fingerprint: fp, decoderClass: "software", key: wavePlan(fp).key, asset: "a1", ...over } as Record<string, unknown>;
   for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];
   return out as unknown as WaveParams;
@@ -85,14 +85,14 @@ describe("the kind and the plan", () => {
     const k = kind();
     expect(k).toMatchObject({ kind: MEDIA_WAVEFORM, version: 1, family: "media", warm: false, defaultPriority: "background", qos: "background", rememberPoison: true, crashRestarts: true, resources: ["cpu"], memory: BATCH_MEMORY });
     expect(k.resumable).toBeUndefined();
-    expect(k.batch!.items(params())).toEqual(["fp-a1"]);
+    expect(k.batch!.items(params())).toEqual([fakeFp2("a1")]);
     expect(k.dedupe!(params())).toBe(waveDedupe(params()));
-    expect(k.dedupe!(params())).toBe(JSON.stringify([MEDIA_WAVEFORM, wavePlan("fp-a1").key]));
-    expect(k.dedupe!(params({ fingerprint: "fp-b" }))).not.toBe(k.dedupe!(params()));
+    expect(k.dedupe!(params())).toBe(JSON.stringify([MEDIA_WAVEFORM, wavePlan(fakeFp2("a1")).key]));
+    expect(k.dedupe!(params({ fingerprint: fakeFp2("b") }))).not.toBe(k.dedupe!(params()));
     const files = k.files as (p: WaveParams) => ReadonlyArray<{ name: string; mode: string }>;
     expect(files(params()).map((f) => f.name)).toEqual(["in/manifest.json", "out/"]);
     // The `pcm48` entry's directory is a read-only input.
-    expect(files(params({ pcmKey: pcmPlan("fp-a1").key }))).toEqual([
+    expect(files(params({ pcmKey: pcmPlan(fakeFp2("a1")).key }))).toEqual([
       { name: "in/manifest.json", mode: "read" },
       { name: "in/pcm.json", mode: "read" },
       { name: "out/", mode: "write" },
@@ -101,7 +101,7 @@ describe("the kind and the plan", () => {
 
   test("params are fin-media's WaveParams with an asset and keys", () => {
     expect(validateJobParams(MEDIA_WAVEFORM, 1, params())).toMatchObject({ ok: true });
-    expect(validateJobParams(MEDIA_WAVEFORM, 1, params({ pcmKey: pcmPlan("fp-a1").key }))).toMatchObject({ ok: true });
+    expect(validateJobParams(MEDIA_WAVEFORM, 1, params({ pcmKey: pcmPlan(fakeFp2("a1")).key }))).toMatchObject({ ok: true });
     expect(validateJobParams(MEDIA_WAVEFORM, 1, params({ asset: undefined }))).toMatchObject({ ok: false });
     expect(validateJobParams(MEDIA_WAVEFORM, 1, params({ asset: "" }))).toMatchObject({ ok: false });
     expect(validateJobParams(MEDIA_WAVEFORM, 1, params({ key: "x" }))).toMatchObject({ ok: false });
@@ -123,7 +123,7 @@ describe("the kind and the plan", () => {
   });
 });
 
-const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
+const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
 
 /** A project with asset `a1` (fingerprint `fp`) on the stereo WAV, optionally with an audio track using it. */
 /** Each project's folder by id: its asset's stored path is relative to it. */
@@ -135,7 +135,7 @@ async function project(serverData: string, fp: string, onTrack: boolean): Promis
   engines.push(engine);
   dirs.set(engine.projectId, dir);
   // Inside the project folder: granted whatever its made-up (or `test-*`) fingerprint.
-  await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", path: inProject(dir, stereo), duration: "3", audio: { sampleRate: 44100, channels: 2 }, fingerprint: fp }]));
+  await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", location: projectLocation(inProject(dir, stereo)), duration: "3", audio: { sampleRate: 44100, channels: 2 }, fingerprint: fp }]));
   if (onTrack) {
     const snap = JSON.parse(await engine.snapshot("main")) as { rev: number; project: { timelines: Array<{ id: string }>; assets: object } };
     const asset = Object.keys(snap.project.assets)[0]!;
@@ -150,13 +150,13 @@ async function project(serverData: string, fp: string, onTrack: boolean): Promis
 }
 
 /** A real engine with the media kinds, the cache, and the PCM and waveform services over one project. */
-async function setup(onTrack = false, fp = "fp-a1") {
+async function setup(onTrack = false, fp = fakeFp2("a1")) {
   const serverData = realpathSync(mkdtempSync(join(work, "sd-")));
   const engine = await project(serverData, fp, onTrack);
   const cache = await openCache(serverData);
   const projects = {
-    onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string) => Promise<string>) =>
-      projectId !== engine.projectId ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(engine, branch)) as A, catch: toFinError }),
+    onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string, roots: string) => Promise<string>) =>
+      projectId !== engine.projectId ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(engine, branch, JSON.stringify(testRoots(dirs.get(projectId) ?? work)))) as A, catch: toFinError }),
     prepareMediaJob: () => Effect.die("unused"),
     dirOf: (id: string) => dirs.get(id) ?? work,
   };
@@ -181,13 +181,13 @@ const peaksOf = (cache: MediaCache, key: string): Buffer => readFileSync(join(ca
 describe("the job and the RPC", () => {
   test("a waveform is made from the decode, committed and served; the second ask is a cache hit", async () => {
     const { cache, wave, pid, asset } = await setup();
-    const w = wavePlan("fp-a1");
+    const w = wavePlan(fakeFp2("a1"));
     const a = await run(wave.request(OWNER, { projectId: pid, asset }));
     expect(a).toMatchObject({ asset, key: w.key, levels: w.levels, state: "ready" });
     // 132,300 frames at 44.1 kHz → 144,000 at 48 kHz.
     expect(a.result).toMatchObject({ key: w.key, levels: 5, frames: 144_000, from: "decode" });
     const meta = (await cache.lookup(w.key)) as EntryMeta;
-    expect(meta).toMatchObject({ recipe: "wave", fingerprint: "fp-a1", decoderClass: "software", params: { rate: 48000 } });
+    expect(meta).toMatchObject({ recipe: "wave", fingerprint: fakeFp2("a1"), decoderClass: "software", params: { rate: 48000 } });
     expect(meta.files.map((f) => f.name)).toEqual(["peaks.bin"]);
     const bytes = peaksOf(cache, w.key);
     expect(bytes.subarray(0, 8).toString()).toBe("FINWAVE1");
@@ -222,12 +222,12 @@ describe("the job and the RPC", () => {
     expect(b.id).toBe(a.id);
     const done: JobView = await t.wait(a.id, 120_000);
     expect(done.state, JSON.stringify(done.error)).toBe("succeeded");
-    expect((done.result as { items: Record<string, WaveResult> }).items["fp-a1"]).toMatchObject({ key: p.key, levels: 5 });
+    expect((done.result as { items: Record<string, WaveResult> }).items[fakeFp2("a1")]).toMatchObject({ key: p.key, levels: 5 });
   }, 180_000);
 
   test("a fingerprint that moved since the ask fails the job ASSET_CHANGED", async () => {
     const { t, pid, asset } = await setup();
-    const stale = params({ fingerprint: "fp-other", asset, projectId: pid, branch: "main" });
+    const stale = params({ fingerprint: fakeFp2("other"), asset, projectId: pid, branch: "main" });
     const done: JobView = await t.runJob(MEDIA_WAVEFORM, stale, { project: pid });
     expect(done.state).toBe("failed");
     expect(done.error?.code).toBe("ASSET_CHANGED");
@@ -252,7 +252,7 @@ describe("a crashing worker", () => {
 
 describe("after the pcm48 commit", () => {
   test("a pcm48 that outlasts the wait still gets its waveform once it commits", async () => {
-    const pcmPlanned = { ...pcmPlan("fp-slow"), fingerprint: "fp-slow", asset: "a1", projectId: "p1", branch: "main" } as unknown as Parameters<ReturnType<typeof makeWaveService>["afterPcm48"]>[0];
+    const pcmPlanned = { ...pcmPlan(fakeFp2("slow")), fingerprint: fakeFp2("slow"), asset: "a1", projectId: "p1", branch: "main" } as unknown as Parameters<ReturnType<typeof makeWaveService>["afterPcm48"]>[0];
     const submitted: Array<{ kind: string; params: WaveParams }> = [];
     let waits = 0;
     const engine = {
@@ -266,13 +266,13 @@ describe("after the pcm48 commit", () => {
     wave.afterPcm48(pcmPlanned, "j1");
     await vi.waitFor(() => expect(submitted).toHaveLength(1), { timeout: 10_000 });
     expect(waits).toBe(3);
-    expect(submitted[0]).toMatchObject({ kind: MEDIA_WAVEFORM, params: { fingerprint: "fp-slow", pcmKey: pcmPlanned.key, asset: "a1" } });
+    expect(submitted[0]).toMatchObject({ kind: MEDIA_WAVEFORM, params: { fingerprint: fakeFp2("slow"), pcmKey: pcmPlanned.key, asset: "a1" } });
   });
 
   test("wave_after_pcm48_commit: the first-use pcm48 of an audio clip is followed by its waveform, read from that entry", async () => {
     const { cache, pcm, wave, t, pid, engine } = await setup(true);
-    const feed = pcmPlan("fp-a1");
-    const w = wavePlan("fp-a1");
+    const feed = pcmPlan(fakeFp2("a1"));
+    const w = wavePlan(fakeFp2("a1"));
     await pcm.used(pid);
     // The pcm48 job is submitted first; the waveform only once its entry is committed.
     await vi.waitFor(async () => expect(await cache.lookup(w.key)).not.toBeNull(), { timeout: 120_000, interval: 50 });
@@ -287,7 +287,7 @@ describe("after the pcm48 commit", () => {
     expect((waveJob.params as WaveParams).pcmKey).toBe(feed.key);
     const done = await t.wait(waveJob.id, 60_000);
     expect(done.state, JSON.stringify(done.error)).toBe("succeeded");
-    expect(((done.result as { items: Record<string, WaveResult> }).items["fp-a1"])).toMatchObject({ from: "pcm48", frames: 144_000 });
+    expect(((done.result as { items: Record<string, WaveResult> }).items[fakeFp2("a1")])).toMatchObject({ from: "pcm48", frames: 144_000 });
     // The entry is the one a decode makes.
     expect((await cache.lookup(w.key)) as EntryMeta | null).toMatchObject({ recipe: "wave" });
     // Asked for again: a cache hit, and no further waveform job.
@@ -300,13 +300,13 @@ describe("after the pcm48 commit", () => {
 describe("a request while the background waveform is being made", () => {
   /** A waveform service over fakes whose background job is `state` once submitted. */
   function faked(state: "queued" | "running") {
-    const pcmPlanned = { ...pcmPlan("fp-j"), fingerprint: "fp-j", asset: "a1", projectId: "p1", branch: "main" } as unknown as Parameters<ReturnType<typeof makeWaveService>["afterPcm48"]>[0];
-    const w = wavePlan("fp-j");
+    const pcmPlanned = { ...pcmPlan(fakeFp2("j")), fingerprint: fakeFp2("j"), asset: "a1", projectId: "p1", branch: "main" } as unknown as Parameters<ReturnType<typeof makeWaveService>["afterPcm48"]>[0];
+    const w = wavePlan(fakeFp2("j"));
     const held = new Set([pcmPlanned.key]);
     const states = new Map<string, string>();
     const submitted: Array<{ owner: unknown; params: WaveParams; priority?: string }> = [];
     const failedQueued: string[] = [];
-    const view = (id: string) => ({ id, state: states.get(id), result: { items: { "fp-j": { key: w.key, levels: 5 } } } }) as unknown as JobView;
+    const view = (id: string) => ({ id, state: states.get(id), result: { items: { [fakeFp2("j")]: { key: w.key, levels: 5 } } } }) as unknown as JobView;
     const engine = {
       submit: (owner: unknown, req: { params: WaveParams; priority?: string }) =>
         Effect.sync(() => {

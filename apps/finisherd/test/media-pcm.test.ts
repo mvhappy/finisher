@@ -8,7 +8,7 @@ import { mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
-import type { EntryMeta, PcmParams, PcmResult } from "@finisher/core-types";
+import { type EntryMeta, type PcmParams, type PcmResult, SCHEMA_VERSION } from "@finisher/core-types";
 import { Engine, MediaCache, mediaPcmPlan, mediaVersions, validateJobParams } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
@@ -25,7 +25,7 @@ import { MEDIA_SYSTEM_OWNER } from "../src/media/proxy.ts";
 import { mediaWiring } from "../src/media/wiring.ts";
 import { makeProjectRegistry } from "../src/projects.ts";
 import { libraryExpect } from "./support/library-expect.ts";
-import { inProject } from "./support/media.ts";
+import { fakeFp2, inProject, projectLocation, testRoots } from "./support/media.ts";
 import { closeCaches, openCache } from "./support/media-caches.ts";
 import { closeTestEngines, testEngine, until } from "./support/jobs.ts";
 
@@ -85,7 +85,7 @@ function plan(fp: string, recipe: "pcm48" | "pcm16m" = "pcm48", channels = 2) {
 }
 
 function params(over: { [K in keyof PcmParams]?: PcmParams[K] | undefined } = {}): PcmParams {
-  const fp = over.fingerprint ?? "fp-a1";
+  const fp = over.fingerprint ?? fakeFp2("a1");
   const recipe = over.recipe ?? "pcm48";
   const p = plan(fp, recipe);
   const out = { fingerprint: fp, recipe, layout: p.layout, decoderClass: p.decoderClass, key: p.key, asset: "a1", ...over } as Record<string, unknown>;
@@ -101,9 +101,9 @@ describe("the kind and the plan", () => {
     expect(k).toMatchObject({ kind: MEDIA_PCM, version: 1, family: "media", warm: false, defaultPriority: "background", qos: "background", rememberPoison: true, resources: ["cpu"], memory: BATCH_MEMORY });
     // Decision 23: never resumable (no checkpoint); a retry starts from sample 0.
     expect(k.resumable).toBeUndefined();
-    expect(k.batch!.items(params())).toEqual(["fp-a1"]);
+    expect(k.batch!.items(params())).toEqual([fakeFp2("a1")]);
     expect(k.dedupe!(params())).toBe(pcmDedupe(params()));
-    expect(k.dedupe!(params())).toBe(JSON.stringify([MEDIA_PCM, plan("fp-a1").key]));
+    expect(k.dedupe!(params())).toBe(JSON.stringify([MEDIA_PCM, plan(fakeFp2("a1")).key]));
     expect(k.dedupe!(params({ recipe: "pcm16m" }))).not.toBe(k.dedupe!(params()));
     const files = k.files as (p: PcmParams) => ReadonlyArray<{ name: string }>;
     expect(files(params()).map((f) => f.name)).toEqual(["in/manifest.json", "out/"]);
@@ -153,7 +153,7 @@ describe("the kind and the plan", () => {
   });
 });
 
-const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
+const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
 
 /** A project with asset `a1` (fingerprint `fp`) on `path`. */
 /** Each project's folder by id: its asset's stored path is relative to it. */
@@ -165,12 +165,12 @@ async function project(serverData: string, fp: string, path = stereo, duration =
   engines.push(engine);
   dirs.set(engine.projectId, dir);
   // Inside the project folder: granted whatever its made-up (or `test-*`) fingerprint.
-  await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", path: inProject(dir, path), duration, audio: { sampleRate: 48000, channels: 2 }, fingerprint: fp }]));
+  await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", location: projectLocation(inProject(dir, path)), duration, audio: { sampleRate: 48000, channels: 2 }, fingerprint: fp }]));
   return engine;
 }
 
 /** A real engine with the media kinds, the cache and the PCM service over one project. */
-async function setup(fp = "fp-a1", serverData = realpathSync(mkdtempSync(join(work, "sd-"))), cache?: MediaCache, duration = "50") {
+async function setup(fp = fakeFp2("a1"), serverData = realpathSync(mkdtempSync(join(work, "sd-"))), cache?: MediaCache, duration = "50") {
   const engine = await project(serverData, fp, stereo, duration);
   const c = cache ?? (await openCache(serverData));
   const t = await engineOver(serverData, engine, c);
@@ -188,8 +188,8 @@ async function setup(fp = "fp-a1", serverData = realpathSync(mkdtempSync(join(wo
 
 async function engineOver(serverData: string, engine: Engine, cache: MediaCache) {
   const projects = {
-    onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string) => Promise<string>) =>
-      projectId !== engine.projectId ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(engine, branch)) as A, catch: toFinError }),
+    onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string, roots: string) => Promise<string>) =>
+      projectId !== engine.projectId ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(engine, branch, JSON.stringify(testRoots(dirs.get(projectId) ?? work)))) as A, catch: toFinError }),
     prepareMediaJob: () => Effect.die("unused"),
     dirOf: (id: string) => dirs.get(id) ?? work,
   };
@@ -202,11 +202,11 @@ describe("the job and the RPC", () => {
   test("pcm48_chunks_and_meta: a feed is made, committed and served; the second ask is a cache hit", async () => {
     const { cache, pcm, pid, asset } = await setup();
     const a = await run(pcm.request(OWNER, { projectId: pid, asset }));
-    expect(a).toMatchObject({ asset, recipe: "pcm48", state: "ready", key: plan("fp-a1").key });
+    expect(a).toMatchObject({ asset, recipe: "pcm48", state: "ready", key: plan(fakeFp2("a1")).key });
     const r = a.result as PcmResult;
     expect(r).toMatchObject({ key: a.key, recipe: "pcm48", layout: "stereo", frames: 2_400_000, chunks: 3, sourceRate: 48_000, sourceChannels: 2, decoder: { backend: "symphonia", class: "software" } });
     const meta = (await cache.lookup(a.key)) as EntryMeta;
-    expect(meta).toMatchObject({ recipe: "pcm48", fingerprint: "fp-a1", decoderClass: "software", params: { rate: 48000, layout: "stereo", audioVersion: mediaVersions().audioVersion } });
+    expect(meta).toMatchObject({ recipe: "pcm48", fingerprint: fakeFp2("a1"), decoderClass: "software", params: { rate: 48000, layout: "stereo", audioVersion: mediaVersions().audioVersion } });
     expect(meta.files.map((f) => [f.name, f.bytes])).toEqual([
       ["chunk-000000.f32", 8 << 20],
       ["chunk-000001.f32", 8 << 20],
@@ -230,7 +230,7 @@ describe("the job and the RPC", () => {
     expect((await t.wait(a.id, 120_000)).state).toBe("succeeded");
     const done = await t.wait(c.id, 120_000);
     expect(done.state, JSON.stringify(done.error)).toBe("succeeded");
-    expect(((done.result as { items: Record<string, PcmResult> }).items["fp-a1"])).toMatchObject({ recipe: "pcm16m", layout: "mono", frames: 800_000 });
+    expect(((done.result as { items: Record<string, PcmResult> }).items[fakeFp2("a1")])).toMatchObject({ recipe: "pcm16m", layout: "mono", frames: 800_000 });
   }, 180_000);
 
   test("daemon_death_retry_is_byte_identical", async () => {
@@ -265,7 +265,7 @@ describe("the job and the RPC", () => {
 describe("a worker that dies", () => {
   /** The entry's files of a clean run (another fingerprint: the chunks do not depend on it). */
   async function cleanFiles(): Promise<EntryMeta["files"]> {
-    const clean = await setup("fp-clean");
+    const clean = await setup(fakeFp2("clean"));
     const a = await run(clean.pcm.request(OWNER, { projectId: clean.pid, asset: clean.asset }));
     return ((await clean.cache.lookup(a.key)) as EntryMeta).files;
   }
@@ -311,7 +311,7 @@ describe("a worker that dies", () => {
 
 describe("sources past the limit", () => {
   test("an asset longer than 24 h is MEDIA_LIMIT before any job", async () => {
-    const { t, pcm, pid, asset } = await setup("fp-long", undefined, undefined, "86401");
+    const { t, pcm, pid, asset } = await setup(fakeFp2("long"), undefined, undefined, "86401");
     const e = await Effect.runPromise(Effect.flip(pcm.request(OWNER, { projectId: pid, asset })));
     expect(e).toMatchObject({ code: "MEDIA_LIMIT", details: { limit: "maxSeconds" } });
     expect(t.engine.list({}).jobs.filter((j) => j.kind === MEDIA_PCM)).toEqual([]);
@@ -336,7 +336,7 @@ function stageFile(path: string, probe: unknown): StageFile {
     display: basename(path),
     expect: libraryExpect(path),
     hydrate: false,
-    fp: "fp-lib",
+    fp: fakeFp2("lib"),
     size: statSync(path).size,
     kind: "media",
     probe,
@@ -358,7 +358,7 @@ describe("pcm16m_stage_registered_and_runs_after_probe", () => {
     expect(s.appliesTo({ ...stageFile(mono, wavProbe), kind: "image" })).toBe(false);
     expect(s.appliesTo(stageFile(mono, { audio: { channels: 6 }, media: { audio: { codec: "ac3" } } }))).toBe(false);
     const p = s.params([stageFile(mono, wavProbe)], { library: "l1", pools: {} as never }) as PcmParams;
-    expect(p).toMatchObject({ fingerprint: "fp-lib", recipe: "pcm16m", layout: "mono", decoderClass: "software", key: plan("fp-lib", "pcm16m", 1).key });
+    expect(p).toMatchObject({ fingerprint: fakeFp2("lib"), recipe: "pcm16m", layout: "mono", decoderClass: "software", key: plan(fakeFp2("lib"), "pcm16m", 1).key });
     expect(p.file).toMatchObject({ library: "l1", root: dirname(mono), hydrate: false });
     expect(p.asset).toBeUndefined();
   });
@@ -366,20 +366,20 @@ describe("pcm16m_stage_registered_and_runs_after_probe", () => {
   test("the stage runs for a library file: the entry is committed and isDone sees it", async () => {
     const { t, cache } = await setup();
     const s = pcm16mStage({ cache: () => cache });
-    expect(await Effect.runPromise(s.isDone!("fp-lib"))).toBe(false);
+    expect(await Effect.runPromise(s.isDone!(fakeFp2("lib")))).toBe(false);
     const p = s.params([stageFile(mono, wavProbe)], { library: "l1", pools: {} as never }) as PcmParams;
     const v: JobView = await t.runJob(MEDIA_PCM, p, { library: "l1" });
     expect(v.state, JSON.stringify(v.error)).toBe("succeeded");
-    expect(((v.result as { items: Record<string, PcmResult> }).items["fp-lib"])?.frames).toBe(16_000);
+    expect(((v.result as { items: Record<string, PcmResult> }).items[fakeFp2("lib")])?.frames).toBe(16_000);
     expect(await cache.projectsOf(p.key)).toEqual([]);
-    expect(await Effect.runPromise(s.isDone!("fp-lib"))).toBe(true);
+    expect(await Effect.runPromise(s.isDone!(fakeFp2("lib")))).toBe(true);
   }, 180_000);
 
   test("the media wiring registers it when the services start", () => {
     const stages: StageSpec[] = [];
     const engine = { submit: () => Effect.die(0), wait: () => Effect.die(0), get: () => Effect.die(0), onDone: () => () => {} };
     const media = mediaWiring({ cache: undefined } as unknown as MediaCacheService, { onDrop: () => {} }, () => {});
-    const started = media.start(engine as never, { registerStage: (s: StageSpec) => stages.push(s), registry: { list: () => [] } } as never, {} as never);
+    const started = media.start(engine as never, { registerStage: (s: StageSpec) => stages.push(s), registry: { list: () => [], onRootsChanged: () => () => undefined } } as never, {} as never);
     expect(stages.map((s) => s.name)).toEqual([PCM16M_STAGE]);
     expect(started.pcm).toBeDefined();
   });
@@ -407,12 +407,12 @@ describe("first use", () => {
     try {
       const r = await Effect.runPromise(Scope.provide(scope)(makeProjectRegistry(sd, { onOpened: media.onOpened, onCommitted: media.onCommitted })));
       const { projectId } = await Effect.runPromise(r.create(join(sd, "p"), "Reg", "30"));
-      media.start(engine as never, { registerStage: () => {}, registry: { list: () => [] } } as never, r);
+      media.start(engine as never, { registerStage: () => {}, registry: { list: () => [], onRootsChanged: () => () => undefined } } as never, r);
       const snap = (await Effect.runPromise(r.snapshot(projectId, "main"))) as { rev: number; project: { timelines: Array<{ id: string }> } };
       const timeline = snap.project.timelines[0]!.id;
-      const commit = (txId: string, baseRev: number, ops: unknown[]) => Effect.runPromise(r.commit(projectId, { txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops }));
+      const commit = (txId: string, baseRev: number, ops: unknown[]) => Effect.runPromise(r.commit(projectId, { txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops }));
       // An asset that is in the project but on no audio track: nothing yet.
-      await commit("t1", snap.rev, [{ op: "asset.add", id: "$s1", path: stereo, duration: "50", audio: { sampleRate: 48000, channels: 2 }, fingerprint: "fp-s1" }]);
+      await commit("t1", snap.rev, [{ op: "asset.add", id: "$s1", location: projectLocation(inProject(join(sd, "p"), stereo)), duration: "50", audio: { sampleRate: 48000, channels: 2 }, fingerprint: fakeFp2("s1") }]);
       await new Promise((res) => setTimeout(res, 100));
       expect(submitted).toHaveLength(0);
       const s1 = Object.keys(((await Effect.runPromise(r.snapshot(projectId, "main"))) as { project: { assets: object } }).project.assets)[0]!;
@@ -421,7 +421,7 @@ describe("first use", () => {
         { op: "item.insert", id: "$i1", track: "$tr", at: "0", duration: "1", mode: "overwrite", kind: "clip", asset: s1, sourceIn: "0" },
       ]);
       await vi.waitFor(() => expect(submitted).toHaveLength(1), { timeout: 10_000 });
-      expect(submitted[0]).toMatchObject({ kind: MEDIA_PCM, params: { recipe: "pcm48", fingerprint: "fp-s1", asset: s1, layout: "stereo", key: plan("fp-s1").key, projectId, branch: "main" } });
+      expect(submitted[0]).toMatchObject({ kind: MEDIA_PCM, params: { recipe: "pcm48", fingerprint: fakeFp2("s1"), asset: s1, layout: "stereo", key: plan(fakeFp2("s1")).key, projectId, branch: "main" } });
       // The kind's background priority (no explicit one), owned by the server.
       expect(submitted[0]!.priority).toBeUndefined();
       expect(owners[0]).toEqual(MEDIA_SYSTEM_OWNER);
@@ -469,13 +469,13 @@ describe("a client request while the first use makes the feed", () => {
 
   /** A PCM service over fakes: asset `a1` on an audio track; the server's job's state is `state()` when looked up. */
   function faked(onGet: (id: string) => JobView["state"], over: { failQueued?: (id: string) => JobView["state"]; waitTimesOut?: boolean; busy?: number } = {}) {
-    const p = plan("fp-f");
+    const p = plan(fakeFp2("f"));
     const held = new Set<string>();
     const states = new Map<string, JobView["state"]>();
     const submitted: Array<{ owner: unknown; id: string; priority?: string }> = [];
     const failedQueued: string[] = [];
     const after: Array<[string, string | undefined]> = [];
-    const view = (id: string): JobView => ({ id, state: states.get(id), result: { items: { "fp-f": { key: p.key, frames: 48_000 } } } }) as unknown as JobView;
+    const view = (id: string): JobView => ({ id, state: states.get(id), result: { items: { [fakeFp2("f")]: { key: p.key, frames: 48_000 } } } }) as unknown as JobView;
     const engine = {
       submit: (owner: unknown, req: { priority?: string }) =>
         Effect.sync(() => {
@@ -508,13 +508,13 @@ describe("a client request while the first use makes the feed", () => {
     };
     const cache = { lookup: async (k: string) => (held.has(k) ? ({ key: k } as unknown) : null), serve: async () => undefined } as unknown as MediaCache;
     const project = {
-      assets: { a1: { kind: "media", path: "/a.wav", fingerprint: "fp-f", duration: "1", audio: { channels: 2 } } },
+      assets: { a1: { kind: "media", location: projectLocation("a.wav"), fingerprint: fakeFp2("f"), duration: "1", audio: { channels: 2 } } },
       timelines: [{ tracks: [{ kind: "audio", items: [{ id: "i1", asset: "a1" }] }] }],
     };
     const branches: string[] = [];
     // `busy`: that many snapshots answer ENGINE_BUSY first (a long call has the project).
     let busy = over.busy ?? 0;
-    const registry = { ensure: () => Effect.void, resolveBranch: (_: string, b: string) => Effect.succeed(b), snapshot: (_: string, b: string) => Effect.suspend(() => (busy > 0 ? (busy--, Effect.fail(finError("ENGINE_BUSY", "a long call has the project"))) : Effect.sync(() => (branches.push(b), { rev: 1, project })))), dirOf: () => undefined };
+    const registry = { ensure: () => Effect.void, resolveBranch: (_: string, b: string) => Effect.succeed(b), snapshot: (_: string, b: string) => Effect.suspend(() => (busy > 0 ? (busy--, Effect.fail(finError("ENGINE_BUSY", "a long call has the project"))) : Effect.sync(() => (branches.push(b), { rev: 1, project })))), dirOf: () => "/p" };
     const pcm = makePcmService({ registry: registry as never, engine: engine as never, cache: () => cache, probe: async () => "{}", afterPcm48: (q, job) => void after.push([q.key, job]) });
     return { pcm, submitted, failedQueued, after, key: p.key, branches };
   }

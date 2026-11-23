@@ -6,7 +6,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
-import type { ListenResult } from "@finisher/core-types";
+import { type ListenResult, SCHEMA_VERSION } from "@finisher/core-types";
 import { Engine, MediaCache, validateJobParams } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
@@ -19,7 +19,7 @@ import { BATCH_MEMORY } from "../src/media/memory.ts";
 import { makePcmService } from "../src/media/pcm.ts";
 import type { MediaCacheService } from "../src/media/cache.ts";
 import { mediaWiring } from "../src/media/wiring.ts";
-import { inProject } from "./support/media.ts";
+import { fakeFp2, inProject, projectLocation, testRoots } from "./support/media.ts";
 import { closeCaches, openCache } from "./support/media-caches.ts";
 import { closeTestEngines, testEngine } from "./support/jobs.ts";
 
@@ -68,7 +68,7 @@ afterEach(async () => {
 
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
-const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
+const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
 
 const base = { projectId: "p1", branch: "main", rev: 3, timeline: "tl1", from: "0", to: "3", planSamples: [] };
 
@@ -99,20 +99,20 @@ describe("the kind", () => {
 });
 
 /** A real engine with the media kinds and the cache over a project with the tone on `t2` over `[0, 3)`. */
-async function setup(fp = "fp-tone") {
+async function setup(fp = fakeFp2("tone")) {
   const serverData = realpathSync(mkdtempSync(join(work, "sd-")));
   const dir = join(mkdtempSync(join(work, "proj-")), "p");
   const engine = await Engine.create(serverData, dir, "Listen", "30");
   engines.push(engine);
   // Inside the project folder: granted whatever its made-up fingerprint.
-  await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", path: inProject(dir, tone), duration: "4", audio: { sampleRate: 48000, channels: 2 }, fingerprint: fp }]));
+  await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", location: projectLocation(inProject(dir, tone)), duration: "4", audio: { sampleRate: 48000, channels: 2 }, fingerprint: fp }]));
   const snap = JSON.parse(await engine.snapshot("main")) as { rev: number; project: { assets: object } };
   const asset = Object.keys(snap.project.assets)[0]!;
   await engine.commit(tx("t2", snap.rev, [{ op: "item.insert", id: "$i1", track: "t2", at: "0", duration: "3", mode: "overwrite", kind: "clip", asset, sourceIn: "0" }]));
   const cache = await openCache(serverData);
   const projects = {
-    onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string) => Promise<string>) =>
-      projectId !== engine.projectId ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(engine, branch)) as A, catch: toFinError }),
+    onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string, roots: string) => Promise<string>) =>
+      projectId !== engine.projectId ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(engine, branch, JSON.stringify(testRoots(dir)))) as A, catch: toFinError }),
     prepareMediaJob: () => Effect.die("unused"),
     dirOf: () => dir,
   };
@@ -123,7 +123,7 @@ async function setup(fp = "fp-tone") {
     snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)) as { rev: number; project: unknown; generation: { incarnation: string; n: number } }, catch: toFinError }),
     dirOf: () => dir,
   };
-  return { t, cache, engine, registry, pid: engine.projectId, asset };
+  return { t, cache, engine, registry, pid: engine.projectId, asset, dir };
 }
 
 const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
@@ -131,7 +131,7 @@ const flip = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(Effect.flip
 
 describe("the RPC and the job", () => {
   test("listen_range_past_end_invalid, and the range's other refusals", async () => {
-    const { t, registry, pid } = await setup();
+    const { t, registry, pid, dir } = await setup();
     const deps = { registry, engine: t.engine };
     expect((await flip(listen(deps, OWNER, { projectId: pid, to: "4" }))).code).toBe("INVALID_RANGE");
     expect((await flip(listen(deps, OWNER, { projectId: pid, from: "-1" }))).code).toBe("INVALID_RANGE");
@@ -140,7 +140,7 @@ describe("the RPC and the job", () => {
     expect((await flip(listen(deps, OWNER, { projectId: pid, timeline: "tl9" }))).code).toBe("NOT_FOUND");
     // Review S1: the job's own inputs refuse a range past the timeline's end, whoever submitted it.
     const inDir = mkdtempSync(join(work, "in-"));
-    const prep = (from: string, to: string) => Effect.runPromise(Effect.flip(Effect.tryPromise({ try: () => engines[0]!.prepareListenJob("main", "tl1", from, to, inDir), catch: toFinError })));
+    const prep = (from: string, to: string) => Effect.runPromise(Effect.flip(Effect.tryPromise({ try: () => engines[0]!.prepareListenJob(JSON.stringify(testRoots(dir)), "main", "tl1", from, to, inDir), catch: toFinError })));
     expect((await prep("0", "1000000000")).code).toBe("INVALID_RANGE");
     expect((await prep("0", "4")).code).toBe("INVALID_RANGE");
     // `wait: false` answers the job at once.
@@ -178,7 +178,7 @@ describe("the job's pins end with the job (the wiring's hook, review S4)", () =>
     const pcm = makePcmService({ registry: s.registry, engine: s.t.engine, cache: () => s.cache });
     const made = await run(pcm.request(OWNER, { projectId: s.pid, asset: s.asset }));
     const wiring = mediaWiring({ cache: s.cache } as unknown as MediaCacheService, { onDrop: () => {} }, () => {});
-    wiring.start(s.t.engine, { registerStage: () => {}, registry: { list: () => [] } } as never, s.registry as never);
+    wiring.start(s.t.engine, { registerStage: () => {}, registry: { list: () => [], onRootsChanged: () => () => undefined } } as never, s.registry as never);
     const jobPins = async () => (await s.cache.pinsOf(made.key)).filter((p) => p.startsWith("job:"));
     const submit = () => s.t.submit(MEDIA_LISTEN, { projectId: s.pid, branch: "main", rev: 2, timeline: "tl1", from: "0", to: "3" }, { project: s.pid });
     return { ...s, key: made.key, jobPins, submit };

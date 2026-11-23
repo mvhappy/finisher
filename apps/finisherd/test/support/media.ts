@@ -4,7 +4,9 @@ import { execFileSync } from "node:child_process";
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { type AssetLocation, SCHEMA_VERSION } from "@finisher/core-types";
 import { blake3Hex, Engine } from "@finisher/fin-node";
+import type { Roots } from "../../src/media/roots.ts";
 import { Tag } from "./tagged-ids.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
@@ -20,16 +22,16 @@ export function makeAv1Fixture(out: string, frames = 12): void {
 }
 
 /**
- * `fin_probe`'s fast fingerprint of the file at `path` (`fp1:` + BLAKE3 of its size and mtime,
+ * `fin_probe`'s fast fingerprint of the file at `path` (schema 9's `fp2:` + BLAKE3 of its size,
  * then the whole file under 192 KiB, else 64 KiB at its start, middle and end). A manifest grants
- * an absolute original only when this matches the model's (6E Task 7b re-check).
+ * an original below a library or linked folder only when this matches the model's (6E Task 7b
+ * re-check; arch D40).
  */
 export function fastFingerprint(path: string): string {
   const st = statSync(path, { bigint: true });
   const size = Number(st.size);
-  const head = Buffer.alloc(16);
+  const head = Buffer.alloc(8);
   head.writeBigUInt64LE(st.size, 0);
-  head.writeBigInt64LE(st.mtimeNs, 8);
   const sample = 64 * 1024;
   const spans: [number, number][] = size < 3 * sample ? [[0, size]] : [0, Math.floor(size / 2) - sample / 2, size - sample].map((o) => [o, sample]);
   const fd = openSync(path, "r");
@@ -39,7 +41,7 @@ export function fastFingerprint(path: string): string {
       readSync(fd, b, 0, n, at);
       return b;
     });
-    return `fp1:${blake3Hex(Buffer.concat([head, ...parts]))}`;
+    return `fp2:${blake3Hex(Buffer.concat([head, ...parts]))}`;
   } finally {
     closeSync(fd);
   }
@@ -60,7 +62,19 @@ export function inProject(dir: string, file: string): string {
   return `media/${name}`;
 }
 
-const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
+/** A made-up `fp2` fingerprint named by `seed` (a file a fixture never reads by content). */
+export const fakeFp2 = (seed: string): string => `fp2:${blake3Hex(Buffer.from(seed))}`;
+/** The fixtures' made-up fingerprints of `a1` and `a2` (granted inside the project whatever the file holds). */
+export const FP_A1 = fakeFp2("a1");
+export const FP_A2 = fakeFp2("a2");
+/** The location of `path` below the project folder (`/`-separated). */
+export const projectLocation = (path: string): AssetLocation => ({ root: { kind: "project" }, path });
+/** A linked folder of the fixtures (arch D40): a file outside the project is named below one. */
+export const FIXTURE_FOLDER = "01jf0000000000000000000f1x";
+/** The roots of the project at `dir` (`media/roots.ts`): its folder, and `folders` by id. */
+export const testRoots = (dir: string, folders: Record<string, string> = {}): Roots => ({ project: dir, libraries: {}, folders });
+
+const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
 
 export interface LookProject {
   readonly engine: Engine;
@@ -68,8 +82,10 @@ export interface LookProject {
   /** The asset files: asset `a1` is the clip (present), `a2` is missing. */
   readonly media: string;
   readonly missing: string;
-  /** `a1`'s fingerprint: `fp-a1` for a clip inside `dir` (stored relative) or no file, else the clip's own. */
+  /** `a1`'s fingerprint: `FP_A1` for a clip inside `dir` or no file, else the clip's own. */
   readonly fingerprint: string;
+  /** Where its locations lead (fin-node's `Roots`): `dir`, and the linked folders of the files outside it. */
+  readonly roots: Roots;
   /** The minted ids (`a1_<tag>`, spec 4 §4.9.1): `a1`, `a2` the assets, `c1`, `c2` their clips. */
   readonly ids: { readonly a1: string; readonly a2: string; readonly c1: string; readonly c2: string };
   /** The project's device tag, for spelling other ids it mints. */
@@ -84,17 +100,21 @@ export async function lookProject(serverData: string, dir: string, media: string
   const engine = await Engine.create(serverData, dir, "Look", "30");
   const missing = join(dir, "..", "gone.mp4");
   const video = { width: 160, height: 90, rate: "30" };
-  // A clip inside the project is stored relative (granted whatever its fingerprint); one outside
-  // is absolute, granted only with its own fingerprint (6E Task 7b re-check).
+  // A clip inside the project is named below its folder (granted whatever its fingerprint); one
+  // outside below a linked folder, granted only with its own fingerprint (6E Task 7b re-check).
+  // `a2` is below a linked folder at the project's parent, with no file there.
   const rel = relative(dir, media);
   const inside = rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
-  const stored = inside ? rel.split(sep).join("/") : media;
-  const fingerprint = !inside && existsSync(media) ? fastFingerprint(media) : "fp-a1";
-  const asset = (id: string, path: string) => ({ op: "asset.add", id, path, duration: "2/5", video, fingerprint: id === "$a1" ? fingerprint : `fp-${id.slice(1)}` });
+  const stored = inside ? projectLocation(rel.split(sep).join("/")) : { root: { kind: "folder", id: FIXTURE_FOLDER }, path: basename(media) };
+  const parent = "01jf0000000000000000000f2x";
+  const roots = testRoots(dir, { [parent]: dirname(missing), ...(inside ? {} : { [FIXTURE_FOLDER]: dirname(media) }) });
+  const fingerprint = !inside && existsSync(media) ? fastFingerprint(media) : FP_A1;
+  const asset = (id: string, location: unknown) => ({ op: "asset.add", id, location, duration: "2/5", video, fingerprint: id === "$a1" ? fingerprint : fakeFp2(id.slice(1)) });
   const clip = (id: string, a: string, at: string) => ({ op: "clip.insert", id, track: "t1", at, asset: a, sourceIn: "0", duration: "2/5" });
-  const committed = await engine.commit(tx("t1", 0, [asset("$a1", stored), asset("$a2", missing), clip("$c1", "$a1", "0"), clip("$c2", "$a2", "2/5")]));
+  const committed = await engine.commit(tx("t1", 0, [asset("$a1", stored), asset("$a2", { root: { kind: "folder", id: parent }, path: basename(missing) }), clip("$c1", "$a1", "0"), clip("$c2", "$a2", "2/5")]));
   const b = (JSON.parse(committed) as { bindings: Record<string, string> }).bindings;
   const ids = { a1: b.$a1!, a2: b.$a2!, c1: b.$c1!, c2: b.$c2! };
   writeFileSync(join(dir, ".keep"), "");
-  return { engine, dir, media, missing, fingerprint, ids, tag: Tag.of(ids.a1) };
+  await engine.setRoots(JSON.stringify(roots));
+  return { engine, dir, media, missing, fingerprint, roots, ids, tag: Tag.of(ids.a1) };
 }
