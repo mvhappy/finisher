@@ -1,6 +1,6 @@
 //! WebM through the decoders (6B-1 Task 12): the same AV1 packets written into WebM and MP4
-//! decode to identical planes; VP9 in WebM demuxes, and on Linux decodes to `CODEC_UNAVAILABLE`
-//! until libvpx (6B-2, plan Decision 16).
+//! decode to identical planes; VP9 in WebM demuxes, and the software-only probe (dav1d and
+//! SVT-AV1) has no VP9 decoder (libvpx decodes VP9 on Linux: `tests/vpx.rs`).
 
 use std::io::Cursor;
 
@@ -135,7 +135,7 @@ fn vp9_in_webm_demuxes_and_needs_a_decoder() {
     let err = FrameReader::open(Cursor::new(webm), &Limits::default(), &caps)
         .err()
         .unwrap();
-    // Linux has no VP9 decoder in 6B-1 (Decision 16); neither has the software-only probe on
-    // any OS.
+    // The software-only probe has no VP9 decoder on any OS (Linux's own backends add libvpx,
+    // 6B-2 Task 9).
     assert_eq!(err.code, "CODEC_UNAVAILABLE", "{err:?}");
 }

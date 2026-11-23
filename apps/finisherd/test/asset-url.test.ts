@@ -7,7 +7,7 @@
 // `NOT_FOUND`; every file that is not the one the model fingerprinted is one `ASSET_CHANGED`.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { open, stat, type FileHandle } from "node:fs/promises";
 import type { BigIntStats } from "node:fs";
 import { request } from "node:http";
@@ -26,6 +26,17 @@ import { makeMediaHttp } from "../src/media/http.ts";
 import { LOCAL } from "../src/principal.ts";
 import { makeTicketedWebSocketServer } from "../src/upgrade.ts";
 import { fastFingerprint } from "./support/media.ts";
+import { symlinkOrSkip, tryFileLink } from "./support/link-or-skip.ts";
+
+const WIN = process.platform === "win32";
+
+/** Moves `path`'s ctime and nothing else: a mode change, which on Windows only the read-only bit is (set, then cleared; #495). */
+function moveCtime(path: string): void {
+  if (WIN) {
+    chmodSync(path, 0o444);
+    chmodSync(path, 0o666);
+  } else chmodSync(path, 0o640);
+}
 
 const MIB = 1024 * 1024;
 const agentOf = (id: string, projects: Principal["projects"]): Principal => ({ kind: "agent", id, scopes: ["project.read"], projects, branches: "*", human: false });
@@ -127,10 +138,11 @@ async function rig(options: RigOptions = {}): Promise<Rig> {
   const ops = Object.entries(files).map(([k, f]) => {
     mkdirSync(join(dir, f.path, ".."), { recursive: true });
     const at = f.link === undefined ? join(dir, f.path) : join(tmp, f.link);
-    // Two assets may name one file (through links): it is written once, so one fingerprint holds for both.
-    if (f.link === undefined || !existsSync(at)) writeFileSync(at, f.data);
+    // Two assets may name one file (one path, or through links): it is written once, so one
+    // fingerprint holds for both (no file link needed, so Windows without the privilege runs it).
+    if (!existsSync(at)) writeFileSync(at, f.data);
     if (f.sparse !== undefined) truncateSync(at, f.sparse);
-    if (f.link !== undefined && !existsSync(join(dir, f.path))) symlinkSync(at, join(dir, f.path));
+    if (f.link !== undefined && !existsSync(join(dir, f.path))) symlinkOrSkip(at, join(dir, f.path), false);
     return { op: "asset.add", id: `$${k}`, path: f.path, fingerprint: fastFingerprint(join(dir, f.path)), ...f.add };
   });
   const committed = JSON.parse(await engine.commit(tx("t1", 0, ops))) as { bindings?: Record<string, string> };
@@ -346,8 +358,8 @@ describe("asset URLs", () => {
     const lut = join(r.dir, FILES.lut!.path);
     writeFileSync(join(tmp, "elsewhere.cube"), CUBE);
     rmSync(lut);
-    symlinkSync(join(tmp, "elsewhere.cube"), lut);
-    answers.push(await answer("lut"));
+    // (A host without the file-symlink privilege leaves it gone, which the next case covers.)
+    if (tryFileLink(join(tmp, "elsewhere.cube"), lut)) answers.push(await answer("lut"));
     // Gone.
     rmSync(join(r.dir, FILES.mat!.path));
     answers.push(await answer("mat"));
@@ -355,14 +367,16 @@ describe("asset URLs", () => {
     rmSync(join(r.dir, FILES.lot!.path));
     mkdirSync(join(r.dir, FILES.lot!.path));
     answers.push(await answer("lot"));
-    // A FIFO (never blocks), and an empty file.
-    rmSync(join(r.dir, FILES.bigsvg!.path));
-    execFileSync("mkfifo", [join(r.dir, FILES.bigsvg!.path)]);
-    answers.push(await answer("bigsvg"));
+    // A FIFO (never blocks; Windows makes none, #499), and an empty file.
+    if (!WIN) {
+      rmSync(join(r.dir, FILES.bigsvg!.path));
+      execFileSync("mkfifo", [join(r.dir, FILES.bigsvg!.path)]);
+      answers.push(await answer("bigsvg"));
+    }
     writeFileSync(join(r.dir, FILES.img!.path), "");
     answers.push(await answer("img"));
-    // Unreadable (not as root, who reads anything).
-    if (process.getuid?.() !== 0) {
+    // Unreadable (not as root, who reads anything; Windows' mode bits cannot make a file unreadable).
+    if (!WIN && process.getuid?.() !== 0) {
       writeFileSync(join(r.dir, FILES.img!.path), FILES.img!.data);
       chmodSync(join(r.dir, FILES.img!.path), 0o000);
       answers.push(await answer("img"));
@@ -388,11 +402,14 @@ describe("asset URLs", () => {
     // original is read again): no regular file, the one answer.
     r.clock.now += CAP_TTL_MS + 1;
     rmSync(join(tmp, "real.png"));
-    execFileSync("mkfifo", [join(tmp, "real.png")]);
-    const fifo = await r.fail(LOCAL, r.ids.img!);
-    expect(fifo.code).toBe("ASSET_CHANGED");
-    expect(fifo.details).toEqual({ asset: r.ids.img });
-    rmSync(join(tmp, "real.png"));
+    // Windows makes no FIFO (#499): the folder alone there.
+    if (!WIN) {
+      execFileSync("mkfifo", [join(tmp, "real.png")]);
+      const fifo = await r.fail(LOCAL, r.ids.img!);
+      expect(fifo.code).toBe("ASSET_CHANGED");
+      expect(fifo.details).toEqual({ asset: r.ids.img });
+      rmSync(join(tmp, "real.png"));
+    }
     mkdirSync(join(tmp, "real.png"));
     expect((await r.fail(LOCAL, r.ids.img!)).code).toBe("ASSET_CHANGED");
   });
@@ -409,7 +426,7 @@ describe("asset URLs", () => {
             // Its mode changes between two reads: size, mtime and bytes stay, the ctime does not.
             if (!touched && path.endsWith("pic.png")) {
               touched = true;
-              chmodSync(path, 0o640);
+              moveCtime(path);
             }
             return Reflect.apply(fh.read, fh, args) as Promise<unknown>;
           },
@@ -466,7 +483,7 @@ describe("asset URLs", () => {
     expect(b.url.split("/").pop()).toBe(sha(SVG));
     expect((await r.get(b.url)).body.equals(SVG)).toBe(true);
     // The original's ctime moved (same bytes, same mtime): checked again, so read again.
-    chmodSync(join(r.dir, FILES.svg!.path), 0o640);
+    moveCtime(join(r.dir, FILES.svg!.path));
     await r.url(LOCAL, r.ids.svg!);
     expect(opened.filter((p) => p.endsWith("logo.svg"))).toHaveLength(2);
     // Once no live token names the copy, the original is read again.
@@ -491,11 +508,15 @@ describe("asset URLs", () => {
   test("asset_url_stat_before_open: a path that is no regular file is refused without opening it", async () => {
     const opened: string[] = [];
     const r = await rig({ openOriginal: (p, f) => (opened.push(p), open(p, f)) });
-    rmSync(join(r.dir, FILES.bigsvg!.path));
-    execFileSync("mkfifo", [join(r.dir, FILES.bigsvg!.path)]);
+    // Windows has no FIFO to make (#499): the folder case alone there.
+    const notFiles = WIN ? ["lot"] : ["bigsvg", "lot"];
+    if (!WIN) {
+      rmSync(join(r.dir, FILES.bigsvg!.path));
+      execFileSync("mkfifo", [join(r.dir, FILES.bigsvg!.path)]);
+    }
     rmSync(join(r.dir, FILES.lot!.path));
     mkdirSync(join(r.dir, FILES.lot!.path));
-    for (const k of ["bigsvg", "lot"]) expect((await r.fail(LOCAL, r.ids[k]!)).code, k).toBe("ASSET_CHANGED");
+    for (const k of notFiles) expect((await r.fail(LOCAL, r.ids[k]!)).code, k).toBe("ASSET_CHANGED");
     expect(opened).toEqual([]);
   });
 
@@ -567,7 +588,8 @@ describe("asset URLs", () => {
     expect(logs.join("\n")).toMatch(/stage/);
   });
 
-  test("asset_url_log_escapes_the_path: a newline in the model's path cannot forge a log line", async () => {
+  // No Windows file name holds a newline (#499).
+  test.skipIf(WIN)("asset_url_log_escapes_the_path: a newline in the model's path cannot forge a log line", async () => {
     const logs: string[] = [];
     const r = await rig({ logs, files: { img: { ...FILES.img!, path: "graphics/evil\nFORGED line.png" } } });
     rmSync(join(r.dir, "graphics/evil\nFORGED line.png"));
@@ -651,15 +673,15 @@ describe("asset URLs", () => {
 
   test("asset_url_errors_per_request: requests sharing a copy each get an error naming their own asset", async () => {
     const files = {
-      img: { ...FILES.img!, path: "graphics/pic.png", link: "real.png" },
-      two: { ...FILES.img!, path: "graphics/pic.png", link: "real.png" },
+      img: { ...FILES.img!, path: "graphics/pic.png" },
+      two: { ...FILES.img!, path: "graphics/pic.png" },
     };
     const held = gate();
     const opened: string[] = [];
     const r = await rig({ files, openOriginal: async (p, f) => (opened.push(p), hang(await open(p, f), 0, held.wait)) });
     expect(r.ids.img).not.toBe(r.ids.two);
     // The file changes (same size, new bytes): both are refused, after one shared copy.
-    writeFileSync(join(tmp, "real.png"), bytes(5000, 77));
+    writeFileSync(join(r.dir, "graphics/pic.png"), bytes(5000, 77));
     const a = r.fail(LOCAL, r.ids.img!);
     await until(() => opened.length === 1);
     const b = r.fail(LOCAL, r.ids.two!);
@@ -739,8 +761,8 @@ describe("asset URLs", () => {
 
   test("asset_url_mint_throws: a mint that throws answers every request on the copy, and the next mint works", async () => {
     const files = {
-      img: { ...FILES.img!, path: "graphics/pic.png", link: "real.png" },
-      two: { ...FILES.img!, path: "graphics/pic.png", link: "real.png" },
+      img: { ...FILES.img!, path: "graphics/pic.png" },
+      two: { ...FILES.img!, path: "graphics/pic.png" },
     };
     const held = gate();
     const opened: string[] = [];

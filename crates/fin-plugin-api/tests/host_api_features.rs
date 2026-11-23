@@ -168,7 +168,7 @@ fn every_consumed_kind_and_served_method_has_one_id() {
 
 #[test]
 fn the_host_announces_the_built_rows() {
-    // Six kinds, three fields, nine methods and the model bump 1.5 was taken for (7G Task 9).
+    // Six kinds, four fields, nine methods and the model bump 1.5 was taken for (7G Task 9).
     assert_eq!(
         host_features(),
         ids(&[
@@ -181,6 +181,7 @@ fn the_host_announces_the_built_rows() {
             "field:hooks[].onTimeout",
             "field:formatTemplates[].video.encoder",
             "field:analyzers[].artifact.qualified",
+            "field:analyzers[].artifactSchema",
             "call:project.snapshot",
             "call:project.view",
             "call:net.fetch",
@@ -237,7 +238,10 @@ fn host_features_equal_the_legacy_baseline() {
     // or dropped by giving them ids. The legacy table has no call or model rows. Features added
     // after the freeze have no legacy row (#313's qualified artifact kinds).
     let host = host_features();
-    let post_freeze = ids(&["field:analyzers[].artifact.qualified"]);
+    let post_freeze = ids(&[
+        "field:analyzers[].artifact.qualified",
+        "field:analyzers[].artifactSchema",
+    ]);
     let kinds_and_fields: BTreeSet<FeatureId> = host
         .iter()
         .filter(|f| matches!(f.area(), "kind" | "field") && !post_freeze.contains(*f))

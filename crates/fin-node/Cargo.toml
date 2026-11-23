@@ -134,6 +134,9 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 sha2 = "0.11"
 # `tests/cert.rs` decodes the pairing QR code back to its link (MIT OR Apache-2.0; tests only).
 rqrr = { version = "0.11", default-features = false }
+# `tests/media_inputs.rs` canonicalizes its roots to the plain form the server answers in, not
+# Windows' verbatim `\\?\` one (#490; already in the tree for fin-probe).
+dunce = "1"
 
 # `tests/pipe_server.rs` (5A Task 11): restricted tokens, an AppContainer child, the pipe's
 # descriptor read back.

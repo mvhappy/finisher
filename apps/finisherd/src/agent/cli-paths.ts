@@ -229,11 +229,38 @@ const FIELDS: Readonly<Record<string, Readonly<Record<string, Use>>>> = {
   WebFetch: { url: "url" },
 };
 
+/** Codex's patch tool: every path of its `changes` is a write (`patchPaths`, #479). */
+const PATCH_TOOL = "apply_patch";
+
+/**
+ * Every path of a Codex patch (`changes[].path`, `kind.move_path`); null when it names none, or
+ * one that `spell` would read otherwise than Codex does (review #479 B1). Codex 0.167.0 takes a
+ * patch path as written, resolved against the thread's cwd: it trims nothing (a trailing U+FEFF
+ * or space stays in the name) and expands no `~`. `spell` follows Claude Code's `P` (`trim()`,
+ * `~`), so such a path would be judged under another name than the one written: every caller (the
+ * guard, the plan check, the path rules) denies a null. (`P`'s Windows `/x/` to `X:\` mapping is
+ * not refused here: Windows sessions run direct, stream W1's.)
+ */
+export function patchPaths(input: unknown): unknown[] | null {
+  const changes = field(input, "changes");
+  if (!Array.isArray(changes) || changes.length === 0) return null;
+  const out: unknown[] = [];
+  for (const c of changes) {
+    out.push(field(c, "path"));
+    const move = field(field(c, "kind"), "move_path");
+    if (move !== undefined && move !== null) out.push(move);
+  }
+  return out.every(asCodexWrites) ? out : null;
+}
+
+/** A patch path `spell` reads as Codex does (`patchPaths`); anything else (not text included) is false. */
+const asCodexWrites = (v: unknown): boolean => typeof v === "string" && v !== "" && v === v.trim() && !v.startsWith("~");
+
 /** The tools whose search root defaults to the cwd (Glob's and Grep's `getPath`). */
 const SEARCHES_CWD = new Set(["Glob", "Grep"]);
 
 /** Whether `tool`'s fields are in this module's table. */
-export const guarded = (tool: string): boolean => Object.hasOwn(FIELDS, tool);
+export const guarded = (tool: string): boolean => Object.hasOwn(FIELDS, tool) || tool === PATCH_TOOL;
 
 const field = (input: unknown, key: string): unknown => (input !== null && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>)[key] : undefined);
 
@@ -273,8 +300,12 @@ export function cliHomeVerdict(rule: CliHomeRule, workspace: string, tool: strin
 }
 
 function verdictOf(rule: CliHomeRule, workspace: string, tool: string, input: unknown, platform: NodeJS.Platform | PathEnv): CliHomeVerdict {
+  // Codex's `apply_patch` (#479): each change's `path` and `move_path` is a write; a patch that
+  // names none, or a change without a path, does not normalise.
+  const patch = tool === PATCH_TOOL ? patchPaths(input) : undefined;
+  if (patch === null || patch?.some((v) => v === undefined || v === null)) return "unresolvable";
   const fields = FIELDS[tool];
-  if (fields === undefined) return false;
+  if (fields === undefined && patch === undefined) return false;
   const env = oneCheck(envOf(platform));
   const cwd = realCwd(workspace, env);
   const prefixes = rule.prefixes ?? [];
@@ -424,8 +455,8 @@ function verdictOf(rule: CliHomeRule, workspace: string, tool: string, input: un
     return v;
   };
   let searchBase: string | undefined = SEARCHES_CWD.has(tool) ? cwd : undefined;
-  for (const [key, use] of Object.entries(fields)) {
-    const v = field(input, key);
+  const named: readonly (readonly [unknown, Use])[] = patch !== undefined ? patch.map((v) => [v, "write"] as const) : Object.entries(fields!).map(([key, use]) => [field(input, key), use] as const);
+  for (const [v, use] of named) {
     if (v === undefined || v === null) continue;
     if (use === "url") {
       if (typeof v !== "string" || !/^https?:\/\//i.test(v.trim())) return "scheme";
