@@ -12,8 +12,8 @@
 // 3. narrows the job's rights by the live invoker (`narrowRights`: revoked → `CREDENTIAL_REVOKED`)
 //    and checks the method's permission and reach (`authorizeMethod`, Task 6) against the
 //    job's project and branch;
-// 4. then acts: `project.snapshot` pages the project's canonical JSON (`PAGE_BYTES` a page
-//    before base64) from one snapshot pinned for the job, so every page and view of one job
+// 4. then acts: `project.snapshot` pages the project's canonical JSON as a plugin reads it
+//    (absolute asset paths become file names, #439; `PAGE_BYTES` a page before base64) from one snapshot pinned for the job, so every page and view of one job
 //    has the same `rev`: a command's is the snapshot `commands.ts` read at submit (`hold`),
 //    whose rev is its `CommandRun.rev` and its transaction's `baseRev` (Task 9); any other
 //    job's is the head at its first read (fin-node reads a branch at its head only);
@@ -25,9 +25,10 @@
 import { randomBytes } from "node:crypto";
 import { FinError, type JobView } from "@finisher/contracts";
 import type { NetFetch, NetRead } from "@finisher/core-types";
-import { decodePluginCall, pluginProjectView } from "@finisher/fin-node";
+import { decodePluginCall, pluginProjectView, pluginRedactProject } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
+import { scrubbedMessage } from "../scrub.ts";
 import { type CallCtx, type OnCall, projectOfJob } from "../../jobs/kinds.ts";
 import { bareKey } from "./keys.ts";
 import type { Egress } from "./egress.ts";
@@ -63,24 +64,59 @@ export interface HostCallsDeps {
   readonly stats?: PluginStatsRecorder;
 }
 
-/** A snapshot a job reads: its rev, its history generation and the project's canonical JSON. */
+/**
+ * A snapshot a job reads: its rev, its history generation, the project's canonical JSON
+ * (`json`, what a command's transaction applies to) and the same project as a plugin reads it
+ * (`seen`, absolute asset paths redacted to file names, #439), whose bytes `project.snapshot` pages.
+ */
 export interface Pinned {
   readonly rev: number;
   readonly generation?: unknown;
-  readonly bytes: Buffer;
   readonly json: string;
+  readonly seen: string;
+  readonly bytes: Buffer;
 }
 
 /** `project`'s branch at `rev` as `pinned()` keeps it. */
 export function pinOf(s: { readonly rev: number; readonly project: unknown; readonly generation?: unknown }): Pinned {
   const json = JSON.stringify(s.project);
-  return { rev: s.rev, ...(s.generation === undefined ? {} : { generation: s.generation }), json, bytes: Buffer.from(json, "utf8") };
+  const seen = pluginRedactProject(json);
+  return { rev: s.rev, ...(s.generation === undefined ? {} : { generation: s.generation }), json, seen, bytes: Buffer.from(seen, "utf8") };
 }
 
 /** A command job's held snapshot (its `CommandRun.snapshot`), when its params name one. */
 function heldOfJob(job: JobView): string | undefined {
   const s = (job.params as { snapshot?: unknown } | null)?.snapshot;
   return typeof s === "string" ? s : undefined;
+}
+
+/** Keys of a store or registry error a plugin may see: ids, literals and flags. */
+const OPAQUE_KEYS = ["projectId", "branch", "branchId", "rev", "reason", "retryable", "operation", "sinceMs"];
+/** A string a plugin may see in such an error: an id or a literal (`engineBusy`), never free text. */
+const LITERAL = /^[A-Za-z0-9_.#@-]{1,128}$/;
+
+/**
+ * A store or registry read's refusal as a plugin sees it (#439): its code, fixed words and the
+ * details that are ids, literals or flags. Those errors are not this module's words and can name
+ * a project's folder (`PROJECT_NOT_FOUND {dir}`, "no finisher.project.json in …", a migration's
+ * decode error under `reason`), which no pattern can find in every spelling.
+ */
+export function opaque(e: FinError): FinError {
+  const d = e.details !== null && typeof e.details === "object" ? (e.details as Record<string, unknown>) : {};
+  const ok = (v: unknown) => typeof v === "number" || typeof v === "boolean" || (typeof v === "string" && LITERAL.test(v));
+  const kept = Object.fromEntries(OPAQUE_KEYS.flatMap((k) => (ok(d[k]) ? [[k, d[k]]] : [])));
+  return finError(e.code, scrubbedMessage(e.code), kept);
+}
+
+/**
+ * A store or registry read for a plugin's call: a refusal is `opaque`, and a throw or a defect
+ * (a stored row that does not decode: its message can quote the row) is an opaque `INTERNAL`.
+ */
+export function storeRead<A>(read: () => Effect.Effect<A, FinError>): Effect.Effect<A, FinError> {
+  return Effect.suspend(read).pipe(
+    Effect.mapError(opaque),
+    Effect.catchDefect(() => Effect.fail(opaque(finError("INTERNAL", "a store read failed")))),
+  );
 }
 
 export function retired(): FinError {
@@ -145,7 +181,7 @@ export function makeHostCalls(h: HostCallsDeps) {
         pins.set(job.id, p);
       }
       if (p === undefined) {
-        p = Effect.runPromise(Effect.map(deps.snapshot(project, branch), pinOf));
+        p = Effect.runPromise(Effect.map(storeRead(() => deps.snapshot(project, branch)), pinOf));
         pins.set(job.id, p);
         // A failed read is not kept: the next call reads again.
         p.catch(() => pins.get(job.id) === p && pins.delete(job.id));
@@ -173,7 +209,7 @@ export function makeHostCalls(h: HostCallsDeps) {
           if (method === "project.view") {
             const range = typeof params["range"] === "string" ? params["range"] : undefined;
             const budget = typeof params["budget"] === "number" ? params["budget"] : undefined;
-            const v = yield* Effect.try({ try: () => pluginProjectView(pin.json, range, budget), catch: (e) => toFinError(e) });
+            const v = yield* Effect.try({ try: () => pluginProjectView(pin.seen, range, budget), catch: (e) => toFinError(e) });
             return { text: capView(v.lines) };
           }
           const pages = Math.max(1, Math.ceil(pin.bytes.length / PAGE_BYTES));
@@ -224,7 +260,8 @@ export function makeHostCalls(h: HostCallsDeps) {
       const narrowed = narrowRights(ctx.rights, deps.live(ctx.owner));
       if (narrowed instanceof FinError) return yield* Effect.fail(narrowed);
       const m = method as ServedMethod;
-      const branch = yield* authorizeMethod(narrowed, m, { project: projectOfJob(job), branch: branchOfJob(job) }, deps.reach);
+      const reach: ReachDeps = { ...deps.reach, subtree: (...a) => storeRead(() => deps.reach.subtree(...a)) };
+      const branch = yield* authorizeMethod(narrowed, m, { project: projectOfJob(job), branch: branchOfJob(job) }, reach);
       return yield* act(deps, ctx, m, decoded.params as Record<string, unknown>, branch ?? branchOfJob(job));
     });
 
