@@ -10,6 +10,8 @@ import { Schema } from "effect";
  * machine's GPU and keyed by its identity (Decision 14). A cache hit answers at once; otherwise a
  * `media.frames` job is submitted and, unless `wait: false`, waited for (up to 10 minutes).
  * `branch` defaults to `main`.
+ * Rationals are canonical (`1/2`, `3`: not `2/4`, `+1` or `3/1`); another spelling is
+ * `INVALID_REQUEST {field}`.
  */
 export const MediaFramesPayload = Schema.Struct({
   projectId: Schema.String,

@@ -192,6 +192,8 @@ export const MediaProxyStatusSuccess = Schema.Unknown;
  * tile per second `tileHeight` px tall, 90 by default), as one media cache entry. Exactly one of
  * `at` and `strip`. A cache hit answers at once; otherwise a `media.thumbs` job is submitted and,
  * unless `wait: false`, waited for (up to 10 minutes). `branch` defaults to `main`.
+ * `at` times are canonical rationals (`1/2`, `3`: not `2/4`, `+1` or `3/1`); another spelling
+ * is `INVALID_REQUEST {field: at}`.
  */
 export const MediaThumbsPayload = Schema.Struct({
   projectId: Schema.String,
