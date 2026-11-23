@@ -11,7 +11,7 @@ full sets with FIN_TEST_SANDBOX_READY=worker, `feat(sandbox): enable worker on l
 - This branch lands the mapping and tests with READY unchanged.
 
 ## Next step
-- Codex review; Linux full set; land. The row commit waits for the owner (below).
+- Codex re-review; Linux full set; land. The row commit waits for the owner (below).
 
 ## Blockers/questions
 - Owner (#424 comment, plan Task 19): NVIDIA/real-GPU rows before the worker row is mandatory?
@@ -19,8 +19,7 @@ full sets with FIN_TEST_SANDBOX_READY=worker, `feat(sandbox): enable worker on l
   run; (3) add NVIDIA rows unproven.
 
 ## Last verification
-- Job tests (vitest jobs + jobs-rpc): 326 passed with FIN_TEST_SANDBOX_READY=worker,plugin
-  and 326 passed without.
-- fin-sandbox (test-hooks) 191 ok; fin-workers host_sandbox 7 ok (FIN_REQUIRE_LANDLOCK=1);
-  media_sandbox 10 ok (FIN_GPU=software FIN_REQUIRE_GPU=1 FIN_REQUIRE_LANDLOCK=1, lavapipe).
-- clippy fin-sandbox/fin-workers all-targets clean; x86_64-pc-windows-gnu clean.
+- After the review fixes (308b3e14c): job tests 330 passed with FIN_TEST_SANDBOX_READY=worker,plugin
+  and 330 without; fin-sandbox (test-hooks) 193 ok; host_sandbox 7 ok (FIN_REQUIRE_LANDLOCK=1);
+  clippy Linux, x86_64-pc-windows-gnu and aarch64-apple-darwin (CARGO_FEATURE_PURE=1) clean.
+- media_sandbox 10 ok with lavapipe (before the fixes; rerun with the full set).
