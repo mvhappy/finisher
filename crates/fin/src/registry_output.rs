@@ -1,0 +1,262 @@
+//! Declared outputs (arch D54, #325 Task 3): what a command answers on success, as one Rust
+//! type per command. [`output_of`] makes both the schema `fin schema <cmd> --output` prints
+//! (`schemars`', as the input's) and the check (the document deserialised into the type, every
+//! object refusing unknown keys), so the schema cannot describe something the check does not
+//! check and no JSON Schema validator is needed. A streamed answer (JSONL) declares its line
+//! type with [`lines_of`].
+//!
+//! The check runs in tests only: with `test-hooks` and `FIN_TEST_CHECK_OUTPUT` (set for every
+//! CLI test by `tests/support`), `output::ok` and `output::stream_line` check what the running
+//! command prints against its declaration ([`crate::output::begin`], before dispatch). Exported
+//! schemas never say `additionalProperties: false`: readers are tolerant (D39), the strictness
+//! is the writer's.
+//!
+//! A command not yet typed is [`Output::Untyped`] and listed in
+//! `tests/data/untyped-outputs.txt` (the list only shrinks; `check-registry.mjs` holds it to the
+//! merge base). The plugin-command pattern is [`Output::Dynamic`]: its result is the plugin's.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Map, Value, json};
+
+use crate::registry::{Command, commands};
+
+/// What a command answers on success.
+#[derive(Clone, Copy)]
+pub enum Output {
+    /// Not declared yet (#325 Task 4): listed in `tests/data/untyped-outputs.txt`.
+    Untyped,
+    /// Someone else's contract (a plugin command's result, under the plugin spec).
+    Dynamic,
+    /// One JSON document, an object (it may carry `deprecated`, arch D54).
+    Document(Shape),
+    /// JSONL lines, each one value of the type; no `deprecated` (no line changes shape).
+    Lines(Shape),
+}
+
+/// A declared type's schema and check.
+#[derive(Clone, Copy)]
+pub struct Shape {
+    /// The exported schema: open, `deprecated` declared on a document.
+    pub schema: fn() -> Value,
+    /// `schemars`' schema as generated (closed objects included), for the tests.
+    #[cfg(test)]
+    pub raw: fn() -> Value,
+    /// `Err(reason)` when the value is not one of the type.
+    pub check: fn(&Value) -> Result<(), String>,
+}
+
+/// The notice a live alias's answer carries (arch D54, Task 1 point 2).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Deprecated {
+    /// The alias the command was run as.
+    pub command: String,
+    /// The command's current name.
+    #[serde(rename = "use")]
+    pub use_name: String,
+}
+
+/// A command answering one document of type `T`.
+pub const fn output_of<T: DeserializeOwned + JsonSchema>() -> Output {
+    Output::Document(Shape {
+        schema: document_schema::<T>,
+        #[cfg(test)]
+        raw: raw::<T>,
+        check: check_document::<T>,
+    })
+}
+
+/// A command answering JSONL lines of type `T`.
+pub const fn lines_of<T: DeserializeOwned + JsonSchema>() -> Output {
+    Output::Lines(Shape {
+        schema: line_schema::<T>,
+        #[cfg(test)]
+        raw: raw::<T>,
+        check: check_line::<T>,
+    })
+}
+
+fn raw<T: JsonSchema>() -> Value {
+    serde_json::to_value(schemars::schema_for!(T)).unwrap_or_else(|_| json!({}))
+}
+
+/// `schema` without `additionalProperties: false` anywhere.
+fn open(schema: &mut Value) {
+    match schema {
+        Value::Object(m) => {
+            if m.get("additionalProperties") == Some(&json!(false)) {
+                m.remove("additionalProperties");
+            }
+            m.values_mut().for_each(open);
+        }
+        Value::Array(a) => a.iter_mut().for_each(open),
+        _ => {}
+    }
+}
+
+fn document_schema<T: JsonSchema>() -> Value {
+    let mut schema = raw::<T>();
+    let mut notice = raw::<Deprecated>();
+    if let Some(m) = notice.as_object_mut() {
+        m.remove("$schema");
+        m.remove("title");
+        m.insert(
+            "description".into(),
+            json!("Present when the command ran through a live alias (arch D54)."),
+        );
+    }
+    if schema.get("properties").is_some() || schema["type"] == "object" {
+        declare(&mut schema, notice);
+    } else {
+        // A command with several shapes is an untagged enum: `anyOf` (or `oneOf`) with no
+        // top-level `properties`. Every object branch declares the notice; a `$ref` branch gets
+        // it beside the `$ref`, leaving the shared definition as it is.
+        let defs = schema.get("$defs").cloned().unwrap_or(Value::Null);
+        for key in ["anyOf", "oneOf"] {
+            let Some(branches) = schema.get_mut(key).and_then(Value::as_array_mut) else {
+                continue;
+            };
+            for b in branches {
+                let target = match b.get("$ref").and_then(Value::as_str) {
+                    Some(r) => r.strip_prefix("#/$defs/").map(|n| &defs[n]),
+                    None => Some(&*b),
+                };
+                if target.is_some_and(|t| t["type"] == "object") {
+                    declare(b, notice.clone());
+                }
+            }
+        }
+    }
+    open(&mut schema);
+    schema
+}
+
+/// `deprecated` among `schema`'s properties (the map made if missing).
+fn declare(schema: &mut Value, notice: Value) {
+    if let Some(m) = schema.as_object_mut()
+        && let Some(props) = m
+            .entry("properties")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+    {
+        props.insert("deprecated".into(), notice);
+    }
+}
+
+fn line_schema<T: JsonSchema>() -> Value {
+    let mut schema = raw::<T>();
+    schema["x-stream"] = json!("jsonl");
+    open(&mut schema);
+    schema
+}
+
+fn check_line<T: DeserializeOwned>(v: &Value) -> Result<(), String> {
+    serde_json::from_value::<T>(v.clone())
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
+/// `deprecated` checked against its own type, the rest deserialised into `T` (serde cannot
+/// flatten into a type that refuses unknown keys).
+fn check_document<T: DeserializeOwned>(v: &Value) -> Result<(), String> {
+    let mut v = v.clone();
+    if let Some(notice) = v.as_object_mut().and_then(|m| m.remove("deprecated")) {
+        serde_json::from_value::<Deprecated>(notice).map_err(|e| format!("deprecated: {e}"))?;
+    }
+    check_line::<T>(&v)
+}
+
+/// What `fin schema <cmd> --output` prints for `c`.
+pub fn schema_of_output(c: &Command) -> Value {
+    schema_for(c.id(), c.output)
+}
+
+fn schema_for(id: &str, output: Output) -> Value {
+    let mut schema = match output {
+        Output::Document(s) | Output::Lines(s) => (s.schema)(),
+        Output::Untyped => json!({
+            "description": "not declared yet (arch D54, #325): any JSON value",
+            "x-untyped": true,
+        }),
+        Output::Dynamic => json!({
+            "description": "the plugin's own result, under the plugin's contract",
+            "x-dynamic": true,
+        }),
+    };
+    schema["title"] = json!(id);
+    schema
+}
+
+/// The plugin-command pattern's output (`plugin:<id>/<command>`, no registry row).
+pub const PLUGIN_COMMAND_OUTPUT: Output = Output::Dynamic;
+
+/// `fin schema --outputs`: `{version, outputs: {<id>: <schema>}}`, every declared output (and
+/// the plugin-command pattern's), sorted by id; committed as `packages/contracts/fin-outputs.json`.
+pub fn outputs() -> Value {
+    let mut all = Map::new();
+    for c in commands() {
+        if matches!(c.output, Output::Document(_) | Output::Lines(_)) {
+            all.insert(c.id().to_string(), schema_of_output(c));
+        }
+    }
+    let pattern = crate::registry_rpcs_edit::PLUGIN_COMMAND;
+    all.insert(
+        pattern.to_string(),
+        schema_for(pattern, PLUGIN_COMMAND_OUTPUT),
+    );
+    json!({ "version": 1, "outputs": all })
+}
+
+/// The `test-hooks` fixtures of the check (`tests/cli_output_schema.rs`): with
+/// `FIN_TEST_OUTPUT_FIXTURE` set, `fin` answers a fixture's output under its own declaration
+/// instead of running the command. `document-ok` matches; `document` carries a key its type
+/// lacks; `lines` streams four lines, the third with such a key. Read only through
+/// `backend::test_hook`, which reads nothing in a release build.
+pub mod fixture {
+    use fin_core::CoreError;
+    use schemars::JsonSchema;
+    use serde::Deserialize;
+    use serde_json::{Value, json};
+
+    use super::{lines_of, output_of};
+    use crate::output;
+
+    #[derive(Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    struct Fixture {
+        #[allow(dead_code)]
+        n: u32,
+    }
+
+    pub fn run() -> Option<Result<Value, CoreError>> {
+        let which = crate::backend::test_hook("FIN_TEST_OUTPUT_FIXTURE")?;
+        match which.to_str()? {
+            "document-ok" => {
+                output::begin_with("fixture.document", output_of::<Fixture>());
+                Some(Ok(json!({ "n": 1 })))
+            }
+            "document" => {
+                output::begin_with("fixture.document", output_of::<Fixture>());
+                Some(Ok(json!({ "n": 1, "bogus": true })))
+            }
+            "lines" => {
+                output::begin_with("fixture.lines", lines_of::<Fixture>());
+                output::streaming();
+                for n in 1..=4 {
+                    let mut line = json!({ "n": n });
+                    if n == 3 {
+                        line["bogus"] = json!(true);
+                    }
+                    output::stream_line(&line);
+                }
+                Some(Ok(Value::Null))
+            }
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "registry_output_tests.rs"]
+mod tests;

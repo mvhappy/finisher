@@ -552,7 +552,7 @@ pub fn batch(backend: &dyn Backend, globals: &Globals, input: &str) -> Result<Va
         })?;
         let (cmd, args) = batch_envelope(&entry, n).map_err(at_line)?;
         let step = lines::parse(n, &cmd, &args, globals.project.as_deref()).map_err(at_line)?;
-        steps.push((n, cmd, step));
+        steps.push((n, step));
     }
     if steps.is_empty() {
         return Err(usage(
@@ -565,20 +565,20 @@ pub fn batch(backend: &dyn Backend, globals: &Globals, input: &str) -> Result<Va
     // A keyed batch looks its key up before planning a line: a committed key is answered from
     // its commit (Task 3 design, 2026-11-20).
     let hashed: Vec<Value> = (steps.iter())
-        .map(|(_, _, l)| {
+        .map(|(_, l)| {
             let tl = l.timeline.as_deref().or(globals.timeline.as_deref());
             hashed_input(&l.step, tl, globals.branch.as_deref())
         })
         .collect();
     b.look_up(globals, &hashed)?;
     let mut resolved = Vec::with_capacity(steps.len());
-    for (n, cmd, step) in &steps {
+    for (n, step) in &steps {
         // An error naming its line already (a failure an earlier line held) keeps it.
         let r = lines::plan(&mut b, step, Some(*n)).map_err(|e| match e.details.get("line") {
             Some(_) => e,
             None => with_detail(e, "line", json!(n)),
         })?;
-        resolved.push(json!({ "line": n, "cmd": cmd, "resolved": r }));
+        resolved.push(lines::result("line", *n, step, r));
     }
     b.finish(globals, Value::Array(resolved))
 }

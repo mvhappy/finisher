@@ -232,7 +232,7 @@ export const HandlersLive = FinRpcs.toLayer(
       service: pluginCommands,
       projects: registry,
       chained: () => chained,
-      sessionRootOf: (p) => (p.kind === "agent" ? agents.store.get(p.id)?.rootBranch : undefined),
+      sessionOf: (p) => agents.store.get(p.id),
       authorOf: (p) => hooks.authorOf?.(p),
       guard,
     });

@@ -21,9 +21,24 @@ export const RegistryRpcSchema = Schema.Struct({
 });
 export type RegistryRpc = typeof RegistryRpcSchema.Type;
 
+/**
+ * A command's old name (arch D54): `live` runs the command (its answer carries
+ * `deprecated: {command, use}`), `retired` is `COMMAND_RETIRED`. A retired alias stays for ever.
+ * None exists before the first public release (`scripts/check-registry.mjs`).
+ */
+export const RegistryAliasSchema = Schema.Struct({
+  name: Schema.String,
+  state: Schema.Literals(["live", "retired"]),
+});
+export type RegistryAlias = typeof RegistryAliasSchema.Type;
+
 export const RegistryCommandSchema = Schema.Struct({
   /** `item.trim`, or the plugin-command pattern `plugin:<id>/<command>` (`dynamic`). */
   name: Schema.String,
+  /** The stable id (arch D54): the first shipped name, frozen from the first public release. */
+  id: Schema.String,
+  /** The command's old names, when it has any. */
+  aliases: Schema.optionalKey(Schema.Array(RegistryAliasSchema)),
   group: Schema.String,
   /** Any one of these is the command; none: a client-side command or a shared helper's. */
   rpcs: Schema.Array(RegistryRpcSchema),
@@ -56,3 +71,49 @@ export const RegistrySchema = Schema.Struct({
 export type Registry = typeof RegistrySchema.Type;
 
 export const REGISTRY: Registry = Schema.decodeUnknownSync(RegistrySchema)(registryJson);
+
+/** What a spelling names (arch D54): as `fin`'s own resolver (`crates/fin/src/registry_alias.rs`). */
+export type CommandResolution =
+  | { readonly kind: "current"; readonly command: RegistryCommand }
+  | { readonly kind: "alias"; readonly command: RegistryCommand; readonly alias: RegistryAlias }
+  | { readonly kind: "retired"; readonly command: RegistryCommand; readonly alias: RegistryAlias }
+  | { readonly kind: "unknown" };
+
+const UNKNOWN: CommandResolution = { kind: "unknown" };
+const SPELLINGS = new WeakMap<Registry, ReadonlyMap<string, CommandResolution>>();
+
+/** Every spelling of `registry` (current names and aliases; never the plugin pattern row), once per registry. */
+function spellings(registry: Registry): ReadonlyMap<string, CommandResolution> {
+  let map = SPELLINGS.get(registry);
+  if (map !== undefined) return map;
+  const out = new Map<string, CommandResolution>();
+  for (const command of registry.commands) {
+    if (command.dynamic === true) continue;
+    if (!out.has(command.name)) out.set(command.name, { kind: "current", command });
+    for (const alias of command.aliases ?? []) {
+      if (!out.has(alias.name)) out.set(alias.name, { kind: alias.state === "live" ? "alias" : "retired", command, alias });
+    }
+  }
+  SPELLINGS.set(registry, (map = out));
+  return map;
+}
+
+/**
+ * The command a spelling names: its current name, a live alias, a retired alias (it still names
+ * its command, for rules that only tighten), or nothing (a `tool:`, `rpc:` or plugin name).
+ */
+export function resolveCommand(name: string, registry: Registry = REGISTRY): CommandResolution {
+  return spellings(registry).get(name) ?? UNKNOWN;
+}
+
+/** Every spelling of the command `name` resolves to: its current name, then its aliases in row order; none when unknown. */
+export function namesOf(name: string, registry: Registry = REGISTRY): string[] {
+  const r = resolveCommand(name, registry);
+  return r.kind === "unknown" ? [] : [r.command.name, ...(r.command.aliases ?? []).map((a) => a.name)];
+}
+
+/** The stable id of the command `name` resolves to (the journal's name for it). */
+export function idOf(name: string, registry: Registry = REGISTRY): string | undefined {
+  const r = resolveCommand(name, registry);
+  return r.kind === "unknown" ? undefined : r.command.id;
+}
