@@ -9,7 +9,7 @@
 | 1 | #323 | D51 | `arch-323-error-catalogue` | code (new crate, generator, gate; no behaviour change) |
 | 2 | #323 | D51 | `arch-323-catalogue-consumers` | code (`fin` and the console read the catalogue; the hand lists go) |
 | 3 | #323 | D51, D39 | `arch-323-typed-errors` | code (typed `FinError`, writer checks, the ratchet) |
-| 3b | #323 | D51, D39 | `arch-323-wire-class` | code (the optional `class` on the wire; **only if Owner question 1 is answered yes**) |
+| 3b | #323 | D51, D39 | `arch-323-wire-class` | code (the optional `class` on the wire; owner question 1 answered yes, 2026-11-23) |
 | 4a–4e | #323 | D51 | `arch-323-details-<feature>` | code (typed details per feature, parallel) |
 | 5 | #322 | D51, D39 | `arch-322-neutral-tool-calls` | code (node shape, read upcast, tolerant kinds) |
 | 6 | #322 | D51 | `arch-322-journal-tool-calls` | code (`agent.toolCall` v2, name tables) |
@@ -111,7 +111,7 @@ Each branch starts from `sp4c-edit-breadth` after its predecessors merged, unles
 
 **Open design points.**
 1. **The wire shape and unknown codes (D39).** (a) *Recommended:* `code` stays a string on the wire and in the type (`ErrorCode | (string & {})`); `details` stays `unknown` on the wire; the server stamps an optional **`class`** on every error it sends (from the catalogue; a plugin's own code inherits its carrier's). A reader that knows the code uses its own row; one that does not uses `class` (retry, wait, give up; `fin`: the exit), and with neither treats it as `internal`. Typed access is by narrowing: `detailsOf(e, "CONFLICT")` decodes with the generated schema and returns the typed details or `undefined`. (b) No `class`: an unknown code is always `internal` (a client one version behind shows a retryable error as a failure). (c) Close the `code` type to the union: an older reader then refuses a newer server's error, against D39.
-   - Decided (design review, 2026-11-23): the open `code` type and `detailsOf` are built in this task. **The `class` field is not**: it is Owner question 1 and, if approved, Task 3b. Until then an unknown code is `internal` everywhere, as today, and no test or spec line of this task mentions `class`.
+   - Decided (design review, 2026-11-23): the open `code` type and `detailsOf` are built in this task. **The `class` field is not**: it is Task 3b (owner question 1, answered yes on 2026-11-23). Until 3b lands an unknown code is `internal` everywhere, as today, and no test or spec line of this task mentions `class`.
 2. **Writers are strict, readers are tolerant.** A details type is closed for its writer (`deny_unknown_fields` in `check`; a field a raise site sends must be declared) and open for readers (generated Effect structs ignore fields they do not know; the raw `details` keeps them). Adding an optional field is additive; removing or retyping one is breaking.
    - Decided (design review, 2026-11-23): as stated.
 3. **Where writers are checked.** (a) *Recommended:* in tests, at the boundaries, never in production: (i) `finish()` (`crates/fin/tests/support/mod.rs:316`) runs `fin_errors::find(code).check(details)` on every error document any `fin` integration test prints; (ii) the server's one encode point checks every outgoing error when `FIN_STRICT_ERRORS=1` (set in `vitest.config.ts` and by `scripts/e2e.mjs`), failing the test with the code, the path and the reason; (iii) in production a mismatch is never turned into another error: it is sent as is. (b) Check in production and replace a mismatching error with `INTERNAL`: hides the real error from an agent.
@@ -128,7 +128,7 @@ Each branch starts from `sp4c-edit-breadth` after its predecessors merged, unles
 - [ ] **3.5 Verify.** `rtk pnpm --filter @finisher/contracts test`, `rtk pnpm --filter finisherd test`, `rtk cargo test -p fin`, typecheck, `rtk pnpm gates`. Commit `feat(errors): typed details by code, writers checked in tests (#323)`.
 - **Review fixes (Codex, 2026-11-23).** `details` stays optional where the schema admits `{}`; dynamic callers move to `finErrorRaw`; the Rust boundary is named (`output::error`); the strict-mode tests cover constructed, relayed, stream and nested errors; everything about `class` moved to Task 3b.
 
-## Task 3b: an optional `class` on the wire (#323; only after Owner question 1)
+## Task 3b: an optional `class` on the wire (#323; owner yes, 2026-11-23)
 
 **Problem.** A reader that does not know a code cannot tell "retry later" from "failed": `fin` classifies from the code alone (`output.rs:37-63`) and the preview's retry is a code list (`packages/preview/src/session/snapshot.ts:115-120`).
 
@@ -259,11 +259,13 @@ One branch per group, in parallel (each owns its feature files and deletes its o
 1. Agent spec §15, the D51 amendment: "today `crates/fin/src/output_codes.rs` and `output_codes_media.rs` … hold the lists" → "`output_codes.rs`, `output_codes_agent.rs`, `output_codes_media.rs` and `output_codes_analysis.rs`" (four files, `crates/fin/src/output.rs:21-28`).
 2. Control-plane spec §4.13, the D51 note: "listed by hand in `fin`'s `output_codes.rs`" → the same four files.
 3. Arch §2 row D51 cites §19 only; the tool-call half is decided in §8.1: add "(§8.1, §19)".
-4. Arch §19 first bullet, only if Owner question 1 is answered yes (Task 3b): "`{ code, message, details, fix? }`" → "`{ code, message, details, fix?, class? }` (`class` is stamped by the server from the catalogue)".
+4. Arch §19 first bullet (Task 3b; owner yes, 2026-11-23): "`{ code, message, details, fix? }`" → "`{ code, message, details, fix?, class? }` (`class` is stamped by the server from the catalogue)".
 5. Arch §4 rule 4: "model, op, diff and error types are owned by `fin-core`" → "model, op and diff types are owned by `fin-core`; the error catalogue (codes, classes and the details types of everything outside the kernel) by `fin-errors`, which depends on `fin-core` and never the reverse; both are exported as JSON Schema, from which TypeScript types are generated". Made in Task 1 step 1.6.
 6. Agent spec §12.2 lists `AGENT_TOOLS` as the tool kinds an entry holds; as built every Claude Code and Codex tool name but the shell-less built-in ones is journaled as `other` (`journal.ts:90`, `names.rs:462`). Record it as a known gap closed by #322 Task 6 (to confirm in step 6.1).
 
 ## Owner questions
+
+**Decided (owner, 2026-11-23; D1 question 10):** 1. Option 1: an optional `class` on wire errors, stamped by the server. Task 3b is built.
 
 1. **An optional `class` on the wire error.** Arch §19 fixes the shape `{code, message, details, fix?}`. A reader that does not know a code (a client one version behind, D39/D49) cannot tell "retry later" from "failed".
    1. Add an optional `class` (`usage | validation | conflict | unavailable | internal | denied | pending`), stamped by the server.

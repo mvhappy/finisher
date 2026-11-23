@@ -86,10 +86,15 @@ pub struct LauncherProbe {
 ///   minimum (2026-11-22, #189).
 /// - `plugin` on Windows 11: the escape suite and finisherd's plugin set pass with it, through the
 ///   ACL broker (2026-11-22, #444, #189).
+/// - `worker` on Linux: the escape suite (32 denied, 0 uncontrolled), helpers mapped (Task 19),
+///   finisherd's job tests and the confined media suites (lavapipe) pass with it; a worker with
+///   no usable GPU driver renders in software. The owner accepted the missing NVIDIA and PCI GPU
+///   rows as a residual (2026-11-23, #424, #506).
 pub const READY: &[(Profile, Os)] = &[
     (Profile::Plugin, Os::Linux),
     (Profile::Plugin, Os::Macos),
     (Profile::Plugin, Os::Windows),
+    (Profile::Worker, Os::Linux),
 ];
 
 /// The variable of the test hook (`test-hooks` builds only).
