@@ -145,11 +145,13 @@ fn schema_by(
     let name = words.join(".");
     match registry_alias::resolve(&name) {
         Resolved::Current(c) => Ok(of(c)),
-        // The current command's schema, saying so (D54): the notice is a key of the object.
+        // The current command's schema, saying so (D54). JSON Schema 2020-12's `deprecated` is a
+        // boolean annotation, so the notice `{command, use}` goes under `x-deprecated`.
         Resolved::Alias(c, a) => {
             let mut schema = of(c);
             if let Some(map) = schema.as_object_mut() {
-                map.insert("deprecated".into(), registry_alias::notice(c, a));
+                map.insert("deprecated".into(), Value::Bool(true));
+                map.insert("x-deprecated".into(), registry_alias::notice(c, a));
             }
             Ok(schema)
         }
