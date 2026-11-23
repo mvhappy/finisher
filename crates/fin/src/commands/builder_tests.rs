@@ -613,3 +613,45 @@ fn keyed_fonts_plan_or_dry_plan_error_looks_again() {
         assert_eq!(*backend.asked.borrow(), 2);
     }
 }
+
+/// A key committed by a client that records no `argsHash`, retried by a command that cannot
+/// be planned now (`c9` is not in the project): the ops cannot be compared, so the answer stays
+/// `IDEM_KEY_REUSED` (fail closed) but says the command could not be compared, not that it is
+/// a different one (#387).
+#[test]
+fn unhashed_commit_and_unplanned_retry_is_not_compared() {
+    let committed: CommittedTx = serde_json::from_value(json!({
+        "rev": 2,
+        "tx": { "txId": "k", "author": author(), "branch": "main", "baseRev": 1,
+                "schemaVersion": fin_core::SCHEMA_VERSION,
+                "ops": [{ "op": "keyframe.set", "item": "c9", "path": "opacity",
+                          "key": "kf1", "at": "1", "value": 0.5, "interp": { "type": "linear" } }] },
+        "bindings": {},
+        "diff": { "changes": [], "shifts": [] },
+    }))
+    .unwrap();
+    assert!(committed.tx.args_hash.is_none());
+    let step = Write::Edit(Edit::Keyframe(keyframe::KeyframeCmd::Set(
+        keyframe::SetArgs {
+            item: "c9".into(),
+            path: "opacity".into(),
+            at: Some("1s".into()),
+            key: None,
+            value: "0.5".into(),
+            interp: None,
+        },
+    )));
+    let globals = Globals {
+        idem_key: Some("k".into()),
+        ..Globals::default()
+    };
+    let e = write(&Imported { committed }, &globals, step).unwrap_err();
+    assert_eq!(e.code, "IDEM_KEY_REUSED", "{e:?}");
+    assert_eq!(e.details["compared"], false, "{e:?}");
+    assert_eq!(e.details["txId"], "k", "{e:?}");
+    assert!(e.message.contains("could not be compared"), "{e:?}");
+    assert!(
+        e.fix.as_deref().unwrap_or_default().contains("fin log k"),
+        "{e:?}"
+    );
+}

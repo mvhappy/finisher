@@ -101,6 +101,20 @@ pub(super) fn with_detail(mut e: CoreError, key: &str, value: Value) -> CoreErro
     e
 }
 
+/// `IDEM_KEY_REUSED {compared: false}`: a commit without `argsHash` (an older fin, another
+/// client) and a retry that could not be planned now, so nothing tells whether it is this
+/// command's (#387).
+fn not_compared(committed: &CommittedTx) -> CoreError {
+    let (key, rev) = (&committed.tx.tx_id, committed.rev);
+    let mut e = with_detail(idem_key_reused(committed), "compared", json!(false));
+    e.message = format!(
+        "--idem-key {key} committed at rev {rev} without an argsHash, and this command could not be planned now, so the two could not be compared"
+    );
+    e.with_fix(format!(
+        "fin log {key} shows that commit: if it is this command, it already landed; for a different command use a new --idem-key"
+    ))
+}
+
 impl<'a> Builder<'a> {
     /// The branch reference the tx is committed to.
     pub fn branch(&self) -> &str {
@@ -504,6 +518,11 @@ impl<'a> Builder<'a> {
             _ => !same_command(&tx.ops, &committed.tx.ops),
         };
         if reused {
+            // Without a hash only the ops tell, and a retry that could not plan has none to
+            // compare: fail closed, saying so (#387).
+            if committed.tx.args_hash.is_none() && self.unplanned.is_some() {
+                return Err(not_compared(&committed));
+            }
             return Err(idem_key_reused(&committed));
         }
         // A lost answer found under the key is bound to its branch too, as the store binds it
