@@ -7,3 +7,5 @@ export const PREVIEW_PACKAGE = "@finisher/preview";
 export * from "./session/rpc.ts";
 export * from "./session/snapshot.ts";
 export * from "./session/cap-urls.ts";
+export * from "./rpc/wire.ts";
+export * from "./rpc/ws-client.ts";
