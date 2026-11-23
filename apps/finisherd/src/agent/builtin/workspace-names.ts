@@ -6,8 +6,10 @@
 // the workspace instead, and says which root it is relative to (`Subject.workspace`):
 //
 // - `relativeName` turns the decided name into the card's: a path at or under the workspace's
-//   real path (`real`) or its configured spelling (`given`, `<project>/workspace/<session>`)
-//   becomes relative (`.` for the workspace itself); a name with no absolute path stays as it
+//   real path (`real`, as `realpathSync.native` resolves it, the rules' view) or its configured
+//   spelling (`given`, `<project>/workspace/<session>`), compared as the file system folds names
+//   (`foldFor`), becomes relative, spelled as the tool's input is (`./x`, `.` for the workspace
+//   itself, so a folder `~` never reads as the home); a name with no absolute path stays as it
 //   is (nothing to hide); one whose path lies outside both is `undefined` (the caller names the
 //   request by its own input and offers no remember).
 // - `decidedName` is its inverse, for `remember.ts`: the workspace root joined back on, so the
@@ -16,33 +18,36 @@
 //   that lifts nothing (the next call asks again: fail safe).
 import { realpathSync } from "node:fs";
 import { isAbsolute, sep } from "node:path";
+import { foldFor } from "../cli-kernel.ts";
 
 export type WorkspaceRoot = "real" | "given";
 
 const NAME = /^(tool:[^(]*)\((.*)\)$/s;
 
-/** `path` relative to `root` (`.` for the root itself), or undefined when it lies outside. */
-function under(path: string, root: string): string | undefined {
+/** `path` relative to `root` (`./x`, `.` for the root itself), or undefined when it lies outside; compared as the file system folds names. */
+function under(path: string, root: string, platform: NodeJS.Platform): string | undefined {
+  const fold = foldFor(platform);
   const base = root.endsWith(sep) && root.length > 1 ? root.slice(0, -1) : root;
-  if (path === base || path === `${base}${sep}`) return ".";
-  return path.startsWith(`${base}${sep}`) ? path.slice(base.length + 1) : undefined;
+  if (fold(path) === fold(base) || fold(path) === fold(`${base}${sep}`)) return ".";
+  const head = path.slice(0, base.length);
+  return path[base.length] === sep && fold(head) === fold(base) && path.length > base.length + 1 ? `./${path.slice(base.length + 1)}` : undefined;
 }
 
 /** The real path of the workspace spelled `given`, else `given` itself (module docs). */
 export function realWorkspace(given: string): string {
   try {
-    return realpathSync(given);
+    return realpathSync.native(given);
   } catch {
     return given;
   }
 }
 
 /** The card's name for decided name `command` (module docs). */
-export function relativeName(command: string, given: string, real = realWorkspace(given)): { readonly command: string; readonly workspace?: WorkspaceRoot } | undefined {
+export function relativeName(command: string, given: string, real = realWorkspace(given), platform: NodeJS.Platform = process.platform): { readonly command: string; readonly workspace?: WorkspaceRoot } | undefined {
   const m = NAME.exec(command);
   if (m === null || !isAbsolute(m[2]!)) return { command };
   for (const [root, at] of [["real", real], ["given", given]] as const) {
-    const rel = under(m[2]!, at);
+    const rel = under(m[2]!, at, platform);
     if (rel !== undefined) return { command: `${m[1]}(${rel})`, workspace: root };
   }
   return undefined;
@@ -54,5 +59,6 @@ export function decidedName(command: string, root: WorkspaceRoot, given: string)
   if (m === null || isAbsolute(m[2]!)) return undefined;
   const base = root === "real" ? realWorkspace(given) : given;
   const trimmed = base.endsWith(sep) && base.length > 1 ? base.slice(0, -1) : base;
-  return `${m[1]}(${m[2] === "." ? trimmed : `${trimmed}${sep}${m[2]}`})`;
+  const rel = m[2]!.startsWith(`.${sep}`) || m[2]!.startsWith("./") ? m[2]!.slice(2) : m[2]!;
+  return `${m[1]}(${rel === "." ? trimmed : `${trimmed}${sep}${rel}`})`;
 }

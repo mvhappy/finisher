@@ -7,7 +7,8 @@
 //   credential of an ended or missing session ended, overdue approvals expired; then the hourly
 //   sweep (overdue approvals expired, retention) and a budget check every few seconds (the wall
 //   clock moves without events). A provider card also expires at its own `expiresAt`
-//   (`provider-requests.ts`).
+//   (`provider-requests.ts`); a built-in workspace call's card when its wait sees it expire
+//   (`builtin/workspace-rules.ts`).
 // - A start of a non-local model without a price is refused (`PRICING_UNKNOWN`); every start
 //   answers the persistent warnings (`SANDBOX_DISABLED` until 7C, owner decision F2).
 // - A command runs after the session's earlier ones (`CommandOrder`; not interrupt, approve), then in its queue.

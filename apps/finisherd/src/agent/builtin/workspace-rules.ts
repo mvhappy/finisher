@@ -10,7 +10,9 @@
 //   raw text as a POSIX path, where `\` is part of a name (`sub\a.key` would meet no
 //   `sub/*.key`). So the call is decided, carded and run with one input: the tool's own fields
 //   only (a decoy `file_path` or `notebook_path` is what the rules would spell first) and its
-//   path as the tool opens it (`a/b`, `.` for the workspace itself). An absolute path, `..`, or
+//   path as the tool opens it, spelled `./a/b` (`.` for the workspace itself) so the rules
+//   resolve it against the workspace and expand nothing: the tool's `~/x` is its folder `~`,
+//   which the rules would read as the home. An absolute path, `..`, or
 //   a path or folder name with white space around it (the rules trim it, the tool does not, so
 //   `"a.key "` is another file) is `PATH_NOT_ALLOWED` before any rule or card.
 // - **deny:** the call does not run; its tool result is `RULE_DENIED` (exit 7: do not retry),
@@ -23,7 +25,9 @@
 //   `waitingApproval`; the call waits on it as a `fin` call waits on a rule's card
 //   (`approval-wait.ts`, waits of `slice` ms). An allow consumes the card and the call runs; a
 //   deny or an expiry is `APPROVAL_DENIED` (exit 7). Identical calls pending at once share one
-//   card (`approvals.ts`), so one allow runs each of them.
+//   card (`approvals.ts`), so one allow runs each of them. A card whose call sees it expire is
+//   expired then (`withdraw`; CLI cards have their own timers, `provider-requests.ts`), so the
+//   session leaves `waitingApproval` without waiting for the hourly sweep.
 //   - **The wait cap:** a session has at most `MAX_WAITS_PER_SESSION` waits at once, and the
 //     loop runs up to 8 reads in parallel. A wait refused with `APPROVAL_LIMIT` is no answer: the
 //     call looks at its card itself every `WAIT_POLL_MS` (`status`) and tries the wait again, so
@@ -44,6 +48,7 @@
 // is not decided here: its commands meet the command rules in the chain.
 import type { Approval, FinError, Session } from "@finisher/contracts";
 import { Cause, Effect, Exit } from "effect";
+import { exitCodeOf } from "../../console/exit-codes.ts";
 import { finError } from "../../errors.ts";
 import { type Approvals, argsHash, requestArgs, subjectOf, WAIT_POLL_MS, type WaitOutcome } from "../approvals.ts";
 import type { Explained, ProviderPermissions } from "../permissions.ts";
@@ -82,8 +87,8 @@ function ruleDenied(why: { readonly reason: string; readonly rule?: string | und
   return { ok: false, output: { exit: 7, error: shape(e) } };
 }
 
-/** A call that met no answer (module docs): `e` with a fix saying it may be retried. */
-const retryable = (e: FinError, fix: string): ToolOutcome => ({ ok: false, output: { error: shape(e.code === "INTERNAL" ? finError("INTERNAL", "Finisher failed while deciding this call", {}, fix) : { ...e, fix }) } });
+/** A call that met no answer (module docs): `e` with a fix saying it may be retried, and `fin`'s exit code for it (`exitCodeOf`). */
+const retryable = (e: FinError, fix: string): ToolOutcome => ({ ok: false, output: { exit: exitCodeOf(e.code), error: shape(e.code === "INTERNAL" ? finError("INTERNAL", "Finisher failed while deciding this call", {}, fix) : { ...e, fix }) } });
 
 /** A failed effect's error, its host paths left out (`pathFree`: a defect reaches the model by its cause's code). */
 function errorOf(exit: Exit.Exit<unknown, FinError>): FinError {
@@ -125,7 +130,9 @@ function asOpened(call: ToolCall): ToolCall {
   } catch (e) {
     throw pathFree(call.tool, e);
   }
-  return { ...call, input: { ...own, path: parts.length === 0 ? "." : parts.join("/") } };
+  // `./` first: the rules resolve it against the workspace and expand nothing (a leading `~` is
+  // the tool's folder `~`, never the home).
+  return { ...call, input: { ...own, path: parts.length === 0 ? "." : `./${parts.join("/")}` } };
 }
 
 const isWorkspaceTool = (tool: string) => (WORKSPACE_TOOLS as ReadonlyArray<string>).includes(tool);
@@ -196,6 +203,8 @@ async function asked(d: WorkspaceRulesDeps, waiters: Map<string, number>, s: Ses
     if (typeof o !== "string") return o;
     // A card the run's close expired: the call was interrupted, not denied.
     if (o === "expired" && (signal.aborted || runClosed(d.session(s.id)))) return interrupted();
+    // Expired by its time: the row too, now (no per-card timer for built-in cards; only an open row changes).
+    if (o === "expired") d.withdraw(id);
     if (o !== "allow") return denied(id, o);
     d.consume(id);
     return "allow";

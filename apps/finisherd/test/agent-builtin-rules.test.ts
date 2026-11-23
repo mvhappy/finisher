@@ -180,9 +180,9 @@ describe("built-in workspace tools under the path rules", () => {
     const h = await builtinRun([rule("drafts", "ask", "tool:Write(drafts/*)")], [["c1", "workspace_write", { path: "drafts/cut.md", content: "the cut" }]]);
     await until(() => store.approvals(h.s.id).length === 1, "the card");
     const card = store.approvals(h.s.id)[0]!;
-    expect(card).toMatchObject({ kind: "provider", status: "open", subject: { rpc: "provider.request", rule: "drafts", layer: "local", args: { path: "drafts/cut.md", content: "the cut" } } });
+    expect(card).toMatchObject({ kind: "provider", status: "open", subject: { rpc: "provider.request", rule: "drafts", layer: "local", args: { path: "./drafts/cut.md", content: "the cut" } } });
     // The card names the path workspace-relative: no host path reaches the session (spec §9.1).
-    expect(card.subject).toMatchObject({ command: "tool:workspace_write(drafts/cut.md)" });
+    expect(card.subject).toMatchObject({ command: "tool:workspace_write(./drafts/cut.md)" });
     expect(JSON.stringify(card.subject)).not.toContain(dir);
     expect(JSON.stringify(store.nodes(h.s.id).filter((n) => n.kind === "approval"))).not.toContain(dir);
     expect(store.get(h.s.id)!.status).toBe("waitingApproval");
@@ -252,7 +252,10 @@ describe("built-in workspace tools under the path rules", () => {
     await until(() => store.approvals(h.s.id).length === 1, "the card");
     const card = store.approvals(h.s.id)[0]!;
     clock.advance(card.expiresAt - clock.now());
-    await h.runtime.sweep();
+    // No sweep: the call that saw its card expire expires the row, and the session leaves `waitingApproval`.
+    await until(() => h.results().length === 1, "the call's result");
+    expect(store.approval(card.id)!.status).toBe("expired");
+    expect(store.get(h.s.id)!.status).not.toBe("waitingApproval");
     await h.done();
     expect(existsSync(join(workspaceOf(h.s), "drafts", "cut.md"))).toBe(false);
     expect(h.results()[0]).toMatchObject({ ok: false, output: { exit: 7, error: { code: "APPROVAL_DENIED", details: { decision: "expired" } } } });
@@ -353,7 +356,7 @@ describe("built-in workspace tools under the path rules", () => {
     await answerNext(3);
     await h.done();
     // c1 remembered f1.txt's read: f2.txt's read and f1.txt's write each asked; c4 was lifted.
-    expect(store.approvals(h.s.id).map((a) => (a.subject as { command: string }).command).sort()).toEqual(["tool:workspace_read(f1.txt)", "tool:workspace_read(f2.txt)", "tool:workspace_write(f1.txt)"]);
+    expect(store.approvals(h.s.id).map((a) => (a.subject as { command: string }).command).sort()).toEqual(["tool:workspace_read(./f1.txt)", "tool:workspace_read(./f2.txt)", "tool:workspace_write(./f1.txt)"]);
     for (const c of ["c1", "c2", "c3", "c4"]) expect(resultOf(h.s, c), c).toMatchObject({ ok: true });
   });
   test("the rules, the card and the tool see one input: a decoy file_path or notebook_path changes nothing", async () => {
@@ -378,7 +381,7 @@ describe("built-in workspace tools under the path rules", () => {
     const h = await builtinRun([rule("keyWrites", "ask", "tool:Write(*.key)")], [["c1", "workspace_write", { path: "s.key", file_path: "notes.txt", content: "x" }]]);
     await until(() => store.approvals(h.s.id).length === 1, "the card");
     const card = store.approvals(h.s.id)[0]!;
-    expect(card.subject).toMatchObject({ command: "tool:workspace_write(s.key)", args: { path: "s.key", content: "x" } });
+    expect(card.subject).toMatchObject({ command: "tool:workspace_write(./s.key)", args: { path: "./s.key", content: "x" } });
     expect(JSON.stringify(card.subject)).not.toContain("file_path");
     await Effect.runPromise(h.approvals.answer(card.id, "deny", PERSON));
     await h.done();
@@ -391,6 +394,28 @@ describe("built-in workspace tools under the path rules", () => {
     await h.done();
     spellings.forEach((path, i) => expect(resultOf(h.s, `c${i}`), JSON.stringify(path)).toMatchObject({ ok: false, output: { code: "PATH_NOT_ALLOWED", details: { reason: "whitespace" } } }));
     expect(store.approvals(h.s.id)).toHaveLength(0);
+  });
+  test("a leading ~ is a folder of the workspace, as the tool opens it, never the home: the rules see the same", async () => {
+    const spellings = ["~/x.txt", "./~/x.txt", "~\\x.txt", ".\\~\\x.txt"];
+    const calls: Array<[string, string, unknown]> = [
+      ...spellings.map((path, i): [string, string, unknown] => [`w${i}`, "workspace_write", { path, content: "x" }]),
+      ...spellings.map((path, i): [string, string, unknown] => [`r${i}`, "workspace_read", { path }]),
+      ["l0", "workspace_list", { path: "~" }],
+      ["l1", "workspace_list", { path: ".\\~" }],
+    ];
+    const h = await builtinRun([rule("writes", "deny", "tool:Write(./*)"), rule("reads", "deny", "tool:Read(./*)")], calls);
+    await h.done();
+    for (const c of calls.map(([id]) => id)) expect(resultOf(h.s, c), c).toMatchObject({ ok: false, output: { error: { code: "RULE_DENIED" } } });
+    expect(existsSync(join(workspaceOf(h.s), "~"))).toBe(false);
+  });
+
+  test("a leading ~ under an ask rule opens a card naming the workspace's folder", async () => {
+    const h = await builtinRun([rule("tilde", "ask", "tool:Read(./~/*)")], [["c1", "workspace_read", { path: "~/x.txt" }]]);
+    await until(() => store.approvals(h.s.id).length === 1, "the card");
+    const card = store.approvals(h.s.id)[0]!;
+    expect(card.subject).toMatchObject({ command: "tool:workspace_read(./~/x.txt)", args: { path: "./~/x.txt" } });
+    await Effect.runPromise(h.approvals.answer(card.id, "deny", PERSON));
+    await h.done();
   });
 });
 
