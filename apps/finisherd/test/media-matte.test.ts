@@ -9,7 +9,7 @@
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { BranchView, MatteEncodeParams } from "@finisher/core-types";
 import { blake3Hex, Engine, endCredential, Journal, probe, validateJobParams } from "@finisher/fin-node";
@@ -506,7 +506,7 @@ describe("onSucceeded", () => {
 
     test.each([
       ["an absolute path", (f: string) => f],
-      ["a ./ path", (f: string) => `./assets/${f.slice(f.lastIndexOf("/") + 1)}`],
+      ["a ./ path", (f: string) => `./assets/${basename(f)}`],
     ])("a file an asset names by %s is kept", async (_, spell) => {
       const p = await project(mkdtempSync(join(work, "sd-")));
       // Another write names the placed file, then this job's commit fails.
@@ -514,6 +514,19 @@ describe("onSucceeded", () => {
       const { file, run } = await hook({ txId: "txn1", p, projects: { commit } });
       expect((await run()).error?.code).toBe("CONFLICT");
       expect(existsSync(file), "an asset names the file").toBe(true);
+    }, 120_000);
+
+    test("a file another writer named and undid before the cleanup is kept for a redo", async () => {
+      const p = await project(mkdtempSync(join(work, "sd-")));
+      // Named, then undone, then this job's commit fails: no head names it, the log does.
+      const commit: Project["registry"]["commit"] = () =>
+        Effect.promise(async () => {
+          await nameIt(p, (f) => f);
+          await p.engine.undo(JSON.stringify({ txId: "un", author: "test", branch: "main" }));
+        }).pipe(Effect.andThen(Effect.fail(finError("CONFLICT", "the head moved"))));
+      const { file, run } = await hook({ txId: "txh9", p, projects: { commit } });
+      expect((await run()).error?.code).toBe("CONFLICT");
+      expect(existsSync(file), "the undone record's file stays for a redo").toBe(true);
     }, 120_000);
 
     test("a replay's failed commit keeps the same bytes' file, whose record was undone", async () => {
@@ -535,7 +548,8 @@ describe("onSucceeded", () => {
       const branches: Project["registry"]["branches"] = (id, all) => Effect.sync(() => seen.push(inside)).pipe(Effect.andThen(p.registry.branches(id, all)));
       const a = await hook({ txId: "txl1", p, host: protectedMain(), projects: { locked, branches } });
       expect((await a.run()).error?.code).toBe("BRANCH_PROTECTED");
-      expect(seen).toEqual([true]);
+      // Read once before the placement, then again with the unlink, under the lock.
+      expect(seen).toEqual([false, true]);
       expect(existsSync(a.file)).toBe(false);
       const { locked: _, ...unlocked } = p.registry;
       const b = await hook({ txId: "txl2", p: { ...p, registry: unlocked as Project["registry"] }, host: protectedMain() });
