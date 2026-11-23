@@ -49,9 +49,12 @@ fn pidfd(pid: &str) -> Option<std::os::fd::OwnedFd> {
 }
 
 /// The command's process, killed on drop (also when an assertion failed). On Linux through a
-/// pidfd, which cannot reach another process. Elsewhere, or without pidfds, by pid when its
-/// start time is still the recorded one, checked just before the kill: a pid reused within the
-/// same second between that check and the kill is the residual window.
+/// pidfd opened while the command (`exec sleep`, the fake's own child) still runs, which cannot
+/// reach another process. Residual (review r2): if `exec sleep` itself failed, the fake could
+/// reap the shell before the pidfd is opened and a reused pid be named; the test then fails on
+/// its own anyway. Elsewhere, or without pidfds, by pid when its start time is still the recorded
+/// one, checked just before the kill: any reuse of the pid between that check and the kill
+/// reaches the new process, whatever its start time (the residual window there).
 struct Workload {
     pid: String,
     #[cfg(target_os = "linux")]
