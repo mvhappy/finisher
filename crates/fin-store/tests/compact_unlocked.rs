@@ -448,3 +448,22 @@ fn phase_one_stops_at_the_fence_once_the_id_is_shared() {
     assert_eq!(r.packs_written, 0, "{r:?}");
     assert_eq!((packs(&e.dir), manifests(&e.dir)), (0, 0));
 }
+
+/// #558: another project of the server id finding a twin while deletes are held stops them:
+/// the delete's fences check the marker too (#523: the unlocked full check and the one with
+/// the store), with no lease or `io_gen` change.
+#[test]
+fn a_twin_found_while_deletes_are_held_stops_them() {
+    let e = env();
+    let a = manifest_past_grace(&e, 3);
+    let id = a.call(|s| s.server_id().to_string());
+    let hooks = a.call(|s| s.tick_hooks());
+    hooks.hang(TickPoint::CompactDelete);
+    let tick = spawn_tick(&e, &a);
+    hooks.wait_hung();
+    fs::write(e.data("a").join("server-id.shared"), format!("{id}\n")).unwrap();
+    hooks.release();
+    let r = compacted(tick);
+    assert_eq!(r.deleted, 0, "{r:?}");
+    assert_eq!((originals(&e.dir), manifests(&e.dir)), (3, 1));
+}

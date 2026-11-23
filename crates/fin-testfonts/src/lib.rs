@@ -6,9 +6,11 @@
 //! Glyphs are plain rectangles (empty for the space); there is no GSUB, and no GPOS but in
 //! [`test_kerned`].
 
+mod complex;
 mod emoji;
 mod shaped;
 
+pub use complex::{COMPLEX, COMPLEX_CHAR, COMPLEX_POINTS, test_complex};
 pub use emoji::{EMOJI, EmojiStrike, emoji_glyph_id, test_emoji, test_emoji_strikes};
 
 pub use shaped::{ARABIC, KERN, KERN_PAIR, KERN_VALUE, glyph_id, test_arabic, test_kerned};
@@ -183,7 +185,7 @@ pub fn test_color() -> Vec<u8> {
     // version, numBaseGlyphRecords, baseGlyphRecordsOffset, layerRecordsOffset,
     // numLayerRecords.
     let colr = [0u8; 14];
-    assemble_with(&spec, None, None, &[(b"COLR", &colr)])
+    assemble_with(&spec, None, None, None, &[(b"COLR", &colr)])
 }
 
 /// `TestVar`: Latin like `TestLatin` but Regular, variable on `wght` 100–900 (default 400);
@@ -194,7 +196,7 @@ pub fn test_variable() -> Vec<u8> {
         weight: 400,
         ..LATIN_BOLD
     };
-    assemble_with(&spec, None, Some(VARIABLE_DELTA), &[])
+    assemble_with(&spec, None, Some(VARIABLE_DELTA), None, &[])
 }
 
 /// The advance gained at `wght` 900 by every `test_variable` glyph.
@@ -237,16 +239,18 @@ fn write_fonts_path(svg: &str) -> kurbo::BezPath {
 }
 
 fn assemble(spec: &Spec, pad: Option<usize>) -> Vec<u8> {
-    assemble_with(spec, pad, None, &[])
+    assemble_with(spec, pad, None, None, &[])
 }
 
 /// `wght`: the advance delta (font units) every glyph gains at `wght` 900, making a variable
 /// font with one axis `wght` 100–900, default 400 (deltas on the right phantom point only).
-/// `extra`: raw tables added as they are.
-fn assemble_with(
+/// `outline`: a character's own outline instead of its rectangle. `extra`: raw tables added as
+/// they are.
+pub(crate) fn assemble_with(
     spec: &Spec,
     pad: Option<usize>,
     wght: Option<i16>,
+    outline: Option<fn(char) -> Option<kurbo::BezPath>>,
     extra: &[(&[u8; 4], &[u8])],
 ) -> Vec<u8> {
     let chars = chars_of(spec);
@@ -265,7 +269,14 @@ fn assemble_with(
             None if c == ' ' || adv <= 100 => None,
             None => Some((50, adv as i16 - 50)),
         };
-        let glyph = ink.map_or(Glyph::Empty, |(x0, x1)| rect(x0, x1));
+        let glyph = match outline.and_then(|o| o(c)) {
+            Some(path) => {
+                let mut g = SimpleGlyph::from_bezpath(&path).expect("a valid outline");
+                g.recompute_bounding_box();
+                Glyph::Simple(g)
+            }
+            None => ink.map_or(Glyph::Empty, |(x0, x1)| rect(x0, x1)),
+        };
         extents.push(ink);
         points.push(points_of(&glyph));
         glyf.add_glyph(&glyph).unwrap();

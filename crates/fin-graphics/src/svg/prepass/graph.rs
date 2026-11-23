@@ -24,7 +24,8 @@
 //! - an expansion past [`MAX_ELEMENTS`](super::MAX_ELEMENTS) elements;
 //! - a weighted depth past [`MAX_NESTING`] (an element counts 1, a reference
 //!   [`REFERENCE_COST`]);
-//! - text past [`MAX_TEXT_CHARS`] weighted characters ([`TEXT_SPAN_WEIGHT`](super::text::TEXT_SPAN_WEIGHT),
+//! - text past [`MAX_TEXT_CHARS`] weighted characters (a marker's counted once per place usvg
+//!   draws it: `marks.rs`) ([`TEXT_SPAN_WEIGHT`](super::text::TEXT_SPAN_WEIGHT),
 //!   [`POSITIONED_CHAR_WEIGHT`](super::text::POSITIONED_CHAR_WEIGHT)) or [`MAX_TEXT_SHAPING`](super::text::MAX_TEXT_SHAPING) shaping steps, a `tref` counting all
 //!   the text of its target, and `tref` lookups past [`MAX_TREF_SCAN`] (`svg_text.rs`);
 //! - a selector past [`MAX_SELECTOR_COMBINATORS`](super::css::MAX_SELECTOR_COMBINATORS) combinators, and style sheets past
@@ -94,6 +95,16 @@ const BOTTOM: u8 = 1;
 const TREE: u8 = 2;
 /// The edge carries its target's laid-out text (not a `tref`'s, counted as its own).
 const TEXT: u8 = 4;
+/// The edge is a `marker-start`, `marker-mid` or `marker-end`: its target's text is laid out
+/// once per placement of that marker on the shapes at and below its source (`marks.rs`).
+const MARK_START: u8 = 8;
+const MARK_MID: u8 = 16;
+const MARK_END: u8 = 32;
+
+/// The marker flags of [`PAINT`] bits (`marker-start`, `-mid`, `-end` are bits 2 to 4).
+fn mark_flags(bits: u8) -> u8 {
+    ((bits >> 2) & 0b111) << 3
+}
 
 #[derive(Clone, Copy)]
 struct Edge {
@@ -107,10 +118,16 @@ struct Edge {
 struct Own {
     chars: u64,
     shaping: u64,
+    /// Bytes laying the text out takes with the faces (`faces.rs`; 0 without faces).
+    memory: u64,
     style: u64,
     trefs: u64,
     /// Bytes usvg copies into the element: matched rules' and its `style`'s declarations.
     copy: u64,
+    /// The shapes at and below it (children and `<use>` copies), and their `marker-mid`
+    /// placements (`marks.rs`): what a marker set here is drawn per.
+    shapes: u64,
+    mids: u64,
 }
 
 struct Graph<'a> {
@@ -177,7 +194,11 @@ impl<'a> Graph<'a> {
                 self.paint.entry((e, p)).or_default().extend(&urls);
             }
         }
-        let flags = if bits != 0 { BOTTOM | TEXT } else { TEXT };
+        let flags = match (bits, sets) {
+            (0, _) => TEXT,
+            (_, true) => BOTTOM | TEXT | mark_flags(bits),
+            (_, false) => BOTTOM | TEXT,
+        };
         for id in urls {
             self.refer(e, id, REFERENCE_COST, flags);
         }
@@ -231,7 +252,14 @@ impl<'a> Graph<'a> {
 
 /// Refuses what usvg would recurse, loop, allocate or spin past its bounds on (see the module
 /// doc).
-pub(crate) fn check(doc: &usvg::roxmltree::Document) -> Result<(), String> {
+///
+/// `cost` (with faces only) is what laying out each character takes (bytes): text is then
+/// bounded by [`MAX_TEXT_MEMORY`](super::super::MAX_TEXT_MEMORY) too. Answers what all text
+/// takes (0 without `cost`).
+pub(crate) fn check(
+    doc: &usvg::roxmltree::Document,
+    cost: Option<&dyn Fn(char) -> u64>,
+) -> Result<u64, String> {
     let nodes: Vec<usvg::roxmltree::Node> = doc.descendants().collect();
     let n = nodes.len() + 1;
     let elements: Vec<usvg::roxmltree::Node> =
@@ -266,25 +294,34 @@ pub(crate) fn check(doc: &usvg::roxmltree::Document) -> Result<(), String> {
         ancestors[idx(*e)] = parent(*e).map_or(0, |p| ancestors[p] + 1);
     }
     let mut all_text = vec![0u64; n];
+    // And what laying it out takes with the faces (bytes; none without faces).
+    let mut all_memory = vec![0u64; n];
     for node in nodes.iter().rev() {
         if node.is_text() {
-            all_text[idx(*node)] = node.text().map_or(0, |t| t.chars().count() as u64);
+            let t = node.text().unwrap_or("");
+            all_text[idx(*node)] = t.chars().count() as u64;
+            if let Some(cost) = cost {
+                all_memory[idx(*node)] = t.chars().fold(0u64, |m, c| m.saturating_add(cost(c)));
+            }
         }
         if let Some(p) = node.parent() {
             all_text[idx(p)] = all_text[idx(p)].saturating_add(all_text[idx(*node)]);
+            all_memory[idx(p)] = all_memory[idx(p)].saturating_add(all_memory[idx(*node)]);
         }
     }
     // usvg reads `xlink:href`, else `href`: the most text any of them names.
-    let tref_chars = |node: usvg::roxmltree::Node| -> u64 {
+    let tref_targets = |node: usvg::roxmltree::Node, of: &[u64]| -> u64 {
         node.attributes()
             .filter(|a| a.name() == "href")
             .filter_map(|a| a.value().trim_start().strip_prefix('#'))
             .flat_map(keys)
             .flat_map(|k| g.ids.get(k).into_iter().flatten())
-            .map(|&t| all_text[t])
+            .map(|&t| of[t])
             .max()
             .unwrap_or(0)
     };
+    let tref_chars = |node: usvg::roxmltree::Node| tref_targets(node, &all_text);
+    let tref_memory = |node: usvg::roxmltree::Node| tref_targets(node, &all_memory);
     let mut sub_chars = vec![0u64; n];
     for node in nodes.iter().rev() {
         let i = idx(*node);
@@ -304,8 +341,12 @@ pub(crate) fn check(doc: &usvg::roxmltree::Document) -> Result<(), String> {
         let outer = parent(*e).is_some_and(|p| in_text[p]);
         in_text[i] = TEXT_ELEMENTS.contains(&name) || outer;
         if name == "text" && !outer {
-            let c = text::text_cost(*e, &sub_chars, &tref_chars);
-            (g.own[i].chars, g.own[i].shaping) = (c.chars, c.shaping);
+            let memory = cost.map(|_| text::Memory {
+                text: &all_memory,
+                tref: &tref_memory,
+            });
+            let c = text::text_cost(*e, &sub_chars, &tref_chars, memory);
+            (g.own[i].chars, g.own[i].shaping, g.own[i].memory) = (c.chars, c.shaping, c.memory);
         }
         if name == "tref" && outer {
             g.own[i].trefs = 1;
@@ -329,6 +370,10 @@ pub(crate) fn check(doc: &usvg::roxmltree::Document) -> Result<(), String> {
         .flat_map(|s| s.rules.iter())
         .map(|r| Shape::of(&r.selector).map(|s| (r, s)))
         .collect::<Result<_, _>>()?;
+    text::variation_settings(
+        &elements,
+        &rules.iter().map(|(r, _)| *r).collect::<Vec<_>>(),
+    )?;
     // A step reads at most the longest value of an attribute some selector reads.
     let reads: std::collections::HashSet<&str> = rules
         .iter()
@@ -424,6 +469,16 @@ pub(crate) fn check(doc: &usvg::roxmltree::Document) -> Result<(), String> {
     if g.full() {
         return Err(too_many_edges());
     }
+    // Where markers are set, the shapes' marker placements (their paths read only then, and
+    // only where a `marker-mid` can be drawn on them).
+    if g.sets.iter().any(|s| s & 0b11100 != 0) {
+        let mid = walk::under_mid(&g.edges);
+        let mut budget = super::marks::MAX_ARC_CUBICS;
+        for e in &elements {
+            let i = idx(*e);
+            (g.own[i].shapes, g.own[i].mids) = super::marks::placements(*e, mid[i], &mut budget);
+        }
+    }
     let total = walk::walk(idx(doc.root_element()), &g.edges, &g.own, n)?;
     if total.style > MAX_STYLE_MATCHES {
         return Err(too_costly());
@@ -439,7 +494,7 @@ pub(crate) fn check(doc: &usvg::roxmltree::Document) -> Result<(), String> {
             nodes.len()
         ));
     }
-    Ok(())
+    Ok(total.memory)
 }
 
 fn too_much_copied() -> String {

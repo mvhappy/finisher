@@ -535,3 +535,63 @@ fn a_paged_fill_reads_past_a_gap() {
     assert!(whole.iter().all(|(_, d)| d != "null"), "{whole:?}");
     assert_eq!(fill(3), whole);
 }
+
+/// #384: the background replay ([`crate::diffs::step`]) goes one `SNAPSHOT_EVERY` interval
+/// at a time, resuming from the last snapshot it wrote, and ends exactly where one `fill`
+/// does; a read below the seed (`fill`) finishes a half-stepped replay.
+#[test]
+fn steps_resume_from_the_last_replayed_snapshot_and_equal_one_fill() {
+    use crate::diffs::Step;
+    let rows = |c: &Connection, sql: &str| -> Vec<(i64, String)> {
+        let mut st = c.prepare(sql).unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let diffs = "SELECT seq, diff FROM txs WHERE branch = 'main' ORDER BY seq";
+    let snaps = "SELECT seq, json FROM snapshots WHERE branch = 'main' ORDER BY seq";
+    for (n, seed, steps) in [(430, 417, 3), (430, 400, 2), (30, 17, 1)] {
+        let (_tmp, mut s) = store();
+        main_with(&mut s, n);
+        let want = (rows(&s.conn, diffs), rows(&s.conn, snaps));
+        let seeded = |s: &Store| {
+            let at_seed = state_at(&s.conn, MAIN, seed).unwrap();
+            s.conn
+                .execute_batch(&format!(
+                    "UPDATE txs SET diff = 'null' WHERE branch = 'main' AND seq <= {seed};
+                     DELETE FROM snapshots WHERE branch = 'main' AND seq > 0 AND seq <= {seed};"
+                ))
+                .unwrap();
+            db::insert_snapshot(&s.conn, MAIN, seed, &at_seed).unwrap();
+            crate::diffs::set_pending(&s.conn, MAIN, seed).unwrap();
+        };
+        seeded(&s);
+        let mut taken = 0;
+        loop {
+            taken += 1;
+            match crate::diffs::step(&s.conn, MAIN).unwrap() {
+                Step::More => assert!(crate::diffs::pending(&s.conn, MAIN).unwrap().is_some()),
+                Step::Done => break,
+            }
+        }
+        assert_eq!(taken, steps, "seed {seed}");
+        assert_eq!(crate::diffs::pending(&s.conn, MAIN).unwrap(), None);
+        assert_eq!(
+            (rows(&s.conn, diffs), rows(&s.conn, snaps)),
+            want,
+            "seed {seed}"
+        );
+        if steps > 1 {
+            seeded(&s);
+            assert_eq!(crate::diffs::step(&s.conn, MAIN).unwrap(), Step::More);
+            crate::diffs::fill(&s.conn, MAIN).unwrap();
+            assert_eq!(crate::diffs::pending(&s.conn, MAIN).unwrap(), None);
+            assert_eq!(
+                (rows(&s.conn, diffs), rows(&s.conn, snaps)),
+                want,
+                "seed {seed}"
+            );
+        }
+    }
+}

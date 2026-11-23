@@ -38,6 +38,16 @@ pub mod reasons {
     pub const NEIGHBOURS_GONE: &str = "NEIGHBOURS_GONE";
     /// Not a conflict: why a revert plans nothing (the merge group's effect is gone already).
     pub const ALREADY_REVERTED: &str = "ALREADY_REVERTED";
+    /// Another author changed, created or removed an entity the write changes, removes or puts
+    /// back, or the item edge a position is anchored to, after its author last read the branch
+    /// (`rebase::seen`, D41).
+    pub const CHANGED_SINCE_SEEN: &str = "CHANGED_SINCE_SEEN";
+    /// A position the write names moved after its author last read the branch: another
+    /// author's shift, or a rebase that would carry the write elsewhere than it was sent
+    /// (`rebase::seen`, D41).
+    pub const MOVED_SINCE_SEEN: &str = "MOVED_SINCE_SEEN";
+    /// The window since the author's last read is too long to judge (the store's cap, D41).
+    pub const SEEN_TOO_OLD: &str = "SEEN_TOO_OLD";
 }
 
 /// One op that cannot be carried to the head: which op of which tx, why (a reason code), the
@@ -122,6 +132,15 @@ fn fix_for(reason: &str) -> &'static str {
         reasons::STRADDLES_CHECKPOINT => {
             "undo it with plain undos (fin undo), or undo --to an earlier checkpoint"
         }
+        reasons::CHANGED_SINCE_SEEN => {
+            "another author changed it since the branch was read (details.since); read the \
+             branch again and decide"
+        }
+        reasons::MOVED_SINCE_SEEN => {
+            "what it names moved since the branch was read (details.since); read the branch \
+             again and send the edit at the current head"
+        }
+        reasons::SEEN_TOO_OLD => "the branch was read too long ago; read the branch again",
         _ => "read the project at the current head and send the edit again",
     }
 }

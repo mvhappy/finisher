@@ -1,11 +1,15 @@
-//! `media.svgCheck` v1 (6D Decision 13, owner decision 2026-11-15): the SVG in `in/svg.svg`
-//! sanitised (the pre-pass: only ever in a worker, fin-node parses no SVG), converted by usvg and drawn by resvg once at the largest
-//! raster any look can ask for (`fin_graphics::svg::largest_raster`), through the very function
-//! the look draws with (`svgs::draw`), and its font families scanned. **Cold and single-use:** a
-//! worker started for it serves this one job and exits (a warm worker refuses it), so a
-//! conversion that crashes, recurses past its stack, hangs or exhausts memory ends only this
-//! process; `finisherd` maps that end to the verdict (`SVG_INVALID {reason: crashed|hung}`,
-//! `SVG_UNSAFE {reason: memory}`).
+//! `media.svgCheck` v2 (6D Decision 13, owner decision 2026-11-15): the SVG in `in/svg.svg`
+//! sanitised (the pre-pass: only ever in a worker, fin-node parses no SVG), its text bounded by
+//! the faces it is converted with (#130), converted by usvg and drawn by resvg once at the
+//! largest raster any look can ask for (`fin_graphics::svg::largest_raster`), through the very
+//! functions the look draws with (`svgs::prepare`, `svgs::draw`), and its font families scanned.
+//! **The faces** are exactly the params' (#275): each font file is the job's
+//! `in/fonts/<sha256>` grant, whose bytes must hash to its name and hold the face
+//! (`JOB_INPUT_INVALID` otherwise: never fewer faces than named); the result answers them for
+//! the look's listing. **Cold and single-use:** a worker started for it serves this one job and
+//! exits (a warm worker refuses it), so a conversion that crashes, recurses past its stack,
+//! hangs or exhausts memory ends only this process; `finisherd` maps that end to the verdict
+//! (`SVG_INVALID {reason: crashed|hung}`, `SVG_UNSAFE {reason: memory}`).
 //!
 //! **Limits.** The host's (the kind's `timeoutS` and its memory rule, enforced by the job host:
 //! cgroup `memory.max`, a Windows job object, else its sampler), and on Linux the worker's own
@@ -22,8 +26,9 @@ use std::time::Instant;
 
 use fin_jobs::worker::JobCtx;
 use fin_jobs::{JobError, StartJob};
-use fin_media::jobs::{SVG_CHECK_INPUT, SvgCheckParams, SvgCheckResult};
-use serde_json::Value;
+use fin_media::jobs::{SVG_CHECK_INPUT, SvgCheckParams, SvgCheckResult, SvgFace, svg_check_font};
+use fin_text::FontBytes;
+use serde_json::{Value, json};
 
 use super::{inputs, job_error, svgs};
 
@@ -55,12 +60,21 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: bool) -> Result<Value, Jo
     let blake3 = same_bytes(&bytes, &p.blake3, SVG_CHECK_INPUT)?;
     #[cfg(feature = "test-hooks")]
     hooks::run(&bytes)?;
-    let facts = svgs::sanitise(&bytes).map_err(job_error)?;
+    let (files, named) = face_files(ctx, &dir, &p.faces)?;
+    let faces = svgs::faces_of(&files, &named);
+    if faces.len() != named.len() {
+        return Err(JobError::new(
+            "JOB_INPUT_INVALID",
+            "a font file the check names does not hold the face it names",
+        )
+        .with_details(json!({ "faces": named, "loaded": faces.loaded() })));
+    }
+    let facts = svgs::prepare(&bytes, &faces).map_err(job_error)?;
     if ctx.cancelled().is_some() {
         return Err(JobError::cancelled());
     }
     let raster = fin_graphics::svg::largest_raster(facts.size);
-    let (rgba, fonts) = svgs::draw(&bytes, raster, &svgs::NoFonts, &[]).map_err(job_error)?;
+    let (rgba, fonts) = svgs::draw(&bytes, raster, &faces).map_err(job_error)?;
     drop(rgba);
     let result = SvgCheckResult {
         fingerprint: p.fingerprint,
@@ -68,10 +82,58 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: bool) -> Result<Value, Jo
         size: facts.size,
         fonts,
         raster,
+        faces: named,
         millis: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         peak_rss_bytes: peak_rss_bytes(),
     };
     serde_json::to_value(result).map_err(|e| JobError::new("INTERNAL", e.to_string()))
+}
+
+/// The font files of the faces a check names, read from its `in/fonts/<sha256>` grants (each
+/// at most `fin_fonts::MAX_FILE_SIZE`, its bytes hashing to its name), and the faces sorted.
+fn face_files(
+    ctx: &JobCtx<'_>,
+    dir: &fin_shm::JobDir,
+    faces: &[SvgFace],
+) -> Result<(Files, Vec<SvgFace>), JobError> {
+    let mut named = faces.to_vec();
+    named.sort();
+    named.dedup();
+    let mut files = Files::default();
+    for f in &named {
+        if files.0.iter().any(|(sha, _)| *sha == f.sha256) {
+            continue;
+        }
+        let file = svg_check_font(&f.sha256);
+        let invalid = |why: &str| {
+            JobError::new("JOB_INPUT_INVALID", format!("{file}: {why}"))
+                .with_details(json!({ "file": file }))
+        };
+        if !fin_fonts::is_sha256(&f.sha256) {
+            return Err(invalid("not a SHA-256"));
+        }
+        let bytes = inputs::read_bytes(ctx, dir, &file, fin_fonts::MAX_FILE_SIZE + 1)?;
+        if bytes.len() as u64 > fin_fonts::MAX_FILE_SIZE
+            || fin_fonts::sha256_hex(&bytes) != f.sha256
+        {
+            return Err(invalid("not the font file the check names"));
+        }
+        files.0.push((f.sha256.clone(), bytes.into()));
+    }
+    Ok((files, named))
+}
+
+/// A check's font files by SHA-256.
+#[derive(Default)]
+struct Files(Vec<(String, std::sync::Arc<[u8]>)>);
+
+impl FontBytes for Files {
+    fn get(&self, sha256: &str) -> Option<std::sync::Arc<[u8]>> {
+        self.0
+            .iter()
+            .find(|(s, _)| s == sha256)
+            .map(|(_, b)| b.clone())
+    }
 }
 
 /// The BLAKE3 (hex) of `bytes`, the job's input `file`, when it is `want` (the params' key: the

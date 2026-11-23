@@ -169,20 +169,33 @@ impl Store {
         if let Ok(seeds) = crate::diffs::seeds_differ(&self.conn)
             && !seeds.is_empty()
         {
+            let failed = crate::db::meta(&self.conn, crate::diffs::SEED_REBUILD_FAILED)
+                .ok()
+                .flatten();
+            let when = match &failed {
+                Some(code) => format!("its rebuild from the log alone failed ({code})"),
+                None => "the next open rebuilds it from the log alone".to_string(),
+            };
             warnings.push(Warning {
                 code: "SEED_DIFFERS".into(),
                 message: format!(
-                    "the folder snapshot this database was rebuilt from differs from the log's replay ({}): reads of the history it covers may disagree",
+                    "the folder snapshot this database was rebuilt from differs from the log's replay ({}): the state and history from there on come from the snapshot; {when}",
                     seeds
                         .iter()
                         .map(|(b, s)| format!("{b} at seq {s}"))
                         .collect::<Vec<_>>()
                         .join(", ")
                 ),
-                details: Some(serde_json::json!({ "seqs": seeds })),
+                details: Some(match &failed {
+                    Some(code) => serde_json::json!({ "seqs": seeds, "rebuildFailed": code }),
+                    None => serde_json::json!({ "seqs": seeds, "rebuild": "nextOpen" }),
+                }),
                 fix: Some(
-                    "move that snapshot out of .finisher/snapshots/<branch>/ and run fin project rebuild; fin project verify shows the difference"
-                        .into(),
+                    match failed {
+                        Some(_) => "run fin project rebuild (it takes no snapshot); fin project verify shows the difference",
+                        None => "reopen the project (or run fin project rebuild); fin project verify shows the difference",
+                    }
+                    .into(),
                 ),
             });
         }
