@@ -526,56 +526,70 @@ fn ended_credential_writes_nothing() {
 }
 
 /// No write of an ended credential lands after `end_credential` returns: one already past
-/// its check commits before it returns, every later one is refused.
+/// its check commits before it returns, every later one is refused. The write is parked in
+/// flight (past its check, before the SQLite commit) when the credential ends (#459).
 #[test]
 fn end_credential_waits_for_writes_in_flight() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, mpsc};
+    use std::time::Duration;
     let e = env();
-    let (s, _, _) = project(&e);
+    let (mut s, _, _) = project(&e);
     let db = s.db_path().to_path_buf();
     let cred = "agent:01GUARDINFLIGHTTEST0000000";
-    // The writer says when its first commit landed: the credential ends while it writes, however
-    // long its start takes (#405: a fixed sleep ended it first under load).
-    let (first, wrote) = std::sync::mpsc::channel();
-    let writer = std::thread::spawn(move || {
-        let mut s = s;
-        let mut n = 0u32;
-        loop {
-            let tx = tx_on(
-                &s,
-                &format!("w{n}"),
-                MAIN,
-                vec![insert(20 + i64::from(n), &tg(&s, "a1"))],
-            );
-            match s.with_guard(as_credential(cred), |s| s.commit(tx)) {
-                Ok(_) => {
-                    n += 1;
-                    if n == 1 && first.send(()).is_err() {
-                        return n; // the test gave up waiting: stop writing
-                    }
-                }
-                Err(e) => {
-                    assert_eq!(CoreError::from(e).code, "CREDENTIAL_REVOKED");
-                    return n;
-                }
-            }
-        }
-    });
-    wrote
-        .recv_timeout(std::time::Duration::from_secs(60))
-        .expect("the writer's first commit");
-    fin_store::end_credential(cred);
     let count = |p: &std::path::Path| -> i64 {
         Connection::open(p)
             .unwrap()
             .query_row("SELECT count(*) FROM txs", [], |r| r.get(0))
             .unwrap()
     };
-    let at_end = count(&db);
-    let written = writer.join().unwrap();
-    assert!(written > 0, "the writer wrote before the revocation");
+    let before = count(&db);
+    let (parked_tx, parked) = mpsc::channel();
+    let (go, go_rx) = mpsc::channel::<()>();
+    s.before_next_commit_for_test(move || {
+        parked_tx.send(()).unwrap();
+        go_rx.recv().unwrap();
+    });
+    let writer = std::thread::spawn(move || {
+        let mut s = s;
+        let tx = tx_on(&s, "w0", MAIN, vec![insert(20, &tg(&s, "a1"))]);
+        s.with_guard(as_credential(cred), |s| s.commit(tx)).unwrap();
+        // Past the end: refused.
+        let tx = tx_on(&s, "w1", MAIN, vec![insert(21, &tg(&s, "a1"))]);
+        let e = s
+            .with_guard(as_credential(cred), |s| s.commit(tx))
+            .unwrap_err();
+        assert_eq!(CoreError::from(e).code, "CREDENTIAL_REVOKED");
+    });
+    parked
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the write parks in flight");
+    let ended = Arc::new(AtomicBool::new(false));
+    let (calling, called) = mpsc::channel();
+    let ender = {
+        let ended = ended.clone();
+        std::thread::spawn(move || {
+            calling.send(()).unwrap();
+            fin_store::end_credential(cred);
+            ended.store(true, Ordering::SeqCst);
+        })
+    };
+    // `end_credential` is called and waits for the write in flight, which has not committed.
+    called.recv().unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !ended.load(Ordering::SeqCst),
+        "end_credential returned with a write in flight"
+    );
+    assert_eq!(count(&db), before);
+    go.send(()).unwrap();
+    ender.join().unwrap();
+    // The write in flight landed before `end_credential` returned, and nothing after.
+    assert_eq!(count(&db), before + 1);
+    writer.join().unwrap();
     assert_eq!(
         count(&db),
-        at_end,
+        before + 1,
         "nothing landed after end_credential returned"
     );
 }

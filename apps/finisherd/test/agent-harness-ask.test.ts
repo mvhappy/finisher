@@ -21,6 +21,7 @@ import { harnessLift, LayeredRules, type RuleSource } from "../src/agent/rules.t
 import { hashOf } from "../src/agent/trust.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { PEOPLE } from "./support/runtime-doubles.ts";
+import { DIR_LINK } from "./support/link-or-skip.ts";
 
 const HOST = process.platform;
 const WIN = HOST === "win32";
@@ -301,7 +302,7 @@ describe("a remembered allow lifts a path rule's ask (S-A, AGENT-5)", () => {
   const setup = (effect: "ask" | "deny" = "ask") => {
     mkdirSync(join(dir, "data"));
     writeFileSync(join(dir, "data", "notes.md"), "x");
-    symlinkSync(join(dir, "data"), join(dir, "alias"));
+    symlinkSync(join(dir, "data"), join(dir, "alias"), DIR_LINK);
     settingsRules("settings.json", [{ id: "data", effect, command: `tool:Read(${join(dir, "data")}/*)` }]);
   };
   const read = (file_path: string) => ({ tool: "Read", input: { file_path } });
@@ -333,14 +334,14 @@ describe("a remembered allow lifts a path rule's ask (S-A, AGENT-5)", () => {
       { id: "aws", effect: "ask", command: `tool:Read(${join(dir, "aws")}/*)` },
     ]);
     const link = join(dirs.get("P1")!, "workspace", "S1", "l");
-    symlinkSync(join(dir, "docs"), link);
+    symlinkSync(join(dir, "docs"), link, DIR_LINK);
     const linked = join(link, "x");
     const card = await explain(read(linked));
     expect(card).toMatchObject({ decision: "ask", rule: "docs", command: `tool:Read(${realOf("docs", "x")})` });
     rememberCard(card.command);
     expect(await explain(read(linked))).toMatchObject({ decision: "allow", reason: "sandbox" });
     unlinkSync(link);
-    symlinkSync(join(dir, "aws"), link);
+    symlinkSync(join(dir, "aws"), link, DIR_LINK);
     expect(await explain(read(linked))).toMatchObject({ decision: "ask", reason: "rule", rule: "aws", command: `tool:Read(${realOf("aws", "x")})` });
   });
 
@@ -411,12 +412,12 @@ describe("a file tool's cards and lifts name its resolved path (review B-1 of 87
       mkdirSync(join(dir, d));
       writeFileSync(join(dir, d, "x"), "x");
     }
-    symlinkSync(join(dir, "docs"), join(ws(), "l"));
+    symlinkSync(join(dir, "docs"), join(ws(), "l"), DIR_LINK);
     return join(ws(), "l", "x");
   };
   const retarget = () => {
     unlinkSync(join(ws(), "l"));
-    symlinkSync(join(dir, "aws"), join(ws(), "l"));
+    symlinkSync(join(dir, "aws"), join(ws(), "l"), DIR_LINK);
   };
 
   test("a bare ask tool:Read: retargeting a link does not carry a remembered lift to another file", async () => {
@@ -461,7 +462,7 @@ describe("a file tool's cards and lifts name its resolved path (review B-1 of 87
     // the request's text matches it as text and as a path rule.
     mkdirSync(join(dir, "data"));
     writeFileSync(join(dir, "data", "notes.md"), "x");
-    symlinkSync(dir, join(dir, "via"));
+    symlinkSync(dir, join(dir, "via"), DIR_LINK);
     settingsRules("settings.json", [{ id: "data", effect: "ask", command: `tool:Read(${join(dir, "via", "data")}/*)` }]);
     const spelled = join(dir, "via", "data", "notes.md");
     const card = await explain(read(spelled));
@@ -474,7 +475,7 @@ describe("a file tool's cards and lifts name its resolved path (review B-1 of 87
     // `<ws>/l -> <dir>/top/docs`: `<ws>/l/../secret` is `<ws>/secret` as text but `<dir>/top/secret` walked.
     mkdirSync(join(dir, "top", "docs"), { recursive: true });
     writeFileSync(join(dir, "top", "secret"), "x");
-    symlinkSync(join(dir, "top", "docs"), join(ws(), "l"));
+    symlinkSync(join(dir, "top", "docs"), join(ws(), "l"), DIR_LINK);
     settingsRules("settings.json", [{ id: "top", effect: "ask", command: `tool:Read(${join(dir, "top")}/*)` }]);
     const dotted = `${join(ws(), "l")}/../secret`;
     const card = await explain(read(dotted));
@@ -486,7 +487,7 @@ describe("a file tool's cards and lifts name its resolved path (review B-1 of 87
   test("a path that does not normalise is never lifted, even by its text's remembered allow (S-3)", async () => {
     mkdirSync(join(dir, "data"));
     settingsRules("settings.json", [{ id: "data", effect: "ask", command: `tool:Read(${join(dir, "data")}/*)` }]);
-    symlinkSync(join(dir, "missing"), join(ws(), "dangling"));
+    symlinkSync(join(dir, "missing"), join(ws(), "dangling"), DIR_LINK);
     const raw = join(ws(), "dangling", "x");
     const card = await explain(read(raw));
     expect(card).toMatchObject({ decision: "ask", reason: "rule", rule: "data", command: `tool:Read(${raw})` });
@@ -562,12 +563,12 @@ describe("the never-lift guards of the bare and harness routes (N-2 of the 317f7
     mkdirSync(join(dir, "top", "docs"), { recursive: true });
     writeFileSync(join(dir, "top", "secret"), "x");
     writeFileSync(join(ws(), "secret"), "x");
-    symlinkSync(join(dir, "top", "docs"), join(ws(), "l"));
+    symlinkSync(join(dir, "top", "docs"), join(ws(), "l"), DIR_LINK);
     return `${join(ws(), "l")}/../secret`;
   };
   /** A path through a dangling link: it does not normalise. */
   const dangling = () => {
-    symlinkSync(join(dir, "missing"), join(ws(), "dangling"));
+    symlinkSync(join(dir, "missing"), join(ws(), "dangling"), DIR_LINK);
     return join(ws(), "dangling", "x");
   };
   const bare = () => settingsRules("settings.json", [{ id: "bare", effect: "ask", command: "tool:Read" }]);

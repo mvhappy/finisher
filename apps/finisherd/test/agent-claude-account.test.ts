@@ -37,6 +37,7 @@ import { addAsset, commit, confirmed, ok, tx } from "./support/ndjson-client.ts"
 import { person } from "./support/person.ts";
 import { cliHomeSpy, forbiddenTouches } from "./support/cli-home-spy.ts";
 import { PEOPLE } from "./support/runtime-doubles.ts";
+import { gitBashEnv } from "./support/git-bash-stub.ts";
 import { debugBin } from "./support/debug-bin.ts";
 
 // Every path finisherd's own code hands `node:fs` (first two arguments) and every `cwd` it
@@ -136,7 +137,8 @@ function sandboxDeps(data: string): SessionSandboxDeps {
   return { serverData: data, projectDirOf: () => undefined, finPath: "/bin/sh", localEndpoint: join(data, "run", "fin.sock"), status: NOT_READY, killGraceMs: 2000, parent: parent(), hostRoot: join(tmp, "hosts") };
 }
 
-const detectDeps = (data: string, bin: string): ClaudeDetectDeps => ({ sandbox: sandboxDeps(data), settings: () => ({ enabled: true, path: bin }), pathEnv: "" });
+// On Windows a stand-in Git Bash, which an empty `pathEnv` would leave missing (#486).
+const detectDeps = (data: string, bin: string): ClaudeDetectDeps => ({ sandbox: sandboxDeps(data), settings: () => ({ enabled: true, path: bin }), pathEnv: "", env: { ...process.env, ...gitBashEnv() } });
 const line = (d: ClaudeDetectDeps): Promise<ProviderInfo> => Effect.runPromise(claudeProviderInfo(d));
 
 const NOT_A_TERMINAL: Prompt = { isInteractive: () => false, show: () => undefined, ask: async () => "" };
@@ -238,7 +240,13 @@ describe("the account hash", () => {
     const files = filesUnder(serverData, join(serverData, "none"));
     expect(files.some((f) => f.endsWith("control.db"))).toBe(true);
     expect(files.some((f) => f.endsWith(accountFile("claudeCode")))).toBe(true);
-    for (const f of files) expect(readFileSync(f).includes(Buffer.from("label-7d11")), f).toBe(false);
+    // Windows: fin-node holds the ACL broker's lock file (empty, locked) for this process's life,
+    // one broker per server data, so it cannot be read here after the stop (#499).
+    const held = (f: string) => WIN && f === join(serverData, "run", "acl-broker.lock");
+    for (const f of files) {
+      if (held(f)) expect(statSync(f).size, f).toBe(0);
+      else expect(readFileSync(f).includes(Buffer.from("label-7d11")), f).toBe(false);
+    }
     expect(logged.join("")).not.toContain("label-7d11");
   });
 });
