@@ -3,7 +3,7 @@
 // media` (the test-hooks `FIN_TEST_SANDBOX_READY=worker` makes the profile ready, as 7C Task 16
 // will by default). Each kind runs under the profile and is granted only its job's files:
 // `media.look` (warm, its project's roots) and `media.capabilities` say `sandbox: landlock`;
-// `media.proxy`, `media.thumbs` and `media.probeDeep` read their source file; a library file's
+// `media.proxy`, `media.thumbs`, `media.probeDeep` and `media.frames` read their source file; a library file's
 // proxy reads that file, not its library's root; a look listing a proxy runs cold with the entry's
 // files (Task 18's decision). Where Landlock is disabled (7C's test hook) jobs run and the
 // server warns (`SANDBOX_DISABLED {profile: worker}`); where the profile cannot be applied the job
@@ -23,6 +23,7 @@ import type { KindRegistry, KindSpec } from "../src/jobs/kinds.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
 import { MEDIA_PROXY, libraryFileReads, mediaProxyKind, unnameable } from "../src/jobs/kinds/media.proxy.ts";
 import { mediaCapabilities } from "../src/media/caps.ts";
+import { makeFramesService } from "../src/media/frames.ts";
 import { makeProxyService } from "../src/media/proxy.ts";
 import { proxy540Stage } from "../src/media/stages.ts";
 import type { StageFile } from "../src/library/api.ts";
@@ -115,10 +116,11 @@ async function setup(opts: { status?: "disabled"; proxyReads?: (extra: unknown) 
     dirOf: projects.dirOf,
   };
   const proxies = makeProxyService({ registry, engine: t.engine, capabilities: caps, cache: () => cache });
+  const frames = makeFramesService({ registry, engine: t.engine, capabilities: caps, reprobe: caps, cache: () => cache });
   const lookParams: LookParams = { timeline: "tl1", at: ["0", "1/10"] as never, size: { width: 80, height: 45 }, outName: "look", projectId: pid, branch: "main", rev: 1 };
   /** The spawn of a cold job (its `cwd` is the job's directory). */
   const spawnOf = (v: JobView) => reqs.find((r) => basename(r.cwd) === v.id);
-  return { t, reqs, cache, proxies, serverData, dir, clip, pid, lookParams, spawnOf, asset: p.ids.a1 };
+  return { t, reqs, cache, proxies, frames, serverData, dir, clip, pid, lookParams, spawnOf, asset: p.ids.a1 };
 }
 
 /** Whether the profile is enforced here; else skip (or fail under `FIN_REQUIRE_LANDLOCK=1`). */
@@ -200,6 +202,25 @@ describe.runIf(LINUX)("media workers under the worker profile", () => {
     expect(readsOf(s.spawnOf(deep))).toEqual([join(job(deep), "in", "manifest.json"), s.clip]);
     // Every spawn under the profile.
     for (const r of s.reqs) expect(r.profile).toBe("worker");
+  }, 300_000);
+
+  // #254: the grants are `media.frames`' own (`prepare`'s `extra.reads` through `KindSpec.reads`
+  // to the spawner), not a test's; `crates/fin-workers/tests/media_frames.rs` proves the worker
+  // refuses a source it was not granted.
+  test("media_frames_reads_its_original_through_the_kind_s_reads", async () => {
+    const name = "media_frames_reads_its_original_through_the_kind_s_reads";
+    const s = await setup();
+    if (!enforced(s, name)) return;
+    const asked = await Effect.runPromise(Effect.result(s.frames.request(OWNER, { projectId: s.pid, asset: s.asset, sample: { stride: { everyFrames: 1 } }, maxSide: 64 })));
+    if (asked._tag === "Failure" && asked.failure.code === "GPU_UNAVAILABLE" && !GPU_REQUIRED) {
+      console.warn(`${name}: no GPU adapter here; set FIN_REQUIRE_GPU=1 to fail instead`);
+      return;
+    }
+    if (asked._tag === "Failure") throw asked.failure;
+    expect(asked.success).toMatchObject({ state: "ready", result: { frames: 12 } });
+    const spawn = s.reqs.find((r) => basename(r.cwd) === asked.success.job);
+    expect(spawn?.profile).toBe("worker");
+    expect(readsOf(spawn)).toEqual([join(spawn!.cwd, "in", "manifest.json"), s.clip]);
   }, 300_000);
 
   test("a_library_file_s_proxy_reads_that_file_not_its_library", async () => {

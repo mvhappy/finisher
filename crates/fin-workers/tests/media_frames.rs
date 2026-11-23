@@ -611,7 +611,9 @@ mod landlock {
         Job { dir }
     }
 
-    /// The `worker` input the job host's spawner maps a cold media job reading `reads` to.
+    /// The `worker` input the job host's spawner maps a cold media job reading `reads` to. The
+    /// grants here are the test's: the kind's own (`framesReads`, `KindSpec.reads` to the
+    /// spawner) are proven by `apps/finisherd/test/media-sandbox.test.ts` (#254).
     fn confinement(srv: &Path, job: &Job, reads: &[PathBuf]) -> (&'static str, String) {
         let g = |path: PathBuf, mode| PathGrant { path, mode };
         let mut grants = vec![

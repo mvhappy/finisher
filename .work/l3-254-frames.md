@@ -8,7 +8,7 @@ Gitea #254 (6B-2 Batch E media.frames leftovers), items 1-5; macOS check and exa
 - Item 2 (re-probe kept): done.
 - Item 3 (items reported twice on a failed finish): done.
 - Item 4 (refusal codes): stopped, needs an owner decision (thumbs has the same split).
-- Item 5 (Landlock through framesReads): test written (media-sandbox.test.ts).
+- Item 5 (Landlock through framesReads): done.
 
 ## Next step
 Build fin-node test addon, watch the tests fail, fix, commit per item.
