@@ -59,11 +59,12 @@ function runChecks(t, file, needs) {
   if (needsBuild(t, needs)) return;
   // Its own run, not a subtest of this one (`NODE_TEST_CONTEXT`), reporting TAP's counts.
   const { NODE_TEST_CONTEXT: _, ...env } = process.env;
-  const r = spawnSync(process.execPath, ["--test-reporter=tap", join(repoRoot(), "crates/fin-wasm/tests/node", file)], { cwd: repoRoot(), encoding: "utf8", env, maxBuffer: 64 * MiB });
-  assert.equal(r.status, 0, `${file} failed (status ${r.status}):\n${r.stdout}\n${r.stderr}`);
+  const r = spawnSync(process.execPath, ["--test-reporter=tap", join(repoRoot(), "crates/fin-wasm/tests/node", file)], { encoding: "utf8", env, maxBuffer: 64 * MiB });
+  // The caller's working directory is kept: a relative `FIN_WASM_DIR` names the same build here.
+  assert.equal(r.status, 0, `${file} failed (status ${r.status}${r.error ? `, ${r.error.message}` : ""}):\n${r.stdout}\n${r.stderr}`);
   // `node:test` reports its own counts: no check may fail, and some must have run.
   assert.match(r.stdout, /^# fail 0$/m, r.stdout);
-  assert.doesNotMatch(r.stdout, /^# pass 0$/m, r.stdout);
+  assert.match(r.stdout, /^# pass [1-9]\d*$/m, r.stdout);
 }
 
 test("t0_node_checks_pass", (t) => {
