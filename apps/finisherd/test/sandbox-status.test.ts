@@ -42,6 +42,7 @@ const deps = (status: SandboxStatus, reporter?: SandboxReporter) => ({
 /** fin-sandbox's `READY` per OS (`crates/fin-sandbox/src/status.rs`, mirrored by its `tests/status.rs`). */
 const READY: Record<string, readonly string[]> = { linux: ["plugin", "worker"], macos: ["plugin"], windows: ["plugin"] };
 const STUB = "FIN_TEST_SANDBOX_STATUS";
+const READY_STUB = "FIN_TEST_SANDBOX_READY";
 const NS_STUB = "FIN_TEST_SANDBOX_NAMESPACES";
 const AVAILABLE: SandboxNamespaces = { kind: "available" };
 const NO_NS: SandboxNamespaces = { kind: "unavailable", reason: "mount --make-rprivate /: Permission denied (os error 13)" };
@@ -57,11 +58,18 @@ describe("sandbox status", () => {
     for (const p of ["agent", "hook", "worker", "plugin"] as const) expect(s[p]).toEqual(DISABLED);
     process.env[STUB] = "unavailable";
     // `unavailable` refuses only a ready profile (a `READY` row for this OS); every other profile
-    // runs as before 7C (plan 7C Task 7: status and spawner agree).
-    const u = sandboxStatus();
-    for (const p of ["agent", "hook", "worker", "plugin"] as const) {
-      if (READY[u.os].includes(p)) expect(u[p], p).toMatchObject({ kind: "unavailable" });
-      else expect(u[p], p).toEqual(NOT_READY);
+    // runs as before 7C (plan 7C Task 7: status and spawner agree). No forced rows: `READY` alone.
+    const forced = process.env[READY_STUB];
+    delete process.env[READY_STUB];
+    try {
+      const u = sandboxStatus();
+      const ready = READY[u.os] ?? [];
+      for (const p of ["agent", "hook", "worker", "plugin"] as const) {
+        if (ready.includes(p)) expect(u[p], p).toEqual({ kind: "unavailable", need: expect.stringContaining("(stubbed)") });
+        else expect(u[p], p).toEqual(NOT_READY);
+      }
+    } finally {
+      if (forced !== undefined) process.env[READY_STUB] = forced;
     }
     delete process.env[STUB];
     expect(["linux", "macos", "windows"]).toContain(sandboxStatus().os);
