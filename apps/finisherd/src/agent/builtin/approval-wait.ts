@@ -9,12 +9,17 @@
 // - **deny** or **expiry:** the tool result is `APPROVAL_DENIED` (exit 7: do not retry), with
 //   the approval and how it ended.
 // An interrupt (the call's abort signal) stops the wait: `SESSION_INTERRUPTED`, as any call.
+// An expiry seen after an abort is `SESSION_INTERRUPTED` too; one on time expires the card's row
+// at once (`withdraw`, only an open row changes), so the session leaves `waitingApproval`
+// without waiting for the hourly sweep.
 // A wait refused by the session's wait cap (`APPROVAL_LIMIT`, `MAX_WAITS_PER_SESSION`) is no
 // answer: given `status`, the call looks at its card itself every `WAIT_POLL_MS` and waits
 // again; without it (or on any other failed wait), the model gets `fin`'s `APPROVAL_PENDING`
 // (exit 8: wait on the card, then repeat).
-// A workspace tool's `provider` card is waited on the same way, with the same results
-// (`workspace-rules.ts`).
+// A workspace tool's `provider` card is waited on by its own loop (`workspace-rules.ts`), with
+// the same allow, deny, expiry and interrupt results and the same wait-cap watch; it differs
+// where a workspace call has no `fin` answer to fall back on: a failed wait withdraws its card
+// and is an error the call may be retried after, and identical calls share one card.
 import type { FinError } from "@finisher/contracts";
 import { Effect, Exit } from "effect";
 import { finError } from "../../errors.ts";
@@ -72,7 +77,15 @@ export const pause = (ms: number, signal: AbortSignal) =>
 export const interrupted = (): ToolOutcome => ({ ok: false, output: { exit: null, error: shape(finError("SESSION_INTERRUPTED", "the tool call was stopped", {})) } });
 
 /** `exec`, waiting on the approvals its `fin` calls meet (module docs). */
-export function waitingOnApprovals(exec: ToolExecutor, approvals: () => ApprovalWaiter | undefined, slice = WAIT_SLICE_MS, status?: (id: string) => WaitOutcome): ToolExecutor {
+export interface WaitOptions {
+  /** A card's stored outcome, looked at past the wait cap (module docs). */
+  readonly status?: (id: string) => WaitOutcome;
+  /** Expires a card that expired on time (`Runtime.withdrawApproval`). */
+  readonly withdraw?: (id: string) => void;
+}
+
+export function waitingOnApprovals(exec: ToolExecutor, approvals: () => ApprovalWaiter | undefined, slice = WAIT_SLICE_MS, opts: WaitOptions = {}): ToolExecutor {
+  const { status, withdraw } = opts;
   return {
     run: async (call: ToolCall, signal: AbortSignal) => {
       let outcome = await exec.run(call, signal);
@@ -94,6 +107,8 @@ export function waitingOnApprovals(exec: ToolExecutor, approvals: () => Approval
           await pause(WAIT_POLL_MS, signal);
           if (!signal.aborted) o = status(id);
         }
+        if (o === "expired" && signal.aborted) return interrupted();
+        if (o === "expired") withdraw?.(id);
         if (o !== "allow") return denied(id, o);
         if (signal.aborted) return interrupted();
         outcome = await exec.run(call, signal);

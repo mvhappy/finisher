@@ -120,7 +120,8 @@ function asOpened(call: ToolCall): ToolCall {
   if (typeof input !== "object" || Array.isArray(input)) throw finError("USAGE", `${call.tool} takes an object`, {});
   const given = input as Record<string, unknown>;
   const own: Record<string, unknown> = {};
-  for (const f of FIELDS[call.tool] ?? []) if (given[f] !== undefined) own[f] = given[f];
+  // A `null` field is an absent one, as the tool reads it (`args.path ?? "."`).
+  for (const f of FIELDS[call.tool] ?? []) if (given[f] !== undefined && given[f] !== null) own[f] = given[f];
   const path = own.path;
   if (path === undefined && call.tool === "workspace_list") return { ...call, input: own };
   if (typeof path === "string" && (path !== path.trim() || path.split(/[\\/]+/).some((p) => p !== p.trim()))) throw whitespace(path);
@@ -273,5 +274,5 @@ export function builtinExecutor(d: BuiltinExecutorDeps): ToolExecutor {
     status: (id) => storedOutcome(d.store.approval(id), d.now()),
     ...(d.slice === undefined ? {} : { slice: d.slice }),
   });
-  return waitingOnApprovals(ruled, d.approvals, d.slice ?? WAIT_SLICE_MS, (id) => storedOutcome(d.store.approval(id), d.now()));
+  return waitingOnApprovals(ruled, d.approvals, d.slice ?? WAIT_SLICE_MS, { status: (id) => storedOutcome(d.store.approval(id), d.now()), withdraw: d.withdraw });
 }

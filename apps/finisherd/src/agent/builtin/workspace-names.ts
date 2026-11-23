@@ -8,32 +8,41 @@
 // - `relativeName` turns the decided name into the card's: a path at or under the workspace's
 //   real path (`real`, as `realpathSync.native` resolves it, the rules' view) or its configured
 //   spelling (`given`, `<project>/workspace/<session>`), compared as the file system folds names
-//   (`foldFor`), becomes relative, spelled as the tool's input is (`./x`, `.` for the workspace
-//   itself, so a folder `~` never reads as the home); a name with no absolute path stays as it
+//   (`foldFor`), becomes relative, spelled as the tool's input is (`./a/b`, with `/` on every
+//   OS, `.` for the workspace itself, so a folder `~` never reads as the home); a name with no absolute path stays as it
 //   is (nothing to hide); one whose path lies outside both is `undefined` (the caller names the
 //   request by its own input and offers no remember).
-// - `decidedName` is its inverse, for `remember.ts`: the workspace root joined back on, so the
+// - `decidedName` is its inverse, for `remember.ts`: the workspace root joined back on (in the
+//   platform's own separators), so the
 //   remembered rule is exactly the decided name the card was made from. The real root is
 //   resolved again at remember time; a workspace whose links changed since remembers a rule
 //   that lifts nothing (the next call asks again: fail safe).
 import { realpathSync } from "node:fs";
-import { isAbsolute, sep } from "node:path";
+import { posix, win32 } from "node:path";
 import { foldFor } from "../cli-kernel.ts";
 
 export type WorkspaceRoot = "real" | "given";
 
 const NAME = /^(tool:[^(]*)\((.*)\)$/s;
 
-/** `path` relative to `root` (`./x`, `.` for the root itself), or undefined when it lies outside; compared as the file system folds names. */
+/** The path syntax of `platform` (a test names another OS's). */
+const pathsOf = (platform: NodeJS.Platform) => (platform === "win32" ? win32 : posix);
+
+/**
+ * `path` relative to `root`, spelled as the tool's input is (`./a/b` with `/` on every OS, `.`
+ * for the root itself), or undefined when it lies outside; compared as the file system folds names.
+ */
 function under(path: string, root: string, platform: NodeJS.Platform): string | undefined {
+  const { sep } = pathsOf(platform);
   const fold = foldFor(platform);
   const base = root.endsWith(sep) && root.length > 1 ? root.slice(0, -1) : root;
   if (fold(path) === fold(base) || fold(path) === fold(`${base}${sep}`)) return ".";
   const head = path.slice(0, base.length);
-  return path[base.length] === sep && fold(head) === fold(base) && path.length > base.length + 1 ? `./${path.slice(base.length + 1)}` : undefined;
+  if (path[base.length] !== sep || fold(head) !== fold(base) || path.length <= base.length + 1) return undefined;
+  return `./${path.slice(base.length + 1).split(sep).join("/")}`;
 }
 
-/** The real path of the workspace spelled `given`, else `given` itself (module docs). */
+/** The real path of the workspace spelled `given` (`realpathSync.native`, as the rules resolve it), else `given` itself (module docs). */
 export function realWorkspace(given: string): string {
   try {
     return realpathSync.native(given);
@@ -45,7 +54,7 @@ export function realWorkspace(given: string): string {
 /** The card's name for decided name `command` (module docs). */
 export function relativeName(command: string, given: string, real = realWorkspace(given), platform: NodeJS.Platform = process.platform): { readonly command: string; readonly workspace?: WorkspaceRoot } | undefined {
   const m = NAME.exec(command);
-  if (m === null || !isAbsolute(m[2]!)) return { command };
+  if (m === null || !pathsOf(platform).isAbsolute(m[2]!)) return { command };
   for (const [root, at] of [["real", real], ["given", given]] as const) {
     const rel = under(m[2]!, at, platform);
     if (rel !== undefined) return { command: `${m[1]}(${rel})`, workspace: root };
@@ -53,12 +62,13 @@ export function relativeName(command: string, given: string, real = realWorkspac
   return undefined;
 }
 
-/** The decided name a card named `command` relative to `root` was made from (module docs). */
-export function decidedName(command: string, root: WorkspaceRoot, given: string): string | undefined {
+/** The decided name a card named `command` relative to `root` was made from, in the platform's own separators (module docs). */
+export function decidedName(command: string, root: WorkspaceRoot, given: string, platform: NodeJS.Platform = process.platform, real?: string): string | undefined {
+  const { sep, isAbsolute } = pathsOf(platform);
   const m = NAME.exec(command);
   if (m === null || isAbsolute(m[2]!)) return undefined;
-  const base = root === "real" ? realWorkspace(given) : given;
+  const base = root === "real" ? (real ?? realWorkspace(given)) : given;
   const trimmed = base.endsWith(sep) && base.length > 1 ? base.slice(0, -1) : base;
-  const rel = m[2]!.startsWith(`.${sep}`) || m[2]!.startsWith("./") ? m[2]!.slice(2) : m[2]!;
-  return `${m[1]}(${rel === "." ? trimmed : `${trimmed}${sep}${rel}`})`;
+  const rel = m[2]!.startsWith("./") ? m[2]!.slice(2) : m[2]!;
+  return `${m[1]}(${rel === "." ? trimmed : `${trimmed}${sep}${rel.split("/").join(sep)}`})`;
 }

@@ -16,6 +16,7 @@ import type { ModelClient, ModelResult, ModelStreamEvent } from "../src/agent/bu
 import { BuiltinAdapter } from "../src/agent/builtin/loop.ts";
 import type { ModelRequest, ToolCall as ModelToolCall } from "../src/agent/builtin/request.ts";
 import { waitingOnApprovals } from "../src/agent/builtin/approval-wait.ts";
+import { decidedName, relativeName } from "../src/agent/builtin/workspace-names.ts";
 import { builtinExecutor, ruledWorkspaceTools, storedOutcome } from "../src/agent/builtin/workspace-rules.ts";
 import { Catalogue, ZERO_USAGE } from "../src/agent/catalogue/catalogue.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
@@ -100,6 +101,14 @@ function scripted(replies: ModelResult[]): ModelClient & { requests: ModelReques
 
 const workspaceOf = (s: Session) => join(proj, "workspace", s.id);
 
+/** No host path in `text`: the test dir as given or as the OS resolves it (`realpathSync.native`), raw or JSON-escaped. */
+function expectNoLeak(text: string): void {
+  for (const d of new Set([dir, realpathSync.native(dir)])) {
+    expect(text).not.toContain(d);
+    expect(text).not.toContain(JSON.stringify(d).slice(1, -1));
+  }
+}
+
 /** A built-in session whose model makes `calls` in one turn (or answers `replies`), its tools built as `wiring.ts` builds them. */
 async function builtinRun(rules: Rule[] | RuleSource, calls: Array<[string, string, unknown]>, replies?: ModelResult[]) {
   const client = scripted(replies ?? [result(calls), result([])]);
@@ -160,7 +169,7 @@ describe("built-in workspace tools under the path rules", () => {
     expect(r).toMatchObject({ ok: false, output: { exit: 7, error: { code: "RULE_DENIED", details: { rule: "keys", layer: "local" } } } });
     expect(errorOf(r!).message).toContain("keys");
     // The model's answer names no host path (`path-free.ts`).
-    expect(JSON.stringify(r)).not.toContain(dir);
+    expectNoLeak(JSON.stringify(r));
     expect(JSON.stringify(r)).not.toContain(SECRET);
     // The model saw the denial, never the file.
     expect(JSON.stringify(h.client.requests[1]!.messages)).toContain("RULE_DENIED");
@@ -173,7 +182,7 @@ describe("built-in workspace tools under the path rules", () => {
     const [r] = h.results();
     expect(r).toMatchObject({ ok: false, output: { error: { code: "RULE_DENIED", details: { rule: "keys" } } } });
     expect(JSON.stringify(r)).not.toContain("notes.txt");
-    expect(JSON.stringify(r)).not.toContain(dir);
+    expectNoLeak(JSON.stringify(r));
   });
 
   async function askedWrite(decision: "allow" | "deny") {
@@ -183,8 +192,8 @@ describe("built-in workspace tools under the path rules", () => {
     expect(card).toMatchObject({ kind: "provider", status: "open", subject: { rpc: "provider.request", rule: "drafts", layer: "local", args: { path: "./drafts/cut.md", content: "the cut" } } });
     // The card names the path workspace-relative: no host path reaches the session (spec §9.1).
     expect(card.subject).toMatchObject({ command: "tool:workspace_write(./drafts/cut.md)" });
-    expect(JSON.stringify(card.subject)).not.toContain(dir);
-    expect(JSON.stringify(store.nodes(h.s.id).filter((n) => n.kind === "approval"))).not.toContain(dir);
+    expectNoLeak(JSON.stringify(card.subject));
+    expectNoLeak(JSON.stringify(store.nodes(h.s.id).filter((n) => n.kind === "approval")));
     expect(store.get(h.s.id)!.status).toBe("waitingApproval");
     // Nothing ran while the card waits.
     await new Promise((r) => setTimeout(r, 120));
@@ -290,7 +299,7 @@ describe("built-in workspace tools under the path rules", () => {
     expect(store.approvals(h.s.id)).toHaveLength(1);
     // The remembered rule names the path the rules decided on (what lifts), the card the relative one.
     const remembered = ruleStore.applicable("P1", h.s.id).find((r) => r.effect === "allow")!;
-    expect(remembered.command).toBe(`tool:workspace_read(${join(realpathSync(workspaceOf(h.s)), "f1.txt")})`);
+    expect(remembered.command).toBe(`tool:workspace_read(${join(realpathSync.native(workspaceOf(h.s)), "f1.txt")})`);
   });
   test("a path meets the rules as the tool opens it: backslashes and `.` segments are no way around them", async () => {
     const rules = [rule("subkeys", "deny", "tool:Read(sub/*.key)"), rule("akey", "deny", "tool:Read(a.key)"), rule("subwrites", "deny", "tool:Write(sub/*)")];
@@ -417,6 +426,12 @@ describe("built-in workspace tools under the path rules", () => {
     await Effect.runPromise(h.approvals.answer(card.id, "deny", PERSON));
     await h.done();
   });
+  test("workspace_list with a null path lists the workspace, as the tool always did", async () => {
+    const h = await builtinRun([], [["c1", "workspace_list", { path: null }]]);
+    await h.done();
+    expect(resultOf(h.s, "c1")).toMatchObject({ ok: true });
+    expect(JSON.stringify(resultOf(h.s, "c1"))).toContain("notes.txt");
+  });
 });
 
 describe("ruledWorkspaceTools waiting on a card", () => {
@@ -527,7 +542,7 @@ describe("ruledWorkspaceTools waiting on a card", () => {
     const pending = { ok: false, output: { exit: 8, stdout: { error: { code: "APPROVAL_PENDING", details: { approval: "A1" } } } } };
     const fin: ToolExecutor = { run: async (c) => (runs.push(c), runs.length === 1 ? pending : { ok: true, output: { exit: 0 } }) };
     let n = 0;
-    const tool = waitingOnApprovals(fin, () => ({ wait: () => Effect.fail(LIMIT()) }), 10, () => (++n < 3 ? "pending" : "allow"));
+    const tool = waitingOnApprovals(fin, () => ({ wait: () => Effect.fail(LIMIT()) }), 10, { status: () => (++n < 3 ? "pending" : "allow") });
     const out = await tool.run({ ...CALL, tool: "fin", input: { argv: ["checkpoint"] } }, new AbortController().signal);
     expect(out).toMatchObject({ ok: true });
     expect(runs).toHaveLength(2);
@@ -572,5 +587,53 @@ describe("ruledWorkspaceTools waiting on a card", () => {
     expect(first).toMatchObject({ ok: false, output: { error: { code: "INTERNAL" } } });
     expect(second).toMatchObject({ ok: true });
     expect(r.withdrawn).toEqual([]);
+  });
+  function pendingFin() {
+    const runs: ToolCall[] = [];
+    const pending = { ok: false, output: { exit: 8, stdout: { error: { code: "APPROVAL_PENDING", details: { approval: "A1" } } } } };
+    const fin: ToolExecutor = { run: async (c) => (runs.push(c), runs.length === 1 ? pending : { ok: true, output: { exit: 0 } }) };
+    return { fin, runs };
+  }
+
+  test("a fin call whose card expires on time expires its row and is APPROVAL_DENIED", async () => {
+    const { fin, runs } = pendingFin();
+    const withdrawn: string[] = [];
+    const tool = waitingOnApprovals(fin, () => ({ wait: () => Effect.succeed("expired" as const) }), 10, { withdraw: (id) => void withdrawn.push(id) });
+    const out = await tool.run({ ...CALL, tool: "fin", input: { argv: ["checkpoint"] } }, new AbortController().signal);
+    expect(out).toMatchObject({ ok: false, output: { exit: 7, error: { code: "APPROVAL_DENIED", details: { decision: "expired" } } } });
+    expect(withdrawn).toEqual(["A1"]);
+    expect(runs).toHaveLength(1);
+  });
+
+  test("a fin call that sees its card expired after an abort is SESSION_INTERRUPTED", async () => {
+    const { fin, runs } = pendingFin();
+    const withdrawn: string[] = [];
+    const ac = new AbortController();
+    const tool = waitingOnApprovals(fin, () => ({ wait: () => Effect.sync(() => (ac.abort(), "expired" as const)) }), 10, { withdraw: (id) => void withdrawn.push(id) });
+    const out = await tool.run({ ...CALL, tool: "fin", input: { argv: ["checkpoint"] } }, ac.signal);
+    expect(out).toMatchObject({ ok: false, output: { error: { code: "SESSION_INTERRUPTED" } } });
+    expect(withdrawn).toEqual([]);
+    expect(runs).toHaveLength(1);
+  });
+});
+
+describe("workspace card names", () => {
+  test("on Windows a card name uses `/`, and the remembered rule the native path it was decided on", () => {
+    const ws = "C:\\Users\\RUNNER~1\\proj\\workspace\\S1";
+    const decided = `tool:workspace_write(${ws}\\drafts\\cut.md)`;
+    expect(relativeName(decided, ws, ws, "win32")).toEqual({ command: "tool:workspace_write(./drafts/cut.md)", workspace: "real" });
+    expect(decidedName("tool:workspace_write(./drafts/cut.md)", "real", ws, "win32", ws)).toBe(decided);
+    // The file system folds case: another spelling of the workspace still names the card.
+    expect(relativeName(`tool:workspace_read(c:\\users\\runner~1\\PROJ\\workspace\\s1\\x.txt)`, ws, ws, "win32")).toEqual({ command: "tool:workspace_read(./x.txt)", workspace: "real" });
+    expect(relativeName(`tool:workspace_read(${ws})`, ws, ws, "win32")).toEqual({ command: "tool:workspace_read(.)", workspace: "real" });
+    expect(decidedName("tool:workspace_read(.)", "real", ws, "win32", ws)).toBe(`tool:workspace_read(${ws})`);
+    // Outside the workspace: no card name of it.
+    expect(relativeName("tool:workspace_read(C:\\Windows\\x)", ws, ws, "win32")).toBeUndefined();
+  });
+
+  test("on POSIX a card name and its remembered rule round-trip", () => {
+    const ws = "/srv/proj/workspace/S1";
+    expect(relativeName(`tool:workspace_read(${ws}/~/x.txt)`, ws, ws, "linux")).toEqual({ command: "tool:workspace_read(./~/x.txt)", workspace: "real" });
+    expect(decidedName("tool:workspace_read(./~/x.txt)", "real", ws, "linux", ws)).toBe(`tool:workspace_read(${ws}/~/x.txt)`);
   });
 });
