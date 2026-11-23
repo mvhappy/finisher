@@ -554,3 +554,34 @@ fn caption_import_plan_confines_its_files() {
         assert_eq!(e.code, "PATH_NOT_ALLOWED", "{e:?}");
     }
 }
+
+/// Arch D47 review: `transition set` without `--kind` on a cut that has a transition keeps its
+/// kind; a pack's is then refused by the op (`notYet`), never silently replaced by a dissolve.
+#[test]
+fn transition_set_without_a_kind_keeps_the_cuts_kind() {
+    use crate::commands::transition::{SetArgs, TransitionCmd};
+    let backend = round_trip::Recording::edited(|p| {
+        p.timelines[0].tracks[0].transitions.push(
+            serde_json::from_value(json!({ "id": "tr9", "between": ["c1", "c2"],
+                                           "kind": "@acme/fx:wipe", "duration": "1" }))
+            .unwrap(),
+        );
+    });
+    let step = Write::Edit(crate::commands::Edit::Transition(TransitionCmd::Set(
+        SetArgs {
+            between: vec!["c1".into(), "c2".into()],
+            kind: None,
+            set: Vec::new(),
+            dur: "2s".into(),
+            curve: None,
+            no_linked: true,
+        },
+    )));
+    let mut b = crate::commands::Builder::new(&backend, &Globals::default()).unwrap();
+    let e = crate::commands::plan(&mut b, &step, None).expect_err("a pack kind is not yet");
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"], &e.details["kind"]),
+        ("INVALID_OP", &json!("notYet"), &json!("@acme/fx:wipe")),
+        "{e:?}"
+    );
+}

@@ -40,7 +40,8 @@ fn is_false(b: &bool) -> bool {
 pub struct SetArgs {
     #[arg(long, value_names = ["a", "b"], num_args = 2, required = true)]
     pub between: Vec<String>,
-    /// "dissolve" (video) or "crossfade" (audio), default by the track's kind; or a pack's
+    /// "dissolve" (video) or "crossfade" (audio); default: the cut's transition's kind, else by
+    /// the track's kind; or a pack's
     /// "@publisher/name:kind" (refused until plugin packs can be pinned).
     #[arg(long, value_name = "dissolve|crossfade|@p/n:kind")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -99,10 +100,18 @@ fn plan_set(b: &mut Builder<'_>, a: &SetArgs, suffix: &str) -> Result<Value, Cor
     let out = b.id(&a.between[0]);
     let inc = b.id(&a.between[1]);
     let (tl, track, _) = addr::item(&b.work, &out)?;
-    let kind = match &a.kind {
-        Some(k) => k.clone(),
-        None if track.kind == TrackKind::Audio => TransitionKind::Crossfade.into(),
-        None => TransitionKind::Dissolve.into(),
+    // No `--kind`: the cut's transition keeps its kind (a pack's is then the op's `notYet`, not
+    // silently a dissolve); a new one takes the track's built-in.
+    let existing = track
+        .transitions
+        .iter()
+        .find(|t| t.between[0] == out && t.between[1] == inc)
+        .map(|t| t.kind.clone());
+    let kind = match (&a.kind, existing) {
+        (Some(k), _) => k.clone(),
+        (None, Some(k)) => k,
+        (None, None) if track.kind == TrackKind::Audio => TransitionKind::Crossfade.into(),
+        (None, None) => TransitionKind::Dissolve.into(),
     };
     let params = parse_params(&a.set)?;
     let curve_arg = a.curve.unwrap_or(CurveArg::Linear);

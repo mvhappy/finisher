@@ -126,6 +126,13 @@ fn base() -> Value {
 /// [`base`] after the setup commands (captions, an effect, a keyframe, a style), planned
 /// through the shell path; `words` is the caption import's file.
 impl Recording {
+    /// [`base`] with `edit` made to its project.
+    pub(super) fn edited(edit: impl FnOnce(&mut fin_core::Project)) -> Recording {
+        let mut r = Recording::blank();
+        edit(&mut r.snapshot.project);
+        r
+    }
+
     /// [`base`], as it is.
     pub(super) fn blank() -> Recording {
         Recording {
