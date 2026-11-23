@@ -212,7 +212,8 @@ describe.runIf(LINUX)("media workers under the worker profile", () => {
     const s = await setup();
     if (!enforced(s, name)) return;
     const asked = await Effect.runPromise(Effect.result(s.frames.request(OWNER, { projectId: s.pid, asset: s.asset, sample: { stride: { everyFrames: 1 } }, maxSide: 64 })));
-    if (asked._tag === "Failure" && asked.failure.code === "GPU_UNAVAILABLE" && !GPU_REQUIRED) {
+    // Only a host without an adapter skips: `adapterChanged` or `driverUnknown` fails the test.
+    if (asked._tag === "Failure" && asked.failure.code === "GPU_UNAVAILABLE" && (asked.failure.details as { reason?: unknown } | undefined)?.reason === "noAdapter" && !GPU_REQUIRED) {
       console.warn(`${name}: no GPU adapter here; set FIN_REQUIRE_GPU=1 to fail instead`);
       return;
     }
