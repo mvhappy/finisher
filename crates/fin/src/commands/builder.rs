@@ -464,13 +464,20 @@ impl<'a> Builder<'a> {
             }
         }
         let pins = tx.ops.len() - self.ops.len();
-        let resolved = with_fonts(resolved, &fonts);
+        let mut resolved = resolved;
         if dry && earlier.is_none() {
-            match self.dry_answer(&tx, pins, resolved.clone(), fonts.clone(), &opts) {
+            let planned = with_fonts(resolved.clone(), &fonts);
+            match self.dry_answer(&tx, pins, planned, fonts.clone(), &opts) {
                 Ok(doc) => return Ok(doc),
-                Err(e) => earlier = Some(self.answer_or(e)?),
+                // The commit that landed meanwhile holds its own pins: this attempt's are not
+                // what it planned, so they are not echoed (as for a replay, `fonts` is unset).
+                Err(e) => {
+                    earlier = Some(self.answer_or(e)?);
+                    fonts = None;
+                }
             }
         }
+        resolved = with_fonts(resolved, &fonts);
         let replayed = earlier.is_some();
         let generation = self.base.generation.as_ref();
         // Whether the answer is the commit this attempt just sent (so on its branch).
@@ -538,7 +545,6 @@ impl<'a> Builder<'a> {
         // else what the commit proves (`echo_owner`).
         let sent = (!replayed).then_some((tx.ops.as_slice(), pins, self.step_ops.as_slice()));
         let owner = echo_owner::owner(resolved.is_array(), sent, &committed.tx.ops, &self.inputs);
-        let mut resolved = resolved;
         // A retry answered from the log, a lost answer found again or a rebased commit: the
         // plan's values are not the commit's (review #48). Revs are per branch, so the plan's
         // base says nothing of a commit on another branch (the default moved since).

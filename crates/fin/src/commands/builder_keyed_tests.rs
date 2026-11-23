@@ -168,14 +168,37 @@ impl Backend for FontsRace {
     fn fonts_plan(&self, _branch: &str, _ops: &[Op]) -> Result<FontPlan, CoreError> {
         match self.fonts_fail {
             true => Err(CoreError::new("OVERLAP", "fonts.plan failed")),
-            false => Ok(FontPlan::default()),
+            false => Ok(FontPlan {
+                ops: vec![stand_in_pin()],
+                notes: Vec::new(),
+            }),
         }
     }
 }
 
+/// The caption write of `write_caption_on`, as a batch's one step when `batch` (its echo a
+/// list, its fonts on the document).
+fn write_caption_as(
+    backend: &dyn Backend,
+    globals: &Globals,
+    batch: bool,
+) -> Result<Value, CoreError> {
+    if !batch {
+        return write_caption_on(backend, globals);
+    }
+    let mut b = Builder::new(backend, globals)?;
+    b.inputs
+        .push(json!({ "cmd": "caption.add", "args": { "text": "Hi" } }));
+    b.push(caption())?;
+    let line = json!({ "line": 1, "cmd": "caption.add", "resolved": { "item": "$cap" } });
+    b.finish(globals, json!([line]))
+}
+
 /// A keyed write whose `fonts.plan` fails (a commit) or whose server dry-run plan fails (a
 /// `--dry-run`, which plans no pins offline only) looks its key up again: committed
-/// meanwhile, that commit is the answer, not the failure (#386).
+/// meanwhile, that commit is the answer, not the failure (#386). The pins this attempt
+/// planned before its dry-run plan failed are not that commit's: neither `resolved.fonts`
+/// nor a batch's `fonts` echoes them (Opus review of fu-l2-fin).
 #[test]
 fn keyed_fonts_plan_or_dry_plan_error_looks_again() {
     let hash = args_hash(&[json!({ "cmd": "caption.add", "args": { "text": "Hi" } })]);
@@ -188,7 +211,8 @@ fn keyed_fonts_plan_or_dry_plan_error_looks_again() {
         "diff": { "changes": [], "shifts": [] },
     }))
     .unwrap();
-    for (dry_run, fonts_fail) in [(false, true), (true, true), (true, false)] {
+    let cases = [(false, true), (true, true), (true, false)];
+    for ((dry_run, fonts_fail), batch) in cases.into_iter().flat_map(|c| [(c, false), (c, true)]) {
         let race = || FontsRace {
             committed: committed.clone(),
             asked: RefCell::default(),
@@ -199,7 +223,7 @@ fn keyed_fonts_plan_or_dry_plan_error_looks_again() {
             dry_run,
             ..Globals::default()
         };
-        let e = write_caption_on(&race(), &plain).unwrap_err();
+        let e = write_caption_as(&race(), &plain, batch).unwrap_err();
         assert_eq!(e.code, "OVERLAP", "dry {dry_run}: {e:?}");
         let backend = race();
         let globals = Globals {
@@ -207,11 +231,18 @@ fn keyed_fonts_plan_or_dry_plan_error_looks_again() {
             dry_run,
             ..Globals::default()
         };
-        let doc = write_caption_on(&backend, &globals)
+        let doc = write_caption_as(&backend, &globals, batch)
             .unwrap_or_else(|e| panic!("dry {dry_run}, fonts {fonts_fail}: {e:?}"));
         assert_eq!(doc["rev"], 2, "{doc}");
         assert_eq!(doc["txId"], "k", "{doc}");
         assert!(doc.get("dryRun").is_none(), "{doc}");
+        let case = format!("dry {dry_run}, fonts {fonts_fail}, batch {batch}: {doc}");
+        assert!(doc.get("fonts").is_none(), "{case}");
+        let resolved = match batch {
+            true => &doc["resolved"][0]["resolved"],
+            false => &doc["resolved"],
+        };
+        assert!(resolved.get("fonts").is_none(), "{case}");
         assert_eq!(*backend.asked.borrow(), 2);
     }
 }
