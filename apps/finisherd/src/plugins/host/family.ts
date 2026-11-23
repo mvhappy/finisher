@@ -15,7 +15,7 @@ import { holderOfClass, jobDataDir } from "./plugin-data.ts";
 import { childEnv } from "../../env.ts";
 import { finError } from "../../errors.ts";
 import type { FamilySpec, KindRegistry, MemoryRule, ProgramSpec } from "../../jobs/kinds.ts";
-import { bareKey, ensurePrivateDir, keyTmpDir, pluginWarmKey, principalClass, type RootSessionOf, sweepPluginTmp } from "./keys.ts";
+import { bareKey, keyTmpDir, keyTmpReady, pluginWarmKey, principalClass, type RootSessionOf, sweepPluginTmp } from "./keys.ts";
 import { rightsHash } from "./rights.ts";
 import { scrubLogText } from "./log.ts";
 import { pluginAnswerError } from "./plugin-errors.ts";
@@ -101,7 +101,7 @@ export function pluginProgram(deps: PluginFamilyDeps, job: Parameters<typeof plu
   const tmp = keyTmpDir(deps.serverData, key);
   const data = pluginDataFor(deps, job);
   const rt = resolveRuntime({ serverData: deps.serverData, installed: deps.installed, ...(deps.execPath === undefined ? {} : { execPath: deps.execPath }), ...(deps.platform === undefined ? {} : { platform: deps.platform }) }, job, tmp, data);
-  ensurePrivateDir(tmp);
+  keyTmpReady(tmp);
   deps.onKey?.(key, warmKey === undefined ? { job: job.id, plugin: job.via?.plugin ?? "" } : undefined);
   const env: Record<string, string> = {
     ...childEnv(),
