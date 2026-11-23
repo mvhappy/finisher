@@ -250,8 +250,12 @@ pub(crate) fn export_with<A: StoreAccess>(
         }
         return Ok(Some(report));
     }
+    let Some(twin) = access.with(|s| s.twin_mark()) else {
+        return Ok(None);
+    };
     let swept = sweep.map(|mut t| {
-        t.sweep(&temp_dirs(&dirs_of), now, &|| fence.quick_check().is_ok());
+        let fenced = || fence.quick_check().is_ok() && !twin.marked();
+        t.sweep(&temp_dirs(&dirs_of), now, &fenced);
         t
     });
     let Some(branches) = access.with(|s| after_sweep(s, now, force, swept)) else {
