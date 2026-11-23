@@ -9,6 +9,8 @@
 // - **deny** or **expiry:** the tool result is `APPROVAL_DENIED` (exit 7: do not retry), with
 //   the approval and how it ended.
 // An interrupt (the call's abort signal) stops the wait: `SESSION_INTERRUPTED`, as any call.
+// A workspace tool's `provider` card is waited on the same way, with the same results
+// (`workspace-rules.ts`).
 import type { FinError } from "@finisher/contracts";
 import { Effect, Exit } from "effect";
 import { finError } from "../../errors.ts";
@@ -36,12 +38,12 @@ export function pendingApproval(o: ToolOutcome): string | undefined {
   return error?.code === "APPROVAL_PENDING" && typeof id === "string" ? id : undefined;
 }
 
-function shape(e: FinError): Record<string, unknown> {
+export function shape(e: FinError): Record<string, unknown> {
   return { code: e.code, message: e.message, details: e.details, ...(e.fix === undefined ? {} : { fix: e.fix }) };
 }
 
-/** `APPROVAL_DENIED` as a tool result (exit 7). */
-function denied(id: string, how: "deny" | "expired"): ToolOutcome {
+/** `APPROVAL_DENIED` as a tool result (exit 7); also a workspace tool's denied card (`workspace-rules.ts`). */
+export function denied(id: string, how: "deny" | "expired"): ToolOutcome {
   const e = finError(
     "APPROVAL_DENIED",
     how === "deny" ? `a person denied approval ${id}` : `approval ${id} expired before a person answered it`,
@@ -51,7 +53,7 @@ function denied(id: string, how: "deny" | "expired"): ToolOutcome {
   return { ok: false, output: { exit: 7, error: shape(e) } };
 }
 
-const interrupted = (): ToolOutcome => ({ ok: false, output: { exit: null, error: shape(finError("SESSION_INTERRUPTED", "the tool call was stopped", {})) } });
+export const interrupted = (): ToolOutcome => ({ ok: false, output: { exit: null, error: shape(finError("SESSION_INTERRUPTED", "the tool call was stopped", {})) } });
 
 /** `exec`, waiting on the approvals its `fin` calls meet (module docs). */
 export function waitingOnApprovals(exec: ToolExecutor, approvals: () => ApprovalWaiter | undefined, slice = WAIT_SLICE_MS): ToolExecutor {
