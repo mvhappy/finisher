@@ -414,6 +414,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const runtime = new Runtime({
       core,
       unconfined,
+      // A session's end for good forgets its model grants (#399).
+      gateway,
       requests,
       // The documented residuals on each start on Claude Code, logged once (spec §8.6.4).
       startWarnings: residualStartWarnings(residuals, log),
