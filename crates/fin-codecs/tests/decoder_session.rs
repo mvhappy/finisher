@@ -233,6 +233,31 @@ fn device_removed_falls_back_like_a_hang() {
 }
 
 #[test]
+fn stall_falls_back_like_a_hang() {
+    // A backend whose own wait on the GPU ran out (`GPU_UNAVAILABLE {reason: stalled}`, its
+    // deadline shorter than the session's) is a hang: fallback and replay, no deadline waited.
+    let hw = fake("d3d11va", DecodeBehaviour::StalledAfter(2));
+    let sw = fake("dav1d", DecodeBehaviour::Correct);
+    let hangs = DecoderHangs::default();
+    let mut s = session_with(&[&hw, &sw], LONG, &hangs);
+    let started = Instant::now();
+    assert_eq!(run(&mut s, 0..6, 2).unwrap(), (0..6).collect::<Vec<_>>());
+    assert_eq!(sent_pts(&sw), [2, 3, 4, 5]);
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(hangs.hung("d3d11va"), "recorded: the worker retires");
+    // Any other `GPU_UNAVAILABLE` is the decoder's error, not a hang.
+    let e = fin_codecs::stalled("d3d11va", Duration::from_millis(7));
+    assert!(fin_codecs::is_gpu_hang(&e) && !fin_codecs::is_device_removed(&e));
+    assert_eq!(e.details["stalledMs"], 7);
+    assert!(fin_codecs::is_gpu_hang(&fin_codecs::device_removed(
+        "d3d11va"
+    )));
+    let other = CoreError::new("GPU_UNAVAILABLE", "x")
+        .with_details(serde_json::json!({ "reason": "adapterChanged" }));
+    assert!(!fin_codecs::is_gpu_hang(&other));
+}
+
+#[test]
 fn replay_buffer_cap_answers_restart() {
     // 600 packets past the sync sample: the buffer gives up, the hang answers `Restart`.
     let hw = fake("d3d11va", DecodeBehaviour::HangAfter(650));

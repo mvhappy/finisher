@@ -33,6 +33,11 @@ export interface Asker {
   readonly kind: string;
   readonly id: string;
   readonly human: boolean;
+  /**
+   * A person is present at the call (`personPresent`, #242): the planner's person checks ask
+   * this. A handler's asker reads it lazily (a getter), so never spread one before it is needed.
+   */
+  readonly present: boolean;
 }
 
 export interface PluginsShape {
@@ -119,12 +124,12 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
     Effect.matchEffect(attemptJson<{ status: RegistryStatus; report: RefreshReport }>(() => native.registryRefresh(id, by.human)), {
       onFailure: (error) =>
         Effect.sync(() => {
-          tables.recordRefresh(id, { at: clock(), by: actorOf(by), byHuman: by.human, ok: false, code: error.code });
+          tables.recordRefresh(id, { at: clock(), by: actorOf(by), byHuman: by.present, ok: false, code: error.code });
           return { id, ok: false as const, error: { code: error.code, message: error.message, details: error.details, ...(error.fix === undefined ? {} : { fix: error.fix }) } };
         }),
       onSuccess: (r) =>
         Effect.sync(() => {
-          tables.recordRefresh(id, { at: clock(), by: actorOf(by), byHuman: by.human, ok: true });
+          tables.recordRefresh(id, { at: clock(), by: actorOf(by), byHuman: by.present, ok: true });
           return { id, ok: true as const, status: entryOf(r.status, row(id)), report: r.report };
         }),
     });
@@ -191,7 +196,7 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
           updates.push(...one.updates);
         }
         const updated = updates.map((u) => ({ id: u.plugin.id, from: u.plan.from ?? "", to: u.plugin.version }));
-        return { byHuman: by.human, results, applied: { revoked, updated }, updates };
+        return { byHuman: by.present, results, applied: { revoked, updated }, updates };
       }),
     problems: () => [...problems, ...content.problems()],
     content,
@@ -263,7 +268,9 @@ export const layerPlugins = (serverData: string, { clock = Date.now, sweepMs = 6
       yield* Effect.catch(plugins.syncBundled(), (e) => Effect.logWarning(`finisherd: bundled plugins could not be checked: ${e.code}`));
       // The enabled packs' font catalogs join the server's before anything is served.
       yield* plugins.content.sync();
-      yield* Effect.ignore(plugins.lifecycle.sweep());
+      // Every plan a previous process stored goes, unexpired or not (#242 review): an older
+      // build stored a plan as a person's under an older maker rule, and a row cannot tell.
+      yield* Effect.ignore(plugins.lifecycle.sweep({ atStart: true }));
       yield* Effect.acquireRelease(
         Effect.sync(() => {
           const timer = setInterval(() => void Effect.runPromise(Effect.ignore(plugins.lifecycle.sweep())), sweepMs);

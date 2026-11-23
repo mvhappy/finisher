@@ -370,6 +370,8 @@ pub(super) const USAGE_CODES: &[&str] = &[
     // registry's root changed, `details.reason: rootChanged`): name one with `--registry`.
     "MANIFEST_TOO_LARGE",
     "REGISTRY_AMBIGUOUS",
+    // A command alias that has retired (arch D54): `{command, use}`, the fix the new words.
+    "COMMAND_RETIRED",
 ];
 
 /// Codes that mean "unavailable, in use, or try again later" (exit 5): no usable server, or

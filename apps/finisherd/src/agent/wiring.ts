@@ -60,6 +60,7 @@ import { LayeredRules } from "./rules.ts";
 import { RuleStore } from "./rule-store.ts";
 import type { AclBroker } from "../sandbox/broker.ts";
 import { ClaudeCodeAdapter } from "./claude/adapter.ts";
+import { toolRuleCount } from "./claude/auto.ts";
 import { claudeProviderInfo } from "./claude/detect.ts";
 import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, residualStartWarnings } from "./claude/residuals.ts";
 import { CodexAdapter } from "./codex/adapter.ts";
@@ -330,6 +331,21 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       core.clock,
       client,
     );
+    // Rules before the adapters (#295): an auto-mode CLI instance's `rulesAdvisory` counts the
+    // session's `tool:*` deny/ask rules at its start; they reach the runtime's events too.
+    const ruleStore = new RuleStore(d.db);
+    const dirOf = (projectId: string) => d.registry.dirOf(projectId) ?? d.registry.indexedDirOf?.(projectId);
+    const rules = new LayeredRules({ serverData, store: ruleStore, roles, dirOf });
+    // Advisory only: rules that cannot be read give no notice (the calls' own checks report them).
+    const toolRules = (sessionId: string) => {
+      try {
+        const s = core.store.get(sessionId);
+        return s === undefined ? 0 : toolRuleCount(rules.layers({ session: s }).rules);
+      } catch (e) {
+        log(`agent rules: the rulesAdvisory count could not be read: ${e instanceof Error ? e.message : String(e)}`);
+        return 0;
+      }
+    };
     const adapters = new Map<Harness, ProviderAdapter>();
     adapters.set(
       "builtin",
@@ -351,9 +367,9 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     // window at a call's announcement; the runtime binds it (its journal) and the chains match.
     // One instance for every CLI harness: Claude Code's `Bash` and Codex's `shell`.
     const attribution = new ShellAttribution({ index: indexOf(() => finIndex(finPath)), finPath, shellTools: new Set([...shellToolsOf("claudeCode"), ...shellToolsOf("codex")]) });
-    adapters.set("claudeCode", ClaudeCodeAdapter({ attribution, sandbox: sandboxDeps, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: claude.cache, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), chargePlanMoney: () => claudeCodeSettings(serverData).chargePlanMoney === true, log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
+    adapters.set("claudeCode", ClaudeCodeAdapter({ attribution, sandbox: sandboxDeps, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: claude.cache, toolRules, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), chargePlanMoney: () => claudeCodeSettings(serverData).chargePlanMoney === true, log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
     // Codex (plan 7E Task 10): the same, on `agents.codex.enabled`; its instances feed `codex.cache`.
-    adapters.set("codex", CodexAdapter({ attribution, sandbox: sandboxDeps, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: codex.cache, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
+    adapters.set("codex", CodexAdapter({ attribution, sandbox: sandboxDeps, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: codex.cache, toolRules, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
     // The role prompt with its topic list, the same for every harness (7G Task 8, OD7).
     checkRoleTopics(roles, BUNDLED_TOPICS);
     const environment: SessionEnvironment = sessionEnvironment({ roles, topics: BUNDLED_TOPICS, finPath, server: d.endpoint, projectDirOf: d.registry.dirOf });
@@ -373,10 +389,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       refreshListing: () =>
         prices.refreshIfStale(catalogue.openrouterBaseUrl, d.options?.fetch ?? fetch, AbortSignal.timeout(10_000), (e: unknown) => log(`OpenRouter's model list was not refreshed: ${String(e)}`)),
     });
-    // Rules, the approval key and provider requests before the runtime: its events reach them.
-    const ruleStore = new RuleStore(d.db);
-    const dirOf = (projectId: string) => d.registry.dirOf(projectId) ?? d.registry.indexedDirOf?.(projectId);
-    const rules = new LayeredRules({ serverData, store: ruleStore, roles, dirOf });
+    // The approval key and provider requests before the runtime: its events reach them.
     // The plugin layer (7F Task 10): empty until `startAgentReviews` binds the plugin host's handlers.
     const plugins = new PluginLayer();
     const hooks = new HookConfig({ serverData, trustOf: (id) => ruleStore.trustOf(id), dirOf, plugins: () => plugins.rows() });
@@ -401,6 +414,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const runtime = new Runtime({
       core,
       unconfined,
+      // A session's end for good forgets its model grants (#399).
+      gateway,
       requests,
       // The documented residuals on each start on Claude Code, logged once (spec §8.6.4).
       startWarnings: residualStartWarnings(residuals, log),

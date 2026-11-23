@@ -15,7 +15,8 @@ parser's drop length, comes from Task 7, and the sixth to tenth (the tile group'
 operating point with no spatial layer, a frame size from an empty slot, the warp shear's
 products, a frame OBU shorter than its header) from Task 8's fuzzing; all six land with Task 8.
 The eleventh to thirteenth (a show-existing key frame's order hint, non-uniform tiles past 64,
-the global motion parameters) come from the Task 8 review and its tests.
+the global motion parameters) come from the Task 8 review and its tests, the fourteenth (a frame
+id difference below zero) from Task 12's `dxva_fill` fuzz target.
 
 - `src/codec/av1/parser.rs` — three changes:
   1. **Tile column bounds.** `parse_tile_group_obu` filled each `Tile`'s `mi_col_start` and
@@ -106,6 +107,14 @@ the global motion parameters) come from the Task 8 review and its tests.
   back. Test: `global_motion_params_read_back`.
 - `src/codec/av1/parser.rs` — 13 (parser half): `parse_global_motion_params`'s
   `setup_past_independence` ranges, as above.
+- `src/codec/av1/parser.rs` — 14. **A frame id difference below zero.** With
+  `frame_id_numbers_present_flag`, `parse_uncompressed_frame_header` computed `DiffFrameID` for a
+  current id not above the previous one as `(1 << idLen) + current_frame_id - prev_frame_id` in
+  `u32`: a previous id at or past `(1 << idLen) + current_frame_id` (a frame of an earlier
+  sequence header with longer ids) went below zero, a panic with overflow checks and a wrapped,
+  accepted difference without. It is now an error, as an out-of-range difference already was.
+  Found by the `dxva_fill` fuzz target (6B-2 Task 12) in its first minute; its input is a
+  regression seed of `dxva_fill` and `stateless_av1`. Test: `frame_id_difference_below_zero_refused`.
 
 ## Scripted edits
 

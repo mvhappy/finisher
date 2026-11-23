@@ -26,6 +26,8 @@ import { actorFor, type CallMeta } from "../diagnostics.ts";
 import { finError, toFinError } from "../errors.ts";
 import type { PolicyGate } from "../reviews/gate.ts";
 import { approvalHandlers } from "./approvals-rpc.ts";
+import { invalidateClaudeDetection } from "./claude/detect.ts";
+import { invalidateCodexDetection } from "./codex/detect.ts";
 import { agentContext, type ContextProjects } from "./context.ts";
 import { agentNote } from "./notes.ts";
 import { BUNDLED_TOPICS, guide } from "./guide.ts";
@@ -38,6 +40,9 @@ import type { AgentRuntimeParts } from "./wiring.ts";
 
 type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 type Options = { readonly headers: unknown; readonly client: { readonly id: number } };
+
+/** The credential kinds whose `agent.providers {fresh}` reads the cache (#474 review). */
+const NO_FRESH: ReadonlySet<string> = new Set(["agent", "mcp"]);
 
 export interface AgentRpcDeps {
   /** `handlers.ts`' `guard`: defects become `INTERNAL`, the call is timed into `rpc.stats`. */
@@ -82,6 +87,16 @@ function selfView(store: AgentStore, s: Session) {
 const sync = <A>(f: () => A) => Effect.try({ try: f, catch: toFinError });
 const promised = <A>(f: () => Promise<A>) => Effect.tryPromise({ try: f, catch: toFinError });
 
+/**
+ * Plan 7H Decision 12: only a person at the server (`console`, `local`) tags a session `eval`;
+ * an `agent` (before a spawn) or a `device` is refused. A kind check until arch D53's predicates.
+ */
+export const EVAL_TAGGERS: ReadonlySet<Principal["kind"]> = new Set(["console", "local"]);
+export function evalTagRefusal(p: Principal): FinError | undefined {
+  if (EVAL_TAGGERS.has(p.kind)) return undefined;
+  return finError("SCOPE_DENIED", "only a person at the server tags an eval session", { tag: "agent.session.start", scopes: [], principal: p.kind, reason: "evalTag" }, "start it from the console without eval");
+}
+
 const inReachOf = (p: Principal) => (projectId: string) => p.projects === "*" || p.projects.includes(projectId);
 
 /** `WATCH_LAGGING` with the last delivered node's id beside its seq (`fromNode` for the next watch). */
@@ -113,6 +128,8 @@ export function agentHandlers(deps: AgentRpcDeps) {
     "agent.session.start": (req: Parameters<typeof runtime.start>[0], options: Options) =>
       guard("agent.session.start", Effect.suspend(() => {
         const p = by(options);
+        const refused = req.eval === undefined ? undefined : evalTagRefusal(p);
+        if (refused !== undefined) return Effect.fail(refused);
         const parent = p.kind === "agent" ? store.get(p.id) : undefined;
         if (parent === undefined) {
           // A co-writer is a running session's child (arch D42): a person has no branch to share.
@@ -199,8 +216,19 @@ export function agentHandlers(deps: AgentRpcDeps) {
       ).pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
     // `agent.approval.list|wait|answer` (7B Task 5: waits, answers by kind, `remember`).
     ...approvalHandlers({ guard, store, lookup: agents.lookup, runtime, approvals: agents.approvals, principalOf: by }),
-    "agent.providers": (_: unknown, options: Options) =>
-      guard("agent.providers", Effect.suspend(() => admin.providers(agents.adapters, inReachOf(by(options))))),
+    // `fresh` (#474): the CLIs are asked again, not read from detection's 30 s cache. Not an agent's
+    // or an MCP client's (both read the cache), so neither can make the server run the CLIs at will.
+    "agent.providers": (req: { fresh?: boolean }, options: Options) =>
+      guard(
+        "agent.providers",
+        Effect.suspend(() => {
+          if (req.fresh === true && !NO_FRESH.has(by(options).kind)) {
+            invalidateClaudeDetection();
+            invalidateCodexDetection();
+          }
+          return admin.providers(agents.adapters, inReachOf(by(options)));
+        }),
+      ),
     // 7G Task 6: where the caller is (`context.ts`); a session sees its own.
     "agent.context": (req: { projectId: string; only?: "budget" }, options: Options) =>
       guard("agent.context", agentContext({ store, projects: deps.projects, budget: (s) => runtime.budgetOf(s).readings(), now: deps.now }, by(options), req)),

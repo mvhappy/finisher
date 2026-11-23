@@ -259,6 +259,12 @@ describe("plugin commands", () => {
     const moved = errorOf(await r.runCommand("edit", { out: txOut([update("/elsewhere/a.mov")]) }));
     expect((moved?.details as { problems: unknown[] }).problems).toMatchObject([{ details: { reason: "absolutePath", op: 0 } }]);
     expect(JSON.stringify(moved)).not.toContain("elsewhere");
+    // A relative path whose `..` leaves the project is refused the same way (owner, #439).
+    for (const out of [txOut([addAsset("$c", "../Secret/c.mov")]), txOut([update("media/../../Secret/a.mov")])]) {
+      const e = errorOf(await r.runCommand("edit", { out }));
+      expect((e?.details as { problems: unknown[] }).problems).toMatchObject([{ details: { reason: "absolutePath", op: 0 } }]);
+      expect(JSON.stringify(e)).not.toContain("Secret");
+    }
   });
 
   test("plugin_error_fix_reaches_a_person: a plugin's code it may answer keeps its details, scrubbed and marked; its fix is the person's", async () => {

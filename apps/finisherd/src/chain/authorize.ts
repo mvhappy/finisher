@@ -1,8 +1,8 @@
 // Stage 4 of the chain (spec §4.4, §4.5, §4.6; plan 5A Decisions 18–21): every scope the RPC
 // needs (all of them), the human-only rule, and reach (the principal's projects and, for
 // principals with roots, every resolved path). In this order:
-//   0a. the principal kinds a rule allows (`kinds`: a session's own state, 7A's session driving):
-//      `SCOPE_DENIED` for any other kind, whatever scopes it holds;
+//   0a. who a rule admits (`only`, a named rule predicate of `RULE_WHO`, arch D53: a session's
+//      own state, 7A's session driving): `SCOPE_DENIED` for anyone else, whatever scopes it holds;
 //   0. device-only payloads (training on, Decision 21): `CONSENT_UI_ONLY` for every other
 //      principal, the console too, before the human check;
 //   1. human-only, over every scope the call needs: its refusal tells a person what to do,
@@ -27,11 +27,13 @@ import {
   HUMAN_ONLY,
   type Principal,
   requiredScopes,
+  RULE_WHO,
   ruleOf,
   type Scope,
 } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { AgentOrigin } from "../connections.ts";
+import { personPresent } from "../principal.ts";
 import type { ChainHooks } from "./hooks.ts";
 import { agentProcess as agentProcessRefusal, consentUiOnly, humanOnly, outOfReach, pathNotAllowed, reachDenied, scopeDenied, wrongKind } from "./fixes.ts";
 import { canonicalPath, type ChainProjects, inside, libraryReach, type Resolved, rootsOf } from "./resolve.ts";
@@ -50,11 +52,11 @@ export type AgentProcess = () => AgentOrigin | undefined;
 function humanRefusal(tag: string, scope: Scope, principal: Principal, agentProcess: AgentProcess | undefined): FinError | undefined {
   if (!principal.human) return humanOnly(tag, scope, principal);
   const origin = agentProcess?.();
-  return origin === undefined ? undefined : agentProcessRefusal(tag, scope, principal, origin);
+  return personPresent(principal, () => origin) ? undefined : agentProcessRefusal(tag, scope, principal, origin!);
 }
 
-/** One walk per request, however many checks ask (AM-Q6). */
-function once(f: AgentProcess | undefined): AgentProcess | undefined {
+/** One walk per request, however many checks ask (AM-Q6); the chain shares it with the handler. */
+export function once(f: AgentProcess | undefined): AgentProcess | undefined {
   if (f === undefined) return undefined;
   let asked = false;
   let origin: AgentOrigin | undefined;
@@ -84,8 +86,8 @@ export function authorize(
 ): Effect.Effect<void, FinError> {
   const agentProcess = once(peerAgent);
   return Effect.gen(function* () {
-    const kinds = ruleOf(tag).kinds;
-    if (kinds !== undefined && !kinds.includes(principal.kind)) return yield* Effect.fail(wrongKind(tag, principal, kinds));
+    const only = ruleOf(tag).only;
+    if (only !== undefined && !RULE_WHO[only].test(principal)) return yield* Effect.fail(wrongKind(tag, principal, only));
     if (principal.kind !== "device" && ruleOf(tag).deviceOnly?.(payload as never) === true) {
       return yield* Effect.fail(consentUiOnly(tag, principal));
     }
@@ -155,5 +157,5 @@ export function authorize(
 export function ticketRefused(principal: Principal, agentProcess?: AgentProcess): FinError | undefined {
   if (!principal.human) return undefined;
   const origin = agentProcess?.();
-  return origin === undefined ? undefined : agentProcessRefusal("auth.ticket", undefined, principal, origin);
+  return personPresent(principal, () => origin) ? undefined : agentProcessRefusal("auth.ticket", undefined, principal, origin!);
 }

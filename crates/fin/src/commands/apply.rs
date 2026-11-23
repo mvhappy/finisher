@@ -44,11 +44,11 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &ApplyArgs) -> Result<Va
     for (index, edit) in spec.edits.iter().enumerate() {
         let Edit::Line { cmd, args } = edit;
         let line = lines::parse(index, cmd, args, project).map_err(|e| at_edit(index, e))?;
-        parsed.push((index, cmd.as_str(), line));
+        parsed.push((index, line));
     }
     let mut b = Builder::new(backend, globals)?;
     let mut hashed: Vec<Value> = (parsed.iter())
-        .map(|(_, _, l)| {
+        .map(|(_, l)| {
             let tl = l.timeline.as_deref().or(globals.timeline.as_deref());
             hashed_input(&l.step, tl, globals.branch.as_deref())
         })
@@ -62,11 +62,11 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &ApplyArgs) -> Result<Va
     // A moved head is the answer before an edit it may have broken is planned (Decision 6).
     b.expect_head(globals, spec.expect_rev)?;
     let mut resolved = Vec::with_capacity(parsed.len());
-    for (index, cmd, line) in &parsed {
+    for (index, line) in &parsed {
         // An edit's failure names its edit (`line`); one without (the key's verdict) is not
         // an edit's.
         let r = lines::plan(&mut b, line, Some(*index)).map_err(by_edit)?;
-        resolved.push(json!({ "index": index, "cmd": cmd, "resolved": r }));
+        resolved.push(lines::result("index", *index, line, r));
     }
     let opts = CommitOpts {
         expect_rev: spec.expect_rev,

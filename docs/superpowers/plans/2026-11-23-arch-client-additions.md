@@ -566,8 +566,15 @@ fixture `crates/fin/tests/fixtures/rpc/hello.response.ndjson` (parked: re-captur
    their own core, never by the server), `focus?: {items?: id[≤16], from?, to?}`. An empty
    state clears. Ids and times use `ClientContext`'s schemas
    (`packages/contracts/src/client-context.ts`).
-   - Decided (design review, 2026-11-23): as written; a person's playhead and selection are
-     owner question 2 (the struct is open, so adding them is additive).
+   - Decided (design review, 2026-11-23): as written.
+   - **Decided (owner, 2026-11-23; owner question 2): people's playhead and selection too.**
+     The state gains `playhead?: {time, playing?, rate?}` (a timeline time, `ClientContext`'s
+     time schema; `playing` and `rate` let a receiver extrapolate during playback, so a sender
+     publishes on play, pause, seek and rate change, not per frame) and `selection?: {items?:
+     id[≤64], from?, to?}` (selected items and an optional range). They are visible to every
+     subscriber that may read the sender's branch (review fix 1), nothing more. Neither is drawn
+     by the server or the engine: they are data for the editor (sub-project 9). Within the same
+     16 KiB, 30-a-second and 10 s TTL bounds as drags.
 4. **Scopes.** `presence.subscribe`: `project.read`. `presence.update`: `project.read` and
    `project.write` (a drag is a prospective write; `tx.commit` escalates the same way,
    `scopes.ts:261`).
@@ -613,11 +620,13 @@ fixture `crates/fin/tests/fixtures/rpc/hello.response.ndjson` (parked: re-captur
 ### Steps
 
 - [ ] **7.1 Failing tests.** Contracts (`presence.test.ts`): state bounds, unknown fields
-  tolerated, `drag.ops` over 16 refused; `scopes.test.ts` rows. Hub (`presence.test.ts`, fake
+  tolerated, `drag.ops` over 16 refused, `selection.items` over 64 refused, a `playhead` with a
+  negative time or a non-finite rate refused; `scopes.test.ts` rows. Hub (`presence.test.ts`, fake
   clock): `latest_wins_per_connection`, `subscriber_gets_current_then_changes`,
   `update_rate_limited_not_queued`, `fanout_coalesced_per_sender`,
   `slow_subscriber_skips_never_ends`, `expires_after_ttl`, `close_emits_left`,
   `sender_cap`, `empty_state_clears`, `write_scope_needed_to_update`,
+  `playhead_and_selection_reach_branch_readers_only`,
   `nothing_stored` (after a busy run the project folder, `control.db`, the audit log and the
   journal directory are byte-identical or hold only the RPC-name events the journal already
   writes for any call, with no state in them). Run
@@ -625,7 +634,8 @@ fixture `crates/fin/tests/fixtures/rpc/hello.response.ndjson` (parked: re-captur
 - [ ] **7.2 Implement**; re-capture the hello fixture; `rtk cargo test -p fin --test rpc_contract`.
 - [ ] **7.3 Spec.** Control-plane §9 presence bullet, §4 scope table, §11 row; arch §6.6, §17:
   "Design (2026-11-23, #321): `presence.subscribe` and `presence.update` on the RPC connection,
-  per project; one latest state per connection, 30 updates and 20 sends a second, 10 s TTL, 64
+  per project; drags, agents, and people's playhead and selection (owner, 2026-11-23); one
+  latest state per connection, 30 updates and 20 sends a second, 10 s TTL, 64
   senders, 16 KiB; never stored; not across servers."
 - [ ] **7.4 Verify.** The test files above, `rtk pnpm test`, `rtk cargo test -p fin-core --test events`,
   `rtk pnpm gates`. **Commit**
@@ -703,6 +713,13 @@ drawn half of the `presence` step.
   list (`presence.others()`), not drawn by the engine. A sender's ops are data: they are
   applied only inside the core's client-mode apply, bounded by Task 6, and a failure draws
   nothing.
+- Decided (owner, 2026-11-23): people's playhead and selection. `Presence.setPlayhead({time,
+  playing?, rate?})` and `Presence.setSelection({items?, from?, to?} | null)` publish them
+  through the same throttle (a play, pause, seek or rate change is sent; a playing playhead is
+  not re-sent per frame). `presence.others()` lists each sender's `selection` and its playhead
+  as `{time, playing, rate, at}` with `timeAt(now)` extrapolating a playing one; the engine
+  draws neither (the editor's UI, sub-project 9). Selected ids that the receiver's core does not
+  know are kept, not dropped: the receiver may be behind (Task 7's frame rule).
 
 - **Review fixes (Codex, 2026-11-23).** (1) **Reconnect.** The wire client resumes no
   stream (gates-plan Task 1 point 3), so `Presence` does: when `presence.subscribe` ends it
@@ -724,15 +741,17 @@ drawn half of the `presence` step.
 
 - [ ] **9.1 Failing tests:** `publishes_self_transient_throttled`, `clears_on_drop`,
   `foreign_drag_becomes_overlay`, `left_removes_overlay`, `other_branch_listed_not_drawn`,
-  `unknown_item_type_skipped`; harness `presence` step (two pages on one project: a transient
+  `unknown_item_type_skipped`, `playhead_sent_on_seek_not_per_frame`,
+  `playing_playhead_extrapolated`, `selection_listed_not_drawn`; harness `presence` step (two pages on one project: a transient
   set in page A changes page B's `frameHash` and reverts after A clears it; an agent session of
-  the `fake` harness shows as a sender with a `focus`; the server's data folder holds no
+  the `fake` harness shows as a sender with a `focus`; page A's playhead and selection appear in
+  page B's `presence.others()`; the server's data folder holds no
   presence state afterwards) → FAIL. **9.2** implement. **9.3 Spec:** media §12, arch §6.6
   and §17: "Built (2026-11-23, #321)"; `harness/README.md`. **9.4 Verify:**
   `rtk pnpm --filter @finisher/preview test`,
   `rtk pnpm --filter @finisher/preview harness -- client-path`, `rtk pnpm test`,
   `rtk pnpm gates`. **Commit**
-  `feat(preview): presence in the client: drags of others as overlays, agents as senders (#321)`.
+  `feat(preview): presence in the client: drags of others as overlays; agents, playheads and selections listed (#321)`.
   Close #321 citing the merge commit.
 
 ---
@@ -814,7 +833,8 @@ drawn half of the `presence` step.
    **arch §6.6** ("in the sub-project 9 plan or before it"): name this file.
 5. **Arch D50 row and §6.6** say presence carries "which agent is working where" without
    saying who authors it. Proposed addition: "authored by the server from the session's
-   commits and run state".
+   commits and run state". Both also gain "and people's playhead and selection (owner,
+   2026-11-23)", done in step 7.3.
 
 ## Owner questions
 
@@ -824,11 +844,14 @@ drawn half of the `presence` step.
    2. Yes: Task 1 waits for the branch you name.
    *Recommended: 1.* The delivery is about fifteen changed lines in `runtime.ts`; waiting keeps a
    validated field silently ignored.
+   - Decided (coordinator, 2026-11-23): 1, not put to the owner (no branch edits the file);
+     Task 1 starts now and rebases on any agent-safety work that lands first.
 2. **What presence shows of people.**
    1. Drags only (plus agents): D50's list.
    2. Also each person's playhead and selection, visible to everyone on the project.
    *Recommended: 1 now.* The state is an open struct, so 2 is additive when the editor wants it,
    and it is a visibility choice better made with the UI in front of you.
+   - **Decided (owner, 2026-11-23): 2.** Built in Tasks 7 and 9 (`playhead`, `selection`).
 3. **A dropped pending edit.** When the server refuses an edit the user already saw applied
    (a conflict with someone else's commit), the picture reverts. Is a silent revert with a
    notice enough for v1, or must the editor offer to re-apply it on the new state?
@@ -836,3 +859,4 @@ drawn half of the `presence` step.
    2. Keep refused edits in a "needs attention" list that can be re-applied.
    *Recommended: 1.* Option 2 is editor design (sub-project 9) and needs nothing more from the
    core than the `dropped` event already carries.
+   - **Decided (owner, 2026-11-23): 1**, revert with a notice.

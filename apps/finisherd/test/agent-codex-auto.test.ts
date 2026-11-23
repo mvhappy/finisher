@@ -253,6 +253,14 @@ describe("start notices (AM-1, AM-8)", () => {
     }
   });
 
+  withFake("rules_advisory_notice_once_wired (#295): a served auto-mode session with a tool:* deny rule is told once", async () => {
+    const r = await codexServer(ctx, turn({ say: "ok" }));
+    ok(await confirmed(r.owner, "agent.rules.add", { effect: "deny", command: "tool:WebFetch", projectId: r.projectId }));
+    const s = await start(r);
+    expect((await settle(r, s.id)).status, JSON.stringify(errors(nodes(s.id)))).toBe("idle");
+    expect(notices(nodes(s.id), "rulesAdvisory")).toEqual([{ harness: "codex", count: 1, message: "in auto mode, tool rules apply only to calls Codex escalates" }]);
+  });
+
   withFake("the probe's fallback is noticed: Codex's sandbox unavailable runs danger-full-access + untrusted", async () => {
     const r = await codexServer(ctx, { sandbox: "unavailable", turns: [{ steps: [{ say: "ok" }] }] });
     const s = await start(r);

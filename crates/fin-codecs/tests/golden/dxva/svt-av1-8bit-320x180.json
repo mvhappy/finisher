@@ -1,0 +1,198 @@
+{
+  "stream": "svt-av1-8bit-320x180",
+  "source": "hand",
+  "note": "picture 0 written from the DXVA AV1 specification's semantics; re-blessed only from a T3-exact bench run",
+  "frames": [
+    {
+      "codec": "av1",
+      "pic": {
+        "width": 320,
+        "height": 180,
+        "max_width": 320,
+        "max_height": 180,
+        "superres_denom": 8,
+        "bitdepth": 8,
+        "tiles": {
+          "cols": 1,
+          "rows": 1,
+          "widths": [
+            5
+          ],
+          "heights": [
+            3
+          ]
+        },
+        "coding": {
+          "intra_edge_filter": true,
+          "integer_mv": true,
+          "cdef": true,
+          "tx_mode": 1,
+          "enable_ref_frame_mvs": true,
+          "reference_frame_update": true
+        },
+        "format": {
+          "show_frame": true,
+          "subsampling_x": true,
+          "subsampling_y": true
+        },
+        "primary_ref_frame": 7,
+        "order_hint_bits": 7,
+        "frame_refs": [
+          {
+            "wmmat": [
+              0,
+              0,
+              65536,
+              0,
+              0,
+              65536
+            ],
+            "index": 255
+          },
+          {
+            "wmmat": [
+              0,
+              0,
+              65536,
+              0,
+              0,
+              65536
+            ],
+            "index": 255
+          },
+          {
+            "wmmat": [
+              0,
+              0,
+              65536,
+              0,
+              0,
+              65536
+            ],
+            "index": 255
+          },
+          {
+            "wmmat": [
+              0,
+              0,
+              65536,
+              0,
+              0,
+              65536
+            ],
+            "index": 255
+          },
+          {
+            "wmmat": [
+              0,
+              0,
+              65536,
+              0,
+              0,
+              65536
+            ],
+            "index": 255
+          },
+          {
+            "wmmat": [
+              0,
+              0,
+              65536,
+              0,
+              0,
+              65536
+            ],
+            "index": 255
+          },
+          {
+            "wmmat": [
+              0,
+              0,
+              65536,
+              0,
+              0,
+              65536
+            ],
+            "index": 255
+          }
+        ],
+        "ref_frame_map_texture_index": [
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255
+        ],
+        "loop_filter": {
+          "ref_deltas": [
+            1,
+            0,
+            0,
+            0,
+            -1,
+            0,
+            -1,
+            -1
+          ]
+        },
+        "quantization": {
+          "delta_q_present": true,
+          "base_qindex": 23,
+          "qm_y": 255,
+          "qm_u": 255,
+          "qm_v": 255
+        },
+        "cdef": {
+          "bits": 2,
+          "y_strengths": [
+            {
+              "primary": 15
+            },
+            {
+              "primary": 15,
+              "secondary": 2
+            },
+            {
+              "secondary": 2
+            },
+            {
+              "primary": 15,
+              "secondary": 2
+            },
+            {},
+            {},
+            {},
+            {}
+          ],
+          "uv_strengths": [
+            {
+              "primary": 15
+            },
+            {
+              "primary": 15
+            },
+            {
+              "primary": 15
+            },
+            {},
+            {},
+            {},
+            {},
+            {}
+          ]
+        },
+        "status_report_feedback_number": 1
+      },
+      "tiles": [
+        {
+          "data_size": 4068,
+          "anchor_frame": 255
+        }
+      ],
+      "picture": 0
+    }
+  ]
+}

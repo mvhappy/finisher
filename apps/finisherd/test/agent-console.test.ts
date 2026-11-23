@@ -9,6 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Session } from "@finisher/contracts";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { sandboxStatus } from "@finisher/fin-node";
+import { agentEnforced, sandboxEnv, unconfinedHost } from "./support/sandbox-env.ts";
 import { DEFAULT_BUDGET } from "../src/agent/budget.ts";
 import type { FakeScript } from "../src/agent/fake.ts";
 import { runConsole } from "../src/console/main.ts";
@@ -98,7 +100,21 @@ async function until(local: NdjsonClient, sessionId: string, status: Session["st
 }
 
 describe("agent sessions from the console", () => {
+  test("with the agent row forced, a start prints no unsandboxed warning (twin, #425)", async ({ skip }) => {
+    sandboxEnv({ ready: "agent" });
+    agentEnforced(sandboxStatus(), "agent console start twin", skip);
+    const local = await server.local();
+    const p = await project(local);
+    const started = await run(["agent", "start", "--project", p.dir, "--harness", "fake", "--prompt", "say hello", "--json"]);
+    expect(started.code, started.err).toBe(0);
+    expect(started.err).not.toContain("SANDBOX_DISABLED");
+    const { session } = JSON.parse(started.out) as { session: Session };
+    await until(local, session.id, "idle");
+  });
+
   test("start by folder, ls, show, watch until the end, delete with the id typed back", async () => {
+    // Pinned to an unconfined host: it reads the unsandboxed warning (its twin follows).
+    unconfinedHost();
     const local = await server.local();
     const p = await project(local);
     const started = await run(["agent", "start", "--project", p.dir, "--harness", "fake", "--prompt", "say hello", "--json"]);

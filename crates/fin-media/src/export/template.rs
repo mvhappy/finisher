@@ -54,7 +54,7 @@ pub struct FormatTemplate {
     /// loudness contract by omission.
     #[serde(default)]
     pub loudness: Option<LoudnessTarget>,
-    /// A caption safe-zone preset (`fin_core::captions::safe_zones`).
+    /// A caption safe-zone preset (`fin_core::captions::presets::safe_zones`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub safe_zone: Option<String>,
 }
@@ -377,7 +377,7 @@ fn validate(t: &FormatTemplate) -> Result<(), CoreError> {
     }
     if let Some(zone) = &t.safe_zone {
         check(
-            fin_core::captions::safe_zone(zone).is_some(),
+            fin_core::captions::presets::safe_zone(zone).is_some(),
             "/safeZone",
             "safeZone",
             || format!("{:?} is not a safe-zone preset", short(zone)),

@@ -4,7 +4,8 @@
 //!
 //! `None` means nothing is stored: no stroke, background, highlight or maximum duration (or,
 //! inside an absent stroke or box, its field). Setting `None` resets a field to the default
-//! style's ([`CaptionStyle::default`]); a stroke or box equal to its default is dropped, so it
+//! style's ([`CaptionStyle::default`], the frozen v1 default: the registry's defaults are part
+//! of the frozen set); a stroke or box equal to its default is dropped, so it
 //! exists exactly while it differs from it and every set has an exact inverse.
 
 use serde_json::json;
@@ -41,7 +42,9 @@ const fn num(min: f64, max: f64) -> ParamType {
 const COLOUR: &str = "use a colour #rrggbb or #rrggbbaa (lowercase hex)";
 const RANGE: &str = "use a value from {min} to {max} {unit}";
 
-/// The names of the safe zones (`captions::safe_zones`, in that order).
+/// The names of the frozen v1 safe zones (`captions::frozen_v1::zones`, in that order; arch
+/// D48). Fixed: a zone the catalogue adds later reaches a style by copying its values (plan
+/// `2026-11-23-arch-vocabularies.md` Task 4), not as a new name here.
 pub(crate) const SAFE_ZONES: &[&str] =
     &["tiktok", "reels", "shorts", "generic-9x16", "generic-16x9"];
 
@@ -306,7 +309,7 @@ pub fn set_style(
     value: Option<ParamValue>,
 ) -> Result<Option<ParamValue>, CoreError> {
     let old = get_style(style, path)?;
-    let base = CaptionStyle::default();
+    let base = crate::captions::frozen_v1::default_style();
     let v = value.as_ref();
     let t = &mut style.text;
     let required =

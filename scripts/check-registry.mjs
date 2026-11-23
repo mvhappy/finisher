@@ -1,37 +1,105 @@
-// Drift gate: regenerates the exported command registry with `fin schema --registry` (built by
-// `cargo run --locked`) and fails if the committed packages/contracts/registry.json
-// differs (REGISTRY_DRIFT). `--write` rewrites the file instead. `--generator <script.mjs>` runs
-// that script for the registry instead of cargo (the gate's own tests). `--locked` refuses a
-// Cargo.lock that needs updating (a fresh machine may still fetch the locked crates).
+// Drift gate: regenerates the exported command registry with `fin schema --registry` and the
+// declared outputs with `fin schema --outputs` (built by `cargo run --locked`) and fails if the
+// committed packages/contracts/registry.json or packages/contracts/fin-outputs.json differs
+// (REGISTRY_DRIFT). Before the first public release a rename is a plain rename (arch D54, owner
+// Q12), so a row of the fresh export with `aliases` fails (ALIAS_BEFORE_FIRST_RELEASE; the
+// export is built without `test-hooks`, so the fixture never appears); #541 replaces this check
+// with the release-tag rename gate.
+//
+// The untyped outputs only shrink (arch D54, #325 Task 3): an id in
+// crates/fin/tests/data/untyped-outputs.txt that the merge base of the range did not list
+// fails (UNTYPED_OUTPUT_ADDED: a new command declares its output). The range is
+// `check-commit-messages.mjs`'s (`FIN_GATE_BASE`, else the integration branch); a base without
+// the file passes. The history of the output schemas themselves (which changes are breaking)
+// is #541's, with the rename gate (owner, Q12).
+//
+// `--write` rewrites both files instead. `--generator <script.mjs>` runs that script (with
+// `registry` or `outputs` as its argument) instead of cargo, and `--no-history` skips the
+// merge-base check (the gate's own tests). `--locked` refuses a Cargo.lock that needs updating
+// (a fresh machine may still fetch the locked crates).
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { range } from "./check-commit-messages.mjs";
 import { report, rootArg } from "./walk.mjs";
 
-const FILE = "packages/contracts/registry.json";
+const FILES = { registry: "packages/contracts/registry.json", outputs: "packages/contracts/fin-outputs.json" };
+export const UNTYPED = "crates/fin/tests/data/untyped-outputs.txt";
 
-const root = rootArg();
-const gen = process.argv.indexOf("--generator");
-const [cmd, args] =
-  gen === -1
-    ? ["cargo", ["run", "--locked", "-q", "-p", "fin", "--", "schema", "--registry"]]
-    : [process.execPath, [process.argv[gen + 1]]];
-const run = spawnSync(cmd, args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-if (run.status !== 0) {
-  console.log(`REGISTRY_DRIFT: generation failed\n${run.stdout}${run.stderr}`);
-  process.exitCode = 1;
-} else {
-  let fresh;
+const ids = (text) =>
+  new Set(
+    text
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l !== "" && !l.startsWith("#")),
+  );
+
+/** The ids `after` lists that `before` did not (`undefined`: no such file). */
+export function untypedAdded(before, after) {
+  if (before === undefined || after === undefined) return [];
+  const had = ids(before);
+  return [...ids(after)].filter((id) => !had.has(id));
+}
+
+/** The fresh export of `kind` (`registry` or `outputs`), pretty-printed, or a finding. */
+function generate(root, kind) {
+  const gen = process.argv.indexOf("--generator");
+  const [cmd, args] =
+    gen === -1
+      ? ["cargo", ["run", "--locked", "-q", "-p", "fin", "--", "schema", `--${kind}`]]
+      : [process.execPath, [process.argv[gen + 1], kind]];
+  const run = spawnSync(cmd, args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (run.status !== 0) return { finding: `REGISTRY_DRIFT: generation failed\n${run.stdout}${run.stderr}` };
   try {
-    fresh = `${JSON.stringify(JSON.parse(run.stdout), null, 2)}\n`;
+    return { text: `${JSON.stringify(JSON.parse(run.stdout), null, 2)}\n` };
   } catch (e) {
-    console.log(`REGISTRY_DRIFT: fin schema --registry printed no JSON: ${e.message}`);
-    process.exit(1);
+    return { finding: `REGISTRY_DRIFT: fin schema --${kind} printed no JSON: ${e.message}` };
+  }
+}
+
+function drift(root) {
+  const fresh = {};
+  for (const kind of Object.keys(FILES)) {
+    const g = generate(root, kind);
+    if (g.finding !== undefined) return [g.finding];
+    fresh[kind] = g.text;
+  }
+  const aliased = (JSON.parse(fresh.registry).commands ?? []).filter((c) => Array.isArray(c.aliases) && c.aliases.length > 0);
+  if (aliased.length > 0) {
+    return aliased.map(
+      (c) =>
+        `ALIAS_BEFORE_FIRST_RELEASE: ${c.name} has aliases (${c.aliases.map((a) => a.name).join(", ")}); before the first public release a rename is a plain rename with no alias (#541)`,
+    );
   }
   if (process.argv.includes("--write")) {
-    writeFileSync(join(root, FILE), fresh);
-  } else {
-    const committed = existsSync(join(root, FILE)) ? readFileSync(join(root, FILE), "utf8") : null;
-    report(committed === fresh ? [] : [`REGISTRY_DRIFT: ${FILE} differs from \`fin schema --registry\`; run \`node scripts/check-registry.mjs --write\``]);
+    for (const [kind, file] of Object.entries(FILES)) writeFileSync(join(root, file), fresh[kind]);
+    return [];
   }
+  const out = [];
+  for (const [kind, file] of Object.entries(FILES)) {
+    const committed = existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : null;
+    if (committed !== fresh[kind]) out.push(`REGISTRY_DRIFT: ${file} differs from \`fin schema --${kind}\`; run \`node scripts/check-registry.mjs --write\``);
+  }
+  return out;
+}
+
+function history(root) {
+  const r = range(root);
+  if (r.error !== undefined) return [`UNTYPED_OUTPUT_BASE_UNAVAILABLE: ${r.error}`];
+  const mb = spawnSync("git", ["merge-base", r.base, r.head], { cwd: root, encoding: "utf8" });
+  if (mb.status !== 0) return [`UNTYPED_OUTPUT_BASE_UNAVAILABLE: no merge base of ${r.base} and ${r.head}`];
+  const base = spawnSync("git", ["show", `${mb.stdout.trim()}:${UNTYPED}`], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 });
+  const before = base.status === 0 ? base.stdout : undefined;
+  const after = existsSync(join(root, UNTYPED)) ? readFileSync(join(root, UNTYPED), "utf8") : undefined;
+  return untypedAdded(before, after).map(
+    (id) => `UNTYPED_OUTPUT_ADDED: ${id} is in ${UNTYPED} but was not at the merge base; a command declares its output (registry_output::output_of), the list only shrinks`,
+  );
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const root = rootArg();
+  const findings = drift(root);
+  if (!process.argv.includes("--no-history")) findings.push(...history(root));
+  report(findings);
 }

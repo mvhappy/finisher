@@ -8,8 +8,8 @@
 // text and tool calls form one assistant message, followed by its results in call order, each
 // rendered with the same limits as live. Calls the loop answered itself come from its
 // `localToolResult` notices (at their place in the reply), and steers enter where its
-// `steersTaken` notices say. (Not rebuilt: a turn's facts, which are not stored, and the exact
-// text of an interrupted call's result, which recovery writes.) The nodes of a rolled-back run
+// `steersTaken` notices say; a result recovery wrote reads as the live `INTERRUPTED_RESULT`.
+// (Not rebuilt: a turn's facts, which are not stored.) The nodes of a rolled-back run
 // (`rolledBack`, 7B Task 8) are left out: the conversation is as it was at the end of the run
 // the session was rolled back to. A `summary` node (7B Decision 24) replaces every message of
 // the runs before its own with the summary's message, as the loop did live; before it the
@@ -40,6 +40,14 @@ export interface CutLimits {
 
 /** What a call without a result is answered with, live and rebuilt alike. */
 export const INTERRUPTED_RESULT = JSON.stringify({ ok: false, code: "SESSION_INTERRUPTED" });
+
+/**
+ * A result recovery wrote (`SYNTHETIC_RESULT`: its `code` at the top level, no `output`), as the
+ * live loop answers a call without a result: `{"ok":false,"code":…}` (#373).
+ */
+function recoveredResult(p: Record<string, unknown>): string | undefined {
+  return p.synthetic === true && p.output === undefined && typeof p.code === "string" ? JSON.stringify({ ok: false, code: p.code }) : undefined;
+}
 
 /** A tool result as the model reads it: JSON, cut to head + note + tail past `resultBytes`. */
 export function renderResult(providerId: string, a: { readonly ok: boolean; readonly output: unknown }, l: CutLimits): string {
@@ -222,7 +230,7 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits, 
         break;
       case "toolResult": {
         if (n.providerId === undefined) break;
-        const body = n.payload === undefined ? `[the result is stored as ${n.blobRef ?? "a blob"}]` : renderResult(n.providerId, { ok: p.ok !== false, output: p.output }, limits);
+        const body = n.payload === undefined ? `[the result is stored as ${n.blobRef ?? "a blob"}]` : recoveredResult(p) ?? renderResult(n.providerId, { ok: p.ok !== false, output: p.output }, limits);
         // Its own call: the one stored with its call id; without one (either side), the newest
         // unanswered call of the id in its run. A result no call takes is left out.
         const id = n.providerId;

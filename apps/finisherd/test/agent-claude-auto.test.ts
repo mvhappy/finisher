@@ -70,6 +70,9 @@ const turn = (...steps: Record<string, unknown>[]) => ({
   steps: [...steps.map((s, i) => ({ ...(i === 0 ? { expect: "user" } : {}), ...s })), { cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }],
 });
 
+/** `n` turns that make no call. */
+const turns = (n: number) => ({ init: { apiKeySource: "/login managed key" }, steps: Array.from({ length: n }, () => ({ expect: "user", cumulativeUsage: { inputTokens: 1, outputTokens: 1 } })) });
+
 interface Running {
   readonly local: NdjsonClient;
   readonly owner: NdjsonClient;
@@ -197,6 +200,23 @@ describe("what the CLI escalates meets 7B, the guard and a person", () => {
     expect(store().approvals(s.id)).toEqual([]);
   }, 60_000);
 
+  withFake("rules_advisory_notice_once_wired (#295): a served auto-mode session with a tool:* deny rule is told once", async () => {
+    const r = await claudeServer(turns(2), { rules: [{ effect: "deny", command: "tool:WebFetch" }, { effect: "allow", command: "tool:Read" }] });
+    const s = await start(r);
+    expect((await settle(s.id)).status).toBe("idle");
+    ok(await r.local.call("agent.session.prompt", { sessionId: s.id, text: "again" }));
+    await until(() => (nodes(s.id).filter((n) => n.kind === "usage").length === 2 ? true : undefined));
+    expect((await settle(s.id)).status).toBe("idle");
+    expect(noticesOf(s.id, "rulesAdvisory")).toEqual([{ harness: "claudeCode", count: 1, message: "in auto mode, tool rules apply only to calls Claude Code escalates" }]);
+  }, 60_000);
+
+  withFake("rules_advisory_not_in_manual_mode (#295): the same rule with auto mode off gives no notice", async () => {
+    const r = await claudeServer(turns(1), { rules: [{ effect: "deny", command: "tool:WebFetch" }], autoMode: false });
+    const s = await start(r);
+    expect((await settle(s.id)).status).toBe("idle");
+    expect(noticesOf(s.id, "rulesAdvisory")).toEqual([]);
+  }, 60_000);
+
   withFake("escalation_cli_home_denied: the guard decides what reaches Finisher (a file: URL)", async () => {
     const r = await claudeServer(turn(asked("t1", "WebFetch", { url: "file:///etc/passwd", prompt: "p" }, { classifier: "ask" })));
     const s = await start(r);
@@ -313,11 +333,22 @@ describe("a Bash call that exits non-zero is a completion (review B1)", () => {
   withFake("a background-flagged call is judged by the CLI's mark only: the unmarked rejection is a completion", async () => {
     // `run_in_background` under `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`: rejected before any
     // prompt, with no `non_execution_kind` recorded for it; the flag is the model's, so in manual
-    // mode the call counts as run and nothing allowed it.
+    // mode the call counts as run and nothing allowed it. The validation error has no structural
+    // mark in what is vendored of 2.1.321 (#390, `claude/auto.ts`'s residual), so the message says
+    // the CLI reported the call, not that it ran.
     const bg = await claudeServer(turn(bash("d2", "sleep 30", { input: { command: "sleep 30", run_in_background: true } })), { autoMode: false });
     const s2 = await start(bg);
     await settle(s2.id);
     expect(killed(s2.id)).toEqual([expect.objectContaining({ tool: "Bash", toolUseId: "d2", why: "unapproved" })]);
+    expect(errorsOf(s2.id)[0]).toMatchObject({ code: "PROVIDER_PROTOCOL", message: "Claude Code reported a Bash call Finisher did not approve", details: { reason: "unapprovedTool", tool: "Bash" } });
+  }, 60_000);
+
+  withFake("auto: the unmarked validation rejection is recorded as the CLI's own allow (#390 residual), nothing killed", async () => {
+    const bg = await claudeServer(turn(bash("d3", "sleep 30", { input: { command: "sleep 30", run_in_background: true } })));
+    const s = await start(bg);
+    expect((await settle(s.id)).status).toBe("idle");
+    expect(approvalNodes(s.id)).toEqual([expect.objectContaining({ kind: "harness", providerId: "d3", decision: "allow", by: "harness" })]);
+    expect(killed(s.id)).toEqual([]);
   }, 60_000);
 
   withFake("manual: a hook runs the command while its prompt waits, the person denies mid-run, it exits 1: killed", async () => {

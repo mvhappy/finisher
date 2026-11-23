@@ -340,7 +340,7 @@ mod tests {
 
     #[test]
     fn an_absolute_asset_path_is_tx_invalid_without_the_path() {
-        // As the host (#439 leak 2): a plugin adds media by a project-relative path only.
+        // As the host (#439 leak 2): a plugin adds media by a path inside the project only.
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/broken");
         let manifest: fin_plugin_api::Manifest =
             serde_json::from_slice(&std::fs::read(dir.join("finisher-plugin.json")).unwrap())
@@ -383,6 +383,20 @@ mod tests {
             json!({ "reason": "absolutePath", "op": 0 })
         );
         assert!(!serde_json::to_string(&out).unwrap().contains("secret"));
+        // A relative path that escapes the project too (owner decision, #439).
+        let mut out = Vec::new();
+        judge.run(
+            "add",
+            true,
+            10,
+            "warm",
+            &run(json!([add("../secret/a.png")])),
+            &mut out,
+        );
+        assert_eq!(
+            out[0].details["problems"][0]["details"],
+            json!({ "reason": "absolutePath", "op": 0 })
+        );
         let mut out = Vec::new();
         judge.run(
             "add",

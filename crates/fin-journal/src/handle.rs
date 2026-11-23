@@ -3,7 +3,7 @@
 //! install key and the consent the settings resolved to.
 
 use std::path::PathBuf;
-use std::sync::atomic::Ordering::{Relaxed, SeqCst};
+use std::sync::atomic::Ordering::{Relaxed, Release, SeqCst};
 use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::mpsc::{self, Sender, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
@@ -234,31 +234,40 @@ impl Handle {
     /// Sends a control message and wakes the writer. The writer handles the data queued
     /// before it first, and only that.
     pub(crate) fn control(&self, c: Control) -> bool {
-        self.control_after(self.seen(), c)
+        self.control_storing(c, None)
     }
 
-    /// The data messages queued so far: a control message sent with this count is handled
-    /// after them and before anything queued later.
+    /// Sends `c` after the data messages queued so far, then stores `word` as the gate word
+    /// when given (a consent change, #521), all under one hold of `counting`.
     ///
-    /// It flips the epoch, then waits (yielding) until every sender of the old epoch is done
-    /// (#455). A message queued before the flip was sent in the old epoch, so it is then
-    /// counted, and everything queued after it comes after it in the channel: the first
-    /// `sent` handled hold every message queued before this call, and one queued before is
-    /// never handled after the control message. Senders never wait; only the control caller
-    /// does, for senders already mid-send (new ones count in the new epoch).
-    pub(crate) fn seen(&self) -> u64 {
-        let _one = self.sh.counting.lock().unwrap_or_else(|e| e.into_inner());
-        let old = self.sh.epoch.fetch_add(1, SeqCst) & 1;
-        while self.sh.sending[old].load(SeqCst) != 0 {
-            std::thread::yield_now();
-        }
-        self.sh.sent.load(SeqCst)
-    }
-
-    /// [`Handle::control`] with a count read earlier (a consent change reads it before it
-    /// stores the gate, so the entries stamped under the new gate come after it).
-    pub(crate) fn control_after(&self, seen: u64, c: Control) -> bool {
-        let sent = self.ctl.send((seen, c)).is_ok();
+    /// The count: it flips the epoch, then waits (yielding) until every sender of the old
+    /// epoch is done (#455). A message queued before the flip was sent in the old epoch, so
+    /// it is then counted, and everything queued after it comes after it in the channel: the
+    /// first `sent` handled hold every message queued before this call, and one queued before
+    /// is never handled after the control message. Senders never wait; only the control
+    /// caller does, for senders already mid-send (new ones count in the new epoch).
+    ///
+    /// Sending under the same hold keeps the control channel in count order, so a control
+    /// sent later never overtakes this one. Storing the word after the send means an entry
+    /// stamped with it is queued after a control message already in the channel, which the
+    /// writer handles first; the writer waits for this hold to end before it judges a
+    /// consent change (`Writer::on_consent`), so it sees the word by then. Nothing else is
+    /// locked under `counting`, and the writer never sends a control message.
+    pub(crate) fn control_storing(&self, c: Control, word: Option<u64>) -> bool {
+        let sent = {
+            let _one = self.sh.counting.lock().unwrap_or_else(|e| e.into_inner());
+            let old = self.sh.epoch.fetch_add(1, SeqCst) & 1;
+            while self.sh.sending[old].load(SeqCst) != 0 {
+                std::thread::yield_now();
+            }
+            let seen = self.sh.sent.load(SeqCst);
+            let sent = self.ctl.send((seen, c)).is_ok();
+            if let Some(w) = word {
+                self.sh.faults.mid_consent();
+                self.sh.word.store(w, Release);
+            }
+            sent
+        };
         self.send_raw(Data::Wake);
         self.wake();
         sent

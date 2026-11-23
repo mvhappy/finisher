@@ -318,3 +318,7 @@ mod tests {
         assert_eq!((words[1].start, words[1].end), (r("7/20"), r("1")));
     }
 }
+
+/// The declared outputs (arch D54, #325).
+#[path = "settings_out.rs"]
+pub mod out;
