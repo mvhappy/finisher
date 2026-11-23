@@ -11,8 +11,11 @@
 // With `--mainline` (or FIN_SKEW_PIN_MAINLINE=1: CI on the integration branch itself), `commit`
 // must also be the last commit at `schemaVersion` on HEAD's first-parent chain, the one directly
 // below the first commit at the next schema. Only there is the chain the integration branch: on
-// a feature branch git cannot tell which parent of a merge is integration, so it is not judged. A non-null pin needs the whole history: a shallow clone fails
-// (SKEW_PIN_HISTORY_UNAVAILABLE) instead of passing. CI checks out with `fetch-depth: 0`.
+// a feature branch git cannot tell which parent of a merge is integration, so it is not judged.
+// The rule holds while integration merges are `--no-ff` with integration as the first parent (the
+// `merge:` convention); a fast-forward onto a branch that synced integration would mislead it.
+// A non-null pin needs the whole history: a shallow clone fails (SKEW_PIN_HISTORY_UNAVAILABLE)
+// instead of passing. CI checks out with `fetch-depth: 0`.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -136,7 +139,7 @@ export function check(root, { mainline = false } = {}) {
     if (v === pinned && c === commit) return [];
     return [
       `SKEW_PIN_NOT_LAST: ${commit.slice(0, 12)} is not the last commit at schema ${pinned} on the integration branch: ` +
-        (v === pinned ? `${c.slice(0, 12)} is` : `no first-parent commit below the step is`) +
+        (v === pinned ? `${c.slice(0, 12)} is` : `the first-parent commit below the step, ${c.slice(0, 12)}, is at ${v ?? "no schema"}`) +
         `; pin the last commit at schema ${pinned}`,
     ];
   }
