@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use fin_core::layout::faces_for;
 use fin_core::{
-    AssetKind, AssetLocation, AssetRoot, ChangeKind, CommittedTx, EntityKind, FontSource,
-    ItemBody, Op, Project,
+    AssetKind, AssetLocation, AssetRoot, ChangeKind, CommittedTx, EntityKind, FontSource, ItemBody,
+    Op, Project,
 };
 use fin_store::Store;
 
@@ -73,7 +73,7 @@ fn file_of(roots: &Roots, loc: &AssetLocation) -> Option<PathBuf> {
 
 /// What `project` pins and holds, its font assets' files found under `roots`.
 pub(crate) fn of_project(project: &Project, roots: &Roots) -> BranchFonts {
-    let file_of = |asset: &str| {
+    let pin_file = |asset: &str| {
         project
             .assets
             .get(asset)
@@ -87,7 +87,7 @@ pub(crate) fn of_project(project: &Project, roots: &Roots) -> BranchFonts {
             key: key.clone(),
             sha256: pin.sha256.clone(),
             asset: match &pin.source {
-                FontSource::Asset { asset } => file_of(asset),
+                FontSource::Asset { asset } => pin_file(asset),
                 FontSource::Catalog { .. } => None,
             },
         })

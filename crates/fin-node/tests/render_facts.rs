@@ -26,8 +26,9 @@ use fin_core::captions::preset;
 use fin_core::eval::UnmeasuredReason;
 use fin_core::layout::testing::FakeMeasurer;
 use fin_core::{
-    Asset, AssetKind, AssetLocation, CaptionBlock, FontFormat, FontPin, FontSource, Item, ItemBody, Op, Project,
-    Rational, SCHEMA_VERSION, Timeline, Track, TrackKind, Tx, VideoInfo, Word, font_key,
+    Asset, AssetKind, AssetLocation, CaptionBlock, FontFormat, FontPin, FontSource, Item, ItemBody,
+    Op, Project, Rational, SCHEMA_VERSION, Timeline, Track, TrackKind, Tx, VideoInfo, Word,
+    font_key,
 };
 use fin_media::export::facts::{OriginalState, RenderFacts};
 use fin_store::{MAIN, Store};
@@ -264,7 +265,7 @@ fn fingerprint_mismatch_reported() {
     assert_eq!(o.state, OriginalState::Ok);
     assert_eq!(o.fingerprint_matches, Some(false));
     assert_ne!(o.fingerprint.as_deref(), Some(fp.as_str()));
-    assert!(o.fingerprint.as_deref().unwrap().starts_with("fp1:"));
+    assert!(o.fingerprint.as_deref().unwrap().starts_with("fp2:"));
 }
 
 #[test]
@@ -583,7 +584,9 @@ fn insert(id: &str, asset: &str, at: i64) -> Op {
 fn stored(e: &Env) -> (Store, String) {
     let mut s = Store::create(&e.data, &e.dir, "Facts", secs(30), None).unwrap();
     let fp = write(&e.dir, "media/a.mov", 1);
-    let added = s.commit(tx("m1", 0, vec![add("$a", "media/a.mov", &fp)])).unwrap();
+    let added = s
+        .commit(tx("m1", 0, vec![add("$a", "media/a.mov", &fp)]))
+        .unwrap();
     let a1 = added.bindings["$a"].clone();
     s.commit(tx("m2", 1, vec![insert("$c", &a1, 0)])).unwrap();
     (s, a1)
@@ -634,7 +637,9 @@ fn facts_at_rev() {
     let at2 = facts(&read(&s, MAIN, None).unwrap(), "tl1", None, None, None).unwrap();
     // A commit after rev 2 adds a second original; the facts at 2 ignore it.
     let fp = write(&e.dir, "media/b.mov", 2);
-    let added = s.commit(tx("m3", 2, vec![add("$b", "media/b.mov", &fp)])).unwrap();
+    let added = s
+        .commit(tx("m3", 2, vec![add("$b", "media/b.mov", &fp)]))
+        .unwrap();
     let a2 = &added.bindings["$b"];
     s.commit(tx("m4", 3, vec![insert("$d", a2, 2)])).unwrap();
     let head = facts(&read(&s, MAIN, None).unwrap(), "tl1", None, None, None).unwrap();
@@ -813,7 +818,11 @@ fn originals_under_roots_and_a_legacy_fp1() {
     let p = one_clip(vec![
         with("a1", AssetLocation::library(lib_id, "day1/a.mov"), &fp_lib),
         with("a2", AssetLocation::project("media/b.mov"), &fp_proj),
-        with("a3", AssetLocation::folder("01jd0000000000000000000009", "a.mov"), &fp_lib),
+        with(
+            "a3",
+            AssetLocation::folder("01jd0000000000000000000009", "a.mov"),
+            &fp_lib,
+        ),
         with("a4", AssetLocation::legacy(old.to_str().unwrap()), &fp1),
     ]);
     let mut r = at(p, &dir);
@@ -825,6 +834,14 @@ fn originals_under_roots_and_a_legacy_fp1() {
     assert_eq!(row("a2").fingerprint_matches, Some(true));
     assert_eq!(row("a3").state, OriginalState::Unmapped);
     assert_eq!(row("a4").state, OriginalState::Ok);
-    assert_eq!(row("a4").fingerprint_matches, Some(true), "fp1 checked as fp1");
-    assert_eq!(row("a4").fingerprint.as_deref(), Some(fp_proj.as_str()), "the file's fp2");
+    assert_eq!(
+        row("a4").fingerprint_matches,
+        Some(true),
+        "fp1 checked as fp1"
+    );
+    assert_eq!(
+        row("a4").fingerprint.as_deref(),
+        Some(fp_proj.as_str()),
+        "the file's fp2"
+    );
 }

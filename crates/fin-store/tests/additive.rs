@@ -1129,7 +1129,10 @@ fn the_follow_stream_serves_a_newer_records_stored_json() {
     );
     let event = serde_json::to_value(&event).unwrap();
     assert_eq!(event["type"], "applied");
-    for v in [serde_json::to_value(&r.applied[0]).unwrap(), event["tx"].clone()] {
+    for v in [
+        serde_json::to_value(&r.applied[0]).unwrap(),
+        event["tx"].clone(),
+    ] {
         assert_eq!(v["rev"], 2);
         assert_eq!(v["tx"], intent, "the stored intent");
         assert_eq!(v["diff"], diff, "the stored diff");

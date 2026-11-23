@@ -21,10 +21,10 @@ mod tests {
 
     use super::inputs::*;
     use super::roots::Roots;
-    use fin_core::{AssetLocation, Rational};
     use fin_core::eval::{EffectPlan, FramePlan, GraphicPlan, Layer, PlanValue};
     use fin_core::eval::{PlanCrop, PlanTransform, SourceRef};
     use fin_core::model::BlendMode;
+    use fin_core::{AssetLocation, Rational};
     use serde_json::json;
     use std::collections::BTreeMap;
     use std::fs;

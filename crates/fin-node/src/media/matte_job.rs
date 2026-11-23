@@ -26,8 +26,8 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::inputs;
-use super::roots::{self, Roots};
 use super::matte_stage::{check_start, stage_inputs};
+use super::roots::{self, Roots};
 use crate::engine::{Engine, Shared, with_store};
 use crate::{encode, guarded, reject};
 

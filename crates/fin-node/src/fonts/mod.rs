@@ -525,6 +525,7 @@ impl Handle {
     }
 
     /// After a write that may touch any branch (history, rebuild, rewind): every branch.
+    pub(crate) fn rescan_all(&self, store: &Store) {
         self.manager.rescan(self.key, store, None);
     }
 

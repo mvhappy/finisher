@@ -62,7 +62,12 @@ pub struct Read {
 
 /// The project on `branch` at `rev` (the head when `None`), with the `roots` its locations are
 /// resolved under.
-pub fn read(store: &Store, branch: &str, rev: Option<u64>, roots: Roots) -> Result<Read, CoreError> {
+pub fn read(
+    store: &Store,
+    branch: &str,
+    rev: Option<u64>,
+    roots: Roots,
+) -> Result<Read, CoreError> {
     // The head is read as a rev too, so its record's hash comes with it.
     let rev = rev.unwrap_or_else(|| store.head(branch));
     let (project, tx_hash) = store.project_and_hash_at(branch, rev)?;

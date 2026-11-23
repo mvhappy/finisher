@@ -104,7 +104,10 @@ pub fn find(roots: &Roots, loc: &AssetLocation) -> Result<Located, Option<&'stat
     let mut found = locate::locate(&rooted.dir, rooted.stored)?;
     // A library or linked folder is the user's folder wherever it is, not the project's: what
     // is read from it is the file the record names only when its content says so.
-    if matches!(loc.root, AssetRoot::Library { .. } | AssetRoot::Folder { .. }) {
+    if matches!(
+        loc.root,
+        AssetRoot::Library { .. } | AssetRoot::Folder { .. }
+    ) {
         found.verify = true;
     }
     Ok(found)

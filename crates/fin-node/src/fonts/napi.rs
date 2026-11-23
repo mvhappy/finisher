@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::Manager;
+use crate::engine::Engine;
 use crate::{encode, guarded, reject};
 
 /// `fonts.fetch`: what to fetch. Every list may be empty; `pinned` names an open project
@@ -165,7 +166,7 @@ impl FontManager {
 }
 
 #[napi]
-impl crate::engine::Engine {
+impl Engine {
     /// Sets where the project's font assets' locations lead (the `Roots` JSON,
     /// `media/roots.ts` `rootsOf`; arch D40) and reads what every branch pins again with them.
     /// Until it is called the project folder alone is mapped, so a font asset below a library or

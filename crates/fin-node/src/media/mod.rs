@@ -142,8 +142,7 @@ fn prepare(store: &Shared, req: Request) -> Result<String> {
         });
         plans.push(plan);
     }
-    let manifest =
-        inputs::build_manifest(&project, &roots, &plans, req.font_cache.as_deref());
+    let manifest = inputs::build_manifest(&project, &roots, &plans, req.font_cache.as_deref());
     let dir = &req.input_dir;
     inputs::write_json(
         dir,

@@ -139,7 +139,11 @@ fn a_link_below_a_root_keeps_its_refusals() {
         );
     }
     assert_eq!(
-        manifest_original(&roots, &AssetLocation::library(LIB, "dangling.mov"), "fp2:x"),
+        manifest_original(
+            &roots,
+            &AssetLocation::library(LIB, "dangling.mov"),
+            "fp2:x"
+        ),
         (None, Some("link".into()))
     );
 }
@@ -179,8 +183,16 @@ fn a_render_manifest_lists_each_root_with_its_verdict() {
             AssetLocation::project("sub/a.mov"),
             fp(&base.join("project/sub/a.mov")),
         ),
-        asset("a2", AssetLocation::library(LIB, "sub/a.mov"), fp(&lib_file)),
-        asset("a3", AssetLocation::folder(GONE, "sub/a.mov"), fp(&lib_file)),
+        asset(
+            "a2",
+            AssetLocation::library(LIB, "sub/a.mov"),
+            fp(&lib_file),
+        ),
+        asset(
+            "a3",
+            AssetLocation::folder(GONE, "sub/a.mov"),
+            fp(&lib_file),
+        ),
     ] {
         p.assets.insert(a.id.clone(), a);
     }

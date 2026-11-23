@@ -21,8 +21,11 @@ pub fn video_table(path: &Path, expected: &str) -> Result<(String, bool, SampleT
     let (mut file, meta) = open::open(path).map_err(|r| r.into_core(path, None))?;
     let meta = FileMeta::of(&meta);
     let fp = fingerprint_reader(&mut file, meta).map_err(|e| io_error(path, &e))?;
+    // A stored value of the record's own tag is compared as it is; any other (`fp1` on a
+    // `legacy` asset, `blake3`) is computed with its own algorithm.
     let same = fp == expected
-        || fingerprint_matches(expected, &mut file, meta).map_err(|e| io_error(path, &e))?;
+        || (expected.split_once(':').map(|(t, _)| t) != fp.split_once(':').map(|(t, _)| t)
+            && fingerprint_matches(expected, &mut file, meta).map_err(|e| io_error(path, &e))?);
     file.seek(io::SeekFrom::Start(0))
         .map_err(|e| io_error(path, &e))?;
     // One of the process's parse permits until the other tracks' tables are dropped (MEDIAIO-2);

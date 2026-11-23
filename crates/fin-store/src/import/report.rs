@@ -5,9 +5,9 @@ use std::path::PathBuf;
 use fin_core::CoreError;
 use serde::Serialize;
 
+use crate::ServedTx;
 use crate::chain::ForkInfo;
 use crate::conflict_names::Provider;
-use crate::ServedTx;
 use crate::scan::NotArrivedWhy;
 
 /// What one import pass found and did.

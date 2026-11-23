@@ -27,8 +27,8 @@ use facts::Read;
 use fin_core::eval::{eval_audio, eval_frame};
 use fin_core::layout::testing::FakeMeasurer;
 use fin_core::{
-    Asset, AssetKind, AssetLocation, Item, ItemBody, Op, Project, Rational, SCHEMA_VERSION, Timeline, Track,
-    TrackKind, Tx, VideoInfo,
+    Asset, AssetKind, AssetLocation, Item, ItemBody, Op, Project, Rational, SCHEMA_VERSION,
+    Timeline, Track, TrackKind, Tx, VideoInfo,
 };
 use fin_media::export::template;
 use fin_media::jobs::{
@@ -37,8 +37,8 @@ use fin_media::jobs::{
 };
 use fin_store::{MAIN, Store};
 use render_inputs::{Prepared, agrees, plan_of, prepare};
-use serde_json::{Value, json};
 use roots::Roots;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 /// [`facts::read`] with the store's project folder alone mapped.
@@ -507,7 +507,13 @@ fn missing_original_in_manifest_as_null() {
         Vec::new(),
     );
     let ids = BTreeSet::from(["a1".to_string(), "a2".to_string(), "nope".to_string()]);
-    let m = inputs::build_manifest_for(&p, tmp.path(), &ids, &BTreeSet::new(), None);
+    let m = inputs::build_manifest_for(
+        &p,
+        &Roots::project_only(tmp.path()),
+        &ids,
+        &BTreeSet::new(),
+        None,
+    );
     let got: Vec<(&str, bool)> = m
         .assets
         .iter()
@@ -615,7 +621,9 @@ fn insert(id: &str, asset: &str, at: i64) -> Op {
 fn stored(e: &Env) -> (Store, String) {
     let mut s = Store::create(&e.data, &e.dir, "Render", secs(30), None).unwrap();
     let fp = write(&e.dir, "media/a.mov", 1);
-    let added = s.commit(tx("m1", 0, vec![add("$a", "media/a.mov", &fp)])).unwrap();
+    let added = s
+        .commit(tx("m1", 0, vec![add("$a", "media/a.mov", &fp)]))
+        .unwrap();
     let a1 = added.bindings["$a"].clone();
     s.commit(tx("m2", 1, vec![insert("$c", &a1, 0)])).unwrap();
     (s, a1)
@@ -639,7 +647,9 @@ fn prepare_snapshots_at_checked_rev() {
     let at_r = read(&s, MAIN, Some(2)).unwrap();
     // A commit lands between the preflight at 2 and prepare: a second original under the clip.
     let fp = write(&e.dir, "media/b.mov", 2);
-    let added = s.commit(tx("m3", 2, vec![add("$b", "media/b.mov", &fp)])).unwrap();
+    let added = s
+        .commit(tx("m3", 2, vec![add("$b", "media/b.mov", &fp)]))
+        .unwrap();
     let a2 = &added.bindings["$b"];
     s.commit(tx("m4", 3, vec![insert("$d", a2, 0)])).unwrap();
     let dir = job_in(&e.jobs);
@@ -803,8 +813,9 @@ fn font_asset(id: &str, path: &str, sha256: &str) -> Asset {
     Asset {
         id: id.into(),
         kind: AssetKind::Font,
-        path: path.into(),
+        location: AssetLocation::legacy(path),
         fingerprint: format!("fp1:{id}"),
+        content_hash: None,
         bin: None,
         duration: None,
         video: None,
@@ -846,7 +857,13 @@ fn render_fonts_are_the_ranges_inside_and_hash_to_their_pin() {
         p.assets.insert(a.id.clone(), a);
     }
     let used = BTreeSet::from([sha(b"good"), sha(b"outs"), sha(b"cached face")]);
-    let m = inputs::build_manifest_for(&p, &dir, &BTreeSet::new(), &used, None);
+    let m = inputs::build_manifest_for(
+        &p,
+        &Roots::project_only(&dir),
+        &BTreeSet::new(),
+        &used,
+        None,
+    );
     let good = dir.join("fonts").join("good.ttf");
     let files: Vec<(&str, &str)> = m
         .fonts
