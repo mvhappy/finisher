@@ -682,6 +682,19 @@ fn lied_at(n: usize, seed: u64) -> (Env, Store) {
     (e, s)
 }
 
+/// Whether the database holds a snapshot row of `main` at `seq`.
+fn snapshot_row(s: &Store, seq: u64) -> bool {
+    Connection::open(s.db_path())
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM snapshots WHERE branch = ?1 AND seq = ?2",
+            rusqlite::params![MAIN, seq as i64],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
+        > 0
+}
+
 fn seed_differs(s: &Store) -> Option<fin_store::Warning> {
     s.status()
         .warnings
@@ -706,23 +719,32 @@ fn a_seed_that_differs_from_the_replay_is_reported_when_its_diffs_are_filled() {
         let w =
             seed_differs(&s).unwrap_or_else(|| panic!("seed {seed}: {:?}", s.status().warnings));
         assert_eq!(w.details.unwrap()["seqs"][MAIN], seed, "seed {seed}");
+        assert!(
+            snapshot_row(&s, seed),
+            "a differing seed keeps its row (seed {seed})"
+        );
     }
 }
 
-/// A seed that matches the replay reports nothing.
+/// A seed that matches the replay reports nothing; its row goes off a multiple of
+/// SNAPSHOT_EVERY and stays on one (a periodic snapshot).
 #[test]
 fn a_matching_seed_reports_nothing() {
-    let e = env();
-    let mut a = e.create("a");
-    commits(&mut a, 6);
-    let id = a.project_id().to_string();
-    let hash = tx_hash_at(a.db_path(), 4);
-    let at = a.project_at(MAIN, 4).unwrap();
-    a.close().unwrap();
-    write_snapshot(&e.dir, &id, 4, &hash, &at);
-    let s = e.open("b");
-    let _ = s.ops_since(MAIN, 0).unwrap();
-    assert!(seed_differs(&s).is_none(), "{:?}", s.status().warnings);
+    let every = fin_store::SNAPSHOT_EVERY;
+    for (n, seed, kept) in [(6, 4, false), (every as usize + 2, every, true)] {
+        let e = env();
+        let mut a = e.create("a");
+        commits(&mut a, n);
+        let id = a.project_id().to_string();
+        let hash = tx_hash_at(a.db_path(), seed);
+        let at = a.project_at(MAIN, seed).unwrap();
+        a.close().unwrap();
+        write_snapshot(&e.dir, &id, seed, &hash, &at);
+        let s = e.open("b");
+        let _ = s.ops_since(MAIN, 0).unwrap();
+        assert!(seed_differs(&s).is_none(), "{:?}", s.status().warnings);
+        assert_eq!(snapshot_row(&s, seed), kept, "seed {seed}");
+    }
 }
 
 /// A seeded rebuild's own verify does not claim a replay it did not run: the replay checks
