@@ -131,6 +131,9 @@ describe("AnalysisCache over napi", () => {
     const file = cache.fileOf(ref)!;
     expect(file).toBe(join(realpathSync(join(serverData, "cache", "analysis")), "@acme", "vision", "faces", `${ref.slice(-16)}.json`));
     expect(readFileSync(file, "utf8")).toBe(text);
+    // #460: `<kind>`'s uppercase letters are `_` and the lowercase letter in its directory name.
+    const mixed = analysisArtifactRef(r, "@acme/vision:fAces");
+    expect(cache.fileOf(mixed)).toBe(join(realpathSync(join(serverData, "cache", "analysis")), "@acme", "vision", "f_aces", `${ref.slice(-16)}.json`));
     expect(await cache.find("fp1", kind)).toMatchObject({ artifact: ref });
     await expect(cache.find("fp1", "nonsense")).rejects.toMatchObject({ code: "INVALID_REQUEST" });
     expect(await cache.status()).toMatchObject({ entries: 1, byKind: { [kind]: 1 } });
