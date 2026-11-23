@@ -201,15 +201,43 @@ describe("host calls", () => {
     expect(r.host.calls.pinnedJobs()).toBe(0);
   });
 
+  test("snapshot_redacts_host_paths: an absolute asset path reaches a plugin as its file name (#439)", async () => {
+    const r = await rig();
+    const asset = (id: string, path: string) => ({ id, kind: "media", path, fingerprint: "fp", duration: "600", video: { width: 1920, height: 1080, rate: "30" } });
+    const base = r.world.project as Record<string, unknown>;
+    r.world.project = {
+      ...base,
+      assets: {
+        a1: asset("a1", "/Users/someone/Movies/Secret Project/clip.mov"),
+        a2: asset("a2", "C:\\Users\\someone\\Hidden\\take.mov"),
+        a3: asset("a3", "media/rel.mov"),
+      },
+    };
+    const [snap, view] = await replies(r, [{ method: "project.snapshot" }, { method: "project.view", params: { budget: 4000 } }]);
+    expect(snap?.value).toMatchObject({ page: 0, pages: 1, rev: 7 });
+    const text = Buffer.from(String(snap?.value?.bytesB64), "base64").toString("utf8");
+    for (const part of ["/Users", "someone", "Secret", "Hidden", "C:"]) {
+      expect(text).not.toContain(part);
+      expect(String(view?.value?.text)).not.toContain(part);
+    }
+    // Only the absolute paths change: relative media is kept, everything else is the snapshot's.
+    const assets = (JSON.parse(text) as { assets: Record<string, { path: string }> }).assets;
+    expect(Object.values(assets).map((a) => a.path)).toEqual(["clip.mov", "take.mov", "media/rel.mov"]);
+    expect({ ...(JSON.parse(text) as object), assets: {} }).toEqual({ ...base, assets: {} });
+    expect(String(view?.value?.text)).toMatch(/timeline/i);
+    expect(r.world.reads).toBe(1);
+  });
+
   test("snapshot_pages_share_rev: a commit between pages does not change them", async () => {
     const r = await rig();
-    r.world.project = { big: "x".repeat(2 * PAGE_BYTES + 10) };
+    const real = r.world.project as Record<string, unknown>;
+    r.world.project = { ...real, name: "x".repeat(2 * PAGE_BYTES + 10) };
     const whole = Buffer.from(JSON.stringify(r.world.project), "utf8");
     const submitted = r.command({ op: "calls", digest: true, pauseMs: 800, calls: [{ method: "project.snapshot", params: {} }, { method: "project.snapshot", params: { page: 1 } }, { method: "project.snapshot", params: { page: 2 } }] });
     for (let i = 0; i < 400 && r.host.calls.pinnedJobs() === 0; i++) await new Promise((x) => setTimeout(x, 25));
     // The branch moves on while the job reads.
     r.world.rev = 8;
-    r.world.project = { big: "changed" };
+    r.world.project = { ...real, name: "changed" };
     const done = await submitted;
     expect(done.state, JSON.stringify(done.error)).toBe("succeeded");
     const got = (done.result as { replies: Array<{ value: { sha256: string; length: number; rev: number; pages: number } }> }).replies;

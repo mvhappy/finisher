@@ -333,6 +333,14 @@ export declare function pluginHostFeatures(): string[];
 export declare function pluginProjectView(projectJson: string, range?: string, budget?: number): { lines: string[]; elided: unknown[]; tokens: number };
 
 /**
+ * `projectJson` (a snapshot's project) as a plugin reads it, as JSON with sorted keys (#439,
+ * `fin_core::plugin_paths`): each absolute asset path (`/…`, `\\srv\…`, `C:\…`, `C:x`, a
+ * `file:` or `scheme://` URL) is its file name; a relative one is kept. Throws `INTERNAL` when
+ * the project does not decode.
+ */
+export declare function pluginRedactProject(projectJson: string): string;
+
+/**
  * A command's argument schema (a manifest's `args`), compiled once (sp8b Task 9). The
  * constructor throws `PLUGIN_MANIFEST_INVALID {at, problem}` for a schema outside the subset.
  */

@@ -12,8 +12,8 @@
 // 3. narrows the job's rights by the live invoker (`narrowRights`: revoked → `CREDENTIAL_REVOKED`)
 //    and checks the method's permission and reach (`authorizeMethod`, Task 6) against the
 //    job's project and branch;
-// 4. then acts: `project.snapshot` pages the project's canonical JSON (`PAGE_BYTES` a page
-//    before base64) from one snapshot pinned for the job, so every page and view of one job
+// 4. then acts: `project.snapshot` pages the project's canonical JSON as a plugin reads it
+//    (absolute asset paths become file names, #439; `PAGE_BYTES` a page before base64) from one snapshot pinned for the job, so every page and view of one job
 //    has the same `rev`: a command's is the snapshot `commands.ts` read at submit (`hold`),
 //    whose rev is its `CommandRun.rev` and its transaction's `baseRev` (Task 9); any other
 //    job's is the head at its first read (fin-node reads a branch at its head only);
@@ -25,7 +25,7 @@
 import { randomBytes } from "node:crypto";
 import { FinError, type JobView } from "@finisher/contracts";
 import type { NetFetch, NetRead } from "@finisher/core-types";
-import { decodePluginCall, pluginProjectView } from "@finisher/fin-node";
+import { decodePluginCall, pluginProjectView, pluginRedactProject } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
 import { type CallCtx, type OnCall, projectOfJob } from "../../jobs/kinds.ts";
@@ -63,18 +63,24 @@ export interface HostCallsDeps {
   readonly stats?: PluginStatsRecorder;
 }
 
-/** A snapshot a job reads: its rev, its history generation and the project's canonical JSON. */
+/**
+ * A snapshot a job reads: its rev, its history generation, the project's canonical JSON
+ * (`json`, what a command's transaction applies to) and the same project as a plugin reads it
+ * (`seen`, absolute asset paths redacted to file names, #439), whose bytes `project.snapshot` pages.
+ */
 export interface Pinned {
   readonly rev: number;
   readonly generation?: unknown;
-  readonly bytes: Buffer;
   readonly json: string;
+  readonly seen: string;
+  readonly bytes: Buffer;
 }
 
 /** `project`'s branch at `rev` as `pinned()` keeps it. */
 export function pinOf(s: { readonly rev: number; readonly project: unknown; readonly generation?: unknown }): Pinned {
   const json = JSON.stringify(s.project);
-  return { rev: s.rev, ...(s.generation === undefined ? {} : { generation: s.generation }), json, bytes: Buffer.from(json, "utf8") };
+  const seen = pluginRedactProject(json);
+  return { rev: s.rev, ...(s.generation === undefined ? {} : { generation: s.generation }), json, seen, bytes: Buffer.from(seen, "utf8") };
 }
 
 /** A command job's held snapshot (its `CommandRun.snapshot`), when its params name one. */
@@ -173,7 +179,7 @@ export function makeHostCalls(h: HostCallsDeps) {
           if (method === "project.view") {
             const range = typeof params["range"] === "string" ? params["range"] : undefined;
             const budget = typeof params["budget"] === "number" ? params["budget"] : undefined;
-            const v = yield* Effect.try({ try: () => pluginProjectView(pin.json, range, budget), catch: (e) => toFinError(e) });
+            const v = yield* Effect.try({ try: () => pluginProjectView(pin.seen, range, budget), catch: (e) => toFinError(e) });
             return { text: capView(v.lines) };
           }
           const pages = Math.max(1, Math.ceil(pin.bytes.length / PAGE_BYTES));

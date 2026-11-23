@@ -21,6 +21,11 @@ export function pluginProjectView(projectJson, range, budget) {
   return JSON.parse(sync(() => native.pluginProjectView(projectJson, range ?? null, budget ?? null)));
 }
 
+/** `projectJson` as a plugin reads it (#439): each absolute asset path is its file name; JSON. */
+export function pluginRedactProject(projectJson) {
+  return sync(() => native.pluginRedactProject(projectJson));
+}
+
 /** A command's argument schema compiled once (sp8b Task 9): `validate(args)`. */
 export class PluginCommandArgs {
   #native;

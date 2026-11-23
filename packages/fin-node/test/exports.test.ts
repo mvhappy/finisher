@@ -63,6 +63,7 @@ const EXPECTED: Record<string, string[]> = {
     "placeContentOnce",
     "pluginCommandOutcome",
     "pluginProjectView",
+    "pluginRedactProject",
     "probe",
     "probeAsMatte",
     "probeBeneath",
