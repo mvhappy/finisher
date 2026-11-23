@@ -977,7 +977,10 @@ Codex adapter in `wiring.ts` with AM-0's `attribution` deps field. Changes to it
   (ended by `turn/interrupt`; then stdin's end, then the group kill). New
   `interrupt_kills_native_command_group` (the fake's command child in its own process group is gone
   after the group kill in `direct` and `launcher`; under `direct` a child that `setsid`s is found by
-  the orphan sweep: `native_command_orphan_swept`).
+  the orphan sweep: `native_command_orphan_swept`). *As built (#478):* the sweep is the sandbox's
+  marker (`FIN_SANDBOX_SCOPE`, per opened sandbox, in Codex's commands through
+  `shell_environment_policy.set`), swept by pid at the scope's close (`sandbox/marked-sweep.ts`);
+  the fake needs no `setsid` option: the test's command runs `setsid` itself.
 - Dropped: `resume_refused_for_shell_role_without_pin_fact`, `shell_free_role_resumes_without_pin_fact`.
 - Mutants added: a command item killed as unexpected; guardian review dropped; the fileChange
   backstop applied in auto mode; a known-safe command killed in manual mode.

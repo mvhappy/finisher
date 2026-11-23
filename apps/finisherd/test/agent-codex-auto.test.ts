@@ -288,4 +288,39 @@ describe("the interrupt ends Codex's command", () => {
     if (!enforced()) return;
     await interruptEnds(withAgent(sandboxStatus().agent));
   });
+  // Issue #478: under `direct` a command's child that left its group (`setsid`) outlived the group
+  // kill; the sandbox's marker, in every command's environment, finds it at the close.
+  withFake("native_command_orphan_swept (direct)", async () => {
+    const away = "echo $$ > orphan.pid; exec sleep 300";
+    const setsid = process.platform === "darwin" ? `perl -MPOSIX -e 'POSIX::setsid() > 0 or die; exec "/bin/sh", "-c", $ARGV[0]' '${away}'` : `setsid sh -c '${away}'`;
+    const r = await codexServer(ctx, turn({ command: { command: `${setsid} >/dev/null 2>&1 </dev/null & while [ ! -s orphan.pid ]; do sleep 0.05; done`, run: true, itemId: "c10" } }, { say: "done" }));
+    const s = await start(r);
+    expect((await settle(r, s.id)).status, JSON.stringify(errors(nodes(s.id)))).toBe("idle");
+    const pid = Number(readFileSync(join(ctx.tmp, "P", "workspace", s.id, "orphan.pid"), "utf8").trim());
+    expect(pid).toBeGreaterThan(0);
+    const alive = () => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    try {
+      // Its command ended and its group with it; the orphan is still there until the close.
+      expect(alive()).toBe(true);
+      ok(await r.local.call("agent.session.end", { sessionId: s.id }));
+      await until(() => (alive() ? undefined : true));
+    } finally {
+      if (alive()) process.kill(pid, "SIGKILL");
+    }
+  });
+
+  withFake("marker_reaches_codex_command_env: Codex's command carries the sandbox's marker", async () => {
+    const r = await codexServer(ctx, turn({ command: { command: 'printf "%s" "$FIN_SANDBOX_SCOPE"', run: true, itemId: "c11" } }, { say: "done" }));
+    const s = await start(r);
+    expect((await settle(r, s.id)).status, JSON.stringify(errors(nodes(s.id)))).toBe("idle");
+    const result = nodes(s.id).find((n) => n.kind === "toolResult")?.payload as { output: { output: string } };
+    expect(result.output.output).toMatch(/^[0-9a-f]{32}$/);
+  });
 });
