@@ -15,8 +15,8 @@ SVG pinned fonts in looks: #130 (text bound with the faces before shaping) and #
   host font files checked as the look checks them; drift back-off per file and pass bytes.
 
 ## Next step
-- Re-review R1-R6 fixed (da5998b04..14d1ba17e), targeted checks green; Codex review of those
-  commits (codex_o out until 01:34 CET 2026-11-24), Opus review (claude-o) of the fixes: one must-fix (R3 per-frame font re-hash), being fixed; then land.
+- R1-R6 fixed (da5998b04..14d1ba17e), targeted checks green. Opus review of them: one must-fix
+  (R3 re-reads and hashes font files every frame), being fixed; re-review, land.
 
 ## Open (become issues at landing)
 - Opus review opt 3: a drifted font's back-off is keyed on the SVG file, not the font (svg-check.ts:407,451).
