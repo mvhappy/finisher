@@ -307,6 +307,10 @@ pub fn fin_cmd(sd: &Path, cwd: &Path, args: &[&str]) -> Command {
         .env_remove("FIN_CREDENTIAL")
         .env_remove("FIN_PROJECT_DIR")
         .env_remove("FIN_TEST_AUTH_GATE")
+        .env_remove("FIN_TEST_ALIASES")
+        // Every success document is checked against the command's declared output (arch D54).
+        .env("FIN_TEST_CHECK_OUTPUT", "1")
+        .env_remove("FIN_TEST_OUTPUT_FIXTURE")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

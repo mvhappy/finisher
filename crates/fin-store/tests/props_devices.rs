@@ -7,7 +7,8 @@
 //!   no `MemIds` id reaches a record;
 //! - merge, cherry-pick and revert keep literal ids: every id their ops name, and every id a
 //!   non-edit record binds, was minted by an edit of the log (or is a genesis id), so no
-//!   remap happened;
+//!   remap happened; and each merge copy and pick names and binds the ids of the record it
+//!   copies, not some other minted id;
 //! - no `ID_COLLISION` or `DUPLICATE_ID` (refused or quarantined) anywhere;
 //! - a follower importing the folder converges (heads, index, quarantine, undo stacks);
 //! - every store verifies.
@@ -48,8 +49,14 @@ fn is_id(id: &str) -> bool {
         .any(|k| fin_core::ids::parse_id(id, k.prefix()).is_some())
 }
 
-/// `(txId, kind, bindings, the ids its resolved ops name)`.
-type Rec = (String, String, BTreeMap<String, String>, Vec<String>);
+/// `(txId, kind, bindings, the ids its resolved ops name, the copied record's txId)`.
+type Rec = (
+    String,
+    String,
+    BTreeMap<String, String>,
+    Vec<String>,
+    Option<String>,
+);
 
 /// Every record of `s`.
 fn records(s: &Store) -> Vec<Rec> {
@@ -75,7 +82,7 @@ fn records(s: &Store) -> Vec<Rec> {
                 .filter(|id| is_id(id))
                 .map(String::from)
                 .collect();
-            (r.tx_id, kind, r.bindings, named)
+            (r.tx_id, kind, r.bindings, named, r.origin)
         })
         .collect()
 }
@@ -157,7 +164,7 @@ proptest! {
         // The ids edits minted (and the genesis ids), found apart from the copies: a copy
         // that remapped an id and bound the new one must not vouch for it (review, #430).
         let mut minted: BTreeSet<String> = ["t1", "t2", "tl1"].map(String::from).into();
-        for (tx, kind, bindings, _) in &recs {
+        for (tx, kind, bindings, ..) in &recs {
             if kind != "edit" {
                 continue;
             }
@@ -174,7 +181,7 @@ proptest! {
         prop_assert_eq!(is::bare_minted_id(&s), None);
         // Merge copies, picks, undos, redos and reverts bind and name only ids an edit minted:
         // literal ids, no remap.
-        for (tx, kind, bindings, named) in &recs {
+        for (tx, kind, bindings, named, _) in &recs {
             if kind == "edit" {
                 continue;
             }
@@ -185,6 +192,31 @@ proptest! {
                 for id in named {
                     prop_assert!(minted.contains(id), "{kind} {tx} names {id}, minted by no edit");
                 }
+            }
+        }
+        // Each merge copy and pick keeps its source's ids (#524): it names only ids the copied
+        // record (`origin`) names, and binds each placeholder to the id the source bound it to,
+        // so a copy that substituted another minted id fails.
+        let by_tx: BTreeMap<&str, &Rec> = recs.iter().map(|r| (r.0.as_str(), r)).collect();
+        for (tx, kind, bindings, named, origin) in &recs {
+            if !["merge", "cherryPick"].contains(&kind.as_str()) {
+                continue;
+            }
+            let Some(src) = origin.as_deref().and_then(|o| by_tx.get(o)) else {
+                prop_assert!(false, "{kind} {tx} copies {origin:?}, not in the log");
+                continue;
+            };
+            for id in named {
+                prop_assert!(
+                    src.3.contains(id),
+                    "{kind} {tx} names {id}, which its source {} does not", src.0
+                );
+            }
+            for (k, id) in bindings {
+                prop_assert_eq!(
+                    src.2.get(k), Some(id),
+                    "{} {} binds {} to {}, its source {} to {:?}", kind, tx, k, id, src.0, src.2.get(k)
+                );
             }
         }
         // No id collision anywhere.

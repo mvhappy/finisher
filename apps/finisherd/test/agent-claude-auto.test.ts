@@ -333,11 +333,22 @@ describe("a Bash call that exits non-zero is a completion (review B1)", () => {
   withFake("a background-flagged call is judged by the CLI's mark only: the unmarked rejection is a completion", async () => {
     // `run_in_background` under `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`: rejected before any
     // prompt, with no `non_execution_kind` recorded for it; the flag is the model's, so in manual
-    // mode the call counts as run and nothing allowed it.
+    // mode the call counts as run and nothing allowed it. The validation error has no structural
+    // mark in what is vendored of 2.1.321 (#390, `claude/auto.ts`'s residual), so the message says
+    // the CLI reported the call, not that it ran.
     const bg = await claudeServer(turn(bash("d2", "sleep 30", { input: { command: "sleep 30", run_in_background: true } })), { autoMode: false });
     const s2 = await start(bg);
     await settle(s2.id);
     expect(killed(s2.id)).toEqual([expect.objectContaining({ tool: "Bash", toolUseId: "d2", why: "unapproved" })]);
+    expect(errorsOf(s2.id)[0]).toMatchObject({ code: "PROVIDER_PROTOCOL", message: "Claude Code reported a Bash call Finisher did not approve", details: { reason: "unapprovedTool", tool: "Bash" } });
+  }, 60_000);
+
+  withFake("auto: the unmarked validation rejection is recorded as the CLI's own allow (#390 residual), nothing killed", async () => {
+    const bg = await claudeServer(turn(bash("d3", "sleep 30", { input: { command: "sleep 30", run_in_background: true } })));
+    const s = await start(bg);
+    expect((await settle(s.id)).status).toBe("idle");
+    expect(approvalNodes(s.id)).toEqual([expect.objectContaining({ kind: "harness", providerId: "d3", decision: "allow", by: "harness" })]);
+    expect(killed(s.id)).toEqual([]);
   }, 60_000);
 
   withFake("manual: a hook runs the command while its prompt waits, the person denies mid-run, it exits 1: killed", async () => {
