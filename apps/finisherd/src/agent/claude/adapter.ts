@@ -97,8 +97,8 @@ export interface ClaudeDeps {
   readonly bashSandbox?: () => boolean;
   /**
    * The number of `tool:*` `deny`/`ask` rules applying to a session (`auto.ts` `toolRuleCount`):
-   * an auto-mode instance's `rulesAdvisory` notice. Absent: none is given (the rule layers are
-   * built after the adapters in `wiring.ts`; wiring it is a follow-up).
+   * an auto-mode instance's `rulesAdvisory` notice (`wiring.ts` counts the session's layers).
+   * Absent: none is given.
    */
   readonly toolRules?: (sessionId: string) => Promise<number> | number;
   /** The Bash sandbox's confinement proof (`ProbeDeps.bashSandboxProof`; none on 2.1.321). */
