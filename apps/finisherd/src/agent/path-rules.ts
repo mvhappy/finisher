@@ -6,11 +6,15 @@
 // - **The request's path** is spelled as the CLI opens it and as the kernel resolves it
 //   (`cli-paths.ts` `spell`, the CLI-home guard's normalisation: `trim`, `~`, `.`/`..`/`//`, a
 //   relative path against the workspace's real path, every link resolved), and each of those
-//   views is matched. A search (Glob, Grep, LS and the built-in loop's `workspace_list`) is
-//   matched by its root (its `path`, Glob's pattern root, else the workspace).
+//   views is matched. The workspace is the one captured at sandbox open (`session-workspace.ts`,
+//   #374: its real path, never resolved again, plus its configured spelling, which only widens a
+//   relative or folder-less rule and where a search is placed); a request with no sandbox
+//   resolves its spelling per request. A search (Glob, Grep, LS and the built-in loop's
+//   `workspace_list`) is matched by its root (its `path`, Glob's pattern root, else the workspace).
 // - **The rule's pattern** is normalised the same way up to its first `*`: its folder resolved
-//   (`~`/`~/` against the home, a relative one against the workspace, `.`/`..`/`//` collapsed)
-//   and taken both as written and with its links resolved. What follows the first `*` stays text.
+//   (`~`/`~/` against the home, a relative one against the workspace and its configured
+//   spelling, `.`/`..`/`//` collapsed) and taken both as written and with its links resolved (the
+//   configured spelling's folder never is). What follows the first `*` stays text.
 // - **Case:** on a case-insensitive file system (macOS, Windows) both sides fold as the CLI-home
 //   guard folds them (`foldFor`: lower case; macOS also NFC); on Linux case is significant.
 // - **Families:** a path rule naming a read tool holds for every read tool (Read, Glob, Grep, LS,
@@ -77,6 +81,7 @@ import { cliResolve, globRoot, guarded, homeLike, PATH_MAX, patchPaths, type Spe
 import { envOf, foldFor, type PathEnv } from "./cli-kernel.ts";
 import { globMatch } from "./glob.ts";
 import { answered, kernelPathAsync } from "./path-probe.ts";
+import { givenOf, workspaceCwd, type WorkspaceOf } from "./session-workspace.ts";
 import { type FileTargets, holds, type Lifts, NOTHING_RESOLVED, RuleSet } from "./rules.ts";
 
 /** The read tools and the field holding each one's path (`search`: its root, the workspace without one). */
@@ -109,8 +114,11 @@ const RESOLVE_MAX = 4_096;
 
 /** What a path rule needs of the request's context. */
 export interface PathRuleContext {
-  /** The session's workspace (`workspace/<session>/`), or undefined when its project is unknown. */
-  readonly workspace: string | undefined;
+  /**
+   * The session's workspace captured at sandbox open (`session-workspace.ts`); with no sandbox,
+   * `workspace/<session>/` as configured, resolved per request; undefined when its project is unknown.
+   */
+  readonly workspace: WorkspaceOf | undefined;
   /** The home a rule's `~` names. */
   readonly home: string | undefined;
   /** The home a request's `~` names (the CLI process's `HOME`). */
@@ -171,6 +179,8 @@ interface Lexical {
   readonly rest: string;
   /** No folder part (a `*` with no separator before it): the workspace (its real path and as given), every search at or inside which meets it (#284). */
   readonly anywhere: readonly string[] | undefined;
+  /** A relative folder taken under the workspace's configured spelling too (#374), never resolved. */
+  readonly alias?: string;
 }
 
 function lexicalOf(raw: string, cwd: string | undefined, home: string | undefined, env: PathEnv, given: string | undefined): Lexical {
@@ -193,7 +203,9 @@ function lexicalOf(raw: string, cwd: string | undefined, home: string | undefine
   const relative = dirText === "" || !(env.path.isAbsolute(dirText) || dirText === "~" || dirText.startsWith("~/"));
   if ((relative && cwd === undefined) || ((dirText === "~" || dirText.startsWith("~/")) && home === undefined)) return own;
   const folder = cliResolve(dirText === "" ? "." : dirText, cwd ?? "/", home ?? "", env);
-  return folder === null ? own : { ...own, folder, rest };
+  if (folder === null) return own;
+  const alias = relative && given !== undefined && given !== cwd ? cliResolve(dirText === "" ? "." : dirText, given, home ?? "", env) : null;
+  return alias === null || alias === folder ? { ...own, folder, rest } : { ...own, folder, rest, alias };
 }
 
 /** A rule's path pattern, normalised (module docs), folded. */
@@ -211,7 +223,7 @@ function patternOf(l: Lexical, real: string | null | undefined, env: PathEnv, fo
   // No folder part: the workspace, by its real path and as given, is the root every search inside meets (#284).
   const anywhere = l.anywhere === undefined ? undefined : [...new Set(l.anywhere.map((d) => fold(withSep(d))))];
   if (l.folder === undefined) return { globs: globsOf([fold(l.text)]), roots: anywhere ?? [] };
-  const dirs = [...new Set(real === null || real === undefined ? [l.folder] : [l.folder, real])];
+  const dirs = [...new Set([l.folder, ...(real === null || real === undefined ? [] : [real]), ...(l.alias === undefined ? [] : [l.alias])])];
   const join = (d: string) => (l.rest === "" ? d : withSep(d) + l.rest);
   const literal = l.star ? l.rest.slice(0, l.rest.indexOf("*")) : "";
   return {
@@ -344,17 +356,13 @@ function spellingOf(tool: string, input: unknown, ctx: PathRuleContext, env: Pat
 }
 
 /**
- * The session's workspace as the CLI's cwd: its real path, else as given (none: unknown), and
+ * The session's workspace as the CLI's cwd: the captured real path, with no file system call
+ * (#374); with no sandbox, its spelling's real path now, else as given (none: unknown), and
  * whether it resolved. One that does not (its link removed while the CLI still works in the
  * old target) leaves where a search is rooted unknown to a folder-less rule (#284 re-review).
  */
 function cwdOf(ctx: PathRuleContext, env: PathEnv): { readonly cwd: string | undefined; readonly resolved: boolean } {
-  if (ctx.workspace === undefined) return { cwd: undefined, resolved: false };
-  try {
-    return { cwd: env.realpath(ctx.workspace), resolved: true };
-  } catch {
-    return { cwd: ctx.workspace, resolved: false };
-  }
+  return ctx.workspace === undefined ? { cwd: undefined, resolved: false } : workspaceCwd(ctx.workspace, env);
 }
 
 /**
@@ -393,9 +401,14 @@ function rawOf(tool: string, input: unknown): { readonly raw: readonly unknown[]
   return { raw: [base, rooted], targets: 1 };
 }
 
-/** What a probe of `raw` touches (`path-probe.ts` `answered`): the workspace, each text as written and, with `..`, as the CLI normalises it. */
-function probesOf(raw: readonly unknown[], workspace: string, home: string | undefined, env: PathEnv): string[] {
-  const out = [workspace];
+/**
+ * What a probe of `raw` touches (`path-probe.ts` `answered`): the workspace when it is resolved
+ * per request (a captured one is not, #374), each text as written and, with `..`, as the CLI
+ * normalises it, a relative one under the workspace.
+ */
+function probesOf(raw: readonly unknown[], ws: WorkspaceOf, home: string | undefined, env: PathEnv): string[] {
+  const workspace = typeof ws === "string" ? ws : ws.real;
+  const out = typeof ws === "string" ? [ws] : [];
   for (const v of raw) {
     if (typeof v !== "string" || v.length > PATH_MAX || v.includes("\0")) continue;
     const t = v.trim();
@@ -494,8 +507,8 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
   const env = envOf(ctx.platform);
   const fold = foldFor(env.platform);
   const { spelled, cwd, resolved } = await paths.spelling();
-  // The workspace as given, normalised: a search spelled through it (a link to the real path) is inside it too.
-  const given = ctx.workspace === undefined || cwd === undefined ? undefined : (cliResolve(ctx.workspace, cwd, ctx.home ?? "", env) ?? undefined);
+  // The workspace as given, normalised lexically (never resolved): a search spelled through it is inside it too.
+  const given = ctx.workspace === undefined || cwd === undefined ? undefined : (cliResolve(givenOf(ctx.workspace), cwd, ctx.home ?? "", env) ?? undefined);
   const lexical = spelled === null ? [] : applicable.map((r) => lexicalCached(split(r.command)!.path, cwd, ctx.home, env, given));
   const real = await resolveFolders(new Set(lexical.flatMap((l) => (l.folder === undefined ? [] : [l.folder]))), env);
   let ask: PathRuleHit | undefined;
