@@ -1,11 +1,12 @@
 // The job engine: submit and cold runs (5C-1 plan Task 9a, Decisions 26, 27, 42, 43).
-import { lstatSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { FinError } from "@finisher/contracts";
 import { afterEach, describe, expect, test } from "vitest";
 import type { JobHostFactory } from "../../src/jobs/host.ts";
 import { recordingHost } from "../support/fake-host.ts";
 import { closeTestEngines, failure, OWNER, run, testClock, testEngine, until } from "../support/jobs.ts";
-import { sandboxEnv, unconfinedHost } from "../support/sandbox-env.ts";
+import { sandboxEnv, unconfinedHost, workerEnforced } from "../support/sandbox-env.ts";
 
 afterEach(closeTestEngines);
 
@@ -224,6 +225,8 @@ describe("runs", () => {
   test.runIf(process.platform === "linux")("under_the_worker_row_workers_are_sandboxed", async () => {
     sandboxEnv({ ready: "worker,plugin" });
     const t = await testEngine();
+    // A host whose Landlock is off reports the row disabled: skipped there (#424 review).
+    if (!workerEnforced(t.engine.workers().caps, "under_the_worker_row_workers_are_sandboxed")) return;
     expect(t.engine.workers().caps.sandboxed).toBe(true);
     const v = await t.runJob("test.crash", { items: ["a"], how: "exit" });
     expect(v.state).toBe("succeeded");
@@ -231,12 +234,33 @@ describe("runs", () => {
   });
 
   test.runIf(process.platform === "linux")("under_the_worker_row_a_fork_is_refused", async () => {
+    // Control: unconfined, the same job makes its processes (the denial below is the profile's).
+    const status = process.env.FIN_TEST_SANDBOX_STATUS;
+    unconfinedHost();
+    const open = await testEngine();
+    const c = await open.submit("test.spawn", { detach: "none", out: "out/pids.json" });
+    const file = join(open.serverData, "jobs", c.id, "out", "pids.json");
+    const pids = await until(() => {
+      try {
+        return JSON.parse(readFileSync(file, "utf8").replace(/\0+$/, "")) as { grandchild: number };
+      } catch {
+        return undefined;
+      }
+    });
+    expect(pids.grandchild).toBeGreaterThan(0);
+    await run(open.engine.cancel(c.id));
+    await open.close();
+    // The host's own status again (a host whose Landlock is off is skipped below).
+    if (status === undefined) delete process.env.FIN_TEST_SANDBOX_STATUS;
+    else process.env.FIN_TEST_SANDBOX_STATUS = status;
     sandboxEnv({ ready: "worker,plugin" });
     const t = await testEngine();
+    if (!workerEnforced(t.engine.workers().caps, "under_the_worker_row_a_fork_is_refused")) return;
     const v = await t.runJob("test.spawn", { detach: "none", out: "out/pids.json" }, { maxAttempts: 1 });
-    // Placed (not refused at spawn), then denied the fork.
+    // Placed (not refused at spawn), then denied the process creation itself: the error names
+    // the `fork` step and EPERM, so an `exec` that failed after a fork would not pass.
     expect(v.state).toBe("failed");
-    expect(v.error?.code).not.toBe("SANDBOX_UNAVAILABLE");
+    expect(v.error).toMatchObject({ code: "IO_ERROR", message: expect.stringMatching(/^fork: .*\(os error 1\)$/) });
   });
 
   // A sized file inside a writable directory the kind also declares, listed before it: the

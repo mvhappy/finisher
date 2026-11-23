@@ -2,7 +2,7 @@
 // `FIN_TEST_SANDBOX_READY`, `test-hooks` builds only): a test that needs an unconfined host (a kind
 // that starts more processes, an assertion about an unconfined host) or the worker row sets them
 // before its engine starts and restores them when the test ends (plan 7C Task 19, #424).
-import { onTestFinished } from "vitest";
+import { expect, onTestFinished } from "vitest";
 
 const KEYS = { status: "FIN_TEST_SANDBOX_STATUS", ready: "FIN_TEST_SANDBOX_READY" } as const;
 
@@ -22,3 +22,13 @@ export function sandboxEnv(env: { readonly status?: "disabled"; readonly ready?:
 
 /** The job host confines nothing in this test: its kind needs more processes or it asserts an unconfined host. */
 export const unconfinedHost = (): void => sandboxEnv({ status: "disabled" });
+
+/**
+ * Whether this host enforces the worker profile (the worker row forced on and Landlock working).
+ * Else the test is skipped, and fails under `FIN_REQUIRE_LANDLOCK=1` (as `warm-sandbox.test.ts`).
+ */
+export function workerEnforced(caps: { readonly profiles: { readonly worker: string } }, name: string): boolean {
+  if (caps.profiles.worker === "enforced") return true;
+  expect(process.env.FIN_REQUIRE_LANDLOCK === "1", `${name}: FIN_REQUIRE_LANDLOCK=1 but the worker profile is ${caps.profiles.worker}`).toBe(false);
+  return false;
+}
