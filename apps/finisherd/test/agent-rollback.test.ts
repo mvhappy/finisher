@@ -211,7 +211,7 @@ async function threeRuns(local: NdjsonClient, projectId: string) {
 }
 
 describe("rollback through the runtime and the engine", () => {
-  test("rollback --to-run 1 undoes runs 2 and 3's transactions on both branches, newest first, as the session's author", async () => {
+  test("rollback --to-run 1 undoes runs 2 and 3's transactions on both branches, newest first, by the caller on the session's stack", async () => {
     const { local, projectId } = await boot([worker()]);
     const s = await threeRuns(local, projectId);
     const { tx: t } = s;
@@ -225,7 +225,7 @@ describe("rollback through the runtime and the engine", () => {
     expect(r.branches).toEqual([s.tryId, s.root]);
     expect(await snapshot(local, projectId, s.root)).toEqual(s.afterRun1.root);
     expect(await snapshot(local, projectId, s.tryId)).toEqual(s.tryAtFork);
-    // One undo record per branch, under the session's author: the session's own redo takes it back.
+    // One undo record per branch, by the caller on the session's stack: the session's own redo takes it back.
     const after = await heads(local, projectId);
     for (const b of [s.root, s.tryId]) expect(after.get(b), b).toBe(before.get(b)! + 1);
     expect(code(await local.call("history.redo", { projectId, txId: id(), author: "someone", branch: s.root }))).toBe("NOTHING_TO_REDO");
