@@ -1,11 +1,11 @@
 # arch-303-seen-rev-field
 
 Goal: seen-rev plan Task 1 (D41 #303) plus the owner's 2026-11-23 riders: optional `Tx.seenRev`, `Tx.stack` (D44 #309, declared only) and reserved `Tx.subject` (+ `subject_id_ok`), riding the schema 8 -> 9 step. Stacked on `arch-d40-schema9`; merges with that stack, never after it.
-Status: fields, literals, copied_intent clearing them, tests (`crates/fin-core/tests/tx_fields.rs`), regenerated types and the sub-project 4 §3.2 note committed.
-Next step: review; then merge into `arch-d40-schema9` (owner/A1's call) before the step to 9 publishes.
+Status: fin-core only (agreed with the schema 9 stream): fields, fin-core literals, copied_intent clearing them, tests (`crates/fin-core/tests/tx_fields.rs`), regenerated types, sub-project 4 §3.2 note. Literals outside fin-core are the schema 9 stream's (its Task 9), so the workspace beyond fin-core does not build on this branch alone.
+Next step: Codex review; then the schema 9 stream merges it into `arch-d40-schema9`. #309 Task 6 (undo per person) stacks on it.
 Blockers/questions:
-- A1: schema-9 Task 8 compatibility fixtures should gain a record with `seenRev` and one without (plan review fix, finding 7); upgrade golden/fixtures are A1's, not touched here.
-- `subject_id_ok` is not wired: no tx field check outside strict.rs/upgrade validates values. Recommend fin-node `parse_tx` (or the chain) refuse a client-sent `subject` (and `stack`, #309 Task 6) once fin-node builds.
+- Schema 9 stream: record_v8 refuses a record labelled 8 holding `seenRev`/`stack`/`subject` (shapes sent by lane C); fin-store enums StoreEvent, EngineEvent, TxStatus trip clippy::large_enum_variant once their literals compile (Tx +64 bytes): box or allow.
+- Rider compatibility cases (record with and without `seenRev`) go in a lane C test file `crates/fin-core/tests/upgrade_v9_riders.rs`, not in the schema 9 goldens.
+- `subject_id_ok` is not wired; fin-node `parse_tx` refuses a client-sent `subject` and `stack` in #309 Task 6.
 - Event journal (`events/intent.rs`) ignores all three; decide with #303 Task 3 whether `seenRev` is journaled.
-- Three fin-store enums (StoreEvent, EngineEvent, TxStatus) now allow clippy::large_enum_variant (Tx +64 bytes); A1's Task 9 rework of them may box instead.
-Last verification: cargo test -p fin-core -p fin-store 2137 passed (FIN_SKIP_SERVER_TESTS=1); clippy fin-core/fin-store --all-targets -D warnings ok; rustfmt --check on changed files ok; check-file-size ok; check-generated-types ok; cargo check --tests ok for fin-eval, fin-fonts, fin-plugin-test, fin-wasm, fin-workers, fin-store-xhost, fin-journal (all targets), fin-plugin-api, fin-plugin-sdk; fin, fin-node, fin-compositor, fin-probe fail only on the base's Task 9 asset `path` -> `location` errors. finisherd agent-approvals test not run (no `pnpm test` here).
+Last verification: after the trim, cargo test -p fin-core all passed; clippy -p fin-core --all-targets -D warnings ok. Before the trim: fin-core + fin-store 2137 passed; check-file-size, check-generated-types ok.
