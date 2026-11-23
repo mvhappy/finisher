@@ -18,6 +18,7 @@
 
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::Ordering;
 
 use serde_json::{Value, json};
 
@@ -191,8 +192,9 @@ impl Runner {
 
     /// Waits for a foreground command while serving stdin, as the CLI does: its output and exit
     /// code, or `None` when an interrupt ended the turn first. The CLI then stops the shell
-    /// itself (here `SIGKILL`, the shell alone) and writes the call's `user-rejected` result (2.1.321
-    /// `interrupt.jsonl`); what the command started in the background keeps running.
+    /// itself (here `SIGKILL`, the shell alone: [`Runner::stop_bash`], before the interrupt writes
+    /// the call's `user-rejected` result, 2.1.321 `interrupt.jsonl`); what the command started in
+    /// the background keeps running. After stdin's end a SIGINT is still seen at once.
     fn wait_bash(&mut self, mut child: std::process::Child) -> Option<(String, Option<i32>)> {
         let read = |r: Option<Box<dyn std::io::Read + Send>>| {
             std::thread::spawn(move || {
@@ -205,26 +207,39 @@ impl Runner {
         };
         let out = read(child.stdout.take().map(|r| Box::new(r) as _));
         let err = read(child.stderr.take().map(|r| Box::new(r) as _));
+        self.running = Some(child);
         loop {
-            if let Ok(Some(status)) = child.try_wait() {
+            // `None`: stopped by the interrupt (`stop_bash`).
+            let status = self.running.as_mut()?.try_wait().ok().flatten();
+            if let Some(status) = status {
+                // A SIGINT that came with the command's end (a signal to the whole group) is the
+                // interrupt's, as the CLI sees it.
+                if self.sigint.swap(false, Ordering::SeqCst) && self.interrupt(true).is_some() {
+                    return None;
+                }
+                self.running = None;
                 let mut text =
                     String::from_utf8_lossy(&out.join().unwrap_or_default()).into_owned();
                 text.push_str(&String::from_utf8_lossy(&err.join().unwrap_or_default()));
                 return Some((text, status.code()));
             }
-            if self.eof {
-                std::thread::sleep(super::POLL);
-                continue;
-            }
+            // After EOF a timed wait sleeps out its time and still sees a SIGINT (`next`).
             match self.next(Some(super::POLL)) {
                 Ev::Interrupted => {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    self.stop_bash(); // Already stopped by `interrupt`; never left running.
                     return None;
                 }
                 Ev::User(u) => self.pending.push_back(u),
                 _ => {}
             }
+        }
+    }
+
+    /// Stops the running foreground command, if any (an interrupt, before its result).
+    pub(super) fn stop_bash(&mut self) {
+        if let Some(mut child) = self.running.take() {
+            let _ = child.kill();
+            let _ = child.wait();
         }
     }
 

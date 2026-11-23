@@ -27,9 +27,11 @@
 //   "runEnded"}` (the caller sends it again: a new run).
 // - **Interrupt** (Decision 16): the `interrupt` request, then up to `interruptWaitMs` (5 s) for
 //   the turn's `result`; then SIGINT and up to `sigintGraceMs`; then the sandbox's group kill.
-//   Never SIGTERM (it records no result). A stopped call not allowed reaps the group (`auto.ts`).
+//   Never SIGTERM (it records no result). A stopped call not allowed reaps the group (`auto.ts`)
+//   at the turn's `result`, or at the exit when there is none (#395).
 // - **Exit**: the process's end (after its last line) is `exited {code, signal}`, then the
 //   stream ends. Closing the instance's scope drops its later lines and kills it.
+// - **Options** (`session-options.ts`): what `start` takes, the timings, `RequestPort`.
 // - **One process of a session** (Task 10): `CliSession` (`../cli/instances.ts`) runs a session's
 //   successive processes behind one `ProviderSession`, each instance writing to its `sink`.
 import type { FinError, ProviderEvent } from "@finisher/contracts";
@@ -140,6 +142,8 @@ export class ClaudeInstance implements CliInstance {
       this.#turnOpen = false;
       this.#cliTurn = false;
       this.#notify();
+      // A SIGINT the CLI exits on without a `result` (#395): the reap still happens.
+      this.#reapStopped();
       if (!this.#closed) this.#out({ type: "exited", code: e.code, signal: e.signal ?? null });
       this.#end();
     });
@@ -360,7 +364,7 @@ export class ClaudeInstance implements CliInstance {
     const past = this.#map.unapproved(l);
     if (past !== null) {
       this.#deliver([{ type: "notice", name: "unapprovedTool", details: { harness: "claudeCode", tool: past.tool, toolUseId: past.toolUseId.slice(0, 64), why: past.why } }]);
-      return this.#refuse(finError("PROVIDER_PROTOCOL", `Claude Code ran ${past.tool} without Finisher's approval`, { harness: "claudeCode", reason: "unapprovedTool", tool: past.tool }, UNAPPROVED_FIX));
+      return this.#refuse(finError("PROVIDER_PROTOCOL", `Claude Code reported a ${past.tool} call Finisher did not approve`, { harness: "claudeCode", reason: "unapprovedTool", tool: past.tool }, UNAPPROVED_FIX));
     }
     this.#reap.push(...this.#map.reaped(l));
     const more = l.kind === "result" && !l.is_error && this.#turnOpen && !this.#interrupting && this.#held.length > 0 && this.#reap.length === 0;
@@ -381,11 +385,21 @@ export class ClaudeInstance implements CliInstance {
       this.#reserved = false;
       this.#turnOpen = false;
       this.#notify();
-      if (this.#reap.length === 0) return; // Else reaped at the turn's end, not failed (`auto.ts`, owner 2026-11-20).
-      this.#deliver(reapedNotices(this.#reap.splice(0)));
-      this.#refused = true;
-      this.#o.child.kill("SIGKILL");
+      this.#reapStopped();
     }
+  }
+
+  /**
+   * Calls an interrupt stopped that were not allowed (`auto.ts`, owner 2026-11-20): their group is
+   * reaped at the turn's end, the turn not failed, or at the exit when the CLI wrote no `result`
+   * (#395; the leader's exit has taken its group already, `sandbox/launch.ts`, so there the
+   * notices are the record and the kill a no-op).
+   */
+  #reapStopped(): void {
+    if (this.#reap.length === 0) return;
+    this.#deliver(reapedNotices(this.#reap.splice(0)));
+    this.#refused = true;
+    this.#o.child.kill("SIGKILL");
   }
 
   /** Waits until the open turn ended, the process exited or the instance closed (true), or `ms` passed (false). */
