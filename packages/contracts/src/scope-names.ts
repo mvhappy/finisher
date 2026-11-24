@@ -1,0 +1,56 @@
+// The closed scope vocabulary (spec §4.5, plan 5A Decision 18) and the human-only scopes (spec
+// §4.6), a leaf module (#230): `auth.ts` reads them, and the contract's feature modules reach
+// `auth.ts` through their schemas while `scopes.ts` loads them, so they cannot live there.
+import { Schema } from "effect";
+
+export const SCOPES = [
+  "public",
+  "server.read",
+  "project.read",
+  "project.create",
+  "project.write",
+  "project.admin",
+  "project.confirm",
+  "fonts.fetch",
+  "branch.protected",
+  "review.write",
+  "review.decide",
+  "jobs.read",
+  "jobs.submit",
+  "jobs.control",
+  "library.read",
+  "library.scan",
+  "library.admin",
+  "diagnostics.read",
+  "diagnostics.record",
+  "diagnostics.admin",
+  "settings.admin",
+  "auth.admin",
+  "plugin.read",
+  "plugin.install",
+  "plugin.admin",
+  "plugin.suggest",
+  "agent.read",
+  "agent.run",
+  "agent.approve",
+  "agent.admin",
+] as const;
+
+export const ScopeSchema = Schema.Literals(SCOPES);
+export type Scope = typeof ScopeSchema.Type;
+
+/** Scopes only a person holds (spec §4.6): never `local`, `agent` or `mcp`. */
+export const HUMAN_ONLY: ReadonlySet<Scope> = new Set<Scope>([
+  "project.confirm",
+  "library.admin",
+  "diagnostics.admin",
+  "settings.admin",
+  "auth.admin",
+  "plugin.install",
+  "plugin.admin",
+  // Sub-project 7 (§3.5): answering approvals is a person's; deleting sessions and the provider
+  // settings are the owner's. `agent.run` and `agent.read` are not human-only: `fin` drives
+  // sessions as `local`, and 7B lets a parent agent drive its own children.
+  "agent.approve",
+  "agent.admin",
+]);

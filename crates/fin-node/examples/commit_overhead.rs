@@ -215,7 +215,7 @@ fn main() {
                 n += 1;
                 let t = tx(&format!("01JC{n:022}"), s.head("main"), vec![op]);
                 let started = Instant::now();
-                commit_log::commit(&mut s, &m.journal, t, None, Some(META), |_, _| {})
+                commit_log::commit(&mut s, &m.journal, t, None, Some(META), false, |_, _| {})
                     .expect("commit");
                 let us = started.elapsed().as_secs_f64() * 1e6;
                 if round > 0 {

@@ -24,7 +24,6 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "JOB_TIMEOUT", Conflict),
     Entry::open(F, "POISON_ITEM", Conflict),
     Entry::open(F, "HELPER_FAILED", Conflict),
-    // The media engine's (sub-project 6) are `MEDIA_UNAVAILABLE_CODES`, `output_codes_media.rs`.
     // Jobs (5C-1 Decision 41): 50,000 unfinished jobs; no worker could be started
     // (`details.reason`); a worker built for another envelope (`details.expected`, `got`); a
     // wait that timed out; an `io:` pool two abandoned processes hold (`details.pool`); a job's

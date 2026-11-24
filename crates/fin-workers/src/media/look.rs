@@ -249,6 +249,10 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
                 return Err(job_error(e));
             }
         };
+        // A cancel that cut a layer's decode short is the job's, not the layer's (#555).
+        if rendered.skipped.iter().any(|s| s.code == "JOB_CANCELLED") {
+            return Err(JobError::cancelled());
+        }
         let file = params.file_name(i);
         inputs::write_png(
             &dir,

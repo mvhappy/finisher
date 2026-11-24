@@ -3,7 +3,7 @@
 // as `fin` does.
 import type { AuditEntry } from "@finisher/contracts";
 import { consoleError, type Failure } from "./client.ts";
-import { exitCodeOf } from "./exit-codes.ts";
+import { exitCodeOf } from "@finisher/contracts/errors";
 import { safe } from "./safe.ts";
 
 /** Where the console writes: stdout for answers, stderr for errors. */

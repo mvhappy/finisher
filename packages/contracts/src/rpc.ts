@@ -19,9 +19,7 @@ import {
   RebuildReportSchema,
   VerifyReportSchema,
 } from "./generated/schemas.ts";
-import { DEVICE_RPCS } from "./device-rpcs.ts";
-import { REVIEW_RPCS } from "./review-rpcs.ts";
-import { AssetProbePayload, AssetProbeSuccess, WorkspaceGcPayload, WorkspaceGcSuccess, WorkspaceListPayload, WorkspaceListSuccess } from "./workspace.ts";
+import { AssetProbePayload, AssetProbeSuccess } from "./workspace.ts";
 import {
   AudioPlanSchema,
   EvalAudioPayload,
@@ -33,9 +31,8 @@ import {
   FontsPlanSchema,
   FramePlanSchema,
 } from "./media.ts";
-import { MEDIA_RPCS } from "./media-rpcs.ts";
 import { BRANCH_SEEN_RPCS } from "./branch-seen.ts";
-import { MODEL_RPCS } from "./analysis-models.ts";
+import { FEATURE_RPCS } from "./generated/rpc-index.ts";
 import {
   AgentApprovalAnswerPayload,
   AgentApprovalAnswerSuccess,
@@ -388,7 +385,8 @@ export const OpsSubscribePayload = Schema.Struct({
 });
 
 
-export const FinRpcs = RpcGroup.make(
+/** The RPCs still defined here, until each feature moves to `rpc/<feature>.ts` (#230 Task 4). */
+export const INLINE_RPCS = [
   Rpc.make("server.hello", {
     payload: ServerHelloPayload,
     success: ServerHelloSuccess,
@@ -495,7 +493,6 @@ export const FinRpcs = RpcGroup.make(
   Rpc.make("fonts.status", { payload: Schema.Struct({}), success: FontStatusSchema, error: FinError }),
   Rpc.make("fonts.fetch", { payload: FontsFetchPayload, success: FontStatusSchema, error: FinError }),
   Rpc.make("fonts.plan", { payload: FontsPlanPayload, success: FontsPlanSchema, error: FinError }),
-  ...MEDIA_RPCS, // `media.look`, `media.capabilities` (6A), `media.cache.*`, `media.probeDeep` (6B-1; `media-rpcs.ts`)
   // 5C-2: the job engine (spec §6.7). Others' jobs and jobs out of reach are `JOB_NOT_FOUND`.
   Rpc.make("jobs.submit", { payload: JobsSubmitPayload, success: JobViewSchema, error: FinError }),
   Rpc.make("jobs.get", { payload: JobIdPayload, success: JobViewSchema, error: FinError }),
@@ -569,8 +566,6 @@ export const FinRpcs = RpcGroup.make(
   Rpc.make("agent.context", { payload: AgentContextPayload, success: AgentContextSuccess, error: FinError }), // 7G Task 6
   Rpc.make("agent.note", { payload: AgentNotePayload, success: AgentNoteSuccess, error: FinError }), // 7G Task 7
   Rpc.make("agent.guide", { payload: AgentGuidePayload, success: AgentGuideSuccess, error: FinError }), // 7G Task 8
-  Rpc.make("workspace.list", { payload: WorkspaceListPayload, success: WorkspaceListSuccess, error: FinError }), // 7G Task 11
-  Rpc.make("workspace.gc", { payload: WorkspaceGcPayload, success: WorkspaceGcSuccess, error: FinError }), // 7G Task 11
   // Command rules and project trust (7B Task 2); saved prompts (Task 10).
   Rpc.make("agent.rules.list", { payload: AgentRulesListPayload, success: AgentRulesListSuccess, error: FinError }),
   Rpc.make("agent.rules.add", { payload: AgentRulesAddPayload, success: AgentRulesAddSuccess, error: FinError }),
@@ -589,7 +584,7 @@ export const FinRpcs = RpcGroup.make(
   Rpc.make("agent.account.confirm", { payload: AgentAccountConfirmPayload, success: AgentAccountConfirmSuccess, error: FinError }),
   Rpc.make("training.closedTargets.get", { payload: Schema.Struct({}), success: TrainingClosedTargetsSuccess, error: FinError }),
   Rpc.make("training.closedTargets.set", { payload: TrainingClosedTargetsSetPayload, success: TrainingClosedTargetsSuccess, error: FinError }),
-  ...DEVICE_RPCS, // 5B: pairing, devices, the environment and settings writes (`device-rpcs.ts`)
-  ...REVIEW_RPCS, // 5E: the review workflow, its policy and `history.drop` (`review-rpcs.ts`)
-  ...MODEL_RPCS, // 8C: the model manager (`analysis-models.ts`)
-);
+] as const;
+
+/** Every RPC: the inline ones and the contract's feature modules' (`rpc/<feature>.ts`, #230). */
+export const FinRpcs = RpcGroup.make(...INLINE_RPCS, ...FEATURE_RPCS);
