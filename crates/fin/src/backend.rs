@@ -24,6 +24,9 @@ use hooks::commit_gate;
 #[cfg(test)]
 use hooks::read_hook;
 pub use hooks::test_hook;
+#[path = "backend_plan.rs"]
+mod plan;
+pub use plan::{DEDUPED_CAPABILITY, DRY_RUN_CAPABILITY, ServerPlan};
 
 const PROJECT_FILE: &str = "finisher.project.json";
 
@@ -86,15 +89,16 @@ pub trait Backend {
     /// What became of `tx_id`.
     fn tx_get(&self, tx_id: &str) -> Result<TxLookup, CoreError>;
     /// The server's plan of `tx` (`tx.commit {dryRun: true}`, spec 4 §4.9.7 question 10): the
-    /// commit it would make, with the ids it would mint. `None` when no server plans (offline,
-    /// or one that does not announce `tx.commit.dryRun`): the caller plans locally.
+    /// commit it would make, with the ids it would mint, or the commit its txId made (marked
+    /// by a server that marks it, #617). `None` when no server plans (offline, or one that does
+    /// not announce `tx.commit.dryRun`): the caller plans locally.
     /// `opts` as [`Backend::commit`]'s: with `expect_rev`, the plan refuses a moved head too.
     fn plan_commit(
         &self,
         _tx: &Tx,
         _generation: Option<&Value>,
         _opts: &CommitOpts,
-    ) -> Result<Option<CommittedTx>, CoreError> {
+    ) -> Result<Option<ServerPlan>, CoreError> {
         Ok(None)
     }
     /// A project-scoped RPC (`project.status`, …): `payload` gains the project's id.
@@ -240,10 +244,6 @@ impl Backend for Offline {
         true
     }
 }
-
-/// The `server.hello` feature of a server that plans `tx.commit {dryRun: true}`
-/// (`@finisher/contracts` `TX_COMMIT_DRY_RUN_CAPABILITY`).
-pub const DRY_RUN_CAPABILITY: &str = "tx.commit.dryRun";
 
 fn no_project() -> CoreError {
     let cwd = std::env::current_dir()
@@ -413,7 +413,7 @@ impl Backend for Online {
         tx: &Tx,
         generation: Option<&Value>,
         opts: &CommitOpts,
-    ) -> Result<Option<CommittedTx>, CoreError> {
+    ) -> Result<Option<ServerPlan>, CoreError> {
         commit_gate()?;
         let project_id = self.project_ref()?;
         let mut payload = json!({ "projectId": project_id, "tx": tx, "dryRun": true });
@@ -424,13 +424,14 @@ impl Backend for Online {
             payload["expectRev"] = json!(rev);
         }
         // Sent only to a server that announces it: an older one would commit for real.
-        let value = self.with_client(|c| {
+        let answer = self.with_client(|c| {
+            let marks = c.has_capability(DEDUPED_CAPABILITY);
             (c.has_capability(DRY_RUN_CAPABILITY))
-                .then(|| c.call("tx.commit", payload))
+                .then(|| c.call("tx.commit", payload).map(|v| (v, marks)))
                 .transpose()
         })?;
-        value
-            .map(|v| serde_json::from_value(v.clone()).map_err(|e| unexpected("tx.commit", e, &v)))
+        answer
+            .map(|(v, marks)| ServerPlan::read(v, marks))
             .transpose()
     }
 

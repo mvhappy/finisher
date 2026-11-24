@@ -108,18 +108,41 @@ fn keyed_caption_import_retry_echoes_the_commit() {
     }
 }
 
+/// What the server's dry-run plan answers.
+#[derive(Clone, Copy, Debug)]
+enum Answer {
+    /// It fails (`OVERLAP`), as it would against the state the key's commit made.
+    Fails,
+    /// `committed`, as the store answers a committed key, marked `deduped` as a server
+    /// announcing `tx.commit.dryRun.deduped` marks it (`None`: an older server's, unmarked).
+    Commit(Option<bool>),
+    /// No server plan (a server without `tx.commit.dryRun`): `fin` applies the tx locally.
+    Local,
+}
+
 /// Planning's project (caption track t3) at rev 1 whose key commits while this attempt plans:
-/// `tx.get` answers `Unknown` once, then `committed`; `fonts.plan` and the server's dry-run
-/// plan fail as they would against the state that commit made, or the plan answers that commit
-/// as the store answers a committed key (`answers`).
+/// `tx.get` answers `Unknown` once, then `later` (`committed`, or a failure); `fonts.plan` and
+/// the server's dry-run plan fail as they would against the state that commit made, or the plan
+/// answers that commit as the store answers a committed key (`answer`).
 struct FontsRace {
     committed: CommittedTx,
     asked: RefCell<usize>,
     /// `fonts.plan` fails (else it plans one stand-in pin, and the dry-run plan is what fails
     /// or answers).
     fonts_fail: bool,
-    /// The dry-run plan answers `committed` (else it fails).
-    answers: bool,
+    answer: Answer,
+    /// What `tx.get` answers after its first `Unknown`.
+    later: fn(&CommittedTx) -> Result<TxLookup, CoreError>,
+}
+
+fn race(committed: &CommittedTx, fonts_fail: bool, answer: Answer) -> FontsRace {
+    FontsRace {
+        committed: committed.clone(),
+        asked: RefCell::default(),
+        fonts_fail,
+        answer,
+        later: |c| Ok(TxLookup::Committed(Box::new(c.clone()))),
+    }
 }
 
 impl Backend for FontsRace {
@@ -139,21 +162,31 @@ impl Backend for FontsRace {
         _tx: &Tx,
         _generation: Option<&Value>,
         _opts: &crate::backend::CommitOpts,
-    ) -> Result<Option<CommittedTx>, CoreError> {
-        match self.answers {
-            true => Ok(Some(self.committed.clone())),
-            false => Err(CoreError::new("OVERLAP", "the dry run's plan failed")),
+    ) -> Result<Option<ServerPlan>, CoreError> {
+        match self.answer {
+            Answer::Fails => Err(CoreError::new("OVERLAP", "the dry run's plan failed")),
+            Answer::Commit(deduped) => Ok(Some(ServerPlan {
+                commit: self.committed.clone(),
+                deduped,
+            })),
+            Answer::Local => Ok(None),
         }
     }
     fn tx_get(&self, _tx_id: &str) -> Result<TxLookup, CoreError> {
         *self.asked.borrow_mut() += 1;
-        Ok(match *self.asked.borrow() {
-            1 => TxLookup::Unknown,
-            _ => TxLookup::Committed(Box::new(self.committed.clone())),
-        })
+        match *self.asked.borrow() {
+            1 => Ok(TxLookup::Unknown),
+            _ => (self.later)(&self.committed),
+        }
     }
-    fn project_call(&self, _tag: &str, _payload: Value) -> Result<Value, CoreError> {
-        Err(CoreError::new("SERVER_UNAVAILABLE", "no listing"))
+    /// `branch.list`: the one branch, `main` (a commit on another branch is refused, D3).
+    fn project_call(&self, tag: &str, _payload: Value) -> Result<Value, CoreError> {
+        match tag {
+            "branch.list" => Ok(json!({ "branches": [
+                { "id": "main", "name": "main", "display": "main", "state": "active" },
+            ] })),
+            _ => Err(CoreError::new("SERVER_UNAVAILABLE", "no listing")),
+        }
     }
     fn rebuild(&self) -> Result<(Value, bool), CoreError> {
         unreachable!()
@@ -221,20 +254,15 @@ fn keyed_fonts_plan_or_dry_plan_error_looks_again() {
     .unwrap();
     let cases = [(false, true), (true, true), (true, false)];
     for ((dry_run, fonts_fail), batch) in cases.into_iter().flat_map(|c| [(c, false), (c, true)]) {
-        let race = || FontsRace {
-            committed: committed.clone(),
-            asked: RefCell::default(),
-            fonts_fail,
-            answers: false,
-        };
+        let fresh = || race(&committed, fonts_fail, Answer::Fails);
         // Unkeyed, the failure is the answer.
         let plain = Globals {
             dry_run,
             ..Globals::default()
         };
-        let e = write_caption_as(&race(), &plain, batch).unwrap_err();
+        let e = write_caption_as(&fresh(), &plain, batch).unwrap_err();
         assert_eq!(e.code, "OVERLAP", "dry {dry_run}: {e:?}");
-        let backend = race();
+        let backend = fresh();
         let globals = Globals {
             idem_key: Some("k".into()),
             dry_run,
@@ -298,47 +326,25 @@ fn unhashed_commit_and_unplanned_retry_is_not_compared() {
     );
 }
 
-/// A keyed `--dry-run` whose key commits after its lookup: the server's plan answers that
-/// commit (the store dedupes on the key), which is the answer as a replay, without `dryRun`,
-/// with the commit's pins and none of this attempt's (spec 4 §3.11, #601).
-#[test]
-fn keyed_dry_run_whose_plan_answers_the_commit_replays_it() {
+/// The commit the caption write's key `k` made at rev 2 on `main` (by this author, with this
+/// command's `argsHash`), its ops `ops`.
+fn committed_k(ops: Value, bindings: Value) -> CommittedTx {
     let hash = args_hash(&[json!({ "cmd": "caption.add", "args": { "text": "Hi" } })]);
-    let pin = json!({ "op": "bin.add", "id": "$their_pin", "name": "their pins" });
-    let committed: CommittedTx = serde_json::from_value(json!({
+    serde_json::from_value(json!({
         "rev": 2,
         "tx": { "txId": "k", "author": author(), "branch": "main", "baseRev": 1,
-                "schemaVersion": fin_core::SCHEMA_VERSION, "argsHash": hash,
-                "ops": [pin, caption()] },
-        "bindings": { "$their_pin": "bin9", "$cap": "cap1" },
+                "schemaVersion": fin_core::SCHEMA_VERSION, "argsHash": hash, "ops": ops },
+        "bindings": bindings,
         "diff": { "changes": [], "shifts": [] },
     }))
-    .unwrap();
-    for batch in [false, true] {
-        let backend = FontsRace {
-            committed: committed.clone(),
-            asked: RefCell::default(),
-            fonts_fail: false,
-            answers: true,
-        };
-        let globals = Globals {
-            idem_key: Some("k".into()),
-            dry_run: true,
-            ..Globals::default()
-        };
-        let doc = write_caption_as(&backend, &globals, batch).unwrap();
-        let case = format!("batch {batch}: {doc}");
-        assert!(doc.get("dryRun").is_none(), "{case}");
-        assert_eq!(doc["rev"], 2, "{case}");
-        assert_eq!(doc["txId"], "k", "{case}");
-        assert_eq!(doc["bindings"], json!(committed.bindings), "{case}");
-        assert!(doc.get("fonts").is_none(), "{case}");
-        let resolved = match batch {
-            true => &doc["resolved"][0]["resolved"],
-            false => &doc["resolved"],
-        };
-        assert!(resolved.get("fonts").is_none(), "{case}");
-        assert_eq!(*backend.asked.borrow(), 2, "{case}");
+    .unwrap()
+}
+
+fn keyed_dry_run() -> Globals {
+    Globals {
+        idem_key: Some("k".into()),
+        dry_run: true,
+        ..Globals::default()
     }
 }
 
@@ -382,4 +388,137 @@ fn keyed_input_binds_the_path_not_the_bytes() {
     std::fs::write(&file, br#"[{"text":"other","start":2,"end":3}]"#).unwrap();
     let after: Vec<String> = (steps.iter()).map(|s| args_hash(&[input(s)])).collect();
     assert_eq!(before, after);
+}
+
+/// A keyed `--dry-run` whose key commits after its lookup: the server's plan answers that
+/// commit (the store dedupes on the key), which is the answer as a replay, without `dryRun`,
+/// with the commit's pins and none of this attempt's (spec 4 §3.11, #601). A server that marks
+/// it (`deduped: true`, #617) is believed with no second `tx.get`; an older one's unmarked
+/// answer is told from a plan by looking the key up again.
+#[test]
+fn keyed_dry_run_whose_plan_answers_the_commit_replays_it() {
+    let pin = json!({ "op": "bin.add", "id": "$their_pin", "name": "their pins" });
+    let committed = committed_k(
+        json!([pin, caption()]),
+        json!({ "$their_pin": "bin9", "$cap": "cap1" }),
+    );
+    for (deduped, lookups) in [(None, 2), (Some(true), 1)] {
+        for batch in [false, true] {
+            let backend = race(&committed, false, Answer::Commit(deduped));
+            let doc = write_caption_as(&backend, &keyed_dry_run(), batch).unwrap();
+            let case = format!("deduped {deduped:?}, batch {batch}: {doc}");
+            assert!(doc.get("dryRun").is_none(), "{case}");
+            assert_eq!(doc["rev"], 2, "{case}");
+            assert_eq!(doc["txId"], "k", "{case}");
+            assert_eq!(doc["bindings"], json!(committed.bindings), "{case}");
+            assert!(doc.get("fonts").is_none(), "{case}");
+            let resolved = match batch {
+                true => &doc["resolved"][0]["resolved"],
+                false => &doc["resolved"],
+            };
+            assert!(resolved.get("fonts").is_none(), "{case}");
+            assert_eq!(*backend.asked.borrow(), lookups, "{case}");
+        }
+    }
+}
+
+/// A plan a server marks as one (`deduped` absent under `tx.commit.dryRun.deduped`) is the
+/// answer with no second `tx.get`, and so is the local plan of a server that does not plan (the
+/// apply path): only the lookup before planning asks (#617).
+#[test]
+fn a_marked_plan_or_a_local_apply_asks_no_second_lookup() {
+    let planned = committed_k(json!([caption()]), json!({ "$cap": "cap1_x" }));
+    for answer in [Answer::Commit(Some(false)), Answer::Local] {
+        for batch in [false, true] {
+            let backend = race(&planned, false, answer);
+            let doc = write_caption_as(&backend, &keyed_dry_run(), batch).unwrap();
+            let case = format!("{answer:?}, batch {batch}: {doc}");
+            assert_eq!(doc["dryRun"], true, "{case}");
+            assert_eq!(doc["txId"], "k", "{case}");
+            assert_eq!(*backend.asked.borrow(), 1, "{case}");
+        }
+    }
+}
+
+/// A commit found after the plan (the plan's own marked answer, or the second lookup's of an
+/// older server's unmarked one) is refused as the first lookup would refuse it: another
+/// author's (#305), another command's (`argsHash`) or another branch's (D3) is
+/// `IDEM_KEY_REUSED`, never this attempt's answer (#617).
+#[test]
+fn a_commit_found_after_the_plan_by_another_author_command_or_branch_is_refused() {
+    let base = committed_k(json!([caption()]), json!({ "$cap": "cap1" }));
+    let mut theirs = base.clone();
+    theirs.tx.author = "someone-else".into();
+    let mut other_command = base.clone();
+    other_command.tx.args_hash = Some(args_hash(&[json!({ "cmd": "track.add" })]));
+    let mut other_branch = base.clone();
+    other_branch.tx.branch = "br9".into();
+    let cases = [
+        ("author", theirs, "requestedAuthor"),
+        ("command", other_command, "txId"),
+        ("branch", other_branch, "requestedBranch"),
+    ];
+    STAMPED.set(Some(false));
+    for (what, committed, detail) in cases {
+        for deduped in [None, Some(true)] {
+            let backend = race(&committed, false, Answer::Commit(deduped));
+            let e = write_caption_as(&backend, &keyed_dry_run(), false).unwrap_err();
+            let case = format!("another {what}, deduped {deduped:?}: {e:?}");
+            assert_eq!(e.code, "IDEM_KEY_REUSED", "{case}");
+            assert!(e.details.get(detail).is_some(), "{case}");
+            let lookups = if deduped.is_some() { 1 } else { 2 };
+            assert_eq!(*backend.asked.borrow(), lookups, "{case}");
+        }
+    }
+    STAMPED.set(None);
+}
+
+/// An older server's unmarked plan answer whose second lookup fails: on the transport, the
+/// plan stands (the degraded case a marking server avoids); set aside, `TX_SET_ASIDE` is the
+/// answer. Either way the key is looked up twice, never a third time (#617).
+#[test]
+fn a_failed_second_lookup_after_an_unmarked_plan() {
+    let committed = committed_k(json!([caption()]), json!({ "$cap": "cap1" }));
+    let mut lost = race(&committed, false, Answer::Commit(None));
+    lost.later = |_| {
+        Err(CoreError::new(
+            "SERVER_UNAVAILABLE",
+            "the connection dropped",
+        ))
+    };
+    let doc = write_caption_as(&lost, &keyed_dry_run(), false).unwrap();
+    assert_eq!(doc["dryRun"], true, "{doc}");
+    assert_eq!(*lost.asked.borrow(), 2);
+    let mut aside = race(&committed, false, Answer::Commit(None));
+    aside.later = |_| {
+        Ok(TxLookup::SetAside(
+            json!({ "txId": "k", "reason": "REWOUND" }),
+        ))
+    };
+    let e = write_caption_as(&aside, &keyed_dry_run(), false).unwrap_err();
+    assert_eq!(e.code, "TX_SET_ASIDE", "{e:?}");
+    assert_eq!(*aside.asked.borrow(), 2);
+}
+
+/// A dry-run plan that fails, and whose lookup then fails too (`TX_SET_ASIDE`) or finds another
+/// command's commit: that answer stands, with no third `tx.get` (#617: the plan's failure is
+/// looked up once, not again by `answer_or`).
+#[test]
+fn a_failed_plan_looks_its_key_up_once() {
+    let committed = committed_k(json!([caption()]), json!({ "$cap": "cap1" }));
+    let mut aside = race(&committed, false, Answer::Fails);
+    aside.later = |_| {
+        Ok(TxLookup::SetAside(
+            json!({ "txId": "k", "reason": "REWOUND" }),
+        ))
+    };
+    let e = write_caption_as(&aside, &keyed_dry_run(), false).unwrap_err();
+    assert_eq!(e.code, "TX_SET_ASIDE", "{e:?}");
+    assert_eq!(*aside.asked.borrow(), 2);
+    let mut other_command = committed.clone();
+    other_command.tx.args_hash = Some(args_hash(&[json!({ "cmd": "track.add" })]));
+    let backend = race(&other_command, false, Answer::Fails);
+    let e = write_caption_as(&backend, &keyed_dry_run(), false).unwrap_err();
+    assert_eq!(e.code, "IDEM_KEY_REUSED", "{e:?}");
+    assert_eq!(*backend.asked.borrow(), 2);
 }

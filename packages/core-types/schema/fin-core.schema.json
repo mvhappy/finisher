@@ -3774,6 +3774,46 @@
       ],
       "type": "object"
     },
+    "CommitAnswer": {
+      "description": "`tx.commit`'s answer as fin-node serves it: the [`CommittedTx`], and on a plan (`dryRun:\ntrue`) whose txId is already committed `deduped: true`: the answer is that commit, not a\nplan (the store notes [`crate::WriteOutcome::Deduped`]; spec 4 §4.9.7 question 10, #617).\nAbsent otherwise, so a commit's answer is the bare `CommittedTx`.",
+      "properties": {
+        "bindings": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "deduped": {
+          "type": "boolean"
+        },
+        "diff": {
+          "$ref": "#/$defs/Diff"
+        },
+        "link": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Link"
+            }
+          ],
+          "description": "The record's kind and links; omitted for an `edit`. Boxed: most txs are edits, and a\nlink would double the size of every `CommittedTx`."
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tx": {
+          "$ref": "#/$defs/Tx"
+        }
+      },
+      "required": [
+        "rev",
+        "tx",
+        "diff",
+        "bindings"
+      ],
+      "type": "object"
+    },
     "CommitOutcome": {
       "enum": [
         "accepted",
