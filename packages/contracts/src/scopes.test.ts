@@ -7,7 +7,7 @@ import { REVIEW_RPCS } from "./review-rpcs.ts";
 import { FinRpcs } from "./rpc.ts";
 import { RULE_WHO } from "./principal-is.ts";
 import { mayCall, needsConfirmation, requiredScopes, ruleOf, WRITE_RPCS } from "./scope-checks.ts";
-import { HUMAN_ONLY, RPC_SCOPES, type ResolverName, SCOPES } from "./scopes.ts";
+import { HUMAN_ONLY, RPC_SCOPES, type ResolverName, type RpcRule, SCOPES } from "./scopes.ts";
 import { isDryRunCommit } from "./tx-commit.ts";
 
 /** The rules that opt out of the typed confirmation, and why. */
@@ -367,6 +367,40 @@ test("branch_default_is_declared_where_a_call_may_omit_its_branch (#501)", () =>
     ].sort(),
   );
   for (const tag of declared) expect((RPC_SCOPES as Record<string, { branchDefault?: string }>)[tag]!.branchDefault, tag).toBe("main");
+});
+
+/** A payload schema's top-level field (any union member): absent, required or optional. */
+function fieldOf(schema: unknown, name: string): "absent" | "required" | "optional" {
+  const s = schema as { fields?: Record<string, { ast?: { context?: { isOptional?: boolean } } }>; members?: unknown[] };
+  if (s.members !== undefined) {
+    const each = s.members.map((m) => fieldOf(m, name));
+    return each.includes("optional") ? "optional" : each.includes("required") ? "required" : "absent";
+  }
+  const f = s.fields?.[name];
+  return f === undefined ? "absent" : f.ast?.context?.isOptional === true ? "optional" : "required";
+}
+
+test("branch_fields_name_payload_fields_and_default_exactly_the_optional_ones (#533)", () => {
+  const declared = Object.entries(RPC_SCOPES).flatMap(([tag, rule]) => {
+    const r = rule as RpcRule;
+    return r.branchFields === undefined ? [] : [[tag, r] as const];
+  });
+  expect(declared.map(([t]) => t)).toEqual(["review.request"]);
+  for (const [tag, r] of declared) {
+    const schema = (FinRpcs.requests.get(tag) as unknown as { payloadSchema: unknown }).payloadSchema;
+    for (const f of r.branchFields!) {
+      const shape = fieldOf(schema, f.field);
+      expect(shape, `${tag}.${f.field}`).not.toBe("absent");
+      expect(f.default !== undefined, `${tag}.${f.field} has a default exactly when optional`).toBe(shape === "optional");
+      // Read for `where.branch` only: never a field the policy stage limits.
+      expect([...(r.writes ?? []), ...(r.targets ?? [])], `${tag}.${f.field}`).not.toContain(f.field);
+    }
+  }
+  expect(ruleOf("review.request").branchFields).toEqual([{ field: "source" }, { field: "into", default: "main" }]);
+  // Who may request a review is unchanged: no write, no target, not a writer.
+  expect(ruleOf("review.request").writes).toBeUndefined();
+  expect(ruleOf("review.request").targets).toBeUndefined();
+  expect(WRITE_RPCS.has("review.request")).toBe(false);
 });
 
 // Arch D53 (#309): rules name who may call them; no rule spells a kind list.

@@ -426,6 +426,20 @@ describe("the chain", () => {
     expect(chainOf(local.seen[0]!.options)?.guard).toEqual({ denyBranches: [] });
   });
 
+  test("review_request_into_main_is_not_limited (#533): its branch fields are for where.branch only", async () => {
+    const real = { "review.request": (payload: unknown) => Effect.succeed({ ok: true, payload }) };
+    const req = (into?: string) => ({ projectId: A, source: "mine", title: "t", ...(into === undefined ? {} : { into }) });
+    // A branch-limited agent asks for review into `main`, explicit or by default.
+    const limited = harness(agent({ branches: ["own"] }), {}, real);
+    expect(code(await limited.call("review.request", req("main")))).toBeUndefined();
+    expect(code(await limited.call("review.request", req()))).toBeUndefined();
+    // An agent without `branch.protected` asks for review into a protected `main`.
+    expect(MINT).not.toContain("branch.protected");
+    const h = harness(agent(), {}, real);
+    expect(code(await h.call("review.request", req("main")))).toBeUndefined();
+    expect(code(await h.call("review.request", req()))).toBeUndefined();
+  });
+
   test("history_drop_into_a_protected_branch_needs_review_decide (5E Task 5 review, S2)", async () => {
     open = new Set([A]);
     const drop = (into: string) => ({ projectId: A, txId: "d1", author: "a", from: "mine", into, drops: ["01cccccccccccccccccccccccc"] });
