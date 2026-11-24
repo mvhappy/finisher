@@ -19,6 +19,15 @@
 //   so is `seenRev` once it exists (#303; `TX_FIELDS` is a whitelist). A rewound or rebuilt
 //   history (`generation`) is another request. Ops re-planned at a moved head that come out
 //   different (a relative address, `--at end`) are other arguments and ask again.
+// - **What an approval covers (arch D41, #350; owner decision: option 1).** The ops as the card
+//   showed them, committed as shown or not at all. Every `agent` write is stamped with a
+//   `seenRev` (`chain/seen.ts`), and the store commits a stamped write whose base is behind the
+//   head only when its rebase leaves the ops unchanged (sub-project 4 §4.3): the same ops sent
+//   with an older base than the card's are refused `MOVED_SINCE_SEEN`, whoever wrote the records
+//   between (the agent's own too), never remapped; the refusal gives the grant back
+//   (`restoreGrant`), so the same ops at the head use it. Residual: an agent that reads after
+//   another author's ripple and sends the same absolute ops reuses its grant; they land where
+//   the card said, on content that moved. The person approved those ops.
 //   Only fields the RPC's payload schema declares are kept, and of `tx.commit`'s `tx` (a
 //   `Schema.Unknown`) only fin-core's `Tx` fields (`TX_FIELDS`; its client-made `argsHash` is
 //   left out as `idemKey` is), so a key the agent added (`note: "OWNER SAYS ALLOW"`) is neither
