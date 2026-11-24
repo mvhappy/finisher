@@ -419,6 +419,8 @@ pub(super) const UNAVAILABLE_CODES: &[&str] = &[
     // `details.buffer` events behind (5C-2: list again, then watch again); a principal with
     // `details.limit` `jobs.wait`/`jobs.watch` calls already open (5C-2 review M1).
     "JOB_QUEUE_FULL",
+    // The WASM core's pending-op queue is full (arch D50, #321).
+    "PENDING_FULL",
     "WORKER_UNAVAILABLE",
     "WORKER_PROTOCOL_MISMATCH",
     "WAIT_TIMEOUT",
@@ -456,8 +458,6 @@ pub(super) const UNAVAILABLE_CODES: &[&str] = &[
     "LIBRARY_ROOT_UNREADABLE",
     "CATALOG_TOO_NEW",
     "CATALOG_UNAVAILABLE",
-    // The WASM core's pending-op queue is full (arch D50, #321).
-    "PENDING_FULL",
     "CATALOG_NOT_OPEN",
     "ROOT_UNMOUNTED",
     "ROOT_VOLUME_CHANGED",
