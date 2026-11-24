@@ -305,8 +305,7 @@ export const serve = ({
         revoke: (ref: { kind: "agent" | "mcp"; id: string }) => credentials.markEnded(ref, "expired"),
         persist: () => credentials.persist(),
       };
-      // arch D41 (#634): the read cursors of `mcp` and hand-minted `agent` credentials not live now go, then each one's as it ends.
-      yield* followCredentialsScoped(Context.get(control, ControlStoreTag), credentials);
+      yield* followCredentialsScoped(Context.get(control, ControlStoreTag), credentials); // arch D41 (#634): ended credentials' read cursors go, now and as each ends
       yield* sweepEvery(revokeDeps, () => credentials.expired(), credentialOptions?.sweepMs ?? 60_000);
       // 5B: routes, the environment, pairing, DPoP, device tokens and their HTTP routes.
       const { routes, environment, pairing, access } = yield* wireRemoteAccess({

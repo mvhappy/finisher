@@ -5,11 +5,10 @@ Seen-rev read cursors judged end to end in the server (#634 items 1–5, 7–11,
 scan cap). Branch 2 (`arch-350-approval-exact`, plan Task 6) stacks on this one.
 
 ## Status
-- Built; review minors and the re-check fixes done; own-records rule built (rewind-capped).
-- Lands after Task 7a (fin reads move the cursor); order 7, #634, 6, 8. Do not merge before.
+- Merged with integration after Task 7a (2a699126f); ready to land (order: #634, Task 6, Task 8).
 
 ## Next step
-- Review of the own-records rule; land after Task 7.
+- Land (owner). Then file this file's open items as issues.
 
 ## Blockers/questions
 - Overlaps (owner said proceed, disjoint lines only): `handlers.ts` and contracts
@@ -20,5 +19,7 @@ scan cap). Branch 2 (`arch-350-approval-exact`, plan Task 6) stacks on this one.
 - Arch spec §6.3 "Not built" note left (file changed by three open branches).
 
 ## Last verification
-- Re-check 2 optionals: fin-store seen_rev 28; clippy fin-store clean; pnpm regen (doc only)
-  and check-generated-types clean.
+- On the merged tree: fin-store seen_rev 28; fin-node 23 binaries; fin (FIN_REQUIRE_SERVER=1)
+  57 binaries, 782 tests, cli_seen 18, cli_view 11, cli_seen_live 2; vitest seen/plugin 104,
+  30-file agent sweep 534/537 (agent-carve flakes; 20/20 alone); clippy clean (#649 only);
+  typecheck clean; gates 55/55.
