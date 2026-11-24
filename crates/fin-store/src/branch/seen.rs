@@ -4,9 +4,11 @@
 //! delivered, so the answer lists them oldest first, at most [`SEEN_NOTICES_MAX`], and says how
 //! many more there are.
 //!
-//! The query is bounded whatever the window's size: rows are read [`ROWS_PER_READ`] at a time,
-//! each row's author is read from its bytes alone (`intent.author`, nothing else decoded), and
-//! only the listed records are decoded in full (with their diff, a pending one filled first).
+//! The query is bounded whatever the window's size: at most [`SEEN_SCAN_MAX`] revs past `from`
+//! are scanned per call (#634; a longer window is read in parts: `through` stops where the scan
+//! did), rows are read [`ROWS_PER_READ`] at a time, each row's author is read from its bytes
+//! alone (`intent.author`, nothing else decoded), and only the listed records are decoded in
+//! full (with their diff, a pending one filled first).
 
 use fin_core::CommittedTx;
 use serde::{Deserialize, Serialize};
@@ -19,6 +21,12 @@ pub const SEEN_NOTICES_MAX: usize = 20;
 pub const SEEN_IDS_MAX: usize = 16;
 /// The raw rows read at a time while scanning a window for other authors.
 const ROWS_PER_READ: u64 = 256;
+/// The revs one summary scans at most past its `from` (#634): the write window's own bound
+/// ([`fin_core::rebase::SEEN_WINDOW_MAX`], #609), so one call's work on the engine thread is
+/// bounded like one judged write's, whatever cursor (or `from: 0`) it is asked from. A cursor
+/// further behind than that cannot be judged anyway (`SEEN_TOO_OLD`); it catches up one part
+/// per read and ack.
+pub const SEEN_SCAN_MAX: u64 = fin_core::rebase::SEEN_WINDOW_MAX as u64;
 
 /// One record of another author: its rev, author and txId, and the first entity ids its diff
 /// changed (in diff order, each once; `fin log <txId>` shows the rest).
@@ -62,9 +70,22 @@ thread_local! {
     pub(super) static DECODED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Raw rows this thread's summaries scanned (`a_long_window_is_read_in_parts`).
+    pub(super) static SCANNED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 fn decoded(n: u64) {
     #[cfg(test)]
     DECODED.with(|d| d.set(d.get() + n));
+    #[cfg(not(test))]
+    let _ = n;
+}
+
+fn scanned(n: usize) {
+    #[cfg(test)]
+    SCANNED.with(|d| d.set(d.get() + n as u64));
     #[cfg(not(test))]
     let _ = n;
 }
@@ -99,9 +120,10 @@ fn notice(c: CommittedTx) -> SeenNotice {
 
 impl Store {
     /// The records of authors other than `reader` on `branch` (a reference) with
-    /// `from < rev <= min(up_to, head)`, oldest first, at most [`SEEN_NOTICES_MAX`] (module
-    /// docs), with the head and the generation read together. The caller refuses an `up_to`
-    /// above `head`. Below the fork the records are the ancestors'.
+    /// `from < rev <= min(up_to, head, from + SEEN_SCAN_MAX)`, oldest first, at most
+    /// [`SEEN_NOTICES_MAX`] (module docs), with the head and the generation read together.
+    /// `through` below `min(up_to, head)` means the rest is for the next read. The caller
+    /// refuses an `up_to` above `head`. Below the fork the records are the ancestors'.
     pub fn seen_summary(
         &self,
         branch: &str,
@@ -116,11 +138,13 @@ impl Store {
         }
         let head = self.head_of(&id);
         let generation = history::generation(&txn, &id)?;
-        let end = up_to.min(head);
+        let end = up_to.min(head).min(from.saturating_add(SEEN_SCAN_MAX));
         let (mut listed, mut more, mut at) = (Vec::new(), 0u64, from);
         while at < end {
             let hi = at.saturating_add(ROWS_PER_READ).min(end);
-            for (_, (seq, _, bytes)) in branch::lineage::rows_between(&self.conn, &id, at, hi)? {
+            let rows = branch::lineage::rows_between(&self.conn, &id, at, hi)?;
+            scanned(rows.len());
+            for (_, (seq, _, bytes)) in rows {
                 if author_of(seq, &bytes)? == reader {
                     continue;
                 }

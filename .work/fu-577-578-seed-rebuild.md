@@ -4,25 +4,22 @@
 serving a differing seed's state until the next open), both #384 follow-ups.
 
 **Status**
-- #577 built per the design ruling (supersede, nothing moved): seeding skips a seq whose
-  snapshots disagree (`import/records.rs`); compaction waits on a seed (`diffs::rests_on_seed`,
-  reason `seed`, both phases); phase 1 step 4 uses a matching snapshot or writes its own
-  (`compact/snapshot.rs`); the holder's supersede step (`compact/supersede.rs`). Spec §3.4,
-  §3.8, §3.9 amended. Tests: `tests/seed_supersede.rs`.
-- #578: test gaps covered (`branch/replay_tests.rs`); the rebuild-while-open part waits for an
-  owner decision (whether writes are refused before the swap). Keep #578 open.
+- #577 done and accepted (supersede, nothing moved; spec 4 §3.4, §3.8, §3.9). Tests:
+  `tests/seed_supersede.rs`, `tests/seed_supersede_light.rs`.
+- #578: only its test gaps are done (`branch/replay_tests.rs`); keep #578 open.
+- Integration (`sp4c-edit-breadth`) merged in.
 
-- Review rounds 1-3 done (last: SEED_UNCOMPARED/SEED_PARTIAL warnings, a manual rebuild takes
-  no seed while diffsPending, seedPartial per branch and cleared on rewind).
+**Next step:** land the branch; file the open items below as Gitea issues at the merge.
 
-**Next step:** land #577; then #578 once the owner decides.
-
-- Untested: the supersede's skip of a snapshot above the cap (256 MiB state); the partial
-  skip shares its path and is tested.
+**Open items** (one issue each)
+- #578: owner decision pending: rebuild while the project stays open (refuse writes before the swap?).
+- Untested: the supersede's and phase 1's skip of a snapshot above the cap (a 256 MiB state).
+- fin-node's test-hook names have no entry for `TickPoint::CompactSnapshotWrite` (finisherd tests cannot hold the snapshot fence).
 
 **Blockers/questions**
-- #578: owner decision pending (refuse writes before the swap?).
+- None for #577; #578 waits on the owner (above).
 
-**Last verification:** `cargo test -p fin-store --no-fail-fast` 1134 passed, 1 known host
-failure (`scan::non_utf8_names_are_foreign`); `cargo test -p fin-node --no-fail-fast` 319
-passed; clippy `-D warnings` on fin-store and fin-node clean; `node scripts/gates.mjs` all 55.
+**Last verification:** merged tree: `cargo test -p fin-store --no-fail-fast` 1141 passed, 2 failed
+(known `scan::non_utf8_names_are_foreign`; `guard::end_credential_waits_for_writes_in_flight`
+flaky under load, 2 of 6 alone, not this branch); `cargo test -p fin-node` 325 passed; clippy
+clean; gates 54 of 55 (`check-typecheck` fails on integration itself: exports-pin.test.ts).

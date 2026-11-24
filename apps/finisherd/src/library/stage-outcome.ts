@@ -5,7 +5,10 @@
 // cancelled because the library went offline or was paused, cost no attempt: the rows go back
 // to pending (`stale` at the same version, attempts kept). So does an item whose file is not
 // what the catalog says (`FILE_CHANGED`, `FILE_NOT_FOUND`, `FILE_CLOUD_ONLY`): the file is not
-// to blame, and its directory is listed again (`rescanItems`), as for a hash.
+// to blame, and its directory is listed again (`rescanItems`), as for a hash. Except a file whose
+// library has no folder on this machine (`FILE_NOT_FOUND {reason: "unmapped"}`, #674): a rescan
+// would find it and queue it again without end, so it is failed and spends an attempt; a later
+// attempt binds the library afresh and succeeds once its folder is there.
 import type { JobView } from "@finisher/contracts";
 import { MAX_ATTEMPTS } from "./stages.ts";
 
@@ -24,6 +27,10 @@ export type ItemFate =
 
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 
+/** `FILE_NOT_FOUND {reason: "unmapped"}`: the library has no folder on this machine (#674). */
+const isUnmapped = (e: { readonly code: string; readonly details?: unknown }): boolean =>
+  e.code === "FILE_NOT_FOUND" && isObj(e.details) && e.details.reason === "unmapped";
+
 /**
  * The fate of each of `items` after `job` ended. `free`: the pump cancelled the job itself
  * (offline, paused). Items a succeeded job neither answered nor failed are failed
@@ -32,8 +39,12 @@ const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof
 export function itemFates(job: Pick<JobView, "state" | "result" | "error" | "itemErrors">, items: ReadonlyArray<string>, free: boolean): Map<string, ItemFate> {
   const out = new Map<string, ItemFate>();
   const errors = new Map<string, string>();
+  const unmapped = new Set<string>();
   const listed = job.itemErrors ?? (isObj(job.result) && Array.isArray(job.result.itemErrors) ? (job.result.itemErrors as JobView["itemErrors"]) : []);
-  for (const e of listed ?? []) errors.set(e.item, e.error.code);
+  for (const e of listed ?? []) {
+    errors.set(e.item, e.error.code);
+    if (isUnmapped(e.error)) unmapped.add(e.item);
+  }
   const values = isObj(job.result) && isObj(job.result.items) ? job.result.items : {};
   const jobCode = job.error?.code ?? (job.state === "cancelled" ? "JOB_CANCELLED" : "JOB_FAILED");
   const wholeFree = free || FREE_CODES.has(jobCode);
@@ -42,7 +53,7 @@ export function itemFates(job: Pick<JobView, "state" | "result" | "error" | "ite
     if (job.state === "succeeded" && code === undefined && Object.hasOwn(values, item)) {
       out.set(item, { fate: "done" });
     } else if (code !== undefined) {
-      if (FREE_CODES.has(code) || RESCAN_CODES.has(code)) out.set(item, { fate: "pending", code });
+      if (FREE_CODES.has(code) || (RESCAN_CODES.has(code) && !unmapped.has(item))) out.set(item, { fate: "pending", code });
       else out.set(item, { fate: "failed", code, permanent: PERMANENT_CODES.has(code) });
     } else if (job.state === "succeeded") {
       out.set(item, { fate: "failed", code: "STAGE_ITEM_UNANSWERED", permanent: false });

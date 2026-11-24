@@ -4044,6 +4044,12 @@
           "minimum": 0,
           "type": "integer"
         },
+        "seenThrough": {
+          "description": "A committed tx with `seenRev` (arch D41, #634, the own-records rule): the largest rev `t`\nin `[seenRev, rev]` with no other author's record in `(seenRev, t]`, the rev the author's\ncursor may move to by the ack rule ([`crate::Store::take_seen_through`]), capped below\nthe first rev rewound since `seenGeneration` (a cursor past that rewind would refuse the\nnext write `HISTORY_REWOUND`). Absent for a plan, a refusal, a retry of a committed txId\nand a tx without `seenRev`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "tx": {
           "$ref": "#/$defs/Tx"
         }
@@ -18892,6 +18898,9 @@
       "properties": {
         "data": {
           "description": "A data command's value as the plugin returned it."
+        },
+        "details": {
+          "description": "A conflict's `CONFLICT` details as fin-store gave them (arch D41, #634): `seen` for a write\njudged from its `seenRev`, `conflicts` each naming the record that refused it (`since`),\nso `fin plugin run` names the other author as an edit's refusal does."
         },
         "dryRun": {
           "description": "A dry run: nothing was committed.",

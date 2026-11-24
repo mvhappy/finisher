@@ -185,7 +185,9 @@ describe("plugin commands", () => {
     for (let i = 0; i < 400 && !jobsOf(r).some((j) => j.state === "running"); i++) await new Promise((x) => setTimeout(x, 25));
     await r.commit(tx("t-del", now, [{ op: "clip.delete", clip: r.ids["$c"] }]));
     const lost = value(await conflicting);
-    expect(lost).toEqual({ outcome: "conflict", rev: now, ops: [{ op: "clip.delete", clip: r.ids["$c"] }] });
+    expect(lost).toMatchObject({ outcome: "conflict", rev: now, ops: [{ op: "clip.delete", clip: r.ids["$c"] }] });
+    // The CONFLICT's details, naming the record that refused it (#634).
+    expect((lost.details as { conflicts: Array<{ details: { since: unknown } }> }).conflicts[0]!.details.since).toMatchObject({ rev: now + 1, author: "test" });
     expect(r.runs.at(-1)).toMatchObject({ outcome: "conflict" });
   });
 

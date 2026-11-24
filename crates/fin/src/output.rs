@@ -35,11 +35,11 @@ pub fn unavailable(details: Value) -> CoreError {
         .with_fix("start finisherd")
 }
 
-fn print(doc: &Value) {
+/// Whether the document was written out. A closed stdout (e.g. `| head`) is not worth a
+/// second error; the exit code still tells.
+fn print(doc: &Value) -> bool {
     let mut out = std::io::stdout().lock();
-    // A closed stdout (e.g. `| head`) is not worth a second error; the exit code still tells.
-    let _ = writeln!(out, "{doc}");
-    let _ = out.flush();
+    writeln!(out, "{doc}").and_then(|()| out.flush()).is_ok()
 }
 
 static STREAMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -63,7 +63,7 @@ pub fn stream_line(line: &Value) {
         *failed = Some(e);
         return;
     }
-    print(line);
+    let _ = print(line);
 }
 
 fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -166,13 +166,16 @@ pub fn ok(doc: &Value) -> i32 {
     if let Some(e) = mismatch(&doc, false, "document") {
         return error(&e);
     }
-    print(&doc);
+    // A read is acknowledged only once its answer was written out (arch D41).
+    if print(&doc) {
+        crate::seen::delivered();
+    }
     OK
 }
 
 /// Prints the error document and returns its exit code.
 pub fn error(e: &CoreError) -> i32 {
-    print(&json!({ "error": e }));
+    let _ = print(&json!({ "error": e }));
     exit_code(&e.code)
 }
 

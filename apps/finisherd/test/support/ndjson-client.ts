@@ -184,6 +184,16 @@ export async function commit(c: NdjsonClient, projectId: string, t: Record<strin
   return c.call("tx.commit", { projectId, tx: t, generation });
 }
 
+/**
+ * `tx.commit` of `t` planned at its branch's head, as `fin` plans every write: an `agent` or `mcp`
+ * write sent at an older base is never remapped (arch D41: `MOVED_SINCE_SEEN`), so tests that
+ * write as an agent without testing the base send it at the head.
+ */
+export async function commitAtHead(c: NdjsonClient, projectId: string, t: Record<string, unknown>): Promise<Exit> {
+  const snap = ok<{ rev: number; generation: { incarnation: string; n: number } }>(await c.call("snapshot.get", { projectId, branch: typeof t.branch === "string" ? t.branch : "main" }));
+  return c.call("tx.commit", { projectId, tx: { ...t, baseRev: snap.rev }, generation: snap.generation });
+}
+
 export function tx(txId: string, baseRev: number, ops: unknown[]): Record<string, unknown> {
   return { txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops };
 }
