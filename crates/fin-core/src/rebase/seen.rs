@@ -176,7 +176,7 @@ pub fn seen_entity_conflicts(
 }
 
 /// The mode a tx is replayed in when the caller names none: internal when an op is.
-fn infer_mode(tx: &Tx) -> ApplyMode {
+pub(super) fn infer_mode(tx: &Tx) -> ApplyMode {
     if tx.ops.iter().any(Op::is_internal) {
         ApplyMode::Internal
     } else {
@@ -200,7 +200,12 @@ fn their_footprints(
 }
 
 /// The best finding of each of `n` ops ([`rank`]), as conflicts.
-fn judged(tx_id: &str, records: &[&CommittedTx], n: usize, hits: Vec<Hit>) -> Option<Conflicts> {
+pub(super) fn judged(
+    tx_id: &str,
+    records: &[&CommittedTx],
+    n: usize,
+    hits: Vec<Hit>,
+) -> Option<Conflicts> {
     let mut best: Vec<Option<Hit>> = (0..n).map(|_| None).collect();
     for h in hits {
         let slot = &mut best[h.op];

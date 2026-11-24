@@ -21,7 +21,9 @@ mod rerun;
 pub mod seen;
 mod seen_end;
 mod seen_entity;
+mod seen_judge;
 mod seen_pos;
+mod seen_reads;
 mod steps;
 
 pub use conflict::{Conflict, Conflicts, reasons};
@@ -33,5 +35,6 @@ pub use footprint::{
 };
 pub use map::{Assoc, MapResult, Mapping, Recover, StepMap, Unmapped};
 pub use seen::{SeenWindow, Since, Window, remap_conflict, seen_conflicts, seen_entity_conflicts};
+pub use seen_judge::{Judge, judge_rewinding, rewind};
 pub(crate) use steps::Mirrored;
 pub use steps::{Prepared, Step, StepCache, StepUnit, steps_from, steps_with_units};

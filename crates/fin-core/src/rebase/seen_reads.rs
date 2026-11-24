@@ -1,0 +1,492 @@
+//! What one op of a write reads in a state of the branch (`rebase::seen`, D41). The seen-rev
+//! judgment compares an op's [`Reads`] in the states before and after another author's record:
+//! the op is hit by that record when they differ.
+//!
+//! - **Entities it writes** (changes, removes, puts back): existence, the container chain, the
+//!   entity's value and each ancestor's own fields ([`entity`]). An item's value holds its
+//!   absolute `start`, so a ripple that moved it shows; it holds its effects and keys, as an
+//!   effect's holds its own keys and its place. A track or timeline it changes or removes is
+//!   read by its own fields; one it puts back whole, with everything on it.
+//! - **Entities it uses**: existence only. One it follows (changes only while it exists): its
+//!   value while it exists, never its removal.
+//! - **Addresses**: a position `(track, p)` reads the item covering `p` (and where in it), the
+//!   items starting and ending at `p`, and the track's end when `p` is at or past it ([`at`]);
+//!   a list slot reads the list's members ([`list`]); a time-form keyframe op reads the key
+//!   at its time ([`key_at`], what `canonicalize_mode` resolves it to).
+//!
+//! Which addresses an op names is [`kinds`], an exhaustive `match` on [`Op`]: a new op says
+//! what it reads before it compiles. The readers are the ops' own (`Op::positions_mut`,
+//! `places`, the footprint).
+
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use crate::model::{Item, Project, Timeline, Track};
+use crate::ops::Op;
+use crate::ops::util::{find_item, keys::is_time_form, tracks};
+use crate::time::Rational;
+
+/// How an op reads an entity it names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Role {
+    /// Puts it back whole: its value with everything on it.
+    Whole,
+    /// Changes or removes it: its value (a container's own fields).
+    Writes,
+    /// Changes it only while it exists: its value then, never its removal.
+    Follows,
+    /// Needs it to exist.
+    Uses,
+}
+
+/// The address kinds an op names.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Kinds {
+    /// Timeline positions (`Op::positions_mut`).
+    pub positions: bool,
+    /// A place in an ordered list (`rebase::places`).
+    pub slot: bool,
+    /// A keyframe named by its time (a client time form).
+    pub keys: bool,
+    /// The neighbours of the items it writes (an edge it moves meets theirs).
+    pub neighbours: bool,
+}
+
+const NONE: Kinds = Kinds {
+    positions: false,
+    slot: false,
+    keys: false,
+    neighbours: false,
+};
+const POSITIONS: Kinds = Kinds {
+    positions: true,
+    ..NONE
+};
+const SLOT: Kinds = Kinds { slot: true, ..NONE };
+const KEYS: Kinds = Kinds { keys: true, ..NONE };
+const NEIGHBOURS: Kinds = Kinds {
+    neighbours: true,
+    ..NONE
+};
+
+/// The addresses `op` names, beside the entities its footprint lists. No `_` arm: every op
+/// variant is listed.
+pub(super) fn kinds(op: &Op) -> Kinds {
+    match op {
+        Op::ItemInsert { .. }
+        | Op::ItemMove { .. }
+        | Op::ItemRestore { .. }
+        | Op::ClipInsert { .. } => POSITIONS,
+        Op::TrackAdd { .. }
+        | Op::TrackMove { .. }
+        | Op::TrackRestore { .. }
+        | Op::TimelineRestore { .. }
+        | Op::EffectAdd { .. }
+        | Op::EffectMove { .. }
+        | Op::EffectRestore { .. }
+        | Op::FontPin { .. } => SLOT,
+        Op::KeyframeSet { .. } | Op::KeyframeRemove { .. } => KEYS,
+        // Item-relative values (a split's offset, a key's time, a caption's words, a mask's
+        // keys) count from an item the op writes: the item's value holds what moves them.
+        Op::ItemSplit { .. }
+        | Op::KeyframeRestore { .. }
+        | Op::CaptionSetWords { .. }
+        | Op::MaskSet { .. } => NONE,
+        // A trim rolls, carves or stops at its neighbour; a slide moves its neighbours' edges.
+        Op::ItemTrim { .. } | Op::ClipTrim { .. } | Op::ItemSlide { .. } => NEIGHBOURS,
+        Op::AssetAdd { .. }
+        | Op::ItemDelete { .. }
+        | Op::ItemSlip { .. }
+        | Op::ItemLink { .. }
+        | Op::ItemUnlink { .. }
+        | Op::TransitionSet { .. }
+        | Op::TransitionRemove { .. }
+        | Op::TrackRemove { .. }
+        | Op::TrackSet { .. }
+        | Op::TimelineAdd { .. }
+        | Op::TimelineSet { .. }
+        | Op::TimelineRemove { .. }
+        | Op::MarkerAdd { .. }
+        | Op::MarkerSet { .. }
+        | Op::MarkerRemove { .. }
+        | Op::BinAdd { .. }
+        | Op::BinMove { .. }
+        | Op::BinRemove { .. }
+        | Op::AssetMove { .. }
+        | Op::AssetReprobe { .. }
+        | Op::AssetUpdate { .. }
+        | Op::AssetRemove { .. }
+        | Op::ItemRemove { .. }
+        | Op::ParamSet { .. }
+        | Op::EffectRemove { .. }
+        | Op::StyleAdd { .. }
+        | Op::StyleSet { .. }
+        | Op::StyleRemove { .. }
+        | Op::FontUnpin { .. }
+        | Op::FontRepin { .. }
+        | Op::CaptionSetText { .. }
+        | Op::CaptionSplit { .. }
+        | Op::CaptionMerge { .. }
+        | Op::CaptionSetStyle { .. }
+        | Op::MaskRemove { .. }
+        | Op::ClipDelete { .. } => NONE,
+    }
+}
+
+/// A time-form keyframe op's key, as sent: its item, path and item-relative time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct KeyAt {
+    pub item: String,
+    pub path: String,
+    pub at: Rational,
+}
+
+/// The time-form key `op` names, if it is one (and names nothing our tx made).
+pub(super) fn time_key(op: &Op) -> Option<KeyAt> {
+    if !is_time_form(op) {
+        return None;
+    }
+    let (item, path, at) = match op {
+        Op::KeyframeSet(k) => (&k.item, &k.path, k.at?),
+        Op::KeyframeRemove(k) => (&k.item, &k.path, k.at?),
+        _ => return None,
+    };
+    (!item.contains('$') && !path.contains('$')).then(|| KeyAt {
+        item: item.clone(),
+        path: path.clone(),
+        at,
+    })
+}
+
+/// What one op reads in a state ([`Reads::of`]); the judge plans what to read once.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Plan {
+    /// The entities, each with how it is read.
+    pub entities: Vec<(String, Role)>,
+    /// Positions `(track, p)`, `p` in the frame of the state read next.
+    pub positions: Vec<(String, Rational)>,
+    /// The list a slot is in.
+    pub slot: Option<String>,
+    /// Time-form keys, their time in the frame of the state read next.
+    pub keys: Vec<KeyAt>,
+    /// Items whose neighbours it reads.
+    pub neighbours: Vec<String>,
+}
+
+/// An entity as an op reads it ([`entity`]).
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Entity {
+    pub chain: Vec<String>,
+    pub value: Value,
+    pub ancestors: Vec<Value>,
+}
+
+/// What a position reads ([`at`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct At {
+    pub track: bool,
+    /// The item covering it, and how far into it.
+    pub inside: Option<(String, Rational)>,
+    pub start: Option<String>,
+    pub end: Option<String>,
+    /// The track's end, when the position is at or past it.
+    pub past_end: Option<Rational>,
+}
+
+/// One op's reads in one state, in [`Plan`] order.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Reads {
+    pub entities: Vec<Option<Entity>>,
+    pub positions: Vec<At>,
+    pub slot: Option<Option<Vec<String>>>,
+    pub keys: Vec<Option<Option<String>>>,
+    pub neighbours: Vec<Option<Around>>,
+}
+
+/// An item's neighbours on its track: the one before it with its end, the one after it with
+/// its start.
+pub(super) type Around = (Option<(String, Rational)>, Option<(String, Rational)>);
+
+impl Reads {
+    /// `plan` read in `project`; `addresses`: the positions and slot too (before the base).
+    pub fn of(plan: &Plan, project: &Project, addresses: bool) -> Reads {
+        Reads {
+            entities: plan
+                .entities
+                .iter()
+                .map(|(id, role)| entity(project, id, *role))
+                .collect(),
+            positions: if addresses {
+                plan.positions
+                    .iter()
+                    .map(|(t, p)| at(project, t, *p))
+                    .collect()
+            } else {
+                Vec::new()
+            },
+            slot: plan
+                .slot
+                .as_ref()
+                .filter(|_| addresses)
+                .map(|l| list(project, l)),
+            keys: plan.keys.iter().map(|k| key_at(project, k)).collect(),
+            neighbours: plan.neighbours.iter().map(|i| around(project, i)).collect(),
+        }
+    }
+}
+
+fn to_value<T: Serialize>(x: &T) -> Value {
+    serde_json::to_value(x).unwrap_or(Value::Null)
+}
+
+/// A track's own fields: all but what lies on it.
+fn track_own(t: &Track) -> Value {
+    let Track {
+        id,
+        kind,
+        name,
+        mute,
+        solo,
+        lock,
+        gain,
+        items: _,
+        transitions: _,
+    } = t;
+    json!([id, kind, name, mute, solo, lock, gain])
+}
+
+/// A timeline's own fields: all but its tracks and markers.
+fn timeline_own(tl: &Timeline) -> Value {
+    let Timeline {
+        id,
+        name,
+        rate,
+        resolution,
+        markers: _,
+        tracks: _,
+    } = tl;
+    json!([id, name, rate, resolution])
+}
+
+/// An item's own fields, as its effects' ancestor: all but its effects and keys.
+fn item_own(i: &Item) -> Value {
+    let mut own = i.clone();
+    own.common.effects.clear();
+    own.common.keyframes.clear();
+    to_value(&own)
+}
+
+/// Entity `id` in `project` as `role` reads it; `None` when it does not exist. Ids name an
+/// item, track, timeline, transition, marker, bin, asset, style or link group; `<item>/<fx>`
+/// an effect, `font/<key>` a font pin, `…#…` an ordered list (its members).
+pub(super) fn entity(project: &Project, id: &str, role: Role) -> Option<Entity> {
+    let value = role != Role::Uses;
+    let leaf = |v: Value| Entity {
+        chain: Vec::new(),
+        value: if value { v } else { Value::Null },
+        ancestors: Vec::new(),
+    };
+    if id.contains('#') {
+        return list(project, id).map(|m| leaf(json!(m)));
+    }
+    if let Some(key) = id.strip_prefix("font/") {
+        // Its place in the fallback order is a parameter of it.
+        let place = project.fonts.fallback.iter().position(|k| k == key);
+        return project.fonts.pins.get(key).map(|p| leaf(json!([p, place])));
+    }
+    if let Some((item, fx)) = id.split_once('/') {
+        let (at, i) = find_item(project, item)?;
+        let tl = &project.timelines[at.timeline];
+        let t = &tl.tracks[at.track];
+        let it = &t.items[i];
+        let index = it.common.effects.iter().position(|e| e.id == fx)?;
+        let prefix = format!("effects.{fx}.");
+        let keys: Vec<_> = it
+            .common
+            .keyframes
+            .iter()
+            .filter(|(p, _)| p.starts_with(&prefix))
+            .collect();
+        return Some(Entity {
+            chain: vec![item.to_string(), t.id.clone(), tl.id.clone()],
+            value: if value {
+                json!([index, it.common.effects[index], keys])
+            } else {
+                Value::Null
+            },
+            ancestors: vec![item_own(it), track_own(t), timeline_own(tl)],
+        });
+    }
+    for (n, tl) in project.timelines.iter().enumerate() {
+        if tl.id == id {
+            let v = if role == Role::Whole {
+                to_value(tl)
+            } else {
+                timeline_own(tl)
+            };
+            return Some(leaf(json!([n, v])));
+        }
+        let under = |chain: Vec<String>, v: Value, ancestors: Vec<Value>| Entity {
+            chain,
+            value: if value { v } else { Value::Null },
+            ancestors,
+        };
+        if let Some(m) = tl.markers.iter().find(|m| m.id == id) {
+            return Some(under(
+                vec![tl.id.clone()],
+                to_value(m),
+                vec![timeline_own(tl)],
+            ));
+        }
+        for (k, t) in tl.tracks.iter().enumerate() {
+            if t.id == id {
+                let v = if role == Role::Whole {
+                    to_value(t)
+                } else {
+                    track_own(t)
+                };
+                return Some(under(
+                    vec![tl.id.clone()],
+                    json!([k, v]),
+                    vec![timeline_own(tl)],
+                ));
+            }
+            let chain = || vec![t.id.clone(), tl.id.clone()];
+            let ancestors = || vec![track_own(t), timeline_own(tl)];
+            if let Some(i) = t.items.iter().find(|i| i.id == id) {
+                // The transitions at its cuts go with it.
+                let cuts: Vec<_> = t
+                    .transitions
+                    .iter()
+                    .filter(|x| x.between.contains(&i.id))
+                    .collect();
+                return Some(under(chain(), json!([i, cuts]), ancestors()));
+            }
+            if let Some(x) = t.transitions.iter().find(|x| x.id == id) {
+                return Some(under(chain(), to_value(x), ancestors()));
+            }
+        }
+    }
+    if let Some(b) = project.bins.get(id) {
+        return Some(leaf(to_value(b)));
+    }
+    if let Some(a) = project.assets.get(id) {
+        return Some(leaf(to_value(a)));
+    }
+    if let Some(s) = project.styles.get(id) {
+        return Some(leaf(to_value(s)));
+    }
+    let group: Vec<&str> = tracks(project)
+        .flat_map(|t| &t.items)
+        .filter(|i| i.common.link.as_deref() == Some(id))
+        .map(|i| i.id.as_str())
+        .collect();
+    (!group.is_empty()).then(|| leaf(json!(group)))
+}
+
+/// The members of ordered list `id` (`ops::util::lists`): `<timeline>#tracks`, `#timelines`,
+/// `<item>#effects`, `#fonts.fallback`. `None` when its container does not exist.
+pub(super) fn list(project: &Project, id: &str) -> Option<Vec<String>> {
+    let ids = |v: Vec<&String>| v.into_iter().cloned().collect();
+    match id.split_once('#')? {
+        ("", "timelines") => Some(ids(project.timelines.iter().map(|t| &t.id).collect())),
+        ("", "fonts.fallback") => Some(project.fonts.fallback.clone()),
+        (tl, "tracks") => {
+            let tl = project.timelines.iter().find(|t| t.id == tl)?;
+            Some(ids(tl.tracks.iter().map(|t| &t.id).collect()))
+        }
+        (item, "effects") => {
+            let (at, i) = find_item(project, item)?;
+            let it = &at.get(project).items[i];
+            Some(ids(it.common.effects.iter().map(|e| &e.id).collect()))
+        }
+        _ => None,
+    }
+}
+
+/// The end of track `t`'s last item (0 when it holds none).
+pub(super) fn end_of(t: &Track) -> Rational {
+    t.items
+        .iter()
+        .filter_map(|i| i.end().ok())
+        .max()
+        .unwrap_or_else(Rational::zero)
+}
+
+pub(super) fn track<'a>(project: &'a Project, id: &str) -> Option<&'a Track> {
+    tracks(project).find(|t| t.id == id)
+}
+
+/// What position `p` on `track` reads in `project`.
+pub(super) fn at(project: &Project, track_id: &str, p: Rational) -> At {
+    let Some(t) = track(project, track_id) else {
+        return At {
+            track: false,
+            inside: None,
+            start: None,
+            end: None,
+            past_end: None,
+        };
+    };
+    let ends = |i: &Item| i.end().ok();
+    let end = end_of(t);
+    At {
+        track: true,
+        inside: t
+            .items
+            .iter()
+            .find(|i| i.start < p && ends(i).is_some_and(|e| p < e))
+            .and_then(|i| Some((i.id.clone(), p.checked_sub(i.start).ok()?))),
+        start: t.items.iter().find(|i| i.start == p).map(|i| i.id.clone()),
+        end: t
+            .items
+            .iter()
+            .find(|i| ends(i) == Some(p))
+            .map(|i| i.id.clone()),
+        past_end: (p >= end).then_some(end),
+    }
+}
+
+/// The key a time-form op names in `project`: `None` when its item is gone, else the key at
+/// exactly its time, if any.
+pub(super) fn key_at(project: &Project, k: &KeyAt) -> Option<Option<String>> {
+    let (at, i) = find_item(project, &k.item)?;
+    let it = &at.get(project).items[i];
+    Some(
+        it.common
+            .keyframes
+            .get(&k.path)
+            .and_then(|l| l.iter().find(|x| x.at == k.at))
+            .map(|x| x.id.clone()),
+    )
+}
+
+/// The end of `track` before a record when the record only appended to it (`before` → `after`):
+/// every item it held is unchanged, at least one is new and every new one starts at or after
+/// that end. A trim that grows the last item is no append.
+pub(super) fn append(before: &Project, after: &Project, track_id: &str) -> Option<Rational> {
+    let (b, a) = (track(before, track_id)?, track(after, track_id)?);
+    let old = end_of(b);
+    let kept = b
+        .items
+        .iter()
+        .all(|i| a.items.iter().any(|x| x.id == i.id && x == i));
+    let new: Vec<&Item> = a
+        .items
+        .iter()
+        .filter(|x| !b.items.iter().any(|i| i.id == x.id))
+        .collect();
+    (kept && !new.is_empty() && new.iter().all(|x| x.start >= old)).then_some(old)
+}
+
+/// Item `id`'s neighbours ([`Around`]); `None` when it does not exist.
+pub(super) fn around(project: &Project, id: &str) -> Option<Around> {
+    let (at, i) = find_item(project, id)?;
+    let items = &at.get(project).items;
+    let prev = i
+        .checked_sub(1)
+        .and_then(|j| items.get(j))
+        .and_then(|x| Some((x.id.clone(), x.end().ok()?)));
+    let next = items.get(i + 1).map(|x| (x.id.clone(), x.start));
+    Some((prev, next))
+}

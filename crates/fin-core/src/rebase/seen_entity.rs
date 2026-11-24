@@ -200,3 +200,84 @@ fn put_back_met(c: &CommittedTx, fs: &[Footprint], names: &[String]) -> Vec<Chan
         .cloned()
         .collect()
 }
+
+// ---- the state judgment's labels (`seen_judge`) ----
+
+/// The changes of record `c` that removed an entity of `ids`.
+pub(super) fn removed_changes(c: &CommittedTx, ids: &[String]) -> Vec<Change> {
+    c.diff
+        .changes
+        .iter()
+        .filter(|ch| ch.change == ChangeKind::Removed && ids.contains(&ch.id))
+        .cloned()
+        .collect()
+}
+
+/// The reason and `since.changes` of record `c` (`theirs`: its ops' footprints) changing the
+/// entities `changed` (in containers `chain`) that op `fp` writes (`created`: what our earlier
+/// ops made; `whole`: one of them is put back whole): the rebase's rules name the same edge or
+/// parameter, or a put-back ([`overwrite_conflict`]); otherwise `CHANGED_SINCE_SEEN` with the
+/// changes of those entities or of their containers.
+pub(super) fn label(
+    c: &CommittedTx,
+    (fp, created): (&Footprint, &BTreeSet<String>),
+    theirs: &[Footprint],
+    (changed, chain): (&[String], &[String]),
+    whole: bool,
+) -> (&'static str, Vec<Change>) {
+    let tagged: Vec<(usize, &Footprint)> = theirs.iter().map(|f| (0, f)).collect();
+    if whole && let Some((reason, _)) = overwrite_conflict(fp, created, &tagged) {
+        let put_back: Vec<String> = fp
+            .overwrites
+            .iter()
+            .filter(|x| !x.starts_with('$') && !created.contains(*x))
+            .cloned()
+            .collect();
+        return (reason, put_back_met(c, theirs, &put_back));
+    }
+    if let Some((reason, _)) = entity_conflict_in(fp, created, &tagged)
+        && reason != reasons::REMOVED
+    {
+        let mut changes = same_met(c, fp);
+        if changes.is_empty() {
+            changes = met_in(c, changed, chain);
+        }
+        return (reason, changes);
+    }
+    (reasons::CHANGED_SINCE_SEEN, met_in(c, changed, chain))
+}
+
+/// The changes of record `c` on the entities `names` (or nested in them) or on their
+/// containers `chain` themselves.
+fn met_in(c: &CommittedTx, names: &[String], chain: &[String]) -> Vec<Change> {
+    c.diff
+        .changes
+        .iter()
+        .filter(|ch| names.iter().any(|x| within(x, &ch.id)) || chain.contains(&ch.id))
+        .cloned()
+        .collect()
+}
+
+/// The findings of op `op` (footprint `fp`, from what it names) against record `rec`, `c`
+/// (`theirs`: its ops' footprints), for an op that could not be applied: its entities removed
+/// (`REMOVED`), the rebase's rules, or any change of one it writes or of one nested in it
+/// (`CHANGED_SINCE_SEEN`).
+pub(super) fn failed_hits(
+    op: usize,
+    rec: usize,
+    c: &CommittedTx,
+    fp: &Footprint,
+    created: &BTreeSet<String>,
+    theirs: &[Footprint],
+) -> Vec<Hit> {
+    let one: [Option<Vec<Footprint>>; 1] = [Some(theirs.to_vec())];
+    let records = [c];
+    let w = Records {
+        records: &records,
+        theirs: &one,
+    };
+    op_hits(op, fp, true, created, &w)
+        .into_iter()
+        .map(|h| Hit { rec, ..h })
+        .collect()
+}
