@@ -357,8 +357,9 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
     const named = faces.length === 0 ? undefined : faces;
     // By file too (6F Task 10 review N5): one content at two paths is two stagings, so the drift
     // of one file is never the other's answer; the job engine still runs one check per BLAKE3
-    // (and faces).
-    const at = `${fingerprint}\0${path}\0${blake3 ?? ""}\0${facesKey(faces)}`;
+    // (and faces). By font file as well (#584): one face from another file is another run, whose
+    // font drift is its own (the verdict's key has no paths).
+    const at = JSON.stringify([fingerprint, path, blake3 ?? "", faces.map((f) => [f.sha256, f.face, f.path])]);
     const running = ensuring.get(at);
     if (running !== undefined) return running;
     if (backedOff(fingerprint, named)) return Promise.resolve({ kind: "backedOff" });

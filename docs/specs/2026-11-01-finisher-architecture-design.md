@@ -217,7 +217,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
   1. The host gives the plugin a read snapshot at `rev`.
   2. The plugin returns one transaction tagged with that `baseRev`.
   3. `fin-core` validates it and rebases it, or rejects it with `Conflict`.
-  - **Decided (owner, 2026-11-19; D41, D45):** the transaction carries the invoking agent's `seenRev` and follows §6.5's footprint rule; the host upcasts ops written by an older plugin before validating them, so the one-major-back promise covers writes. Not built.
+  - **Decided (owner, 2026-11-19; D41, D45):** the transaction carries the invoking agent's `seenRev` and follows §6.5's footprint rule; the host upcasts ops written by an older plugin before validating them, so the one-major-back promise covers writes. Built for `seenRev` on the server side (2026-11-23, #303; plugins-first-class §3.2): the host pins the invoker's read cursor at invoke and the chain stamps the commit from it; the store judges it once schema 9 carries the field (D41 plan Task 3). Not built: the upcast (D45).
 
 ### 6.4 Branches and undo
 

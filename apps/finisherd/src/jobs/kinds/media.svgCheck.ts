@@ -62,6 +62,12 @@ export const SVG_CHECK_TIMEOUT_S = 10;
  * charge under a Windows job object), else the sampler's 1 GiB backstop.
  */
 export const SVG_CHECK_MEMORY: MemoryRule = { fixedMiB: 512, sampledMiB: 1024 };
+/**
+ * The font copy's open: not waiting on a FIFO, never making a terminal the daemon's controlling one
+ * (as fin-probe's `open.rs` for a user-supplied path; Windows has neither flag: 0). The handle's own
+ * stat refuses anything but a regular file.
+ */
+export const FONT_COPY_FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOCTTY ?? 0);
 /** The largest SVG staged (the probe's whole-file limit). */
 export const SVG_CHECK_MAX_BYTES = 256 * 1024 * 1024;
 
@@ -104,8 +110,7 @@ export function mediaSvgCheckKind(deps: SvgCheckKindDeps): KindSpec<SvgCheckPara
             const name = `in/fonts/${sha}`;
             const font = deps.font?.(sha);
             if (font === undefined) throw finError("JOB_INPUT_INVALID", "a font file the check names is not held for it", { file: name }, "look again");
-            // Not waiting on a FIFO; the handle's own stat says it is a regular file.
-            const src = await open(font, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+            const src = await open(font, FONT_COPY_FLAGS);
             await copyInto(src, name, MAX_FONT_FILE_BYTES, (n) => ctx.open(n, "w"));
           }
         },

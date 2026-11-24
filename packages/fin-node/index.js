@@ -14,6 +14,7 @@ export * from "./media-cache.js";
 export * from "./media-export.js";
 export * from "./media-frames.js";
 export * from "./media-matte.js";
+export * from "./media-originals.js";
 export * from "./media-pcm.js";
 export * from "./media-preview.js";
 export * from "./media-proxy.js";

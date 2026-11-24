@@ -10,7 +10,7 @@ mod seen_support;
 use common::gen4c::{TEST_SANS, asset_pin, catalog_pin, font_asset, pin, sha};
 use common::moves::with_v2;
 use common::*;
-use fin_core::rebase::{Judge, reasons, remap_conflict};
+use fin_core::rebase::{Judge, SEEN_WINDOW_MAX, judge_rewinding, reasons, remap_conflict, rewind};
 use fin_core::{
     AssetKind, AssetMove, AssetUpdate, BinAdd, ChangeKind, Edge, FontFace, FontFile, FontFormat,
     FontRepin, FontUnpin, ItemSplit, KeyframeRemove, MarkerAdd, MemIds, Op, Project, Rational,
@@ -686,4 +686,169 @@ fn put_back_of_a_linked_item_reads_its_group() {
         (op, reason.as_str(), rec.as_deref()),
         (0, reasons::REMOVED, Some("b1"))
     );
+}
+
+// ---- the window's cap and its rewind ----
+
+/// The CONFLICT reason and `againstTx` of `e`.
+fn reason_of(e: &fin_core::CoreError) -> (&str, &str, &serde_json::Value) {
+    (
+        e.code.as_str(),
+        e.details["reason"].as_str().unwrap_or_default(),
+        &e.details["againstTx"],
+    )
+}
+
+/// A window of more than `SEEN_WINDOW_MAX` records is not judged: `SEEN_TOO_OLD`, naming no
+/// record (owner decision 2026-11-24, #609). One of exactly `SEEN_WINDOW_MAX` is judged.
+#[test]
+fn window_past_the_cap_is_seen_too_old() {
+    assert_eq!(SEEN_WINDOW_MAX, 1024);
+    let mut log = Log::new(with_clips(&[10]));
+    for r in 0..=SEEN_WINDOW_MAX {
+        let v = if r % 2 == 0 { 0.25 } else { 0.75 };
+        log.commit("bob", &format!("b{r}"), vec![opacity("c1", v)]);
+    }
+    let head = log.records.len() as u64;
+    let t = mine("alice", "tx-mine", head, vec![opacity("c1", 0.5)]);
+    let own = apply_tx(log.head(), &t, &mut MemIds::after(log.head()))
+        .unwrap()
+        .diff;
+    let inverses: Vec<&[Op]> = log.inverses.iter().map(Vec::as_slice).collect();
+    let e = judge_rewinding(&t, &own, &log.window(0, head), log.head(), &inverses)
+        .expect_err("a window past the cap");
+    assert_eq!(
+        reason_of(&e),
+        ("CONFLICT", reasons::SEEN_TOO_OLD, &serde_json::Value::Null)
+    );
+    // At the cap it is judged: the first of bob's records it meets is named.
+    let all = judge_rewinding(&t, &own, &log.window(1, head), log.head(), &inverses[1..])
+        .unwrap()
+        .expect("a conflict")
+        .into_vec();
+    assert_eq!(
+        (all[0].reason.as_str(), all[0].against_tx.as_deref()),
+        (reasons::SAME_PARAM, Some("b1"))
+    );
+}
+
+/// An inverse that does not apply leaves the window unjudgeable: `SEEN_TOO_OLD`, and no state
+/// it left half rewound is handed on (its second op fails after its first applied).
+#[test]
+fn an_inverse_that_fails_is_seen_too_old() {
+    let mut log = Log::new(with_clips(&[10]));
+    log.commit("bob", "b1", vec![opacity("c1", 0.3)]);
+    log.commit("bob", "b2", vec![opacity("c1", 0.6)]);
+    let broken = vec![opacity("c1", 1.0), opacity("nope", 1.0)];
+    let inverses: Vec<&[Op]> = vec![&broken, &log.inverses[1]];
+    let mut stepped = Vec::new();
+    let e = rewind("tx-mine", log.head(), &inverses, |i, before, after| {
+        assert_eq!(
+            (before, after),
+            (&log.states[i], &log.states[i + 1]),
+            "record {i}"
+        );
+        stepped.push(i);
+        Ok(())
+    })
+    .expect_err("record 0's inverse fails");
+    assert_eq!(
+        reason_of(&e),
+        ("CONFLICT", reasons::SEEN_TOO_OLD, &serde_json::Value::Null)
+    );
+    assert_eq!(stepped, [1], "only the record rewound whole");
+}
+
+/// An inverse that names a new entity by a placeholder takes its id past those of the state
+/// it is replayed on, as `MemIds::after` of that state gives it; the states around every
+/// record still follow the inverses.
+#[test]
+fn an_inverse_taking_an_id_takes_the_next_one() {
+    let tl = with_clips(&[10]).timelines[0].id.clone();
+    let marker = |label: &str| -> Op {
+        MarkerAdd {
+            id: "$m".into(),
+            timeline: tl.clone(),
+            at: secs(2),
+            duration: None,
+            label: label.into(),
+            color: None,
+        }
+        .into()
+    };
+    // `m1` is taken: counters not counted from the state would hand it out again.
+    let mut log = Log::new(apply(&with_clips(&[10]), vec![marker("intro")]).project);
+    log.commit("bob", "b1", vec![opacity("c1", 0.3)]);
+    log.commit("bob", "b2", vec![opacity("c1", 0.6)]);
+    let mut taking = log.inverses[1].clone();
+    taking.push(marker("back"));
+    let want = fin_core::IdAlloc::next(&mut MemIds::after(log.head()), fin_core::IdKind::Marker);
+    assert_ne!(want, "m1");
+    let inverses: Vec<&[Op]> = vec![&log.inverses[0], &taking];
+    let mut seen = Vec::new();
+    rewind("tx-mine", log.head(), &inverses, |i, before, after| {
+        let markers = |p: &Project| -> Vec<String> {
+            let mut all: Vec<String> = p.timelines[0]
+                .markers
+                .iter()
+                .map(|m| m.id.clone())
+                .collect();
+            all.sort();
+            all
+        };
+        seen.push((i, markers(before), markers(after)));
+        Ok(())
+    })
+    .unwrap();
+    let (old, new) = (vec!["m1".to_string()], vec!["m1".to_string(), want]);
+    assert_eq!(seen, [(1, new.clone(), old), (0, new.clone(), new)]);
+}
+
+/// Counted from the state being rewound, not the head: bob adds `m2` and then removes it, so
+/// the head's counters would hand `m2` out again to record 0's inverse, which runs where `m2`
+/// still is.
+#[test]
+fn an_inverse_below_a_removal_counts_ids_from_its_own_state() {
+    let tl = with_clips(&[10]).timelines[0].id.clone();
+    let marker = |label: &str| -> Op {
+        MarkerAdd {
+            id: "$m".into(),
+            timeline: tl.clone(),
+            at: secs(2),
+            duration: None,
+            label: label.into(),
+            color: None,
+        }
+        .into()
+    };
+    let mut log = Log::new(apply(&with_clips(&[10]), vec![marker("intro")]).project);
+    log.commit("bob", "b1", vec![marker("outro")]);
+    let removal: Op = fin_core::MarkerRemove {
+        marker: "m2".into(),
+    }
+    .into();
+    log.commit("bob", "b2", vec![removal]);
+    let mut taking = log.inverses[0].clone();
+    taking.push(marker("back"));
+    let next =
+        |p: &Project| fin_core::IdAlloc::next(&mut MemIds::after(p), fin_core::IdKind::Marker);
+    assert_eq!(
+        (next(&log.states[1]), next(log.head())),
+        ("m3".into(), "m2".into())
+    );
+    let inverses: Vec<&[Op]> = vec![&taking, &log.inverses[1]];
+    let mut seen = Vec::new();
+    rewind("tx-mine", log.head(), &inverses, |i, before, _| {
+        let mut all: Vec<String> = before.timelines[0]
+            .markers
+            .iter()
+            .map(|m| m.id.clone())
+            .collect();
+        all.sort();
+        seen.push((i, all));
+        Ok(())
+    })
+    .unwrap();
+    let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(seen, [(1, ids(&["m1", "m2"])), (0, ids(&["m1", "m3"]))]);
 }

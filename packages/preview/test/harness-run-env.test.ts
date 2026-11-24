@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync 
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { finBinary, finEnv, makeRunRoot } from "../harness/run-env.ts";
+import { finBinary, finEnv, failAfterRemoving, makeRunRoot, removeRunDirs } from "../harness/run-env.ts";
 
 const made: string[] = [];
 afterEach(() => {
@@ -69,5 +69,41 @@ describe("the client-path run's fin", () => {
   it("fin_binary_is_the_release_build_of_the_target_dir", () => {
     expect(finBinary("/repo", {}, "linux")).toBe(join(resolve("/repo", "target"), "release", "fin"));
     expect(finBinary("/repo", { CARGO_TARGET_DIR: "/t" }, "win32")).toBe(join(resolve("/t"), "release", "fin.exe"));
+  });
+
+  it("run_dirs_are_removed_with_retries", () => {
+    // #593: on Windows a just-stopped server's workers still hold files for a moment (EPERM);
+    // Node's rm retries EBUSY/EPERM only when asked. Every folder is tried even if one fails.
+    const calls: Array<{ path: string; opts: { maxRetries?: number; retryDelay?: number } }> = [];
+    const rm = (path: string, opts: { maxRetries?: number; retryDelay?: number }) => {
+      calls.push({ path, opts });
+      if (path === "a") throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+    };
+    expect(() => removeRunDirs(["a", undefined, "b"], rm)).toThrow("EPERM");
+    expect(calls.map((c) => c.path)).toEqual(["a", "b"]);
+    for (const { opts } of calls) {
+      expect(opts).toMatchObject({ recursive: true, force: true });
+      expect(opts.maxRetries).toBeGreaterThanOrEqual(10);
+      expect(opts.retryDelay).toBeGreaterThan(0);
+    }
+  });
+
+  it("a_failed_cleanup_keeps_the_original_error", () => {
+    // Review of #593: on an error path the reason the run failed must survive a failed cleanup.
+    const cause = new Error("finisherd exited 1: SERVER_DATA_UNSAFE");
+    const ok = () => undefined;
+    expect(() => failAfterRemoving(cause, ["a"], ok)).toThrow(cause);
+    const locked = () => {
+      throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+    };
+    let thrown: unknown;
+    try {
+      failAfterRemoving(cause, ["a"], locked);
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBeInstanceOf(AggregateError);
+    expect((thrown as AggregateError).message).toContain("SERVER_DATA_UNSAFE");
+    expect((thrown as AggregateError).errors[0]).toBe(cause);
   });
 });

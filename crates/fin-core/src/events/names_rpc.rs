@@ -82,6 +82,8 @@ pub static RPC_METHODS: NameTable = NameTable::new(
         "auth.whoami",
         "branch.create",
         "branch.list",
+        "branch.seen",
+        "branch.seen.ack",
         "branch.set",
         "console.challenge",
         "diagnostics.consent",

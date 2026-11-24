@@ -367,8 +367,10 @@ fn mid_marker_counting_expands_no_arc() {
 /// A `marker-mid` set on a group is drawn on the shapes usvg draws below it, never on what a
 /// `<defs>` (or another container usvg does not draw in place) holds unless it is referenced
 /// (#584): an unused circle there, whose mid placements are not counted, and an unused arc past
-/// the cubic budget leave the verdict and the charge as without them. A used one is charged: a
-/// `<use>` copy, and a referenced mask's content (inheriting the group's `marker-mid`).
+/// the cubic budget leave the verdict and the charge as without them, as do an unused `<symbol>`,
+/// `<pattern>` or `<marker>`. A used one is charged: a `<use>` copy (of a definition or a
+/// `<symbol>`), a referenced mask's, pattern's or marker's content (inheriting the group's
+/// `marker-mid`), and what a nested `<svg>` holds.
 #[test]
 fn mid_markers_skip_unused_definitions() {
     let _serial = serial();
@@ -388,12 +390,20 @@ fn mid_markers_skip_unused_definitions() {
         r#"<defs><g><path d="M0 0 A1e33 1e33 0 1 1 1e33 1e33"/></g></defs>"#,
         r#"<mask id="k"><circle r="10"/></mask>"#,
         r##"<defs><g marker-mid="url(#m)"><circle r="10"/></g></defs>"##,
+        r#"<symbol id="s"><circle r="10"/></symbol>"#,
+        r#"<defs><pattern id="p" width="5" height="5"><circle r="10"/></pattern></defs>"#,
+        r#"<defs><marker id="u"><circle r="10"/></marker></defs>"#,
     ] {
         assert_eq!(bytes_of(&grouped(unused)), plain, "{unused}");
     }
     for used in [
         r##"<defs><circle id="c" r="10"/></defs><use href="#c"/>"##,
         r##"<defs><mask id="k"><circle r="10"/></mask></defs><rect width="5" height="5" mask="url(#k)"/>"##,
+        r##"<symbol id="s"><circle r="10"/></symbol><use href="#s"/>"##,
+        r##"<defs><pattern id="p" width="5" height="5"><circle r="10"/></pattern></defs><rect width="5" height="5" fill="url(#p)"/>"##,
+        r##"<defs><marker id="u"><circle r="10"/></marker></defs><path d="M0 0 L5 5" marker-end="url(#u)"/>"##,
+        // A nested `<svg>` is drawn in place: what it holds is charged.
+        r#"<svg width="20" height="20"><circle r="10"/></svg>"#,
     ] {
         let e = svg::sanitise_for(&grouped(used), &faces).unwrap_err();
         assert_eq!(e.code, "SVG_UNSAFE", "{used}: {e:?}");

@@ -327,6 +327,7 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   "project.events": { scopes: ["project.read"], resolve: PROJECT },
   "tx.get": { scopes: ["project.read"], resolve: PROJECT },
   "history.log": { scopes: ["project.read"], resolve: BRANCH },
+  "branch.seen": { scopes: ["project.read"], resolve: BRANCH }, "branch.seen.ack": { scopes: ["project.read"], resolve: BRANCH }, // arch D41 (#303)
   "eval.frame": { branchDefault: "main", scopes: ["project.read"], resolve: BRANCH },
   "eval.audio": { branchDefault: "main", scopes: ["project.read"], resolve: BRANCH },
   "fonts.catalog": { scopes: ["server.read"] },

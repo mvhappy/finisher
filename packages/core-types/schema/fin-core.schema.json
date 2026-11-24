@@ -18492,6 +18492,12 @@
         },
         "projectId": {
           "type": "string"
+        },
+        "seenRev": {
+          "description": "The rev the invoker last read on the branch (arch D41): a person's `fin` sends its own;\nfor an `agent` or `mcp` invoker the server uses the cursor it keeps and ignores this.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [

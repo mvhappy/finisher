@@ -718,7 +718,8 @@ fn svg_text_draws_only_with_every_checked_face() {
 /// A look shapes with exactly its check's faces or none (#130 re-review, R2): a check that
 /// bounded `TestSans` and `TestHan` under a snapshot that pins `TestHan` alone never shapes with
 /// `TestHan` alone (its bytes are all there). The text draws nothing: `TestSans` is
-/// `FONT_UNPINNED`, `TestHan` a part skip `faceMissing`, not retryable.
+/// `FONT_UNPINNED`, `TestHan` a part skip `otherFaces`, retryable (#584: the host starts the
+/// check of the faces the snapshot pins).
 #[test]
 fn svg_text_draws_no_face_when_a_checked_face_is_unpinned() {
     let (sans, han) = (fin_testfonts::test_sans(), fin_testfonts::test_han());
@@ -743,8 +744,8 @@ fn svg_text_draws_no_face_when_a_checked_face_is_unpinned() {
         ),
     ];
     assert_eq!(got, want, "{skips}");
-    assert_eq!(skips[1]["details"]["why"], "faceMissing", "{skips}");
-    assert_eq!(skips[1]["details"]["retryable"], false, "{skips}");
+    assert_eq!(skips[1]["details"]["why"], "otherFaces", "{skips}");
+    assert_eq!(skips[1]["details"]["retryable"], true, "{skips}");
 }
 
 /// [`replay_grants_checks_only_when_trusted`] without a GPU (#282), for both check files: a

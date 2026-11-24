@@ -11,6 +11,9 @@ test-measurer = []
 # `history::work` counts planning work (records decoded, steps prepared) for tests; never in a
 # shipped build.
 test-work = []
+# `rebase::canary_drop_entity_hits`, the seen-rev oracle's mutation canary (#608); only the
+# self dev-dependency enables it, never a shipped build (`check-test-hooks`).
+test-hooks = []
 
 [dependencies]
 # Analysis recipe ids (plan 8C Decision 1): BLAKE3 over the canonical recipe; portable on wasm32.
@@ -24,6 +27,6 @@ thiserror = "2"
 unicode-script = "0.5"
 
 [dev-dependencies]
-fin-core = { path = ".", features = ["test-measurer", "test-work"] }
+fin-core = { path = ".", features = ["test-hooks", "test-measurer", "test-work"] }
 # No `fork`/`timeout` (wait-timeout does not build for wasm32-wasip1, where the eval corpus runs).
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }

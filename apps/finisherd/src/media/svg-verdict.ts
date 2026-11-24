@@ -27,8 +27,14 @@
 // whose newest stamp was older than [`SVG_STAMP_GRANULARITY_MS`] when its read started (git's racy
 // index rule, #277): a same-size rewrite in the stamp's own tick (FAT's 2 s, exFAT's 10 ms, a kernel
 // tick) keeps the identity, so a file changed that lately is hashed again on each poll; any later
-// rewrite moves the stamp. The clock is this host's: a network file system whose server's clock
-// runs behind by about the granularity or more can still keep a racy hash. Files are read
+// rewrite moves the stamp. The identity must also have been seen unchanged for more than the
+// granularity on the monotonic clock (#600), so a step of the wall clock (NTP), or a file server's
+// clock running behind this host's, settles no racy file (the wall-clock rule is kept beside it as
+// belt and braces); a stamp ahead of the wall clock (`touch -d`, an extracted archive, a file server
+// ahead) is settled by that observation alone, not hashed on every poll until its date. So a file is
+// read and hashed twice before its hash is kept (again after its hash leaves the cache). Identities seen and not yet settled are bounded ([`SVG_OBSERVATIONS_KEPT`],
+// oldest out first: one pushed out is only seen afresh). A stale stat a network file system's
+// attribute cache returns (`acregmin`/`actimeo`) after another client's rewrite is not seen. Files are read
 // and hashed one at a time (concurrent polls of one file share one read), each read at most
 // `SVG_READ_LIMIT + 1` bytes and under a deadline that fails that request only and frees the queue
 // (review N1): polling re-reads no settled file, and a stalled file system holds up no other
@@ -61,6 +67,8 @@ export const SVG_READ_DEADLINE_MS = 10_000;
 export const SVG_STAMP_GRANULARITY_MS = 2_000;
 /** File hashes kept (least recently used out first). */
 const HASHES_KEPT = 1024;
+/** File identities seen but not yet settled kept, for the monotonic half of the racy rule (oldest out first). */
+export const SVG_OBSERVATIONS_KEPT = HASHES_KEPT;
 /** Check outcomes kept (oldest out first). */
 const OUTCOMES_KEPT = 4096;
 
@@ -78,6 +86,8 @@ export interface SvgVerdictDeps {
   readonly readDeadlineMs?: number;
   /** The clock (tests). */
   readonly now?: () => number;
+  /** The monotonic clock in ms (tests); default `performance.now`. */
+  readonly monotonic?: () => number;
 }
 
 export interface SvgVerdictRequest {
@@ -196,6 +206,7 @@ const unchecked = (fingerprint: string, reason: string, retryAfterMs: number, ca
 
 export function makeSvgVerdicts(deps: SvgVerdictDeps): SvgVerdicts {
   const now = deps.now ?? Date.now;
+  const monotonic = deps.monotonic ?? (() => performance.now());
   const fs: SvgFs = { stat: deps.fs?.stat ?? lstatRegular, read: deps.fs?.read ?? readUpTo };
   const limit = deps.readLimit ?? SVG_READ_LIMIT;
   const deadline = deps.readDeadlineMs ?? SVG_READ_DEADLINE_MS;
@@ -208,6 +219,16 @@ export function makeSvgVerdicts(deps: SvgVerdictDeps): SvgVerdicts {
   /** Each (fingerprint, file, BLAKE3)'s last background check (review N5): running, or how it ended and when. */
   const outcomes = new Map<string, { readonly running: Promise<EnsureOutcome> } | { readonly ended: EnsureOutcome; readonly at: number }>();
 
+  /** When each file identity not yet settled was first seen (monotonic ms), oldest first. */
+  const firstSeen = new Map<string, number>();
+  /** How long (ms) the identity `key` has been seen unchanged, as of `at`. */
+  const seenFor = (key: string, at: number): number => {
+    const first = firstSeen.get(key);
+    if (first !== undefined) return at - first;
+    firstSeen.set(key, at);
+    if (firstSeen.size > SVG_OBSERVATIONS_KEPT) firstSeen.delete(firstSeen.keys().next().value as string);
+    return 0;
+  };
   const keyOf = (id: FileId) => `${id.dev}:${id.ino}:${id.size}:${id.mtimeNs}:${id.ctimeNs}`;
   const cached = (key: string): string | undefined => {
     const hit = hashes.get(key);
@@ -224,15 +245,19 @@ export function makeSvgVerdicts(deps: SvgVerdictDeps): SvgVerdicts {
     const hit = cached(key);
     if (hit !== undefined) return hit;
     if (id.size > BigInt(limit)) throw tooLarge(id.size, limit);
-    // A stamp in the granularity of the read's start (or ahead of it): a rewrite after the read
-    // could share it (the racy rule, module docs), so the hash is not kept.
+    // A stamp in the granularity of the read's start, or an identity seen for less than it: a
+    // rewrite after the read could share it (the racy rule, module docs), so the hash is not kept.
+    // A stamp ahead of the wall clock is settled by the monotonic observation alone.
     const newest = id.mtimeNs > id.ctimeNs ? id.mtimeNs : id.ctimeNs;
-    const settled = BigInt(Math.floor(now())) * 1_000_000n - newest > BigInt(SVG_STAMP_GRANULARITY_MS) * 1_000_000n;
+    const nowNs = BigInt(Math.floor(now())) * 1_000_000n;
+    const stampSettled = nowNs - newest > BigInt(SVG_STAMP_GRANULARITY_MS) * 1_000_000n || newest > nowNs;
+    const settled = seenFor(key, monotonic()) > SVG_STAMP_GRANULARITY_MS && stampSettled;
     const bytes = await fs.read(path, limit, id);
     const h = (deps.digest ?? (await blake3Digest()))(bytes);
     // Kept only when the file is the one stat'ed before the read.
     if (settled && keyOf(await fs.stat(path)) === key) {
       hashes.set(key, h);
+      firstSeen.delete(key);
       if (hashes.size > HASHES_KEPT) hashes.delete(hashes.keys().next().value as string);
     }
     return h;

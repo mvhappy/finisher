@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use fin_codecs::{DecodeThreads, FrameReader, ProbeResult};
 use fin_compositor::LayerIssue;
 use fin_container::Limits;
-use fin_library::{Expect, OpenError, RawRel};
+use fin_library::{AbsoluteOpenError, Expect, OpenError};
 use fin_media::jobs::{LOOK_MAX_SIDE, ManifestAsset, ManifestProxy, OriginalFile};
 use serde_json::{Value, json};
 
@@ -73,17 +73,13 @@ pub fn open_original_in(o: &OriginalFile, confine: Option<&Path>) -> Result<File
             format!("{} is outside the replay directory", o.path),
         ));
     }
-    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
-        return Err(refuse("notAbsolute", format!("{} names no file", o.path)));
-    };
-    if !path.is_absolute() {
-        return Err(refuse("notAbsolute", format!("{} is not absolute", o.path)));
-    }
-    let name = name
-        .to_str()
-        .ok_or_else(|| refuse("badName", format!("{} is not UTF-8", o.path)))?;
-    let rel = RawRel::new(vec![name.as_bytes().to_vec()])
-        .map_err(|e| refuse("badName", format!("{}: {e}", o.path)))?;
+    // The split the host's check uses too (`fin_library::split_absolute`, #583).
+    let (dir, rel) = fin_library::split_absolute(path).map_err(|e| match e {
+        AbsoluteOpenError::NoFile => refuse("notAbsolute", format!("{} names no file", o.path)),
+        AbsoluteOpenError::NotUtf8 => refuse("badName", format!("{} is not UTF-8", o.path)),
+        AbsoluteOpenError::BadName(why) => refuse("badName", format!("{}: {why}", o.path)),
+        _ => refuse("notAbsolute", format!("{} is not absolute", o.path)),
+    })?;
     let mut wire = json!({ "size": o.size, "mtimeNs": o.mtime_ns });
     if let Some(id) = &o.file_id {
         wire["fileId"] = json!(id);

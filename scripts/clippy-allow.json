@@ -69,7 +69,11 @@
   },
   {
     "path": "crates/fin-workers/src/media/fonts.rs",
-    "reason": "Stats a file of the server's own font cache, and a job's granted asset font files, without following links: the cache's for fin_library::open_for_read's expectation, both to tell when bytes kept in memory are stale; its tests write a cache by path."
+    "reason": "Stats a file of the server's own font cache, and a job's granted asset font files, without following links: the cache's for fin_library::open_for_read's expectation, both to tell when bytes kept in memory are stale."
+  },
+  {
+    "path": "crates/fin-workers/src/media/fonts_test.rs",
+    "reason": "Unit tests write a font cache and font asset files into a temporary directory by path, and rewrite, replace and link them between reads; never a library path."
   },
   {
     "path": "crates/fin-workers/src/media/svgs_tests.rs",

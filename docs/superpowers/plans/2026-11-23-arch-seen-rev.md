@@ -299,8 +299,13 @@ serialises `CoreError.details` whole: check, no change expected).
    judgment runs on that diff, and only then the rebase. A tx that does not apply at its base
    keeps today's path (`failed_at_base`). A dry run (`plan_commit_expecting`) judges too.
 5. *Window size.* A resumed session may hold a cursor thousands of records old, read under the
-   write lock. **Decided:** more than `SEEN_WINDOW_MAX = 4096` records in the window refuses
+   write lock. **Decided:** more than `SEEN_WINDOW_MAX = 1024` records in the window refuses
    with `CONFLICT {reason: SEEN_TOO_OLD}` (no `againstTx`), fix "read the branch again".
+   *Owner decision (2026-11-24, #609):* 1024, not 4096. `fin_core::rebase::SEEN_WINDOW_MAX`
+   is the constant; `judge_rewinding` refuses a longer window itself, before judging or
+   rewinding (the store's check on the rev distance, below, still comes first). The rewind
+   copies the head twice, not once per record, and counts ids only when an inverse takes one:
+   ~15 ms for 1024 records on 2000 items over 20 tracks (release; was ~0.45 s).
 6. *Every conflict names its author.* **Decided:** the store adds `details.since {rev, author}`
    to any `Conflict` that has an `against_tx` (the rebase's too), from the record it already
    holds; D41's "names the other author" then holds whichever rule refused.

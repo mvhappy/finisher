@@ -7,7 +7,7 @@ import { HandshakeTag, revokeSelf } from "./auth/handshake.ts";
 import { TicketsTag } from "./auth/tickets.ts";
 import { CredentialsTag } from "./auth/credentials.ts";
 import { KEY_BYTES } from "./auth/crypto.ts";
-import { revokeCredential } from "./auth/revoke.ts";
+import { revokeCredential, rotateMaster } from "./auth/revoke.ts";
 import { deviceHandlers } from "./auth/device-rpc.ts";
 import { PairingTag } from "./auth/pairing.ts";
 import { DeviceAccessTag } from "./net/remote-wiring.ts";
@@ -39,7 +39,8 @@ import { rulesHandlers } from "./agent/rules-rpc.ts";
 import { SavedPrompts } from "./agent/saved-prompts.ts";
 import { savedPromptHandlers } from "./agent/saved-prompts-rpc.ts";
 import { AgentRuntimeTag } from "./agent/wiring.ts";
-import { agentBranchLimitsExcept, whoamiAuthor } from "./chain/policy.ts";
+import { agentBranchLimitsExcept, stampedAuthor, whoamiAuthor } from "./chain/policy.ts";
+import { branchSeenHandlers, seedFirstWrite } from "./branch-seen.ts";
 import { protectedBranches } from "./chain/protected.ts";
 import { Fonts } from "./fonts.ts";
 import { hooksHandlers } from "./hooks/rpc.ts";
@@ -236,6 +237,7 @@ export const HandlersLive = FinRpcs.toLayer(
       chained: () => chained,
       sessionOf: (p) => agents.store.get(p.id),
       authorOf: (p) => hooks.authorOf?.(p),
+      cursorOf: (a, p, b) => agents.store.cursors.get(a, p, b), // arch D41: an agent's command commits under the cursor read at invoke
       guard,
     });
     const served = withChain(FinRpcs.of({
@@ -364,31 +366,7 @@ export const HandlersLive = FinRpcs.toLayer(
         ),
       // A new `credential.master` (review of Tasks 8–9, M3): every credential ends with it.
       "auth.credential.rotateMaster": (_, options) =>
-        guard(
-          "auth.credential.rotateMaster",
-          Effect.try({
-            try: () => {
-              const by = principalOf(options);
-              let ended = 0;
-              for (const ref of credentials.rotateMaster(randomBytes(KEY_BYTES))) {
-                try {
-                  if (revokeCredential(ownerRevoke, ref, { rpc: "auth.credential.rotateMaster", reason: "owner" }).revoked) ended++;
-                } catch (e) {
-                  // The new master already stops it from proving; its connections end at their next request.
-                  process.stderr.write(`finisherd: warning: cannot end credential ${ref.id}: ${String(e)}\n`);
-                }
-              }
-              audit.append({
-                kind: "credential.rotateMaster",
-                principal: { kind: by.kind, id: by.id },
-                outcome: "ok",
-                details: { count: ended, transport: connections.transport },
-              });
-              return { ended };
-            },
-            catch: toFinError,
-          }),
-        ),
+        guard("auth.credential.rotateMaster", Effect.try({ try: () => rotateMaster({ ...ownerRevoke, rotate: () => credentials.rotateMaster(randomBytes(KEY_BYTES)) }, principalOf(options), connections.transport), catch: toFinError })),
       // Paths are absolute and normalised, or `INVALID_PATH` (5A Decision 35), counted in rpc.stats.
       "project.create": ({ dir, name, rate, idemKey }) =>
         guard("project.create", createProject(admin.control.serverData, { dir, name, rate, idemKey }, registry.create)), // without `dir`: in the server's project folder (#318)
@@ -416,7 +394,7 @@ export const HandlersLive = FinRpcs.toLayer(
         const [{ projectId, tx, generation, expectRev }, plan] = [payload, isDryRunCommit(payload)];
         const sent = txToCommit(tx, options, withoutVia);
         const vet = (c: CommittedTx) => (plan ? Effect.void : (vetted?.committed(projectId, chainOf(options)?.principal, c) ?? Effect.void));
-        return guard("tx.commit", withMeta(options, (m) => ("dryRun" in sent ? Effect.succeed(sent as never) : Effect.tap(placingCommit(placing, projectId, sent.tx, registry.commit(projectId, sent.tx, generation, expectRev === undefined ? m : { ...m, expectRev }, { principal: chainOf(options)?.principal, projects }, plan), { plan }), vet))));
+        return guard("tx.commit", withMeta(options, (m) => ("dryRun" in sent ? Effect.succeed(sent as never) : Effect.tap(placingCommit(placing, projectId, sent.tx, registry.commit(projectId, sent.tx, generation, expectRev === undefined ? m : { ...m, expectRev }, { principal: chainOf(options)?.principal, projects }, plan), { plan }), (c) => Effect.andThen(vet(c), seedFirstWrite(agents.store.cursors, options, plan))))));
       },
       "snapshot.get": ({ projectId, branch }) => guard("snapshot.get", registry.snapshot(projectId, branch)),
       // Errors (unknown project, bad range) travel in the stream's error channel.
@@ -477,6 +455,7 @@ export const HandlersLive = FinRpcs.toLayer(
         guard("project.acknowledgeSalvage", withCredential(options, (meta) => Effect.map(registry.acknowledgeSalvage(projectId, copy, meta), (acknowledged) => ({ acknowledged })))),
       "tx.get": ({ projectId, txId }) => guard("tx.get", registry.txGet(projectId, txId)),
       "history.log": ({ projectId, branch, before, limit }) => guard("history.log", registry.historyLog(projectId, branch, before, limit)),
+      ...branchSeenHandlers({ guard, principalOf, authorOf: (p) => stampedAuthor(p, hooks), cursors: agents.store.cursors, resolveBranch: registry.resolveBranch, summary: (projectId, b, from, upTo, reader) => registry.on(projectId, (e) => e.branchSeen(b, from, upTo, reader)) }), // arch D41 (#303)
       "eval.frame": ({ projectId, branch, timeline, at, rev }) =>
         guard("eval.frame", registry.evalFrame(projectId, branch ?? "main", timeline, at, rev)),
       "eval.audio": ({ projectId, branch, timeline, from, to, rev }) =>
@@ -592,6 +571,7 @@ export const HandlersLive = FinRpcs.toLayer(
       agentAsk,
       // Copied or moved server data refuses devices until its owner decides (5B Decision 31).
       refuse: (p) => (isDevice(p) && environment.state() === "moved" ? envMoved() : undefined),
+      seen: { cursorOf: (a, p, b) => agents.store.cursors.get(a, p, b), resolveBranch: registry.resolveBranch }, // arch D41: an agent write's `seenRev`
       pluginCommands: { writes: (p, name) => (pluginCommands === undefined ? Effect.succeed(undefined) : pluginCommands.registry.writes(p, name)) },
     });
     chained = served as unknown as typeof chained;

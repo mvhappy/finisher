@@ -51,6 +51,7 @@ pub mod listen;
 mod locate;
 pub mod matte_job;
 mod matte_stage;
+pub mod original_match;
 pub mod pcm;
 pub mod preview;
 pub mod proxy;

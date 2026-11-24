@@ -11723,6 +11723,11 @@ export interface PluginCommandRunRequest {
    */
   name: string;
   projectId: string;
+  /**
+   * The rev the invoker last read on the branch (arch D41): a person's `fin` sends its own;
+   * for an `agent` or `mcp` invoker the server uses the cursor it keeps and ignores this.
+   */
+  seenRev?: number;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
