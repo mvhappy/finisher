@@ -66,6 +66,39 @@ export async function confirmed(c: { call(tag: string, payload: unknown): Promis
   return c.call(tag, { ...payload, challenge: code });
 }
 
+/**
+ * A connection proved as a fresh `agent` or `mcp` credential, minted through `console`, and the
+ * author the server stamps on its writes (`<kind>:<id>`). A person's principal may not write as
+ * an agent or MCP (`reservedAuthor`, arch D44): records that must be a credential's go through one.
+ */
+export async function credentialClient(
+  server: { info: ServerInfo },
+  console: { call(tag: string, payload: unknown): Promise<Exit> },
+  kind: "agent" | "mcp",
+  extra: Record<string, unknown> = {},
+): Promise<{ client: NdjsonClient; author: string; file: MintedFile }> {
+  const { credential, file } = ok<{ credential: { id: string }; file: MintedFile }>(await confirmed(console, "auth.credential.mint", { kind, label: "test", ...extra }));
+  return { client: await proveMinted(server, file), author: `${kind}:${credential.id}`, file };
+}
+
+/** A minted credential's file, as `auth.credential.mint` answers it. */
+export interface MintedFile {
+  readonly env: string;
+  readonly kind: string;
+  readonly id: string;
+  readonly key: string;
+}
+
+/** A new connection proved as the minted credential `file` (again after a restart, say). */
+export async function proveMinted(server: { info: ServerInfo }, file: MintedFile): Promise<NdjsonClient> {
+  const client = await NdjsonClient.connect(server.info.socket);
+  const { clientNonce, exit } = await hello(client, { env: file.env, endpoint: canonicalEndpoint(server.info.socket), credential: { kind: file.kind, id: file.id } });
+  const answer = ok<{ envId: string; endpoint: string; serverNonce: string }>(exit);
+  const mac = proveMac(b64u.decode(file.key)!, answer.envId, answer.endpoint, b64u.decode(answer.serverNonce)!, clientNonce);
+  ok(await client.call("auth.prove", { mac: b64u.encode(mac) }));
+  return client;
+}
+
 /** Unwraps a successful exit or throws with the error frame. */
 export function ok<A = unknown>(exit: Exit): A {
   if (!exit.ok) throw new Error(`expected success, got ${JSON.stringify(exit.error)}`);
