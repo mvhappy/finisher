@@ -5,9 +5,9 @@ use fin_jobs::KindParams;
 use fin_jobs::kinds::{find, schema_as, validate_as};
 use fin_media::jobs::{
     CapabilitiesParams, EncoderQualityParams, FramesParams, ListenParams, LookParams,
-    MatteEncodeParams, PcmParams, PreviewFramesParams, ProbeDeepParams, ProxyParams, RenderParams,
-    ShaderCacheParams, SvgCheckParams, TemplateCheckParams, TestMatteProducerParams, ThumbsParams,
-    WaveParams,
+    MatteEncodeParams, PcmParams, PreviewFramesParams, ProbeDeepParams, ProxyLibraryFile,
+    ProxyParams, RenderParams, ShaderCacheParams, SvgCheckParams, TemplateCheckParams,
+    TestMatteProducerParams, ThumbsParams, WaveParams,
 };
 use napi_derive::napi;
 use serde_json::{Value, json};
@@ -196,6 +196,7 @@ fn validate_pcm(params: &Value) -> Result<Value, Vec<String>> {
     let filled = validate_as::<PcmParams>(params)?;
     let p: PcmParams = serde_json::from_value(filled.clone()).map_err(|e| vec![e.to_string()])?;
     p.check().map_err(|e| vec![e.message])?;
+    submitted_file(p.file.as_ref())?;
     Ok(filled)
 }
 
@@ -204,7 +205,14 @@ fn validate_proxy(params: &Value) -> Result<Value, Vec<String>> {
     let filled = validate_as::<ProxyParams>(params)?;
     let p: ProxyParams = serde_json::from_value(filled.clone()).map_err(|e| vec![e.to_string()])?;
     p.check().map_err(|e| vec![e.message])?;
+    submitted_file(p.file.as_ref())?;
     Ok(filled)
+}
+
+/// A library file as submitted carries the catalogue's `expect` (host only: the worker's params
+/// leave it out, #654).
+fn submitted_file(f: Option<&ProxyLibraryFile>) -> Result<(), Vec<String>> {
+    f.map_or(Ok(()), |f| f.check_submitted().map_err(|e| vec![e.message]))
 }
 
 /// `ThumbsParams`, then its counts, sizes and key (6B-1 Task 15).
