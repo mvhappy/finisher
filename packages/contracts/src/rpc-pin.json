@@ -1,0 +1,162 @@
+{
+  "tags": [
+    "jobs.cancel",
+    "jobs.get",
+    "jobs.list",
+    "jobs.pause",
+    "jobs.resume",
+    "jobs.submit",
+    "jobs.wait",
+    "jobs.watch",
+    "jobs.workers",
+    "library.add",
+    "library.file",
+    "library.files",
+    "library.list",
+    "library.lookup",
+    "library.remove",
+    "library.scan",
+    "library.search",
+    "library.set",
+    "library.status",
+    "library.watch"
+  ],
+  "rules": {
+    "jobs.cancel": {
+      "escalate": "fn:(_, facts) => jobControl(facts)",
+      "resolve": [
+        "job"
+      ],
+      "scopes": [
+        "jobs.read"
+      ]
+    },
+    "jobs.get": {
+      "resolve": [
+        "job"
+      ],
+      "scopes": [
+        "jobs.read"
+      ]
+    },
+    "jobs.list": {
+      "resolve": [
+        "jobProject"
+      ],
+      "scopes": [
+        "jobs.read"
+      ]
+    },
+    "jobs.pause": {
+      "allProjects": "fn:(p) => p.all === true",
+      "escalate": "fn:(p, facts) => p.all === true ? [\"jobs.control\"] : jobControl(facts)",
+      "resolve": [
+        "job"
+      ],
+      "scopes": [
+        "jobs.read"
+      ]
+    },
+    "jobs.resume": {
+      "allProjects": "fn:(p) => p.all === true",
+      "escalate": "fn:(p, facts) => p.all === true ? [\"jobs.control\"] : jobControl(facts)",
+      "resolve": [
+        "job"
+      ],
+      "scopes": [
+        "jobs.read"
+      ]
+    },
+    "jobs.submit": {
+      "escalate": "fn:(_, facts) => facts.kindScopes ?? []",
+      "resolve": [
+        "jobProject",
+        "jobKind"
+      ],
+      "scopes": [
+        "jobs.submit"
+      ]
+    },
+    "jobs.wait": {
+      "scopes": [
+        "jobs.read"
+      ]
+    },
+    "jobs.watch": {
+      "scopes": [
+        "jobs.read"
+      ]
+    },
+    "jobs.workers": {
+      "allProjects": "fn:() => true",
+      "scopes": [
+        "jobs.control"
+      ]
+    },
+    "library.add": {
+      "resolve": [
+        "libraryRoot"
+      ],
+      "scopes": [
+        "library.admin"
+      ]
+    },
+    "library.file": {
+      "scopes": [
+        "library.read"
+      ]
+    },
+    "library.files": {
+      "scopes": [
+        "library.read"
+      ]
+    },
+    "library.list": {
+      "scopes": [
+        "library.read"
+      ]
+    },
+    "library.lookup": {
+      "escalate": "fn:(p) => p.hashCandidates === true ? [\"library.scan\", \"jobs.submit\"] : []",
+      "scopes": [
+        "library.read"
+      ]
+    },
+    "library.remove": {
+      "scopes": [
+        "library.admin"
+      ]
+    },
+    "library.scan": {
+      "scopes": [
+        "library.scan",
+        "jobs.submit"
+      ]
+    },
+    "library.search": {
+      "scopes": [
+        "library.read"
+      ]
+    },
+    "library.set": {
+      "escalate": "fn:(p) => LIBRARY_ADMIN_FIELDS.some((f) => p[f] !== undefined) ? [\"library.admin\"] : []",
+      "scopes": [
+        "library.scan"
+      ]
+    },
+    "library.status": {
+      "scopes": [
+        "library.read"
+      ]
+    },
+    "library.watch": {
+      "scopes": [
+        "library.read"
+      ]
+    }
+  },
+  "streams": [
+    "jobs.watch",
+    "library.watch"
+  ]
+}
