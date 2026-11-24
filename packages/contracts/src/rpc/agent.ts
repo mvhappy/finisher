@@ -125,8 +125,10 @@ export const RULES: RulesFor<typeof RPCS> = {
   // change with the typed code. A rule's or trust's project is checked for reach.
   "agent.rules.list": { scopes: ["agent.read"], resolve: PROJECT },
   "agent.rules.add": { scopes: ["agent.admin"], resolve: PROJECT, only: "people" },
-  "agent.rules.remove": { scopes: ["agent.admin"], only: "people" },
-  // #672: rewrites the project's shared file; a dry run changes nothing, so it needs no code.
+  // A local rule, or one of a project's finisher.remembered.json (#678 review; its project checked for reach).
+  "agent.rules.remove": { scopes: ["agent.admin"], resolve: PROJECT, only: "people" },
+  // #672: rewrites the project's shared finisher.rules.json (and, #678, appends this server's other
+  // remembered allows to finisher.remembered.json); a dry run changes nothing, so it needs no code.
   "agent.rules.localize": { scopes: ["agent.admin"], resolve: PROJECT, only: "people", unconfirmedIf: (p) => (p.dryRun === true ? "readOnly" : undefined) },
   "agent.project.trust": { scopes: ["agent.admin"], resolve: PROJECT, only: "people" },
   "agent.hooks.list": { scopes: ["agent.admin"], resolve: PROJECT, only: "people", unconfirmed: "readOnly" }, // 7F: the hooks, a person's to read

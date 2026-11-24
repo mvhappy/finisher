@@ -20,7 +20,10 @@
 //   `finisher.remembered.json` (`remembered-file.ts`, owner decision 2026-11-24, #678) with its id,
 //   so its record still proves it there (it then applies with any trust row of the project, as that
 //   file's rules do, `trust.ts`); likewise only when the file applies (else `untrusted`). That file
-//   is written first (`withRemembered`), and put back as it was when the rules file's write fails;
+//   is written first (`withRemembered`), and put back as it was when the rules file's write fails
+//   (best effort: the write's own error is the one reported). An id it already holds as the same
+//   allow is not written twice; one it holds with another rule is a conflict, neither moved nor
+//   written, reported (`conflicted`);
 // - the file is written once (`rules-file.ts`: atomic replace, mode kept), with the same JSON
 //   values for every other key and rule, in order, re-serialised as `remember` writes them (its
 //   bytes are the same only when it was written that way); nothing to move writes nothing (a
@@ -70,6 +73,8 @@ export interface Localized {
   readonly foreign: ListedRule[];
   /** This server's other remembered allows moved to `finisher.remembered.json` (#678). */
   readonly relocated: ListedRule[];
+  /** Remembered allows not relocated: the remembered file holds their id with another rule (#678 review). */
+  readonly conflicted?: ListedRule[];
   readonly rulesHash: string;
 }
 
@@ -128,22 +133,30 @@ export function localize(d: LocalizeDeps, projectId: string, by: Principal, o: L
     else own.push({ index, rule, approvalId });
   });
   const flagged = (r: Rule, hostPath: "own" | "foreign") => ({ ...listed(r, applies), hostPath });
+  // The remembered file, read before anything is decided: an id it holds with another rule is a
+  // conflict (not moved, reported), one it holds as is is not written twice (a run cut short).
+  const siblingPath = join(dir, REMEMBERED_FILE);
+  const sibling = relocate.length === 0 ? undefined : readRulesFile(siblingPath, SIBLING);
+  const heldBy = new Map<unknown, unknown>((sibling === undefined ? [] : (parsedRules(sibling.bytes)?.rules ?? [])).flatMap((r) => (isObject(r) ? [[r.id, r] as const] : [])));
+  const same = (x: Own) => {
+    const h = heldBy.get(x.rule.id);
+    return isObject(h) && h.effect === "allow" && h.command === x.rule.command && h.where === undefined;
+  };
+  const conflicted = relocate.filter((x) => heldBy.has(x.rule.id) && !same(x));
+  relocate.splice(0, relocate.length, ...relocate.filter((x) => !conflicted.includes(x)));
   const answer = (rulesHash: string): Localized => ({
     moved: applies ? own.map((x) => flagged(x.rule, "own")) : [],
     untrusted: applies ? [] : [...own.map((x) => flagged(x.rule, "own")), ...relocate.map((x) => listed(x.rule, false))],
     foreign: foreign.map((r) => flagged(r, "foreign")),
     // Moved, they apply with the project's trust row (the file applies, so there is one).
     relocated: applies ? relocate.map((x) => listed(x.rule, d.ruleStore.trustOf(projectId) !== undefined, true)) : [],
+    ...(conflicted.length === 0 ? {} : { conflicted: conflicted.map((x) => listed(x.rule, applies, applies)) }),
     rulesHash,
   });
   if (o.dryRun || !applies || own.length + relocate.length === 0) return answer(hash);
 
-  // The remembered file first, checked and built before anything is written.
-  const siblingPath = join(dir, REMEMBERED_FILE);
-  const sibling = relocate.length === 0 ? undefined : readRulesFile(siblingPath, SIBLING);
-  // An id the file already holds (a run cut short between the two writes) is not written twice.
-  const held = new Set((sibling === undefined ? [] : (parsedRules(sibling.bytes)?.rules ?? [])).map((r) => (isObject(r) ? r.id : undefined)));
-  const entries = relocate.filter((x) => !held.has(x.rule.id)).map((x) => ({ id: x.rule.id, effect: "allow", command: x.rule.command }));
+  // The remembered file first, built before anything is written.
+  const entries = relocate.filter((x) => !heldBy.has(x.rule.id)).map((x) => ({ id: x.rule.id, effect: "allow", command: x.rule.command }));
   const siblingNext = relocate.length === 0 ? undefined : withRemembered(sibling?.bytes, entries, SIBLING);
   if (siblingNext !== undefined && siblingNext.length > RULES_FILE_MAX) throw fileFull(SIBLING, true);
   const gone = new Set([...own, ...relocate].map((x) => x.index));
@@ -164,9 +177,14 @@ export function localize(d: LocalizeDeps, projectId: string, by: Principal, o: L
     try {
       replaceFile(path, next, found.mode);
     } catch (e) {
-      if (siblingNext !== undefined) {
-        if (sibling === undefined) rmSync(siblingPath, { force: true });
-        else replaceFile(siblingPath, sibling.bytes, sibling.mode);
+      // Best effort: a failed restore never hides the write's own error.
+      try {
+        if (siblingNext !== undefined) {
+          if (sibling === undefined) rmSync(siblingPath, { force: true });
+          else replaceFile(siblingPath, sibling.bytes, sibling.mode);
+        }
+      } catch {
+        // The original error is the one reported.
       }
       throw e;
     }

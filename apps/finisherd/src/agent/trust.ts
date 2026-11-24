@@ -37,7 +37,8 @@
 //   version is a newer server's, and an older server never reads the file at all. Its allows lift
 //   only with this server's record (`RuleStore.proves`), as every remembered allow; trusting keeps
 //   the records of remembered rules either file holds (a remember before #678 wrote the rules
-//   file), dropping the rest only when the remembered file reads whole.
+//   file), dropping the rest only when the remembered file reads whole; so does every read of the
+//   project's rules (`pruneRemembered`), so a removed entry written back lifts nothing.
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { type Rule, RuleCommand, RuleEffect, type RuleLayer, RuleWhere } from "@finisher/contracts";
@@ -220,6 +221,19 @@ function mainRules(dir: string, trust: ProjectTrust | undefined): Omit<ProjectRu
   const reason = read.rules === undefined ? { reason: "invalidRules" as const } : {};
   if (status === "trusted") return { status, rules: read.rules ?? [unreadable("project", RULES_FILE)], ignored: [], rulesHash: read.hash, ...reason };
   return { status, rules: [], ignored: read.rules ?? [], rulesHash: read.hash, ...reason };
+}
+
+/**
+ * At every read of a project's rules (`LayeredRules.project`, #678 review): drops the records of
+ * this server's remembered rules that neither file holds as written any more, so one taken out by
+ * hand (or by `agent.rules.remove`) and written back later lifts nothing, with no trust step in
+ * between. Only when both files read whole: a rules file that cannot be read, or a remembered file
+ * this server cannot read (a newer version), drops nothing.
+ */
+export function pruneRemembered(store: RuleStore, projectId: string, p: ProjectRules): void {
+  if (p.reason === "unreadable" || p.reason === "invalidRules" || p.remembered.skipped.some((s) => s.id === undefined)) return;
+  if (p.status === "none" && p.rulesHash === undefined) return;
+  store.keepRemembered(projectId, [...p.rules, ...p.ignored, ...p.remembered.rules]);
 }
 
 /**

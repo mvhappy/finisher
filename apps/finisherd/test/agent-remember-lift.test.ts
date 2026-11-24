@@ -545,6 +545,7 @@ describe("the remembered file across servers (#678)", () => {
     writeFileSync(rememberedFile(), JSON.stringify({ version: 1, rules: [legacy] }));
     expect(A.decide("export")).toBe("ask");
     // A rules file that cannot be read drops no record (its legacy entries cannot be seen).
+    rmSync(rememberedFile());
     const B = serverAt("B");
     B.ask("export");
     writeFileSync(rulesFile(), JSON.stringify({ rules: [legacy] }));

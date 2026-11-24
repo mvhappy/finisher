@@ -88,6 +88,7 @@ const SQL = {
   proves: "SELECT 1 AS ok FROM agent_remembered WHERE layer = ? AND projectId = ? AND ruleId = ? AND effect = 'allow' AND command = ? AND sessionId IS ?",
   provenBy: "SELECT approvalId FROM agent_remembered WHERE layer = 'project' AND projectId = ? AND ruleId = ? AND effect = 'allow' AND command = ? AND sessionId IS NULL",
   projectRecords: "SELECT ruleId, effect, command FROM agent_remembered WHERE layer = 'project' AND projectId = ?",
+  projectOfRecord: "SELECT projectId FROM agent_remembered WHERE layer = 'project' AND ruleId = ? ORDER BY projectId LIMIT 1",
   get: `SELECT ${COLUMNS} FROM agent_rules WHERE id = ?`,
   all: `SELECT ${COLUMNS} FROM agent_rules ORDER BY createdAt, id`,
   applicable: `SELECT ${COLUMNS} FROM agent_rules WHERE (projectId IS NULL OR projectId = ?) AND (sessionId IS NULL OR sessionId = ?) ORDER BY createdAt, id`,
@@ -173,6 +174,11 @@ export class RuleStore {
       const held = rules.some((r) => r.id === row.ruleId && r.effect === row.effect && r.command === row.command && r.where === undefined);
       if (!held) this.forget(projectId, row.ruleId);
     }
+  }
+
+  /** The project whose file a recorded remembered rule `ruleId` is in (`agent.rules.remove`, #678 review). */
+  projectOfRecord(ruleId: string): string | undefined {
+    return (this.#s.projectOfRecord.get(ruleId) as { projectId: string } | undefined)?.projectId;
   }
 
   /** Drops the record of a project file's remembered rule (its write was taken back). */

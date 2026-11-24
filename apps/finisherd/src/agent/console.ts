@@ -412,7 +412,7 @@ async function approve(ctx: CommandContext, rest: ReadonlyArray<string>): Promis
   else {
     ctx.output.out(`Approval ${approval.id}: ${approval.status}${approval.decision === undefined ? "" : ` (${approval.decision})`}.`);
     if (rule !== undefined) {
-      const how = rule.layer === "project" ? "edit the project's finisher.remembered.json" : `\`finisherd agent rules rm ${rule.id}\``;
+      const how = rule.layer === "project" ? `\`finisherd agent rules rm ${rule.id}\` (editing finisher.remembered.json by hand removes it too)` : `\`finisherd agent rules rm ${rule.id}\``;
       ctx.output.out(`Rule ${rule.id} added (${rule.layer} layer); to remove it, ${how}.`);
     }
     if (notice !== undefined) ctx.output.out(safe(notice));

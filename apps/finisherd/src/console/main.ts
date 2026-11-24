@@ -151,7 +151,8 @@ These change something (each needs an interactive terminal and your confirmation
   agent delete <id>                        removes a session's conversation; its branch stays
   agent rules add allow|ask|deny <command> [--project <dir|id>] [--session <id>] [--branch <ref>]
               [--mode plan|draft|auto] [--preset <p>] [--bytes-over <n>] [--minutes-over <n>]
-  agent rules rm <id>                      a local rule (the other layers live in their files)
+  agent rules rm <id> [--project <dir|id>]
+                                           a local rule, or one of finisher.remembered.json
   agent rules localize <dir|id> [--dry-run] [--json]
                                            move this server's remembered rules out of finisher.rules.json
   project trust <dir|id>                   its finisher.rules.json applies, until the file changes

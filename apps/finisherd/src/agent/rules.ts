@@ -70,7 +70,7 @@ import { type CommandCandidate, type CommandNaming, NAMING } from "./command-of.
 import { globMatch } from "./glob.ts";
 import type { Role } from "./roles.ts";
 import type { LocalRule, RuleStore } from "./rule-store.ts";
-import { managedRules, NO_PROJECT_RULES, projectLayer, type ProjectRules, projectRules, userRules } from "./trust.ts";
+import { managedRules, NO_PROJECT_RULES, projectLayer, type ProjectRules, projectRules, pruneRemembered, userRules } from "./trust.ts";
 /** The long-render rule's minutes (7G Task 13), re-exported for the handlers' policy list. */
 export { renderMinutes } from "./render-minutes.ts";
 
@@ -362,7 +362,10 @@ export class LayeredRules implements RuleSource {
 
   project(projectId: string | undefined): ProjectRules {
     if (projectId === undefined) return NO_PROJECT_RULES;
-    return projectRules(this.#d.dirOf(projectId), this.#d.store.trustOf(projectId));
+    const p = projectRules(this.#d.dirOf(projectId), this.#d.store.trustOf(projectId));
+    // A remembered rule neither file holds any more loses its record now (#678 review).
+    pruneRemembered(this.#d.store, projectId, p);
+    return p;
   }
 
   layers(ctx: RuleContext): Layered {

@@ -143,8 +143,12 @@ export const AgentRulesAddPayload = Schema.Struct({
 });
 export const AgentRulesAddSuccess = Schema.Struct({ rule: ListedRule });
 
-/** `agent.rules.remove`: a `local` rule by id (`removed: false` when there is none). */
-export const AgentRulesRemovePayload = Schema.Struct({ id: Schema.String, challenge: ChallengeField });
+/**
+ * `agent.rules.remove`: a `local` rule by id, or a rule of a project's `finisher.remembered.json`
+ * (#678 review): this server's remembered allow found by its record, any rule there with
+ * `projectId`; taken out of the file with its record (`removed: false` when there is none).
+ */
+export const AgentRulesRemovePayload = Schema.Struct({ id: Schema.String, projectId: Schema.optionalKey(Schema.String), challenge: ChallengeField });
 export const AgentRulesRemoveSuccess = Schema.Struct({ removed: Schema.Boolean });
 
 /**
@@ -172,6 +176,8 @@ export const AgentRulesLocalizeSuccess = Schema.Struct({
   foreign: Schema.Array(ListedRule),
   /** The file's other remembered allows of this server moved to `finisher.remembered.json` (or that a dry run would move), as the file held them. */
   relocated: Schema.Array(ListedRule),
+  /** Remembered allows not relocated: `finisher.remembered.json` holds their id with another rule (#678 review). */
+  conflicted: Schema.optionalKey(Schema.Array(ListedRule)),
   /** The file's hash afterwards (`none`: no file). */
   rulesHash: RulesHash,
 });

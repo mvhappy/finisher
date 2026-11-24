@@ -183,3 +183,26 @@ function undoWrite(d: RememberDeps, w: Written): void {
   if (after === undefined) rmSync(w.path, { force: true });
   else replaceFile(w.path, after, now.mode);
 }
+
+/**
+ * `agent.rules.remove` of a project remembered rule (#678 review): its entry (by id) taken out of
+ * `finisher.remembered.json` (a whole rewrite, as `remember` writes it) and its record forgotten,
+ * so it lifts nothing even if the line comes back. `false` when the file holds no entry of that id
+ * (the record is forgotten all the same). A file that is not rules, or of another version, is refused.
+ */
+export function removeRemembered(d: Pick<RememberDeps, "dirOf" | "ruleStore">, projectId: string, id: string): boolean {
+  const dir = d.dirOf(projectId);
+  if (dir === undefined) throw finError("PROJECT_NOT_FOUND", "no such project on this server", { projectId }, "open the project first");
+  const use: RulesFileUse = { field: "id", instead: "", file: REMEMBERED_FILE };
+  const path = join(dir, REMEMBERED_FILE);
+  d.ruleStore.forget(projectId, id);
+  const found = readRulesFile(path, use);
+  if (found === undefined) return false;
+  // Validates the file as `remember` would write it (rules, this version) before changing it.
+  withRemembered(found.bytes, [], use);
+  const j = parsed(found.bytes)!;
+  const rules = j.rules.filter((r) => !(isObject(r) && r.id === id));
+  if (rules.length === j.rules.length) return false;
+  replaceFile(path, encode({ ...j, rules }), found.mode);
+  return true;
+}

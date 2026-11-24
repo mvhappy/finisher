@@ -10,7 +10,9 @@
 // `hooksHash` trusted); never the command text. A project file's host-path rule is listed with
 // `hostPath: own|foreign`, and `agent.rules.localize` moves the own ones to the `local` layer
 // (`localize.ts`, #672). A project's `finisher.remembered.json` (#678) is listed with the project
-// layer (`applies: false` without a trust row), and its skipped entries as `rememberedSkipped`.
+// layer (`applies: false` without a trust row), and its skipped entries as `rememberedSkipped`;
+// `agent.rules.remove` takes one of its rules out (this server's remembered allow by its record,
+// any rule with `projectId`), its record with it (#678 review).
 import type { FinError, ListedRule, Principal, Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { Audit } from "../control/audit.ts";
@@ -18,6 +20,7 @@ import { ulid } from "../control/ulid.ts";
 import { finError, toFinError } from "../errors.ts";
 import { type CommandNaming, NAMING } from "./command-of.ts";
 import { hostPathFlag, localize } from "./localize.ts";
+import { removeRemembered } from "./remember.ts";
 import type { Clock } from "./clock.ts";
 import type { LayeredRules } from "./rules.ts";
 import type { LocalRule, RuleStore } from "./rule-store.ts";
@@ -149,12 +152,20 @@ export function rulesHandlers(deps: RulesRpcDeps) {
         audited("agent.rule.add", p, ruleDetails("agent.rules.add", rule));
         return { rule: listed(rule, true) };
       })),
-    "agent.rules.remove": ({ id }: { id: string }, options: object) =>
+    "agent.rules.remove": ({ id, projectId }: { id: string; projectId?: string }, options: object) =>
       guard("agent.rules.remove", sync(() => {
         const p = by(options);
         const rule = ruleStore.get(id);
-        if (rule === undefined || !ruleInReach(p, rule) || !ruleStore.remove(id)) return { removed: false };
-        audited("agent.rule.remove", p, ruleDetails("agent.rules.remove", rule));
+        if (rule !== undefined) {
+          if (!ruleInReach(p, rule) || !ruleStore.remove(id)) return { removed: false };
+          audited("agent.rule.remove", p, ruleDetails("agent.rules.remove", rule));
+          return { removed: true };
+        }
+        // A project remembered rule (#678 review): this server's by its record, any by its project.
+        const project = projectId ?? ruleStore.projectOfRecord(id);
+        if (project === undefined || !inReach(p, project)) return { removed: false };
+        if (!removeRemembered({ dirOf: deps.dirOf, ruleStore }, project, id)) return { removed: false };
+        audited("agent.rule.remove", p, { rpc: "agent.rules.remove", ruleId: id, layer: "project", projectId: project });
         return { removed: true };
       })),
     "agent.rules.localize": ({ projectId, dryRun, expectedHash }: { projectId: string; dryRun?: boolean; expectedHash?: string }, options: object) =>
