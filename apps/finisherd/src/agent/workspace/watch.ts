@@ -5,25 +5,38 @@
 //   fin-node's `workspaceScan` from the folder the registry opened, no link followed), taken
 //   whole (`all`) and kept to the files that are not `registered`. A refresh re-runs it and
 //   reports the difference against what the stream last sent; an event is a hint, never a path.
-// - **What triggers a refresh** (as `library/watch.ts`): `fs.watch` on `workspace/` (inotify on
-//   Linux), a refresh after `WATCH_QUIET_MS` without another event (so ten writes in a second
-//   are one `changed`); a commit on the main branch (a file may now be `registered`); on a
-//   network or sync root (4A's recorded storage kind, which does not deliver events reliably) no
-//   watcher at all, a refresh every `WATCH_POLL_MS`. A watcher that fails (`ENOSPC`, a removed
-//   folder) falls back to the poll.
+// - **What triggers a refresh:** `watch-triggers.ts` (the watcher's bursts, 2 s quiet and at
+//   most 4 s, links ignored; a removed or missing `workspace/` polled until it is back; the poll
+//   of a network or sync root; the main branch's commits, 250 ms apart at most). The watcher and
+//   the commit subscription are armed before the first scan, so nothing between is lost.
+// - **Hashing:** a stream keeps the BLAKE3s it took (`HashCache`): an unchanged file is not
+//   read again.
 // - **Past `WORKSPACE_LIST_MAX`:** the snapshot says `truncated`, and a truncated refresh reports
-//   no `removed` (a file past the window is not known to be gone).
+//   no `removed` (a file past the window is not known to be gone); it keeps what it did not see,
+//   at most `KNOWN_MAX` files in all.
+// - **More than the reader can take:** a refresh with more changes than `SNAPSHOT_PAST` or the
+//   room left in the reader's buffer sends one fresh `snapshot` instead (it replaces the bin).
 // - **Ends:** with the commit stream: `ENGINE_CLOSED` when the project closes or is evicted
-//   (the client watches again); `WATCH_LAGGING` for a reader `WORKSPACE_WATCH_BUFFER` behind.
-import { type FSWatcher, lstatSync, watch as fsWatch } from "node:fs";
+//   (the client watches again); `WATCH_LAGGING` for a reader `WORKSPACE_WATCH_BUFFER` behind (even
+//   a snapshot does not fit); a refresh that fails, with its error.
 import { join } from "node:path";
-import { type FinError, type Principal, WORKSPACE_DIR, WORKSPACE_WATCH_BUFFER, type WorkspaceFile, type WorkspaceWatchEvent } from "@finisher/contracts";
+import { type FinError, type Principal, WORKSPACE_DIR, WORKSPACE_LIST_MAX, WORKSPACE_WATCH_BUFFER, type WorkspaceFile, type WorkspaceWatchEvent } from "@finisher/contracts";
 import { Cause, Effect, Queue, Stream } from "effect";
-import { finError } from "../../errors.ts";
+import { attempt, finError } from "../../errors.ts";
 import { WATCH_QUIET_MS } from "../../library/watch.ts";
+import { HashCache } from "./hash-cache.ts";
 import { rootFor, type WorkspaceDeps, workspaceList } from "./list.ts";
+import { armTriggers, type WatchFn } from "./watch-triggers.ts";
 
 export const WATCH_POLL_MS = 10_000;
+/** A burst of watcher events refreshes at the latest this long after its first event. */
+export const WATCH_MAX_WAIT_MS = 2 * WATCH_QUIET_MS;
+/** Commits on main within this long of the first are one refresh. */
+export const WATCH_COMMIT_MS = 250;
+/** A refresh with more changes than this sends a snapshot instead. */
+export const SNAPSHOT_PAST = WORKSPACE_WATCH_BUFFER / 2;
+/** The most files a truncated stream keeps (those it saw last, then those it did not see since). */
+export const KNOWN_MAX = 2 * WORKSPACE_LIST_MAX;
 
 /** Timers a test moves by hand. */
 export interface WatchTimers {
@@ -49,38 +62,81 @@ export interface WatchDeps extends WorkspaceDeps {
   readonly storageOf: (projectId: string) => Effect.Effect<string, FinError>;
   /** Commits on the project's main branch from now on; fails `ENGINE_CLOSED` when the project closes. */
   readonly commits: (projectId: string) => Stream.Stream<unknown, FinError>;
-  readonly watchTiming?: { readonly quietMs?: number; readonly pollMs?: number; readonly timers?: WatchTimers; readonly native?: boolean };
+  /** Timers, the watcher and hooks (tests). */
+  readonly watchTiming?: {
+    readonly quietMs?: number;
+    readonly maxWaitMs?: number;
+    readonly pollMs?: number;
+    readonly commitMs?: number;
+    readonly timers?: WatchTimers;
+    readonly native?: boolean;
+    readonly watch?: WatchFn;
+    /** After each refresh's events are sent. */
+    readonly onRefresh?: () => void;
+  };
 }
 
 const drafts = (files: ReadonlyArray<WorkspaceFile>): Map<string, WorkspaceFile> => new Map(files.filter((f) => !f.registered).map((f) => [f.path, f]));
 
-/** `workspace.watch` for the people principal `p` (the chain has refused the others). */
+/**
+ * A refresh's events against `known` (what the stream sent), what it knows next, and the drafts
+ * it saw (`now`). A truncated scan reports no removal and keeps the files it did not see, the
+ * most recently known first, `max` files in all with those it saw.
+ */
+export function diffDrafts(
+  known: ReadonlyMap<string, WorkspaceFile>,
+  scan: { readonly files: ReadonlyArray<WorkspaceFile>; readonly truncated: boolean },
+  max = KNOWN_MAX,
+): { events: WorkspaceWatchEvent[]; next: Map<string, WorkspaceFile>; now: Map<string, WorkspaceFile> } {
+  const now = drafts(scan.files);
+  const byPath = new Map(scan.files.map((f) => [f.path, f]));
+  const events: WorkspaceWatchEvent[] = [];
+  for (const [path, file] of now) {
+    const was = known.get(path);
+    if (was === undefined) events.push({ type: "added", file });
+    else if (was.size !== file.size || was.mtime !== file.mtime) events.push({ type: "changed", file });
+  }
+  const unseen: Array<[string, WorkspaceFile]> = [];
+  for (const [path, was] of known) {
+    if (now.has(path)) continue;
+    const nowFile = byPath.get(path);
+    if (nowFile !== undefined) events.push({ type: "registered", file: nowFile });
+    else if (!scan.truncated) events.push({ type: "removed", file: was });
+    else unseen.push([path, was]);
+  }
+  const room = Math.max(0, max - now.size);
+  const next = scan.truncated ? new Map([...unseen.slice(Math.max(0, unseen.length - room)), ...now]) : now;
+  return { events, next, now };
+}
+
+/** `workspace.watch` for the session driver `p` (the chain has refused agents and MCP). */
 export function workspaceWatch(deps: WatchDeps, p: Principal, projectId: string): Stream.Stream<WorkspaceWatchEvent, FinError> {
   const timing = deps.watchTiming ?? {};
   const timers = timing.timers ?? realTimers;
-  const quietMs = timing.quietMs ?? WATCH_QUIET_MS;
-  const pollMs = timing.pollMs ?? WATCH_POLL_MS;
-  const scan = workspaceList(deps, p, { projectId, all: true });
+  const cache = new HashCache();
+  const scan = workspaceList(deps, p, { projectId, all: true }, cache);
+  const lagging = () => finError("WATCH_LAGGING", `this watcher fell ${WORKSPACE_WATCH_BUFFER} events behind and was ended`, { buffer: WORKSPACE_WATCH_BUFFER }, "list the drafts again, then watch again");
   return Stream.unwrap(
     Effect.gen(function* () {
-      const root = yield* Effect.tryPromise({ try: () => rootFor(deps, projectId), catch: (e) => e as FinError });
+      const root = yield* attempt(() => rootFor(deps, projectId));
       const storage = yield* deps.storageOf(projectId);
-      const first = yield* scan;
-      let known = drafts(first.files);
-      const lagging = () => finError("WATCH_LAGGING", `this watcher fell ${WORKSPACE_WATCH_BUFFER} events behind and was ended`, { buffer: WORKSPACE_WATCH_BUFFER }, "list the drafts again, then watch again");
 
       return Stream.callback<WorkspaceWatchEvent, FinError>(
         (queue) =>
           Effect.gen(function* () {
             let ended = false;
-            const send = (e: WorkspaceWatchEvent): void => {
-              if (ended || Queue.offerUnsafe(queue, e)) return;
+            const end = (cause: Cause.Cause<FinError>): void => {
+              if (ended) return;
               ended = true;
-              Queue.failCauseUnsafe(queue, Cause.fail(lagging()));
+              Queue.failCauseUnsafe(queue, cause);
             };
-            send({ type: "snapshot", files: [...known.values()], truncated: first.truncated });
+            const send = (e: WorkspaceWatchEvent): void => {
+              if (!ended && !Queue.offerUnsafe(queue, e)) end(Cause.fail(lagging()));
+            };
+            let known = new Map<string, WorkspaceFile>();
 
-            let running = false;
+            // The first scan runs below: a refresh asked for meanwhile runs after it.
+            let running = true;
             let again = false;
             const refresh = (): void => {
               if (ended) return;
@@ -89,25 +145,20 @@ export function workspaceWatch(deps: WatchDeps, p: Principal, projectId: string)
                 return;
               }
               running = true;
+              triggers.checkRoot();
               void Effect.runPromise(Effect.result(scan)).then((r) => {
                 running = false;
                 if (ended) return;
-                if (r._tag === "Success") {
-                  const now = drafts(r.success.files);
-                  const byPath = new Map(r.success.files.map((f) => [f.path, f]));
-                  for (const [path, file] of now) {
-                    const was = known.get(path);
-                    if (was === undefined) send({ type: "added", file });
-                    else if (was.size !== file.size || was.mtime !== file.mtime) send({ type: "changed", file });
-                  }
-                  for (const [path, was] of known) {
-                    if (now.has(path)) continue;
-                    const nowFile = byPath.get(path);
-                    if (nowFile !== undefined) send({ type: "registered", file: nowFile });
-                    else if (!r.success.truncated) send({ type: "removed", file: was });
-                  }
-                  known = r.success.truncated ? new Map([...known].filter(([path]) => !now.has(path) && !byPath.has(path)).concat([...now])) : now;
+                if (r._tag === "Failure") return end(Cause.fail(r.failure));
+                const { events, next, now } = diffDrafts(known, r.success);
+                if (events.length > Math.min(SNAPSHOT_PAST, WORKSPACE_WATCH_BUFFER - Queue.sizeUnsafe(queue))) {
+                  known = now;
+                  send({ type: "snapshot", files: [...now.values()], truncated: r.success.truncated });
+                } else {
+                  known = next;
+                  for (const e of events) send(e);
                 }
+                timing.onRefresh?.();
                 if (again) {
                   again = false;
                   refresh();
@@ -115,46 +166,24 @@ export function workspaceWatch(deps: WatchDeps, p: Principal, projectId: string)
               });
             };
 
-            // Events collect for the quiet period, then one refresh.
-            let cancelQuiet: (() => void) | undefined;
-            const hint = (): void => {
-              cancelQuiet?.();
-              cancelQuiet = timers.after(quietMs, () => {
-                cancelQuiet = undefined;
-                refresh();
-              });
-            };
-            let cancelPoll: (() => void) | undefined;
-            const poll = (): void => {
-              cancelPoll ??= timers.every(pollMs, refresh);
-            };
-            let watcher: FSWatcher | undefined;
-            if (storage !== "local" || timing.native === false) poll();
-            else {
-              try {
-                const dir = join(root.real, WORKSPACE_DIR);
-                // A link is never watched (the scan would not follow it either).
-                if (!lstatSync(dir).isDirectory()) throw new Error("not a folder");
-                watcher = fsWatch(dir, { recursive: true, persistent: false }, hint);
-                watcher.on("error", () => {
-                  watcher?.close();
-                  watcher = undefined;
-                  poll();
-                });
-              } catch {
-                poll();
-              }
-            }
-
+            const triggers = armTriggers({
+              dir: join(root.real, WORKSPACE_DIR),
+              watchable: storage === "local" && timing.native !== false,
+              quietMs: timing.quietMs ?? WATCH_QUIET_MS,
+              maxWaitMs: timing.maxWaitMs ?? WATCH_MAX_WAIT_MS,
+              pollMs: timing.pollMs ?? WATCH_POLL_MS,
+              commitMs: timing.commitMs ?? WATCH_COMMIT_MS,
+              timers,
+              ...(timing.watch === undefined ? {} : { watch: timing.watch }),
+              refresh,
+            });
             // A commit may register a draft; the stream ends with the project's commits.
             const fiber = Effect.runFork(
-              Stream.runForEach(deps.commits(projectId), () => Effect.sync(refresh)).pipe(
+              Stream.runForEach(deps.commits(projectId), () => Effect.sync(() => triggers.commit())).pipe(
                 Effect.matchCause({
-                  onFailure: (cause) => {
-                    ended = true;
-                    Queue.failCauseUnsafe(queue, cause);
-                  },
+                  onFailure: end,
                   onSuccess: () => {
+                    if (ended) return;
                     ended = true;
                     Queue.endUnsafe(queue);
                   },
@@ -164,12 +193,19 @@ export function workspaceWatch(deps: WatchDeps, p: Principal, projectId: string)
             yield* Effect.addFinalizer(() =>
               Effect.sync(() => {
                 ended = true;
-                cancelQuiet?.();
-                cancelPoll?.();
-                watcher?.close();
+                triggers.close();
                 fiber.interruptUnsafe();
               }),
             );
+
+            const first = yield* scan;
+            known = drafts(first.files);
+            send({ type: "snapshot", files: [...known.values()], truncated: first.truncated });
+            running = false;
+            if (again) {
+              again = false;
+              refresh();
+            }
           }),
         { bufferSize: WORKSPACE_WATCH_BUFFER, strategy: "dropping" },
       );
