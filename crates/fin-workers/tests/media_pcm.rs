@@ -405,6 +405,7 @@ fn library_file_through_the_catalogue() {
         file: Some(ProxyLibraryFile {
             library: "l1".into(),
             input: InputName::library("l1").unwrap(),
+            root: None,
             rel: serde_json::to_value(rel(&["sound.wav"])).unwrap(),
             expect: serde_json::to_value(expect_of(&s.path)).unwrap(),
             hydrate: false,

@@ -37,24 +37,22 @@ use fin_core::CoreError;
 use fin_core::events::payloads::{JobMedia, RenderPhase};
 use fin_jobs::worker::JobCtx;
 use fin_jobs::{JobError, ProgressUnit, StartJob};
-use fin_library::{Expect, OpenError, RawRel, open_for_read};
 use fin_media::backend::{EncodePurpose, backend};
 use fin_media::cache::{EntryEncoder, EntryFile, EntryMeta, META_FILE};
 use fin_media::jobs::{
-    MANIFEST_VERSION, ManifestAsset, ProxyAudioSkipped, ProxyCodec, ProxyLibraryFile, ProxyParams,
-    ProxyResult, ProxySourceAudio, RenderManifest, audio_unavailable_code, gop, proxy_key,
-    source_audio,
+    ProxyAudioSkipped, ProxyCodec, ProxyParams, ProxyResult, ProxySourceAudio,
+    audio_unavailable_code, gop, proxy_key, source_audio,
 };
 use fin_media::table_bin::{self, TABLE_FILE};
 use fin_media::{ColourTags, MediaInfo, VideoTrackInfo};
 use fin_shm::JobDir;
 use serde_json::{Value, json};
 
-use super::bound::{Inputs, MANIFEST_FILE};
 use super::diag::{self, RunFacts};
 use super::encode_pipeline::{self, Frames, Track};
-use super::inputs::{self, MANIFEST_CAP};
-use super::open_cache::{WORKER_MAX_PIXELS, absent};
+use super::inputs;
+pub(super) use super::job_sources::{manifest_asset, open_asset, open_library};
+use super::open_cache::WORKER_MAX_PIXELS;
 use super::sources::micros_since;
 use super::{Warm, job_error, look, proxy_audio, scale};
 
@@ -124,128 +122,6 @@ fn open_source(p: &ProxyParams, ctx: &JobCtx<'_>, dir: &JobDir, warm: &Warm) -> 
         p.asset.as_deref().unwrap_or_default(),
         &p.fingerprint,
     )
-}
-
-/// A library file (the `proxy540` and `pcm16m` stages) through `fin-library`'s opener: the root,
-/// the `Expect` and whether to hydrate are the binding's (`f.input`), the chain the params'.
-pub(super) fn open_library(
-    ctx: &JobCtx<'_>,
-    dir: &JobDir,
-    warm: &Warm,
-    f: &ProxyLibraryFile,
-) -> Result<File, Fail> {
-    let invalid = |what: &str| {
-        item(
-            "JOB_PARAMS_INVALID",
-            format!("params.file.{what}: not fin-library's wire form"),
-            json!({ "field": format!("file.{what}") }),
-        )
-    };
-    let rel: RawRel = serde_json::from_value(f.rel.clone()).map_err(|_| invalid("rel"))?;
-    let bound = Inputs::load(ctx, dir, warm.binding.clone()).map_err(Fail::Job)?;
-    let (root, expect, hydrate) = match bound.library(&f.input) {
-        Ok(place) => place,
-        Err("unboundInput") => return Err(Fail::Job(super::bound::unbound(&f.input))),
-        Err(_) => {
-            return Err(item(
-                "FILE_NOT_FOUND",
-                format!("library {}'s file is not on this machine", f.library),
-                json!({ "library": f.library }),
-            ));
-        }
-    };
-    let expect: Expect = serde_json::from_value(expect.clone()).map_err(|_| {
-        Fail::Job(
-            JobError::new(
-                "JOB_INPUT_INVALID",
-                "the binding's expect is not fin-library's",
-            )
-            .with_details(json!({ "file": fin_media::jobs::BINDING_FILE })),
-        )
-    })?;
-    open_for_read(root, &rel, &expect, hydrate).map_err(|e| {
-        let code = match &e {
-            OpenError::CloudOnly => "FILE_CLOUD_ONLY",
-            OpenError::Changed => "FILE_CHANGED",
-            OpenError::NotFound => "FILE_NOT_FOUND",
-            OpenError::Escapes | OpenError::NameSurrogate => "INVALID_PATH",
-            OpenError::Io(io) if io.kind() == std::io::ErrorKind::NotFound => "FILE_NOT_FOUND",
-            OpenError::Io(_) => "ASSET_UNREADABLE",
-        };
-        item(code, e.to_string(), json!({ "library": f.library }))
-    })
-}
-
-/// The manifest's entry for `asset` and the job's inputs (every input the manifest names
-/// listed); its fingerprint must be `fingerprint` (else `ASSET_CHANGED`).
-pub(super) fn manifest_asset(
-    ctx: &JobCtx<'_>,
-    dir: &JobDir,
-    warm: &Warm,
-    asset: &str,
-    fingerprint: &str,
-) -> Result<(ManifestAsset, Inputs), Fail> {
-    let manifest: RenderManifest =
-        inputs::read_json(ctx, dir, MANIFEST_FILE, MANIFEST_CAP).map_err(Fail::Job)?;
-    if manifest.version != MANIFEST_VERSION {
-        return Err(Fail::Job(JobError::new(
-            "JOB_INPUT_INVALID",
-            format!(
-                "manifest version {} (this worker reads {MANIFEST_VERSION})",
-                manifest.version
-            ),
-        )));
-    }
-    let a = manifest.asset(asset).ok_or_else(|| {
-        Fail::Job(
-            JobError::new(
-                "JOB_INPUT_INVALID",
-                format!("the manifest does not name asset {asset}"),
-            )
-            .with_details(json!({ "file": MANIFEST_FILE, "asset": asset })),
-        )
-    })?;
-    if a.fingerprint != fingerprint {
-        return Err(item(
-            "ASSET_CHANGED",
-            format!("asset {asset} is not the content the job was asked for"),
-            json!({ "asset": asset, "reason": "fingerprint" }),
-        ));
-    }
-    let bound = Inputs::load(ctx, dir, warm.binding.clone()).map_err(Fail::Job)?;
-    manifest.check(bound.list()).map_err(|e| {
-        Fail::Job(
-            JobError::new(
-                "JOB_INPUT_INVALID",
-                format!("{MANIFEST_FILE}: {}", e.message),
-            )
-            .with_details(json!({ "file": MANIFEST_FILE })),
-        )
-    })?;
-    Ok((a.clone(), bound))
-}
-
-/// A project asset's original, opened through the manifest and 6A's no-follow opener.
-pub(super) fn open_asset(
-    ctx: &JobCtx<'_>,
-    dir: &JobDir,
-    warm: &Warm,
-    asset: &str,
-    fingerprint: &str,
-) -> Result<File, Fail> {
-    let (a, bound) = manifest_asset(ctx, dir, warm, asset, fingerprint)?;
-    let missing = |reason: &str, message: String| {
-        item(
-            "ORIGINALS_MISSING",
-            message,
-            json!({ "asset": asset, "reason": reason }),
-        )
-    };
-    let original = bound.file(&a.input).map_err(|why| {
-        let (message, details) = absent(&a.asset, why);
-        item("ORIGINALS_MISSING", message, details)
-    })?;
-    original.open().map_err(|r| missing(r.reason, r.message))
 }
 
 /// Test builds only: a fingerprint naming `Crash` (`fp_faults`) aborts the worker (the

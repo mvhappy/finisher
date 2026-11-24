@@ -370,6 +370,9 @@ export class Engine implements JobEngine {
     this.announce(view, stats);
     try {
       await removeJobDir(jobDirs(this.d.root, id).job);
+      // What the materialiser made for the job beyond its directory (#327; local: nothing).
+      const m = this.kinds.family(this.kinds.kind(view.kind)?.family ?? "")?.materialiser;
+      if (m !== undefined) await Effect.runPromise(m.release(id));
     } catch (e) {
       this.d.log("warning", `job ${id}: its directory could not be deleted: ${toFinError(e).message}`);
     }

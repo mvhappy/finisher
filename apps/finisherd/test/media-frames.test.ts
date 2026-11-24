@@ -156,7 +156,7 @@ describe("the kind", () => {
     expect(k.dedupe!(params())).toBe(framesDedupe(params()));
     expect(k.dedupe!(params())).toBe(JSON.stringify([MEDIA_FRAMES, params().key]));
     const files = k.files as (p: FramesParams) => ReadonlyArray<{ name: string }>;
-    expect(files(params()).map((f) => f.name)).toEqual(["in/manifest.json", "out/"]);
+    expect(files(params()).map((f) => f.name)).toEqual(["in/manifest.json", "in/inputs.json", "in/inputs.local.json", "out/"]);
   });
 
   test("params are fin-media's FramesParams: sizes, counts, chunks and the key are checked", () => {

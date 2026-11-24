@@ -19,6 +19,7 @@ import { MEDIA_SVG_CHECK, mediaSvgCheckKind } from "../src/jobs/kinds/media.svgC
 import { type CheckEngine, makeSvgChecks, type SvgCheckDeps, type SvgChecks, writeLookSvgChecks } from "../src/media/svg-check.ts";
 import { type FaceSource, facesFor, facesKey, faceSources, isGenericFamily } from "../src/media/svg-faces.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
+import { writeBoundManifest } from "./support/bound-manifest.ts";
 
 let work: string;
 beforeAll(() => {
@@ -474,7 +475,7 @@ describe("a look's svg-checks.json with pinned fonts", () => {
     const fontA = createHash("sha256").update("font a").digest("hex");
     writeFileSync(join(cache, fontA), "font a");
     const asset = (id: string, fingerprint: string) => ({ asset: id, kind: "svg", fingerprint, original: { path: `/p/${id}`, size: 1, mtimeNs: "0" }, proxies: [] });
-    writeFileSync(join(inDir, "manifest.json"), JSON.stringify({ version: 1, assets: [asset("a1", "fp-faced"), asset("a2", "fp-wants"), asset("a3", "fp-new")], fonts: { cache, files: [] }, pcm: [] }));
+    writeBoundManifest(inDir, { assets: [asset("a1", "fp-faced"), asset("a2", "fp-wants"), asset("a3", "fp-new")], fonts: { cache, files: [] } });
     writeFileSync(join(inDir, "snapshot.json"), JSON.stringify({ branch: "main", rev: 1, project: { fonts: { pins: { "Test Sans|400|normal": pin("Test Sans", fontA), "Gone|400|normal": pin("Gone", sha("f")) } } } }));
     const faced = [{ sha256: fontA, face: 0 }];
     const resolvedWith: string[][] = [];
@@ -521,7 +522,7 @@ describe("a look's svg-checks.json with pinned fonts", () => {
     await f.checks.ensure(fp, one);
     writeFileSync(one, svg('<text font-family="Test Sans">drifted</text>'));
     const asset = (id: string, path: string) => ({ asset: id, kind: "svg", fingerprint: fp, original: { path, size: 1, mtimeNs: "0" }, proxies: [] });
-    writeFileSync(join(inDir, "manifest.json"), JSON.stringify({ version: 1, assets: [asset("a1", one), asset("a3", one), asset("a2", two)], fonts: { cache, files: [] }, pcm: [] }));
+    writeBoundManifest(inDir, { assets: [asset("a1", one), asset("a3", one), asset("a2", two)], fonts: { cache, files: [] } });
     writeFileSync(join(inDir, "snapshot.json"), JSON.stringify({ branch: "main", rev: 1, project: { fonts: { pins: { "Test Sans|400|normal": pin("Test Sans", fontA) } } } }));
     const faced = { fingerprint: fp, blake3: await stagedBlake3(two), faces: [{ sha256: fontA, face: 0 }] };
     const outcomes: Array<[string, string]> = [];
@@ -561,7 +562,7 @@ describe("a look's svg-checks.json with pinned fonts", () => {
     await f.checks.ensure(fp, twins[0]!);
     expect(f.submitted).toHaveLength(1);
     const asset = (id: string, path: string) => ({ asset: id, kind: "svg", fingerprint: fp, original: { path, size: 1, mtimeNs: "0" }, proxies: [] });
-    const manifest = (cache: string) => writeFileSync(join(inDir, "manifest.json"), JSON.stringify({ version: 1, assets: twins.map((p, i) => asset(`a${i}`, p)), fonts: { cache, files: [] }, pcm: [] }));
+    const manifest = (cache: string) => writeBoundManifest(inDir, { assets: twins.map((p, i) => asset(`a${i}`, p)), fonts: { cache, files: [] } });
     writeFileSync(join(inDir, "snapshot.json"), JSON.stringify({ branch: "main", rev: 1, project: { fonts: { pins: { "Test Sans|400|normal": pin("Test Sans", fontA) } } } }));
     const calls: string[] = [];
     const outcomes: string[] = [];

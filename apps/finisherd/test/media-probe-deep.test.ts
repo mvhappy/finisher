@@ -20,6 +20,7 @@ import { capsDigest, probeDeep } from "../src/media/probe-deep.ts";
 import type { ProjectRegistryShape } from "../src/projects.ts";
 import { closeTestEngines, testEngine } from "./support/jobs.ts";
 import { fakeFp2, type LookProject, lookProject, makeAv1Fixture } from "./support/media.ts";
+import { localJobInputMaterialiser, type MaterialiseRequest } from "../src/jobs/materialiser.ts";
 
 let work: string;
 let media: string;
@@ -67,7 +68,7 @@ describe("the kind", () => {
       resources: ["cpu"],
       warm: false,
       defaultPriority: "normal",
-      files: [{ name: "in/manifest.json", mode: "read" }],
+      files: [{ name: "in/manifest.json", mode: "read" }, { name: "in/inputs.json", mode: "read" }, { name: "in/inputs.local.json", mode: "read" }],
     });
     const memory = k.memory as (p: ProbeDeepParams) => unknown;
     expect(memory(params())).toEqual(BATCH_MEMORY);
@@ -155,12 +156,17 @@ describe("the job", () => {
     mkdirSync(join(jobsRoot, "j1"), { recursive: true });
     const k = mediaProbeDeepKind({ serverData, jobsRoot, projects: projectsOf(p) });
     const job = { id: "j1", params: params({ projectId: p.engine.projectId, asset: p.ids.a1 }) };
-    const out = (await Effect.runPromise(k.prepare!({ job, attempt: 1, open: () => Effect.die(0) } as never) as Effect.Effect<{ extra: unknown }, FinError>)).extra;
-    expect(out).toEqual({ rev: 1, reads: [clip] });
-    expect(k.reads!(out, job.params)).toEqual([clip]);
+    // Bound by the local materialiser (#327) under the roots the prepare resolved under.
+    const local = localJobInputMaterialiser({});
+    const bound: string[] = [];
+    const materialise = (r: MaterialiseRequest) =>
+      Effect.map(local.materialise({ id: "j1", kind: MEDIA_PROBE_DEEP, family: "media", inDir: join(jobsRoot, "j1", "in"), placement: "local" }, r), (m) => (bound.push(...m.reads), m));
+    const out = (await Effect.runPromise(k.prepare!({ job, attempt: 1, open: () => Effect.die(0), materialise } as never) as Effect.Effect<{ extra: unknown }, FinError>)).extra;
+    expect(out).toEqual({ rev: 1 });
+    expect(bound).toEqual([clip]);
     const m = JSON.parse(readFileSync(join(jobsRoot, "j1", "in", "manifest.json"), "utf8")) as RenderManifest;
     expect(m.assets).toHaveLength(1);
-    expect(m.assets[0]).toMatchObject({ asset: p.ids.a1, kind: "media", fingerprint: fakeFp2("a1"), original: { path: clip } });
+    expect(m.assets[0]).toMatchObject({ asset: p.ids.a1, kind: "media", fingerprint: fakeFp2("a1"), input: `asset:${p.ids.a1}` });
   }, 60_000);
 
   test("a fingerprint that changed is ASSET_CHANGED, before any worker runs", async () => {

@@ -86,6 +86,7 @@ mod fp_faults;
 mod frames;
 mod images;
 mod inputs;
+mod job_sources;
 mod listen;
 mod look;
 mod lotties;

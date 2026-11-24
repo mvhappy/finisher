@@ -76,7 +76,7 @@ describe("the kind", () => {
   test("normal, cold, cpu, batch memory, identity by head and range", () => {
     const k = mediaListenKind({ serverData: "/sd", projects: { onBranch: () => Effect.die(0) }, cache: () => undefined });
     expect(k).toMatchObject({ kind: MEDIA_LISTEN, version: 1, family: "media", warm: false, defaultPriority: "normal", resources: ["cpu"], memory: BATCH_MEMORY, scopes: ["project.read"] });
-    expect((k.files as ReadonlyArray<{ name: string }>).map((f) => f.name)).toEqual(["in/snapshot.json", "in/manifest.json"]);
+    expect((k.files as ReadonlyArray<{ name: string }>).map((f) => f.name)).toEqual(["in/snapshot.json", "in/manifest.json", "in/inputs.json", "in/inputs.local.json"]);
     expect(k.dedupe!(base)).toBe(listenDedupe(base));
     expect(k.dedupe!({ ...base, to: "2" })).not.toBe(k.dedupe!(base));
     expect(k.dedupe!({ ...base, rev: 4 })).not.toBe(k.dedupe!(base));
@@ -140,7 +140,7 @@ describe("the RPC and the job", () => {
     expect((await flip(listen(deps, OWNER, { projectId: pid, timeline: "tl9" }))).code).toBe("NOT_FOUND");
     // Review S1: the job's own inputs refuse a range past the timeline's end, whoever submitted it.
     const inDir = mkdtempSync(join(work, "in-"));
-    const prep = (from: string, to: string) => Effect.runPromise(Effect.flip(Effect.tryPromise({ try: () => engines[0]!.prepareListenJob(JSON.stringify(testRoots(dir)), "main", "tl1", from, to, inDir), catch: toFinError })));
+    const prep = (from: string, to: string) => Effect.runPromise(Effect.flip(Effect.tryPromise({ try: () => engines[0]!.prepareListenJob("main", "tl1", from, to, inDir), catch: toFinError })));
     expect((await prep("0", "1000000000")).code).toBe("INVALID_RANGE");
     expect((await prep("0", "4")).code).toBe("INVALID_RANGE");
     // `wait: false` answers the job at once.

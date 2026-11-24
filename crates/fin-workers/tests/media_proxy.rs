@@ -463,6 +463,7 @@ fn library_params(c: &Clip, size_off: u64) -> ProxyParams {
         file: Some(ProxyLibraryFile {
             library: "l1".into(),
             input: InputName::library("l1").unwrap(),
+            root: None,
             rel: serde_json::to_value(rel(&["clip.mp4"])).unwrap(),
             expect,
             hydrate: false,

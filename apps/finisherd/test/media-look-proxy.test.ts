@@ -69,15 +69,16 @@ async function setup(clip: string = media) {
     const x = byId(projectId);
     return x === undefined ? unknown() : Effect.tryPromise({ try: async () => JSON.parse(await f(x.engine, branch, JSON.stringify(x.roots))) as A, catch: toFinError });
   };
-  const projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf" | "onBranch"> = {
+  const projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf" | "onBranch" | "rootsOf"> = {
     onBranch,
     prepareMediaJob: (projectId, branch, timeline, at, inputDir, fontCache, paramsJson) => {
       const x = byId(projectId);
       return x === undefined
         ? unknown()
-        : Effect.tryPromise({ try: async () => JSON.parse(await x.engine.prepareMediaJob(JSON.stringify(x.roots), branch, timeline, [...at], inputDir, { fontCache: fontCache ?? null, paramsJson: paramsJson ?? null })), catch: toFinError });
+        : Effect.tryPromise({ try: async () => JSON.parse(await x.engine.prepareMediaJob(branch, timeline, [...at], inputDir, { fontCache: fontCache ?? null, paramsJson: paramsJson ?? null })), catch: toFinError });
     },
     dirOf: (projectId) => byId(projectId)?.dir,
+    rootsOf: (projectId) => byId(projectId)?.roots,
   };
   const t = await testEngine({ serverData, register: (r) => registerMediaKinds(r, { serverData, projects, proxy: { cache: () => cache, report: () => caps?.current() } }) });
   caps = mediaCapabilities({ engine: t.engine });

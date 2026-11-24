@@ -112,8 +112,8 @@ describe("the kind", () => {
     expect(resolveMemoryRule(BATCH_MEMORY, 8 * GiB)).toBe(2 * GiB);
     // A project asset reads its manifest; a library file needs none.
     const files = k.files as (p: ProxyParams) => ReadonlyArray<{ name: string }>;
-    expect(files(params()).map((f) => f.name)).toEqual(["in/manifest.json", "out/"]);
-    expect(files(params({ asset: undefined, file: { library: "l1", root: "/r", rel: { components: [] }, expect: {} } })).map((f) => f.name)).toEqual(["out/"]);
+    expect(files(params()).map((f) => f.name)).toEqual(["in/manifest.json", "in/inputs.json", "in/inputs.local.json", "out/"]);
+    expect(files(params({ asset: undefined, file: { library: "l1", input: "library:l1", rel: { components: [] }, expect: {} } })).map((f) => f.name)).toEqual(["in/inputs.json", "in/inputs.local.json", "out/"]);
   });
 
   test("intra-only 540 follows the probe's measured speed (Decision 8)", () => {

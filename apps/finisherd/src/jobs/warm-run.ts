@@ -17,6 +17,7 @@ import { finError, toFinError } from "../errors.ts";
 import { AttemptBase, type AttemptSpec, type KillReason, type Outcome, stopped } from "./attempt.ts";
 import { type JobDirs, jobDirs, PREPARED_MARKER } from "./files.ts";
 import { heldFiles } from "./held-files.ts";
+import { inputReadsOf } from "./materialiser.ts";
 import { exitVerdict, type JobHostExitInfo, type ProcEvent } from "./host.ts";
 import { type FamilySpec, hostMemoryRule, type KindSpec, resolveOrFn } from "./kinds.ts";
 import type { RunControl } from "./run-control.ts";
@@ -91,7 +92,7 @@ export async function runWarmAttempt(
   let unvisit: (() => Promise<void>) | undefined;
   const o = await attemptWith(env, row, kind, params, control, async (p): Promise<Outcome> => {
     // A confined worker reads only the roots it started with (Decision 19).
-    const outside = link.reads === undefined ? [] : (kind.reads?.(p.extra, params as never) ?? []).filter((r) => !link.reads!.some((root) => r === root || r.startsWith(root + sep)));
+    const outside = link.reads === undefined ? [] : [...(kind.reads?.(p.extra, params as never) ?? []), ...inputReadsOf(p.extra)].filter((r) => !link.reads!.some((root) => r === root || r.startsWith(root + sep)));
     if (outside.length > 0) {
       reach = { extra: p.extra };
       return { ok: false, error: finError("WORKER_UNAVAILABLE", "the job reads files the warm worker of its project cannot", { reason: "warmReach", count: outside.length }), cause: "worker", retry: "fresh" };

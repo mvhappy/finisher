@@ -20965,7 +20965,7 @@
     },
     "ProxyLibraryFile": {
       "additionalProperties": false,
-      "description": "A library file the `proxy540` and `pcm16m` stages hand the worker (5D Decision 39): the\nlibrary's root by name (`library:<library>`, #327: the binding holds the root here and the\nfacts the opener checks), and the file's raw chain below it in `fin-library`'s wire form\n(`RawRel`), which the worker decodes. `expect` and `hydrate` are what the host binds from\nits catalogue (the worker reads the binding's).",
+      "description": "A library file the `proxy540` and `pcm16m` stages hand the worker (5D Decision 39): the\nlibrary's root by name (`library:<library>`, #327: the binding holds the root here and the\nfacts the opener checks), and the file's raw chain below it in `fin-library`'s wire form\n(`RawRel`), which the worker decodes. `root`, `expect` and `hydrate` are what the host binds\nfrom its registry and catalogue (the worker reads the binding's).",
       "properties": {
         "expect": {
           "description": "`fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`."
@@ -20988,6 +20988,10 @@
         },
         "rel": {
           "description": "`fin-library`'s `RawRel`: `{components: [<base64>]}`."
+        },
+        "root": {
+          "description": "The library's canonical root (absolute). Host only: the materialiser binds it, and the\nworker's params never carry it (`workerParams`, #327).",
+          "type": "string"
         }
       },
       "required": [

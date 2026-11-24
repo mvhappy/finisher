@@ -141,14 +141,19 @@ pub enum ToneMapped {
 /// A library file the `proxy540` and `pcm16m` stages hand the worker (5D Decision 39): the
 /// library's root by name (`library:<library>`, #327: the binding holds the root here and the
 /// facts the opener checks), and the file's raw chain below it in `fin-library`'s wire form
-/// (`RawRel`), which the worker decodes. `expect` and `hydrate` are what the host binds from
-/// its catalogue (the worker reads the binding's).
+/// (`RawRel`), which the worker decodes. `root`, `expect` and `hydrate` are what the host binds
+/// from its registry and catalogue (the worker reads the binding's).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProxyLibraryFile {
     pub library: String,
     /// `library:<library>`.
     pub input: InputName,
+    /// The library's canonical root (absolute). Host only: the materialiser binds it, and the
+    /// worker's params never carry it (`workerParams`, #327).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub root: Option<String>,
     /// `fin-library`'s `RawRel`: `{components: [<base64>]}`.
     pub rel: Value,
     /// `fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`.

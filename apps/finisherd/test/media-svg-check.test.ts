@@ -28,6 +28,7 @@ import { makeSvgChecks, type SvgChecks, writeLookSvgChecks } from "../src/media/
 import { memoryPolicy, SAMPLED_KEEP_PEAK_BYTES, verdictOf } from "../src/media/svg-check-verdict.ts";
 import { svgTwins } from "./support/fingerprint-twins.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
+import { writeBoundManifest } from "./support/bound-manifest.ts";
 
 let work: string;
 beforeAll(() => {
@@ -344,7 +345,7 @@ describe("a look's svg-checks.json", () => {
     const inDir = mkdtempSync(join(work, "in-"));
     mkdirSync(inDir, { recursive: true });
     const asset = (id: string, kind: string, fingerprint: string) => ({ asset: id, kind, fingerprint, original: { path: `/p/${id}`, size: 1, mtimeNs: "0" }, proxies: [] });
-    writeFileSync(join(inDir, "manifest.json"), JSON.stringify({ version: 1, assets: [asset("a1", "svg", "fp-pass"), asset("a2", "svg", "fp-new"), asset("a3", "media", "fp-clip"), asset("a4", "svg", "fp-pass")], fonts: {}, pcm: [] }));
+    writeBoundManifest(inDir, { assets: [asset("a1", "svg", "fp-pass"), asset("a2", "svg", "fp-new"), asset("a3", "media", "fp-clip"), asset("a4", "svg", "fp-pass")], fonts: {} });
     const ensured: string[] = [];
     const checks: Pick<SvgChecks, "lookPass" | "ensure"> = {
       lookPass: async (fp) => (fp === "fp-pass" ? { checked: { fingerprint: fp, blake3: "b".repeat(64), raster: { width: 4096, height: 4096 } } } : undefined),
@@ -508,7 +509,7 @@ describe("fingerprint twins in looks (svg-check-index)", () => {
   const listed = async (checks: SvgChecks, fingerprint: string, original: string) => {
     const inDir = mkdtempSync(join(work, "in-"));
     const asset = { asset: "a1", kind: "svg", fingerprint, original: { path: original, size: 1, mtimeNs: "0" }, proxies: [] };
-    writeFileSync(join(inDir, "manifest.json"), JSON.stringify({ version: 1, assets: [asset], fonts: {}, pcm: [] }));
+    writeBoundManifest(inDir, { assets: [asset], fonts: {} });
     await writeLookSvgChecks(inDir, checks);
     return (JSON.parse(readFileSync(join(inDir, "svg-checks.json"), "utf8")) as SvgChecksFile).checks.map((c) => c.blake3);
   };

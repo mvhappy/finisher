@@ -70,6 +70,9 @@ pub struct LocalRequest {
     /// The list to bind, written as `in/inputs.json` first; absent: the one `prepare` wrote.
     #[serde(default)]
     pub inputs: Option<JobInputs>,
+    /// Inputs to add to the list `prepare` wrote (a waveform's `pcm48` entry), written back.
+    #[serde(default)]
+    pub add: Vec<fin_media::jobs::JobInput>,
     /// Where asset locations lead (`media/roots.ts` `rootsOf`).
     #[serde(default)]
     pub roots: Option<Roots>,
@@ -319,15 +322,18 @@ fn file_name(rel: &str) -> &str {
 
 /// Binds the inputs of the job whose `in/` is `dir` and writes the binding (module docs).
 pub fn materialise_dir(dir: &Path, req: LocalRequest) -> Result<String, CoreError> {
-    let list = match &req.inputs {
-        Some(list) => {
-            list.check()?;
-            write_json(dir, file_name(INPUTS_FILE), list)?;
-            list.clone()
-        }
-        None => super::inputs::read_inputs(dir)?,
+    let (mut list, mut write) = match &req.inputs {
+        Some(list) => (list.clone(), true),
+        None => (super::inputs::read_inputs(dir)?, false),
     };
+    for input in &req.add {
+        write |= list.get(&input.name).is_none();
+        list.add(input.clone());
+    }
     list.check()?;
+    if write {
+        write_json(dir, file_name(INPUTS_FILE), &list)?;
+    }
     let m = materialise_local(&list, &req);
     write_json(dir, file_name(BINDING_FILE), &m.binding)?;
     let absent = m

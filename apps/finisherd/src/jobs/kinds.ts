@@ -6,6 +6,7 @@ import { type BranchField, type FinError, type FinErrorData, type HelperSpec, ty
 import type { FileHandle } from "node:fs/promises";
 import type { Effect } from "effect";
 import type { JobError as JobErrorMsg } from "@finisher/core-types";
+import type { JobInputMaterialiser, Materialised, MaterialiseRequest } from "./materialiser.ts";
 
 export type PoolName = "cpu" | "gpu" | "hwenc" | "net" | `io:${string}`;
 
@@ -99,12 +100,18 @@ export interface KindSpec<P = unknown, R = unknown> {
    */
   readonly prepareEachAttempt?: boolean;
   /**
-   * The files and directories outside the job directory a cold worker reads, from the job's
-   * params and what `prepare` returned as `extra` (persisted, so every attempt gets the same):
-   * each becomes a `read` grant, which the sandbox spawner turns into the worker profile's
-   * sources and caches (plan 7C Task 7). Canonical absolute paths.
+   * The files and directories outside the job directory a cold worker of a family that binds no
+   * inputs reads (the library family; `media.hash`), from the job's params and what `prepare`
+   * returned as `extra`: each becomes a `read` grant (plan 7C Task 7). Canonical absolute paths.
+   * A materialising family's grants are its materialiser's (`PrepareCtx.materialise`, #327).
    */
   readonly reads?: (extra: unknown, params: P) => ReadonlyArray<string>;
+  /**
+   * The params a worker gets in `start.job.params` (and a kind's `in/params.json`): the
+   * submitted ones less what only the host uses (#327: a destination such as `outDir`, never a
+   * worker's). Hooks keep the submitted params. Absent: the params as submitted.
+   */
+  readonly workerParams?: (params: P) => unknown;
   /**
    * The variables this kind's (cold) processes get in place of the family's `spawnExtras`, from
    * the job's directory (`media.shaderCache`: Mesa's cache pointed at its `out/`).
@@ -143,6 +150,13 @@ export interface PrepareCtx<P> {
   readonly host?: unknown;
   /** The pools this attempt holds (`KindSpec.resources`, resolved when the job was indexed). */
   readonly resources?: ReadonlyArray<string>;
+  /**
+   * Binds the job's inputs through its family's materialiser (#327, `materialiser.ts`): only in
+   * `prepare`, after the kind wrote its documents into `in/`. The grants it answers are kept
+   * with the job (host-only: each becomes a `read` grant of a cold worker, plan 7C Task 7, and
+   * is never sent to the worker); a family with no materialiser fails `JOB_FAILED`.
+   */
+  readonly materialise?: (request: MaterialiseRequest) => Effect.Effect<Materialised, FinError>;
 }
 
 export interface SucceededCtx<P, R> extends PrepareCtx<P> {
@@ -221,6 +235,8 @@ export interface FamilySpec {
    * server data. A job whose `reads` fall outside them runs cold.
    */
   readonly warmReads?: (job: JobView) => ReadonlyArray<string>;
+  /** How the family's jobs get their inputs (#327): the local materialiser, or a cell's. */
+  readonly materialiser?: JobInputMaterialiser;
   /** Decision 5a. */
   readonly onCall?: OnCall;
   /**

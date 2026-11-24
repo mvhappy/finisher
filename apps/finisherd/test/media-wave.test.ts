@@ -90,10 +90,12 @@ describe("the kind and the plan", () => {
     expect(k.dedupe!(params())).toBe(JSON.stringify([MEDIA_WAVEFORM, wavePlan(fakeFp2("a1")).key]));
     expect(k.dedupe!(params({ fingerprint: fakeFp2("b") }))).not.toBe(k.dedupe!(params()));
     const files = k.files as (p: WaveParams) => ReadonlyArray<{ name: string; mode: string }>;
-    expect(files(params()).map((f) => f.name)).toEqual(["in/manifest.json", "out/"]);
+    expect(files(params()).map((f) => f.name)).toEqual(["in/manifest.json", "in/inputs.json", "in/inputs.local.json", "out/"]);
     // The `pcm48` entry's directory is a read-only input.
     expect(files(params({ pcmKey: pcmPlan(fakeFp2("a1")).key }))).toEqual([
       { name: "in/manifest.json", mode: "read" },
+      { name: "in/inputs.json", mode: "read" },
+      { name: "in/inputs.local.json", mode: "read" },
       { name: "in/pcm.json", mode: "read" },
       { name: "out/", mode: "write" },
     ]);

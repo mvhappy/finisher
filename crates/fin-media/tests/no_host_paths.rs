@@ -46,13 +46,16 @@ const ANSWERS: &[&str] = &[
     "ThumbItem.file",
 ];
 
-/// Destinations the host commits to (inventory row 8): allowed in the submitted params for
-/// good; the projected `start` is checked by #327 Task 5.
+/// Host-only fields of the submitted params (inventory row 8 and a library file's root): allowed
+/// there for good; the kinds' `workerParams` leave them out of `start` (#327 Task 5).
 const HOST_ONLY: &[&str] = &[
     // #327 destination: where `media.look`'s `onSucceeded` moves the frames.
     "LookParams.outDir",
     // #327 destination: where `media.render`'s `onSucceeded` commits the export.
     "RenderParams.out",
+    // #327 host only: a library file's root, which the materialiser binds (stripped from the
+    // worker's `media.proxy` and `media.pcm` params).
+    "ProxyLibraryFile.root",
 ];
 
 /// Words that name a place on a machine: a property is flagged when its name is one of them or

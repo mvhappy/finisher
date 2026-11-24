@@ -11764,8 +11764,8 @@ export interface PcmParams {
  * A library file the `proxy540` and `pcm16m` stages hand the worker (5D Decision 39): the
  * library's root by name (`library:<library>`, #327: the binding holds the root here and the
  * facts the opener checks), and the file's raw chain below it in `fin-library`'s wire form
- * (`RawRel`), which the worker decodes. `expect` and `hydrate` are what the host binds from
- * its catalogue (the worker reads the binding's).
+ * (`RawRel`), which the worker decodes. `root`, `expect` and `hydrate` are what the host binds
+ * from its registry and catalogue (the worker reads the binding's).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ProxyLibraryFile".
@@ -11788,6 +11788,11 @@ export interface ProxyLibraryFile {
    * `fin-library`'s `RawRel`: `{components: [<base64>]}`.
    */
   rel: unknown;
+  /**
+   * The library's canonical root (absolute). Host only: the materialiser binds it, and the
+   * worker's params never carry it (`workerParams`, #327).
+   */
+  root?: string;
 }
 /**
  * `in/pcm.json`: the `pcm48` entry `pcmKey` names, as an input (`cache:<key>`) the binding
