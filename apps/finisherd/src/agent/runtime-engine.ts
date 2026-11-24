@@ -22,6 +22,7 @@ import { Effect } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import type { BoundEvent, CallGate, Capabilities, ProviderAdapter } from "./adapter.ts";
 import { Budget, type Crossings, DEFAULT_BUDGET, type Reading } from "./budget.ts";
+import { joinSaid, type Said } from "./client-context.ts";
 import type { Clock, Ids } from "./clock.ts";
 import type { AgentCore } from "./core.ts";
 import { credentialPath } from "./credentials.ts";
@@ -545,7 +546,7 @@ export abstract class RuntimeEngine {
     live.runId = null;
     await this.apply(live.sessionId, { kind: "runEnded", runId, stop });
     if (live.held.length > 0 && this.lives.get(live.sessionId) === live && this.session(live.sessionId).status === "idle") {
-      await this.promptIn(live.sessionId, live.held.splice(0).join("\n\n"), "steer");
+      await this.promptIn(live.sessionId, joinSaid(live.held.splice(0)), "steer");
     }
   }
 
@@ -571,5 +572,5 @@ export abstract class RuntimeEngine {
   }
 
   /** Starts a run in the session's queue (the caller holds it). */
-  protected abstract promptIn(sessionId: string, text: string, trigger: "prompt" | "steer", attachments?: ReadonlyArray<unknown>): Promise<Run>;
+  protected abstract promptIn(sessionId: string, said: Said, trigger: "prompt" | "steer", attachments?: ReadonlyArray<unknown>): Promise<Run>;
 }

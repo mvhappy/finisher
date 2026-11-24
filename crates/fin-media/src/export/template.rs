@@ -54,7 +54,8 @@ pub struct FormatTemplate {
     /// loudness contract by omission.
     #[serde(default)]
     pub loudness: Option<LoudnessTarget>,
-    /// A caption safe-zone preset (`fin_core::captions::presets::safe_zones`).
+    /// A caption safe-zone name: a pack template's from the catalogue
+    /// (`fin_core::captions::presets::safe_zones`), a first-party one a frozen v1 zone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub safe_zone: Option<String>,
 }
@@ -194,7 +195,7 @@ fn testing() -> Option<&'static FormatTemplate> {
 }
 
 fn compiled(json: &str) -> FormatTemplate {
-    match parse(json) {
+    match parse_compiled(json) {
         Ok(t) => t,
         // A compiled-in file; `first_party_parse_and_validate` keeps this unreachable.
         Err(e) => panic!("a first-party template does not parse: {}", e.message),
@@ -254,8 +255,27 @@ fn first_array(v: &Value, at: &str) -> Option<String> {
     }
 }
 
+/// The safe-zone names a template may name: a compiled-in one, the frozen v1 zones (arch D48:
+/// what a name means forever, so a catalogue change cannot break first-party init); a pack's,
+/// the catalogue's.
+#[derive(Clone, Copy)]
+enum Zones {
+    Frozen,
+    Catalogue,
+}
+
+/// [`parse`] of a compiled-in template (or a first-party one a job copied): its zone names
+/// read the frozen table.
+pub(crate) fn parse_compiled(json: &str) -> Result<FormatTemplate, CoreError> {
+    parse_in(json, Zones::Frozen)
+}
+
 /// Parses and validates one template. Pure; the error names the field at fault.
 pub fn parse(json: &str) -> Result<FormatTemplate, CoreError> {
+    parse_in(json, Zones::Catalogue)
+}
+
+fn parse_in(json: &str, zones: Zones) -> Result<FormatTemplate, CoreError> {
     // Shape first, as a plain JSON value (serde_json's nesting limit bounds the walk): objects
     // only, and `loudness` written out.
     let raw: Value = serde_json::from_str(json).map_err(|e| shape(&e))?;
@@ -288,7 +308,7 @@ pub fn parse(json: &str) -> Result<FormatTemplate, CoreError> {
         ));
     }
     let t: FormatTemplate = serde_json::from_str(json).map_err(|e| shape(&e))?;
-    validate(&t).map_err(|e| {
+    validate(&t, zones).map_err(|e| {
         let mut e = e;
         if name_ok(&t.name)
             && let Value::Object(d) = &mut e.details
@@ -353,7 +373,7 @@ fn check(
 
 const BPS: std::ops::RangeInclusive<u32> = 100_000..=400_000_000;
 
-fn validate(t: &FormatTemplate) -> Result<(), CoreError> {
+fn validate(t: &FormatTemplate, zones: Zones) -> Result<(), CoreError> {
     check(name_ok(&t.name), "/name", "name", || {
         format!(
             "{:?} is not a template name [a-z0-9][a-z0-9-]{{0,63}}",
@@ -377,7 +397,10 @@ fn validate(t: &FormatTemplate) -> Result<(), CoreError> {
     }
     if let Some(zone) = &t.safe_zone {
         check(
-            fin_core::captions::presets::safe_zone(zone).is_some(),
+            match zones {
+                Zones::Frozen => fin_core::captions::frozen_v1::zone(zone).is_some(),
+                Zones::Catalogue => fin_core::captions::presets::safe_zone(zone).is_some(),
+            },
             "/safeZone",
             "safeZone",
             || format!("{:?} is not a safe-zone preset", short(zone)),
@@ -504,4 +527,26 @@ fn loudness(l: &LoudnessTarget) -> Result<(), CoreError> {
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use fin_core::captions::presets::{Catalogue, default_style, presets, with_catalogue};
+
+    /// A compiled-in template names a frozen v1 zone, so a release whose catalogue drops that
+    /// zone still loads it; a pack's template is checked against the catalogue.
+    #[test]
+    fn compiled_templates_read_the_frozen_zones() {
+        let json = super::FIRST_PARTY_JSON[0];
+        assert!(json.contains("\"safeZone\""));
+        let empty = Catalogue {
+            presets: presets().to_vec(),
+            zones: Vec::new(),
+            default: default_style(),
+        };
+        let (compiled, pack) =
+            with_catalogue(empty, || (super::parse_compiled(json), super::parse(json)));
+        assert!(compiled.is_ok(), "{compiled:?}");
+        assert_eq!(pack.unwrap_err().details["reason"], "safeZone");
+    }
 }

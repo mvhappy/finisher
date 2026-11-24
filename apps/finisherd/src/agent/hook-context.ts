@@ -164,13 +164,16 @@ export class HookContexts {
     const steers = n.kind === "notice" ? p?.steerReturned?.steers : undefined;
     if (!Array.isArray(steers)) return n;
     const sent = this.#sent.get(n.sessionId);
-    const ids = steers.flatMap((x: { nodeId?: unknown }) => (typeof x.nodeId === "string" && sent?.has(x.nodeId) ? [x.nodeId] : []));
+    // Each sent hook steer once, whatever the adapter hands back (a repeated id, a null entry).
+    const ids = [
+      ...new Set(steers.flatMap((x: { nodeId?: unknown } | null) => (typeof x?.nodeId === "string" && sent?.has(x.nodeId) ? [x.nodeId] : []))),
+    ];
     if (ids.length === 0) return n;
     for (const id of ids) {
       this.#hold(n.sessionId, { context: sent!.get(id)!.item });
       sent!.delete(id);
     }
-    const person = steers.filter((x: { nodeId?: unknown }) => !ids.includes(x.nodeId as string));
+    const person = steers.filter((x: { nodeId?: unknown } | null) => !ids.includes(x?.nodeId as string));
     const { steerReturned, ...rest } = p as { steerReturned: Record<string, unknown> };
     return { ...n, payload: { ...rest, ...(person.length === 0 ? {} : { steerReturned: { ...steerReturned, steers: person } }), hookContextHeld: { nodeIds: ids } } };
   }

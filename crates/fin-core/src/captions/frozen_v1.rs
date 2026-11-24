@@ -2,8 +2,8 @@
 //!
 //! **Never edit this module.** A record that names `preset:<name>`, a style whose `safeZone`
 //! names a zone, a `style.add` without `from` and a reset of a style path (`style.set` without
-//! a value) all read these values, on render and on replay, so a committed project means the
-//! same on every release (D5). A change of a built-in is a **catalogue** change
+//! a value, the stroke's and box's subfields included) all read these values, on render and on
+//! replay, so a committed project means the same on every release (D5). A change of a built-in is a **catalogue** change
 //! ([`super::presets`], what builders and `fin style ls` offer, free to change), and a record
 //! reaches a changed built-in only by copying its values into the project (plan
 //! `2026-11-23-arch-vocabularies.md` Task 4).
@@ -14,12 +14,17 @@
 //! The values are the catalogue's as of 2026-11-23, written out literally (sources of the zones:
 //! [`super::presets`]). Animation presets are kinds, not tables: their meaning is code
 //! (`eval/caption_animate.rs`), frozen the same way and pinned by a golden.
+//!
+//! **The boundary.** `frozen_v1` holds the named tables and default values a style draws from.
+//! The set of enum values and the structural bounds an op accepts are the model's contract,
+//! changed only by a schema step (D39). Fallbacks for invalid stored values are error handling,
+//! pinned by their tests and `RENDER_VERSION`.
 
 use std::sync::LazyLock;
 
 use crate::captions::SafeZone;
 use crate::layout::{Align, TextStyle};
-use crate::model::{Anchor, CaptionBox, CaptionPosition, CaptionStyle, Stroke};
+use crate::model::{Anchor, CaptionAnimation, CaptionBox, CaptionPosition, CaptionStyle, Stroke};
 use crate::time::Rational;
 
 const ZONES: &[SafeZone] = &[
@@ -108,27 +113,110 @@ const BOTTOM: CaptionPosition = CaptionPosition {
     offset: 0.0,
 };
 
-/// The v1 default style: the base of a `style.add` without `from`, what a reset returns to,
-/// and the registry's defaults (`params::style`). Inter Bold 64 px, centred, white, at the
-/// bottom of the generic 9:16 safe zone, two lines of up to 32 characters, a new block after a
-/// pause of 1/2 s.
+/// The v1 default style's values, in the form the `style` registry advertises them: its
+/// defaults (`params::style`) read these, and [`default_style`] is built from them, so the two
+/// cannot drift. What a default style stores as absent (stroke, box, highlight, maximum
+/// duration) has no entry; `animation` is what an absent one means.
+pub(crate) struct Defaults {
+    pub family: &'static str,
+    pub weight: u16,
+    pub italic: bool,
+    pub size: f64,
+    pub line_height: f64,
+    pub letter_spacing: f64,
+    pub align: Align,
+    pub color: &'static str,
+    pub anchor: Anchor,
+    pub offset: f64,
+    pub safe_zone: &'static str,
+    pub max_chars: u32,
+    pub max_lines: u32,
+    /// A time, as the registry writes it.
+    pub gap: &'static str,
+    pub animation: CaptionAnimation,
+}
+
+/// Inter Bold 64 px, centred, white, at the bottom of the generic 9:16 safe zone, two lines of
+/// up to 32 characters, a new block after a pause of 1/2 s, no animation.
+pub(crate) const DEFAULTS: Defaults = Defaults {
+    family: "Inter",
+    weight: 700,
+    italic: false,
+    size: 64.0,
+    line_height: 1.2,
+    letter_spacing: 0.0,
+    align: Align::Center,
+    color: "#ffffff",
+    anchor: Anchor::Bottom,
+    offset: 0.0,
+    safe_zone: "generic-9x16",
+    max_chars: 32,
+    max_lines: 2,
+    gap: "1/2",
+    animation: CaptionAnimation::None,
+};
+
+/// The v1 default style ([`DEFAULTS`]): the base of a `style.add` without `from`, what a reset
+/// returns to, and the registry's defaults (`params::style`).
 pub fn default_style() -> CaptionStyle {
+    let d = &DEFAULTS;
     CaptionStyle {
         id: String::new(),
         name: String::new(),
-        text: text("Inter", 700, 64.0),
-        color: "#ffffff".into(),
+        text: TextStyle {
+            family: d.family.into(),
+            weight: d.weight,
+            italic: d.italic,
+            size: d.size,
+            line_height: d.line_height,
+            letter_spacing: d.letter_spacing,
+            align: d.align,
+        },
+        color: d.color.into(),
         stroke: None,
         background: None,
         highlight: None,
-        position: BOTTOM,
-        safe_zone: "generic-9x16".into(),
-        max_chars: 32,
-        max_lines: 2,
-        gap: ratio(1, 2),
+        position: CaptionPosition {
+            anchor: d.anchor,
+            offset: d.offset,
+        },
+        safe_zone: d.safe_zone.into(),
+        max_chars: d.max_chars,
+        max_lines: d.max_lines,
+        gap: d.gap.parse().unwrap_or_default(),
         max_duration: None,
         animation: None,
     }
+}
+
+/// The v1 stroke: what a reset of a `stroke.*` subfield returns that subfield to, and the base
+/// of a stroke set on a style without one. Black, width 0 (equal to it is no stroke).
+pub fn stroke_default() -> Stroke {
+    Stroke {
+        color: "#000000".into(),
+        width: 0.0,
+    }
+}
+
+/// The v1 padding of a style without a box, px: what the layout box, overflow validation and
+/// render placement read (`eval::caption_paint`, `captions::check`). The v1 box's own padding.
+pub const NO_BOX_PADDING: f64 = 0.0;
+
+/// The v1 box: what a reset of a `background.*` subfield returns that subfield to, and the
+/// base of a box set on a style without one. Transparent, no padding, square corners (equal
+/// to it is no box).
+pub fn box_default() -> CaptionBox {
+    CaptionBox {
+        color: "#00000000".into(),
+        padding: NO_BOX_PADDING,
+        radius: 0.0,
+    }
+}
+
+/// The v1 animation of a style that stores none (`none` is stored as absent): what a render
+/// plays and what a `style.set animation` records as the old value.
+pub fn animation_default() -> CaptionAnimation {
+    DEFAULTS.animation
 }
 
 static PRESETS: LazyLock<Vec<CaptionStyle>> = LazyLock::new(|| {
@@ -222,17 +310,19 @@ pub fn zones() -> &'static [SafeZone] {
     ZONES
 }
 
+/// The v1 zones' names, in [`zones`]' order: the registry's `safeZone` values (the one list
+/// validation and rendering read).
+pub(crate) const ZONE_NAMES: [&str; ZONES.len()] = {
+    let mut names = [""; ZONES.len()];
+    let mut i = 0;
+    while i < ZONES.len() {
+        names[i] = ZONES[i].name;
+        i += 1;
+    }
+    names
+};
+
 /// The v1 zone `name`: what a style's `safeZone` means.
 pub fn zone(name: &str) -> Option<&'static SafeZone> {
     ZONES.iter().find(|z| z.name == name)
-}
-
-#[cfg(test)]
-mod tests {
-    /// The registry's `safeZone` values are the v1 zones' names, in order.
-    #[test]
-    fn zone_names_are_the_registry_values() {
-        let names: Vec<&str> = super::zones().iter().map(|z| z.name).collect();
-        assert_eq!(names, crate::params::SAFE_ZONES);
-    }
 }

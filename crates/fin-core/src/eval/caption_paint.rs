@@ -67,13 +67,17 @@ pub struct PaintBox {
 }
 
 /// A stored colour as sRGB 0…1; one that does not parse (the style ops refuse those) paints
-/// nothing.
+/// nothing: error handling, not a frozen default (`frozen_v1`, the boundary).
 fn colour(s: &str) -> [f64; 4] {
     parse_colour(s).unwrap_or([0.0; 4])
 }
 
+/// The box's padding; without a box, the frozen v1 one (arch D48).
 fn padding(style: &CaptionStyle) -> f64 {
-    style.background.as_ref().map_or(0.0, |b| b.padding)
+    style
+        .background
+        .as_ref()
+        .map_or(frozen_v1::NO_BOX_PADDING, |b| b.padding)
 }
 
 /// The style's safe zone `[x, y, width, height]` on `resolution`, or `None` for an unknown
@@ -82,7 +86,9 @@ fn zone(style: &CaptionStyle, resolution: Resolution) -> Option<[f64; 4]> {
     frozen_v1::zone(&style.safe_zone).map(|z| safe_box(z, resolution))
 }
 
-/// The layout box (module docs) and the zone height the offset is a fraction of.
+/// The layout box (module docs) and the zone height the offset is a fraction of. The whole
+/// frame for an unknown zone is no table value: validation refuses unknown names (the registry
+/// lists the frozen zones), so only a hand-edited project reaches it.
 fn layout_box(style: &CaptionStyle, resolution: Resolution) -> ([f64; 4], f64) {
     let [x, y, w, h] = zone(style, resolution).unwrap_or([
         0.0,
@@ -119,7 +125,7 @@ pub fn caption_origin(style: &CaptionStyle, resolution: Resolution, height: f64)
 
 /// The paint of a caption with the effective style `style` (its overrides applied) and a
 /// layout `height` px tall, on a frame of `resolution`. A stroke of width 0 or less is no
-/// stroke.
+/// stroke (the meaning of the width, not a default: the frozen stroke's width is that 0).
 pub fn caption_paint(style: &CaptionStyle, resolution: Resolution, height: f64) -> CaptionPaint {
     CaptionPaint {
         color: colour(&style.color),
