@@ -458,6 +458,7 @@ pub(crate) fn commit(
     let opts = crate::journal::ctx::commit_opts_of_meta(meta)?;
     let attempt = Attempt::edit(j, s.project_id(), &tx, meta);
     let _ = s.take_write_outcome();
+    let _ = s.take_seen_through();
     let r = s.with_guard(guard, |s| {
         if plan {
             s.plan_commit_expecting(tx, generation, &opts)
@@ -466,6 +467,7 @@ pub(crate) fn commit(
         }
     });
     let note = s.take_write_outcome();
+    let seen_through = s.take_seen_through();
     let micros = attempt.as_ref().map_or(0, Attempt::micros);
     match r {
         Ok(c) => {
@@ -476,6 +478,7 @@ pub(crate) fn commit(
             let answer = CommitAnswer {
                 committed: c,
                 deduped,
+                seen_through,
             };
             let json = encode(&answer)?;
             if let Some(a) = attempt {

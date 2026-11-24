@@ -10,7 +10,8 @@ import { Engine } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
-import { ReadCursors, Receipts } from "../src/agent/read-cursors.ts";
+import { cursorsFollowCredentials, forgetEndedCredentials, ReadCursors, Receipts } from "../src/agent/read-cursors.ts";
+import type { CredentialChange } from "../src/auth/credentials.ts";
 import { AgentStore, type NewSession } from "../src/agent/store.ts";
 import { branchSeenHandlers, type SeenSummary } from "../src/branch-seen.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
@@ -233,4 +234,110 @@ describe("read cursors", () => {
     expect(store.cursors.get(`agent:editor:${s.id}`, P, "main")).toBeUndefined();
     expect(store.cursors.get("agent:editor:other", P, "main")).toBeDefined();
   });
+
+  test("summary_on_a_fork_lists_ancestor_records_below_the_fork", async () => {
+    const r0 = await head();
+    await commitBy("agent:editor:sB", "agent:editor:sB");
+    await engine.branchCreate(JSON.stringify({ txId: "bf", author: "x", name: "other", from: "main" }));
+    const other = JSON.parse(await engine.resolveBranch("other")) as string;
+    const snap = JSON.parse(await engine.snapshot("other")) as { rev: number; generation: { incarnation: string; n: number } };
+    // A's cursor on the fork, below its fork point: B's records on main are what it skipped.
+    cursors.seed("agent:editor:sA", P, other, { rev: r0, generation: snap.generation });
+    const r = await ok(handlers()["branch.seen"]({ projectId: P, branch: "other", upTo: snap.rev }, { p: A }));
+    expect(r).toMatchObject({ kept: true, from: r0, through: snap.rev });
+    expect(r.others.filter((o) => o.author === "agent:editor:sB").map((o) => o.rev)).toEqual([r0 + 1, r0 + 2]);
+    expect(await ack(A, r.receipt, "other")).toEqual({ moved: true, rev: snap.rev });
+  });
+
+  test("receipt_acked_under_another_project_is_refused", async () => {
+    await commitBy("agent:editor:sB");
+    const r = await seen(A, await head());
+    expect(await refusal(handlers()["branch.seen.ack"]({ projectId: "P2", branch: "main", receipt: r.receipt }, { p: A }))).toMatchObject({ code: "INVALID_REQUEST", details: { field: "receipt" } });
+    expect(cursorOf(A)).toBeUndefined();
+  });
+
+  test("cursors_of_an_ended_credential_are_deleted", async () => {
+    // #634 item 9: an `mcp` credential's and a hand-minted `agent` one's rows (author
+    // `<kind>:<id>`) go when the credential ends; a session's are its session's (above).
+    const g = await generation();
+    for (const author of ["mcp:m1", "agent:hand1", "mcp:m2", "agent:editor:hand1"]) cursors.seed(author, P, "main", { rev: 1, generation: g });
+    const listeners = new Set<(c: CredentialChange) => void>();
+    const off = forgetEndedCredentials({ onChange: (f) => (listeners.add(f), () => void listeners.delete(f)) }, cursors);
+    const emit = (c: CredentialChange) => listeners.forEach((f) => f(c));
+    emit({ kind: "mcp", id: "m1", change: "ended" });
+    emit({ kind: "agent", id: "hand1", change: "ended" });
+    emit({ kind: "mcp", id: "m2", change: "minted" });
+    expect(["mcp:m1", "agent:hand1", "mcp:m2", "agent:editor:hand1"].map((a) => cursors.get(a, P, "main") !== undefined)).toEqual([false, false, true, true]);
+    off();
+    expect(listeners.size).toBe(0);
+  });
+
+  test("cursors_of_credentials_ended_while_down_are_purged_at_start", async () => {
+    // #634 review: a credential that expired or was revoked while the server was down never
+    // fires `ended`; at start every credential author (`<kind>:<id>`) with no live credential
+    // loses its rows. A session's author (`agent:<role>:<session>`) is its session's to purge.
+    const g = await generation();
+    const authors = ["mcp:live", "mcp:gone", "agent:gone", "agent:editor:sess", "local:local"];
+    for (const author of authors) cursors.seed(author, P, "main", { rev: 1, generation: g });
+    const listeners = new Set<(c: CredentialChange) => void>();
+    const live = new Set(["mcp:live"]);
+    const off = cursorsFollowCredentials(control, { onChange: (f) => (listeners.add(f), () => void listeners.delete(f)), isLive: (p) => live.has(`${p.kind}:${p.id}`) });
+    expect(authors.map((a) => cursors.get(a, P, "main") !== undefined)).toEqual([true, false, false, true, true]);
+    // And it follows ends from then on.
+    listeners.forEach((f) => f({ kind: "mcp", id: "live", change: "ended" }));
+    expect(cursors.get("mcp:live", P, "main")).toBeUndefined();
+    off();
+    expect(listeners.size).toBe(0);
+  });
+
+  // The own-records rule (#634; plan Task 4 point 8): `advance` moves a row to a committed
+  // write's `seenThrough` by the ack rule (the row's generation is the stamp's, and
+  // `stamp.seenRev <= cursor < seenThrough`); a first write seeds it there.
+  const stampOf = (seenRev: number, generation: { incarnation: string; n: number }, first = false) => ({ author: "agent:editor:sA", projectId: P, branch: "main", seenRev, seenGeneration: generation, first });
+
+  test("concurrent_ack_wins", async () => {
+    const g = await generation();
+    cursors.seed("agent:editor:sA", P, "main", { rev: 10, generation: g });
+    // A write stamped at 5 committed with `seenThrough` 8; an ack has moved the row to 10 since.
+    expect(cursors.advance(stampOf(5, g), 8)).toEqual({ moved: false, rev: 10 });
+    expect(cursorOf(A)?.rev).toBe(10);
+    // Another generation's stamp moves nothing either.
+    expect(cursors.advance(stampOf(10, { ...g, n: g.n + 1 }), 12).moved).toBe(false);
+    expect(cursorOf(A)?.rev).toBe(10);
+  });
+
+  test("two_own_commits_in_flight_both_advance", async () => {
+    const g = await generation();
+    for (const order of [[6, 7], [7, 6]]) {
+      cursors.seed("agent:editor:sA", P, "main", { rev: 5, generation: g });
+      // Both stamped at 5; each one's `seenThrough` is its own rev (no other author between).
+      for (const through of order) cursors.advance(stampOf(5, g), through);
+      expect(cursorOf(A)?.rev).toBe(7);
+      control.db.prepare("DELETE FROM read_cursors").run();
+    }
+    // A first write seeds the row at its `seenThrough`; a stamp that is not first makes no row.
+    expect(cursors.advance(stampOf(5, g), 9)).toEqual({ moved: false });
+    expect(cursorOf(A)).toBeUndefined();
+    expect(cursors.advance(stampOf(5, g, true), 9)).toEqual({ moved: true, rev: 9 });
+    expect(cursorOf(A)).toEqual({ rev: 9, generation: g });
+  });
+
+  test("lone_writer_past_1024_records_commits", { timeout: 300_000 }, async () => {
+    // A writer that never reads: each committed write moves its cursor (store `seenThrough`,
+    // then `advance`), so its window never grows past the cap with its own records.
+    const author = "agent:editor:sA";
+    let g = await generation();
+    for (let i = 0; i < 1032; i++) {
+      const base = await head();
+      const row = cursors.get(author, P, "main");
+      const stamp = row === undefined ? stampOf(base, g, true) : stampOf(row.rev, row.generation);
+      const meta = JSON.stringify({ seenGeneration: stamp.seenGeneration });
+      const answer = JSON.parse(await engine.commit(JSON.stringify({ txId: `own${i}`, author, branch: "main", baseRev: base, schemaVersion: 9, seenRev: stamp.seenRev, ops: [addAsset(10_000 + i)] }), undefined, meta)) as { rev: number; seenThrough?: number };
+      expect(answer.seenThrough).toBe(answer.rev);
+      cursors.advance(stamp, answer.seenThrough!);
+      g = (await generation());
+    }
+    expect(cursorOf(A)?.rev).toBe(await head());
+  });
 });
+

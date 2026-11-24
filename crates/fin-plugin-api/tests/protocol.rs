@@ -10,8 +10,9 @@ use std::fmt::Debug;
 use fin_plugin_api::content_ref::{ContentRef, ContentRefError};
 use fin_plugin_api::features::{host_features, legacy_features};
 use fin_plugin_api::protocol::{
-    CallLimits, CommandOut, CommandRun, HandleInfo, HookEvent, HookOnTimeout, HostMethod,
-    JobRights, PluginContext, PluginError, PluginRefFull, PluginScope, Reach, calls,
+    CallLimits, CommandOut, CommandOutcome, CommandRun, HandleInfo, HookEvent, HookOnTimeout,
+    HostMethod, JobRights, PluginCommandRunResult, PluginContext, PluginError, PluginRefFull,
+    PluginScope, Reach, calls,
 };
 use fin_plugin_api::{
     CommandContribution, ContributionKind, HOST_API, HookContribution, IdError, SourceClass,
@@ -117,6 +118,23 @@ fn command_run_round_trips() {
     let r: CommandRun = round(v.clone());
     assert_eq!(r.rev, 7);
     accepts_extra::<CommandRun>(v);
+}
+
+/// #634: a `conflict` carries the `CONFLICT`'s details (`seen`, `conflicts` with `since`), so
+/// `fin plugin run` can name the other author as an edit's refusal does.
+#[test]
+fn command_run_result_conflict_carries_details() {
+    let v = json!({
+        "outcome": "conflict", "rev": 7, "ops": [],
+        "details": { "seen": { "seenRev": 5 }, "conflicts": [{ "details": { "since": { "rev": 6, "author": "agent:b" } } }] }
+    });
+    let r: PluginCommandRunResult = round(v.clone());
+    assert_eq!(r.outcome, CommandOutcome::Conflict);
+    assert_eq!(
+        r.details.as_ref().unwrap()["conflicts"][0]["details"]["since"]["author"],
+        "agent:b"
+    );
+    refuses_extra::<PluginCommandRunResult>(v);
 }
 
 #[test]

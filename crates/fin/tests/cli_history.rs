@@ -700,7 +700,18 @@ fn dry_run_each_history_command_writes_nothing() {
     t.run(&["undo"]);
     t.run(&["branch", "new", "arch"]);
     t.run(&["branch", "archive", "arch"]);
-    let snapshot = |t: &T| (t.branches(true), t.config(), state(&t.run(&["status"])));
+    // The person's read cursor (`seen`) is moved by the snapshot's own reads (arch D41: a
+    // server announcing `tx.seenRev`), not by a dry run; the rest of the config must not change.
+    let config = |t: &T| {
+        let mut c = t.config();
+        if let Some(o) = c.as_object_mut() {
+            o.remove("seen");
+        }
+        c
+    };
+    let snapshot = |t: &T| (t.branches(true), config(t), state(&t.run(&["status"])));
+    // A first read writes `fin-config.json` (its cursor); the baseline is taken after it.
+    snapshot(&t);
     let before = snapshot(&t);
     let pick = picked["txId"].as_str().unwrap();
     let arch = format!("arch#{}", t.id("br2"));
