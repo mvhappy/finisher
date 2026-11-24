@@ -1540,7 +1540,7 @@ None of these but `project.list`, open and create by id (#318), the patch stream
 | arch D44 | Undo is per person across devices (pre-subject records are the owner's); agents keep their own stacks (not built) | §4.4 |
 | arch D49 | A headless run of the real client path and an N−1 skew test gate sub-project 9 | §9 |
 | arch D50 | `project.list` and open/create by id (reopens 20), `ClientContext`, a patch-stream subscribe mode, pending ops, an ephemeral presence channel (not built) | §9 |
-| arch D51 | Error codes with typed details in one generated catalogue in contracts (not built) | §4.13 |
+| arch D51 | Error codes with typed details in one generated catalogue in contracts (catalogue built, #323 Tasks 1–2; typed details not yet) | §4.13 |
 | arch D53 | An optional `subject` on the principal; gates on scopes, kind checks behind named predicates; no roles or membership tables (not built) | §3.2 |
 | arch D38 (seams) | The job-input materialiser is the worker-placement seam a cell binds (not built) | §6.4 |
 

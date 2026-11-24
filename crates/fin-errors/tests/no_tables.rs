@@ -3,10 +3,12 @@
 //! server or a package (`packages/*/src`) outside its tests holds a class table: a list of three
 //! or more catalogue codes bound to a name with a class in it (`USAGE_CODES`, `AGENT_DENIED`,
 //! `FIN_ERROR_CODES`, …), or a match arm of three or more codes that answers an exit or a class
-//! (`"A" | "B" | "C" => 7`, the shape `exit_code` had). A set that picks codes for a behaviour
-//! (which job outcomes retry, which reads rescan) is not a class table and stays. Object maps
-//! (`{ CODE: 7 }`) are not scanned: the contracts' two (`DEVICE_ERROR_CODES`, `JOB_ERROR_CODES`)
-//! are pinned to the catalogue by their own tests.
+//! (`"A" | "B" | "C" => 7`, on one line or wrapped). A set that picks codes for a behaviour
+//! (which job outcomes retry, which reads rescan) is not a class table and stays. Not scanned:
+//! object maps and maps of pairs (`{ CODE: 7 }`, `new Map([["A", 7]])`; the contracts' two,
+//! `DEVICE_ERROR_CODES` and `JOB_ERROR_CODES`, are pinned to the catalogue by their own tests),
+//! TypeScript `switch` cases, and predicates (`matches!(c, "A" | "B" | "C")`). The guard is for
+//! the shapes the deleted tables had: named lists and their union.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -85,7 +87,7 @@ fn snake_upper(name: &str) -> String {
 /// class name (`DENIED`, `Class::Denied`, `"denied"`) or `EXIT.<class>`.
 fn class_answer(answer: &str) -> bool {
     let word: String = answer
-        .trim_start()
+        .trim_start_matches(|c: char| c.is_whitespace() || c == '{')
         .chars()
         .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '.' | '"'))
         .collect();
@@ -105,7 +107,9 @@ fn arms(text: &str, codes: &BTreeSet<&str>) -> Vec<usize> {
     let mut from = 0;
     while let Some(at) = text[from..].find("=>") {
         let arrow = from + at;
-        let start = text[..arrow].rfind([',', '{', '\n']).map_or(0, |i| i + 1);
+        let start = text[..arrow]
+            .rfind([',', '{', '}', ';'])
+            .map_or(0, |i| i + 1);
         let arm = &text[start..arrow];
         let named: BTreeSet<&str> = arm
             .split('|')
@@ -236,6 +240,8 @@ fn the_scan_finds_a_class_arm() {
     assert_eq!(arms(class, &codes), vec![1]);
     let behaviour = "match c { \"A_ONE\" | \"B_TWO\" | \"C_THREE\" => true, _ => false }";
     assert_eq!(arms(behaviour, &codes), Vec::<usize>::new());
+    let wrapped = "match c {\n    \"A_ONE\"\n    | \"B_TWO\"\n    | \"C_THREE\" => {\n        CONFLICT\n    }\n    _ => 6,\n}";
+    assert_eq!(arms(wrapped, &codes), vec![4]);
     let two = "match c { \"A_ONE\" | \"B_TWO\" => 7, _ => 6 }";
     assert_eq!(arms(two, &codes), Vec::<usize>::new());
 }
