@@ -318,8 +318,9 @@ describe("review fixes", () => {
   });
 
   test("an_item_whose_library_has_no_folder_here_fails_and_is_retried_once_it_has_one", { timeout: 120_000 }, async () => {
-    // FILE_NOT_FOUND {reason: unmapped} (#674): an attempt spent, no rescan; the next attempt,
-    // after the hour, binds the library afresh and succeeds once its folder is here.
+    // FILE_NOT_FOUND {reason: unmapped} (#674): an attempt spent, no rescan, retried after the
+    // hour while attempts remain. Spent, the row stays failed until the library comes back
+    // online (its folder is here again): its attempts start over and the next one succeeds.
     const time = new ManualTime();
     time.now = Date.now();
     let mapped = false;
@@ -330,19 +331,30 @@ describe("review fixes", () => {
       stages: [testStage("t.unmapped", { knobs: (files) => (mapped ? {} : unmapped(files)) })],
     });
     const fp = (await probed(s, ["a.png"]))["a.png"]!.fp!;
-    const row = await eventually(async () => (await stageRows(s, "t.unmapped")).find((r) => r.fp === fp && r.state === "failed"));
-    expect(row).toMatchObject({ code: "FILE_NOT_FOUND", attempts: 1 });
+    const failedAt = (attempts: number) => eventually(async () => (await stageRows(s, "t.unmapped")).find((r) => r.fp === fp && r.state === "failed" && r.attempts === attempts));
+    expect(await failedAt(1)).toMatchObject({ code: "FILE_NOT_FOUND" });
     const dirScans = () => s.rig.t.jobs.list({ kind: "library.scan", library: s.lib, limit: 500 }).jobs.filter((j) => (j.params as { mode: string }).mode === "dirs");
     expect(dirScans()).toEqual([]);
     // Not before the hour.
     await time.advance(30 * 60_000);
     await sleep(300);
     expect(stageJobs(s.rig)).toHaveLength(1);
-    mapped = true;
     await time.advance(40 * 60_000);
+    await failedAt(2);
+    await time.advance(70 * 60_000);
+    expect(await failedAt(3)).toMatchObject({ code: "FILE_NOT_FOUND" });
+    // Spent: no fourth attempt, however long it waits.
+    await time.advance(5 * 60 * 60_000);
+    await sleep(500);
+    expect(stageJobs(s.rig)).toHaveLength(3);
+    expect((await stageRows(s, "t.unmapped")).find((r) => r.fp === fp)).toMatchObject({ state: "failed", attempts: 3 });
+    // The folder is here again: the library goes offline and comes back online.
+    mapped = true;
+    await s.rig.svc.goOffline(s.lib, "ROOT_UNREACHABLE", "unreachable", true);
+    await s.rig.svc.goOnline(s.lib);
     const rows = await settled(s, "t.unmapped", [fp], ["done"]);
-    expect(rows.find((r) => r.fp === fp)).toMatchObject({ state: "done" });
-    expect(stageJobs(s.rig)).toHaveLength(2);
+    expect(rows.find((r) => r.fp === fp)).toMatchObject({ state: "done", attempts: 0 });
+    expect(stageJobs(s.rig)).toHaveLength(4);
     expect(dirScans()).toEqual([]);
   });
 

@@ -1,12 +1,11 @@
 # fu-674-unmapped-library
 
-Goal: #674 — a library-file job on an unmapped library fails its item `FILE_NOT_FOUND {library, reason: unmapped, fix}`; the stage row is `failed` (spends an attempt), not rescanned (owner decision 2026-11-24).
+Goal: #674 — a library-file job on an unmapped library fails its item `FILE_NOT_FOUND {library, reason: unmapped, fix}`; the stage row is `failed` (spends an attempt), not rescanned, and starts its attempts over once the library is back online (owner decision 2026-11-24).
 
-Status: done on the branch; handed back for review and merge into sp4c-edit-breadth (not merged here).
+Status: done on the branch; handed back for review and merge into sp4c-edit-breadth (not merged here). Reset op `stagesRetryUnmapped`, called from `goOnline`.
 
-Next step: review; merge into sp4c-edit-breadth; close #674 citing the merge commit.
+Next step: review; merge into sp4c-edit-breadth; close #674 citing the merge commit. #692 (sub-project 9's map-a-library calls the same reset) stays open.
 
-Blockers/questions:
-- A row that used its 3 attempts while unmapped stays failed for good: no RPC resets a failed stage row (only a stage version bump does). Owner call whether mapping a library should reset its `FILE_NOT_FOUND {unmapped}` rows.
+Blockers/questions: none.
 
-Last verification (2026-11-24): fin-workers bound unit, media_proxy, media_pcm; vitest stage-outcome + stages (27/27); clippy -D warnings fin-workers/fin-library; fmt; typecheck, file-size, error-ledger, test-hooks, generated-types gates.
+Last verification (2026-11-24): vitest catalog, stages, stage-outcome, service, service-review (69/69); fin-workers media_proxy, media_pcm, bins media::bound; clippy -D warnings fin-workers/fin-library; fmt; finisherd typecheck; file-size, error-ledger, generated-types gates.

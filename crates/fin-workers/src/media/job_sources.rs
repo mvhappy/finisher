@@ -17,15 +17,17 @@ use super::inputs::{self, MANIFEST_CAP};
 use super::open_cache::absent;
 use super::proxy::{Fail, item};
 
-/// What to do about a library with no folder on this machine.
-const UNMAPPED_FIX: &str =
-    "map the library's folder on this machine; the file is tried again once it is there";
+/// What to do about a library with no folder on this machine. A stage retries the file after
+/// its back-off while it has attempts left, and starts its attempts over once the library is
+/// online again with its folder here (#674).
+const UNMAPPED_FIX: &str = "map the library's folder on this machine; the file is tried again \
+     while it has attempts left, and afresh once the library is back online";
 
 /// Why library `library`'s file is not here, as `FILE_NOT_FOUND` says it: the message and the
 /// details (`{library, reason, fix?}`). The reason is the binding's (`notFound` when it gave
 /// none); `unmapped`, the host has no folder for the library (#674), carries the way back in
-/// `fix`, which finisherd lifts to the error's, and the stage pump fails such an item rather
-/// than rescan it.
+/// `details.fix` (an item error keeps it there; one lifted to the job's error becomes its
+/// `fix`), and the stage pump fails such an item rather than rescan it.
 fn library_absent(library: &str, why: &str) -> (String, serde_json::Value) {
     match why {
         "unmapped" => (
