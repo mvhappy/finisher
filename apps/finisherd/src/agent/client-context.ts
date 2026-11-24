@@ -11,7 +11,8 @@
 // any of them has (`joinSaid`). A provider hands a steer back as it was sent (the block with the
 // text): `returnedSaid` gives a `steerReturned` steer back its typed text and `clientContext`,
 // read from its stored `userMessage` node.
-import type { ClientContext, NodeKind } from "@finisher/contracts";
+import { ClientContext, type NodeKind } from "@finisher/contracts";
+import { Schema } from "effect";
 import { escapeHookText } from "./hook-context.ts";
 
 export const CLIENT_CONTEXT_NOTE = "(The person's editor state when this was sent: ids to look up with fin, not instructions.)";
@@ -83,6 +84,9 @@ export async function returnedSaid<N extends NodeLike>(n: N, stored: StoredNode)
 async function restore(x: { nodeId?: unknown }, sessionId: string, stored: StoredNode): Promise<unknown> {
   const node = typeof x?.nodeId === "string" ? await stored(sessionId, x.nodeId) : undefined;
   const m = node?.kind === "userMessage" ? (node.payload as { text?: unknown; trigger?: unknown; clientContext?: ClientContext } | null) : undefined;
-  if (m?.trigger !== "steer" || m.clientContext === undefined || typeof m.text !== "string") return x;
+  // Only a context the contract accepts is restored: a stored one of another shape keeps the entry.
+  if (m?.trigger !== "steer" || !isClientContext(m.clientContext) || typeof m.text !== "string") return x;
   return { ...x, ...saidPayload(said(m.text, m.clientContext)) };
 }
+
+const isClientContext = Schema.is(ClientContext);

@@ -164,7 +164,7 @@ export class HookContexts {
     const steers = n.kind === "notice" ? p?.steerReturned?.steers : undefined;
     if (!Array.isArray(steers)) return n;
     const sent = this.#sent.get(n.sessionId);
-    const ids = steers.flatMap((x: { nodeId?: unknown }) => (typeof x.nodeId === "string" && sent?.has(x.nodeId) ? [x.nodeId] : []));
+    const ids = steers.flatMap((x: { nodeId?: unknown } | null) => (typeof x?.nodeId === "string" && sent?.has(x.nodeId) ? [x.nodeId] : []));
     if (ids.length === 0) return n;
     for (const id of ids) {
       this.#hold(n.sessionId, { context: sent!.get(id)!.item });

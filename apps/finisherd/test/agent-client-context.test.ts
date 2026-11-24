@@ -362,6 +362,16 @@ describe("returnedSaid", () => {
     expect(steers[1]).toEqual({ nodeId: "good", text: "b", clientContext: ctx });
   });
 
+  test("a stored context the contract refuses keeps that steer's entry, even when it renders", async () => {
+    const notice = {
+      sessionId: "s1",
+      kind: "notice" as const,
+      payload: { steerReturned: { steers: [{ nodeId: "odd", text: "a + block" }, null] } },
+    };
+    const out = await returnedSaid(notice, async () => ({ kind: "userMessage", payload: { text: "a", trigger: "steer", clientContext: { timeline: "tl", selection: "" } } }));
+    expect((out.payload as { steerReturned: { steers: unknown[] } }).steerReturned.steers).toEqual([{ nodeId: "odd", text: "a + block" }, null]);
+  });
+
   test("a stored context of the wrong shape keeps that steer's entry", async () => {
     const notice = {
       sessionId: "s1",
