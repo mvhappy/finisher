@@ -35,6 +35,7 @@ import { type HostCalls, pinOf } from "./calls.ts";
 import { type CommandEntry, type CommandRegistry, parseCommandName } from "./commands.ts";
 import { principalClass } from "./keys.ts";
 import { scrubLogText } from "./log.ts";
+import { checkBranch, type ReachDeps } from "./reach.ts";
 import { type Invoker, requirePermission, type SessionReach } from "./rights.ts";
 import type { JobRights, Permission } from "@finisher/core-types";
 
@@ -79,6 +80,8 @@ export interface CommandRunDeps {
   readonly host: {
     rightsOf(invoker: Invoker, grants: ReadonlyArray<Permission>, sessionRoot?: SessionReach): JobRights;
     readonly calls: Pick<HostCalls, "hold">;
+    /** The branch reach of the host's calls (`checkBranch`); unset until the host serves them. */
+    reach?(): Pick<ReachDeps, "subtree"> | undefined;
   };
   readonly engine: Pick<JobEngine, "submit" | "wait" | "cancel">;
   readonly projects: {
@@ -175,10 +178,16 @@ export function makeCommandRun(d: CommandRunDeps) {
         if (denied !== undefined) return yield* Effect.fail(denied);
       }
       const branch = yield* d.projects.resolveBranch(req.projectId, req.branch ?? "main");
-      // A plan session's rights reach its base alone (`subtree: false`, #21): another branch is
-      // refused before its snapshot is read or the plugin learns of it. (A session's subtree is
-      // checked only at the plugin's host reads and its commit, after the job starts: #532.)
-      if (rights.branch?.subtree === false && branch !== rights.branch.root) return yield* Effect.fail(branchNotAllowed("plugin.command.run", req.branch ?? "main"));
+      // An agent's rights reach its session's subtree (a plan session's base alone, `subtree:
+      // false`, #21): another branch is refused before its snapshot is read, a job runs or the
+      // plugin learns its head (#532), by the check the plugin's own host reads make.
+      if (rights.branch != null || rights.principal.kind === "agent") {
+        const reach = d.host.reach?.();
+        if (reach === undefined) return yield* Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not run plugin commands", {}));
+        yield* checkBranch(rights, req.projectId, branch, reach).pipe(
+          Effect.catchIf((e) => e.code === "BRANCH_NOT_ALLOWED", () => Effect.fail(branchNotAllowed("plugin.command.run", req.branch ?? "main"))),
+        );
+      }
       const snap = yield* d.projects.snapshot(req.projectId, branch);
       const pin = pinOf(snap);
       return yield* Effect.acquireUseRelease(

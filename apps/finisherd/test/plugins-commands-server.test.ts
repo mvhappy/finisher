@@ -174,6 +174,23 @@ describe("plugin commands on a server", () => {
     expect(await commandJobs(local)).toEqual(before);
   });
 
+  test("edit_session_read_command_outside_subtree (#532): refused before its snapshot is read or a job runs", async () => {
+    const { local, projectId } = await setUp();
+    const opened = await open(server.core, local, projectId);
+    const root = opened.session.rootBranch!;
+    const a = await server.agent(opened.credentialPath);
+    const read = '{"kind":"data","value":{"rev":$REV}}';
+    // Its own branch: the command runs.
+    expect(ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/look", read, { branch: root }, { read: true })).outcome).toBe("data");
+    // `main` (outside its subtree), named or by default: refused, and no plugin.command job is submitted.
+    const before = await commandJobs(local);
+    for (const more of [{}, { branch: "main" }]) {
+      const e = await run(a, projectId, "plugin:@test/probe/look", read, more, { read: true });
+      expect(e.ok ? undefined : { code: e.error.code, tag: (e.error.details as { tag?: string }).tag }).toEqual({ code: "BRANCH_NOT_ALLOWED", tag: "plugin.command.run" });
+    }
+    expect(await commandJobs(local)).toEqual(before);
+  });
+
   test("plan_session_write_plugin_command_refused (#21): a writing command is refused by the chain before it runs; nothing is committed", async () => {
     const { local, projectId } = await setUp();
     const opened = await open(server.core, local, projectId, { mode: "plan" });
