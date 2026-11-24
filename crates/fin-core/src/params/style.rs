@@ -43,11 +43,10 @@ const fn num(min: f64, max: f64) -> ParamType {
 const COLOUR: &str = "use a colour #rrggbb or #rrggbbaa (lowercase hex)";
 const RANGE: &str = "use a value from {min} to {max} {unit}";
 
-/// The names of the frozen v1 safe zones (`captions::frozen_v1::zones`, in that order; arch
-/// D48). Fixed: a zone the catalogue adds later reaches a style by copying its values (plan
-/// `2026-11-23-arch-vocabularies.md` Task 4), not as a new name here.
-pub(crate) const SAFE_ZONES: &[&str] =
-    &["tiktok", "reels", "shorts", "generic-9x16", "generic-16x9"];
+/// The names of the frozen v1 safe zones (`captions::frozen_v1::zones`, in that order, read
+/// from that table; arch D48). Fixed: a zone the catalogue adds later reaches a style by
+/// copying its values (plan `2026-11-23-arch-vocabularies.md` Task 4), not as a new name here.
+pub(crate) const SAFE_ZONES: &[&str] = &frozen_v1::ZONE_NAMES;
 
 pub(super) const STYLE: &[ParamSpec] = &[
     spec(
@@ -295,7 +294,7 @@ pub fn get_style(style: &CaptionStyle, path: &str) -> Result<Option<ParamValue>,
         "gap" => Some(time(style.gap)),
         "maxDuration" => style.max_duration.map(time),
         "animation" => Some(text_value(animation_name(
-            style.animation.unwrap_or_default(),
+            style.animation.unwrap_or_else(frozen_v1::animation_default),
         ))),
         _ => return Err(unknown(path)),
     })

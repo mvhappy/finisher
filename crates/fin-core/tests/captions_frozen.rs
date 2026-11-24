@@ -14,17 +14,17 @@ use fin_core::compose::caption_import;
 use fin_core::eval::{caption_origin, eval_frame, layout_width};
 use fin_core::layout::testing::FakeMeasurer;
 use fin_core::{
-    ApplyMode, CaptionBlock, CaptionBox, CaptionStyle, ItemBody, MemIds, Op, ParamValue, Project,
-    Resolution, Stroke, StyleAdd, StyleSet, TrackKind, Word, apply_tx_mode,
+    ApplyMode, CaptionAnimation, CaptionBlock, CaptionBox, CaptionStyle, ItemBody, MemIds, Op,
+    ParamValue, Project, Resolution, Stroke, StyleAdd, StyleSet, TrackKind, Word, apply_tx_mode,
 };
 
 use serde_json::{Value, json};
 
 /// BLAKE3 of the canonical JSON of the frozen v1 tables ([`frozen_json`]). **The gate:** a
 /// change here means `captions/frozen_v1.rs` was edited, which D48 forbids; revert it. (Set
-/// once more on 2026-11-24, when the stroke and box reset defaults joined the
-/// tables, #316 review; the earlier tables kept their values.)
-const FROZEN_V1_HASH: &str = "5fce5d947a99aefe065d6ed62f00667ddf9a78c4e4f508b3aa43d718b1f2d43b";
+/// again on 2026-11-24, when the stroke and box reset defaults and the animation fallback
+/// joined the tables, #316 review; the earlier tables kept their values.)
+const FROZEN_V1_HASH: &str = "743ce78a1b2dd7f2a3ef5cfe50db351f266b407c81ac869eb5ac1a569bb02b54";
 
 /// BLAKE3 of the animation golden ([`animation_golden`]). It moves only if an animation kind's
 /// behaviour changed, which D5 forbids: a retune is a new kind or a new optional parameter.
@@ -237,6 +237,62 @@ fn subfield_reset_replays_frozen() {
     assert_eq!(frozen_v1::box_default().color, "#00000000");
 }
 
+/// A `style.set animation` on a style with none records the frozen fallback (`none`) as its
+/// inverse's value.
+#[test]
+fn animation_set_inverse_records_the_frozen_fallback() {
+    let st1 = CaptionStyle {
+        animation: None,
+        ..CaptionStyle::default()
+    };
+    let p = caption_project("st1", Some(st1));
+    let set: Op = StyleSet {
+        style: "st1".into(),
+        path: "animation".into(),
+        value: Some(ParamValue::Text("pop".into())),
+    }
+    .into();
+    let a = apply_tx_mode(
+        &p,
+        &common::tx(vec![set]),
+        &mut MemIds::after(&p),
+        ApplyMode::Client,
+    )
+    .unwrap();
+    let undo: Op = StyleSet {
+        style: "st1".into(),
+        path: "animation".into(),
+        value: Some(ParamValue::Text("none".into())),
+    }
+    .into();
+    assert_eq!(a.inverse, [undo]);
+    assert_eq!(frozen_v1::animation_default(), CaptionAnimation::None);
+}
+
+/// A style with no animation renders as one with the frozen fallback stored.
+#[test]
+fn absent_animation_renders_the_frozen_fallback() {
+    let measurer = FakeMeasurer {
+        missing: Vec::new(),
+    };
+    let words = |animation: Option<CaptionAnimation>| {
+        let st1 = CaptionStyle {
+            animation,
+            highlight: Some("#ffd400".into()),
+            ..CaptionStyle::default()
+        };
+        let p = caption_project("st1", Some(st1));
+        ["0", "1/20", "21/20", "3"]
+            .iter()
+            .map(|t| {
+                let plan = eval_frame(&p, "tl1", common::r(t), Some(&measurer)).unwrap();
+                serde_json::to_value(&plan.layers[0].caption.as_ref().unwrap().words).unwrap()
+            })
+            .collect::<Vec<Value>>()
+    };
+    assert_eq!(words(None), words(Some(frozen_v1::animation_default())));
+}
+
 /// The frozen tables as JSON: presets, the default style and the stroke and box a reset of one
 /// of their subfields reads, by their serde form; zones field by field.
 fn frozen_json() -> Value {
@@ -256,6 +312,7 @@ fn frozen_json() -> Value {
         "default": frozen_v1::default_style(),
         "stroke": frozen_v1::stroke_default(),
         "box": frozen_v1::box_default(),
+        "animation": frozen_v1::animation_default(),
     })
 }
 
@@ -273,6 +330,7 @@ fn frozen_tables_hash() {
     assert_eq!(frozen_v1::default_style(), CaptionStyle::default());
     assert_eq!(frozen_v1::stroke_default(), Stroke::default());
     assert_eq!(frozen_v1::box_default(), CaptionBox::default());
+    assert_eq!(frozen_v1::animation_default(), CaptionAnimation::default());
 }
 
 /// **Temporary, removed by Task 4** (plan `2026-11-23-arch-vocabularies.md`): the shipped

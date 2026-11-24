@@ -48,7 +48,10 @@ pub(crate) fn animate(
     paint: &CaptionPaint,
     local: Rational,
 ) -> Result<(), CoreError> {
-    match style.animation.unwrap_or_default() {
+    match style
+        .animation
+        .unwrap_or_else(crate::captions::frozen_v1::animation_default)
+    {
         CaptionAnimation::None => {}
         CaptionAnimation::Pop => {
             let span = ratio(3, 20)?;

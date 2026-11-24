@@ -19,7 +19,7 @@ use std::sync::LazyLock;
 
 use crate::captions::SafeZone;
 use crate::layout::{Align, TextStyle};
-use crate::model::{Anchor, CaptionBox, CaptionPosition, CaptionStyle, Stroke};
+use crate::model::{Anchor, CaptionAnimation, CaptionBox, CaptionPosition, CaptionStyle, Stroke};
 use crate::time::Rational;
 
 const ZONES: &[SafeZone] = &[
@@ -151,6 +151,12 @@ pub fn box_default() -> CaptionBox {
     }
 }
 
+/// The v1 animation of a style that stores none (`none` is stored as absent): what a render
+/// plays and what a `style.set animation` records as the old value.
+pub fn animation_default() -> CaptionAnimation {
+    CaptionAnimation::None
+}
+
 static PRESETS: LazyLock<Vec<CaptionStyle>> = LazyLock::new(|| {
     vec![
         CaptionStyle {
@@ -242,17 +248,19 @@ pub fn zones() -> &'static [SafeZone] {
     ZONES
 }
 
+/// The v1 zones' names, in [`zones`]' order: the registry's `safeZone` values (the one list
+/// validation and rendering read).
+pub(crate) const ZONE_NAMES: [&str; ZONES.len()] = {
+    let mut names = [""; ZONES.len()];
+    let mut i = 0;
+    while i < ZONES.len() {
+        names[i] = ZONES[i].name;
+        i += 1;
+    }
+    names
+};
+
 /// The v1 zone `name`: what a style's `safeZone` means.
 pub fn zone(name: &str) -> Option<&'static SafeZone> {
     ZONES.iter().find(|z| z.name == name)
-}
-
-#[cfg(test)]
-mod tests {
-    /// The registry's `safeZone` values are the v1 zones' names, in order.
-    #[test]
-    fn zone_names_are_the_registry_values() {
-        let names: Vec<&str> = super::zones().iter().map(|z| z.name).collect();
-        assert_eq!(names, crate::params::SAFE_ZONES);
-    }
 }
