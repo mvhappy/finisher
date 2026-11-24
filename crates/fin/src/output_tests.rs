@@ -7,7 +7,7 @@ fn exit_code_is_the_catalogue_class() {
     for e in fin_errors::entries() {
         assert_eq!(exit_code(e.code), e.class.exit(), "{}", e.code);
     }
-    assert_eq!(exit_code("NO_SUCH_CODE_EVER"), INTERNAL);
+    assert_eq!(exit_code("NO_SUCH_CODE_EVER"), Class::Internal.exit());
 }
 
 /// 7G Task 1 reserves two validation codes (exit 3); their rows are in `fin-errors`.
