@@ -4,16 +4,15 @@
 Issue #277: svg-verdict hardening (O_NOCTTY, contract wording, coarse-stamp hash cache, lstat before staging).
 
 ## Status
-- Item 1 (O_NOCTTY in the ORIGINAL open): done.
-- Item 2 (MediaSvgVerdictSuccess ASSET_CHANGED wording): done.
-- Item 3 (racy stamp rule in the hash cache): done.
-- Item 4 (split svg-check.ts, then lstat before ensure's staging): open.
+All four items done; awaiting review and merge into sp4c-edit-breadth.
 
 ## Next step
-Item 4: split svg-check.ts (refactor commit), then lstat before ensure's staging with a BLAKE3.
+Review, then merge; close #277 citing the merge commit.
 
 ## Blockers/questions
-None.
+- Residual (documented in svg-verdict.ts): a network FS whose clock runs behind the host's by about 2 s can still keep a racy hash.
+- Residual: ensure without a BLAKE3 (looks) still stages through fin-probe's open (follows links); out of #277's scope.
 
 ## Last verification
-vitest apps/finisherd/test/svg-verdict.test.ts: 20 passed.
+vitest svg-verdict, media-svg-check, media-svg-faces, template-check(-deadline), asset-probe, asset-place: 7 files, 139 passed.
+finisherd typecheck: clean. check-file-size: ok. gates: 53 passed.

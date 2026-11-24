@@ -83,8 +83,8 @@ export interface SvgCheckDeps {
 /**
  * How a background check (`ensure`) ended (6F Task 10 review S2, for `media.svgVerdict`): `verdict`
  * (the kept one that made it start nothing, or the check's answer, kept or not), `changed` (the
- * file's fingerprint is not the one asked for, or a look's faced check met bytes other than the
- * fingerprint's pass: backed off), `backedOff` (it hung or was interrupted lately, so
+ * file's fingerprint is not the one asked for, the caller's hashed file is no longer a regular
+ * file, or a look's faced check met bytes other than the fingerprint's pass: backed off), `backedOff` (it hung or was interrupted lately, so
  * it is not checked again yet), or `unchecked` (the check could not run or ended without a verdict).
  */
 export type EnsureOutcome =
@@ -128,7 +128,8 @@ export interface SvgChecks {
    * pass, its bytes a kept refusal, one is running or it hung lately; never fails. Resolves when
    * done, with how it ended. `blake3` (`media.svgVerdict`, which hashed the file itself): the bytes
    * the caller holds; only their own kept verdict starts nothing, never a pass of other bytes
-   * sharing the fingerprint, and the file is not hashed again here. `faces` (a look's `wants`):
+   * sharing the fingerprint, and the file is not hashed again here; it is staged only while it is
+   * a regular file (a link, a FIFO or a device there is `changed`). `faces` (a look's `wants`):
    * the check of those faces, unless a verdict of them is kept for the bytes the fingerprint's
    * pass names.
    */
@@ -368,10 +369,14 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
           if (known !== undefined && !known.ok) return { kind: "verdict", verdict: known };
         }
         await mkdir(stageDir, { recursive: true, mode: 0o700 });
-        // A sniff and a copy (fin-node parses no SVG): the check reads these bytes.
-        const copied = staging.then(() => stageProbe(path, stage));
+        // A sniff and a copy (fin-node parses no SVG): the check reads these bytes. The caller's
+        // bytes (`blake3`, hashed from a regular file) are staged only from one (6D's `lstat` rule,
+        // as `hashInPlace`; #277): a link, a FIFO or a device there now is not them, never opened.
+        const copied = staging.then(async () => (blake3 !== undefined && !(await lstat(path)).isFile() ? undefined : stageProbe(path, stage)));
         staging = copied.catch(() => undefined);
-        const probed = JSON.parse(await copied) as { kind?: string; fingerprint?: string };
+        const out = await copied;
+        if (out === undefined) return { kind: "changed" };
+        const probed = JSON.parse(out) as { kind?: string; fingerprint?: string };
         // The file changed since the manifest was written: the next look meets the new one (a faced check backs off).
         if (probed.kind !== "svg" || probed.fingerprint !== fingerprint) return expect === undefined ? { kind: "changed" } : changed(expect);
         const exit = await Effect.runPromiseExit(check(fingerprint, stage, faces, expect));

@@ -343,6 +343,27 @@ describe("media.svgVerdict", () => {
     expect(two).toMatchObject({ kind: "unchecked", error: { code: "SVG_UNCHECKED", details: { reason: "workerUnavailable" } } });
   });
 
+  test.skipIf(process.platform === "win32")("svg_check_ensure_with_blake3_stages_a_regular_file_only", async () => {
+    // svg-check's own `ensure` given the caller's BLAKE3 (`media.svgVerdict`): a link or a FIFO
+    // swapped in after the caller's hash is never staged (6D's lstat rule, as the look's hash in
+    // place; #277): the file is not the bytes hashed, `changed`.
+    writeFileSync(join(dir, "real.svg"), svg("#303030"));
+    symlinkSync(join(dir, "real.svg"), join(dir, "linked.svg"));
+    execFileSync("mkfifo", [join(dir, "piped.svg")]);
+    const staged: string[] = [];
+    const checks = makeSvgChecks({
+      serverData: mkdtempSync(join(dir, "sd-")),
+      stage: async (from, to) => (staged.push(from), copyFileSync(from, to), JSON.stringify({ kind: "svg", fingerprint: "fp1:l" })),
+    });
+    const blake3 = hashOf(svg("#303030"));
+    expect(await checks.ensure("fp1:l", join(dir, "linked.svg"), blake3)).toEqual({ kind: "changed" });
+    expect(await checks.ensure("fp1:l", join(dir, "piped.svg"), blake3)).toEqual({ kind: "changed" });
+    expect(staged).toEqual([]);
+    // A regular file is staged as before (no engine here: unchecked).
+    expect((await checks.ensure("fp1:l", join(dir, "real.svg"), blake3)).kind).toBe("unchecked");
+    expect(staged).toEqual([join(dir, "real.svg")]);
+  });
+
   test("svg_verdict_unchecked_keeps_the_cause", async () => {
     writeFileSync(join(dir, "t.svg"), svg("#333"));
     const timeout: EnsureOutcome = { kind: "unchecked", error: finError("SVG_UNCHECKED", "the SVG could not be checked (timeout)", { fingerprint: "fp1:t", reason: "timeout", cause: "WAIT_TIMEOUT" }) };
