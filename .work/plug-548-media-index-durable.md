@@ -4,4 +4,4 @@
 - Status: hazard confirmed and fixed (subagent, checked): Index::sync before the rename into place; review and gates next.
 - Next step: review, gates, land.
 - Blockers/questions: none.
-- Last verification: fin-node media_cache, _pcm, _proxies 37 ok; clippy, fmt, file-size ok.
+- Last verification: media_cache 29, _pcm 1, _proxies 7 ok; clippy, fmt ok; gates 54/54 (integration up to date).
