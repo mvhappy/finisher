@@ -84,8 +84,9 @@ export interface SvgCheckDeps {
  * How a background check (`ensure`) ended (6F Task 10 review S2, for `media.svgVerdict`): `verdict`
  * (the kept one that made it start nothing, or the check's answer, kept or not), `changed` (the
  * file's fingerprint is not the one asked for, the caller's hashed file is no longer a regular
- * file, or a look's faced check met bytes other than the fingerprint's pass: backed off), `backedOff` (it hung or was interrupted lately, so
- * it is not checked again yet), or `unchecked` (the check could not run or ended without a verdict).
+ * file, or a look's faced check met bytes other than the fingerprint's pass: backed off),
+ * `backedOff` (it hung or was interrupted lately, so it is not checked again yet), or `unchecked`
+ * (the check could not run or ended without a verdict).
  */
 export type EnsureOutcome =
   | { readonly kind: "verdict"; readonly verdict?: SvgVerdict }
