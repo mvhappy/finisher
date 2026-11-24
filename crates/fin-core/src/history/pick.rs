@@ -35,8 +35,9 @@ use crate::tx::Tx;
 
 /// The `cherryPick` record that copies record `origin` into branch `into` (an id), by
 /// `author`, as `tx_id` (module docs); `Nothing(ALREADY_PRESENT)` when `into` already holds
-/// it. The link's
-/// `origin_hash` is left `None`: the store fills in the root record's txHash.
+/// it, or its assets hold the values its `asset.hash` and `asset.update` ops set
+/// (`same_file`). The link's `origin_hash` is left `None`: the store fills in the root
+/// record's txHash.
 ///
 /// Errors: `NOT_FOUND` (`details.kind` `tx`) for an unknown record; `INVALID_OP` for a record
 /// with no ops to copy (`checkpoint`, `branch`, `branchSet`) or branches that share no
@@ -107,12 +108,30 @@ pub fn plan_cherry_pick(
         let c = Conflict::new(origin, 0, reasons::DEPENDS_ON_SKIPPED, Some(dep));
         return Err(Conflicts::one(c).into());
     }
-    let steps = Paths::new(&source, &target, &roots)?.steps(i, &[]);
+    let (head_seq, head) = log.head(into)?;
+    // The target's assets hold its file edit already (`same_file`): present, nothing copied.
+    // An earlier source record whose edit they hold stands for the target's same edit.
+    if super::same_file::held_by(&head, &rec.record.intent.ops) {
+        return present;
+    }
+    let mut paths = Paths::new(&source, &target, &roots)?;
+    for (j, s) in source[..i].iter().enumerate() {
+        if !roots.present[j] && super::same_file::held_by(&head, &s.record.intent.ops) {
+            paths.adopt(j);
+        }
+    }
+    let steps = paths.steps(i, &[]);
     let same_origin = Binders::new(&source, &roots.source, &target, &roots.target)
         .same_origin(&rec.committed()?)?;
     let r = &rec.record;
     let tx = super::copied_intent(log, &rec, tx_id)?;
-    let mode = rerun_mode(r, root_rec.as_ref().map(|h| h.record.kind));
+    let mode = rerun_mode(
+        r,
+        root_rec.as_ref().map(|h| h.record.kind),
+        root_rec
+            .as_ref()
+            .is_some_and(|h| h.record.upcast_from.is_some()),
+    );
     let absorbs = super::absorbs::of_ops(log, &rec)?;
     let reads = super::source_frame(log, &rec, &tx, mode)?;
     let rebase = Rebase {
@@ -132,7 +151,6 @@ pub fn plan_cherry_pick(
         .iter()
         .map(|s| s.record.tx_id.as_str())
         .collect();
-    let (head_seq, head) = log.head(into)?;
     let authors = super::Authors {
         log,
         recs: target.iter().map(|r| &r.record.intent),

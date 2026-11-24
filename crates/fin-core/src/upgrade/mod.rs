@@ -78,9 +78,11 @@ pub fn client_tx_upgrades(version: u32) -> bool {
 /// older version with no step is `SCHEMA_VERSION`; a value that is not a record, or whose kind
 /// fields do not match its kind ([`Record::link`]), is `INVALID_FORMAT`.
 pub fn upcast_record(v: Value) -> Result<Record, CoreError> {
+    let stored = schema_version(&v, "record").ok();
     let v = upcast(v, RECORD_STEPS, SCHEMA_VERSION, "record")?;
     known_kind(&v)?;
-    let record = decode_record(v)?;
+    let mut record = decode_record(v)?;
+    record.upcast_from = stored.filter(|&s| s < SCHEMA_VERSION);
     // The kind fields must match the kind (`INVALID_FORMAT`).
     record.link()?;
     Ok(record)

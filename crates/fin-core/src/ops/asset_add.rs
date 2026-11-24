@@ -104,14 +104,16 @@ pub(crate) fn validate(project: &Project, op: &Op, bindings: &Bindings) -> Resul
 
 /// The file an `asset.add` or `asset.update` names (the module docs): structural, with the
 /// client's rules (no `legacy` root, an `fp2:` or `blake3:` fingerprint) when it is not an
-/// internal or replay apply, which accept a schema-8 file (`legacy`, `fp1:`).
+/// internal or replay apply, which accept a schema-8 file (`legacy`, `fp1:`). Neither is new
+/// input in a merge or pick's re-run of an edit stored at schema 8 or earlier
+/// ([`Bindings::schema8_files`]), which accepts one too; the rest of its policy holds.
 pub(crate) fn check_file(
     location: &AssetLocation,
     fingerprint: &str,
     content_hash: Option<&str>,
     bindings: &Bindings,
 ) -> Result<(), CoreError> {
-    if bindings.internal() {
+    if bindings.internal() || bindings.schema8_files() {
         location.check()?;
     } else {
         location.check_from_client()?;

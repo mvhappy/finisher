@@ -28,8 +28,21 @@ use crate::tx::{Applied, Diff, Tx};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApplyMode {
     Client,
+    /// [`ApplyMode::Client`] for an edit stored at model schema 8 or earlier that a merge or
+    /// pick re-runs (`history::merge::rerun_mode`): the client's policy, except that its asset
+    /// ops may name a schema-8 file (a `legacy` location, an `fp1:` fingerprint), as replay
+    /// accepts it. Refusing those is a rule on new input, which such a record is not.
+    ClientSchema8,
     Internal,
     Replay,
+}
+
+impl ApplyMode {
+    /// Whether the apply is a client's ([`ApplyMode::Client`] or
+    /// [`ApplyMode::ClientSchema8`]): client ops only, placeholders for new ids.
+    pub fn is_client(self) -> bool {
+        matches!(self, ApplyMode::Client | ApplyMode::ClientSchema8)
+    }
 }
 
 /// What an apply may use beyond the project (plan 4C Task 20), passed explicitly (no global
@@ -198,7 +211,7 @@ impl<'e> Applier<'e> {
         if is_restore(op) {
             self.restores.insert(op_index(index));
         }
-        let applied = if self.mode == ApplyMode::Client && op.is_internal() {
+        let applied = if self.mode.is_client() && op.is_internal() {
             Err(CoreError::new(
                 "INVALID_OP",
                 format!("{} is internal and cannot be sent by clients", op.name()),
@@ -215,7 +228,7 @@ impl<'e> Applier<'e> {
                  font.unpin, font.repin, caption.setText, caption.split, caption.merge, \
                  caption.setStyle, mask.set or mask.remove",
             ))
-        } else if self.mode != ApplyMode::Client && op.is_alias() {
+        } else if !self.mode.is_client() && op.is_alias() {
             Err(CoreError::new(
                 "INVALID_OP",
                 format!("{} is a client alias; history holds item ops", op.name()),

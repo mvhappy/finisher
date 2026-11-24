@@ -88,7 +88,7 @@ pub(super) fn explain(
         if !(r.kind.is_content() || r.kind == RecordKind::Merge) {
             continue;
         }
-        let (status, reason, blame) = if roots.present[i] {
+        let (status, reason, blame) = if roots.present[i] || plan.present.contains(&r.tx_id) {
             (EntryStatus::AlreadyPresent, None, None)
         } else if left.contains(&i) {
             let reason = Some(reasons::NOT_INCLUDED.to_string());

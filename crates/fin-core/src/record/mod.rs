@@ -170,6 +170,12 @@ pub struct Record {
     pub resolved: Vec<Op>,
     pub inverse: Vec<Op>,
     pub bindings: BTreeMap<String, String>,
+    /// The `schemaVersion` the record was stored at when a read upcast it from an older model
+    /// ([`crate::upcast_record`]); `None` for one stored at this model, read tolerantly from a
+    /// newer one, or built in memory. Never serialized (the stored bytes say it). A merge or
+    /// pick judges the file a copied edit names by it (`history::merge::rerun_mode`).
+    #[serde(skip)]
+    pub upcast_from: Option<u32>,
 }
 
 impl Record {
@@ -217,6 +223,7 @@ impl Record {
             resolved,
             inverse,
             bindings,
+            upcast_from: None,
         }
     }
 }

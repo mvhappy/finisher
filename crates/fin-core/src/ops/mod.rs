@@ -139,6 +139,8 @@ pub(crate) struct Bindings {
     internal: bool,
     /// Policy checks run (everything but replay).
     policy: bool,
+    /// A client edit stored at schema 8 or earlier, re-run ([`ApplyMode::ClientSchema8`]).
+    schema8_files: bool,
     /// Every placeholder the transaction names: a generated one avoids them (`util::keys`).
     pub(crate) reserved: std::collections::BTreeSet<String>,
 }
@@ -147,8 +149,9 @@ impl Bindings {
     pub(crate) fn new(mode: ApplyMode) -> Self {
         Bindings {
             map: BTreeMap::new(),
-            internal: mode != ApplyMode::Client,
+            internal: !mode.is_client(),
             policy: mode != ApplyMode::Replay,
+            schema8_files: mode == ApplyMode::ClientSchema8,
             reserved: Default::default(),
         }
     }
@@ -157,6 +160,13 @@ impl Bindings {
     /// (internal and replay applies).
     pub(crate) fn internal(&self) -> bool {
         self.internal
+    }
+
+    /// Whether an asset op may name a schema-8 file (a `legacy` location, an `fp1:`
+    /// fingerprint) although the apply is a client's: a re-run of an edit stored at schema 8
+    /// or earlier ([`ApplyMode::ClientSchema8`]).
+    pub(crate) fn schema8_files(&self) -> bool {
+        self.schema8_files
     }
 
     /// Whether policy checks run. Replay ([`ApplyMode::Replay`]) checks structure only: what

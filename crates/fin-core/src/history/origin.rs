@@ -91,7 +91,9 @@ pub(super) fn holds(l: &Lineage, branch: &str, seq: u64) -> bool {
 ///   another such record (an undo of a redo of an undo of a merge from the target):
 ///   re-running it would undo the target's own edits (`UNDOES_TARGET_RECORDS`);
 /// - `root_kind[j]`: the kind of `j`'s root record when the log holds it (`j`'s own kind
-///   when it copies nothing): the replay mode of its copy (`merge::rerun_mode`).
+///   when it copies nothing): the replay mode of its copy (`merge::rerun_mode`);
+/// - `root_schema8[j]`: whether that root record was stored at model schema 8 or earlier
+///   ([`crate::Record::upcast_from`]): a copy of it may name a schema-8 file.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Roots {
     pub source: Vec<String>,
@@ -100,6 +102,7 @@ pub struct Roots {
     pub present: Vec<bool>,
     pub undoes_target: Vec<bool>,
     pub root_kind: Vec<Option<RecordKind>>,
+    pub root_schema8: Vec<bool>,
 }
 
 impl Roots {
@@ -136,6 +139,10 @@ impl Roots {
             out.undoes_target
                 .push(ties.inverts_target(held.as_ref().unwrap_or(rec))?);
             out.root_kind.push(held.as_ref().map(|h| h.record.kind));
+            out.root_schema8.push(
+                held.as_ref()
+                    .is_some_and(|h| h.record.upcast_from.is_some()),
+            );
             out.source.push(id);
         }
         Ok(out)

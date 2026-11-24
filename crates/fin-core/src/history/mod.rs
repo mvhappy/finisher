@@ -29,6 +29,7 @@ pub mod merged;
 pub mod origin;
 pub mod pick;
 pub mod review;
+mod same_file;
 pub mod stack_key;
 pub mod undo;
 pub mod work;
