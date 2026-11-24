@@ -354,6 +354,13 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
         &["asset", "update", "$a1", "clip2.mp4"],
     ),
     ("asset.reprobe", By::Person, &["asset", "reprobe", "$a1"]),
+    // Arch D40: the server hashes and relinks as its system author.
+    (
+        "asset.hash",
+        By::Person,
+        &["asset", "hash", "$a1", "--wait"],
+    ),
+    ("asset.relink", By::Person, &["asset", "relink", "$a1"]),
     (
         "track.add",
         By::Person,
@@ -1074,7 +1081,8 @@ fn edit_files(dir: &std::path::Path, a1: &str) {
     fin_probe::fixtures::write_png(&dir.join("logo2.png"), 32, 18);
     let lottie = fin_probe::fixtures::sample_lottie();
     fin_probe::fixtures::write_dotlottie(&dir.join("title.lottie"), &lottie, true);
-    support::media(&dir.join("clip2.mp4"), 10);
+    // Other bytes than `$a1`'s: fp2 reads no mtime (arch D40), so a copy is `sameContent`.
+    support::media(&dir.join("clip2.mp4"), 12);
     support::media(&dir.join("matte.mp4"), 10);
     let words = json!([
         { "text": "Hello", "start": 0, "end": 0.5 },

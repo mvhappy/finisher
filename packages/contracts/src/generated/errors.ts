@@ -23,8 +23,10 @@ export const ERROR_CLASS = {
   APPROVAL_PENDING: "pending",
   APPROVAL_REQUIRED: "denied",
   ASSET_CHANGED: "validation",
+  ASSET_HASH_MISSING: "validation",
   ASSET_IN_USE: "validation",
   ASSET_NOT_FOUND: "validation",
+  ASSET_ROOT_UNMAPPED: "validation",
   ASSET_TOO_LARGE: "validation",
   ASSET_TYPE_UNSUPPORTED: "validation",
   ASSET_UNREADABLE: "validation",
@@ -150,6 +152,7 @@ export const ERROR_CLASS = {
   LAYER_UNAVAILABLE: "validation",
   LEASE_LOST: "conflict",
   LEASE_TAKEOVER_REFUSED: "conflict",
+  LIBRARY_ID_TAKEN: "validation",
   LIBRARY_METADATA_ONLY: "validation",
   LIBRARY_NAME_TAKEN: "validation",
   LIBRARY_NOT_FOUND: "validation",
@@ -419,12 +422,14 @@ export interface ErrorDetails {
   ASSET_CHANGED: {
     [k: string]: unknown;
   };
+  ASSET_HASH_MISSING: AssetHashMissing;
   ASSET_IN_USE: {
     [k: string]: unknown;
   };
   ASSET_NOT_FOUND: {
     [k: string]: unknown;
   };
+  ASSET_ROOT_UNMAPPED: AssetRootUnmapped;
   ASSET_TOO_LARGE: {
     [k: string]: unknown;
   };
@@ -798,6 +803,7 @@ export interface ErrorDetails {
   LEASE_TAKEOVER_REFUSED: {
     [k: string]: unknown;
   };
+  LIBRARY_ID_TAKEN: LibraryIdTaken;
   LIBRARY_METADATA_ONLY: {
     [k: string]: unknown;
   };
@@ -1446,6 +1452,35 @@ export interface ErrorDetails {
   };
 }
 /**
+ * `ASSET_HASH_MISSING` (arch D40): assets whose whole-file hash is not recorded yet.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "AssetHashMissing".
+ */
+export interface AssetHashMissing {
+  /**
+   * The assets without a hash.
+   */
+  assets: string[];
+}
+/**
+ * `ASSET_ROOT_UNMAPPED` (arch D40): an asset location whose root (a library or linked folder,
+ * by id) has no folder on this server: offline here until it is mapped or relinked.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "AssetRootUnmapped".
+ */
+export interface AssetRootUnmapped {
+  /**
+   * The asset, when one is named.
+   */
+  asset?: string | null;
+  /**
+   * The location's root as the record holds it (`fin_core`'s `AssetRoot`).
+   */
+  root: unknown;
+}
+/**
  * `COMMAND_RETIRED` (arch D54, #325): a retired command alias, on the command line, in a
  * `batch` line or in an `apply` edit (there inside `APPLY_INVALID`).
  *
@@ -1466,6 +1501,18 @@ export interface CommandRetired {
    * The command's current name.
    */
   use: string;
+}
+/**
+ * `LIBRARY_ID_TAKEN` (arch D40): a library or linked-folder id this server already holds.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "LibraryIdTaken".
+ */
+export interface LibraryIdTaken {
+  /**
+   * The id asked for.
+   */
+  id: string;
 }
 /**
  * `PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of
@@ -1496,12 +1543,25 @@ type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 /** A value Rust has validated, passed through: `Schema.Unknown` typed as its generated type. */
 const opaque = <A>() => Schema.Unknown as unknown as Schema.Codec<A>;
 
+export const AssetHashMissingSchema = Schema.Struct({
+  assets: Schema.mutable(Schema.Array(Schema.String)),
+});
+export const assetHashMissingMatches: Same<typeof AssetHashMissingSchema.Type, AssetHashMissing> = true;
+export const AssetRootUnmappedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  root: Schema.Unknown,
+});
+export const assetRootUnmappedMatches: Same<typeof AssetRootUnmappedSchema.Type, AssetRootUnmapped> = true;
 export const CommandRetiredSchema = Schema.Struct({
   command: Schema.String,
   line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   use: Schema.String,
 });
 export const commandRetiredMatches: Same<typeof CommandRetiredSchema.Type, CommandRetired> = true;
+export const LibraryIdTakenSchema = Schema.Struct({
+  id: Schema.String,
+});
+export const libraryIdTakenMatches: Same<typeof LibraryIdTakenSchema.Type, LibraryIdTaken> = true;
 export const PendingFullWhatSchema = Schema.Literals(["transactions", "bytes", "records"]);
 export const pendingFullWhatMatches: Same<typeof PendingFullWhatSchema.Type, PendingFullWhat> = true;
 export const PendingFullSchema = Schema.Struct({

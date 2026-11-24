@@ -80,7 +80,14 @@ fn server() -> Server {
         tag: String::new(),
     };
     let video = VideoInfo::coded(1920, 1080, secs(30));
-    let asset = AssetAdd::media("$a", fin_core::AssetLocation::project("media/a.mov"), secs(600), Some(video), None, FP2);
+    let asset = AssetAdd::media(
+        "$a",
+        fin_core::AssetLocation::project("media/a.mov"),
+        secs(600),
+        Some(video),
+        None,
+        FP2,
+    );
     s.foreign("x01", vec![asset.into()]);
     s.tag = s.store.namespace().map_or_else(
         || fin_core::ids::device_tag(s.store.project_id(), s.store.server_id(), 0),

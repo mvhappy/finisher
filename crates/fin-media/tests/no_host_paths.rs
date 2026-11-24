@@ -44,8 +44,8 @@ const WORKER_KNOWN: &[&str] = &[
 /// The model's stored path in `in/snapshot.json`: Tasks 2–5 blank its absolute (`legacy`) values
 /// in the worker's projection and keep the field, which is value-checked by
 /// `no_worker_document_holds_a_host_path` (Task 4). Schema 9 replaces it by a location whose
-/// relative path is legitimate, and updates this entry.
-const SCHEMA_REPLACED: &[&str] = &["Asset.path"];
+/// relative path is legitimate (a `legacy` location's path is schema 8's, blanked the same way).
+const SCHEMA_REPLACED: &[&str] = &["AssetLocation.path"];
 
 /// Answers a worker or the host gives that name a file: not job inputs (media spec §3.2), allowed
 /// for good.

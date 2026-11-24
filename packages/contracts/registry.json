@@ -1559,6 +1559,7 @@
       "argKinds": {},
       "composable": false,
       "group": "asset",
+      "id": "asset.hash",
       "identity": [
         "projectId",
         "branch",
@@ -1571,12 +1572,14 @@
           "method": "asset.hash"
         }
       ],
+      "toolName": "asset_hash",
       "write": false
     },
     {
       "argKinds": {},
       "composable": false,
       "group": "asset",
+      "id": "asset.relink",
       "identity": [
         "projectId",
         "branch",
@@ -1589,6 +1592,7 @@
           "method": "asset.relink"
         }
       ],
+      "toolName": "asset_relink",
       "write": false
     },
     {

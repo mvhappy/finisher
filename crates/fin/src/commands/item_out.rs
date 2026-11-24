@@ -38,11 +38,15 @@ resolved! {
         pub id: String,
     }
 
-    /// `asset.add`: the probe's path, kind and length, and `placed` (a workspace file the
-    /// server copied into `assets/`).
+    /// `asset.add`: the probe's path, kind and length, `location` (the root and path the record
+    /// names, schema 9, arch D40) and `placed` (a workspace file the server copied into
+    /// `assets/`).
     AssetAdd {
         pub path: String,
         pub kind: AssetKind,
+        #[serde(default)]
+        /// `fin_core`'s `AssetLocation`.
+        pub location: Option<Value>,
         #[serde(default)]
         pub duration: Option<Rational>,
         #[serde(default)]
@@ -55,6 +59,9 @@ resolved! {
         pub asset: String,
         pub path: String,
         pub kind: AssetKind,
+        #[serde(default)]
+        /// `fin_core`'s `AssetLocation`.
+        pub location: Option<Value>,
         #[serde(default)]
         pub duration: Option<Rational>,
         #[serde(default)]
@@ -244,10 +251,13 @@ resolved! {
         pub updated: Option<bool>,
     }
 
-    /// A linked cut `transition.set` skipped.
+    /// A linked cut `transition.set` skipped; `reason: "keeps"` when its cut already has a
+    /// transition this build cannot replace (a pack's, or one holding params; arch D47).
     TransitionSkipped {
         pub track: String,
         pub between: Vec<String>,
+        #[serde(default)]
+        pub reason: Option<String>,
     }
 
     /// `transition.remove`.

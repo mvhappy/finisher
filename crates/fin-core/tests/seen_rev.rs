@@ -155,7 +155,7 @@ fn font_update() -> Op {
         id: "a1".into(),
         kind: AssetKind::Font,
         location: fin_core::AssetLocation::project("fonts/test-2.ttf"),
-        fingerprint: "fp-2".into(),
+        fingerprint: format!("fp2:{}", "d".repeat(64)),
         content_hash: None,
         duration: None,
         video: None,

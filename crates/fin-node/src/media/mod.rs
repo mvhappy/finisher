@@ -57,8 +57,8 @@ pub mod proxy;
 pub mod render;
 pub mod render_facts;
 mod render_inputs;
-pub(crate) mod roots;
 mod request_fields;
+pub(crate) mod roots;
 pub mod thumbs;
 
 use std::path::{Path, PathBuf};

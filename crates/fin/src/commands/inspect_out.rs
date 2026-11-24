@@ -62,11 +62,14 @@ resolved! {
         pub gain: f64,
     }
 
-    /// One asset: its path, bin and length.
+    /// One asset: its path, `location` (the root and path the record names, schema 9, arch
+    /// D40: `fin_core`'s `AssetLocation`), bin and length.
     AssetRow {
         pub id: String,
         pub kind: AssetKind,
         pub path: String,
+        #[serde(default)]
+        pub location: Option<Value>,
         pub bin: Option<String>,
         pub duration: Option<Rational>,
     }

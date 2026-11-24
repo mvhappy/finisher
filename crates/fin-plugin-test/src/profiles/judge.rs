@@ -358,10 +358,15 @@ mod tests {
             plugin: &plugin,
             snapshot: &snapshot,
         };
-        let add = |path: &str| {
-            json!({ "op": "asset.add", "id": "$a", "kind": "image", "path": path,
-                "fingerprint": "fp", "image": { "width": 4, "height": 4 } })
+        // Schema 9 (arch D40): only a `legacy` location's path can leave the project; a plugin
+        // adds below the project's own folder.
+        let add_at = |root: &str, path: &str| {
+            json!({ "op": "asset.add", "id": "$a", "kind": "image",
+                "location": { "root": { "kind": root }, "path": path },
+                "fingerprint": format!("fp2:{}", "0".repeat(64)),
+                "image": { "width": 4, "height": 4 } })
         };
+        let add = |path: &str| add_at("legacy", path);
         let run = |ops: Value| JobRun {
             ended: Ended::Result(json!({ "kind": "tx", "ops": ops })),
             ms: 1,
@@ -406,7 +411,7 @@ mod tests {
             true,
             10,
             "warm",
-            &run(json!([add("media/a.png")])),
+            &run(json!([add_at("project", "media/a.png")])),
             &mut out,
         );
         assert!(out.iter().all(|f| f.check != "ops"), "{out:?}");

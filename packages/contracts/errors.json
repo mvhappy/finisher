@@ -1,5 +1,42 @@
 {
   "$defs": {
+    "AssetHashMissing": {
+      "additionalProperties": false,
+      "description": "`ASSET_HASH_MISSING` (arch D40): assets whose whole-file hash is not recorded yet.",
+      "properties": {
+        "assets": {
+          "description": "The assets without a hash.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "assets"
+      ],
+      "type": "object"
+    },
+    "AssetRootUnmapped": {
+      "additionalProperties": false,
+      "description": "`ASSET_ROOT_UNMAPPED` (arch D40): an asset location whose root (a library or linked folder,\nby id) has no folder on this server: offline here until it is mapped or relinked.",
+      "properties": {
+        "asset": {
+          "description": "The asset, when one is named.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "root": {
+          "description": "The location's root as the record holds it (`fin_core`'s `AssetRoot`)."
+        }
+      },
+      "required": [
+        "root"
+      ],
+      "type": "object"
+    },
     "CommandRetired": {
       "additionalProperties": false,
       "description": "`COMMAND_RETIRED` (arch D54, #325): a retired command alias, on the command line, in a\n`batch` line or in an `apply` edit (there inside `APPLY_INVALID`).",
@@ -25,6 +62,20 @@
       "required": [
         "command",
         "use"
+      ],
+      "type": "object"
+    },
+    "LibraryIdTaken": {
+      "additionalProperties": false,
+      "description": "`LIBRARY_ID_TAKEN` (arch D40): a library or linked-folder id this server already holds.",
+      "properties": {
+        "id": {
+          "description": "The id asked for.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
       ],
       "type": "object"
     },
@@ -177,6 +228,14 @@
     },
     {
       "class": "validation",
+      "code": "ASSET_HASH_MISSING",
+      "details": {
+        "$ref": "#/$defs/AssetHashMissing"
+      },
+      "feature": "media"
+    },
+    {
+      "class": "validation",
       "code": "ASSET_IN_USE",
       "details": {
         "additionalProperties": true,
@@ -192,6 +251,14 @@
         "type": "object"
       },
       "feature": "library"
+    },
+    {
+      "class": "validation",
+      "code": "ASSET_ROOT_UNMAPPED",
+      "details": {
+        "$ref": "#/$defs/AssetRootUnmapped"
+      },
+      "feature": "media"
     },
     {
       "class": "validation",
@@ -1316,6 +1383,14 @@
         "type": "object"
       },
       "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "LIBRARY_ID_TAKEN",
+      "details": {
+        "$ref": "#/$defs/LibraryIdTaken"
+      },
+      "feature": "library"
     },
     {
       "class": "validation",

@@ -11,8 +11,8 @@ use fin_core::plugin_paths::{check_plugin_ops, outside_project, redact_for_plugi
 use std::collections::BTreeMap;
 
 use fin_core::{
-    AssetLocation, AssetUpdate, CaptionBlock, CaptionSource, InsertMode, ItemBody, ItemInsert, Mask, MemIds, Op,
-    Project, Track, TrackKind, Word, apply_internal, apply_tx,
+    AssetLocation, AssetUpdate, CaptionBlock, CaptionSource, InsertMode, ItemBody, ItemInsert,
+    Mask, MemIds, Op, Project, Track, TrackKind, Word, apply_internal, apply_tx,
 };
 use schemars::SchemaGenerator;
 use schemars::generate::SchemaSettings;
@@ -104,7 +104,8 @@ fn the_rule_redacts_absolute_paths_to_their_file_name() {
     }
 }
 
-/// A project with one asset at each of `paths`, by `$a0`, `$a1`, …; the assets' ids in order.
+/// A project with one asset at each of `paths` (`legacy` locations, which only an internal
+/// apply takes), by `$a0`, `$a1`, …; the assets' ids in order.
 fn with_assets(paths: &[&str]) -> (Project, Vec<String>) {
     let p = project();
     let ops: Vec<Op> = paths
@@ -112,7 +113,7 @@ fn with_assets(paths: &[&str]) -> (Project, Vec<String>) {
         .enumerate()
         .map(|(i, path)| add(&format!("$a{i}"), path))
         .collect();
-    let applied = apply_tx(&p, &tx(ops), &mut MemIds::after(&p)).unwrap();
+    let applied = apply_internal(&p, &tx(ops), &mut MemIds::after(&p)).unwrap();
     let ids = (0..paths.len())
         .map(|i| applied.bindings[&format!("$a{i}")].clone())
         .collect();
@@ -270,7 +271,10 @@ fn a_plugin_adds_media_by_a_relative_path_only() {
     let mut ops = vec![add_at("$x", AssetLocation::project("media/ok.mov"))];
     check_plugin_ops(&p, &mut ops).unwrap();
     let lib = "01jf0000000000000000000000";
-    for location in [AssetLocation::library(lib, "a.mov"), AssetLocation::folder(lib, "a.mov")] {
+    for location in [
+        AssetLocation::library(lib, "a.mov"),
+        AssetLocation::folder(lib, "a.mov"),
+    ] {
         let mut ops = vec![add_at("$x", location)];
         absolute_path_error(&check_plugin_ops(&p, &mut ops).unwrap_err(), 0);
     }
@@ -316,8 +320,9 @@ fn an_update_with_the_redacted_name_keeps_the_real_path() {
         unreachable!()
     };
     assert_eq!(u.location, AssetLocation::legacy(real));
-    // The journal (the tx), the diff and the inverse hold the real path, never the name.
-    let applied = apply_tx(&p, &tx(ops.clone()), &mut MemIds::after(&p)).unwrap();
+    // The journal (the tx), the diff and the inverse hold the real path, never the name. (A
+    // client's apply then refuses the `legacy` location, `legacyRoot`: relink the asset first.)
+    let applied = apply_internal(&p, &tx(ops.clone()), &mut MemIds::after(&p)).unwrap();
     assert_eq!(applied.project.assets[abs].location.path, real);
     let inverse = serde_json::to_string(&applied.inverse).unwrap();
     assert!(inverse.contains(real), "{inverse}");
@@ -483,10 +488,12 @@ fn asset_path_is_the_only_path_in_the_model() {
         "the model is walked"
     );
     // A new path-like field is redacted by `redact_for_plugin` before it joins this list:
-    // `Asset.path` and `CaptionSource.artifact` are; the `source` holders name no path (a
+    // an asset's `location` (its `legacy` path) and `CaptionSource.artifact` are; the `source` holders name no path (a
     // caption's `CaptionSource`, flattened into `Item`; a font pin's catalog or asset id).
     let model = [
-        ("Asset", "path"),
+        ("Asset", "location"),
+        ("AssetLocation", "path"),
+        ("AssetLocation", "root"),
         ("CaptionSource", "artifact"),
         ("FontPin", "source"),
         ("Item", "source"),
@@ -512,7 +519,12 @@ fn asset_add_and_update_are_the_only_ops_writing_a_file_path() {
     });
     // File paths, checked by `check_plugin_ops`; then the dotted paths of a model member
     // (`opacity`, `slots.title`, `fill.color`), which name no file.
-    let files = [("AssetAdd", "path"), ("AssetUpdate", "path")];
+    let files = [
+        ("AssetAdd", "location"),
+        ("AssetLocation", "path"),
+        ("AssetLocation", "root"),
+        ("AssetUpdate", "location"),
+    ];
     let members = [
         ("KeyframeRemove", "path"),
         ("KeyframeRestore", "path"),

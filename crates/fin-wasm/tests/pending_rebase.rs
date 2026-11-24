@@ -383,7 +383,15 @@ fn pending_full() {
                 let path = format!("media/{i}/{}.mov", "x".repeat(4000));
                 let at = fin_core::AssetLocation::project(path);
                 let fp = format!("fp2:{}", "0".repeat(64));
-                op(AssetAdd::media(&format!("$a{i}"), at, secs(10), Some(video.clone()), None, fp).into())
+                op(AssetAdd::media(
+                    &format!("$a{i}"),
+                    at,
+                    secs(10),
+                    Some(video.clone()),
+                    None,
+                    fp,
+                )
+                .into())
             })
             .collect()
     };

@@ -11,10 +11,10 @@
 //! - [`check_plugin_ops`]: a plugin transaction's prepass before fin-core applies it.
 //!   `asset.add` takes a location inside the project only (the `project` root, or a `legacy`
 //!   path inside it); `asset.update` (whose `location` is required) naming the asset's current
-//!   location is "unchanged", and one naming the redacted form of its current `legacy` path
-//!   outside the project is too: the real path is put back, so the journal, diff and inverse
-//!   hold it; any other location follows `asset.add`'s rule. A refusal is `PLUGIN_TX_INVALID
-//!   {reason: absolutePath, op}` and never echoes the path.
+//!   location (not a `legacy` one) is "unchanged", and one naming the redacted form of its
+//!   current `legacy` path outside the project is too: the real path is put back, so the
+//!   journal, diff and inverse hold it; any other location follows `asset.add`'s rule. A
+//!   refusal is `PLUGIN_TX_INVALID {reason: absolutePath, op}` and never echoes the path.
 //!
 //! - [`redact_value`]: a plugin-bound hook payload (#511), every string value by the same rule.
 //!
@@ -192,8 +192,10 @@ pub fn check_plugin_ops(project: &Project, ops: &mut [Op]) -> Result<(), CoreErr
                     .filter(|_| !moved.contains(&u.id));
                 // The location the plugin read for the asset: unchanged, its real path put back
                 // when it read a `legacy` path outside the project as its file name.
+                // A `legacy` path outside the project is never read as it is, so only its name
+                // stands for it: the real path written back is refused as any other.
                 let real = before.filter(|l| {
-                    **l == u.location
+                    (**l == u.location && l.root != AssetRoot::Legacy)
                         || (l.root == AssetRoot::Legacy
                             && u.location.root == AssetRoot::Legacy
                             && outside_project(&l.path)
