@@ -11,14 +11,16 @@
 //! decodes). [`judge`] then passes it when every frame has PSNR ≥ 38 dB and SSIM ≥ 0.97, the frame
 //! count and ids are exact, a keyframe is at each asked place and the stream is within
 //! [`size_cap`]. A hang (`ENCODER_HUNG`), an error, or a stream this machine cannot read back is a
-//! failed check, never the job's error: the job fails only on bad params.
+//! failed check, never the job's error: the job fails only on bad params, and on a cancel
+//! (`JOB_CANCELLED`: seen between checks, and from the read-back decoder, #555), which is no
+//! verdict on the encoder.
 //!
 //! Nothing is kept here: `finisherd` records the answer in its server data
 //! (`media/encoder-quality.json`) keyed by the driver and the OS build.
 
 use std::io::Cursor;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use fin_codecs::{
@@ -394,11 +396,20 @@ pub(crate) fn judge(spec: &Spec, sent: &[RawFrame], trip: Result<Trip, TripError
     }
 }
 
-/// One encoder's check: `coder`'s round trip of the check's frames, judged.
-pub(crate) fn check(row: &EncoderCaps, coder: &dyn Coder, spec: &Spec) -> EncoderCheck {
+/// One encoder's check: `coder`'s round trip of the check's frames, judged; a round trip a
+/// cancel cut short is the job's `JOB_CANCELLED`, not a failed check.
+pub(crate) fn check(
+    row: &EncoderCaps,
+    coder: &dyn Coder,
+    spec: &Spec,
+) -> Result<EncoderCheck, JobError> {
     let sent: Vec<RawFrame> = (0..spec.frames).map(|i| spec.frame(i)).collect();
-    let v = judge(spec, &sent, coder.round_trip(spec, &sent));
-    EncoderCheck {
+    let trip = coder.round_trip(spec, &sent);
+    if matches!(&trip, Err(TripError::Decode(c)) if c == "JOB_CANCELLED") {
+        return Err(JobError::cancelled());
+    }
+    let v = judge(spec, &sent, trip);
+    Ok(EncoderCheck {
         backend: row.backend.clone(),
         class: row.class,
         codec: row.codec,
@@ -411,7 +422,7 @@ pub(crate) fn check(row: &EncoderCaps, coder: &dyn Coder, spec: &Spec) -> Encode
         failure: v.failure,
         code: v.code,
         frame: v.frame,
-    }
+    })
 }
 
 /// The encoder rows the check runs on: the probe's hardware video encoders (`gpu`, or `hw`),
@@ -449,7 +460,11 @@ pub(crate) fn checks(
     super::caps::probe_gpu(warm)?;
     let report = super::caps::kept(&mut warm.report, || fin_codecs::probe::probe(&warm.probe));
     let mut checks = Vec::new();
+    let cancel = warm.sources.cancel();
     for row in targets(&report.encoders, params) {
+        if cancel.load(Ordering::Acquire) {
+            return Err(JobError::cancelled());
+        }
         let Some(encoder) = (warm.probe.encoders().iter())
             .find(|e| e.entry().name == row.backend)
             .cloned()
@@ -460,9 +475,9 @@ pub(crate) fn checks(
             encoder,
             codec: row.codec,
             decoders: &warm.backends,
-            cancel: warm.sources.cancel(),
+            cancel: Arc::clone(&cancel),
         };
-        checks.push(check(row, &coder, &Spec::T5));
+        checks.push(check(row, &coder, &Spec::T5)?);
     }
     Ok(EncoderQualityResult {
         check_version: QUALITY_CHECK_VERSION,
