@@ -1,0 +1,136 @@
+{
+  "tags": [
+    "plugin.command.run",
+    "plugin.commands",
+    "plugin.content.get",
+    "plugin.disable",
+    "plugin.discard",
+    "plugin.enable",
+    "plugin.info",
+    "plugin.install",
+    "plugin.list",
+    "plugin.plan",
+    "plugin.remove",
+    "plugin.search",
+    "plugin.suggest",
+    "registry.add",
+    "registry.forget",
+    "registry.list",
+    "registry.refresh",
+    "registry.remove",
+    "registry.status"
+  ],
+  "rules": {
+    "plugin.command.run": {
+      "branchDefault": "main",
+      "escalate": "fn:(_, facts) => facts.commandWrites === true ? [\"project.write\"] : []",
+      "resolve": [
+        "project",
+        "branch",
+        "pluginCommand"
+      ],
+      "scopes": [
+        "project.read"
+      ]
+    },
+    "plugin.commands": {
+      "scopes": [
+        "project.read"
+      ]
+    },
+    "plugin.content.get": {
+      "scopes": [
+        "plugin.read"
+      ]
+    },
+    "plugin.disable": {
+      "scopes": [
+        "plugin.admin"
+      ]
+    },
+    "plugin.discard": {
+      "scopes": [
+        "plugin.read"
+      ]
+    },
+    "plugin.enable": {
+      "scopes": [
+        "plugin.admin"
+      ]
+    },
+    "plugin.info": {
+      "scopes": [
+        "plugin.read"
+      ]
+    },
+    "plugin.install": {
+      "scopes": [
+        "plugin.install"
+      ]
+    },
+    "plugin.list": {
+      "scopes": [
+        "plugin.read"
+      ]
+    },
+    "plugin.plan": {
+      "escalate": "fn:(p) => p.allowDowngrade === true ? [\"plugin.install\"] : []",
+      "scopes": [
+        "plugin.read"
+      ]
+    },
+    "plugin.remove": {
+      "scopes": [
+        "plugin.install"
+      ]
+    },
+    "plugin.search": {
+      "scopes": [
+        "plugin.read"
+      ]
+    },
+    "plugin.suggest": {
+      "resolve": [
+        "project"
+      ],
+      "scopes": [
+        "plugin.suggest",
+        "project.read"
+      ]
+    },
+    "registry.add": {
+      "resolve": [
+        "registryPaths"
+      ],
+      "scopes": [
+        "plugin.admin"
+      ]
+    },
+    "registry.forget": {
+      "scopes": [
+        "plugin.admin"
+      ]
+    },
+    "registry.list": {
+      "scopes": [
+        "plugin.read"
+      ]
+    },
+    "registry.refresh": {
+      "scopes": [
+        "plugin.read"
+      ]
+    },
+    "registry.remove": {
+      "scopes": [
+        "plugin.admin"
+      ]
+    },
+    "registry.status": {
+      "scopes": [
+        "plugin.read"
+      ]
+    }
+  },
+  "streams": []
+}
