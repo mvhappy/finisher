@@ -7,7 +7,7 @@
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
-import { type BranchField, type FinError, type Principal, type RpcRule, type RuleFacts, type Scope, WORKSPACE_DIR } from "@finisher/contracts";
+import { type BranchField, type FinError, isDevice, type Principal, type RpcRule, type RuleFacts, type Scope, WORKSPACE_DIR } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import type { CataloguedFile } from "../library/reach.ts";
@@ -469,7 +469,7 @@ export function indexedProjectDir(deps: ChainProjects, id: string): Effect.Effec
  * never created; `only` does not narrow them). `undefined`: no roots (any path).
  */
 export function rootsOf(principal: Principal, deps: ChainProjects, only?: string): Effect.Effect<ReadonlyArray<string> | undefined> {
-  if (principal.kind === "device") {
+  if (isDevice(principal)) {
     if (deps.allowedRoots === undefined) return Effect.succeed([]);
     return Effect.flatMap(deps.allowedRoots(), (roots) =>
       Effect.promise(async () => {

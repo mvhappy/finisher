@@ -22,7 +22,7 @@
 //    store's `INVALID_OP {field: ops}` stays every other caller's rule), answering like a dry
 //    run, `{outcome: data, rev, ops: []}`: the revision the plugin saw, no `txId`.
 // 5. every outcome and refusal reaches `onRun` (the journal's `plugin.command`, Task 15).
-import { FinError, type JobView, type Principal } from "@finisher/contracts";
+import { FinError, isAgentSession, type JobView, type Principal } from "@finisher/contracts";
 import type { CommandRun, CommittedTx, PluginCommandRunRequest, PluginCommandRunResult } from "@finisher/core-types";
 import { pluginCommandOutcome } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
@@ -181,7 +181,7 @@ export function makeCommandRun(d: CommandRunDeps) {
       // An agent's rights reach its session's subtree (a plan session's base alone, `subtree:
       // false`, #21): another branch is refused before its snapshot is read, a job runs or the
       // plugin learns its head (#532), by the check the plugin's own host reads make.
-      if (rights.branch != null || rights.principal.kind === "agent") {
+      if (rights.branch != null || isAgentSession(rights.principal)) {
         const reach = d.host.reach?.();
         if (reach === undefined) return yield* Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not run plugin commands", {}));
         yield* checkBranch(rights, req.projectId, branch, reach).pipe(

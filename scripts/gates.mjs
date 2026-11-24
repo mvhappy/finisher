@@ -47,6 +47,8 @@ export const steps = [
   ["node", ["scripts/check-codex-protocol.mjs"]],
   // No hand-loaded `fs`/`child_process` under apps/finisherd/src (the store spy's blind spot, 7D Task 11).
   ["node", ["scripts/check-module-escapes.mjs"]],
+  // Who a principal is is asked through principal-is.ts' predicates, not by reading its kind (arch D53, #309).
+  ["node", ["scripts/check-principal-kind.mjs"]],
   // One function decides which encoder a purpose may use; encoders open only through
   // fin_codecs::open_encoder (6B-1 plan Decision 2).
   ["node", ["scripts/check-encoder-call-sites.mjs"]],

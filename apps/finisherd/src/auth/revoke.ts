@@ -23,7 +23,7 @@
 // `diagnostics.record`. Their next request is refused. Step 3 runs on the main thread: a long
 // commit in flight stalls the server until it lands (a known cost).
 // `auth.revokeSelf`, the owner's `auth.credential.revoke` and the expiry sweep all call it.
-import type { FinError } from "@finisher/contracts";
+import { type FinError, isDevice, samePrincipal } from "@finisher/contracts";
 import { endCredential } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { ConnectionRegistry, Transport } from "../connections.ts";
@@ -83,7 +83,7 @@ export function credentialExpired(): FinError {
   );
 }
 
-const holds = (p: Principal, ref: RevocableRef) => p.kind === ref.kind && p.id === ref.id;
+const holds = (p: Principal, ref: RevocableRef) => samePrincipal(p, ref);
 
 /** Revokes `ref`: the store, its tickets, its live connections (but `except`), audited once. */
 export function revokeCredential(deps: RevokeDeps, ref: RevocableRef, options: RevokeOptions): RevokeReport {
@@ -209,7 +209,7 @@ export function revokeDevice(deps: DeviceRevokeDeps, id: string, opts: DeviceRev
   const ref = { kind: "device", id };
   deps.connections.revoke(ref);
   deps.tokens?.dropDevice(id);
-  const mine = (p: Principal) => p.kind === "device" && p.id === id;
+  const mine = (p: Principal) => isDevice(p) && p.id === id;
   const tickets = deps.tickets.dropWhere(mine);
   const except = opts.except;
   const connections = deps.connections.closeWhere(
