@@ -5,10 +5,13 @@
 //! # When
 //!
 //! While this server holds the lease, the project is writable (`read_only()` is `None`, the
-//! run's own guard), and its database rests on no seed not yet compared or found to differ
-//! (`crate::diffs::log_built`): its state is the log's. Per branch, again when the holder
-//! takes the lease (a lease of another epoch), after a rebuild (another incarnation), when
-//! the names in `snapshots/<branch>/` change (listed at most every [`RETRY`]; a change found
+//! run's own guard), its database rests on no seed not yet compared or found to differ
+//! (`crate::diffs::log_built`: its state is the log's), and, per branch, neither the branch
+//! nor an ancestor rests on a seed only a partial replay settled (`seedPartial`,
+//! `crate::diffs::rests_on_partial`; released, the branch is checked afresh). What holds it
+//! is reported as waiting, reason `seed`. Per branch, again when the holder takes the lease
+//! (a lease of another epoch), after a rebuild (another incarnation), when the names in
+//! `snapshots/<branch>/` change (listed at most every [`RETRY`]; a change found
 //! by the light tick's due check forgets the branch's last check, so the one-unit step after
 //! it runs one), and, when the last check could not settle it, once the exported head moved.
 //!
@@ -124,6 +127,12 @@ pub(super) fn due<A: StoreAccess>(
             .is_none_or(|t| now.saturating_duration_since(t) >= RETRY);
         let mut branches = vec![];
         for b in db::branches(&s.conn)? {
+            // A seed only a partial replay settled holds the branch (`steps` reports it); its
+            // last check is forgotten, so it is checked afresh once released.
+            if crate::diffs::rests_on_partial(&s.conn, &b)? {
+                s.compact.supersede.memos.remove(&b);
+                continue;
+            }
             if s.compact.supersede.retry.get(&b).is_some_and(|t| now < *t) {
                 continue;
             }
@@ -193,6 +202,25 @@ pub(super) fn steps<A: StoreAccess>(
     units: &mut usize,
     now: Instant,
 ) -> Result<Option<bool>, StoreError> {
+    // What holds the supersede (reported as waiting, reason `seed`): the whole database
+    // while a seed is uncompared or differs, a branch resting on a partial-replay seed.
+    let held = with!(access, |s| -> Result<Vec<String>, StoreError> {
+        if !crate::diffs::log_built(&s.conn)? {
+            return Ok(vec!["supersede".to_string()]);
+        }
+        let mut held = vec![];
+        if !crate::diffs::seeds_partial(&s.conn)?.is_empty() {
+            for b in db::branches(&s.conn)? {
+                if crate::diffs::rests_on_partial(&s.conn, &b)? {
+                    held.push(b);
+                }
+            }
+        }
+        Ok(held)
+    })?;
+    for what in held {
+        report.waiting.push((what, crate::diffs::SEED_WAIT.into()));
+    }
     let Some(due) = due(access, now)? else {
         return Ok(None);
     };
@@ -279,7 +307,7 @@ fn check<A: StoreAccess>(
         if !planned.fresh(s) {
             return Ok(Err(Step::Overtaken));
         }
-        if !crate::diffs::log_built(&s.conn)? {
+        if !crate::diffs::log_built(&s.conn)? || crate::diffs::rests_on_partial(&s.conn, branch)? {
             return Ok(Ok(None));
         }
         Ok(Ok(Some((view::plan(s, branch)?, Ctx::new(s)?))))

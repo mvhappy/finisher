@@ -76,6 +76,7 @@ fn phase_1_waits_on_a_seed_not_compared_or_differing() {
         set_meta(&a, key, Some("2"));
         let r = a.compact(true).unwrap();
         assert!(waits_for_seed(&r, MAIN), "{key}: {r:?}");
+        assert!(waits_for_seed(&r, "supersede"), "{key}: {r:?}");
         assert!(r.manifests.is_empty(), "{key}: {r:?}");
         assert!(snapshots(&e.dir, MAIN).is_empty(), "{key}");
         set_meta(&a, key, None);
@@ -370,12 +371,9 @@ fn phase_1_writes_its_own_snapshot_beside_a_differing_one() {
     }
 }
 
-/// A replay step that keeps failing leaves `diffsPending`: status says so (`SEED_UNCOMPARED`),
-/// that compaction waits, and names `fin project rebuild`. A pending replay alone is no
-/// warning.
-#[test]
-fn a_replay_that_keeps_failing_is_warned() {
-    let e = env();
+/// `b`, seeded from a matching snapshot at 4 of 6 commits, whose background replay step
+/// fails (the branch's start is gone); the rev-0 snapshot row taken out.
+fn failing_replay(e: &Env) -> (Store, String) {
     let mut a = e.create("a");
     commits(&mut a, 6);
     let id = a.project_id().to_string();
@@ -385,29 +383,76 @@ fn a_replay_that_keeps_failing_is_warned() {
     write_snapshot(&e.dir, &id, (MAIN, 4, &hash), &at, "x");
     let mut b = e.open("b");
     assert_eq!(meta(&b, "diffsPending.main"), Some("4".into()));
-    let warned = |s: &Store| {
-        s.status()
-            .warnings
-            .into_iter()
-            .find(|w| w.code == "SEED_UNCOMPARED")
-    };
-    assert!(warned(&b).is_none(), "pending alone");
-    // Without the branch's start the step cannot replay.
-    rusqlite::Connection::open(b.db_path())
-        .unwrap()
-        .execute(
-            "DELETE FROM snapshots WHERE branch = 'main' AND seq = 0",
+    assert!(uncompared(&b).is_none(), "pending alone");
+    let c = rusqlite::Connection::open(b.db_path()).unwrap();
+    let rev0: String = c
+        .query_row(
+            "SELECT json FROM snapshots WHERE branch = 'main' AND seq = 0",
             [],
+            |r| r.get(0),
         )
         .unwrap();
+    c.execute(
+        "DELETE FROM snapshots WHERE branch = 'main' AND seq = 0",
+        [],
+    )
+    .unwrap();
     e.poll(&mut b);
     assert_eq!(meta(&b, "diffsPending.main"), Some("4".into()));
-    let w = warned(&b).expect("warned");
+    (b, rev0)
+}
+
+fn uncompared(s: &Store) -> Option<fin_store::Warning> {
+    s.status()
+        .warnings
+        .into_iter()
+        .find(|w| w.code == "SEED_UNCOMPARED")
+}
+
+/// A replay step that keeps failing leaves `diffsPending`: status says so (`SEED_UNCOMPARED`,
+/// naming the branch whose step failed), that compaction waits, and names `fin project
+/// rebuild`; a later step that succeeds clears it.
+#[test]
+fn a_replay_that_keeps_failing_is_warned() {
+    let e = env();
+    let (mut b, rev0) = failing_replay(&e);
+    let w = uncompared(&b).expect("warned");
     let d = w.details.unwrap();
     assert_eq!(d["compactionWaits"], true);
     assert_eq!(d["seqs"][MAIN], 4);
+    assert_eq!(d["branch"], MAIN);
+    assert!(
+        d["replayFailed"].as_str().is_some_and(|c| !c.is_empty()),
+        "{d}"
+    );
     assert!(w.fix.unwrap().contains("fin project rebuild"));
     assert!(w.message.contains("compaction"), "{}", w.message);
+    rusqlite::Connection::open(b.db_path())
+        .unwrap()
+        .execute(
+            "INSERT INTO snapshots (branch, seq, json) VALUES ('main', 0, ?1)",
+            [rev0],
+        )
+        .unwrap();
+    e.poll(&mut b);
+    assert!(uncompared(&b).is_none(), "{:?}", uncompared(&b));
+    assert_eq!(meta(&b, "diffsPending.main"), None);
+}
+
+/// The fix it names works: a manual rebuild of a database whose seed is still uncompared takes
+/// no seed (it replays the log), and the warning is gone with the old database.
+#[test]
+fn a_manual_rebuild_of_an_uncompared_seed_replays_the_log() {
+    let e = env();
+    let (mut b, _) = failing_replay(&e);
+    assert!(uncompared(&b).is_some());
+    let r = b.rebuild().unwrap();
+    assert_eq!(r.seeded_from_snapshot, None);
+    assert!(uncompared(&b).is_none(), "{:?}", uncompared(&b));
+    assert_eq!(meta(&b, "diffsPending.main"), None);
+    e.poll(&mut b);
+    assert!(uncompared(&b).is_none());
+    assert!(b.verify().ok);
 }
 
 /// O4: a forced run checks a branch whose supersede check waits at once.
@@ -455,9 +500,60 @@ fn a_seed_settled_by_a_partial_replay_stops_the_supersede() {
     set_meta(&a, "seedPartial.main", Some("4"));
     // Listed again: the new name would be checked.
     e.advance(61);
-    a.compact(false).unwrap();
+    let r = a.compact(false).unwrap();
+    assert!(waits_for_seed(&r, MAIN), "{r:?}");
     assert_eq!(snapshots(&e.dir, MAIN).len(), 1);
+    let w = a
+        .status()
+        .warnings
+        .into_iter()
+        .find(|w| w.code == "SEED_PARTIAL")
+        .expect("status says so");
+    assert_eq!(w.details.unwrap()["seqs"][MAIN], 4);
     set_meta(&a, "seedPartial.main", None);
     a.compact(false).unwrap();
     assert_eq!(snapshots(&e.dir, MAIN).len(), 2);
+}
+
+/// O2 scope: a partial-replay seed on a child stops only that child's supersede (and its
+/// descendants'), not `main`'s.
+#[test]
+fn a_partial_replay_seed_on_a_child_leaves_main_supersede_alone() {
+    let e = env();
+    let mut a = e.create("a");
+    commits(&mut a, 6);
+    let br = make_branch(&mut a, "side");
+    e.flush(&mut a);
+    let id = a.project_id().to_string();
+    let hash = tx_hash_at(a.db_path(), MAIN, 4);
+    let at = wrong(a.project_at(MAIN, 4).unwrap());
+    write_snapshot(&e.dir, &id, (MAIN, 4, &hash), &at, "x");
+    set_meta(&a, &format!("seedPartial.{br}"), Some("7"));
+    e.advance(61);
+    a.compact(false).unwrap();
+    let all = snapshots(&e.dir, MAIN);
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert!(
+        all.iter().any(|n| n.starts_with("000000000006-")),
+        "{all:?}"
+    );
+}
+
+/// A partial-replay seed's record goes with the rows when its branch is rewound below it.
+#[test]
+fn a_rewind_clears_a_partial_replay_seed() {
+    let e = env();
+    let s = integration_support::diverge::split(
+        &e,
+        |_| {},
+        |a| {
+            commit(a, "late", vec![asset("/m/late.mov")]);
+        },
+        integration_support::diverge::winner,
+    );
+    let mut f = s.f;
+    assert_eq!(f.head(MAIN), 2, "F applied A's late record");
+    set_meta(&f, "seedPartial.main", Some("2"));
+    e.poll(&mut f);
+    assert_eq!(meta(&f, "seedPartial.main"), None);
 }

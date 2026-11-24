@@ -201,7 +201,7 @@ impl Store {
         }
         // A background replay that keeps failing leaves the diffs pending: compaction waits
         // on it with no end of its own (#577).
-        if let (Some(code), Ok(pending)) = (
+        if let (Some((failed, code)), Ok(pending)) = (
             self.phase.replay_failed.as_ref(),
             crate::diffs::pending_all(&self.conn),
         ) && !pending.is_empty()
@@ -209,18 +209,32 @@ impl Store {
             warnings.push(Warning {
                 code: "SEED_UNCOMPARED".into(),
                 message: format!(
-                    "the replay that compares the folder snapshot this database was rebuilt from with the log failed ({code}; {}): until it runs, compaction of those branches and their descendants, and every seed supersede, waits (reason seed)",
-                    pending
-                        .iter()
-                        .map(|(b, s)| format!("{b} at seq {s}"))
-                        .collect::<Vec<_>>()
-                        .join(", ")
+                    "the replay that compares the folder snapshots this database was rebuilt from with the log is pending ({}), and its last step, on {failed}, failed ({code}): until it runs, compaction of those branches and their descendants, and every seed supersede, waits (reason seed)",
+                    seqs(&pending)
                 ),
                 details: Some(serde_json::json!({
-                    "seqs": pending, "replayFailed": code, "compactionWaits": true,
+                    "seqs": pending, "branch": failed, "replayFailed": code,
+                    "compactionWaits": true,
                 })),
                 fix: Some(
-                    "run fin project rebuild (it replays the log); the replay is tried again at every poll"
+                    "run fin project rebuild (it takes no snapshot while a seed is uncompared, and replays the log); the replay is tried again at every poll"
+                        .into(),
+                ),
+            });
+        }
+        // A seed a partial replay could not compare: the supersede waits on it (#577).
+        if let Ok(partial) = crate::diffs::seeds_partial(&self.conn)
+            && !partial.is_empty()
+        {
+            warnings.push(Warning {
+                code: "SEED_PARTIAL".into(),
+                message: format!(
+                    "the folder snapshots this database was rebuilt from could not be compared with the log, which holds records this Finisher reads only in part ({}): the seed supersede of those branches and their descendants waits (reason seed)",
+                    seqs(&partial)
+                ),
+                details: Some(serde_json::json!({ "seqs": partial, "supersedeWaits": true })),
+                fix: Some(
+                    "update Finisher, then run fin project rebuild: it replays the log in full and compares the snapshot"
                         .into(),
                 ),
             });
@@ -447,4 +461,12 @@ fn ignored_records(conn: &rusqlite::Connection) -> Result<Option<String>, crate:
             String::new()
         }
     )))
+}
+
+/// `branch at seq S, …` of a `meta` map by branch.
+fn seqs(m: &std::collections::BTreeMap<String, u64>) -> String {
+    m.iter()
+        .map(|(b, s)| format!("{b} at seq {s}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }

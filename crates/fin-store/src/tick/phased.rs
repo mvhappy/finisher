@@ -43,7 +43,8 @@ pub(crate) struct Phase {
     ticking: Arc<AtomicBool>,
     /// Why the last background replay step failed: the next runs at a poll, not every tick,
     /// and status warns `SEED_UNCOMPARED` while diffs stay pending.
-    pub(crate) replay_failed: Option<String>,
+    /// The branch it replayed and the error code.
+    pub(crate) replay_failed: Option<(String, String)>,
     #[cfg(any(test, feature = "test-hooks"))]
     pub(crate) hooks: super::hooks::TickHooks,
 }
@@ -355,7 +356,7 @@ impl Store {
         };
         self.phase.replay_failed = crate::diffs::step(&self.conn, branch)
             .err()
-            .map(|e| fin_core::CoreError::from(e).code);
+            .map(|e| (branch.clone(), fin_core::CoreError::from(e).code));
     }
 
     /// Queues [`crate::StoreEvent::Status`] if the status changed (lease ages ignored).
