@@ -403,6 +403,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 - ~~**Provenance:** author, prompt, tool; for downloads, source URL and licence. QA flags assets with unknown licence.~~ *Withdrawn 2026-11-17 (owner, plan 7G OD2): Finisher records no provenance or licence; the files users edit are their own business. Who added an asset is the commit's author and tool call, as for every write.*
 - `finisherd` shows unregistered files live in a drafts bin. Network roots are polled.
 - `fin workspace gc` deletes only after user confirmation.
+- **As built (7G, 2026-11-24; agent spec §11, §29):** `fin asset add|update` link a file the user owns where it lies and place a file from `workspace/` into `assets/` by content (`<stem>-<blake3:16>.<ext>`, copied through private staging, never moved), and a commit naming a `workspace/` path is refused; limits are 2 GiB per media file or image and 16 MiB per SVG or Lottie template, checked before probing. The drafts bin is the `workspace.watch` stream (the UI is sub-project 9). `fin workspace gc` proposes the list, a person approves it, and the server deletes exactly that list; it never collects a placement any commit named (a residual, agent spec §29.2). *Gaps (#668):* a session-less agent credential, or a role without `default.workspace-gc`, deletes without a card; only `fin`'s client-side list-first stands in the way.
 
 ### 8.6 Approvals, cost, saved prompts
 
@@ -418,7 +419,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 1. **Discovery:**
    - `fin` alone prints a map of under 1.5k tokens.
    - `fin help <group>`, `fin schema <cmd>`.
-   - `fin guide <task>`: skills versioned with the server.
+   - `fin guide [<topic>]` (7G, as built): the role's skill topics, or one topic's text, versioned with the server; the role prompt lists the topics only.
 2. **Addressing:**
    - words: `w:182..w:240`, `--quote`
    - entities: `c12`, `t1`, `m3`, `s7`, `face:2`
@@ -428,19 +429,19 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 3. **Views:**
    - `fin view` (screenplay-style, `--budget`, `--range`)
    - `fin status`
-   - `fin context`
+   - `fin context` (7G, as built: ≤ 800 tokens), `fin budget`
    - `fin library ls|search|status` for indexed libraries
 4. **Writes return deltas only.**
    - **Decided (owner, 2026-11-19; D41):** every read returns the rev it was taken at, and every write sends the rev its author last read as `seenRev`; `fin` still plans the write at the current head, and a write whose conflict footprint changed since `seenRev` is refused with a conflict naming the other author and what changed (§6.5). Not built.
-5. **Declarative edits:** `fin apply <spec>`; paper edits from quotes; `--dry-run` everywhere.
+5. **Declarative edits:** `fin apply <spec>` (7G, as built: `{version: 1, edits, expect?: {rev}}` committed as one transaction after every edit is validated by the linked `fin-core`; `expect.rev` refuses a moved head with `CONFLICT {reason: headMoved}`); `--dry-run` everywhere. **Paper edits from quotes are not built** (they wait for 8C's `compose::paper_edit`; agent spec §29.2).
 6. **Perception:** `fin look --at` (frame with safe zones and caption boxes), `fin look --range --grid` (contact sheet), `fin listen` (text audio summary).
 7. **Errors:** `code`, `message`, alternatives, `fix`. No prompts, pagers or colour. stdout = data, stderr = logs. Stable exit codes.
-8. **Experiments:** `fin checkpoint`, `fin undo [--to]` (append-only semantics, §6.4), `fin try`, `--idem-key`, `fin note`. One idempotency scope everywhere (principal + project + branch + kind + args hash; a mismatch is `IDEM_KEY_REUSED`) and one timeout budget table (`packages/contracts/budgets.json`): sub-project 5 §3.8–3.9.
+8. **Experiments:** `fin checkpoint`, `fin undo [--to]` (append-only semantics, §6.4), `fin try`, `--idem-key`, `fin note` (7G, as built). One idempotency scope everywhere (principal + project + branch + kind + args hash; a mismatch is `IDEM_KEY_REUSED`) and one timeout budget table (`packages/contracts/budgets.json`): sub-project 5 §3.8–3.9.
 9. **Jobs:** `render`, `analyze`, `transcribe`, `gen` return job IDs; `fin wait`; `fin check` runs QA.
-10. **Speed:** static binary, local socket, `fin batch` (JSONL), `fin tx begin|commit`, offline validation via the linked `fin-core`.
+10. **Speed:** static binary, local socket, `fin batch` (JSONL; 7G, as built: every composable write, the whole input **one transaction**, one retry key, nothing lands if a line fails), offline validation via the linked `fin-core`. **`fin tx begin|commit|abort` is cut** (agent spec §11.2: `fin apply` commits an edit list atomically in one call).
 11. **Domain commands:** `fin asset`, `fin preset`, `fin gen`, `fin search`, `fin plugin search|info` (install is human-only by default).
 12. **One registry:** MCP tools and plugin command groups are generated into help, schema and MCP.
-    - **Decided (owner, 2026-11-19; D54):** the command registry is the single source of `fin`'s contract: each command has a stable id, optional aliases with a deprecation window, and a declared output schema checked in tests; a gate fails on a rename without an alias. 7G builds it; not built yet.
+    - **Decided (owner, 2026-11-19; D54):** the command registry is the single source of `fin`'s contract: each command has a stable id, optional aliases with a deprecation window, and a declared output schema checked in tests; a gate fails on a rename without an alias. **As built (7G batch F, 2026-11-23 and 2026-11-24):** ids and aliases, and declared output schemas for every command but `schema` and `schema.param` (the list is `crates/fin/tests/data/untyped-outputs.txt`, which only shrinks), have landed, as the two *Design* items below describe; the rename gate and the output history gate are Gitea #541, built before the first public release.
     - **Design (2026-11-23, #325), as built (ids and aliases; output schemas follow):** every registry row has an `id` (the first shipped name, frozen from the first public release; equal to the name today) and optional `aliases {name, state: live | retired}`, exported in `fin schema --registry` and `fin schema commands`; `fin` resolves an alias before clap. *Amended (owner, 2026-11-23; Q11, Q12):* an alias lives until the next major release only, and the rename, retire and remove gate (a comparison with the previous release tag) is Gitea #541, built before the first public release; until then no alias may exist (`ALIAS_BEFORE_FIRST_RELEASE`). Agent spec §11.2 has the detail.
     - **Design (2026-11-23, #325), as built (declared outputs):** every registry row declares its success output, from one Rust type that gives both the schema (`fin schema <cmd> --output`; all of them in `fin schema --outputs`, committed as `packages/contracts/fin-outputs.json` and drift-gated) and the check, which every CLI test runs (`test-hooks`, `FIN_TEST_CHECK_OUTPUT`: a key the type lacks, a wrong type or a missing key is `INTERNAL`, exit 6). Exported schemas are open (D39). A command not yet typed is listed in `crates/fin/tests/data/untyped-outputs.txt`, which only shrinks (`UNTYPED_OUTPUT_ADDED` against the merge base); the plugin-command pattern's output is the plugin's (`dynamic`). Which change of a landed output schema is breaking (the output history gate) is deferred to Gitea #541 with the rename gate (owner, 2026-11-23). Agent spec §11.2 has the detail.
     - **Decided (owner, 2026-11-20; #331):** `fin look` with no `--size` fits the model's image limit, keeping the aspect; a named `--size` behaves as before. **Design (2026-11-20, #331), as built** (`crates/fin/src/commands/look.rs`): the limit is the long side in `packages/contracts/images.json` (`modelImage.maxSide`, 2000), compiled into `fin` (`images.rs`) and read by the built-in loop's side cap (agent spec §4.4), so the two cannot drift; `fin` scales the timeline's resolution down only (a timeline that fits sends no `size`, as before), the long side to the limit and the short side rounded half up, at least 1 (3840×2160 → 2000×1125). No new flag or output field: each frame's `width`/`height` says what was drawn. The `media.look` RPC is unchanged (no `size` is still the timeline's resolution).
