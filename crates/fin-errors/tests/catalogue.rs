@@ -331,3 +331,15 @@ fn command_retired_is_typed() {
     assert!((e.check)(&json!({ "command": "lane.add" })).is_err());
     assert!((e.check)(&json!({ "command": "a", "use": "b", "extra": 1 })).is_err());
 }
+
+/// `REV_GAP` (fin-wasm's session core): `{have, got}`, a conflict the client cures with a new
+/// snapshot (`packages/preview`'s `RETRYABLE`).
+#[test]
+fn rev_gap_is_typed() {
+    let e = fin_errors::find("REV_GAP").expect("a row");
+    assert!(!e.open);
+    assert_eq!(e.class, Class::Conflict);
+    assert_eq!((e.check)(&json!({ "have": 4, "got": 6 })), Ok(()));
+    assert!((e.check)(&json!({ "have": 4 })).is_err());
+    assert!((e.check)(&json!({ "have": 4, "got": 6, "x": 1 })).is_err());
+}

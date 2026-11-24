@@ -273,6 +273,7 @@ export const ERROR_CLASS = {
   REVIEW_NOT_FOUND: "validation",
   REVIEW_STALE: "conflict",
   REVIEW_UNDECIDED: "validation",
+  REV_GAP: "conflict",
   REV_UNAVAILABLE: "validation",
   ROLE_INVALID: "validation",
   ROLE_UNKNOWN: "validation",
@@ -1162,6 +1163,7 @@ export interface ErrorDetails {
   REVIEW_UNDECIDED: {
     [k: string]: unknown;
   };
+  REV_GAP: RevGap;
   REV_UNAVAILABLE: {
     [k: string]: unknown;
   };
@@ -1538,6 +1540,24 @@ export interface PendingFull {
    */
   what: "transactions" | "bytes" | "records";
 }
+/**
+ * `REV_GAP` (`fin-wasm` `core::session`): a subscribed item is not the session's next revision,
+ * so nothing was applied. The client reads the branch again (`snapshot.get`) and subscribes from
+ * its rev; `packages/preview` does that by itself.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RevGap".
+ */
+export interface RevGap {
+  /**
+   * The item's rev.
+   */
+  got: number;
+  /**
+   * The session's rev.
+   */
+  have: number;
+}
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 /** A value Rust has validated, passed through: `Schema.Unknown` typed as its generated type. */
@@ -1570,3 +1590,8 @@ export const PendingFullSchema = Schema.Struct({
   what: PendingFullWhatSchema,
 });
 export const pendingFullMatches: Same<typeof PendingFullSchema.Type, PendingFull> = true;
+export const RevGapSchema = Schema.Struct({
+  got: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  have: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const revGapMatches: Same<typeof RevGapSchema.Type, RevGap> = true;

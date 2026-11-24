@@ -4,65 +4,26 @@
 use std::io::Write;
 
 use fin_core::CoreError;
+use fin_errors::{Class, class_of};
 use serde_json::{Value, json};
 
 use crate::registry_output::Output;
 
 pub const OK: i32 = 0;
-pub const USAGE: i32 = 2;
-pub const VALIDATION: i32 = 3;
-pub const CONFLICT: i32 = 4;
-pub const UNAVAILABLE: i32 = 5;
-pub const INTERNAL: i32 = 6;
+pub const USAGE: i32 = Class::Usage.exit();
+pub const VALIDATION: i32 = Class::Validation.exit();
+pub const CONFLICT: i32 = Class::Conflict.exit();
+pub const UNAVAILABLE: i32 = Class::Unavailable.exit();
+pub const INTERNAL: i32 = Class::Internal.exit();
 /// "This needs a different principal, usually a person" (spec §3.5): an agent must not retry.
-pub const DENIED: i32 = 7;
+pub const DENIED: i32 = Class::Denied.exit();
 /// "A person has been asked; wait, then repeat" (sub-project 7 §7.3, §15): never a denial.
-pub const PENDING: i32 = 8;
+pub const PENDING: i32 = Class::Pending.exit();
 
-// The code tables, one per exit (split out when 6B-1 merged integration, to keep this file
-// under the size limit; `exit_code` below reads them).
-#[path = "output_codes.rs"]
-mod codes;
-#[path = "output_codes_agent.rs"]
-mod codes_agent;
-#[path = "output_codes_analysis.rs"]
-mod codes_analysis;
-#[path = "output_codes_media.rs"]
-mod codes_media;
-pub use codes::DENIED_CODES;
-use codes::*;
-use codes_agent::*;
-use codes_analysis::*;
-use codes_media::*;
-
-/// The one place error codes become exit codes.
+/// The one place error codes become exit codes: the code's class in the error catalogue
+/// (`fin-errors`, arch D51); a code it does not list is internal.
 pub fn exit_code(code: &str) -> i32 {
-    match code {
-        c if DENIED_CODES.contains(&c) || AGENT_DENIED_CODES.contains(&c) => DENIED,
-        c if PENDING_CODES.contains(&c) => PENDING,
-        c if USAGE_CODES.contains(&c) || AGENT_USAGE_CODES.contains(&c) => USAGE,
-        c if CONFLICT_CODES.contains(&c)
-            || AGENT_CONFLICT_CODES.contains(&c)
-            || JOB_RESULT_CODES.contains(&c)
-            || ANALYSIS_CONFLICT_CODES.contains(&c) =>
-        {
-            CONFLICT
-        }
-        c if UNAVAILABLE_CODES.contains(&c)
-            || AGENT_UNAVAILABLE_CODES.contains(&c)
-            || MEDIA_UNAVAILABLE_CODES.contains(&c)
-            || ANALYSIS_UNAVAILABLE_CODES.contains(&c) =>
-        {
-            UNAVAILABLE
-        }
-        c if VALIDATION_CODES.contains(&c)
-            || AGENT_VALIDATION_CODES.contains(&c)
-            || MEDIA_VALIDATION_CODES.contains(&c) =>
-        {
-            VALIDATION
-        }
-        _ => INTERNAL,
-    }
+    class_of(code).exit()
 }
 
 pub fn usage(message: impl Into<String>, details: Value, fix: impl Into<String>) -> CoreError {

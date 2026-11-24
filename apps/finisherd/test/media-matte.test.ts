@@ -15,7 +15,7 @@ import { type BranchView, type MatteEncodeParams, SCHEMA_VERSION } from "@finish
 import { blake3Hex, Engine, endCredential, Journal, probe, validateJobParams } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
-import { exitCodeOf } from "../src/console/exit-codes.ts";
+import { exitCodeOf } from "@finisher/contracts/errors";
 import type { CallMeta } from "../src/diagnostics.ts";
 import { Credentials } from "../src/auth/credentials.ts";
 import { Audit } from "../src/control/audit.ts";
@@ -336,7 +336,7 @@ describe("the job", () => {
     const { t, encode } = await setup();
     const e = (await encode("txm3", false).catch((x: unknown) => x)) as FinError;
     expect(e.code).toBe("MATTE_PRODUCER_UNAVAILABLE");
-    expect(exitCodeOf(e.code), "unavailable, as fin's output_codes_media.rs").toBe(5);
+    expect(exitCodeOf(e.code), "unavailable, its catalogue class").toBe(5);
     expect(t.engine.list({}).jobs).toHaveLength(0);
   }, 120_000);
 

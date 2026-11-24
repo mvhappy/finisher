@@ -19,7 +19,7 @@ export interface Failure {
   readonly fix?: string | undefined;
 }
 
-/** An error the console prints and exits with (`fin`'s exit codes, `exit-codes.ts`). */
+/** An error the console prints and exits with (`fin`'s exit codes: the code's class in the error catalogue). */
 export class ConsoleError extends Error {
   readonly error: Failure;
   constructor(error: Failure) {

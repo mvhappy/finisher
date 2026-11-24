@@ -52,7 +52,7 @@
 // is not decided here: its commands meet the command rules in the chain.
 import type { Approval, FinError, Session } from "@finisher/contracts";
 import { Cause, Effect, Exit } from "effect";
-import { exitCodeOf } from "../../console/exit-codes.ts";
+import { exitCodeOf } from "@finisher/contracts/errors";
 import { finError } from "../../errors.ts";
 import { type Approvals, argsHash, requestArgs, subjectOf, WAIT_POLL_MS, type WaitOutcome } from "../approvals.ts";
 import type { Explained, ProviderPermissions } from "../permissions.ts";
