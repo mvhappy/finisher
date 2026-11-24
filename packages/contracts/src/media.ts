@@ -282,8 +282,9 @@ export const FontsUrlPayload = Schema.Struct({ projectId: Schema.String, sha256:
  *   it drew; a client's raster is at most this on each axis). Other bytes behind a fingerprint a
  *   check passed are not passed: they answer `checking` while their own check runs;
  * - `fail` with `code`: a failed check of these bytes (`SVG_UNSAFE`, `SVG_INVALID`; a failure is
- *   only ever the bytes' own), or `ASSET_CHANGED` when the file's fingerprint moved or a check's
- *   pass is of other bytes (the file changed while it was staged): probe the asset again (a
+ *   only ever the bytes' own), or `ASSET_CHANGED` when the file's fingerprint moved, a check's
+ *   pass is of other bytes (the file changed while it was staged) or the file was no longer a
+ *   regular one when its bytes were to be staged: probe the asset again (a
  *   check's failure of other bytes answers `checking`: these bytes' own check starts);
  * - `checking`: no verdict of these bytes yet; a check of the current file was started (the
  *   server's own job): ask again;

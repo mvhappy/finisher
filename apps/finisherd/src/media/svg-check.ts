@@ -83,8 +83,9 @@ export interface SvgCheckDeps {
 /**
  * How a background check (`ensure`) ended (6F Task 10 review S2, for `media.svgVerdict`): `verdict`
  * (the kept one that made it start nothing, or the check's answer, kept or not), `changed` (the
- * file's fingerprint is not the one asked for, the caller's hashed file is no longer a regular
- * file, or a look's faced check met bytes other than the fingerprint's pass: backed off),
+ * file's fingerprint is not the one asked for, or a look's faced check met bytes other than the
+ * fingerprint's pass: both backed off; or the caller's hashed file is no longer a regular file:
+ * not backed off),
  * `backedOff` (it hung or was interrupted lately, so it is not checked again yet), or `unchecked`
  * (the check could not run or ended without a verdict).
  */
@@ -372,7 +373,8 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
         await mkdir(stageDir, { recursive: true, mode: 0o700 });
         // A sniff and a copy (fin-node parses no SVG): the check reads these bytes. The caller's
         // bytes (`blake3`, hashed from a regular file) are staged only from one (6D's `lstat` rule,
-        // as `hashInPlace`; #277): a link, a FIFO or a device there now is not them, never opened.
+        // as `hashInPlace`; #277): a link, a FIFO or a device at the `lstat` is refused unopened. A
+        // link swapped in after it is followed, but the staged bytes carry their own BLAKE3.
         const copied = staging.then(async () => (blake3 !== undefined && !(await lstat(path)).isFile() ? undefined : stageProbe(path, stage)));
         staging = copied.catch(() => undefined);
         const out = await copied;
