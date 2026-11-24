@@ -473,6 +473,25 @@ describe("on a server", () => {
       expect(server.core.store.approval(approvalId)!.consumedAt).toBeUndefined();
     });
 
+    test("a_read_past_the_ripple_does_not_let_the_old_base_through", async () => {
+      // #350 review: the agent has read (and acked) past another author's ripple, so its
+      // `seenRev` is above the retry's base; the window starts at `min(seenRev, baseRev)`, so the
+      // retry at the old base is still refused, not remapped.
+      const s = await asked([10]);
+      const n = await s.headNow();
+      ok(await commit(s.local, s.projectId, { ...tx(id(), n, [item("ripple", 0, 3, "$r")]), branch: s.root }));
+      const read = ok<{ through: number; receipt: string }>(await s.a.call("branch.seen", { projectId: s.projectId, branch: s.root, upTo: n + 1 }));
+      expect(read.through).toBe(n + 1);
+      expect(ok<{ moved: boolean; rev?: number }>(await s.a.call("branch.seen.ack", { projectId: s.projectId, branch: s.root, receipt: read.receipt }))).toEqual({ moved: true, rev: n + 1 });
+      const ops = [item("overwrite", 20, 5)];
+      const approvalId = await s.allowed(ops);
+      const sent = await s.send(n, ops);
+      refusedMoved(sent);
+      expect(details(sent)!.seen).toMatchObject({ seenRev: n + 1, baseRev: n, head: n + 1 });
+      expect(await s.headNow()).toBe(n + 1);
+      expect(server.core.store.approval(approvalId)!.consumedAt).toBeUndefined();
+    });
+
     test("shiftless_slide_does_not_remap_granted_ops", async () => {
       // Three 10 s clips; another author slides the last one back 2 s: the track ends at 28 s.
       const s = await asked([10, 10, 10]);
