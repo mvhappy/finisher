@@ -17,6 +17,7 @@ import { holdLibraries, movedFrom, type OpenProject } from "./open-project.ts";
 import { projectEvents, type StatusAt } from "./project-events.ts";
 import { OpenShare } from "./open-share.ts";
 import { ProjectIndex } from "./project-index.ts";
+import { type TrustedRoot, trustRoot } from "./project-root.ts";
 import { branchReads } from "./branch-reads.ts";
 
 /** What `prepareMediaJob` resolves to: the rev written, the plan's BLAKE3 at each time and the files the worker opens. */
@@ -134,6 +135,7 @@ export interface ProjectRegistryShape {
    * (reopening on demand is the registry's housekeeping: no `project.write`; a device's roots and an agent's or a job's folder stay as they were). */
   readonly isOpen: (projectId: string) => boolean;
   readonly dirOf: (projectId: string) => string | undefined;
+  readonly rootOf: (projectId: string) => Effect.Effect<TrustedRoot | undefined, FinError>; // #396 B3: the folder as opened (opened on demand)
   /** The folders of the projects open here now (a device's roots, 5B Decision 32). */
   readonly openDirs: () => ReadonlyArray<string>;
   /** Every project folder this server knows: open here, closed here, and recorded in `app.db` (read afresh each call). */
@@ -200,12 +202,10 @@ export function makeProjectRegistry(
     const closingDirs = new Map<string, Promise<void>>();
     /** Projects the registry closed (idle, `project.close`) and their folders, until they reopen. */
     const closedHere = new Map<string, string>();
-    /** Set once shutdown starts: engines that finish opening later are closed at once. */
-    let closed = false;
-    /** Relocations under way, by project (`relocateOnce`). */
-    const relocating = new Map<string, Promise<OpenProject>>();
-    /** The last engine's `epoch`. */
-    let epochs = 0;
+    let closed = false; // Set once shutdown starts: engines that finish opening later are closed at once.
+    const relocating = new Map<string, Promise<OpenProject>>(); // Relocations under way, by project (`relocateOnce`).
+    let epochs = 0; // The last engine's `epoch`.
+    const roots = new Map<string, Promise<TrustedRoot | undefined>>(); // Each project's folder as last registered (`rootOf`).
 
     yield* Effect.addFinalizer(() =>
       Effect.suspend(() => {
@@ -252,6 +252,7 @@ export function makeProjectRegistry(
       byId.set(engine.projectId, project);
       closedHere.delete(engine.projectId);
       byDir.set(dir, engine.projectId);
+      roots.set(engine.projectId, trustRoot(dir));
       index.touch(engine.projectId, dir, name);
       engine.onEvent((json, seq) => onEngineEvent(project, json, seq));
       if (libraryUse !== undefined) holdLibraries(project, libraryUse);
@@ -579,6 +580,7 @@ export function makeProjectRegistry(
       ensure: (projectId) => Effect.asVoid(get(projectId)),
       isOpen: (projectId) => byId.has(projectId) || closedHere.has(projectId),
       dirOf: (projectId) => byId.get(projectId)?.dir ?? closedHere.get(projectId),
+      rootOf: (projectId) => Effect.flatMap(get(projectId), () => Effect.promise(async () => roots.get(projectId))),
       openDirs: () => [...byId.values()].map((p) => p.dir).concat([...closedHere.values()]),
       knownDirs: () => [...new Set([...byId.values()].map((p) => p.dir).concat([...closedHere.values()], closed ? [] : index.dirs()))],
       indexedDirOf: (projectId) => (closed ? undefined : index.dirOf(projectId)),

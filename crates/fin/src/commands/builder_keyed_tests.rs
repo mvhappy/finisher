@@ -109,12 +109,16 @@ fn keyed_caption_import_retry_echoes_the_commit() {
 
 /// Planning's project (caption track t3) at rev 1 whose key commits while this attempt plans:
 /// `tx.get` answers `Unknown` once, then `committed`; `fonts.plan` and the server's dry-run
-/// plan fail as they would against the state that commit made.
+/// plan fail as they would against the state that commit made, or the plan answers that commit
+/// as the store answers a committed key (`answers`).
 struct FontsRace {
     committed: CommittedTx,
     asked: RefCell<usize>,
-    /// `fonts.plan` fails (else it plans nothing, and the dry-run plan is what fails).
+    /// `fonts.plan` fails (else it plans one stand-in pin, and the dry-run plan is what fails
+    /// or answers).
     fonts_fail: bool,
+    /// The dry-run plan answers `committed` (else it fails).
+    answers: bool,
 }
 
 impl Backend for FontsRace {
@@ -135,7 +139,10 @@ impl Backend for FontsRace {
         _generation: Option<&Value>,
         _opts: &crate::backend::CommitOpts,
     ) -> Result<Option<CommittedTx>, CoreError> {
-        Err(CoreError::new("OVERLAP", "the dry run's plan failed"))
+        match self.answers {
+            true => Ok(Some(self.committed.clone())),
+            false => Err(CoreError::new("OVERLAP", "the dry run's plan failed")),
+        }
     }
     fn tx_get(&self, _tx_id: &str) -> Result<TxLookup, CoreError> {
         *self.asked.borrow_mut() += 1;
@@ -217,6 +224,7 @@ fn keyed_fonts_plan_or_dry_plan_error_looks_again() {
             committed: committed.clone(),
             asked: RefCell::default(),
             fonts_fail,
+            answers: false,
         };
         // Unkeyed, the failure is the answer.
         let plain = Globals {
@@ -287,4 +295,48 @@ fn unhashed_commit_and_unplanned_retry_is_not_compared() {
         e.fix.as_deref().unwrap_or_default().contains("fin log k"),
         "{e:?}"
     );
+}
+
+/// A keyed `--dry-run` whose key commits after its lookup: the server's plan answers that
+/// commit (the store dedupes on the key), which is the answer as a replay, without `dryRun`,
+/// with the commit's pins and none of this attempt's (spec 4 §3.11, #601).
+#[test]
+fn keyed_dry_run_whose_plan_answers_the_commit_replays_it() {
+    let hash = args_hash(&[json!({ "cmd": "caption.add", "args": { "text": "Hi" } })]);
+    let pin = json!({ "op": "bin.add", "id": "$their_pin", "name": "their pins" });
+    let committed: CommittedTx = serde_json::from_value(json!({
+        "rev": 2,
+        "tx": { "txId": "k", "author": author(), "branch": "main", "baseRev": 1,
+                "schemaVersion": fin_core::SCHEMA_VERSION, "argsHash": hash,
+                "ops": [pin, caption()] },
+        "bindings": { "$their_pin": "bin9", "$cap": "cap1" },
+        "diff": { "changes": [], "shifts": [] },
+    }))
+    .unwrap();
+    for batch in [false, true] {
+        let backend = FontsRace {
+            committed: committed.clone(),
+            asked: RefCell::default(),
+            fonts_fail: false,
+            answers: true,
+        };
+        let globals = Globals {
+            idem_key: Some("k".into()),
+            dry_run: true,
+            ..Globals::default()
+        };
+        let doc = write_caption_as(&backend, &globals, batch).unwrap();
+        let case = format!("batch {batch}: {doc}");
+        assert!(doc.get("dryRun").is_none(), "{case}");
+        assert_eq!(doc["rev"], 2, "{case}");
+        assert_eq!(doc["txId"], "k", "{case}");
+        assert_eq!(doc["bindings"], json!(committed.bindings), "{case}");
+        assert!(doc.get("fonts").is_none(), "{case}");
+        let resolved = match batch {
+            true => &doc["resolved"][0]["resolved"],
+            false => &doc["resolved"],
+        };
+        assert!(resolved.get("fonts").is_none(), "{case}");
+        assert_eq!(*backend.asked.borrow(), 2, "{case}");
+    }
 }
