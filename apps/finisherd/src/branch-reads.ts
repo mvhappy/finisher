@@ -21,11 +21,13 @@ export function branchReads(
     evalAudio: (projectId, requested, timeline, from, to, rev) =>
       at<AudioPlan>(projectId, requested, (e, b) => e.evalAudio(b, timeline, from, to, rev)),
     fontsPlan: (projectId, requested, ops) => at<FontsPlan>(projectId, requested, (e, b) => e.fontsPlan(b, JSON.stringify(ops))),
+    // With the roots it resolved under, which its job's materialiser binds under (#654), as `onBranch` hands them.
     prepareMediaJob: (projectId, requested, timeline, times, inputDir, fontCache, paramsJson) =>
-      at<MediaJobPrepared>(projectId, requested, (e, b) =>
+      at<MediaJobPrepared>(projectId, requested, async (e, b, roots) => {
         // napi's `Option<String>` takes `undefined`, not `null`: an absent `paramsJson` is left out (6F Task 19).
-        e.prepareMediaJob(b, timeline, [...times], inputDir, { fontCache: fontCache ?? null, ...(paramsJson === undefined ? {} : { paramsJson }) }),
-      ),
+        const done = await e.prepareMediaJob(b, timeline, [...times], inputDir, { fontCache: fontCache ?? null, ...(paramsJson === undefined ? {} : { paramsJson }) });
+        return JSON.stringify({ ...(JSON.parse(done) as object), roots });
+      }),
     // Review batch L: resolved like every other branch read.
     historyLog: (projectId, requested, before, limit) => at<HistoryLogResult>(projectId, requested, (e, b) => e.log(b, before, limit)),
     // 6B-1: any other engine read at a resolved branch (`asset.reprobe`'s probe).
