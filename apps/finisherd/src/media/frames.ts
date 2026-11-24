@@ -30,7 +30,7 @@ import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { FeedGpu, FramesParams, FramesPlan, FramesRange, FramesResult, FramesSample, GpuAdapter, MediaInfo, VideoCodec } from "@finisher/core-types";
 import { type MediaCache, mediaFeedGpu, mediaFramesCheck, mediaFramesPlan, probe as probeFile } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
-import { attempt, finError } from "../errors.ts";
+import { attempt, finError, finErrorRaw } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_CAPABILITIES } from "../jobs/kinds/media.capabilities.ts";
 import { MEDIA_FRAMES } from "../jobs/kinds/media.frames.ts";
@@ -91,7 +91,7 @@ interface AssetJson {
 
 function errorOf(job: JobView): FinError {
   const e = job.error;
-  return e === undefined || e === null ? finError("JOB_FAILED", `the frame feed job ended ${job.state}`, { job: job.id, state: job.state }) : finError(e.code, e.message, e.details, e.fix);
+  return e === undefined || e === null ? finError("JOB_FAILED", `the frame feed job ended ${job.state}`, { job: job.id, state: job.state }) : finErrorRaw(e.code, e.message, e.details, e.fix);
 }
 
 /** The worker's own GPU identity a failed job names (`adapterChanged`), else `undefined`; one
@@ -145,7 +145,7 @@ export function capabilityReprobe(engine: Pick<JobEngine, "submit" | "wait">, ti
       const view = done as JobView | undefined;
       if (view?.state === "succeeded") return view.result;
       const e = view?.error;
-      if (e != null) return yield* Effect.fail(finError(e.code, e.message, { ...(e.details as object), job: job.id }, e.fix));
+      if (e != null) return yield* Effect.fail(finErrorRaw(e.code, e.message, { ...(e.details as object), job: job.id }, e.fix));
       return yield* Effect.fail(finError("JOB_FAILED", `the GPU re-probe ended ${view?.state ?? "unseen"}`, { job: job.id, state: view?.state ?? null }));
     });
 }

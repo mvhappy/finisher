@@ -65,6 +65,30 @@
       ],
       "type": "object"
     },
+    "FontMissing": {
+      "additionalProperties": false,
+      "description": "`FONT_MISSING`: a pinned font file that is not on this server, so captions using it are\nunmeasured (`fin-node` `fonts::status`'s warning, and the server's font URLs' error).",
+      "properties": {
+        "key": {
+          "description": "The face key.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why it is missing.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "The pinned file's SHA-256.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "sha256",
+        "reason"
+      ],
+      "type": "object"
+    },
     "LibraryIdTaken": {
       "additionalProperties": false,
       "description": "`LIBRARY_ID_TAKEN` (arch D40): a library or linked-folder id this server already holds.",
@@ -144,6 +168,34 @@
       "required": [
         "have",
         "got"
+      ],
+      "type": "object"
+    },
+    "SandboxEnv": {
+      "additionalProperties": false,
+      "description": "`SANDBOX_ENV` (7C): the environment a session's process or a probe would run with is wrong\n(a variable that never passes, a wrong value, a missing `HOME` or `TMPDIR`): a bug, refused\nbefore the process starts.",
+      "properties": {
+        "name": {
+          "description": "The variable.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "What is wrong with it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "description": "The session, when one is starting.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
       ],
       "type": "object"
     },
@@ -1054,6 +1106,14 @@
       "feature": "core"
     },
     {
+      "class": "internal",
+      "code": "FONT_MISSING",
+      "details": {
+        "$ref": "#/$defs/FontMissing"
+      },
+      "feature": "media"
+    },
+    {
       "class": "validation",
       "code": "FONT_NOT_IN_CATALOG",
       "details": {
@@ -1070,6 +1130,15 @@
         "type": "object"
       },
       "feature": "core"
+    },
+    {
+      "class": "internal",
+      "code": "FONT_UNPINNED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "media"
     },
     {
       "class": "validation",
@@ -1306,6 +1375,15 @@
       "feature": "core"
     },
     {
+      "class": "internal",
+      "code": "IO_ERROR",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "core"
+    },
+    {
       "class": "validation",
       "code": "JOBHOST_STATE",
       "details": {
@@ -1326,6 +1404,15 @@
     {
       "class": "conflict",
       "code": "JOB_FAILED",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "internal",
+      "code": "JOB_INPUT_INVALID",
       "details": {
         "additionalProperties": true,
         "type": "object"
@@ -2285,6 +2372,15 @@
       "feature": "store"
     },
     {
+      "class": "internal",
+      "code": "PROTOCOL_MISMATCH",
+      "details": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "feature": "server"
+    },
+    {
       "class": "unavailable",
       "code": "PROVIDER_ACCOUNT_CHANGED",
       "details": {
@@ -2622,6 +2718,14 @@
       "details": {
         "additionalProperties": true,
         "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "internal",
+      "code": "SANDBOX_ENV",
+      "details": {
+        "$ref": "#/$defs/SandboxEnv"
       },
       "feature": "agent"
     },

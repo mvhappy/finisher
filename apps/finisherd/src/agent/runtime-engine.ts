@@ -19,7 +19,7 @@
 // - **The hooks' tap** (7F Decision 18): every published item and 80 % notice, watched or not.
 import type { Approval, BudgetState, FinError, Harness, ProviderEvent, Run, Session, WatchItem } from "@finisher/contracts";
 import { Effect } from "effect";
-import { finError, toFinError } from "../errors.ts";
+import { finError, finErrorRaw, toFinError } from "../errors.ts";
 import type { BoundEvent, CallGate, Capabilities, ProviderAdapter } from "./adapter.ts";
 import { Budget, type Crossings, DEFAULT_BUDGET, type Reading } from "./budget.ts";
 import { joinSaid, type Said } from "./client-context.ts";
@@ -404,7 +404,7 @@ export abstract class RuntimeEngine {
       case "turnCompleted":
         return this.runEnded(live, runId, e.stopReason);
       case "turnFailed":
-        return this.#turnFailed(live, runId, finError(e.error.code, e.error.message, e.error.details, e.error.fix));
+        return this.#turnFailed(live, runId, finErrorRaw(e.error.code, e.error.message, e.error.details, e.error.fix));
       case "capture":
         return this.record("a capture", () => this.journal.capture({ session: this.session(sessionId), runId, request: e.request, response: e.response }));
       case "notice":
