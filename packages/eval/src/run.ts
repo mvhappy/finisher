@@ -79,7 +79,7 @@ function options(args: readonly string[], valued: readonly string[], flags: read
     const a = args[i]!;
     if (valued.includes(a)) {
       const v = args[++i];
-      if (v === undefined || v.startsWith("--")) throw new UsageError(`${a} needs a value`);
+      if (v === undefined || v.startsWith("-")) throw new UsageError(`${a} needs a value`); // any `-` token is an option (#587)
       values.set(a, [...(values.get(a) ?? []), v]);
     } else if (flags.includes(a)) set.add(a);
     else if (a.startsWith("--")) throw new UsageError(`unknown option ${a}`);
@@ -164,9 +164,12 @@ async function readProviders(root: string, harnesses: readonly Harness[], fin: s
       // `archive/`, linked from `<dir>/server`: that folder goes too, also after a failed start.
       await removeServerData(dir);
     } catch (cleanup) {
-      // The cleanup's failure never hides why the preflight failed: it is added to that error.
+      // The cleanup's failure never hides why the preflight failed: it is added to that error (a
+      // thrown value that is not an Error becomes one, with both: #587).
       if (failed === undefined) throw cleanup;
-      if (failed.e instanceof Error) failed.e.message += `\n(the preflight server's cleanup failed too: ${cleanup instanceof Error ? cleanup.message : String(cleanup)})`;
+      const too = `\n(the preflight server's cleanup failed too: ${cleanup instanceof Error ? cleanup.message : String(cleanup)})`;
+      if (!(failed.e instanceof Error)) throw new Error(String(failed.e) + too);
+      failed.e.message += too;
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
