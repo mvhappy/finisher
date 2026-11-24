@@ -86,7 +86,26 @@ impl<R: Read + Seek> FrameReader<R> {
         threads: DecodeThreads,
         max_pixels: u32,
     ) -> Result<Self, CoreError> {
-        let demux = Demuxer::open(r, limits)?;
+        Self::from_demuxer_with_limit(Demuxer::open(r, limits)?, caps, threads, max_pixels)
+    }
+
+    /// A reader on a demuxer the caller already opened and checked, sharing its track: one
+    /// sample table for both (#650), the demuxer moved in rather than a second one opened.
+    pub fn from_demuxer(demux: Demuxer<R>, caps: &ProbeResult) -> Result<Self, CoreError> {
+        Self::from_demuxer_with_limit(
+            demux,
+            caps,
+            DecodeThreads::default(),
+            crate::av1::MAX_PIXELS,
+        )
+    }
+
+    fn from_demuxer_with_limit(
+        demux: Demuxer<R>,
+        caps: &ProbeResult,
+        threads: DecodeThreads,
+        max_pixels: u32,
+    ) -> Result<Self, CoreError> {
         let track = demux.video_arc().map(Arc::clone).ok_or_else(|| {
             CoreError::new("NOT_FOUND", "the file has no video track")
                 .with_details(json!({ "kind": "videoTrack" }))
