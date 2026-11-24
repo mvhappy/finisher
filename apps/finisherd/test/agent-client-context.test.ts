@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { ClientContext, FinError, Node } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { CLIENT_CONTEXT_NOTE, clientContextBlock, returnedSaid, storedSteers } from "../src/agent/client-context.ts";
+import { CLIENT_CONTEXT_NOTE, clientContextBlock, contextOf, returnedSaid, storedSteers } from "../src/agent/client-context.ts";
 import { historyFromNodes } from "../src/agent/builtin/loop-history.ts";
 import { LOOP_LIMITS } from "../src/agent/builtin/loop.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
@@ -380,6 +380,14 @@ describe("returnedSaid", () => {
     };
     const out = await returnedSaid(notice, async () => ({ kind: "userMessage", payload: { text: "a", trigger: "steer", clientContext: null } }));
     expect((out.payload as { steerReturned: { steers: unknown[] } }).steerReturned.steers).toEqual([{ nodeId: "odd", text: "a + block" }]);
+  });
+});
+
+describe("contextOf", () => {
+  test("unknown fields of a restored context are dropped, as the contract says", () => {
+    const sel = [{ kind: "item", id: "c1" }];
+    expect(contextOf({ selection: sel, extra: "x" })).toEqual({ selection: sel });
+    expect(storedSteers({ steers: [{ text: "keep", clientContext: { selection: sel, extra: 1 } }] })).toEqual([{ text: "keep", context: { selection: sel } }]);
   });
 });
 
