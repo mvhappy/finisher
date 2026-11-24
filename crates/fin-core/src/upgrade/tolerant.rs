@@ -36,6 +36,9 @@ use crate::tx::Diff;
 /// its envelope or intent. Present only when either is non-zero.
 ///
 /// `dropped`: where the ops that did not decode sat in the stored `intent.ops`, ascending.
+/// So `skipped_ops` can exceed `dropped.len()`: it also counts an op only `resolved` or
+/// `inverse` held that did not decode, and the ops the caller found did not apply, none of
+/// which has a place in `intent.ops` to name. A count, never an index into `dropped`.
 /// The tolerant replay names each op it applies by its stored index
 /// ([`crate::apply_committed_tolerant`]), so a diff it computes is the newer writer's,
 /// less the entries of the ops it dropped.
