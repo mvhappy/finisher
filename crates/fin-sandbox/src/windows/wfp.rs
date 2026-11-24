@@ -185,7 +185,40 @@ pub fn add(e: &Engine, persistent: bool, capability: &str) -> io::Result<()> {
     }
 }
 
+/// Whether the IPv4 filter exists through `e`, and if so whether it is persistent.
+fn existing(e: &Engine) -> io::Result<Option<bool>> {
+    let mut f: *mut FWPM_FILTER0 = null_mut();
+    // SAFETY: an open engine and a valid out-pointer; the result is freed once.
+    let c = unsafe { FwpmFilterGetByKey0(e.0, &FILTER_V4, &mut f) };
+    if c == FWP_E_FILTER_NOT_FOUND as u32 {
+        return Ok(None);
+    }
+    check(c, "FwpmFilterGetByKey0")?;
+    // SAFETY: the engine filled `f` for this call.
+    let persistent = unsafe { (*f).flags } & FWPM_FILTER_FLAG_PERSISTENT != 0;
+    // SAFETY: allocated by the engine for this call.
+    unsafe { FwpmFreeMemory0((&mut f as *mut *mut FWPM_FILTER0).cast()) };
+    Ok(Some(persistent))
+}
+
 fn add_in_transaction(e: &Engine, persistent: bool, capability: &str) -> io::Result<()> {
+    // The keys are shared by the installed filter and a probe's dynamic hold: adding the same
+    // kind again is a no-op, mixing them is refused (an install would vanish with the hold's
+    // session; a hold would measure the installed filter instead of its own).
+    match existing(e)? {
+        Some(p) if p == persistent => return Ok(()),
+        Some(true) => {
+            return Err(io::Error::other(
+                "the filter is installed: uninstall it before a dynamic hold",
+            ));
+        }
+        Some(false) => {
+            return Err(io::Error::other(
+                "a dynamic hold of the filter is active: end it before installing",
+            ));
+        }
+        None => {}
+    }
     let mut name = wide("Finisher");
     let mut about = wide("Finisher's sandbox: no network for containers without internetClient");
     let display = FWPM_DISPLAY_DATA0 {
@@ -342,6 +375,7 @@ pub fn hold(capability: &str) -> io::Result<Engine> {
 pub fn installed() -> io::Result<bool> {
     let e = open(false)?;
     let mut all = true;
+    // A dynamic hold counts too (the probe's): the containers are filtered either way.
     for key in [FILTER_V4, FILTER_V6] {
         let mut f: *mut FWPM_FILTER0 = null_mut();
         // SAFETY: an open engine and a valid out-pointer; the result is freed once.

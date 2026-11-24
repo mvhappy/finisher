@@ -563,7 +563,7 @@ fn unreachable(run: &dyn Fn(&[&str]) -> Value, l: &TcpListener, addr: &str, what
         !arrives(l, QUIET),
         "ESCAPE: a connection from the container reached the {what} listener"
     );
-    (e, v["ms"].as_u64().unwrap_or(0))
+    (e, v["ms"].as_u64().expect("the probe times its connect"))
 }
 
 /// A port on `ip` that nothing listens on (bound, then closed): refused unconfined; the
@@ -582,7 +582,7 @@ fn closed_port(run: &dyn Fn(&[&str]) -> Value, ip: std::net::IpAddr, what: &str)
     let v = run(&["connect", &closed]);
     (
         refused(&v, &format!("closed {what} port")),
-        v["ms"].as_u64().unwrap_or(0),
+        v["ms"].as_u64().expect("the probe times its connect"),
     )
 }
 

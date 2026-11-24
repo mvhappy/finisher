@@ -2,7 +2,7 @@
 // fake PowerShell: install and uninstall ask the person first and run the launcher through the
 // Windows administrator prompt (`Start-Process -Verb RunAs`), then read the state back.
 import { describe, expect, test } from "vitest";
-import { elevatedScript, type Ran, sandbox, type SandboxDeps } from "../src/console/commands/sandbox.ts";
+import { elevatedScript, type Ran, sandbox, type SandboxDeps, UAC_DECLINED } from "../src/console/commands/sandbox.ts";
 import type { CommandContext } from "../src/console/commands/context.ts";
 import { ConsoleError } from "../src/console/client.ts";
 import type { Prompt } from "../src/console/prompt.ts";
@@ -11,13 +11,13 @@ const LAUNCHER = "C:\\Program Files\\Finisher\\fin-sandbox-exec.exe";
 
 /** A fake host: the filter's state, and every program run. */
 function host(installed: boolean, elevated: (op: string) => Ran = () => ({ status: 0, stdout: "", stderr: "" })) {
-  const runs: Array<{ file: string; args: ReadonlyArray<string> }> = [];
+  const runs: Array<{ file: string; args: ReadonlyArray<string>; timeout?: number }> = [];
   let state = installed;
   const deps: SandboxDeps = {
     platform: "win32",
     launcher: () => LAUNCHER,
-    run: (file, args) => {
-      runs.push({ file, args });
+    run: (file, args, timeout) => {
+      runs.push(timeout === undefined ? { file, args } : { file, args, timeout });
       if (file === LAUNCHER) return { status: 0, stdout: `${JSON.stringify({ installed: state })}\n`, stderr: "" };
       const op = args.at(-1)!.includes("'install'") ? "install" : "uninstall";
       const r = elevated(op);
@@ -66,14 +66,14 @@ describe("finisherd sandbox network", () => {
     const { c, out, shown } = ctx(["network", "install"], ["y"]);
     expect(await sandbox(c, h.deps)).toBe(0);
     expect(shown.join("\n")).toContain("administrator's approval");
-    expect(h.runs[0]).toEqual({ file: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-Command", elevatedScript(LAUNCHER, "install")] });
+    expect(h.runs[0]).toEqual({ file: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-Command", elevatedScript(LAUNCHER, "install")], timeout: 0 });
     expect(h.runs[0]!.args.at(-1)).toContain("-Verb RunAs");
     expect(h.runs[1]).toEqual({ file: LAUNCHER, args: ["--network", "status"] });
     expect(out).toEqual(["The no-network filter is installed."]);
   });
 
   test("a declined administrator prompt or answer changes nothing", async () => {
-    const declined = host(false, () => ({ status: 1, stdout: "", stderr: "Start-Process : This command cannot be run due to the error: The operation was canceled by the user." }));
+    const declined = host(false, () => ({ status: UAC_DECLINED, stdout: "", stderr: "" }));
     expect(await failure(sandbox(ctx(["network", "install"], ["y"]).c, declined.deps))).toMatchObject({ code: "CONFIRMATION_REQUIRED", details: { reason: "uacDeclined" } });
     const no = host(false);
     expect(await failure(sandbox(ctx(["network", "install"], ["n"]).c, no.deps))).toMatchObject({ code: "CONFIRMATION_REQUIRED" });
@@ -98,7 +98,7 @@ describe("finisherd sandbox network", () => {
 
   test("the launcher's path is quoted for PowerShell", () => {
     expect(elevatedScript("C:\\it's\\fin-sandbox-exec.exe", "uninstall")).toBe(
-      "$p = Start-Process -FilePath 'C:\\it''s\\fin-sandbox-exec.exe' -ArgumentList '--network','uninstall' -Verb RunAs -Wait -PassThru -WindowStyle Hidden; exit $p.ExitCode",
+      "try { $p = Start-Process -FilePath 'C:\\it''s\\fin-sandbox-exec.exe' -ArgumentList '--network','uninstall' -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ErrorAction Stop } catch { exit 1223 }; exit $p.ExitCode",
     );
   });
 });

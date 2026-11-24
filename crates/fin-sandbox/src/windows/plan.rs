@@ -283,6 +283,17 @@ mod tests {
         assert!(blocked(&agent(&i, &policy(Net::None)).unwrap()));
         assert!(blocked(&hook(&h).unwrap()));
         assert!(blocked(&plugin(&p).unwrap()));
+        let w = WorkerInput {
+            tmp: r.join("data").join("jobs").join("j1").join("tmp"),
+            caches: vec![],
+            devices: vec![],
+            server_data: r.join("data"),
+            scope: WorkerScope::Cold {
+                job_dir: r.join("data").join("jobs").join("j1"),
+                sources: vec![],
+            },
+        };
+        assert!(blocked(&worker(&w, "media").unwrap()));
         assert_eq!(
             capability_sid(NO_NETWORK),
             capability_sid("FINISHER-NO-NETWORK"),

@@ -23,14 +23,15 @@ export interface Ran {
 export interface SandboxDeps {
   readonly platform: NodeJS.Platform;
   readonly launcher: () => string;
-  readonly run: (file: string, args: ReadonlyArray<string>) => Ran;
+  /** `timeout`: none for the elevated run, which waits on the person at the prompt. */
+  readonly run: (file: string, args: ReadonlyArray<string>, timeout?: number) => Ran;
 }
 
 const DEFAULT_DEPS: SandboxDeps = {
   platform: process.platform,
   launcher: () => resolveSandboxExecPath(),
-  run: (file, args) => {
-    const r = spawnSync(file, args, { encoding: "utf8", windowsHide: true, timeout: 120_000 });
+  run: (file, args, timeout = 120_000) => {
+    const r = spawnSync(file, args, { encoding: "utf8", windowsHide: true, ...(timeout > 0 ? { timeout } : {}) });
     return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? (r.error?.message ?? "") };
   },
 };
@@ -50,9 +51,15 @@ function readStatus(deps: SandboxDeps): { installed: boolean } | { error: string
 /** A PowerShell single-quoted string of `s`. */
 const quoted = (s: string): string => `'${s.replaceAll("'", "''")}'`;
 
-/** The PowerShell that runs the launcher's `--network <op>` elevated and exits with its code. */
+/** `ERROR_CANCELLED`: the script's exit when the administrator prompt was declined (or failed to open). */
+export const UAC_DECLINED = 1223;
+
+/**
+ * The PowerShell that runs the launcher's `--network <op>` elevated and exits with its code, or
+ * with `UAC_DECLINED` when `Start-Process` failed (a declined prompt), in any display language.
+ */
 export function elevatedScript(launcher: string, op: "install" | "uninstall"): string {
-  return `$p = Start-Process -FilePath ${quoted(launcher)} -ArgumentList '--network','${op}' -Verb RunAs -Wait -PassThru -WindowStyle Hidden; exit $p.ExitCode`;
+  return `try { $p = Start-Process -FilePath ${quoted(launcher)} -ArgumentList '--network','${op}' -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ErrorAction Stop } catch { exit ${UAC_DECLINED} }; exit $p.ExitCode`;
 }
 
 export async function sandbox(ctx: CommandContext, deps: SandboxDeps = DEFAULT_DEPS): Promise<number> {
@@ -76,8 +83,8 @@ export async function sandbox(ctx: CommandContext, deps: SandboxDeps = DEFAULT_D
       ? "This adds Finisher's no-network firewall filter: sandboxed hooks, workers and plugins can no longer tell which ports of this computer are open. Windows asks for an administrator's approval next."
       : "This removes Finisher's no-network firewall filter: sandboxed hooks, workers and plugins could again tell which ports of this computer are open. Windows asks for an administrator's approval next.";
   await ask(ctx.prompt, what, proceed, `sandbox.network.${op}`);
-  const r = deps.run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", elevatedScript(deps.launcher(), op)]);
-  if (r.status !== 0 && /cancel/i.test(r.stderr)) {
+  const r = deps.run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", elevatedScript(deps.launcher(), op)], 0);
+  if (r.status === UAC_DECLINED) {
     throw consoleError("CONFIRMATION_REQUIRED", "the administrator prompt was declined, so nothing was changed", { reason: "uacDeclined" });
   }
   const s = readStatus(deps);
