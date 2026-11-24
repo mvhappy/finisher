@@ -11,10 +11,12 @@
 //!   refused, and the handle's final path must be inside the root's. Windows has no FIFOs in
 //!   folders; a non-file handle is still refused before any read.
 //!
-//! The create side ([`create_in`], [`mkdir_in`]) makes one name relative to an open folder
-//! handle (`openat`/`mkdirat`; Windows `NtCreateFile` with the folder as `RootDirectory` and
-//! `FILE_OPEN_REPARSE_POINT`), so a folder swapped for a link after its handle was opened
-//! cannot move the new name out of it (#396).
+//! The create side ([`open_folder_beneath`], [`create_in`], [`mkdir_in`]) reaches and makes one
+//! name at a time relative to an open folder handle, from the root's (`openat` with
+//! `O_DIRECTORY | O_NOFOLLOW`, `mkdirat`; Windows `NtCreateFile` with the folder as
+//! `RootDirectory` and `FILE_OPEN_REPARSE_POINT`), so no path is looked up again from the root
+//! and a folder swapped for a link after its handle was opened cannot move the new name out of
+//! it (#396).
 
 use std::ffi::OsStr;
 use std::fs::{File, Metadata};
@@ -110,20 +112,31 @@ pub(crate) fn open_beneath(root: &Path, path: &Path) -> Result<(File, Metadata),
     regular(sys::open_beneath(root, rel)?)
 }
 
-/// The folder `rel` beneath `root` (`root` itself when `rel` is empty), reached as
-/// [`open_beneath`] reaches a file: no symlink at the root or in any component, decided on the
-/// handle. A component that is not a folder is `Outside("notAFolder")`. `rel` holds plain
-/// components only (the caller checks).
+/// The folder `rel` beneath `root` (`root` itself when `rel` is empty), reached from the root's
+/// handle one folder handle at a time (#396, review B2: Windows too, never by full path, so a
+/// junction above the folder cannot redirect it): no symlink or reparse point at the root or in
+/// any component, decided on the handle. A component that is not a folder is
+/// `Outside("notAFolder")`. `rel` holds plain components only (the caller checks).
 pub(crate) fn open_folder_beneath(root: &Path, rel: &Path) -> Result<File, Refused> {
-    let dir = if rel.as_os_str().is_empty() {
-        sys::open_root(root)?
-    } else {
-        sys::open_beneath(root, rel).map_err(not_a_folder)?
-    };
+    let mut dir = sys::open_root(root)?;
+    for name in rel.iter() {
+        dir = folder_in(&dir, name)?;
+    }
     if !dir.metadata()?.is_dir() {
         return Err(Refused::Outside("notAFolder"));
     }
     Ok(dir)
+}
+
+/// The existing folder `name` in the folder `dir`, opened relative to `dir`'s handle as a folder
+/// only and without following a link: a link is `Outside("symlink")`, anything else that is not
+/// a folder (an unreadable file too) `Outside("notAFolder")`.
+fn folder_in(dir: &File, name: &OsStr) -> Result<File, Refused> {
+    let opened = sys::folder_in(dir, name).map_err(not_a_folder)?;
+    if !opened.metadata()?.is_dir() {
+        return Err(Refused::Outside("notAFolder"));
+    }
+    Ok(opened)
 }
 
 /// A file met where a folder was walked through (`ENOTDIR`) is the caller's refusal, not I/O.
@@ -155,11 +168,8 @@ pub(crate) fn create_in(dir: &File, path: &Path) -> Result<File, Refused> {
 /// `Outside("symlink")`, anything else that is not a folder `Outside("notAFolder")`, and nothing
 /// is ever made where a link leads.
 pub(crate) fn mkdir_in(dir: &File, name: &OsStr) -> Result<File, Refused> {
-    let made = sys::mkdir_in(dir, name).map_err(not_a_folder)?;
-    if !made.metadata()?.is_dir() {
-        return Err(Refused::Outside("notAFolder"));
-    }
-    Ok(made)
+    sys::mkdir_in(dir, name).map_err(not_a_folder)?;
+    folder_in(dir, name)
 }
 
 /// The no-`openat2` walk, for the create side's tests.
@@ -262,9 +272,9 @@ mod sys {
         Ok(unsafe { File::from_raw_fd(fd) })
     }
 
-    /// `mkdirat` never follows a link at the name (it is `EEXIST`); the open after it is
-    /// `O_NOFOLLOW`, so a link found there is refused, not entered.
-    pub(super) fn mkdir_in(dir: &File, name: &OsStr) -> Result<File, Refused> {
+    /// `mkdirat` never follows a link at the name (it is `EEXIST`); the caller opens the name
+    /// with [`folder_in`], so a link found there is refused, not entered.
+    pub(super) fn mkdir_in(dir: &File, name: &OsStr) -> Result<(), Refused> {
         let c = c_path(name)?;
         // SAFETY: valid fd and NUL-terminated name.
         if unsafe { libc::mkdirat(dir.as_raw_fd(), c.as_ptr(), 0o700) } < 0 {
@@ -273,13 +283,42 @@ mod sys {
                 return Err(refused(e));
             }
         }
+        Ok(())
+    }
+
+    /// `O_DIRECTORY | O_NOFOLLOW` decides the type before any permission (review should-fix b:
+    /// an unreadable file is not `EACCES`). A link there is `ENOTDIR` on Linux (`ELOOP`
+    /// elsewhere), told from a file by an `fstatat` that does not follow it.
+    pub(super) fn folder_in(dir: &File, name: &OsStr) -> Result<File, Refused> {
+        let c = c_path(name)?;
+        let flags = FLAGS | libc::O_DIRECTORY | libc::O_NOFOLLOW;
         // SAFETY: valid fd and NUL-terminated name.
-        let fd = unsafe { libc::openat(dir.as_raw_fd(), c.as_ptr(), FLAGS | libc::O_NOFOLLOW) };
-        if fd < 0 {
-            return Err(refused(io::Error::last_os_error()));
+        let fd = unsafe { libc::openat(dir.as_raw_fd(), c.as_ptr(), flags) };
+        if fd >= 0 {
+            // SAFETY: openat returned a new descriptor that nothing else owns.
+            return Ok(unsafe { File::from_raw_fd(fd) });
         }
-        // SAFETY: openat returned a new descriptor that nothing else owns.
-        Ok(unsafe { File::from_raw_fd(fd) })
+        let e = io::Error::last_os_error();
+        if e.raw_os_error() != Some(libc::ENOTDIR) {
+            return Err(refused(e));
+        }
+        // SAFETY: an all-zero `stat` is valid; it is only written by the call.
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: valid fd, NUL-terminated name and a `stat` to fill.
+        let at = unsafe {
+            libc::fstatat(
+                dir.as_raw_fd(),
+                c.as_ptr(),
+                &mut st,
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        };
+        let link = at == 0 && st.st_mode & libc::S_IFMT == libc::S_IFLNK;
+        Err(Refused::Outside(if link {
+            "symlink"
+        } else {
+            "notAFolder"
+        }))
     }
 
     #[cfg(target_os = "linux")]
@@ -343,8 +382,9 @@ mod sys {
 
     use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
     use windows_sys::Wdk::Storage::FileSystem::{
-        FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN_FOR_BACKUP_INTENT,
-        FILE_OPEN_IF, FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
+        FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN,
+        FILE_OPEN_FOR_BACKUP_INTENT, FILE_OPEN_IF, FILE_OPEN_REPARSE_POINT,
+        FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
     };
     pub(super) use windows_sys::Win32::Foundation::ERROR_DIRECTORY;
     use windows_sys::Win32::Foundation::{
@@ -482,21 +522,25 @@ mod sys {
         )?)
     }
 
-    /// `FILE_OPEN_IF` of a folder in the folder `dir` holds; a junction or other reparse point
-    /// at the name is opened as itself and refused (a file there is `ERROR_DIRECTORY`).
-    pub(super) fn mkdir_in(dir: &File, name: &OsStr) -> Result<File, Refused> {
+    /// A folder in the folder `dir` holds, opened (`FILE_OPEN`) or made (`FILE_OPEN_IF`); a
+    /// junction or other reparse point at the name is opened as itself and refused (a file
+    /// there is `ERROR_DIRECTORY`).
+    fn dir_in(dir: &File, name: &OsStr, disposition: u32) -> Result<File, Refused> {
         let access = FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
-        let made = nt_create(
-            dir,
-            name,
-            access,
-            FILE_OPEN_IF,
-            FILE_DIRECTORY_FILE | FILE_OPEN_FOR_BACKUP_INTENT,
-        )?;
-        if made.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        let options = FILE_DIRECTORY_FILE | FILE_OPEN_FOR_BACKUP_INTENT;
+        let opened = nt_create(dir, name, access, disposition, options)?;
+        if opened.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Err(Refused::Outside("symlink"));
         }
-        Ok(made)
+        Ok(opened)
+    }
+
+    pub(super) fn mkdir_in(dir: &File, name: &OsStr) -> Result<(), Refused> {
+        dir_in(dir, name, FILE_OPEN_IF).map(drop)
+    }
+
+    pub(super) fn folder_in(dir: &File, name: &OsStr) -> Result<File, Refused> {
+        dir_in(dir, name, FILE_OPEN)
     }
 
     pub(super) fn open_beneath(root: &Path, rel: &Path) -> Result<File, Refused> {
@@ -518,54 +562,5 @@ mod sys {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[cfg(unix)]
-    #[test]
-    fn the_walk_refuses_symlinks_at_every_level() {
-        use std::os::unix::ffi::OsStringExt;
-        use std::os::unix::fs::symlink;
-        let t = tempfile::tempdir().unwrap();
-        let root = t.path().join("root");
-        std::fs::create_dir_all(root.join("sub")).unwrap();
-        std::fs::write(root.join("sub/a.txt"), b"a").unwrap();
-        std::fs::write(t.path().join("secret"), b"s").unwrap();
-        symlink(t.path().join("secret"), root.join("sub/link")).unwrap();
-        symlink(root.join("sub"), root.join("dirlink")).unwrap();
-        symlink("/nonexistent", root.join("dangling")).unwrap();
-        let dir = File::open(&root).unwrap();
-        let walk = |rel: &str| sys::walk(&dir, Path::new(rel)).map_err(sys::refused);
-        assert!(walk("sub/a.txt").is_ok());
-        for rel in ["sub/link", "dirlink/a.txt", "dangling"] {
-            assert!(
-                matches!(walk(rel), Err(Refused::Outside("symlink"))),
-                "{rel}: {:?}",
-                walk(rel)
-            );
-        }
-        // A FIFO opens at once (to be refused as not a file); a file is not a folder.
-        let fifo = std::ffi::CString::new(root.join("fifo").into_os_string().into_vec()).unwrap();
-        // SAFETY: a NUL-terminated path.
-        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
-        let opened = walk("fifo").unwrap();
-        assert!(matches!(regular(opened), Err(Refused::NotAFile)));
-        let through = walk("sub/a.txt/b").unwrap_err();
-        assert!(matches!(through, Refused::Io(e) if e.raw_os_error() == Some(libc::ENOTDIR)));
-    }
-
-    #[test]
-    fn a_path_outside_or_with_dot_dot_is_refused() {
-        let t = tempfile::tempdir().unwrap();
-        let root = t.path().join("root");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(t.path().join("x"), b"x").unwrap();
-        for p in [t.path().join("x"), root.join("..").join("x")] {
-            assert!(
-                matches!(open_beneath(&root, &p), Err(Refused::Outside(_))),
-                "{p:?}"
-            );
-        }
-        assert!(matches!(open_beneath(&root, &root), Err(Refused::NotAFile)));
-    }
-}
+#[path = "open_tests.rs"]
+mod tests;

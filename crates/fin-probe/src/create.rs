@@ -1,15 +1,15 @@
 //! A small file created beneath a root (`create_beneath`; the write twin of
 //! [`crate::read::read_beneath`], arch D52, #324: the notes `finisherd` writes into a session's
-//! workspace, a folder the sandboxed session can change under it). The parent folder is opened
-//! as [`crate::read::read_beneath`] opens a file, decided on the handle (Linux `openat2` with
-//! `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`, else one `O_NOFOLLOW` open per component; Windows: no
-//! reparse point and the handle's final path inside the root), and the file is created in that
-//! open folder exclusively: a file or link already at the name is never followed or overwritten.
+//! workspace, a folder the sandboxed session can change under it). The parent folder is reached
+//! from the root's handle one folder at a time, each opened relative to the one before as a folder
+//! only and never through a link or reparse point (`openat(O_DIRECTORY | O_NOFOLLOW)`; Windows
+//! `NtCreateFile` with the folder as `RootDirectory`), and the file is created in that open
+//! folder exclusively: a file or link already at the name is never followed or overwritten.
 //!
-//! The name is created relative to the open folder's handle on every platform (Windows:
-//! `NtCreateFile` with it as `RootDirectory`), so a folder swapped for a link or junction after
-//! it was opened leaves nothing where the link leads (#396). [`mkdir_beneath`] makes the folders
-//! the same way, one name at a time from the root's handle.
+//! No path is looked up again from anywhere but the root, so a folder swapped for a link or
+//! junction after it was opened, or between [`mkdir_beneath`] making the folders and the write
+//! (#396, review B2: a junction at `workspace` on Windows), leaves nothing where the link leads.
+//! [`mkdir_beneath`] makes the folders the same way, one name at a time from the root's handle.
 
 use std::io::{self, Write};
 use std::path::{Component, Path};
@@ -249,6 +249,119 @@ mod tests {
                 matches!(got, Err(Refused::Outside("symlink"))),
                 "{rel}: {got:?}"
             );
+        }
+    }
+
+    /// #396 (review B2): the note's file is reached from the project root's handle, one folder
+    /// handle at a time, as its folder was made. `workspace` swapped for a link between the
+    /// folder's creation and the write (to a tree with the same names) gets nothing there.
+    #[cfg(unix)]
+    #[test]
+    fn workspace_swapped_between_mkdir_and_write_writes_nothing_outside() {
+        use std::os::unix::fs::symlink;
+        let t = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(t.path()).unwrap();
+        let (root, elsewhere) = (base.join("root"), base.join("elsewhere"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(elsewhere.join("s1/notes")).unwrap();
+        let note = root.join("workspace/s1/notes/0001.md");
+        mkdir_beneath(&root, &root.join("workspace/s1/notes")).unwrap();
+        std::fs::rename(root.join("workspace"), root.join("moved")).unwrap();
+        symlink(&elsewhere, root.join("workspace")).unwrap();
+        assert_eq!(
+            code(create_beneath(&root, &note, b"x")),
+            ("PATH_NOT_ALLOWED".into(), Some("symlink".into()))
+        );
+        assert_eq!(
+            std::fs::read_dir(elsewhere.join("s1/notes"))
+                .unwrap()
+                .count(),
+            0
+        );
+        assert_eq!(
+            std::fs::read_dir(root.join("moved/s1/notes"))
+                .unwrap()
+                .count(),
+            0
+        );
+    }
+
+    /// The Windows twin: a junction at `workspace` (made with `mklink /J`) between the folder's
+    /// creation and the write. Compile-checked on Linux (`--target x86_64-pc-windows-gnu`).
+    #[cfg(windows)]
+    #[test]
+    fn workspace_junction_between_mkdir_and_write_writes_nothing_outside() {
+        let t = tempfile::tempdir().unwrap();
+        let base = dunce::canonicalize(t.path()).unwrap();
+        let (root, elsewhere) = (base.join("root"), base.join("elsewhere"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(elsewhere.join("s1/notes")).unwrap();
+        let note = root
+            .join("workspace")
+            .join("s1")
+            .join("notes")
+            .join("0001.md");
+        mkdir_beneath(&root, &root.join("workspace").join("s1").join("notes")).unwrap();
+        std::fs::rename(root.join("workspace"), root.join("moved")).unwrap();
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(root.join("workspace"))
+            .arg(&elsewhere)
+            .output()
+            .unwrap();
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+        assert_eq!(
+            code(create_beneath(&root, &note, b"x")),
+            ("PATH_NOT_ALLOWED".into(), Some("symlink".into()))
+        );
+        assert_eq!(
+            std::fs::read_dir(elsewhere.join("s1").join("notes"))
+                .unwrap()
+                .count(),
+            0
+        );
+        // And `mkdir_beneath` through the junction makes nothing there either.
+        let again = mkdir_beneath(&root, &root.join("workspace").join("s2"));
+        assert_eq!(code(again).0, "PATH_NOT_ALLOWED");
+        assert!(!elsewhere.join("s2").exists());
+    }
+
+    /// Review should-fix (b): an existing entry is opened as a folder only, so a regular file
+    /// the server cannot read (mode 0) is `notAFolder`, not the open's `EACCES`; a link is still
+    /// `symlink`.
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_file_on_the_way_is_not_a_folder() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let t = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(t.path()).unwrap();
+        std::fs::create_dir_all(root.join("ws")).unwrap();
+        std::fs::write(root.join("ws/s1"), b"x").unwrap();
+        std::fs::set_permissions(root.join("ws/s1"), std::fs::Permissions::from_mode(0o000))
+            .unwrap();
+        symlink(root.join("ws/s1"), root.join("ws/s2")).unwrap();
+        for (name, reason) in [("s1", "notAFolder"), ("s2", "symlink")] {
+            for p in [
+                root.join("ws").join(name),
+                root.join("ws").join(name).join("notes"),
+            ] {
+                let got = code(mkdir_beneath(&root, &p));
+                assert_eq!(
+                    got,
+                    ("PATH_NOT_ALLOWED".into(), Some(reason.into())),
+                    "{p:?}"
+                );
+                let made = code(create_beneath(&root, &p.join("0001.md"), b"x"));
+                assert_eq!(
+                    made,
+                    ("PATH_NOT_ALLOWED".into(), Some(reason.into())),
+                    "{p:?}"
+                );
+            }
         }
     }
 }
