@@ -11,10 +11,10 @@ export declare function readBeneath(root: string, path: string, maxBytes: number
 
 /**
  * The write twin of `readBeneath`: creates `path` (inside `root`, a canonical folder, joined with
- * plain components) holding `bytes`, owner-only. Its folder must exist and is reached as
- * `readBeneath` reaches a file, decided on the open folder (no symlink at the root or on the
- * way); the name is created exclusively in that folder, so a file or link already there is never
- * followed or overwritten. Otherwise rejects with `ALREADY_EXISTS`, `PATH_NOT_ALLOWED`
+ * plain components) holding `bytes`, owner-only. Its folder must exist and is reached from the
+ * root's handle one folder handle at a time, never by path (no symlink or reparse point at the
+ * root or on the way); the name is created exclusively in that folder, so a file or link
+ * already there is never followed or overwritten. Otherwise rejects with `ALREADY_EXISTS`, `PATH_NOT_ALLOWED`
  * (`details.reason`: `outsideRoot`, `symlink` or `notAFolder`) or the I/O error
  * (`ASSET_NOT_FOUND` for a missing folder).
  */

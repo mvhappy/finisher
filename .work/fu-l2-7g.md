@@ -4,15 +4,16 @@
 Fix #503 (7G Task 10 review residuals) and #396 (fin note: no empty file or folder outside the workspace).
 
 ## Status
-- #503 done: workspaceLink refusal needs the rule's scopes and reach; indexed place folder must name the project.
-- #396 done on Linux: `mkdirBeneath` (handle-anchored folders) replaces `mkdirSafe` in notes; Windows `create_in`/`mkdir_in` create relative to the folder handle (`NtCreateFile` RootDirectory).
+- sp4c-edit-breadth merged in (451416788). Codex review blockers B1–B3 and should-fixes a–c done (5d0d0a46e..f47c2ef4b).
+- B1: workspace-link refusal returned only after reach (`afterReach`); paths refused as sent (`shown`).
+- B2: fin-probe walks a created file's folder by handle from the root on every platform; notes root at the project folder.
+- B3: registry records each project's real path + identity at open (`rootOf`); a replaced folder is `projectReplaced`.
 
 ## Next step
 - Review, then merge into sp4c-edit-breadth; close #503 and #396 citing the merge commit.
 
 ## Blockers/questions
-- Windows run needed: `cargo test -p fin-probe` (create tests), `placed_by_copy_not_link` (#503), fin note tests on Windows.
+- Windows run owed: `cargo test -p fin-probe` (create tests, incl. workspace_junction_between_mkdir_and_write_writes_nothing_outside), `placed_by_copy_not_link` (#503), vitest agent-note/agent-note-race/project-file-link/chain-asset-paths on Windows.
 
 ## Last verification
-- Linux: cargo test/clippy -p fin-probe, windows-gnu check+clippy -p fin-probe, cli_note (FIN_REQUIRE_SERVER=1), vitest chain-asset-paths/asset-place/agent-note/agent-note-race and fin-node exports, tsc, gates (53 passed).
-- asset-place source_mutated_during_copy times out at 5 s on this loaded host, with or without this branch; passes with --testTimeout=60000.
+- Linux: cargo test -p fin-probe (110), clippy -p fin-probe all-targets (linux + windows-gnu), fin-node build + build:test, cli_note (FIN_REQUIRE_SERVER=1, 6), vitest 16 targeted files (184; hooks-chain needs the `fin` binary built first), tsc, check-file-size, gates (53 passed).
