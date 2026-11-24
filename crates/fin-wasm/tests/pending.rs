@@ -12,6 +12,7 @@ use fin_core::{
     Project, Rational, SCHEMA_VERSION, TrimMode, Tx, VideoInfo, apply_tx_mode,
 };
 use fin_store::{MAIN, Store};
+use fin_wasm::core::pending::RESOLVED_KEPT;
 use fin_wasm::core::session::{Session, plan_hash, state_hash};
 use serde_json::{Value, json};
 
@@ -540,9 +541,51 @@ fn pending_mark_in_input_refused() {
     let label = json!({"op": "marker.add", "id": "$m", "timeline": "tl1", "at": "1",
         "label": {"pending": "p1", "placeholder": "$c"}});
     let forged = op(trim("\u{1}pending\u{1}0", 1));
-    let e = sess.propose(&proposal("p2", &[label, forged])).unwrap_err();
+    let e = sess
+        .propose(&proposal("p2", &[label.clone(), forged.clone()]))
+        .unwrap_err();
     assert_eq!(e.code, "INVALID_FORMAT", "{e:?}");
     assert_eq!(states(&sess), json!([["p1", "queued"]]));
+    // Each alone (#575): a reference where no id stands is never used; a forged mark is the
+    // proposal's own text.
+    let e = sess.propose(&proposal("p2", &[label])).unwrap_err();
+    assert_eq!(e.code, "INVALID_FORMAT", "{e:?}");
+    assert_eq!(
+        e.details["reason"], "a pending reference stands only where an id does",
+        "{e:?}"
+    );
+    let e = sess.propose(&proposal("p2", &[forged])).unwrap_err();
+    assert_eq!(e.code, "INVALID_FORMAT", "{e:?}");
+    assert_eq!(
+        e.details["reason"], "a string holds a reserved mark",
+        "{e:?}"
+    );
+    assert_eq!(states(&sess), json!([["p1", "queued"]]));
+}
+
+/// The last [`RESOLVED_KEPT`] resolved txIds are refused for reuse; the one before them is
+/// forgotten and may be proposed again (#575).
+#[test]
+fn resolved_txids_kept_in_a_ring() {
+    let mut s = server();
+    let mut sess = session(&s);
+    let c1 = s.id("c1");
+    // Trims back and forth: the state stays small.
+    for i in 0..=RESOLVED_KEPT {
+        let tx_id = format!("r{i}");
+        let by = if i % 2 == 0 { 1 } else { -1 };
+        sess.propose(&proposal(&tx_id, &[op(trim(&c1, by))]))
+            .unwrap();
+        send(&mut sess, &mut s, &tx_id);
+        catch_up(&mut sess, &s);
+    }
+    sess.take_events();
+    let again = |n: usize| proposal(&format!("r{n}"), &[op(trim(&c1, 1))]);
+    let e = sess.propose(&again(1)).unwrap_err();
+    assert_eq!(e.code, "IDEM_KEY_REUSED", "{e:?}");
+    assert_eq!(states(&sess), json!([]));
+    sess.propose(&again(0)).unwrap();
+    assert_eq!(states(&sess), json!([["r0", "queued"]]));
 }
 
 #[test]
