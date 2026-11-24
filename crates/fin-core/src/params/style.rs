@@ -59,42 +59,42 @@ pub(super) const STYLE: &[ParamSpec] = &[
     spec(
         "text.family",
         ParamType::Text { max_len: 128 },
-        DefaultValue::Text("Inter"),
+        DefaultValue::Text(frozen_v1::DEFAULTS.family),
         None,
         "use a font family name (fin fonts ls --catalog)",
     ),
     spec(
         "text.weight",
         num(100.0, 900.0),
-        DefaultValue::Number(700.0),
+        DefaultValue::Number(frozen_v1::DEFAULTS.weight as f64),
         None,
         "use a whole weight from {min} to {max}",
     ),
     spec(
         "text.italic",
         ParamType::Bool,
-        DefaultValue::Bool(false),
+        DefaultValue::Bool(frozen_v1::DEFAULTS.italic),
         None,
         "use true or false",
     ),
     spec(
         "text.size",
         num(1.0, 1000.0),
-        DefaultValue::Number(64.0),
+        DefaultValue::Number(frozen_v1::DEFAULTS.size),
         Some("px"),
         RANGE,
     ),
     spec(
         "text.lineHeight",
         num(0.5, 4.0),
-        DefaultValue::Number(1.2),
+        DefaultValue::Number(frozen_v1::DEFAULTS.line_height),
         None,
         "use a line height from {min} to {max} times the size",
     ),
     spec(
         "text.letterSpacing",
         num(-0.5, 2.0),
-        DefaultValue::Number(0.0),
+        DefaultValue::Number(frozen_v1::DEFAULTS.letter_spacing),
         Some("em"),
         RANGE,
     ),
@@ -103,14 +103,14 @@ pub(super) const STYLE: &[ParamSpec] = &[
         ParamType::Enum {
             values: &["left", "center", "right"],
         },
-        DefaultValue::Text("center"),
+        DefaultValue::Text(align_name(frozen_v1::DEFAULTS.align)),
         None,
         "use left, center or right",
     ),
     spec(
         "color",
         ParamType::Color,
-        DefaultValue::Text("#ffffff"),
+        DefaultValue::Text(frozen_v1::DEFAULTS.color),
         None,
         COLOUR,
     ),
@@ -161,42 +161,42 @@ pub(super) const STYLE: &[ParamSpec] = &[
         ParamType::Enum {
             values: &["top", "middle", "bottom"],
         },
-        DefaultValue::Text("bottom"),
+        DefaultValue::Text(anchor_name(frozen_v1::DEFAULTS.anchor)),
         None,
         "use top, middle or bottom",
     ),
     spec(
         "position.offset",
         num(0.0, 1.0),
-        DefaultValue::Number(0.0),
+        DefaultValue::Number(frozen_v1::DEFAULTS.offset),
         None,
         "use a fraction of the safe zone's height from {min} to {max}",
     ),
     spec(
         "safeZone",
         ParamType::Enum { values: SAFE_ZONES },
-        DefaultValue::Text("generic-9x16"),
+        DefaultValue::Text(frozen_v1::DEFAULTS.safe_zone),
         None,
         "use tiktok, reels, shorts, generic-9x16 or generic-16x9",
     ),
     spec(
         "maxChars",
         num(1.0, 200.0),
-        DefaultValue::Number(32.0),
+        DefaultValue::Number(frozen_v1::DEFAULTS.max_chars as f64),
         None,
         "use a whole number of characters per line from {min} to {max}",
     ),
     spec(
         "maxLines",
         num(1.0, 10.0),
-        DefaultValue::Number(2.0),
+        DefaultValue::Number(frozen_v1::DEFAULTS.max_lines as f64),
         None,
         "use a whole number of lines from {min} to {max}",
     ),
     spec(
         "gap",
         ParamType::Time { min: Some("0") },
-        DefaultValue::Text("1/2"),
+        DefaultValue::Text(frozen_v1::DEFAULTS.gap),
         Some("s"),
         "use a pause of at least {min} {unit} (0: never split on pauses)",
     ),
@@ -212,7 +212,7 @@ pub(super) const STYLE: &[ParamSpec] = &[
     spec(
         "animation",
         ParamType::Enum { values: ANIMATIONS },
-        DefaultValue::Text("none"),
+        DefaultValue::Text(animation_name(frozen_v1::DEFAULTS.animation)),
         None,
         "use none, pop, karaoke, fade or slideUp",
     ),
@@ -221,7 +221,7 @@ pub(super) const STYLE: &[ParamSpec] = &[
 /// The caption animation presets (schema 7, plan 6D Decision 19), by wire name.
 const ANIMATIONS: &[&str] = &["none", "pop", "karaoke", "fade", "slideUp"];
 
-fn animation_name(a: CaptionAnimation) -> &'static str {
+const fn animation_name(a: CaptionAnimation) -> &'static str {
     match a {
         CaptionAnimation::None => "none",
         CaptionAnimation::Pop => "pop",
@@ -237,7 +237,7 @@ fn unknown(path: &str) -> CoreError {
         .with_fix("fin schema param --scope style lists every path")
 }
 
-fn align_name(a: Align) -> &'static str {
+const fn align_name(a: Align) -> &'static str {
     match a {
         Align::Left => "left",
         Align::Center => "center",
@@ -245,7 +245,7 @@ fn align_name(a: Align) -> &'static str {
     }
 }
 
-fn anchor_name(a: Anchor) -> &'static str {
+const fn anchor_name(a: Anchor) -> &'static str {
     match a {
         Anchor::Top => "top",
         Anchor::Middle => "middle",

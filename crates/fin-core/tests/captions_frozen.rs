@@ -13,6 +13,7 @@ use fin_core::captions::{frozen_v1, resolve_style};
 use fin_core::compose::caption_import;
 use fin_core::eval::{caption_origin, eval_frame, layout_width};
 use fin_core::layout::testing::FakeMeasurer;
+use fin_core::params::{self, DefaultValue, Scope};
 use fin_core::{
     ApplyMode, CaptionAnimation, CaptionBlock, CaptionBox, CaptionStyle, ItemBody, MemIds, Op,
     ParamValue, Project, Resolution, Stroke, StyleAdd, StyleSet, TrackKind, Word, apply_tx_mode,
@@ -291,6 +292,83 @@ fn absent_animation_renders_the_frozen_fallback() {
             .collect::<Vec<Value>>()
     };
     assert_eq!(words(None), words(Some(frozen_v1::animation_default())));
+}
+
+/// Every default the `style` registry advertises (`fin schema param --scope style`) is the
+/// frozen default style's value at its path, in the registry's wire form.
+#[test]
+fn registry_defaults_are_the_frozen_values() {
+    let base = frozen_v1::default_style();
+    let mut n = 0;
+    for spec in params::specs().iter().filter(|s| s.scope == Scope::Style) {
+        if spec.path == "name" {
+            continue;
+        }
+        let advertised = match spec.default {
+            DefaultValue::None => None,
+            DefaultValue::Bool(b) => Some(ParamValue::Bool(b)),
+            DefaultValue::Number(x) => Some(ParamValue::Number(x)),
+            DefaultValue::Vec2(v) => Some(ParamValue::Vec2(v)),
+            DefaultValue::Text(s) => Some(ParamValue::Text(s.into())),
+        };
+        let frozen = params::get_style(&base, spec.path).unwrap();
+        assert_eq!(advertised, frozen, "{}", spec.path);
+        n += 1;
+    }
+    assert!(n > 20, "{n}");
+}
+
+/// A reset of one numeric subfield of a box or stroke keeps the others, on replay; a reset of
+/// the last field that differs from the frozen box or stroke removes it.
+#[test]
+fn numeric_subfield_reset_replays() {
+    let p = common::project();
+    let n = ParamValue::Number;
+    let st1 = |ops: Vec<Op>| {
+        let mut all = vec![add(
+            None,
+            &[
+                ("background.padding", n(16.0)),
+                ("background.radius", n(12.0)),
+                ("stroke.width", n(4.0)),
+            ],
+        )];
+        all.extend(ops);
+        replay(&p, all).styles["st1"].clone()
+    };
+    let st = st1(vec![reset("background.radius")]);
+    let bg = st.background.unwrap();
+    assert_eq!(
+        (bg.padding, bg.radius),
+        (16.0, frozen_v1::box_default().radius)
+    );
+    let st = st1(vec![
+        reset("background.padding"),
+        reset("background.radius"),
+    ]);
+    assert_eq!(st.background, None);
+    let st = st1(vec![reset("stroke.width")]);
+    assert_eq!(st.stroke, None);
+    let st = replay(
+        &p,
+        vec![
+            add(
+                None,
+                &[
+                    ("stroke.width", n(4.0)),
+                    ("stroke.color", ParamValue::Text("#ff0000".into())),
+                ],
+            ),
+            reset("stroke.width"),
+        ],
+    )
+    .styles["st1"]
+        .clone();
+    let s = st.stroke.unwrap();
+    assert_eq!(
+        (s.color.as_str(), s.width),
+        ("#ff0000", frozen_v1::stroke_default().width)
+    );
 }
 
 /// The frozen tables as JSON: presets, the default style and the stroke and box a reset of one

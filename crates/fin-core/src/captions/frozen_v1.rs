@@ -108,24 +108,77 @@ const BOTTOM: CaptionPosition = CaptionPosition {
     offset: 0.0,
 };
 
-/// The v1 default style: the base of a `style.add` without `from`, what a reset returns to,
-/// and the registry's defaults (`params::style`). Inter Bold 64 px, centred, white, at the
-/// bottom of the generic 9:16 safe zone, two lines of up to 32 characters, a new block after a
-/// pause of 1/2 s.
+/// The v1 default style's values, in the form the `style` registry advertises them: its
+/// defaults (`params::style`) read these, and [`default_style`] is built from them, so the two
+/// cannot drift. What a default style stores as absent (stroke, box, highlight, maximum
+/// duration) has no entry; `animation` is what an absent one means.
+pub(crate) struct Defaults {
+    pub family: &'static str,
+    pub weight: u16,
+    pub italic: bool,
+    pub size: f64,
+    pub line_height: f64,
+    pub letter_spacing: f64,
+    pub align: Align,
+    pub color: &'static str,
+    pub anchor: Anchor,
+    pub offset: f64,
+    pub safe_zone: &'static str,
+    pub max_chars: u32,
+    pub max_lines: u32,
+    /// A time, as the registry writes it.
+    pub gap: &'static str,
+    pub animation: CaptionAnimation,
+}
+
+/// Inter Bold 64 px, centred, white, at the bottom of the generic 9:16 safe zone, two lines of
+/// up to 32 characters, a new block after a pause of 1/2 s, no animation.
+pub(crate) const DEFAULTS: Defaults = Defaults {
+    family: "Inter",
+    weight: 700,
+    italic: false,
+    size: 64.0,
+    line_height: 1.2,
+    letter_spacing: 0.0,
+    align: Align::Center,
+    color: "#ffffff",
+    anchor: Anchor::Bottom,
+    offset: 0.0,
+    safe_zone: "generic-9x16",
+    max_chars: 32,
+    max_lines: 2,
+    gap: "1/2",
+    animation: CaptionAnimation::None,
+};
+
+/// The v1 default style ([`DEFAULTS`]): the base of a `style.add` without `from`, what a reset
+/// returns to, and the registry's defaults (`params::style`).
 pub fn default_style() -> CaptionStyle {
+    let d = &DEFAULTS;
     CaptionStyle {
         id: String::new(),
         name: String::new(),
-        text: text("Inter", 700, 64.0),
-        color: "#ffffff".into(),
+        text: TextStyle {
+            family: d.family.into(),
+            weight: d.weight,
+            italic: d.italic,
+            size: d.size,
+            line_height: d.line_height,
+            letter_spacing: d.letter_spacing,
+            align: d.align,
+        },
+        color: d.color.into(),
         stroke: None,
         background: None,
         highlight: None,
-        position: BOTTOM,
-        safe_zone: "generic-9x16".into(),
-        max_chars: 32,
-        max_lines: 2,
-        gap: ratio(1, 2),
+        position: CaptionPosition {
+            anchor: d.anchor,
+            offset: d.offset,
+        },
+        safe_zone: d.safe_zone.into(),
+        max_chars: d.max_chars,
+        max_lines: d.max_lines,
+        gap: d.gap.parse().unwrap_or_default(),
         max_duration: None,
         animation: None,
     }
@@ -154,7 +207,7 @@ pub fn box_default() -> CaptionBox {
 /// The v1 animation of a style that stores none (`none` is stored as absent): what a render
 /// plays and what a `style.set animation` records as the old value.
 pub fn animation_default() -> CaptionAnimation {
-    CaptionAnimation::None
+    DEFAULTS.animation
 }
 
 static PRESETS: LazyLock<Vec<CaptionStyle>> = LazyLock::new(|| {
