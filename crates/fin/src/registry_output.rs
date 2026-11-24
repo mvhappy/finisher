@@ -26,7 +26,8 @@ use crate::registry::{Command, commands};
 pub enum Output {
     /// Not declared yet (#325 Task 4): listed in `tests/data/untyped-outputs.txt`.
     Untyped,
-    /// Someone else's contract (a plugin command's result, under the plugin spec).
+    /// A shape that depends on what the command names: a plugin command's result (under the
+    /// plugin spec), `fin schema <cmd>`'s JSON Schema of that command (#571 item 1).
     Dynamic,
     /// One JSON document, an object (it may carry `deprecated`, arch D54).
     Document(Shape),
@@ -281,7 +282,7 @@ fn schema_for(id: &str, output: Output) -> Value {
             "x-untyped": true,
         }),
         Output::Dynamic => json!({
-            "description": "the plugin's own result, under the plugin's contract",
+            "description": "its shape depends on what it names: a plugin command's result (the plugin's contract), or the JSON Schema `fin schema` prints",
             "x-dynamic": true,
         }),
     };

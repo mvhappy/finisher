@@ -150,8 +150,9 @@ fn schema_of_an_alias_is_the_current_command_s() {
     let current = ok(offline(&["schema", "track.add"]));
     for words in [&["schema", "lane.add"][..], &["schema", "lane", "add"][..]] {
         let mut alias = ok(offline(words));
-        // JSON Schema 2020-12's `deprecated` is a boolean annotation; the notice is `x-deprecated`.
-        assert_eq!(alias["deprecated"], true, "{alias}");
+        // The notice is `x-deprecated` only: a top-level `deprecated` is JSON Schema 2020-12's
+        // boolean annotation, which the D54 envelope would read as fin's notice (#571 item 1).
+        assert!(alias.get("deprecated").is_none(), "{alias}");
         assert_eq!(alias["x-deprecated"], notice(), "{alias}");
         alias.as_object_mut().unwrap().remove("x-deprecated");
         assert_eq!(without_notice(alias), current);
@@ -160,10 +161,9 @@ fn schema_of_an_alias_is_the_current_command_s() {
     // `--output` the same way: the current command's output schema, flagged (arch D54, #325).
     let current = ok(offline(&["schema", "track.add", "--output"]));
     let mut alias = ok(offline(&["schema", "lane.add", "--output"]));
-    assert_eq!(alias["deprecated"], true, "{alias}");
+    assert!(alias.get("deprecated").is_none(), "{alias}");
     assert_eq!(alias["x-deprecated"], notice(), "{alias}");
     let map = alias.as_object_mut().unwrap();
-    map.remove("deprecated");
     map.remove("x-deprecated");
     assert_eq!(alias, current);
     assert_error(

@@ -60,9 +60,16 @@ fn the_output_of_an_untyped_command_says_so() {
     let s = ok(fin(
         dir.path(),
         dir.path(),
-        &["schema", "schema", "--output"],
+        &["schema", "schema.param", "--output"],
     ));
     assert_eq!(s["x-untyped"], true, "{s}");
+    // `fin schema <cmd>` answers the named command's JSON Schema (#571 item 1).
+    let s = ok(fin(
+        dir.path(),
+        dir.path(),
+        &["schema", "schema", "--output"],
+    ));
+    assert_eq!(s["x-dynamic"], true, "{s}");
 }
 
 #[test]
@@ -626,7 +633,7 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
     ("job.pause", By::Person, &["job", "pause", "@/id"]),
     ("job.ls", By::Person, &["job", "ls", "--state", "paused"]),
     ("job.resume", By::Person, &["job", "resume", "@/jobs/0/id"]),
-    ("job.cancel", By::Person, &["job", "cancel", "@/job/id"]),
+    ("job.cancel", By::Person, &["job", "cancel", "@/jobs/0/id"]),
     ("job.resume", By::Person, &["job", "resume", "--all"]),
     (
         "media.wave",

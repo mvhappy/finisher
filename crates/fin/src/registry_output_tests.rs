@@ -304,10 +304,20 @@ fn the_export_has_every_typed_command_and_the_plugin_pattern() {
 
 #[test]
 fn the_output_of_an_untyped_command_says_so() {
-    // `schema` stays untyped (`meta_out.rs`: its `deprecated: true` meets the D54 envelope).
-    let c = crate::registry::find("schema").unwrap();
+    let c = crate::registry::find("schema.param").unwrap();
     let s = schema_of_output(c);
     assert_eq!(s["x-untyped"], true, "{s}");
+    assert_eq!(s["title"], "schema.param");
+}
+
+#[test]
+fn schema_answers_a_dynamic_shape() {
+    // `fin schema <cmd>` answers the JSON Schema of the command it names (#571 item 1), so the
+    // envelope check does not read its JSON Schema keywords (`deprecated`) as fin's.
+    let c = crate::registry::find("schema").unwrap();
+    assert!(matches!(c.output, Output::Dynamic));
+    let s = schema_of_output(c);
+    assert_eq!(s["x-dynamic"], true, "{s}");
     assert_eq!(s["title"], "schema");
 }
 
