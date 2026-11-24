@@ -201,6 +201,70 @@ fn appended_under(log: &Log, rev: usize, track: &str, p: Rational) -> bool {
         && p >= end(&ta)
 }
 
+/// What one failed commutation check says, first: the canary looks for it.
+const ORACLE: &str = "a passed write does not commute with its window";
+
+/// What ours' footprint names (`fin_core::rebase::footprint`, per op): what it writes
+/// (removes, touches, puts back whole, makes under a literal id), what it only uses, and the
+/// tracks it is on. Placeholders (ours' new entities) left out.
+#[derive(Default)]
+struct Names {
+    writes: Vec<String>,
+    removes: Vec<String>,
+    uses: Vec<String>,
+    tracks: Vec<String>,
+}
+
+impl Names {
+    fn of(t: &fin_core::Tx, diff: &fin_core::Diff) -> Names {
+        let diffs = fin_core::rebase::split_diff(&t.ops, diff).expect("ours' own diff splits");
+        let mut n = Names::default();
+        let add = |v: &mut Vec<String>, x: &String| {
+            if !x.starts_with('$') && !v.contains(x) {
+                v.push(x.clone());
+            }
+        };
+        for (op, d) in t.ops.iter().zip(&diffs) {
+            let fp = fin_core::rebase::footprint(op, d);
+            let writes = fp
+                .removes
+                .iter()
+                .chain(fp.touches.iter().map(|(x, _)| x))
+                .chain(&fp.overwrites)
+                .chain(&fp.creates);
+            for x in writes {
+                add(&mut n.writes, x);
+            }
+            for x in &fp.removes {
+                add(&mut n.removes, x);
+            }
+            for x in &fp.uses {
+                add(&mut n.uses, x);
+            }
+            for x in &fp.tracks {
+                add(&mut n.tracks, x);
+            }
+        }
+        n
+    }
+
+    /// Whether change `ch` (of bob's) meets what ours writes: its entity, or its container
+    /// (its track, the item an effect `<item>/<fx>` is on) when ours keeps that container. In
+    /// one ours removes whole, a change of bob's to what is gone by the base loses nothing
+    /// (what is still there is ours' to remove, and named by id).
+    fn met(&self, ch: &fin_core::Change) -> bool {
+        let named = |x: &str| self.writes.iter().any(|w| w == x);
+        let kept = |x: &str| named(x) && !self.removes.iter().any(|r| r == x);
+        named(&ch.id)
+            || ch.track.as_deref().is_some_and(kept)
+            || ch.id.split_once('/').is_some_and(|(item, _)| kept(item))
+    }
+
+    fn all(&self) -> impl Iterator<Item = &String> {
+        self.writes.iter().chain(&self.uses).chain(&self.tracks)
+    }
+}
+
 /// `p` without the entities `ids` (bob's creations of the window).
 fn strip(p: &Project, ids: &[String]) -> Project {
     let mut p = p.clone();
@@ -253,6 +317,7 @@ fn commutes(log: &Log, (seen, base): (usize, usize), ours: &[G]) -> Result<Case,
         return Ok(Case::Refused);
     }
     let sent = fin_core::canonicalize(frame, &t).unwrap();
+    let names = Names::of(&t, &own.diff);
     let after = &log.records[base..];
     if !after.is_empty() {
         let Ok(rb) = rebase_tx(frame, head, &t, &log.records, &mut MemIds::after(head)) else {
@@ -307,21 +372,28 @@ fn commutes(log: &Log, (seen, base): (usize, usize), ours: &[G]) -> Result<Case,
     let right = apply_at(frame);
     let mut left = apply_at(&log.states[from]);
     // Ours applies only after bob's records (his removal of a style let our unpin of its
-    // font run): his records enabled it, and it overwrites nothing of his.
+    // font run): his records enabled it, and it overwrites nothing of his. Not when one of
+    // them made an entity ours names: ours would then write what another author created.
     if left.is_none() {
+        let made = replayed
+            .iter()
+            .flat_map(|&r| &log.records[r].diff.changes)
+            .filter(|ch| ch.change == fin_core::ChangeKind::Added)
+            .find(|ch| names.all().any(|x| *x == ch.id));
+        prop_assert!(
+            made.is_none(),
+            "{ORACLE}: ours applies only after bob made {made:?}\nT {:?}",
+            sent.ops
+        );
         return Ok(Case::Enabled);
     }
     for &r in &replayed {
         let next = left.as_ref().and_then(|p| replay(p, &log.records[r]));
         // A record of bob's that no longer runs after ours, though it changed nothing ours
-        // changes: it depended on what ours takes away (a copy of a style ours removes, an
-        // item bob put on a track ours removes and took off again). Nothing of his is lost.
-        let ours_ids: Vec<&String> = own.diff.changes.iter().map(|ch| &ch.id).collect();
-        let theirs_met = log.records[r]
-            .diff
-            .changes
-            .iter()
-            .any(|ch| ours_ids.contains(&&ch.id));
+        // writes (its footprint), nor anything on or in what ours keeps (a track, an item's
+        // effects): it depended on what ours takes away (a copy of a style ours removes, an
+        // item bob took off a track ours removes). Nothing of his is lost.
+        let theirs_met = log.records[r].diff.changes.iter().any(|ch| names.met(ch));
         if next.is_none() && !theirs_met {
             return Ok(Case::Depends);
         }
@@ -330,10 +402,12 @@ fn commutes(log: &Log, (seen, base): (usize, usize), ours: &[G]) -> Result<Case,
     if left == right {
         return Ok(Case::Checked);
     }
+    // Bob's new entities, none on a track ours is on: a copy he made elsewhere.
     let made: Vec<String> = replayed
         .iter()
         .flat_map(|&r| &log.records[r].diff.changes)
         .filter(|ch| ch.change == fin_core::ChangeKind::Added)
+        .filter(|ch| !ch.track.as_ref().is_some_and(|t| names.tracks.contains(t)))
         .map(|ch| ch.id.clone())
         .collect();
     if left.as_ref().map(|p| strip(p, &made)) == right.as_ref().map(|p| strip(p, &made)) {
@@ -345,9 +419,10 @@ fn commutes(log: &Log, (seen, base): (usize, usize), ours: &[G]) -> Result<Case,
     // Both appended to one ordered list (a timeline, a track, an effect added with no index):
     // an append after an append, decided, in either order.
     // Ours and bob's records appended tracks or timelines: a default name counts the list
-    // it joined, so the new ones' names depend on the order.
+    // it joined, so the new ones' names depend on the order. `joined`: every track and
+    // timeline new since `from`, bob's and ours.
     let old = &log.states[from];
-    let ours_new: Vec<String> = right
+    let joined: Vec<String> = right
         .iter()
         .flat_map(|p| {
             p.timelines
@@ -364,10 +439,10 @@ fn commutes(log: &Log, (seen, base): (usize, usize), ours: &[G]) -> Result<Case,
     let blank = |p: &Project| {
         let mut p = p.clone();
         for tl in &mut p.timelines {
-            if ours_new.contains(&tl.id) {
+            if joined.contains(&tl.id) {
                 tl.name.clear();
             }
-            for t in tl.tracks.iter_mut().filter(|t| ours_new.contains(&t.id)) {
+            for t in tl.tracks.iter_mut().filter(|t| joined.contains(&t.id)) {
                 t.name.clear();
             }
         }
@@ -377,7 +452,11 @@ fn commutes(log: &Log, (seen, base): (usize, usize), ours: &[G]) -> Result<Case,
         return Ok(Case::Renamed);
     }
     let renamed = |p: &Project| unordered(&blank(p));
-    if sent.ops.iter().any(appends_to_a_list)
+    // List order is excused only when ours places nothing at an index: else its own place
+    // in the list is what differs.
+    let ours_places = sent.ops.iter().any(names_an_index);
+    if !ours_places
+        && sent.ops.iter().any(appends_to_a_list)
         && left.as_ref().map(renamed) == right.as_ref().map(renamed)
     {
         return Ok(Case::Appended);
@@ -390,7 +469,7 @@ fn commutes(log: &Log, (seen, base): (usize, usize), ours: &[G]) -> Result<Case,
         .iter()
         .flat_map(|&r| &log.records[r].tx.ops)
         .any(names_an_index);
-    if same_members && indexed {
+    if same_members && indexed && !ours_places {
         return Ok(Case::Reindexed);
     }
     let excused = sent.ops.iter().filter_map(placed).any(|(track, p)| {
@@ -401,7 +480,7 @@ fn commutes(log: &Log, (seen, base): (usize, usize), ours: &[G]) -> Result<Case,
     });
     prop_assert!(
         excused,
-        "seen {seen} from {from} base {base}\nT {:?}\nrecords {:?}\nleft {}\nright {}",
+        "{ORACLE}: seen {seen} from {from} base {base}\nT {:?}\nrecords {:?}\nleft {}\nright {}",
         sent.ops,
         log.records
             .iter()
@@ -480,6 +559,11 @@ fn quiet(config: proptest::test_runner::Config) -> proptest::test_runner::Config
 /// The share of cases, in percent, that must reach the commutation check.
 const CHECKED_MIN: usize = 15;
 
+/// The most cases, in percent, a run may excuse without the full check (enabled, depends,
+/// reindexed, renamed, copied): more means the oracle checks less than it claims. Measured
+/// under 0.3% (#608: ten runs of 4096 cases); the ceiling leaves room for a 512-case run.
+const EXCUSED_MAX: usize = 2;
+
 /// How the cases of a run came out.
 #[derive(Debug, Default)]
 struct Tally {
@@ -492,6 +576,22 @@ struct Tally {
     reindexed: usize,
     depends: usize,
     renamed: usize,
+}
+
+impl Tally {
+    /// Checks a run of `cases`: enough reached the check, few were excused without it.
+    fn check(&self, what: &str, cases: usize) {
+        assert!(
+            self.checked * 100 >= cases * CHECKED_MIN,
+            "only {} of {cases} {what} cases reached the check",
+            self.checked
+        );
+        let excused = self.enabled + self.depends + self.reindexed + self.renamed + self.copied;
+        assert!(
+            excused * 100 <= cases * EXCUSED_MAX,
+            "{excused} of {cases} {what} cases excused without the check: {self:?}"
+        );
+    }
 }
 
 fn tally(t: &std::cell::RefCell<Tally>, c: Case) {
@@ -585,11 +685,7 @@ fn a_passed_write_commutes_with_the_window() {
     let cases = config.cases as usize;
     let t = run_mixed(&mut TestRunner::new(config)).unwrap();
     eprintln!("{cases} cases: {t:?}");
-    assert!(
-        t.checked * 100 >= cases * CHECKED_MIN,
-        "only {} of {cases} cases reached the check",
-        t.checked
-    );
+    t.check("mixed", cases);
 }
 
 /// Bob's record below alice's own put-back is judged: a write from before bob's record that
@@ -600,17 +696,20 @@ fn a_put_back_hides_no_earlier_record() {
     let cases = config.cases as usize;
     let t = run_put_back(&mut TestRunner::new(config)).unwrap();
     eprintln!("{cases} put-back cases: {t:?}");
-    assert!(
-        t.checked * 100 >= cases * CHECKED_MIN,
-        "only {} of {cases} put-back cases reached the check",
-        t.checked
-    );
+    t.check("put-back", cases);
 }
 
-/// The mutation canary: with the judge's entity hits dropped, the commutation properties fail.
+/// The mutation canary (fin-core's test-only `test-hooks` feature): with the judge's entity
+/// hits dropped, the commutation properties fail on the oracle's own assertion; the same seed
+/// without it passes.
 #[test]
 fn the_oracle_catches_dropped_entity_hits() {
-    fin_core::rebase::canary_drop_entity_hits(true);
+    struct Off;
+    impl Drop for Off {
+        fn drop(&mut self) {
+            fin_core::rebase::canary_drop_entity_hits(false);
+        }
+    }
     let runner = || {
         TestRunner::new_with_rng(
             quiet(proptest::test_runner::Config {
@@ -622,9 +721,20 @@ fn the_oracle_catches_dropped_entity_hits() {
             ),
         )
     };
+    // The control: this seed passes on the judge as it is.
+    let mixed = run_mixed(&mut runner());
+    assert!(mixed.is_ok(), "control, mixed histories: {mixed:?}");
+    let put_back = run_put_back(&mut runner());
+    assert!(put_back.is_ok(), "control, put-backs: {put_back:?}");
+    let off = Off;
+    fin_core::rebase::canary_drop_entity_hits(true);
     let mixed = run_mixed(&mut runner());
     let put_back = run_put_back(&mut runner());
-    fin_core::rebase::canary_drop_entity_hits(false);
-    assert!(mixed.is_err(), "mixed histories: {mixed:?}");
-    assert!(put_back.is_err(), "put-backs: {put_back:?}");
+    drop(off);
+    for (what, got) in [("mixed histories", mixed), ("put-backs", put_back)] {
+        match got {
+            Ok(t) => panic!("{what}: the canary passed: {t:?}"),
+            Err(e) => assert!(e.contains(ORACLE), "{what}: not the oracle's failure: {e}"),
+        }
+    }
 }
