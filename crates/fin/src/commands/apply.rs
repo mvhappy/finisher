@@ -77,7 +77,6 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &ApplyArgs) -> Result<Va
     }
     let opts = CommitOpts {
         expect_rev: spec.expect_rev,
-        ..CommitOpts::default()
     };
     b.finish_with(globals, Value::Array(resolved), opts)
         .map_err(by_edit)

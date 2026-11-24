@@ -10,9 +10,7 @@ since `seenRev`; the cursor's generation is checked under the write lock.
 - `seenGeneration` parsed from the commit meta (`fin-node/src/journal/ctx.rs`).
 
 ## Next step
-- Spec step 3.4 (sub-project 4 §4.3, as built): held back, `arch-309-specs` and
-  `fu-623-bind-once` edit the same spec file; add it once they land.
-- Batch 1 review (Codex) of Tasks 1–3.
+- Re-check of the review fixes (apply.rs needless_update, spec wording), then land.
 
 ## Blockers/questions
 - None in code. Server switch-on (#634) is a separate branch.
