@@ -1,24 +1,35 @@
 // Host-path rules already in the shared file (owner decision 2026-11-24, #672; spec §7.3): a
 // `remember` at `project` scope wrote a card's host-absolute path into `finisher.rules.json`
 // before such cards stopped offering `project`. Nothing rewrites the file on its own (a rewrite
-// would un-trust it on every other machine); instead `agent.rules.list` flags each such rule
-// (`host-paths.ts`) of the file `own` (this server's `remember` wrote it: its `agent_remembered`
-// record proves it) or `foreign` (another machine's, a deny, which has no record, or one edited
-// since), and a person runs `agent.rules.localize` (`finisherd agent rules localize`):
+// would un-trust it on every other machine); instead `agent.rules.list` flags each rule of the
+// file naming a host path (`host-paths.ts` `hostPathRule`: a hand-written pattern with a
+// host-absolute prefix too) `own` (an exact path, `hostPathOf`, that this server's `remember`
+// wrote: its `agent_remembered` record proves it) or `foreign` (another machine's, a deny, which
+// has no record, a pattern, or one edited since), and a person runs `agent.rules.localize`
+// (`finisherd agent rules localize`):
 //
-// - every `own` rule becomes a `local` rule bound to the project (`projectLocal`), recorded from
-//   the same approval (`RuleStore.add(…, from)`), so it lifts exactly what it lifted; its project
-//   record is forgotten and the rule taken out of the file;
-// - the file is written once (`rules-file.ts`: atomic replace, mode kept), keeping every other
-//   key and rule as the file held it, in order; nothing to move writes nothing (a second run is a
-//   no-op);
-// - a trust of the file as it was moves to the new hash (`remember.ts`' rule: what was removed
-//   only narrows it); another trust, or none, is left alone, so an untrusted file's own rules move
-//   too and nothing becomes trusted by it;
-// - all of it in one `control.db` transaction around the write: a failed write takes the local
-//   rules, records and trust back;
+// - only when the file applies here (trusted as it is now): its own rules lift now, and moved
+//   they lift exactly what they lifted. An untrusted or changed file's own rules lift nothing;
+//   moved, they would start to (a local rule needs no trust), so they are reported (`untrusted`)
+//   and left: trust the project first, then localize;
+// - every such `own` rule becomes a `local` rule bound to the project (`projectLocal`), recorded
+//   from the same approval (`RuleStore.add(…, from)`); its project record is forgotten and the rule
+//   taken out of the file;
+// - the file is written once (`rules-file.ts`: atomic replace, mode kept), with the same JSON
+//   values for every other key and rule, in order, re-serialised as `remember` writes them (its
+//   bytes are the same only when it was written that way); nothing to move writes nothing (a
+//   second run is a no-op);
+// - the trust, which covered the file as it was, moves to the new hash (`remember.ts`' rule: what
+//   was removed only narrows it);
+// - `expectedHash` binds the run to what the person was shown (the dry run's `rulesHash`): a file
+//   changed since is `INVALID_REQUEST {field: expectedHash, reason: changed}`, as trusting is;
+// - all of it in one `control.db` transaction, the file written last: a failed write takes the
+//   local rules, records and trust back. A crash or failed commit after the rename is the chosen
+//   trade-off: the file stays rewritten while `control.db` rolls back, so the moved rules exist
+//   nowhere and the trust names the old hash (the file reads changed here); recovery is to trust
+//   the project again and answer those asks again;
 // - audited `agent.rule.add` (layer `local`, `from` the approval) and `agent.rule.remove` (layer
-//   `project`) per rule and `agent.project.trust` when refreshed; never the command text.
+//   `project`) per rule and `agent.project.trust`; never the command text.
 //
 // `foreign` rules are only reported: another machine's own can be moved there, the rest are a
 // person's to remove by hand. `dryRun` reads only and answers what a run would do.
@@ -29,7 +40,7 @@ import type { Audit } from "../control/audit.ts";
 import { ulid } from "../control/ulid.ts";
 import { finError } from "../errors.ts";
 import type { Clock } from "./clock.ts";
-import { hostPathOf } from "./host-paths.ts";
+import { hostPathOf, hostPathRule } from "./host-paths.ts";
 import type { RuleStore } from "./rule-store.ts";
 import { listed } from "./rules-rpc.ts";
 import { encodeRules, fileFull, notRules, parsedRules, readRulesFile, replaceFile, type RulesFileUse } from "./rules-file.ts";
@@ -45,6 +56,7 @@ export interface LocalizeDeps {
 
 export interface Localized {
   readonly moved: ListedRule[];
+  readonly untrusted: ListedRule[];
   readonly foreign: ListedRule[];
   readonly rulesHash: string;
 }
@@ -55,20 +67,32 @@ const decodeRule = Schema.decodeUnknownOption(FileRule);
 
 /** A project file rule's host-path flag (module docs): `undefined` for a rule naming no host path. */
 export function hostPathFlag(store: RuleStore, rule: Rule, projectId: string): "own" | "foreign" | undefined {
-  if (rule.layer !== "project" || hostPathOf(rule.command) === undefined) return undefined;
-  return store.provenBy(rule, projectId) === undefined ? "foreign" : "own";
+  if (rule.layer !== "project" || hostPathRule(rule.command) === undefined) return undefined;
+  return ownBy(store, rule, projectId) === undefined ? "foreign" : "own";
+}
+
+/** The approval an exact host-path rule of the file was remembered from, when the record proves it. */
+const ownBy = (store: RuleStore, rule: Rule, projectId: string) => (hostPathOf(rule.command) === undefined ? undefined : store.provenBy(rule, projectId));
+
+/** What a run does: `dryRun` changes nothing; `expectedHash` is the hash the person was shown. */
+export interface LocalizeOptions {
+  readonly dryRun: boolean;
+  readonly expectedHash?: string;
 }
 
 /** `agent.rules.localize` (module docs). */
-export function localize(d: LocalizeDeps, projectId: string, by: Principal, dryRun: boolean): Localized {
+export function localize(d: LocalizeDeps, projectId: string, by: Principal, o: LocalizeOptions): Localized {
   const dir = d.dirOf(projectId);
   if (dir === undefined) throw finError("PROJECT_NOT_FOUND", "no such project on this server", { projectId }, "open the project first");
   const path = join(dir, RULES_FILE);
   const found = readRulesFile(path, USE);
-  if (found === undefined) return { moved: [], foreign: [], rulesHash: NO_FILE };
+  const hash = found === undefined ? NO_FILE : hashOf(found.bytes);
+  if (o.expectedHash !== undefined && o.expectedHash !== hash) {
+    throw finError("INVALID_REQUEST", `${RULES_FILE} changed since it was shown`, { projectId, field: "expectedHash", reason: "changed", rulesHash: hash }, "run localize again and confirm what it shows now");
+  }
+  if (found === undefined) return { moved: [], untrusted: [], foreign: [], rulesHash: NO_FILE };
   const j = parsedRules(found.bytes);
   if (j === undefined) throw notRules(USE);
-  const hash = hashOf(found.bytes);
   const trust = d.ruleStore.trustOf(projectId);
   const applies = trust?.rulesHash === hash;
 
@@ -78,33 +102,34 @@ export function localize(d: LocalizeDeps, projectId: string, by: Principal, dryR
     const decoded = decodeRule(entry);
     if (decoded._tag === "None") return;
     const rule: Rule = { ...decoded.value, layer: "project", source: RULES_FILE, createdAt: 0 };
-    if (hostPathOf(rule.command) === undefined) return;
-    const approvalId = d.ruleStore.provenBy(rule, projectId);
+    if (hostPathRule(rule.command) === undefined) return;
+    const approvalId = ownBy(d.ruleStore, rule, projectId);
     if (approvalId === undefined) foreign.push(rule);
     else own.push({ index, rule, approvalId });
   });
+  const flagged = (r: Rule, hostPath: "own" | "foreign") => ({ ...listed(r, applies), hostPath });
   const answer = (rulesHash: string): Localized => ({
-    moved: own.map((o) => ({ ...listed(o.rule, applies), hostPath: "own" as const })),
-    foreign: foreign.map((r) => ({ ...listed(r, applies), hostPath: "foreign" as const })),
+    moved: applies ? own.map((x) => flagged(x.rule, "own")) : [],
+    untrusted: applies ? [] : own.map((x) => flagged(x.rule, "own")),
+    foreign: foreign.map((r) => flagged(r, "foreign")),
     rulesHash,
   });
-  if (dryRun || own.length === 0) return answer(hash);
+  if (o.dryRun || !applies || own.length === 0) return answer(hash);
 
-  const gone = new Set(own.map((o) => o.index));
+  const gone = new Set(own.map((x) => x.index));
   const next = encodeRules({ ...j, rules: j.rules.filter((_, i) => !gone.has(i)) });
   if (next.length > RULES_FILE_MAX) throw fileFull(USE, true);
   const wrote = hashOf(next);
   const now = d.clock.now();
   const who = `${by.kind}:${by.id}`;
-  const refreshed = trust !== undefined && applies;
   const added = d.ruleStore.atomically(() => {
-    const out = own.map((o) => {
-      const local = d.ruleStore.add({ id: ulid(now), effect: "allow", command: o.rule.command, projectId, source: `approval:${o.approvalId}`, createdBy: who, createdAt: now }, o.approvalId);
-      d.ruleStore.forget(projectId, o.rule.id);
-      return { local, from: o.rule, approvalId: o.approvalId };
+    const out = own.map((x) => {
+      const local = d.ruleStore.add({ id: ulid(now), effect: "allow", command: x.rule.command, projectId, source: `approval:${x.approvalId}`, createdBy: who, createdAt: now }, x.approvalId);
+      d.ruleStore.forget(projectId, x.rule.id);
+      return { local, from: x.rule, approvalId: x.approvalId };
     });
-    if (refreshed) d.ruleStore.trust(projectId, wrote, who, now);
-    // Last: a failed write throws, and the transaction takes all of the above back.
+    d.ruleStore.trust(projectId, wrote, who, now);
+    // Last: a failed write throws, and the transaction takes all of the above back (module docs).
     replaceFile(path, next, found.mode);
     return out;
   });
@@ -114,6 +139,6 @@ export function localize(d: LocalizeDeps, projectId: string, by: Principal, dryR
     audit("agent.rule.remove", { ruleId: a.from.id, layer: "project", value: "allow", projectId });
     audit("agent.rule.add", { ruleId: a.local.id, layer: "local", value: "allow", projectId, from: a.approvalId });
   }
-  if (refreshed) audit("agent.project.trust", { projectId, rulesHash: wrote });
+  audit("agent.project.trust", { projectId, rulesHash: wrote });
   return answer(wrote);
 }

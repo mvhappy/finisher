@@ -6,7 +6,9 @@
 // characters to trust a project's files (what its rules allow, its agents may do; what its
 // hooks run, runs on their events). `agent rules localize <dir|id>` (#672) lists the host-path
 // rules this server wrote into the shared file and moves them to the project's local layer, the
-// project id's first 8 characters typed back; `--dry-run` only lists, and needs no terminal.
+// project id's first 8 characters typed back, the run bound to the file as listed
+// (`expectedHash`); `--dry-run` only lists, and needs no terminal. Own rules of a file not trusted
+// as it is are listed, not moved: trust the project first.
 import type { ListedHook, ListedRule, ListedSavedPrompt } from "@finisher/contracts";
 import { type ConsoleConnection, consoleError, valueOf } from "../console/client.ts";
 import { type CommandContext, withConnection } from "../console/commands/context.ts";
@@ -120,7 +122,7 @@ async function remove(ctx: CommandContext, rest: ReadonlyArray<string>): Promise
   return 0;
 }
 
-type Localized = { moved: ListedRule[]; foreign: ListedRule[]; rulesHash: string };
+type Localized = { moved: ListedRule[]; untrusted: ListedRule[]; foreign: ListedRule[]; rulesHash: string };
 const rules = (n: number) => `${n} rule${n === 1 ? "" : "s"}`;
 
 /** `finisherd agent rules localize <dir|id> [--dry-run] [--json]` (module docs). */
@@ -132,8 +134,10 @@ async function localize(ctx: CommandContext, rest: ReadonlyArray<string>): Promi
   const json = has(ctx.args, "json");
   const show = (r: Localized, done: boolean) => {
     if (json) return ctx.output.out(JSON.stringify(r));
-    ctx.output.out(r.moved.length === 0 ? "Nothing to move: no host-path rule of finisher.rules.json was remembered on this server." : `${done ? "Moved" : "Would move"} ${rules(r.moved.length)} to project ${projectId}'s local layer:`);
+    ctx.output.out(r.moved.length === 0 ? `Nothing to move${r.untrusted.length === 0 ? ": no host-path rule of finisher.rules.json was remembered on this server" : ""}.` : `${done ? "Moved" : "Would move"} ${rules(r.moved.length)} to project ${projectId}'s local layer:`);
     for (const m of r.moved) ctx.output.out(`  ${ruleLine(m)}`);
+    if (r.untrusted.length > 0) ctx.output.out(`${rules(r.untrusted.length)} of this server's stay: the file is not trusted as it is (trust the project first, then run localize):`);
+    for (const u of r.untrusted) ctx.output.out(`  ${ruleLine(u)}`);
     if (r.foreign.length > 0) ctx.output.out(`${rules(r.foreign.length)} not this server's stay in the file (remove them by hand if no one needs them):`);
     for (const f of r.foreign) ctx.output.out(`  ${ruleLine(f)}`);
   };
@@ -149,10 +153,11 @@ async function localize(ctx: CommandContext, rest: ReadonlyArray<string>): Promi
     return confirmed<Localized>(
       c,
       ctx.prompt,
-      `This moves the ${rules(plan.moved.length)} above out of project ${projectId}'s finisher.rules.json into its local layer on this server (they keep lifting as before); the file is rewritten once, and a trust of it as it is moves to the new file.`,
+      `This moves the ${rules(plan.moved.length)} above out of project ${projectId}'s finisher.rules.json into its local layer on this server (they keep lifting as before); the file is rewritten once, and its trust moves to the new file.`,
       typeName("project id's first 8 characters", projectId.slice(0, 8)),
       "agent.rules.localize",
-      { projectId },
+      // What was shown: a file changed since is refused.
+      { projectId, expectedHash: plan.rulesHash },
     );
   });
   show(r, true);
