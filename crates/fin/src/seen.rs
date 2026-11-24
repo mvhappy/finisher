@@ -79,6 +79,9 @@ enum Ack {
         from: u64,
         through: u64,
         generation: Value,
+        /// The cursor as the read found it, before asking: one of another generation is
+        /// replaced only while it is still this one (review B1).
+        seen: Option<SeenCursor>,
     },
 }
 
@@ -131,14 +134,22 @@ fn ask(
         return None;
     }
     let mut others = answer.others;
-    if !answer.kept && !others.is_empty() {
-        // A person is told every author's records: its own are no news to it.
-        if let Ok(Some(me)) = backend.stamped_author() {
-            others.retain(|n| n["author"].as_str() != Some(me.as_str()));
-        }
+    if !answer.kept && !crate::commands::author_stamped() {
+        // A person is told every author's records; its own (`$FIN_AUTHOR`, else `fin`: the
+        // author its records carry and the store's judge compares) are no news to it.
+        let me = crate::commands::author();
+        others.retain(|n| n["author"].as_str() != Some(me.as_str()));
     }
-    let since = (!others.is_empty() || answer.through < snap.rev)
-        .then(|| since(answer.from, answer.through, snap.rev, &others, answer.more));
+    let since = (!others.is_empty() || answer.through < snap.rev).then(|| {
+        since(
+            answer.kept,
+            answer.from,
+            answer.through,
+            snap.rev,
+            &others,
+            answer.more,
+        )
+    });
     let ack = if answer.kept {
         Some(Ack::Kept {
             project_id: backend.project_id().ok()?,
@@ -146,24 +157,29 @@ fn ask(
             receipt: answer.receipt,
         })
     } else {
-        file.map(|(sd, project_id, branch_id, _)| Ack::File {
+        file.map(|(sd, project_id, branch_id, seen)| Ack::File {
             sd,
             project_id,
             branch_id,
             from: answer.from,
             through: answer.through,
             generation: answer.generation,
+            seen,
         })
     };
     Some((since, ack))
 }
 
 /// `since` (`registry_output::Since`): the records, a line each, and what is left untold.
-fn since(from: u64, through: u64, up_to: u64, others: &[Value], more: u64) -> Value {
+/// `kept`: the server listed other authors' records only; for a person it lists every
+/// author's, so `more` (records past the list) may count the person's own too, and the line
+/// does not call them others'.
+fn since(kept: bool, from: u64, through: u64, up_to: u64, others: &[Value], more: u64) -> Value {
     let mut lines: Vec<String> = others.iter().map(line).collect();
     if more > 0 {
+        let whose = if kept { " by others" } else { "" };
         lines.push(format!(
-            "{more} more records by others after rev {through}: read again or `fin log`"
+            "{more} more records{whose} after rev {through}: read again or `fin log`"
         ));
     } else if through < up_to {
         lines.push(format!(
@@ -207,11 +223,13 @@ fn line(n: &Value) -> String {
 
 /// The ack rule for a person's cursor (the server's for a kept one): after a delivered answer
 /// that told `(from, through]` at `generation`, the cursor moves to `through` when it lies in
-/// `[from, through)`, or when it is of another generation (a rewind) or missing; otherwise
-/// (`None`) it stays: a cursor already past `through`, or one below `from` (a gap no answer
-/// told).
+/// `[from, through)`; otherwise (`None`) it stays: a cursor already past `through`, or one
+/// below `from` (a gap no answer told). A cursor of another generation (a rewind), or none, is
+/// replaced only while it is still `seen`, the one the read found before asking: one another
+/// read wrote meanwhile (at a newer generation, after a rewind) is left as it is (review B1).
 pub fn advance(
     cursor: Option<&SeenCursor>,
+    seen: Option<&SeenCursor>,
     from: u64,
     through: u64,
     generation: &Value,
@@ -222,7 +240,7 @@ pub fn advance(
     };
     match cursor {
         Some(c) if &c.generation == generation => (from <= c.rev && c.rev < through).then_some(to),
-        _ => Some(to),
+        _ => (cursor == seen).then_some(to),
     }
 }
 
@@ -262,9 +280,10 @@ pub fn delivered() {
             from,
             through,
             generation,
+            seen,
         } => {
             let _ = config::update_seen(&sd, &project_id, &branch_id, |c| {
-                advance(c.as_ref(), from, through, &generation)
+                advance(c.as_ref(), seen.as_ref(), from, through, &generation)
             });
         }
     }

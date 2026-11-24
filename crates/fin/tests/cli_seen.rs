@@ -72,8 +72,9 @@ impl Fake {
                 "tx.get" => Reply::Ok(Value::Null),
                 "branch.seen" => seen(p),
                 "branch.seen.ack" => Reply::Ok(json!({ "moved": true, "rev": HEAD })),
+                // As the server answers a person (`whoamiAuthor`: an author only for a credential).
                 "auth.whoami" => Reply::Ok(json!({
-                    "principal": { "kind": "local", "id": "local" }, "author": "fin",
+                    "principal": { "kind": "local", "id": "local" },
                 })),
                 "branch.list" => Reply::Ok(json!({ "branches": [
                     { "id": "main", "name": "main", "display": "main", "state": "active", "head": HEAD },
@@ -122,7 +123,17 @@ impl Fake {
     }
 
     fn read(&self, args: &[&str]) -> Value {
-        let run = self.fake.run(args);
+        self.read_as(None, args)
+    }
+
+    /// A read with `$FIN_AUTHOR` set to `author` (unset: `fin`).
+    fn read_as(&self, author: Option<&str>, args: &[&str]) -> Value {
+        let mut cmd = self.fake.cmd(args);
+        match author {
+            Some(a) => cmd.env("FIN_AUTHOR", a),
+            None => cmd.env_remove("FIN_AUTHOR"),
+        };
+        let run = support::finish(args, cmd.output().unwrap());
         assert_eq!(run.code, 0, "{args:?}: {}", run.stdout);
         run.json
     }
@@ -231,17 +242,19 @@ fn a_rewind_replaces_the_file_cursor() {
 
 #[test]
 fn a_rewind_between_the_snapshot_and_the_answer_moves_nothing() {
-    // The snapshot was read at g2; `branch.seen` answers for g1: not what was shown.
-    let fake = Fake::person();
+    // The snapshot was read at g2; `branch.seen` answers for g1, listing another author's
+    // record: not what was shown, so it is neither told nor acknowledged.
+    let fake = Fake::start(&[FEATURE], |p| {
+        Reply::Ok(json!({
+            "kept": false, "from": p["upTo"], "through": p["upTo"], "generation": generation("g1"),
+            "others": [notice(6, "agent:editor:s2")], "more": 0, "receipt": "r1",
+        }))
+    });
     *fake.now.lock().unwrap() = generation("g2");
-    fake.set_cursor(json!({ "rev": 3, "generation": generation("g1") }));
     let doc = fake.read(&["view"]);
     assert!(doc.get("since").is_none(), "{doc}");
     assert_eq!(fake.sent("branch.seen").len(), 1);
-    assert_eq!(
-        fake.cursor(),
-        json!({ "rev": 3, "generation": generation("g1") })
-    );
+    assert!(fake.config().get("seen").is_none(), "{}", fake.config());
 }
 
 fn notice(rev: u64, author: &str) -> Value {
@@ -262,7 +275,7 @@ fn since_lists_another_authors_record_but_not_ones_own() {
     let since = &doc["since"];
     assert_eq!(since["fromRev"], 4, "{doc}");
     assert_eq!(since["throughRev"], HEAD);
-    // The person's own record (author `fin`, `auth.whoami`'s) is not news to it.
+    // The person's own record (author `fin`, `$FIN_AUTHOR` unset) is not news to it.
     assert_eq!(since["others"], json!([notice(6, "agent:editor:s2")]));
     assert_eq!(since["othersTotal"], 1);
     let lines = since["lines"].as_array().unwrap();
@@ -273,6 +286,21 @@ fn since_lists_another_authors_record_but_not_ones_own() {
         "{line}"
     );
     assert_eq!(fake.cursor()["rev"], HEAD);
+}
+
+#[test]
+fn a_persons_own_records_are_those_of_fin_author() {
+    let fake = Fake::start(&[FEATURE], |_| {
+        Reply::Ok(json!({
+            "kept": false, "from": 4, "through": HEAD, "generation": generation("g1"),
+            "others": [notice(5, "fin"), notice(6, "alice")], "more": 0, "receipt": "r1",
+        }))
+    });
+    fake.set_cursor(json!({ "rev": 4, "generation": generation("g1") }));
+    let doc = fake.read_as(Some("alice"), &["view"]);
+    assert_eq!(doc["since"]["others"], json!([notice(5, "fin")]), "{doc}");
+    // A person's author is `$FIN_AUTHOR`: the server is not asked (it names none for a person).
+    assert!(fake.sent("auth.whoami").is_empty());
 }
 
 #[test]
@@ -312,7 +340,7 @@ fn truncated_since_stops_the_cursor_at_through() {
         .unwrap()
         .to_string();
     assert!(
-        last.contains("2 more") && last.contains("fin log"),
+        last.contains("2 more") && last.contains("fin log") && !last.contains("by others"),
         "{last}"
     );
     assert_eq!(
@@ -381,9 +409,20 @@ fn output_failure_sends_no_ack() {
 
 #[test]
 fn two_reads_in_parallel_leave_a_valid_cursor() {
-    let fake = Arc::new(Fake::person());
+    // Answers alternate between telling `(from, 5]` and `(from, 7]`: whatever order the acks
+    // land in, the cursor ends at 7 and never goes back.
+    let calls = Arc::new(AtomicU64::new(0));
+    let fake = Arc::new(Fake::start(&[FEATURE], move |p| {
+        let n = calls.fetch_add(1, Ordering::Relaxed);
+        let from = p["from"].as_u64().unwrap_or(HEAD);
+        let through = from.max(if n % 2 == 0 { 5 } else { HEAD });
+        Reply::Ok(json!({
+            "kept": false, "from": from, "through": through, "generation": generation("g1"),
+            "others": [], "more": 0, "receipt": format!("r{n}"),
+        }))
+    }));
     fake.set_cursor(json!({ "rev": 3, "generation": generation("g1") }));
-    let runs: Vec<_> = (0..4)
+    let runs: Vec<_> = (0..6)
         .map(|i| {
             let fake = fake.clone();
             std::thread::spawn(move || {
@@ -402,6 +441,35 @@ fn two_reads_in_parallel_leave_a_valid_cursor() {
     assert_eq!(
         fake.cursor(),
         json!({ "rev": HEAD, "generation": generation("g1") })
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn output_failure_under_a_credential_sends_no_ack() {
+    let fake = Fake::start(&[FEATURE], |p| {
+        Reply::Ok(json!({
+            "kept": true, "from": 3, "through": p["upTo"], "generation": generation("g1"),
+            "others": [], "more": 0, "receipt": "r0",
+        }))
+    });
+    let cred = agent_credential(&fake.fake);
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let status = fake
+        .fake
+        .cmd(&["view"])
+        .env("FIN_CREDENTIAL", &cred)
+        .stdout(full)
+        .status()
+        .unwrap();
+    assert!(status.code().is_some());
+    assert_eq!(fake.sent("branch.seen").len(), 1, "the read asked");
+    assert!(
+        fake.sent("branch.seen.ack").is_empty(),
+        "never shown, never acked"
     );
 }
 

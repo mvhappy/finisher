@@ -214,7 +214,8 @@ pub struct Since {
     pub through_rev: u64,
     /// The records of other authors in `(fromRev, throughRev]`, oldest first.
     pub others: Vec<SeenNotice>,
-    /// The other authors' records the server found: `others` and those past the list.
+    /// The records the server found: `others` and those past the list (for a person, the
+    /// server lists every author's, so those past the list may include the person's own).
     pub others_total: u64,
     /// One line per record, and one saying what is left untold.
     pub lines: Vec<String>,

@@ -6046,7 +6046,7 @@
               "type": "array"
             },
             "othersTotal": {
-              "description": "The other authors' records the server found: `others` and those past the list.",
+              "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
@@ -11831,7 +11831,7 @@
               "type": "array"
             },
             "othersTotal": {
-              "description": "The other authors' records the server found: `others` and those past the list.",
+              "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
@@ -16386,7 +16386,7 @@
               "type": "array"
             },
             "othersTotal": {
-              "description": "The other authors' records the server found: `others` and those past the list.",
+              "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
@@ -16850,7 +16850,7 @@
               "type": "array"
             },
             "othersTotal": {
-              "description": "The other authors' records the server found: `others` and those past the list.",
+              "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
@@ -16975,7 +16975,7 @@
               "type": "array"
             },
             "othersTotal": {
-              "description": "The other authors' records the server found: `others` and those past the list.",
+              "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
@@ -37876,7 +37876,7 @@
               "type": "array"
             },
             "othersTotal": {
-              "description": "The other authors' records the server found: `others` and those past the list.",
+              "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
@@ -38408,7 +38408,7 @@
               "type": "array"
             },
             "othersTotal": {
-              "description": "The other authors' records the server found: `others` and those past the list.",
+              "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
@@ -39766,7 +39766,7 @@
               "type": "array"
             },
             "othersTotal": {
-              "description": "The other authors' records the server found: `others` and those past the list.",
+              "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
@@ -41574,7 +41574,7 @@
               "type": "array"
             },
             "othersTotal": {
-              "description": "The other authors' records the server found: `others` and those past the list.",
+              "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"

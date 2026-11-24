@@ -12,12 +12,16 @@ person: the `fin-config.json` cursor `{rev, generation}`). Only when the server 
   `fin-outputs.json` regenerated, guide topic `reading-a-timeline` v2, spec sp7 §11.2.
 
 ## Next step
-- Review of 7a; then #634 may land (it announces `tx.seenRev`).
+- Re-review of 7a's review fixes (B1, B2, should-fix 1-4); then #634 may land.
 - 7b (own branch, after `fu-571-output-pass` lands): `look`, `listen` (both answer `rev`),
   `log`, `fonts ls`; move them from `LATER` (`seen_tests.rs`) into `SEES`, add them to
   `READS` in `cli_seen.rs`, and to `read_output_of` rows.
 
 ## Blockers/questions
+- Open (review optional): a person's read costs one extra `branch.list` (branch id for the
+  file cursor, `seen.rs` `ask`); `status` already fetches it, the others do not.
+- 7b: `with_read_keys`' `anyOf`/`oneOf` branch is exercised by no 7a read (all are plain
+  objects); `look`/`listen` are unions, so 7b's tests cover it.
 - Design calls (plan silent): `since` keys renamed `fromRev`/`throughRev`/`othersTotal`
   (`from`/`more` already have other types in fin's outputs, #571 one-type-per-key); a
   person's own records are filtered from `since` (`auth.whoami`); `backend.rs` gained
