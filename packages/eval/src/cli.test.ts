@@ -60,6 +60,10 @@ describe("pnpm eval run and resume", () => {
       [["run", "--cli", `local:${"m".repeat(152)}`, "--fin", "nowhere/fin"], "+fin="],
       [["plan", "--cli", `local:${"m".repeat(152)}`, "--fin", "nowhere/fin"], "+fin="],
       [["run", "--cli", "fake", "--frob"], "unknown option --frob"],
+      // Any `-`-prefixed token is refused as an option's value, as `report` refuses it (#587).
+      [["run", "--cli", "-x"], "--cli needs a value"],
+      [["plan", "--cli", "fake", "--root", "-x"], "--root needs a value"],
+      [["resume", "r1", "--root", "--bogus"], "--root needs a value"],
       [["run", "--cli", "fake", "--repeat", "r1"], "not built yet"],
       [["resume"], "name one run id"],
       [["clean"], "name one run id"],

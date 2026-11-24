@@ -21,11 +21,12 @@
 //
 // **The guard** (`guard.ts`, Task 8): `RunGuard.beforeSession` runs right before every
 // `agent.session.start` (never for a resumed session), with a CLI's sign-in read from the run's
-// server just then (`agent.providers`), `afterSession` after the result of every
-// session that started, and after a refused start or a crash during the start (the guard counted
-// it: its stop rules apply as to a session that ended infra, so a signed-out CLI stops); either
-// may stop the CLI or the run. Infra before the start (setup, a crash) never reaches `afterSession`. `pnpm eval run|resume`
-// (`run.ts`) drive with the subscription guard; `NO_GUARD` is for the driver's own tests.
+// server just then (`agent.providers`), `afterSession` after the result of every session that
+// started, and after a refused start or a crash during the start (the guard counted it: its stop
+// rules apply as to a session that ended infra, so a signed-out CLI stops); either may stop the
+// CLI or the run. Infra before the start (setup, a crash) never reaches `afterSession`.
+// `pnpm eval run|resume` (`run.ts`) drive with the subscription guard; `NO_GUARD` is for the
+// driver's own tests.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -38,6 +39,7 @@ import { emptyProcess, infraRecord, REFUSED_SESSION, readHistory, readLayouts, w
 import { readRecord, type SessionView } from "./record.ts";
 import { appendResult, readResults, type ResultEntry, resultKey } from "./results.ts";
 import { type AgentCli, type EvalServer, armNoChildren, attachServer, checkRunDir, consoleCall, localCall, portablePath, resolvePortable, startServer, stopServer } from "./server.ts";
+import { listSessions } from "./session-list.ts";
 import { FixtureMissing, SetupError, buildReplays, makeProject, projectName, runSetup, taskFixtures } from "./setup.ts";
 import { resolveTask, usesTag } from "./tag.ts";
 
@@ -395,8 +397,7 @@ class Driver {
     try {
       if (sessionId === undefined) {
         // A session started before its `started` line was written is found here, not started again.
-        const listed = await consoleCall<{ sessions: Array<{ id: string; parent?: string }> }>(server, "agent.session.list", { projectId }, false);
-        sessionId = listed.sessions.find((s) => s.parent === undefined)?.id; // newest first; never a child
+        sessionId = (await listSessions(server, projectId)).find((s) => s.parent === undefined)?.id; // newest first; never a child
         if (sessionId !== undefined) {
           resumed = true;
           this.log(`eval: ${key} found its session ${sessionId} (started before the runner stopped)`);
@@ -436,8 +437,7 @@ class Driver {
    */
   async noChildren(key: string, projectId: string, sessionId: string): Promise<void> {
     const server = this.server!;
-    const { sessions } = await consoleCall<{ sessions: Array<{ id: string; parent?: string }> }>(server, "agent.session.list", { projectId }, false);
-    const children = sessions.filter((s) => s.parent !== undefined).map((s) => s.id);
+    const children = (await listSessions(server, projectId)).filter((s) => s.parent !== undefined).map((s) => s.id);
     if (children.length === 0) return;
     await consoleCall(server, "agent.session.end", { sessionId }).catch(() => undefined);
     throw new GuardError("EVAL_CHILD_SESSION", `${key}: the server reports child sessions of the eval session (${children.join(", ")}) that no guard counted: the run stops`);
