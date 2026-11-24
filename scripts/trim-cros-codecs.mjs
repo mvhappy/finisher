@@ -53,10 +53,6 @@ publish = false
 
 [dependencies]
 log = "0.4"
-
-[lints.rust.unexpected_cfgs]
-level = "warn"
-priority = 0
 `;
 
 const LIB_RS = `// Copyright 2022 The ChromiumOS Authors
