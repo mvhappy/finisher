@@ -9,6 +9,13 @@
 //!   alike here, so a prediction never fails where the store commits. And once caught up,
 //!   the queue drawn (`speculative()`) is the state the store ends with when every pending
 //!   transaction then commits in order (#585).
+//! - `queued_equals_serial`: one own script proposed all at once, or each edit once the one
+//!   before it committed, ends with the same head (modulo ids) and the same txs committed,
+//!   refused at propose and dropped: whether an earlier edit is pending or committed does not
+//!   change what a later one does (#623).
+//!
+//! Throughout, no pending form names another tx's entity without a reference to it, and no send
+//! form fails closed on one (#623).
 #![cfg(not(target_arch = "wasm32"))]
 
 mod pending_support;
@@ -123,27 +130,16 @@ fn edit_op(e: &Edit, asset: &str, name: Value, len: i64) -> Option<Value> {
     Some(v)
 }
 
-/// The client's edit: an item of the committed state by id, or a pending one by
-/// `{pending, placeholder}`.
+/// The client's edit of the `pick`-th item drawn (in timeline order): one of the committed
+/// state by id, or a pending one by `{pending, placeholder}`.
 fn propose(sess: &mut Session, s: &Server, e: &Edit, n: usize) {
-    let mut names: Vec<(Value, i64)> = items(sess.project())
-        .into_iter()
-        .map(|(id, d)| (Value::String(id), d))
-        .collect();
-    for row in sess.pending() {
-        if let Some(b) = sess.pending_bindings(&row.tx_id) {
-            let spec = items(sess.speculative());
-            for (ph, id) in b {
-                if let Some((_, d)) = spec.iter().find(|(i, _)| i == id) {
-                    let name = serde_json::json!({"pending": row.tx_id, "placeholder": ph});
-                    names.push((name, *d));
-                }
-            }
-        }
-    }
     if matches!(e.kind, 9 | 10) {
         return propose_radius(sess, e, n);
     }
+    let names: Vec<(Value, i64)> = items(sess.speculative())
+        .into_iter()
+        .filter_map(|(id, d)| Some((name_of(sess, &id, None)?, d)))
+        .collect();
     let (name, len) = if names.is_empty() {
         (Value::Null, 0)
     } else {
@@ -193,10 +189,9 @@ fn name_of(sess: &Session, id: &str, param: Option<&str>) -> Option<Value> {
     })
 }
 
-/// Sets or keys the radius of the `pick`-th effect drawn (kinds 9 and 10). A key goes at a
-/// time no other proposal uses (`n`/64 s past `at mod 4`): a later tx's time-form key at the
-/// time of an earlier pending tx's key is a cross-tx key reference, which the queue does not
-/// track (a separate issue from #572).
+/// Sets or keys (at `at mod 4` s) the radius of the `pick`-th effect drawn (kinds 9 and 10). A
+/// later tx's time-form key at the time of an earlier pending tx's key binds to that key
+/// (#623).
 fn propose_radius(sess: &mut Session, e: &Edit, n: usize) {
     let all = effects(sess.speculative());
     let Some((fx, item)) = all.get(e.pick % all.len().max(1)).cloned() else {
@@ -209,7 +204,7 @@ fn propose_radius(sess: &mut Session, e: &Edit, n: usize) {
         return;
     };
     let value = (e.at + e.dur) as f64;
-    let at = fin_core::Rational::new((e.at % 4) * 64 + n as i64 % 64, 64).unwrap();
+    let at = fin_core::Rational::from_int(e.at % 4);
     let o = if e.kind == 9 {
         serde_json::json!({"op": "param.set", "item": item, "path": path, "value": value})
     } else {
@@ -243,8 +238,10 @@ fn send_head(sess: &mut Session, s: &mut Server, flight: &mut Flight, now: bool)
     let Some(head) = sess.pending().first().cloned().filter(|_| !in_flight) else {
         return;
     };
-    let Ok(form) = sess.mark_sent(&head.tx_id) else {
-        return;
+    let form = match sess.mark_sent(&head.tx_id) {
+        Ok(form) => form,
+        Err(e) if e.code == "INTERNAL" => panic!("{}: {e:?}", head.tx_id),
+        Err(_) => return,
     };
     *flight = Some((head.tx_id, form.tx));
     if now {
@@ -303,6 +300,11 @@ fn run(acts: &[Act], strict: bool) {
             }
         }
         sess.take_events();
+        let untracked = sess.pending_untracked();
+        assert!(
+            untracked.is_empty(),
+            "names without a reference: {untracked:?}"
+        );
         // The sent tx predicted by the server's function holds nothing back (#585).
         if strict && sess.sent_prediction().is_some() {
             assert!(
@@ -332,8 +334,93 @@ fn pending_queued() -> fin_wasm::core::pending::State {
     fin_wasm::core::pending::State::Queued
 }
 
+/// What became of each proposal of a script: committed, refused at propose, or dropped.
+#[derive(Debug, PartialEq)]
+struct Fates {
+    committed: Vec<String>,
+    refused: Vec<String>,
+    dropped: Vec<String>,
+}
+
+/// The head of `s` with its project id cleared and its store-minted ids comparable across
+/// servers.
+fn shape(s: &Server) -> String {
+    let mut head = s.head();
+    head.id = String::new();
+    serde_json::to_string(&head).unwrap().replace(&s.tag, "TAG")
+}
+
+/// Sends and commits until nothing is pending, a refusal rejected; the drops.
+fn settle(sess: &mut Session, s: &mut Server, dropped: &mut Vec<String>) {
+    let mut flight: Flight = None;
+    for _ in 0..200 {
+        catch_up_some(sess, s, u64::MAX / 2, true);
+        for e in serde_json::to_value(sess.take_events())
+            .unwrap()
+            .as_array()
+            .unwrap()
+        {
+            if e["type"] == "dropped" {
+                dropped.push(e["txId"].as_str().unwrap().to_string());
+            }
+        }
+        if sess.pending().is_empty() {
+            return;
+        }
+        send_head(sess, s, &mut flight, true);
+    }
+    panic!("not settled: {:?}", sess.pending());
+}
+
+/// Proposes `script` (own edits only) all at once (`queued`), or each once the one before it
+/// committed; the head and the proposals' fates.
+fn script_run(script: &[Edit], queued: bool) -> (String, Fates) {
+    let mut s = server();
+    let mut sess = session(&s);
+    let mut refused = Vec::new();
+    let mut dropped = Vec::new();
+    for (n, e) in script.iter().enumerate() {
+        let before = sess.pending().len();
+        propose(&mut sess, &s, e, n);
+        let tx_id = format!("p{n}");
+        if sess.pending().len() == before && sess.pending().iter().all(|r| r.tx_id != tx_id) {
+            refused.push(tx_id);
+        }
+        let untracked = sess.pending_untracked();
+        assert!(
+            untracked.is_empty(),
+            "names without a reference: {untracked:?}"
+        );
+        if !queued {
+            settle(&mut sess, &mut s, &mut dropped);
+        }
+    }
+    settle(&mut sess, &mut s, &mut dropped);
+    assert_converged(&sess, &s);
+    let committed = s
+        .store
+        .ops_since(fin_store::MAIN, 2)
+        .unwrap()
+        .into_iter()
+        .map(|c| c.tx.tx_id)
+        .collect();
+    let fates = Fates {
+        committed,
+        refused,
+        dropped,
+    };
+    (shape(&s), fates)
+}
+
 proptest! {
     #![proptest_config(config(48))]
+
+    #[test]
+    fn queued_equals_serial(script in prop::collection::vec(edit(), 1..12)) {
+        let serial = script_run(&script, false);
+        let queued = script_run(&script, true);
+        prop_assert_eq!(queued, serial);
+    }
 
     #[test]
     fn converges(acts in prop::collection::vec(act(), 1..24)) {

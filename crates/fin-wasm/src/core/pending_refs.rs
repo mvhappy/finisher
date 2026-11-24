@@ -25,7 +25,8 @@ use std::collections::BTreeMap;
 use fin_core::{CoreError, Op};
 use serde_json::{Map, Value, json};
 
-use crate::core::pending_names::ns;
+use crate::core::pending::{Entry, Pending};
+use crate::core::pending_names::{foreign, ns, strip};
 
 /// What a reference to a pending entity points at now.
 #[derive(Debug, Clone)]
@@ -158,6 +159,71 @@ pub(crate) fn decode(
         return Err(invalid(misplaced(found[n].path)));
     }
     Ok((ops, refs))
+}
+
+impl Pending {
+    /// Entry `i`'s form names an entity of an earlier entry by its namespaced placeholder
+    /// without having written a reference: its time-form keyframe ops took their key form over
+    /// the queue (#623; a time-form op is bound once, in the frame its author wrote it over, its
+    /// earlier pending edits included). Each such name is a reference too, so it is retargeted
+    /// when that tx resolves and drops with it when that tx is dropped.
+    pub(crate) fn track_bound(&mut self, i: usize) {
+        let (before, rest) = self.entries.split_at_mut(i);
+        let e = &mut rest[0];
+        for (k, name) in foreign(&e.form, e.ord) {
+            let Some(t) = before.iter().find(|t| t.ord == k) else {
+                continue;
+            };
+            let placeholder = strip(&name);
+            let known = e
+                .refs
+                .iter()
+                .any(|r| r.tx_id == t.tx_id && r.placeholder == placeholder);
+            if !known {
+                e.refs.push(Ref {
+                    tx_id: t.tx_id.clone(),
+                    placeholder,
+                    target: Target::Pending,
+                });
+            }
+        }
+    }
+
+    /// Every name a form holds of another tx's without a reference to it (`txId: name`):
+    /// empty, whatever happened to the queue; for tests.
+    pub fn untracked(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for e in &self.entries {
+            for (k, name) in foreign(&e.form, e.ord) {
+                let owner = self.entries.iter().find(|t| t.ord == k);
+                let tracked = owner.is_some_and(|t| {
+                    e.refs
+                        .iter()
+                        .any(|r| r.tx_id == t.tx_id && r.placeholder == strip(&name))
+                });
+                if !tracked {
+                    out.push(format!("{}: {name}", e.tx_id));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Fails closed when the send form of `e` (`ops`, namespaced) still holds another tx's
+/// placeholder: stripped, it would read as one of its own and mint a new entity (#623).
+pub(crate) fn own_only(e: &Entry, ops: &[Op]) -> Result<(), CoreError> {
+    match foreign(ops, e.ord).first() {
+        None => Ok(()),
+        Some((_, name)) => Err(CoreError::new(
+            "INTERNAL",
+            format!(
+                "pending tx {} still names {name} of another pending tx; it is not sent",
+                e.tx_id
+            ),
+        )
+        .with_details(json!({ "txId": e.tx_id, "name": name }))),
+    }
 }
 
 /// Why a reference of the path form (`path`) or the id form is refused where it stands.
