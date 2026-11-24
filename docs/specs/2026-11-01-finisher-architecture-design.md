@@ -706,7 +706,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 
 - **Stack:** React 19, TanStack, Tailwind v4, Base UI primitives (forked from T3 and rethemed), `dnd-timeline` + `@dnd-kit/core`, the legacy timeline helpers adapted, virtualised items.
 - **State:** a store per subscription, fed by committed ops replayed through `fin-wasm`; selector reads.
-  - **Decided (owner, 2026-11-19; D50):** the server contract gains `project.list` and open/create by id (reopening sub-project 5 owner decision 20, "no project lists"; folder paths remain a local-server convenience), a `ClientContext` on agent prompts (selection, playhead, visible range), the patch-stream subscribe mode, pending ops in the WASM core and the presence channel (§6.6). Built: `project.list` and open by id (2026-11-19, #318) and the patch stream `patches.subscribe` (#320; sub-project 5 §9). Create without a folder is built too (2026-11-20, #318; owner decision: the first `server.projectRoots` entry, named after the project), and `ClientContext`'s contract (#319; ids only, `branch`/`rev` with D41 by owner decision; delivery to the provider waits for 7G). Not built: the rest.
+  - **Decided (owner, 2026-11-19; D50):** the server contract gains `project.list` and open/create by id (reopening sub-project 5 owner decision 20, "no project lists"; folder paths remain a local-server convenience), a `ClientContext` on agent prompts (selection, playhead, visible range), the patch-stream subscribe mode, pending ops in the WASM core and the presence channel (§6.6). Built: `project.list` and open by id (2026-11-19, #318) and the patch stream `patches.subscribe` (#320; sub-project 5 §9). Create without a folder is built too (2026-11-20, #318; owner decision: the first `server.projectRoots` entry, named after the project), and `ClientContext` (#319; ids only, `branch`/`rev` with D41 by owner decision). Design (2026-11-23, #319): delivered. The node keeps the typed text and `clientContext`; the provider gets the text, the block, then hook context. Held steers join with the last context; a returned steer keeps its own. Not built: the rest.
   - **Decided (owner, 2026-11-19; D53):** the UI gates what it shows on the principal's scopes, never on its kind.
 - **Layout (CapCut-inspired):**
   - **Left rail:** Media/Libraries, Templates, Captions, Text/Lottie, Effects, Audio, Generate, Plugins.
@@ -934,6 +934,7 @@ Also reserved: `ui.action` (9) and `review.verdict` (10).
 - Actions pinned to commit SHAs.
 - Matrix: macOS arm64 (no Intel Macs), Windows x64, Linux x64 (arm64 where available).
 - **Gates:** build, tests, licence gate, cloud import-graph guard, file-size lint, generated-types drift, event-loop lint, performance and A/V budgets, sandbox escape tests.
+  - Design (2026-11-23, #230): generated files are regenerated, never merged by hand; `pnpm regen` runs every generator in order (source indexes, exporters, mirrors, then a fixpoint check), and `pnpm regen --merge` does so inside a conflicted merge and stages the generated set.
 - **Artifacts:** napi prebuilds (or the sidecar fallback), WASM build, signed and notarised release artifacts.
 
 ---

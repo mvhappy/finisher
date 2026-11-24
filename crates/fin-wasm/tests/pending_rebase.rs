@@ -449,7 +449,10 @@ fn failed_prediction_keeps_sent_and_holds_successors() {
         states(&sess),
         json!([["p1", "sentUnpredicted"], ["p2", "queued"]])
     );
-    assert_eq!(of_type(&events(&mut sess), "dropped"), Vec::<String>::new());
+    let ev = events(&mut sess);
+    assert_eq!(of_type(&ev, "dropped"), Vec::<String>::new());
+    // Held, nothing was recomputed (#585).
+    assert_eq!(of_type(&ev, "rebased"), Vec::<String>::new(), "{ev}");
     assert_eq!(sess.speculative(), sess.project(), "neither is drawn");
     assert!(sess.sent_prediction().is_none());
     assert_eq!(sess.send_form("p2").unwrap_err().code, "INVALID_REQUEST");
@@ -539,4 +542,186 @@ fn gone_reference_dropped_behind_sent_unpredicted() {
     let ev = events(&mut sess);
     assert_eq!(of_type(&ev, "dropped"), ["p3<p2"], "{ev}");
     assert_eq!(states(&sess), json!([["p1", "sentUnpredicted"]]));
+}
+
+/// `op` with its `mode` set to `mode`.
+fn mode(o: fin_core::Op, mode: &str) -> fin_core::Op {
+    let mut v = op(o);
+    v["mode"] = mode.into();
+    serde_json::from_value(v).unwrap()
+}
+
+/// #585: a propose while a tx is sent moves the queue's frame to the head, and the sent tx's
+/// form becomes its rebased part there. Rebased again from that frame it can differ from the
+/// server's one rebase from its `baseRev`: here our overwrite move of `c2`, rebased over another
+/// author's shrink of `c2` and then over a ripple delete of `c3`, conflicts from the moved
+/// frame though the server commits it. The queue drawn must be what the store commits.
+#[test]
+fn drawn_head_is_the_exact_prediction_after_a_moved_frame() {
+    let mut s = server();
+    let a1 = s.id("a1");
+    let (c2, c3) = (s.id("c2"), s.id("c3"));
+    s.foreign("x03", vec![mode(trim(&c2, 1), "overwrite")]);
+    let mut sess = session(&s);
+    let moved = move_to(&c2, "t1", 7, InsertMode::Overwrite);
+    sess.propose(&proposal("p1", &[op(moved)])).unwrap();
+    let form = sess.mark_sent("p1").unwrap();
+    s.foreign("f1", vec![mode(trim(&c2, -1), "overwrite")]);
+    catch_up(&mut sess, &s);
+    sess.propose(&proposal("p2", &[op(clip(&a1, "$d", 20, 1))]))
+        .unwrap();
+    s.foreign("f2", vec![delete(&c3)]);
+    catch_up(&mut sess, &s);
+    assert!(sess.sent_prediction().is_some());
+    assert_eq!(states(&sess), json!([["p1", "sent"], ["p2", "queued"]]));
+    assert_eq!(
+        spans(sess.speculative(), "t1")[..2],
+        spans(sess.sent_prediction().unwrap().project, "t1")[..2],
+        "p1 drawn as the server will commit it"
+    );
+    let expect = drawn(&sess);
+    sess.take_events();
+    s.store.commit(form.tx).unwrap();
+    catch_up(&mut sess, &s);
+    send(&mut sess, &mut s, "p2");
+    catch_up(&mut sess, &s);
+    assert_converged(&sess, &s);
+    assert_drawn_committed(expect, &mut sess, &s);
+}
+
+/// #586: a later tx's own record (an earlier connection sent it) counts toward the sent tx's
+/// prediction window like any record.
+#[test]
+fn later_own_record_counts_toward_the_window() {
+    let mut s = server();
+    let mut sess = session(&s);
+    sess.set_prediction_window(1);
+    let a1 = s.id("a1");
+    sess.propose(&proposal("p1", &[op(clip(&a1, "$c", 12, 1))]))
+        .unwrap();
+    sess.mark_sent("p1").unwrap();
+    sess.propose(&proposal("p2", &[op(clip(&a1, "$d", 0, 1))]))
+        .unwrap();
+    s.foreign("f1", vec![trim(&s.id("c1"), 1)]);
+    s.store
+        .commit(fin_core::Tx {
+            tx_id: "p2".into(),
+            author: "test".into(),
+            branch: fin_store::MAIN.into(),
+            base_rev: s.rev(),
+            schema_version: fin_core::SCHEMA_VERSION,
+            args_hash: None,
+            via: None,
+            ops: vec![clip(&a1, "$d", 0, 1)],
+        })
+        .unwrap();
+    catch_up(&mut sess, &s);
+    assert_eq!(states(&sess), json!([["p1", "sent"]]));
+    assert!(
+        sess.sent_prediction().is_none(),
+        "two records since p1's baseRev, past a window of 1"
+    );
+    drain(&mut sess, &mut s);
+}
+
+/// #586: a held queue cannot move its frame, so the records since it would grow without bound;
+/// past the window the txs held behind the sent one are dropped (`PENDING_FULL` of records), and
+/// the sent one stays held until its answer.
+#[test]
+fn held_queue_drops_successors_past_the_window() {
+    let mut s = server();
+    with_captions(&mut s);
+    let mut sess = session(&s);
+    sess.set_measurer(Some(Box::new(measurer())));
+    sess.set_prediction_window(2);
+    let a1 = s.id("a1");
+    sess.propose(&proposal("p1", &[op(caption(&s, "$k", 0, "abcdefghijkl"))]))
+        .unwrap();
+    let form = sess.mark_sent("p1").unwrap();
+    sess.propose(&proposal("p2", &[op(clip(&a1, "$c", 12, 1))]))
+        .unwrap();
+    s.foreign("f1", vec![text_size(&s, TOO_BIG)]);
+    s.foreign("f2", vec![clip(&a1, "$x", 0, 1)]);
+    catch_up(&mut sess, &s);
+    assert_eq!(
+        states(&sess),
+        json!([["p1", "sentUnpredicted"], ["p2", "queued"]])
+    );
+    sess.take_events();
+    s.foreign("f3", vec![clip(&a1, "$y", 0, 1)]);
+    catch_up(&mut sess, &s);
+    let ev = events(&mut sess);
+    assert_eq!(of_type(&ev, "dropped"), ["p2<p1"], "{ev}");
+    assert_eq!(ev[0]["error"]["code"], "PENDING_FULL");
+    assert_eq!(
+        ev[0]["error"]["details"],
+        json!({"limit": 2, "have": 3, "what": "records"})
+    );
+    // Smaller again, the sent one is still not drawn: its frame is gone.
+    s.foreign("f4", vec![text_size(&s, 64.0)]);
+    catch_up(&mut sess, &s);
+    assert_eq!(states(&sess), json!([["p1", "sentUnpredicted"]]));
+    s.store.commit(form.tx).unwrap();
+    catch_up(&mut sess, &s);
+    assert_converged(&sess, &s);
+}
+
+/// #573: a new measurer recomputes the queue: a caption accepted unmeasured that overflows
+/// under the measurer is dropped, and a sent one held by the old measurer is drawn again.
+#[test]
+fn new_measurer_recomputes_the_queue() {
+    let mut s = server();
+    with_captions(&mut s);
+    let mut sess = session(&s);
+    let a1 = s.id("a1");
+    let long = caption(
+        &s,
+        "$k",
+        0,
+        "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz",
+    );
+    sess.propose(&proposal("p1", &[op(long)])).unwrap();
+    sess.propose(&proposal("p2", &[op(clip(&a1, "$c", 12, 1))]))
+        .unwrap();
+    sess.take_events();
+    sess.set_measurer(Some(Box::new(measurer())));
+    let ev = events(&mut sess);
+    assert_eq!(of_type(&ev, "dropped"), ["p1"], "{ev}");
+    assert_eq!(ev[0]["error"]["code"], "CAPTION_OVERFLOW", "{ev}");
+    assert_eq!(states(&sess), json!([["p2", "queued"]]));
+
+    // Held under the measurer, drawn again without it.
+    let (_s, mut sess, _) = held();
+    sess.set_measurer(None);
+    assert_eq!(states(&sess), json!([["p1", "sent"], ["p2", "queued"]]));
+    assert!(sess.sent_prediction().is_some());
+}
+
+/// #574: a schema-1 proposal is normalized as the store commits it (its `clip.*` aliases
+/// become `item.*` ops, schema current) before it is applied; one holding a later op kind is
+/// `SCHEMA_VERSION`, as the store refuses it.
+#[test]
+fn schema_one_proposal_is_normalized() {
+    let mut s = server();
+    let mut sess = session(&s);
+    let a1 = s.id("a1");
+    let p1 = json!({
+        "txId": "p1",
+        "author": "test",
+        "branch": fin_store::MAIN,
+        "schemaVersion": 1,
+        "ops": [{"op": "clip.insert", "id": "$c", "track": "t1", "at": "12", "asset": a1,
+                 "sourceIn": "0", "duration": "2"}],
+    });
+    sess.propose(&p1.to_string()).unwrap();
+    assert_eq!(pending_span(&sess, "p1", "$c"), span("12", "2"));
+    let form = sess.send_form("p1").unwrap();
+    assert_eq!(form.tx.schema_version, fin_core::SCHEMA_VERSION);
+    assert_eq!(op(form.tx.ops[0].clone())["op"], "item.insert");
+    let mut p2 = p1.clone();
+    p2["txId"] = "p2".into();
+    p2["ops"] = json!([op(trim(&s.id("c1"), 1))]);
+    let e = sess.propose(&p2.to_string()).unwrap_err();
+    assert_eq!(e.code, "SCHEMA_VERSION", "{e:?}");
+    drain(&mut sess, &mut s);
 }

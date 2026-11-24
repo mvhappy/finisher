@@ -1,14 +1,4 @@
-// Types of `registry.js`: the plugin store and registries class (re-exported by `index.d.ts`).
-
-/**
- * Makes the `Registry` class over the loader's `native` binding and error adapter; `index.js`
- * exports the result as `Registry`.
- */
-export declare function defineRegistry(deps: {
-  native: unknown;
-  call: (p: Promise<unknown>) => Promise<unknown>;
-  toFinError: (e: unknown) => unknown;
-}): typeof Registry;
+// Types of `registry.js`: the plugin store and registries class, and the offline manifest check.
 
 /**
  * A server's plugin store (`<serverData>/plugins`): install plans, commits, removals and the
@@ -129,3 +119,9 @@ export declare class Registry {
   /** What each registry signs about plugin `id`: a `PluginInfo` array JSON (empty when none). */
   info(id: string): Promise<string>;
 }
+
+/**
+ * Validates the unpacked plugin in `dir` offline (`source`: `registry`, the default,
+ * `bundled` or `dev`); resolves to the `ValidationReport` JSON.
+ */
+export declare function validateManifest(dir: string, source?: "registry" | "bundled" | "dev"): Promise<string>;

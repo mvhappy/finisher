@@ -136,6 +136,31 @@ describe("agent session RPCs", () => {
     expect(code(await local.call("agent.session.get", { sessionId: id }))).toBe("SESSION_NOT_FOUND");
   });
 
+  test("rpc_passes_context_on_all_four", async () => {
+    unconfinedHost();
+    await server.start();
+    const local = await server.local();
+    const projectId = await project(local);
+    const ctx = (id: string) => ({ selection: [{ kind: "item", id }] });
+    const id = ok<{ session: Session }>(await start(local, projectId, { prompt: "say hello", context: ctx("c1") })).session.id;
+    await until(local, id, "idle");
+    ok(await local.call("agent.session.prompt", { sessionId: id, text: "keep going", context: ctx("c2") }));
+    await until(local, id, "running");
+    ok(await local.call("agent.session.steer", { sessionId: id, text: "faster", context: ctx("c3") }));
+    ok(await local.call("agent.session.interrupt", { sessionId: id }));
+    ok(await local.call("agent.session.resume", { sessionId: id, prompt: "again", context: ctx("c4") }));
+    await until(local, id, "idle");
+    ok(await local.call("agent.session.end", { sessionId: id }));
+    const { items } = await watchAll(local, { sessionId: id });
+    const said = items.flatMap((i) => (i.type === "nodeAdded" && i.node.kind === "userMessage" ? [i.node.payload] : []));
+    expect(said).toEqual([
+      { text: "say hello", clientContext: ctx("c1"), trigger: "prompt" },
+      { text: "keep going", clientContext: ctx("c2"), trigger: "prompt" },
+      { text: "faster", clientContext: ctx("c3"), trigger: "steer" },
+      { text: "again", clientContext: ctx("c4"), trigger: "prompt" },
+    ]);
+  });
+
   test("the start codes: SESSION_NOT_FOUND, ROLE_UNKNOWN, MODE_INVALID, HARNESS_UNKNOWN, MODEL_UNKNOWN, PROVIDER_*", async () => {
     await server.start();
     const local = await server.local();

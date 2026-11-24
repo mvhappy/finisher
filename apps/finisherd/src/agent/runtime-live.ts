@@ -5,6 +5,7 @@ import type { FinError } from "@finisher/contracts";
 import { Cause, Effect, Exit, Fiber, Option, Scope, Stream } from "effect";
 import type { BoundEvent, Capabilities, ProviderAdapter, ProviderSession, SessionSpec } from "./adapter.ts";
 import type { Reading, Reservation } from "./budget.ts";
+import type { Said } from "./client-context.ts";
 import { toFinError } from "../errors.ts";
 import type { OpenEnvironment, RuntimeDeps } from "./runtime-deps.ts";
 import type { SessionSandbox } from "./sandbox.ts";
@@ -41,8 +42,8 @@ export interface Live {
   pendingStop: Reading | null;
   /** When a pending stop stops waiting and aborts the running calls (`stopGraceMs`). */
   stopDeadline: ReturnType<typeof setTimeout> | null;
-  /** Steers for a provider that cannot take them mid-run: the next run's prompt. */
-  readonly held: string[];
+  /** Steers for a provider that cannot take them mid-run: the next run's prompt (`joinSaid`). */
+  readonly held: Said[];
   /** Tokens and money held by `CallGate.beforeCall`, settled by `usage` events, oldest first. */
   readonly reservations: (Reservation | null)[];
 }

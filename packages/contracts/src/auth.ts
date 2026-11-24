@@ -4,19 +4,35 @@ import { Schema } from "effect";
 import { AuditEntrySchema, AuditKindSchema } from "./audit.ts";
 import { EnvStateSchema, type ProtocolRange, ProtocolRangeSchema, RouteSchema } from "./devices.ts";
 import { HookEvent, HookLayer } from "./hooks.ts";
+import { SubjectIdSchema } from "./principal-is.ts";
 import { HUMAN_ONLY, SCOPES, type Scope, ScopeSchema } from "./scopes.ts";
 
 export const PrincipalKind = Schema.Literals(["anonymous", "local", "console", "device", "agent", "mcp", "plugin"]);
 export type PrincipalKind = typeof PrincipalKind.Type;
 
-export const PrincipalSchema = Schema.Struct({
+/** The kinds that may carry a `subject` (arch D53): a person's. */
+const SUBJECT_KINDS: ReadonlySet<PrincipalKind> = new Set<PrincipalKind>(["local", "console", "device"]);
+
+const PrincipalFields = Schema.Struct({
   kind: PrincipalKind,
   id: Schema.String,
   scopes: Schema.Array(ScopeSchema),
   projects: Schema.Union([Schema.Literal("*"), Schema.Array(Schema.String)]),
   branches: Schema.Union([Schema.Literal("*"), Schema.Array(Schema.String)]),
   human: Schema.Boolean,
+  /**
+   * The person this principal is (arch D53): set on person principals only (`local`, `console`,
+   * `device`), never on an agent, MCP or plugin one. Ask `principal-is.ts`, not `kind`.
+   */
+  subject: Schema.optionalKey(SubjectIdSchema),
 });
+
+/** A principal; a `subject` on a kind that is no person's is refused, so `isPerson` cannot be fooled. */
+export const PrincipalSchema = PrincipalFields.check(
+  Schema.makeFilter((p: typeof PrincipalFields.Type) => p.subject === undefined || SUBJECT_KINDS.has(p.kind), {
+    expected: "a subject on a person's principal only (local, console, device)",
+  }),
+);
 export type Principal = typeof PrincipalSchema.Type;
 
 /**

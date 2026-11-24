@@ -1,5 +1,4 @@
-// The server's font manager (`FontManager` in `index.d.ts`), split from `index.js`, which
-// re-exports this file.
+// The server's font manager (types in `fonts.d.ts`).
 import { call, native, toFinError } from "./native.js";
 
 /** The font manager of a server data folder (shared with the engines opened on it). */

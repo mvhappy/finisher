@@ -52,7 +52,10 @@ impl StyleLayout {
     fn of(style: &CaptionStyle) -> StyleLayout {
         StyleLayout {
             text: style.text.clone(),
-            padding: style.background.as_ref().map_or(0.0, |b| b.padding),
+            padding: style
+                .background
+                .as_ref()
+                .map_or(super::frozen_v1::NO_BOX_PADDING, |b| b.padding),
             safe_zone: style.safe_zone.clone(),
             max_lines: style.max_lines,
         }

@@ -16,6 +16,9 @@ import { settingsPath } from "../src/config.ts";
 import { Connections } from "../src/connections.ts";
 import { actorFor, LOCAL_RECORD_RATE, makeDiagnostics, RECORD_RATE, sourceOf } from "../src/diagnostics.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
+
+/** `LOCAL` without the owner's subject: the base of a non-person principal in these fixtures (arch D53). */
+const { subject: _ownerSubject, ...NOT_A_PERSON } = LOCAL;
 import { confirmed, connectProved, type Exit as RpcExit, NdjsonClient, ok, type RunningServer, startServer } from "./support/ndjson-client.ts";
 import { connectWs } from "./support/ws-client.ts";
 
@@ -94,7 +97,7 @@ function inProcess<A>(f: (d: Effect.Success<ReturnType<typeof makeDiagnostics>>)
 describe("sources and actors", () => {
   test("source_follows_principal", async () => {
     expect([LOCAL, agent(), mcp(), CONSOLE, device].map(sourceOf)).toEqual(["fin", "fin", "mcp", "console", "ui"]);
-    expect(sourceOf({ ...LOCAL, kind: "anonymous" })).toBeUndefined();
+    expect(sourceOf({ ...NOT_A_PERSON, kind: "anonymous" })).toBeUndefined();
     await start();
     const c = await client();
     ok(await c.call("diagnostics.record", { kind: "cli.command", kv: 1, payload: cli("socket") }));

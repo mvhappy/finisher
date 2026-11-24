@@ -30,7 +30,7 @@
     },
     "PendingFull": {
       "additionalProperties": false,
-      "description": "`PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of\npending transactions would pass a bound (`fin-wasm` `core::pending`: 64 transactions, 1 MiB\nof op JSON). It drains as the server answers: propose again then.",
+      "description": "`PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of\npending transactions would pass a bound (`fin-wasm` `core::pending`: 64 transactions, 1 MiB\nof op JSON). It drains as the server answers: propose again then. Also why a queued tx is\ndropped behind a sent one held past 4,096 records (#586).",
       "properties": {
         "have": {
           "description": "What the queue would hold with the proposal.",
@@ -46,7 +46,7 @@
         },
         "what": {
           "$ref": "#/$defs/PendingFullWhat",
-          "description": "What is counted: `transactions`, or `bytes` of op JSON as proposed."
+          "description": "What is counted: `transactions`, `bytes` of op JSON as proposed, or `records` applied\nsince the frame of a held queue."
         }
       },
       "required": [
@@ -60,7 +60,8 @@
       "description": "What [`PendingFull`] counts.",
       "enum": [
         "transactions",
-        "bytes"
+        "bytes",
+        "records"
       ],
       "type": "string"
     }

@@ -3,7 +3,15 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { isPerson, OWNER_SUBJECT, type Session } from "@finisher/contracts";
 import { b64u, canonicalEndpoint, credentialKey, helloProof, LABEL, macInput, nonce, proveMac, sameMac } from "../src/auth/crypto.ts";
+import { Credentials } from "../src/auth/credentials.ts";
+import { Audit } from "../src/control/audit.ts";
+import { openControlStore } from "../src/control/db.ts";
+import { HOOK_MINTER } from "../src/hooks/credential.ts";
+import { sessionPrincipal } from "../src/hooks/session.ts";
+import { pluginActor, rightsFor } from "../src/plugins/host/rights.ts";
+import { ANONYMOUS, CONSOLE, LOCAL } from "../src/principal.ts";
 
 interface Vectors {
   labels: typeof LABEL;
@@ -103,6 +111,41 @@ describe("handshake crypto", () => {
       // Not created yet: the directory's real path.
       expect(canonicalEndpoint(join(tmp, "link", "run", "other.sock"))).toBe(join(canonical, "..", "other.sock"));
     } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+// Arch D53 (#309): who a proved connection is. Person principals carry the owner's subject; a
+// principal the server builds for anything else (an agent or MCP credential, a plugin acting
+// for a person, a hook's maker, a connection not yet proved) carries none, so `isPerson` never
+// counts it as a person.
+describe("principals and their subject", () => {
+  test("local and the console carry the owner's subject", () => {
+    expect(LOCAL.subject).toBe(OWNER_SUBJECT);
+    expect(CONSOLE.subject).toBe(OWNER_SUBJECT);
+  });
+
+  test("no non-person principal the server builds carries a subject", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "finisherd-subject-"));
+    const store = openControlStore(tmp, { serverId: "sid-1", checkpoint: false });
+    try {
+      const creds = new Credentials(store, Buffer.alloc(32, 7), new Audit(store, () => 1_800_000_000_000), () => 1_800_000_000_000);
+      const built: Array<{ readonly kind: string }> = [ANONYMOUS];
+      for (const kind of ["agent", "mcp"] as const) {
+        const { credential } = creds.mint(CONSOLE, { kind, label: `a ${kind}` });
+        built.push(creds.lookup({ kind, id: credential.id })!.principal);
+      }
+      const rights = rightsFor({ invoker: LOCAL, grants: [], class: "person" });
+      built.push(rights.principal, pluginActor("p@1.0.0", rights));
+      built.push(sessionPrincipal({ credentialId: "01sess", projectId: "01p", rootBranch: "b1" } as Session));
+      for (const p of built) {
+        expect(Object.keys(p), p.kind).not.toContain("subject");
+        expect(isPerson(p as { subject?: string })).toBe(false);
+      }
+      expect(Object.keys(HOOK_MINTER)).not.toContain("subject");
+    } finally {
+      await store.close();
       rmSync(tmp, { recursive: true, force: true });
     }
   });

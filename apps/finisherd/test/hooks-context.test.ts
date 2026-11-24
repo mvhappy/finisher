@@ -33,7 +33,7 @@ function contexts() {
     return ids;
   };
   /** A `steerReturned` notice with these node ids, as `returned` writes it. */
-  const back = (ids: readonly string[]) => c.returned({ sessionId: "s1", runId: live.runId, kind: "notice", payload: { steerReturned: { harness: "fake", steers: ids.map((nodeId) => ({ text: `<${nodeId}>`, nodeId })) } } }).payload as { steerReturned?: { steers: Array<{ nodeId: string }> }; hookContextHeld?: { nodeIds: string[] } };
+  const back = (ids: readonly string[]) => c.returned({ sessionId: "s1", runId: live.runId, kind: "notice", payload: { steerReturned: { harness: "fake", steers: ids.map((nodeId) => (nodeId === null ? null : { text: `<${nodeId}>`, nodeId })) } } }).payload as { steerReturned?: { steers: Array<{ nodeId: string }> }; hookContextHeld?: { nodeIds: string[] } };
   return { run, back };
 }
 
@@ -51,6 +51,13 @@ describe("held hook-context identities", () => {
     const out = back([...r1.slice(1), ...r2]);
     expect(out.hookContextHeld).toEqual({ nodeIds: r2 });
     expect(out.steerReturned!.steers.map((x) => x.nodeId)).toEqual(r1.slice(1));
+  });
+
+  test("a repeated hook steer id or a null entry in a returned notice does not throw", async () => {
+    const { run, back } = contexts();
+    const [h] = await run("r1", 1);
+    const out = back([h!, h!, null as unknown as string].map((x) => x));
+    expect(out.hookContextHeld).toEqual({ nodeIds: [h] });
   });
 
   test("repeated_consumed_steers_stay_bounded: at most HELD_MAX per session, the oldest evicted first", async () => {
