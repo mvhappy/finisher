@@ -131,60 +131,6 @@ describe("a parent resumes a child it interrupted (7B Decision 16 amendment)", (
     expect(details(both)).toMatchObject({ reason: "promptAndResend" });
   });
 
-  test("a malformed stored steerReturned resends only its well-formed steers, each with its decoded context (#606)", async () => {
-    const sel: NonNullable<ClientContext["selection"]> = [{ kind: "item", id: "c1" }];
-    const notice = (steers: unknown) => ({ type: "notice", name: "steerReturned", details: { harness: "fake", steers } });
-    const MALFORMED: FakeScript = {
-      name: "malformed",
-      turns: [
-        [
-          {
-            emit: [
-              notice([
-                null,
-                3,
-                { text: 4 },
-                { text: "" },
-                { nodeId: "01NOWHERE0000000000000000A" },
-                // A node id that resolves to nothing keeps the adapter's entry; its context loses the unknown field.
-                { nodeId: "01NOWHERE0000000000000000B", text: "first", clientContext: { selection: sel, extra: "x" } },
-                // A context of the wrong shape: the steer is resent without it.
-                { text: "second", clientContext: { selection: "" } },
-                { text: "third", clientContext: null },
-              ]),
-              msg("working"),
-            ],
-          },
-          { awaitAnswer: "never" },
-        ],
-      ],
-    };
-    const { local, projectId } = await boot([MALFORMED, WORKING]);
-    const { session } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
-    await until(() => srv().core.store.nodes(session.id).some((x) => x.kind === "notice" && "steerReturned" in (x.payload as object)), "the notice");
-    ok(await local.call("agent.session.interrupt", { sessionId: session.id }));
-    await interrupted(session.id);
-    const resumed = ok<{ session: Session; run?: Run }>(await local.call("agent.session.resume", { sessionId: session.id, resendReturned: true }));
-    expect(resumed.run).toBeDefined();
-    const block = clientContextBlock({ selection: sel });
-    await until(() => fake().log.turns.length === 2, "the resend");
-    expect(fake().log.turns.at(-1)?.text).toBe(`first\n\nsecond\n\nthird\n\n${block}`);
-    const prompts = srv().core.store.nodes(session.id).filter((x) => x.kind === "userMessage" && x.runId === resumed.run!.id);
-    expect(prompts.map((x) => x.payload)).toEqual([{ text: "first\n\nsecond\n\nthird", clientContext: { selection: sel }, trigger: "prompt" }]);
-  });
-
-  test("a last steerReturned whose steers are not a list has nothing to resend (#606)", async () => {
-    const notice = (steers: unknown) => ({ type: "notice", name: "steerReturned", details: { harness: "fake", steers } });
-    const NOT_A_LIST: FakeScript = { name: "notAList", turns: [[{ emit: [returned("stale"), notice({ text: "x" }), msg("working")] }, { awaitAnswer: "never" }]] };
-    const { local, projectId } = await boot([NOT_A_LIST, WORKING]);
-    const { session } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
-    await until(() => srv().core.store.nodes(session.id).filter((x) => x.kind === "notice" && "steerReturned" in (x.payload as object)).length === 2, "the notices");
-    ok(await local.call("agent.session.interrupt", { sessionId: session.id }));
-    await interrupted(session.id);
-    const none = await local.call("agent.session.resume", { sessionId: session.id, resendReturned: true });
-    expect(details(none)).toMatchObject({ reason: "noSteerReturned" });
-    expect(get(session.id).status).toBe("interrupted");
-  });
 
   test("any other cause needs a person: a person's interrupt, a budget stop, a provider exit", async () => {
     const { local, projectId } = await boot([WORKING, WORKING, OVER, EXITS, WORKING]);
@@ -268,6 +214,64 @@ describe("a parent resumes a child it interrupted (7B Decision 16 amendment)", (
     const exit = await Effect.runPromiseExit(srv().agents.runtime.resume(c.id, asParent as never));
     expect(Exit.isFailure(exit) && JSON.stringify(exit.cause)).toMatch(/SCOPE_DENIED.*interruptedByOther/);
     expect(get(c.id).status).toBe("interrupted");
+  });
+});
+
+describe("resendReturned over a malformed steerReturned notice (#606)", () => {
+  test("a malformed stored steerReturned resends only its well-formed steers, with the newest context decoded (#606)", async () => {
+    const sel: NonNullable<ClientContext["selection"]> = [{ kind: "item", id: "c1" }];
+    const notice = (steers: unknown) => ({ type: "notice", name: "steerReturned", details: { harness: "fake", steers } });
+    const MALFORMED: FakeScript = {
+      name: "malformed",
+      turns: [
+        [
+          {
+            emit: [
+              notice([
+                null,
+                3,
+                { text: 4 },
+                { text: "" },
+                { nodeId: "01NOWHERE0000000000000000A" },
+                // A node id that resolves to nothing keeps the adapter's entry; its context loses the unknown field.
+                { nodeId: "01NOWHERE0000000000000000B", text: "first", clientContext: { selection: sel, extra: "x" } },
+                // A context of the wrong shape: the steer is resent without it.
+                { text: "second", clientContext: { selection: "" } },
+                { text: "third", clientContext: null },
+              ]),
+              msg("working"),
+            ],
+          },
+          { awaitAnswer: "never" },
+        ],
+      ],
+    };
+    const { local, projectId } = await boot([MALFORMED, WORKING]);
+    const { session } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
+    await until(() => srv().core.store.nodes(session.id).some((x) => x.kind === "notice" && "steerReturned" in (x.payload as object)), "the notice");
+    ok(await local.call("agent.session.interrupt", { sessionId: session.id }));
+    await interrupted(session.id);
+    const resumed = ok<{ session: Session; run?: Run }>(await local.call("agent.session.resume", { sessionId: session.id, resendReturned: true }));
+    expect(resumed.run).toBeDefined();
+    const block = clientContextBlock({ selection: sel });
+    await until(() => fake().log.turns.length === 2, "the resend");
+    expect(fake().log.turns.at(-1)?.text).toBe(`first\n\nsecond\n\nthird\n\n${block}`);
+    const prompts = srv().core.store.nodes(session.id).filter((x) => x.kind === "userMessage" && x.runId === resumed.run!.id);
+    expect(prompts.map((x) => x.payload)).toEqual([{ text: "first\n\nsecond\n\nthird", clientContext: { selection: sel }, trigger: "prompt" }]);
+  });
+
+  test("a last steerReturned whose steers are not a list has nothing to resend (#606)", async () => {
+    const notice = (steers: unknown) => ({ type: "notice", name: "steerReturned", details: { harness: "fake", steers } });
+    const NOT_A_LIST: FakeScript = { name: "notAList", turns: [[{ emit: [returned("stale"), notice({ text: "x" }), msg("working")] }, { awaitAnswer: "never" }]] };
+    const { local, projectId } = await boot([NOT_A_LIST, WORKING]);
+    const { session } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
+    await until(() => srv().core.store.nodes(session.id).filter((x) => x.kind === "notice" && "steerReturned" in (x.payload as object)).length === 2, "the notices");
+    ok(await local.call("agent.session.interrupt", { sessionId: session.id }));
+    await interrupted(session.id);
+    const none = await local.call("agent.session.resume", { sessionId: session.id, resendReturned: true });
+    expect(code(none)).toBe("INVALID_REQUEST");
+    expect(details(none)).toMatchObject({ reason: "noSteerReturned" });
+    expect(get(session.id).status).toBe("interrupted");
   });
 });
 
