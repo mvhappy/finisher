@@ -20,8 +20,9 @@
 // - **deny:** the call does not run; its tool result is `RULE_DENIED` (exit 7: do not retry),
 //   unless the deny is only for want of time (`Explained.late`: a path, a rule folder or the path
 //   worker did not answer in time; never a deny a rule matched for certain), which is the
-//   retryable `CONFLICT {reason: decisionLate}` of a decision taken again (below; #676). Its message is the provider requests' `denyMessage` (the rule and its layer, or the mode)
-//   and whose details name the reason, rule and layer. No host path reaches the model or the
+//   retryable `CONFLICT {reason: decisionLate}` of a decision taken again (below; #676). Its
+//   message is the provider requests' `denyMessage` (the rule and its layer, or the mode) and its
+//   details name the reason, rule and layer. No host path reaches the model or the
 //   session (spec §9.1): the result leaves out the name the rules decided on, and a card names
 //   its path relative to the workspace (`workspace-names.ts`), so it offers `remember: session`
 //   alone (`subject.rememberScopes`; `project` and `projectLocal` are refused `workspaceCard`,
