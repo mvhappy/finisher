@@ -294,8 +294,13 @@ moved out of `lib.rs`, which is at 599 lines); `Probe.fingerprint` becomes `fp2`
    `{"kind":"legacy"}` (point 3). On the asset the field is `location`.
 2. **Relative path grammar** (structural, checked in `fin-core`, pure): UTF-8, `/`-separated,
    1 to 4096 bytes, no empty, `.` or `..` component, no leading `/`, no `\`, NUL or control
-   character, no drive or UNC prefix. It is stored as given (no Unicode normalisation: the
-   bytes must name the file). A violation is `INVALID_OP {field: "location.path", reason}`.
+   character, no drive or UNC prefix. A path any server can hold, Windows' too: no `:`, none of
+   `< > " | ? *` (`windowsChar`), no component ending in `.` or a space, and no device name
+   (`CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM0`-`9`, `LPT0`-`9`, any case, with or
+   without an extension: `reservedName`; owner decision, 2026-11-24, final before 9 ships). It
+   is stored as given (no Unicode normalisation: the bytes must name the file). A violation is
+   `INVALID_OP {field: "location.path", reason}`; `fin-core` and finisherd read one vector table
+   (`asset_location_vectors.json`).
 3. **`legacy`.** The upcast form of a schema-8 `path` string, kept verbatim (absolute or
    relative, as 8 stored it). Accepted by replay and internal applies (an undo back to a
    schema-8 file), refused from clients by policy (`INVALID_OP {reason: "legacyRoot"}`). It
