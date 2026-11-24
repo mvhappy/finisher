@@ -6,6 +6,7 @@ import type { AgentHooksListSuccess, FinError } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import type { HookConfig } from "./config.ts";
+import type { HandlerCtx } from "../handler-ctx.ts";
 
 type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 
@@ -33,3 +34,6 @@ export function hooksHandlers(deps: HooksRpcDeps) {
       ),
   };
 }
+
+/** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
+export const rpcHandlers = (ctx: HandlerCtx) => hooksHandlers({ guard: ctx.guard, hooks: ctx.agentRuntime.hooks, dirOf: (id) => ctx.registry.dirOf(id) ?? ctx.registry.indexedDirOf(id) });

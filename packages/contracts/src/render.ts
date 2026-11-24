@@ -1,5 +1,5 @@
 // `media.render` (6E plan Task 14; Decisions 9, 17, 19, 21): an export or a QA render of a range
-// of a timeline. Its rules are in `scopes.ts`; the RPC is `media-rpcs.ts`'s.
+// of a timeline. Its RPC and rule are `rpc/media.ts`'s.
 import { Schema } from "effect";
 
 /**

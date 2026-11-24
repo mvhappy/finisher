@@ -13,6 +13,15 @@ describe("audit details", () => {
     }
   });
 
+  test("workspace_gc_takes_counts_never_a_path (7G Task 11)", () => {
+    expect(auditDetailsValid("workspace.gc", { projectId: "01project0000000000000000p", count: 3, bytes: 4096, skipped: 1, transport: "socket" })).toBe(true);
+    for (const bad of [{ path: "workspace/s1/a.png" }, { paths: ["a"] }, { bytes: 1.5 }, { hash: "sha256:00" }]) {
+      expect(auditDetailsValid("workspace.gc", bad), JSON.stringify(bad)).toBe(false);
+    }
+    // The fields are the gc's own.
+    expect(auditDetailsValid("consent.change", { bytes: 1 })).toBe(false);
+  });
+
   test("plugin_and_registry_kinds_take_ids_a_version_and_a_risk_only", () => {
     const kinds = AUDIT_KINDS.filter((k) => k.startsWith("plugin.") || k.startsWith("registry."));
     expect(kinds).toEqual(expect.arrayContaining(["plugin.install", "plugin.update", "plugin.remove", "plugin.enable", "plugin.disable", "plugin.revoke", "plugin.grant", "registry.add", "registry.remove", "registry.trust", "registry.forget", "registry.verifyFail"]));

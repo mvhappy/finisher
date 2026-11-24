@@ -3214,6 +3214,28 @@ export type SandboxMechanism =
       need: string;
     };
 /**
+ * Whether the no-network WFP filter (#441, `windows::wfp`) is installed on this host. Without
+ * it a container without `internetClient` is still refused every connection, but can tell an
+ * open port of the host from a closed one: `finisherd` warns `SANDBOX_NETWORK_UNFILTERED`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SandboxNetworkFilter".
+ */
+export type SandboxNetworkFilter =
+  | {
+      kind: "installed";
+    }
+  | {
+      kind: "missing";
+    }
+  | {
+      kind: "unreadable";
+      reason: string;
+    }
+  | {
+      kind: "notApplicable";
+    };
+/**
  * The four profiles (spec §8.10). `SandboxProfile` in TypeScript.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -11786,18 +11808,21 @@ export interface PcmParams {
  * library's root by name (`library:<library>`, #327: the binding holds the root here and the
  * facts the opener checks), and the file's raw chain below it in `fin-library`'s wire form
  * (`RawRel`), which the worker decodes. `root`, `expect` and `hydrate` are what the host binds
- * from its registry and catalogue (the worker reads the binding's).
+ * from its registry and catalogue: host only, the worker reads the binding's and its params
+ * carry none of them (`workerParams`, #327, #654).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ProxyLibraryFile".
  */
 export interface ProxyLibraryFile {
   /**
-   * `fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`.
+   * `fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`. Host only: the submitted
+   * params must carry it (`validateJobParams`), the materialiser binds it, and the worker's
+   * params leave it out (#654).
    */
-  expect: unknown;
+  expect?: unknown;
   /**
-   * The library hydrates cloud-only files when read.
+   * The library hydrates cloud-only files when read. Host only, as `expect`.
    */
   hydrate?: boolean;
   /**
@@ -13409,6 +13434,10 @@ export interface SandboxLauncherProbe {
 export interface SandboxStatus {
   agent: SandboxMechanism;
   hook: SandboxMechanism;
+  /**
+   * Windows: whether the no-network WFP filter is there (#441).
+   */
+  network: SandboxNetworkFilter;
   os: SandboxOs;
   plugin: SandboxMechanism;
   worker: SandboxMechanism;

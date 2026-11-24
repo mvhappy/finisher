@@ -60,6 +60,24 @@ pub(crate) fn strip_ops(ops: &[Op]) -> Vec<Op> {
     out
 }
 
+/// Every namespaced placeholder of `ops` another tx owns (one of an ordinal other than `ord`),
+/// with that ordinal, once each (in id slots and parameter paths).
+pub(crate) fn foreign(ops: &[Op], ord: u64) -> Vec<(u64, String)> {
+    let mut out: Vec<(u64, String)> = Vec::new();
+    for op in ops {
+        op.clone().for_each_ref(|r| {
+            if let Some(n) = prefix_len(r)
+                && let Ok(k) = r[2..n - 1].parse::<u64>()
+                && k != ord
+                && !out.iter().any(|(_, x)| x == r)
+            {
+                out.push((k, r.clone()));
+            }
+        });
+    }
+    out
+}
+
 /// Replaces `from` by `to` wherever an op of `ops` names it (id slots and path segments).
 pub(crate) fn replace(ops: &mut [Op], from: &str, to: &str) {
     for op in ops {
@@ -252,6 +270,23 @@ mod tests {
         assert_eq!(strip("$qa_x"), "$qa_x");
         assert!(owned_by("$q3_x", 3) && !owned_by("$q31_x", 3));
         assert_eq!(strip_all("op of $q12_kf0 and $q x"), "op of $kf0 and $q x");
+    }
+
+    /// Another tx's names in a form, in id slots and path segments, once each (#623).
+    #[test]
+    fn foreign_names() {
+        let o: Op = serde_json::from_value(serde_json::json!({"op": "keyframe.set",
+            "item": "$q0_c", "path": "effects.$q0_f.radius", "key": "$q0_kf0",
+            "value": 1.0, "interp": {"type": "linear"}}))
+        .unwrap();
+        let mine: Op = serde_json::from_value(serde_json::json!({"op": "effect.add",
+            "item": "$q0_c", "id": "$q2_g", "kind": "blur"}))
+        .unwrap();
+        let mut got = foreign(&[o.clone(), mine.clone(), o], 2);
+        got.sort();
+        let want = [(0, "$q0_c"), (0, "$q0_f"), (0, "$q0_kf0")].map(|(k, n)| (k, n.to_string()));
+        assert_eq!(got, want);
+        assert!(foreign(&[mine], 0).iter().all(|(k, _)| *k == 2));
     }
 
     /// A namespaced placeholder stays one segment of a parameter path (#572).

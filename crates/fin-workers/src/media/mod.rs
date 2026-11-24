@@ -302,6 +302,11 @@ impl Family for MediaFamily {
         self.state.jobs += 1;
         // A job reaches only its own inputs by name (#327): the last job's are dropped here.
         self.state.sources.set_inputs(bound::Inputs::default());
+        // Every reader the job decodes with carries its cancel (#555): a cancel ends a wait on
+        // a hardware decoder's session within 2 s rather than at the hang deadline.
+        self.state
+            .sources
+            .set_cancel(ctx.cancel_token().cancel_flag());
         // `media.capabilities` probes the full set and opens no source: it leaves a warm look
         // worker's sources (and their avoid set) as they are.
         let avoid = backends::avoid_of(job)?;
@@ -340,6 +345,7 @@ impl Family for MediaFamily {
         };
         // The timings of a failed job count too (the stages that ran).
         diag::flush(&mut self.state.render_stats, ctx);
+        self.state.sources.end_job();
         out
     }
 }

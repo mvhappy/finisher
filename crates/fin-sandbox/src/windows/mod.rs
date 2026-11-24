@@ -16,6 +16,7 @@
 //! - [`acl`]: allow-only ACE grants and revokes (the broker's primitives, Task 10), one DACL
 //!   writer at a time in the logon session ([`dacl_lock`], #454).
 //! - [`token`]: what this process's token says (the self-sandbox check of workers).
+//! - [`wfp`]: the no-network filter for containers without `internetClient` (#441).
 
 pub mod capability;
 pub mod dacl;
@@ -43,6 +44,8 @@ pub mod sid;
 pub mod token;
 #[cfg(windows)]
 pub mod wer;
+#[cfg(windows)]
+pub mod wfp;
 
 #[cfg(windows)]
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};

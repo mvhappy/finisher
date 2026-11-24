@@ -21,7 +21,7 @@ import { AgentStore, type NewSession } from "../src/agent/store.ts";
 import { withChain } from "../src/chain/chain.ts";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { Connections } from "../src/connections.ts";
-import { exitCodeOf } from "../src/console/exit-codes.ts";
+import { exitCodeOf } from "@finisher/contracts/errors";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { finError } from "../src/errors.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";

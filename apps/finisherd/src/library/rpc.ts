@@ -41,6 +41,7 @@ import type { LibraryPatch, LibraryRow, NewLibrary } from "./registry.ts";
 import type { LibraryService } from "./service.ts";
 import { childDisplay, decodeCursor, dirShape, encodeCursor, fileShape, foldStages, publicJob, withDirWarnings } from "./shape.ts";
 import { watchLibraries } from "./watch-stream.ts";
+import type { HandlerCtx } from "../handler-ctx.ts";
 
 type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 
@@ -248,3 +249,6 @@ export function libraryHandlers({ service: svc, engine, guard }: LibraryRpcDeps)
       ),
   };
 }
+
+/** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
+export const rpcHandlers = (ctx: HandlerCtx) => libraryHandlers({ service: ctx.library, engine: ctx.jobEngine, guard: ctx.guard });

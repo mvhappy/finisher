@@ -142,7 +142,8 @@ pub enum ToneMapped {
 /// library's root by name (`library:<library>`, #327: the binding holds the root here and the
 /// facts the opener checks), and the file's raw chain below it in `fin-library`'s wire form
 /// (`RawRel`), which the worker decodes. `root`, `expect` and `hydrate` are what the host binds
-/// from its registry and catalogue (the worker reads the binding's).
+/// from its registry and catalogue: host only, the worker reads the binding's and its params
+/// carry none of them (`workerParams`, #327, #654).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProxyLibraryFile {
@@ -156,10 +157,13 @@ pub struct ProxyLibraryFile {
     pub root: Option<String>,
     /// `fin-library`'s `RawRel`: `{components: [<base64>]}`.
     pub rel: Value,
-    /// `fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`.
-    pub expect: Value,
-    /// The library hydrates cloud-only files when read.
-    #[serde(default)]
+    /// `fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`. Host only: the submitted
+    /// params must carry it (`validateJobParams`), the materialiser binds it, and the worker's
+    /// params leave it out (#654).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect: Option<Value>,
+    /// The library hydrates cloud-only files when read. Host only, as `expect`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hydrate: bool,
 }
 
@@ -169,6 +173,19 @@ impl ProxyLibraryFile {
         match InputName::library(&self.library) {
             Ok(n) if n == self.input => Ok(()),
             _ => Err(invalid("file.input", "library:<library>".into())),
+        }
+    }
+
+    /// As the host takes it at submit: [`check`](Self::check), and the catalogue's `expect`
+    /// (an object), which the materialiser binds; a worker's params carry none.
+    pub fn check_submitted(&self) -> Result<(), CoreError> {
+        self.check()?;
+        match &self.expect {
+            Some(e) if e.is_object() => Ok(()),
+            _ => Err(invalid(
+                "file.expect",
+                "fin-library's Expect, required".into(),
+            )),
         }
     }
 }

@@ -7,3 +7,17 @@
 crates/fin-registry/tests/fixtures/tuf/** -text
 # Bundled plugins are hashed byte for byte (8A Decision 24).
 resources/plugins/bundled/** -text
+# Generated, unordered, one entry per line (#230, XCUT-8): a merge keeps both sides' lines; the
+# REGISTRIES_DRIFT gate (scripts/check-registries.mjs) fails on a resurrected or misordered line
+# and `pnpm regen` repairs it. Never set for a hand-written list.
+packages/contracts/src/generated/rpc-index.ts merge=union
+apps/finisherd/src/generated/handlers-index.ts merge=union
+crates/fin-core/src/events/names_rpc_gen.rs merge=union
+crates/fin-core/src/events/names_jobs_gen.rs merge=union
+# The commands plan's CLI-name mirror (D54): generated the same way, under REGISTRIES_DRIFT.
+crates/fin-core/src/events/names_cli_gen.rs merge=union
+# Append-only ledgers, one entry per line, rewritten sorted by their owner's --write; safe only
+# with their owner's history check against the merge base (errors plan: the class ledger;
+# commands plan: the name ledger).
+crates/fin-errors/tests/data/classes.txt merge=union
+packages/contracts/registry-ledger.txt merge=union

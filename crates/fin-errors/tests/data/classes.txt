@@ -260,6 +260,7 @@ REVIEW_LIMIT	conflict
 REVIEW_NOT_FOUND	validation
 REVIEW_STALE	conflict
 REVIEW_UNDECIDED	validation
+REV_GAP	conflict
 REV_UNAVAILABLE	validation
 ROLE_INVALID	validation
 ROLE_UNKNOWN	validation
@@ -270,6 +271,7 @@ ROOT_UNREACHABLE	unavailable
 ROOT_VOLUME_CHANGED	unavailable
 RULE_DENIED	denied
 SANDBOX_DISABLED	unavailable
+SANDBOX_NETWORK_UNFILTERED	unavailable
 SANDBOX_SOCKETS_EXPOSED	unavailable
 SANDBOX_UNAVAILABLE	unavailable
 SAVED_PROMPT_UNKNOWN	validation

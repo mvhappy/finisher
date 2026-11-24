@@ -20992,14 +20992,13 @@
     },
     "ProxyLibraryFile": {
       "additionalProperties": false,
-      "description": "A library file the `proxy540` and `pcm16m` stages hand the worker (5D Decision 39): the\nlibrary's root by name (`library:<library>`, #327: the binding holds the root here and the\nfacts the opener checks), and the file's raw chain below it in `fin-library`'s wire form\n(`RawRel`), which the worker decodes. `root`, `expect` and `hydrate` are what the host binds\nfrom its registry and catalogue (the worker reads the binding's).",
+      "description": "A library file the `proxy540` and `pcm16m` stages hand the worker (5D Decision 39): the\nlibrary's root by name (`library:<library>`, #327: the binding holds the root here and the\nfacts the opener checks), and the file's raw chain below it in `fin-library`'s wire form\n(`RawRel`), which the worker decodes. `root`, `expect` and `hydrate` are what the host binds\nfrom its registry and catalogue: host only, the worker reads the binding's and its params\ncarry none of them (`workerParams`, #327, #654).",
       "properties": {
         "expect": {
-          "description": "`fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`."
+          "description": "`fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`. Host only: the submitted\nparams must carry it (`validateJobParams`), the materialiser binds it, and the worker's\nparams leave it out (#654)."
         },
         "hydrate": {
-          "default": false,
-          "description": "The library hydrates cloud-only files when read.",
+          "description": "The library hydrates cloud-only files when read. Host only, as `expect`.",
           "type": "boolean"
         },
         "input": {
@@ -21024,8 +21023,7 @@
       "required": [
         "library",
         "input",
-        "rel",
-        "expect"
+        "rel"
       ],
       "type": "object"
     },
@@ -23691,6 +23689,65 @@
         }
       ]
     },
+    "SandboxNetworkFilter": {
+      "description": "Whether the no-network WFP filter (#441, `windows::wfp`) is installed on this host. Without\nit a container without `internetClient` is still refused every connection, but can tell an\nopen port of the host from a closed one: `finisherd` warns `SANDBOX_NETWORK_UNFILTERED`.",
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "installed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "missing",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The engine would not say (`reason`: its error).",
+          "properties": {
+            "kind": {
+              "const": "unreadable",
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Not Windows.",
+          "properties": {
+            "kind": {
+              "const": "notApplicable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "SandboxOs": {
       "description": "The operating system a sandbox applies on.",
       "enum": [
@@ -23729,6 +23786,14 @@
         "hook": {
           "$ref": "#/$defs/SandboxMechanism"
         },
+        "network": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/SandboxNetworkFilter"
+            }
+          ],
+          "description": "Windows: whether the no-network WFP filter is there (#441)."
+        },
         "os": {
           "$ref": "#/$defs/SandboxOs"
         },
@@ -23744,7 +23809,8 @@
         "agent",
         "hook",
         "worker",
-        "plugin"
+        "plugin",
+        "network"
       ],
       "type": "object"
     },

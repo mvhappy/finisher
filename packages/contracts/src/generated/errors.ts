@@ -273,6 +273,7 @@ export const ERROR_CLASS = {
   REVIEW_NOT_FOUND: "validation",
   REVIEW_STALE: "conflict",
   REVIEW_UNDECIDED: "validation",
+  REV_GAP: "conflict",
   REV_UNAVAILABLE: "validation",
   ROLE_INVALID: "validation",
   ROLE_UNKNOWN: "validation",
@@ -283,6 +284,7 @@ export const ERROR_CLASS = {
   ROOT_VOLUME_CHANGED: "unavailable",
   RULE_DENIED: "denied",
   SANDBOX_DISABLED: "unavailable",
+  SANDBOX_NETWORK_UNFILTERED: "unavailable",
   SANDBOX_SOCKETS_EXPOSED: "unavailable",
   SANDBOX_UNAVAILABLE: "unavailable",
   SAVED_PROMPT_UNKNOWN: "validation",
@@ -374,6 +376,13 @@ export const ERROR_CLASS = {
 /** Every code of the catalogue. */
 export type ErrorCode = keyof typeof ERROR_CLASS;
 
+/**
+ * Why `SANDBOX_NETWORK_UNFILTERED` was raised.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "NetworkUnfilteredReason".
+ */
+export type NetworkUnfilteredReason = "filterMissing" | "statusUnreadable";
 /**
  * What [`PendingFull`] counts.
  *
@@ -1162,6 +1171,7 @@ export interface ErrorDetails {
   REVIEW_UNDECIDED: {
     [k: string]: unknown;
   };
+  REV_GAP: RevGap;
   REV_UNAVAILABLE: {
     [k: string]: unknown;
   };
@@ -1192,6 +1202,7 @@ export interface ErrorDetails {
   SANDBOX_DISABLED: {
     [k: string]: unknown;
   };
+  SANDBOX_NETWORK_UNFILTERED: SandboxNetworkUnfiltered;
   SANDBOX_SOCKETS_EXPOSED: {
     [k: string]: unknown;
   };
@@ -1538,6 +1549,43 @@ export interface PendingFull {
    */
   what: "transactions" | "bytes" | "records";
 }
+/**
+ * `REV_GAP` (`fin-wasm` `core::session`): a subscribed item is not the session's next revision,
+ * so nothing was applied. The client reads the branch again (`snapshot.get`) and subscribes from
+ * its rev; `packages/preview` does that by itself.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RevGap".
+ */
+export interface RevGap {
+  /**
+   * The item's rev.
+   */
+  got: number;
+  /**
+   * The session's rev.
+   */
+  have: number;
+}
+/**
+ * `SANDBOX_NETWORK_UNFILTERED` (#441): on Windows the no-network firewall filter is missing (or
+ * its state cannot be read), so a sandboxed container without network can tell an open port of
+ * the host from a closed one. A warning; the fix is `finisherd sandbox network install`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SandboxNetworkUnfiltered".
+ */
+export interface SandboxNetworkUnfiltered {
+  /**
+   * The engine's error, for `statusUnreadable`.
+   */
+  error?: string | null;
+  /**
+   * The host's OS (`windows`).
+   */
+  os: string;
+  reason: NetworkUnfilteredReason;
+}
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 /** A value Rust has validated, passed through: `Schema.Unknown` typed as its generated type. */
@@ -1562,6 +1610,8 @@ export const LibraryIdTakenSchema = Schema.Struct({
   id: Schema.String,
 });
 export const libraryIdTakenMatches: Same<typeof LibraryIdTakenSchema.Type, LibraryIdTaken> = true;
+export const NetworkUnfilteredReasonSchema = Schema.Literals(["filterMissing", "statusUnreadable"]);
+export const networkUnfilteredReasonMatches: Same<typeof NetworkUnfilteredReasonSchema.Type, NetworkUnfilteredReason> = true;
 export const PendingFullWhatSchema = Schema.Literals(["transactions", "bytes", "records"]);
 export const pendingFullWhatMatches: Same<typeof PendingFullWhatSchema.Type, PendingFullWhat> = true;
 export const PendingFullSchema = Schema.Struct({
@@ -1570,3 +1620,14 @@ export const PendingFullSchema = Schema.Struct({
   what: PendingFullWhatSchema,
 });
 export const pendingFullMatches: Same<typeof PendingFullSchema.Type, PendingFull> = true;
+export const RevGapSchema = Schema.Struct({
+  got: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  have: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const revGapMatches: Same<typeof RevGapSchema.Type, RevGap> = true;
+export const SandboxNetworkUnfilteredSchema = Schema.Struct({
+  error: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  os: Schema.String,
+  reason: NetworkUnfilteredReasonSchema,
+});
+export const sandboxNetworkUnfilteredMatches: Same<typeof SandboxNetworkUnfilteredSchema.Type, SandboxNetworkUnfiltered> = true;

@@ -4,3 +4,4 @@ pub(crate) mod create;
 pub(crate) mod index;
 pub(crate) mod lineage;
 pub(crate) mod seen;
+pub(crate) mod seen_window;

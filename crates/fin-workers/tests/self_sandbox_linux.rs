@@ -278,7 +278,13 @@ fn media_look_runs_under_the_worker_profile() {
     let plain = fx.job(None);
     let server = Server::new();
     let job = server.job();
-    for f in ["in/snapshot.json", "in/manifest.json"] {
+    // The job's inputs too (#327): `start` grants them when they are on disk.
+    for f in [
+        "in/snapshot.json",
+        "in/manifest.json",
+        fin_media::jobs::INPUTS_FILE,
+        fin_media::jobs::BINDING_FILE,
+    ] {
         std::fs::copy(plain.path(f), job.path(f)).unwrap();
     }
     let sources = vec![
