@@ -46,6 +46,7 @@ test("first-party templates: listed, found by bare name, never a pack reference"
 test("renderFacts into exportPreflight: every missing original listed, a proxy never stands in", async () => {
   const sd = join(tmp, "sd");
   const dir = join(tmp, "p");
+  const roots = JSON.stringify({ project: dir, libraries: {}, folders: {} });
   const e = (engine = await Engine.create(sd, dir, "Preflight", "30"));
   const committed = await e.commit(
     tx("t1", 0, [
@@ -57,7 +58,7 @@ test("renderFacts into exportPreflight: every missing original listed, a proxy n
   );
   // Minted ids carry the device tag (spec 4 §4.9.1): `a1_<tag>`, `a2_<tag>`.
   const { $a1: a1, $a2: a2 } = JSON.parse(committed).bindings as Record<string, string>;
-  const render = JSON.parse(await e.renderFacts("main", "tl1")) as RenderFacts;
+  const render = JSON.parse(await e.renderFacts(roots, "main", "tl1")) as RenderFacts;
   expect(render.resolution).toEqual({ width: expect.any(Number), height: expect.any(Number) });
   const template = templateFind("av1-web");
   if (template === null) throw new Error("av1-web is first-party");

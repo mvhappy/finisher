@@ -47,6 +47,7 @@ function smallFingerprint(bytes: Buffer, mtimeNs: bigint): string {
 test("facts at the head and at a rev; missing originals listed; nothing written", async () => {
   const sd = join(tmp, "sd");
   const dir = join(tmp, "p");
+  const roots = JSON.stringify({ project: dir, libraries: {}, folders: {} });
   const e = (engine = await Engine.create(sd, dir, "Facts", "30"));
   const a1 = join(tmp, "a1.mov");
   writeFileSync(a1, "twelve bytes");
@@ -55,7 +56,7 @@ test("facts at the head and at a rev; missing originals listed; nothing written"
   // Minted ids carry the device tag (spec 4 §4.9.1): `a1_<tag>`, `a2_<tag>`.
   const first = JSON.parse(await e.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", path: a1, duration: "10", video, fingerprint: fp }, clip("$c1", "$a1", "0")])));
   const asset1: string = first.bindings.$a1;
-  const head = JSON.parse(await e.renderFacts("main", "tl1")) as RenderFacts;
+  const head = JSON.parse(await e.renderFacts(roots, "main", "tl1")) as RenderFacts;
   expect(head.rev).toBe(1);
   expect(head.range).toMatchObject({ from: "0", to: "5", frames: 150 });
   expect(head.originals).toEqual([{ asset: asset1, kind: "media", state: "ok", fingerprint: fp, fingerprintMatches: true, probeError: expect.any(String) }]);
@@ -64,17 +65,17 @@ test("facts at the head and at a rev; missing originals listed; nothing written"
     await e.commit(tx("t2", 1, [{ op: "asset.add", id: "$a2", path: join(tmp, "gone.mov"), duration: "10", video, fingerprint: "fp1:x" }, clip("$c2", "$a2", "5")])),
   );
   const asset2: string = second.bindings.$a2;
-  const later = JSON.parse(await e.renderFacts("main", "tl1", "0", "10")) as RenderFacts;
+  const later = JSON.parse(await e.renderFacts(roots, "main", "tl1", "0", "10")) as RenderFacts;
   expect(later.rev).toBe(2);
   expect(later.originals.map((o) => [o.asset, o.state])).toEqual([[asset1, "ok"], [asset2, "missing"]]);
   // At rev 1 the later commit is not there.
-  const atOne = JSON.parse(await e.renderFacts("main", "tl1", null, null, { rev: 1 })) as RenderFacts;
+  const atOne = JSON.parse(await e.renderFacts(roots, "main", "tl1", null, null, { rev: 1 })) as RenderFacts;
   expect(atOne).toEqual(head);
 
-  expect((await rejection(e.renderFacts("main", "tl1", "0", "11"))).code).toBe("INVALID_RANGE");
-  expect((await rejection(e.renderFacts("main", "tl1", "x"))).code).toBe("INVALID_TIME");
-  expect((await rejection(e.renderFacts("main", "tl1", null, null, { rev: 9 }))).code).toBe("REV_UNAVAILABLE");
-  expect((await rejection(e.renderFacts("main", "tl1", null, null, { rev: 1.5 }))).code).toBe("INVALID_REQUEST");
-  expect((await rejection(e.renderFacts("main", "nope"))).code).toBe("NOT_FOUND");
+  expect((await rejection(e.renderFacts(roots, "main", "tl1", "0", "11"))).code).toBe("INVALID_RANGE");
+  expect((await rejection(e.renderFacts(roots, "main", "tl1", "x"))).code).toBe("INVALID_TIME");
+  expect((await rejection(e.renderFacts(roots, "main", "tl1", null, null, { rev: 9 }))).code).toBe("REV_UNAVAILABLE");
+  expect((await rejection(e.renderFacts(roots, "main", "tl1", null, null, { rev: 1.5 }))).code).toBe("INVALID_REQUEST");
+  expect((await rejection(e.renderFacts(roots, "main", "nope"))).code).toBe("NOT_FOUND");
   expect(readdirSync(sd)).not.toContain("jobs");
 });
