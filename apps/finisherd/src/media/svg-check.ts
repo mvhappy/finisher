@@ -34,6 +34,9 @@
 // (`facesRefused`: the part skip says so, not retryable), and starts nothing. A faced check starts
 // only for the bytes the fingerprint's pass names: a file changed under its fingerprint (hashed in
 // place, or staged) is `changed`, never checked, and backed off for that file and pass only (#275).
+// A font file the worker finds other bytes than its SHA-256 (twice) is `changed` too, but backed
+// off by that font file, the faces and the pass, whichever SVG file is checked: every twin file
+// of the fingerprint would submit the same stale font, so a look's search for one ends (#584).
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -87,12 +90,14 @@ export interface SvgCheckDeps {
  * fingerprint's pass: both backed off; or the caller's hashed file is no longer a regular file:
  * not backed off),
  * `backedOff` (it hung or was interrupted lately, so it is not checked again yet), or `unchecked`
- * (the check could not run or ended without a verdict).
+ * (the check could not run or ended without a verdict). `font` (a look's faced check, #584): a
+ * font file, not the SVG file, is other bytes than its SHA-256 (or was lately): another file of
+ * the fingerprint would meet the same font, so a look tries none.
  */
 export type EnsureOutcome =
   | { readonly kind: "verdict"; readonly verdict?: SvgVerdict }
-  | { readonly kind: "changed" }
-  | { readonly kind: "backedOff" }
+  | { readonly kind: "changed"; readonly font?: true }
+  | { readonly kind: "backedOff"; readonly font?: true }
   | { readonly kind: "unchecked"; readonly error: FinError };
 
 export interface SvgChecks {
@@ -240,11 +245,22 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
     }
   };
 
-  /** One job's end, waited for while `stage` (and the font files of `faces`) is held for it. */
-  const run = (engine: CheckEngine, fingerprint: string, blake3: string, stage: string, deadline: Deadline, faces: ReadonlyArray<FaceSource>): Effect.Effect<JobView, FinError> =>
+  /** The SHA-256s of `faces` another file of the same bytes is held for, into `shared`. */
+  const noteShared = (faces: ReadonlyArray<FaceSource>, shared: Set<string>) => {
+    for (const f of faces) if ((fontsBy.get(f.sha256)?.size ?? 0) > 1) shared.add(f.sha256);
+  };
+
+  /**
+   * One job's end, waited for while `stage` (and the font files of `faces`) is held for it. A face
+   * whose bytes another file is held for too, at the start or the end, goes into `shared`: the
+   * job's prepare may have copied that file (`font` gives the first held), so a refusal of it
+   * names no one file (#584 review).
+   */
+  const run = (engine: CheckEngine, fingerprint: string, blake3: string, stage: string, deadline: Deadline, faces: ReadonlyArray<FaceSource>, shared: Set<string>): Effect.Effect<JobView, FinError> =>
     Effect.gen(function* () {
       hold(blake3, stage);
       holdFonts(faces, 1);
+      noteShared(faces, shared);
       const named = faces.map((f) => ({ sha256: f.sha256, face: f.face }));
       const params = { fingerprint, blake3, ...(named.length === 0 ? {} : { faces: named }) };
       const job = yield* engine.submit(owner, { kind: MEDIA_SVG_CHECK, params, maxAttempts: 1 });
@@ -256,14 +272,20 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
       ),
       Effect.ensuring(
         Effect.sync(() => {
+          noteShared(faces, shared);
           letGo(blake3, stage);
           holdFonts(faces, -1);
         }),
       ),
     );
 
-  /** `expect` (a look's faced check): the BLAKE3 the staged bytes must have, else `SVG_UNCHECKED {reason: changed}`, nothing submitted. */
-  const check = (fingerprint: string, stage: string, sources: ReadonlyArray<FaceSource> = [], expect?: string): Effect.Effect<SvgCheckResult, FinError> =>
+  /**
+   * `expect` (a look's faced check): the BLAKE3 the staged bytes must have, else `SVG_UNCHECKED
+   * {reason: changed}`, nothing submitted. `drifted` is told the SHA-256 of a font file that is
+   * still other bytes on the second run (the check is then `changed` too), and whether another
+   * file of those bytes was held meanwhile (then the refused file is not known).
+   */
+  const check = (fingerprint: string, stage: string, sources: ReadonlyArray<FaceSource> = [], expect?: string, drifted?: (sha256: string, shared: boolean) => void): Effect.Effect<SvgCheckResult, FinError> =>
     Effect.gen(function* () {
       // The faces, sorted and once each (a pin's face named under two keys is one face).
       const faces = sortedFaces(sources);
@@ -284,7 +306,8 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
       if (engine === undefined) return yield* Effect.fail(unchecked(fingerprint, "workerUnavailable"));
       // One deadline for both runs (D4): `asset.probe` is held at most the table's wait.
       const deadline = deadlineIn(deps.waitMs ?? SVG_CHECK_WAIT_MS);
-      let done = yield* run(engine, fingerprint, blake3, stage, deadline, faces);
+      const shared = new Set<string>();
+      let done = yield* run(engine, fingerprint, blake3, stage, deadline, faces, shared);
       // A deduped job that started after every owner's staging was gone: the joined result, when
       // another owner's job kept one, else once more with these bytes.
       if (done.state === "failed" && done.error?.code === "JOB_INPUT_INVALID") {
@@ -293,10 +316,14 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
           yield* Effect.promise(() => pointAt(blake3, joined));
           return yield* settle(joined);
         }
-        done = yield* run(engine, fingerprint, blake3, stage, deadline, faces);
+        done = yield* run(engine, fingerprint, blake3, stage, deadline, faces, shared);
         // A font file that is still other bytes than its SHA-256 (replaced since it was hashed): changed.
         const file = (done.error?.details as { file?: unknown } | undefined)?.file;
-        if (done.state === "failed" && done.error?.code === "JOB_INPUT_INVALID" && typeof file === "string" && file.startsWith("in/fonts/")) return yield* Effect.fail(unchecked(fingerprint, "changed", done.error));
+        if (done.state === "failed" && done.error?.code === "JOB_INPUT_INVALID" && typeof file === "string" && file.startsWith("in/fonts/")) {
+          const sha256 = file.slice("in/fonts/".length);
+          drifted?.(sha256, shared.has(sha256));
+          return yield* Effect.fail(unchecked(fingerprint, "changed", done.error));
+        }
       }
       const v = verdictOf(done, fingerprint, policyNow(), blake3, named ?? []);
       if (v.backoff === true) backOff(fingerprint, named);
@@ -339,6 +366,10 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
     /** A look's faced check of this file when it is not the pass's bytes `pass`: backed off (this file, those bytes only), never checked. */
     const drift = (pass: string) => `${fingerprint}\0${path}\0${pass}`;
     const changed = (pass: string): EnsureOutcome => (backOff(drift(pass), named), { kind: "changed" });
+    /** A faced check whose font file `font` is not its SHA-256: backed off for that font source, these faces and the pass `pass`, whichever SVG file (#584). */
+    const fontDrift = (font: string, pass: string) => `font\0${font}\0${pass}`;
+    let driftedFont: string | undefined;
+    let driftShared = false;
     let expect: string | undefined;
     const p = (async (): Promise<EnsureOutcome> => {
       try {
@@ -350,6 +381,7 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
           const pass = await passed(fingerprint);
           const own = pass === undefined ? undefined : await lookup(pass.blake3, named);
           if (own !== undefined) return { kind: "verdict", verdict: own };
+          if (faces.some((f) => backedOff(fontDrift(f.path, pass?.blake3 ?? ""), named))) return { kind: "backedOff", font: true };
           if (pass !== undefined) {
             if (backedOff(drift(pass.blake3), named)) return { kind: "backedOff" };
             if ((await hashInPlace(path)) !== pass.blake3) return changed(pass.blake3);
@@ -382,9 +414,15 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
         const probed = JSON.parse(out) as { kind?: string; fingerprint?: string };
         // The file changed since the manifest was written: the next look meets the new one (a faced check backs off).
         if (probed.kind !== "svg" || probed.fingerprint !== fingerprint) return expect === undefined ? { kind: "changed" } : changed(expect);
-        const exit = await Effect.runPromiseExit(check(fingerprint, stage, faces, expect));
+        const exit = await Effect.runPromiseExit(check(fingerprint, stage, faces, expect, (sha256, shared) => ((driftedFont = sha256), (driftShared = shared))));
         if (Exit.isSuccess(exit)) return { kind: "verdict", verdict: { ok: true, result: exit.value } };
         const e = Cause.squash(exit.cause) as FinError;
+        // A font file is not its SHA-256: that source is backed off, not this SVG file (any twin would
+        // submit it again); unless another file of its bytes was held meanwhile, which the job may have read.
+        if (driftedFont !== undefined) {
+          if (!driftShared) for (const f of faces) if (f.sha256 === driftedFont) backOff(fontDrift(f.path, expect ?? ""), named);
+          return { kind: "changed", font: true };
+        }
         // The staged bytes are not the pass's (the file changed after it was hashed), or a font file is not its SHA-256.
         if (expect !== undefined && e.code === "SVG_UNCHECKED" && (e.details as { reason?: unknown } | undefined)?.reason === "changed") return changed(expect);
         if (e.code === "SVG_UNSAFE" || e.code === "SVG_INVALID") return { kind: "verdict", verdict: { ok: false, error: { code: e.code, message: e.message, details: e.details, ...(e.fix === undefined ? {} : { fix: e.fix }) } } };
@@ -463,8 +501,9 @@ function noChecks(): SvgChecks {
  * its families (`lookPass`, #275), starting the faced check it lacks with those faces' font files
  * (the manifest's font sources, `svg-faces.ts`); each one without a pass gets a check started from
  * its original (`ensure`), and its layer is skipped `svgUnchecked` this time. Each fingerprint is
- * listed and checked once, from the first of its assets' files not `changed` or backed off. Without `checks` (a
- * host with no media checks) the list is empty and no SVG is drawn.
+ * listed and checked once, from the first of its assets' files not `changed` or backed off; a
+ * drifted font file (`font`) ends the search, as every file would meet it (#584). Without `checks`
+ * (a host with no media checks) the list is empty and no SVG is drawn.
  */
 export async function writeLookSvgChecks(inDir: string, checks: Pick<SvgChecks, "lookPass" | "ensure"> | undefined): Promise<void> {
   const listed: SvgChecked[] = [];
@@ -475,17 +514,26 @@ export async function writeLookSvgChecks(inDir: string, checks: Pick<SvgChecks, 
       () => undefined,
     );
     const resolve = (families: ReadonlyArray<string>) => faceSources(facesFor(families, pins), manifest);
-    // Each fingerprint once, with its assets' files in order: a check moves to the next file when
-    // one is changed or backed off (a drifted file never starves a healthy twin).
-    const files = new Map<string, string[]>();
-    for (const a of manifest.assets) if (a.kind === "svg") files.set(a.fingerprint, [...(files.get(a.fingerprint) ?? []), ...(a.original == null ? [] : [a.original.path])]);
+    // Each fingerprint once, with its assets' files in order, each once: a check moves to the next
+    // file when one is changed or backed off (a drifted file never starves a healthy twin), unless
+    // a font file drifted (#584).
+    const files = new Map<string, Set<string>>();
+    for (const a of manifest.assets) {
+      if (a.kind !== "svg") continue;
+      const paths = files.get(a.fingerprint) ?? new Set<string>();
+      files.set(a.fingerprint, paths);
+      if (a.original != null) paths.add(a.original.path);
+    }
     for (const [fingerprint, paths] of files) {
       const pass = await checks.lookPass(fingerprint, resolve);
       if (pass !== undefined) listed.push(pass.checked);
       const wants = pass === undefined ? undefined : pass.wants;
       if (pass !== undefined && wants === undefined) continue;
       void (async () => {
-        for (const path of paths) if (!["changed", "backedOff"].includes((await checks.ensure(fingerprint, path, undefined, wants)).kind)) return;
+        for (const path of paths) {
+          const done = await checks.ensure(fingerprint, path, undefined, wants);
+          if ((done.kind !== "changed" && done.kind !== "backedOff") || done.font === true) return;
+        }
       })();
     }
   }

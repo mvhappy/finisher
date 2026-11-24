@@ -188,6 +188,7 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
     ("help", By::Person, &["help"]),
     ("help", By::Person, &["help", "review"]),
     // project
+    ("project.list", By::Person, &["project", "list"]),
     ("project.status", By::Person, &["project", "status"]),
     ("project.verify", By::Person, &["project", "verify"]),
     ("project.compact", By::Person, &["project", "compact"]),
