@@ -339,14 +339,15 @@ describe("built-in workspace tools under the path rules", () => {
     expect(store.approvals(h.s.id)).toHaveLength(1);
   });
 
-  test("other cards offer every scope; a card no rule could lift offers none (#592 item 5)", () => {
+  test("other cards offer their scopes (a host path no project, #672); a card no rule could lift offers none (#592 item 5)", () => {
     const base = { tag: "provider.request", payload: { file_path: "/p/a.txt" }, rule: "r", layer: "local" as const };
-    expect(subjectOf({ ...base, command: "tool:Read(/p/a.txt)" }).rememberScopes).toEqual(["session", "projectLocal", "project"]);
+    expect(subjectOf({ ...base, command: "tool:Read(/p/a.txt)" }).rememberScopes).toEqual(["session", "projectLocal"]);
+    expect(subjectOf({ ...base, command: "tool:Read(a.txt)" }).rememberScopes).toEqual(["session", "projectLocal", "project"]);
     expect(subjectOf({ ...base, command: "tool:Read(/p/a.txt)", remember: false }).rememberScopes).toEqual([]);
     expect(subjectOf({ ...base, command: "tool:workspace_read(./a.txt)", workspace: "given" })).toMatchObject({ workspace: "given", rememberScopes: ["session"] });
     // An older stored card (no `rememberScopes`) is judged by what the server wrote.
     expect(scopesOf({ subject: { command: "tool:workspace_read(./a.txt)", workspace: "real" } })).toEqual(["session"]);
-    expect(scopesOf({ subject: { command: "tool:Read(/p/a.txt)" } })).toEqual(["session", "projectLocal", "project"]);
+    expect(scopesOf({ subject: { command: "tool:Read(/p/a.txt)" } })).toEqual(["session", "projectLocal"]);
   });
 
   test("a path meets the rules as the tool opens it: backslashes and `.` segments are no way around them", async () => {

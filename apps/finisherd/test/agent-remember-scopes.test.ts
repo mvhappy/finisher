@@ -1,0 +1,168 @@
+// The scopes a card offers to remember at (owner decision 2026-11-24, #672; #592): a card naming a
+// host-absolute path offers `session` and `projectLocal` (`session` alone inside the session's
+// workspace), a shell text card `session` and `projectLocal`, any other card every scope; an answer
+// or a `remember` at another scope is refused `INVALID_REQUEST {field: remember, reason}` before
+// anything is written. Judged from the card's command, so a card stored before is served the same.
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Approval, RememberScope, Session } from "@finisher/contracts";
+import { Effect } from "effect";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { AgentApprovals, scopesOf, subjectOf } from "../src/agent/approvals.ts";
+import { manualClock, systemIds } from "../src/agent/clock.ts";
+import { hostPathOf, inSessionWorkspace } from "../src/agent/host-paths.ts";
+import { remember } from "../src/agent/remember.ts";
+import { withScopes } from "../src/agent/remember-scopes.ts";
+import { RuleStore } from "../src/agent/rule-store.ts";
+import { AgentStore, type NewSession } from "../src/agent/store.ts";
+import { type ControlStore, openControlStore } from "../src/control/db.ts";
+import { PEOPLE } from "./support/runtime-doubles.ts";
+
+const ALL: readonly RememberScope[] = ["session", "projectLocal", "project"];
+const LOCAL: readonly RememberScope[] = ["session", "projectLocal"];
+const SESSION: readonly RememberScope[] = ["session"];
+
+describe("host-paths", () => {
+  test("a posix, Windows drive (both slashes) or UNC path of a file tool is host-absolute", () => {
+    expect(hostPathOf("tool:Read(/data/notes.md)")).toBe("/data/notes.md");
+    expect(hostPathOf("tool:Write(C:/Users/me/a.txt)")).toBe("C:/Users/me/a.txt");
+    expect(hostPathOf("tool:Edit(c:\\Users\\me\\a.txt)")).toBe("c:\\Users\\me\\a.txt");
+    expect(hostPathOf("tool:Read(//host/share/a.txt)")).toBe("//host/share/a.txt");
+    expect(hostPathOf("tool:Read(\\\\host\\share\\a.txt)")).toBe("\\\\host\\share\\a.txt");
+    expect(hostPathOf("tool:apply_patch(/p/x.rs)")).toBe("/p/x.rs");
+  });
+  test("a relative path, a glob, a bare tool, a fin command, a shell command or a drive-relative path is not", () => {
+    for (const c of ["tool:Read(a.txt)", "tool:Read(./a/b)", "tool:Read(sub/a.key)", "tool:Read(/data/*.md)", "tool:Read(**/a)", "tool:Read", "checkpoint", "rpc:history.checkpoint", "tool:Bash(/usr/bin/ls)", "tool:shell(/bin/rm x)", "tool:Read(C:a.txt)", "tool:Read(~/a)", "tool:WebFetch(https://x.y/a)"]) {
+      expect(hostPathOf(c), c).toBeUndefined();
+    }
+  });
+  test("a path in a session's workspace holds `/workspace/<session>/` (or ends there), on either slash", () => {
+    expect(inSessionWorkspace("/p/workspace/S1/a.txt", "S1")).toBe(true);
+    expect(inSessionWorkspace("/p/workspace/S1", "S1")).toBe(true);
+    expect(inSessionWorkspace("C:\\p\\workspace\\S1\\a.txt", "S1")).toBe(true);
+    expect(inSessionWorkspace("/p/workspace/S12/a.txt", "S1")).toBe(false);
+    expect(inSessionWorkspace("/p/workspace/S2/a.txt", "S1")).toBe(false);
+    expect(inSessionWorkspace("/p/myworkspace/S1/a.txt", "S1")).toBe(false);
+    expect(inSessionWorkspace("/p/workspace/S1/a.txt", "")).toBe(false);
+  });
+});
+
+describe("scopesOf", () => {
+  const offered = (command: string, more: Record<string, unknown> = {}, sessionId = "S1") => scopesOf({ subject: { command, ...more }, sessionId });
+  test("a host-absolute path card offers session and projectLocal; in the session's workspace session alone", () => {
+    for (const c of ["tool:Read(/data/notes.md)", "tool:Write(C:/Users/me/a.txt)", "tool:Read(//host/share/a.txt)"]) expect(offered(c), c).toEqual(LOCAL);
+    expect(offered("tool:Read(/p/workspace/S1/a.txt)")).toEqual(SESSION);
+    expect(offered("tool:Write(C:/p/workspace/S1/a.txt)")).toEqual(SESSION);
+    // Another session's workspace is just a host path.
+    expect(offered("tool:Read(/p/workspace/S2/a.txt)")).toEqual(LOCAL);
+  });
+  test("a shell text card offers session and projectLocal, whatever its text", () => {
+    for (const c of ["tool:Bash(ls)", "tool:Bash(cat /p/workspace/S1/a.txt)", "tool:shell(ls -la)"]) expect(offered(c), c).toEqual(LOCAL);
+  });
+  test("a relative, glob or fin-command card offers every scope; a workspace card session; remember: false none", () => {
+    for (const c of ["tool:Read(a.txt)", "tool:Read(/data/*.md)", "checkpoint", "tool:WebFetch"]) expect(offered(c), c).toEqual(ALL);
+    expect(offered("tool:workspace_read(./a.txt)", { workspace: "real" })).toEqual(SESSION);
+    expect(offered("tool:Read(/data/a.txt)", { remember: false })).toEqual([]);
+    expect(offered("tool:Bash(ls)", { remember: false })).toEqual([]);
+  });
+  test("a card written with its session lists what it offers (`subjectOf`)", () => {
+    const base = { tag: "provider.request", payload: { file_path: "/p/workspace/S1/a.txt" }, rule: "harness.ask", layer: "local" as const };
+    expect(subjectOf({ ...base, command: "tool:Read(/p/workspace/S1/a.txt)", sessionId: "S1" }).rememberScopes).toEqual(SESSION);
+    expect(subjectOf({ ...base, command: "tool:Read(/p/workspace/S1/a.txt)" }).rememberScopes).toEqual(LOCAL);
+    expect(subjectOf({ ...base, command: "tool:Read(a.txt)", sessionId: "S1" }).rememberScopes).toEqual(ALL);
+  });
+  test("a served card is given its scopes, or narrowed to them (`withScopes`); others are left alone", () => {
+    expect(withScopes("provider", { command: "tool:Read(/d/a)" }, "S1")).toMatchObject({ rememberScopes: LOCAL });
+    expect(withScopes("provider", { command: "tool:Read(/p/workspace/S1/a)", rememberScopes: ALL }, "S1")).toMatchObject({ rememberScopes: SESSION });
+    const kept = { command: "tool:Read(a.txt)", rememberScopes: SESSION };
+    expect(withScopes("provider", kept, "S1")).toBe(kept);
+    expect(withScopes("budget", { kind: "money" }, "S1")).toEqual({ kind: "money" });
+  });
+});
+
+describe("answers and remember over a real control.db", () => {
+  let dir: string;
+  let proj: string;
+  let control: ControlStore;
+  let store: AgentStore;
+  let ruleStore: RuleStore;
+  let approvals: AgentApprovals;
+  const clock = manualClock(1_794_571_200_000);
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "remember-scopes-"));
+    proj = join(dir, "proj");
+    mkdirSync(proj);
+    control = openControlStore(dir, { serverId: "sid", checkpoint: false });
+    store = new AgentStore(control, dir, clock, systemIds(clock));
+    ruleStore = new RuleStore(control.db);
+    approvals = new AgentApprovals({ control, store, clock });
+  });
+  afterEach(async () => {
+    await control.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const newSession = (): NewSession => ({
+    id: systemIds(clock).ulid(), projectId: "P1", harness: "codex", provider: "openai", model: "m", weights: "closed", role: "editor", mode: "draft",
+    rootBranch: "agent/editor-1", base: { branch: "main", seq: 3 }, budget: {}, createdBy: { principal: { kind: "local", id: "local" } },
+  });
+  async function card(command: (s: Session) => string, stored?: Record<string, unknown>) {
+    const s = await store.createSession(newSession());
+    store.apply(s.id, { kind: "ready" });
+    store.startRun(s.id, { trigger: "prompt", headAtStart: 3 });
+    const subject = stored ?? subjectOf({ command: command(s), tag: "provider.request", payload: {}, rule: "harness.ask", layer: "local", sessionId: s.id });
+    const id = store.openApproval({ sessionId: s.id, kind: "provider", subject: stored === undefined ? subject : { command: command(s), ...stored }, argsHash: "h", expiresAt: clock.now() + 60_000 }).approval.id;
+    return store.approval(id)!;
+  }
+  const deps = () => ({ ruleStore, sessions: store, dirOf: () => proj, audit: { append: () => {} } as never, clock });
+  const refusedAnswer = (a: Approval, scope: RememberScope) => Effect.runPromise(Effect.flip(approvals.answer(a.id, "allow", PEOPLE, scope)));
+
+  test("a host-absolute path card refuses project (hostPath) before anything is written; session and projectLocal are written", async () => {
+    const a = await card(() => "tool:Read(/data/notes.md)");
+    expect(a.subject).toMatchObject({ rememberScopes: LOCAL });
+    expect(await refusedAnswer(a, "project")).toMatchObject({ code: "INVALID_REQUEST", details: { field: "remember", reason: "hostPath", scope: "project" } });
+    expect(store.approval(a.id)!.status).toBe("open");
+    expect(() => remember(deps(), a, "allow", "project", PEOPLE)).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "hostPath" }) }));
+    expect(existsSync(join(proj, "finisher.rules.json"))).toBe(false);
+    for (const scope of LOCAL) expect(remember(deps(), a, "allow", scope, PEOPLE).rule).toMatchObject({ command: "tool:Read(/data/notes.md)", layer: "local" });
+  });
+  test("a Windows drive or UNC card refuses project too", async () => {
+    for (const c of ["tool:Write(C:/Users/me/a.txt)", "tool:Read(//host/share/a.txt)"]) {
+      const a = await card(() => c);
+      expect(await refusedAnswer(a, "project"), c).toMatchObject({ details: { reason: "hostPath" } });
+    }
+  });
+  test("a CLI card in the session's workspace offers session alone: projectLocal and project are refused hostPath", async () => {
+    const a = await card((s) => `tool:Read(${proj}/workspace/${s.id}/a.txt)`);
+    expect(a.subject).toMatchObject({ rememberScopes: SESSION });
+    for (const scope of ["projectLocal", "project"] as const) {
+      expect(await refusedAnswer(a, scope), scope).toMatchObject({ details: { field: "remember", reason: "hostPath", scope } });
+      expect(() => remember(deps(), a, "allow", scope, PEOPLE), scope).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "hostPath" }) }));
+    }
+    expect(remember(deps(), a, "allow", "session", PEOPLE).rule).toMatchObject({ sessionId: a.sessionId });
+  });
+  test("a shell text card refuses project (shellCard); projectLocal is written", async () => {
+    const a = await card(() => "tool:Bash(ls -la)");
+    expect(a.subject).toMatchObject({ rememberScopes: LOCAL });
+    expect(await refusedAnswer(a, "project")).toMatchObject({ details: { field: "remember", reason: "shellCard", scope: "project" } });
+    expect(() => remember(deps(), a, "allow", "project", PEOPLE)).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "shellCard" }) }));
+    expect(remember(deps(), a, "allow", "projectLocal", PEOPLE).rule).toMatchObject({ command: "tool:Bash(ls -la)" });
+  });
+  test("a relative card still offers and writes project", async () => {
+    const a = await card(() => "tool:Read(a.txt)");
+    expect(a.subject).toMatchObject({ rememberScopes: ALL });
+    expect(remember(deps(), a, "allow", "project", PEOPLE).rule).toMatchObject({ command: "tool:Read(a.txt)", layer: "project" });
+    expect(existsSync(join(proj, "finisher.rules.json"))).toBe(true);
+  });
+  test("a card stored before (no rememberScopes, or every scope) is served and refused by its command", async () => {
+    const none = await card(() => "tool:Read(/data/a.txt)", {});
+    expect(none.subject).toMatchObject({ rememberScopes: LOCAL });
+    expect(store.approvals(none.sessionId).map((x) => (x.subject as { rememberScopes?: unknown }).rememberScopes)).toEqual([LOCAL]);
+    expect(await refusedAnswer(none, "project")).toMatchObject({ details: { reason: "hostPath" } });
+    const old = await card((s) => `tool:Read(/p/workspace/${s.id}/a.txt)`, { rememberScopes: ALL });
+    expect(old.subject).toMatchObject({ rememberScopes: SESSION });
+    expect(await refusedAnswer(old, "projectLocal")).toMatchObject({ details: { reason: "hostPath" } });
+  });
+});
