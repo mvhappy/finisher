@@ -11,8 +11,8 @@
 // holds `<project>/workspace/<session>/`, so it lifts nothing in another session: such a card
 // is remembered at `session` scope only, `project` and `projectLocal` refused (`INVALID_REQUEST
 // {reason: workspaceCard}`, `approvals.ts` `scopesOf`; owner decision 2026-11-24, #592). A card
-// naming a host-absolute path (`host-paths.ts`) or a shell text card is never written to the
-// shared file: `project` is refused (`reason: hostPath | shellCard`; a host path in the session's
+// naming a host-absolute path (`host-paths.ts`; a text card holding a host-path token too) or a
+// shell text card is never written to the shared file: `project` is refused (`reason: hostPath | shellCard`; a host path in the session's
 // workspace offers `session` alone, as #592), so the file never holds one machine's paths, which
 // lift nothing elsewhere (owner decision 2026-11-24, #672; a portable form follows it). Both
 // amend the shared-file default below. Where it is written (owner decision 2026-11-08):
