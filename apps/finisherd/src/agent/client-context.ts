@@ -87,11 +87,13 @@ export async function returnedSaid<N extends NodeLike>(n: N, stored: StoredNode)
 
 async function restore(x: { nodeId?: unknown }, sessionId: string, stored: StoredNode): Promise<unknown> {
   const node = typeof x?.nodeId === "string" ? await stored(sessionId, x.nodeId) : undefined;
-  const m = node?.kind === "userMessage" ? (node.payload as { text?: unknown; trigger?: unknown; clientContext?: ClientContext } | null) : undefined;
+  const m = node?.kind === "userMessage" ? (node.payload as { text?: unknown; trigger?: unknown; clientContext?: unknown } | null) : undefined;
+  const text = m?.trigger === "steer" ? m.text : undefined;
+  if (typeof text !== "string") return x;
   // Only a context the contract accepts is restored: a stored one of another shape keeps the entry.
-  const ctx = m?.trigger === "steer" && typeof m.text === "string" ? contextOf(m.clientContext) : undefined;
+  const ctx = contextOf(m?.clientContext);
   if (ctx === undefined) return x;
-  return { ...x, ...saidPayload(said(m!.text as string, ctx)) };
+  return { ...x, ...saidPayload(said(text, ctx)) };
 }
 
 const decodeContext = Schema.decodeUnknownSync(ClientContext);
