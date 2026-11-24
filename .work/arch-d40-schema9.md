@@ -1,7 +1,7 @@
 # arch-d40-schema9
 
 Goal: model step 8 -> 9 (arch D39 #298, D40 #301, #302): step classes, unknown members kept, asset identity/location, content-identity cache keys, client-op upcaster step.
-Status: Tasks 1-10, 13-14 built; riders merged and integrated; batch 1 fix round 5 (N1 mark_at, N2 frames, O1 basis cost), Tasks 11+15 and 12 in progress; fin-node addon rebuilt 2026-11-24 (3 fin undo tests pass).
+Status: Tasks 1-10, 13-14 built; riders merged and integrated; batch 1 fix round 5 (N1 mark_at, N2 frames, O1 basis cost), Task 12 done (be628efd8); Tasks 11+15 in progress; fin-node addon rebuilt 2026-11-24 (3 fin undo tests pass).
 Next step: finish batch 1 round 5, Tasks 11/12/15; reviews (codex_o out until 2026-11-29 07:32 - owner asked: codex provider / Opus / wait); Task 16 specs; re-merge integration; land.
 Blockers/questions: none. Owner 2026-11-23 (#298): Q1 all four riders (Tx.seenRev; Tx.subject/stack; generator item; open transition kind+params) join the breaking 8 -> 9 step; Q2 schema 9 keeps m0012, U2 renumbers to m0013/m0014.
 Open: Task 3 gaps - fin-wasm has no floor; additive derived tables stale under older writer.
@@ -25,3 +25,4 @@ Open: lane C: fin-workers struct-literal edits not run (only clippy with FIN_*_C
 Open: batch 2 residuals: Roots.project still from TS (fin-node 8 call sites); media.folder.map may write a second id at a held root (deliberate); folder claim survives a failed commit (harmless).
 Open: Task 13 residuals: media cache pin_project keeps a converted asset's fp1 entries pinned while the project is open (ages out when closed; issue at landing); fin-media jobs/manifest.rs OriginalFile doc still says "path the user gave" (fix with a regen).
 Open: template-check real-worker tests (9) + template-gate-server 1 need the worker profile; rerun with the rebuilt addon.
+Open: Task 12 residuals: core-types fp doc hand-edited (run check-generated-types once batch 1/Tasks 11+15 land); catalog-size test uses a 32-hex fake fp, real 68-char fp likely over 1 KiB/file (pre-existing, issue at landing); catalog minReader 3 takes a library offline for older finisherd (intended).
