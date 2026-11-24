@@ -216,15 +216,23 @@ fn server_status_reports_job_caps_and_the_sandbox_warning() {
     let value = &status["value"];
     let caps = &value["jobs"]["caps"];
     assert!(caps["killTree"].is_string(), "{status}");
-    assert_eq!(caps["sandboxed"], false, "{status}");
-    // Plan 7C Task 7: the sandbox spawner, applying nothing until a profile is ready (Task 16).
-    assert_eq!(caps["profiles"]["worker"], "disabled", "{status}");
-    assert_eq!(caps["perJobGrants"], false, "{status}");
     let warnings = value["warnings"].as_array().unwrap();
-    assert!(
-        warnings
-            .iter()
-            .any(|w| w["code"] == "SANDBOX_DISABLED" && w["sandbox"] == "fin-sandbox"),
-        "{status}"
-    );
+    let disabled = warnings
+        .iter()
+        .any(|w| w["code"] == "SANDBOX_DISABLED" && w["sandbox"] == "fin-sandbox");
+    // Plan 7C Task 7: the sandbox spawner. Where the host can confine workers (Linux with
+    // Landlock, #559) the `worker` profile is enforced and nothing warns; elsewhere it applies
+    // nothing (Task 16) and says so with a persistent warning.
+    match caps["profiles"]["worker"].as_str() {
+        Some("enforced") => {
+            assert_eq!(caps["sandboxed"], true, "{status}");
+            assert!(!disabled, "{status}");
+        }
+        Some("disabled") => {
+            assert_eq!(caps["sandboxed"], false, "{status}");
+            assert_eq!(caps["perJobGrants"], false, "{status}");
+            assert!(disabled, "{status}");
+        }
+        other => panic!("worker profile {other:?}: {status}"),
+    }
 }
