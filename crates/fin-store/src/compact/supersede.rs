@@ -8,8 +8,9 @@
 //! run's own guard), and its database rests on no seed not yet compared or found to differ
 //! (`crate::diffs::log_built`): its state is the log's. Per branch, again when the holder
 //! takes the lease (a lease of another epoch), after a rebuild (another incarnation), when
-//! the names in `snapshots/<branch>/` change (listed at most every [`RETRY`]), and, when the
-//! last check could not settle it, once the exported head moved.
+//! the names in `snapshots/<branch>/` change (listed at most every [`RETRY`]; a change found
+//! by the light tick's due check forgets the branch's last check, so the one-unit step after
+//! it runs one), and, when the last check could not settle it, once the exported head moved.
 //!
 //! # What
 //!
@@ -61,6 +62,11 @@ pub(crate) struct Supersede {
 impl Supersede {
     pub(super) fn forget(&mut self) {
         *self = Supersede::default();
+    }
+
+    /// A forced run (`fin project compact`) checks a waiting branch again at once.
+    pub(super) fn clear_retry(&mut self) {
+        self.retry.clear();
     }
 }
 
@@ -164,7 +170,10 @@ pub(super) fn due<A: StoreAccess>(
                     sup.memos.insert(b, memo);
                 }
                 (true, _) => due.push(b),
+                // Names that changed make the branch stale until a check notes it again, so
+                // the run after this due check (which lists nothing more) still runs it.
                 (false, Some(n)) if sup.memos.get(&b).is_some_and(|m| m.names != n) => {
+                    sup.memos.remove(&b);
                     due.push(b);
                 }
                 (false, _) => {}

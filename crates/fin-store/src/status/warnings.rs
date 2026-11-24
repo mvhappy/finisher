@@ -179,7 +179,7 @@ impl Store {
             warnings.push(Warning {
                 code: "SEED_DIFFERS".into(),
                 message: format!(
-                    "the folder snapshot this database was rebuilt from differs from the log's replay ({}): the state and history from there on come from the snapshot; {when}",
+                    "the folder snapshot this database was rebuilt from differs from the log's replay ({}): the state and history from there on come from the snapshot, and compaction of those branches waits (reason seed) until the rebuild; {when}",
                     seeds
                         .iter()
                         .map(|(b, s)| format!("{b} at seq {s}"))
@@ -187,8 +187,8 @@ impl Store {
                         .join(", ")
                 ),
                 details: Some(match &failed {
-                    Some(code) => serde_json::json!({ "seqs": seeds, "rebuildFailed": code }),
-                    None => serde_json::json!({ "seqs": seeds, "rebuild": "nextOpen" }),
+                    Some(code) => serde_json::json!({ "seqs": seeds, "rebuildFailed": code, "compactionWaits": true }),
+                    None => serde_json::json!({ "seqs": seeds, "rebuild": "nextOpen", "compactionWaits": true }),
                 }),
                 fix: Some(
                     match failed {

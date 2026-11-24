@@ -3,159 +3,14 @@
 //! to differ, and the lease holder supersedes a differing snapshot without touching it.
 
 mod integration_support;
+mod seed_support;
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
 
-use fin_core::{Project, SCHEMA_VERSION, Tx};
-use fin_store::names::{SnapName, hash12};
-use fin_store::snapfile::{self, SnapHeader};
+use fin_core::{SCHEMA_VERSION, Tx};
 use fin_store::{At, BranchCreate, MAIN, Store};
 use integration_support::*;
-use rusqlite::Connection;
-
-const GRACE: Duration = Duration::from_secs(5);
-
-fn snap_dir(dir: &Path, branch: &str) -> PathBuf {
-    dir.join(".finisher").join("snapshots").join(branch)
-}
-
-/// The snapshot file names of `branch`, sorted.
-fn snapshots(dir: &Path, branch: &str) -> Vec<String> {
-    let mut v: Vec<String> = fs::read_dir(snap_dir(dir, branch))
-        .map(|rd| {
-            rd.filter_map(|e| e.ok()?.file_name().into_string().ok())
-                .filter(|n| n.ends_with(".fsnap"))
-                .collect()
-        })
-        .unwrap_or_default();
-    v.sort();
-    v
-}
-
-/// Writes a folder snapshot of `project` on `branch` claiming to be the state after `seq`
-/// (`tx_hash`), by `writer`; its file name.
-fn write_snapshot(
-    dir: &Path,
-    project_id: &str,
-    (branch, seq, tx_hash): (&str, u64, &str),
-    project: &Project,
-    writer: &str,
-) -> String {
-    let header = SnapHeader {
-        format_version: snapfile::FORMAT_VERSION,
-        min_reader_version: snapfile::MIN_READER_VERSION,
-        project_id: project_id.to_string(),
-        branch: branch.to_string(),
-        seq,
-        tx_hash: tx_hash.to_string(),
-        model_schema_version: project.schema_version,
-        min_model_schema_version: None,
-        writer_id: writer.to_string(),
-        epoch: 1,
-        genesis_hash: fin_store::project_file::genesis_hash(
-            &fin_store::read_project_file(dir).unwrap().genesis.unwrap(),
-        ),
-    };
-    let (bytes, hash) = snapfile::encode(&header, project);
-    let name = SnapName::new(seq, hash12(&hash).unwrap())
-        .unwrap()
-        .to_string();
-    let d = snap_dir(dir, branch);
-    fs::create_dir_all(&d).unwrap();
-    fs::write(d.join(&name), bytes).unwrap();
-    name
-}
-
-fn tx_hash_at(db: &Path, branch: &str, seq: u64) -> String {
-    Connection::open(db)
-        .unwrap()
-        .query_row(
-            "SELECT tx_hash FROM txs WHERE branch = ?1 AND seq = ?2",
-            rusqlite::params![branch, seq as i64],
-            |r| r.get(0),
-        )
-        .unwrap()
-}
-
-/// `n` commits on `main`, alternating an asset and an insert.
-fn commits(s: &mut Store, n: usize) {
-    for i in 0..n {
-        if i % 2 == 0 {
-            commit(s, &format!("t{i}"), vec![asset(&format!("/m/{i}.mov"))]);
-        } else {
-            let a1 = tg(s, "a1");
-            commit(s, &format!("t{i}"), vec![insert(0, &a1)]);
-        }
-    }
-}
-
-/// `project` renamed: a state the log never had.
-fn wrong(mut project: Project) -> Project {
-    project.name = "Wrong".into();
-    project
-}
-
-fn set_meta(s: &Store, key: &str, value: Option<&str>) {
-    let c = Connection::open(s.db_path()).unwrap();
-    match value {
-        Some(v) => c
-            .execute(
-                "INSERT INTO meta (key, value) VALUES (?1, ?2)
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                rusqlite::params![key, v],
-            )
-            .unwrap(),
-        None => c.execute("DELETE FROM meta WHERE key = ?1", [key]).unwrap(),
-    };
-}
-
-fn meta(s: &Store, key: &str) -> Option<String> {
-    Connection::open(s.db_path())
-        .unwrap()
-        .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
-        .ok()
-}
-
-fn seed_differs(s: &Store) -> bool {
-    s.status().warnings.iter().any(|w| w.code == "SEED_DIFFERS")
-}
-
-fn poll_until_held(e: &Env, s: &mut Store) {
-    let mut waited = 0;
-    while held_epoch(s).is_none() || s.read_only().is_some() {
-        assert!(waited <= 120, "not writable: {:?}", s.read_only());
-        e.advance(2);
-        waited += 2;
-        e.poll(s);
-    }
-}
-
-/// `n` commits by `a` (closed, so all exported), then a snapshot whose state is wrong at
-/// `seed`; `lied` opens seeded from it, finds the difference, and its next open rebuilds from
-/// the log alone. Returns that store, holding the lease and writable.
-fn rebuilt_after_a_lie(e: &Env, n: usize, seed: u64) -> (Store, String) {
-    let mut a = e.create("a");
-    commits(&mut a, n);
-    let id = a.project_id().to_string();
-    let hash = tx_hash_at(a.db_path(), MAIN, seed);
-    let at = wrong(a.project_at(MAIN, seed).unwrap());
-    a.close().unwrap();
-    let lie = write_snapshot(&e.dir, &id, (MAIN, seed, &hash), &at, "test");
-    let mut s = e.open("lied");
-    assert_eq!(s.last_rebuild().unwrap().seeded_from_snapshot, Some(seed));
-    poll_until_held(e, &mut s);
-    assert!(seed_differs(&s), "{:?}", s.status().warnings);
-    // A database that rests on a differing seed writes no snapshot.
-    e.poll(&mut s);
-    assert_eq!(snapshots(&e.dir, MAIN), vec![lie.clone()]);
-    s.close().unwrap();
-    let mut s = e.open("lied");
-    assert_eq!(s.last_rebuild().unwrap().reason, "seedDiffers");
-    poll_until_held(e, &mut s);
-    (s, lie)
-}
+use seed_support::*;
 
 /// §3.8 Seeding: a seq at which two on-chain snapshots hold different states seeds nothing,
 /// and the next lower one is tried; equal states under different headers are one.
@@ -227,6 +82,23 @@ fn phase_1_waits_on_a_seed_not_compared_or_differing() {
     }
     let r = a.compact(true).unwrap();
     assert_eq!(r.manifests.len(), 1, "{r:?}");
+}
+
+/// S1: while a differing seed holds compaction, status says why and names the fix.
+#[test]
+fn status_says_why_compaction_waits_on_a_seed() {
+    let e = env();
+    let a = three_segments(&e);
+    set_meta(&a, "seedDiffers.main", Some("2"));
+    let w = a
+        .status()
+        .warnings
+        .into_iter()
+        .find(|w| w.code == "SEED_DIFFERS")
+        .expect("warned");
+    assert_eq!(w.details.unwrap()["compactionWaits"], true);
+    assert!(w.message.contains("compaction"), "{}", w.message);
+    assert!(w.fix.unwrap().contains("fin project rebuild"));
 }
 
 /// §3.9: phase 2 waits too (status `waiting`, reason `seed`), deleting nothing, and
@@ -336,13 +208,26 @@ fn a_child_branch_seeds_from_its_own_snapshot() {
     let hash = tx_hash_at(a.db_path(), &br, head);
     let at = a.project_at(&br, head).unwrap();
     let want = a.project_at(&br, head).unwrap();
+    // `main`: 1 and 2, then the `branch` record at 3.
+    let main_at = |seq: u64| {
+        let h = tx_hash_at(a.db_path(), MAIN, seq);
+        (h, a.project_at(MAIN, seq).unwrap())
+    };
+    let ((h2, at2), (h3, at3)) = (main_at(2), main_at(3));
     a.close().unwrap();
     write_snapshot(&e.dir, &id, (&br, head, &hash), &at, "x");
+    write_snapshot(&e.dir, &id, (MAIN, 2, &h2), &at2, "x");
+    write_snapshot(&e.dir, &id, (MAIN, 3, &h3), &at3, "x");
     let mut b = e.open("b");
     assert_eq!(
         meta(&b, &format!("diffsPending.{br}")),
         Some(head.to_string()),
         "the child seeded at its head"
+    );
+    assert_eq!(
+        meta(&b, "diffsPending.main"),
+        Some("2".to_string()),
+        "main seeds below its branch record"
     );
     e.poll(&mut b);
     assert_eq!(b.project_at(&br, head).unwrap(), want);
@@ -461,6 +346,9 @@ fn phase_1_writes_its_own_snapshot_beside_a_differing_one() {
         let id = a.project_id().to_string();
         let hash = tx_hash_at(a.db_path(), MAIN, 3);
         let at = a.project_at(MAIN, 3).unwrap();
+        // The supersede checks now (nothing there), so it does not run before phase 1 below:
+        // phase 1 places its own snapshot beside the differing one.
+        assert!(a.compact(false).unwrap().manifests.is_empty());
         let lie = write_snapshot(&e.dir, &id, (MAIN, 3, &hash), &wrong(at.clone()), "x");
         let good = with_good.then(|| write_snapshot(&e.dir, &id, (MAIN, 3, &hash), &at, "y"));
         let r = a.compact(true).unwrap();

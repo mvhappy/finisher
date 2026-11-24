@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use super::pack::{Ctx, read_snapshot, snapshot_matches};
-use super::planned::Planned;
+use super::planned::{Planned, Point};
 use super::view::{self, View};
 use super::{Fence, Step, fsio_write};
 use crate::folder::FolderKey;
@@ -123,6 +123,7 @@ pub(super) fn place<A: StoreAccess, T>(
         Ok(Choice::Write(p)) => p,
     };
     // Without the store: the fence, then the snapshot encoded, hashed and written.
+    planned.at(Point::CompactWrite);
     let lease_epoch = match planned.check(0) {
         Fence::Held(e) => e,
         Fence::Lost(why) => return Ok(Some(Err(Step::Stopped(why)))),

@@ -12,11 +12,14 @@ serving a differing seed's state until the next open), both #384 follow-ups.
 - #578: test gaps covered (`branch/replay_tests.rs`); the rebuild-while-open part waits for an
   owner decision (whether writes are refused before the swap). Keep #578 open.
 
-**Next step:** review of #577; then #578 once the owner decides.
+- Review fixes (B1, B2, S1-S3, O1, O2, O4, spec step 4) done: one-unit runs no longer lose
+  their unit to an idle claim-set step; a due check's name change carries to the run.
+
+**Next step:** re-review of #577; then #578 once the owner decides.
 
 **Blockers/questions**
 - #578: owner decision pending (refuse writes before the swap?).
 
-**Last verification:** `cargo test -p fin-store --no-fail-fast` 1118 passed, 1 known host
-failure (`scan::non_utf8_names_are_foreign`); `cargo test -p fin-node` 319 passed; clippy
-`-D warnings` on fin-store clean; `node scripts/gates.mjs` all 55 passed.
+**Last verification:** `cargo test -p fin-store --no-fail-fast` 1128 passed, 1 known host
+failure (`scan::non_utf8_names_are_foreign`); `cargo test -p fin-node --no-fail-fast` 319
+passed; clippy `-D warnings` on fin-store and fin-node clean; `node scripts/gates.mjs` all 55.
