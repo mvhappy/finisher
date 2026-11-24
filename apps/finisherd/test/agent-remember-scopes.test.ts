@@ -126,6 +126,7 @@ describe("answers and remember over a real control.db", () => {
     expect(store.approval(a.id)!.status).toBe("open");
     expect(() => remember(deps(), a, "allow", "project", PEOPLE)).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "hostPath" }) }));
     expect(existsSync(join(proj, "finisher.rules.json"))).toBe(false);
+    expect(existsSync(join(proj, "finisher.remembered.json"))).toBe(false);
     for (const scope of LOCAL) expect(remember(deps(), a, "allow", scope, PEOPLE).rule).toMatchObject({ command: "tool:Read(/data/notes.md)", layer: "local" });
   });
   test("a Windows drive or UNC card refuses project too", async () => {
@@ -154,7 +155,9 @@ describe("answers and remember over a real control.db", () => {
     const a = await card(() => "tool:Read(a.txt)");
     expect(a.subject).toMatchObject({ rememberScopes: ALL });
     expect(remember(deps(), a, "allow", "project", PEOPLE).rule).toMatchObject({ command: "tool:Read(a.txt)", layer: "project" });
-    expect(existsSync(join(proj, "finisher.rules.json"))).toBe(true);
+    // In the project's remembered file (#678), never the shared rules file.
+    expect(existsSync(join(proj, "finisher.remembered.json"))).toBe(true);
+    expect(existsSync(join(proj, "finisher.rules.json"))).toBe(false);
   });
   test("a card stored before (no rememberScopes, or every scope) is served and refused by its command", async () => {
     const none = await card(() => "tool:Read(/data/a.txt)", {});

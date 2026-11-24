@@ -2,8 +2,9 @@
 // flags a host-absolute path rule of `finisher.rules.json` `own` (a `remember` on this server wrote
 // it: its record proves it) or `foreign`; `agent.rules.localize` (a person's, confirmed unless a
 // dry run) moves this server's own ones to the project's `local` layer, with their proof, in one
-// rewrite of the file, refreshing a trust that covered the file as it was. Foreign ones stay.
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// rewrite of the file, refreshing a trust that covered the file as it was, and relocates its other
+// own remembered allows to `finisher.remembered.json` (#678). Foreign ones stay.
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ListedRule, Principal } from "@finisher/contracts";
@@ -15,6 +16,7 @@ import { RuleStore } from "../src/agent/rule-store.ts";
 import { LayeredRules, NOTHING_RESOLVED, RuleSet } from "../src/agent/rules.ts";
 import { rulesHandlers } from "../src/agent/rules-rpc.ts";
 import { AgentStore } from "../src/agent/store.ts";
+import { REMEMBERED_FILE } from "../src/agent/remembered-file.ts";
 import { hashOf, RULES_FILE } from "../src/agent/trust.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { runConsole } from "../src/console/main.ts";
@@ -26,7 +28,7 @@ import { person } from "./support/person.ts";
 const P = "P1";
 const OWNER: Principal = { kind: "console", id: "owner", scopes: [], projects: "*", branches: "*", human: true };
 type Entry = { id: string; effect: string; command: string; where?: unknown; note?: string };
-type Localized = { moved: ListedRule[]; foreign: ListedRule[]; rulesHash: string };
+type Localized = { moved: ListedRule[]; foreign: ListedRule[]; relocated: ListedRule[]; rulesHash: string };
 
 describe("localize over a real control.db", () => {
   let dir: string;
@@ -226,10 +228,85 @@ describe("localize over a real control.db", () => {
   });
 
   test("no file is nothing to do; a file that is not rules is refused; an unknown project is PROJECT_NOT_FOUND", () => {
-    expect(localize()).toEqual({ moved: [], foreign: [], rulesHash: "none" });
+    expect(localize()).toEqual({ moved: [], foreign: [], relocated: [], rulesHash: "none" });
     writeFileSync(file(), "{ not json");
     expect(() => localize()).toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ reason: "invalidRules" }) }));
     expect(() => Effect.runSync(handlers["agent.rules.localize"]({ projectId: "nope" }, {}))).toThrow();
+  });
+
+  // #678: a remember before it wrote this server's own allows into the rules file; localize moves
+  // them to the remembered file (id and record kept), in the same one rewrite.
+  const sibling = () => join(proj, REMEMBERED_FILE);
+  const siblingRules = () => (JSON.parse(readFileSync(sibling(), "utf8")) as { version: number; rules: Entry[] });
+  const hand: Entry = { id: "hand1", effect: "allow", command: "export" };
+
+  test("own remembered allows that name no host path are relocated to finisher.remembered.json, id and record kept, still lifting; host-path ones go to projectLocal", () => {
+    write([relative, own, plain, foreignAllow, hand]);
+    recorded(relative);
+    recorded(own);
+    ruleStore.add({ id: "ask-rel", effect: "ask", command: relative.command, projectId: P, source: "agent.rules.add", createdAt: 1 });
+    trustNow();
+    const decide = () => {
+      const layered = new LayeredRules({ serverData: dir, store: ruleStore, roles: new Map(), dirOf: () => proj }).layers({ projectIds: [P] });
+      return new RuleSet(layered.rules, layered.lifts).decide([relative.command], undefined, NOTHING_RESOLVED).effect;
+    };
+    expect(decide()).toBe("allow");
+    // A dry run says so and writes nothing.
+    const dry = localize(true);
+    expect([dry.moved.map((m) => m.id), dry.relocated.map((m) => m.id), dry.foreign.map((m) => m.id)]).toEqual([["own1"], ["rel1"], ["far1"]]);
+    expect(dry.relocated[0]).toMatchObject({ layer: "project", source: RULES_FILE, applies: true, remembered: true });
+    expect(existsSync(sibling())).toBe(false);
+    const r = localize();
+    expect([r.moved.map((m) => m.id), r.relocated.map((m) => m.id)]).toEqual([["own1"], ["rel1"]]);
+    // The rules file lost both, once; the remembered file holds the relocated rule exactly (no unknown keys).
+    expect(JSON.parse(bytes().toString("utf8"))).toEqual({ rules: [plain, foreignAllow, hand] });
+    expect(r.rulesHash).toBe(hashOf(bytes()));
+    expect(siblingRules()).toEqual({ version: 1, rules: [{ id: "rel1", effect: "allow", command: relative.command }] });
+    expect(ruleStore.proves({ id: "rel1", effect: "allow", command: relative.command, layer: "project", source: REMEMBERED_FILE, createdAt: 0 }, P)).toBe(true);
+    expect(decide()).toBe("allow");
+    const listed = list().rules;
+    expect(listed.find((l) => l.id === "rel1")).toMatchObject({ layer: "project", source: REMEMBERED_FILE, applies: true, remembered: true });
+    expect(listed.find((l) => l.command === own.command)).toMatchObject({ layer: "local", remembered: true });
+    // Audited without the command text: the relocated rule's removal and its add (from its approval).
+    const forRel = audits.filter((a) => a.details.ruleId === "rel1");
+    expect(forRel.map((a) => [a.kind, a.details.layer, a.details.from])).toEqual([["agent.rule.remove", "project", undefined], ["agent.rule.add", "project", "A-rel1"]]);
+    expect(JSON.stringify(audits)).not.toContain("a.txt");
+    // A second run has nothing to move.
+    const again = localize();
+    expect([again.moved, again.relocated]).toEqual([[], []]);
+  });
+
+  test("relocation appends to an existing remembered file, never writing an id it holds twice; another version is refused and nothing changes", () => {
+    const other: Entry = { id: "kept", effect: "deny", command: "render" };
+    writeFileSync(sibling(), JSON.stringify({ version: 1, note: "team", rules: [other, { id: "rel1", effect: "allow", command: relative.command }] }));
+    write([relative, plain]);
+    recorded(relative);
+    localize();
+    expect(siblingRules()).toEqual({ version: 1, note: "team", rules: [other, { id: "rel1", effect: "allow", command: relative.command }] });
+    expect(JSON.parse(bytes().toString("utf8"))).toEqual({ rules: [plain] });
+    // A newer server's remembered file: refused before anything is written.
+    write([relative, plain]);
+    writeFileSync(sibling(), JSON.stringify({ version: 2, rules: [] }));
+    const before = bytes();
+    expect(() => localize()).toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ reason: "unknownVersion" }) }));
+    expect(bytes().equals(before)).toBe(true);
+    expect(readFileSync(sibling(), "utf8")).toBe(JSON.stringify({ version: 2, rules: [] }));
+  });
+
+  test("a failed write relocates nothing: the remembered file is left as it was", () => {
+    write([relative, own]);
+    recorded(relative);
+    recorded(own);
+    const before = bytes();
+    chmodSync(proj, 0o500);
+    try {
+      expect(() => localize()).toThrow();
+    } finally {
+      chmodSync(proj, 0o700);
+    }
+    expect(bytes().equals(before)).toBe(true);
+    expect(existsSync(sibling())).toBe(false);
+    expect(ruleStore.all()).toEqual([]);
   });
 
   test("the console line marks own and foreign host paths", () => {

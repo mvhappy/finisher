@@ -395,9 +395,21 @@ describe("host-path rules and agent.rules.localize (#672)", () => {
     expect(payload({ projectId: "p", dryRun: true })._tag).toBe("Success");
     for (const bad of [{}, { projectId: "p", dryRun: "yes" }]) expect(payload(bad)._tag, JSON.stringify(bad)).toBe("Failure");
     const success = Schema.decodeUnknownExit(AgentRulesLocalizeSuccess);
-    expect(success({ moved: [{ ...rule, hostPath: "own" }], foreign: [], rulesHash: `sha256:${"0".repeat(64)}` })._tag).toBe("Success");
-    expect(success({ moved: [], foreign: [], rulesHash: "none" })._tag).toBe("Success");
-    expect(success({ moved: [], foreign: [], rulesHash: "abc" })._tag).toBe("Failure");
+    expect(success({ moved: [{ ...rule, hostPath: "own" }], foreign: [], relocated: [], rulesHash: `sha256:${"0".repeat(64)}` })._tag).toBe("Success");
+    expect(success({ moved: [], foreign: [], relocated: [], rulesHash: "none" })._tag).toBe("Success");
+    expect(success({ moved: [], foreign: [], relocated: [], rulesHash: "abc" })._tag).toBe("Failure");
+  });
+  it("a localize answers the remembered allows it relocated to finisher.remembered.json (#678)", () => {
+    const success = Schema.decodeUnknownExit(AgentRulesLocalizeSuccess);
+    const relocated = [{ ...rule, command: "checkpoint", remembered: true }];
+    expect(success({ moved: [], foreign: [], relocated, rulesHash: "none" })._tag).toBe("Success");
+    expect(success({ moved: [], foreign: [], rulesHash: "none" })._tag).toBe("Failure");
+  });
+  it("a listing names what of finisher.remembered.json is skipped: an entry, or the whole file (#678)", () => {
+    const list = Schema.decodeUnknownExit(AgentRulesListSuccess);
+    expect(list({ rules: [], rememberedSkipped: [{ id: "g", reason: "notExact" }, { id: "#3", reason: "invalid" }, { reason: "unknownVersion" }] })._tag).toBe("Success");
+    for (const reason of ["unreadable", "notRules"]) expect(list({ rules: [], rememberedSkipped: [{ reason }] })._tag, reason).toBe("Success");
+    expect(list({ rules: [], rememberedSkipped: [{ id: "g", reason: "glob" }] })._tag).toBe("Failure");
   });
   it("a localize is confirmed, except a dry run (it changes nothing)", () => {
     expect(needsConfirmation("agent.rules.localize", { projectId: "p" })).toBe(true);
