@@ -246,6 +246,9 @@ fn search_marks_a_node_range_the_plan_refuses_with_its_details() {
         "1.0.0",
         signed(&code("@acme/tool", "1.0.0", json!([]))),
     );
+    let mut spaced = signed(&m);
+    spaced["node"] = json!(">= 99.0");
+    forge(&mut r, &acme, "spaced", "1.0.0", spaced);
     let reg = added(&r);
     let all = reg.search(&SearchQuery::default(), &node_host());
     let glue = by_id(&all, "@acme/glue");
@@ -269,6 +272,12 @@ fn search_marks_a_node_range_the_plan_refuses_with_its_details() {
             "{id}"
         );
     }
+    // A registry may sign another spelling of the range (the plan compares parsed ranges): search
+    // still gives the plan's details, the range spelled as the parsed range prints it.
+    assert_eq!(
+        serde_json::to_value(by_id(&all, "@acme/spaced").node_excluded.as_ref().unwrap()).unwrap(),
+        json!({ "range": ">=99.0", "node": "24.22.2" })
+    );
     // A host whose Node is unknown marks nothing.
     let unknown = reg.search(&SearchQuery::default(), &this_host());
     assert!(by_id(&unknown, "@acme/glue").node_excluded.is_none());
