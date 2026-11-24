@@ -18,8 +18,9 @@
 // - **Lifetime.** A state expires `PRESENCE_TTL_MS` after its last update and is removed when its
 //   connection closes (`closeConnection`, from `Connections.close`, which a revoked credential's
 //   ending reaches too).
-// - **Visibility.** A subscriber is never sent its own connection's states. It sees the states of the branches it may read (`sees`); a sender
-//   that moves to a branch it may not read is `left` to it.
+// - **Visibility.** A subscriber is never sent its own connection's states. It sees the states
+//   of the branches it may read (`sees`); a sender that moves to a branch it may not read is
+//   `left` to it.
 import { randomUUID } from "node:crypto";
 import type { PresenceItem, PresenceSender, PresenceState, PresenceUpdateSuccess } from "@finisher/contracts";
 import { PRESENCE_SENDERS_MAX, PRESENCE_SENDS_PER_S, PRESENCE_TTL_MS, PRESENCE_UPDATES_PER_S } from "@finisher/contracts";
