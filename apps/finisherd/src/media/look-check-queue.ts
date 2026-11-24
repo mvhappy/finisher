@@ -1,10 +1,11 @@
-// The looks' background checks, one at a time per server (#253): a look meeting N unchecked
-// templates (`template-check.ts` `ensure`) ran N checks at once, each with its own job and stage
-// copy, and a check that outlived its wait had its stage removed while its job stayed queued (a
-// later `JOB_INPUT_INVALID`, and a back-off for nothing). Each look-started check now runs whole
-// (read, stage, submit, wait for the job's end) through one FIFO of width 1. Only
-// looks use it: `asset.probe` and the commit gate call their check directly and never wait
-// behind looks. Generic, so the SVG checks can adopt it.
+// The looks' background checks, one at a time per server (#253, #568): a look meeting N unchecked
+// templates or SVGs (`template-check.ts` and `svg-check.ts` `ensure`) ran N checks at once, each
+// with its own job and stage copy, and a check that outlived its wait had its stage removed while
+// its job stayed queued (a later `JOB_INPUT_INVALID`, and a back-off for nothing). Each
+// look-started check now runs whole (read, stage, submit, wait for the job's end:
+// `look-check-wait.ts`) through one FIFO of width 1, one instance per server shared by both kinds
+// (`wiring.ts`). Only looks use it: `asset.probe`, the commit gate and `media.svgVerdict` call their
+// check directly and never wait behind looks.
 
 /** Looks' checks waiting or running at most: past it, a look starts nothing (a later look asks again). */
 export const LOOK_CHECKS_QUEUED = 64;
