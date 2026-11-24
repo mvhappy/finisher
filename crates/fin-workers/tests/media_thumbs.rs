@@ -459,8 +459,11 @@ fn crash_keeps_done_items() {
     );
 }
 
-/// An entry that fails its check once every item is acknowledged (#596, as frames' #254 test):
-/// the items keep their one report each, and the refusal is the job's.
+/// An entry that fails its check once every item is acknowledged (#596): the items keep their
+/// one report each, and the refusal is the job's. This pins the outcome, not `run`'s
+/// `Fail::Item → Fail::Job` mapping after `finish`: unlike frames' (#254, `MEDIA_CORRUPT`),
+/// thumbs' `finish` has no item-class error today (`exists` and the entry files fail as the
+/// job's already), so the mapping is defensive until one is added.
 #[test]
 fn a_failed_finish_fails_the_job_not_the_acknowledged_items() {
     if !gpu_or_skip("a_failed_finish_fails_the_job_not_the_acknowledged_items") {

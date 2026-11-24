@@ -83,7 +83,6 @@ const MEDIA_INFO = {
 
 const REPORT = (gpu: unknown = ADAPTER) => ({ gpu, codecs: [{ codec: "av1", bitDepth: 8, backends: [{ name: "dav1d", direction: "decode", hw: false }] }] });
 
-/** A service over fakes: one project `p1` with video asset `a1` (fingerprint `fp`), the report `report`, jobs answered by `answer`. */
 /**
  * A capability answer that lets the fake re-probe end only once `n` requests have asked for it
  * (#596): a request asks right before it joins or starts the re-probe, with no wait between, so
@@ -103,6 +102,7 @@ function gate(n: number, report: unknown) {
   };
 }
 
+/** A service over fakes: one project `p1` with video asset `a1` (fingerprint `fp`), the report `report`, jobs answered by `answer`. */
 function fakes(opts: { report?: unknown; reprobed?: unknown; answer?: (params: FramesParams, n: number) => Partial<JobView>; wait?: (id: string) => Partial<JobView> | "timeout"; hits?: Set<string> } = {}) {
   const dir = mkdtempSync(join(work, "fake-"));
   writeFileSync(join(dir, "clip.mp4"), "x");
