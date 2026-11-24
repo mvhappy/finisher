@@ -28,7 +28,7 @@ import { person } from "./support/person.ts";
 const P = "P1";
 const OWNER: Principal = { kind: "console", id: "owner", scopes: [], projects: "*", branches: "*", human: true };
 type Entry = { id: string; effect: string; command: string; where?: unknown; note?: string };
-type Localized = { moved: ListedRule[]; untrusted: ListedRule[]; foreign: ListedRule[]; relocated: ListedRule[]; rulesHash: string };
+type Localized = { moved: ListedRule[]; untrusted: ListedRule[]; foreign: ListedRule[]; relocated: ListedRule[]; conflicted?: ListedRule[]; rulesHash: string };
 
 describe("localize over a real control.db", () => {
   let dir: string;
@@ -329,6 +329,18 @@ describe("localize over a real control.db", () => {
     expect(() => localize()).toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ reason: "unknownVersion" }) }));
     expect(bytes().equals(before)).toBe(true);
     expect(readFileSync(sibling(), "utf8")).toBe(JSON.stringify({ version: 2, rules: [] }));
+  });
+
+  test("an id the remembered file holds with another command is a conflict: not moved, reported (#678 review)", () => {
+    writeFileSync(sibling(), JSON.stringify({ version: 1, rules: [{ id: "rel1", effect: "deny", command: "render" }] }));
+    write([relative, plain]);
+    recorded(relative);
+    trustNow();
+    const r = localize();
+    expect([r.relocated, (r.conflicted ?? []).map((c) => c.id)]).toEqual([[], ["rel1"]]);
+    expect(JSON.parse(bytes().toString("utf8"))).toEqual({ rules: [relative, plain] });
+    expect(siblingRules().rules).toEqual([{ id: "rel1", effect: "deny", command: "render" }]);
+    expect(ruleStore.proves({ id: "rel1", effect: "allow", command: relative.command, layer: "project", source: RULES_FILE, createdAt: 0 }, P)).toBe(true);
   });
 
   test("a file not trusted as it is relocates nothing: its own allows are reported untrusted", () => {

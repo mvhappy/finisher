@@ -351,6 +351,60 @@ describe("a remembered allow lifts a matching ask", () => {
   });
 });
 
+// #678 review: removing a project remembered allow sticks. The record goes with the entry at the
+// next decision (not only at trust), so writing the line back (a sync conflict, a backup, another
+// person) lifts nothing; `agent.rules.remove` takes one out of the remembered file with its record.
+describe("removing a project remembered rule (#678 review)", () => {
+  const remembered = (projectDir: string) => join(projectDir, "finisher.remembered.json");
+  const entries = (projectDir: string) => (JSON.parse(readFileSync(remembered(projectDir), "utf8")) as { rules: Array<{ id: string }> }).rules.map((r) => r.id);
+
+  test("an allow deleted from the remembered file by hand loses its record at the next decision: written back, it lifts nothing", async () => {
+    const { owner, projectId, projectDir, a, root } = await setUp({ projectDir: projectFolder([]) });
+    await trust(owner, projectId);
+    const { rule } = await rememberAllow(owner, a, projectId, root, "project");
+    expect(code(await checkpoint(a, projectId, root, "p"))).toBeUndefined();
+    const bytes = readFileSync(remembered(projectDir));
+    writeFileSync(remembered(projectDir), JSON.stringify({ version: 1, rules: [] }));
+    expect(code(await checkpoint(a, projectId, root, "gone"))).toBe("APPROVAL_PENDING");
+    // Put back, with no trust step: the record is gone, so it lifts nothing.
+    writeFileSync(remembered(projectDir), bytes);
+    expect(code(await checkpoint(a, projectId, root, "back"))).toBe("APPROVAL_PENDING");
+    expect(server.agents.ruleStore.proves({ ...rule, createdAt: 0 }, projectId)).toBe(false);
+  });
+
+  test("a remembered file this server cannot read whole drops no record", async () => {
+    const { owner, projectId, projectDir, a, root } = await setUp({ projectDir: projectFolder([]) });
+    await trust(owner, projectId);
+    await rememberAllow(owner, a, projectId, root, "project");
+    const bytes = readFileSync(remembered(projectDir));
+    writeFileSync(remembered(projectDir), JSON.stringify({ version: 2, rules: [] }));
+    expect(code(await checkpoint(a, projectId, root, "newer"))).toBe("APPROVAL_PENDING");
+    writeFileSync(remembered(projectDir), bytes);
+    expect(code(await checkpoint(a, projectId, root, "again"))).toBeUndefined();
+  });
+
+  test("agent.rules.remove takes a remembered allow out of the remembered file with its record; a deny by its project", async () => {
+    const { owner, local, projectId, projectDir, a, root } = await setUp({ projectDir: projectFolder([]) });
+    await trust(owner, projectId);
+    const { rule } = await rememberAllow(owner, a, projectId, root, "project");
+    // Not a person: refused.
+    expect(code(await local.call("agent.rules.remove", { id: rule.id }))).toBe("SCOPE_DENIED");
+    expect(ok<{ removed: boolean }>(await confirmed(owner, "agent.rules.remove", { id: rule.id }))).toEqual({ removed: true });
+    expect(entries(projectDir)).toEqual([]);
+    expect(server.agents.ruleStore.proves({ ...rule, createdAt: 0 }, projectId)).toBe(false);
+    expect(code(await checkpoint(a, projectId, root, "removed"))).toBe("APPROVAL_PENDING");
+    // Again: nothing to remove.
+    expect(ok<{ removed: boolean }>(await confirmed(owner, "agent.rules.remove", { id: rule.id }))).toEqual({ removed: false });
+    // A remembered deny has no record: it is named with its project.
+    writeFileSync(remembered(projectDir), JSON.stringify({ version: 1, rules: [{ id: "01DENY0000000000000000000A", effect: "deny", command: "checkpoint" }] }));
+    expect(code(await checkpoint(a, projectId, root, "denied"))).toBe("RULE_DENIED");
+    expect(ok<{ removed: boolean }>(await confirmed(owner, "agent.rules.remove", { id: "01DENY0000000000000000000A" }))).toEqual({ removed: false });
+    expect(ok<{ removed: boolean }>(await confirmed(owner, "agent.rules.remove", { id: "01DENY0000000000000000000A", projectId }))).toEqual({ removed: true });
+    expect(entries(projectDir)).toEqual([]);
+    expect(code(await checkpoint(a, projectId, root, "free"))).toBe("APPROVAL_PENDING");
+  });
+});
+
 // Arch D54 (#325): a remembered allow names a command by the spelling it was given in; the rows
 // are never rewritten. Over a synthetic registry: `item.insert` was `clip.put` (live) and
 // `clip.place` (retired); `item.place` shares its RPC.
@@ -476,6 +530,31 @@ describe("the remembered file across servers (#678)", () => {
     const C = serverAt("C");
     expect([C.decide("export"), C.decide("render")]).toEqual(["allow", "allow"]);
     expect(C.rules.project(P).remembered).toMatchObject({ applies: false });
+  });
+
+  test("a legacy remembered allow taken out of finisher.rules.json loses its record at the next decision: copied into the remembered file, it lifts nothing", () => {
+    const A = serverAt("A");
+    A.ask("export");
+    const legacy = { id: "01LEGACY0000000000000000000", effect: "allow", command: "export" };
+    writeFileSync(rulesFile(), JSON.stringify({ rules: [legacy] }));
+    A.ruleStore.remembered({ ruleId: legacy.id, layer: "project", projectId: P, effect: "allow", command: "export", approvalId: "01APPROVAL", createdAt: 1 });
+    A.trustNow();
+    expect(A.decide("export")).toBe("allow");
+    writeFileSync(rulesFile(), JSON.stringify({ rules: [] }));
+    expect(A.decide("export")).toBe("ask");
+    writeFileSync(rememberedFile(), JSON.stringify({ version: 1, rules: [legacy] }));
+    expect(A.decide("export")).toBe("ask");
+    // A rules file that cannot be read drops no record (its legacy entries cannot be seen).
+    const B = serverAt("B");
+    B.ask("export");
+    writeFileSync(rulesFile(), JSON.stringify({ rules: [legacy] }));
+    B.ruleStore.remembered({ ruleId: legacy.id, layer: "project", projectId: P, effect: "allow", command: "export", approvalId: "01APPROVAL", createdAt: 1 });
+    B.trustNow();
+    writeFileSync(rulesFile(), "{ not json");
+    expect(B.decide("export")).toBe("ask");
+    writeFileSync(rulesFile(), JSON.stringify({ rules: [legacy] }));
+    B.trustNow();
+    expect(B.decide("export")).toBe("allow");
   });
 
   test("a hand-written allow in the remembered file lifts nothing; a legacy remembered allow in finisher.rules.json still lifts", () => {

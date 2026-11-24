@@ -20,7 +20,7 @@ import {
   WATCH_ITEM_TYPES,
   WatchItem,
 } from "./agent.ts";
-import { AgentRulesListSuccess, AgentRulesLocalizePayload, AgentRulesLocalizeSuccess, ListedRule } from "./rules.ts";
+import { AgentRulesListSuccess, AgentRulesLocalizePayload, AgentRulesLocalizeSuccess, AgentRulesRemovePayload, ListedRule } from "./rules.ts";
 import { AgentSavedPromptRunPayload, SavedPrompt } from "./saved-prompts.ts";
 import { ProviderKey } from "./agent-admin.ts";
 import { defaultScopes, PrincipalKind } from "./auth.ts";
@@ -407,6 +407,14 @@ describe("host-path rules and agent.rules.localize (#672)", () => {
     const relocated = [{ ...rule, command: "checkpoint", remembered: true }];
     expect(success({ moved: [], untrusted: [], foreign: [], relocated, rulesHash: "none" })._tag).toBe("Success");
     expect(success({ moved: [], untrusted: [], foreign: [], rulesHash: "none" })._tag).toBe("Failure");
+  });
+  it("a localize may name its conflicts; a remove may name the project whose remembered file holds the rule (#678 review)", () => {
+    const success = Schema.decodeUnknownExit(AgentRulesLocalizeSuccess);
+    expect(success({ moved: [], untrusted: [], foreign: [], relocated: [], conflicted: [{ ...rule, command: "checkpoint" }], rulesHash: "none" })._tag).toBe("Success");
+    const remove = Schema.decodeUnknownExit(AgentRulesRemovePayload);
+    expect(remove({ id: "r1" })._tag).toBe("Success");
+    expect(remove({ id: "r1", projectId: "p", challenge: "ABC123" })._tag).toBe("Success");
+    expect(remove({ id: "r1", projectId: 3 })._tag).toBe("Failure");
   });
   it("a listing names what of finisher.remembered.json is skipped: an entry, or the whole file (#678)", () => {
     const list = Schema.decodeUnknownExit(AgentRulesListSuccess);
