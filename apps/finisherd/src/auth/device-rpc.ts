@@ -1,7 +1,7 @@
 // 5B's pairing and device handlers, spread into `handlers.ts` (`env.*` is `env/rpc.ts`,
 // `settings.write` is `net/settings-rpc.ts`). Importing this module registers the `devices`
 // control chain (`devices.ts`).
-import type { FinError } from "@finisher/contracts";
+import { type FinError, isDevice } from "@finisher/contracts";
 import { Effect, Stream } from "effect";
 import type { Principal } from "@finisher/contracts";
 import { chainOf } from "../chain/chain.ts";
@@ -66,7 +66,7 @@ export function deviceHandlers({ guard, pairing, access, connections }: { readon
     "auth.device.revoke": ({ id }: { id: string }, options: object) =>
       run("auth.device.revoke", () => {
         const by = principalOf(options);
-        const self = by.kind === "device" && by.id === id;
+        const self = isDevice(by) && by.id === id;
         const clientId = (options as { client: { id: number } }).client.id;
         const r = access.revoke(id, {
           reason: self ? "self" : "owner",

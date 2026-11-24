@@ -19,13 +19,13 @@
 // server's newest version and range without the handshake fields, and the next prove fails
 // `PROTOCOL_MISMATCH` (counted, not audited: no credential was tried). `handlers.ts` spreads
 // this answer after its own `protocolVersion`, so the one here wins.
-import { type FinError, HELLO_DEFAULT_PROTOCOL, negotiateProtocol, type Principal, type ProtocolRange } from "@finisher/contracts";
+import { type FinError, HELLO_DEFAULT_PROTOCOL, isProved, negotiateProtocol, type Principal, type ProtocolRange } from "@finisher/contracts";
 import { Context, Effect } from "effect";
 import type { Audit } from "../control/audit.ts";
 import type { Connection, Connections, CredentialRef, Transport } from "../connections.ts";
 import { finError } from "../errors.ts";
 import { SERVER_PROTOCOL } from "../protocol-range.ts";
-import { CONSOLE, isProved, LOCAL } from "../principal.ts";
+import { CONSOLE, LOCAL } from "../principal.ts";
 import { b64u, helloProof, NONCE_BYTES, nonce, proveMac, sameMac } from "./crypto.ts";
 import type { Keys } from "./keys.ts";
 import { credentialExpired, credentialRevoked, revokeCredential, type RevokeDeps } from "./revoke.ts";

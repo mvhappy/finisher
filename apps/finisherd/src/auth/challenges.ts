@@ -10,7 +10,7 @@
 // itself (`console/confirm.ts`). The code still proves the call came from a console session that
 // asked the person just now.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { CHALLENGE_TTL_S, type FinError } from "@finisher/contracts";
+import { CHALLENGE_TTL_S, type FinError, isConsole, isDevice } from "@finisher/contracts";
 import type { Connection } from "../connections.ts";
 import type { Where } from "../chain/fixes.ts";
 import { finError } from "../errors.ts";
@@ -90,7 +90,7 @@ export function confirmationRequired(tag: string, reason: ChallengeRefusal, wher
 
 /** Whether `kind` may ask for a code (`console.challenge`): the human principals, `console` and `device` (5B Decision 22). */
 export function mayChallenge(principal: { readonly kind: string; readonly human: boolean }): boolean {
-  return principal.human && (principal.kind === "console" || principal.kind === "device");
+  return principal.human && (isConsole(principal) || isDevice(principal));
 }
 
 /** Credentials each console connection minted (review of Tasks 8–9, M2). */

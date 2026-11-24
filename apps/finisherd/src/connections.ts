@@ -18,9 +18,9 @@
 //   interrupts fibers; closing the socket ends the protocol's per-socket scope, so the link
 //   `protocol.ts` registers here closes it.
 import type { AgentMatch, Lineage, UnverifiedPeer } from "./agent/cli-lineage.ts";
-import type { FinError, ProtocolRange } from "@finisher/contracts";
+import { type FinError, isDevice, isProved, isRevocable, type ProtocolRange } from "@finisher/contracts";
 import { Context } from "effect";
-import { ANONYMOUS, isProved, type Principal } from "./principal.ts";
+import { ANONYMOUS, type Principal } from "./principal.ts";
 
 /** `agentTcp`: the Linux agent listener on loopback TCP (plan 7C Task 6, `agent/listener.ts`). */
 export type Transport = "socket" | "pipe" | "ws" | "wss" | "agentTcp";
@@ -303,8 +303,7 @@ export class ConnectionRegistry {
     c.useLineage(this.#lineage);
     c.useRevocations(
       (p) =>
-        (p.kind === "agent" || p.kind === "mcp" || p.kind === "device") &&
-        (this.#revoked.has(credentialKey(p)) || (p.kind !== "device" && !this.#live(p))),
+        isRevocable(p) && (this.#revoked.has(credentialKey(p)) || (!isDevice(p) && !this.#live(p))),
     );
     this.#all.push(c);
     return c;
