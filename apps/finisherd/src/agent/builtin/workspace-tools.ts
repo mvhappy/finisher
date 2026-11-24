@@ -37,13 +37,15 @@ const notAllowed = (path: string, reason: string) =>
   finError("PATH_NOT_ALLOWED", `${path}: the workspace tools reach this session's workspace only`, { path, reason }, "name a path relative to the workspace, without `..`");
 
 /** The normalised segments of a relative path; `PATH_NOT_ALLOWED` for an absolute one or `..`. */
-export function segments(path: unknown): string[] {
+export function segments(path: unknown, platform: NodeJS.Platform = process.platform): string[] {
   if (typeof path !== "string") throw finError("USAGE", "path must be a string", {});
   if (path.includes("\0")) throw notAllowed(path, "nul");
   // Windows forms too, on every OS: `C:\x`, `C:x`, `\\server\x`, `\x`.
   if (isAbsolute(path) || /^[A-Za-z]:/.test(path) || path.startsWith("\\") || path.startsWith("/")) throw notAllowed(path, "absolute");
   const parts = path.split(/[\\/]+/).filter((p) => p !== "" && p !== ".");
   if (parts.some((p) => p === "..")) throw notAllowed(path, "dotdot");
+  // On Windows a `:` names a file's stream (`x::$DATA`), never a plain file (#592).
+  if (platform === "win32" && parts.some((p) => p.includes(":"))) throw notAllowed(path, "stream");
   return parts;
 }
 

@@ -111,6 +111,9 @@ const FIELDS: Readonly<Record<string, readonly string[]>> = {
 const trailingDot = (path: string) =>
   finError("PATH_NOT_ALLOWED", `${JSON.stringify(path)}: on Windows a file or folder name ending in "." is refused`, { path, reason: "trailingDot" }, "name the path without a trailing dot");
 
+const stream = (path: string) =>
+  finError("PATH_NOT_ALLOWED", `${JSON.stringify(path)}: on Windows a name with ":" names a file's stream, refused`, { path, reason: "stream" }, "name the path without a colon");
+
 const whitespace = (path: string) =>
   finError("PATH_NOT_ALLOWED", `${JSON.stringify(path)}: a path or folder name with leading or trailing white space is refused`, { path, reason: "whitespace" }, "name the path without spaces around it or its folder names");
 
@@ -120,8 +123,8 @@ const whitespace = (path: string) =>
  * opens it (`workspace-tools.ts` `segments`: `\` is a separator on every OS, `.` and empty
  * segments dropped), `.` for the workspace itself. An absolute path, `..`, or a path or segment
  * with white space around it (the rules trim, the tool does not), or on Windows a name ending
- * in `.` (Win32 strips it) throws `PATH_NOT_ALLOWED`; an
- * input that is no object throws `USAGE`, as the tool would.
+ * in `.` (Win32 strips it) or holding a `:` (a file's stream, #592) throws `PATH_NOT_ALLOWED`;
+ * an input that is no object throws `USAGE`, as the tool would.
  */
 function asOpened(call: ToolCall, platform: NodeJS.Platform): ToolCall {
   const input = call.input ?? {};
@@ -135,9 +138,12 @@ function asOpened(call: ToolCall, platform: NodeJS.Platform): ToolCall {
   if (typeof path === "string" && (path !== path.trim() || path.split(/[\\/]+/).some((p) => p !== p.trim()))) throw whitespace(path);
   // Win32 strips a name's trailing `.` (and spaces, refused above): `x.key.` opens `x.key`.
   if (platform === "win32" && typeof path === "string" && path.split(/[\\/]+/).some((p) => p.endsWith(".") && p !== "." && p !== "..")) throw trailingDot(path);
+  // A `:` in a Windows name names a stream of a file (`x.key::$DATA`, `d::$INDEX_ALLOCATION`):
+  // never a plain file the rules could judge (#592). A leading `X:` is refused as absolute.
+  if (platform === "win32" && typeof path === "string" && !/^[A-Za-z]:/.test(path) && path.split(/[\\/]+/).some((p) => p.includes(":"))) throw stream(path);
   let parts: string[];
   try {
-    parts = segments(path);
+    parts = segments(path, platform);
   } catch (e) {
     throw pathFree(call.tool, e);
   }
@@ -174,8 +180,8 @@ export function ruledWorkspaceTools(exec: ToolExecutor, d: WorkspaceRulesDeps): 
 }
 
 /** The card's subject: its name relative to the workspace (`workspace-names.ts`). */
-function cardOf(call: ToolCall, x: Explained, rule: string, layer: NonNullable<Explained["layer"]>, input: unknown) {
-  const named = relativeName(x.command, call.cwd, realWorkspace(call.cwd));
+function cardOf(call: ToolCall, x: Explained, rule: string, layer: NonNullable<Explained["layer"]>, input: unknown, platform: NodeJS.Platform) {
+  const named = relativeName(x.command, call.cwd, realWorkspace(call.cwd), platform);
   // A name outside the workspace is the request's own words, never remembered.
   const command = named?.command ?? `tool:${call.tool}(${String((input as { path?: unknown } | null)?.path ?? ".")})`;
   const never = named === undefined || x.remember === false || !exactlyRememberable(x.command);
@@ -188,7 +194,7 @@ async function asked(d: WorkspaceRulesDeps, waiters: Map<string, number>, s: Ses
   const approvals = d.approvals();
   if (approvals === undefined || x.rule === undefined || x.layer === undefined) return retryable(finError("INTERNAL", "no person can be asked about this call now", { reason: "approvalsUnavailable" }), "Retry this call later.");
   const input = call.input ?? null;
-  const subject = cardOf(call, x, x.rule, x.layer, input);
+  const subject = cardOf(call, x, x.rule, x.layer, input, d.platform ?? process.platform);
   const hash = argsHash(d.key, { command: subject.command, rpc: RPC, args: requestArgs(RPC, input), branches: [] });
   // Identical calls share one card (the same command and hash): each counts as its card's
   // waiter from before its ask, so a sibling's failed wait never withdraws a card another
@@ -212,10 +218,11 @@ async function asked(d: WorkspaceRulesDeps, waiters: Map<string, number>, s: Ses
     // Withdrawn (only an open row changes: one the run's close or an answer settled stays as it is).
     const o = await waitOn(d, approvals, id, signal, () => void (leave() && d.withdraw(id)));
     if (typeof o !== "string") return o;
+    // Expired: the row too, now (no per-card timer for built-in cards; only an open row changes,
+    // so a card the run's close expired stays the close's; #592).
+    if (o === "expired") d.withdraw(id);
     // A card the run's close expired: the call was interrupted, not denied.
     if (o === "expired" && (signal.aborted || runClosed(d.session(s.id)))) return interrupted();
-    // Expired by its time: the row too, now (no per-card timer for built-in cards; only an open row changes).
-    if (o === "expired") d.withdraw(id);
     if (o !== "allow") return denied(id, o);
     d.consume(id);
     return "allow";

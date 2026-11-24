@@ -107,8 +107,9 @@ export function waitingOnApprovals(exec: ToolExecutor, approvals: () => Approval
           await pause(WAIT_POLL_MS, signal);
           if (!signal.aborted) o = status(id);
         }
-        if (o === "expired" && signal.aborted) return interrupted();
+        // Withdrawn on every expiry (only an open row changes; #592), then interrupted or denied.
         if (o === "expired") withdraw?.(id);
+        if (o === "expired" && signal.aborted) return interrupted();
         if (o !== "allow") return denied(id, o);
         if (signal.aborted) return interrupted();
         outcome = await exec.run(call, signal);
