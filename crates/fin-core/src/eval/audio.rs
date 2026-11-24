@@ -7,7 +7,9 @@
 //!   nested item) is soloed, only soloed ones sound. Mute and solo apply per timeline: a nested
 //!   timeline's own flags decide among its tracks.
 //! - Clip items sound over their extent with transitions (`[cut − d/2, cut + d/2)` extends A
-//!   and starts B early); other kinds on audio tracks are silent in 4C.
+//!   and starts B early); other kinds on audio tracks are silent in 4C. A nested item under a
+//!   transition of a kind this build does not draw (a pack's, arch D47) sounds to the cut, as
+//!   its picture cuts there: that side has no crossfade (its fades apply as at a plain cut).
 //! - Gain is the track gain plus the item's `audio.gain` (keyframed in dB; only number
 //!   keyframes count), times the item's shapes: `fadeIn` over the item's first `fadeIn`,
 //!   `fadeOut` over its last `fadeOut`, and a crossfade's `crossOut`/`crossIn` over its window
@@ -235,6 +237,10 @@ impl<'a> Mix<'a> {
                 let item = &track.items[i];
                 let (into, out) = index.roles(i);
                 if is_nested(item) {
+                    // Under a transition this build does not draw (a pack's) the picture cuts,
+                    // so the nested audio cuts too: no window, no crossfade side.
+                    let drawn = |w: &&Window| w.kind.builtin().is_some();
+                    let (into, out) = (into.filter(drawn), out.filter(drawn));
                     let span = Span { from, to, floor };
                     self.nested(track, item, into, out, span, &mut items)?;
                 } else if track.kind == TrackKind::Audio

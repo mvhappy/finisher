@@ -336,3 +336,73 @@ fn reader_at_9_keeps_later_track_restores_of_wide_kinds_and_builtin_params() {
         }
     }
 }
+
+/// The skew of a `timeline.restore`: a later record (schema 10, floor 9) whose restored
+/// timeline holds a pack kind this reader has never seen, with a parameter it has no spec for,
+/// is read with no op skipped and puts back the timeline, its items and the transition.
+#[test]
+fn reader_at_9_keeps_a_later_timeline_restore_holding_an_unknown_pack_kind() {
+    let mut log = MemLog::new(with_sourced(&[(4, 0)]));
+    log.commit(
+        "main",
+        "tx-timeline",
+        "ann",
+        vec![
+            TimelineAdd {
+                id: "$tl".into(),
+                name: "B".into(),
+                rate: secs(30),
+                resolution: Resolution {
+                    width: 1920,
+                    height: 1080,
+                },
+            }
+            .into(),
+            TrackAdd {
+                id: "$v".into(),
+                timeline: "$tl".into(),
+                kind: TrackKind::Video,
+                index: None,
+                name: None,
+            }
+            .into(),
+            insert("$x", "$v", secs(0), "a1", secs(30), secs(4)),
+            insert("$y", "$v", secs(4), "a1", secs(50), secs(4)),
+        ],
+    );
+    let s = log.state("main");
+    let (timeline, track) = (
+        s.timelines[1].id.clone(),
+        s.timelines[1].tracks[0].id.clone(),
+    );
+    place_pack(&mut log, &track);
+    let before = log.state("main");
+    log.commit(
+        "main",
+        "tx-drop",
+        "ann",
+        vec![TimelineRemove { timeline }.into()],
+    );
+    let gone = log.state("main");
+    let undone = log.undo("main", "ann", "tx-undo").unwrap();
+    let text = stored(&undone)
+        .to_string()
+        .replace("@acme/fx:wipe", "@future/pack:ripple");
+    let mut later: Value = serde_json::from_str(&text).unwrap();
+    later["schemaVersion"] = json!(10);
+    later[RECORD_FLOOR_KEY] = json!(9);
+    later["intent"]["schemaVersion"] = json!(10);
+    let (read, partial) = read_record(later).unwrap();
+    assert_eq!(partial, None, "applied in full, no skipped op");
+    assert!(matches!(read.resolved[0], Op::TimelineRestore(_)));
+    let (a, skipped) =
+        fin_core::apply_committed_tolerant(&gone, &read.intent, &read.bindings, &[]).unwrap();
+    assert_eq!(skipped, 0, "no skipped op");
+    assert_eq!(items_on(&a.project, &track), items_on(&before, &track));
+    let t = &a.project.timelines[1].tracks[0].transitions[0];
+    assert_eq!(t.kind.as_str(), "@future/pack:ripple");
+    assert_eq!(
+        serde_json::to_value(&t.params).unwrap(),
+        json!({ "angle": 45.0 })
+    );
+}
