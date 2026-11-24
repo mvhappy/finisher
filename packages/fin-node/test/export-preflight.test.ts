@@ -4,7 +4,7 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { PreflightFacts, RenderFacts } from "@finisher/core-types";
+import { type PreflightFacts, type RenderFacts, SCHEMA_VERSION } from "@finisher/core-types";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { Engine, exportPreflight, type FinNodeError, templateFind, templateList } from "../index.js";
 
@@ -23,7 +23,7 @@ afterEach(async () => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
+const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
 const video = { width: 160, height: 90, rate: "30" };
 const clip = (id: string, asset: string, at: string) => ({ op: "clip.insert", id, track: "t1", at, asset, sourceIn: "0", duration: "5" });
 
@@ -50,8 +50,9 @@ test("renderFacts into exportPreflight: every missing original listed, a proxy n
   const e = (engine = await Engine.create(sd, dir, "Preflight", "30"));
   const committed = await e.commit(
     tx("t1", 0, [
-      { op: "asset.add", id: "$a1", path: join(tmp, "gone1.mov"), duration: "10", video, fingerprint: "fp1:x" },
-      { op: "asset.add", id: "$a2", path: join(tmp, "gone2.mov"), duration: "10", video, fingerprint: "fp1:y" },
+      // Below the project folder, with made-up `fp2` fingerprints: neither file is there (arch D40).
+      { op: "asset.add", id: "$a1", location: { root: { kind: "project" }, path: "gone1.mov" }, duration: "10", video, fingerprint: `fp2:${"1".repeat(64)}` },
+      { op: "asset.add", id: "$a2", location: { root: { kind: "project" }, path: "gone2.mov" }, duration: "10", video, fingerprint: `fp2:${"2".repeat(64)}` },
       clip("$c1", "$a1", "0"),
       clip("$c2", "$a2", "5"),
     ]),

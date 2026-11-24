@@ -5,6 +5,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { SCHEMA_VERSION } from "@finisher/core-types";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { Engine, type FinNodeError, type PatchesPage } from "../index.js";
 
@@ -31,17 +32,17 @@ function keep(e: Engine): Engine {
 }
 
 function tx(txId: string, baseRev: number, ops: unknown[]): string {
-  return JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
+  return JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
 }
 
 const addAsset = {
   op: "asset.add",
   id: "$a",
-  path: "/media/a.mov",
+  location: { root: { kind: "project" }, path: "media/a.mov" },
   duration: "600",
   video: { width: 1920, height: 1080, rate: "30" },
   audio: null,
-  fingerprint: "fp",
+  fingerprint: `fp2:${"f".repeat(64)}`,
 };
 
 async function rejection(p: Promise<unknown>): Promise<FinNodeError> {

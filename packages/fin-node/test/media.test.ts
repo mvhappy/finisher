@@ -3,6 +3,7 @@
 import { closeSync, linkSync, mkdirSync, openSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SCHEMA_VERSION } from "@finisher/core-types";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { blake3Hex, commitJobOutput, Engine, type FinNodeError } from "../index.js";
 
@@ -22,14 +23,21 @@ afterEach(async () => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-/** The `Roots` JSON of the project every test here opens (`join(tmp, "p")`): no libraries or folders. */
-const roots = () => JSON.stringify({ project: join(tmp, "p"), libraries: {}, folders: {} });
+/** The linked folder at `tmp` the files outside the project are named below (arch D40). */
+const TMP_FOLDER = "01jf0000000000000000000tmp";
+/** The `Roots` JSON of the project every test here opens (`join(tmp, "p")`): `TMP_FOLDER` and `folders`. */
+const roots = (folders: Record<string, string> = {}) => JSON.stringify({ project: join(tmp, "p"), libraries: {}, folders: { [TMP_FOLDER]: tmp, ...folders } });
+/** `path` below the project folder, or below the linked folder `id`. */
+const inProject = (path: string) => ({ root: { kind: "project" }, path });
+const inFolder = (id: string, path: string) => ({ root: { kind: "folder", id }, path });
 
 const tx = (txId: string, baseRev: number, ops: unknown[]) =>
-  JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
+  JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
 
 const video = { width: 160, height: 90, rate: "30" };
-const addAsset = (id: string, path: string) => ({ op: "asset.add", id, path, duration: "10", video, fingerprint: `fp-${id.slice(1)}` });
+/** A made-up `fp2` fingerprint, `seed`'s BLAKE3: no file's. */
+const fakeFp2 = (seed: string) => `fp2:${blake3Hex(Buffer.from(seed))}`;
+const addAsset = (id: string, location: unknown) => ({ op: "asset.add", id, location, duration: "10", video, fingerprint: fakeFp2(id.slice(1)) });
 const clip = (id: string, asset: string, at: string) => ({ op: "clip.insert", id, track: "t1", at, asset, sourceIn: "0", duration: "5" });
 
 async function rejection(p: Promise<unknown>): Promise<FinNodeError> {
@@ -41,13 +49,12 @@ async function rejection(p: Promise<unknown>): Promise<FinNodeError> {
   throw new Error("expected a rejection");
 }
 
-/** The fast fingerprint of a file under 192 KiB: BLAKE3 of its size, mtime and bytes. */
+/** The fast fingerprint (`fp2`) of a file under 192 KiB: BLAKE3 of its size and bytes. */
 function fastFingerprint(path: string): string {
   const bytes = readFileSync(path);
-  const head = Buffer.alloc(16);
+  const head = Buffer.alloc(8);
   head.writeBigUInt64LE(BigInt(bytes.length), 0);
-  head.writeBigInt64LE(statSync(path, { bigint: true }).mtimeNs, 8);
-  return `fp1:${blake3Hex(Buffer.concat([head, bytes]))}`;
+  return `fp2:${blake3Hex(Buffer.concat([head, bytes]))}`;
 }
 
 interface Manifest {
@@ -56,7 +63,7 @@ interface Manifest {
   fonts: { cache?: string; files: unknown[] };
 }
 
-/** A project: a1 (a file outside the project, with its fingerprint) at 0–5 s, a2 (no file) at 5–10 s, a3 (a file, never used), a4 (a relative path). */
+/** A project: a1 (a file outside the project, below `TMP_FOLDER`, with its fingerprint) at 0–5 s, a2 (no file) at 5–10 s, a3 (a file, never used), a4 (below the project folder). */
 /** `id`: the ids the commit minted, by placeholder (`$a1` → `a1_<tag>`, spec 4 §4.9.1). */
 async function project(): Promise<{ e: Engine; dir: string; a1: string; inDir: string; id: Record<string, string> }> {
   const dir = join(tmp, "p");
@@ -68,11 +75,11 @@ async function project(): Promise<{ e: Engine; dir: string; a1: string; inDir: s
   writeFileSync(join(dir, "assets", "rel.mp4"), "relative");
   const committed = await e.commit(
     tx("t1", 0, [
-      // An absolute original is granted only with its own fingerprint (6E Task 7b re-check).
-      { ...addAsset("$a1", a1), fingerprint: fastFingerprint(a1) },
-      addAsset("$a2", join(tmp, "missing.mp4")),
-      addAsset("$a3", join(tmp, "a3.mp4")),
-      addAsset("$a4", "assets/rel.mp4"),
+      // An original below a linked folder is granted only with its own fingerprint (6E Task 7b re-check, arch D40).
+      { ...addAsset("$a1", inFolder(TMP_FOLDER, "a1.mp4")), fingerprint: fastFingerprint(a1) },
+      addAsset("$a2", inFolder(TMP_FOLDER, "missing.mp4")),
+      addAsset("$a3", inFolder(TMP_FOLDER, "a3.mp4")),
+      addAsset("$a4", inProject("assets/rel.mp4")),
       clip("$c1", "$a1", "0"),
       clip("$c2", "$a2", "5"),
     ]),
@@ -232,13 +239,15 @@ describe("which originals a worker is granted", () => {
     symlinkSync(outside, join(dir, "linked"));
     symlinkSync(secret, join(dir, "assets", "leaf.mp4"));
     const audio = { sampleRate: 48000, channels: 2 };
-    const add = (id: string, path: string, fingerprint: string) => ({ ...addAsset(id, path), audio, fingerprint });
+    const add = (id: string, location: unknown, fingerprint: string) => ({ ...addAsset(id, location), audio, fingerprint });
+    // The folder outside the project, linked (arch D40): what is read below it is checked by content.
+    const OUTSIDE = "01jf0000000000000000000xyz";
     const committed = await e.commit(
       tx("t1", 0, [
-        add("$a1", "linked/id_rsa", "fp-a1"),
-        add("$a2", "assets/leaf.mp4", "fp-a2"),
-        add("$a3", secret, "fp1:0000"),
-        add("$a4", clipFile, fastFingerprint(clipFile)),
+        add("$a1", inProject("linked/id_rsa"), fakeFp2("a1")),
+        add("$a2", inProject("assets/leaf.mp4"), fakeFp2("a2")),
+        add("$a3", inFolder(OUTSIDE, "id_rsa"), fakeFp2("a3")),
+        add("$a4", inFolder(OUTSIDE, "clip.mp4"), fastFingerprint(clipFile)),
         clip("$c1", "$a1", "0"),
         clip("$c2", "$a2", "5"),
         clip("$c3", "$a3", "10"),
@@ -258,15 +267,15 @@ describe("which originals a worker is granted", () => {
       [id.$a4!, clipFile, undefined],
     ] as const;
     const verdicts = () => read<Manifest>(inDir, "manifest.json").assets.map((a) => [a.asset, a.original?.path ?? null, a.refused]);
-    const look = prepared(await e.prepareMediaJob(roots(), "main", "tl1", ["1", "6", "11", "16"], inDir));
+    const look = prepared(await e.prepareMediaJob(roots({ [OUTSIDE]: outside }), "main", "tl1", ["1", "6", "11", "16"], inDir));
     expect(look.sources).toEqual([clipFile]);
     expect(verdicts()).toEqual(want);
-    const listen = prepared(await e.prepareListenJob(roots(), "main", "tl1", "0", "20", inDir));
+    const listen = prepared(await e.prepareListenJob(roots({ [OUTSIDE]: outside }), "main", "tl1", "0", "20", inDir));
     expect(listen.sources).toEqual([clipFile]);
     expect(verdicts()).toEqual(want);
     // Thumbs, proxy, pcm, waveform and probeDeep all prepare through `prepareAssetJob`.
     for (const [id, path, refused] of want) {
-      const r = JSON.parse(await e.prepareAssetJob(roots(), "main", id, inDir)) as { sources: string[] };
+      const r = JSON.parse(await e.prepareAssetJob(roots({ [OUTSIDE]: outside }), "main", id, inDir)) as { sources: string[] };
       expect(r.sources).toEqual(path === null ? [] : [path]);
       expect(verdicts()).toEqual([[id, path, refused]]);
     }
