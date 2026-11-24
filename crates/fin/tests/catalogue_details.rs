@@ -42,7 +42,10 @@ fn error(code: &str, details: Value) -> Value {
 fn finish_refuses_an_undeclared_field() {
     finish(
         &["library", "add"],
-        printed(3, error("LIBRARY_ID_TAKEN", json!({ "id": "lib", "extra": 1 }))),
+        printed(
+            3,
+            error("LIBRARY_ID_TAKEN", json!({ "id": "lib", "extra": 1 })),
+        ),
     );
 }
 
@@ -65,7 +68,10 @@ fn finish_takes_declared_details_and_unknown_codes() {
         printed(3, error("LIBRARY_ID_TAKEN", json!({ "id": "lib" }))),
     );
     assert_eq!(run.json["error"]["code"], "LIBRARY_ID_TAKEN");
-    finish(&["x"], printed(4, error("CONFLICT", json!({ "anything": [1] }))));
+    finish(
+        &["x"],
+        printed(4, error("CONFLICT", json!({ "anything": [1] }))),
+    );
     // A code the catalogue does not list is `internal` and not checked here.
     finish(&["x"], printed(6, error("SOMETHING_NEW", json!(null))));
     // A success document holding an `error` field (a job row) is not an error document.
@@ -86,7 +92,12 @@ fn top_keys(schema: &Value, defs: &Value, out: &mut BTreeSet<String>) {
         out.extend(props.keys().cloned());
     }
     for k in ["oneOf", "anyOf", "allOf"] {
-        for branch in schema.get(k).and_then(Value::as_array).into_iter().flatten() {
+        for branch in schema
+            .get(k)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             top_keys(branch, defs, out);
         }
     }

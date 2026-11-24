@@ -405,7 +405,9 @@ pub fn finish(args: &[&str], out: Output) -> Run {
 /// catalogue row takes (a typed code's declared fields and no other, an untyped code's any
 /// object). A code the catalogue does not list is `internal` and not checked.
 pub fn check_error_details(args: &[&str], doc: &Value) {
-    let Some(error) = doc.get("error") else { return };
+    let Some(error) = doc.get("error") else {
+        return;
+    };
     let Some(code) = error.get("code").and_then(Value::as_str) else {
         return;
     };
