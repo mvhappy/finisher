@@ -16,7 +16,7 @@ import { Effect, Exit } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { finError } from "../src/errors.ts";
 import { type CheckEngine, type EnsureOutcome, makeSvgChecks, type SvgVerdict } from "../src/media/svg-check.ts";
-import { makeSvgVerdicts, ORIGINAL_FLAGS, SVG_READ_LIMIT, type SvgVerdictDeps } from "../src/media/svg-verdict.ts";
+import { makeSvgVerdicts, ORIGINAL_FLAGS, SVG_READ_LIMIT, SVG_STAMP_GRANULARITY_MS, type SvgVerdictDeps } from "../src/media/svg-verdict.ts";
 import { stat as statFile } from "node:fs/promises";
 
 let dir: string;
@@ -213,7 +213,10 @@ describe("media.svgVerdict", () => {
     const path = join(dir, "h.svg");
     writeFileSync(path, svg("#abc"));
     const verdicts = new Map<string, SvgVerdict>([[hashOf(svg("#abc")), pass(hashOf(svg("#abc")), "fp1:h")]]);
-    const { deps, digested } = fixture({ h: { id: "h", kind: "svg", path: "h.svg", fingerprint: "fp1:h" } }, verdicts);
+    const fixed = fixture({ h: { id: "h", kind: "svg", path: "h.svg", fingerprint: "fp1:h" } }, verdicts);
+    const digested = fixed.digested;
+    // The file settled long ago (a hash of a file stamped this lately is not kept: the racy rule).
+    const deps: SvgVerdictDeps = { ...fixed.deps, now: () => Date.now() + 60_000 };
     expect((await ok(deps, "h")).state).toBe("pass");
     expect((await ok(deps, "h")).state).toBe("pass");
     expect(digested).toHaveLength(1);
@@ -222,6 +225,28 @@ describe("media.svgVerdict", () => {
     utimesSync(path, new Date(), new Date(Date.now() + 5_000));
     expect(await ok(deps, "h")).toEqual({ state: "checking", blake3: hashOf(svg("#abcdef")) });
     expect(digested).toHaveLength(2);
+  });
+
+  test("svg_verdict_racy_stamp_is_hashed_again", async () => {
+    // A file system with coarse stamps (FAT's 2 s, exFAT's 10 ms, a kernel tick): a same-size
+    // rewrite in the tick of the stamp keeps the file's identity. Its hash is trusted only once the
+    // stamp is older than [`SVG_STAMP_GRANULARITY_MS`] when the read starts (git's racy-index rule;
+    // #277), so the rewrite's bytes are hashed, never the old bytes' BLAKE3 answered.
+    let clock = 1_700_000_000_000;
+    const stamp = BigInt(clock) * 1_000_000n;
+    const id = { dev: 1n, ino: 77n, size: BigInt(svg("#aaaaaa").length), mtimeNs: stamp, ctimeNs: stamp };
+    let bytes = svg("#aaaaaa");
+    const { deps, digested } = fixture({ r: { id: "r", kind: "svg", path: "racy.svg", fingerprint: "fp1:r" } }, new Map());
+    const hooked: SvgVerdictDeps = { ...deps, now: () => clock, fs: { stat: async () => id, read: async () => new TextEncoder().encode(bytes) } };
+    expect(await ok(hooked, "r")).toEqual({ state: "checking", blake3: hashOf(svg("#aaaaaa")) });
+    bytes = svg("#bbbbbb");
+    expect(await ok(hooked, "r")).toEqual({ state: "checking", blake3: hashOf(svg("#bbbbbb")) });
+    expect(digested).toHaveLength(2);
+    // Past the granularity the stamp would have moved with any rewrite: the hash is kept and trusted.
+    clock += SVG_STAMP_GRANULARITY_MS + 1;
+    expect((await ok(hooked, "r")).blake3).toBe(hashOf(svg("#bbbbbb")));
+    expect((await ok(hooked, "r")).blake3).toBe(hashOf(svg("#bbbbbb")));
+    expect(digested).toHaveLength(3);
   });
 
   test("svg_verdict_default_digest_is_blake3", async () => {
