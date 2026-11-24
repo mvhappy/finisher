@@ -8,7 +8,8 @@
 //! mode, so the replay of what the undo committed puts it where the undo did. The change is
 //! the effect's `added`; the footprint also touches the item's effect order. Policy: the
 //! effect's domain fits the item's track (`TRACK_KIND_MISMATCH`, plan 6C Decision 13), since
-//! the item may have changed track since the removal.
+//! the item may have changed track since the removal. An effect of a kind with no spec (a
+//! pack's) keeps the structural bounds of [`crate::ops::util::kind_params`] in every mode.
 
 use std::collections::BTreeMap;
 
@@ -21,6 +22,7 @@ use crate::ids::{IdAlloc, IdKind};
 use crate::model::{Effect, Keyframe, ParamValue, Project};
 use crate::ops::effect_remove::prefix;
 use crate::ops::util::keys::check_key_lists;
+use crate::ops::util::kind_params;
 use crate::ops::util::{
     OpDiff, check_effect_domains, check_unlocked, item_index, normalize_interp, normalize_value,
     wrong_op,
@@ -112,6 +114,9 @@ pub(crate) fn apply(
             .flatten()
             .map(|k| k.id.as_str());
         check_key_lists(&keyframes, held, !bindings.policy())?;
+        if kind_params::pack_kind(&effect.kind) {
+            kind_params::check_pack_effect(project, &effect, &keyframes)?;
+        }
         let own = prefix(&effect.id);
         if let Some(p) = keyframes
             .keys()

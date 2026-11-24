@@ -5,7 +5,9 @@
 //! `$placeholder` (spec §4.3): the item then gets a newly allocated id, which replay hands
 //! out again from the recorded bindings. Its body is checked like an insert's
 //! (`item_insert::check_body`; a nested item's timeline exists and closes no cycle, plan 6D
-//! Task 6, but its end is not re-checked). Policy: the item's effects fit the track's domain
+//! Task 6, but its end is not re-checked); its generator and pack-effect params, with the
+//! names keyframes animate, keep the structural bounds of [`crate::ops::util::kind_params`]
+//! in every mode. Policy: the item's effects fit the track's domain
 //! (`TRACK_KIND_MISMATCH`, plan 6C Decision 13).
 
 use serde_json::json;
@@ -91,6 +93,7 @@ pub(crate) fn apply(
     check_key_lists(&item.common.keyframes, [], !bindings.policy())?;
     item.id = bindings.create(project, &item.id, IdKind::of_item(&item.body), ids)?;
     resolve_item_refs(&mut item, bindings)?;
+    crate::ops::util::kind_params::check_item(project, &item)?;
     let id = item.id.clone();
     let track = ti.get_mut(project);
     diff.record_item(&track.id, &id, ChangeKind::Added);

@@ -391,6 +391,9 @@ pub fn plan_merge_limited(
         let rebased = match rerun {
             Ok(rebased) => rebased,
             Err(c) => {
+                if let Some(e) = super::newer_refusal(src, &c) {
+                    return Err(e);
+                }
                 let c = authors.fill_conflict(c);
                 plan.placements.extend(conflict_placement(&c));
                 plan.conflicts.push(on_skipped(c, &skipped));

@@ -368,7 +368,6 @@ pub fn slot_spec(
     Ok(&SLOTS[i])
 }
 
-/// The spec `path` names on `item` (see the module docs of [`crate::params`]).
 /// `INVALID_OP {reason: notYet}`: `path` (`params.<name>`) of generator `item` has no spec
 /// until 8H pins its pack, so a client may not edit it.
 pub(crate) fn generator_not_yet(item: &Item, path: &str) -> CoreError {
@@ -385,6 +384,7 @@ pub(crate) fn generator_not_yet(item: &Item, path: &str) -> CoreError {
     .with_fix("generator parameters become editable with plugin packs")
 }
 
+/// The spec `path` names on `item` (see the module docs of [`crate::params`]).
 pub(super) fn find(
     item: &Item,
     template: Option<&LottieInfo>,

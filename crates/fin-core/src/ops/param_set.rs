@@ -10,7 +10,7 @@
 //! - `params.<name>` of a generator item has no spec until 8H: a client edit is `INVALID_OP
 //!   {reason: notYet}`, while replay and internal applies store any value within the
 //!   structural bounds of [`crate::ops::util::kind_params`]. So are the params of an effect of
-//!   a kind with no spec (a pack's): `PARAM_UNKNOWN` from a client, shape-checked otherwise.
+//!   a kind with no spec (a pack's): `PARAM_UNKNOWN` from a client, the same bounds otherwise.
 //! - The change is the item's with `path` set, or, for `effects.<fx>.<param>`, the effect's
 //!   (`kind: effect`, id `<item>/<fx>`, Decision 20), so the footprint touches `Param(path)`
 //!   of that entity: two sets of one parameter conflict (`SAME_PARAM`), others merge.
@@ -22,9 +22,7 @@ use serde_json::json;
 use crate::error::CoreError;
 use crate::ids::IdAlloc;
 use crate::model::{ItemBody, ParamValue, Project};
-use crate::ops::util::kind_params::{
-    self, MAX_KIND_PARAMS, check_param_count, generator_gate, pack_effect_param,
-};
+use crate::ops::util::kind_params::{self, generator_gate, pack_effect_param};
 use crate::ops::util::param_check::{about_item, check_value};
 use crate::ops::util::paths::resolve_path;
 use crate::ops::util::{
@@ -110,11 +108,13 @@ pub(crate) fn apply(
             ItemBody::Graphic { asset: a, .. } => asset(project, a)?.lottie.as_ref(),
             _ => None,
         };
-        if let Some(name) = generator_gate(it, &path, bindings)? {
-            check_generator_value(project, it, name, &path, value.as_mut())?;
-        } else if pack_effect_param(it, &path, bindings) {
+        if generator_gate(it, &path, bindings)?.is_some() || pack_effect_param(it, &path, bindings)
+        {
+            // No spec until 8H: the structural bounds of `kind_params` only. A new name counts
+            // against the cap with the entity's params and keyframed names.
             if let Some(v) = &mut value {
                 kind_params::check_value(project, &path, v)?;
+                kind_params::check_new_name(it, &path)?;
             }
         } else {
             let scope = ScopeOf::Item { item: it, template };
@@ -143,28 +143,6 @@ pub(crate) fn apply(
         }
         .into(),
     ])
-}
-
-/// A generator param's value without a spec (`ops::util::kind_params`): its shape, and a new
-/// name only while the item holds fewer than [`MAX_KIND_PARAMS`] (structural).
-fn check_generator_value(
-    project: &Project,
-    it: &crate::model::Item,
-    name: &str,
-    path: &str,
-    value: Option<&mut ParamValue>,
-) -> Result<(), CoreError> {
-    let (Some(v), ItemBody::Generator { params, .. }) = (value, &it.body) else {
-        return Ok(());
-    };
-    kind_params::check_value(project, path, v)?;
-    let count = params.len() + usize::from(!params.contains_key(name));
-    check_param_count(
-        &format!("generator {}", it.id),
-        path,
-        count,
-        MAX_KIND_PARAMS,
-    )
 }
 
 /// A new speed: positive (structural), and the source extent `duration × speed` inside the
