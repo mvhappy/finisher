@@ -26,9 +26,16 @@
 //   call is decided again on the entry as it is now. *Residual:* Node has no `renameat` and no
 //   listing by handle, so a folder swapped between that last check and a write's rename, or a
 //   listing's read, is not seen.
+// - **Read handles** (#676): a read, and an append's read of the old content, open the file
+//   `O_RDONLY | O_NONBLOCK | O_NOFOLLOW` (`openRegular`), so a FIFO swapped in after the stat
+//   never holds the call until something writes it, and a link swapped in at the last component
+//   fails `ELOOP` (`CONFLICT {reason: targetChanged}`) instead of being followed; the handle must
+//   then be a regular file (`targetChanged` when the decision bound an identity, else `USAGE`:
+//   not a file). Windows has neither flag (a plain `"r"`; it has no FIFOs a path can name, and a
+//   bound call's identity check still refuses a swapped link).
 import { randomBytes } from "node:crypto";
-import type { BigIntStats } from "node:fs";
-import { chmod, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { type BigIntStats, constants } from "node:fs";
+import { chmod, type FileHandle, lstat, mkdir, open, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { finError } from "../../errors.ts";
 import { foldFor } from "../cli-kernel.ts";
@@ -91,11 +98,40 @@ function isDecided(st: BigIntStats, l: WorkspaceLimits, rel: string): void {
   if (l.opened !== undefined && (l.opened.id === undefined || identity(st) !== l.opened.id)) throw changed(rel);
 }
 
-/** The old content of an appended file, through a handle held to the decided file (module docs). */
-async function oldContent(real: string, l: WorkspaceLimits, rel: string): Promise<Buffer> {
-  const fh = await open(real, "r");
+// Where the platform has them (not on Windows: there `fs.constants` lacks both, so a plain "r").
+const { O_RDONLY, O_NONBLOCK, O_NOFOLLOW } = constants;
+const READ_FLAGS: number | string = O_NONBLOCK !== undefined && O_NOFOLLOW !== undefined ? O_RDONLY | O_NONBLOCK | O_NOFOLLOW : "r";
+
+/**
+ * `real` opened for reading without blocking or following a last link, held to a regular file
+ * and to the decided one (module docs, "Read handles"): the handle and its `fstat`.
+ */
+async function openRegular(real: string, l: WorkspaceLimits, rel: string): Promise<{ readonly fh: FileHandle; readonly st: BigIntStats }> {
+  let fh: FileHandle;
   try {
-    isDecided(await fh.stat({ bigint: true }), l, rel);
+    fh = await open(real, READ_FLAGS);
+  } catch (e) {
+    // A link put at the last component since the path was resolved.
+    if ((e as NodeJS.ErrnoException).code === "ELOOP") throw changed(rel);
+    throw e;
+  }
+  try {
+    const st = await fh.stat({ bigint: true });
+    if (!st.isFile()) throw l.opened === undefined ? notAFile(rel) : changed(rel);
+    isDecided(st, l, rel);
+    return { fh, st };
+  } catch (e) {
+    await fh.close();
+    throw e;
+  }
+}
+
+const notAFile = (rel: string) => finError("USAGE", `${rel} is not a file`, { path: rel });
+
+/** The old content of an appended file, through a handle held to the (decided) regular file (module docs). */
+async function oldContent(real: string, l: WorkspaceLimits, rel: string): Promise<Buffer> {
+  const { fh } = await openRegular(real, l, rel);
+  try {
     return await fh.readFile();
   } finally {
     await fh.close();
@@ -173,16 +209,16 @@ async function read(args: Record<string, unknown>, root: string, l: WorkspaceLim
   const limit = Math.min(count(args.limit, "limit") ?? max, max);
   const st = await stat(real).catch(() => undefined);
   if (st === undefined) throw finError("NOT_FOUND", `${rel}: no such file in the workspace`, { path: rel });
-  if (!st.isFile()) throw finError("USAGE", `${rel} is not a file`, { path: rel });
+  if (!st.isFile()) throw notAFile(rel);
   atDecided(real, l, rel);
-  const fh = await open(real, "r");
+  // Opened first, then held to a regular file and to the one the rules decided on (module docs).
+  const { fh, st: held } = await openRegular(real, l, rel);
   try {
-    // Opened first, then held to the file the rules decided on (module docs).
-    isDecided(await fh.stat({ bigint: true }), l, rel);
-    const buf = Buffer.alloc(Math.max(0, Math.min(limit, st.size - offset)));
+    const size = Number(held.size);
+    const buf = Buffer.alloc(Math.max(0, Math.min(limit, size - offset)));
     const { bytesRead } = await fh.read(buf, 0, buf.length, offset);
     const end = offset + bytesRead;
-    return { ok: true, output: { path: rel, size: st.size, offset, content: buf.subarray(0, bytesRead).toString("utf8"), ...(end < st.size ? { truncated: true, next: end } : {}) } };
+    return { ok: true, output: { path: rel, size, offset, content: buf.subarray(0, bytesRead).toString("utf8"), ...(end < size ? { truncated: true, next: end } : {}) } };
   } finally {
     await fh.close();
   }
@@ -201,7 +237,7 @@ async function write(args: Record<string, unknown>, root: string, l: WorkspaceLi
   // A decided file that is no longer a regular file (swapped since): never written over, so an append never turns into an overwrite.
   if (l.opened?.id !== undefined && existing?.isFile() !== true) throw changed(rel);
   const before = existing?.isFile() ? existing.size : 0;
-  const bytes = mode === "append" && existing?.isFile() ? Buffer.concat([l.opened === undefined ? await readFile(real) : await oldContent(real, l, rel), Buffer.from(content, "utf8")]) : Buffer.from(content, "utf8");
+  const bytes = mode === "append" && existing?.isFile() ? Buffer.concat([await oldContent(real, l, rel), Buffer.from(content, "utf8")]) : Buffer.from(content, "utf8");
   const fileMax = l.fileMax ?? FILE_MAX;
   if (bytes.length > fileMax) throw finError("FILE_TOO_LARGE", `${rel} would be ${bytes.length} bytes; a workspace file is at most ${fileMax}`, { path: rel, size: bytes.length, limit: fileMax });
   const wsMax = l.workspaceMax ?? WORKSPACE_MAX;
