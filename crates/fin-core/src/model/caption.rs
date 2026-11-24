@@ -120,11 +120,9 @@ pub struct Stroke {
 }
 
 impl Default for Stroke {
+    /// The frozen v1 stroke ([`crate::captions::frozen_v1::stroke_default`], arch D48).
     fn default() -> Self {
-        Stroke {
-            color: "#000000".into(),
-            width: 0.0,
-        }
+        crate::captions::frozen_v1::stroke_default()
     }
 }
 
@@ -138,12 +136,9 @@ pub struct CaptionBox {
 }
 
 impl Default for CaptionBox {
+    /// The frozen v1 box ([`crate::captions::frozen_v1::box_default`], arch D48).
     fn default() -> Self {
-        CaptionBox {
-            color: "#00000000".into(),
-            padding: 0.0,
-            radius: 0.0,
-        }
+        crate::captions::frozen_v1::box_default()
     }
 }
 

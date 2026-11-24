@@ -2,7 +2,7 @@
 //!
 //! **Never edit this module.** A record that names `preset:<name>`, a style whose `safeZone`
 //! names a zone, a `style.add` without `from` and a reset of a style path (`style.set` without
-//! a value) all read these values, on render and on replay, so a committed project means the
+//! a value, the stroke's and box's subfields included) all read these values, on render and on replay, so a committed project means the
 //! same on every release (D5). A change of a built-in is a **catalogue** change
 //! ([`super::presets`], what builders and `fin style ls` offer, free to change), and a record
 //! reaches a changed built-in only by copying its values into the project (plan
@@ -128,6 +128,26 @@ pub fn default_style() -> CaptionStyle {
         gap: ratio(1, 2),
         max_duration: None,
         animation: None,
+    }
+}
+
+/// The v1 stroke: what a reset of a `stroke.*` subfield returns that subfield to, and the base
+/// of a stroke set on a style without one. Black, width 0 (equal to it is no stroke).
+pub fn stroke_default() -> Stroke {
+    Stroke {
+        color: "#000000".into(),
+        width: 0.0,
+    }
+}
+
+/// The v1 box: what a reset of a `background.*` subfield returns that subfield to, and the
+/// base of a box set on a style without one. Transparent, no padding, square corners (equal
+/// to it is no box).
+pub fn box_default() -> CaptionBox {
+    CaptionBox {
+        color: "#00000000".into(),
+        padding: 0.0,
+        radius: 0.0,
     }
 }
 

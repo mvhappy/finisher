@@ -14,15 +14,17 @@ use fin_core::compose::caption_import;
 use fin_core::eval::{caption_origin, eval_frame, layout_width};
 use fin_core::layout::testing::FakeMeasurer;
 use fin_core::{
-    ApplyMode, CaptionBlock, CaptionStyle, ItemBody, MemIds, Op, ParamValue, Project, Resolution,
-    StyleAdd, StyleSet, TrackKind, Word, apply_tx_mode,
+    ApplyMode, CaptionBlock, CaptionBox, CaptionStyle, ItemBody, MemIds, Op, ParamValue, Project,
+    Resolution, Stroke, StyleAdd, StyleSet, TrackKind, Word, apply_tx_mode,
 };
 
 use serde_json::{Value, json};
 
 /// BLAKE3 of the canonical JSON of the frozen v1 tables ([`frozen_json`]). **The gate:** a
-/// change here means `captions/frozen_v1.rs` was edited, which D48 forbids; revert it.
-const FROZEN_V1_HASH: &str = "4592584793b34eb02542587eb1b73261973f888d5d2b273d0dec1484bcb6d094";
+/// change here means `captions/frozen_v1.rs` was edited, which D48 forbids; revert it. (Set
+/// once more on 2026-11-24, when the stroke and box reset defaults joined the
+/// tables, #316 review; the earlier tables kept their values.)
+const FROZEN_V1_HASH: &str = "5fce5d947a99aefe065d6ed62f00667ddf9a78c4e4f508b3aa43d718b1f2d43b";
 
 /// BLAKE3 of the animation golden ([`animation_golden`]). It moves only if an animation kind's
 /// behaviour changed, which D5 forbids: a retune is a new kind or a new optional parameter.
@@ -198,8 +200,45 @@ fn default_add_and_reset_replay_frozen() {
     );
 }
 
-/// The frozen tables as JSON: presets and the default style by their serde form, zones field by
-/// field.
+/// A reset of one subfield of a stroke or a box keeps the others and takes the frozen value
+/// (`frozen_v1::stroke_default`, `box_default`), on replay.
+#[test]
+fn subfield_reset_replays_frozen() {
+    let p = common::project();
+    let text = |s: &str| ParamValue::Text(s.into());
+    let ops = vec![
+        add(
+            None,
+            &[
+                ("stroke.color", text("#ff0000")),
+                ("stroke.width", ParamValue::Number(4.0)),
+                ("background.color", text("#00ff00")),
+                ("background.padding", ParamValue::Number(16.0)),
+            ],
+        ),
+        reset("stroke.color"),
+        reset("background.color"),
+    ];
+    let st1 = replay(&p, ops).styles["st1"].clone();
+    let (stroke, bg) = (st1.stroke.unwrap(), st1.background.unwrap());
+    assert_eq!(
+        (stroke.color, stroke.width),
+        (frozen_v1::stroke_default().color, 4.0)
+    );
+    assert_eq!(
+        (bg.color, bg.padding, bg.radius),
+        (
+            frozen_v1::box_default().color,
+            16.0,
+            frozen_v1::box_default().radius
+        )
+    );
+    assert_eq!(frozen_v1::stroke_default().color, "#000000");
+    assert_eq!(frozen_v1::box_default().color, "#00000000");
+}
+
+/// The frozen tables as JSON: presets, the default style and the stroke and box a reset of one
+/// of their subfields reads, by their serde form; zones field by field.
 fn frozen_json() -> Value {
     let zones: Vec<Value> = frozen_v1::zones()
         .iter()
@@ -215,6 +254,8 @@ fn frozen_json() -> Value {
         "presets": frozen_v1::presets(),
         "zones": zones,
         "default": frozen_v1::default_style(),
+        "stroke": frozen_v1::stroke_default(),
+        "box": frozen_v1::box_default(),
     })
 }
 
@@ -230,6 +271,8 @@ fn frozen_tables_hash() {
     assert_eq!(blake3_hex(&v), FROZEN_V1_HASH, "{v:#}");
     // The model's default is the frozen one; the catalogue is free to differ (by hash alone).
     assert_eq!(frozen_v1::default_style(), CaptionStyle::default());
+    assert_eq!(frozen_v1::stroke_default(), Stroke::default());
+    assert_eq!(frozen_v1::box_default(), CaptionBox::default());
 }
 
 /// **Temporary, removed by Task 4** (plan `2026-11-23-arch-vocabularies.md`): the shipped

@@ -10,9 +10,10 @@
 
 use serde_json::json;
 
+use crate::captions::frozen_v1;
 use crate::error::CoreError;
 use crate::layout::Align;
-use crate::model::{Anchor, CaptionAnimation, CaptionBox, CaptionStyle, ParamValue, Stroke};
+use crate::model::{Anchor, CaptionAnimation, CaptionStyle, ParamValue};
 use crate::params::access::{boolean, number, rational, text, time, wrong};
 use crate::params::{DefaultValue, ParamSpec, ParamType, Scope};
 use crate::time::Rational;
@@ -309,7 +310,7 @@ pub fn set_style(
     value: Option<ParamValue>,
 ) -> Result<Option<ParamValue>, CoreError> {
     let old = get_style(style, path)?;
-    let base = crate::captions::frozen_v1::default_style();
+    let base = frozen_v1::default_style();
     let v = value.as_ref();
     let t = &mut style.text;
     let required =
@@ -338,23 +339,23 @@ pub fn set_style(
         }
         "color" => style.color = text(path, v)?.unwrap_or(base.color),
         "stroke.color" | "stroke.width" => {
-            let mut s = style.stroke.take().unwrap_or_default();
-            let d = Stroke::default();
+            let d = frozen_v1::stroke_default();
+            let mut s = style.stroke.take().unwrap_or_else(|| d.clone());
             match path {
-                "stroke.color" => s.color = text(path, v)?.unwrap_or(d.color),
+                "stroke.color" => s.color = text(path, v)?.unwrap_or_else(|| d.color.clone()),
                 _ => s.width = number(path, v, d.width)?,
             }
-            style.stroke = (s != Stroke::default()).then_some(s);
+            style.stroke = (s != d).then_some(s);
         }
         "background.color" | "background.padding" | "background.radius" => {
-            let mut b = style.background.take().unwrap_or_default();
-            let d = CaptionBox::default();
+            let d = frozen_v1::box_default();
+            let mut b = style.background.take().unwrap_or_else(|| d.clone());
             match path {
-                "background.color" => b.color = text(path, v)?.unwrap_or(d.color),
+                "background.color" => b.color = text(path, v)?.unwrap_or_else(|| d.color.clone()),
                 "background.padding" => b.padding = number(path, v, d.padding)?,
                 _ => b.radius = number(path, v, d.radius)?,
             }
-            style.background = (b != CaptionBox::default()).then_some(b);
+            style.background = (b != d).then_some(b);
         }
         "highlight" => style.highlight = text(path, v)?,
         "position.anchor" => {

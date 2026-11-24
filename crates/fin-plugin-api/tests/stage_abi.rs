@@ -6,9 +6,9 @@ use fin_core::{
     AssetAdd, Effect, EffectAdd, InsertMode, ItemBody, ItemInsert, ItemSplit, MemIds, Op, Project,
     Rational, SCHEMA_VERSION, TransitionKind, Tx, VideoInfo, apply_tx, new_project,
 };
+use fin_plugin_api::FeatureId;
 use fin_plugin_api::effect_kinds::{RESERVED_TRANSITION_KINDS, transition_reserved_by};
 use fin_plugin_api::stage_abi::{self, Header, offset};
-use fin_plugin_api::{FeatureId, host_features};
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -33,7 +33,7 @@ fn header_bytes() {
     let h = Header {
         out_size: [1920.0, 1080.0],
         in_size: [960.0, 540.0],
-        axis_scale: [0.5, 0.5],
+        axis_scale: [0.5, 0.25],
         item_time: 1.5,
         frame: 45,
         seed: 0xdead_beef,
@@ -46,7 +46,7 @@ fn header_bytes() {
         concat!(
             "0000f04400008744",
             "0000704400000744",
-            "0000003f0000003f",
+            "0000003f0000803e",
             "0000c03f",
             "2d000000",
             "efbeadde",
@@ -105,7 +105,7 @@ fn split_halves_share_a_seed() {
     let p = new_project("p1".into(), "Demo".into(), Rational::from_int(30)).unwrap();
     let asset: Op = AssetAdd::media(
         "$a",
-        "/media/a.mov".to_owned(),
+        "media/a.mov".to_owned(),
         Rational::from_int(10),
         Some(VideoInfo {
             width: 1920,
@@ -210,16 +210,11 @@ fn transition_kinds_are_reserved() {
         );
     }
     assert_eq!(RESERVED_TRANSITION_KINDS.len(), builtins.len());
-    // A feature-bound row binds only a pack that requires its feature, as the effect table's.
+    // Every row binds every pack. A feature-bound row (none yet) binds only a pack requiring its
+    // feature: `effect_kinds`' own synthetic test,
+    // `a_kind_reserved_later_binds_only_a_pack_requiring_its_feature`.
     for (f, k) in RESERVED_TRANSITION_KINDS {
-        match f {
-            None => assert!(transition_reserved_by(&[], k), "{k}"),
-            Some(f) => {
-                assert!(host_features().contains(&ids(&[f])[0]), "{k}: {f}");
-                assert!(!transition_reserved_by(&[], k), "{k}");
-                assert!(transition_reserved_by(&ids(&[f]), k), "{k}");
-            }
-        }
+        assert!(f.is_none() && transition_reserved_by(&[], k), "{k}");
     }
     assert!(!transition_reserved_by(&[], "wipe"));
     // The two tables are separate: `blur` is an effect kind, not a transition kind.
