@@ -331,7 +331,7 @@ describe("agent store", () => {
     const idle = await store.createSession(session());
     store.apply(idle.id, { kind: "ready" });
     const open = (kind: "rule" | "provider" | "budget", subject: unknown) => store.openApproval({ sessionId: idle.id, kind, subject, argsHash: "h", expiresAt: 1 }).approval.id;
-    const plain = open("provider", { command: "tool:Read(/p/a.txt)" });
+    const plain = open("provider", { command: "tool:Read(a.txt)" });
     const ws = open("provider", { command: "tool:workspace_read(./a.txt)", workspace: "real" });
     const never = open("rule", { command: "x", remember: false });
     const kept = open("provider", { command: "tool:Read(/p/b.txt)", rememberScopes: ["session"] });
@@ -339,7 +339,7 @@ describe("agent store", () => {
     expect(store.approval(plain)!.subject).toMatchObject({ rememberScopes: ["session", "projectLocal", "project"] });
     expect(store.approval(ws)!.subject).toMatchObject({ rememberScopes: ["session"] });
     expect(store.approval(never)!.subject).toMatchObject({ rememberScopes: [] });
-    // What the server wrote stays as written; a budget card has no remember.
+    // What the server wrote stays as written (only narrowed to what it offers, #672); a budget card has no remember.
     expect(store.approval(kept)!.subject).toMatchObject({ rememberScopes: ["session"] });
     expect(store.approval(budget)!.subject).toEqual({ kind: "money" });
     // A listing serves them too.
