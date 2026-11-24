@@ -204,7 +204,8 @@ fn look_no_wait_then_fin_wait_and_the_job_commands() {
     }
 }
 
-/// `server.status` (through the console) reports the job host's caps and, unconfined, the warning.
+/// `server.status` (through the console) reports the job host's caps and, where workers run
+/// unconfined or cannot start, the warning (`server-admin.ts` `sandboxWarning`).
 #[test]
 fn server_status_reports_job_caps_and_the_sandbox_warning() {
     let Some(server) = Server::start("jobs_status") else {
@@ -216,15 +217,32 @@ fn server_status_reports_job_caps_and_the_sandbox_warning() {
     let value = &status["value"];
     let caps = &value["jobs"]["caps"];
     assert!(caps["killTree"].is_string(), "{status}");
-    assert_eq!(caps["sandboxed"], false, "{status}");
-    // Plan 7C Task 7: the sandbox spawner, applying nothing until a profile is ready (Task 16).
-    assert_eq!(caps["profiles"]["worker"], "disabled", "{status}");
-    assert_eq!(caps["perJobGrants"], false, "{status}");
     let warnings = value["warnings"].as_array().unwrap();
-    assert!(
+    // Only the worker profile's warning carries the spawner (`sandbox`).
+    let worker_warning = |code: &str| {
         warnings
             .iter()
-            .any(|w| w["code"] == "SANDBOX_DISABLED" && w["sandbox"] == "fin-sandbox"),
-        "{status}"
-    );
+            .any(|w| w["code"] == code && w["sandbox"] == "fin-sandbox")
+    };
+    let disabled = worker_warning("SANDBOX_DISABLED");
+    // Plan 7C Task 7: the sandbox spawner. Where the host can confine workers (Linux with
+    // Landlock, #559) the `worker` profile is enforced and nothing warns; elsewhere it applies
+    // nothing (Task 16) and says so with a persistent warning.
+    match caps["profiles"]["worker"].as_str() {
+        Some("enforced") => {
+            assert_eq!(caps["sandboxed"], true, "{status}");
+            assert!(!disabled, "{status}");
+        }
+        Some("disabled") => {
+            assert_eq!(caps["sandboxed"], false, "{status}");
+            assert_eq!(caps["perJobGrants"], false, "{status}");
+            assert!(disabled, "{status}");
+        }
+        // Linux whose Landlock or seccomp falls short: worker starts are refused.
+        Some("unavailable") => {
+            assert_eq!(caps["sandboxed"], false, "{status}");
+            assert!(worker_warning("SANDBOX_UNAVAILABLE"), "{status}");
+        }
+        other => panic!("worker profile {other:?}: {status}"),
+    }
 }
