@@ -14,8 +14,10 @@ use crate::time::Rational;
 /// `curve` (`$transition`), then, when `linked`, one between each pair of their link partners
 /// that share a track and touch there (`$transition2`, …): a `crossfade` on an audio track,
 /// a `dissolve` on a video one (caption tracks take none). The ops carry no parameters: a
-/// caller that sets a pack kind's adds them to the first. `echo` is `{ transitions: [{ id, track, between }], skipped: [{ track,
-/// between }] }`: `skipped` names the partner pairs on one track that do not touch.
+/// caller that sets a pack kind's adds them to the first. `echo` is `{ transitions: [{ id,
+/// track, between }], skipped: [{ track, between, reason? }] }`: `skipped` names the partner
+/// pairs on one track that do not touch, and (`reason: "keeps"`) those whose cut already has
+/// a transition of a pack's kind or with params, which a partner's built-in would replace.
 /// `NOT_FOUND` for an unknown item; everything else is the ops' own validation.
 pub fn transition_with_links(
     project: &Project,
@@ -72,6 +74,16 @@ pub fn transition_with_links(
                 let between = [pa.clone(), pb.clone()];
                 if touching(track, &between)?.is_none() {
                     skipped.push(json!({ "track": track.id, "between": between }));
+                    continue;
+                }
+                // A partner cut whose transition is a pack's or holds params keeps it: a plain
+                // crossfade or dissolve would silently replace what the person chose there.
+                let keeps = track.transitions.iter().any(|t| {
+                    t.between == between && (t.kind.builtin().is_none() || !t.params.is_empty())
+                });
+                if keeps {
+                    skipped
+                        .push(json!({ "track": track.id, "between": between, "reason": "keeps" }));
                     continue;
                 }
                 let kind = match track.kind {

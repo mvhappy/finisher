@@ -1054,3 +1054,34 @@ fn kind_and_curve_schemas_list_their_values() {
     assert_eq!(e["details"]["reason"], "notYet", "{e}");
     assert_eq!(e["details"]["kind"], "@acme/fx:wipe", "{e}");
 }
+
+/// Arch D47 review: `transition set` with linked partners leaves a partner cut alone when its
+/// transition is a pack's or a built-in with params (`skipped`, reason `keeps`), instead of
+/// updating it by id to a plain crossfade.
+#[test]
+fn transition_set_keeps_a_linked_pack_or_params_transition() {
+    for tr1 in [
+        json!({ "id": "tr1", "between": ["c3", "c4"], "kind": "@acme/fx:wipe", "duration": "1",
+                "params": { "angle": 45.0 } }),
+        json!({ "id": "tr1", "between": ["c3", "c4"], "kind": "crossfade", "duration": "1",
+                "params": { "x": 1.0 } }),
+    ] {
+        let mut snap = snapshot();
+        snap["project"]["schemaVersion"] = json!(9);
+        snap["project"]["timelines"][0]["tracks"][1]["transitions"] = json!([tr1]);
+        let args = ["transition", "set", "--between", "c1", "c2", "--dur", "1s"];
+        let r = offline(&snap, &args);
+        assert_eq!(r.code, 0, "{}", r.stdout);
+        let t = &r.json["resolved"]["transitions"];
+        assert_eq!(t.as_array().unwrap().len(), 1, "{t}");
+        assert_eq!(
+            r.json["resolved"]["skipped"],
+            json!([{ "track": "t2", "between": ["c3", "c4"], "reason": "keeps" }])
+        );
+        assert!(
+            !r.json["diff"].to_string().contains("tr1"),
+            "tr1 is not changed: {}",
+            r.json["diff"]
+        );
+    }
+}
