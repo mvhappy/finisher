@@ -41,13 +41,13 @@ export function buildPreview({ root = repoRoot() } = {}) {
 /**
  * The harness page (6F Task 20): `harness.ts` and the page modules it loads (`client-path.ts`,
  * #317) compiled beside `index.html` and the smoke fixtures. A page module imports `src/`'s
- * modules as its neighbours (`./rpc/…`, `rootDirs`), so the harness program holds both halves; it
+ * modules as its neighbours (`./rpc/…`, the `rootDirs` only tsconfig.harness.json sets, #594), so the harness program holds both halves; it
  * is emitted into a scratch folder and only the `.js` files under `harness/` (any depth) are kept: `dist/` already has `src/`'s.
  */
 export function buildHarness({ root, pkg, dist }) {
   const out = mkdtempSync(join(tmpdir(), "fin-harness-build-"));
   try {
-    const tsc = spawnSync("pnpm", ["exec", "tsc", "-p", join(pkg, "tsconfig.harness.json"), "--outDir", out], { stdio: "inherit", cwd: root, shell: process.platform === "win32" });
+    const tsc = spawnSync("pnpm", ["exec", "tsc", "-p", join(pkg, "tsconfig.harness.build.json"), "--outDir", out], { stdio: "inherit", cwd: root, shell: process.platform === "win32" });
     if (tsc.status !== 0) throw new Error("tsc failed (harness)");
     // Recursively, so a page module in a subfolder lands at the path its importer names.
     cpSync(join(out, "harness"), dist, { recursive: true, filter: (src) => statSync(src).isDirectory() || src.endsWith(".js") });
