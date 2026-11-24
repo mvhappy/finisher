@@ -196,12 +196,16 @@ export function journalOf(p: ToolCallPayload) {
 
 /** How long a failed index load is remembered before the next try. */
 export const INDEX_RETRY_MS = 60_000;
+/** How often a loaded index is checked again: `finIndex` keys on the binary's mtime and size, so a
+ * replaced `fin` gives a new index (#612) and an unchanged one costs a `stat`. */
+export const INDEX_CHECK_MS = 5_000;
 
 /**
  * Where a store reads `fin`'s index for the parse (`wiring.ts` sets the server's `fin`). Nothing
  * waits on it: until the index has loaded (and while a failed load is remembered, 60 s), commands
  * are named from the registry without their parse, so a slow or hanging `fin` never holds a
- * session's queue or a watch.
+ * session's queue or a watch. A loaded index is checked again in the background every
+ * `INDEX_CHECK_MS` (#612); a check that fails or answers nothing keeps the index it had.
  */
 export class ToolCallSource {
   readonly #load: (() => Promise<CommandIndex | undefined>) | undefined;
@@ -210,6 +214,7 @@ export class ToolCallSource {
   #index: CommandIndex | undefined;
   #loading: Promise<void> | undefined;
   #failedAt: number | undefined;
+  #checkedAt = 0;
 
   constructor(load?: () => Promise<CommandIndex | undefined>, finPath?: string, now: () => number = Date.now) {
     this.#load = load;
@@ -219,12 +224,22 @@ export class ToolCallSource {
 
   /** Starts loading the index unless it is loaded, loading, or failed less than `INDEX_RETRY_MS` ago. */
   warm(): void {
-    if (this.#load === undefined || this.#index !== undefined || this.#loading !== undefined) return;
-    if (this.#failedAt !== undefined && this.#now() - this.#failedAt < INDEX_RETRY_MS) return;
-    const fail = () => void (this.#failedAt = this.#now());
+    if (this.#load === undefined || this.#loading !== undefined) return;
+    const now = this.#now();
     const load = this.#load;
+    if (this.#index !== undefined) {
+      // A re-check (#612): a failure or no answer keeps the index; nothing is remembered as failed.
+      if (now - this.#checkedAt < INDEX_CHECK_MS) return;
+      this.#checkedAt = now;
+      this.#loading = (async () => load())()
+        .then((i) => void (this.#index = i ?? this.#index), () => {})
+        .finally(() => (this.#loading = undefined));
+      return;
+    }
+    if (this.#failedAt !== undefined && now - this.#failedAt < INDEX_RETRY_MS) return;
+    const fail = () => void (this.#failedAt = this.#now());
     this.#loading = (async () => load())()
-      .then((i) => (i === undefined ? fail() : void (this.#index = i)), fail)
+      .then((i) => (i === undefined ? fail() : void ((this.#index = i), (this.#checkedAt = this.#now()))), fail)
       .finally(() => (this.#loading = undefined));
   }
 
