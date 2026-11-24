@@ -20,4 +20,4 @@ Lane review, then merge into the integration branch; Task 6 runs the real skew-n
 ## Last verification
 2026-11-24 (after the merge): fin-core tests no feature 1441/0, additive 1425/0, breaking
 1418/0 (1 ignored each); clippy -D warnings x3 clean; both features refused; script tests 6/6;
-gates 55/56 before the merge commit (check-skew-pin: the pin is integration's, not yet an ancestor; rerun after).
+gates 55/56 before the merge commit; the one failure, check-skew-pin, passes after it.
