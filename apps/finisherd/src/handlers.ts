@@ -1,21 +1,14 @@
 // `FinRpcs` handlers. Every failure reaches the client as `FinError { code, message, details, fix }`.
-import { randomBytes } from "node:crypto";
 import { FinRpcs, isDevice, isDryRunCommit, SERVER_FEATURES } from "@finisher/contracts";
 import { Effect, Stream } from "effect";
 import { SERVER_VERSION } from "./config.ts";
-import { revokeSelf } from "./auth/handshake.ts";
-import { KEY_BYTES } from "./auth/crypto.ts";
-import { revokeCredential, rotateMaster } from "./auth/revoke.ts";
 import { envMoved } from "./env/descriptor.ts";
 import { chainOf, withChain } from "./chain/chain.ts";
 import { byIdAnswer, createProject, openTarget } from "./project-list.ts";
 import { patchStream } from "./patch-stream.ts";
 import { withoutVia } from "./chain/client-via.ts";
-import { issueChallenge, mayChallenge, noteMinted } from "./auth/challenges.ts";
-import { ticketRefused } from "./chain/authorize.ts";
 import { finError, toFinError } from "./errors.ts";
 import { placingCommit } from "./agent/workspace/place.ts";
-import { whoamiAuthor } from "./chain/policy.ts";
 import { seedFirstWrite } from "./branch-seen.ts";
 import { chainJobs } from "./jobs/rpc.ts";
 import { mediaUrl } from "./media/cap-tokens.ts";
@@ -33,7 +26,7 @@ import { askerOf } from "./plugins/rpc.ts";
 import { txToCommit } from "./plugins/host/commit-channel.ts";
 import type { CommittedTx } from "@finisher/core-types";
 import { assetProbe } from "./handlers-asset.ts";
-import { auditList, auditPurge, serverStatus, serverStop } from "./server-admin.ts";
+import { serverStatus, serverStop } from "./server-admin.ts";
 import { observingArchive, observingMerge } from "./reviews/conflicts.ts";
 import { principalKey } from "./reviews/workflow.ts";
 import { assembleHandlers, type HandlerCtx, handlersOf, makeHandlerCtx } from "./handler-ctx.ts";
@@ -50,7 +43,7 @@ const purgeReason = (selector: unknown): string =>
 
 /** The handlers still written here, over one transport's context (#230 Task 6 moves them into feature modules). */
 export const inlineHandlers = (ctx: HandlerCtx) => {
-  const { registry, fonts, diagnostics, connections, handshake, audit, engine, tickets, everyConnection, credentials, agents, reviews, deviceAccess, mediaCache, capTokens, svgChecks, templateChecks, placing, admin, principalOf, guard, withMeta, withCredential, auditAs, ownerRevoke, mediaDeps, mediaProxy, vetted, capabilitiesOf, proxiesOf, ownerOf, projects, hooks, defaultBranchOf, plugins, agentRuntime } = ctx;
+  const { registry, fonts, diagnostics, connections, handshake, engine, agents, reviews, mediaCache, capTokens, svgChecks, templateChecks, placing, admin, principalOf, guard, withMeta, withCredential, auditAs, mediaDeps, mediaProxy, vetted, capabilitiesOf, proxiesOf, ownerOf, projects, hooks, plugins, agentRuntime } = ctx;
   return handlersOf({
     // Public: the handshake (5A Decisions 8 and 9).
     "server.hello": (req, { client }) =>
@@ -63,121 +56,9 @@ export const inlineHandlers = (ctx: HandlerCtx) => {
           ...proof,
         })),
       ),
-    "auth.prove": (req, { client }) => guard("auth.prove", handshake.prove(connections, client.id, req)),
-    // One-time WebSocket tickets (5A Decision 23), bound to the caller's principal.
-    "auth.ticket": ({ ttlS }, options) =>
-      guard(
-        "auth.ticket",
-        Effect.try({ try: () => {
-          const principal = principalOf(options);
-          // No person's ticket for an agent's own process (AM-Q6, `ticketRefused`).
-          const refused = ticketRefused(principal, () => connections.agentOriginOf(options.client.id));
-          if (refused !== undefined) {
-            const details = { rpc: "auth.ticket", transport: connections.transport, rule: "humanOnly", reason: "agentProcess" };
-            audit.append({ kind: "auth.denied", principal: { kind: principal.kind, id: principal.id }, outcome: "denied", code: refused.code, details });
-            throw refused;
-          }
-          // `TICKET_LIMIT` past the principal's mint rate or the global cap.
-          const minted = tickets.mint(principal, ttlS, `${connections.transport}:${options.client.id}`);
-          audit.append({
-            kind: "auth.ticket",
-            principal: { kind: principal.kind, id: principal.id },
-            outcome: "ok",
-            details: { transport: connections.transport },
-          });
-          return minted;
-        }, catch: toFinError }),
-      ),
-    "auth.whoami": (_, options) =>
-      guard(
-        "auth.whoami",
-        Effect.sync(() => {
-          const principal = principalOf(options);
-          return { principal, ...defaultBranchOf(principal), ...whoamiAuthor(principal, hooks) };
-        }),
-      ),
-    "auth.revokeSelf": (_, options) => {
-      const self = principalOf(options);
-      // A device revokes itself through the one device path (5B Decision 24); its own connection answers, then closes.
-      if (isDevice(self)) {
-        return guard(
-          "auth.revokeSelf",
-          Effect.sync(() => {
-            deviceAccess.revoke(self.id, {
-              reason: "self",
-              by: { kind: self.kind, id: self.id },
-              except: { transport: connections.transport, clientId: options.client.id },
-            });
-            connections.link(options.client.id)?.closeAfterReply();
-            return {};
-          }),
-        );
-      }
-      return guard(
-        "auth.revokeSelf",
-        revokeSelf(
-          {
-            audit,
-            tickets,
-            connections: everyConnection,
-            ...(handshake.deps.revoke === undefined ? {} : { revoke: handshake.deps.revoke }),
-            persist: () => credentials.persist(),
-          },
-          principalOf(options),
-          {
-            transport: connections.transport,
-            clientId: options.client.id,
-            closeAfterReply: () => connections.link(options.client.id)?.closeAfterReply(),
-          },
-        ),
-      );
-    },
-    // The console's confirmations (Decision 30): a code for this connection only, which the
-    // console sends itself once the person has confirmed.
-    "console.challenge": (_, options) =>
-      guard(
-        "console.challenge",
-        Effect.suspend(() => {
-          const c = connections.get(options.client.id);
-          // Every human principal (5B Decision 22): the console and paired devices.
-          if (!mayChallenge(principalOf(options)) || c === undefined) {
-            return Effect.fail(finError("INVALID_REQUEST", "console.challenge is for the server's console and paired devices", { tag: "console.challenge" }));
-          }
-          return Effect.succeed(issueChallenge(c));
-        }),
-      ),
     // The server itself and the owner's audit log (5A Task 8, `server-admin.ts`).
     "server.status": () => guard("server.status", serverStatus(admin)),
     "server.stop": (_, options) => guard("server.stop", serverStop(admin, connections.link(options.client.id)?.afterReply)),
-    "auth.audit.list": (req) => guard("auth.audit.list", auditList(admin, req)),
-    "auth.audit.purge": (req, options) => guard("auth.audit.purge", auditPurge(admin, req, principalOf(options), connections.transport)),
-    // The owner's agent and MCP credentials (5A Task 9, `auth/credentials.ts`): revoking goes
-    // the one revoke path (the store, tickets, connections and streams, writes in flight).
-    "auth.credential.mint": (req, options) =>
-      guard(
-        "auth.credential.mint",
-        Effect.try({
-          try: () => {
-            const minted = credentials.mint(principalOf(options), req);
-            noteMinted(connections.get(options.client.id), minted.credential.id);
-            return minted;
-          },
-          catch: toFinError,
-        }),
-      ),
-    "auth.credential.list": ({ all }) => guard("auth.credential.list", Effect.sync(() => ({ credentials: credentials.list(all === true) }))),
-    "auth.credential.revoke": ({ id }) =>
-      guard(
-        "auth.credential.revoke",
-        Effect.sync(() => {
-          const kind = credentials.kindOf(id);
-          if (kind === undefined) return { revoked: false };
-          return { revoked: revokeCredential(ownerRevoke, { kind, id }, { rpc: "auth.credential.revoke", reason: "owner" }).revoked };
-        }),
-      ),
-    // A new `credential.master` (review of Tasks 8–9, M3): every credential ends with it.
-    "auth.credential.rotateMaster": (_, options) =>
-      guard("auth.credential.rotateMaster", Effect.try({ try: () => rotateMaster({ ...ownerRevoke, rotate: () => credentials.rotateMaster(randomBytes(KEY_BYTES)) }, principalOf(options), connections.transport), catch: toFinError })),
     // Paths are absolute and normalised, or `INVALID_PATH` (5A Decision 35), counted in rpc.stats.
     "project.create": ({ dir, name, rate, idemKey }) =>
       guard("project.create", createProject(admin.control.serverData, { dir, name, rate, idemKey }, registry.create)), // without `dir`: in the server's project folder (#318)
