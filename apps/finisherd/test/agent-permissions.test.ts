@@ -160,9 +160,9 @@ async function until(f: () => boolean, what: string, ms = 5000): Promise<void> {
 }
 
 /** The runtime with provider permissions and real approvals, as `wiring.ts` builds them. */
-function routed(adapter: Parameters<typeof makeRuntime>[1], rules: Rule[], opts: Parameters<typeof makeRuntime>[2] = {}, schedule?: Schedule) {
+function routed(adapter: Parameters<typeof makeRuntime>[1], rules: Rule[], opts: Parameters<typeof makeRuntime>[2] = {}, schedule?: Schedule, paths?: PathWorker) {
   let approvals: AgentApprovals | undefined;
-  const permissions = providerPermissions({ rules: source(rules), dirOf: () => "/" });
+  const permissions = providerPermissions({ rules: source(rules), dirOf: () => "/", ...(paths === undefined ? {} : { paths }) });
   const requests = new ProviderRequests({ permissions, approvals: () => approvals, key: KEY, consume: (id) => store.consumeApproval(id), ...(schedule === undefined ? {} : { schedule }) });
   const h = makeRuntime({ store, control }, adapter, { clock, requests, ...opts });
   approvals = new AgentApprovals({
@@ -301,6 +301,28 @@ describe("a provider request is decided again after its card's allow (#589 gap 3
       ["r2", { kind: "approval", allow: true }],
     ]);
     expect(approvalNodes(s.id).filter((n) => n.requestId === "r1")).toEqual([expect.objectContaining({ decision: "deny", by: "policy", reason: "targetMoved" })]);
+  });
+});
+
+describe("a CLI request denied only for want of time (#676)", () => {
+  const finish = { emit: [{ type: "turnCompleted", stopReason: "endTurn" }] };
+  const worker = (answer: PathAnswer) => ({ run: async () => answer, prewarm: async () => true }) as unknown as PathWorker;
+  const write = (id: string) => request(id, "Write", { file_path: "notes.md", content: "x" });
+
+  test.each([
+    ["past the path worker's deadline: denied decisionLate, saying the call may be retried", LATE, "decisionLate", /Retry the call/],
+    ["a worker that failed: the mode's own deny", DENIED, "mode", /plan mode/],
+  ] as const)("%s", async (_what, answer, reason, message) => {
+    const adapter = FakeAdapter([{ turns: [[...write("r1"), finish]] }]);
+    const h = routed(adapter, [], {}, undefined, worker(answer));
+    await h.runtime.boot();
+    const { session: s } = await Effect.runPromise(h.runtime.start({ projectId: "P1", prompt: "go", mode: "plan" }, PEOPLE, META));
+    await until(() => store.get(s.id)!.status === "idle", "idle");
+    const answers = adapter.log.answers.map((a) => [a.id, a.answer]);
+    expect(answers).toEqual([["r1", { kind: "approval", allow: false, message: expect.stringMatching(message) }]]);
+    if (answer === LATE) expect(JSON.stringify(answers)).not.toMatch(/do not retry|A person allowed/i);
+    expect(approvalNodes(s.id)).toEqual([expect.objectContaining({ requestId: "r1", decision: "deny", by: "policy", reason })]);
+    expect(store.approvals(s.id)).toHaveLength(0);
   });
 });
 
