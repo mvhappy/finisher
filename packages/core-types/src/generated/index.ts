@@ -44,7 +44,8 @@ export type ActorKind = "user" | "agent" | "plugin" | "system" | "unknown";
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AdapterPick".
  */
-export type AdapterPick = "onlyOne" | "preferredType" | "tieBreak" | "software" | "forced" | "pinned";
+export type AdapterPick =
+  "onlyOne" | "preferredType" | "tieBreak" | "software" | "forced" | "pinned" | "softwareFallback";
 /**
  * Where the adapter's identity came from (6D): `none` when the worker chose by [`AdapterPick`]
  * alone, `env` when `FIN_GPU_ADAPTER` named it (set by `finisherd` from the first capability
@@ -2690,6 +2691,13 @@ export type ListenNote =
       samples: number;
     };
 /**
+ * The shipped OS and architecture pairs (the triples of `deny.toml`), in Node's spelling.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Platform".
+ */
+export type Platform = "darwin-arm64" | "darwin-x64" | "linux-x64" | "linux-arm64" | "win32-x64" | "win32-arm64";
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "LogLevel".
  */
@@ -2715,13 +2723,6 @@ export type LookSource = "proxy" | "original";
  * via the `definition` "PluginId".
  */
 export type PluginId = string;
-/**
- * The shipped OS and architecture pairs (the triples of `deny.toml`), in Node's spelling.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "Platform".
- */
-export type Platform = "darwin-arm64" | "darwin-x64" | "linux-x64" | "linux-arm64" | "win32-x64" | "win32-arm64";
 /**
  * How a code plugin runs (spec §3.2). `python` and `wasm` are after v1.
  *
@@ -5874,14 +5875,15 @@ export interface Fonts {
   };
 }
 /**
- * A caption style: a built-in preset (`preset:<name>`, `fin_core::captions::presets`) or a
- * project style (`st<n>`, made by `style.add`). Lengths are px at the timeline resolution.
+ * A caption style: a built-in preset (`preset:<name>`, its frozen v1 values in
+ * `fin_core::captions::frozen_v1`) or a project style (`st<n>`, made by `style.add`). Lengths
+ * are px at the timeline resolution.
  *
  * - `text` names the face (**family, weight, italic**: it resolves to a font pin, Decision
  *   29) and how lines are set;
  * - `stroke`, `background` and `highlight` (the spoken word's colour) are optional;
- * - `position` places the block inside the safe zone `safeZone` (a name from
- *   `fin_core::captions::safe_zones`);
+ * - `position` places the block inside the safe zone `safeZone` (a v1 name, read from
+ *   `fin_core::captions::frozen_v1::zones`);
  * - `maxChars` (per line), `maxLines`, `gap` (a pause at least this long starts a new block;
  *   0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`);
  * - `animation` (schema 7) is the words' animation preset; absent is `none`.
@@ -8578,7 +8580,7 @@ export interface FormatTemplate {
    */
   name: string;
   /**
-   * A caption safe-zone preset (`fin_core::captions::safe_zones`).
+   * A caption safe-zone preset (`fin_core::captions::presets::safe_zones`).
    */
   safeZone?: string;
   /**
@@ -10518,11 +10520,32 @@ export interface Listing {
   kind: PluginKind;
   latest: string;
   license: string;
+  /**
+   * Why this host's platform would refuse `latest` (`PLUGIN_PLATFORM`'s details, #481);
+   * absent when it would not. A listing may carry both marks.
+   */
+  platformExcluded?: PlatformExcluded;
   registryId: string;
   /**
    * Versions offered to new installs (not yanked), oldest first.
    */
   versions: string[];
+}
+/**
+ * Why this host's platform would refuse a package: exactly `PLUGIN_PLATFORM`'s plan-time details.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PlatformExcluded".
+ */
+export interface PlatformExcluded {
+  /**
+   * This host's platform.
+   */
+  platform: Platform;
+  /**
+   * The package's platforms, sorted by spelling, once each.
+   */
+  platforms: Platform[];
 }
 /**
  * `log`: rate-limited, scrubbed and capped by the host, written to the server log, never
@@ -12535,7 +12558,7 @@ export interface RebuildReport {
    */
   problem?: string | null;
   /**
-   * `missing`, `corrupt` or `manual`.
+   * `missing`, `corrupt`, `manual` or `seedDiffers`.
    */
   reason: string;
   /**
@@ -13205,7 +13228,24 @@ export interface SvgCheckParams {
    * The BLAKE3 (hex) of the whole input, as the host staged it.
    */
   blake3: string;
+  /**
+   * The faces the text is converted with, each font file in [`svg_check_font`] (the job's
+   * grant): the check refuses (`JOB_INPUT_INVALID`) a file missing or not of its SHA-256,
+   * never converting with fewer. None: text lays out nothing. Part of the verdict's key.
+   */
+  faces?: SvgFace[];
   fingerprint: string;
+}
+/**
+ * A face an SVG's text is converted with: a pinned font file, by its SHA-256 (64 lowercase hex
+ * digits), and the face's index in it. Lists of faces are sorted and without duplicates.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SvgFace".
+ */
+export interface SvgFace {
+  face: number;
+  sha256: string;
 }
 /**
  * What a passing check answers.
@@ -13218,6 +13258,11 @@ export interface SvgCheckResult {
    * BLAKE3 of the bytes checked (hex): a look draws only these bytes.
    */
   blake3: string;
+  /**
+   * The faces the text was converted with (the params', sorted): what a look's listing of
+   * this pass names ([`SvgChecked::faces`]).
+   */
+  faces?: SvgFace[];
   fingerprint: string;
   /**
    * The font families usvg asked for (`svgFonts`), sorted.
@@ -13251,11 +13296,39 @@ export interface SvgCheckResult {
  */
 export interface SvgChecked {
   blake3: string;
+  /**
+   * The faces the check converted with ([`SvgCheckResult::faces`]): the look converts with
+   * those of them the project pins, never another (a pinned family whose faces are not here
+   * draws nothing, a part skip `LAYER_UNAVAILABLE {reason: svgUnchecked, why: otherFaces}`, or
+   * `facesRefused` / `faceMissing`, not retryable: `fin-workers`' `media/svgs.rs`).
+   */
+  faces?: SvgFace[];
+  /**
+   * The faces whose check of these bytes was refused and kept (`SVG_UNSAFE`, `SVG_INVALID`):
+   * a pinned family of one of them draws nothing, a part skip `LAYER_UNAVAILABLE {reason:
+   * svgUnchecked, why: facesRefused}` that a retry meets again (no check of them starts).
+   */
+  facesRefused?: SvgFacesRefused;
   fingerprint: string;
   /**
    * The raster the check drew: a look's raster is at most this on each axis.
    */
   raster: Size;
+}
+/**
+ * A kept refusal of a faced check ([`SvgChecked::faces_refused`]): the faces it named, and the
+ * refusal's code and `details.reason`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SvgFacesRefused".
+ */
+export interface SvgFacesRefused {
+  /**
+   * `SVG_UNSAFE` or `SVG_INVALID`.
+   */
+  code: string;
+  faces: SvgFace[];
+  reason?: string;
 }
 /**
  * `in/svg-checks.json` of a `media.look`: the passing checks of the manifest's SVG assets.

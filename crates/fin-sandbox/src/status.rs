@@ -86,10 +86,21 @@ pub struct LauncherProbe {
 ///   minimum (2026-11-22, #189).
 /// - `plugin` on Windows 11: the escape suite and finisherd's plugin set pass with it, through the
 ///   ACL broker (2026-11-22, #444, #189).
+/// - `worker` on Linux: the escape suite (32 denied, 0 uncontrolled), helpers mapped (Task 19),
+///   finisherd's job tests and the confined media suites (lavapipe) pass with it; a worker with
+///   no usable GPU driver renders in software. The owner accepted the missing NVIDIA and PCI GPU
+///   rows as a residual (2026-11-23, #424, #506).
+/// - `hook` on Linux: the escape suite passes, finisherd's hook, agent and sandbox tests and the
+///   hooks e2e step pass with it, and a blocking hook starts within #190's p95 of 100 ms under
+///   the launcher (64.2 ms; the namespace path is #547). Hooks are mandatory (owner, 2026-11-23,
+///   #425). `agent` waits for O11 (#236, #551): a confined agent process cannot run a toolchain
+///   installed under the home (mise, nvm, `~/.cargo`).
 pub const READY: &[(Profile, Os)] = &[
     (Profile::Plugin, Os::Linux),
     (Profile::Plugin, Os::Macos),
     (Profile::Plugin, Os::Windows),
+    (Profile::Worker, Os::Linux),
+    (Profile::Hook, Os::Linux),
 ];
 
 /// The variable of the test hook (`test-hooks` builds only).

@@ -192,6 +192,8 @@ export const MediaProxyStatusSuccess = Schema.Unknown;
  * tile per second `tileHeight` px tall, 90 by default), as one media cache entry. Exactly one of
  * `at` and `strip`. A cache hit answers at once; otherwise a `media.thumbs` job is submitted and,
  * unless `wait: false`, waited for (up to 10 minutes). `branch` defaults to `main`.
+ * `at` times are canonical rationals (`1/2`, `3`: not `2/4`, `+1` or `3/1`); another spelling
+ * is `INVALID_REQUEST {field: at}`.
  */
 export const MediaThumbsPayload = Schema.Struct({
   projectId: Schema.String,
@@ -280,8 +282,10 @@ export const FontsUrlPayload = Schema.Struct({ projectId: Schema.String, sha256:
  *   it drew; a client's raster is at most this on each axis). Other bytes behind a fingerprint a
  *   check passed are not passed: they answer `checking` while their own check runs;
  * - `fail` with `code`: a failed check of these bytes (`SVG_UNSAFE`, `SVG_INVALID`; a failure is
- *   only ever the bytes' own), or `ASSET_CHANGED` when the file's fingerprint moved or a check's
- *   answer is about other bytes (the file changed while it was staged): probe the asset again;
+ *   only ever the bytes' own), or `ASSET_CHANGED` when the file's fingerprint moved, a check's
+ *   pass is of other bytes (the file changed while it was staged) or the file was no longer a
+ *   regular one when its bytes were to be staged: probe the asset again (a
+ *   check's failure of other bytes answers `checking`: these bytes' own check starts);
  * - `checking`: no verdict of these bytes yet; a check of the current file was started (the
  *   server's own job): ask again;
  * - a check that ended without a verdict is the error `SVG_UNCHECKED {fingerprint, reason, cause?,

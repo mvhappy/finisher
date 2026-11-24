@@ -14,6 +14,7 @@
 
 #[path = "../src/analysis/adopt.rs"]
 mod adopt;
+mod analysis_support;
 #[path = "../src/analysis/commit.rs"]
 mod commit;
 #[path = "../src/analysis/index.rs"]
@@ -23,168 +24,16 @@ mod store;
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
 
+use analysis_support::*;
 use commit::CommitArgs;
 use fin_core::CoreError;
 use fin_core::analysis::{
-    ArtifactKind, ArtifactRef, BuiltinArtifactKind, FeedRef, Provider, Recipe, RecipeInput,
-    RecipeSpec, RuntimeClass,
+    ArtifactKind, ArtifactRef, BuiltinArtifactKind, Provider, Recipe, RuntimeClass,
 };
 use fin_plugin_api::schema_subset::SchemaSubset;
 use serde_json::json;
-use store::{Cache, Clock};
-
-const SHA_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const DURATION_MS: u64 = 10_000;
-
-struct Fx {
-    _tmp: tempfile::TempDir,
-    data: PathBuf,
-    jobs: PathBuf,
-    now: Arc<AtomicI64>,
-}
-
-impl Fx {
-    fn new() -> Fx {
-        let tmp = tempfile::tempdir().unwrap();
-        let base = fs::canonicalize(tmp.path()).unwrap();
-        let data = base.join("data");
-        let jobs = base.join("jobs");
-        fs::create_dir_all(&data).unwrap();
-        fs::create_dir_all(&jobs).unwrap();
-        Fx {
-            _tmp: tmp,
-            data,
-            jobs,
-            now: Arc::new(AtomicI64::new(1_000)),
-        }
-    }
-
-    fn clock(&self) -> Clock {
-        let now = self.now.clone();
-        Arc::new(move || now.load(Ordering::SeqCst))
-    }
-
-    fn tick(&self) {
-        self.now.fetch_add(1, Ordering::SeqCst);
-    }
-
-    fn open(&self, cap: Option<u64>) -> (Cache, adopt::Adopted) {
-        Cache::open(&self.data, cap, Some(self.clock())).unwrap()
-    }
-
-    fn root(&self) -> PathBuf {
-        fs::canonicalize(Cache::root_of(&self.data)).unwrap()
-    }
-
-    /// A job's `out/` (made), canonical.
-    fn out(&self, job: &str) -> PathBuf {
-        let out = self.jobs.join(job).join("out");
-        fs::create_dir_all(&out).unwrap();
-        out
-    }
-
-    /// Writes `bytes` as `out/artifact.json` of `job` and the commit arguments declaring them.
-    fn job(&self, job: &str, recipe: &Recipe, bytes: &[u8]) -> CommitArgs {
-        let out = self.out(job);
-        fs::write(out.join("artifact.json"), bytes).unwrap();
-        args(out, recipe, bytes)
-    }
-}
-
-fn args(out_dir: PathBuf, recipe: &Recipe, bytes: &[u8]) -> CommitArgs {
-    CommitArgs {
-        out_dir,
-        file: "artifact.json".into(),
-        bytes: bytes.len() as u64,
-        content_blake3: blake3::hash(bytes).to_hex().to_string(),
-        artifact: recipe.artifact_ref(BuiltinArtifactKind::Transcript),
-        recipe: recipe.clone(),
-        duration_ms: DURATION_MS,
-        projects: Vec::new(),
-        schema: None,
-    }
-}
-
-/// A recipe for the source `fingerprint`, varied by `n` (the params) so each makes its own id.
-fn recipe(fingerprint: &str, n: u64) -> Recipe {
-    Recipe {
-        spec: RecipeSpec {
-            analyzer: "transcribe".into(),
-            analyzer_version: "1.0.0+s1".into(),
-            models: vec![SHA_A.into()],
-            params: json!({"language": "en", "n": n}),
-        },
-        input: RecipeInput {
-            fingerprint: fingerprint.into(),
-            stream: 0,
-            feed: FeedRef {
-                recipe: "pcm16m".into(),
-                recipe_version: 1,
-                render_version: 1,
-                audio_version: 1,
-                decoder_class: "ffmpeg-7".into(),
-            },
-        },
-        runtime: RuntimeClass {
-            ort: "1.22.0".into(),
-            provider: Provider::Cpu,
-        },
-    }
-}
-
-/// A valid transcript of `words` words, 100 ms each with 100 ms gaps.
-fn transcript_bytes(words: usize) -> Vec<u8> {
-    let ws: Vec<_> = (0..words)
-        .map(|i| {
-            let start = i as u64 * 200;
-            json!({"text": format!("w{i}"), "startMs": start, "endMs": start + 100,
-                   "conf": 0.9, "timing": "aligned", "filler": false})
-        })
-        .collect();
-    let end = if words == 0 {
-        0
-    } else {
-        (words as u64 - 1) * 200 + 100
-    };
-    let segments = if words == 0 {
-        json!([])
-    } else {
-        json!([{"startMs": 0, "endMs": end, "words": [0, words]}])
-    };
-    serde_json::to_vec(&json!({
-        "language": "en",
-        "models": {"asr": "parakeet", "aligner": "wav2vec2", "corrector": "boundary-start"},
-        "words": ws,
-        "segments": segments,
-        "silences": [],
-    }))
-    .unwrap()
-}
-
-fn reason(e: &CoreError) -> String {
-    assert_eq!(e.code, "PLUGIN_OUTPUT_INVALID", "{e:?}");
-    e.details["reason"].as_str().unwrap_or_default().to_string()
-}
-
-/// The cache holds no artifact, no meta and no staging file, and the index no row.
-fn assert_empty(fx: &Fx, cache: &Cache) {
-    assert_eq!(cache.status().unwrap().entries, 0);
-    let kind = fx.root().join("transcript");
-    let left: Vec<_> = fs::read_dir(&kind)
-        .map(|d| d.flatten().map(|e| e.file_name()).collect())
-        .unwrap_or_default();
-    assert!(left.is_empty(), "left in the cache: {left:?}");
-    let staging: Vec<_> = fs::read_dir(fx.root())
-        .unwrap()
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.starts_with(".tmp"))
-        .collect();
-    assert!(staging.is_empty(), "staging left: {staging:?}");
-}
+use store::Cache;
 
 #[test]
 fn commit_places_the_checked_copy_and_its_row() {

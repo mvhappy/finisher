@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::{BOTTOM, Edge, Graph, NONE, Own, REFERENCE_COST, TEXT, UNPAINTED};
+use super::{BOTTOM, Edge, Graph, NONE, Own, REFERENCE_COST, TEXT, UNPAINTED, mark_flags};
 
 /// The inherited-paint edges (see the module doc): from each referenced element to a node
 /// standing for the paint its nearest ancestor that sets the property names, and from there
@@ -96,7 +96,7 @@ pub(super) fn inherit(g: &mut Graph, elements: &[usvg::roxmltree::Node]) {
                 g.edges[t].push(Edge {
                     to: v as u32,
                     hop: 0,
-                    flags: BOTTOM | TEXT,
+                    flags: BOTTOM | TEXT | mark_flags(1 << p),
                 });
             }
         }

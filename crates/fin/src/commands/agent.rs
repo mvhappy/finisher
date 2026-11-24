@@ -375,6 +375,9 @@ pub fn run(
     }
 }
 
+#[path = "agent_out.rs"]
+pub mod out;
+
 #[cfg(test)]
 mod tests {
     use super::*;

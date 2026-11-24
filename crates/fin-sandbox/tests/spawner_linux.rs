@@ -261,18 +261,24 @@ fn a_profile_that_passes_changes_nothing_and_a_refused_one_fails() {
     assert!(matches!(input.scope, WorkerScope::Helper { ref write, .. } if write.len() == 2));
     assert!(input.devices.is_empty(), "no GPU rows for a helper");
     assert_eq!(c.job_limits.active_processes, Some(1));
-    // The default spawner follows `READY`: `plugin` is ready on Linux (2026-11-22, #189), so it
-    // is applied where Landlock is enforced, passes where it is off and is refused where it
-    // cannot apply; `worker` is not ready yet (#424) and passes.
+    // The default spawner follows `READY`: `plugin` (2026-11-22, #189) and `worker`
+    // (2026-11-23, #424) are ready on Linux, so each is applied where Landlock is enforced,
+    // passes where it is off and is refused where it cannot apply.
     let default = SandboxSpawner::new(Some(t.sd.clone()));
     if std::env::var_os(fin_sandbox::status::TEST_READY_ENV).is_none() {
-        let plugin = match fin_sandbox::status(fin_sandbox::Profile::Plugin) {
+        let state = |p| match fin_sandbox::status(p) {
             fin_sandbox::Mechanism::Enforced { .. } => ProfileState::Enforced,
             fin_sandbox::Mechanism::Disabled { .. } => ProfileState::Disabled,
             fin_sandbox::Mechanism::Unavailable { .. } => ProfileState::Unavailable,
         };
-        assert_eq!(default.profiles().worker, ProfileState::Disabled);
-        assert_eq!(default.profiles().plugin, plugin);
+        assert_eq!(
+            default.profiles().worker,
+            state(fin_sandbox::Profile::Worker)
+        );
+        assert_eq!(
+            default.profiles().plugin,
+            state(fin_sandbox::Profile::Plugin)
+        );
     }
 }
 

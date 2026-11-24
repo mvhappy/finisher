@@ -8,7 +8,8 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "generate": "node scripts/generate.mjs"
+    "generate": "node scripts/generate.mjs",
+    "generate:errors": "node scripts/generate-errors.mjs"
   },
   "devDependencies": {
     "@types/node": "24.19.2",

@@ -16,6 +16,9 @@
 //! - [`probe`]: the capability probe enumerates up to three times, 100 then 200 ms apart, and
 //!   keeps the best choice (a discrete GPU before the backend set), so one bad enumeration
 //!   cannot become the identity `finisherd` pins.
+//! - [`open_device`]: under `auto` without a pin, a GPU that enumerates but gives no device (a
+//!   confined worker denied its device nodes, #424) falls back to the software adapter of the
+//!   same enumeration (`pick: softwareFallback`); an explicit choice or a pin fails as before.
 
 use std::time::Duration;
 
@@ -54,6 +57,20 @@ pub struct Found<A> {
     pub source: AdapterPinSource,
     /// The index in the backend order of the set it came from.
     pub set: usize,
+    /// The best CPU adapter of the same enumeration, kept when `auto` without a pin chose a
+    /// GPU: what [`open_device`] opens if the GPU gives no device.
+    pub spare: Option<(AdapterFacts, A)>,
+    /// Why the GPU first chosen gave no device, once [`open_device`] fell back to `spare`.
+    pub fallback: Option<String>,
+}
+
+/// The chosen adapter gave no device ([`open_device`]).
+#[derive(Debug)]
+pub struct DeviceFailed<E> {
+    /// The failed adapter's pin source (a pinned adapter's failure is retried on a fresh
+    /// worker).
+    pub source: AdapterPinSource,
+    pub error: E,
 }
 
 fn count(n: usize) -> u32 {
@@ -108,7 +125,17 @@ pub fn choose<A>(
             )
         });
     };
-    let (facts, adapter, set) = fallback.swap_remove(chosen.index);
+    // `auto` keeps the software adapter as the spare for a GPU that gives no device.
+    let spare = (choice == AdapterChoice::Auto && !facts[chosen.index].is_cpu())
+        .then(|| pick(&facts, AdapterChoice::Software))
+        .flatten()
+        .map(|p| p.index);
+    let mut listed: Vec<Option<(AdapterFacts, A, usize)>> =
+        fallback.into_iter().map(Some).collect();
+    let Some((facts, adapter, set)) = listed[chosen.index].take() else {
+        unreachable!("pick returned an index of the list");
+    };
+    let spare = spare.and_then(|i| listed[i].take()).map(|(f, a, _)| (f, a));
     Ok(Found {
         adapter,
         facts,
@@ -116,7 +143,48 @@ pub fn choose<A>(
         pick: chosen.reason,
         source: AdapterPinSource::None,
         set,
+        spare,
+        fallback: None,
     })
+}
+
+/// Opens `found`'s device with `open`. When that fails and `found` has a spare (a GPU chosen by
+/// `auto` without a pin, a CPU adapter in the same enumeration), opens the spare instead: its
+/// pick is `softwareFallback`, it is never pinned, and `fallback` says why the GPU failed. An
+/// adapter without a spare (a named backend, a pin, `software`, or no CPU adapter at all), or a
+/// spare that fails too, is the first adapter's error.
+pub fn open_device<A, D, E: std::fmt::Display>(
+    mut found: Found<A>,
+    open: &mut dyn FnMut(&A) -> Result<D, E>,
+) -> Result<(Found<A>, D), DeviceFailed<E>> {
+    let error = match open(&found.adapter) {
+        Ok(device) => return Ok((found, device)),
+        Err(e) => e,
+    };
+    let source = found.source;
+    let Some((facts, adapter)) = found.spare.take() else {
+        return Err(DeviceFailed { source, error });
+    };
+    match open(&adapter) {
+        Ok(device) => {
+            let fallback = format!(
+                "{:?} {:#06x}:{:#06x} gave no device: {error}",
+                found.facts.backend, found.facts.vendor, found.facts.device
+            );
+            Ok((
+                Found {
+                    adapter,
+                    facts,
+                    pick: AdapterPick::SoftwareFallback,
+                    source: AdapterPinSource::None,
+                    fallback: Some(fallback),
+                    ..found
+                },
+                device,
+            ))
+        }
+        Err(_) => Err(DeviceFailed { source, error }),
+    }
 }
 
 /// The adapter `pin` names, among the adapters of its backend (the caller checked that
@@ -149,6 +217,8 @@ pub fn choose_pinned<A>(
                 pick: chosen.reason,
                 source: AdapterPinSource::Env,
                 set: 0,
+                spare: None,
+                fallback: None,
             });
         }
         last = facts;

@@ -1,0 +1,99 @@
+//! The agent feature's error codes (#323): seeded from the old exit tables, with the comments
+//! they stood under there; details `Open` until typed (errors plan Task 4).
+
+use crate::Class::*;
+use crate::Entry;
+
+const F: &str = "agent";
+
+pub const CODES: &[Entry] = &[
+    Entry::open(F, "APPROVAL_PENDING", Pending),
+    // Agent sessions (7A-2 Task 6b): a session's token, money or wall-clock budget is used up
+    // (`details.kind`, `used`, `limit`); a person raises it (`finisherd agent approve`).
+    Entry::open(F, "BUDGET_EXCEEDED", Denied),
+    // Agent sessions (sub-project 7 §15; 7A-2 Task 12): a person refused the approval; a
+    // command rule (`details.rule`, `layer`) or the session's mode (`details.mode`, `command`)
+    // forbids it; a hook blocked it (`details.hook`, `reason`); a subagent too deep (7B).
+    Entry::open(F, "APPROVAL_DENIED", Denied),
+    Entry::open(F, "RULE_DENIED", Denied),
+    Entry::open(F, "MODE_FORBIDS", Denied),
+    Entry::open(F, "HOOK_BLOCKED", Denied),
+    Entry::open(F, "DEPTH_EXCEEDED", Denied),
+    // Agent sessions (7A-2 Task 3b): a session id the server does not know.
+    Entry::open(F, "SESSION_NOT_FOUND", Validation),
+    // Agent sessions (7A-2 Task 6b): no adapter for the harness on this server; an approval
+    // id the server does not know.
+    Entry::open(F, "HARNESS_UNKNOWN", Validation),
+    Entry::open(F, "APPROVAL_NOT_FOUND", Validation),
+    // Agent sessions (sub-project 7 §15; 7A-2 Task 12): a role, model or saved prompt the
+    // server does not know (`MODEL_UNKNOWN {reason: noTools}` for a model without tools); a mode
+    // above the role's ceiling; a bad `apply` list entry; an attachment too large or of a type
+    // the model cannot take; the model catalogue or `agents.models` broken (`details`).
+    Entry::open(F, "ROLE_UNKNOWN", Validation),
+    Entry::open(F, "ROLE_INVALID", Validation),
+    Entry::open(F, "MODE_INVALID", Validation),
+    Entry::open(F, "MODEL_UNKNOWN", Validation),
+    Entry::open(F, "SAVED_PROMPT_UNKNOWN", Validation),
+    Entry::open(F, "APPLY_INVALID", Validation),
+    Entry::open(F, "ASSET_TOO_LARGE", Validation),
+    Entry::open(F, "ASSET_TYPE_UNSUPPORTED", Validation),
+    Entry::open(F, "CATALOGUE_INVALID", Validation),
+    // The built-in agent's workspace tools (7A-2 Task 8b): a file that would pass the per-file
+    // cap; a file `workspace_write {mode: create}` finds already there.
+    Entry::open(F, "FILE_TOO_LARGE", Validation),
+    // Another live agent session works on this root branch (7A Task 7): end it, or start from
+    // another branch.
+    Entry::open(F, "BRANCH_IN_USE", Conflict),
+    // Agent sessions (7A-2 Task 6b): a run is active (steer it, or wait); the session ended.
+    Entry::open(F, "SESSION_BUSY", Conflict),
+    Entry::open(F, "SESSION_ENDED", Conflict),
+    // An approval answered after its `expiresAt` (7A-2 review): it was expired instead; ask
+    // for it again.
+    Entry::open(F, "APPROVAL_EXPIRED", Conflict),
+    // Sub-project 7 §6.5: the `auto` merge policy needs sub-project 10's QA gate and critic;
+    // the session's workspace holds its 256 MiB (7A-2 Task 8b): remove files first.
+    Entry::open(F, "AUTO_MERGE_UNAVAILABLE", Conflict),
+    Entry::open(F, "WORKSPACE_FULL", Conflict),
+    // 7B Task 4: 16 approvals wait in a session, or 256 in the server; wait, then ask again.
+    Entry::open(F, "APPROVAL_LIMIT", Conflict),
+    // 7D Decision 19: another Claude Code account waits than the one the person confirmed.
+    Entry::open(F, "ACCOUNT_CONFIRM_STALE", Conflict),
+    // Bad `fin agent` usage (sub-project 7 §15).
+    Entry::open(F, "AGENT_ARGS", Usage),
+    // Agent sessions (7A-2 Task 6b): the session is interrupted (resume it); its provider
+    // exited or could not start (`details.code`, `signal`). Both are resumable.
+    Entry::open(F, "SESSION_INTERRUPTED", Unavailable),
+    Entry::open(F, "PROVIDER_EXITED", Unavailable),
+    // Agent sessions (7A-2 review): a non-local model without a price cannot keep its money
+    // budget (refresh the catalogue or pick another model); an `agent.watch` that fell
+    // behind (watch again from `details.lastSeq`).
+    Entry::open(F, "PRICING_UNKNOWN", Unavailable),
+    // Providers (sub-project 7 §15; 7A-2 Task 12): not installed, or the local model server
+    // does not answer; a CLI below the version floor or missing a capability; not signed in,
+    // or the OpenRouter key missing or refused; the CLI reports another account; rate limited
+    // (`details.retryAfterMs`) or overloaded; a message the adapter cannot map (drift); the
+    // prompt would pass the model's window; a sandbox present but not applied; a tool or a
+    // blocking hook that ran past its time; the secret store busy or unusable on this host.
+    Entry::open(F, "PROVIDER_UNAVAILABLE", Unavailable),
+    Entry::open(F, "PROVIDER_VERSION", Unavailable),
+    Entry::open(F, "PROVIDER_AUTH", Unavailable),
+    Entry::open(F, "PROVIDER_ACCOUNT_CHANGED", Unavailable),
+    Entry::open(F, "PROVIDER_RATE_LIMITED", Unavailable),
+    Entry::open(F, "PROVIDER_OVERLOADED", Unavailable),
+    Entry::open(F, "PROVIDER_PROTOCOL", Unavailable),
+    Entry::open(F, "MODEL_CONTEXT_EXCEEDED", Unavailable),
+    Entry::open(F, "SANDBOX_UNAVAILABLE", Unavailable),
+    // A sandbox profile that runs unconfined on this host (F2, plan 7C Task 3): a warning in
+    // replies (`server.status`, a session's start), never the error a command exits with.
+    Entry::open(F, "SANDBOX_DISABLED", Unavailable),
+    Entry::open(F, "PLUGINS_UNCONFINED", Unavailable),
+    // The launcher cannot hide Unix sockets on this host (plan 7C Decision 26): a warning too.
+    Entry::open(F, "SANDBOX_SOCKETS_EXPOSED", Unavailable),
+    Entry::open(F, "TOOL_TIMEOUT", Unavailable),
+    Entry::open(F, "HOOK_TIMEOUT", Unavailable),
+    // A project's `finisher.hooks.json` not trusted, or changed since (7F): a warning in a
+    // session's start and the hook listing, never the error a command exits with.
+    Entry::open(F, "PROJECT_HOOKS_UNTRUSTED", Unavailable),
+    Entry::open(F, "SECRET_STORE_BUSY", Unavailable),
+    Entry::open(F, "SECRET_STORE_UNAVAILABLE", Unavailable),
+];

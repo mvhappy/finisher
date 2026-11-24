@@ -61,7 +61,8 @@ import { finError, toFinError } from "../errors.ts";
 import { MEDIA_TEMPLATE_CHECK, MEDIA_TEMPLATE_CHECK_VERSION, TEMPLATE_CHECK_MEMORY, TEMPLATE_CHECK_RULES } from "../jobs/kinds/media.templateCheck.ts";
 import { type Deadline, deadlineIn, waitLeft } from "./deadline.ts";
 import { LOOK_CHECKS_QUEUED, makeLookCheckQueue } from "./look-check-queue.ts";
-import { type CheckEngine, memoryPolicy } from "./svg-check.ts";
+import type { CheckEngine } from "./svg-check.ts";
+import { memoryPolicy } from "./svg-check-verdict.ts";
 import { crashOf, makeVerdictStore } from "./verdict-store.ts";
 
 /**

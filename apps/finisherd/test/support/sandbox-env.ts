@@ -32,3 +32,14 @@ export function workerEnforced(caps: { readonly profiles: { readonly worker: str
   expect(process.env.FIN_REQUIRE_LANDLOCK === "1", `${name}: FIN_REQUIRE_LANDLOCK=1 but the worker profile is ${caps.profiles.worker}`).toBe(false);
   skip(`the worker profile is ${caps.profiles.worker} on this host`);
 }
+
+/**
+ * Whether this host enforces the `agent` profile (its row forced with `sandboxEnv({ ready: "agent" })`
+ * until it is in `READY`, #551, and Landlock working): the twin of a test pinned to a host without
+ * the row. Else it is skipped, and fails under `FIN_REQUIRE_LANDLOCK=1` (plan 7C Task 20, #425).
+ */
+export function agentEnforced(status: { readonly agent: { readonly kind: string } }, name: string, skip: (note?: string) => void): void {
+  if (status.agent.kind === "enforced") return;
+  expect(process.env.FIN_REQUIRE_LANDLOCK === "1", `${name}: FIN_REQUIRE_LANDLOCK=1 but the agent profile is ${status.agent.kind}`).toBe(false);
+  skip(`the agent profile is ${status.agent.kind} on this host`);
+}

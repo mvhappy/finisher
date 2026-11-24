@@ -36,12 +36,14 @@ fn cannot_run(store: &mut Store) -> Option<String> {
         store.compact.seen.clear();
         store.compact.orphans.clear();
         store.compact.claim_set = None;
+        store.compact.corrupt_sets.clear();
         return Some("this server's id is shared with a live twin (SERVER_ID_SHARED)".into());
     }
     if let Some(r) = store.read_only() {
         store.compact.seen.clear();
         store.compact.orphans.clear();
         store.compact.claim_set = None;
+        store.compact.corrupt_sets.clear();
         return Some(format!("the project is read-only ({})", r.code()));
     }
     // In memory only: every write and delete takes the full check first.
@@ -49,6 +51,7 @@ fn cannot_run(store: &mut Store) -> Option<String> {
         store.compact.seen.clear();
         store.compact.orphans.clear();
         store.compact.claim_set = None;
+        store.compact.corrupt_sets.clear();
         return Some(e.message);
     }
     None

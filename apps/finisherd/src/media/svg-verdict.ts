@@ -15,15 +15,28 @@
 //   forever: the file's fingerprint moved (`fail`, `ASSET_CHANGED`), or no worker could check it, it
 //   hung or was interrupted (`SVG_UNCHECKED {reason, retryable, retryAfterMs}`); after that window a
 //   poll starts a check again. A server with no media checks at all fails the same way. A check
-//   whose answer is of other bytes (the file changed while it was staged) is `ASSET_CHANGED` too.
+//   whose pass is of other bytes (the file changed while it was staged) is `ASSET_CHANGED` too;
+//   one whose failure is (a failure names no bytes) is no answer: these bytes' check starts.
 // `blake3` is always the current bytes': the client draws only bytes whose BLAKE3 is a pass's.
-// Hashes are kept by file identity (device, inode, size, mtime and ctime in ns); files are read
+// **Faces** (#275): the verdict answered is the one for the faces the client converts with, and
+// the client's raster (fin-wasm's `rasterSvg`) converts with none, so it is the faceless verdict
+// (`checks.verdict(blake3)`) and the check started is a faceless one; a verdict kept only for a
+// project's pinned faces is never answered here. A client given pinned faces would need them in
+// the request or the answer (open question, spec §28).
+// Hashes are kept by file identity (device, inode, size, mtime and ctime in ns), and only for a file
+// whose newest stamp was older than [`SVG_STAMP_GRANULARITY_MS`] when its read started (git's racy
+// index rule, #277): a same-size rewrite in the stamp's own tick (FAT's 2 s, exFAT's 10 ms, a kernel
+// tick) keeps the identity, so a file changed that lately is hashed again on each poll; any later
+// rewrite moves the stamp. The clock is this host's: a network file system whose server's clock
+// runs behind by about the granularity or more can still keep a racy hash. Files are read
 // and hashed one at a time (concurrent polls of one file share one read), each read at most
 // `SVG_READ_LIMIT + 1` bytes and under a deadline that fails that request only and frees the queue
-// (review N1): polling re-reads nothing, and a stalled file system holds up no other verdict.
+// (review N1): polling re-reads no settled file, and a stalled file system holds up no other
+// verdict.
 // Only a regular file is read (as 6D's look, `svg-check.ts`): a link, a FIFO or a device is never
-// opened here (`lstat`, then `O_NOFOLLOW | O_NONBLOCK` and the handle's own stat for one swapped
-// in), so no open waits on a pool thread past the deadline and no link is hashed at its target;
+// opened here (`lstat`, then `O_NOFOLLOW | O_NONBLOCK | O_NOCTTY` and the handle's own stat for one
+// swapped in), so no open waits on a pool thread past the deadline, no link is hashed at its target
+// and no terminal becomes the daemon's controlling one;
 // it is `ORIGINALS_MISSING {reason: io}`, as any file that cannot be read.
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
@@ -32,7 +45,8 @@ import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
-import type { EnsureOutcome, SvgChecks, SvgVerdict } from "./svg-check.ts";
+import type { EnsureOutcome, SvgChecks } from "./svg-check.ts";
+import type { SvgVerdict } from "./svg-check-verdict.ts";
 
 /** The largest SVG read (the workers' `READ_LIMIT`, `fin-workers/src/media/svgs.rs`). */
 export const SVG_READ_LIMIT = 256 * 1024 * 1024;
@@ -40,6 +54,11 @@ export const SVG_READ_LIMIT = 256 * 1024 * 1024;
 export const SVG_VERDICT_RETRY_MS = 30_000;
 /** How long one file's stat, read and hash may take before that request fails (`ORIGINALS_MISSING {reason: timeout}`). */
 export const SVG_READ_DEADLINE_MS = 10_000;
+/**
+ * The coarsest file-stamp tick met (FAT's 2 s; exFAT's 10 ms and a kernel tick are finer): a hash is
+ * kept only for a file whose newest stamp was older than this when its read started (#277).
+ */
+export const SVG_STAMP_GRANULARITY_MS = 2_000;
 /** File hashes kept (least recently used out first). */
 const HASHES_KEPT = 1024;
 /** Check outcomes kept (oldest out first). */
@@ -99,8 +118,12 @@ export interface SvgFs {
   readonly read: (path: string, limit: number, id: FileId) => Promise<Uint8Array>;
 }
 
-/** Not following a link, not waiting on a FIFO (Windows has neither flag: 0, and the lstat refuses both). */
-const ORIGINAL = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+/**
+ * Not following a link, not waiting on a FIFO, never making a terminal swapped in after the lstat
+ * the daemon's controlling one (as fin-probe's `open.rs`; Windows has none of these flags: 0, and
+ * the lstat refuses a link, a FIFO and a device).
+ */
+export const ORIGINAL_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0) | (constants.O_NOCTTY ?? 0);
 
 /** Read by the request's `unreadable` as `reason: io`. */
 const notRegular = () => Object.assign(new Error("not a regular file"), { code: "ENOTREG" });
@@ -117,7 +140,7 @@ const tooLarge = (bytes: number | bigint, limit: number): FinError =>
 
 /** The file's bytes, read in chunks, at most `limit + 1` of them (a file that grew after its stat is caught here, review N4). */
 async function readUpTo(path: string, limit: number, id: FileId): Promise<Uint8Array> {
-  const f = await open(path, ORIGINAL);
+  const f = await open(path, ORIGINAL_FLAGS);
   try {
     // What was opened is the regular file stat'ed (a FIFO or another file swapped in is refused).
     const held = await f.stat({ bigint: true });
@@ -201,10 +224,14 @@ export function makeSvgVerdicts(deps: SvgVerdictDeps): SvgVerdicts {
     const hit = cached(key);
     if (hit !== undefined) return hit;
     if (id.size > BigInt(limit)) throw tooLarge(id.size, limit);
+    // A stamp in the granularity of the read's start (or ahead of it): a rewrite after the read
+    // could share it (the racy rule, module docs), so the hash is not kept.
+    const newest = id.mtimeNs > id.ctimeNs ? id.mtimeNs : id.ctimeNs;
+    const settled = BigInt(Math.floor(now())) * 1_000_000n - newest > BigInt(SVG_STAMP_GRANULARITY_MS) * 1_000_000n;
     const bytes = await fs.read(path, limit, id);
     const h = (deps.digest ?? (await blake3Digest()))(bytes);
     // Kept only when the file is the one stat'ed before the read.
-    if (keyOf(await fs.stat(path)) === key) {
+    if (settled && keyOf(await fs.stat(path)) === key) {
       hashes.set(key, h);
       if (hashes.size > HASHES_KEPT) hashes.delete(hashes.keys().next().value as string);
     }

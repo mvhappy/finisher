@@ -18,6 +18,7 @@ mod mcp;
 mod mcp_call;
 mod results;
 mod resume;
+mod waits;
 
 use super::argv::{self, Args, Command};
 use super::config;
@@ -119,6 +120,8 @@ struct Runner {
     /// An interrupt ended the turn: its remaining steps are skipped.
     interrupted: bool,
     eof: bool,
+    /// The foreground `Bash` command running now (`bash.rs`).
+    running: Option<std::process::Child>,
     last_is_error: bool,
     req_n: u64,
     /// The open turn's refused calls (`result.permission_denials`).
@@ -213,6 +216,7 @@ impl Runner {
             turn_open: false,
             interrupted: false,
             eof: false,
+            running: None,
             last_is_error: false,
             req_n: 0,
             denials: Vec::new(),
@@ -342,11 +346,15 @@ impl Runner {
         }
         let ended = self.turn_open;
         if ended {
+            // The CLI stops the command first, then writes the call's result (`bash.rs`).
+            self.stop_bash();
             let aborted_tools = self.abort_tools();
-            self.emit_result(Kind::Interrupted { aborted_tools });
+            if knob != OnInterrupt::ExitWithoutResult {
+                self.emit_result(Kind::Interrupted { aborted_tools });
+            }
             self.interrupted = true;
         }
-        if knob == OnInterrupt::Exit {
+        if matches!(knob, OnInterrupt::Exit | OnInterrupt::ExitWithoutResult) {
             let _ = std::io::stdout().flush();
             std::process::exit(self.finish_with(if sigint { 130 } else { 0 }));
         }
@@ -389,7 +397,7 @@ impl Runner {
                     }
                 }
                 Ok(None) | Err(RecvTimeoutError::Disconnected) => {
-                    self.eof = true;
+                    self.saw_eof();
                     return Ev::Eof;
                 }
                 Err(RecvTimeoutError::Timeout) => {}
@@ -523,6 +531,9 @@ impl Runner {
         if s.not_logged_in {
             self.not_logged_in();
         }
+        if let Some(status) = s.api_error_status {
+            self.api_error(status, s.text.as_deref());
+        }
         if let Some(u) = s.hidden_usage {
             self.add_usage(&u, s.usage_model.as_deref());
         }
@@ -547,46 +558,6 @@ impl Runner {
             Branch::Then(t) => {
                 self.side_effects(t.write_file.as_ref(), t.spawn.as_ref());
                 t.emit.iter().for_each(|l| self.emit_script_line(l));
-            }
-        }
-    }
-
-    /// Takes the next user line (queued first) and starts its turn; false on EOF.
-    fn wait_user(&mut self) -> bool {
-        loop {
-            if self.take_queued() {
-                self.start_turn();
-                return true;
-            }
-            match self.next(None) {
-                Ev::User(u) => self.pending.push_back(u),
-                Ev::Eof => return false,
-                _ => {}
-            }
-        }
-    }
-
-    /// Waits for a control request (of `subtype`); stdin's end ends the wait.
-    fn wait_control(&mut self, subtype: Option<&str>) {
-        loop {
-            match self.next(None) {
-                Ev::Control(s) if subtype.is_none_or(|w| w == s) => return,
-                Ev::Interrupted | Ev::Eof => return,
-                Ev::User(u) => self.pending.push_back(u),
-                _ => {}
-            }
-        }
-    }
-
-    /// Serves the host for `d`, queueing user lines (steers); an interrupt ends it early.
-    fn pause(&mut self, d: Duration) {
-        let end = Instant::now() + d;
-        loop {
-            let left = end.saturating_duration_since(Instant::now());
-            match self.next(Some(left)) {
-                Ev::Timeout | Ev::Interrupted => return,
-                Ev::User(u) => self.pending.push_back(u),
-                _ => {}
             }
         }
     }

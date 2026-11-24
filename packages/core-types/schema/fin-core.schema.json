@@ -207,6 +207,11 @@
           "const": "pinned",
           "description": "`FIN_GPU_ADAPTER` named it (`<backend>:<vendor>:<device>`, hex ids).",
           "type": "string"
+        },
+        {
+          "const": "softwareFallback",
+          "description": "`FIN_GPU=auto` without a pin: the GPU chosen enumerated but gave no device (a confined\nworker denied its device nodes), so a CPU adapter of the same enumeration was opened.",
+          "type": "string"
         }
       ]
     },
@@ -3008,7 +3013,7 @@
       "type": "object"
     },
     "CaptionStyle": {
-      "description": "A caption style: a built-in preset (`preset:<name>`, `fin_core::captions::presets`) or a\nproject style (`st<n>`, made by `style.add`). Lengths are px at the timeline resolution.\n\n- `text` names the face (**family, weight, italic**: it resolves to a font pin, Decision\n  29) and how lines are set;\n- `stroke`, `background` and `highlight` (the spoken word's colour) are optional;\n- `position` places the block inside the safe zone `safeZone` (a name from\n  `fin_core::captions::safe_zones`);\n- `maxChars` (per line), `maxLines`, `gap` (a pause at least this long starts a new block;\n  0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`);\n- `animation` (schema 7) is the words' animation preset; absent is `none`.",
+      "description": "A caption style: a built-in preset (`preset:<name>`, its frozen v1 values in\n`fin_core::captions::frozen_v1`) or a project style (`st<n>`, made by `style.add`). Lengths\nare px at the timeline resolution.\n\n- `text` names the face (**family, weight, italic**: it resolves to a font pin, Decision\n  29) and how lines are set;\n- `stroke`, `background` and `highlight` (the spoken word's colour) are optional;\n- `position` places the block inside the safe zone `safeZone` (a v1 name, read from\n  `fin_core::captions::frozen_v1::zones`);\n- `maxChars` (per line), `maxLines`, `gap` (a pause at least this long starts a new block;\n  0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`);\n- `animation` (schema 7) is the words' animation preset; absent is `none`.",
       "properties": {
         "animation": {
           "$ref": "#/$defs/CaptionAnimation"
@@ -7879,7 +7884,7 @@
           "type": "string"
         },
         "safeZone": {
-          "description": "A caption safe-zone preset (`fin_core::captions::safe_zones`).",
+          "description": "A caption safe-zone preset (`fin_core::captions::presets::safe_zones`).",
           "type": "string"
         },
         "title": {
@@ -13415,6 +13420,14 @@
         "license": {
           "type": "string"
         },
+        "platformExcluded": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/PlatformExcluded"
+            }
+          ],
+          "description": "Why this host's platform would refuse `latest` (`PLUGIN_PLATFORM`'s details, #481);\nabsent when it would not. A listing may carry both marks."
+        },
         "registryId": {
           "type": "string"
         },
@@ -18015,6 +18028,32 @@
       ],
       "type": "string"
     },
+    "PlatformExcluded": {
+      "additionalProperties": false,
+      "description": "Why this host's platform would refuse a package: exactly `PLUGIN_PLATFORM`'s plan-time details.",
+      "properties": {
+        "platform": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Platform"
+            }
+          ],
+          "description": "This host's platform."
+        },
+        "platforms": {
+          "description": "The package's platforms, sorted by spelling, once each.",
+          "items": {
+            "$ref": "#/$defs/Platform"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "platforms",
+        "platform"
+      ],
+      "type": "object"
+    },
     "PluginCommand": {
       "description": "`plugin.command`: one run of a plugin command (`plugin.command.run`).",
       "properties": {
@@ -21176,7 +21215,7 @@
           ]
         },
         "reason": {
-          "description": "`missing`, `corrupt` or `manual`.",
+          "description": "`missing`, `corrupt`, `manual` or `seedDiffers`.",
           "type": "string"
         },
         "rebuiltThrough": {
@@ -24193,6 +24232,13 @@
           "description": "The BLAKE3 (hex) of the whole input, as the host staged it.",
           "type": "string"
         },
+        "faces": {
+          "description": "The faces the text is converted with, each font file in [`svg_check_font`] (the job's\ngrant): the check refuses (`JOB_INPUT_INVALID`) a file missing or not of its SHA-256,\nnever converting with fewer. None: text lays out nothing. Part of the verdict's key.",
+          "items": {
+            "$ref": "#/$defs/SvgFace"
+          },
+          "type": "array"
+        },
         "fingerprint": {
           "type": "string"
         }
@@ -24209,6 +24255,13 @@
         "blake3": {
           "description": "BLAKE3 of the bytes checked (hex): a look draws only these bytes.",
           "type": "string"
+        },
+        "faces": {
+          "description": "The faces the text was converted with (the params', sorted): what a look's listing of\nthis pass names ([`SvgChecked::faces`]).",
+          "items": {
+            "$ref": "#/$defs/SvgFace"
+          },
+          "type": "array"
         },
         "fingerprint": {
           "type": "string"
@@ -24266,6 +24319,21 @@
         "blake3": {
           "type": "string"
         },
+        "faces": {
+          "description": "The faces the check converted with ([`SvgCheckResult::faces`]): the look converts with\nthose of them the project pins, never another (a pinned family whose faces are not here\ndraws nothing, a part skip `LAYER_UNAVAILABLE {reason: svgUnchecked, why: otherFaces}`, or\n`facesRefused` / `faceMissing`, not retryable: `fin-workers`' `media/svgs.rs`).",
+          "items": {
+            "$ref": "#/$defs/SvgFace"
+          },
+          "type": "array"
+        },
+        "facesRefused": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/SvgFacesRefused"
+            }
+          ],
+          "description": "The faces whose check of these bytes was refused and kept (`SVG_UNSAFE`, `SVG_INVALID`):\na pinned family of one of them draws nothing, a part skip `LAYER_UNAVAILABLE {reason:\nsvgUnchecked, why: facesRefused}` that a retry meets again (no check of them starts)."
+        },
         "fingerprint": {
           "type": "string"
         },
@@ -24304,6 +24372,49 @@
       "required": [
         "version",
         "checks"
+      ],
+      "type": "object"
+    },
+    "SvgFace": {
+      "additionalProperties": false,
+      "description": "A face an SVG's text is converted with: a pinned font file, by its SHA-256 (64 lowercase hex\ndigits), and the face's index in it. Lists of faces are sorted and without duplicates.",
+      "properties": {
+        "face": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sha256",
+        "face"
+      ],
+      "type": "object"
+    },
+    "SvgFacesRefused": {
+      "additionalProperties": false,
+      "description": "A kept refusal of a faced check ([`SvgChecked::faces_refused`]): the faces it named, and the\nrefusal's code and `details.reason`.",
+      "properties": {
+        "code": {
+          "description": "`SVG_UNSAFE` or `SVG_INVALID`.",
+          "type": "string"
+        },
+        "faces": {
+          "items": {
+            "$ref": "#/$defs/SvgFace"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "faces",
+        "code"
       ],
       "type": "object"
     },

@@ -144,8 +144,9 @@ export const emptyProcess = (stopReason?: string): Score["process"] => ({
 });
 
 /**
- * The session id of a refused start's record: no session ran, but the guard counted one before
- * the start, so its stop rules count this result (`guard.ts` `ranSession`); `"none"` otherwise.
+ * The session id of a refused start's record, or of a server crash during the start: no session
+ * id came back, but the guard counted one before the start, so its stop rules count this result
+ * (`guard.ts` `ranSession`); `"none"` otherwise.
  */
 export const REFUSED_SESSION = "refused";
 

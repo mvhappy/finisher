@@ -94,6 +94,12 @@ pub(crate) fn open_plain(
             Some(libc::ENXIO) => return OpenFail::NotRegular,
             _ => {}
         }
+        // Windows opens no directory without backup semantics: one fails the open itself, so
+        // a path that is there but not a regular file is `notRegular`, as on Unix (#498).
+        #[cfg(not(unix))]
+        if std::fs::metadata(full).is_ok_and(|m| !m.is_file()) {
+            return OpenFail::NotRegular;
+        }
         OpenFail::Io(e)
     })?;
     regular(file)

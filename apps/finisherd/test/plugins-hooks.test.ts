@@ -27,7 +27,7 @@ import type { FakeScript } from "../src/agent/fake.ts";
 import { controlDbPath, openControlStore } from "../src/control/db.ts";
 import type { ConfiguredHook } from "../src/hooks/config.ts";
 import type { HookAt } from "../src/hooks/engine.ts";
-import { jobFailure } from "../src/plugins/host/hooks.ts";
+import { jobFailure, PLUGIN_HOOK_PAYLOAD_BYTES } from "../src/plugins/host/hooks.ts";
 import { makePluginHost } from "../src/plugins/host/processes.ts";
 import { systemInvoker } from "../src/plugins/host/rights.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
@@ -517,6 +517,44 @@ describe("reach of an event (the source alone)", () => {
     }
   });
 
+  test("hook_payload_paths_are_file_names (#511): a plugin handler reads every path string as its file name", async () => {
+    const s = await source();
+    try {
+      const system: HookAt = { principal: systemInvoker("library") };
+      const sent = (i: number) => (s.submitted[i]!.spec["params"] as { request: PluginHookRequest & { payload: unknown } }).request.payload;
+      // As sent: project.open's folder, a person's asset.add path, a path that leaves the project.
+      const payload = {
+        rpc: "tx.commit",
+        command: "asset.add",
+        commands: ["asset.add", "rpc:tx.commit"],
+        payload: { projectId: "p1", dir: "/Users/someone/Secret/p", tx: { ops: [{ op: "asset.add", path: "C:\\Secret\\a.mov" }, { op: "asset.add", path: "../Secret/b.mov" }, { op: "asset.add", path: "media/c.mov" }] } },
+      };
+      const event = { ...req("PreCommand"), payload };
+      expect(await s.host.pluginHooks.run(row("PreCommand", "cmd"), event, system)).toEqual({ reply: "allow" });
+      expect(sent(0)).toEqual({ ...payload, payload: { projectId: "p1", dir: "p", tx: { ops: [{ op: "asset.add", path: "a.mov" }, { op: "asset.add", path: "b.mov" }, { op: "asset.add", path: "media/c.mov" }] } } });
+      expect(JSON.stringify(s.submitted)).not.toContain("Secret");
+      // The size cap counts what the plugin receives: over it only before redaction, it is sent.
+      const long = { path: `/${"x".repeat(PLUGIN_HOOK_PAYLOAD_BYTES)}/clip.mov` };
+      expect(await s.host.pluginHooks.run(row("PreCommand", "cmd"), { ...req("PreCommand"), payload: long }, system)).toEqual({ reply: "allow" });
+      expect(sent(1)).toEqual({ path: "clip.mov" });
+      // A lone surrogate (a cut emoji) is sent as U+FFFD, not refused.
+      expect(await s.host.pluginHooks.run(row("PreCommand", "cmd"), { ...req("PreCommand"), payload: { text: "a\ud800" } }, system)).toEqual({ reply: "allow" });
+      expect(sent(2)).toEqual({ text: "a\ufffd" });
+      // Null, a primitive and no payload at all.
+      for (const payload of [null, "/Secret/x.mov", "plain"]) await s.host.pluginHooks.run(row("PreCommand", "cmd"), { ...req("PreCommand"), payload }, system);
+      expect([3, 4, 5].map(sent)).toEqual([null, "x.mov", "plain"]);
+      const { payload: _none, ...bare } = req("PreCommand");
+      await s.host.pluginHooks.run(row("PreCommand", "cmd"), bare as PluginHookRequest, system);
+      expect(sent(6)).toBeUndefined();
+      // A payload that cannot be redacted (a BigInt has no JSON) is never sent: the handler fails.
+      const bad = await s.host.pluginHooks.run(row("PreCommand", "cmd"), { ...req("PreCommand"), payload: { n: 1n } }, system);
+      expect(bad).toMatchObject({ kind: "unavailable", detail: expect.stringMatching(/^payload/) });
+      expect(s.submitted).toHaveLength(7);
+    } finally {
+      await s.close();
+    }
+  });
+
   test("plugin_hook_params_are_rust_typed: fin-node validates plugin.hook v1 params as HookRun", () => {
     expect(jobKindVersions()).toContainEqual({ kind: "plugin.hook", version: 1 });
     const request: PluginHookRequest = { event: "JobDone", v: 1, payload: {} };
@@ -738,15 +776,22 @@ describe("a plugin's failing guard blocks (fail closed)", () => {
     expect(await head(b.local, b.projectId, root)).toBe(before + 1);
   });
 
-  test("plan_session_calls_not_delivered_to_guards (#21): a plan session's call reaches no guard, so no hook job is its", { timeout: 30_000 }, async () => {
-    const b = await boot({ hooks: [{ event: "PreCommand", handler: "guard" }], grants: [observe("PreCommand")] });
+  test("plan_session_calls_reach_guards (#21): a guard receives a plan session's branch.list, under its base branch read-only", { timeout: 30_000 }, async () => {
+    const write: Permission = { perm: "project:write" };
+    const b = await boot({ hooks: [{ event: "PreCommand", handler: "guard" }], grants: [{ perm: "project:read" }, write, observe("PreCommand")] });
     const { session, a } = await started(b, "plan");
     expect(session.mode).toBe("plan");
-    // A `plan` session has no root branch, so the host gives it no project reach (`rightsFor`'s
-    // sessionless agent) and the guard is not delivered its calls (Gitea #21 decides what changes).
-    // That the host's own `plugin.hook` jobs pass a plan session's mode is pinned in `agent-jobs-modes.test.ts`.
     ok(await a.call("branch.list", { projectId: b.projectId }));
-    expect((await hookJobs(b)).filter((j) => j.owner.id === session.id)).toEqual([]);
+    // The owner's decision (2026-11-18): a plan session's rights reach its base branch read-only,
+    // so the guard is delivered its calls. Its job is the session's, with no write right even
+    // though the plugin was granted project:write (plan_session_reach_is_read_only).
+    const mine = await until(async () => {
+      const js = (await hookJobs(b)).filter((j) => j.owner.id === session.id);
+      return js.length > 0 && js.every((j) => j.state === "succeeded") ? js : undefined;
+    }, "the guard's job");
+    expect((mine[0]!.params as { request: HookRequest }).request.event).toBe("PreCommand");
+    expect(mine[0]!.rights).toMatchObject({ principal: { kind: "agent", id: session.id }, projects: [b.projectId], branch: { root: session.base.branch, subtree: false } });
+    expect((mine[0]!.rights as { scopes: string[] }).scopes).toEqual(["project.read"]);
   });
 
   test("draft_session_meets_an_allowing_guard: the guard's job is the session's, through the host", { timeout: 30_000 }, async () => {

@@ -17,6 +17,7 @@ import { afterEach, describe, expect, onTestFinished, test } from "vitest";
 import { aclBroker } from "../../src/sandbox/broker.ts";
 import { FakeHost, recordingHost } from "../support/fake-host.ts";
 import { closeTestEngines, testEngine, until } from "../support/jobs.ts";
+import { unconfinedHost } from "../support/sandbox-env.ts";
 
 const EACCES = 13;
 const WIN = process.platform === "win32";
@@ -148,6 +149,8 @@ describe("a real warm worker under the worker profile", () => {
   });
 
   test("control_unsandboxed_the_same_probes_read", async () => {
+    // The worker row is on by default on Linux (#424): the control turns the mechanism off.
+    unconfinedHost();
     const e = await engine(false);
     expect(e.t.engine.workers().caps.profiles.worker).not.toBe("enforced");
     const { a, b, otherJob } = e.files;

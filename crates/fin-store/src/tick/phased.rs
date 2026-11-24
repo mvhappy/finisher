@@ -41,6 +41,8 @@ pub(crate) struct Phase {
     pub(crate) io_gen: u64,
     /// A tick is running: one at a time ([`TickGuard`]).
     ticking: Arc<AtomicBool>,
+    /// The last background replay step failed: the next runs at a poll, not every tick.
+    replay_failed: bool,
     #[cfg(any(test, feature = "test-hooks"))]
     pub(crate) hooks: super::hooks::TickHooks,
 }
@@ -226,6 +228,7 @@ fn run<A: StoreAccess>(
         };
         out.compact = compact;
     }
+    access.with(|s| s.replay_step(due));
     // Two steps: a caller that drains events in its `with` has them after the first.
     access.with(Store::queue_status_change);
     let Some(events) = access.with(Store::take_events) else {
@@ -312,6 +315,44 @@ impl Store {
         } else if self.backup_due(now_ms) {
             self.due.backup = true;
         }
+    }
+
+    /// The background replay of a seeded rebuild (#384, option B; `crate::diffs::step`): one
+    /// interval of one branch per tick, `main` first, then a branch none of whose ancestors
+    /// is pending (its replay starts from its parent's state, which would otherwise be filled
+    /// whole inside this tick). A failed step is retried at the next poll; a read below the
+    /// seed meets the error itself.
+    fn replay_step(&mut self, poll: bool) {
+        if self.phase.replay_failed && !poll {
+            return;
+        }
+        let Ok(pending) = crate::diffs::pending_all(&self.conn) else {
+            return;
+        };
+        let ancestor_pending = |b: &str| {
+            let mut at = b.to_string();
+            // Bounded: a corrupt index with a cycle must not loop.
+            for _ in 0..pending.len() + 64 {
+                match crate::branch::index::get(&self.conn, &at) {
+                    Ok(Some(i)) => match i.parent {
+                        Some(p) if pending.contains_key(&p) => return true,
+                        Some(p) => at = p,
+                        None => return false,
+                    },
+                    _ => return false,
+                }
+            }
+            false
+        };
+        let Some(branch) = pending
+            .keys()
+            .find(|b| *b == crate::MAIN)
+            .or_else(|| pending.keys().find(|b| !ancestor_pending(b)))
+            .or_else(|| pending.keys().next())
+        else {
+            return;
+        };
+        self.phase.replay_failed = crate::diffs::step(&self.conn, branch).is_err();
     }
 
     /// Queues [`crate::StoreEvent::Status`] if the status changed (lease ages ignored).

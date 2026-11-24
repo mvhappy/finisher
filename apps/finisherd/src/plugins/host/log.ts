@@ -5,7 +5,7 @@
 // 20 messages a second per process, the rest counted and reported once the window allows
 // again; stderr: at most 64 KiB a minute per process, likewise counted.
 import { createHmac, randomBytes } from "node:crypto";
-import { stripPaths } from "../scrub.ts";
+import { stripPluginPaths } from "../scrub.ts";
 
 export const LOG_MESSAGE_BYTES = 4096;
 export const LOG_PER_SECOND = 20;
@@ -24,7 +24,7 @@ export function scrubLogText(text: string, max = LOG_MESSAGE_BYTES): string {
   // Control characters (C0, DEL, C1, line and paragraph separators, bidi controls) become a space.
   // At most `max` UTF-16 units go through the scrub (a UTF-8 byte is at least one of them).
   const truncated = text.length > max * 2;
-  const flat = stripPaths((truncated ? text.slice(0, max * 2) : text).replace(CONTROL, " "));
+  const flat = stripPluginPaths((truncated ? text.slice(0, max * 2) : text).replace(CONTROL, " "));
   const size = Buffer.byteLength(flat);
   if (!truncated && size <= max) return flat;
   if (size <= max - 3) return `${flat}…`;

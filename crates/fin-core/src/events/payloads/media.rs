@@ -113,6 +113,9 @@ pub enum AdapterPick {
     Forced,
     /// `FIN_GPU_ADAPTER` named it (`<backend>:<vendor>:<device>`, hex ids).
     Pinned,
+    /// `FIN_GPU=auto` without a pin: the GPU chosen enumerated but gave no device (a confined
+    /// worker denied its device nodes), so a CPU adapter of the same enumeration was opened.
+    SoftwareFallback,
 }
 
 /// Where the adapter's identity came from (6D): `none` when the worker chose by [`AdapterPick`]

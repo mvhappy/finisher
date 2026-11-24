@@ -299,3 +299,25 @@ fn plugin_job_codes_exit_4() {
         assert_eq!(exit_code(code), 4, "{code}");
     }
 }
+
+/// Under the output check a command with no registry row fails loudly (arch D54, #325):
+/// skipping it would let its answer go unchecked.
+#[test]
+fn a_command_with_no_row_under_the_check_is_internal() {
+    let Err(e) = declaration(Some("no.such.command"), true) else {
+        panic!("a command with no row passed under the check");
+    };
+    assert_eq!(e.code, "INTERNAL");
+    assert_eq!(e.details["command"], "no.such.command", "{e:?}");
+    assert_eq!(exit_code(&e.code), 6);
+    // Without the check, or without a command (the map), nothing is declared.
+    assert!(matches!(
+        declaration(Some("no.such.command"), false),
+        Ok(None)
+    ));
+    assert!(matches!(declaration(None, true), Ok(None)));
+    let Ok(Some((id, _))) = declaration(Some("status"), true) else {
+        panic!("status has a row");
+    };
+    assert_eq!(id, "status");
+}

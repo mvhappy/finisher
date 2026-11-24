@@ -7,7 +7,8 @@
 //   credential of an ended or missing session ended, overdue approvals expired; then the hourly
 //   sweep (overdue approvals expired, retention) and a budget check every few seconds (the wall
 //   clock moves without events). A provider card also expires at its own `expiresAt`
-//   (`provider-requests.ts`).
+//   (`provider-requests.ts`); a built-in workspace call's card when its wait sees it expire
+//   (`builtin/workspace-rules.ts`).
 // - A start of a non-local model without a price is refused (`PRICING_UNKNOWN`); every start
 //   answers the persistent warnings (`SANDBOX_DISABLED` until 7C, owner decision F2).
 // - A command runs after the session's earlier ones (`CommandOrder`; not interrupt, approve), then in its queue.
@@ -261,6 +262,7 @@ export class Runtime extends RuntimeEngine {
             ...(under === undefined ? {} : { under }),
             ...(req.title === undefined ? {} : { title: req.title }),
             ...(trigger === undefined ? {} : { trigger }),
+            ...(req.eval === undefined ? {} : { trigger: "eval" as const, eval: { runId: req.eval.runId, taskId: req.eval.taskId, variant: req.eval.variant } }),
             ...(plan.tools === undefined ? {} : { tools: plan.tools }),
           },
           by,
@@ -419,7 +421,7 @@ export class Runtime extends RuntimeEngine {
     if (!(await this.subagents.settled(live.sessionId))) await super.settled(live);
   }
 
-  /** Every transition: then the children and the live limits see it (7B Task 6), and an end the review link (Task 11). */
+  /** Every transition: then the children and the live limits see it (7B Task 6); an end the review link (Task 11) and the model gateway (#399). */
   protected override async after(sessionId: string, applied: Applied): Promise<void> {
     await super.after(sessionId, applied);
     this.subagents.observe(applied);
@@ -427,6 +429,8 @@ export class Runtime extends RuntimeEngine {
     this.core.reviewLink.sessionEnded(applied.session);
     this.deps.hooks?.sessionEnd(applied.session);
     this.#contexts.forget(sessionId);
+    // Its model grants (#399): a resume keeps them, so a resumed session is not audited again.
+    this.deps.gateway?.forget(sessionId);
   }
 
   /**
@@ -551,6 +555,11 @@ export class Runtime extends RuntimeEngine {
     if (runId !== null) await this.append(approvalNode(s.id, runId, node));
     this.publish(s.id, { type: "approvalOpened", approval: a });
     this.publishStatus(s, runId);
+  }
+
+  /** A card no built-in workspace call waits on any more (`builtin/workspace-rules.ts`): withdrawn as a provider's. */
+  withdrawApproval(approvalId: string): void {
+    this.#withdrawn(approvalId);
   }
 
   /** A card whose requests the provider withdrew (7D Task 8): expired now, with its session's status and journal. */
