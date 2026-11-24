@@ -104,9 +104,14 @@ fn report_lists_every_codec_row() {
             codes(rows(&r, H264)[0]).contains(&plugin),
             "H.264 export on Linux"
         );
-        // libvpx is built on both shipped Linux targets (x86_64, aarch64: #376).
+        // VP9: libvpx where fin-vpx-sys builds it (x86_64, aarch64: #376), else the codec plugin
+        // (#588).
         let vp9 = codes(rows(&r, Vp9)[0]);
-        assert!(vp9.is_empty(), "libvpx is built: {vp9:?}");
+        if libvpx_built() {
+            assert!(vp9.is_empty(), "libvpx is built: {vp9:?}");
+        } else {
+            assert_eq!(vp9, [plugin], "no libvpx on this processor");
+        }
     }
     // The software pair: SVT-AV1 listed with no clip; nothing left out.
     assert_eq!(r.encoders.len(), 1);
@@ -160,7 +165,7 @@ fn guidance_is_a_closed_table() {
     for (i, g) in GAPS.iter().enumerate() {
         assert_eq!(*g as usize, i, "{g:?}");
     }
-    assert_eq!(GAPS.len(), Gap::H26xPluginLinux as usize + 1);
+    assert_eq!(GAPS.len(), Gap::Vp9PluginLinux as usize + 1);
     // Every code has a row and every row a fix: plain text, no path.
     let all = |c: GuidanceCode| match c {
         GuidanceCode::HevcExtensions
@@ -220,6 +225,7 @@ fn guidance_rows_name_their_direction() {
         | Gap::GpuDriverDecode
         | Gap::ProResPlugin
         | Gap::H26xPluginLinux
+        | Gap::Vp9PluginLinux
         | Gap::HeAacPluginLinux => Some(Decode),
         Gap::EncoderFailedClip
         | Gap::EncoderHungClip
@@ -456,12 +462,18 @@ fn failed_platform_decoder_dropped() {
 #[test]
 fn hung_platform_decoder_dropped_in_time() {
     // A wedged platform decoder cannot hold up `media.capabilities`: its fixture's decode is
-    // abandoned at the deadline, the decoder dropped, and the report provisional.
+    // abandoned at the deadline, the decoder dropped, and the report provisional. The bound is
+    // the deadline plus what the same probe takes with a healthy decoder here (#588: under
+    // emulation, or beside a parallel suite, every probe is slower; a hold-up is still caught).
+    let started = Instant::now();
+    probe::probe(&av1_platform(DecodeBehaviour::Correct));
+    let healthy = started.elapsed();
     let started = Instant::now();
     let r = probe::probe(&av1_platform(DecodeBehaviour::Hang));
     let took = started.elapsed();
     assert!(took >= DECODE_DEADLINE, "{took:?}");
-    assert!(took < DECODE_DEADLINE * 4, "{took:?}");
+    let bound = DECODE_DEADLINE * 2 + healthy * 3;
+    assert!(took < bound, "{took:?} (healthy probe {healthy:?})");
     for row in rows(&r, Av1) {
         assert_eq!(names(row, Direction::Decode), ["dav1d"], "{row:?}");
     }
@@ -744,4 +756,15 @@ fn no_later_batch_6b2_left() {
     assert!(serde_json::from_value::<Batch>(serde_json::json!("6G")).is_ok());
     let text = serde_json::to_string(&probe::probe(&probe::backends()).codecs).unwrap();
     assert!(!text.contains("6B-2"), "{text}");
+}
+
+/// Whether `fin-vpx-sys` built libvpx for this target (#588).
+#[cfg(target_os = "linux")]
+fn libvpx_built() -> bool {
+    fin_vpx_sys::BUILT
+}
+
+#[cfg(not(target_os = "linux"))]
+fn libvpx_built() -> bool {
+    false
 }
