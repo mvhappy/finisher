@@ -17,6 +17,9 @@ const FORMS = {
   "inline list membership": 'const a = 1;\nif (["agent", "mcp"].includes(x.kind)) ok();\n',
   "identity pair": "const a = 1;\nif (a.kind !== b.kind || a.id !== b.id) ok();\n",
   "identity pair, principal named": "const a = 1;\nif (live.kind !== rights.principal.kind) ok();\n",
+  "loose equality": 'const a = 1;\nif (p.kind != "mcp") ok();\n',
+  "destructured kind": 'const { kind, id } = principal;\nif (kind !== "agent" && kind !== "mcp") ok();\n',
+  "destructured kind, renamed": 'const { id, kind: k } = self;\nif ("device" === k) ok();\n',
 };
 
 for (const [name, text] of Object.entries(FORMS)) {
@@ -78,6 +81,8 @@ test("leaves other unions alone: no principal-kind case, other members, other na
         'if (owner.kind === "system") ok();',
         "if (HISTORY_KINDS.has(n.kind)) ok();",
         "if (row.kind !== ref.kind) ok();",
+        'if (kind === "agent") ok();',
+        "const { kind } = ref;",
         'if (kind === "agent") ok();',
       ].join("\n"),
     }),

@@ -532,14 +532,17 @@ describe("content for a person present", () => {
     const session = join(serverData, "agents", "01S");
     mkdirSync(session, { recursive: true });
     recordProcess(session, "i1", process.ppid);
-    const agentConsole = await client("console");
-    const refused = await agentConsole.call("diagnostics.export", { filter: { kinds: ["error.panic"] }, content: true });
-    expect(!refused.ok && [refused.error.code, (refused.error.details as { reason?: string }).reason]).toEqual(["HUMAN_ONLY", "agentProcess"]);
-    const plain = ok<ExportPage>(await agentConsole.call("diagnostics.export", { filter: { kinds: ["error.panic"] } }));
-    expect(plain.redacted).toBe(true);
-    expect(JSON.stringify(plain)).not.toContain("secret caption");
-    // The session's CLI gone, the person at the console gets the content.
-    forgetProcess(session, process.ppid);
+    try {
+      const agentConsole = await client("console");
+      const refused = await agentConsole.call("diagnostics.export", { filter: { kinds: ["error.panic"] }, content: true });
+      expect(!refused.ok && [refused.error.code, (refused.error.details as { reason?: string }).reason]).toEqual(["HUMAN_ONLY", "agentProcess"]);
+      const plain = ok<ExportPage>(await agentConsole.call("diagnostics.export", { filter: { kinds: ["error.panic"] } }));
+      expect(plain.redacted).toBe(true);
+      expect(JSON.stringify(plain)).not.toContain("secret caption");
+    } finally {
+      // The session's CLI gone, the person at the console gets the content.
+      forgetProcess(session, process.ppid);
+    }
     const person = await client("console");
     const full = ok<ExportPage>(await person.call("diagnostics.export", { filter: { kinds: ["error.panic"] }, content: true }));
     expect(full.redacted).toBeUndefined();

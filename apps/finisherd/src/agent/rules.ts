@@ -515,7 +515,7 @@ export interface RuleSessions {
 export function commandRules(rules: RuleSource, sessions: RuleSessions, options: CommandRulesOptions = {}): PolicyRule {
   return (input) =>
     Effect.gen(function* () {
-      if (input.principal.kind !== "agent") return undefined; // kind-check: deferred until arch-309-rollback-person lands (#309)
+      if (input.principal.kind !== "agent") return undefined;
       const session = sessions.get(input.principal.id);
       // Every project the call names (stage 3's), and any `projectId` besides: more projects can only add rules.
       const payloadProject = field(input.payload, "projectId");

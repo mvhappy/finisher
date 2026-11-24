@@ -3,7 +3,9 @@
 // `packages/contracts/src/principal-is.ts` (`isDevice(p)`, `samePrincipal(a, b)`, ...), never an
 // inline read of a principal's `kind`. Four forms are refused, each as
 // `PRINCIPAL_KIND <path>:<line>: <text>`:
-// - literal equality: `x.kind === "device"` (or `!==`, either side) with a principal kind;
+// - literal equality: `x.kind === "device"` (or `!==`, `==`, `!=`, either side) with a principal
+//   kind, or the same on a name destructured from a principal (`const { kind } = principal`,
+//   `{ kind: k }`) anywhere later in that file;
 // - switch dispatch: `switch (x.kind)` whose cases name a principal kind;
 // - set or list membership: `SET.has(x.kind)`, `LIST.includes(x.kind)` where `x` is named as a
 //   principal is (`p`, `principal`, `…Principal`, `owner`, `by`, `self`, `invoker`, `caller`,
@@ -13,8 +15,12 @@
 // A classifier (a total mapping from kind to another vocabulary) is a named function of its own
 // and carries `// kind-classifier: <what it maps to>` on its `switch` or `if`, or on the line
 // above. A line of another union sharing a member name ends `// kind-check: <reason>`.
-// Comment lines and tests are not read; a bare `kind` (a credential kind argument) is not a read.
-// A site that waits for another branch, whose line a marker would conflict with, is in DEFERRED.
+// Comment lines and tests are not read; a bare `kind` not destructured from a principal (a
+// credential kind argument) is not a read. A site that waits for another branch, whose line a
+// marker would conflict with, is in DEFERRED.
+// Limits (a line-level scan, not a type check): a comparison split across lines, a kind used as
+// an index (`COUNT[p.kind]`), a `new Set([...]).has(x.kind)` whose object is not named as a
+// principal, and folders outside ROOTS are not read; review catches those.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,11 +34,15 @@ export const KINDS = ["anonymous", "local", "console", "device", "agent", "mcp",
 export const DEFERRED = [
   // `isDevice`: deferred until arch-309-rollback-person lands (#309).
   { path: "apps/finisherd/src/chain/resolve.ts", text: 'const restricted = p === undefined || p.kind === "device" || p.projects !== "*";' },
+  // `isAgentSession`: deferred until arch-309-rollback-person lands (#309).
+  { path: "apps/finisherd/src/agent/rules.ts", text: 'if (input.principal.kind !== "agent") return undefined;' },
 ];
 
 const K = KINDS.join("|");
 const OBJ = String.raw`([\w$]+(?:\??\.[\w$]+)*)\??`;
-const LITERAL = [new RegExp(String.raw`\.kind\s*[!=]==\s*["'](?:${K})["']`), new RegExp(String.raw`["'](?:${K})["']\s*[!=]==\s*[\w$?.]+\.kind\b`)];
+const LITERAL = [new RegExp(String.raw`\.kind\s*[!=]==?\s*["'](?:${K})["']`), new RegExp(String.raw`["'](?:${K})["']\s*[!=]==?\s*[\w$?.]+\.kind\b`)];
+/** `{ ..., kind, ... } = <obj>` or `{ kind: alias } = <obj>`: the name bound and the object. */
+const DESTRUCTURE = new RegExp(String.raw`\{([^{}]*)\}\s*=\s*${OBJ}\s*[;,)]?`);
 const SWITCH = new RegExp(String.raw`\bswitch\s*\(\s*${OBJ}\.kind\s*\)`);
 const CASE = new RegExp(String.raw`\bcase\s+["'](?:${K})["']\s*:`);
 const MEMBER = new RegExp(String.raw`\.(?:has|includes)\(\s*${OBJ}\.kind\s*\)`, "g");
@@ -81,14 +91,39 @@ function switchBody(lines, i) {
   return out;
 }
 
+/** The names `line` binds to a principal's `kind` by destructuring (`{ kind }`, `{ kind: k }`). */
+function kindAliases(line) {
+  const m = DESTRUCTURE.exec(line);
+  if (m === null || !principalNamed(m[2])) return [];
+  return m[1]
+    .split(",")
+    .map((part) => /^\s*kind\s*(?::\s*([\w$]+))?\s*(?:=.*)?$/.exec(part))
+    .filter((x) => x !== null)
+    .map((x) => x[1] ?? "kind");
+}
+
+/** Whether `line` compares one of `aliases` with a principal-kind literal. */
+function aliasRead(line, aliases) {
+  return aliases.some((a) => {
+    const n = escape(a);
+    return (
+      new RegExp(String.raw`(?<![\w$.])${n}\s*[!=]==?\s*["'](?:${K})["']`).test(line) ||
+      new RegExp(String.raw`["'](?:${K})["']\s*[!=]==?\s*${n}(?![\w$])`).test(line)
+    );
+  });
+}
+
 /** The findings in one file's text. */
 export function findings(path, text) {
   const lines = text.split("\n");
   const out = [];
+  const aliases = [];
   lines.forEach((line, n) => {
     if (COMMENT.test(line)) return;
+    aliases.push(...kindAliases(line));
     const read =
       LITERAL.some((re) => re.test(line)) ||
+      aliasRead(line, aliases) ||
       (SWITCH.test(line) && switchBody(lines, n).some((l) => !COMMENT.test(l) && CASE.test(l))) ||
       [...line.matchAll(MEMBER)].some((m) => principalNamed(m[1])) ||
       INLINE_LIST.test(line) ||
