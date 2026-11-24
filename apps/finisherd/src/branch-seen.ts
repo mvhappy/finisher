@@ -86,12 +86,20 @@ export function branchSeenHandlers(deps: BranchSeenDeps) {
 }
 
 /**
- * After a committed (not planned) write whose stamp was an author's first on the branch: its
- * cursor starts at that stamp (`ReadCursors.seed`). Nothing for a dry run or another write.
+ * After a committed (not planned) write of a stamped author: its cursor moves to the answer's
+ * `seenThrough` by the own-records rule (`ReadCursors.advance`; #634, plan Task 4 point 8), an
+ * author's first write seeding it there. Nothing for a dry run, a refusal (no answer) or an
+ * answer without `seenThrough` (a retry of a committed txId). `then` (the handler's vetting of
+ * the commit) runs after, so its failure cannot leave the author's next write blind again.
+ * (Named for its first job; `handlers.ts` imports it by this name.)
  */
-export const seedFirstWrite = (cursors: Pick<ReadCursors, "seed">, options: object, plan: boolean) =>
-  Effect.sync(() => {
-    const s = chainOf(options)?.seen;
-    if (plan || s === undefined || !s.first) return;
-    cursors.seed(s.author, s.projectId, s.branch, { rev: s.seenRev, generation: s.seenGeneration });
-  });
+export const seedFirstWrite = <E = never>(cursors: Pick<ReadCursors, "advance">, options: object, plan: boolean, answer: { readonly seenThrough?: number | undefined } | undefined, then: Effect.Effect<void, E> = Effect.void as Effect.Effect<void, E>) =>
+  Effect.andThen(
+    Effect.sync(() => {
+      const s = chainOf(options)?.seen;
+      const through = answer?.seenThrough;
+      if (plan || s === undefined || typeof through !== "number") return;
+      cursors.advance(s, through);
+    }),
+    then,
+  );
