@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { writePlan } from "./attempts.ts";
 import { catchesOf, main } from "./cli.ts";
 import { appendResult, ResultError } from "./results.ts";
 import { resultOf, runA, runB, skippedOf } from "./report.fixtures.ts";
@@ -55,7 +56,9 @@ describe("pnpm eval run and resume", () => {
       [["plan", "--cli", "local:bad model"], "--cli local:bad model: variant"],
       [["run", "--cli", `local:${"m".repeat(300)}`], "eval tag"],
       [["run", "--cli", "claude:sonnet[1m]"], "runs.jsonl"],
+      // `nowhere/fin` does not exist: the variant check runs before any binary is looked for.
       [["run", "--cli", `local:${"m".repeat(152)}`, "--fin", "nowhere/fin"], "+fin="],
+      [["plan", "--cli", `local:${"m".repeat(152)}`, "--fin", "nowhere/fin"], "+fin="],
       [["run", "--cli", "fake", "--frob"], "unknown option --frob"],
       [["run", "--cli", "fake", "--repeat", "r1"], "not built yet"],
       [["resume"], "name one run id"],
@@ -64,6 +67,21 @@ describe("pnpm eval run and resume", () => {
       const r = run(...args);
       expect(r.status, `${args.join(" ")}: ${r.stderr}`).toBe(2);
       expect(r.stderr).toContain(want);
+    }
+  });
+
+  it("resume refuses a run whose variant cannot run, without the usage", () => {
+    const root = mkdtempSync(join(tmpdir(), "eval-cli-resume-"));
+    try {
+      writePlan(join(root, "archive/evals/2026-11-24/r1"), { v: 1, runId: "r1", date: "2026-11-24", createdAt: 0, clis: ["claude:sonnet[1m]"], tasksDir: "evals/tasks", tasks: [] });
+      const r = run("resume", "r1", "--root", root);
+      expect(r.status, r.stderr).toBe(1);
+      expect(r.stderr).toContain("run r1's variant");
+      expect(r.stderr).toContain("start a new run");
+      expect(r.stderr).not.toContain("--cli");
+      expect(r.stderr).not.toContain("usage:");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 

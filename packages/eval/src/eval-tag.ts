@@ -23,6 +23,8 @@ export const finSuffix = (blake3: string): string => `+fin=${blake3.slice(0, 12)
 
 /** Why `variant` cannot run (the server's eval tag or `runs.jsonl` refuses it), or `undefined`. */
 export function variantProblem(variant: string): string | undefined {
+  // STORED_VARIANT is the stricter of the two, so the first check only picks the message: one
+  // the tag refuses is named for the tag; the second catches what the tag takes but runs.jsonl does not.
   if (!VARIANT.test(variant)) return `variant ${JSON.stringify(variant)} is not an eval tag variant (up to 256 characters, no whitespace or control characters)`;
   if (!STORED_VARIANT.test(variant)) return `variant ${JSON.stringify(variant)} is not one runs.jsonl stores (up to 160 of A-Z a-z 0-9 _ . : + = / -)`;
   return undefined;
