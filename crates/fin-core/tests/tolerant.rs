@@ -100,7 +100,7 @@ fn a_newer_record_applies_what_it_knows() {
     assert_eq!(record.intent.ops, r.intent.ops, "the unknown op is skipped");
     let (applied, skipped) =
         apply_committed_tolerant(&project(), &record.intent, &record.bindings, &[1]).unwrap();
-    assert_eq!((applied.project, skipped), (after, 0));
+    assert_eq!((applied.project, skipped), (after, vec![]));
     // Third review of batch 1, blocker 4: each op keeps its stored index in the diff.
     let ops: Vec<u32> = applied.diff.changes.iter().map(|c| c.op).collect();
     assert_eq!(ops, [0, 2], "the stored indices of the two marker adds");
@@ -120,7 +120,7 @@ fn a_newer_record_with_nothing_unknown_is_read_in_full() {
     assert_eq!(record.bindings, r.bindings);
     let (applied, skipped) =
         apply_committed_tolerant(&project(), &record.intent, &record.bindings, &[]).unwrap();
-    assert_eq!((applied.project, skipped), (after.clone(), 0));
+    assert_eq!((applied.project, skipped), (after.clone(), vec![]));
     // At this version the strict and tolerant replays agree.
     assert_eq!(
         apply_committed(&project(), &r.intent, &r.bindings)
@@ -142,7 +142,11 @@ fn an_op_that_does_not_apply_is_skipped() {
     assert_eq!(partial, None, "every op decodes");
     let (applied, skipped) =
         apply_committed_tolerant(&project(), &record.intent, &record.bindings, &[]).unwrap();
-    assert_eq!(skipped, 1);
+    assert_eq!(
+        skipped,
+        [0],
+        "the stored index of the op that did not apply"
+    );
     let (_, after) = committed(&project(), 1, vec![marker("$m", 1, "one")]).unwrap();
     assert_eq!(applied.project, after);
 }
@@ -292,7 +296,7 @@ proptest! {
             let bindings: BTreeMap<String, String> = read.bindings.clone();
             let (applied, skipped) =
                 apply_committed_tolerant(&tolerant, &read.intent, &bindings, &[]).unwrap();
-            prop_assert_eq!(skipped, 0);
+            prop_assert!(skipped.is_empty());
             tolerant = applied.project;
         }
         prop_assert_eq!(tolerant, strict);

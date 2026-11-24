@@ -125,7 +125,9 @@ pub fn apply_committed(
 /// arch-schema9 Task 3), read by [`crate::upgrade::read_record`]: `intent`'s ops (the ones that
 /// decoded) apply in order, each with its own recorded bindings; an op that does not apply is
 /// skipped, leaving the state as it was before it. The recorded bindings are trusted: no
-/// `BINDINGS_MISMATCH` comparison is made. Returns the result and how many ops were skipped.
+/// `BINDINGS_MISMATCH` comparison is made. Returns the result and the stored indices of the
+/// ops that were skipped, ascending (verify leaves their entries out of a stored diff, as it
+/// does the entries of the ops the read dropped).
 ///
 /// `dropped` ([`crate::upgrade::Partial::dropped`]): the stored indices of the ops the read
 /// left out. Each op applied is named by its index in the stored record, not in `intent.ops`,
@@ -139,21 +141,35 @@ pub fn apply_committed_tolerant(
     intent: &Tx,
     bindings: &BTreeMap<String, String>,
     dropped: &[usize],
-) -> Result<(Applied, usize), CoreError> {
-    let mut run = Applier::new(
-        project,
-        SCHEMA_VERSION,
-        ApplyMode::Replay,
-        ApplyEnv::default(),
-    )?;
-    run.reserve(&intent.ops);
-    let mut skipped = 0;
-    let stored = (0..).filter(|i| dropped.binary_search(i).is_err());
-    for (op, i) in intent.ops.iter().zip(stored) {
+) -> Result<(Applied, Vec<usize>), CoreError> {
+    let start = || -> Result<Applier, CoreError> {
+        let mut run = Applier::new(
+            project,
+            SCHEMA_VERSION,
+            ApplyMode::Replay,
+            ApplyEnv::default(),
+        )?;
+        run.reserve(&intent.ops);
+        Ok(run)
+    };
+    let stored = || (0..).filter(|i| dropped.binary_search(i).is_err());
+    // Every op applying is the common case: one pass, no state kept per op to go back to.
+    let mut run = start()?;
+    let whole = intent.ops.iter().zip(stored()).all(|(op, i)| {
+        BoundIds::new(std::slice::from_ref(op), bindings)
+            .is_ok_and(|mut ids| run.op(i, op, &mut ids).is_ok())
+    });
+    if whole {
+        return Ok((run.finish()?, Vec::new()));
+    }
+    // Op by op, each that does not apply leaving the state as it was before it.
+    let mut run = start()?;
+    let mut skipped = Vec::new();
+    for (op, i) in intent.ops.iter().zip(stored()) {
         let applied = BoundIds::new(std::slice::from_ref(op), bindings)
             .is_ok_and(|mut ids| run.try_op(i, op, &mut ids));
         if !applied {
-            skipped += 1;
+            skipped.push(i);
         }
     }
     Ok((run.finish()?, skipped))

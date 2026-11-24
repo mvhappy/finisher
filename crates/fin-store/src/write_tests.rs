@@ -331,7 +331,7 @@ fn db_snapshot(
     seq: u64,
     p: &fin_core::Project,
 ) -> Result<(), StoreError> {
-    crate::db::insert_snapshot(ctx.txn, branch, seq, p)
+    crate::db::insert_snapshot(ctx.txn, branch, seq, p).map(drop)
 }
 
 /// The note is the last write's: a retry loop that is deduped, then writes again (its record
@@ -438,4 +438,36 @@ fn an_own_append_runs_no_lineage_scan() {
         .unwrap();
     assert_eq!(s.head(MAIN), 5);
     assert_eq!(crate::partial::scans(), before);
+}
+
+/// Fourth review of batch 1 (finding 8): on a project with nothing above this model version,
+/// the partial mark (compaction's `.fsnap` check, a diffs fill, a fork during an import) is
+/// two index probes and one snapshot row's JSON: no head is built, no row of `txs` is read.
+#[test]
+fn the_mark_of_an_ordinary_branch_builds_nothing() {
+    let (_tmp, mut s) = store();
+    let a1 = tg(&s, "a1");
+    s.commit(tx("m3", 2, vec![insert(&a1, "$x", 5, 1)]))
+        .unwrap();
+    let before = crate::partial::scans();
+    assert_eq!(crate::partial::mark(&s.conn, MAIN).unwrap(), None);
+    assert_eq!(crate::partial::scans(), before, "no head built");
+    let plan: Vec<String> = s
+        .conn
+        .prepare(&format!(
+            "EXPLAIN QUERY PLAN {}",
+            crate::partial::NEWER_PROBE
+        ))
+        .unwrap()
+        .query_map(rusqlite::params![MAIN, 0, i64::MAX, 9], |r| {
+            r.get::<_, String>(3)
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert!(
+        plan.iter()
+            .any(|p| p.contains("USING COVERING INDEX txs_newer")),
+        "{plan:?}"
+    );
 }

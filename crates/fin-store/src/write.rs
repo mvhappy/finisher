@@ -201,6 +201,7 @@ impl WriteCtx<'_> {
         // This write's own record leaves the mark as it was (none): the head keeps the
         // watermark it was derived at, so the next refresh scans nothing on its account.
         let seen = head.seen;
+        let basis = head.basis.clone();
         let mut record = db::new_record(
             seq,
             d.link,
@@ -221,9 +222,13 @@ impl WriteCtx<'_> {
         )?;
         crate::branch::index::absorb(self.txn, &d.branch, seq, &record, &tip)?;
         self.touched.record(&d.branch, link.as_deref());
-        if seq.is_multiple_of(SNAPSHOT_EVERY) {
-            db::insert_snapshot(self.txn, &d.branch, seq, &d.project)?;
-        }
+        // A snapshot of the new head's own state: the head rests on it now.
+        let basis = if seq.is_multiple_of(SNAPSHOT_EVERY) {
+            let hash = db::insert_snapshot(self.txn, &d.branch, seq, &d.project)?;
+            basis.restarted(seq, hash)
+        } else {
+            basis
+        };
         self.staged.insert(
             d.branch,
             Head {
@@ -231,6 +236,8 @@ impl WriteCtx<'_> {
                 tip: Some(tip),
                 project: d.project,
                 partial: None,
+                read: None,
+                basis,
                 seen,
             },
         );

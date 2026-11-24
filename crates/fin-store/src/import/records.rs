@@ -16,7 +16,7 @@ use crate::chain::{Resolution, SegRef};
 use crate::db::{self, SNAPSHOT_EVERY, hash_bytes, to_i64};
 
 use crate::names::{SegmentName, hash12};
-use crate::partial::Mark;
+use crate::partial::{Mark, earliest};
 use crate::{Head, ServedTx, StoreError};
 
 pub(super) enum Stop {
@@ -167,11 +167,13 @@ fn read_partial(
     Ok((record, partial))
 }
 
-/// Upcasts, replays and stores one record; returns the state after it, the committed tx as the
-/// follow stream serves it ([`ServedTx`]: a newer record's stored intent and diff) and the
-/// branch's partial mark after it (arch D39, `crate::partial`). A newer record is read and
-/// replayed tolerantly: what its read or replay left out (an op that did not decode or did
-/// not apply) marks the branch partial from it, and the import goes on.
+/// Upcasts, replays and stores one record; returns the head after it (its partial mark, arch
+/// D39, `crate::partial`; its basis, moved to the snapshot of its own state this writes every
+/// [`SNAPSHOT_EVERY`] seqs; the watermark `h` has, read in this transaction) and the
+/// committed tx as the follow stream serves it ([`ServedTx`]: a newer record's stored intent
+/// and diff). A newer record is read and replayed tolerantly: what its read or replay left
+/// out (an op that did not decode or did not apply) marks the branch partial from it, and the
+/// import goes on.
 pub(super) fn one(
     ctx: &mut Ctx,
     branch: &str,
@@ -179,7 +181,7 @@ pub(super) fn one(
     slice: &SegRef,
     bytes: &[u8],
     meta: &crate::chain::RecMeta,
-) -> Result<(fin_core::Project, ServedTx, Option<Mark>), Stop> {
+) -> Result<(Head, ServedTx), Stop> {
     let txn = ctx.txn;
     let with = |mut e: CoreError| {
         if let serde_json::Value::Object(map) = &mut e.details {
@@ -196,9 +198,11 @@ pub(super) fn one(
         .as_ref()
         .map(|p| p.dropped.clone())
         .unwrap_or_default();
-    let partial = h
-        .partial
-        .or(db::left_out(read_left, &record, skipped).map(Mark::from));
+    let read = earliest(h.read, read_left.clone().map(Mark::from));
+    let partial = earliest(
+        h.partial,
+        db::left_out(read_left, &record, &skipped).map(Mark::from),
+    );
     let version = serde_json::from_slice::<Version>(bytes)
         .map(|v| v.schema_version)
         .unwrap_or(record.schema_version);
@@ -214,13 +218,15 @@ pub(super) fn one(
     )?;
     super::branches::fold(ctx, branch, meta.seq, &record, &meta.tx_hash, &h.project)?;
     // No state-derived output from a partial state (`crate::partial`).
+    let mut basis = h.basis.clone();
     if meta.seq.is_multiple_of(SNAPSHOT_EVERY) && partial.is_none() {
         txn.execute(
             "DELETE FROM snapshots WHERE branch = ?1 AND seq = ?2",
             params![branch, to_i64(meta.seq)?],
         )
         .map_err(StoreError::from)?;
-        db::insert_snapshot(txn, branch, meta.seq, &applied.project)?;
+        let hash = db::insert_snapshot(txn, branch, meta.seq, &applied.project)?;
+        basis = basis.restarted(meta.seq, hash);
     }
     ctx.added(&meta.tx_id, &meta.tx_hash);
     // As `db::committed` serves the row it stored: the record's own intent and the diff column.
@@ -238,7 +244,16 @@ pub(super) fn one(
         diff: fin_core::upgrade::decoded_diff(applied.diff, &dropped),
         bindings: record.bindings,
     };
-    Ok((applied.project, ServedTx::new(tx, stored), partial))
+    let head = Head {
+        rev: meta.seq,
+        tip: Some(meta.tx_hash.clone()),
+        project: applied.project,
+        partial,
+        read,
+        basis,
+        seen: h.seen,
+    };
+    Ok((head, ServedTx::new(tx, stored)))
 }
 
 /// Records `s` in `segments` if its last record is in the DB with the same hash.

@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS txs (
     PRIMARY KEY (branch, seq)
 );
 CREATE INDEX IF NOT EXISTS txs_unexported ON txs (branch, seq) WHERE exported = 0;
+CREATE INDEX IF NOT EXISTS txs_newer ON txs (branch, schema_version, seq);
 CREATE TABLE IF NOT EXISTS snapshots (
     branch TEXT NOT NULL,
     seq INTEGER NOT NULL,
@@ -240,12 +241,14 @@ pub(crate) fn to_u64(n: i64) -> Result<u64, StoreError> {
     })
 }
 
+/// Stores `project` as `branch`'s snapshot at `rev`; returns the hash of the row's JSON (a
+/// head built on it names it in its basis, `crate::basis`).
 pub(crate) fn insert_snapshot(
     conn: &Connection,
     branch: &str,
     rev: u64,
     project: &Project,
-) -> Result<(), StoreError> {
+) -> Result<String, StoreError> {
     insert_snapshot_marked(conn, branch, rev, project, None)
 }
 
@@ -259,7 +262,7 @@ pub(crate) fn insert_snapshot_marked(
     rev: u64,
     project: &Project,
     partial: Option<crate::partial::Mark>,
-) -> Result<(), StoreError> {
+) -> Result<String, StoreError> {
     // The floor rides in the row's JSON when it is below the version (arch D39); otherwise the
     // project's own bytes, unchanged.
     let floor = fin_core::upgrade::floor_for(project.schema_version);
@@ -284,7 +287,7 @@ pub(crate) fn insert_snapshot_marked(
         "INSERT INTO snapshots (branch, seq, json) VALUES (?1, ?2, ?3)",
         params![branch, to_i64(rev)?, json],
     )?;
-    Ok(())
+    Ok(hash_bytes(json.as_bytes()))
 }
 
 /// Every branch that has a snapshot (each branch gets one at its creation).
@@ -306,36 +309,140 @@ pub(crate) fn latest_rev(conn: &Connection, branch: &str) -> Result<Option<u64>,
     rev.map(to_u64).transpose()
 }
 
-/// The newest snapshot of `branch` this code reads ([`decode_snapshot`]: a newer one that
-/// does not decode is passed over for the one before it).
-pub(crate) fn latest_snapshot(
-    conn: &Connection,
-    branch: &str,
-) -> Result<Option<(u64, Project)>, StoreError> {
-    latest_snapshot_in(conn, branch, 0, u64::MAX)
-}
-
 /// The newest snapshot of `branch` with `from <= seq <= through` that this code reads
-/// ([`latest_snapshot`]).
+/// ([`decode_snapshot`]: a newer one that does not decode is passed over for the one before
+/// it).
 pub(crate) fn latest_snapshot_in(
     conn: &Connection,
     branch: &str,
     from: u64,
     through: u64,
 ) -> Result<Option<(u64, Project)>, StoreError> {
+    Ok(pick_snapshot(conn, branch, from, through)?
+        .0
+        .map(|p| (p.seq, p.project)))
+}
+
+/// One snapshot row a read looked at: its seq and the hash of its JSON.
+pub(crate) type SnapRow = (u64, String);
+
+/// The snapshot a read starts from ([`pick_snapshot`]).
+pub(crate) struct Picked {
+    pub(crate) seq: u64,
+    pub(crate) project: Project,
+    /// Where it makes the state partial: it dropped something ([`crate::partial`]), or it is
+    /// a fork snapshot marked [`crate::partial::PARTIAL_KEY`] above this version.
+    pub(crate) mark: Option<crate::partial::Mark>,
+}
+
+/// [`latest_snapshot_in`], with what the state built on it carries ([`Picked`]) and every row
+/// the pick looked at (the ones passed over and the one taken), ascending: a state built on
+/// it is the same while those rows are (`crate::basis`).
+pub(crate) fn pick_snapshot(
+    conn: &Connection,
+    branch: &str,
+    from: u64,
+    through: u64,
+) -> Result<(Option<Picked>, Vec<SnapRow>), StoreError> {
     let mut stmt = conn.prepare_cached(
         "SELECT seq, json FROM snapshots WHERE branch = ?1 AND seq >= ?2 AND seq <= ?3
          ORDER BY seq DESC",
     )?;
     let through = i64::try_from(through).unwrap_or(i64::MAX);
     let mut rows = stmt.query(params![branch, to_i64(from)?, through])?;
+    let mut seen = Vec::new();
+    let mut picked = None;
     while let Some(row) = rows.next()? {
         let (rev, json): (i64, String) = (row.get(0)?, row.get(1)?);
-        if let Some(project) = decode_snapshot(&json)? {
-            return Ok(Some((to_u64(rev)?, project)));
+        let seq = to_u64(rev)?;
+        seen.push((seq, hash_bytes(json.as_bytes())));
+        if let Some(p) = decode_picked(seq, &json)? {
+            picked = Some(p);
+            break;
         }
     }
-    Ok(None)
+    seen.reverse();
+    Ok((picked, seen))
+}
+
+/// [`decode_snapshot`] of the row at `seq`, as [`Picked`].
+fn decode_picked(seq: u64, json: &str) -> Result<Option<Picked>, StoreError> {
+    let value: serde_json::Value = serde_json::from_str(json)?;
+    if crate::partial::superseded(&value) {
+        return Ok(None);
+    }
+    let marked = crate::partial::marked(&value, seq);
+    let version = value["schemaVersion"]
+        .as_u64()
+        .and_then(|v| u32::try_from(v).ok())
+        .unwrap_or(fin_core::SCHEMA_VERSION);
+    match fin_core::upgrade::read_snapshot(value) {
+        Ok((project, dropped)) => {
+            let own = dropped.then_some(crate::partial::Mark {
+                since_seq: seq,
+                schema_version: version,
+            });
+            Ok(Some(Picked {
+                seq,
+                project,
+                mark: crate::partial::earliest(marked, own),
+            }))
+        }
+        Err(e) if e.code == "NEWER_FORMAT" && e.details["class"] == "additive" => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// [`snapshot_rows`], each with whether it is plain: at or below this model version and not
+/// marked [`crate::partial::PARTIAL_KEY`] (a state this code builds in full).
+pub(crate) fn snapshot_rows_plain(
+    conn: &Connection,
+    branch: &str,
+    from: u64,
+    through: u64,
+) -> Result<Vec<(SnapRow, bool)>, StoreError> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT seq, json, COALESCE(json_extract(json, '$.schemaVersion'), 0) <= ?4
+                           AND json_extract(json, '$.partialSince') IS NULL
+         FROM snapshots WHERE branch = ?1 AND seq >= ?2 AND seq <= ?3 ORDER BY seq",
+    )?;
+    let through = i64::try_from(through).unwrap_or(i64::MAX);
+    let version = i64::from(fin_core::SCHEMA_VERSION);
+    let rows = stmt.query_map(params![branch, to_i64(from)?, through, version], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, bool>(2)?,
+        ))
+    })?;
+    rows.map(|r| {
+        let (seq, json, plain) = r?;
+        Ok(((to_u64(seq)?, hash_bytes(json.as_bytes())), plain))
+    })
+    .collect()
+}
+
+/// The rows of `branch`'s snapshots with `from <= seq <= through`, ascending, as
+/// [`pick_snapshot`] lists them.
+pub(crate) fn snapshot_rows(
+    conn: &Connection,
+    branch: &str,
+    from: u64,
+    through: u64,
+) -> Result<Vec<SnapRow>, StoreError> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT seq, json FROM snapshots WHERE branch = ?1 AND seq >= ?2 AND seq <= ?3
+         ORDER BY seq",
+    )?;
+    let through = i64::try_from(through).unwrap_or(i64::MAX);
+    let rows = stmt.query_map(params![branch, to_i64(from)?, through], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+    })?;
+    rows.map(|r| {
+        let (seq, json) = r?;
+        Ok((to_u64(seq)?, hash_bytes(json.as_bytes())))
+    })
+    .collect()
 }
 
 /// A snapshot row's JSON as a project: through `fin_core::upgrade::read_snapshot`, so one a

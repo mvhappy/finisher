@@ -7,252 +7,15 @@
 //! The values are synthetic (`schemaVersion = SCHEMA_VERSION + 1`, floor `SCHEMA_VERSION`): no
 //! real additive step exists yet.
 
-use std::collections::BTreeMap;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+mod additive_support;
 
-use fin_core::{CoreError, Link, Op, Project, Rational, Record, SCHEMA_VERSION, Tx, encode_record};
-use fin_store::names::{SegmentName, hash12};
-use fin_store::segment::{self, Header, Segment};
-use fin_store::{BranchCreate, BranchSet, CherryPickReq, MergeReq, ReadOnlyReason};
-use fin_store::{MAIN, SNAPSHOT_EVERY, Store, db_path};
+use std::fs;
+
+use additive_support::*;
+use fin_core::CoreError;
+use fin_store::{BranchCreate, MAIN, MergeReq, ReadOnlyReason, SNAPSHOT_EVERY, db_path};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
-use tempfile::TempDir;
-
-const S: u32 = SCHEMA_VERSION;
-
-struct Env {
-    _tmp: TempDir,
-    root: PathBuf,
-    dir: PathBuf,
-}
-
-fn env() -> Env {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().to_path_buf();
-    Env {
-        dir: root.join("My Project"),
-        root,
-        _tmp: tmp,
-    }
-}
-
-impl Env {
-    fn data(&self, server: &str) -> PathBuf {
-        self.root.join(format!("server-{server}"))
-    }
-
-    /// Server `name`, on its own database, with the test lease (it may commit).
-    fn open(&self, name: &str) -> Store {
-        let mut s = Store::open(&self.data(name), &self.dir).unwrap();
-        s.set_test_lease(0, true);
-        s
-    }
-}
-
-/// Server `a` creates the project, and `b` follows it on a copy of its database at rev 0.
-fn pair(e: &Env) -> (Store, Store) {
-    let a = Store::create(&e.data("a"), &e.dir, "Demo", Rational::from_int(30), None).unwrap();
-    let to = db_path(&e.data("b"), a.project_id());
-    fs::create_dir_all(to.parent().unwrap()).unwrap();
-    Connection::open(a.db_path())
-        .unwrap()
-        .execute("VACUUM INTO ?1", [to.to_string_lossy()])
-        .unwrap();
-    (a, e.open("b"))
-}
-
-fn marker(n: u64) -> Op {
-    serde_json::from_value(json!({ "op": "marker.add", "id": "$m", "timeline": "tl1",
-                                   "at": n.to_string(), "label": format!("m{n}") }))
-    .unwrap()
-}
-
-fn tx(s: &Store, id: &str, ops: Vec<Op>) -> Tx {
-    tx_on(s, MAIN, id, ops)
-}
-
-fn tx_on(s: &Store, branch: &str, id: &str, ops: Vec<Op>) -> Tx {
-    Tx {
-        tx_id: id.into(),
-        author: "test".into(),
-        branch: branch.into(),
-        base_rev: s.head(branch),
-        schema_version: S,
-        args_hash: None,
-        via: None,
-        seen_rev: None,
-        stack: None,
-        subject: None,
-        ops,
-    }
-}
-
-/// Exports everything pending now (the 2 s delay passed).
-fn export(s: &mut Store) {
-    let t = Instant::now();
-    s.tick_report(t).unwrap();
-    let r = s.tick_report(t + Duration::from_secs(3)).unwrap().export;
-    assert_eq!(r.error, None);
-}
-
-fn hash(b: &[u8]) -> String {
-    format!("blake3:{}", blake3::hash(b).to_hex())
-}
-
-fn seg_dir(dir: &Path) -> PathBuf {
-    dir.join(".finisher").join("segments").join(MAIN)
-}
-
-/// The one segment `a` exported, and its record's hash.
-fn first_segment(dir: &Path) -> (Segment, String) {
-    let path = fs::read_dir(seg_dir(dir))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    let seg = segment::decode(&fs::read(path).unwrap()).unwrap();
-    let tip = hash(seg.records.last().unwrap());
-    (seg, tip)
-}
-
-/// Writes a segment of `records` (seqs `first..`) chained after `prev`; returns it.
-fn plant(e: &Env, s: &Store, prev: &Segment, first: u64, records: &[Vec<u8>]) -> Segment {
-    let h = Header {
-        // Format 2 holds `branch` records.
-        format_version: 2,
-        min_reader_version: 1,
-        project_id: s.project_id().into(),
-        branch: MAIN.into(),
-        writer_id: "someone-newer".into(),
-        epoch: prev.header.epoch,
-        first_seq: first,
-        last_seq: first + records.len() as u64 - 1,
-        prev_segment_hash: Some(prev.hash.clone()),
-        op_schema_versions: [1, 1],
-        created_at: 0,
-        genesis_hash: s.genesis_hash(),
-        branch_record: None,
-        pack: false,
-        replaces: Vec::new(),
-    };
-    let refs: Vec<&[u8]> = records.iter().map(Vec::as_slice).collect();
-    let (bytes, hash) = segment::encode(&h, &refs);
-    let name = SegmentName::new(h.epoch, h.first_seq, h.last_seq, hash12(&hash).unwrap()).unwrap();
-    fs::write(seg_dir(&e.dir).join(name.to_string()), &bytes).unwrap();
-    segment::decode(&bytes).unwrap()
-}
-
-/// What a newer writer stored at `seq` after `parent`: a marker, one model version up with
-/// this reader's floor when `newer`, plus an op and a key this reader does not know when
-/// `unknown`.
-fn record(seq: u64, parent: &str, newer: bool, unknown: bool) -> Vec<u8> {
-    record_on(MAIN, seq, parent, newer, unknown)
-}
-
-/// [`record`] on `branch`.
-fn record_on(branch: &str, seq: u64, parent: &str, newer: bool, unknown: bool) -> Vec<u8> {
-    let intent = Tx {
-        tx_id: format!("f{branch}{seq}"),
-        author: "newer".into(),
-        branch: branch.into(),
-        base_rev: seq - 1,
-        schema_version: S,
-        args_hash: None,
-        via: None,
-        seen_rev: None,
-        stack: None,
-        subject: None,
-        ops: vec![marker(seq)],
-    };
-    let bindings: BTreeMap<String, String> = [("$m".to_string(), format!("m{seq}"))].into();
-    let resolved = fin_core::resolve_ops(&intent.ops, &bindings).unwrap();
-    let inverse = vec![
-        serde_json::from_value(json!({ "op": "marker.remove", "marker": format!("m{seq}") }))
-            .unwrap(),
-    ];
-    let r = Record::new_edit(
-        intent.tx_id.clone(),
-        seq,
-        S,
-        Some(parent.to_string()),
-        "newer".into(),
-        1_700_000_000_000,
-        intent,
-        resolved,
-        inverse,
-        bindings,
-    );
-    let mut v: Value = serde_json::from_slice(&encode_record(&r)).unwrap();
-    if newer {
-        v["schemaVersion"] = json!(S + 1);
-        v["minSchemaVersion"] = json!(S);
-        v["intent"]["schemaVersion"] = json!(S + 1);
-    }
-    if unknown {
-        let novel = json!({ "op": "future.op", "target": "tl1" });
-        for ptr in ["/intent/ops", "/resolved"] {
-            let ops = v.pointer_mut(ptr).unwrap().as_array_mut().unwrap();
-            ops[0]["novel"] = json!(true);
-            ops.push(novel.clone());
-        }
-    }
-    serde_json::to_vec(&v).unwrap()
-}
-
-/// `count` current-version records after `parent`, from seq `first`.
-fn chain(first: u64, parent: &str, count: u64) -> Vec<Vec<u8>> {
-    let mut parent = parent.to_string();
-    (first..first + count)
-        .map(|seq| {
-            let r = record(seq, &parent, false, false);
-            parent = hash(&r);
-            r
-        })
-        .collect()
-}
-
-fn markers(p: &Project) -> Vec<String> {
-    p.timelines[0]
-        .markers
-        .iter()
-        .map(|m| m.id.clone())
-        .collect()
-}
-
-fn snapshot_seqs(s: &Store) -> Vec<u64> {
-    let c = Connection::open(s.db_path()).unwrap();
-    let mut stmt = c
-        .prepare("SELECT seq FROM snapshots WHERE branch = ?1 ORDER BY seq")
-        .unwrap();
-    stmt.query_map([MAIN], |r| r.get::<_, i64>(0))
-        .unwrap()
-        .map(|r| r.unwrap() as u64)
-        .collect()
-}
-
-fn record_bytes(s: &Store, seq: u64) -> Vec<u8> {
-    Connection::open(s.db_path())
-        .unwrap()
-        .query_row(
-            "SELECT record_bytes FROM txs WHERE branch = ?1 AND seq = ?2",
-            params![MAIN, seq as i64],
-            |r| r.get(0),
-        )
-        .unwrap()
-}
-
-fn assert_update_needed(e: CoreError, since: u64) {
-    assert_eq!(e.code, "NEWER_FORMAT", "{e:?}");
-    assert_eq!(e.details["class"], "additive");
-    assert_eq!(e.details["sinceSeq"], since);
-    assert_eq!(e.details["schemaVersion"], S + 1);
-    assert_eq!(e.details["supported"], S);
-    assert!(e.fix.is_some());
-}
 
 /// Plan step 3.2: a follower imports a newer record holding an op and a key it does not know,
 /// keeps following the records after it (past a snapshot boundary), applies what it knows, and
@@ -336,22 +99,6 @@ fn a_newer_record_with_nothing_unknown_leaves_the_branch_writable() {
     assert!(mine.get("minSchemaVersion").is_none());
 }
 
-/// Inserts `project` as `main`'s DB snapshot at `seq`, one model version up with this reader's
-/// floor, edited by `edit`.
-fn plant_db_snapshot(s: &Store, seq: u64, project: &Project, edit: impl Fn(&mut Value)) {
-    let mut v = serde_json::to_value(project).unwrap();
-    v["schemaVersion"] = json!(S + 1);
-    v["minModelSchemaVersion"] = json!(S);
-    edit(&mut v);
-    Connection::open(s.db_path())
-        .unwrap()
-        .execute(
-            "INSERT INTO snapshots (branch, seq, json) VALUES (?1, ?2, ?3)",
-            params![MAIN, seq as i64, v.to_string()],
-        )
-        .unwrap();
-}
-
 /// Plan step 3.4 (store half): a newer DB snapshot with a field this Finisher does not know is
 /// opened, and the branch is partial from its seq; one with an unknown enum member is passed
 /// over and the state is rebuilt by replay, writable.
@@ -396,99 +143,6 @@ fn newer_db_snapshots_are_read_leniently_or_passed_over() {
 
 // ---------------------------------------------------------------------------------------------
 // Review of batch 1 (Codex, 2026-11-23): blockers 2 to 8.
-
-/// `a` commits and exports one record; returns the pair, `a`'s segment and its record's hash.
-fn started(e: &Env) -> (Store, Store, Segment, String) {
-    let (mut a, b) = pair(e);
-    a.commit(tx(&a, "t1", vec![marker(1)])).unwrap();
-    export(&mut a);
-    let (seg1, tip) = first_segment(&e.dir);
-    (a, b, seg1, tip)
-}
-
-/// A `branch` record on `main` at `seq` making `id` from `main` at `fork_seq` (`fork_hash`).
-fn branch_record(seq: u64, parent: &str, id: &str, fork_seq: u64, fork_hash: &str) -> Vec<u8> {
-    let intent = Tx {
-        tx_id: format!("b{seq}"),
-        author: "newer".into(),
-        branch: MAIN.into(),
-        base_rev: seq - 1,
-        schema_version: S,
-        args_hash: None,
-        via: None,
-        seen_rev: None,
-        stack: None,
-        subject: None,
-        ops: vec![],
-    };
-    let mut r = Record::new_edit(
-        intent.tx_id.clone(),
-        seq,
-        S,
-        Some(parent.to_string()),
-        "newer".into(),
-        1_700_000_000_000,
-        intent,
-        vec![],
-        vec![],
-        BTreeMap::new(),
-    );
-    r.set_link(Link::Branch {
-        branch_id: id.into(),
-        name: format!("{id}-name"),
-        fork_seq,
-        fork_hash: Some(fork_hash.into()),
-        epoch: 0,
-        recovers: None,
-    });
-    encode_record(&r)
-}
-
-/// Writes `id`'s first segment, made by the `branch` record `made_by`.
-fn plant_child(e: &Env, s: &Store, id: &str, made_by: &[u8], first: u64, records: &[Vec<u8>]) {
-    let h = Header {
-        format_version: 2,
-        min_reader_version: 1,
-        project_id: s.project_id().into(),
-        branch: id.into(),
-        writer_id: "someone-newer".into(),
-        epoch: 0,
-        first_seq: first,
-        last_seq: first + records.len() as u64 - 1,
-        prev_segment_hash: None,
-        op_schema_versions: [1, 1],
-        created_at: 0,
-        genesis_hash: s.genesis_hash(),
-        branch_record: Some(hash(made_by)),
-        pack: false,
-        replaces: Vec::new(),
-    };
-    let refs: Vec<&[u8]> = records.iter().map(Vec::as_slice).collect();
-    let (bytes, hash) = segment::encode(&h, &refs);
-    let name = SegmentName::new(0, first, h.last_seq, hash12(&hash).unwrap()).unwrap();
-    let dir = e.dir.join(".finisher").join("segments").join(id);
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join(name.to_string()), bytes).unwrap();
-}
-
-fn imported(s: &mut Store) {
-    let r = s.import().unwrap();
-    assert!(!r.newer && r.error.is_none(), "{r:?}");
-}
-
-fn rename(s: &mut Store, branch: &str, name: &str) -> Result<fin_core::CommittedTx, CoreError> {
-    s.set_branch(BranchSet {
-        tx_id: format!("set-{name}"),
-        author: "test".into(),
-        branch: branch.into(),
-        name: Some(name.into()),
-        archived: None,
-        dry_run: false,
-        args_hash: None,
-        expect_head: None,
-    })
-    .map_err(CoreError::from)
-}
 
 /// Blocker 2: a branch whose `branch` record forks from a partial state is partial from the
 /// parent's mark (its fork snapshot says so), also cold after a reopen.
@@ -539,25 +193,6 @@ fn a_branch_forked_from_a_partial_state_is_partial() {
         })
         .unwrap_err();
     assert_update_needed(CoreError::from(err), 2);
-}
-
-/// `main` (fully known, writable) with branch `br1` forked at 1, whose own record at 2 holds
-/// an op and a key this Finisher does not know: `br1` is partial from 2, `main` is not.
-fn partial_child(e: &Env) -> Store {
-    let (_a, mut b, seg1, tip) = started(e);
-    let made = branch_record(2, &tip, "br1", 1, &tip);
-    plant(e, &b, &seg1, 2, std::slice::from_ref(&made));
-    plant_child(
-        e,
-        &b,
-        "br1",
-        &made,
-        2,
-        &[record_on("br1", 2, &tip, true, true)],
-    );
-    imported(&mut b);
-    assert_eq!(b.head("br1"), 2);
-    b
 }
 
 /// Blocker 3: renaming or archiving a partial branch, and a commit to it whose op would fail,
@@ -690,36 +325,6 @@ fn a_newer_rows_diff_is_read_tolerantly() {
     assert_eq!(txs[1].diff.changes.len(), 1);
 }
 
-fn pick(s: &mut Store, origin: &str, into: &str) -> Result<(), CoreError> {
-    s.cherry_pick(CherryPickReq {
-        tx_id: format!("pick-{origin}"),
-        author: "test".into(),
-        origin: origin.into(),
-        into: into.into(),
-        dry_run: false,
-        args_hash: None,
-    })
-    .map(|_| ())
-    .map_err(CoreError::from)
-}
-
-fn merge(s: &mut Store, id: &str, up_to: Option<u64>) -> Result<(), CoreError> {
-    s.merge(MergeReq {
-        tx_id: id.into(),
-        author: "test".into(),
-        from: MAIN.into(),
-        into: "br1".into(),
-        skip_conflicting: false,
-        include: None,
-        source_up_to: up_to,
-        dry_run: false,
-        args_hash: None,
-        source_generation: None,
-    })
-    .map(|_| ())
-    .map_err(CoreError::from)
-}
-
 /// Blocker 8: a newer tx this Finisher understood in full is copied (cherry-pick, merge) at
 /// this version; a partial one is refused `NEWER_FORMAT {class: "additive"}`.
 #[test]
@@ -750,62 +355,8 @@ fn understood_newer_txs_are_copied_and_partial_ones_refused() {
     assert!(markers(&c.snapshot("br1").unwrap().1).contains(&"m3".to_string()));
 }
 
-fn record_bytes_on(s: &Store, branch: &str, seq: u64) -> Vec<u8> {
-    Connection::open(s.db_path())
-        .unwrap()
-        .query_row(
-            "SELECT record_bytes FROM txs WHERE branch = ?1 AND seq = ?2",
-            params![branch, seq as i64],
-            |r| r.get(0),
-        )
-        .unwrap()
-}
-
 // ---------------------------------------------------------------------------------------------
 // Second review of batch 1 (Codex, 2026-11-23).
-
-/// `main` with markers 1 and 2 and branch `br` made here at 2 (its fork snapshot only),
-/// closed; returns the branch id, `main`'s state at 1 and at 2.
-fn forked_at_2(e: &Env) -> (String, Project, Project) {
-    let (mut a, b) = pair(e);
-    drop(b);
-    for n in 1..=2 {
-        a.commit(tx(&a, &format!("t{n}"), vec![marker(n)])).unwrap();
-    }
-    let br = a
-        .create_branch(BranchCreate {
-            tx_id: "mk".into(),
-            author: "test".into(),
-            name: Some("try".into()),
-            from: MAIN.into(),
-            at: None,
-            dry_run: false,
-            args_hash: None,
-        })
-        .unwrap()
-        .branch
-        .id;
-    let (at1, at2) = (
-        a.project_at(MAIN, 1).unwrap(),
-        a.project_at(MAIN, 2).unwrap(),
-    );
-    a.close().unwrap();
-    (br, at1, at2)
-}
-
-/// Replaces `branch`'s snapshot at `seq` in server `a`'s database by `v`.
-fn replace_snapshot(e: &Env, branch: &str, seq: u64, v: &Value) {
-    let s = e.open("a");
-    let c = Connection::open(s.db_path()).unwrap();
-    drop(s);
-    let n = c
-        .execute(
-            "UPDATE snapshots SET json = ?1 WHERE branch = ?2 AND seq = ?3",
-            params![v.to_string(), branch, seq as i64],
-        )
-        .unwrap();
-    assert_eq!(n, 1);
-}
 
 /// Blocker 1 (and the earlier blocker 2 without the parent's record to find): a fork
 /// snapshot marked `partialSince` a version above this one is trusted and marks the branch
@@ -854,19 +405,6 @@ fn a_fork_snapshot_mark_is_honoured_only_above_this_version() {
     assert_eq!(ids.len(), 3, "m1, m2 from the parent and c2's: {ids:?}");
     assert!(a.status().warnings.iter().all(|w| w.code != "NEWER_FORMAT"));
     a.commit(tx_on(&a, &br, "c3", vec![marker(52)])).unwrap();
-}
-
-/// Sets `branch`'s snapshot at `seq` in the database at `db` to `v`, through a connection of
-/// its own.
-fn set_snapshot(db: &Path, branch: &str, seq: u64, v: &Value) {
-    let n = Connection::open(db)
-        .unwrap()
-        .execute(
-            "UPDATE snapshots SET json = ?1 WHERE branch = ?2 AND seq = ?3",
-            params![v.to_string(), branch, seq as i64],
-        )
-        .unwrap();
-    assert_eq!(n, 1);
 }
 
 /// Blocker 3: a branch whose only state is a newer fork snapshot that does not decode (an
@@ -1012,30 +550,6 @@ fn copy_planning_replays_a_newer_range_once() {
         ids.contains(&format!("m{}", 3 + N)) && !ids.contains(&"m3".to_string()),
         "{ids:?}"
     );
-}
-
-/// [`record`] one model version up whose intent starts with an op this reader does not know:
-/// the marker add sits at op index 1.
-fn record_unknown_first(seq: u64, parent: &str) -> Vec<u8> {
-    let mut v: Value = serde_json::from_slice(&record(seq, parent, true, false)).unwrap();
-    let novel = json!({ "op": "future.op", "target": "tl1" });
-    for ptr in ["/intent/ops", "/resolved"] {
-        let ops = v.pointer_mut(ptr).unwrap().as_array_mut().unwrap();
-        ops.insert(0, novel.clone());
-    }
-    serde_json::to_vec(&v).unwrap()
-}
-
-fn diff_json(s: &Store, branch: &str, seq: u64) -> Value {
-    let d: String = Connection::open(s.db_path())
-        .unwrap()
-        .query_row(
-            "SELECT diff FROM txs WHERE branch = ?1 AND seq = ?2",
-            params![branch, seq as i64],
-            |r| r.get(0),
-        )
-        .unwrap();
-    serde_json::from_str(&d).unwrap()
 }
 
 /// Blocker 4: the ops of a newer record keep their stored indices. With an unknown op at

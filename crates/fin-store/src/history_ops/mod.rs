@@ -48,9 +48,17 @@ pub(crate) struct SqlLog<'a> {
     head: Option<(&'a str, u64, &'a Project)>,
     measurer: Option<&'a dyn TextMeasurer>,
     when_lost: fin_core::rebase::placement::WhenLost,
-    /// Per branch, the state after the last row [`LogView::partial`] judged, and its seq: the
-    /// forward replay the next newer tx of that branch continues ([`SqlLog::judge`]).
-    walk: RefCell<HashMap<String, (u64, Project)>>,
+    /// Per branch, one forward replay of its states ([`Walk`]): what [`LogView::partial`]
+    /// judges a newer tx on and [`LogView::state_at`] reads, continued by the next later one.
+    walk: RefCell<HashMap<String, Walk>>,
+}
+
+/// A branch's state after `at` as `lineage::state_at` builds it, and (`next`) the one after
+/// `at + 1` when a judgement replayed that row on it.
+struct Walk {
+    at: u64,
+    state: Project,
+    next: Option<Project>,
 }
 
 impl<'a> SqlLog<'a> {
@@ -97,29 +105,67 @@ impl<'a> SqlLog<'a> {
     }
 
     /// Whether `branch`'s row at `seq` is read only in part here ([`LogView::partial`]): its
-    /// tolerant read or its replay on the state before it left something out. That state
-    /// comes from one forward replay per branch, which the next later row continues: a copy
-    /// plans its candidates in seq order, so a range of newer txs is replayed once. (A partial
-    /// tx stops periodic snapshots, so a state of its own for each would replay ever longer
-    /// prefixes, under the writer lock.) A row that is not there is not partial.
+    /// tolerant read or its replay on the state before it ([`SqlLog::walk_to`]) left
+    /// something out. A row that is not there is not partial.
     fn judge(&self, branch: &str, seq: u64) -> Result<bool, StoreError> {
         let mut walk = self.walk.borrow_mut();
-        let (mut at, mut project) = match walk.remove(branch) {
-            Some((at, p)) if at < seq => (at, p),
-            _ => {
-                let at = seq.saturating_sub(1);
-                (at, lineage::state_at(self.conn, branch, at)?)
-            }
+        let w = self.walk_to(&mut walk, branch, seq.saturating_sub(1))?;
+        let rows = db::record_rows_in(self.conn, branch, w.at, Some(seq))?;
+        let Some(row) = rows.first().filter(|r| r.0 == seq) else {
+            return Ok(false);
         };
-        let mut partial = false;
-        for row in db::record_rows_in(self.conn, branch, at, Some(seq))? {
-            let (applied, _, left) = db::replay_row_partial(&project, branch, &row)?;
-            partial = row.0 == seq && left.is_some();
-            project = applied.project;
-            at = row.0;
+        let (applied, _, left) = db::replay_row_partial(&w.state, branch, row)?;
+        w.next = Some(applied.project);
+        Ok(left.is_some())
+    }
+
+    /// The forward replay of `branch` moved to the state after `seq`: exactly
+    /// `lineage::state_at`'s (the newest snapshot it reads at or below `seq`, then the rows
+    /// after it), so a judgement or a frame does not depend on what was read before it. From
+    /// the state it holds when that is at or below `seq`: restarted at a readable snapshot it
+    /// passes, else replayed on (the row a judgement replayed is not replayed again). A copy
+    /// reads its candidates in seq order, so a range of newer txs is replayed once (a partial
+    /// tx stops periodic snapshots, so a state of its own for each would replay ever longer
+    /// prefixes, under the writer lock); otherwise from `state_at`.
+    fn walk_to<'w>(
+        &self,
+        walk: &'w mut HashMap<String, Walk>,
+        branch: &str,
+        seq: u64,
+    ) -> Result<&'w mut Walk, StoreError> {
+        let mut kept = walk.remove(branch).filter(|w| w.at <= seq);
+        if let Some(w) = kept.as_mut()
+            && w.at < seq
+        {
+            if let Some((at, state)) = db::latest_snapshot_in(self.conn, branch, w.at + 1, seq)? {
+                *w = Walk {
+                    at,
+                    state,
+                    next: None,
+                };
+            } else if let Some(next) = w.next.take() {
+                (w.at, w.state) = (w.at + 1, next);
+            }
+            let rows = db::record_rows_in(self.conn, branch, w.at, Some(seq))?;
+            if rows.iter().map(|r| r.0).eq(w.at + 1..=seq) {
+                for row in rows {
+                    w.state = db::replay_row(&w.state, branch, &row)?.project;
+                }
+                w.at = seq;
+                w.next = None;
+            } else {
+                kept = None;
+            }
         }
-        walk.insert(branch.to_string(), (at, project));
-        Ok(partial)
+        let w = match kept {
+            Some(w) => w,
+            None => Walk {
+                at: seq,
+                state: lineage::state_at(self.conn, branch, seq)?,
+                next: None,
+            },
+        };
+        Ok(walk.entry(branch.to_string()).or_insert(w))
     }
 
     /// `branch`'s own rows with `after < seq <= through`, pending diffs filled first.
@@ -351,7 +397,10 @@ impl LogView for SqlLog<'_> {
             Some((b, rev, p)) if b == branch => {
                 lineage::state_near_head(self.conn, branch, seq, rev, p)?
             }
-            _ => lineage::state_at(self.conn, branch, seq)?,
+            _ => {
+                let mut walk = self.walk.borrow_mut();
+                self.walk_to(&mut walk, branch, seq)?.state.clone()
+            }
         })
     }
 

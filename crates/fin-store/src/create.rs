@@ -250,16 +250,7 @@ impl Store {
             std::thread::sleep(d);
         }
         let conn = db::connect(&db_path, false)?;
-        let heads = HashMap::from([(
-            MAIN.to_string(),
-            Head {
-                rev: 0,
-                tip: None,
-                project,
-                partial: None,
-                seen: None,
-            },
-        )]);
+        let heads = HashMap::from([(MAIN.to_string(), Head::made(project))]);
         let mut store = Store::new(
             conn,
             id,

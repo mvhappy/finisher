@@ -5,7 +5,7 @@ use fin_core::{CommittedTx, SCHEMA_VERSION};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 
-use super::records::{committed_link, parse_record_with_diff};
+use super::records::{committed_link, parse_record_full};
 use super::{to_i64, to_u64};
 use crate::{ServedTx, StoreError};
 
@@ -19,12 +19,17 @@ fn committed_from_row(row: &Row<'_>) -> rusqlite::Result<(i64, Vec<u8>, String)>
 /// ([`ServedTx`], arch D39 plan point 6), for a read surface.
 fn decode((seq, bytes, diff): (i64, Vec<u8>, String), serve: bool) -> Result<ServedTx, StoreError> {
     let seq = to_u64(seq)?;
-    let (record, decoded) = parse_record_with_diff(Some(seq), &bytes, Some(&diff))?;
+    let (record, read, decoded) = parse_record_full(Some(seq), &bytes, Some(&diff))?;
     let decoded = decoded.unwrap_or_default();
     let stored = if serve && record.schema_version > SCHEMA_VERSION {
         let mut v: Value = serde_json::from_slice(&bytes)?;
+        // Not stored as JSON: the decoded diff, back in the stored intent's op indices.
         let diff = match serde_json::from_str::<Value>(&diff) {
-            Ok(Value::Null) | Err(_) => serde_json::to_value(&decoded)?,
+            Ok(Value::Null) | Err(_) => {
+                let dropped = read.as_ref().map_or(&[][..], |p| &p.dropped);
+                let back = fin_core::upgrade::stored_diff_of(decoded.clone(), dropped);
+                serde_json::to_value(&back)?
+            }
             Ok(d) => d,
         };
         v.get_mut("intent").map(|tx| (tx.take(), diff))

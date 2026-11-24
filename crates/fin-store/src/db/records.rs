@@ -339,7 +339,8 @@ pub(crate) fn parse_record_with_diff(
     parse_record_full(seq, bytes, diff).map(|(r, _, d)| (r, d))
 }
 
-fn parse_record_full(
+/// [`parse_record_with_diff`], and what the record's tolerant read left out.
+pub(crate) fn parse_record_full(
     seq: Option<u64>,
     bytes: &[u8],
     diff: Option<&str>,
@@ -360,13 +361,17 @@ fn parse_record_full(
         )
     })?;
     // The record first: a newer one is refused (or read tolerantly) before its diff is read.
-    let raw = diff.map(|_| value.clone());
+    // Its raw JSON is kept only where the diff's reading needs it (a v1 record's ops, a newer
+    // record's version); any other reads as `Null` there.
+    let version = value["schemaVersion"].as_u64();
+    let raw = diff
+        .filter(|_| version.is_some_and(|v| v == 1 || v > u64::from(SCHEMA_VERSION)))
+        .map(|_| value.clone());
     let (record, partial) = read_record(value).map_err(with_seq)?;
     let diff = diff
-        .zip(raw)
-        .map(|(d, raw)| {
+        .map(|d| {
             let dropped = partial.as_ref().map_or(&[][..], |p| &p.dropped);
-            stored_diff(&raw, d, dropped).map_err(|e| match e {
+            stored_diff(raw.as_ref().unwrap_or(&Value::Null), d, dropped).map_err(|e| match e {
                 StoreError::Core(e) => with_seq(e).into(),
                 e => e,
             })
@@ -438,18 +443,18 @@ pub fn replay_record(project: &Project, bytes: &[u8]) -> Result<Applied, StoreEr
 
 /// `record` replayed on `project`: [`apply_committed`] at or below this model version; above
 /// it (a record [`read_record`] read tolerantly, `read` what that read left out),
-/// [`apply_committed_tolerant`], whose skipped ops are counted and whose diff names each op
-/// by its index in the stored record.
+/// [`apply_committed_tolerant`], whose diff names each op by its index in the stored record.
+/// Also the stored indices of the ops that did not apply (none at or below this version).
 pub(crate) fn apply_record(
     project: &Project,
     record: &Record,
     read: Option<&Partial>,
-) -> Result<(Applied, usize), CoreError> {
+) -> Result<(Applied, Vec<usize>), CoreError> {
     if record.schema_version > SCHEMA_VERSION {
         let dropped = read.map_or(&[][..], |p| &p.dropped);
         apply_committed_tolerant(project, &record.intent, &record.bindings, dropped)
     } else {
-        apply_committed(project, &record.intent, &record.bindings).map(|a| (a, 0))
+        apply_committed(project, &record.intent, &record.bindings).map(|a| (a, Vec::new()))
     }
 }
 
@@ -458,9 +463,9 @@ pub(crate) fn apply_record(
 pub(crate) fn left_out(
     partial: Option<Partial>,
     record: &Record,
-    skipped: usize,
+    skipped: &[usize],
 ) -> Option<Partial> {
-    if skipped == 0 {
+    if skipped.is_empty() {
         return partial;
     }
     let mut p = partial.unwrap_or(Partial {
@@ -470,8 +475,39 @@ pub(crate) fn left_out(
         ignored_keys: 0,
         dropped: Vec::new(),
     });
-    p.skipped_ops += skipped;
+    p.skipped_ops += skipped.len();
     Some(p)
+}
+
+/// One stored row replayed ([`replay_row_parts`]): the result, the record, what its tolerant
+/// read left out (`read`: an op that did not decode, a key nobody read) and the stored
+/// indices of the ops that decoded but did not apply (`skipped`).
+pub(crate) struct Replayed {
+    pub(crate) applied: Applied,
+    pub(crate) record: Record,
+    pub(crate) read: Option<Partial>,
+    pub(crate) skipped: Vec<usize>,
+}
+
+impl Replayed {
+    /// Both together ([`left_out`]).
+    pub(crate) fn left(&self) -> Option<Partial> {
+        left_out(self.read.clone(), &self.record, &self.skipped)
+    }
+
+    /// The stored indices of every op the replay left out (dropped at the read or skipped at
+    /// apply), ascending: verify leaves their entries out of a stored diff.
+    pub(crate) fn left_ops(&self) -> Vec<usize> {
+        let mut all: Vec<usize> = self
+            .read
+            .as_ref()
+            .map(|p| p.dropped.clone())
+            .unwrap_or_default();
+        all.extend(&self.skipped);
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
 }
 
 /// [`replay_record`] for the row `(seq, tx_id)` of `branch`. The record must be the row's own:
@@ -500,8 +536,19 @@ pub(crate) fn replay_row_record(
 pub(crate) fn replay_row_partial(
     project: &Project,
     branch: &str,
-    (seq, tx_id, bytes): &RecordRow,
+    row: &RecordRow,
 ) -> Result<(Applied, Record, Option<Partial>), StoreError> {
+    let r = replay_row_parts(project, branch, row)?;
+    let left = r.left();
+    Ok((r.applied, r.record, left))
+}
+
+/// [`replay_row_partial`], with what was left out kept apart ([`Replayed`]).
+pub(crate) fn replay_row_parts(
+    project: &Project,
+    branch: &str,
+    (seq, tx_id, bytes): &RecordRow,
+) -> Result<Replayed, StoreError> {
     #[cfg(any(test, feature = "test-hooks"))]
     super::REPLAYS.with(|c| c.set(c.get() + 1));
     let (record, partial) = parse_record_partial(Some(*seq), bytes)?;
@@ -525,6 +572,10 @@ pub(crate) fn replay_row_partial(
             }
             StoreError::from(e)
         })?;
-    let partial = left_out(partial, &record, skipped);
-    Ok((applied, record, partial))
+    Ok(Replayed {
+        applied,
+        record,
+        read: partial,
+        skipped,
+    })
 }

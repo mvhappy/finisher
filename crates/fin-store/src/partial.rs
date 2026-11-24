@@ -14,23 +14,22 @@
 //! - nothing state-derived is written at or after `sinceSeq`: no DB snapshot row, no `.fsnap`.
 //!   Stored record bytes are never re-encoded, so nothing it did not know is lost.
 //!
-//! The mark is derived, never stored ([`mark`]): from the lineage's rows above this model
-//! version, replayed from the state before the first of them (a record whose read or replay
-//! left anything out: an op that did not decode, a key nobody read, an op that did not apply),
-//! from its snapshot rows at a newer version that dropped something, and from a fork snapshot
-//! taken from a partial parent ([`PARTIAL_KEY`]: a branch needs a snapshot at its fork, so
-//! that one is written, and says so; a reader that supports the version it names rebuilds
-//! the fork state from the parent instead). A cached head keeps it and recomputes it whenever
-//! another connection changed the database; a head that is partial then, or was, is loaded
-//! again, since its state is the one the snapshot it started from gave (`crate::heads::refresh`).
+//! The mark is derived, never stored, with the head it belongs to (`crate::heads::build`):
+//! from the snapshot the head's state starts from (one that dropped something, or a fork
+//! snapshot taken from a partial parent, [`PARTIAL_KEY`]: a branch needs a snapshot at its
+//! fork, so that one is written, and says so; a reader that supports the version it names
+//! rebuilds the fork state from the parent instead), from each row replayed on it whose read
+//! or replay left anything out (an op that did not decode, a key nobody read, an op that did
+//! not apply), and from any newer record of the lineage whose read left something out. So a
+//! head and its mark always come from the same snapshot basis (`crate::basis`); a cached head
+//! keeps both while that basis holds.
 
-use fin_core::upgrade::{Partial, read_snapshot};
+use fin_core::upgrade::Partial;
 use fin_core::{CoreError, SCHEMA_VERSION};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::json;
 
-use crate::branch::lineage::{self, lineage};
-use crate::db::{self, to_i64, to_u64};
+use crate::db::to_i64;
 use crate::{Store, StoreError, refresh};
 
 /// Where a branch became partial, and the version of the value that made it so.
@@ -76,7 +75,7 @@ impl Mark {
 }
 
 /// The earlier of two marks.
-fn earliest(a: Option<Mark>, b: Option<Mark>) -> Option<Mark> {
+pub(crate) fn earliest(a: Option<Mark>, b: Option<Mark>) -> Option<Mark> {
     match (a, b) {
         (Some(a), Some(b)) => Some(if b.since_seq < a.since_seq { b } else { a }),
         (a, b) => a.or(b),
@@ -111,84 +110,74 @@ pub(crate) fn superseded(row: &serde_json::Value) -> bool {
     row.get(PARTIAL_KEY).is_some() && marked(row, 0).is_none()
 }
 
-/// The partial mark of `branch` (module docs): the earliest seq of its lineage where a newer
-/// record's tolerant read or replay left something out, a newer snapshot row dropped
-/// something, or a fork snapshot says its parent was partial.
+/// The partial mark of `branch` at its head (module docs), as a cold read of it builds it.
+/// A branch with nothing newer to read ([`plain`]) has none, and builds nothing.
 pub(crate) fn mark(conn: &Connection, branch: &str) -> Result<Option<Mark>, StoreError> {
-    #[cfg(test)]
-    SCANS.with(|c| c.set(c.get() + 1));
-    let mut found = None;
+    if plain(conn, branch)? {
+        return Ok(None);
+    }
+    Ok(crate::heads::build(conn, branch, None)?.partial)
+}
+
+/// Whether a cold read of `branch`'s head reads nothing above this model version, so it
+/// cannot be partial: no record of its lineage is newer (a probe of `txs_newer` per lineage
+/// branch, no row read when there is none), and the snapshot its state starts from (the
+/// newest row at or below the head of the first lineage branch that has one) is at or below
+/// this version and not marked [`PARTIAL_KEY`] (one row's JSON read). `false` says only that
+/// the head has to be built to know.
+pub(crate) fn plain(conn: &Connection, branch: &str) -> Result<bool, StoreError> {
     let version = i64::from(SCHEMA_VERSION);
-    for seg in lineage(conn, branch)? {
-        let through = seg.through.map_or(Ok(i64::MAX), to_i64)?;
-        let after = to_i64(seg.after)?;
-        let (first, last): (Option<i64>, Option<i64>) = conn
-            .prepare_cached(
-                "SELECT MIN(seq), MAX(seq) FROM txs WHERE branch = ?1 AND seq > ?2
-                 AND seq <= ?3 AND schema_version > ?4",
-            )?
-            .query_row(params![seg.branch, after, through, version], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })?;
-        if let (Some(first), Some(last)) = (first, last) {
-            // The state before the first newer row, then each row up to the last newer one.
-            let from = to_u64(first)? - 1;
-            let mut project = lineage::state_at(conn, &seg.branch, from)?;
-            for row in db::record_rows_in(conn, &seg.branch, from, Some(to_u64(last)?))? {
-                let (applied, _, left) = db::replay_row_partial(&project, &seg.branch, &row)?;
-                if let Some(p) = left {
-                    found = earliest(found, Some(p.into()));
-                    break;
-                }
-                project = applied.project;
-            }
-        }
-        let mut snaps = conn.prepare_cached(
-            "SELECT seq, json FROM snapshots WHERE branch = ?1 AND seq >= ?2 AND seq <= ?3
-             AND (json_extract(json, '$.schemaVersion') > ?4
-                  OR json_extract(json, '$.partialSince.schemaVersion') > ?4) ORDER BY seq",
+    let segs = crate::branch::lineage::lineage(conn, branch)?;
+    for seg in &segs {
+        let newer: bool = conn.prepare_cached(NEWER_PROBE)?.query_row(
+            params![
+                seg.branch,
+                to_i64(seg.after)?,
+                seg.through.map_or(Ok(i64::MAX), to_i64)?,
+                version
+            ],
+            |r| r.get(0),
         )?;
-        let snaps: Vec<(i64, String)> = snaps
-            .query_map(params![seg.branch, after, through, version], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })?
-            .collect::<Result<_, _>>()?;
-        for (seq, json) in snaps {
-            let value: serde_json::Value = serde_json::from_str(&json)?;
-            if let Some(at) = marked(&value, to_u64(seq)?) {
-                found = earliest(found, Some(at));
-                break;
-            }
-            if superseded(&value) {
-                continue;
-            }
-            let schema_version = value["schemaVersion"]
-                .as_u64()
-                .and_then(|v| u32::try_from(v).ok())
-                .unwrap_or(SCHEMA_VERSION);
-            // One that does not decode is passed over (`db::decode_snapshot`).
-            if let Ok((_, true)) = read_snapshot(value) {
-                let at = Mark {
-                    since_seq: to_u64(seq)?,
-                    schema_version,
-                };
-                found = earliest(found, Some(at));
-                break;
-            }
+        if newer {
+            return Ok(false);
         }
     }
-    Ok(found)
+    for seg in &segs {
+        let start: Option<bool> = conn
+            .prepare_cached(START_PROBE)?
+            .query_row(
+                params![
+                    seg.branch,
+                    to_i64(seg.after)?,
+                    seg.through.map_or(Ok(i64::MAX), to_i64)?,
+                    version
+                ],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(plain) = start {
+            return Ok(plain);
+        }
+    }
+    Ok(false)
 }
 
-#[cfg(test)]
-thread_local! {
-    static SCANS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
+/// Whether a branch holds a record above a model version (`?4`) with `?2 < seq <= ?3`: through
+/// the index `txs_newer` (migration 0012).
+pub(crate) const NEWER_PROBE: &str = "SELECT EXISTS (SELECT 1 FROM txs WHERE branch = ?1
+     AND schema_version > ?4 AND seq > ?2 AND seq <= ?3)";
 
-/// How many times [`mark`] ran on this thread (tests: an own append runs none).
+/// Whether a branch's newest snapshot with `?2 <= seq <= ?3` is plain: at or below a model
+/// version (`?4`), not marked [`PARTIAL_KEY`]. No row when it has none there.
+const START_PROBE: &str = "SELECT COALESCE(json_extract(json, '$.schemaVersion'), 0) <= ?4
+     AND json_extract(json, '$.partialSince') IS NULL
+     FROM snapshots WHERE branch = ?1 AND seq >= ?2 AND seq <= ?3 ORDER BY seq DESC LIMIT 1";
+
+/// How many heads this thread built cold (`crate::heads::build`; tests: an own append builds
+/// none).
 #[cfg(test)]
 pub(crate) fn scans() -> u64 {
-    SCANS.with(std::cell::Cell::get)
+    crate::heads::cold_heads_for_test()
 }
 
 impl Store {

@@ -5,6 +5,7 @@
 use fin_core::Project;
 use fin_core::patch::{self, Flat, PatchRecord};
 
+use crate::basis::Basis;
 use crate::db;
 use crate::{Generation, Store, StoreError, branch, branch_not_found, history};
 
@@ -20,14 +21,17 @@ const ROWS_PER_READ: u64 = 16;
 const PAGE_ENDS: usize = 4;
 
 /// The state after the last record of a page that ended below the head (#366): a page starting
-/// at that rev, at the same generation and with the same record there, starts from it instead
-/// of rebuilding it with [`Store::project_at`]. It is the log's replay: in a store whose seeded
-/// snapshot differs from that (a `verify` failure), a rebuilt state may follow the seed instead.
+/// at that rev, at the same generation, with the same record there and on the same snapshot
+/// basis (`crate::basis`: the state its first page started from rests on it), starts from it
+/// instead of rebuilding it with [`Store::project_at`]. It is the log's replay: in a store
+/// whose seeded snapshot differs from that (a `verify` failure), a rebuilt state may follow
+/// the seed instead.
 pub(crate) struct PageEnd {
     branch: String,
     rev: u64,
     generation: Generation,
     hash: Option<String>,
+    basis: Basis,
     project: Project,
     flat: Flat,
 }
@@ -99,7 +103,8 @@ impl Store {
         let generation = history::generation(&txn, &id)?;
         let mut page = Vec::new();
         if through > after {
-            let (mut project, mut flat) = self.page_start(&id, after, &generation)?;
+            let (mut project, mut flat, basis) =
+                self.page_start(branch, &id, after, &generation)?;
             let (mut bytes, mut at) = (0u64, after);
             'page: while at < through {
                 let hi = at.saturating_add(ROWS_PER_READ).min(through);
@@ -127,13 +132,21 @@ impl Store {
                 at = hi;
             }
             let end = after + page.len() as u64;
-            if !page.is_empty() && end < head {
+            // Kept below the head, on the basis its start rested on and the snapshot rows the
+            // page passed (`Basis::carried`).
+            let basis = if page.is_empty() || end >= head {
+                None
+            } else {
+                basis.carried(&self.conn, end)?
+            };
+            if let Some(basis) = basis {
                 let hash = branch::lineage::hash_at(&self.conn, &id, end)?;
                 self.patch_ends.borrow_mut().put(PageEnd {
                     branch: id.clone(),
                     rev: end,
                     generation: generation.clone(),
                     hash,
+                    basis,
                     project,
                     flat,
                 });
@@ -143,24 +156,26 @@ impl Store {
         Ok((generation, page))
     }
 
-    /// The state after `after` on branch `id` and its flat form: a kept page end state that
-    /// matches, else rebuilt.
+    /// The state after `after` on branch `id` (`branch`: the reference asked for), its flat
+    /// form and its basis: a kept page end state that matches, else rebuilt.
     fn page_start(
         &self,
+        branch: &str,
         id: &str,
         after: u64,
         generation: &Generation,
-    ) -> Result<(Project, Flat), StoreError> {
+    ) -> Result<(Project, Flat, Basis), StoreError> {
         let kept = self.patch_ends.borrow_mut().take(id, after);
         if let Some(end) = kept
             && end.generation == *generation
             && end.hash == branch::lineage::hash_at(&self.conn, id, after)?
+            && end.basis.holds(&self.conn, id, after)?
         {
-            return Ok((end.project, end.flat));
+            return Ok((end.project, end.flat, end.basis));
         }
-        let project = self.project_at(id, after)?;
+        let (project, basis) = self.state_basis_at(branch, id, after)?;
         let flat = patch::flatten(&project);
-        Ok((project, flat))
+        Ok((project, flat, basis))
     }
 }
 
@@ -242,6 +257,7 @@ mod tests {
             rev,
             generation: generation.clone(),
             hash: None,
+            basis: crate::basis::Basis::unknown(),
             flat: fin_core::patch::flatten(&project),
             project: project.clone(),
         };

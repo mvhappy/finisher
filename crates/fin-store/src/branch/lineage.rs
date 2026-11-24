@@ -17,10 +17,14 @@
 
 use std::collections::HashSet;
 
-use fin_core::{ApplyMode, CommittedTx, CoreError, MemIds, Project, Tx, apply_tx_mode};
+use fin_core::{
+    ApplyMode, CommittedTx, CoreError, MemIds, Project, SCHEMA_VERSION, Tx, apply_tx_mode,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::basis::Basis;
 use crate::db::{self, RecordRow, to_i64, to_u64};
+use crate::partial::{Mark, earliest};
 use crate::{ServedTx, StoreError};
 
 /// The seqs one branch of a lineage holds: its rows with `after < seq <= through` (`through`
@@ -42,7 +46,7 @@ impl LineageSeg {
 
     /// Whether this branch's state at `seq` is the lineage's (its own rows reach `seq`, or
     /// `seq` is its fork).
-    fn covers(&self, seq: u64) -> bool {
+    pub(crate) fn covers(&self, seq: u64) -> bool {
         seq >= self.after && self.through.is_none_or(|t| seq <= t)
     }
 }
@@ -93,22 +97,107 @@ pub(crate) fn state_at(conn: &Connection, branch: &str, seq: u64) -> Result<Proj
 }
 
 fn state_in(conn: &Connection, segs: &[LineageSeg], seq: u64) -> Result<Project, StoreError> {
-    let Some(i) = segs.iter().position(|s| s.covers(seq)) else {
-        return Err(no_state(segs, seq));
+    Ok(build(conn, segs, seq, true)?.project)
+}
+
+/// A state as [`state_at`] builds it, with the snapshot basis it rests on (`crate::basis`)
+/// and the partial mark that basis and the rows replayed on it give: the snapshot's own (it
+/// dropped something, or a `partialSince` above this version) and each replayed row's that
+/// its read or replay left out.
+pub(crate) struct Built {
+    pub(crate) project: Project,
+    pub(crate) basis: Basis,
+    pub(crate) mark: Option<Mark>,
+}
+
+/// The state of the lineage `segs` after `seq` ([`state_at`]), as [`Built`]. `check`: the
+/// rows replayed on the branch holding `seq` must be contiguous (a fork state read from a
+/// parent is always checked).
+pub(crate) fn build(
+    conn: &Connection,
+    segs: &[LineageSeg],
+    seq: u64,
+    check: bool,
+) -> Result<Built, StoreError> {
+    build_from(conn, segs, 0, seq, check)
+}
+
+fn build_from(
+    conn: &Connection,
+    segs: &[LineageSeg],
+    start: usize,
+    seq: u64,
+    check: bool,
+) -> Result<Built, StoreError> {
+    let Some(i) = segs[start..].iter().position(|s| s.covers(seq)) else {
+        return Err(no_state(&segs[start..], seq));
     };
+    let i = i + start;
     let seg = &segs[i];
-    let (from, mut project) = match latest_snapshot(conn, seg, seq)? {
-        Some(snap) => snap,
+    let at = (seg.branch.as_str(), seg.after);
+    let (picked, looked) = db::pick_snapshot(conn, &seg.branch, seg.after, seq)?;
+    let (from, mut built) = match picked {
+        Some(p) => {
+            let basis = Basis::on(i, at, (p.seq, seq), looked);
+            let built = Built {
+                project: p.project,
+                basis,
+                mark: p.mark,
+            };
+            (p.seq, built)
+        }
         // No snapshot on this branch (not even at its fork): its fork state, from the parent.
-        None if i + 1 < segs.len() => (seg.after, state_in(conn, &segs[i + 1..], seg.after)?),
-        None => return Err(no_state(segs, seq)),
+        None if i + 1 < segs.len() => {
+            let mut inner = build_from(conn, segs, i + 1, seg.after, true)?;
+            inner.basis = inner.basis.beneath(i, at, seq, looked);
+            (seg.after, inner)
+        }
+        None => return Err(no_state(&segs[start..], seq)),
     };
     let rows = db::record_rows_in(conn, &seg.branch, from, Some(seq))?;
-    check_contiguous(&seg.branch, from, Some(seq), rows.iter().map(|r| r.0))?;
-    for row in rows {
-        project = db::replay_row(&project, &seg.branch, &row)?.project;
+    if check {
+        check_contiguous(&seg.branch, from, Some(seq), rows.iter().map(|r| r.0))?;
     }
-    Ok(project)
+    for row in rows {
+        let r = db::replay_row_parts(&built.project, &seg.branch, &row)?;
+        built.mark = earliest(built.mark, r.left().map(Mark::from));
+        built.project = r.applied.project;
+    }
+    Ok(built)
+}
+
+/// The earliest record of the lineage `segs` with `after < seq <= upto`, one model version up,
+/// whose tolerant read left something out (an op that did not decode, a key nobody read).
+/// Unlike [`Built::mark`], no snapshot basis changes it: the rows decide it alone.
+pub(crate) fn read_mark(
+    conn: &Connection,
+    segs: &[LineageSeg],
+    after: u64,
+    upto: u64,
+) -> Result<Option<Mark>, StoreError> {
+    let mut found = None;
+    for seg in segs {
+        let lo = after.max(seg.after);
+        let hi = seg.through.map_or(upto, |t| t.min(upto));
+        if hi <= lo {
+            continue;
+        }
+        let mut stmt = conn.prepare_cached(
+            // `+seq`: the probe goes through `txs_newer`, not every row of the branch.
+            "SELECT seq, record_bytes FROM txs WHERE branch = ?1 AND schema_version > ?4
+             AND +seq > ?2 AND +seq <= ?3 ORDER BY seq",
+        )?;
+        let version = i64::from(SCHEMA_VERSION);
+        let mut rows = stmt.query(params![seg.branch, to_i64(lo)?, to_i64(hi)?, version])?;
+        while let Some(row) = rows.next()? {
+            let (seq, bytes): (i64, Vec<u8>) = (row.get(0)?, row.get(1)?);
+            if let (_, Some(p)) = db::parse_record_partial(Some(to_u64(seq)?), &bytes)? {
+                found = earliest(found, Some(p.into()));
+                break;
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// `seqs` (of `branch`'s rows after `after`) must be `after + 1, after + 2, …`, through
@@ -157,21 +246,16 @@ fn no_state(segs: &[LineageSeg], seq: u64) -> StoreError {
     .into()
 }
 
-/// The latest snapshot of `seg`'s branch at or below `seq` (and not below its fork).
-fn latest_snapshot(
-    conn: &Connection,
-    seg: &LineageSeg,
-    seq: u64,
-) -> Result<Option<(u64, Project)>, StoreError> {
-    db::latest_snapshot_in(conn, &seg.branch, seg.after, seq)
-}
-
 /// The state of `branch` after `seq`, given its head `head` at `head_rev`: rewound from the
 /// head through the stored inverses of the `head_rev - seq` records after `seq` (on the
 /// lineage) when that is no more than the records a replay from the latest snapshot at or
 /// below `seq` takes ([`state_at`] otherwise, and whenever a rewind does not go through, so
 /// damage is reported by the replay). Inverses are applied with structural checks only, as
 /// replay applies intents: what was committed is not re-judged.
+///
+/// A rewind is taken only where it gives the forward replay's state ([`rewind_safe`]): the
+/// head's own state may rest on a newer snapshot read in part, or skip an op of a newer
+/// record, which a rewind would carry back below them (arch D39, `crate::basis`).
 pub(crate) fn state_near_head(
     conn: &Connection,
     branch: &str,
@@ -179,6 +263,18 @@ pub(crate) fn state_near_head(
     head_rev: u64,
     head: &Project,
 ) -> Result<Project, StoreError> {
+    Ok(near_head(conn, branch, seq, head_rev, head)?.0)
+}
+
+/// [`state_near_head`], and the basis of the state when it was built forward (`None`: rewound
+/// from the head, whose basis it shares).
+pub(crate) fn near_head(
+    conn: &Connection,
+    branch: &str,
+    seq: u64,
+    head_rev: u64,
+    head: &Project,
+) -> Result<(Project, Option<Basis>), StoreError> {
     let segs = lineage(conn, branch)?;
     let snap = match segs.iter().find(|s| s.covers(seq)) {
         Some(seg) => snapshot_seq(conn, seg, seq)?,
@@ -188,11 +284,48 @@ pub(crate) fn state_near_head(
     let rewind = head_rev.saturating_sub(seq);
     if seq <= head_rev
         && replay.is_none_or(|r| rewind <= r)
+        && rewind_safe(conn, &segs, seq, head_rev)?
         && let Some(p) = rewind_to(conn, &segs, seq, head_rev, head)?
     {
-        return Ok(p);
+        return Ok((p, None));
     }
-    state_in(conn, &segs, seq)
+    let built = build(conn, &segs, seq, true)?;
+    Ok((built.project, Some(built.basis)))
+}
+
+/// Whether rewinding a head at `head_rev` to `seq` gives what a forward replay builds: no
+/// record between is one model version up (this code may have replayed it in part), and no
+/// snapshot between, which the head may rest on, is newer or marked `partialSince`.
+fn rewind_safe(
+    conn: &Connection,
+    segs: &[LineageSeg],
+    seq: u64,
+    head_rev: u64,
+) -> Result<bool, StoreError> {
+    let version = i64::from(SCHEMA_VERSION);
+    for (seg, lo) in ranges(segs, seq) {
+        let hi = to_i64(seg.through.map_or(head_rev, |t| t.min(head_rev)))?;
+        let newer_row = conn
+            .prepare_cached(crate::partial::NEWER_PROBE)?
+            .query_row(params![seg.branch, to_i64(lo)?, hi, version], |r| {
+                r.get::<_, bool>(0)
+            })?;
+        // The fork snapshot sits at the branch's fork, which a rewind below it crosses too.
+        let first = if seq < seg.after { seg.after } else { seq + 1 };
+        let unplain = conn
+            .prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM snapshots WHERE branch = ?1 AND seq >= ?2
+                 AND seq <= ?3 AND (json_extract(json, '$.schemaVersion') > ?4
+                                    OR json_extract(json, '$.partialSince') IS NOT NULL))",
+            )?
+            .query_row(params![seg.branch, to_i64(first)?, hi, version], |r| {
+                r.get::<_, bool>(0)
+            })?;
+        if newer_row || unplain {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn snapshot_seq(conn: &Connection, seg: &LineageSeg, seq: u64) -> Result<Option<u64>, StoreError> {

@@ -818,20 +818,23 @@ fn assert_frozen_from(data: &Path, folder: &Path, from: i64, added: &[&str]) {
     );
 }
 
-/// What 0011 adds (U2 stage 1): the per-namespace counters.
+/// What 0004 and 0011 add (5E's drops, U2 stage 1's per-namespace counters), and 0012 (the
+/// index of records by model version).
 const ADDED: &[&str] = &[
     "drops",
     "drops_at",
     "id_counters",
     "sqlite_autoindex_drops_1",
     "sqlite_autoindex_id_counters_1",
+    "txs_newer",
 ];
 
 /// Migrations 0003 (4C's version bump), 0004 (5E's `drops` index), 0005 (the
 /// stable-keyframe-ids bump), 0006 (the model-v4 bump), 0007 (the model-v5 bump), 0008 (the
 /// model-v6 bump), 0009 (the model-v7 bump), 0010 (the model-v8 bump), 0011 (U2's
 /// namespaces) and 0012 (the model-v9 bump) are frozen: on the 4B fixture (a v2 database)
-/// they add the `drops` table and index and the `id_counters` table, and change nothing else.
+/// they add the `drops` table and index, the `id_counters` table and the `txs_newer` index,
+/// and change nothing else.
 #[test]
 fn migrations_0003_to_0012_are_frozen() {
     let tmp = tempfile::tempdir().unwrap();
@@ -904,6 +907,48 @@ fn migration_0011_from_a_v10_database() {
 fn db_version_only_migration() {
     assert_eq!(DB_VERSION, 12);
     bump_only_from(11);
+}
+
+/// Fourth review of arch-schema9 batch 1 (P2): a database at version 12 has `txs_newer`,
+/// fresh or migrated from 11, and the probe for a branch's records above this model version
+/// (`branch::lineage::read_mark`) reads it instead of every row of the branch.
+#[test]
+fn a_db_12_database_indexes_records_by_model_version() {
+    let (_tmp, data, dir, db) = fresh();
+    let has = |c: &rusqlite::Connection| -> bool {
+        c.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'txs_newer'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
+            == 1
+    };
+    assert!(has(&read_only(&db)), "a fresh database");
+    {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "DROP INDEX txs_newer; PRAGMA user_version = 11; \
+             UPDATE meta SET value = '11' WHERE key IN ('formatVersion', 'minReaderVersion');",
+        )
+        .unwrap();
+    }
+    drop(Store::open(&data, &dir).unwrap());
+    let conn = read_only(&db);
+    assert!(has(&conn), "migrated from 11");
+    let plan: Vec<String> = conn
+        .prepare(
+            "EXPLAIN QUERY PLAN SELECT seq, record_bytes FROM txs WHERE branch = ?1
+             AND schema_version > ?4 AND +seq > ?2 AND +seq <= ?3 ORDER BY seq",
+        )
+        .unwrap()
+        .query_map(rusqlite::params!["main", 0, 10, 9], |r| {
+            r.get::<_, String>(3)
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert!(plan.iter().any(|p| p.contains("txs_newer")), "{plan:?}");
 }
 
 /// A fresh database set back to version `from` (header and `meta`) opens at version 12, with

@@ -417,6 +417,7 @@ mod tests {
         conn.execute_batch(&format!(
             "PRAGMA application_id = {APPLICATION_ID}; PRAGMA user_version = 11;
              CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE txs (seq INTEGER, branch TEXT, schema_version INTEGER);
              INSERT INTO meta VALUES ('formatVersion', '11'), ('minReaderVersion', '11');"
         ))
         .unwrap();

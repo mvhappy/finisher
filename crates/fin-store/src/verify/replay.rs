@@ -132,8 +132,13 @@ fn one(
         let stored: String = row.get(3)?;
         b.rows += 1;
         let record_row = (seq, tx_id.clone(), bytes);
-        let (applied, dropped) = match db::replay_row_partial(&project, branch, &record_row) {
-            Ok((a, _, left)) => (a, left.map(|p| p.dropped).unwrap_or_default()),
+        // The ops the replay left out (dropped at the read, or decoded but not applied here):
+        // their entries in the newer writer's stored diff are not compared.
+        let (applied, dropped) = match db::replay_row_parts(&project, branch, &record_row) {
+            Ok(r) => {
+                let left = r.left_ops();
+                (r.applied, left)
+            }
             Err(e) => {
                 b.stopped = Some(json!({ "seq": seq, "error": fin_core::CoreError::from(e) }));
                 return Ok(b);
@@ -166,7 +171,8 @@ fn one(
 
 /// A row's stored diff as every reader sees it ([`db::stored_diff`]); `None` when it does not
 /// decode, which counts as a mismatch.
-/// Both in the ops the record decoded to (`dropped`: the stored indices of the others).
+/// Both without the entries of the ops the replay left out (`dropped`: their stored
+/// indices), the others renumbered past them.
 fn stored_diff(record_bytes: &[u8], stored: &str, dropped: &[usize]) -> Option<Diff> {
     let record: serde_json::Value = serde_json::from_slice(record_bytes).ok()?;
     db::stored_diff(&record, stored, dropped).ok()

@@ -229,22 +229,19 @@ pub(super) fn branch(
                         )?;
                         db::insert_snapshot(txn, branch, seed.seq, &h.project)?;
                         crate::diffs::set_pending(txn, branch, seed.seq)?;
-                        // The records stored unreplayed may have left something out.
-                        h.partial = crate::partial::mark(txn, branch)?;
+                        // The records stored unreplayed may have left something out: the
+                        // head (its mark, its basis) as a cold read builds it now.
+                        let seen = crate::heads::data_version(txn)?;
+                        h = crate::heads::build(txn, branch, None)?;
+                        h.seen = Some(seen);
                         ctx.seeded = Some(seed.seq);
                     }
                     changed = true;
                     continue;
                 }
                 match one(ctx, branch, &h, slice, bytes, meta) {
-                    Ok((project, tx, partial)) => {
-                        h = Head {
-                            rev: meta.seq,
-                            tip: Some(meta.tx_hash.clone()),
-                            project,
-                            partial,
-                            seen: None,
-                        };
+                    Ok((next, tx)) => {
+                        h = next;
                         tip_hash = Some(meta.tx_hash.clone());
                         applied.push(tx);
                         changed = true;

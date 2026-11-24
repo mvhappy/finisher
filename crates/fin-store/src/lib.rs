@@ -9,6 +9,7 @@
 //! single writer for its project database.
 
 mod backup;
+mod basis;
 mod branch;
 pub mod chain;
 mod collect;
@@ -95,6 +96,8 @@ pub use export::ExportReport;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use export::FailPoint;
 pub use guard::{WriteGuard, credential_ended, end_credential, live_credential};
+#[cfg(any(test, feature = "test-hooks"))]
+pub use heads::cold_heads_for_test;
 pub use history::Generation;
 pub use history_ops::checkpoint::CheckpointReq;
 pub use history_ops::drop_many::{DropManyReport, DropManyReq, MAX_DROP_GROUP_IDS};
