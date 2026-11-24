@@ -3,8 +3,9 @@
 //! `timeline.restore` embed whole tracks with their transitions, so a reader with the closed
 //! kind would fail to decode such a restore, skip the whole op and lose every known item of the
 //! track. At 9 every reader decodes any well-formed kind name: committed undos of a track and a
-//! timeline removal holding a pack transition rebuild everything, and a reader at 9 given a later
-//! record that holds an unknown pack kind inside a restore applies it in full.
+//! timeline removal holding a pack transition rebuild everything, and a reader given a record one
+//! schema later (with its floor) that holds an unknown pack kind inside a restore applies it in
+//! full (written for 9 reading 10; one above the current version since #316).
 
 mod common;
 
@@ -210,7 +211,7 @@ fn timeline_with_a_pack_transition_removed_then_restored() {
 /// holds a pack kind this reader has never seen is read with no op skipped, and replays the
 /// whole track. A schema-8 reader refuses the 9 record as breaking.
 #[test]
-fn reader_at_9_keeps_a_track_restore_holding_an_unknown_pack_kind() {
+fn this_reader_keeps_a_track_restore_holding_an_unknown_pack_kind() {
     let (mut log, track) = with_second_video_track();
     place_pack(&mut log, &track);
     let before = log.state("main");
@@ -320,7 +321,7 @@ fn a_schema_8_value_holding_a_pack_transition_is_invalid_format() {
 /// built-in with params (`dissolve {softness: 0.5}`). Each `track.restore` is read with no op
 /// skipped and puts back the track, its items and the transition's params as written.
 #[test]
-fn reader_at_9_keeps_later_track_restores_of_wide_kinds_and_builtin_params() {
+fn this_reader_keeps_later_track_restores_of_wide_kinds_and_builtin_params() {
     for (kind, params) in [
         ("@acme/fx:Wipe", json!({ "angle": 45.0 })),
         ("dissolve", json!({ "softness": 0.5 })),
@@ -378,7 +379,7 @@ fn reader_at_9_keeps_later_track_restores_of_wide_kinds_and_builtin_params() {
 /// timeline holds a pack kind this reader has never seen, with a parameter it has no spec for,
 /// is read with no op skipped and puts back the timeline, its items and the transition.
 #[test]
-fn reader_at_9_keeps_a_later_timeline_restore_holding_an_unknown_pack_kind() {
+fn this_reader_keeps_a_later_timeline_restore_holding_an_unknown_pack_kind() {
     let mut log = MemLog::new(with_sourced(&[(4, 0)]));
     log.commit(
         "main",

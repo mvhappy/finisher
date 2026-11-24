@@ -102,8 +102,12 @@ pub struct CaptionStyle {
 pub const MAX_SAFE_AREA_PX: u32 = 16_384;
 /// The longest [`SafeArea::zone`], bytes.
 pub const MAX_SAFE_AREA_ZONE_BYTES: usize = 64;
-/// The longest [`CaptionStyle::origin`], bytes.
-pub const MAX_STYLE_ORIGIN_BYTES: usize = 128;
+/// The longest [`CaptionStyle::origin`], bytes: the longest pack reference
+/// `@<publisher>/<pack>:<name>`, `@` + a publisher of at most 39 + `/` + a pack of at most 64 +
+/// `:` + a content name of at most 64 (`fin_plugin_api`'s `PluginId` and `ContentRef` grammar,
+/// which pins the sum in a test), so every pack style can be copied; `preset:<name>` is shorter.
+/// Structural and replayed: widening it is a schema step.
+pub const MAX_STYLE_ORIGIN_BYTES: usize = 1 + 39 + 1 + 64 + 1 + 64;
 
 /// A safe zone copied into a style (schema 10, arch D48, #316): insets from each edge in px at
 /// the reference size `width × height`, scaled to the timeline by axis as a named zone is

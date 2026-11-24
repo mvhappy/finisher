@@ -485,7 +485,8 @@ fn style_add_with_area_and_origin() {
         (s.safe_zone.as_str(), s.safe_area.as_ref()),
         ("tiktok", Some(&area(1, 2, 3, 4)))
     );
-    // Bounds are structural: refused in replay too. The origin is 1 to 128 bytes.
+    // Bounds are structural: refused in replay too. The origin is 1 to 170 bytes, the longest
+    // pack reference `@<publisher ≤ 39>/<pack ≤ 64>:<name ≤ 64>` (#316 review).
     for (bad, path) in bad_areas() {
         for r in [
             try_apply(&p, vec![add_pinned("X", Some(bad.clone()), None)]),
@@ -498,14 +499,21 @@ fn style_add_with_area_and_origin() {
             );
         }
     }
-    for origin in ["", &"o".repeat(129)] {
+    assert_eq!(fin_core::MAX_STYLE_ORIGIN_BYTES, 170);
+    for origin in ["", &"o".repeat(171)] {
         let e = replay(&p, vec![add_pinned("X", None, Some(origin))]).unwrap_err();
         assert_eq!(
             (e.code.as_str(), &e.details["path"]),
             ("INVALID_RANGE", &serde_json::json!("origin"))
         );
     }
-    apply(&p, vec![add_pinned("X", None, Some(&"o".repeat(128)))]);
+    let pack = format!("@a{}/{}:{}", "b".repeat(38), "c".repeat(64), "d".repeat(64));
+    assert_eq!(pack.len(), 170);
+    let a = apply(&p, vec![add_pinned("X", None, Some(&pack))]);
+    assert_eq!(
+        a.project.styles["st1"].origin.as_deref(),
+        Some(pack.as_str())
+    );
 }
 
 #[test]

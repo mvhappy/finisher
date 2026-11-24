@@ -17,7 +17,8 @@ use common::memlog::MemLog;
 use common::*;
 use fin_core::history::LogRec;
 use fin_core::upgrade::{
-    MIN_READER_SCHEMA, Partial, RECORD_FLOOR_KEY, StepClass, read_record, step_class,
+    MIN_READER_SCHEMA, Partial, RECORD_FLOOR_KEY, SNAPSHOT_FLOOR_KEY, StepClass, read_record,
+    read_snapshot, step_class,
 };
 use fin_core::{
     CaptionBlock, InsertMode, ItemBody, ItemInsert, Op, ParamValue, Project, SCHEMA_VERSION,
@@ -277,4 +278,27 @@ fn project_with_track() -> Project {
         .tracks
         .push(Track::new("t3", TrackKind::Caption, "C1"));
     p
+}
+
+/// The snapshot side: a state holding a pinned style (an area and an origin) as the older
+/// reader sees it, one version up with this code's floor and the new keys renamed. It decodes,
+/// says something was left out, and holds every known field of the newer state.
+#[test]
+fn older_reader_keeps_a_snapshot_holding_a_pinned_style() {
+    let (log, _) = pinned();
+    let newer = log.state("main");
+    assert!(newer.styles["st1"].safe_area.is_some());
+    let mut v = serde_json::to_value(&newer).unwrap();
+    rename(&mut v);
+    v["schemaVersion"] = json!(S + 1);
+    v[SNAPSHOT_FLOOR_KEY] = json!(S);
+    let (read, dropped) = read_snapshot(v).unwrap();
+    assert!(dropped, "the renamed keys are reported as left out");
+    assert_eq!(read, known(&newer));
+    // Without the stand-in's renaming this code reads every member.
+    let mut v = serde_json::to_value(&newer).unwrap();
+    v["schemaVersion"] = json!(S + 1);
+    v[SNAPSHOT_FLOOR_KEY] = json!(S);
+    let (read, dropped) = read_snapshot(v).unwrap();
+    assert_eq!((read, dropped), (newer, false));
 }

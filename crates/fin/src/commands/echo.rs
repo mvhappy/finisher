@@ -269,10 +269,13 @@ impl<'a> Ctx<'a> {
             }
             "style.add" | "style.set" => {
                 let style = map.get("style").and_then(Value::as_str).unwrap_or_default();
-                let font = self.after(None).and_then(|p| {
-                    fin_core::captions::style_of(p, self.id(style)).map(|s| json!(style_key(s)))
-                });
-                set(map, "font", font);
+                let after = self
+                    .after(None)
+                    .and_then(|p| fin_core::captions::style_of(p, self.id(style)));
+                set(map, "font", after.map(|s| json!(style_key(s))));
+                // The style's copied area after the commit (#316), as its font key: `null` when
+                // the commit cannot tell.
+                set(map, "safeArea", after.map(|s| json!(s.safe_area)));
             }
             "keyframe.set" | "keyframe.remove" => self.keyframe(map, cmd, args),
             "fonts.repin" => set(map, "from", None),

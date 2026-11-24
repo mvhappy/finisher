@@ -283,22 +283,18 @@ pub fn plan(b: &mut Builder<'_>, cmd: &CaptionCmd, suffix: &str) -> Result<Value
                 Some(parse_sets(&ScopeOf::Style, &a.set, b.work.rate)?)
             };
             // A preset is copied into the project first, or names the copy an earlier command
-            // made (arch D48, #316); the caption names the project style.
-            let placeholder = super::builder::suffixed("$copy", suffix);
-            let named = apply_preset(&b.work, &b.id(&a.style), &placeholder)?;
-            if let Some(op) = named.op {
-                b.push(op)?;
-            }
-            let style = if named.style == b.id(&a.style) {
-                a.style.clone()
-            } else {
-                named.style
-            };
-            b.push(Op::CaptionSetStyle(CaptionSetStyle {
-                item: a.item.clone(),
-                style: style.clone(),
+            // made (arch D48, #316); the caption names the project style. Planned against the
+            // working copy and pushed as a composed step, so a copy an earlier line of the
+            // batch made goes back to its placeholder, never its working id (#316 review).
+            let named = apply_preset(&b.work, &b.id(&a.style), "$copy")?;
+            let mut ops: Vec<Op> = named.op.into_iter().collect();
+            ops.push(Op::CaptionSetStyle(CaptionSetStyle {
+                item: b.id(&a.item),
+                style: named.style.clone(),
                 overrides: overrides.clone(),
-            }))?;
+            }));
+            let names = b.push_composed(ops, suffix)?;
+            let style = names.get(&named.style).cloned().unwrap_or(named.style);
             Ok(json!({ "item": a.item, "style": style, "overrides": overrides }))
         }
     }

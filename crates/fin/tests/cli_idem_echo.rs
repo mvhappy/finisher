@@ -440,3 +440,24 @@ fn keyed_single_retry_answers_commit_despite_usage() {
     assert_eq!(again["resolved"], first["resolved"], "{again}");
     assert_eq!(t.rev(), head, "a retry commits nothing");
 }
+
+/// #316 review: a keyed retry of `style set … safeZone` echoes the area the commit left (read
+/// from the state after it, as the font key is), and the retry changes nothing.
+#[test]
+fn keyed_style_zone_retry_echoes_the_committed_area() {
+    let (server, dir, tag) = setup!("keyed_style_zone_retry_echoes_the_committed_area");
+    let t = T(&server, &dir, &tag);
+    let added = t.run(&["style", "add", "--name", "Mine"]);
+    let st = added["bindings"]["$style"].as_str().unwrap().to_string();
+    let first = t.retried(&[
+        "--idem-key",
+        "zone-key",
+        "style",
+        "set",
+        &st,
+        "safeZone",
+        "tiktok",
+    ]);
+    assert_eq!(first["resolved"]["safeArea"]["zone"], "tiktok", "{first}");
+    assert_eq!(first["resolved"]["safeArea"]["width"], 720, "{first}");
+}

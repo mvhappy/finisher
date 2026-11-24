@@ -64,35 +64,38 @@ pub fn copy_of(reference: &str) -> Result<StyleCopy, CoreError> {
         .then(|| presets::preset(reference))
         .flatten()
         .ok_or_else(|| not_found("style", reference))?;
-    Ok(copy_of_style(style, reference))
+    copy_of_style(style, reference)
 }
 
 /// `style` as a copy whose origin is `origin`: its own area kept as it is, else its zone name
-/// looked up in the catalogue (a name the catalogue lacks copies no area).
-pub fn copy_of_style(style: &CaptionStyle, origin: &str) -> StyleCopy {
-    let set = specs()
+/// looked up in the catalogue (a name the catalogue lacks copies no area). A style path the
+/// style cannot be read at is that read's error (`PARAM_UNKNOWN`), never a silently smaller
+/// copy.
+pub fn copy_of_style(style: &CaptionStyle, origin: &str) -> Result<StyleCopy, CoreError> {
+    let mut set = BTreeMap::new();
+    for spec in specs()
         .iter()
         .filter(|s| s.scope == Scope::Style && s.path != "name")
-        .filter_map(|s| {
-            let value = get_style(style, s.path).ok().flatten()?;
-            Some((s.path.to_string(), value))
-        })
-        .collect();
+    {
+        if let Some(value) = get_style(style, spec.path)? {
+            set.insert(spec.path.to_string(), value);
+        }
+    }
     let safe_area = style
         .safe_area
         .clone()
         .or_else(|| presets::safe_zone(&style.safe_zone).map(SafeZone::area));
-    StyleCopy {
+    Ok(StyleCopy {
         set,
         safe_area,
         origin: origin.to_string(),
-    }
+    })
 }
 
 /// The style a caption takes for `reference`, and the `style.add` that makes it if one does:
 /// for a preset, a project style whose `origin` is the reference and whose values and stored
-/// area equal the catalogue's copy now ([`copy_of`]), else a new copy bound to `id` (a placeholder) named as the
-/// preset; any other reference as it is.
+/// area equal the catalogue's copy now ([`copy_of`]), else a new copy bound to `id` (a
+/// placeholder) named as the preset; any other reference as it is.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PresetStyle {
     pub style: String,
@@ -114,16 +117,16 @@ pub fn apply_preset(
     let copy = copy_of(reference)?;
     // The stored area, not a fallback to the zone name: a style whose area was cleared is no
     // longer pinned, so it is not the copy.
-    let reused = project.styles.values().find(|s| {
-        s.origin.as_deref() == Some(reference)
+    for s in project.styles.values() {
+        if s.origin.as_deref() == Some(reference)
             && s.safe_area == copy.safe_area
-            && copy_of_style(s, reference).set == copy.set
-    });
-    if let Some(s) = reused {
-        return Ok(PresetStyle {
-            style: s.id.clone(),
-            op: None,
-        });
+            && copy_of_style(s, reference)?.set == copy.set
+        {
+            return Ok(PresetStyle {
+                style: s.id.clone(),
+                op: None,
+            });
+        }
     }
     let name = presets::preset(reference).map_or(reference, |p| p.name.as_str());
     Ok(PresetStyle {

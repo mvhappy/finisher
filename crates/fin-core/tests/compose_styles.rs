@@ -208,7 +208,7 @@ fn pack_style_with_its_own_area_keeps_it() {
         safe_zone: "reels".into(),
         ..default_style()
     };
-    let copy: StyleCopy = copy_of_style(&pack, "@acme/pack:loud");
+    let copy: StyleCopy = copy_of_style(&pack, "@acme/pack:loud").unwrap();
     assert_eq!(copy.safe_area, Some(own));
     assert_eq!(copy.origin, "@acme/pack:loud");
     assert_eq!(copy.set["safeZone"], ParamValue::Text("reels".into()));
@@ -218,13 +218,14 @@ fn pack_style_with_its_own_area_keeps_it() {
         ..pack.clone()
     };
     assert_eq!(
-        copy_of_style(&named, "@acme/pack:loud").safe_area,
+        copy_of_style(&named, "@acme/pack:loud").unwrap().safe_area,
         Some(safe_zone("reels").unwrap().area())
     );
     // A pack style's own origin is not carried: the copy's origin is the pack reference.
     let (q, id) = added(
         &captioned(),
         copy_of_style(&pack, "@acme/pack:loud")
+            .unwrap()
             .add("$p", "P", BTreeMap::new())
             .into(),
     );

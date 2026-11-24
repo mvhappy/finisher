@@ -90,7 +90,7 @@ pub fn plan(b: &mut Builder<'_>, cmd: &StyleCmd, suffix: &str) -> Result<Value, 
             let (op, pack) = match a.from.as_deref() {
                 Some(f) if f.starts_with('@') => {
                     let (style, pack) = pack_style(b.backend, f)?;
-                    (copy_of_style(&style, f).add(&id, &a.name, own), Some(pack))
+                    (copy_of_style(&style, f)?.add(&id, &a.name, own), Some(pack))
                 }
                 Some(f) if f.starts_with(fin_core::captions::PRESET_PREFIX) => {
                     (copy_of(f)?.add(&id, &a.name, own), None)

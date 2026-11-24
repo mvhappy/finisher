@@ -37,7 +37,7 @@ pub(crate) fn bounds_error(e: crate::model::BoundsError) -> CoreError {
         e.message,
         json!({ "path": e.path }),
         "keep the insets inside the reference size (at most 16384 px each), a zone name of at \
-         most 64 bytes and an origin of 1 to 128 bytes",
+         most 64 bytes and an origin of 1 to 170 bytes",
     )
 }
 
