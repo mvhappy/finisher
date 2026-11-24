@@ -23485,6 +23485,17 @@
       ],
       "type": "object"
     },
+    "SessionTrigger": {
+      "description": "What started the session.",
+      "enum": [
+        "user",
+        "savedPrompt",
+        "subagent",
+        "hook",
+        "eval"
+      ],
+      "type": "string"
+    },
     "SessionUnclean": {
       "description": "A start found the previous run still open in `state.json`.",
       "properties": {

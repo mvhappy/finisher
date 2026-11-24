@@ -39,7 +39,7 @@
 //   statically; `argsHash` is still the hash of the raw input, so joins with v1 entries hold.
 import type { Approval, ApprovalKind, Harness, Session, ToolCallPayload, Usage, Weights } from "@finisher/contracts";
 import { FIN_ERROR_CODES } from "../console/exit-codes.ts";
-import type { AgentApproval, AgentSession, AgentToolCall, AgentToolResult, AgentTurn, Attribution, Body, SessionTotals } from "@finisher/core-types";
+import type { AgentApproval, AgentSession, AgentToolCall, AgentToolResult, AgentTurn, Attribution, Body, SessionTotals, SessionTrigger } from "@finisher/core-types";
 import type { Journal } from "@finisher/fin-node";
 import type { Clock, Ids } from "./clock.ts";
 import { blobOf, bodyOf, type CaptureMeta, captureMeta, hashOf, splitRequest } from "./journal-content.ts";
@@ -65,8 +65,6 @@ export interface AgentJournalDeps {
 // unkeyed `blake3:` hashes and raw txIds, which the journal names, hashes and keys.
 // The stored types' kind lists are open (`StoredName`, #322); what this writer sends is closed,
 // the wire forms' enums, so a value no build knows fails to compile here.
-/** fin-core's `SessionTrigger` (the wire form's enum). */
-type SessionTrigger = "user" | "savedPrompt" | "subagent" | "hook" | "eval";
 type Lists = { readonly harness: Harness; readonly weights: Weights };
 export type TurnMeta = Omit<AgentTurn, "modelHash" | "upstreamHash" | keyof Lists> & Lists;
 export type SessionMeta = Omit<AgentSession, "modelHash" | keyof Lists | "trigger"> & Lists & { readonly trigger: SessionTrigger };

@@ -703,18 +703,18 @@ fn every_kind_holding_a_stored_name_is_a_wire_kind() {
                 "{} holds a StoredName",
                 k.name
             );
-            holding.push(k.name);
+            holding.push((k.name, k.version));
         }
     }
     assert_eq!(
         holding,
         [
-            "agent.session",
-            "agent.turn",
-            "agent.toolCall",
-            "agent.toolResult",
-            "agent.approval",
-            "agent.toolCall"
+            ("agent.session", 1),
+            ("agent.turn", 1),
+            ("agent.toolCall", 2),
+            ("agent.toolResult", 1),
+            ("agent.approval", 1),
+            ("agent.toolCall", 1)
         ]
     );
     let def = &(kind("agent.toolCall", 2).unwrap().schema)()["$defs"]["StoredName"];

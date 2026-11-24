@@ -2,7 +2,7 @@
 
 Goal: D51 Task 6 (#322): the journal's `agent.toolCall` v2 in the neutral shape; stored names outside the table are kept (plan `docs/superpowers/plans/2026-11-23-arch-errors.md`, Task 6).
 
-Status: steps 6.1-6.4 done and the review's four suggestions fixed; 6.5 verified except what needs the third_party submodules. Not merged.
+Status: Task 6 done; review fixes and the re-check blocker (generated `SessionTrigger`) done; landing next.
 
 Next step: on a host with the submodules run `pnpm gates` in full and the server cases of `agent-journal-server` and `agent-tool-call` tests; then merge into integration.
 
