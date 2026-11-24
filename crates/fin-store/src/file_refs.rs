@@ -25,9 +25,10 @@
 //!   extends it ([`note_acquired`]) only when no other writer shows (the ordering rule's
 //!   `wait` is false), the stored epoch is the last one, and every epoch the acquisition
 //!   skipped is a claim of this server (a leftover claim of its own, owner decision
-//!   2026-11-24). A failed write leaves the old value, so the proof stays broken. A database
-//!   without the key starts the chain at an acquisition with no other writer, when
-//!   `segmentWriters` names no other server.
+//!   2026-11-24). An acquisition that does not extend it writes `broken`, for good: its own
+//!   claim would otherwise let the next lone acquisition skip over it. A database without the
+//!   key starts the chain at its first acquisition if that has no other writer and
+//!   `segmentWriters` names no other server; otherwise that first acquisition breaks it.
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -41,6 +42,9 @@ use crate::{Store, StoreError};
 
 /// The `meta` key of the sole-writer chain (module docs).
 pub(crate) const SOLE_WRITER_EPOCH: &str = "soleWriterEpoch";
+
+/// [`SOLE_WRITER_EPOCH`]'s value once the chain is broken: never extended again.
+const BROKEN: &str = "broken";
 
 /// A content digest's length in hex digits (BLAKE3).
 const DIGEST_HEX: usize = 64;
@@ -93,7 +97,7 @@ impl Store {
         if compaction_doubt(&status.compaction) {
             doubts.push("compaction");
         }
-        if !crate::rebuild::incomplete(&self.conn).is_empty() {
+        if salvage_incomplete(&self.conn)? {
             doubts.push("salvageIncomplete");
         }
         if log_gap(&self.conn)? {
@@ -230,12 +234,21 @@ fn own_ids(conn: &Connection, current: &str) -> Result<BTreeSet<String>, StoreEr
     Ok(ids)
 }
 
-/// `segmentWriters` names no other server.
+/// `segmentWriters` names no other server. A value that does not parse names one.
 fn no_foreign_writer(conn: &Connection, current: &str) -> Result<bool, StoreError> {
     let own = own_ids(conn, current)?;
-    Ok(crate::history::segment_writers(conn)?
-        .iter()
-        .all(|w| own.contains(w)))
+    let Some(raw) = meta(conn, "segmentWriters")? else {
+        return Ok(true);
+    };
+    Ok(serde_json::from_str::<Vec<String>>(&raw)
+        .is_ok_and(|writers| writers.iter().all(|w| own.contains(w))))
+}
+
+/// `meta` `salvageIncomplete` lists a salvage (acknowledged or not), or does not parse.
+fn salvage_incomplete(conn: &Connection) -> Result<bool, StoreError> {
+    Ok(meta(conn, "salvageIncomplete")?.is_some_and(|raw| {
+        serde_json::from_str::<Vec<Value>>(&raw).map_or(true, |v| !v.is_empty())
+    }))
 }
 
 /// The sole-writer proof (module docs) at `epoch`, the lease held now (`None`: not held).
@@ -248,8 +261,10 @@ fn sole_writer(conn: &Connection, current: &str, epoch: Option<u64>) -> Result<b
 }
 
 /// Extends (or starts) the sole-writer chain at an acquisition of `epoch` (module docs).
-/// `wait`: the ordering rule found another writer. Best effort: a database that cannot say,
-/// or a write that fails, leaves the chain broken.
+/// `wait`: the ordering rule found another writer. An acquisition that does not extend it
+/// breaks it for good ([`BROKEN`]): the epochs it skipped hold this server's own claim, which
+/// the next acquisition would otherwise count as a lone one of its own. A database that
+/// cannot say breaks it too.
 pub(crate) fn note_acquired(
     conn: &Connection,
     current: &str,
@@ -269,9 +284,15 @@ pub(crate) fn note_acquired(
         };
         Ok(chain_extends(previous, current, stored, epoch))
     };
-    if extend().unwrap_or(false) {
-        let _ = set_meta(conn, SOLE_WRITER_EPOCH, &epoch.to_string());
-    }
+    let value = if extend().unwrap_or(false) {
+        epoch.to_string()
+    } else {
+        BROKEN.to_string()
+    };
+    // A failed write of the new epoch leaves the old one: the proof fails for this lease, and
+    // the next lone acquisition extends over our own claim at it, which no other server could
+    // have held. A failed write of `BROKEN` is the residual: a database that cannot write.
+    let _ = set_meta(conn, SOLE_WRITER_EPOCH, &value);
 }
 
 /// Whether an acquisition of `epoch` follows `stored` with no other server in between: every

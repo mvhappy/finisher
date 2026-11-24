@@ -168,7 +168,7 @@ fn a_digest_is_found_after_undo_and_after_undo_then_redo() {
 #[test]
 fn a_digest_is_found_in_any_path_form() {
     for path in [
-        matte("/Users/ann/Projects/Demo/assets/"),
+        matte("/projects/demo/assets/"),
         matte("./assets/"),
         format!("assets/MATTE-{}.MP4", D.to_ascii_uppercase()),
         format!("C:\\Demo\\assets\\matte-{D}.mp4"),
@@ -411,6 +411,19 @@ fn an_incomplete_salvage_is_a_doubt() {
     )
     .unwrap();
     assert!(doubts(&mut s).contains(&"salvageIncomplete"));
+    // Acknowledged, it is still a salvage that could not read everything.
+    set_meta(
+        &s.conn,
+        "salvageIncomplete",
+        r#"[{"copy":"copy.fdb","errors":["x"],"at":0,"acknowledged":true}]"#,
+    )
+    .unwrap();
+    assert!(doubts(&mut s).contains(&"salvageIncomplete"));
+    // A value that does not parse fails closed.
+    set_meta(&s.conn, "salvageIncomplete", "{").unwrap();
+    assert!(doubts(&mut s).contains(&"salvageIncomplete"));
+    set_meta(&s.conn, "salvageIncomplete", "[]").unwrap();
+    assert!(!doubts(&mut s).contains(&"salvageIncomplete"));
 }
 
 #[test]
@@ -501,11 +514,22 @@ fn another_writer_breaks_the_chain_for_good() {
         let c = meta_db();
         set_meta(&c, SOLE_WRITER_EPOCH, "2").unwrap();
         note_acquired(&c, "me", &previous(claims), epoch, wait);
-        assert_eq!(chain(&c).as_deref(), Some("2"), "{claims:?} {epoch} {wait}");
-        // Every later lone acquisition sees the old value: still broken.
-        let later = epoch.max(3) + 1;
-        note_acquired(&c, "me", &previous(&[]), later, false);
-        assert_eq!(chain(&c).as_deref(), Some("2"), "later at {later}");
+        assert_eq!(
+            chain(&c).as_deref(),
+            Some(BROKEN),
+            "{claims:?} {epoch} {wait}"
+        );
+        assert!(!sole_writer(&c, "me", Some(epoch)).unwrap());
+        // The next lone acquisition finds this one's own claim below it: still broken.
+        note_acquired(
+            &c,
+            "me",
+            &previous(&[(epoch, Some("me"))]),
+            epoch + 1,
+            false,
+        );
+        assert_eq!(chain(&c).as_deref(), Some(BROKEN), "later at {}", epoch + 1);
+        assert!(!sole_writer(&c, "me", Some(epoch + 1)).unwrap());
     };
     broken(&[], 3, true); // the ordering rule saw another writer
     broken(&[(3, Some("you"))], 4, false); // a foreign claim in the skipped epochs
@@ -526,45 +550,62 @@ fn a_foreign_segment_writer_breaks_the_proof_and_keeps_the_chain_from_starting()
     );
     set_meta(&c, "segmentWriters", r#"["me-old","you"]"#).unwrap();
     assert!(!sole_writer(&c, "me", Some(1)).unwrap());
+    set_meta(&c, "segmentWriters", "not json").unwrap();
+    assert!(!sole_writer(&c, "me", Some(1)).unwrap(), "fails closed");
     let fresh = meta_db();
     set_meta(&fresh, "segmentWriters", r#"["you"]"#).unwrap();
     note_acquired(&fresh, "me", &previous(&[]), 1, false);
-    assert_eq!(chain(&fresh), None);
+    assert_eq!(chain(&fresh).as_deref(), Some(BROKEN));
+    // A first acquisition that waits never starts it either.
+    let waited = meta_db();
+    note_acquired(&waited, "me", &previous(&[]), 1, true);
+    note_acquired(&waited, "me", &previous(&[(1, Some("me"))]), 2, false);
+    assert_eq!(chain(&waited).as_deref(), Some(BROKEN));
 }
 
 #[test]
-fn a_failed_write_leaves_the_proof_broken() {
+fn a_failed_write_fails_this_lease_and_the_next_lone_one_extends_over_it() {
     let c = meta_db();
     note_acquired(&c, "me", &previous(&[]), 1, false);
     c.execute_batch("PRAGMA query_only = 1").unwrap();
     note_acquired(&c, "me", &previous(&[]), 2, false);
     assert_eq!(chain(&c).as_deref(), Some("1"));
     assert!(!sole_writer(&c, "me", Some(2)).unwrap());
+    // Epoch 2 was a lone acquisition of ours: its claim lets the next one extend.
+    c.execute_batch("PRAGMA query_only = 0").unwrap();
+    note_acquired(&c, "me", &previous(&[(2, Some("me"))]), 3, false);
+    assert_eq!(chain(&c).as_deref(), Some("3"));
 }
 
 #[test]
 fn a_store_extends_its_chain_across_reopens_and_another_server_breaks_it() {
     let (t, s) = store();
-    assert_eq!(
-        meta(&s.conn, SOLE_WRITER_EPOCH).unwrap().as_deref(),
-        Some("1")
-    );
+    let epoch = |s: &Store| meta(&s.conn, SOLE_WRITER_EPOCH).unwrap();
+    assert_eq!(epoch(&s).as_deref(), Some("1"));
     let (data, dir) = (t.path().join("data"), t.path().join("p"));
     s.close().unwrap();
     let mut s = Store::open(&data, &dir).unwrap();
-    assert_eq!(
-        meta(&s.conn, SOLE_WRITER_EPOCH).unwrap().as_deref(),
-        Some("2")
-    );
+    assert_eq!(epoch(&s).as_deref(), Some("2"));
     assert!(!doubts(&mut s).contains(&"otherWriter"));
     s.close().unwrap();
     // Another server takes the released lease: its acquisition replaced our record.
-    let mut b = Store::open(&t.path().join("data-b"), &dir).unwrap();
+    let data_b = t.path().join("data-b");
+    let mut b = Store::open(&data_b, &dir).unwrap();
     assert!(b.lease().is_some(), "{:?}", b.lease_state());
     assert!(doubts(&mut b).contains(&"otherWriter"));
     b.close().unwrap();
-    // And we, back after it, see its record replaced: broken for good.
+    // Its own lone re-acquisition does not start a chain it never had.
+    let mut b = Store::open(&data_b, &dir).unwrap();
+    assert!(b.lease().is_some());
+    assert!(doubts(&mut b).contains(&"otherWriter"));
+    b.close().unwrap();
+    // We, back after it, see its record replaced: broken, and still after a lone reopen.
     let mut s = Store::open(&data, &dir).unwrap();
     assert!(s.lease().is_some());
+    assert!(doubts(&mut s).contains(&"otherWriter"));
+    s.close().unwrap();
+    let mut s = Store::open(&data, &dir).unwrap();
+    assert!(s.lease().is_some());
+    assert_eq!(epoch(&s).as_deref(), Some(BROKEN));
     assert!(doubts(&mut s).contains(&"otherWriter"));
 }
