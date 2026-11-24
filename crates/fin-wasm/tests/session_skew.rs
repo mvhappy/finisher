@@ -10,8 +10,8 @@
 
 mod pending_support;
 
-use fin_core::{CoreError, MarkerAdd, Op, SCHEMA_VERSION};
 use fin_core::upgrade::{RECORD_FLOOR_KEY, SNAPSHOT_FLOOR_KEY};
+use fin_core::{CoreError, MarkerAdd, Op, SCHEMA_VERSION};
 use fin_wasm::core::session::Session;
 use pending_support::{GENERATION, Server, proposal, secs, server};
 use serde_json::{Value, json};
@@ -52,7 +52,13 @@ fn open(s: &Server, project: &Value) -> Result<Session, CoreError> {
 /// The server commits `ops`; its item as a newer writer would serve it: `tx.schemaVersion` the
 /// next version, the floor beside it when given, and `extra` ops (unknown to this build)
 /// appended to the intent.
-fn next_item(s: &mut Server, tx_id: &str, ops: Vec<Op>, floor: Option<u32>, extra: &[Value]) -> String {
+fn next_item(
+    s: &mut Server,
+    tx_id: &str,
+    ops: Vec<Op>,
+    floor: Option<u32>,
+    extra: &[Value],
+) -> String {
     let c = s.foreign(tx_id, ops);
     let mut v = serde_json::to_value(&c).unwrap();
     v["tx"]["schemaVersion"] = json!(NEXT);
@@ -128,13 +134,21 @@ fn additive_record_with_an_unknown_op_applies_the_rest_and_is_read_only() {
     assert_newer(&e, "additive");
     assert_eq!(e.details["sinceRev"], at);
     // Proposing is refused the same way, and queues nothing.
-    let refused = sess.propose(&proposal("p1", &[serde_json::to_value(marker(&s, "$q", 2)).unwrap()])).unwrap_err();
+    let refused = sess
+        .propose(&proposal(
+            "p1",
+            &[serde_json::to_value(marker(&s, "$q", 2)).unwrap()],
+        ))
+        .unwrap_err();
     assert_eq!(refused.code, "NEWER_FORMAT");
     assert!(sess.pending().is_empty());
     // It keeps following: a later record (at this build's version) applies, still read-only.
     let op = marker(&s, "$n", 3);
     let later = s.foreign("n2", vec![op]);
-    assert_eq!(sess.apply(&serde_json::to_string(&later).unwrap()).unwrap(), s.rev());
+    assert_eq!(
+        sess.apply(&serde_json::to_string(&later).unwrap()).unwrap(),
+        s.rev()
+    );
     assert_eq!(sess.project(), &s.head());
     assert_eq!(sess.writable().unwrap_err().details["sinceRev"], at);
 }

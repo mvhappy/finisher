@@ -28,7 +28,8 @@ pub(crate) struct Read {
 }
 
 fn as_u32(v: Option<&Value>) -> Option<u32> {
-    v.and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok())
+    v.and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
 }
 
 /// The item's version when it is above this build's (else `None`); `NEWER_FORMAT`

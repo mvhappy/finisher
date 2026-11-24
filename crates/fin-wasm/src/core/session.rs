@@ -187,7 +187,8 @@ impl Session {
         let (applied, skipped) =
             fin_core::apply_committed_tolerant(&self.project, &c.tx, &c.bindings, &read.dropped)
                 .map_err(|e| e.with_fix(REPLAY_FIX))?;
-        if self.partial.is_none() && (read.unread || !read.dropped.is_empty() || !skipped.is_empty())
+        if self.partial.is_none()
+            && (read.unread || !read.dropped.is_empty() || !skipped.is_empty())
         {
             self.partial = Some(PartialMark {
                 since_rev: rev,
