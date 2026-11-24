@@ -1108,10 +1108,9 @@ fn asset_valued_transition_params_are_references() {
     assert_eq!(e.code, "NOT_FOUND", "{e:?}");
 }
 
-/// `asset.remove` of an asset a transition param names must be `ASSET_IN_USE`; the check is in
-/// `ops/asset_remove.rs` (the schema 9 stream's file).
+/// `asset.remove` of an asset a transition param names is `ASSET_IN_USE`: the transition is
+/// listed among its users.
 #[test]
-#[ignore = "needs ops/asset_remove.rs to count transition params as users (A1's file)"]
 fn removing_an_asset_a_transition_param_names_is_in_use() {
     let p = clips();
     let a = apply_tx_mode(

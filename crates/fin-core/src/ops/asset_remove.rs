@@ -2,8 +2,9 @@
 //! and the inverse of `asset.add`). An asset in use is `ASSET_IN_USE` (structural: nothing may
 //! name a missing asset): by an item showing it (a clip, graphic or image), an item's effect
 //! naming it (a `lut` effect's `asset` param), an item's mask naming it as its matte (schema 7),
-//! or a font pin of it (`source: asset`). The details list them: `items` (and `clips`, as 4B
-//! named it) and `pins` (their keys). The diff records it (`removed`); the inverse is
+//! a transition param naming it (schema 9), or a font pin of it (`source: asset`). The details
+//! list them: `items` (and `clips`, as 4B named it; a transition's id among them) and `pins`
+//! (their keys). The diff records it (`removed`); the inverse is
 //! `asset.add` with its literal id and every field.
 
 use serde_json::json;
@@ -11,7 +12,7 @@ use serde_json::json;
 use crate::error::CoreError;
 use crate::ids::IdAlloc;
 use crate::model::{FontSource, Item, Project};
-use crate::ops::util::{OpDiff, asset, items, wrong_op};
+use crate::ops::util::{OpDiff, asset, items, tracks, wrong_op};
 use crate::ops::{AssetAdd, Bindings, Op};
 use crate::rebase::{Footprint, Touch};
 use crate::time::Rational;
@@ -36,6 +37,12 @@ pub(crate) fn validate(
     let users: Vec<&str> = items(project)
         .filter(|c| uses(c, &id))
         .map(|c| c.id.as_str())
+        .chain(
+            tracks(project)
+                .flat_map(|t| &t.transitions)
+                .filter(|t| t.params.values().any(|v| v.asset() == Some(id.as_str())))
+                .map(|t| t.id.as_str()),
+        )
         .collect();
     let pins: Vec<&str> = project
         .fonts
