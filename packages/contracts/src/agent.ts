@@ -474,6 +474,13 @@ export type ProviderInfo = typeof ProviderInfo.Type;
 export const LocalPreset = Schema.Literals(["ollama", "lmstudio", "custom"]);
 
 /**
+ * `agent.providers {fresh?}`: `fresh` asks the CLIs again (`--version`, `auth status`) instead of
+ * reading the detection cache (`AUTH_TTL_MS`, 30 s), and the cache keeps that answer: plan 7H's
+ * check right before an eval session's start (#474). An agent's or MCP client's `fresh` is ignored (it reads the cache).
+ */
+export const AgentProvidersPayload = Schema.Struct({ fresh: Schema.optionalKey(Schema.Boolean) });
+
+/**
  * `agent.providers`: the harnesses, whether an OpenRouter key is set (never the key), and the
  * local endpoint's preset and whether it answers (never its address).
  */

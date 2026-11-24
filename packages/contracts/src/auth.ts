@@ -4,6 +4,7 @@ import { Schema } from "effect";
 import { AuditEntrySchema, AuditKindSchema } from "./audit.ts";
 import { EnvStateSchema, type ProtocolRange, ProtocolRangeSchema, RouteSchema } from "./devices.ts";
 import { HookEvent, HookLayer } from "./hooks.ts";
+import { SubjectIdSchema } from "./principal-is.ts";
 import { HUMAN_ONLY, SCOPES, type Scope, ScopeSchema } from "./scopes.ts";
 
 export const PrincipalKind = Schema.Literals(["anonymous", "local", "console", "device", "agent", "mcp", "plugin"]);
@@ -16,6 +17,11 @@ export const PrincipalSchema = Schema.Struct({
   projects: Schema.Union([Schema.Literal("*"), Schema.Array(Schema.String)]),
   branches: Schema.Union([Schema.Literal("*"), Schema.Array(Schema.String)]),
   human: Schema.Boolean,
+  /**
+   * The person this principal is (arch D53): set on person principals only (`local`, `console`,
+   * `device`), never on an agent, MCP or plugin one. Ask `principal-is.ts`, not `kind`.
+   */
+  subject: Schema.optionalKey(SubjectIdSchema),
 });
 export type Principal = typeof PrincipalSchema.Type;
 

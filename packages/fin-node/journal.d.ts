@@ -1,6 +1,6 @@
 // The diagnostics journal (`<serverData>/events/`), the agent-trace store
-// (`<serverData>/agent-traces/`) and their helpers: the native `Journal` of `index.js`, split
-// from `index.d.ts`, which re-exports this file.
+// (`<serverData>/agent-traces/`) and their helpers: the native `Journal` of `journal.js`, re-exported
+// by `index.d.ts`.
 
 /**
  * The diagnostics journal of a server data folder (`<serverData>/events/`, spec §21.1), which

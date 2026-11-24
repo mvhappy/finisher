@@ -485,10 +485,17 @@ describe("ws-client", () => {
     await conn.until((f) => requests(f).length === 1);
     // `fin`'s code for a server that does not answer in time (`crates/fin/src/client.rs`).
     await expect(c.projectList({})).rejects.toMatchObject({ code: "SERVER_TIMEOUT", details: { tag: "project.list", timeoutMs: 80 } });
-    // The timed-out call is stopped on the server; a late answer is dropped.
+    // The timed-out call is stopped on the server and forgotten at once (only the stream runs);
+    // a late answer is dropped and does not reach the next call.
     const [sub, list] = requests(await conn.until((f) => f.some((x) => x._tag === "Interrupt")));
     expect(conn.received.filter((x) => x._tag === "Interrupt")).toEqual([{ _tag: "Interrupt", requestId: list!.id }]);
+    expect(c.stats().calls).toBe(1);
     conn.succeed(list!.id, { projects: [] });
+    const next = c.projectList({});
+    const [, , again] = requests(await conn.until((f) => requests(f).length === 3));
+    conn.succeed(again!.id, { projects: ["p2"] });
+    await expect(next).resolves.toEqual({ projects: ["p2"] });
+    expect(c.stats().calls).toBe(1);
     // The stream outlives the call's timeout.
     await tick(120);
     conn.chunk(sub!.id, [{ rev: 4 }]);
@@ -497,6 +504,40 @@ describe("ws-client", () => {
     await run;
     expect(ops).toEqual([{ rev: 4 }]);
     expect(c.stats().calls).toBe(0);
+  });
+
+  it("unary_call_times_out_while_the_socket_opens", async () => {
+    // The ticket is still being minted when the timeout fires: the call fails, and the socket
+    // that opens afterwards carries no request for it.
+    const s = await server({ onRequest: (conn, req) => conn.succeed(req.id, {}) });
+    let release!: (t: string) => void;
+    const c = client({ url: s.url, ticket: () => new Promise((r) => (release = r)), callTimeoutMs: 50 });
+    await expect(c.projectList({})).rejects.toMatchObject({ code: "SERVER_TIMEOUT", details: { tag: "project.list" } });
+    release("t1");
+    const conn = await s.conn();
+    await tick();
+    expect(requests(conn.received)).toEqual([]);
+    expect(c.stats().calls).toBe(0);
+    // A socket that never opens at all: the timeout covers it too.
+    class SilentSocket extends EventTarget {
+      readonly protocol = "";
+      binaryType = "blob";
+      send(): void {}
+      close(): void {}
+    }
+    const hung = client({ url: s.url, ticket: tickets().next, WebSocket: SilentSocket, callTimeoutMs: 50 });
+    await expect(hung.projectList({})).rejects.toMatchObject({ code: "SERVER_TIMEOUT" });
+  });
+
+  it("server_timeout_fix_names_the_txId_only_for_a_commit", async () => {
+    const s = await server();
+    const c = client({ url: s.url, ticket: tickets().next, callTimeoutMs: 50 });
+    const tx = { txId: "x", author: "a", branch: "main", baseRev: 3, schemaVersion: 8, ops: [] };
+    const fix = (p: Promise<unknown>): Promise<string> => p.then(() => "", (e: { fix?: string }) => e.fix ?? "");
+    const [list, commit] = await Promise.all([fix(c.projectList({})), fix(c.txCommit(tx as never))]);
+    expect(list).toMatch(/responsive/);
+    expect(list).not.toMatch(/txId|commit/);
+    expect(commit).toMatch(/same txId/);
   });
 
   it("unencodable_payload_registers_nothing", async () => {
