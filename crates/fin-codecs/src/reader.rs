@@ -7,6 +7,7 @@
 
 use std::collections::VecDeque;
 use std::io::{Read, Seek};
+use std::sync::Arc;
 
 use fin_container::{Demuxer, Limits, VideoTrack};
 use fin_core::CoreError;
@@ -42,7 +43,8 @@ fn at(e: CoreError, backend: &str, index: usize) -> CoreError {
 /// A demuxer, a decoder and the track's tables.
 pub struct FrameReader<R: Read + Seek> {
     demux: Demuxer<R>,
-    track: VideoTrack,
+    /// Shared with a decoder session the reader opens (#602).
+    track: Arc<VideoTrack>,
     decoder: Box<dyn VideoDecoder>,
     /// The run in progress: the sample it began at (a sync sample) and the next one to send,
     /// both in decode order.
@@ -85,16 +87,15 @@ impl<R: Read + Seek> FrameReader<R> {
         max_pixels: u32,
     ) -> Result<Self, CoreError> {
         let demux = Demuxer::open(r, limits)?;
-        let track = demux.video().cloned().ok_or_else(|| {
+        let track = demux.video().cloned().map(Arc::new).ok_or_else(|| {
             CoreError::new("NOT_FOUND", "the file has no video track")
                 .with_details(json!({ "kind": "videoTrack" }))
         })?;
         let decoder = open_decoder(
             &DecoderConfig {
-                track: &track,
                 threads,
                 max_pixels,
-                adapter: None,
+                ..DecoderConfig::shared(&track)
             },
             caps,
         )?;
