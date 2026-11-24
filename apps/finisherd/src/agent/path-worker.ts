@@ -2,13 +2,15 @@
 // the plan/Q3a write check (`path-job.ts`) run in one long-lived worker thread per finisherd, never
 // on the event loop, so a request path on a dead mount (an NFS server gone) cannot block finisherd.
 //
-// - **One job at a time**, in order, on a monotonic clock. While a job waits for a worker to load
-//   (the first or a replacement) it is bounded by the start bound (`START_MS`); once the worker is
-//   ready, its own deadline (`GUARD_DEADLINE_MS`) runs from the later of when it was asked and when
-//   the worker became ready, over its wait in the queue and its run. A reply that arrives past it is
-//   refused (denied), whatever the timer has done. `permissions.ts` prewarms the worker when it is
-//   built and `sandbox.ts` when a session with a CLI home opens (`prewarm`).
-// - **Fail closed at the deadline**: the job is answered `DENIED` (the guard's `unresolvable`, the
+// - **One job at a time**, in order, on a monotonic clock, under two bounds (#576). Its **run**
+//   (`GUARD_DEADLINE_MS`) counts from when it is sent to the worker, so a burst of parallel checks
+//   (Claude Code runs Read/Glob/Grep side by side) is not denied for its wait behind healthy ones.
+//   Its **wait in the queue** (`QUEUE_MS`) counts from the later of when it was asked and when the
+//   worker became ready; while it waits for a worker to load (the first or a replacement) the start
+//   bound (`START_MS`) holds instead. A job past either bound is denied, and a reply that arrives
+//   past the run's is refused, whatever the timer has done. `permissions.ts` prewarms the worker
+//   when it is built and `sandbox.ts` when a session with a CLI home opens (`prewarm`).
+// - **Fail closed at either bound**: the job is answered `DENIED` (the guard's `unresolvable`, the
 //   write outside). One that was running marks its worker stuck: it is told to `terminate()` (not
 //   awaited: a thread in a syscall that never returns cannot stop) and a fresh one loads at once.
 //   A slow but alive home is denied rather than allowed slowly. A worker that fails or exits
@@ -21,7 +23,8 @@
 //   worker still loading and every stuck worker are reported to the exit guard (`exit-guard.ts`),
 //   which then ends the process by `SIGKILL` instead of hanging.
 // - **A cold start can wait** up to `START_MS` (10 s) for a decision: the price of answering one
-//   that arrives while the worker loads rather than denying it; the prewarms make it rare.
+//   that arrives while the worker loads rather than denying it; the prewarms make it rare. A burst
+//   can wait up to `QUEUE_MS` (10 s) behind the jobs ahead: the price of answering it, not denying.
 // - **What crosses** (`path-job.ts`): the request's paths only, never its content; each thread gets
 //   an empty environment (`env: {}`): the job reads none.
 // - **In-process**: a job on a test's virtual file system (a `PathEnv` object, which cannot be
@@ -32,11 +35,20 @@ import { stuckSource } from "./exit-guard.ts";
 import { DENIED, type PathAnswer, type PathJob, runPathJob } from "./path-job.ts";
 
 /**
- * How long a path job may take (ms), queue and load included. A healthy guard over a full
- * inventory (`SCAN_BUDGET`, 50,000 entries) and a search scan takes far longer than a single
- * probe's 100 ms (`path-probe.ts`), so the bound is wide; past it the home is treated as dead.
+ * How long a path job may run in the worker (ms), from when it is sent; its wait is bounded apart
+ * (`QUEUE_MS`). A healthy guard over a full inventory (`SCAN_BUDGET`, 50,000 entries) and a search
+ * scan takes far longer than a single probe's 100 ms (`path-probe.ts`), so the bound is wide; past
+ * it the home is treated as dead.
  */
 export const GUARD_DEADLINE_MS = 1000;
+/**
+ * How long a path job may wait in the queue for the jobs ahead of it (ms; #576). The start bound's
+ * 10 s, the longest wait for a decision already accepted (a cold start, module docs): it covers a
+ * burst of about ten checks that each take the full run bound, or thirty at the 300 ms a busy home
+ * measured, and a dead home cannot stretch it, since each job ahead is cut at its own run bound and
+ * at `STUCK_MAX` stuck workers every waiting job is denied at once.
+ */
+export const QUEUE_MS = 10_000;
 /** How long a worker may take to load (ms); a job waiting for the load is bounded by it instead of its deadline. */
 export const START_MS = 10_000;
 /** The stuck workers (past their deadline, not yet exited) at which every job is denied at once. */
@@ -50,6 +62,8 @@ export interface PathWorkerOptions {
   /** Passed to each thread (tests). */
   readonly workerData?: unknown;
   readonly deadlineMs?: number;
+  /** How long a job may wait in the queue (`QUEUE_MS`). */
+  readonly queueMs?: number;
   /** How long a worker may take to load before it counts as stuck (`START_MS`). */
   readonly startMs?: number;
   readonly stuckMax?: number;
@@ -62,7 +76,7 @@ interface Asked {
   readonly resolve: (a: PathAnswer) => void;
   /** On `now`: when it was asked. */
   readonly asked: number;
-  /** On `now`: past it the job is denied (the start bound while it waits for a load, module docs). */
+  /** On `now`: past it the job is denied (queued: its queue bound, or the start bound while it waits for a load; sent: its run bound; module docs). */
   deadline: number;
   /** Waiting for a worker to load. */
   loading: boolean;
@@ -86,6 +100,7 @@ export class PathWorker {
   readonly #entry: URL;
   readonly #workerData: unknown;
   readonly #deadlineMs: number;
+  readonly #queueMs: number;
   readonly #startMs: number;
   readonly #stuckMax: number;
   readonly #now: () => number;
@@ -100,6 +115,7 @@ export class PathWorker {
     this.#entry = o.entry ?? ENTRY;
     this.#workerData = o.workerData;
     this.#deadlineMs = o.deadlineMs ?? GUARD_DEADLINE_MS;
+    this.#queueMs = o.queueMs ?? QUEUE_MS;
     this.#startMs = o.startMs ?? START_MS;
     this.#stuckMax = o.stuckMax ?? STUCK_MAX;
     this.#now = o.now ?? (() => performance.now());
@@ -125,7 +141,7 @@ export class PathWorker {
     if (typeof platform === "object") return Promise.resolve(runPathJob(job, platform));
     return new Promise((resolve) => {
       const asked = this.#now();
-      const a: Asked = { job, resolve, asked, deadline: asked + this.#deadlineMs, loading: false, done: false };
+      const a: Asked = { job, resolve, asked, deadline: asked + this.#queueMs, loading: false, done: false };
       this.#arm(a);
       this.#queue.push(a);
       this.#pump();
@@ -154,13 +170,13 @@ export class PathWorker {
     }
   }
 
-  /** `t` is ready: each job that waited for it gets its own deadline, from the later of its ask and now. */
+  /** `t` is ready: each job that waited for it gets its queue bound, from the later of its ask and now. */
   #loaded(): void {
     const now = this.#now();
     for (const a of this.#queue) {
       if (!a.loading) continue;
       a.loading = false;
-      a.deadline = Math.max(a.asked, now) + this.#deadlineMs;
+      a.deadline = Math.max(a.asked, now) + this.#queueMs;
       this.#arm(a);
     }
   }
@@ -276,10 +292,14 @@ export class PathWorker {
     }
     if (!t.ready) return this.#loading(t);
     const a = this.#queue.shift()!;
-    if (this.#now() >= a.deadline) {
+    const now = this.#now();
+    if (now >= a.deadline) {
       this.#answer(a, DENIED);
       return this.#pump();
     }
+    // Sent: its run bound counts from now (module docs).
+    a.deadline = now + this.#deadlineMs;
+    this.#arm(a);
     a.id = this.#next++;
     try {
       t.w.postMessage({ id: a.id, job: a.job });
