@@ -23,8 +23,7 @@
 // and carries `// kind-classifier: <what it maps to>` on its `switch` or `if`, or on the line
 // above. A line of another union sharing a member name ends `// kind-check: <reason>`.
 // Comment lines and tests are not read; a bare `kind` not destructured from a principal (a
-// credential kind argument) is not a read. A site that waits for another branch, whose line a
-// marker would conflict with, is in DEFERRED.
+// credential kind argument) is not a read.
 // Limits (a line-level scan, not a type check): a comparison split across lines, a kind used as
 // an index (`COUNT[p.kind]`), a `new Set([...]).has(x.kind)` whose object is not named as a
 // principal, `p["human"]`, a field copy that computes (`human: p.human && x`), and folders
@@ -38,13 +37,6 @@ export const ROOTS = ["apps/finisherd/src/", "packages/contracts/src/"];
 export const PREDICATES = "packages/contracts/src/principal-is.ts";
 export const KINDS = ["anonymous", "local", "console", "device", "agent", "mcp", "plugin"];
 
-/** Sites left for another branch to change (its line is theirs too): path and trimmed text. */
-export const DEFERRED = [
-  // `isDevice`: deferred until arch-309-rollback-person lands (#309).
-  { path: "apps/finisherd/src/chain/resolve.ts", text: 'const restricted = p === undefined || p.kind === "device" || p.projects !== "*";' },
-  // `isAgentSession`: deferred until arch-309-rollback-person lands (#309).
-  { path: "apps/finisherd/src/agent/rules.ts", text: 'if (input.principal.kind !== "agent") return undefined;' },
-];
 
 const K = KINDS.join("|");
 const OBJ = String.raw`([\w$]+(?:\??\.[\w$]+)*)\??`;
@@ -152,7 +144,6 @@ export function findings(path, text) {
       INLINE_LIST.test(line) ||
       pairs(line);
     if (!read) return;
-    if (DEFERRED.some((d) => d.path === path && d.text === line.trim())) return;
     if (CHECK_MARK.test(line) || CLASSIFIER_MARK.test(line) || (n > 0 && /^\s*\/\/\s*kind-classifier:\s*\S/.test(lines[n - 1]))) return;
     out.push(`PRINCIPAL_KIND ${path}:${n + 1}: ${line.trim().slice(0, 120)}`);
   });

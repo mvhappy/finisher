@@ -58,7 +58,7 @@
 //   (trusted) project-file rules of every project its call names (stage 3's resolved projects:
 //   `projectId`, `pinned`, a job's `project`, an opened folder's, and any `projectId`).
 import { stat } from "node:fs/promises";
-import type { FinError, Principal, Rule, RuleLayer, RuleWhere, Session } from "@finisher/contracts";
+import { type FinError, isAgentSession, type Principal, type Rule, type RuleLayer, type RuleWhere, type Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { Outcome, PolicyInput, PolicyRule } from "../chain/policy.ts";
 import { indexedProjectDir, opFilePath, opFiles, resolveWrites } from "../chain/resolve.ts";
@@ -532,7 +532,7 @@ export interface RuleSessions {
 export function commandRules(rules: RuleSource, sessions: RuleSessions, options: CommandRulesOptions = {}): PolicyRule {
   return (input) =>
     Effect.gen(function* () {
-      if (input.principal.kind !== "agent") return undefined;
+      if (!isAgentSession(input.principal)) return undefined;
       const session = sessions.get(input.principal.id);
       // Every project the call names (stage 3's), and any `projectId` besides: more projects can only add rules.
       const payloadProject = field(input.payload, "projectId");

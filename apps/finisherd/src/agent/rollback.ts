@@ -39,7 +39,7 @@
 //   `notice {rollback: …}` in the last run records every rollback. Once the undos landed the call
 //   succeeds: marking the runs or writing the notice failing (once more after a retry) is a
 //   `warning` in the answer.
-import type { FinError, Harness, Principal, Run, Session, TxGetResult } from "@finisher/contracts";
+import { agentSessionIdOf, type FinError, type Harness, type Principal, type Run, type Session, type TxGetResult } from "@finisher/contracts";
 import type { BranchView, WriteGuard } from "@finisher/core-types";
 import { Cause, Effect, Exit, Option } from "effect";
 import type { CallMeta } from "../diagnostics.ts";
@@ -221,7 +221,8 @@ export class Rollbacks {
     const { registry, ids, store } = this.#d;
     // Arch D44: the caller acting (a parent session as its own author) on the session's stack.
     // `stack` reaches the store only here: this call is the registry's, never a client's payload.
-    const parent = by.kind === "agent" ? store.get(by.id) : undefined;
+    const bySession = agentSessionIdOf(by);
+    const parent = bySession === undefined ? undefined : store.get(bySession);
     const author = stampedAuthor(by, { authorOf: () => (parent === undefined ? undefined : sessionAuthor(parent)) }) ?? authorOf(by);
     const stack = sessionAuthor(s);
     const history = async (op: "undo" | "redo", branch: string, extra: Record<string, unknown> = {}) => {
