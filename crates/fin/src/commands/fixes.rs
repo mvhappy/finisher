@@ -88,12 +88,30 @@ pub fn for_cli(e: CoreError) -> CoreError {
     e.with_fix(fix)
 }
 
-/// A `CONFLICT` of a write judged from its `seenRev` (arch D41, #303; plan Task 8 point 4): the
-/// fix names the author of the first conflict's record and says to read the branch, and
-/// `details.lines` has a line per conflict naming a record: its op, the record's rev and author,
-/// and each change of it that met the write. Any other error unchanged. No retry is made: the
-/// author has to look.
-pub fn seen_conflict(mut e: CoreError) -> CoreError {
+/// [`seen_conflict_then`] for an edit: "send the edit again".
+pub fn seen_conflict(e: CoreError) -> CoreError {
+    seen_conflict_then(e, "send the edit again")
+}
+
+/// A refusal of a write judged from its `seenRev` (arch D41, #303; plan Task 8 point 4), with
+/// `again` (what to do after reading) in its fix:
+/// - `CONFLICT`: the fix names the author of the first conflict's record and says to read the
+///   branch, and `details.lines` has a line per conflict naming a record: its op, the record's
+///   rev and author, and each change of it that met the write. No retry is made: the author has
+///   to look.
+/// - `HISTORY_REWOUND` with `details.seenRev` (the cursor's, not the base's): the fix says which
+///   reads move the cursor (`seen::SEES`; `fin log` or `branch ls` do not).
+///
+/// Any other error unchanged.
+pub fn seen_conflict_then(mut e: CoreError, again: &str) -> CoreError {
+    if e.code == "HISTORY_REWOUND"
+        && let Some(rev) = e.details.get("seenRev").and_then(Value::as_u64)
+    {
+        return e.with_fix(format!(
+            "your last read of the branch (rev {rev}) was before it was rebuilt or rewound: run \
+             fin view or fin status, then {again}"
+        ));
+    }
     let reason = e
         .details
         .get("reason")
@@ -116,13 +134,15 @@ pub fn seen_conflict(mut e: CoreError) -> CoreError {
     let fix = match reason {
         CHANGED_SINCE_SEEN => format!(
             "{who} changed it since you last read the branch (details.lines); read the branch \
-             (fin view) and send the edit again"
+             (fin view) and {again}"
         ),
         MOVED_SINCE_SEEN => format!(
             "{who} moved what it names since you last read the branch (details.lines); read the \
-             branch (fin view) and send the edit again"
+             branch (fin view) and {again}"
         ),
-        _ => "the branch was read too long ago: read the branch again (fin view)".to_string(),
+        _ => format!(
+            "the branch was read too long ago: read the branch again (fin view) and {again}"
+        ),
     };
     let lines: Vec<String> = conflicts.iter().filter_map(conflict_line).collect();
     if !lines.is_empty() {

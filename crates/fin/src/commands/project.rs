@@ -302,6 +302,7 @@ pub fn storage(backend: &dyn Backend, g: &Globals, cmd: &ProjectCmd) -> Result<V
         }
         ProjectCmd::Rebuild(_) => {
             let (report, offline) = backend.rebuild()?;
+            crate::seen::write::forget(backend); // its cursors named the old database (D41)
             json!({ "report": report, "offline": offline })
         }
         ProjectCmd::Compact(_) => json!({ "report": call("project.compact", json!({}))? }),

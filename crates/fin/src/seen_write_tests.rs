@@ -11,7 +11,14 @@ fn conflict(reason: &str, author: Option<&str>) -> Value {
 }
 
 fn refusal(conflicts: Vec<Value>) -> CoreError {
-    CoreError::new("CONFLICT", "x").with_details(json!({ "conflicts": conflicts }))
+    refusal_at(conflicts, 5)
+}
+
+/// A refusal judged over a window whose head is `head` (the records name rev 5).
+fn refusal_at(conflicts: Vec<Value>, head: u64) -> CoreError {
+    CoreError::new("CONFLICT", "x").with_details(
+        json!({ "conflicts": conflicts, "seen": { "seenRev": 2, "baseRev": 4, "head": head } }),
+    )
 }
 
 #[test]
@@ -33,6 +40,11 @@ fn only_a_remap_by_ones_own_records_is_planned_again() {
         "fin"
     ));
     assert!(!own_remap(&refusal(vec![]), "fin"));
+    // One's own record before the head: another author's may follow it after the base.
+    assert!(!own_remap(&refusal_at(vec![moved("fin")], 6), "fin"));
+    let unjudged =
+        CoreError::new("CONFLICT", "x").with_details(json!({ "conflicts": [moved("fin")] }));
+    assert!(!own_remap(&unjudged, "fin"));
     let other =
         CoreError::new("HISTORY_REWOUND", "x").with_details(json!({ "conflicts": [moved("fin")] }));
     assert!(!own_remap(&other, "fin"));

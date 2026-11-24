@@ -2,7 +2,7 @@
 slug: reading-a-timeline
 title: Reading a timeline
 summary: Reading fin view's screenplay lines closely enough to find gaps, overlaps, sync slips and stray items.
-version: 3
+version: 4
 ---
 
 ## When to use it
@@ -68,7 +68,9 @@ in point. A difference in either is a sync slip.
 - **A refused write:** every write is judged from your last read. When another author changed
   what it touches since, it is refused `CONFLICT` (`CHANGED_SINCE_SEEN`, `MOVED_SINCE_SEEN`):
   the fix names the author, `details.lines` the rev and each change. Read the branch
-  (`fin view`), decide, then send the edit again; nothing retries it for you.
+  (`fin view`), decide, then send the edit again; nothing retries it for you. A
+  `HISTORY_REWOUND` naming `seenRev` means your last read came before the branch was rebuilt or
+  rewound: only a read like `fin view` or `fin status` moves it (`fin log` does not).
 
 ## Usual mistakes
 

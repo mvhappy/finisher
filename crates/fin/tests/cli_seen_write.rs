@@ -24,6 +24,7 @@ const DRY_RUN: &str = "tx.commit.dryRun";
 const PROJECT: &str = "01fakeproject0000000000000";
 const HEAD: u64 = 7;
 const PLUGIN: &str = "plugin:@acme/tools/edit";
+const LOOK: &str = "plugin:@acme/tools/look";
 
 fn generation(incarnation: &str) -> Value {
     json!({ "incarnation": incarnation, "n": 0 })
@@ -49,9 +50,15 @@ fn committed(p: &Value) -> Reply {
     Reply::Ok(answer)
 }
 
-/// `CONFLICT` as the store refuses a write judged from its `seenRev`.
+/// `CONFLICT` as the store refuses a write judged from its `seenRev`, naming a record at rev 6
+/// (the head is 7).
 fn refused(reason: &str, author: &str) -> Reply {
-    let since = json!({ "rev": 6, "author": author,
+    refused_at(reason, author, 6)
+}
+
+/// [`refused`] naming the record at `rev`.
+fn refused_at(reason: &str, author: &str, rev: u64) -> Reply {
+    let since = json!({ "rev": rev, "author": author,
         "changes": [{ "kind": "marker", "id": "mk1", "change": "updated", "op": 0 }], "shifts": [] });
     let conflict = json!({ "txId": "01me", "opIndex": 0, "reason": reason, "againstTx": "01tx6",
         "fix": "core", "details": { "since": since } });
@@ -105,10 +112,18 @@ impl Fake {
                     "name": PLUGIN, "plugin": "@acme/tools@1.0.0", "command": "edit", "title": "t",
                     "args": { "type": "object", "properties": { "op": { "type": "string" } },
                         "additionalProperties": false },
-                    "writes": true, "timeoutS": 10 }] })),
+                    "writes": true, "timeoutS": 10 }, {
+                    "name": LOOK, "plugin": "@acme/tools@1.0.0", "command": "look", "title": "t",
+                    "args": { "type": "object", "properties": { "op": { "type": "string" } },
+                        "additionalProperties": false },
+                    "writes": false, "timeoutS": 10 }] })),
+                "plugin.command.run" if p["name"] == LOOK => {
+                    Reply::Ok(json!({ "outcome": "data", "data": {} }))
+                }
                 "plugin.command.run" => {
                     Reply::Ok(json!({ "outcome": "accepted", "txId": "01p", "rev": HEAD + 1 }))
                 }
+                "project.rebuild" => Reply::Ok(json!({ "branches": [] })),
                 _ => Reply::fail("NOT_FOUND", json!({ "unexpected": tag })),
             }
         });
@@ -259,6 +274,11 @@ fn older_server_gets_no_seen_fields() {
         fake.cursor(),
         json!({ "rev": 3, "generation": generation("g1") })
     );
+    // An explicit `--seen-rev` such a server would drop unjudged is refused, nothing sent.
+    let flagged = fake.run(&[ADD, &["--seen-rev", "2"]].concat());
+    assert_eq!(flagged.code, 2, "{}", flagged.stdout);
+    assert_eq!(flagged.json["error"]["details"]["flag"], "seen-rev");
+    assert_eq!(fake.sent("tx.commit").len(), 1);
 }
 
 /// An agent credential the scripted fake's key proves (its `local.key`).
@@ -348,7 +368,7 @@ fn refusal_names_author_and_change() {
 fn own_author_remap_is_replanned_once() {
     // Refused once by the person's own record: planned again at the head, without a read.
     let fake = Fake::start(&[FEATURE], |n, p| match n {
-        0 => refused("MOVED_SINCE_SEEN", "fin"),
+        0 => refused_at("MOVED_SINCE_SEEN", "fin", HEAD),
         _ => committed(p),
     });
     support::ok(fake.run(ADD));
@@ -361,15 +381,21 @@ fn own_author_remap_is_replanned_once() {
     assert!(fake.sent("branch.seen").is_empty());
     // `$FIN_AUTHOR` is the person's own author.
     let fake = Fake::start(&[FEATURE], |n, p| match n {
-        0 => refused("MOVED_SINCE_SEEN", "me"),
+        0 => refused_at("MOVED_SINCE_SEEN", "me", HEAD),
         _ => committed(p),
     });
     let run = fake.run_with(ADD, &[("FIN_AUTHOR", "me")], None);
     assert_eq!(run.code, 0, "{}", run.stdout);
     // Once only: a second refusal is the answer.
-    let fake = Fake::start(&[FEATURE], |_, _| refused("MOVED_SINCE_SEEN", "fin"));
+    let fake = Fake::start(&[FEATURE], |_, _| {
+        refused_at("MOVED_SINCE_SEEN", "fin", HEAD)
+    });
     assert_eq!(fake.run(ADD).code, 4);
     assert_eq!(fake.sent("tx.commit").len(), 2);
+    // One's own record that is not the head's: another author's may follow it, shown.
+    let fake = Fake::start(&[FEATURE], |_, _| refused("MOVED_SINCE_SEEN", "fin"));
+    assert_eq!(fake.run(ADD).code, 4);
+    assert_eq!(fake.sent("tx.commit").len(), 1);
     // Another author's: shown, not retried.
     let fake = Fake::start(&[FEATURE], |_, _| {
         refused("MOVED_SINCE_SEEN", "agent:editor:s2")
@@ -462,15 +488,85 @@ fn plugin_refusal_names_author_and_change() {
     assert_eq!(run.code, 4, "{}", run.stdout);
     let e = &run.json["error"];
     assert_eq!(e["details"]["name"], PLUGIN);
-    assert!(
-        e["fix"]
-            .as_str()
-            .unwrap()
-            .starts_with("agent:editor:s2 changed it"),
-        "{e}"
-    );
+    let fix = e["fix"].as_str().unwrap();
+    assert!(fix.starts_with("agent:editor:s2 changed it"), "{e}");
+    assert!(fix.contains("run the command again"), "{e}");
     assert_eq!(
         e["details"]["lines"],
         json!(["op 0: rev 6 by agent:editor:s2 (fin log 01tx6): committed"])
     );
+}
+
+#[test]
+fn a_cursor_older_than_a_rebuild_or_rewind_says_which_read_moves_it() {
+    let fake = Fake::start(&[FEATURE], |_, _| {
+        Reply::fail(
+            "HISTORY_REWOUND",
+            json!({ "reason": "REBUILT", "seenRev": 3, "baseRev": HEAD, "branch": "main" }),
+        )
+    });
+    fake.set_cursor(3, "g0");
+    let run = fake.run(ADD);
+    assert_eq!(
+        run.json["error"]["code"], "HISTORY_REWOUND",
+        "{}",
+        run.stdout
+    );
+    let fix = run.json["error"]["fix"].as_str().unwrap();
+    assert!(
+        fix.starts_with(
+            "your last read of the branch (rev 3) was before it was rebuilt or rewound"
+        ),
+        "{fix}"
+    );
+    assert!(
+        fix.contains("fin view") && fix.contains("fin status"),
+        "{fix}"
+    );
+    // The base's own rewind (no `seenRev`) keeps the store's fix.
+    let fake = Fake::start(&[FEATURE], |_, _| {
+        Reply::fail(
+            "HISTORY_REWOUND",
+            json!({ "reason": "REBUILT", "baseRev": HEAD }),
+        )
+    });
+    let run = fake.run(ADD);
+    assert_eq!(run.json["error"]["fix"], "scripted", "{}", run.stdout);
+}
+
+#[test]
+fn rebuild_forgets_the_persons_cursors_of_the_project() {
+    let fake = Fake::person();
+    fake.set_cursor(3, "g1");
+    support::ok(fake.run(&["project", "rebuild"]));
+    assert_eq!(fake.cursor(), Value::Null);
+    // The next write is a blind first write at the rebuilt database's generation.
+    support::ok(fake.run(ADD));
+    let commit = &fake.sent("tx.commit")[0];
+    assert_eq!(commit["tx"]["seenRev"], HEAD, "{commit}");
+    assert_eq!(commit["seenGeneration"], generation("g1"));
+}
+
+#[test]
+fn plugin_runs_take_no_seen_rev_and_reads_send_none() {
+    let fake = Fake::person();
+    fake.set_cursor(3, "g1");
+    for args in [
+        &["@acme/tools", "edit", "--op", "x", "--seen-rev", "2"][..],
+        &["@acme/tools", "--seen-rev", "2", "edit", "--op", "x"],
+        &["--seen-rev", "2", "@acme/tools", "edit", "--op", "x"],
+    ] {
+        let run = fake.run(args);
+        assert_eq!(run.code, 2, "{args:?}: {}", run.stdout);
+        assert_eq!(
+            run.json["error"]["details"]["flag"], "--seen-rev",
+            "{args:?}"
+        );
+    }
+    assert!(fake.sent("plugin.command.run").is_empty());
+    // A read-only command commits nothing: no snapshot is read for it, no `seenRev` sent.
+    support::ok(fake.run(&["@acme/tools", "look", "--op", "x"]));
+    let run = &fake.sent("plugin.command.run")[0];
+    assert!(run.get("seenRev").is_none(), "{run}");
+    assert!(fake.sent("snapshot.get").is_empty());
 }

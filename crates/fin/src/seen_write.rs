@@ -12,7 +12,12 @@
 //!   first write, still never remapped over another author's change.
 //!
 //! A principal whose cursor the server keeps (an agent or MCP credential) sends none: the
-//! server stamps it. An older server, or one offline, gets neither field.
+//! server stamps it. An older server, or one offline, gets neither field; an explicit
+//! `--seen-rev` there is `USAGE` (it would go unjudged).
+//!
+//! A cursor read before the branch was rebuilt or rewound below it is refused `HISTORY_REWOUND`
+//! (`details.seenRev`): the fix names the reads that move the cursor (`fin view`, `fin status`,
+//! `seen::SEES`). `fin project rebuild` forgets the person's cursors of the project ([`forget`]).
 //!
 //! After a commit the answer's `seenThrough` (the own-records rule, Task 4 point 8: the
 //! largest rev with no other author's record since `seenRev`) moves the file cursor by the ack
@@ -20,10 +25,16 @@
 //! refusal, a lost answer, an answer without `seenThrough` and a `--seen-rev` write move
 //! nothing.
 //!
-//! A refusal whose conflicts are all `MOVED_SINCE_SEEN` naming only the caller's own records is
-//! planned again at the head once, without a read: there is nothing unseen to read
-//! ([`replanned`]). Any other refusal is the answer, with the author, the rev and the changes
-//! that refused it (`commands::fixes::seen_conflict`).
+//! A refusal whose conflicts are all `MOVED_SINCE_SEEN` naming a record of the caller's own that
+//! is the head (the store names the first record after the base, so a record of its own at the
+//! head is the only one after the base) is planned again at the head once, without a read:
+//! there is nothing unseen to read ([`replanned`]); the retry is judged in full. Any other
+//! refusal is the answer, with the author, the rev and the changes that refused it
+//! (`commands::fixes::seen_conflict`).
+//!
+//! A `fin @<id>` run of a writing command sends the file cursor only when it was read at the
+//! branch's generation now ([`for_plugin`]): the payload names no generation, so a cursor of a
+//! rebuilt or rewound history runs blind from the head `fin` sees.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -84,13 +95,17 @@ pub fn for_write(
     tx: &mut Tx,
     opts: &mut CommitOpts,
 ) -> Result<(), CoreError> {
-    *pending() = None;
-    if backend.dry_run_only() || !backend.has_feature(super::FEATURE) || kept() {
+    if kept() {
         return Ok(());
     }
-    let Some(now) = snap.generation.clone() else {
-        return Ok(());
+    let judged = !backend.dry_run_only() && backend.has_feature(super::FEATURE);
+    let Some(now) = snap.generation.clone().filter(|_| judged) else {
+        return match seen_flag::get() {
+            Some(_) => Err(seen_flag::unjudged()),
+            None => Ok(()),
+        };
     };
+    *pending() = None;
     if let Some(rev) = seen_flag::get() {
         (tx.seen_rev, opts.seen_generation) = (Some(rev), Some(now));
         return Ok(());
@@ -132,6 +147,15 @@ pub fn for_plugin(backend: &dyn Backend, branch: &str) -> Result<Option<u64>, Co
     }))
 }
 
+/// `fin project rebuild` succeeded: the person's cursors of the project name a history the
+/// rebuilt database may not hold (every write from them would be `HISTORY_REWOUND`), so they
+/// are forgotten; the next write is a blind first write. Never fails.
+pub fn forget(backend: &dyn Backend) {
+    if let Ok(Some((sd, project_id))) = backend.config_scope() {
+        let _ = config::forget_seen(&sd, &project_id);
+    }
+}
+
 /// The server answered the commit of `tx_id` with `answer`: its `seenThrough` moves the file
 /// cursor the write was sent with, by the ack rule, on the committed branch (an id). Never
 /// fails; a cursor left behind only refuses more.
@@ -162,22 +186,25 @@ fn own_author(backend: &dyn Backend) -> Option<String> {
 }
 
 /// Whether `e` is a `CONFLICT` every conflict of which is `MOVED_SINCE_SEEN` naming a record of
-/// `me` only.
+/// `me` at the head of the window it was judged over (`details.seen.head`).
 fn own_remap(e: &CoreError, me: &str) -> bool {
     let all = e.details.get("conflicts").and_then(Value::as_array);
+    let head = e.details.pointer("/seen/head").and_then(Value::as_u64);
     e.code == "CONFLICT"
+        && head.is_some()
         && all.is_some_and(|all| {
             !all.is_empty()
                 && all.iter().all(|c| {
                     c["reason"] == fin_core::rebase::reasons::MOVED_SINCE_SEEN
                         && c.pointer("/details/since/author").and_then(Value::as_str) == Some(me)
+                        && c.pointer("/details/since/rev").and_then(Value::as_u64) == head
                 })
         })
 }
 
 /// Runs a write (`attempt` plans and sends it from a fresh snapshot); a refusal that only the
-/// caller's own records caused (`MOVED_SINCE_SEEN`) is planned again once at the head. The
-/// final refusal names who changed what (`fixes::seen_conflict`).
+/// caller's own record at the head caused (`MOVED_SINCE_SEEN`) is planned again once there.
+/// The final refusal names who changed what, or which read to run (`fixes::seen_conflict`).
 pub fn replanned(
     backend: &dyn Backend,
     mut attempt: impl FnMut() -> Result<Value, CoreError>,

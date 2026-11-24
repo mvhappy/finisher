@@ -44,6 +44,15 @@ pub fn takes_seen_rev(name: &str) -> bool {
     matches!(name, "batch" | "apply") || registry::find(name).is_some_and(|c| c.composable)
 }
 
+/// `USAGE`: `--seen-rev` given where the server would not judge it (an older server, offline).
+pub fn unjudged() -> CoreError {
+    usage(
+        "this server does not judge --seen-rev: the write would go unchecked",
+        json!({ "flag": "seen-rev", "feature": crate::seen::FEATURE }),
+        "leave --seen-rev out, or update the Finisher server",
+    )
+}
+
 /// `USAGE` when `--seen-rev` is given to a command that sends no `tx.commit`.
 pub fn check(flag: &SeenFlag, name: Option<&str>) -> Result<(), CoreError> {
     let Some(name) = name.filter(|_| flag.seen_rev.is_some()) else {

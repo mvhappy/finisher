@@ -97,7 +97,7 @@ pub fn split(args: &[OsString]) -> Option<Result<Invocation, CoreError>> {
                 Some(v) => inv.branch = Some(v),
                 None => return seen_id.then(|| Err(needs(flag))),
             },
-            "--idem-key" | "--timeline" => {
+            "--idem-key" | "--timeline" | "--seen-rev" => {
                 value();
                 refused.get_or_insert_with(|| flag.to_string());
             }
@@ -126,7 +126,8 @@ pub fn split(args: &[OsString]) -> Option<Result<Invocation, CoreError>> {
         return Some(Err(usage(
             format!("plugin commands take no {flag}"),
             json!({ "flag": flag }),
-            "leave it out: a plugin command run is never retried and names no timeline",
+            "leave it out: a plugin command run is never retried, names no timeline and is judged \
+             from your last read (fin view)",
         )));
     }
     if let Some(flag) = misplaced.filter(|_| !inv.help) {
@@ -386,9 +387,11 @@ fn answer(v: Value, name: &str) -> Result<Value, CoreError> {
             format!("{name}'s change conflicts with a commit made since: nothing was committed"),
         );
         let e = e.with_details(details);
-        return Err(super::fixes::seen_conflict(e.with_fix(
-            "run the command again: it starts from the branch's head",
-        )));
+        let fix = "run the command again: it starts from the branch's head";
+        return Err(super::fixes::seen_conflict_then(
+            e.with_fix(fix),
+            "run the command again",
+        ));
     }
     Ok(serde_json::to_value(result).unwrap_or(v))
 }
@@ -424,10 +427,14 @@ pub fn run(backend: &dyn Backend, inv: &Invocation) -> Result<Value, CoreError> 
         timeline: None,
     };
     let branch = target_branch(backend, &globals)?;
-    let seen_rev = crate::seen::write::for_plugin(backend, &branch)?;
+    // A writing command's `seenRev`, asked once (a read-only one commits nothing, D41).
+    let mut seen: Option<Option<u64>> = None;
     loop {
         let info = list.commands.iter().find(|c| c.name == name);
         let writes = info.is_none_or(|c| c.writes);
+        if writes && seen.is_none() {
+            seen = Some(crate::seen::write::for_plugin(backend, &branch)?);
+        }
         let timeout_s = info.map_or(60, |c| u64::from(c.timeout_s));
         let req = PluginCommandRunRequest {
             project_id: project_id.clone(),
@@ -435,7 +442,7 @@ pub fn run(backend: &dyn Backend, inv: &Invocation) -> Result<Value, CoreError> 
             name: name.clone(),
             args: args.clone(),
             dry_run: inv.dry_run.then_some(true),
-            seen_rev,
+            seen_rev: seen.flatten().filter(|_| writes),
         };
         let payload = serde_json::to_value(&req)
             .map_err(|e| internal(format!("cannot encode the run: {e}"), json!({})))?;
