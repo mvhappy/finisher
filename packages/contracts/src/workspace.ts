@@ -146,3 +146,22 @@ export const WorkspaceGcSuccess = Schema.Struct({
   more: Schema.optional(Schema.Literal(true)),
 });
 export type WorkspaceGcSuccess = typeof WorkspaceGcSuccess.Type;
+
+// Task 12, the drafts bin (Decision 14).
+
+/** Events a `workspace.watch` holds for a reader that falls behind; past it the stream ends `WATCH_LAGGING`. */
+export const WORKSPACE_WATCH_BUFFER = 256;
+
+export const WorkspaceWatchPayload = Schema.Struct({ projectId: Schema.String });
+
+/**
+ * What `workspace.watch` sends: a `snapshot` of the unregistered files under `workspace/` first
+ * (at most `WORKSPACE_LIST_MAX`, `truncated` past it), then `added` (a new unregistered file),
+ * `changed` (its size or time changed), `removed` (it is gone; `file` as last seen) and
+ * `registered` (an asset on the main branch now references a copy of it: it leaves the bin).
+ */
+export const WorkspaceWatchEventSchema = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("snapshot"), files: Schema.Array(WorkspaceFileSchema), truncated: Schema.Boolean }),
+  Schema.Struct({ type: Schema.Literals(["added", "changed", "removed", "registered"]), file: WorkspaceFileSchema }),
+]);
+export type WorkspaceWatchEvent = typeof WorkspaceWatchEventSchema.Type;

@@ -4,12 +4,13 @@
 // `MODE_FORBIDS`), and the command rules (`default.workspace-gc` asks an agent session) before
 // either runs.
 import type { BranchView } from "@finisher/core-types";
-import type { FinError, Principal, WorkspaceGcSuccess, WorkspaceListPayload, WorkspaceListSuccess } from "@finisher/contracts";
-import { Effect } from "effect";
+import type { FinError, Principal, WorkspaceGcSuccess, WorkspaceListPayload, WorkspaceListSuccess, WorkspaceWatchEvent } from "@finisher/contracts";
+import { Effect, Stream } from "effect";
 import type { Audit } from "../../control/audit.ts";
-import { finError } from "../../errors.ts";
+import { finError, toFinError } from "../../errors.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import type { AgentStore } from "../store.ts";
+import { type WatchDeps, workspaceWatch } from "./watch.ts";
 import { type GcDeps, GcLists, type GcRequest, workspaceGc } from "./gc.ts";
 import { committedPaths, headPaths, type HistorySource } from "./history.ts";
 import { workspaceList } from "./list.ts";
@@ -17,15 +18,17 @@ import { workspaceList } from "./list.ts";
 type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 
 export interface WorkspaceWiring {
-  readonly registry: Pick<ProjectRegistryShape, "rootOf" | "branches" | "snapshot" | "on" | "dirOf" | "indexedDirOf">;
+  readonly registry: Pick<ProjectRegistryShape, "rootOf" | "branches" | "snapshot" | "on" | "dirOf" | "indexedDirOf" | "status" | "subscribe">;
   readonly store: AgentStore;
   readonly now: () => number;
   readonly audit?: Pick<Audit, "append">;
   readonly transport?: string;
+  /** Timers and the watcher switch of `workspace.watch` (tests). */
+  readonly watchTiming?: WatchDeps["watchTiming"];
 }
 
 /** The deps of `workspace.list|gc` on a server. */
-export function workspaceDeps(w: WorkspaceWiring): GcDeps {
+export function workspaceDeps(w: WorkspaceWiring): GcDeps & WatchDeps {
   const { registry, store } = w;
   const src: HistorySource = {
     branches: (projectId) => Effect.map(registry.branches(projectId, true), (r): ReadonlyArray<BranchView> => r.branches),
@@ -54,6 +57,11 @@ export function workspaceDeps(w: WorkspaceWiring): GcDeps {
       const dir = dirOf(projectId);
       return dir === undefined ? Effect.fail(unknown(projectId)) : committedPaths(src, projectId, dir);
     },
+    storageOf: (projectId) => Effect.map(registry.status(projectId), (s) => s.storage),
+    // Main's commits from its head now; the subscription ends `ENGINE_CLOSED` with the project.
+    commits: (projectId) =>
+      Stream.unwrap(Effect.map(registry.snapshot(projectId, "main"), (snap) => registry.subscribe(projectId, "main", snap.rev))).pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
+    ...(w.watchTiming === undefined ? {} : { watchTiming: w.watchTiming }),
     now: w.now,
     lists: new GcLists(),
     audited: (p, e) =>
@@ -66,11 +74,14 @@ export function workspaceDeps(w: WorkspaceWiring): GcDeps {
   };
 }
 
-export function workspaceHandlers(deps: { readonly guard: Guard; readonly principalOf: (options: object) => Principal; readonly workspace: GcDeps }) {
+export function workspaceHandlers(deps: { readonly guard: Guard; readonly principalOf: (options: object) => Principal; readonly workspace: GcDeps & WatchDeps }) {
   const { guard, principalOf, workspace } = deps;
   return {
     "workspace.list": (req: typeof WorkspaceListPayload.Type, options: object): Effect.Effect<WorkspaceListSuccess, FinError> =>
       guard("workspace.list", workspaceList(workspace, principalOf(options), req)),
     "workspace.gc": (req: GcRequest, options: object): Effect.Effect<WorkspaceGcSuccess, FinError> => guard("workspace.gc", workspaceGc(workspace, principalOf(options), req)),
+    // The stream's errors travel in its error channel (as `ops.subscribe`'s).
+    "workspace.watch": ({ projectId }: { projectId: string }, options: object): Stream.Stream<WorkspaceWatchEvent, FinError> =>
+      workspaceWatch(workspace, principalOf(options), projectId).pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
   };
 }
