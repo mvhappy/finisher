@@ -798,13 +798,30 @@ fn assert_frozen_from(data: &Path, folder: &Path, from: i64, added: &[&str]) {
     let have: Vec<String> = schema(&conn).into_iter().map(|(n, _)| n).collect();
     assert_eq!(have, want, "only the drops index is added");
     for (name, sql) in &schema_before {
+        // 0012 adds the kind columns of `snapshots` (as a fresh database has them).
+        let sql = if name == "snapshots" {
+            sql.replace(
+                "json TEXT NOT NULL,",
+                "json TEXT NOT NULL, model_version INTEGER, partial INTEGER,",
+            )
+        } else {
+            sql.clone()
+        };
         assert!(
-            schema(&conn).contains(&(name.clone(), sql.clone())),
+            schema(&conn).contains(&(name.clone(), sql)),
             "{name} unchanged"
         );
     }
     assert_eq!(rows(&conn, "txs"), txs, "records and diffs as stored");
-    assert_eq!(rows(&conn, "snapshots"), snapshots, "snapshots as stored");
+    let stored: Vec<Vec<Option<String>>> = rows(&conn, "snapshots")
+        .into_iter()
+        .map(|mut r| {
+            let kind = r.split_off(3);
+            assert!(kind.iter().all(Option::is_some), "kind columns filled");
+            r
+        })
+        .collect();
+    assert_eq!(stored, snapshots, "snapshots as stored");
     assert_eq!(rows(&conn, "branches"), branches);
     let n: i64 = conn
         .query_row("SELECT COUNT(*) FROM drops", [], |r| r.get(0))
@@ -819,11 +836,13 @@ fn assert_frozen_from(data: &Path, folder: &Path, from: i64, added: &[&str]) {
 }
 
 /// What 0004 and 0011 add (5E's drops, U2 stage 1's per-namespace counters), and 0012 (the
-/// index of records by model version).
+/// index of records by model version, the index and trigger of the snapshots' kind columns).
 const ADDED: &[&str] = &[
     "drops",
     "drops_at",
     "id_counters",
+    "snapshots_json",
+    "snapshots_kind",
     "sqlite_autoindex_drops_1",
     "sqlite_autoindex_id_counters_1",
     "txs_newer",

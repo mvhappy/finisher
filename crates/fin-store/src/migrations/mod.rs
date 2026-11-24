@@ -41,7 +41,7 @@ mod m0008_audio_effects;
 mod m0009_layers;
 mod m0010_asset_update;
 mod m0011_namespaces;
-mod m0012_schema9;
+pub(crate) mod m0012_schema9;
 
 use std::path::{Path, PathBuf};
 
@@ -418,6 +418,7 @@ mod tests {
             "PRAGMA application_id = {APPLICATION_ID}; PRAGMA user_version = 11;
              CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
              CREATE TABLE txs (seq INTEGER, branch TEXT, schema_version INTEGER);
+             CREATE TABLE snapshots (branch TEXT, seq INTEGER, json TEXT);
              INSERT INTO meta VALUES ('formatVersion', '11'), ('minReaderVersion', '11');"
         ))
         .unwrap();

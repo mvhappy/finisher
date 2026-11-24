@@ -38,13 +38,30 @@ pub fn replays_for_test() -> u64 {
 #[cfg(any(test, feature = "test-hooks"))]
 thread_local! {
     pub(crate) static REPLAYS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static SNAPSHOT_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many snapshot rows' JSON this thread read into a project or a hash: tests that pin a
+/// cached state's check to the index (`crate::basis`).
+#[cfg(any(test, feature = "test-hooks"))]
+#[doc(hidden)]
+pub fn snapshot_reads_for_test() -> u64 {
+    SNAPSHOT_READS.with(std::cell::Cell::get)
+}
+
+/// Counts one snapshot row's JSON read ([`snapshot_reads_for_test`]).
+fn snapshot_read() {
+    #[cfg(any(test, feature = "test-hooks"))]
+    SNAPSHOT_READS.with(|c| c.set(c.get() + 1));
 }
 
 /// A snapshot is written at rev 0 and whenever `rev % SNAPSHOT_EVERY == 0`.
 pub const SNAPSHOT_EVERY: u64 = 200;
 
 /// The current schema, created directly for a new project (no migrations). Migrations bring an
-/// older database to the same tables (`tests/migrations.rs` compares the two).
+/// older database to the same tables (`tests/migrations.rs` compares the two): the last columns
+/// of `snapshots` are written as migration 0012's `ALTER TABLE` leaves them, and so is its kind index and
+/// trigger (`m0012_schema9::SNAPSHOTS_KIND`).
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ids (kind TEXT PRIMARY KEY, next INTEGER NOT NULL);
@@ -75,7 +92,7 @@ CREATE INDEX IF NOT EXISTS txs_newer ON txs (branch, schema_version, seq);
 CREATE TABLE IF NOT EXISTS snapshots (
     branch TEXT NOT NULL,
     seq INTEGER NOT NULL,
-    json TEXT NOT NULL,
+    json TEXT NOT NULL, model_version INTEGER, partial INTEGER,
     PRIMARY KEY (branch, seq)
 );
 CREATE TABLE IF NOT EXISTS segments (
@@ -175,6 +192,7 @@ pub(crate) fn init(
 ) -> Result<(), StoreError> {
     let txn = conn.transaction()?;
     txn.execute_batch(SCHEMA)?;
+    txn.execute_batch(crate::migrations::m0012_schema9::SNAPSHOTS_KIND)?;
     txn.execute(MAIN_BRANCH_ROW, [])?;
     txn.pragma_update(None, "application_id", APPLICATION_ID)?;
     txn.pragma_update(None, "user_version", DB_VERSION)?;
@@ -284,8 +302,15 @@ pub(crate) fn insert_snapshot_marked(
         serde_json::to_string(&v)?
     };
     conn.execute(
-        "INSERT INTO snapshots (branch, seq, json) VALUES (?1, ?2, ?3)",
-        params![branch, to_i64(rev)?, json],
+        "INSERT INTO snapshots (branch, seq, json, model_version, partial)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            branch,
+            to_i64(rev)?,
+            json,
+            project.schema_version,
+            partial.is_some()
+        ],
     )?;
     Ok(hash_bytes(json.as_bytes()))
 }
@@ -326,6 +351,13 @@ pub(crate) fn latest_snapshot_in(
 /// One snapshot row a read looked at: its seq and the hash of its JSON.
 pub(crate) type SnapRow = (u64, String);
 
+/// The snapshot rows a pick looked at ([`pick_snapshot`]), ascending, and whether every one
+/// is plain ([`PLAIN_SNAPSHOT`]; none passed over).
+pub(crate) struct Looked {
+    pub(crate) rows: Vec<SnapRow>,
+    pub(crate) plain: bool,
+}
+
 /// The snapshot a read starts from ([`pick_snapshot`]).
 pub(crate) struct Picked {
     pub(crate) seq: u64,
@@ -336,14 +368,14 @@ pub(crate) struct Picked {
 }
 
 /// [`latest_snapshot_in`], with what the state built on it carries ([`Picked`]) and every row
-/// the pick looked at (the ones passed over and the one taken), ascending: a state built on
+/// the pick looked at (the ones passed over and the one taken, [`Looked`]): a state built on
 /// it is the same while those rows are (`crate::basis`).
 pub(crate) fn pick_snapshot(
     conn: &Connection,
     branch: &str,
     from: u64,
     through: u64,
-) -> Result<(Option<Picked>, Vec<SnapRow>), StoreError> {
+) -> Result<(Option<Picked>, Looked), StoreError> {
     let mut stmt = conn.prepare_cached(
         "SELECT seq, json FROM snapshots WHERE branch = ?1 AND seq >= ?2 AND seq <= ?3
          ORDER BY seq DESC",
@@ -351,25 +383,33 @@ pub(crate) fn pick_snapshot(
     let through = i64::try_from(through).unwrap_or(i64::MAX);
     let mut rows = stmt.query(params![branch, to_i64(from)?, through])?;
     let mut seen = Vec::new();
-    let mut picked = None;
+    let (mut picked, mut plain) = (None, true);
     while let Some(row) = rows.next()? {
         let (rev, json): (i64, String) = (row.get(0)?, row.get(1)?);
+        snapshot_read();
         let seq = to_u64(rev)?;
         seen.push((seq, hash_bytes(json.as_bytes())));
-        if let Some(p) = decode_picked(seq, &json)? {
+        let (p, row_plain) = decode_picked(seq, &json)?;
+        plain &= row_plain;
+        if let Some(p) = p {
             picked = Some(p);
             break;
         }
     }
     seen.reverse();
-    Ok((picked, seen))
+    Ok((picked, Looked { rows: seen, plain }))
 }
 
-/// [`decode_snapshot`] of the row at `seq`, as [`Picked`].
-fn decode_picked(seq: u64, json: &str) -> Result<Option<Picked>, StoreError> {
+/// [`decode_snapshot`] of the row at `seq`, as [`Picked`], and whether the row is plain
+/// ([`PLAIN_SNAPSHOT`]).
+fn decode_picked(seq: u64, json: &str) -> Result<(Option<Picked>, bool), StoreError> {
     let value: serde_json::Value = serde_json::from_str(json)?;
+    let plain = value.get(crate::partial::PARTIAL_KEY).is_none()
+        && value["schemaVersion"]
+            .as_u64()
+            .is_none_or(|v| v <= u64::from(fin_core::SCHEMA_VERSION));
     if crate::partial::superseded(&value) {
-        return Ok(None);
+        return Ok((None, plain));
     }
     let marked = crate::partial::marked(&value, seq);
     let version = value["schemaVersion"]
@@ -382,30 +422,42 @@ fn decode_picked(seq: u64, json: &str) -> Result<Option<Picked>, StoreError> {
                 since_seq: seq,
                 schema_version: version,
             });
-            Ok(Some(Picked {
+            let picked = Picked {
                 seq,
                 project,
                 mark: crate::partial::earliest(marked, own),
-            }))
+            };
+            Ok((Some(picked), plain))
         }
-        Err(e) if e.code == "NEWER_FORMAT" && e.details["class"] == "additive" => Ok(None),
+        Err(e) if e.code == "NEWER_FORMAT" && e.details["class"] == "additive" => Ok((None, plain)),
         Err(e) => Err(e.into()),
     }
 }
 
-/// [`snapshot_rows`], each with whether it is plain: at or below this model version and not
-/// marked [`crate::partial::PARTIAL_KEY`] (a state this code builds in full).
+/// SQL: whether a `snapshots` row is **plain**: at or below the model version `?4` and not
+/// marked [`crate::partial::PARTIAL_KEY`]. From the row's `model_version` and `partial`
+/// (migration 0012) through the index `snapshots_kind`; its JSON is read only for a row
+/// written or updated without them.
+///
+/// Such a row is the state a full replay builds at its seq: no Finisher writes a snapshot of
+/// a state it built in part, unless it marks it. So every plain row of a range gives the same
+/// state at any seq above it (`crate::basis`).
+pub(crate) const PLAIN_SNAPSHOT: &str = "(COALESCE(model_version,
+         json_extract(json, '$.schemaVersion'), 0) <= ?4
+     AND NOT COALESCE(partial, json_type(json, '$.partialSince') IS NOT NULL))";
+
+/// [`snapshot_rows`], each with whether it is plain ([`PLAIN_SNAPSHOT`]: a state this code
+/// builds in full).
 pub(crate) fn snapshot_rows_plain(
     conn: &Connection,
     branch: &str,
     from: u64,
     through: u64,
 ) -> Result<Vec<(SnapRow, bool)>, StoreError> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT seq, json, COALESCE(json_extract(json, '$.schemaVersion'), 0) <= ?4
-                           AND json_extract(json, '$.partialSince') IS NULL
-         FROM snapshots WHERE branch = ?1 AND seq >= ?2 AND seq <= ?3 ORDER BY seq",
-    )?;
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT seq, json, {PLAIN_SNAPSHOT}
+         FROM snapshots WHERE branch = ?1 AND seq >= ?2 AND seq <= ?3 ORDER BY seq"
+    ))?;
     let through = i64::try_from(through).unwrap_or(i64::MAX);
     let version = i64::from(fin_core::SCHEMA_VERSION);
     let rows = stmt.query_map(params![branch, to_i64(from)?, through, version], |r| {
@@ -417,6 +469,7 @@ pub(crate) fn snapshot_rows_plain(
     })?;
     rows.map(|r| {
         let (seq, json, plain) = r?;
+        snapshot_read();
         Ok(((to_u64(seq)?, hash_bytes(json.as_bytes())), plain))
     })
     .collect()
@@ -440,6 +493,7 @@ pub(crate) fn snapshot_rows(
     })?;
     rows.map(|r| {
         let (seq, json) = r?;
+        snapshot_read();
         Ok((to_u64(seq)?, hash_bytes(json.as_bytes())))
     })
     .collect()
@@ -483,6 +537,7 @@ pub(crate) fn snapshot_at(
             |r| r.get(0),
         )
         .optional()?;
+    json.is_some().then(snapshot_read);
     Ok(json.map(|j| decode_snapshot(&j)).transpose()?.flatten())
 }
 

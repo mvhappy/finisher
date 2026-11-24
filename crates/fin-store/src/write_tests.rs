@@ -474,3 +474,53 @@ fn the_mark_of_an_ordinary_branch_builds_nothing() {
         "{plan:?}"
     );
 }
+
+/// Fifth review of batch 1 (O1, O2): whether a snapshot row is plain is read from its kind
+/// columns through `snapshots_kind`, never its JSON: every row the store writes has them, a
+/// row whose JSON is updated in place has them cleared (and is read from its JSON again).
+#[test]
+fn a_snapshot_rows_kind_is_read_from_the_index() {
+    let (_tmp, s) = store();
+    let kind = |seq: i64| -> (Option<i64>, Option<i64>) {
+        s.conn
+            .query_row(
+                "SELECT model_version, partial FROM snapshots WHERE branch = ?1 AND seq = ?2",
+                rusqlite::params![MAIN, seq],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    };
+    assert_eq!(
+        kind(0),
+        (Some(i64::from(fin_core::SCHEMA_VERSION)), Some(0))
+    );
+    for sql in [
+        crate::basis::unplain_probe(),
+        format!(
+            "SELECT seq, {} FROM snapshots WHERE branch = ?1 AND seq >= ?2 AND seq <= ?3",
+            crate::db::PLAIN_SNAPSHOT
+        ),
+    ] {
+        let plan: Vec<String> = s
+            .conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap()
+            .query_map(rusqlite::params![MAIN, 0, i64::MAX, 9], |r| {
+                r.get::<_, String>(3)
+            })
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert!(
+            plan.iter().any(|p| p.contains("INDEX snapshots_kind")),
+            "{plan:?}"
+        );
+    }
+    s.conn
+        .execute(
+            "UPDATE snapshots SET json = json WHERE branch = ?1 AND seq = 0",
+            [MAIN],
+        )
+        .unwrap();
+    assert_eq!(kind(0), (None, None));
+}

@@ -15,12 +15,18 @@
 //! checked before any row appended since is replayed onto it; any change builds the state
 //! again as a cold read does. A write to another branch, or rows appended on top, leave it
 //! unchanged.
+//!
+//! On a project with nothing above this model version that check reads no JSON: a basis of
+//! plain rows only (`crate::db::PLAIN_SNAPSHOT`, each the full replay's state at its seq)
+//! holds while the lineage is the same, no record of it up to the rev is newer and no row
+//! among its levels is anything but plain, since any such basis builds the same state. Each
+//! is a probe of an index (`snapshots_kind`, `txs_newer`).
 
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 
 use crate::StoreError;
 use crate::branch::lineage::lineage;
-use crate::db::{self, SnapRow};
+use crate::db::{self, Looked, SnapRow, to_i64};
 
 /// The snapshot rows of one lineage branch a build looked at: `rows` are its snapshots with
 /// `lo <= seq <= hi` (`lo`: the one it took, or the branch's fork seq when it took none and
@@ -34,6 +40,8 @@ struct Level {
     lo: u64,
     hi: u64,
     rows: Vec<SnapRow>,
+    /// Every row in `rows` is plain (module docs).
+    plain: bool,
 }
 
 /// What a built state rests on (module docs): its levels, the branch holding its rev first.
@@ -55,7 +63,7 @@ impl Basis {
         index: usize,
         (branch, after): (&str, u64),
         (lo, hi): (u64, u64),
-        rows: Vec<SnapRow>,
+        looked: Looked,
     ) -> Basis {
         Basis {
             levels: vec![Level {
@@ -64,7 +72,8 @@ impl Basis {
                 after,
                 lo,
                 hi,
-                rows,
+                rows: looked.rows,
+                plain: looked.plain,
             }],
         }
     }
@@ -76,7 +85,7 @@ impl Basis {
         index: usize,
         (branch, after): (&str, u64),
         hi: u64,
-        rows: Vec<SnapRow>,
+        looked: Looked,
     ) -> Basis {
         self.levels.insert(
             0,
@@ -86,21 +95,26 @@ impl Basis {
                 after,
                 lo: after,
                 hi,
-                rows,
+                rows: looked.rows,
+                plain: looked.plain,
             },
         );
         self
     }
 
     /// The basis after a snapshot of this very state was written at `seq` (its JSON's hash
-    /// `hash`) on the branch it is the head of: the state rests on that row now.
+    /// `hash`) on the branch it is the head of: the state rests on that row now. Plain: this
+    /// code writes no unmarked snapshot of a state it built in part.
     pub(crate) fn restarted(&self, seq: u64, hash: String) -> Basis {
         match self.levels.first() {
             Some(l) if l.index == 0 => Basis::on(
                 0,
                 (l.branch.as_str(), l.after),
                 (seq, seq),
-                vec![(seq, hash)],
+                Looked {
+                    rows: vec![(seq, hash)],
+                    plain: true,
+                },
             ),
             _ => Basis::unknown(),
         }
@@ -133,7 +147,7 @@ impl Basis {
 
     /// Whether a build of `branch` at `upto` (at or above the rev this basis was built at)
     /// still rests on it: the same lineage, the same rows looked at, and no snapshot row added
-    /// between the one taken and `upto`.
+    /// between the one taken and `upto`. A plain basis holds on probes alone (module docs).
     pub(crate) fn holds(
         &self,
         conn: &Connection,
@@ -147,6 +161,7 @@ impl Basis {
         if segs.iter().position(|s| s.covers(upto)) != Some(first.index) {
             return Ok(false);
         }
+        let plain = self.levels.iter().all(|l| l.plain) && !newer_through(conn, &segs, upto)?;
         for (n, level) in self.levels.iter().enumerate() {
             let Some(seg) = segs.get(level.index) else {
                 return Ok(false);
@@ -155,10 +170,58 @@ impl Basis {
                 return Ok(false);
             }
             let hi = if n == 0 { level.hi.max(upto) } else { level.hi };
-            if db::snapshot_rows(conn, &level.branch, level.lo, hi)? != level.rows {
+            let same = if plain {
+                !unplain_in(conn, &level.branch, level.lo, hi)?
+            } else {
+                db::snapshot_rows(conn, &level.branch, level.lo, hi)? == level.rows
+            };
+            if !same {
                 return Ok(false);
             }
         }
         Ok(true)
     }
+}
+
+/// SQL: whether a branch (`?1`) has a snapshot with `?2 <= seq <= ?3` that is not plain at a
+/// model version (`?4`, [`db::PLAIN_SNAPSHOT`]).
+pub(crate) fn unplain_probe() -> String {
+    format!(
+        "SELECT EXISTS (SELECT 1 FROM snapshots WHERE branch = ?1 AND seq >= ?2 AND seq <= ?3
+         AND NOT {})",
+        db::PLAIN_SNAPSHOT
+    )
+}
+
+fn unplain_in(conn: &Connection, branch: &str, lo: u64, hi: u64) -> Result<bool, StoreError> {
+    let version = i64::from(fin_core::SCHEMA_VERSION);
+    let hi = i64::try_from(hi).unwrap_or(i64::MAX);
+    Ok(conn
+        .prepare_cached(&unplain_probe())?
+        .query_row(params![branch, to_i64(lo)?, hi, version], |r| r.get(0))?)
+}
+
+/// Whether the lineage `segs` holds a record above this model version at or below `upto`.
+fn newer_through(
+    conn: &Connection,
+    segs: &[crate::branch::lineage::LineageSeg],
+    upto: u64,
+) -> Result<bool, StoreError> {
+    let version = i64::from(fin_core::SCHEMA_VERSION);
+    for seg in segs {
+        let hi = seg.through.map_or(upto, |t| t.min(upto));
+        if hi <= seg.after {
+            continue;
+        }
+        let newer: bool = conn
+            .prepare_cached(crate::partial::NEWER_PROBE)?
+            .query_row(
+                params![seg.branch, to_i64(seg.after)?, to_i64(hi)?, version],
+                |r| r.get(0),
+            )?;
+        if newer {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

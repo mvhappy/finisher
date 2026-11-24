@@ -89,9 +89,9 @@ pub use create::{
     crash_next_create_after_db_rename_for_test, delay_next_create_start_for_test,
     fail_next_create_marker_for_test,
 };
-#[cfg(any(test, feature = "test-hooks"))]
-pub use db::replays_for_test;
 pub use db::{SNAPSHOT_EVERY, replay_record};
+#[cfg(any(test, feature = "test-hooks"))]
+pub use db::{replays_for_test, snapshot_reads_for_test};
 pub use export::ExportReport;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use export::FailPoint;

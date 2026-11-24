@@ -247,6 +247,26 @@ mod tests {
         assert_eq!(kept(&s), []);
     }
 
+    /// Fifth review of batch 1 (O1): on a project with nothing above this model version, a
+    /// page continuing a kept end checks its basis through the index: no snapshot row's JSON
+    /// is read (or hashed).
+    #[test]
+    fn an_ordinary_page_continuation_reads_no_snapshot_json() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = store(tmp.path(), 6);
+        s.patches_page_at(MAIN, 0, 2, u64::MAX).unwrap();
+        assert_eq!(kept(&s), [(MAIN.to_string(), 2)]);
+        let before = crate::db::snapshot_reads_for_test();
+        let (_, page) = s.patches_page_at(MAIN, 2, 2, u64::MAX).unwrap();
+        assert_eq!(page.len(), 2);
+        assert_eq!(
+            kept(&s),
+            [(MAIN.to_string(), 4)],
+            "continued from the kept end"
+        );
+        assert_eq!(crate::db::snapshot_reads_for_test(), before);
+    }
+
     #[test]
     fn at_most_four_ends_are_kept_one_per_branch_and_rev() {
         let tmp = tempfile::tempdir().unwrap();

@@ -493,3 +493,30 @@ fn merge_frames_restart_at_a_snapshot_they_pass() {
     assert_eq!(merged(&["fmain5"]), ["t2", "t1"]);
     assert_eq!(merged(&["fmain3", "fmain4", "fmain5"]), ["t9", "t2", "t1"]);
 }
+
+/// Fifth review of batch 1 (O1): on a project with nothing above this model version, a warm
+/// head checks its basis after another connection's write through the index: no snapshot
+/// row's JSON is read (or hashed).
+#[test]
+fn an_ordinary_warm_head_reads_no_snapshot_json_after_a_foreign_write() {
+    let e = env();
+    let (mut a, b) = pair(&e);
+    drop(b);
+    for n in 1..=3 {
+        a.commit(tx(&a, &format!("t{n}"), vec![marker(n)])).unwrap();
+    }
+    let mut other = e.open("a");
+    for n in 4..=6 {
+        other
+            .commit(tx(&other, &format!("t{n}"), vec![marker(n)]))
+            .unwrap();
+        let before = fin_store::snapshot_reads_for_test();
+        assert_eq!(a.head(MAIN), n);
+        assert_eq!(a.snapshot(MAIN).unwrap(), other.snapshot(MAIN).unwrap());
+        assert_eq!(
+            fin_store::snapshot_reads_for_test(),
+            before,
+            "after write {n}"
+        );
+    }
+}

@@ -140,7 +140,7 @@ pub(crate) fn mark_at(
 /// version, so it cannot be partial: no record of its lineage at or below `upto` is newer (a
 /// probe of `txs_newer` per lineage branch, no row read when there is none), and the snapshot
 /// its state starts from (the newest row at or below `upto` of the first lineage branch that
-/// has one) is at or below this version and not marked [`PARTIAL_KEY`]. `false` says only
+/// has one) is at or below this version and not marked [`PARTIAL_KEY`] (the index, no JSON read). `false` says only
 /// that the state has to be built to know.
 fn plain(conn: &Connection, segs: &[LineageSeg], upto: u64) -> Result<bool, StoreError> {
     let version = i64::from(SCHEMA_VERSION);
@@ -159,7 +159,7 @@ fn plain(conn: &Connection, segs: &[LineageSeg], upto: u64) -> Result<bool, Stor
     }
     for (after, hi, seg) in segs.iter().filter_map(|s| range(s).map(|(a, h)| (a, h, s))) {
         let start: Option<bool> = conn
-            .prepare_cached(START_PROBE)?
+            .prepare_cached(&start_probe())?
             .query_row(params![seg.branch, after, hi, version], |r| r.get(0))
             .optional()?;
         if let Some(plain) = start {
@@ -174,12 +174,15 @@ fn plain(conn: &Connection, segs: &[LineageSeg], upto: u64) -> Result<bool, Stor
 pub(crate) const NEWER_PROBE: &str = "SELECT EXISTS (SELECT 1 FROM txs WHERE branch = ?1
      AND schema_version > ?4 AND seq > ?2 AND seq <= ?3)";
 
-/// Whether a branch's newest snapshot with `?2 <= seq <= ?3` is plain: at or below a model
-/// version (`?4`), not marked [`PARTIAL_KEY`]. No row when it has none there.
-const START_PROBE: &str = "SELECT COALESCE(json_extract(json, '$.schemaVersion'), 0) <= ?4
-     AND json_extract(json, '$.partialSince') IS NULL
-     FROM snapshots WHERE branch = ?1 AND seq >= ?2 AND seq <= ?3 ORDER BY seq DESC LIMIT 1";
-
+/// Whether a branch's newest snapshot with `?2 <= seq <= ?3` is plain at a model version
+/// (`?4`, [`crate::db::PLAIN_SNAPSHOT`]). No row when it has none there.
+fn start_probe() -> String {
+    format!(
+        "SELECT {} FROM snapshots WHERE branch = ?1 AND seq >= ?2 AND seq <= ?3
+         ORDER BY seq DESC LIMIT 1",
+        crate::db::PLAIN_SNAPSHOT
+    )
+}
 /// How many heads this thread built cold (`crate::heads::build`; tests: an own append builds
 /// none).
 #[cfg(test)]

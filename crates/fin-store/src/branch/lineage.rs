@@ -313,11 +313,7 @@ fn rewind_safe(
         // The fork snapshot sits at the branch's fork, which a rewind below it crosses too.
         let first = if seq < seg.after { seg.after } else { seq + 1 };
         let unplain = conn
-            .prepare_cached(
-                "SELECT EXISTS (SELECT 1 FROM snapshots WHERE branch = ?1 AND seq >= ?2
-                 AND seq <= ?3 AND (json_extract(json, '$.schemaVersion') > ?4
-                                    OR json_extract(json, '$.partialSince') IS NOT NULL))",
-            )?
+            .prepare_cached(&crate::basis::unplain_probe())?
             .query_row(params![seg.branch, to_i64(first)?, hi, version], |r| {
                 r.get::<_, bool>(0)
             })?;
