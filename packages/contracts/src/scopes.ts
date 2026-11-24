@@ -8,7 +8,6 @@ import type { RuleWho } from "./principal-is.ts";
 import type { BranchField, ResolverName, RuleFacts, RuleFor } from "./rpc/rule.ts";
 import type { Scope } from "./scope-names.ts";
 import type { FinRpcs } from "./rpc.ts";
-import { AGENT_RPC_SCOPES } from "./scopes-agent.ts";
 import { FEATURE_RULES } from "./generated/rpc-index.ts";
 
 export { HUMAN_ONLY, SCOPES, ScopeSchema } from "./scope-names.ts";
@@ -81,9 +80,6 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   // agent sessions hold no `plugin.read`, and `fin @<id> <command>` maps its line by the list).
   "plugin.commands": { scopes: ["project.read"] },
   "plugin.command.run": { branchDefault: "main", scopes: ["project.read"], resolve: ["project", "branch", "pluginCommand"], escalate: (_, facts) => (facts.commandWrites === true ? ["project.write"] : []) },
-  ...AGENT_RPC_SCOPES,
-  "training.closedTargets.get": { scopes: ["server.read"] },
-  "training.closedTargets.set": { scopes: ["settings.admin"] },
   // The contract's feature modules' rules (`rpc/<feature>.ts`, #230).
   ...FEATURE_RULES,
 };

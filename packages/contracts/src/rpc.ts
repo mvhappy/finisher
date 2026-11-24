@@ -1,70 +1,6 @@
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { FEATURE_RPCS } from "./generated/rpc-index.ts";
-import {
-  AgentApprovalAnswerPayload,
-  AgentApprovalAnswerSuccess,
-  AgentApprovalWaitPayload,
-  AgentApprovalWaitSuccess,
-  AgentApprovalListPayload,
-  AgentApprovalListSuccess,
-  AgentProvidersPayload,
-  AgentProvidersSuccess,
-  AgentSelfSuccess,
-  AgentSelfTryPayload,
-  AgentSessionControlPayload,
-  AgentSessionResumePayload,
-  AgentSessionResumeSuccess,
-  AgentSessionControlSuccess,
-  AgentSessionDeletePayload,
-  AgentSessionDeleteSuccess,
-  AgentSessionGetPayload,
-  AgentSessionGetSuccess,
-  AgentSessionListPayload,
-  AgentSessionListSuccess,
-  AgentSessionPromptPayload,
-  AgentSessionPromptSuccess,
-  AgentSessionStartPayload,
-  AgentSessionStartSuccess,
-  AgentSessionSteerPayload,
-  AgentSessionSteerSuccess,
-  AgentSessionWaitPayload, AgentSessionWaitSuccess,
-  AgentSessionRollbackPayload, AgentSessionRollbackSuccess,
-  AgentWatchPayload,
-  WatchItem,
-} from "./agent.ts";
-import {
-  AgentProjectTrustPayload,
-  AgentProjectTrustSuccess,
-  AgentRulesAddPayload,
-  AgentRulesAddSuccess,
-  AgentRulesListPayload,
-  AgentRulesListSuccess,
-  AgentRulesRemovePayload,
-  AgentRulesRemoveSuccess,
-} from "./rules.ts";
-import { AgentHooksListPayload, AgentHooksListSuccess } from "./hooks.ts";
-import { AgentContextPayload, AgentContextSuccess } from "./agent-context.ts";
-import { AgentNotePayload, AgentNoteSuccess } from "./agent-note.ts";
-import { AgentGuidePayload, AgentGuideSuccess } from "./agent-guide.ts";
-import { AgentSavedPromptListPayload, AgentSavedPromptListSuccess, AgentSavedPromptRunPayload, AgentSavedPromptRunSuccess } from "./saved-prompts.ts";
-import {
-  AgentAccountConfirmPayload,
-  AgentAccountConfirmSuccess,
-  AgentKeyListSuccess,
-  AgentKeyRemovePayload,
-  AgentKeyRemoveSuccess,
-  AgentKeySetPayload,
-  AgentKeySetSuccess,
-  AgentLocalRemovePayload,
-  AgentLocalRemoveSuccess,
-  AgentLocalSetPayload,
-  AgentLocalSetSuccess,
-  AgentLocalShowSuccess,
-  AgentLocalTestSuccess,
-  TrainingClosedTargetsSetPayload,
-  TrainingClosedTargetsSuccess,
-} from "./agent-admin.ts";
 import { FinError } from "./errors.ts";
 import {
   PluginInfoPayload,
@@ -145,46 +81,6 @@ export const INLINE_RPCS = [
   // Plugin commands (8B Task 9): the list and a run, committed under the invoker with `Tx.via`.
   Rpc.make("plugin.commands", { payload: PluginCommandsPayload, success: PluginCommandsSuccess, error: FinError }),
   Rpc.make("plugin.command.run", { payload: PluginCommandRunPayload, success: PluginCommandRunSuccess, error: FinError }),
-  // The agent runtime (7A Task 2): sessions, the watch stream, approvals, the session's own state.
-  Rpc.make("agent.session.start", { payload: AgentSessionStartPayload, success: AgentSessionStartSuccess, error: FinError }),
-  Rpc.make("agent.session.prompt", { payload: AgentSessionPromptPayload, success: AgentSessionPromptSuccess, error: FinError }),
-  Rpc.make("agent.session.steer", { payload: AgentSessionSteerPayload, success: AgentSessionSteerSuccess, error: FinError }),
-  Rpc.make("agent.session.interrupt", { payload: AgentSessionControlPayload, success: AgentSessionControlSuccess, error: FinError }),
-  Rpc.make("agent.session.resume", { payload: AgentSessionResumePayload, success: AgentSessionResumeSuccess, error: FinError }),
-  Rpc.make("agent.session.end", { payload: AgentSessionControlPayload, success: AgentSessionControlSuccess, error: FinError }),
-  Rpc.make("agent.session.wait", { payload: AgentSessionWaitPayload, success: AgentSessionWaitSuccess, error: FinError }),
-  Rpc.make("agent.session.rollback", { payload: AgentSessionRollbackPayload, success: AgentSessionRollbackSuccess, error: FinError }),
-  Rpc.make("agent.session.list", { payload: AgentSessionListPayload, success: AgentSessionListSuccess, error: FinError }),
-  Rpc.make("agent.session.get", { payload: AgentSessionGetPayload, success: AgentSessionGetSuccess, error: FinError }),
-  Rpc.make("agent.session.delete", { payload: AgentSessionDeletePayload, success: AgentSessionDeleteSuccess, error: FinError }),
-  Rpc.make("agent.watch", { payload: AgentWatchPayload, success: WatchItem, error: FinError, stream: true }),
-  Rpc.make("agent.approval.list", { payload: AgentApprovalListPayload, success: AgentApprovalListSuccess, error: FinError }),
-  Rpc.make("agent.approval.answer", { payload: AgentApprovalAnswerPayload, success: AgentApprovalAnswerSuccess, error: FinError }),
-  Rpc.make("agent.approval.wait", { payload: AgentApprovalWaitPayload, success: AgentApprovalWaitSuccess, error: FinError }),
-  Rpc.make("agent.providers", { payload: AgentProvidersPayload, success: AgentProvidersSuccess, error: FinError }),
-  Rpc.make("agent.self", { payload: Schema.Struct({}), success: AgentSelfSuccess, error: FinError }),
-  Rpc.make("agent.self.try", { payload: AgentSelfTryPayload, success: AgentSelfSuccess, error: FinError }),
-  Rpc.make("agent.context", { payload: AgentContextPayload, success: AgentContextSuccess, error: FinError }), // 7G Task 6
-  Rpc.make("agent.note", { payload: AgentNotePayload, success: AgentNoteSuccess, error: FinError }), // 7G Task 7
-  Rpc.make("agent.guide", { payload: AgentGuidePayload, success: AgentGuideSuccess, error: FinError }), // 7G Task 8
-  // Command rules and project trust (7B Task 2); saved prompts (Task 10).
-  Rpc.make("agent.rules.list", { payload: AgentRulesListPayload, success: AgentRulesListSuccess, error: FinError }),
-  Rpc.make("agent.rules.add", { payload: AgentRulesAddPayload, success: AgentRulesAddSuccess, error: FinError }),
-  Rpc.make("agent.rules.remove", { payload: AgentRulesRemovePayload, success: AgentRulesRemoveSuccess, error: FinError }),
-  Rpc.make("agent.project.trust", { payload: AgentProjectTrustPayload, success: AgentProjectTrustSuccess, error: FinError }),
-  Rpc.make("agent.hooks.list", { payload: AgentHooksListPayload, success: AgentHooksListSuccess, error: FinError }), // 7F
-  Rpc.make("agent.savedPrompt.list", { payload: AgentSavedPromptListPayload, success: AgentSavedPromptListSuccess, error: FinError }),
-  Rpc.make("agent.savedPrompt.run", { payload: AgentSavedPromptRunPayload, success: AgentSavedPromptRunSuccess, error: FinError }),
-  Rpc.make("agent.key.set", { payload: AgentKeySetPayload, success: AgentKeySetSuccess, error: FinError }),
-  Rpc.make("agent.key.list", { payload: Schema.Struct({}), success: AgentKeyListSuccess, error: FinError }),
-  Rpc.make("agent.key.remove", { payload: AgentKeyRemovePayload, success: AgentKeyRemoveSuccess, error: FinError }),
-  Rpc.make("agent.local.set", { payload: AgentLocalSetPayload, success: AgentLocalSetSuccess, error: FinError }),
-  Rpc.make("agent.local.show", { payload: Schema.Struct({}), success: AgentLocalShowSuccess, error: FinError }),
-  Rpc.make("agent.local.test", { payload: Schema.Struct({}), success: AgentLocalTestSuccess, error: FinError }),
-  Rpc.make("agent.local.remove", { payload: AgentLocalRemovePayload, success: AgentLocalRemoveSuccess, error: FinError }),
-  Rpc.make("agent.account.confirm", { payload: AgentAccountConfirmPayload, success: AgentAccountConfirmSuccess, error: FinError }),
-  Rpc.make("training.closedTargets.get", { payload: Schema.Struct({}), success: TrainingClosedTargetsSuccess, error: FinError }),
-  Rpc.make("training.closedTargets.set", { payload: TrainingClosedTargetsSetPayload, success: TrainingClosedTargetsSuccess, error: FinError }),
 ] as const;
 
 /** Every RPC: the inline ones and the contract's feature modules' (`rpc/<feature>.ts`, #230). */
