@@ -1,8 +1,9 @@
 // Typecheck gate: `tsc --noEmit -p` for every workspace package (the directories
 // `pnpm-workspace.yaml` lists that have a package.json), once for its tsconfig.json and once for
 // each other `tsconfig.*.json` beside it (e.g. a harness program with its own compiler options,
-// #594). A package without a tsconfig.json, or
-// a workspace that lists none, fails the gate; so does any diagnostic (TYPECHECK_FAILED). Uses
+// #594). Only tracked configs count in a git root, so a local untracked one is not run (#630); a
+// root outside git lists the directory. A package without a tsconfig.json, or a workspace that
+// lists none, fails the gate; so does any diagnostic (TYPECHECK_FAILED). Uses
 // the repository's own TypeScript.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -41,6 +42,21 @@ function workspacePackages(root) {
   return [...dirs].sort();
 }
 
+/**
+ * The `tsconfig.*.json` beside a package's tsconfig.json, sorted: the tracked ones when `root`
+ * is in a git work tree (an untracked local config is not the gate's, #630), else every one.
+ */
+function extraConfigs(root, dir) {
+  const isExtra = (f) => /^tsconfig\..+\.json$/.test(f);
+  const git = spawnSync("git", ["ls-files", "-z", "--", `${dir}/`], { cwd: root, encoding: "utf8" });
+  if (git.status !== 0 || git.error) return readdirSync(join(root, dir)).filter(isExtra).sort();
+  return git.stdout
+    .split("\0")
+    .map((p) => p.slice(dir.length + 1))
+    .filter((f) => isExtra(f) && existsSync(join(root, dir, f)))
+    .sort();
+}
+
 const root = rootArg();
 const tsc = join(createRequire(import.meta.url).resolve("typescript/package.json"), "..", "bin", "tsc");
 const projects = workspacePackages(root);
@@ -52,7 +68,7 @@ for (const dir of projects) {
     violations.push(`TYPECHECK_FAILED: ${dir}/tsconfig.json is missing`);
     continue;
   }
-  const extra = readdirSync(join(root, dir)).filter((f) => /^tsconfig\..+\.json$/.test(f)).sort();
+  const extra = extraConfigs(root, dir);
   for (const config of ["tsconfig.json", ...extra]) {
     const run = spawnSync(process.execPath, [tsc, "--noEmit", "-p", join(root, dir, config)], { cwd: root, encoding: "utf8" });
     if (run.status !== 0) {
