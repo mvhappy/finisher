@@ -12,6 +12,13 @@
 //!   (`INVALID_OP`, `details.path`): `params.<name>` is then one path segment;
 //! - every float finite (`INVALID_RANGE`, [`crate::ops::util::normalize_value`]), and an
 //!   asset a value names exists (`NOT_FOUND`).
+//!
+//! These bounds refuse no record already written. Before schema 9 (and on it before #314), an
+//! effect of a kind this build has no spec for was refused whenever policy ran, from clients
+//! and internal applies alike, and a known kind's params were registry paths; only replay
+//! skipped the check, and replay re-runs committed records, which a policy apply wrote. So no
+//! stored record or snapshot holds a pack effect or a generator, and the bounds need no
+//! gate on the record's schema version.
 
 use std::collections::{BTreeMap, BTreeSet};
 
