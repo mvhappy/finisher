@@ -14,9 +14,9 @@
 //!   reuse is `IDEM_KEY_REUSED`.
 //! - **Names.** Speculative ids are bare `MemIds` ids and never leave the client. A pending
 //!   entity's stable name is `(txId, $placeholder)`: a later proposal names it as
-//!   `{"pending": txId, "placeholder": "$x"}` wherever an id stands, and the core writes the
-//!   earlier tx's placeholder now and the real id once it resolved. A bare speculative id is
-//!   refused ([`crate::core::pending_refs`]).
+//!   `{"pending": txId, "placeholder": "$x"}` wherever an id stands (an effect's param as a
+//!   path: with `"param"`, #572), and the core writes the earlier tx's placeholder now and the
+//!   real id once it resolved. A bare speculative id is refused ([`crate::core::pending_refs`]).
 //! - **Idempotence.** A propose of a pending txId with the same `argsHash` (a retry) returns the
 //!   pending one; with another, or a txId resolved this session (the last [`RESOLVED_KEPT`]), it is
 //!   `IDEM_KEY_REUSED`. This is stricter than the store's commit (Decision 26), which also

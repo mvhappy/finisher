@@ -32,7 +32,10 @@ fn config(default: u32) -> proptest::test_runner::Config {
 }
 
 /// One edit: an insert at `at` (`dur` long), or a trim (by `by`), split or delete of the
-/// `pick`-th item there is; kinds 4–7 are their overwrite or lift forms and a move to `at`.
+/// `pick`-th item there is; kinds 4–7 are their overwrite or lift forms and a move to `at`;
+/// kind 8 adds a blur to the `pick`-th item, 9 and 10 set (`param.set`) or key (`keyframe.set`
+/// at `at`) the radius of the `pick`-th effect there is, a pending one's by a path reference
+/// (#572).
 #[derive(Debug, Clone)]
 struct Edit {
     kind: u8,
@@ -55,7 +58,7 @@ enum Act {
 
 fn edit() -> impl Strategy<Value = Edit> {
     (
-        0u8..8,
+        0u8..11,
         0i64..16,
         1i64..4,
         0usize..8,
@@ -112,6 +115,8 @@ fn edit_op(e: &Edit, asset: &str, name: Value, len: i64) -> Option<Value> {
             d
         }
         7 => op(move_to("x", "t1", e.at, InsertMode::Overwrite)),
+        8 => serde_json::json!({"op": "effect.add", "item": "x", "id": "$f", "kind": "blur"}),
+        9 | 10 => return None,
         _ => op(delete("x")),
     };
     v["item"] = name;
@@ -136,6 +141,9 @@ fn propose(sess: &mut Session, s: &Server, e: &Edit, n: usize) {
             }
         }
     }
+    if matches!(e.kind, 9 | 10) {
+        return propose_radius(sess, e, n);
+    }
     let (name, len) = if names.is_empty() {
         (Value::Null, 0)
     } else {
@@ -145,6 +153,70 @@ fn propose(sess: &mut Session, s: &Server, e: &Edit, n: usize) {
         // A refused proposal queues nothing; either is fine here.
         let _ = sess.propose(&proposal(&format!("p{n}"), &[o]));
     }
+}
+
+/// `(effect, item)` ids of every effect of the items on `t1` of `p`.
+fn effects(p: &Project) -> Vec<(String, String)> {
+    let tl = &p.timelines[0];
+    let t = tl.tracks.iter().find(|t| t.id == "t1").unwrap();
+    t.items
+        .iter()
+        .flat_map(|i| {
+            i.common
+                .effects
+                .iter()
+                .map(|f| (f.id.clone(), i.id.clone()))
+        })
+        .collect()
+}
+
+/// How the client names `id` of the speculative state: its committed id, or
+/// `{pending, placeholder}` (with `param`: the path form) when a pending tx made it.
+fn name_of(sess: &Session, id: &str, param: Option<&str>) -> Option<Value> {
+    for row in sess.pending() {
+        let Some(b) = sess.pending_bindings(&row.tx_id) else {
+            continue;
+        };
+        if let Some((ph, _)) = b.iter().find(|(_, v)| v.as_str() == id) {
+            let mut v = serde_json::json!({"pending": row.tx_id, "placeholder": ph});
+            if let Some(p) = param {
+                v["param"] = p.into();
+            }
+            return Some(v);
+        }
+    }
+    let committed = effects(sess.project()).iter().any(|(f, _)| f == id)
+        || items(sess.project()).iter().any(|(i, _)| i == id);
+    committed.then(|| match param {
+        Some(p) => Value::String(format!("effects.{id}.{p}")),
+        None => Value::String(id.to_string()),
+    })
+}
+
+/// Sets or keys the radius of the `pick`-th effect drawn (kinds 9 and 10). A key goes at a
+/// time no other proposal uses (`n`/64 s past `at mod 4`): a later tx's time-form key at the
+/// time of an earlier pending tx's key is a cross-tx key reference, which the queue does not
+/// track (a separate issue from #572).
+fn propose_radius(sess: &mut Session, e: &Edit, n: usize) {
+    let all = effects(sess.speculative());
+    let Some((fx, item)) = all.get(e.pick % all.len().max(1)).cloned() else {
+        return;
+    };
+    let (Some(path), Some(item)) = (
+        name_of(sess, &fx, Some("radius")),
+        name_of(sess, &item, None),
+    ) else {
+        return;
+    };
+    let value = (e.at + e.dur) as f64;
+    let at = fin_core::Rational::new((e.at % 4) * 64 + n as i64 % 64, 64).unwrap();
+    let o = if e.kind == 9 {
+        serde_json::json!({"op": "param.set", "item": item, "path": path, "value": value})
+    } else {
+        serde_json::json!({"op": "keyframe.set", "item": item, "path": path,
+            "at": at.to_string(), "value": value, "interp": {"type": "linear"}})
+    };
+    let _ = sess.propose(&proposal(&format!("p{n}"), &[o]));
 }
 
 fn foreign(s: &mut Server, e: &Edit, n: usize) {

@@ -254,6 +254,16 @@ mod tests {
         assert_eq!(strip_all("op of $q12_kf0 and $q x"), "op of $kf0 and $q x");
     }
 
+    /// A namespaced placeholder stays one segment of a parameter path (#572).
+    #[test]
+    fn prefix_holds_no_dot() {
+        for ord in [0, 7, u64::MAX] {
+            let prefix = ns(ord, "$");
+            assert!(!prefix.contains('.'), "{prefix}");
+            assert_eq!(prefix_len(&prefix), Some(prefix.len()));
+        }
+    }
+
     #[test]
     fn rename_by_segment() {
         let r: BTreeMap<&str, &str> = [("fx2", "fx2_t"), ("c4", "c4_t")].into();

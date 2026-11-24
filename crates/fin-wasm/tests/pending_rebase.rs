@@ -206,12 +206,19 @@ fn queued_send_form_has_real_ids_and_new_base() {
     let mut s = server();
     let mut sess = session(&s);
     let a1 = s.id("a1");
-    sess.propose(&proposal("p1", &[op(clip(&a1, "$c", 4, 1))]))
-        .unwrap();
+    let p1 = [
+        op(clip(&a1, "$c", 4, 1)),
+        json!({"op": "effect.add", "item": "$c", "id": "$f", "kind": "blur"}),
+    ];
+    sess.propose(&proposal("p1", &p1)).unwrap();
     let form = sess.mark_sent("p1").unwrap();
+    let mut radius = json!({"op": "param.set", "item": "x", "value": 5.0,
+        "path": {"pending": "p1", "placeholder": "$f", "param": "radius"}});
+    radius["item"] = json!({"pending": "p1", "placeholder": "$c"});
     let p2 = [
         naming(op(trim("x", 1)), "item", "p1", "$c"),
         op(clip(&a1, "$d", 6, 1)),
+        radius,
     ];
     sess.propose(&proposal("p2", &p2)).unwrap();
     s.foreign("f1", vec![clip(&a1, "$x", 0, 1)]);
@@ -225,7 +232,48 @@ fn queued_send_form_has_real_ids_and_new_base() {
     assert_eq!(ops[0]["item"], json!(c.bindings["$c"]), "the real id");
     assert_eq!(ops[1]["id"], "$d", "its own placeholders are kept");
     assert_eq!(ops[1]["at"], "7", "mapped past f1");
+    assert_eq!(ops[2]["item"], json!(c.bindings["$c"]));
+    let path = format!("effects.{}.radius", c.bindings["$f"]);
+    assert_eq!(
+        ops[2]["path"],
+        json!(path),
+        "the path names the real effect id"
+    );
     drain(&mut sess, &mut s);
+}
+
+/// The concat names an earlier tx's effect in a later tx's path by its namespaced placeholder
+/// (`effects.$q0_f.radius`, #572): the queue is predicted as the store commits it, over a
+/// foreign record and with the sent tx's own record between.
+#[test]
+fn concat_path_ref_predicts_store_commit() {
+    let mut s = server();
+    let mut sess = session(&s);
+    let (a1, c2) = (s.id("a1"), s.id("c2"));
+    let add = json!({"op": "effect.add", "item": c2, "id": "$f", "kind": "blur"});
+    sess.propose(&proposal("p1", &[add])).unwrap();
+    let form = sess.mark_sent("p1").unwrap();
+    let path = json!({"pending": "p1", "placeholder": "$f", "param": "radius"});
+    let p2 = [
+        json!({"op": "param.set", "item": c2, "path": path, "value": 5.0}),
+        json!({"op": "keyframe.set", "item": c2, "path": path, "at": "1", "value": 2.0,
+            "interp": {"type": "linear"}}),
+    ];
+    sess.propose(&proposal("p2", &p2)).unwrap();
+    s.foreign("f1", vec![clip(&a1, "$x", 0, 1)]);
+    catch_up(&mut sess, &s);
+    assert_eq!(states(&sess), json!([["p1", "sent"], ["p2", "queued"]]));
+    let c = s.store.commit(form.tx).unwrap();
+    let p = sess.sent_prediction().expect("predicted");
+    assert_same(p.project, p.bindings, &s.head(), &c.bindings, "p1");
+    catch_up(&mut sess, &s);
+    let ev = events(&mut sess);
+    assert_eq!(of_type(&ev, "resolved"), ["p1"]);
+    assert_eq!(of_type(&ev, "dropped"), Vec::<String>::new());
+    drain(&mut sess, &mut s);
+    let head = serde_json::to_value(s.head()).unwrap();
+    let key = format!("effects.{}.radius", c.bindings["$f"]);
+    assert!(head.to_string().contains(&key), "{key} keyed in the head");
 }
 
 #[test]
