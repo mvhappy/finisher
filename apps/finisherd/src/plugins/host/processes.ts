@@ -44,7 +44,7 @@ import { pluginDataFor } from "./family.ts";
 import { type CallDeps, makeHostCalls, PAGE_BYTES } from "./calls.ts";
 import { bareKey, keyTmpDir, pluginWarmKey, principalClass, removeKeyTmp, sessionRoots, sessionRootsStrict } from "./keys.ts";
 import { type EgressTestHooks, makeEgress } from "./egress.ts";
-import { makePluginLog, scrubLogText, type ServerLog } from "./log.ts";
+import { addLogRoots, makePluginLog, scrubLogText, type ServerLog } from "./log.ts";
 import { type CommandRunEventLike, type CommandRunExtra, commandRunOf, journalPluginCommand } from "./command-journal.ts";
 import { makePluginStats } from "./stats.ts";
 import { splitVia } from "./program.ts";
@@ -175,6 +175,7 @@ export function makePluginHost(d: PluginHostDeps) {
     log: (m) => serverLog("warning", m),
     now: clock,
   });
+  const removeLogRoots = addLogRoots([d.serverData]);
   const pluginLog = makePluginLog({
     write: serverLog,
     clock,
@@ -247,6 +248,7 @@ export function makePluginHost(d: PluginHostDeps) {
   const close = (): Effect.Effect<void> =>
     Effect.suspend(() => {
       if (!closed) {
+        removeLogRoots();
         stats.stop();
         stats.flush();
       }
