@@ -492,6 +492,27 @@ fn recipe_id_golden() {
     assert_eq!(r.artifact_ref(BuiltinArtifactKind::Beats).hex16, id.hex16);
 }
 
+/// Arch D40 (#302): an artifact id names the source by the asset record's `fingerprint` (its
+/// content identity), never by where the file is or when it was touched: a recipe's input holds
+/// nothing else, and refuses a member that would.
+#[test]
+fn recipe_input_names_content_identity_only() {
+    let v = serde_json::to_value(recipe()).unwrap();
+    let mut keys: Vec<&str> = v["input"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["feed", "fingerprint", "stream"]);
+    for extra in ["path", "location", "root", "mtimeNs"] {
+        let mut w = v.clone();
+        w["input"][extra] = json!("x");
+        assert!(serde_json::from_value::<Recipe>(w).is_err(), "{extra}");
+    }
+}
+
 #[test]
 fn recipe_refuses_floats_and_bad_models() {
     let mut r = recipe();

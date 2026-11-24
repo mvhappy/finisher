@@ -13,6 +13,14 @@
 //!   sorted by their UTF-8 bytes at every level, no whitespace, strings and numbers as
 //!   `serde_json` writes them. Params should hold strings, integers and booleans: a float is
 //!   hashed in `serde_json`'s shortest form, so `1.0` and `1` are different keys.
+//!   `fingerprint` is the asset record's `fingerprint` string as it is (arch D40, #302): `fp2:`
+//!   (sampled, no mtime), `blake3:` (the whole file, after a sampled collision) or `fp1:` (a
+//!   `legacy` asset). No key input names a path, a root or an mtime, so a touched, moved or
+//!   fetched copy keeps its keys; whether a file is still that content is the server's check
+//!   when it grants the file (`fin_probe::fingerprint_matches`, by the tag), and size, mtime
+//!   and file id only tell it that a file changed. An `fp1` entry is never re-keyed: it serves
+//!   the `legacy` asset that names it and, once none does and nothing pins it, ages out by
+//!   eviction.
 //! - **`meta.json`** ([`EntryMeta`]) carries the key input in full, so the host recomputes the
 //!   key of any directory it is handed or finds ([`EntryMeta::check`]), and the list of the
 //!   entry's files with their sizes and BLAKE3.
