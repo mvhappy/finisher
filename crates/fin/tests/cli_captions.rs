@@ -73,13 +73,13 @@ fn caption_import_words_and_srt_make_blocks() {
         ],
     );
     assert_eq!(r.code, 0, "{}", r.stdout);
-    // The preset is copied into the project first (#316): `$style`, which the captions name.
+    // The preset is copied into the project first (#316): `$copy`, which the captions name.
     assert_eq!(
         r.json["bindings"],
-        json!({ "$cap1": "cap3", "$cap2": "cap4", "$style": "st2" })
+        json!({ "$cap1": "cap3", "$cap2": "cap4", "$copy": "st2" })
     );
     let resolved = &r.json["resolved"];
-    assert_eq!(resolved["style"], "$style");
+    assert_eq!(resolved["style"], "$copy");
     assert_eq!(resolved["items"], json!(["$cap1", "$cap2"]));
     assert_eq!(resolved["at"], "10");
     assert_eq!(resolved["words"], 3);
@@ -441,8 +441,8 @@ fn server_tests_ran_or_explicitly_skipped() {
 #[test]
 fn presets_and_zones_are_copied_when_applied() {
     let doc = dry(&["caption", "style", "cap2", "preset:clean", "--clear"]);
-    assert_eq!(doc["resolved"]["style"], "$style", "{doc}");
-    assert!(doc["bindings"]["$style"].is_string(), "{doc}");
+    assert_eq!(doc["resolved"]["style"], "$copy", "{doc}");
+    assert!(doc["bindings"]["$copy"].is_string(), "{doc}");
     let doc = dry(&["style", "add", "--name", "Mine", "--from", "preset:bold"]);
     let r = &doc["resolved"];
     assert_eq!(

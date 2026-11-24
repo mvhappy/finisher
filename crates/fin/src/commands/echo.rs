@@ -348,11 +348,12 @@ impl<'a> Ctx<'a> {
 
     /// `caption import`: the caption inserts the step owns, as committed (#385), not the retry's
     /// import of a transcript or style that may have changed since: where the first lands, how
-    /// many blocks, their placeholders (the commit's `bindings` keys) and their words. SRT
-    /// `warnings` are the retry's reading of the file, so unknown. All `null` when the step owns
-    /// no caption insert.
+    /// many blocks, their placeholders (the commit's `bindings` keys), their words and the style
+    /// they name (a preset's copy, #316). SRT `warnings` are the retry's reading of the file, so
+    /// unknown. All `null` when the step owns no caption insert.
     fn caption_import(&mut self, map: &mut Map<String, Value>) {
         let mut caps = Vec::new();
+        let mut style = None;
         for i in 0..self.ops.len() {
             if let Op::ItemInsert(ins) = &self.committed.tx.ops[i]
                 && let ItemBody::Caption { block } = &ins.body
@@ -360,8 +361,10 @@ impl<'a> Ctx<'a> {
             {
                 self.used[i] = true;
                 caps.push((ins.at, ins.id.clone(), block.words.len()));
+                style.get_or_insert_with(|| block.style.clone());
             }
         }
+        set(map, "style", style.map(|s| json!(s)));
         let owned = (!caps.is_empty()).then_some(&caps);
         let at = owned.and_then(|c| c.iter().map(|(at, _, _)| *at).min());
         set(map, "at", at.map(|a| json!(a)));

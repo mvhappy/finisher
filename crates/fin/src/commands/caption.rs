@@ -237,8 +237,9 @@ fn plan_import(b: &mut Builder<'_>, a: &ImportArgs, suffix: &str) -> Result<Valu
                 .unwrap_or(format!("$cap{n}"))
         })
         .collect();
+    // The style the captions name: a preset's copy (#316), else the style as given.
     let mut resolved = json!({
-        "track": a.track, "at": at, "style": a.style, "words": words.len(), "items": caps,
+        "track": a.track, "at": at, "style": echo["style"], "words": words.len(), "items": caps,
     });
     if a.srt.is_some() {
         resolved["warnings"] = json!(warnings);
@@ -283,7 +284,7 @@ pub fn plan(b: &mut Builder<'_>, cmd: &CaptionCmd, suffix: &str) -> Result<Value
             };
             // A preset is copied into the project first, or names the copy an earlier command
             // made (arch D48, #316); the caption names the project style.
-            let placeholder = super::builder::suffixed("$style", suffix);
+            let placeholder = super::builder::suffixed("$copy", suffix);
             let named = apply_preset(&b.work, &b.id(&a.style), &placeholder)?;
             if let Some(op) = named.op {
                 b.push(op)?;

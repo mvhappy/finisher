@@ -334,7 +334,7 @@ fn caption_import_inserts_one_item_per_block() {
     assert_eq!(c.ops.len(), 3);
     assert_eq!(c.ops[0].name(), "style.add");
     assert_eq!(c.echo["blocks"], 2);
-    assert_eq!(c.echo["style"], "$style");
+    assert_eq!(c.echo["style"], "$copy");
     let Op::ItemInsert(first) = &c.ops[1] else {
         panic!("{:?}", c.ops[1]);
     };
@@ -342,7 +342,7 @@ fn caption_import_inserts_one_item_per_block() {
     let ItemBody::Caption { block } = &first.body else {
         panic!();
     };
-    assert_eq!(block.style, "$style");
+    assert_eq!(block.style, "$copy");
     // 2/7 s on the millisecond grid.
     assert_eq!(block.words[1].start, r("143/500"));
     let a = apply(&p, c.ops);

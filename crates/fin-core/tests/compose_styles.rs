@@ -237,9 +237,9 @@ fn caption_import_with_a_preset_names_a_project_style() {
     let c = compose::caption_import(&p, "t3", secs(10), &words(), "preset:bold").unwrap();
     let names: Vec<&str> = c.ops.iter().map(Op::name).collect();
     assert_eq!(names, ["style.add", "item.insert", "item.insert"]);
-    assert_eq!(c.echo["style"], "$style");
+    assert_eq!(c.echo["style"], "$copy");
     let a = apply(&p, c.ops);
-    let id = &a.bindings["$style"];
+    let id = &a.bindings["$copy"];
     let styles: Vec<&str> = a.project.timelines[0].tracks[2]
         .items
         .iter()

@@ -14,11 +14,11 @@ use crate::ops::{InsertMode, ItemInsert, Op};
 use crate::time::Rational;
 
 /// The placeholder a preset's copy is bound to.
-const STYLE: &str = "$style";
+const STYLE: &str = "$copy";
 
 /// Ops for importing `words` (times from the transcript's start) as captions of `style` (a
 /// preset or a project style) on `track`, the transcript's time 0 at `at`. A preset is copied
-/// into the project first ([`apply_preset`]: a `style.add` bound to `$style`, or the project
+/// into the project first ([`apply_preset`]: a `style.add` bound to `$copy`, or the project
 /// style an earlier import made of it), and the captions name the copy. The words split into
 /// blocks by that style's rule ([`blocks`]), each an `item.insert` in `overwrite` mode named
 /// `$cap<n>` (n from 1, in time order) with its words relative to its start. `echo` is

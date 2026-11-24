@@ -13,7 +13,11 @@ copied into the project when applied; schema 10, the first additive step.
 - Review fixes, then land into `sp4c-edit-breadth`; close #316 citing the merge commit.
 
 ## Blockers/questions
-- None open; see the report for design points taken by recommendation.
+- Skew pin set to the branch base; re-pin to integration's last schema-9 commit at landing.
+- fin server tests not run here (no fin-node build); run them before landing.
 
 ## Last verification
-- See the latest commit message.
+- cargo test -p fin-core: 1440 passed, 1 ignored; -p fin (FIN_SKIP_SERVER_TESTS=1): 745.
+- clippy -D warnings clean for fin-core, fin-plugin-api, fin-plugin-sdk; fin clean but
+  for the pre-existing fin-store warning (#649).
+- gates: 53 of 54; the failure is fin-workers tests (untouched, pre-existing).
