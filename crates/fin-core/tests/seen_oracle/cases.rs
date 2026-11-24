@@ -1,0 +1,367 @@
+//! Fixed histories the commutation oracle once got wrong (`super::commutes`): each fails
+//! without its fix.
+
+use super::*;
+use crate::common::gen4c::{G, Shape, base4c};
+use fin_core::Op;
+
+/// The list a move of a track ours adds in the same write (a placeholder, not in the frame)
+/// places into is that track's timeline: compared in order, not excused as a reorder (#608).
+#[test]
+fn a_move_of_our_new_track_keeps_its_list_in_order() {
+    let frame = base4c(&Shape {
+        lens: vec![vec![12], vec![], vec![]],
+        linked: false,
+        transitions: false,
+        captions: 0,
+        effects: false,
+        pinned: false,
+    });
+    let ops = vec![
+        Op::TrackAdd(fin_core::TrackAdd {
+            id: "$t1".into(),
+            timeline: "tl1".into(),
+            kind: fin_core::TrackKind::Video,
+            index: None,
+            name: None,
+        }),
+        Op::TrackMove(fin_core::TrackMove {
+            track: "$t1".into(),
+            index: 0,
+        }),
+    ];
+    assert_eq!(indexed_list(&frame, &ops, &ops[0]), None);
+    assert_eq!(
+        indexed_list(&frame, &ops, &ops[1]),
+        Some(List::Tracks("tl1".into()))
+    );
+}
+
+/// A record of bob's that fails to replay after ours only because an item of his went with
+/// a track ours removed is excused, though it also changed a track ours only moves (#608).
+#[test]
+fn a_move_of_a_track_is_no_write_on_its_items() {
+    use G::*;
+    let s = Shape {
+        lens: vec![vec![12], vec![12], vec![]],
+        linked: true,
+        transitions: false,
+        captions: 0,
+        effects: false,
+        pinned: false,
+    };
+    let insert = Insert {
+        t: 0,
+        k: None,
+        off: 0,
+        len: 6,
+        overwrite: false,
+        kind: 0,
+    };
+    let gs = [
+        TrSet { t: 0, k: 0, n: 2 },
+        Delete {
+            t: 0,
+            k: 0,
+            lift: false,
+        },
+        insert.clone(),
+        Restore {
+            k: 0,
+            fresh: false,
+            lift: false,
+        },
+        Slip { t: 0, k: 0, n: -2 },
+        insert.clone(),
+        insert,
+    ];
+    let ours = [
+        Track {
+            what: 1,
+            k: 4,
+            x: 0,
+        },
+        Track {
+            what: 2,
+            k: 0,
+            x: 0,
+        },
+    ];
+    let log = mixed(
+        &base4c(&s),
+        &gs,
+        &[true, false, false, false],
+        &[false, false, true],
+    );
+    let base = log.records.len() - 1;
+    let got = commutes(&log, (0, base), &ours).unwrap();
+    assert!(matches!(got, Case::Depends), "{got:?}");
+}
+
+/// Ours' new item takes an id bob's record freed before the base (`c1`): a different entity,
+/// so bob's removal of his `c1`, which fails after ours only because ours removed its track,
+/// is excused (#608).
+#[test]
+fn an_id_ours_is_given_is_not_bobs_entity() {
+    use G::*;
+    let s = Shape {
+        lens: vec![vec![], vec![], vec![12]],
+        linked: false,
+        transitions: false,
+        captions: 0,
+        effects: false,
+        pinned: true,
+    };
+    let gs = [
+        Insert {
+            t: 0,
+            k: None,
+            off: 0,
+            len: 6,
+            overwrite: false,
+            kind: 2,
+        },
+        Remove {
+            t: 3,
+            k: 0,
+            lift: false,
+        },
+        StyleAdd { from: 0, v: 20 },
+    ];
+    let ours = [
+        Insert {
+            t: 0,
+            k: None,
+            off: 0,
+            len: 6,
+            overwrite: true,
+            kind: 0,
+        },
+        Track {
+            what: 1,
+            k: 3,
+            x: 2,
+        },
+    ];
+    let log = mixed(&base4c(&s), &gs, &[false], &[false]);
+    let got = commutes(&log, (0, log.records.len() - 1), &ours).unwrap();
+    assert!(matches!(got, Case::Depends), "{got:?}");
+}
+
+/// Bob moved his item off a track ours removes (`c2`, to `t2`, where ours unlinks its
+/// partner `c3`): applied first, ours removes it with the track, so his move fails. What his
+/// record depended on is what ours took away, not a write of ours on `t2` (#608).
+#[test]
+fn an_item_bob_moved_out_of_ours_way_is_no_meeting() {
+    use G::*;
+    let s = Shape {
+        lens: vec![vec![12, 12], vec![12], vec![]],
+        linked: true,
+        transitions: false,
+        captions: 0,
+        effects: false,
+        pinned: true,
+    };
+    let gs = [
+        Move {
+            t: 0,
+            k: 1,
+            to: 1,
+            at: None,
+            off: 0,
+            overwrite: false,
+        },
+        FontRepin { k: 0, c: 0 },
+    ];
+    let log = mixed(&base4c(&s), &gs, &[false], &[false]);
+    let ours = [Track {
+        what: 1,
+        k: 4,
+        x: 2,
+    }];
+    let got = commutes(&log, (0, log.records.len() - 1), &ours).unwrap();
+    assert!(matches!(got, Case::Depends), "{got:?}");
+}
+
+/// Bob deleted his caption where ours later overwrites (on `t3`): applied first, ours
+/// overwrites it, so his delete fails; his caption is not there to meet ours' insert (#608).
+#[test]
+fn a_caption_bob_deleted_from_ours_overwrite_is_no_meeting() {
+    use G::*;
+    let s = Shape {
+        lens: vec![vec![], vec![], vec![]],
+        linked: false,
+        transitions: false,
+        captions: 3,
+        effects: false,
+        pinned: false,
+    };
+    let take = Delete {
+        t: 2,
+        k: 1,
+        lift: false,
+    };
+    let gs = [
+        Delete {
+            t: 2,
+            k: 2,
+            lift: false,
+        },
+        take.clone(),
+        take,
+    ];
+    let log = mixed(
+        &base4c(&s),
+        &gs,
+        &[false, true, true],
+        &[false, false, true],
+    );
+    let ours = [Insert {
+        t: 2,
+        k: None,
+        off: 0,
+        len: 9,
+        overwrite: true,
+        kind: 0,
+    }];
+    let got = commutes(&log, (0, 3), &ours).unwrap();
+    assert!(matches!(got, Case::Depends), "{got:?}");
+}
+
+/// Bob copies a style ours changes and appends a timeline beside ours: each escape alone does
+/// not explain the sides (a copy, and the order of the appends), both together do (#608).
+#[test]
+fn a_copy_beside_an_append_is_excused() {
+    use G::*;
+    let s = Shape {
+        lens: vec![vec![], vec![], vec![]],
+        linked: false,
+        transitions: false,
+        captions: 0,
+        effects: false,
+        pinned: false,
+    };
+    let gs = [
+        Timeline { what: 0, k: 0 },
+        StyleAdd { from: 2, v: 20 },
+        Track {
+            what: 0,
+            k: 0,
+            x: 0,
+        },
+    ];
+    let ours = [
+        Timeline { what: 0, k: 0 },
+        StyleSet {
+            k: 2,
+            which: 2,
+            v: 20,
+        },
+    ];
+    let log = mixed(&base4c(&s), &gs, &[false], &[false]);
+    let got = commutes(&log, (0, log.records.len() - 1), &ours);
+    assert!(matches!(got, Ok(Case::Appended)), "{got:?}");
+}
+
+/// Bob's ripple trim of the caption before ours' overwrite moves ours' place with it: the
+/// sides differ on that track only, where his shift starts at or before ours (#608).
+#[test]
+fn a_ripple_under_our_place_is_excused() {
+    use G::*;
+    let s = Shape {
+        lens: vec![vec![], vec![], vec![]],
+        linked: false,
+        transitions: false,
+        captions: 2,
+        effects: false,
+        pinned: false,
+    };
+    let take = Delete {
+        t: 2,
+        k: 1,
+        lift: false,
+    };
+    let gs = [
+        Trim {
+            t: 2,
+            k: 1,
+            start: false,
+            n: 1,
+            mode: 0,
+        },
+        take.clone(),
+        take,
+    ];
+    let log = mixed(
+        &base4c(&s),
+        &gs,
+        &[false, true, true],
+        &[false, false, true],
+    );
+    let ours = [Insert {
+        t: 2,
+        k: None,
+        off: 0,
+        len: 8,
+        overwrite: true,
+        kind: 0,
+    }];
+    let got = commutes(&log, (0, 3), &ours);
+    assert!(matches!(got, Ok(Case::Appended)), "{got:?}");
+}
+
+/// Bob's record removes and restores an item as it was (beside a real change): replayed
+/// after ours' effect move on it, his snapshot undoes the move, which in the real order comes
+/// after it. The item is compared like his copies (#608).
+#[test]
+fn an_item_bob_put_back_as_it_was_is_excused() {
+    use G::*;
+    let s = Shape {
+        lens: vec![vec![12], vec![12, 12], vec![]],
+        linked: true,
+        transitions: false,
+        captions: 0,
+        effects: true,
+        pinned: false,
+    };
+    let gs = [
+        MoveLinked {
+            k: 1,
+            to: 3,
+            at: None,
+        },
+        KeyRemove { t: 1, k: 0, j: 0 },
+        Bin {
+            what: 0,
+            k: 0,
+            x: 0,
+        },
+        Insert {
+            t: 0,
+            k: None,
+            off: 0,
+            len: 6,
+            overwrite: false,
+            kind: 0,
+        },
+        Marker {
+            what: 0,
+            k: 0,
+            at: 0,
+        },
+    ];
+    let log = mixed(
+        &base4c(&s),
+        &gs,
+        &[false, false, true],
+        &[false, false, false, true],
+    );
+    let ours = [EffectMove {
+        t: 0,
+        k: 0,
+        e: 0,
+        to: 0,
+    }];
+    let got = commutes(&log, (0, log.records.len() - 1), &ours);
+    assert!(matches!(got, Ok(Case::Copied)), "{got:?}");
+}
