@@ -97,6 +97,7 @@ fn time(base: &Project, window: usize) {
         t.tx_id = format!("b{r}");
         let a = apply_tx_mode(&head, &t, &mut ids, ApplyMode::Client).unwrap();
         records.push(CommittedTx {
+            min_schema_version: None,
             rev: r as u64 + 1,
             tx: t,
             diff: a.diff,

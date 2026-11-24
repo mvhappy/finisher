@@ -250,6 +250,10 @@ impl WriteCtx<'_> {
             diff: d.diff,
             bindings: d.bindings,
             link,
+            min_schema_version: fin_core::upgrade::served_floor(
+                record.schema_version,
+                record.min_schema_version,
+            ),
         })
     }
 }

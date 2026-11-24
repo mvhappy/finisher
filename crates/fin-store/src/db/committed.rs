@@ -42,6 +42,10 @@ fn decode((seq, bytes, diff): (i64, Vec<u8>, String), serve: bool) -> Result<Ser
         tx: record.intent,
         diff: decoded,
         bindings: record.bindings,
+        min_schema_version: fin_core::upgrade::served_floor(
+            record.schema_version,
+            record.min_schema_version,
+        ),
     };
     Ok(ServedTx::new(committed, stored))
 }

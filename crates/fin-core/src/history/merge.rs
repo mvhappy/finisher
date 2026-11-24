@@ -461,6 +461,8 @@ pub fn plan_merge_limited(
             diff: rebased.applied.diff.clone(),
             bindings: rebased.applied.bindings.clone(),
             link: Some(Box::new(link.clone())),
+            // Planned, not served: the store's write echoes the floor it stores.
+            min_schema_version: None,
         };
         copies.push((i, Prepared::new(&Step::from_committed(&copy)?)));
         head = rebased.applied.project.clone();

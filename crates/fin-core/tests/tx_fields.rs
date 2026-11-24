@@ -103,6 +103,7 @@ fn commit(p: &Project, ops: Vec<Op>, rev: u64, author: &str) -> (Project, Commit
     t.base_rev = rev - 1;
     let a = apply_tx(p, &t, &mut MemIds::after(p)).unwrap();
     let c = CommittedTx {
+        min_schema_version: None,
         rev,
         tx: t,
         diff: a.diff,

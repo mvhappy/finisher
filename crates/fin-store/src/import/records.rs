@@ -243,6 +243,10 @@ pub(super) fn one(
         tx: record.intent,
         diff: fin_core::upgrade::decoded_diff(applied.diff, &dropped),
         bindings: record.bindings,
+        min_schema_version: fin_core::upgrade::served_floor(
+            record.schema_version,
+            record.min_schema_version,
+        ),
     };
     let head = Head {
         rev: meta.seq,

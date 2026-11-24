@@ -6710,6 +6710,13 @@ export interface CommittedTx {
    * link would double the size of every `CommittedTx`.
    */
   link?: Link;
+  /**
+   * The oldest model schema that reads this value (arch D39, #637), as storage writes it:
+   * absent when it equals `tx.schemaVersion`. A newer record is served as stored, with its
+   * stored floor; any other is served at this version, with this version's floor. So a
+   * client tells an additive step from a breaking one.
+   */
+  minSchemaVersion?: number;
   rev: number;
   tx: Tx;
 }
@@ -7350,6 +7357,13 @@ export interface CommitAnswer {
    * link would double the size of every `CommittedTx`.
    */
   link?: Link;
+  /**
+   * The oldest model schema that reads this value (arch D39, #637), as storage writes it:
+   * absent when it equals `tx.schemaVersion`. A newer record is served as stored, with its
+   * stored floor; any other is served at this version, with this version's floor. So a
+   * client tells an additive step from a breaking one.
+   */
+  minSchemaVersion?: number;
   rev: number;
   /**
    * A committed tx with `seenRev` (arch D41, #634, the own-records rule): the largest rev `t`

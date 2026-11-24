@@ -597,6 +597,7 @@ fn committed(p: &Project, ops: Vec<Op>, tx_id: &str) -> (Project, CommittedTx) {
     t.tx_id = tx_id.into();
     let a = fin_core::apply_tx(p, &t, &mut MemIds::after(p)).unwrap();
     let c = CommittedTx {
+        min_schema_version: None,
         rev: 1,
         tx: t,
         diff: a.diff,

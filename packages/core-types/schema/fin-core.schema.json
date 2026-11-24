@@ -4039,6 +4039,12 @@
           ],
           "description": "The record's kind and links; omitted for an `edit`. Boxed: most txs are edits, and a\nlink would double the size of every `CommittedTx`."
         },
+        "minSchemaVersion": {
+          "description": "The oldest model schema that reads this value (arch D39, #637), as storage writes it:\nabsent when it equals `tx.schemaVersion`. A newer record is served as stored, with its\nstored floor; any other is served at this version, with this version's floor. So a\nclient tells an additive step from a breaking one.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "rev": {
           "format": "uint64",
           "minimum": 0,
@@ -4109,6 +4115,12 @@
             }
           ],
           "description": "The record's kind and links; omitted for an `edit`. Boxed: most txs are edits, and a\nlink would double the size of every `CommittedTx`."
+        },
+        "minSchemaVersion": {
+          "description": "The oldest model schema that reads this value (arch D39, #637), as storage writes it:\nabsent when it equals `tx.schemaVersion`. A newer record is served as stored, with its\nstored floor; any other is served at this version, with this version's floor. So a\nclient tells an additive step from a breaking one.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
         },
         "rev": {
           "format": "uint64",
