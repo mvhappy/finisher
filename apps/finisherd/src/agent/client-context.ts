@@ -89,12 +89,22 @@ async function restore(x: { nodeId?: unknown }, sessionId: string, stored: Store
   const node = typeof x?.nodeId === "string" ? await stored(sessionId, x.nodeId) : undefined;
   const m = node?.kind === "userMessage" ? (node.payload as { text?: unknown; trigger?: unknown; clientContext?: ClientContext } | null) : undefined;
   // Only a context the contract accepts is restored: a stored one of another shape keeps the entry.
-  if (m?.trigger !== "steer" || !isClientContext(m.clientContext) || typeof m.text !== "string") return x;
-  return { ...x, ...saidPayload(said(m.text, m.clientContext)) };
+  const ctx = m?.trigger === "steer" && typeof m.text === "string" ? contextOf(m.clientContext) : undefined;
+  if (ctx === undefined) return x;
+  return { ...x, ...saidPayload(said(m!.text as string, ctx)) };
 }
 
-/** Whether `x` is a context the contract accepts (a stored or adapter-given one may not be). */
-export const isClientContext = Schema.is(ClientContext);
+const decodeContext = Schema.decodeUnknownSync(ClientContext);
+
+/** `x` as a context the contract accepts, its unknown fields dropped (the contract's rule), or
+ * undefined (a stored or adapter-given one may not be). */
+export function contextOf(x: unknown): ClientContext | undefined {
+  try {
+    return decodeContext(x);
+  } catch {
+    return undefined;
+  }
+}
 
 /** The steers of a stored `steerReturned` notice as `Said`s: only entries with string text, each
  * with its context when the contract accepts it; anything else a malformed notice holds is skipped. */
@@ -102,6 +112,6 @@ export function storedSteers(steerReturned: unknown): Said[] {
   const steers = (steerReturned as { steers?: unknown } | null)?.steers;
   if (!Array.isArray(steers)) return [];
   return steers.flatMap((x: { text?: unknown; clientContext?: unknown } | null) =>
-    typeof x === "object" && x !== null && typeof x.text === "string" && x.text !== "" ? [said(x.text, isClientContext(x.clientContext) ? x.clientContext : undefined)] : [],
+    typeof x === "object" && x !== null && typeof x.text === "string" && x.text !== "" ? [said(x.text, contextOf(x.clientContext))] : [],
   );
 }
