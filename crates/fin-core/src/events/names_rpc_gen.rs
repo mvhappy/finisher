@@ -22,6 +22,7 @@ pub(super) const RPC_METHOD_NAMES: &[&str] = &[
     "agent.providers",
     "agent.rules.add",
     "agent.rules.list",
+    "agent.rules.localize",
     "agent.rules.remove",
     "agent.savedPrompt.list",
     "agent.savedPrompt.run",

@@ -90,6 +90,13 @@ export const ListedRule = Schema.Struct({
   remembered: Schema.optionalKey(Schema.Literal(true)),
   /** A stored row standing as a deny of everything, and why (`whereInvalid`: it names a condition that is not one now, 7G Task 13). */
   refused: Schema.optionalKey(Schema.Literal("whereInvalid")),
+  /**
+   * A project file's rule naming one file by its host-absolute path (owner decision 2026-11-24,
+   * #672): `own` when a `remember` on this server wrote it (its record proves it; `agent.rules.localize`
+   * moves it to the project's `local` layer), `foreign` otherwise (another machine's, a deny, or
+   * one edited by hand). Such a rule lifts nothing on another machine and leaks this one's layout.
+   */
+  hostPath: Schema.optionalKey(Schema.Literals(["own", "foreign"])),
   ...CommandRenameFields,
 });
 export type ListedRule = typeof ListedRule.Type;
@@ -129,6 +136,26 @@ export const AgentRulesAddSuccess = Schema.Struct({ rule: ListedRule });
 /** `agent.rules.remove`: a `local` rule by id (`removed: false` when there is none). */
 export const AgentRulesRemovePayload = Schema.Struct({ id: Schema.String, challenge: ChallengeField });
 export const AgentRulesRemoveSuccess = Schema.Struct({ removed: Schema.Boolean });
+
+/**
+ * `agent.rules.localize` (`finisherd agent rules localize <dir|id> [--dry-run]`; #672): moves the
+ * project file's `own` host-path rules to the project's `local` layer, with their proof, in one
+ * rewrite of `finisher.rules.json`; a trust of the file as it was moves to the new hash. `foreign`
+ * ones are only reported. `dryRun` changes nothing (and needs no code).
+ */
+export const AgentRulesLocalizePayload = Schema.Struct({
+  projectId: Schema.String,
+  dryRun: Schema.optionalKey(Schema.Boolean),
+  challenge: ChallengeField,
+});
+export const AgentRulesLocalizeSuccess = Schema.Struct({
+  /** The file's rules moved (or that a dry run would move), as the file held them. */
+  moved: Schema.Array(ListedRule),
+  /** The file's host-path rules left where they are. */
+  foreign: Schema.Array(ListedRule),
+  /** The file's hash afterwards (`none`: no file). */
+  rulesHash: RulesHash,
+});
 
 /**
  * `agent.project.trust` (`finisherd project trust <id>`): trusts the project's

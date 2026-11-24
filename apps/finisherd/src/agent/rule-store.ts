@@ -86,6 +86,7 @@ const SQL = {
   forget: "DELETE FROM agent_remembered WHERE layer = ? AND projectId = ? AND ruleId = ?",
   forgetLocal: "DELETE FROM agent_remembered WHERE layer = 'local' AND ruleId = ?",
   proves: "SELECT 1 AS ok FROM agent_remembered WHERE layer = ? AND projectId = ? AND ruleId = ? AND effect = 'allow' AND command = ? AND sessionId IS ?",
+  provenBy: "SELECT approvalId FROM agent_remembered WHERE layer = 'project' AND projectId = ? AND ruleId = ? AND effect = 'allow' AND command = ? AND sessionId IS NULL",
   projectRecords: "SELECT ruleId, effect, command FROM agent_remembered WHERE layer = 'project' AND projectId = ?",
   get: `SELECT ${COLUMNS} FROM agent_rules WHERE id = ?`,
   all: `SELECT ${COLUMNS} FROM agent_rules ORDER BY createdAt, id`,
@@ -190,6 +191,20 @@ export class RuleStore {
     if (rule.layer === "local") return l.projectId !== undefined && this.#s.proves.get("local", l.projectId, rule.id, rule.command, l.sessionId ?? null) !== undefined;
     if (rule.layer === "project") return projectId !== undefined && this.#s.proves.get("project", projectId, rule.id, rule.command, null) !== undefined;
     return false;
+  }
+
+  /**
+   * The approval a project file's rule was remembered from, when the record proves it (as
+   * `proves`), else `undefined` (`localize.ts` moves it to the `local` layer with that record).
+   */
+  provenBy(rule: Rule, projectId: string): string | undefined {
+    if (rule.layer !== "project" || rule.effect !== "allow" || rule.where !== undefined) return undefined;
+    return (this.#s.provenBy.get(projectId, rule.id, rule.command) as { approvalId: string } | undefined)?.approvalId;
+  }
+
+  /** Runs `f` in one transaction of `control.db`: a throw takes back every change it made. */
+  atomically<A>(f: () => A): A {
+    return this.#atomic(f);
   }
 
   #atomic<A>(f: () => A): A {

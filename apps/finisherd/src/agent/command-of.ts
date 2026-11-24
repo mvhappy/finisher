@@ -101,6 +101,7 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   "agent.rules.list",
   "agent.rules.add",
   "agent.rules.remove",
+  "agent.rules.localize",
   "agent.project.trust",
   "agent.hooks.list",
   "agent.savedPrompt.list",

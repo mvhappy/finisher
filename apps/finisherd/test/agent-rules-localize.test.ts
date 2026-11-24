@@ -130,7 +130,7 @@ describe("localize over a real control.db", () => {
     expect(bytes().toString("utf8")).toBe(kept);
     expect(r.rulesHash).toBe(hashOf(bytes()));
     // Each moved rule is a local rule of the project, proven, lifting as before.
-    const local = ruleStore.all().filter((x) => x.id !== "ask-local");
+    const local = ruleStore.all().filter((x) => x.id !== "ask-local").sort((x, y) => x.source.localeCompare(y.source));
     expect(local.map((x) => [x.command, x.effect, x.projectId, x.sessionId, x.source])).toEqual([
       [own.command, "allow", P, undefined, "approval:A-own1"],
       [ownWin.command, "allow", P, undefined, "approval:A-own2"],
@@ -156,7 +156,8 @@ describe("localize over a real control.db", () => {
     write([own, plain]);
     recorded(own);
     trustNow();
-    expect(ruleStore.trustOf(P)!.rulesHash).toBe(localize().rulesHash);
+    const { rulesHash } = localize();
+    expect(ruleStore.trustOf(P)!.rulesHash).toBe(rulesHash);
     // A trust of some other version of the file is not refreshed.
     write([own, plain]);
     recorded(own, "A-again");
@@ -273,8 +274,11 @@ describe("over a running server", () => {
     const a = await server.agent(opened.credentialPath);
     const owner = await server.console();
     const command = "tool:Read(/data/notes.md)";
-    writeFileSync(join(dir, RULES_FILE), `${JSON.stringify({ rules: [{ id: "own1", effect: "allow", command }, { id: "far1", effect: "deny", command: "tool:Read(/x/y)" }] }, null, 2)}\n`);
-    server.agents.ruleStore.remembered({ ruleId: "own1", layer: "project", projectId, effect: "allow", command, approvalId: "A1", createdAt: 1 });
+    // Ids as `remember` writes them (ULIDs: what the audit's details take).
+    const OWN = `01${"R".repeat(24)}`;
+    const APPROVAL = `01${"A".repeat(24)}`;
+    writeFileSync(join(dir, RULES_FILE), `${JSON.stringify({ rules: [{ id: OWN, effect: "allow", command }, { id: "far1", effect: "deny", command: "tool:Read(/x/y)" }] }, null, 2)}\n`);
+    server.agents.ruleStore.remembered({ ruleId: OWN, layer: "project", projectId, effect: "allow", command, approvalId: APPROVAL, createdAt: 1 });
     // An agent, and `fin` (local), cannot call it, not even as a dry run.
     for (const c of [a, local]) {
       const e = await c.call("agent.rules.localize", { projectId, dryRun: true });
@@ -282,10 +286,10 @@ describe("over a running server", () => {
     }
     // A person's: without the code it is refused, a dry run needs none.
     expect(code(await owner.call("agent.rules.localize", { projectId }))).toBe("CONFIRMATION_REQUIRED");
-    expect(ok<Localized>(await owner.call("agent.rules.localize", { projectId, dryRun: true })).moved.map((m) => m.id)).toEqual(["own1"]);
+    expect(ok<Localized>(await owner.call("agent.rules.localize", { projectId, dryRun: true })).moved.map((m) => m.id)).toEqual([OWN]);
     // The console: ls shows the flags; a dry run runs anywhere; the move needs a terminal and the project id typed back.
     const ls = await run(["agent", "rules", "ls", "--project", projectId]);
-    expect(ls.out).toContain("own1  project  allow tool:Read(/data/notes.md)");
+    expect(ls.out).toContain(`${OWN}  project  allow tool:Read(/data/notes.md)`);
     expect(ls.out).toContain("[host path: this server's");
     const dry = await run(["agent", "rules", "localize", dir, "--dry-run"]);
     expect(dry.exit).toBe(0);

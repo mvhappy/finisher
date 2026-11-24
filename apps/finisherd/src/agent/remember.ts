@@ -42,7 +42,7 @@
 //   lift a matching `ask` of its own project (owner decision 2026-11-08, `rules.ts`): from the
 //   local, project, user and role layers, never a `deny`, never a managed `ask`. A remembered
 //   `deny` has no record: a rule like any other, and edited into an allow it lifts nothing.
-import { chmodSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { type Approval, type ApprovalDecision, type ListedRule, type Principal, type RememberScope, RuleCommand, type Session } from "@finisher/contracts";
 import { Schema } from "effect";
@@ -53,6 +53,7 @@ import { notRememberable, type Remembered, rememberable, scopeRefused, scopesOf 
 import { decidedName } from "./builtin/workspace-names.ts";
 import type { Clock } from "./clock.ts";
 import type { ProjectTrust, RuleStore } from "./rule-store.ts";
+import { encodeRules as encode, fileFull, isObject, NEW_MODE, notRules, parsedRules as parsed, readRulesFile, replaceFile, type RulesFileUse } from "./rules-file.ts";
 import { hashOf, NO_FILE, RULES_FILE, RULES_FILE_MAX } from "./trust.ts";
 
 export interface RememberDeps {
@@ -64,79 +65,17 @@ export interface RememberDeps {
   readonly clock: Clock;
 }
 
-const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
-
-const unreadable = () => finError("INVALID_REQUEST", `${RULES_FILE} cannot be read`, { field: "remember", reason: "unreadable" }, `fix or remove ${RULES_FILE}, or remember with projectLocal`);
-const notRegular = () => finError("INVALID_REQUEST", `${RULES_FILE} is not a regular file (a symlink, a folder or a FIFO)`, { field: "remember", reason: "notRegular" }, `replace ${RULES_FILE} with a plain file, or remember with projectLocal`);
-/** Never follow a link, never block on a FIFO (both 0 where the platform has none). */
-const OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
-
-/** The file as it is: its bytes and mode, `undefined` when there is none; a non-regular file is refused. */
-function readFile(path: string): { bytes: Buffer; mode: number } | undefined {
-  try {
-    if (!lstatSync(path).isFile()) throw notRegular();
-  } catch (e) {
-    const code = (e as { code?: unknown }).code;
-    if (code === "ENOENT") return undefined;
-    throw code === "INVALID_REQUEST" ? e : unreadable();
-  }
-  let fd: number;
-  try {
-    fd = openSync(path, OPEN_FLAGS);
-  } catch (e) {
-    throw (e as { code?: unknown }).code === "ELOOP" ? notRegular() : unreadable();
-  }
-  try {
-    const st = fstatSync(fd);
-    if (!st.isFile()) throw notRegular();
-    if (st.size > RULES_FILE_MAX) throw finError("INVALID_REQUEST", `${RULES_FILE} is larger than ${RULES_FILE_MAX} bytes`, { field: "remember", reason: "fileFull" }, "remove rules from the file, or remember with projectLocal");
-    return { bytes: readFileSync(fd), mode: st.mode & 0o7777 };
-  } catch (e) {
-    throw (e as { code?: unknown }).code === "INVALID_REQUEST" ? e : unreadable();
-  } finally {
-    closeSync(fd);
-  }
-}
-
-/** The rules file's JSON (`undefined`: not a rules file). */
-function parsed(bytes: Buffer): Record<string, unknown> & { rules: unknown[] } | undefined {
-  let j: unknown;
-  try {
-    j = JSON.parse(bytes.toString("utf8"));
-  } catch {
-    return undefined;
-  }
-  return isObject(j) && Array.isArray(j.rules) ? (j as Record<string, unknown> & { rules: unknown[] }) : undefined;
-}
-
-const encode = (j: unknown) => Buffer.from(`${JSON.stringify(j, null, 2)}\n`, "utf8");
+/** Errors name the answer's `remember` and offer `projectLocal` instead (`rules-file.ts`). */
+const USE: RulesFileUse = { field: "remember", instead: ", or remember with projectLocal" };
+const readFile = (path: string) => readRulesFile(path, USE);
 
 /** The file's JSON with `rule` appended to its `rules` (module docs). */
 function appended(bytes: Buffer | undefined, rule: Record<string, unknown>): Record<string, unknown> {
   if (bytes === undefined) return { rules: [rule] };
   const j = parsed(bytes);
-  if (j === undefined) {
-    throw finError("INVALID_REQUEST", `${RULES_FILE} is not a rules file`, { field: "remember", reason: "invalidRules" }, `fix ${RULES_FILE}, or remember with projectLocal`);
-  }
+  if (j === undefined) throw notRules(USE);
   return { ...j, rules: [...j.rules, rule] };
 }
-
-/** Writes `bytes` over `path` atomically, with `mode`: a temporary file beside it, then a rename. */
-function replaceFile(path: string, bytes: Buffer, mode: number): void {
-  const tmp = `${path}.${process.pid}.${ulid()}.tmp`;
-  try {
-    writeFileSync(tmp, bytes, { flag: "wx", mode });
-    // The mode as it was, whatever the umask.
-    chmodSync(tmp, mode);
-    renameSync(tmp, path);
-  } catch (e) {
-    rmSync(tmp, { force: true });
-    throw e;
-  }
-}
-
-/** A new file's mode. */
-const NEW_MODE = 0o644;
 
 const NOTICE_UNTRUSTED = "The rule is written to finisher.rules.json and does not apply until a person trusts the project (finisherd project trust); this answer's one-time grant still applies.";
 
@@ -211,7 +150,7 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
   const mode = found?.mode ?? NEW_MODE;
   const id = ulid(now);
   const next = encode(appended(before, { id, effect: decision, command }));
-  if (next.length > RULES_FILE_MAX) throw finError("INVALID_REQUEST", `${RULES_FILE} would pass ${RULES_FILE_MAX} bytes`, { field: "remember", reason: "fileFull" }, "remove rules from the file, or remember with projectLocal");
+  if (next.length > RULES_FILE_MAX) throw fileFull(USE, true);
   // The record first: a failed write takes it back, so an allow in the file always has its proof.
   if (decision === "allow") d.ruleStore.remembered({ ruleId: id, layer: "project", projectId: s.projectId, effect: "allow", command, approvalId: a.id, createdAt: now });
   try {

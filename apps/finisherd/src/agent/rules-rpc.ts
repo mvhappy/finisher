@@ -7,13 +7,16 @@
 // file's `rulesHash`, which trusting must send back (`expectedHash`: what the person saw).
 // Changes are audited `agent.rule.add|remove` (the rule id, its layer, effect, project and
 // session) and `agent.project.trust` (the project and the `rulesHash`, `promptsHash` and
-// `hooksHash` trusted); never the command text.
+// `hooksHash` trusted); never the command text. A project file's host-path rule is listed with
+// `hostPath: own|foreign`, and `agent.rules.localize` moves the own ones to the `local` layer
+// (`localize.ts`, #672).
 import type { FinError, ListedRule, Principal, Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { Audit } from "../control/audit.ts";
 import { ulid } from "../control/ulid.ts";
 import { finError, toFinError } from "../errors.ts";
 import { type CommandNaming, NAMING } from "./command-of.ts";
+import { hostPathFlag, localize } from "./localize.ts";
 import type { Clock } from "./clock.ts";
 import type { LayeredRules } from "./rules.ts";
 import type { LocalRule, RuleStore } from "./rule-store.ts";
@@ -101,8 +104,13 @@ export function rulesHandlers(deps: RulesRpcDeps) {
         }
         const layered = yield* sync(() => rules.layers({ ...(session === undefined ? {} : { session }), ...(project === undefined ? {} : { projectIds: [project] }) }));
         const file = project === undefined ? undefined : layered.projects.get(project);
+        // A project file's host-path rule says whether this server's `remember` wrote it (#672).
+        const flagged = (r: Rule, l: ListedRule): ListedRule => {
+          const hostPath = project === undefined ? undefined : hostPathFlag(ruleStore, r, project);
+          return hostPath === undefined ? l : { ...l, hostPath };
+        };
         return {
-          rules: [...layered.rules.map((r) => listed(r, true, layered.lifts?.remembered.has(r) === true)), ...(file?.ignored ?? []).map((r) => listed(r, false))],
+          rules: [...layered.rules.map((r) => flagged(r, listed(r, true, layered.lifts?.remembered.has(r) === true))), ...(file?.ignored ?? []).map((r) => flagged(r, listed(r, false)))],
           ...(file === undefined ? {} : { projectRules: file.status }),
           ...(file?.rulesHash === undefined ? {} : { rulesHash: file.rulesHash }),
           ...(file?.reason === undefined ? {} : { projectRulesReason: file.reason }),
@@ -144,6 +152,8 @@ export function rulesHandlers(deps: RulesRpcDeps) {
         audited("agent.rule.remove", p, ruleDetails("agent.rules.remove", rule));
         return { removed: true };
       })),
+    "agent.rules.localize": ({ projectId, dryRun }: { projectId: string; dryRun?: boolean }, options: object) =>
+      guard("agent.rules.localize", sync(() => localize({ ruleStore, dirOf: deps.dirOf, audit: deps.audit, clock: deps.clock }, projectId, by(options), dryRun === true))),
     "agent.project.trust": (
       { projectId, expectedHash, expectedPromptsHash, expectedHooksHash }: { projectId: string; expectedHash: string; expectedPromptsHash?: string; expectedHooksHash?: string },
       options: object,
