@@ -58,8 +58,9 @@ export function checkProject(rights: JobRights, projectId: string): FinError | u
 
 /**
  * The branch a read of `projectId` may see: the project in reach, and for an agent `branch`
- * in its subtree. Answers the branch's id for an agent, else `branch` as given. Every caller
- * reads, so a branch out of reach is refused in read words (`branchNotReadable`, #603).
+ * in its subtree. Answers the branch's id for an agent, else `branch` as given. No caller
+ * writes through it (host calls read or fetch; `plugin.command.run` words a writing command's
+ * refusal itself), so a branch out of reach is refused in read words (`branchNotReadable`, #603).
  */
 export function checkBranch(rights: JobRights, projectId: string, branch: string, deps: Pick<ReachDeps, "subtree">): Effect.Effect<string, FinError> {
   const p = checkProject(rights, projectId);
