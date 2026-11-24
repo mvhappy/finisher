@@ -45,7 +45,8 @@ import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
-import type { EnsureOutcome, SvgChecks, SvgVerdict } from "./svg-check.ts";
+import type { EnsureOutcome, SvgChecks } from "./svg-check.ts";
+import type { SvgVerdict } from "./svg-check-verdict.ts";
 
 /** The largest SVG read (the workers' `READ_LIMIT`, `fin-workers/src/media/svgs.rs`). */
 export const SVG_READ_LIMIT = 256 * 1024 * 1024;

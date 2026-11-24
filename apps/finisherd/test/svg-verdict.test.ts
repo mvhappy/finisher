@@ -15,7 +15,8 @@ import type { SvgCheckResult } from "@finisher/core-types";
 import { Effect, Exit } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { finError } from "../src/errors.ts";
-import { type CheckEngine, type EnsureOutcome, makeSvgChecks, type SvgVerdict } from "../src/media/svg-check.ts";
+import { type CheckEngine, type EnsureOutcome, makeSvgChecks } from "../src/media/svg-check.ts";
+import type { SvgVerdict } from "../src/media/svg-check-verdict.ts";
 import { makeSvgVerdicts, ORIGINAL_FLAGS, SVG_READ_LIMIT, SVG_STAMP_GRANULARITY_MS, type SvgVerdictDeps } from "../src/media/svg-verdict.ts";
 import { stat as statFile } from "node:fs/promises";
 
