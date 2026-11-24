@@ -99,13 +99,13 @@
 // - A layer that cannot be read denies (its synthetic `deny **`, `trust.ts`), so a broken file
 //   never opens a tool.
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 import type { FinError, Harness, Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import { canonicalJson } from "./approvals.ts";
 import { type CliHomeRule, ruleFor } from "./cli-home-rule.ts";
-import type { PathEnv } from "./cli-kernel.ts";
+import { envOf, type PathEnv } from "./cli-kernel.ts";
 import { patchPaths } from "./cli-paths.ts";
 import { globMatch } from "./glob.ts";
 import { guardJob, LATE, type PathAnswer, type PathJob, writeJob } from "./path-job.ts";
@@ -283,8 +283,9 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       const names = namesOf(req.tool, big ? "" : text);
       const dirOfSession = d.dirOf(s.projectId);
       // The captured workspace, else its spelling, resolved per request (`session-workspace.ts`);
-      // the fallback's project folder is looked up again where each check runs (after the waits).
-      const fallback = (dir = d.dirOf(s.projectId)) => (dir === undefined ? undefined : join(dir, "workspace", s.id));
+      // the fallback's project folder is looked up again where each check runs (after the waits),
+      // joined as the session's platform joins (a test's virtual POSIX env on a Windows host, #546).
+      const fallback = (dir = d.dirOf(s.projectId)) => (dir === undefined ? undefined : envOf(d.platform).path.join(dir, "workspace", s.id));
       const workspace = req.workspace ?? fallback(dirOfSession);
       const pathCtx = {
         workspace,

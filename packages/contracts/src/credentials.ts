@@ -4,7 +4,7 @@
 // MCP adapter find through `FIN_CREDENTIAL`.
 import { Schema } from "effect";
 import { ChallengeField } from "./auth.ts";
-import { type Scope, ScopeSchema } from "./scopes.ts";
+import { type Scope, ScopeSchema } from "./scope-names.ts";
 
 export const CREDENTIAL_KINDS = ["agent", "mcp"] as const;
 export const CredentialKindSchema = Schema.Literals(CREDENTIAL_KINDS);
