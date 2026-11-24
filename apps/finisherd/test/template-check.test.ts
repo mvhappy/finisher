@@ -18,10 +18,14 @@ import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { exitCodeOf } from "../src/console/exit-codes.ts";
+import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { assetProbe } from "../src/handlers-asset.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
 import { MEDIA_TEMPLATE_CHECK, mediaTemplateCheckKind, TEMPLATE_CHECK_RULES, TEMPLATE_CHECK_TIMEOUT_S, templateCheckTimeoutS } from "../src/jobs/kinds/media.templateCheck.ts";
 import { makeTemplateChecks, type TemplateChecks, templateVerdictOf, writeLookTemplateChecks } from "../src/media/template-check.ts";
+import { LinkedFolders } from "../src/media/linked-folders.ts";
+import { VettedOriginals } from "../src/media/vetted.ts";
+import { commitGateOf } from "../src/media/wiring.ts";
 import { type CommitGate, type CommitReach, templateAdds, templateGate } from "../src/media/template-gate.ts";
 import type { CataloguedFile } from "../src/library/reach.ts";
 import { makeProjectRegistry, type ProjectRegistryShape, type RegistryOptions } from "../src/projects.ts";
@@ -32,11 +36,13 @@ import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts
 
 let work: string;
 const scopes: Scope.Closeable[] = [];
+const controls: ControlStore[] = [];
 beforeAll(() => {
   work = realpathSync(mkdtempSync(join(tmpdir(), "fin-template-check-")));
 });
 afterEach(async () => {
   for (const s of scopes.splice(0)) await Effect.runPromise(Scope.close(s, Exit.void));
+  for (const c of controls.splice(0)) await c.close();
   await closeTestEngines();
 });
 afterAll(() => rmSync(work, { recursive: true, force: true }));
@@ -389,12 +395,29 @@ describe("looks: the passing check of a template's bytes", () => {
 });
 
 describe("the commit gate", () => {
-  const gated = async (checks: TemplateChecks, extra: { calls?: string[] } = {}) => {
-    const gate: CommitGate = (projectId, roots, tx, reach) => {
+  /**
+   * A registry behind the server's own commit gate (`commitGateOf`: the linked folders claimed
+   * first, then the templates), over a control store whose folders hold `work`'s.
+   */
+  const gatedWith = async (checks: TemplateChecks, extra: { calls?: string[] } = {}) => {
+    const control = openControlStore(mkdtempSync(join(work, "ctl-")), { serverId: "sid", checkpoint: false });
+    controls.push(control);
+    const folders = new LinkedFolders(control.db);
+    folders.register({ id: WORK_FOLDER, root: work }, LOCAL);
+    const vetted = new VettedOriginals(control.db, { folders });
+    const templates: CommitGate = (projectId, roots, tx, reach) => {
       extra.calls?.push(projectId);
       return templateGate({ checks })(projectId, roots, tx, reach);
     };
-    return registry(join(work, `reg-${n++}`), { commitGate: gate });
+    return { r: await registry(join(work, `reg-${n++}`), { commitGate: commitGateOf(vetted, templates) }), folders, vetted };
+  };
+  const gated = async (checks: TemplateChecks, extra: { calls?: string[] } = {}) => (await gatedWith(checks, extra)).r;
+  /** An image's `asset.add` fields (`fingerprint`, `image`), from fin-node's probe of a 1×1 PNG. */
+  const pngProbe = async () => {
+    const path = join(work, `i${n++}.png`);
+    writeFileSync(path, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"));
+    const { fingerprint, image } = JSON.parse(await fileProbe(path)) as { fingerprint: string; image: unknown };
+    return { fingerprint, image };
   };
 
   test("templateAdds: only asset.add ops of kind lottieTemplate", () => {
@@ -500,6 +523,62 @@ describe("the commit gate", () => {
       const e = await Effect.runPromise(Effect.flip(r.commit(projectId, bad, undefined, undefined, AS_LOCAL)));
       expect([e.code, e.details], JSON.stringify(e)).toEqual(["INVALID_OP", { asset: "$t", field: "location.path", reason }]);
     }
+    expect(await assetsOf(r, projectId)).toEqual([]);
+  });
+
+  test("a_bad_location_claims_no_folder: grammar and id refusals are INVALID_OP and register nothing", async () => {
+    // Re-review of batch 2, blocker: the folder claim must not answer for a bad record, nor
+    // register a live pending folder for an op the engine then refuses.
+    const s = await setup({ engine: false });
+    const { r, folders, vetted } = await gatedWith(s.checks);
+    const { projectId } = await Effect.runPromise(r.create(join(work, `p${n++}`), "Demo", "30"));
+    // A folder a probe minted and holds (as `noteProbe` reserves it), not registered yet.
+    const live = "01jf00000000000000000000pp";
+    vetted.ledger.reserve({ id: live, root: join(work, "away") });
+    const before = folders.list();
+    const snap = await Effect.runPromise(r.snapshot(projectId, "main"));
+    const schemaVersion = (snap.project as { schemaVersion: number }).schemaVersion;
+    const cases = [
+      [{ kind: "folder", id: "01jf00000000000000000000zz" }, "a/NUL.json", "location.path", "reservedName"],
+      [{ kind: "folder", id: "not-a-ulid" }, "a.png", "location.root.id", "notUlid"],
+      [{ kind: "folder", id: live.toUpperCase() }, "a.png", "location.root.id", "notUlid"],
+      [{ kind: "folder", id: live }, "../x.mov", "location.path", "dotComponent"],
+    ] as const;
+    const seen: unknown[] = [];
+    const want: unknown[] = [];
+    for (const [root, path, field, reason] of cases) {
+      for (const kind of ["image", "lottieTemplate"]) {
+        const op = { op: "asset.add", id: "$a", kind, location: { root, path }, ...(await pngProbe()) };
+        const tx = { txId: `tx-${n++}`, author: "test", branch: "main", baseRev: snap.rev, schemaVersion, ops: [op] };
+        const e = await Effect.runPromise(Effect.match(r.commit(projectId, tx, undefined, undefined, AS_LOCAL), { onFailure: (f) => f, onSuccess: () => undefined }));
+        const details = e?.details as { field?: unknown; reason?: unknown } | undefined;
+        seen.push([kind, path, e?.code ?? "committed", details?.field, details?.reason, folders.list().length]);
+        want.push([kind, path, "INVALID_OP", field, reason, before.length]);
+      }
+    }
+    expect(seen).toEqual(want);
+    expect(await assetsOf(r, projectId)).toEqual([]);
+  });
+
+  test("a_dry_run_names_an_unmapped_folder_as_the_commit_would_and_registers_nothing", async () => {
+    // Re-review of batch 2, fix 3: a dry run reads the folder check, never writes a row.
+    const s = await setup({ engine: false });
+    const { r, folders, vetted } = await gatedWith(s.checks);
+    const { projectId } = await Effect.runPromise(r.create(join(work, `p${n++}`), "Demo", "30"));
+    const snap = await Effect.runPromise(r.snapshot(projectId, "main"));
+    const schemaVersion = (snap.project as { schemaVersion: number }).schemaVersion;
+    const probed = await pngProbe();
+    const txOf = (root: unknown) => ({ txId: `tx-${n++}`, author: "test", branch: "main", baseRev: snap.rev, schemaVersion, ops: [{ op: "asset.add", id: "$a", kind: "image", location: { root, path: "a.png" }, ...probed }] });
+    const unknown = { kind: "folder", id: "01jf00000000000000000000zz" };
+    const e = await Effect.runPromise(Effect.flip(r.commit(projectId, txOf(unknown), undefined, undefined, AS_LOCAL, true)));
+    expect([e.code, e.details], JSON.stringify(e)).toEqual(["ASSET_ROOT_UNMAPPED", { asset: "$a", root: unknown }]);
+    // A live pending folder passes the dry run and stays pending: only a commit registers it.
+    const pending = { kind: "folder", id: "01jf00000000000000000000pp" };
+    vetted.ledger.reserve({ id: pending.id, root: join(work, "away") });
+    const before = folders.list();
+    await Effect.runPromise(r.commit(projectId, txOf(pending), undefined, undefined, AS_LOCAL, true));
+    expect(folders.list()).toEqual(before);
+    expect(vetted.ledger.pendingFolder(pending.id)).toBeDefined();
     expect(await assetsOf(r, projectId)).toEqual([]);
   });
 

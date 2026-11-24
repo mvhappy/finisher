@@ -37,7 +37,7 @@ export interface ProjectRegistryShape {
   readonly open: (dir: string, relocate?: boolean, expect?: OpenExpect) => Effect.Effect<ProjectRef, FinError>;
   /**
    * `generation`: `HISTORY_REWOUND` if the branch moved. `reach`: who commits, for `commitGate` (none: the server).
-   * `dryRun` (`tx.commit {dryRun: true}`): the engine's `planCommit`, no gate, nothing published.
+   * `dryRun` (`tx.commit {dryRun: true}`): the engine's `planCommit` after the gate's read-only `dry` check, nothing published.
    */
   readonly commit: (projectId: string, tx: unknown, generation?: Generation, meta?: CallMeta, reach?: CommitReach, dryRun?: boolean) => Effect.Effect<CommittedTx, FinError>;
   /** `branch`: an id, a name or `<name>#<id>`; resolved to the id first. */
@@ -519,7 +519,7 @@ export function makeProjectRegistry(
 
       commit: (projectId, tx, generation, meta, reach, dryRun = false) =>
         withOpen(projectId, (p) =>
-          using(p, Effect.andThen((dryRun ? undefined : commitGate?.(projectId, rootsFor(p.dir, rootDirs), tx, reach)) ?? Effect.void, p.commitLock.withPermits(1)(
+          using(p, Effect.andThen((dryRun ? commitGate?.dry : commitGate)?.(projectId, rootsFor(p.dir, rootDirs), tx, reach) ?? Effect.void, p.commitLock.withPermits(1)(
             Effect.uninterruptible(
               Effect.map(
                 call<Written<CommittedTx>>(p, (e) =>

@@ -67,7 +67,7 @@ import { proxy540Stage } from "./stages.ts";
 import { ShaderCache } from "./shader-cache.ts";
 import { makeSvgChecks, type SvgChecks } from "./svg-check.ts";
 import { makeTemplateChecks, type TemplateChecks } from "./template-check.ts";
-import { type CommitGate, templateGate } from "./template-gate.ts";
+import { type CommitCheck, type CommitGate, templateGate } from "./template-gate.ts";
 import { exportRecordSettler, sweepExportTemporaries } from "./destination.ts";
 import { MEDIA_RENDER } from "../jobs/kinds/media.render.ts";
 import { RenderHooks } from "./render-hooks.ts";
@@ -115,6 +115,17 @@ export interface MediaWiring {
  */
 export function probeAtStart(libraries: number, env: Readonly<Record<string, string | undefined>> = process.env, testBuild = testHooks !== undefined): boolean {
   return libraries > 0 || (!testBuild && pinFirst(env));
+}
+
+/**
+ * The registry's commit gate: arch D40 (review of batch 2, B2) the linked folders the ops name
+ * are claimed first (`claimFolders`, which leaves a location the structural check refuses to the
+ * template gate or the engine), then the templates are checked. A dry run hears the folder check
+ * alone, read-only (`checkFolders`): it registers nothing and submits no template check.
+ */
+export function commitGateOf(vetted: Pick<VettedOriginals, "claimFolders" | "checkFolders"> | undefined, templates: CommitGate): CommitGate {
+  const gate: CommitGate = (projectId, roots, tx, reach) => Effect.andThen(vetted?.claimFolders(tx, reach?.principal) ?? Effect.void, templates(projectId, roots, tx, reach));
+  return vetted === undefined ? gate : Object.assign(gate, { dry: ((_p, _r, tx) => vetted.checkFolders(tx)) satisfies CommitCheck });
 }
 
 export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets, "onDrop">, log: (message: string) => void, serverData?: string, control?: DatabaseSync, previewHarness?: PreviewHarnessOptions): MediaWiring {
@@ -192,8 +203,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
     shaderCache,
     svgChecks,
     templateChecks,
-    // Arch D40 (review of batch 2, B2): the linked folders the ops name are claimed first.
-    commitGate: ((templates: CommitGate): CommitGate => (projectId, roots, tx, reach) => Effect.andThen(vetted?.claimFolders(tx, reach?.principal) ?? Effect.void, templates(projectId, roots, tx, reach)))(templateGate({ checks: templateChecks })),
+    commitGate: commitGateOf(vetted, templateGate({ checks: templateChecks })),
     renderHooks: new RenderHooks(),
     exportsSwept,
     rootDirs,

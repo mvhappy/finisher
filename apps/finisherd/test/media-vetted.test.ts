@@ -171,6 +171,21 @@ describe("the pending linked folder (arch-schema9 Task 7.2)", () => {
     expect(new Set(many.map((f) => (f?.root as { id?: string } | undefined)?.id)).size).toBe(1);
   });
 
+  test("a_probe_that_reused_a_folder_and_noted_nothing_keeps_the_minters_reservation", async () => {
+    // Re-review of batch 2, fix 2: A minted F and holds it, not noted yet (its reservation, as
+    // `noteProbe` makes it); B reuses F, notes nothing (a folder, not a file) and must not drop
+    // A's reservation; C in the same directory then reuses F instead of minting another.
+    const shoot = join(work, "shoot");
+    mkdirSync(join(shoot, "sub"), { recursive: true });
+    const f = { id: "01jf00000000000000000000ff", root: shoot };
+    vetted.ledger.reserve(f);
+    expect(await Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, join(shoot, "sub"), FP_OTHER))).toBeUndefined();
+    expect(vetted.ledger.pending()).toEqual([f]);
+    const c = await Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, png(join(shoot, "c.png")), FP_OTHER));
+    expect(c?.root).toEqual({ kind: "folder", id: f.id, path: "c.png", pending: f });
+    expect(vetted.ledger.pending()).toEqual([f]);
+  });
+
   test("a_probe_that_notes_nothing_answers_no_location", async () => {
     // Review of batch 2, B2 (c): not a regular file, so no entry: no pending id is handed out.
     const folder = join(work, "desk", "sub");

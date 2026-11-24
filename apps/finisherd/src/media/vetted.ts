@@ -41,8 +41,8 @@ import { ulid } from "../control/ulid.ts";
 import { finError, toFinError } from "../errors.ts";
 // The `media` chain registers there (its migration 0002 is the linked folders).
 import "./linked-folders.ts";
-import type { LinkedFolders, PendingFolder } from "./linked-folders.ts";
-import { asLocation, chooseRoot, liveSources, locationOf, locationPath, projectRoots, type RootChoice, type RootSources } from "./roots.ts";
+import type { FolderActor, LinkedFolders, PendingFolder } from "./linked-folders.ts";
+import { asLocation, chooseRoot, locationGrammarError, liveSources, locationOf, locationPath, projectRoots, type RootChoice, type RootSources } from "./roots.ts";
 
 /** How long a probe can be consumed by a commit: 10 minutes. */
 export const PROBE_LEDGER_TTL_MS = 10 * 60_000;
@@ -300,21 +300,25 @@ export class VettedOriginals {
     if (principal === undefined) return Effect.succeed(undefined);
     return Effect.tryPromise({
       try: async () => {
-        const file = await this.#rootOf(projectId, path);
-        if (file === undefined) return undefined;
+        const chosen = await this.#rootOf(projectId, path);
+        if (chosen === undefined) return undefined;
+        const { file, minted } = chosen;
         const fileId = await fileIdOf(path);
         if (fileId !== undefined) {
           this.ledger.note(projectId, file, fingerprint, principal, fileId);
           return file;
         }
-        if (file.root.kind === "folder" && file.root.pending !== undefined) this.ledger.release(file.root.pending.id);
+        // Only the probe that minted the folder drops its reservation: one that reused another
+        // probe's must leave it to that probe (re-review of batch 2, fix 2).
+        if (minted && file.root.kind === "folder" && file.root.pending !== undefined) this.ledger.release(file.root.pending.id);
         return undefined;
       },
       catch: toFinError,
     });
   }
 
-  async #rootOf(projectId: string, path: string): Promise<ProbedFile | undefined> {
+  /** The file's root (module docs); `minted`: this call minted and reserved its pending folder. */
+  async #rootOf(projectId: string, path: string): Promise<{ readonly file: ProbedFile; readonly minted: boolean } | undefined> {
     const known = this.#roots?.(projectId);
     const folders = this.#folders;
     if (known === undefined || folders === undefined) return undefined;
@@ -341,8 +345,9 @@ export class VettedOriginals {
     const now = { ...sources, folders: [...sources.folders, ...folders.list().filter(isFresh)], pending: [...(sources.pending ?? []), ...this.ledger.pending().filter(isFresh)] };
     let minted: string | undefined;
     const root = chooseRoot(file, now, () => (minted = ulid()));
-    if (root.kind === "folder" && root.pending !== undefined && root.pending.id === minted) this.ledger.reserve(root.pending);
-    return { path: file, root };
+    const mine = root.kind === "folder" && root.pending !== undefined && root.pending.id === minted;
+    if (mine && root.pending !== undefined) this.ledger.reserve(root.pending);
+    return { file: { path: file, root }, minted: mine };
   }
 
   /**
@@ -368,19 +373,34 @@ export class VettedOriginals {
    * is registered now (a folder grants nothing, and registering before the commit keeps it from
    * expiring under it); any other (expired, minted before a restart, never minted here, or at a
    * root another folder took) is `ASSET_ROOT_UNMAPPED {asset, root}`, and nothing commits.
+   * A location the structural check refuses (`locationGrammarError`: its path, or an id not a
+   * lower-case ULID) claims nothing: the template gate or the engine refuses it as `INVALID_OP`
+   * (re-review of batch 2, blocker).
    */
   claimFolders(tx: unknown, principal: Principal | undefined): Effect.Effect<void, FinError> {
+    return this.#folderCheck(tx, principal ?? SERVER_ACTOR);
+  }
+
+  /** `claimFolders` for a dry run (`tx.commit {dryRun}`): the same refusals, and nothing is registered. */
+  checkFolders(tx: unknown): Effect.Effect<void, FinError> {
+    return this.#folderCheck(tx, undefined);
+  }
+
+  /** `claimFolders` (`by`: who registers a pending folder), or its read-only check (`by` unset). */
+  #folderCheck(tx: unknown, by: FolderActor | undefined): Effect.Effect<void, FinError> {
     return Effect.try({
       try: () => {
         const folders = this.#folders;
         if (folders === undefined) return;
         const ops = field(tx, "ops");
         for (const op of Array.isArray(ops) ? (ops as unknown[]) : []) {
-          const root = asLocation(field(op, "location"))?.root;
+          const location = field(op, "location");
+          const root = asLocation(location)?.root;
           const id = root?.kind === "folder" ? (root as { id?: unknown }).id : undefined;
-          if (typeof id !== "string" || folders.get(id) !== undefined) continue;
+          if (typeof id !== "string" || locationGrammarError(location) !== undefined || folders.get(id) !== undefined) continue;
           const pending = this.ledger.pendingFolder(id);
-          const done = pending === undefined ? undefined : folders.register(pending, principal ?? SERVER_ACTOR);
+          // A dry run (`by` unset) leaves a live pending folder for the commit to register.
+          const done = pending === undefined ? undefined : by === undefined ? "known" : folders.register(pending, by);
           if (done === "added" || done === "known") continue;
           const asset = field(op, "id");
           throw finError("ASSET_ROOT_UNMAPPED", `the linked folder ${id} is not known to this server`, { ...(typeof asset === "string" ? { asset } : {}), root }, "probe the file again");

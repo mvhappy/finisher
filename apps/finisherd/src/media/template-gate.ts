@@ -48,8 +48,15 @@ export interface CommitReach {
   readonly projects: ChainProjects;
 }
 
-/** What `ProjectRegistry.commit` asks before it commits a client's `tx` to the project whose locations lead under `roots`. */
-export type CommitGate = (projectId: string, roots: Roots, tx: unknown, reach: CommitReach | undefined) => Effect.Effect<void, FinError>;
+/** One check of a client's `tx` for the project whose locations lead under `roots`. */
+export type CommitCheck = (projectId: string, roots: Roots, tx: unknown, reach: CommitReach | undefined) => Effect.Effect<void, FinError>;
+
+/**
+ * What `ProjectRegistry.commit` asks before it commits a client's `tx`; `dry`, what it asks
+ * before a dry run (`tx.commit {dryRun}`: read-only, nothing registered or submitted), none when
+ * the gate has nothing a dry run should hear.
+ */
+export type CommitGate = CommitCheck & { readonly dry?: CommitCheck };
 
 /** One `asset.add` of kind `lottieTemplate` a transaction carries (`""`: the op has no fingerprint). */
 export interface TemplateAdd {
