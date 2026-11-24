@@ -387,6 +387,106 @@ fn over_cap_window_reads_no_record() {
     assert!(Store::seen_window_reads_for_test() > 0);
 }
 
+/// The store's own cap, alone (#661): a write that does not apply at the head never reaches
+/// `judge_rewinding` (the apply's error is judged by what the failed op names), so only the
+/// store's rev-distance check makes this over-cap window `SEEN_TOO_OLD` rather than the
+/// apply's own error.
+#[test]
+fn store_cap_refuses_a_write_that_does_not_apply() {
+    let max = fin_core::rebase::SEEN_WINDOW_MAX as u64;
+    let mut p = long(max as usize);
+    let head = p.s.head(MAIN);
+    let bad = vec![trim("c9_nobody", 2)];
+    let e = p
+        .send(seen_tx("k1", "ann", head, 1, bad.clone()))
+        .unwrap_err();
+    assert_eq!(first(&e).0, "SEEN_TOO_OLD", "{e:?}");
+    assert_eq!(e.details["seen"]["seenRev"], 1, "{e:?}");
+    // Stale too: refused before the rebase runs.
+    let e = p.send(seen_tx("k2", "ann", 2, 1, bad.clone())).unwrap_err();
+    assert_eq!(first(&e).0, "SEEN_TOO_OLD", "{e:?}");
+    // Within the cap the same write is the apply's own error.
+    let e = p.send(seen_tx("k3", "ann", head, 2, bad)).unwrap_err();
+    assert_ne!(e.code, "CONFLICT", "{e:?}");
+    assert_eq!(p.s.head(MAIN), head);
+}
+
+/// Each record of a judged window is decoded once (#661): its committed form and its
+/// inverse come from one read of its bytes.
+#[test]
+fn window_records_are_decoded_once() {
+    let mut p = long(5);
+    let head = p.s.head(MAIN);
+    let c1 = p.c[0].clone();
+    Store::seen_window_reads_for_test();
+    p.send(seen_tx("k1", "ann", head, 2, vec![trim(&c1, 2)]))
+        .unwrap();
+    assert_eq!(Store::seen_window_reads_for_test(), head - 2);
+    // Stale: the window is `(min(seenRev, baseRev), head]`, read once for the judge and the
+    // rebase both.
+    let head = p.s.head(MAIN);
+    p.send(seen_tx("k2", "ann", 4, 3, vec![trim(&p.c[1].clone(), 2)]))
+        .unwrap();
+    assert_eq!(Store::seen_window_reads_for_test(), head - 3);
+}
+
+/// A stale write whose base `lineage::state_near_head` builds forward from a snapshot
+/// (#661): base 201 is one record past the snapshot at 200 and five below the head, so the
+/// replay is shorter than the rewind. The judge rebuilds its states from the head with the
+/// inverses; the two must agree, so the answer is a clean refusal or a commit, never
+/// `INVALID_FORMAT`.
+#[test]
+fn stale_write_on_a_forward_built_base() {
+    let every = 200;
+    let mut p = long((every - 2 + 1) as usize);
+    let (c1, c2) = (p.c[0].clone(), p.c[1].clone());
+    assert_eq!(p.s.head(MAIN), every + 1);
+    p.bob("b-a", vec![asset("$y")]);
+    let b1 = p.bob("b-op", vec![opacity(&c1, 0.5)]);
+    for i in 0..3 {
+        p.bob(&format!("b-z{i}"), vec![asset("$z")]);
+    }
+    let head = p.s.head(MAIN);
+    assert_eq!(head, every + 6);
+    let base = every + 1;
+    let e = p
+        .send(seen_tx("k1", "ann", base, base, vec![trim(&c1, 2)]))
+        .unwrap_err();
+    assert_eq!(e.code, "CONFLICT", "{e:?}");
+    assert_eq!(first(&e).1, json!("b-op"), "{e:?}");
+    assert_eq!(since(&e)["rev"], b1.rev, "{e:?}");
+    assert_eq!(p.s.head(MAIN), head);
+    // What bob did not touch commits, rebased onto the head.
+    let ok = p
+        .send(seen_tx("k2", "ann", base, base, vec![trim(&c2, 2)]))
+        .unwrap();
+    assert_eq!((ok.rev, ok.tx.seen_rev), (head + 1, Some(base)));
+}
+
+/// A `seenGeneration` without `seenRev` is not checked (#661): the server strips a kept
+/// principal's own `seenRev` from its payload (it stamps the window itself, or, without a
+/// cursor or a generation, sends the write unjudged) and leaves the payload's
+/// `seenGeneration` beside it, so a refusal here would refuse a write for a field the
+/// server removed.
+#[test]
+fn seen_generation_without_seen_rev_is_ignored() {
+    let mut p = project();
+    let c1 = p.c[0].clone();
+    // A generation that matches nothing: never read, so never refused.
+    let opts = CommitOpts {
+        expect_rev: None,
+        seen_generation: Some(Generation {
+            incarnation: "elsewhere".into(),
+            n: 9,
+        }),
+    };
+    let ok =
+        p.s.commit_expecting(tx("k1", "ann", 2, vec![trim(&c1, 2)]), None, &opts)
+            .unwrap();
+    assert_eq!((ok.rev, ok.tx.seen_rev), (3, None));
+    assert_eq!(p.s.take_seen_through(), None);
+}
+
 #[test]
 fn dry_run_reports_the_same_conflict() {
     let mut p = project();

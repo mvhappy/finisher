@@ -1,7 +1,7 @@
 //! `txs` rows as committed txs: what [`find_tx`] and the lineage reads
 //! (`crate::branch::lineage`) return, and what the read surfaces serve ([`ServedTx`]).
 
-use fin_core::{CommittedTx, SCHEMA_VERSION};
+use fin_core::{CommittedTx, Op, SCHEMA_VERSION};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 
@@ -17,9 +17,22 @@ fn committed_from_row(row: &Row<'_>) -> rusqlite::Result<(i64, Vec<u8>, String)>
 
 /// A `txs` row as a committed tx; `serve`: with a newer record's stored `intent` and diff
 /// ([`ServedTx`], arch D39 plan point 6), for a read surface.
-fn decode((seq, bytes, diff): (i64, Vec<u8>, String), serve: bool) -> Result<ServedTx, StoreError> {
+fn decode(row: (i64, Vec<u8>, String), serve: bool) -> Result<ServedTx, StoreError> {
+    decode_keeping(row, serve, None)
+}
+
+/// [`decode`]; `inverse`, when given, takes the record's inverse from the same read of its
+/// bytes.
+fn decode_keeping(
+    (seq, bytes, diff): (i64, Vec<u8>, String),
+    serve: bool,
+    inverse: Option<&mut Vec<Op>>,
+) -> Result<ServedTx, StoreError> {
     let seq = to_u64(seq)?;
-    let (record, read, decoded) = parse_record_full(Some(seq), &bytes, Some(&diff))?;
+    let (mut record, read, decoded) = parse_record_full(Some(seq), &bytes, Some(&diff))?;
+    if let Some(inverse) = inverse {
+        *inverse = std::mem::take(&mut record.inverse);
+    }
     let decoded = decoded.unwrap_or_default();
     let stored = if serve && record.schema_version > SCHEMA_VERSION {
         let mut v: Value = serde_json::from_slice(&bytes)?;
@@ -91,4 +104,26 @@ pub(crate) fn txs_in(
     let through = through.map_or(Ok(i64::MAX), to_i64)?;
     let rows = stmt.query_map(params![branch, to_i64(after)?, through], committed_from_row)?;
     rows.map(|r| decode(r?, serve)).collect()
+}
+
+/// [`txs_in`] (not served), each record with its inverse, both from one read of its bytes
+/// (the seen-rev window, `crate::branch::seen_window`).
+pub(crate) fn txs_with_inverses_in(
+    conn: &Connection,
+    branch: &str,
+    after: u64,
+    through: Option<u64>,
+) -> Result<Vec<(CommittedTx, Vec<Op>)>, StoreError> {
+    let sql = format!(
+        "SELECT {TX_COLUMNS} FROM txs WHERE branch = ?1 AND seq > ?2 AND seq <= ?3 ORDER BY seq"
+    );
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let through = through.map_or(Ok(i64::MAX), to_i64)?;
+    let rows = stmt.query_map(params![branch, to_i64(after)?, through], committed_from_row)?;
+    rows.map(|r| {
+        let mut inverse = Vec::new();
+        let c = decode_keeping(r?, false, Some(&mut inverse))?;
+        Ok((c.into_committed(), inverse))
+    })
+    .collect()
 }
