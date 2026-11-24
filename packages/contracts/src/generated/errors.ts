@@ -109,8 +109,10 @@ export const ERROR_CLASS = {
   FONT_FETCH_FAILED: "unavailable",
   FONT_INVALID: "validation",
   FONT_IN_USE: "validation",
+  FONT_MISSING: "internal",
   FONT_NOT_IN_CATALOG: "validation",
   FONT_PINNED: "validation",
+  FONT_UNPINNED: "internal",
   FORMAT_TEMPLATE_INVALID: "validation",
   FRAME_TOO_LARGE: "usage",
   GENESIS_MISMATCH: "validation",
@@ -137,9 +139,11 @@ export const ERROR_CLASS = {
   INVALID_RANGE: "validation",
   INVALID_REQUEST: "validation",
   INVALID_TIME: "validation",
+  IO_ERROR: "internal",
   JOBHOST_STATE: "validation",
   JOB_CANCELLED: "conflict",
   JOB_FAILED: "conflict",
+  JOB_INPUT_INVALID: "internal",
   JOB_INTERRUPTED: "conflict",
   JOB_KIND_UNKNOWN: "validation",
   JOB_NOT_FOUND: "validation",
@@ -246,6 +250,7 @@ export const ERROR_CLASS = {
   PROJECT_NOT_FOUND: "validation",
   PROJECT_ORIGINAL_UNREACHABLE: "validation",
   PROJECT_READ_ONLY: "conflict",
+  PROTOCOL_MISMATCH: "internal",
   PROVIDER_ACCOUNT_CHANGED: "unavailable",
   PROVIDER_AUTH: "unavailable",
   PROVIDER_EXITED: "unavailable",
@@ -284,6 +289,7 @@ export const ERROR_CLASS = {
   ROOT_VOLUME_CHANGED: "unavailable",
   RULE_DENIED: "denied",
   SANDBOX_DISABLED: "unavailable",
+  SANDBOX_ENV: "internal",
   SANDBOX_SOCKETS_EXPOSED: "unavailable",
   SANDBOX_UNAVAILABLE: "unavailable",
   SAVED_PROMPT_UNKNOWN: "validation",
@@ -675,10 +681,14 @@ export interface ErrorDetails {
   FONT_IN_USE: {
     [k: string]: unknown;
   };
+  FONT_MISSING: FontMissing;
   FONT_NOT_IN_CATALOG: {
     [k: string]: unknown;
   };
   FONT_PINNED: {
+    [k: string]: unknown;
+  };
+  FONT_UNPINNED: {
     [k: string]: unknown;
   };
   FORMAT_TEMPLATE_INVALID: {
@@ -759,6 +769,9 @@ export interface ErrorDetails {
   INVALID_TIME: {
     [k: string]: unknown;
   };
+  IO_ERROR: {
+    [k: string]: unknown;
+  };
   JOBHOST_STATE: {
     [k: string]: unknown;
   };
@@ -766,6 +779,9 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   JOB_FAILED: {
+    [k: string]: unknown;
+  };
+  JOB_INPUT_INVALID: {
     [k: string]: unknown;
   };
   JOB_INTERRUPTED: {
@@ -1082,6 +1098,9 @@ export interface ErrorDetails {
   PROJECT_READ_ONLY: {
     [k: string]: unknown;
   };
+  PROTOCOL_MISMATCH: {
+    [k: string]: unknown;
+  };
   PROVIDER_ACCOUNT_CHANGED: {
     [k: string]: unknown;
   };
@@ -1194,6 +1213,7 @@ export interface ErrorDetails {
   SANDBOX_DISABLED: {
     [k: string]: unknown;
   };
+  SANDBOX_ENV: SandboxEnv;
   SANDBOX_SOCKETS_EXPOSED: {
     [k: string]: unknown;
   };
@@ -1505,6 +1525,27 @@ export interface CommandRetired {
   use: string;
 }
 /**
+ * `FONT_MISSING`: a pinned font file that is not on this server, so captions using it are
+ * unmeasured (`fin-node` `fonts::status`'s warning, and the server's font URLs' error).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FontMissing".
+ */
+export interface FontMissing {
+  /**
+   * The face key.
+   */
+  key: string;
+  /**
+   * Why it is missing.
+   */
+  reason: string;
+  /**
+   * The pinned file's SHA-256.
+   */
+  sha256: string;
+}
+/**
  * `LIBRARY_ID_TAKEN` (arch D40): a library or linked-folder id this server already holds.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -1558,6 +1599,28 @@ export interface RevGap {
    */
   have: number;
 }
+/**
+ * `SANDBOX_ENV` (7C): the environment a session's process or a probe would run with is wrong
+ * (a variable that never passes, a wrong value, a missing `HOME` or `TMPDIR`): a bug, refused
+ * before the process starts.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SandboxEnv".
+ */
+export interface SandboxEnv {
+  /**
+   * The variable.
+   */
+  name: string;
+  /**
+   * What is wrong with it.
+   */
+  reason?: string | null;
+  /**
+   * The session, when one is starting.
+   */
+  sessionId?: string | null;
+}
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 /** A value Rust has validated, passed through: `Schema.Unknown` typed as its generated type. */
@@ -1578,6 +1641,12 @@ export const CommandRetiredSchema = Schema.Struct({
   use: Schema.String,
 });
 export const commandRetiredMatches: Same<typeof CommandRetiredSchema.Type, CommandRetired> = true;
+export const FontMissingSchema = Schema.Struct({
+  key: Schema.String,
+  reason: Schema.String,
+  sha256: Schema.String,
+});
+export const fontMissingMatches: Same<typeof FontMissingSchema.Type, FontMissing> = true;
 export const LibraryIdTakenSchema = Schema.Struct({
   id: Schema.String,
 });
@@ -1595,13 +1664,21 @@ export const RevGapSchema = Schema.Struct({
   have: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 export const revGapMatches: Same<typeof RevGapSchema.Type, RevGap> = true;
+export const SandboxEnvSchema = Schema.Struct({
+  name: Schema.String,
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  sessionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const sandboxEnvMatches: Same<typeof SandboxEnvSchema.Type, SandboxEnv> = true;
 
 /** The Effect schema of each typed code's details, by code; an untyped code has none. */
 export const ERROR_DETAILS_SCHEMA = {
   ASSET_HASH_MISSING: AssetHashMissingSchema,
   ASSET_ROOT_UNMAPPED: AssetRootUnmappedSchema,
   COMMAND_RETIRED: CommandRetiredSchema,
+  FONT_MISSING: FontMissingSchema,
   LIBRARY_ID_TAKEN: LibraryIdTakenSchema,
   PENDING_FULL: PendingFullSchema,
   REV_GAP: RevGapSchema,
+  SANDBOX_ENV: SandboxEnvSchema,
 } as const;

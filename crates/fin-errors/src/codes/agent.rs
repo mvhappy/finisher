@@ -1,8 +1,11 @@
 //! The agent feature's error codes (#323): seeded from the old exit tables, with the comments
 //! they stood under there; details `Open` until typed (errors plan Task 4).
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
 use crate::Class::*;
-use crate::Entry;
+use crate::{Details, Entry};
 
 const F: &str = "agent";
 
@@ -96,4 +99,25 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "PROJECT_HOOKS_UNTRUSTED", Unavailable),
     Entry::open(F, "SECRET_STORE_BUSY", Unavailable),
     Entry::open(F, "SECRET_STORE_UNAVAILABLE", Unavailable),
+    Entry::typed::<SandboxEnv>(F, Internal),
 ];
+
+/// `SANDBOX_ENV` (7C): the environment a session's process or a probe would run with is wrong
+/// (a variable that never passes, a wrong value, a missing `HOME` or `TMPDIR`): a bug, refused
+/// before the process starts.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct SandboxEnv {
+    /// The variable.
+    pub name: String,
+    /// The session, when one is starting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// What is wrong with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl Details for SandboxEnv {
+    const CODE: &'static str = "SANDBOX_ENV";
+}

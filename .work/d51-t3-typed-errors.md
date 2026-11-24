@@ -4,18 +4,16 @@
 Typed `FinError` details by code, writers checked in tests (`finish()`, server strict mode), the ratchet.
 
 ## Status
-- Built: contracts `detailsOf`/`checkDetails`/`DetailsArgs`, generated `ERROR_DETAILS_SCHEMA`; typed `finError` + `finErrorRaw`; strict check at `protocol.ts` `client.write` (`strictFrame`, `strict-errors.ts`); `finish()` check, `catalogue_details.rs`; `FIN_STRICT_ERRORS=1` in vitest, e2e, fin's test server; DETAIL_KEYS += limit, what, root, command, use.
-- finisherd tsc: 27 errors left, all eight codes raised but in no catalogue row (IO_ERROR, PROTOCOL_MISMATCH, JOB_INPUT_INVALID, FONT_UNPINNED, FONT_MISSING, SANDBOX_ENV; tests: LEASE_HELD, STORE_BUSY).
+- Built: contracts `detailsOf`/`checkDetails`/`DetailsArgs`, generated `ERROR_DETAILS_SCHEMA`; typed `finError` + `finErrorRaw`; strict check at `protocol.ts` `client.write`; `finish()` check, `catalogue_details.rs`; `FIN_STRICT_ERRORS=1` in vitest, e2e, fin's test server.
+- Uncatalogued codes settled (coordinator 2026-11-24): SANDBOX_ENV, FONT_MISSING typed rows (internal); IO_ERROR, PROTOCOL_MISMATCH, JOB_INPUT_INVALID, FONT_UNPINNED Open rows admitted by the ledger gate's new `uncatalogued` break kind; LEASE_HELD, STORE_BUSY test sites use finErrorRaw. finisherd, contracts, preview tsc clean.
 
 ## Next step
-- Owner/coordinator decision on uncatalogued codes: (a) rows, class internal, typed details (recommended); (b) finErrorRaw; (c) finError takes any literal.
-- Then 3.3: server + fin suites under strict mode in batches; declare rows the runs show.
-- 3.4 spec (arch §19, §4, control-plane §4.13); 3.5 clippy, gates, typechecks.
+- 3.3: server + fin suites under strict mode in batches; declare rows the runs show.
+- 3.4 spec (arch §19 incl. the `uncatalogued` break kind, §4, control-plane §4.13); plan "As built" note.
+- 3.5 clippy, gates, typechecks.
 
 ## Blockers/questions
-- Uncatalogued codes (above).
 - HTTP front error bodies (`http/front.ts` send) are not strict-checked; only the RPC protocol.
 
 ## Last verification
-- cargo test -p fin --test catalogue_details: 5 passed. fin-core events name_tables: ok.
-- vitest strict-errors, contracts index + error-catalogue: 29 passed. contracts tsc: clean.
+- cargo test -p fin-errors: ok. node --test scripts/check-error-ledger.test.mjs: 14 passed. check-error-ledger.mjs: ok.
