@@ -26,9 +26,9 @@ export function pluginRedactProject(projectJson) {
   return sync(() => native.pluginRedactProject(projectJson));
 }
 
-/** `json` (a hook payload) as a plugin reads it (#511): each string outside the project is its file name; JSON. */
-export function pluginRedactPaths(json) {
-  return sync(() => native.pluginRedactPaths(json));
+/** `json` (a hook payload) as a plugin reads it (#511, #545): each path, whole or inside text, is its file name; JSON. */
+export function pluginRedactPaths(json, roots) {
+  return sync(() => native.pluginRedactPaths(json, roots === undefined ? null : [...roots]));
 }
 
 /** A command's argument schema compiled once (sp8b Task 9): `validate(args)`. */

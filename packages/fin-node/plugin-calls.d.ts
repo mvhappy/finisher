@@ -38,9 +38,11 @@ export declare function pluginRedactProject(projectJson: string): string;
  * `json` (a plugin-bound hook payload) as a plugin reads it, as JSON with sorted keys (#511,
  * `fin_core::plugin_paths::redact_value`): every string value, at any depth and whatever its
  * key, that is outside the project (absolute, a URL, or escaping through `..`) is its file
- * name. Throws `INVALID_REQUEST` when `json` is not JSON.
+ * name; then each path inside longer text is (#545, `redact_value_in`, best effort): under one
+ * of `roots` (the host's folders, every spelling, spaces and all) exactly, elsewhere by a
+ * conservative shape scan. Throws `INVALID_REQUEST` when `json` is not JSON.
  */
-export declare function pluginRedactPaths(json: string): string;
+export declare function pluginRedactPaths(json: string, roots?: readonly string[]): string;
 
 /**
  * A command's argument schema (a manifest's `args`), compiled once (sp8b Task 9). The
