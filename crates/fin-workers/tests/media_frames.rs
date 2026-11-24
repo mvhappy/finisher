@@ -516,7 +516,8 @@ fn a_failed_finish_fails_the_job_not_the_acknowledged_items() {
         return;
     }
     let c = clip(20, Size::new(1024, 576));
-    let fp = "test-crash-after-1-finish";
+    // `CrashAfter(1)` (`fp_faults`), its own asset (`f1`).
+    let fp = "fp2:7e57fa170601f100000000000000000000000000000000000000000000000000";
     let p = params(
         fp,
         &c,

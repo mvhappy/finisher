@@ -119,7 +119,7 @@ fn split_halves_share_a_seed() {
             pixel_aspect: None,
         }),
         None,
-        "fp",
+        format!("fp2:{}", "0".repeat(64)),
     )
     .into();
     let insert: Op = ItemInsert {

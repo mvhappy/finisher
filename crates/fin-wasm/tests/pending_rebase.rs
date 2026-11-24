@@ -384,7 +384,7 @@ fn pending_full() {
                 let at = fin_core::AssetLocation::project(path);
                 let fp = format!("fp2:{}", "0".repeat(64));
                 op(AssetAdd::media(
-                    &format!("$a{i}"),
+                    format!("$a{i}"),
                     at,
                     secs(10),
                     Some(video.clone()),
