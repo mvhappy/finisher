@@ -23,8 +23,8 @@
 //! **Cancel** (#555): every reader handed out carries the running job's cancel flag, and a job
 //! that ended cancelled after it checked out a reader closes every entry
 //! ([`OpenCache::end_job`]): a cancel latches a hardware decoder's session dead. A job that
-//! decoded nothing through the cache (`media.capabilities`, `media.pcm`) leaves them be. The open itself runs before the flag is set, bounded by the decoder
-//! session's open deadline.
+//! decoded nothing through the cache (`media.capabilities`, `media.pcm`) leaves them be. The
+//! open itself runs before the flag is set, bounded by the decoder session's open deadline.
 
 use std::fs::File;
 use std::sync::Arc;
