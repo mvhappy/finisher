@@ -47,6 +47,7 @@ import { finError } from "../errors.ts";
 import { committedOf } from "../history.ts";
 import { ARGS_HASH_HEADER, type Matched } from "./cli/attribution.ts";
 import { resumeDenied } from "./child-resume.ts";
+import { evalTagRefused } from "./eval-tag.ts";
 import type { SessionTx } from "./store-tables.ts";
 import { planRefusal } from "./job-policy.ts";
 
@@ -386,14 +387,19 @@ export function agentChainHooks(deps: AgentHookDeps): ChainHooks {
   const clock = deps.clock ?? Date.now;
   return {
     extraRoots: (principal, only) => deps.paths.extra(principal, only),
-    authorize: (tag, principal, resolved) =>
-      (SESSION_REFUSED_RPCS.has(tag) || SESSION_PEOPLE_READS.has(tag)) && deps.reach.covers(principal)
+    authorize: (tag, principal, resolved) => {
+      // 7H Decision 12: an `eval` tag only a person at the server sets, refused before the policy
+      // stage, so a rule's `ask` never opens a card carrying it (`eval-tag.ts`).
+      const evalRefused = evalTagRefused(tag, principal, resolved.payload);
+      if (evalRefused !== undefined) return Effect.fail(evalRefused);
+      return (SESSION_REFUSED_RPCS.has(tag) || SESSION_PEOPLE_READS.has(tag)) && deps.reach.covers(principal)
         ? Effect.fail(refusedToSessions(tag))
         : Effect.andThen(childCheck(tag, principal, resolved.payload, deps), () => {
             // 7G Task 13: a plan session's render is the mode's refusal, ahead of the escalations (`job-policy.ts`).
             const refused = planRefusal(tag, principal, resolved.payload, (p) => deps.reach.sessionOf(p));
             return refused === undefined ? Effect.void : Effect.fail(refused);
-          }),
+          });
+    },
     authorOf: (principal) => {
       const s = deps.reach.sessionOf(principal);
       return s === undefined ? undefined : sessionAuthor(s);
