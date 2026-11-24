@@ -1,33 +1,5 @@
 # Commands whose output is not declared yet (arch D54, #325 Tasks 4a-4d). The list only
 # shrinks: a new command declares its output (registry_output::output_of), and
 # scripts/check-registry.mjs fails on an id the merge base did not list (UNTYPED_OUTPUT_ADDED).
-agent.interrupt
-agent.ls
-agent.resume
-agent.rollback
-agent.send
-agent.spawn
-agent.stop
-agent.wait
-approval.ls
-approval.wait
-guide
-note
-plugin.commands
-plugin.disable
-plugin.enable
-plugin.info
-plugin.install
-plugin.ls
-plugin.rm
-plugin.search
-plugin.suggest
-plugin.update
-registry.add
-registry.forget
-registry.ls
-registry.refresh
-registry.rm
-registry.status
 schema
 schema.param
