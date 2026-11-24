@@ -25,9 +25,10 @@
 //!   policy; speed is 1). A restore or move does not re-check the end: the nested timeline's
 //!   length changes with its own edits, as the trims and slips of a nested item are bounded
 //!   by 0 alone;
-//! - `generator` (schema 9, arch D47) goes on video tracks; the assets its params name exist
-//!   (structural). A client may not create one until 8H (`INVALID_OP {reason: notYet}`);
-//!   replay and internal applies (restores, undo) take it;
+//! - `generator` (schema 9, arch D47) goes on video tracks (a client's rule,
+//!   `TRACK_KIND_MISMATCH {reason: notYet}`); the assets its params name exist (structural).
+//!   A client may not create one until 8H (`INVALID_OP {reason: notYet}`); replay and
+//!   internal applies (restores, undo) take it on any track;
 //! - a graphic's slots must be its template's (`SLOT_UNKNOWN`) with values of the slot's kind
 //!   (`PARAM_TYPE`), both structural, in range (policy; plan 4C Task 11).
 
@@ -136,15 +137,22 @@ pub(crate) fn check_body(
             (TrackKind::Caption, &[])
         }
     };
-    // Replay stops here. The track kind an item fits (`want`) is client policy, not structure:
-    // a generator on an audio or caption track replays as written, so a later schema may allow
-    // one (an audio generator) without its records failing or skipping here.
+    // Replay stops here. The track kind an item fits (`want`) is policy, not structure, and for
+    // a generator the client's alone (`reason: notYet`): one on an audio or caption track
+    // replays, and is restored by an undo, as written, so a later schema may allow one (an
+    // audio generator) without its records or their inverses failing or skipping here.
     if !bindings.policy() {
         return Ok(());
     }
     check_frame(frame, duration)?;
     let kind = body.kind_name();
-    if track.kind != want {
+    let generator = matches!(body, ItemBody::Generator { .. });
+    if track.kind != want && !(generator && bindings.internal()) {
+        let mut details =
+            json!({ "track": track.id, "trackKind": kind_name(track.kind), "kind": kind });
+        if generator {
+            details["reason"] = json!("notYet");
+        }
         return Err(CoreError::new(
             "TRACK_KIND_MISMATCH",
             format!(
@@ -153,9 +161,7 @@ pub(crate) fn check_body(
                 track.id
             ),
         )
-        .with_details(
-            json!({ "track": track.id, "trackKind": kind_name(track.kind), "kind": kind }),
-        )
+        .with_details(details)
         .with_fix(format!("put it on a {} track", kind_name(want))));
     }
     if let Some(a) = body.asset() {

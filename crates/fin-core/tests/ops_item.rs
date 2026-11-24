@@ -1188,15 +1188,14 @@ fn generator_split_moves_source_in_and_copies_seed() {
     assert_eq!(undo(&t), p);
 }
 
+/// The track kind a generator fits is the client's rule (`generator_tracks.rs`): an internal
+/// apply (an undo of a removal of one a later schema put there) takes one on an audio track.
 #[test]
-fn generator_on_an_audio_track_is_a_kind_mismatch() {
+fn generator_on_an_audio_track_is_taken_by_internal_applies() {
     let p = project();
     let op = generator_insert("$g", "t2", secs(0), secs(2), InsertMode::Ripple);
-    let e = apply_internal(&p, &tx(vec![op]), &mut MemIds::after(&p)).unwrap_err();
-    assert_eq!(
-        (e.code.as_str(), &e.details["kind"], &e.details["trackKind"]),
-        ("TRACK_KIND_MISMATCH", &json!("generator"), &json!("audio"))
-    );
+    let a = apply_internal(&p, &tx(vec![op]), &mut MemIds::after(&p)).unwrap();
+    assert_eq!(a.project.timelines[0].tracks[1].items.len(), 1);
 }
 
 #[test]

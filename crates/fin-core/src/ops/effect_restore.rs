@@ -94,7 +94,18 @@ pub(crate) fn apply(
     let r = payload(op)?;
     let item = bindings.resolve(&r.item)?;
     let (ti, ci) = item_index(project, &item)?;
-    let (effect, keyframes) = canonical(r)?;
+    let (mut effect, mut keyframes) = canonical(r)?;
+    // Asset placeholders an earlier op of the transaction bound name its asset (as an
+    // `item.restore`'s, `item_insert::resolve_item_refs`).
+    let keyed = keyframes.values_mut().flatten().map(|k| &mut k.value);
+    for a in effect
+        .params
+        .values_mut()
+        .chain(keyed)
+        .filter_map(ParamValue::asset_mut)
+    {
+        *a = bindings.resolve(a)?;
+    }
     if !bindings.policy() {
         check_literal(&effect.id, IdKind::Effect)?;
     }
@@ -115,7 +126,8 @@ pub(crate) fn apply(
             .map(|k| k.id.as_str());
         check_key_lists(&keyframes, held, !bindings.policy())?;
         if kind_params::pack_kind(&effect.kind) {
-            kind_params::check_pack_effect(project, &effect, &keyframes)?;
+            let held = &it.common.keyframes;
+            kind_params::check_pack_effect(project, &effect, &keyframes, held)?;
         }
         let own = prefix(&effect.id);
         if let Some(p) = keyframes

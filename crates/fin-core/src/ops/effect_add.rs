@@ -97,10 +97,7 @@ fn checked_params(
         } else {
             // No spec: the structural bounds of `kind_params` only.
             kind_params::check_param_name(&path, k)?;
-            if let Some(x) = v.asset_mut() {
-                *x = bindings.resolve(x)?;
-            }
-            kind_params::check_value(project, &path, &mut v)?;
+            kind_params::check_value(project, bindings, &path, &mut v)?;
         }
         out.insert(k.clone(), v);
     }
@@ -147,16 +144,19 @@ pub(crate) fn apply(
     )?;
     let params = checked_params(project, a, bindings).map_err(|e| about_item(e, &item))?;
     let fx = bindings.create(project, &a.id, IdKind::Effect, ids)?;
+    let effect = Effect {
+        id: fx.clone(),
+        kind: a.kind.clone(),
+        enabled: true,
+        params,
+    };
+    if kind_params::pack_kind(&a.kind) {
+        // Names the item already keyframes under the effect's prefix count too.
+        let held = &ti.get(project).items[ci].common.keyframes;
+        kind_params::check_new_effect(&effect, held).map_err(|e| about_item(e, &item))?;
+    }
     let track = ti.get_mut(project);
-    track.items[ci].common.effects.insert(
-        index,
-        Effect {
-            id: fx.clone(),
-            kind: a.kind.clone(),
-            enabled: true,
-            params,
-        },
-    );
+    track.items[ci].common.effects.insert(index, effect);
     let track_id = track.id.clone();
     diff.record_on(
         &track_id,
