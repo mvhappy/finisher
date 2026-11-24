@@ -23,9 +23,9 @@ use serde_json::{Value, json};
 
 /// BLAKE3 of the canonical JSON of the frozen v1 tables ([`frozen_json`]). **The gate:** a
 /// change here means `captions/frozen_v1.rs` was edited, which D48 forbids; revert it. (Set
-/// again on 2026-11-24, when the stroke and box reset defaults and the animation fallback
-/// joined the tables, #316 review; the earlier tables kept their values.)
-const FROZEN_V1_HASH: &str = "743ce78a1b2dd7f2a3ef5cfe50db351f266b407c81ac869eb5ac1a569bb02b54";
+/// again on 2026-11-24, when the stroke and box reset defaults, the animation fallback and
+/// the no-box padding joined the tables, #316 review; the earlier tables kept their values.)
+const FROZEN_V1_HASH: &str = "67550000deaa91930a81179d08d5790d8d0dc0765eb88142d1ab4e783cefbb4a";
 
 /// BLAKE3 of the animation golden ([`animation_golden`]). It moves only if an animation kind's
 /// behaviour changed, which D5 forbids: a retune is a new kind or a new optional parameter.
@@ -318,6 +318,68 @@ fn registry_defaults_are_the_frozen_values() {
     assert!(n > 20, "{n}");
 }
 
+/// The `style` registry's advertised defaults as the schema shows them, written out: the
+/// wire form is pinned apart from the helpers both the registry and `get_style` use.
+#[test]
+fn registry_defaults_wire_form() {
+    let got: Vec<(&str, Value)> = params::specs()
+        .iter()
+        .filter(|s| s.scope == Scope::Style)
+        .map(|s| {
+            let v = match s.default {
+                DefaultValue::None => Value::Null,
+                DefaultValue::Bool(b) => json!(b),
+                DefaultValue::Number(x) => json!(x),
+                DefaultValue::Vec2(v) => json!(v),
+                DefaultValue::Text(t) => json!(t),
+            };
+            (s.path, v)
+        })
+        .collect();
+    let want: Vec<(&str, Value)> = vec![
+        ("name", Value::Null),
+        ("text.family", json!("Inter")),
+        ("text.weight", json!(700.0)),
+        ("text.italic", json!(false)),
+        ("text.size", json!(64.0)),
+        ("text.lineHeight", json!(1.2)),
+        ("text.letterSpacing", json!(0.0)),
+        ("text.align", json!("center")),
+        ("color", json!("#ffffff")),
+        ("stroke.color", Value::Null),
+        ("stroke.width", Value::Null),
+        ("background.color", Value::Null),
+        ("background.padding", Value::Null),
+        ("background.radius", Value::Null),
+        ("highlight", Value::Null),
+        ("position.anchor", json!("bottom")),
+        ("position.offset", json!(0.0)),
+        ("safeZone", json!("generic-9x16")),
+        ("maxChars", json!(32.0)),
+        ("maxLines", json!(2.0)),
+        ("gap", json!("1/2")),
+        ("maxDuration", Value::Null),
+        ("animation", json!("none")),
+    ];
+    assert_eq!(got, want);
+}
+
+/// A style without a box lays out with the frozen no-box padding: the tiktok zone's width
+/// (840 px on 1080) less twice it.
+#[test]
+fn no_box_padding_is_frozen() {
+    let st1 = CaptionStyle {
+        safe_zone: "tiktok".into(),
+        background: None,
+        ..CaptionStyle::default()
+    };
+    let p = caption_project("st1", Some(st1));
+    assert_eq!(
+        rendered(&p).2,
+        Some(840.0 - 2.0 * frozen_v1::NO_BOX_PADDING)
+    );
+}
+
 /// A reset of one numeric subfield of a box or stroke keeps the others, on replay; a reset of
 /// the last field that differs from the frozen box or stroke removes it.
 #[test]
@@ -391,6 +453,7 @@ fn frozen_json() -> Value {
         "stroke": frozen_v1::stroke_default(),
         "box": frozen_v1::box_default(),
         "animation": frozen_v1::animation_default(),
+        "noBoxPadding": frozen_v1::NO_BOX_PADDING,
     })
 }
 
@@ -409,6 +472,7 @@ fn frozen_tables_hash() {
     assert_eq!(frozen_v1::stroke_default(), Stroke::default());
     assert_eq!(frozen_v1::box_default(), CaptionBox::default());
     assert_eq!(frozen_v1::animation_default(), CaptionAnimation::default());
+    assert_eq!(frozen_v1::box_default().padding, frozen_v1::NO_BOX_PADDING);
 }
 
 /// **Temporary, removed by Task 4** (plan `2026-11-23-arch-vocabularies.md`): the shipped

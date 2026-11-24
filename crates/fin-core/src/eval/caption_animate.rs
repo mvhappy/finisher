@@ -23,6 +23,9 @@ use crate::eval::plan::WordPlan;
 use crate::model::{CaptionAnimation, CaptionStyle};
 use crate::time::Rational;
 
+// The kinds' shapes below (peaks, spans, easing) are code, not table values: an animation kind's
+// meaning is frozen under D5 and pinned by `captions_frozen.rs`' animation golden; a retune is
+// a new kind or a new optional parameter (`captions::frozen_v1` module docs).
 const POP_PEAK: f64 = 0.15;
 const KARAOKE_LATER: f64 = 0.6;
 

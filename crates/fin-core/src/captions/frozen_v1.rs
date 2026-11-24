@@ -193,13 +193,17 @@ pub fn stroke_default() -> Stroke {
     }
 }
 
+/// The v1 padding of a style without a box, px: what the layout box, overflow validation and
+/// render placement read (`eval::caption_paint`, `captions::check`). The v1 box's own padding.
+pub const NO_BOX_PADDING: f64 = 0.0;
+
 /// The v1 box: what a reset of a `background.*` subfield returns that subfield to, and the
 /// base of a box set on a style without one. Transparent, no padding, square corners (equal
 /// to it is no box).
 pub fn box_default() -> CaptionBox {
     CaptionBox {
         color: "#00000000".into(),
-        padding: 0.0,
+        padding: NO_BOX_PADDING,
         radius: 0.0,
     }
 }
