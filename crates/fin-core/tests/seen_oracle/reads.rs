@@ -24,8 +24,8 @@ fn a_set_to_the_value_it_had() {
     refused(commutes_ops(&log, (0, 1), vec![opacity("c1", 0.5)]));
 }
 
-/// Bob lifts c2 [10,20); ours overwrites [12,14), inside it as alice read it. Applied there,
-/// ours splits c2 and bob's lift leaves its tail: the moved-since-seen read.
+/// Bob lifts c2 [10,20); ours overwrites [12,14), inside it as alice read it: applied there,
+/// ours would split c2. The moved-since-seen read.
 #[test]
 fn an_overwrite_inside_an_item_bob_lifted() {
     let mut log = Log::new(with_clips(&[10, 10]));
@@ -72,7 +72,8 @@ fn a_place_read_back_through_our_own_ripple() {
 
 /// c1 on `t1` is linked with c2 on `t2`; bob lifts `z` [8,30) on `t2`. Ours moves c1 to 12 on
 /// `t1`, overwriting: c2 goes with it to [12,16) on `t2`, inside `z` as alice read it. Her
-/// place on `t1` saw nothing of bob's: the linked member's leg.
+/// place on `t1` saw nothing of bob's: the linked member's leg. A linked move's place is not
+/// read back (`super::unshifted`), so only this case's verdict pins the read.
 #[test]
 fn a_linked_member_lands_where_bob_lifted() {
     let p = apply(

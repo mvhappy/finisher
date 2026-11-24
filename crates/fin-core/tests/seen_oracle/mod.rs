@@ -464,7 +464,26 @@ pub fn commutes_ops(
     }
     let right = apply_at(frame, &sent);
     // Ours where its author placed it, read back below bob's ripples.
-    let mut left = apply_at(&start, &unshifted(frame, &sent, &shifts));
+    let below = apply_tx_mode(
+        &start,
+        &unshifted(frame, &sent, &shifts),
+        &mut MemIds::after(&union),
+        mode,
+    );
+    // Read back below bob's records, an overwrite of ours would split an item: what alice
+    // read at its place is not what is there (the judge reads the items a place covers). Not
+    // a linked move's, whose place is not read back ([`unshifted`]).
+    let splits = below
+        .as_ref()
+        .is_err_and(|e| e.code == "OVERWRITE_SPLITS_ITEM")
+        && !sent.ops.iter().any(|op| linked_move(frame, op));
+    prop_assert!(
+        !splits,
+        "{ORACLE}: ours splits an item below bob's records: {:?}\nT {:?}",
+        below.as_ref().err(),
+        sent.ops
+    );
+    let mut left = below.ok().map(|a| a.project);
     // Ours applies only after bob's records (his removal of a style let our unpin of its
     // font run): his records enabled it, and it overwrites nothing of his. Not when one of
     // them made an entity ours names: ours would then write what another author created.
