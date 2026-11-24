@@ -10,7 +10,6 @@ import type { Scope } from "./scope-names.ts";
 import type { FinRpcs } from "./rpc.ts";
 import { AGENT_RPC_SCOPES } from "./scopes-agent.ts";
 import { FEATURE_RULES } from "./generated/rpc-index.ts";
-import { isDryRunCommit } from "./tx-commit.ts";
 
 export { HUMAN_ONLY, SCOPES, ScopeSchema } from "./scope-names.ts";
 export type { Scope } from "./scope-names.ts";

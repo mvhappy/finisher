@@ -1,6 +1,7 @@
 // The project feature (#230): `project.*`, the snapshot, transactions and the ops and patch
 // streams (plans 4A and 4C, arch D50), their rules and their streams. Payloads are in
-// `project.schemas.ts`, `project-rpcs.ts` and `history.ts`.
+// `project.schemas.ts`, `project-rpcs.ts` and `history.ts`; the store's reports are the generated
+// schemas.
 import { Schema } from "effect";
 import { Rpc } from "effect/rpc";
 import { FinError } from "../errors.ts";

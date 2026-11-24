@@ -1,26 +1,5 @@
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import { ProjectListPayload, ProjectListSuccess } from "./project-rpcs.ts";
-import { AcknowledgeSuccess, OpsSubscribePayload, ProjectAcknowledgeRewindPayload, ProjectAcknowledgeSalvagePayload, ProjectCreatePayload, ProjectEventSchema, ProjectIdPayload, ProjectOpenPayload, ProjectRefSuccess, ProjectStatusSchema, ProjectTakeoverPayload, SnapshotGetPayload, SnapshotGetSuccess, TxCommitPayload, TxCommitSuccess, TxGetPayload, TxGetSuccess } from "./rpc/project.schemas.ts";
-import {
-  CommittedTxSchema,
-  CompactReportSchema,
-  PatchRecordSchema,
-  RebuildReportSchema,
-  VerifyReportSchema,
-} from "./generated/schemas.ts";
-import { AssetProbePayload, AssetProbeSuccess } from "./workspace.ts";
-import {
-  AudioPlanSchema,
-  EvalAudioPayload,
-  EvalFramePayload,
-  FontCatalogSchema,
-  FontStatusSchema,
-  FontsFetchPayload,
-  FontsPlanPayload,
-  FontsPlanSchema,
-  FramePlanSchema,
-} from "./media.ts";
 import { BRANCH_SEEN_RPCS } from "./branch-seen.ts";
 import { FEATURE_RPCS } from "./generated/rpc-index.ts";
 import {
@@ -103,10 +82,22 @@ import {
 } from "./job-rpcs.ts";
 import { JobViewSchema } from "./jobs.ts";
 import {
-  BranchCreatePayload, BranchCreateSuccess, BranchListPayload, BranchListSuccess, BranchSetPayload,
-  HistoryCheckpointPayload, HistoryCherryPickPayload, HistoryLogPayload, HistoryLogSuccess,
-  HistoryMergePayload, HistoryRedoPayload, HistoryResultSuccess, HistoryRevertPayload, HistoryUndoPayload,
-  MergeReportSuccess, ProjectRecoverPayload, RecordSuccess, RecoverReportSuccess,
+  BranchCreatePayload,
+  BranchCreateSuccess,
+  BranchListPayload,
+  BranchListSuccess,
+  BranchSetPayload,
+  HistoryCheckpointPayload,
+  HistoryCherryPickPayload,
+  HistoryLogPayload,
+  HistoryLogSuccess,
+  HistoryMergePayload,
+  HistoryRedoPayload,
+  HistoryResultSuccess,
+  HistoryRevertPayload,
+  HistoryUndoPayload,
+  MergeReportSuccess,
+  RecordSuccess,
 } from "./history.ts";
 import {
   PluginInfoPayload,
@@ -166,8 +157,8 @@ import {
 
 /**
  * Envelope types generated from the Rust types they carry (`@finisher/core-types`). The Effect
- * schemas below that validate them at runtime are checked against the same generated schema
- * (`envelopes.test.ts`).
+ * schemas that validate them at runtime (`rpc/project.schemas.ts` and `media.ts`, re-exported
+ * below) are checked against the same generated schema (`envelopes.test.ts`).
  */
 export type {
   AudioPlan,
