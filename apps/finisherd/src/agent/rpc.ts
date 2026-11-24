@@ -18,7 +18,7 @@
 //   branch and tries, which `fin` reads and writes in place of `fin-config.json`.
 // - The owner's settings (`agent.key.*`, `agent.local.*`, `training.closedTargets.*`) are
 //   `admin.ts`'s; no answer holds a key.
-import type { AgentWarning, FinError, Principal, Session } from "@finisher/contracts";
+import type { AgentWarning, ClientContext, FinError, Principal, Session } from "@finisher/contracts";
 import { Effect, Stream } from "effect";
 import { chainOf } from "../chain/chain.ts";
 import { protectedOutcome } from "../chain/protected.ts";
@@ -144,14 +144,14 @@ export function agentHandlers(deps: AgentRpcDeps) {
       })),
     "agent.session.wait": ({ ids, any, timeoutMs }: { ids: ReadonlyArray<string>; any?: boolean; timeoutMs: number }, options: Options) =>
       guard("agent.session.wait", Effect.map(runtime.waitChildren(by(options), ids, any === true, timeoutMs), (children) => ({ children }))),
-    "agent.session.prompt": ({ sessionId, text, attachments }: { sessionId: string; text: string; attachments?: ReadonlyArray<unknown> }, options: Options) =>
-      onSession("agent.session.prompt", options, sessionId, (s, p) => Effect.map(runtime.prompt(s.id, text, p, attachments), (run) => ({ run }))),
-    "agent.session.steer": ({ sessionId, text }: { sessionId: string; text: string }, options: Options) =>
-      onSession("agent.session.steer", options, sessionId, (s, p) => runtime.steer(s.id, text, p)),
+    "agent.session.prompt": ({ sessionId, text, attachments, context }: { sessionId: string; text: string; attachments?: ReadonlyArray<unknown>; context?: ClientContext }, options: Options) =>
+      onSession("agent.session.prompt", options, sessionId, (s, p) => Effect.map(runtime.prompt(s.id, text, p, attachments, context), (run) => ({ run }))),
+    "agent.session.steer": ({ sessionId, text, context }: { sessionId: string; text: string; context?: ClientContext }, options: Options) =>
+      onSession("agent.session.steer", options, sessionId, (s, p) => runtime.steer(s.id, text, p, context)),
     "agent.session.interrupt": ({ sessionId }: { sessionId: string }, options: Options) =>
       onSession("agent.session.interrupt", options, sessionId, (s, p) => Effect.map(runtime.interrupt(s.id, p), (session) => ({ session }))),
-    "agent.session.resume": ({ sessionId, prompt, resendReturned }: { sessionId: string; prompt?: string; resendReturned?: boolean }, options: Options) =>
-      onSession("agent.session.resume", options, sessionId, (s, p) => runtime.resume(s.id, p, prompt, resendReturned === true)),
+    "agent.session.resume": ({ sessionId, prompt, resendReturned, context }: { sessionId: string; prompt?: string; resendReturned?: boolean; context?: ClientContext }, options: Options) =>
+      onSession("agent.session.resume", options, sessionId, (s, p) => runtime.resume(s.id, p, prompt, resendReturned === true, context)),
     "agent.session.end": ({ sessionId }: { sessionId: string }, options: Options) =>
       onSession("agent.session.end", options, sessionId, (s, p) => Effect.map(runtime.end(s.id, p), (session) => ({ session }))),
     // 7B Decision 23: the guard is the session's reach (its subtree less its live children's) with the caller's credential.

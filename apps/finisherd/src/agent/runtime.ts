@@ -23,19 +23,21 @@
 //   `core.credentials.handle`, and a resume refreshes the credential first. The journal is
 //   Task 10's (`RuntimeJournal`); the built-in tools are 8b's (`ToolExecutor`).
 // - Hooks (7F Task 6, `hooks/session.ts`, `hook-context.ts`): `UserPrompt`, `SessionStart`, `SessionEnd`, context.
-import type { AgentWarning, Approval, ApprovalDecision, ChildResult, FinError, Principal, Run, RunTrigger, Session, WatchItem } from "@finisher/contracts";
+// - A prompt's `ClientContext` (#319, `client-context.ts`): one `Said` from the call to the node and the provider.
+import type { AgentWarning, Approval, ApprovalDecision, ChildResult, ClientContext, FinError, Principal, Run, RunTrigger, Session, WatchItem } from "@finisher/contracts";
 import { Effect, Exit, type Stream } from "effect";
 import type { CallMeta } from "../diagnostics.ts";
 import { finError, toFinError } from "../errors.ts";
 import { DEFAULT_BUDGET } from "./budget.ts";
 import { cardRefusal, raiseWithRoom } from "./budget-card.ts";
 import { childCarve } from "./carve.ts";
+import { providerText, type Said, said, SentContexts } from "./client-context.ts";
 import { interruptReason, resumeDenied, resumePrompt } from "./child-resume.ts";
 import { CommandOrder, HookContexts, type HookContextItem, type Prompted } from "./hook-context.ts";
 import { AgentCoreTag } from "./core.ts";
 import { openSession, registryBranchOps } from "./credentials.ts";
 import { attempt, type BudgetRaise, exitOf, principalRef } from "./runtime-util.ts";
-import { approvalNode, reviewNotice, sandboxViolationNotice, sandboxWarningNotice, steerNode, userMessageNode } from "./runtime-nodes.ts";
+import { approvalNode, deliverSteer, reviewNotice, sandboxViolationNotice, sandboxWarningNotice, userMessageNode } from "./runtime-nodes.ts";
 import { type RuntimeDeps, RuntimeEngine, STOP_GRACE_MS } from "./runtime-engine.ts";
 import { budgetError, harnessUnknown, pricingUnknown, type StartRequest } from "./runtime-deps.ts";
 import { call, closeLive, type Live } from "./runtime-live.ts";
@@ -72,8 +74,9 @@ export class Runtime extends RuntimeEngine {
   readonly #limits: LiveLimits;
   readonly subagents: Subagents;
   readonly #rollbacks: Rollbacks | undefined;
-  readonly #contexts = new HookContexts({ session: (id) => this.store.get(id), activeRun: (id) => this.store.activeRun(id), live: (id) => this.lives.get(id), append: (n) => this.append(n), queued: (id, t, p) => this.#limits.hold(id, t, p), background: (id, what, f) => this.background(id, what, f), log: (m, d) => this.log(m, d) });
+  readonly #contexts = new HookContexts({ session: (id) => this.store.get(id), activeRun: (id) => this.store.activeRun(id), live: (id) => this.lives.get(id), append: (n) => this.append(n), queued: (id, t, p) => this.#limits.hold(id, { text: t }, p), background: (id, what, f) => this.background(id, what, f), log: (m, d) => this.log(m, d) });
   readonly #order = new CommandOrder();
+  readonly #sent = new SentContexts();
   readonly #conversation = conversationOps({ lives: this.lives, adapter: (h) => this.adapter(h), open: (s) => this.ensureLive(s), close: (id) => this.stopLive(id), append: (n) => this.append(n) });
 
   constructor(deps: Deps) {
@@ -279,7 +282,7 @@ export class Runtime extends RuntimeEngine {
         // A parent that stopped while the child was opened stops it, and the spawn fails.
         if (child !== undefined) await this.subagents.adopt(child.parent, id);
         await this.deps.hooks?.sessionStart(this.session(id), by, pre);
-        const run = req.prompt === undefined ? undefined : await this.promptIn(id, req.prompt, "prompt", req.attachments);
+        const run = req.prompt === undefined ? undefined : await this.promptIn(id, said(req.prompt, req.context), "prompt", req.attachments);
         return { session: this.session(id), ...(run === undefined ? {} : { run }), warnings: [...sessionWarnings(this.lives.get(id)?.sandbox), ...(this.deps.startWarnings?.(plan.harness) ?? [])] };
       });
     });
@@ -312,14 +315,14 @@ export class Runtime extends RuntimeEngine {
   }
 
   /** `agent.session.prompt`: a run; `SESSION_BUSY` while one runs, `BUDGET_EXCEEDED` when nothing is left. */
-  prompt(sessionId: string, text: string, by: Principal, attachments?: ReadonlyArray<unknown>): Effect.Effect<Run, FinError> {
+  prompt(sessionId: string, text: string, by: Principal, attachments?: ReadonlyArray<unknown>, client?: ClientContext): Effect.Effect<Run, FinError> {
     return attempt(() => {
       this.#guard();
-      return this.#command(sessionId, (context) => this.promptIn(sessionId, text, "prompt", attachments, context), { by, text, origin: "prompt" });
+      return this.#command(sessionId, (context) => this.promptIn(sessionId, said(text, client), "prompt", attachments, context), { by, text, origin: "prompt" });
     });
   }
 
-  protected async promptIn(sessionId: string, text: string, trigger: RunTrigger & ("prompt" | "steer"), attachments?: ReadonlyArray<unknown>, context?: HookContextItem): Promise<Run> {
+  protected async promptIn(sessionId: string, what: Said, trigger: RunTrigger & ("prompt" | "steer"), attachments?: ReadonlyArray<unknown>, context?: HookContextItem): Promise<Run> {
     const s = this.session(sessionId);
     const stop = s.status === "idle" ? this.budget(s).check().stop : null;
     const refused = cardRefusal(s, this.store, this.budget(s), this.hub, this.clock.now()) ?? (stop === null ? null : budgetError(stop));
@@ -328,9 +331,9 @@ export class Runtime extends RuntimeEngine {
     const { run } = this.store.startRun(sessionId, { trigger, ...(head === undefined ? {} : { headAtStart: head }) });
     this.publishStatus(this.session(sessionId), run.id);
     const suffix = await this.#contexts.open(sessionId, run.id, context);
-    await this.append(userMessageNode(sessionId, run.id, text, trigger, attachments));
+    await this.append(userMessageNode(sessionId, run.id, what, trigger, attachments));
     // Its turn, or over the server's live limit a wait for a slot (7B Decision 19, `live-limits.ts`).
-    await this.#limits.enter(s, run.id, text + suffix);
+    await this.#limits.enter(s, run.id, providerText(what) + suffix);
     return this.store.run(run.id)!;
   }
 
@@ -373,25 +376,15 @@ export class Runtime extends RuntimeEngine {
    * (the built-in loop appends it before its next model call), else held for the next run
    * (`queued: true`). On an idle session it starts a run.
    */
-  steer(sessionId: string, text: string, by: Principal): Effect.Effect<{ queued: boolean }, FinError> {
+  steer(sessionId: string, text: string, by: Principal, client?: ClientContext): Effect.Effect<{ queued: boolean }, FinError> {
     return attempt(() => {
       this.#guard();
       return this.#command(sessionId, async (context) => {
-        const s = this.session(sessionId);
-        const live = this.lives.get(sessionId);
-        // A run waiting for a slot takes the steer into its first turn.
-        if (await this.#limits.hold(sessionId, text)) return this.#contexts.deliverThen(sessionId, context, { queued: true });
-        if ((s.status === "running" || s.status === "waitingApproval") && live?.runId) {
-          if (!live.caps.steer) {
-            live.held.push(text);
-            return this.#contexts.deliverThen(sessionId, context, { queued: true });
-          }
-          const { node } = await this.append(steerNode(sessionId, live.runId, text));
-          const err = await call(live.provider.steer({ text, nodeId: node.id, at: node.createdAt }));
-          if (err) throw err;
-          return this.#contexts.deliverThen(sessionId, context, { queued: false });
-        }
-        await this.promptIn(sessionId, text, "steer", undefined, context);
+        const what = said(text, client);
+        const target = { sessionId, status: this.session(sessionId).status, live: this.lives.get(sessionId), hold: (x: Said) => this.#limits.hold(sessionId, x), append: (n: NewNode) => this.append(n) };
+        const delivered = await deliverSteer(target, what);
+        if (delivered !== undefined) return this.#contexts.deliverThen(sessionId, context, delivered);
+        await this.promptIn(sessionId, what, "steer", undefined, context);
         return { queued: false };
       }, { by, text, origin: "steer" });
     });
@@ -429,6 +422,7 @@ export class Runtime extends RuntimeEngine {
     this.core.reviewLink.sessionEnded(applied.session);
     this.deps.hooks?.sessionEnd(applied.session);
     this.#contexts.forget(sessionId);
+    this.#sent.forget(sessionId);
     // Its model grants (#399): a resume keeps them, so a resumed session is not audited again.
     this.deps.gateway?.forget(sessionId);
   }
@@ -436,17 +430,17 @@ export class Runtime extends RuntimeEngine {
   /**
    * `agent.session.resume`: `interrupted` → `idle` with the credential's expiry refreshed; the
    * provider reopens with its resume reference at the next run, which `prompt` starts at once
-   * (`resendReturned`: the texts the last run handed back). An agent resumes only a child it
+   * (`resendReturned`: the texts the last run handed back, with their newest context unless `client` is given). An agent resumes only a child it
    * interrupted itself (`child-resume.ts`, checked again here under the lock); none past an open budget card (`budget-card.ts`).
    */
-  resume(sessionId: string, by: Principal, given?: string, resendReturned = false): Effect.Effect<{ session: Session; run?: Run }, FinError> {
+  resume(sessionId: string, by: Principal, given?: string, resendReturned = false, client?: ClientContext): Effect.Effect<{ session: Session; run?: Run }, FinError> {
     return attempt(() => {
       this.#guard();
-      let prompt = given;
+      let prompt = given === undefined ? undefined : said(given, client);
       // In the session's order: the check and the prompt (`resendReturned`'s read), then its `UserPrompt` hook.
       const prompted = async () => {
-        prompt = await resumePrompt(this.store, this.session(sessionId), by, given, resendReturned);
-        return prompt === undefined ? undefined : { by, text: prompt, origin: "prompt" as const };
+        prompt = await resumePrompt(this.store, this.session(sessionId), by, given, resendReturned, client);
+        return prompt === undefined ? undefined : { by, text: prompt.text, origin: "prompt" as const };
       };
       return this.#command(sessionId, async (context) => {
         const s = this.session(sessionId);
@@ -577,9 +571,11 @@ export class Runtime extends RuntimeEngine {
     }
   }
 
-  /** Every node: a `steerReturned` notice without its hook context, held again (`HookContexts.returned`). */
-  protected override append(n: NewNode): Promise<Appended> {
-    return super.append(this.#contexts.returned(n));
+  /** Every node: a `steerReturned` notice without its hook context, held again (`HookContexts.returned`), its steers' typed text and context back (`SentContexts`). */
+  protected override async append(n: NewNode): Promise<Appended> {
+    const a = await super.append(this.#contexts.returned(this.#sent.returned(n)));
+    this.#sent.stored(n, a.node.id);
+    return a;
   }
 
   /** `fin note` (7G Task 7): a node stored and published to `agent.watch` like the others. */
