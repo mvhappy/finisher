@@ -66,7 +66,7 @@ pub use budget::{BudgetedReader, Throttle};
 pub use collide::{Collision, collisions};
 pub use exclude::{ExcludeSpec, Excludes};
 pub use hash::{HashOutcome, hash_file};
-pub use open::open_for_read;
+pub use open::{AbsoluteOpenError, open_absolute, open_for_read, split_absolute};
 pub use probe::{FileRef, ProbeOutcome, probe_file};
 pub use raw::RawRel;
 pub use source::{Attrs, DirHandle, Listing, RawEntry, RootStat, Source, file_identity, same_file};

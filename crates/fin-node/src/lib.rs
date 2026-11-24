@@ -120,6 +120,7 @@ pub use media::cache::{MediaCache, media_cache_open};
 pub use media::commit_job_output;
 pub use media::frames::{media_feed_gpu, media_feed_size, media_frames_check, media_frames_plan};
 pub use media::matte_job::place_content_once;
+pub use media::original_match::original_matches;
 pub use media::pcm::{media_pcm_plan, media_wave_plan};
 pub use media::preview::media_preview_frames_plan;
 pub use media::proxy::{media_proxy_plan, media_versions};

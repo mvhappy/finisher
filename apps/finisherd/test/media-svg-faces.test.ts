@@ -17,7 +17,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
 import { MEDIA_SVG_CHECK, mediaSvgCheckKind } from "../src/jobs/kinds/media.svgCheck.ts";
 import { type CheckEngine, makeSvgChecks, type SvgCheckDeps, type SvgChecks, writeLookSvgChecks } from "../src/media/svg-check.ts";
-import { type FaceSource, facesFor, facesKey, faceSources, isGenericFamily, isRecorded } from "../src/media/svg-faces.ts";
+import { type FaceSource, facesFor, facesKey, faceSources, isGenericFamily } from "../src/media/svg-faces.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
 
 let work: string;
@@ -136,28 +136,32 @@ describe("the faces of an SVG's families", () => {
     expect(await faceSources(one, manifest)).toEqual([]);
   });
 
-  test("on Windows the file id is the opener's 128-bit FileIdInfo, compared with Node's 64-bit file index (its low half, little-endian)", () => {
-    const st = { size: 6n, mtimeNs: 5n, ino: 0x1122_3344_5566n };
-    const win = (lo: bigint, hi = 0n) => {
-      const b = Buffer.alloc(16);
-      b.writeBigUInt64LE(lo, 0);
-      b.writeBigUInt64LE(hi, 8);
-      return b.toString("base64");
-    };
-    const unix = (ino: bigint) => {
-      const b = Buffer.alloc(8);
-      b.writeBigUInt64BE(ino);
-      return b.toString("base64");
-    };
-    expect(isRecorded(st, { size: 6, mtimeNs: "5", fileId: win(st.ino) }, "win32")).toBe(true);
-    expect(isRecorded(st, { size: 6, mtimeNs: "5", fileId: win(st.ino + 1n) }, "win32")).toBe(false);
-    // Another encoding than the opener's 16 bytes is never its id.
-    expect(isRecorded(st, { fileId: unix(st.ino) }, "win32")).toBe(false);
-    expect(isRecorded(st, { fileId: unix(st.ino) }, "linux")).toBe(true);
-    expect(isRecorded(st, { fileId: unix(st.ino + 1n) }, "darwin")).toBe(false);
-    expect(isRecorded(st, { fileId: null }, "win32")).toBe(true);
-    // A 128-bit id (ReFS) is more than Node's 64-bit index says: not compared, size and mtime are.
-    expect(isRecorded(st, { size: 6, mtimeNs: "5", fileId: win(st.ino + 1n, 1n) }, "win32")).toBe(true);
+  test("a manifest file is judged by the look worker's own opener (#583): a record it could not use, or a whole id that differs, is not the file", async () => {
+    const dir = mkdtempSync(join(work, "opener-"));
+    const path = join(dir, "f.ttf");
+    writeFileSync(path, "font f");
+    const st = statSync(path, { bigint: true });
+    const original = { path, size: Number(st.size), mtimeNs: st.mtimeNs.toString(), fileId: recordedId(st.ino) };
+    const sha256 = createHash("sha256").update("font f").digest("hex");
+    const one = [{ sha256, face: 0 }];
+    const with_ = (o: Record<string, unknown>) => ({ fonts: { files: [{ sha256, original: o as typeof original }] } });
+    expect(await faceSources(one, with_(original))).toEqual([{ ...one[0], path }]);
+    // The hash is kept now; a kept hash never skips the check.
+    expect(await faceSources(one, with_({ ...original, size: original.size + 1 }))).toEqual([]);
+    // A record without its size or mtime is no manifest the worker reads: the host refuses it too.
+    const { mtimeNs: _m, ...noMtime } = original;
+    expect(await faceSources(one, with_(noMtime))).toEqual([]);
+    const { size: _s, ...noSize } = original;
+    expect(await faceSources(one, with_(noSize))).toEqual([]);
+    // Without an id, size and mtime decide (Decision 22), as the opener.
+    expect(await faceSources(one, with_({ ...original, fileId: null }))).toEqual([{ ...one[0], path }]);
+    if (process.platform === "win32") {
+      // A 128-bit FileIdInfo id (ReFS) whose high half differs is another file, though Node's
+      // 64-bit index (its low half) is equal.
+      const high = Buffer.from(original.fileId, "base64");
+      high.writeUInt8(0x80, 15);
+      expect(await faceSources(one, with_({ ...original, fileId: high.toString("base64") }))).toEqual([]);
+    }
   });
 });
 
