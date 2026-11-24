@@ -430,6 +430,10 @@ export async function connectWs(server, credential = "local") {
     subscribe(payload, onValue) {
       return request("ops.subscribe", payload, (values) => values.forEach(onValue));
     },
+    /** Any streaming RPC (`workspace.watch`, …): `onValue` gets each value; `done` resolves with the exit. */
+    stream(tag, payload, onValue) {
+      return request(tag, payload, (values) => values.forEach(onValue));
+    },
     /** Resolves when the connection ends (a revocation closes it); pending requests then answer `{ _tag: "Closed" }`. */
     closed,
     interrupt(id) {
