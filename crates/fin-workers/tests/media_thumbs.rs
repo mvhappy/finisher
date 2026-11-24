@@ -459,6 +459,52 @@ fn crash_keeps_done_items() {
     );
 }
 
+/// An entry that fails its check once every item is acknowledged (#596, as frames' #254 test):
+/// the items keep their one report each, and the refusal is the job's.
+#[test]
+fn a_failed_finish_fails_the_job_not_the_acknowledged_items() {
+    if !gpu_or_skip("a_failed_finish_fails_the_job_not_the_acknowledged_items") {
+        return;
+    }
+    let c = clip(&spec(12, Size::new(320, 180)));
+    // `CrashAfter(2)` (`src/media/fp_faults.rs`), as `crash_keeps_done_items`.
+    let fp = "fp2:7e57fa1706020000000000000000000000000000000000000000000000000000";
+    let times: Vec<_> = (0..4).map(|i| r(i, 10)).collect();
+    let p = params(fp, times_mode(times, 320));
+    let job = job_for(fp, Some(&c.path));
+    let first = go(&job, &p);
+    assert!(matches!(first.end, End::Died(_)), "{:?}", first.end);
+    // `t0.png`, kept from the first attempt, is now a link: the finish refuses to open it.
+    let dir = entry(&job, &p.key);
+    std::fs::remove_file(dir.join("t0.png")).unwrap();
+    link(&dir.join("t1.png"), &dir.join("t0.png"));
+    let mut retry = p.clone();
+    retry.only = Some(vec!["2".into(), "3".into()]);
+    let second = go(&job, &retry);
+    let got: Vec<_> = items(&second).into_iter().map(|(i, _)| i).collect();
+    assert_eq!(got, ["2", "3"], "{:?}", second.events);
+    assert_eq!(failed(&second), [], "acknowledged items reported again");
+    match &second.end {
+        End::Error(e) => assert_eq!(
+            (e.code.as_str(), e.details["reason"].as_str()),
+            ("SHM_REFUSED", Some("link")),
+            "{e:?}"
+        ),
+        other => panic!("the job fails: {other:?}"),
+    }
+    assert!(!dir.join(META_FILE).exists());
+}
+
+#[cfg(unix)]
+fn link(target: &Path, at: &Path) {
+    std::os::unix::fs::symlink(target, at).unwrap();
+}
+
+#[cfg(windows)]
+fn link(target: &Path, at: &Path) {
+    std::os::windows::fs::symlink_file(target, at).unwrap();
+}
+
 /// Makes the `1080` proxy of `spec` and returns its job (the entry is `out/<key>/`).
 fn made_proxy(c: &Clip) -> (Job, String) {
     let tier = ProxyTier::Preview;

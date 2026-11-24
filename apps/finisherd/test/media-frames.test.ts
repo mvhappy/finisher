@@ -84,6 +84,25 @@ const MEDIA_INFO = {
 const REPORT = (gpu: unknown = ADAPTER) => ({ gpu, codecs: [{ codec: "av1", bitDepth: 8, backends: [{ name: "dav1d", direction: "decode", hw: false }] }] });
 
 /** A service over fakes: one project `p1` with video asset `a1` (fingerprint `fp`), the report `report`, jobs answered by `answer`. */
+/**
+ * A capability answer that lets the fake re-probe end only once `n` requests have asked for it
+ * (#596): a request asks right before it joins or starts the re-probe, with no wait between, so
+ * every request is in before any probe ends, however slow the machine.
+ */
+function gate(n: number, report: unknown) {
+  let asked = 0;
+  let open!: () => void;
+  const opened = new Promise<void>((r) => (open = r));
+  return {
+    capabilities: () =>
+      Effect.sync(() => {
+        if (++asked === n) open();
+        return report;
+      }),
+    in: opened,
+  };
+}
+
 function fakes(opts: { report?: unknown; reprobed?: unknown; answer?: (params: FramesParams, n: number) => Partial<JobView>; wait?: (id: string) => Partial<JobView> | "timeout"; hits?: Set<string> } = {}) {
   const dir = mkdtempSync(join(work, "fake-"));
   writeFileSync(join(dir, "clip.mp4"), "x");
@@ -374,12 +393,14 @@ describe("the GPU identity", () => {
     const { driverId: _, ...old } = ADAPTER;
     let reprobes = 0;
     const f = fakes({ report: REPORT(old) });
+    const three = gate(3, REPORT(old));
     const svc = makeFramesService({
       ...f.deps,
+      capabilities: three.capabilities,
       reprobe: () =>
         Effect.promise(async () => {
           reprobes++;
-          await new Promise((r) => setTimeout(r, 50));
+          await three.in;
           return REPORT();
         }),
     });
@@ -389,10 +410,11 @@ describe("the GPU identity", () => {
     // A failed shared probe fails each waiter and is not kept.
     let n = 0;
     const g = fakes({ report: REPORT(old) });
+    const two = gate(2, REPORT(old));
     const failing = makeFramesService({
       ...g.deps,
-      reprobe: () =>
-        Effect.promise(() => new Promise((r) => setTimeout(r, 50))).pipe(Effect.andThen(() => (++n === 1 ? Effect.fail(finError("WAIT_TIMEOUT", "still running", { job: "c1" })) : Effect.succeed(REPORT())))),
+      capabilities: two.capabilities,
+      reprobe: () => Effect.promise(() => two.in).pipe(Effect.andThen(() => (++n === 1 ? Effect.fail(finError("WAIT_TIMEOUT", "still running", { job: "c1" })) : Effect.succeed(REPORT())))),
     });
     const both = await Promise.all([fail(failing.request(OWNER, REQ)), fail(failing.request(OWNER, { ...REQ, maxSide: 48 }))]);
     expect(both.map((e) => e.code)).toEqual(["WAIT_TIMEOUT", "WAIT_TIMEOUT"]);
@@ -404,10 +426,12 @@ describe("the GPU identity", () => {
     const { driverId: _, ...old } = ADAPTER;
     const owners: string[] = [];
     const f = fakes({ report: REPORT(old) });
+    const both = gate(2, REPORT(old));
     const svc = makeFramesService({
       ...f.deps,
+      capabilities: both.capabilities,
       reprobe: (owner) =>
-        Effect.promise(() => new Promise((r) => setTimeout(r, 50))).pipe(
+        Effect.promise(() => both.in).pipe(
           Effect.andThen(() => {
             owners.push(`${owner.kind}:${owner.id}`);
             return owner.kind === "agent" ? Effect.fail(finError("MODE_FORBIDS", "plan mode", { mode: "plan" })) : Effect.succeed(REPORT());
