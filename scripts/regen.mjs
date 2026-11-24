@@ -109,7 +109,9 @@ export const ROWS = [
     stage: 2,
     name: "command registry",
     input: "scripts/check-registry.mjs",
-    run: ["node", "scripts/check-registry.mjs", "--write"],
+    // `--no-history`: the name-history check is the gate's, not regeneration's (it needs the
+    // integration ref, which a fresh clone may lack).
+    run: ["node", "scripts/check-registry.mjs", "--write", "--no-history"],
     outputs: [
       "packages/contracts/registry.json",
       "packages/contracts/fin-outputs.json",
@@ -192,7 +194,7 @@ const UNMERGED_XY = new Set(["DD", "AU", "UD", "UA", "DU", "AA", "UU"]);
 
 /** REGEN_TREE_DIRTY (`--merge`): a path `git status` shows that is neither unmerged nor staged
  * (untracked, or with unstaged changes), unless regen regenerates it from the sources. */
-function refuseDirty(root, set, plan) {
+function refuseDirty(root, set, plan, dirtyGenerated) {
   const r = git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all");
   if (!r.ok) throw new Fail(`REGEN_GIT_FAILED: git status\n${r.err}`);
   const fields = r.out.toString("utf8").split("\0");
@@ -205,7 +207,10 @@ function refuseDirty(root, set, plan) {
     if (x === "R" || x === "C") i++; // the rename's source path follows
     if (UNMERGED_XY.has(x + y) || y === " ") continue;
     const g = set.get(p);
-    if (g && (!g.ledger || bootstrapped.has(p))) continue;
+    if (g && (!g.ledger || bootstrapped.has(p))) {
+      dirtyGenerated.add(p); // it must be regenerated, or it is refused (never staged as found)
+      continue;
+    }
     bad.push(p);
   }
   if (bad.length) {
@@ -421,7 +426,8 @@ export async function main(argv) {
   const set = inventory(root, rows);
   refuse(root, opts, allRows, set, unmerged);
   const plan = bootstrapPlan(root, set, unmerged);
-  if (opts.merge) refuseDirty(root, set, plan);
+  const dirtyGenerated = new Set();
+  if (opts.merge) refuseDirty(root, set, plan, dirtyGenerated);
   const seed = opts.lock && unmerged.has(LOCK_FILE) ? integrationStage(root) : null;
   const before = snapshot(root, set.keys());
   const untrap = trapSignals();
@@ -440,7 +446,7 @@ export async function main(argv) {
     if (changed.length) {
       throw new Fail(changed.map((p) => `REGEN_NOT_A_FIXPOINT ${p}`).join("\n") + "\na second run changed these: a generator reads a file generated after it (an exporter read a mirror?)");
     }
-    const required = new Set([...plan.map(([p]) => p), ...[...unmerged].filter((p) => set.has(p))]);
+    const required = new Set([...plan.map(([p]) => p), ...[...unmerged].filter((p) => set.has(p)), ...dirtyGenerated]);
     const boot = new Map(plan.map(([p, text]) => [p, Buffer.from(text)]));
     const wrote = (p) => [...set.get(p).rows].some((row) => writers.some((w) => w.get(p)?.has(row)));
     const unwritten = [...required].filter((p) => !wrote(p) && sameBytes(final.get(p), boot.get(p) ?? before.get(p)));

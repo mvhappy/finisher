@@ -584,6 +584,20 @@ test("not_regenerated_declared_output_is_refused", () => {
   assert.deepEqual(staged(root), stagedBefore, "nothing staged");
 });
 
+test("a stray file at a declared output no row writes is refused, never staged", () => {
+  // The export row declares out/flags.json but never writes it; a stray copy on disk must not
+  // reach the merge commit as if it were generated (review 4).
+  const root = conflictedMerge();
+  setRows(root, `(rows) => rows.map((r) => (r.name === "export" ? { ...r, outputs: [...r.outputs, "out/flags.json"] } : r))`);
+  writeFileSync(join(root, "out/flags.json"), "stray scratch\n");
+  const stagedBefore = staged(root);
+  const r = regen(root, ["--merge"]);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /REGEN_NOT_REGENERATED out\/flags\.json/);
+  assert.equal(read(root, "out/flags.json"), "stray scratch\n", "left as found");
+  assert.deepEqual(staged(root), stagedBefore, "nothing staged");
+});
+
 test("plain_regen_in_a_conflicted_merge_refuses", () => {
   const root = conflictedMerge();
   const before = read(root, "gen/mirror.txt");
@@ -860,7 +874,8 @@ for (const op of ["rebase", "cherry-pick"]) {
   });
 }
 
-test("a signal during the last row is not lost: the run is undone", () => {
+// Windows: process.kill(ppid, "SIGTERM") terminates without running the handlers.
+test("a signal during the last row is not lost: the run is undone", { skip: process.platform === "win32" }, () => {
   const root = conflictedMerge(LOCK_EDIT);
   const conflicted = read(root, "Cargo.lock");
   const before = generatedFiles(root);

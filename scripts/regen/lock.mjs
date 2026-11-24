@@ -196,7 +196,7 @@ export function lockGuard(root, resolved) {
     check: () => {
       if (same()) return;
       restore();
-      throw new Fail("REGEN_LOCK_CHANGED: a generator changed Cargo.lock (cargo ran without --locked); it is put back. Update the lock first (or pass --merge --lock for a conflicted one)");
+      throw new Fail("REGEN_LOCK_CHANGED: a generator changed Cargo.lock (cargo ran without --locked); it is put back. Resolve the lock by hand (\`cargo update -p <crate>\` for the crate you changed, then check the diff for downgrades), or for a conflicted lock use --merge --lock");
     },
     restore,
   };
