@@ -102,6 +102,37 @@ pub(crate) fn seeds_differed_at(path: &std::path::Path) -> bool {
         .is_some_and(|s| !s.is_empty())
 }
 
+/// Why compaction waits for a branch that rests on a seed (#577, spec §3.9).
+pub(crate) const SEED_WAIT: &str = "seed";
+
+/// Whether the state of `branch`, or of an ancestor it forks from, rests on a seed not yet
+/// compared with the log (`diffsPending`) or found to differ (`seedDiffers`): no snapshot is
+/// written from it and compaction waits (#577, spec §3.4, §3.9).
+pub(crate) fn rests_on_seed(conn: &Connection, branch: &str) -> Result<bool, StoreError> {
+    let (pending, differ) = (pending_all(conn)?, seeds_differ(conn)?);
+    if pending.is_empty() && differ.is_empty() {
+        return Ok(false);
+    }
+    let mut at = branch.to_string();
+    // Bounded: a corrupt index with a cycle must not loop.
+    for _ in 0..1024 {
+        if pending.contains_key(&at) || differ.contains_key(&at) {
+            return Ok(true);
+        }
+        match crate::branch::index::get(conn, &at)?.and_then(|i| i.parent) {
+            Some(p) => at = p,
+            None => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
+/// Whether no branch of the database rests on a seed not yet compared or found to differ:
+/// its state is the log's (#577).
+pub(crate) fn log_built(conn: &Connection) -> Result<bool, StoreError> {
+    Ok(pending_all(conn)?.is_empty() && seeds_differ(conn)?.is_empty())
+}
+
 /// The branches whose diffs a seeded rebuild has not computed yet, with the seed's seq.
 pub(crate) fn pending_all(
     conn: &Connection,

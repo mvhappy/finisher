@@ -4,21 +4,22 @@
 //! is read and each pack's `segments` row recorded with the store.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use rusqlite::params;
 
 use super::manifest::{self, Manifest};
 use super::planned::{Planned, Point};
+use super::snapshot::{SnapPlan, place};
 use super::view::{self, View, seg_name};
 use super::{Fence, Step, fsio_write, hit};
 use crate::chain::SegRef;
 use crate::db::to_i64;
 use crate::folder::{FolderKey, ReadHow, SegmentStore};
-use crate::names::{ManifestName, SegmentName, SnapName, hash12};
+use crate::names::{ManifestName, SegmentName, hash12};
 use crate::segment::{self, Header, Replaced};
-use crate::snapfile::{self, SnapHeader};
+use crate::snapfile;
 use crate::{Store, StoreAccess, StoreError};
 
 /// One pack to write.
@@ -31,26 +32,14 @@ pub(super) struct PackPlan {
     pub(super) replaced: Vec<String>,
 }
 
-/// The snapshot at the branch head in the folder.
-enum SnapPlan {
-    /// A verified snapshot at that seq and `txHash` is there already.
-    Existing {
-        name: String,
-        key: FolderKey,
-        path: PathBuf,
-    },
-    /// To write: the state at `seq` (its record `tx_hash`), read with the store.
-    New { seq: u64, tx_hash: String },
-}
-
 /// What planning needs from the store, taken with it ([`Ctx::new`]): `.finisher/`, the
 /// database's genesis hash, and the packs' and the manifest's `projectId`, `writerId` and
 /// `kind`.
 pub(super) struct Ctx {
-    folder: Arc<dyn SegmentStore>,
-    genesis: String,
-    project_id: String,
-    writer_id: String,
+    pub(super) folder: Arc<dyn SegmentStore>,
+    pub(super) genesis: String,
+    pub(super) project_id: String,
+    pub(super) writer_id: String,
     kind: String,
 }
 
@@ -185,7 +174,7 @@ pub(super) fn plan(
     let snapshot = v
         .chain
         .get(&seq)
-        .map(|tx_hash| snapshot_plan(&ctx, v, seq, tx_hash));
+        .map(|tx_hash| SnapPlan::new(&ctx, v, seq, tx_hash));
     Ok(Some(Plan {
         packs,
         snapshot,
@@ -284,55 +273,6 @@ fn encode(
     })
 }
 
-fn snapshot_plan(ctx: &Ctx, v: &View, seq: u64, tx_hash: &str) -> SnapPlan {
-    match v.snaps.iter().find(|s| {
-        s.header.seq == seq
-            && s.header.tx_hash == tx_hash
-            && s.header.project_id == ctx.project_id
-            && s.header.genesis_hash == ctx.genesis
-    }) {
-        Some(s) => SnapPlan::Existing {
-            name: s.name.to_string(),
-            key: s.key.clone(),
-            path: s.path.clone(),
-        },
-        None => SnapPlan::New {
-            seq,
-            tx_hash: tx_hash.to_string(),
-        },
-    }
-}
-
-/// The new snapshot of `project` (the state at `seq`, record `tx_hash`) at `lease_epoch`:
-/// its name, bytes and hash, unless it is above the cap (without the store).
-fn snapshot_new(
-    ctx: &Ctx,
-    branch: &str,
-    (seq, tx_hash): (u64, String),
-    project: &fin_core::Project,
-    lease_epoch: u64,
-) -> Option<(String, Vec<u8>, String)> {
-    let header = SnapHeader {
-        format_version: snapfile::FORMAT_VERSION,
-        min_reader_version: snapfile::MIN_READER_VERSION,
-        project_id: ctx.project_id.clone(),
-        branch: branch.to_string(),
-        seq,
-        tx_hash,
-        model_schema_version: project.schema_version,
-        min_model_schema_version: fin_core::upgrade::floor_for(project.schema_version),
-        writer_id: ctx.writer_id.clone(),
-        epoch: lease_epoch,
-        genesis_hash: ctx.genesis.clone(),
-    };
-    let (bytes, hash) = snapfile::encode(&header, project);
-    if bytes.len() as u64 > crate::scan::SNAPSHOT_CAP {
-        return None;
-    }
-    let name = hash12(&hash).and_then(|h| SnapName::new(seq, h))?;
-    Some((name.to_string(), bytes, hash))
-}
-
 /// Reads and decodes the snapshot `key` (folder I/O, without the store), its directory
 /// validated first.
 pub(super) fn read_snapshot(
@@ -421,57 +361,15 @@ pub(super) fn write<A: StoreAccess>(
         Fence::Held(e) => e,
         Fence::Lost(why) => return Ok(Some(Step::Stopped(why))),
     };
+    // A present snapshot at the head that holds the database's state, or a new one (one
+    // that differs is left in place, #577).
     let snapshot = match plan.snapshot {
         None => None,
-        Some(SnapPlan::Existing { name, key, path }) => {
-            let read = read_snapshot(folder, &key);
-            let ok = with!(access, |s| -> Result<Result<(), Step<_>>, StoreError> {
-                if !planned.fresh(s) {
-                    return Ok(Err(Step::Overtaken));
-                }
-                Ok(match read {
-                    Ok(snap) => snapshot_matches(s, branch, &path, &snap)?.map_err(Step::Wait),
-                    Err(why) => Err(Step::Wait(why)),
-                })
-            })?;
-            if let Err(step) = ok {
-                return Ok(Some(step));
-            }
-            Some(name)
-        }
-        Some(SnapPlan::New { seq, tx_hash }) => {
-            let project = with!(access, |s| -> Result<Option<Option<_>>, StoreError> {
-                if !planned.fresh(s) {
-                    return Ok(None);
-                }
-                // No `.fsnap` of a partial state (arch D39, `crate::partial`): the state at
-                // `seq`, which may rest on another basis than the head's.
-                if crate::partial::mark_at(&s.conn, branch, seq)?.is_some_and(|m| m.covers(seq)) {
-                    return Ok(Some(None));
-                }
-                view::state_at(s, branch, seq).map(|p| Some(Some(p)))
-            })?;
-            let Some(project) = project else {
-                return Ok(Some(Step::Overtaken));
-            };
-            // Encoded and hashed without the store; none above the cap.
-            let new = project
-                .and_then(|p| snapshot_new(&plan.ctx, branch, (seq, tx_hash), &p, lease_epoch));
-            match new {
-                None => None,
-                Some((name, bytes, hash)) => {
-                    let dir = match FolderKey::snapshots(branch) {
-                        Ok(d) => d,
-                        Err(e) => return to_wait(e),
-                    };
-                    let check = |b: &[u8]| snapfile::decode(b).is_ok_and(|s| s.hash == hash);
-                    if let Err(why) = fsio_write(folder, &dir, &name, &bytes, &check) {
-                        return Ok(Some(Step::Wait(why)));
-                    }
-                    Some(name)
-                }
-            }
-        }
+        Some(sp) => match place(access, planned, &plan.ctx, branch, sp)? {
+            None => return Ok(None),
+            Some(Err(why)) => return Ok(Some(why)),
+            Some(Ok(placed)) => placed.name(),
+        },
     };
     with!(access, |s| hit(s, super::CompactFail::AfterSnapshot))?;
     for p in &plan.packs {

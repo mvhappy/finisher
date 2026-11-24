@@ -28,30 +28,30 @@ fn unpacked(store: &Store, branch: &str) -> usize {
         .count()
 }
 
+/// What a run remembers only while it may run (the lease held, writable).
+fn forget(store: &mut Store) {
+    store.compact.seen.clear();
+    store.compact.orphans.clear();
+    store.compact.claim_set = None;
+    store.compact.corrupt_sets.clear();
+    store.compact.supersede.forget();
+}
+
 /// Why compaction cannot run now (read-only, not holding); forgets the manifests seen then.
 fn cannot_run(store: &mut Store) -> Option<String> {
     // A twin (spec 4 §4.9.1) changes nothing in the folder until the next open renews its id;
     // it released its lease, so this reason comes before read-only's.
     if crate::devices::shared_here(&store.conn, &store.device()) {
-        store.compact.seen.clear();
-        store.compact.orphans.clear();
-        store.compact.claim_set = None;
-        store.compact.corrupt_sets.clear();
+        forget(store);
         return Some("this server's id is shared with a live twin (SERVER_ID_SHARED)".into());
     }
     if let Some(r) = store.read_only() {
-        store.compact.seen.clear();
-        store.compact.orphans.clear();
-        store.compact.claim_set = None;
-        store.compact.corrupt_sets.clear();
+        forget(store);
         return Some(format!("the project is read-only ({})", r.code()));
     }
     // In memory only: every write and delete takes the full check first.
     if let Err(e) = store.export.lease.quick_check() {
-        store.compact.seen.clear();
-        store.compact.orphans.clear();
-        store.compact.claim_set = None;
-        store.compact.corrupt_sets.clear();
+        forget(store);
         return Some(e.message);
     }
     None
@@ -234,6 +234,13 @@ pub(crate) fn run_with<A: StoreAccess>(
             Some(Step::Done(()) | Step::Gone | Step::Abandon(_)) => {}
         }
     }
+    // The seed supersede (#577): its own step, a branch a unit.
+    if units > 0 && !stopped {
+        match super::supersede::steps(access, &planned, &mut report, &mut units, now)? {
+            None => return Ok(None),
+            Some(stop) => stopped = stop,
+        }
+    }
     for branch in with!(access, |s| db::branches(&s.conn))? {
         if units == 0 || stopped {
             break;
@@ -283,7 +290,7 @@ pub(crate) fn due_with<A: StoreAccess>(
     };
     let read = observe.read();
     planned.at(Point::CompactList);
-    with!(access, |s| -> Result<bool, StoreError> {
+    let due = with!(access, |s| -> Result<bool, StoreError> {
         if state::observe(s, &planned, read, now, now_ms)? != Observed::Listed {
             return Ok(false);
         }
@@ -300,8 +307,12 @@ pub(crate) fn due_with<A: StoreAccess>(
             }
         }
         Ok(false)
-    })
-    .map(Some)
+    })?;
+    if due {
+        return Ok(Some(true));
+    }
+    // A seed supersede check due (#577): its listings run without the store.
+    Ok(super::supersede::due(access, now)?.map(|b| !b.is_empty()))
 }
 
 /// Notes what phase 2 of manifest `name` did (with the store). `true`: the run stops (the
@@ -366,13 +377,6 @@ fn phase1<A: StoreAccess>(
     now: Instant,
     now_ms: i64,
 ) -> Result<Option<bool>, StoreError> {
-    let vplan = with!(access, |s| view::plan(s, branch))?;
-    // Without the store: the full lease check, the fresh read.
-    if let super::Fence::Lost(_) = planned.check(0) {
-        return Ok(Some(true));
-    }
-    let scanned = vplan.scan();
-    planned.at(Point::CompactRead);
     let wait = |store: &mut Store, report: &mut CompactReport, why: String| {
         store
             .compact
@@ -380,6 +384,23 @@ fn phase1<A: StoreAccess>(
             .insert(branch.to_string(), now + RETRY);
         report.waiting.push((branch.to_string(), why));
     };
+    // No snapshot or pack built on a seed not yet compared or found to differ (#577).
+    let vplan = with!(access, |s| -> Result<Option<view::ViewPlan>, StoreError> {
+        if crate::diffs::rests_on_seed(&s.conn, branch)? {
+            wait(s, report, crate::diffs::SEED_WAIT.into());
+            return Ok(None);
+        }
+        view::plan(s, branch).map(Some)
+    })?;
+    let Some(vplan) = vplan else {
+        return Ok(Some(false));
+    };
+    // Without the store: the full lease check, the fresh read.
+    if let super::Fence::Lost(_) = planned.check(0) {
+        return Ok(Some(true));
+    }
+    let scanned = vplan.scan();
+    planned.at(Point::CompactRead);
     // With it: the read against the database now, what an abandoned compaction holds, and
     // what planning needs from the store.
     let checked = with!(access, |s| -> Result<Option<Option<Checked>>, StoreError> {
