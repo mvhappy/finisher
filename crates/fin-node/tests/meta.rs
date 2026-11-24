@@ -67,6 +67,7 @@ fn expect_rev_of_meta() {
     );
     let want = CommitOpts {
         expect_rev: Some(12),
+        ..CommitOpts::default()
     };
     assert_eq!(opts(Some(r#"{"expectRev":12,"generations":true}"#)), want);
     for meta in [
@@ -77,5 +78,35 @@ fn expect_rev_of_meta() {
         let e = commit_opts_of_meta(Some(meta)).expect_err(meta);
         assert_eq!(e.code, "INVALID_OP", "{meta}");
         assert_eq!(e.details["field"], "expectRev", "{meta}");
+    }
+}
+
+/// Arch D41 (#303): the generation a write's `seenRev` was read at rides the meta beside
+/// `expectRev` as `seenGeneration {incarnation, n}`; anything else is `INVALID_OP`.
+#[test]
+fn seen_generation_of_meta() {
+    let opts = commit_opts_of_meta(Some(
+        r#"{"expectRev":3,"seenGeneration":{"incarnation":"inc1","n":2}}"#,
+    ))
+    .unwrap();
+    assert_eq!(
+        opts,
+        CommitOpts {
+            expect_rev: Some(3),
+            seen_generation: Some(fin_store::Generation {
+                incarnation: "inc1".into(),
+                n: 2,
+            }),
+        }
+    );
+    for meta in [
+        r#"{"seenGeneration":2}"#,
+        r#"{"seenGeneration":{"incarnation":"inc1"}}"#,
+        r#"{"seenGeneration":{"incarnation":"inc1","n":-1}}"#,
+        r#"{"seenGeneration":null}"#,
+    ] {
+        let e = commit_opts_of_meta(Some(meta)).expect_err(meta);
+        assert_eq!(e.code, "INVALID_OP", "{meta}");
+        assert_eq!(e.details["field"], "seenGeneration", "{meta}");
     }
 }
