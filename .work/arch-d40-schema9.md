@@ -26,3 +26,4 @@ Open: batch 2 residuals: Roots.project still from TS (fin-node 8 call sites); me
 Open: Task 13 residuals: media cache pin_project keeps a converted asset's fp1 entries pinned while the project is open (ages out when closed; issue at landing); fin-media jobs/manifest.rs OriginalFile doc still says "path the user gave" (fix with a regen).
 Open: template-check real-worker tests (9) + template-gate-server 1 need the worker profile; rerun with the rebuilt addon.
 Open: Task 12 residuals: core-types fp doc hand-edited (run check-generated-types once batch 1/Tasks 11+15 land); catalog-size test uses a 32-hex fake fp, real 68-char fp likely over 1 KiB/file (pre-existing, issue at landing); catalog minReader 3 takes a library offline for older finisherd (intended).
+Open: issue at landing: left_to_merge keeps listing merge-skipped 'present' records (identical asset.hash/conversion), so such branches never derive Merged; MergePlan::present not in MergeReport/wire.
