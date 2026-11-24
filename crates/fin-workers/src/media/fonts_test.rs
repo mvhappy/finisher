@@ -3,6 +3,7 @@
 // Tests build fixtures by path (`scripts/clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
+#[cfg(unix)]
 use std::io::{Seek, Write};
 
 use fin_media::jobs::FontFileRef;
@@ -87,6 +88,7 @@ fn bytes_are_kept_while_their_file_is_unchanged() {
 
 /// Rewrites `path` in place (same file, same size) with `bytes`, then puts its modification time
 /// back (`cp -p`, `touch -r`, or a timestamp coarser than the rewrite): only its ctime moves.
+#[cfg(unix)]
 fn rewrite_keeping_mtime(path: &Path, bytes: &[u8]) {
     let before = std::fs::metadata(path).unwrap();
     assert_eq!(before.len(), bytes.len() as u64);
