@@ -131,7 +131,7 @@
 // `--originals`, `fin media thumbs --strip`, `media.url` and an HTTP range request, `fin cache
 // status` and the console's `gc --to 0` around an open and a closed project, and the journal's
 // media entries. H.264: proxied from the OS encoder's clip where the report names one (macOS,
-// Windows), `CODEC_UNAVAILABLE` with `laterBatch` guidance on Linux. Needs a GPU adapter, as "look".
+// Windows), `CODEC_UNAVAILABLE` with `codecPlugin` guidance on Linux. Needs a GPU adapter, as "look".
 //
 // The "render" scenario (scripts/e2e/render*.mjs) exports a project of generated AV1 clips (flash
 // frames, a VFR clip tagged 90°), a beep WAV, a dissolve, a multiply overlay and a blended retimed

@@ -162,7 +162,8 @@ test("linux: /System/Volumes/Data and /.vol are only paths", (ctx) => {
 for (const mode of [false, true]) test(`an alias of a root the walk never enters (a state path) is judged at the root (${mode})`, (ctx) => {
   // Windows sessions always run unconfined (O10): its confined rule has no state paths (PC run at 231732dc).
   if (HOST === "win32" && !mode) return ctx.skip("Windows runs every session unconfined (O10); the confined rule has no state paths");
-  const state = rule.roots.find((x) => x.includes("claude-cli-nodejs"))!;
+  // A state path of this rule: confined, only this OS's are guarded (darwin's are under `Library/`).
+  const state = ruleFor(rule, mode).roots.find((x) => x.includes("claude-cli-nodejs"))!;
   const log = put(join(state, "log.txt"));
   const env = aliasMount(hostEnv(), join(root, "mnt"), state);
   expect(read(ruleFor(rule, mode), join(root, "mnt", "log.txt"), env)).not.toBe(false);

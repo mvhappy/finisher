@@ -1,8 +1,8 @@
 // Stage 4 of the chain (spec §4.4, §4.5, §4.6; plan 5A Decisions 18–21): every scope the RPC
 // needs (all of them), the human-only rule, and reach (the principal's projects and, for
 // principals with roots, every resolved path). In this order:
-//   0a. the principal kinds a rule allows (`kinds`: a session's own state, 7A's session driving):
-//      `SCOPE_DENIED` for any other kind, whatever scopes it holds;
+//   0a. who a rule admits (`only`, a named rule predicate of `RULE_WHO`, arch D53: a session's
+//      own state, 7A's session driving): `SCOPE_DENIED` for anyone else, whatever scopes it holds;
 //   0. device-only payloads (training on, Decision 21): `CONSENT_UI_ONLY` for every other
 //      principal, the console too, before the human check;
 //   1. human-only, over every scope the call needs: its refusal tells a person what to do,
@@ -19,19 +19,24 @@
 //      (5C-2 review M2: `SCOPE_DENIED {reason: reach}`).
 // Reach to a path outside a principal's roots is granted by one catalogued library row (5D).
 // A device's roots are the server's allowed roots (5B Decision 32, `rootsOf`).
+import { isAbsolute, normalize } from "node:path";
 import {
   baseScopes,
   escalatedScopes,
   type FinError,
   type FinRpcTag,
   HUMAN_ONLY,
+  isAgentSession,
+  isDevice,
   type Principal,
   requiredScopes,
+  RULE_WHO,
   ruleOf,
   type Scope,
 } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { AgentOrigin } from "../connections.ts";
+import { personPresent } from "../principal.ts";
 import type { ChainHooks } from "./hooks.ts";
 import { agentProcess as agentProcessRefusal, consentUiOnly, humanOnly, outOfReach, pathNotAllowed, reachDenied, scopeDenied, wrongKind } from "./fixes.ts";
 import { canonicalPath, type ChainProjects, inside, libraryReach, type Resolved, rootsOf } from "./resolve.ts";
@@ -48,13 +53,14 @@ export type AgentProcess = () => AgentOrigin | undefined;
  * whose connection's peer process an agent session started (AM-16), whatever key it proved.
  */
 function humanRefusal(tag: string, scope: Scope, principal: Principal, agentProcess: AgentProcess | undefined): FinError | undefined {
+  // person-check: not a person's principal at all; presence is asked next
   if (!principal.human) return humanOnly(tag, scope, principal);
   const origin = agentProcess?.();
-  return origin === undefined ? undefined : agentProcessRefusal(tag, scope, principal, origin);
+  return personPresent(principal, () => origin) ? undefined : agentProcessRefusal(tag, scope, principal, origin!);
 }
 
-/** One walk per request, however many checks ask (AM-Q6). */
-function once(f: AgentProcess | undefined): AgentProcess | undefined {
+/** One walk per request, however many checks ask (AM-Q6); the chain shares it with the handler. */
+export function once(f: AgentProcess | undefined): AgentProcess | undefined {
   if (f === undefined) return undefined;
   let asked = false;
   let origin: AgentOrigin | undefined;
@@ -84,9 +90,9 @@ export function authorize(
 ): Effect.Effect<void, FinError> {
   const agentProcess = once(peerAgent);
   return Effect.gen(function* () {
-    const kinds = ruleOf(tag).kinds;
-    if (kinds !== undefined && !kinds.includes(principal.kind)) return yield* Effect.fail(wrongKind(tag, principal, kinds));
-    if (principal.kind !== "device" && ruleOf(tag).deviceOnly?.(payload as never) === true) {
+    const only = ruleOf(tag).only;
+    if (only !== undefined && !RULE_WHO[only].test(principal)) return yield* Effect.fail(wrongKind(tag, principal, only));
+    if (!isDevice(principal) && ruleOf(tag).deviceOnly?.(payload as never) === true) {
       return yield* Effect.fail(consentUiOnly(tag, principal));
     }
     const human = requiredScopes(tag, payload, resolved.facts).find((s) => HUMAN_ONLY.has(s));
@@ -116,8 +122,9 @@ export function authorize(
     // its call reopens by id (a reopened folder would join its roots; review of Task 11).
     // Other principals' folders are reach by their project's id.
     // A folder named by id is refused as recorded, never as where a link in its place leads (#318).
-    const checks: Array<{ readonly path: string; readonly shown: string }> = resolved.paths.map((p) => ({ path: p, shown: p }));
-    if (principal.kind === "device") {
+    // A path is refused as sent, never as where a link on the way leads (#503).
+    const checks: Array<{ readonly path: string; readonly shown: string }> = resolved.paths.map((p) => ({ path: p, shown: resolved.shown?.get(p) ?? p }));
+    if (isDevice(principal)) {
       if (resolved.openDir !== undefined) checks.push({ path: resolved.openDir, shown: resolved.openDirShown ?? resolved.openDir });
       if (resolved.facts.reopens === true) {
         for (const id of resolved.projects) {
@@ -139,11 +146,24 @@ export function authorize(
           const row = yield* deps.libraryFile(p);
           if (row !== undefined && libraryReach(principal, row.library)) continue;
         }
-        return yield* Effect.fail(pathNotAllowed(tag, shown));
+        return yield* Effect.fail(pathNotAllowed(tag, shown, { linked: linkedOut(shown, p, roots), agent: isAgentSession(principal) }));
       }
     }
     if (principal.projects !== "*" && ruleOf(tag).allProjects?.(payload as never) === true) return yield* Effect.fail(reachDenied(tag, principal));
+    // Resolve's refusals that name what only a caller in reach may see (#503: a link's target).
+    if (resolved.afterReach !== undefined) return yield* Effect.fail(resolved.afterReach);
   });
+}
+
+/**
+ * Whether `shown`, the path as sent, is inside one of `roots` by name while `p`, where it leads,
+ * is not (#620): a link on the way leads outside. A path with a `..` segment, or a Windows
+ * drive-relative one (`C:foo`), is never inside by name; another relative path is the project's.
+ */
+function linkedOut(shown: string, p: string, roots: ReadonlyArray<string>): boolean {
+  if (shown === p || shown.split(/[\\/]/).includes("..")) return false;
+  if (isAbsolute(shown)) return roots.some((r) => inside(normalize(shown), r));
+  return !/^[A-Za-z]:/.test(shown);
 }
 
 /**
@@ -153,7 +173,8 @@ export function authorize(
  * Every other principal's tickets carry its own principal and are unaffected.
  */
 export function ticketRefused(principal: Principal, agentProcess?: AgentProcess): FinError | undefined {
+  // person-check: not a person's principal: its own tickets; presence is asked next
   if (!principal.human) return undefined;
   const origin = agentProcess?.();
-  return origin === undefined ? undefined : agentProcessRefusal("auth.ticket", undefined, principal, origin);
+  return personPresent(principal, () => origin) ? undefined : agentProcessRefusal("auth.ticket", undefined, principal, origin!);
 }

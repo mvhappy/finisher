@@ -18,8 +18,14 @@
 //!   `<title>` included), so that is its text; and each `tref` is a scan of the document for
 //!   its target, so `tref`s × nodes is bounded by [`MAX_TREF_SCAN`].
 //!
+//! - **Memory with faces** (`faces.rs`, #130: only `media.svgCheck` and the look have faces):
+//!   each character what its glyph costs, and each chunk start and each element inside a text
+//!   `TEXT_CHUNK_BYTES`, bounded by `MAX_TEXT_MEMORY`.
+//!
 //! Counts are of the raw text, before usvg collapses white space: never fewer characters, and
 //! no more chunk starts, than usvg's.
+
+use super::super::faces::TEXT_CHUNK_BYTES;
 
 /// The most weighted characters (see the module doc) all text may lay out.
 pub const MAX_TEXT_CHARS: u64 = 200_000;
@@ -33,6 +39,52 @@ pub const MAX_TEXT_SHAPING: u64 = 15_000_000;
 pub const MAX_TREF_SCAN: u64 = 20_000_000;
 
 pub(crate) const TEXT_ELEMENTS: [&str; 5] = ["text", "tspan", "textPath", "tref", "a"];
+
+/// The most entries a `font-variation-settings` list may have (#130 review, 2). usvg 0.49 keeps
+/// every entry (duplicates too) and copies the list into each text span and chunk it lays out
+/// (measured: 16 B an entry per chunk, 8 of them without faces), so a long list multiplies every
+/// positioned character's cost: 4,000 positioned characters under 1,000 entries took 76 MB, not
+/// 12.5. A font has a handful of axes; with at most 16 entries (and usvg's 4 own) a chunk takes
+/// 320 B more at most, inside what each chunk start is charged.
+pub const MAX_VARIATION_SETTINGS: u64 = 16;
+
+/// Refuses a `font-variation-settings` value (an attribute, a `style` declaration or a style
+/// sheet's, as usvg reads it: a presentation attribute) listing more than
+/// [`MAX_VARIATION_SETTINGS`] entries (each non-empty comma-separated part counts).
+pub(crate) fn variation_settings<'a>(
+    elements: &[usvg::roxmltree::Node<'a, '_>],
+    rules: &[&simplecss::Rule<'a>],
+) -> Result<(), String> {
+    const NAME: &str = "font-variation-settings";
+    let check = |value: &str| {
+        let n = value.split(',').filter(|p| !p.trim().is_empty()).count() as u64;
+        if n > MAX_VARIATION_SETTINGS {
+            return Err(format!(
+                "a font-variation-settings list has {n} entries; at most {MAX_VARIATION_SETTINGS}"
+            ));
+        }
+        Ok(())
+    };
+    for a in elements.iter().flat_map(|e| e.attributes()) {
+        match a.name() {
+            NAME => check(a.value())?,
+            "style" => {
+                for d in simplecss::DeclarationTokenizer::from(a.value()) {
+                    if d.name == NAME {
+                        check(d.value)?;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for d in rules.iter().flat_map(|r| r.declarations.iter()) {
+        if d.name == NAME {
+            check(d.value)?;
+        }
+    }
+    Ok(())
+}
 
 /// How many numbers a coordinate list holds, at least as many as svgtypes reads (a sign, a
 /// digit run with one `.` and an exponent each start one; anything else counts one too).
@@ -78,11 +130,19 @@ pub(crate) fn numbers(list: &str) -> u64 {
     n
 }
 
-/// The cost of one `<text>`: weighted characters and shaping work.
+/// The cost of one `<text>`: weighted characters, shaping work and (with faces) memory.
 #[derive(Default, Clone, Copy)]
 pub(crate) struct TextCost {
     pub chars: u64,
     pub shaping: u64,
+    pub memory: u64,
+}
+
+/// What laying text out takes with the faces: `text[i]` the bytes of the characters inside node
+/// `i`, `tref(node)` a `tref`'s.
+pub(crate) struct Memory<'a> {
+    pub text: &'a [u64],
+    pub tref: &'a dyn Fn(usvg::roxmltree::Node) -> u64,
 }
 
 /// One chunk's shaping work.
@@ -103,15 +163,28 @@ struct Layout {
     spans: u64,
     /// The next character starts a chunk (it begins or follows a `textPath`).
     split: bool,
+    /// What a chunk start costs (`TEXT_CHUNK_BYTES` with faces, else 0).
+    chunk_bytes: u64,
 }
 
 impl Layout {
-    /// `c` characters of one text node (a span), the ones before `reach` positioned.
-    fn segment(&mut self, c: u64, reach: u64) {
+    /// `c` characters of one text node (a span), the ones before `reach` positioned, whose
+    /// layout takes `memory` bytes with the faces.
+    fn segment(&mut self, c: u64, reach: u64, memory: u64) {
         if c == 0 {
             return;
         }
         let positioned = c.min(reach.saturating_sub(self.offset));
+        let starts = if positioned > 0 {
+            positioned
+        } else {
+            u64::from(self.split || self.chunk == 0)
+        };
+        self.cost.memory = self
+            .cost
+            .memory
+            .saturating_add(memory)
+            .saturating_add(starts.saturating_mul(self.chunk_bytes));
         self.cost.chars = self
             .cost
             .chars
@@ -160,13 +233,21 @@ fn traverse<'a, 'i>(
 }
 
 /// What laying out `text` (a `<text>` element) costs. `sub_chars[i]` is the characters inside
-/// node `i` (a `tref`'s target text included) and `tref_chars(node)` a `tref`'s text.
+/// node `i` (a `tref`'s target text included) and `tref_chars(node)` a `tref`'s text; with
+/// `memory` (faces), what laying them out takes too.
 pub(crate) fn text_cost(
     text: usvg::roxmltree::Node,
     sub_chars: &[u64],
     tref_chars: &dyn Fn(usvg::roxmltree::Node) -> u64,
+    memory: Option<Memory>,
 ) -> TextCost {
-    let mut l = Layout::default();
+    let mut l = Layout {
+        chunk_bytes: memory.as_ref().map_or(0, |_| TEXT_CHUNK_BYTES),
+        ..Layout::default()
+    };
+    let bytes_of =
+        |n: usvg::roxmltree::Node| memory.as_ref().map_or(0, |m| m.text[n.id().get_usize()]);
+    let tref_bytes = |n: usvg::roxmltree::Node| memory.as_ref().map_or(0, |m| (m.tref)(n));
     // The end (in characters) of the run that `x`/`y` lists cover, for each open element.
     let mut reach: Vec<u64> = Vec::new();
     for (open, n) in traverse(text) {
@@ -174,6 +255,7 @@ pub(crate) fn text_cost(
         match (open, n) {
             (true, n) if n.is_element() => {
                 l.cost.chars = l.cost.chars.saturating_add(TEXT_SPAN_WEIGHT);
+                l.cost.memory = l.cost.memory.saturating_add(l.chunk_bytes);
                 let name = n.tag_name().name();
                 let list = if matches!(name, "text" | "tspan" | "tref" | "a") {
                     let count = |a: &str| n.attribute(a).map_or(0, numbers);
@@ -189,11 +271,12 @@ pub(crate) fn text_cost(
                     l.split = true;
                 }
                 if name == "tref" {
-                    l.segment(tref_chars(n), top.max(mine));
+                    l.segment(tref_chars(n), top.max(mine), tref_bytes(n));
                 }
             }
             (true, n) if n.is_text() => {
-                l.segment(n.text().map_or(0, |t| t.chars().count() as u64), top);
+                let c = n.text().map_or(0, |t| t.chars().count() as u64);
+                l.segment(c, top, bytes_of(n));
             }
             (false, n) if n.is_element() => {
                 reach.pop();

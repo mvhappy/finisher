@@ -26,6 +26,7 @@ pub mod devices;
 mod diffs;
 mod drops_index;
 mod export;
+pub mod folder;
 pub mod fsio;
 mod guard;
 mod heads;
@@ -57,6 +58,7 @@ pub mod server_id;
 pub mod snapfile;
 mod status;
 pub mod storage_kind;
+mod store_debug;
 mod tick;
 mod verify;
 pub mod wire;
@@ -130,9 +132,9 @@ pub use tick::hooks::{TickHooks, TickPoint};
 pub use tick::{DueWork, StoreAccess, TickOptions, TickReport};
 pub use verify::{Check, VerifyReport};
 pub use wire::{
-    BranchCreated, BranchView, Busy, DropReq, EngineEvent, FontFailed, FontFetching, FontMissing,
-    FontsSummary, HistoryLog, HistoryResult, MergeReport, ProjectStatusView, RecoverGroup,
-    RecoverReport, ReviewHead, ReviewPlan, SetAside, SkippedFile, TxSetAside,
+    BranchCreated, BranchView, Busy, CommitAnswer, DropReq, EngineEvent, FontFailed, FontFetching,
+    FontMissing, FontsSummary, HistoryLog, HistoryResult, MergeReport, ProjectStatusView,
+    RecoverGroup, RecoverReport, ReviewHead, ReviewPlan, SetAside, SkippedFile, TxSetAside,
 };
 pub use write::WriteOutcome;
 
@@ -298,16 +300,9 @@ pub struct Store {
     phase: tick::Phase,
     #[cfg(any(test, feature = "test-hooks"))]
     fail_after_apply: bool,
-}
-
-impl std::fmt::Debug for Store {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Store")
-            .field("project_id", &self.project_id)
-            .field("db_path", &self.db_path)
-            .field("project_dir", &self.project_dir)
-            .finish()
-    }
+    /// Test hook ([`Store::before_next_commit_for_test`]).
+    #[cfg(any(test, feature = "test-hooks"))]
+    before_commit: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl Store {
@@ -370,13 +365,6 @@ impl Store {
                 .and_then(Path::parent)
                 .unwrap_or(&self.db_path),
         }
-    }
-
-    /// Claims (or re-checks) this device's namespace in the folder ([`devices::ensure`]).
-    pub(crate) fn ensure_namespace(&mut self) -> Result<devices::Namespace, StoreError> {
-        let ns = devices::ensure(&self.conn, &self.device())?;
-        self.namespace = Some(ns.clone());
-        Ok(ns)
     }
 
     /// The id a branch reference names ([`Store::resolve_branch`]), else `r` itself (for

@@ -242,6 +242,25 @@ describe("media.encoderQuality (6E Task 30)", () => {
     expect(submitted).toHaveLength(3);
   });
 
+  test("requalify_names_the_check_in_flight", async () => {
+    // #286: a check already running (started by an answer) is the one a requalify waits for:
+    // its job is named, so a caller can watch it end.
+    let finish: (() => void) | undefined;
+    const ended = new Promise<void>((r) => (finish = r));
+    const submitted: string[] = [];
+    const engine = {
+      submit: (_o: unknown, spec: { kind: string }) => Effect.sync(() => (submitted.push(spec.kind), { id: `j${submitted.length}` })),
+      wait: (ids: ReadonlyArray<string>) => Effect.promise(() => ended.then(() => [{ id: ids[0], kind: MEDIA_ENCODER_QUALITY, state: "failed" }])),
+    } as never;
+    const q = encoderQuality({ serverData: serverData(), engine, osBuild: "os 1", now: () => AT });
+    q.answered(answer());
+    expect(submitted).toHaveLength(1);
+    expect(await Effect.runPromise(q.requalify(answer()))).toBe("j1");
+    expect(submitted, "no second job while one runs").toHaveLength(1);
+    finish?.();
+    await q.settled();
+  });
+
   test("a_persisted_v1_pass_is_ignored_by_a_v2_worker", () => {
     // 6E Batch J re-review: check version 2 needs the session's own hardware report and the
     // check's adapter; a pass kept by a v1 worker is stale, never served, and checked again.

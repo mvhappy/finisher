@@ -11,7 +11,7 @@
 import type { HookRun, PluginContext } from "@finisher/core-types";
 import type { JobView } from "@finisher/contracts";
 import { Effect } from "effect";
-import { toFinError } from "../../errors.ts";
+import { finError, toFinError } from "../../errors.ts";
 import type { PluginHookSource } from "../../hooks/wiring.ts";
 import type { KindRegistry, KindSpec } from "../kinds.ts";
 
@@ -44,14 +44,23 @@ export function pluginHookKind(d: HookKindDeps): PluginHookKind {
     // The manifest maximum: the source cancels earlier at the handler's own.
     timeoutS: 60,
     maxAttempts: 1,
+    // Checked before every attempt, restarts included (#439): a job a host built before #439
+    // queued (its row persisted) may name the project's folder; it never reaches the plugin.
+    prepareEachAttempt: true,
     prepare: (ctx) =>
-      Effect.try({
+      hasProjectDir(ctx.job.params) ? Effect.fail(finError("PLUGIN_PROTOCOL", "a hook request names the project's folder, which a plugin never receives", { reason: "hookRequestDir" })) : Effect.try({
         try: () => ({ extra: d.contextOf(ctx.job, { timeoutS: d.source.timeoutOf(ctx.job.via?.plugin ?? "", ctx.job.params.request.event, ctx.job.params.handler) }) }),
         catch: toFinError,
       }),
     source: d.source,
   };
 }
+
+/** Whether `params` (a stored hook run) carries `request.project.dir` (a request queued before #439). */
+const hasProjectDir = (params: unknown): boolean => {
+  const project = (params as { request?: { project?: unknown } } | null)?.request?.project;
+  return typeof project === "object" && project !== null && Object.hasOwn(project, "dir");
+};
 
 /** The plugin hook source of the server whose engine has `kinds`, if a plugin host registered one. */
 export function pluginHooksOf(kinds: Pick<KindRegistry, "kind">): PluginHookSource | undefined {

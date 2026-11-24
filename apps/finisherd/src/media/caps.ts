@@ -142,7 +142,7 @@ export type CapabilitiesCache = ((owner: JobOwner) => Effect.Effect<MediaCapabil
   readonly adapterMissing: (wanted: string) => void;
   /** Cancels the pending re-probe and schedules no more (server shutdown). */
   readonly dispose: () => void;
-  /** The answer, with its hardware encoders' export quality checked again (6E Task 30): `requalifying` names the check's job when one started. */
+  /** The answer, with its hardware encoders' export quality checked again (6E Task 30): `requalifying` names the check's job, a new one or the one already running (which may cover only the keys it was started for, #286). */
   readonly requalify: (owner: JobOwner) => Effect.Effect<MediaCapabilities & { requalifying?: string }, FinError>;
   /** The encoders of `codec` whose check is running or about to, when only hardware ones encode it (`EncoderQuality.checking`). */
   readonly checking: (codec: string) => ReadonlyArray<string>;

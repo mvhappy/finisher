@@ -3,8 +3,10 @@
 //! on the JS thread. A transaction stamped with an older model schema is brought up by the
 //! client-op upcasters first (arch D45), so a step that refuses an op (8 → 9 refuses `asset.add`
 //! and `asset.update`, arch D40) answers `invalid` with the step's error, which the host reports
-//! as `PLUGIN_TX_INVALID`.
+//! as `PLUGIN_TX_INVALID`. A transaction's asset locations are checked against the project the
+//! plugin read first (#439, `fin_core::plugin_paths`).
 
+use fin_core::plugin_paths::check_plugin_ops;
 use fin_core::upgrade::client_ops::{client_ops_readable, upcast_client_tx};
 use fin_core::{CoreError, MemIds, Project, SCHEMA_VERSION, Tx, Via, apply_tx, check_ops_fields};
 use fin_plugin_api::protocol::CommandOut;
@@ -78,7 +80,7 @@ pub fn command_outcome(
         Ok(o) => o,
         Err(e) => return Ok(protocol(e)),
     };
-    let ops = match out {
+    let mut ops = match out {
         CommandOut::Data { value } => {
             return Ok(json!({ "ok": true, "kind": "data", "value": value }));
         }
@@ -108,6 +110,11 @@ pub fn command_outcome(
             format!("the snapshot's project does not decode: {e}"),
         )
     })?;
+    // No path outside the project from a plugin; a redacted name written back is the real path
+    // again (#439), before the ops apply, so the tx, diff and inverse hold it.
+    if let Err(e) = check_plugin_ops(&project, &mut ops) {
+        return Ok(json!({ "ok": false, "invalid": e }));
+    }
     let tx = Tx {
         tx_id: f.tx_id,
         author: f.author,

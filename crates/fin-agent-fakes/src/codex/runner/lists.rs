@@ -20,8 +20,32 @@ const BUNDLED: &str = include_str!("../data/bundled_skills.json");
 pub const MCP_FAILED: &str = "MCP startup failed: handshaking with MCP server failed: connection closed: initialize response: connection closed: initialize response";
 
 fn bundled(home: &Path) -> Vec<Value> {
-    let text = BUNDLED.replace("$CODEX_HOME", &home.to_string_lossy());
-    serde_json::from_str(&text).expect("data/bundled_skills.json")
+    let mut v: Vec<Value> = serde_json::from_str(BUNDLED).expect("data/bundled_skills.json");
+    for s in &mut v {
+        with_home(s, &home.to_string_lossy());
+    }
+    v
+}
+
+/// `$CODEX_HOME` replaced by `home` in every string of `v`: after parsing, so a home with
+/// backslashes (Windows) is not read as JSON escapes (#449). A recorded path's own `/` become
+/// the platform's separator, as the real binary's path joins spell them (#519).
+fn with_home(v: &mut Value, home: &str) {
+    match v {
+        // A path (it starts at the home): the template's own separators first, so the home is
+        // left as given. Prose that names the home keeps its `/`.
+        Value::String(s) if s.starts_with("$CODEX_HOME") => {
+            // A home ending in its separator joins as a component join would: once.
+            let home = home.trim_end_matches(['/', std::path::MAIN_SEPARATOR]);
+            *s = s
+                .replace('/', std::path::MAIN_SEPARATOR_STR)
+                .replace("$CODEX_HOME", home);
+        }
+        Value::String(s) if s.contains("$CODEX_HOME") => *s = s.replace("$CODEX_HOME", home),
+        Value::Array(a) => a.iter_mut().for_each(|x| with_home(x, home)),
+        Value::Object(o) => o.values_mut().for_each(|x| with_home(x, home)),
+        _ => {}
+    }
 }
 
 /// Writes the bundled skills under `$CODEX_HOME/skills/.system/`, as 0.167.0 does at start
@@ -29,7 +53,7 @@ fn bundled(home: &Path) -> Vec<Value> {
 /// UNOBSERVED(7E Task 0 Step 3): whether it writes them at start or at the first request that
 /// needs them, and their full contents (the fake writes the front matter only).
 pub(super) fn install_bundled_skills(home: &Path) {
-    let root = home.join("skills/.system");
+    let root = home.join("skills").join(".system");
     for s in bundled(home) {
         let Some(path) = s["path"].as_str() else {
             continue;
@@ -151,10 +175,20 @@ impl Fake {
             .map(|cwd| {
                 let (mut seen, mut skills) = (vec![], vec![]);
                 for dir in walk(cwd, &self.eff.root_markers(), &self.fixture) {
-                    skills_in(&dir.join(".agents/skills"), "repo", &mut seen, &mut skills);
+                    skills_in(
+                        &dir.join(".agents").join("skills"),
+                        "repo",
+                        &mut seen,
+                        &mut skills,
+                    );
                 }
                 if let Some(h) = home_dir().filter(|h| self.fixture.reads_home(h)) {
-                    skills_in(&h.join(".agents/skills"), "user", &mut seen, &mut skills);
+                    skills_in(
+                        &h.join(".agents").join("skills"),
+                        "user",
+                        &mut seen,
+                        &mut skills,
+                    );
                 }
                 skills_in(&self.home.join("skills"), "user", &mut seen, &mut skills);
                 if self.eff.bundled_skills() {
@@ -236,5 +270,26 @@ impl Fake {
             out.extend(pick(cwd));
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_windows_home_with_backslashes_is_not_read_as_json_escapes() {
+        // #449: the home was pasted into the JSON text, so `C:\u\codex` broke the parse.
+        let home = Path::new(r"C:\u\codex");
+        let skills = bundled(home);
+        assert_eq!(skills.len(), 5);
+        let path = skills[0]["path"].as_str().unwrap();
+        // The home as given, then the platform's separator (#519).
+        let sep = std::path::MAIN_SEPARATOR;
+        assert!(
+            path.starts_with(&format!(r"C:\u\codex{sep}skills{sep}.system{sep}")),
+            "{path}"
+        );
+        assert!(!skills.iter().any(|s| s.to_string().contains("$CODEX_HOME")));
     }
 }

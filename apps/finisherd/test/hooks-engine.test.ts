@@ -14,12 +14,14 @@ import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AuditInput } from "../src/control/audit.ts";
 import type { ProjectTrust } from "../src/agent/rule-store.ts";
-import { HookConfig } from "../src/hooks/config.ts";
+import { type ConfiguredHook, HookConfig, listedHook } from "../src/hooks/config.ts";
 import { stripRoots } from "../src/plugins/scrub.ts";
 import { buildHooks } from "../src/hooks/wiring.ts";
 import { type HookAt, hookBlockedError, type HookNotice, type HookOutcome, makeHookEngine, type HookEngineDeps, type HookEngineImpl } from "../src/hooks/engine.ts";
 import type { HookRun } from "../src/hooks/process.ts";
+import { commandNaming } from "../src/agent/command-of.ts";
 import { AgentServer } from "./support/agent-server.ts";
+import { ALIAS_REGISTRY, aliasTx } from "./support/alias-registry.ts";
 import { ok } from "./support/ndjson-client.ts";
 
 const FAKE = join(import.meta.dirname, "fixtures", "hooks", "fake-hook.mjs");
@@ -215,6 +217,26 @@ describe("filters (Decisions 6, 15)", () => {
     expect((await fire(e, "PreCommand", at({ names: ["rpc:tx.commit", "item.trim"] }))).blocked?.hook).toBe("no-trim");
     // No names: a hook with a match does not run.
     expect(await fire(e, "PreCommand", at())).toEqual({ ran: 0 });
+  });
+
+  test("match_on_an_old_name: a hook written for a renamed command's old name, live or retired, still runs (arch D54)", async () => {
+    const f = fixture();
+    user(f, [hook("no-place", "PreCommand", block("no places"), { match: "clip.place" }), hook("no-put", "PreCommand", block("no puts"), { match: "clip.*" })]);
+    const e = engine(f);
+    // The names `hooks/chain.ts` gives the call: the current one first, then its aliases.
+    const names = commandNaming(ALIAS_REGISTRY).commandsOf("tx.commit", aliasTx({ op: "item.insert" }));
+    expect(names[0]).toBe("item.insert");
+    expect((await fire(e, "PreCommand", at({ names }))).blocked?.hook).toBe("no-place");
+  });
+
+  test("listed_match_reports_old_names: a command hook's match on a renamed command's old name is marked (arch D54)", () => {
+    const naming = commandNaming(ALIAS_REGISTRY);
+    const h = (event: HookEvent, match: string) => ({ layer: "user", source: "settings.json", id: "h", event, spec: { id: "h", event, run: ["x"], match } }) as unknown as ConfiguredHook;
+    expect(listedHook(h("PreCommand", "clip.place"), true, naming)).toMatchObject({ match: "clip.place", renamed: { to: "item.insert", state: "retired" }, oldNamesOnly: true });
+    expect(listedHook(h("PostCommand", "clip.*"), true, naming)).toMatchObject({ oldNamesOnly: true });
+    expect(listedHook(h("PostCommand", "item.*"), true, naming)).not.toHaveProperty("oldNamesOnly");
+    // Other events' matches name no command (a job kind, a status).
+    expect(listedHook(h("JobDone", "clip.put"), true, naming)).not.toHaveProperty("renamed");
   });
 
   test("principals_agent_by_default: a person's call runs only principals: all", async () => {
@@ -490,6 +512,29 @@ describe("the kept index and shutdown (review of Task 4)", () => {
     expect(f.notices.map((n) => n.notice)).toContainEqual({ hook: { event: "SessionStart", id: "plugin:p/u", layer: "plugin", failed: "unavailable", detail: "plugin host gone" } });
   });
 
+  test("plugin_request_names_no_folder: a command hook reads project.dir, a plugin handler only the id; no project for a server-scoped event; never dir: \"\" (#439)", async () => {
+    const f = fixture();
+    const log = join(tmp, "cmd.log");
+    const seen: unknown[] = [];
+    const config = new HookConfig({ serverData: f.serverData, trustOf: () => undefined, dirOf: (id) => (id === "p1" ? f.dir : undefined), plugins: () => [{ plugin: "p", event: "PreCommand", handler: "h" }] });
+    user(f, [hook("cmd", "PreCommand", ["--append", log])]);
+    const e = engine(f, { config, plugins: { run: async (_h, req) => (seen.push(req), { reply: "allow" }), digest: () => "d" } });
+    await fire(e, "PreCommand");
+    const lines = () => readFileSync(log, "utf8").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(lines()[0]!.project).toEqual({ id: "p1", dir: f.dir });
+    expect(seen[0]).toEqual({ event: "PreCommand", v: 1, session: { id: "s1", role: "editor", mode: "draft", harness: "fake", rootBranch: "b1" }, project: { id: "p1" }, payload: {} });
+    // A server-scoped event: no `project` for either.
+    await fire(e, "PreCommand", (({ projectId: _p, ...rest }) => rest)(at()));
+    expect(lines()[1]).not.toHaveProperty("project");
+    expect(seen[1]).not.toHaveProperty("project");
+    // A project this server has not open: the command hook fails unavailable, the plugin gets the id, no empty folder.
+    await fire(e, "PreCommand", at({ projectId: "p9" }));
+    expect(lines()).toHaveLength(2);
+    expect((seen[2] as { project: unknown }).project).toEqual({ id: "p9" });
+    expect(JSON.stringify([seen, lines()])).not.toContain('"dir":""');
+    expect(JSON.stringify(seen)).not.toContain('"dir"');
+  });
+
   test("failure_notice_names_no_host_path: the detail and the stderr have every absolute path replaced", async () => {
     const f = fixture();
     const win = String.raw`\\?\C:\Users\me\AppData\finisher\server-data\fake-hook.mjs is protected (not a place a sandbox profile receives): never granted`;
@@ -520,9 +565,10 @@ describe("the kept index and shutdown (review of Task 4)", () => {
     const home = homedir();
     user(f, [hook("leak", "UserPrompt", ctx(`config at ${join(f.serverData, "settings.json")}, keys in ${join(home, ".ssh", "id_ed25519")}, project ${join(f.dir, "src", "a.ts")}`)), hook("leak-block", "PreCommand", block(`refused: ${join(f.serverData, "auth", "x.key")} is locked`))]);
     const out = await fire(engine(f), "UserPrompt");
-    // A path in the project stays useful, relative to it; a look-alike sibling folder is not the project.
+    // A path in the project stays useful, relative to it, in the hook's own spelling (`src\a.ts` on
+    // Windows: only the project's folder is cut, #496); a look-alike sibling folder is not the project.
     // (A root's path goes up to a space or a quote, its comma with it, as in failure notices.)
-    expect(out.context).toBe("config at <path> keys in <path> project src/a.ts");
+    expect(out.context).toBe(`config at <path> keys in <path> project ${join("src", "a.ts")}`);
     const blocked = await fire(engine(f), "PreCommand");
     expect(blocked.blocked).toMatchObject({ hook: "leak-block", reason: "refused: <path> is locked" });
     user(f, [hook("near", "UserPrompt", ctx(`root ${f.dir} and ${f.dir}2/b and \`${join(home, "x", "y")}\` and [${join(f.serverData, "z")}]`))]);
@@ -541,6 +587,31 @@ describe("the kept index and shutdown (review of Task 4)", () => {
     if (process.platform === "win32") {
       const win = "C:\\Users\\Jane Doe\\AppData\\Roaming\\Finisher";
       expect(stripRoots(`\\\\?\\${win}\\x.mjs is protected; also c:/users/jane doe/appdata/roaming/finisher/y`, [win])).toBe("<path> is protected; also <path>");
+    }
+  });
+
+  test("strip_paths_keep_json: a Windows path in JSON-escaped text leaves the text JSON (#496)", () => {
+    // A `--report stdin` hook's context: the request (JSON) as a JSON string, so its paths are escaped twice.
+    for (const p of ["C:\\Users\\x\\proj", "\\\\?\\C:\\proj\\a.ts", "\\\\srv\\share\\p", "C:\\proj\\", "C:\\", "\\\\?\\C:\\"]) {
+      const once = JSON.stringify({ dir: p, after: 1 });
+      const twice = JSON.stringify({ stdin: once });
+      expect(JSON.parse(stripRoots(once, []))).toEqual({ dir: "<path>", after: 1 });
+      expect(JSON.parse((JSON.parse(stripRoots(twice, [])) as { stdin: string }).stdin)).toEqual({ dir: "<path>", after: 1 });
+    }
+    // A root with a space goes whole in JSON text too, escaped once or twice (review of #496).
+    const home = "C:\\Users\\Jane Doe";
+    const once = JSON.stringify({ dir: `${home}\\.ssh\\id`, after: 1 });
+    expect(JSON.parse(stripRoots(once, [home]))).toEqual({ dir: "<path>", after: 1 });
+    const twice = JSON.stringify({ stdin: once });
+    expect(JSON.parse((JSON.parse(stripRoots(twice, [home])) as { stdin: string }).stdin)).toEqual({ dir: "<path>", after: 1 });
+    // A share with a space, spelled verbatim (`\\?\UNC\…`).
+    const share = "\\\\srv\\share\\Jane Doe";
+    const unc = JSON.stringify({ dir: "\\\\?\\UNC\\srv\\share\\Jane Doe\\.ssh\\id", after: 1 });
+    expect(JSON.parse(stripRoots(unc, [share]))).toEqual({ dir: "<path>", after: 1 });
+    // A drive with no separator before a quote is no path, and the quote's escape stays.
+    for (const m of ['Open "C:"', 'at "\\\\?"', 'at "\\\\srv"']) {
+      const text = JSON.stringify({ m });
+      expect(JSON.parse(stripRoots(text, [])), m).toEqual({ m });
     }
   });
 });

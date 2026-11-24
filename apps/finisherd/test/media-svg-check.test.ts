@@ -24,7 +24,8 @@ import { assetProbe } from "../src/handlers-asset.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
 import { MEDIA_SVG_CHECK, mediaSvgCheckKind, SVG_CHECK_MEMORY, SVG_CHECK_TIMEOUT_S } from "../src/jobs/kinds/media.svgCheck.ts";
 import { hostMemoryRule, type MemoryRule } from "../src/jobs/kinds.ts";
-import { makeSvgChecks, memoryPolicy, SAMPLED_KEEP_PEAK_BYTES, type SvgChecks, verdictOf, writeLookSvgChecks } from "../src/media/svg-check.ts";
+import { makeSvgChecks, type SvgChecks, writeLookSvgChecks } from "../src/media/svg-check.ts";
+import { memoryPolicy, SAMPLED_KEEP_PEAK_BYTES, verdictOf } from "../src/media/svg-check-verdict.ts";
 import { svgTwins } from "./support/fingerprint-twins.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
 
@@ -90,9 +91,9 @@ describe("the kind", () => {
       defaultPriority: "normal",
       timeoutS: 10,
       maxAttempts: 1,
-      files: [{ name: "in/svg.svg", mode: "read" }],
       memory: { fixedMiB: 512, sampledMiB: 1024 },
     });
+    expect(typeof k.files === "function" && k.files({ fingerprint: "fp1:a", blake3: "b".repeat(64) })).toEqual([{ name: "in/svg.svg", mode: "read" }]);
     expect(SVG_CHECK_TIMEOUT_S).toBe(10);
     expect(SVG_CHECK_MEMORY).toEqual({ fixedMiB: 512, sampledMiB: 1024 });
     // The kernel's limit where it has one; else the sampler's backstop, above the worst accepted mapping.
@@ -338,8 +339,8 @@ describe("a look's svg-checks.json", () => {
     const asset = (id: string, kind: string, fingerprint: string) => ({ asset: id, kind, fingerprint, original: { path: `/p/${id}`, size: 1, mtimeNs: "0" }, proxies: [] });
     writeFileSync(join(inDir, "manifest.json"), JSON.stringify({ version: 1, assets: [asset("a1", "svg", "fp-pass"), asset("a2", "svg", "fp-new"), asset("a3", "media", "fp-clip"), asset("a4", "svg", "fp-pass")], fonts: {}, pcm: [] }));
     const ensured: string[] = [];
-    const checks: Pick<SvgChecks, "passing" | "ensure"> = {
-      passing: async (fp) => (fp === "fp-pass" ? { fingerprint: fp, blake3: "b".repeat(64), raster: { width: 4096, height: 4096 } } : undefined),
+    const checks: Pick<SvgChecks, "lookPass" | "ensure"> = {
+      lookPass: async (fp) => (fp === "fp-pass" ? { checked: { fingerprint: fp, blake3: "b".repeat(64), raster: { width: 4096, height: 4096 } } } : undefined),
       ensure: async (fp, path) => (ensured.push(`${fp} ${path}`), { kind: "verdict" as const }),
     };
     await writeLookSvgChecks(inDir, checks);

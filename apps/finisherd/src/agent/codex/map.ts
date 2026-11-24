@@ -45,7 +45,7 @@
 //   `deprecationNotice`, `model/rerouted`, `account/updated` → notices. Thread and turn
 //   housekeeping, `remoteControl/status/changed` (it names the host, Task 0) and
 //   `serverRequest/resolved` (the session's) → nothing; any other method → `unknown` once.
-import type { FinError, ProviderEvent } from "@finisher/contracts";
+import type { FinError, KnownToolKind, ProviderEvent } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
 import * as P from "./generated/protocol.ts";
 import { codexSandboxNotices } from "./notices.ts";
@@ -60,6 +60,12 @@ type TurnErrorT = NonNullable<TurnT["error"]>;
 
 /** The sign-in commands' printer (`finisherd provider signin codex`, Task 6). */
 export const SIGNIN_FIX = "finisherd provider signin codex";
+
+/**
+ * The kind of each tool name this mapping announces (a `toolCall` node's, #322; `tool-call.ts`).
+ * Its MCP calls (`mcp:<server>/<tool>`) are `mcp`.
+ */
+export const TOOL_KINDS: Readonly<Record<string, KnownToolKind>> = { shell: "shell", apply_patch: "edit", WebSearch: "webSearch" };
 const HARNESS = "codex";
 
 /** What one notification becomes: its events and, when the design broke, why the instance must die. */

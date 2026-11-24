@@ -10,7 +10,7 @@
 // (the minting connection, `transport:clientId`), under a larger cap and bucket for `local` as
 // a whole (review of Task 7, M1: one looping client must not lock out the others).
 import { createHash, randomBytes } from "node:crypto";
-import { type FinError, TICKET_DEFAULT_TTL_S, TICKET_MAX_TTL_S } from "@finisher/contracts";
+import { type FinError, isLocalCli, TICKET_DEFAULT_TTL_S, TICKET_MAX_TTL_S } from "@finisher/contracts";
 import { Context, Effect, type Scope } from "effect";
 import { finError } from "../errors.ts";
 import type { Principal } from "../principal.ts";
@@ -41,7 +41,7 @@ export const principalKeyOf = (p: Principal): string => `${p.kind}:${p.id}`;
  * (`local:<transport>:<clientId>`; `local:` alone when the connection is not known).
  */
 export const ownerOf = (p: Principal, connection?: string): string =>
-  p.kind === "local" ? `local:${connection ?? ""}` : principalKeyOf(p);
+  isLocalCli(p) ? `local:${connection ?? ""}` : principalKeyOf(p);
 
 /** A redeemed ticket: its principal and the owner it was minted by (`ownerOf`). */
 export interface Redeemed {
@@ -81,7 +81,7 @@ export class Tickets {
     const ttl = Number.isFinite(ttlS) ? Math.min(TICKET_MAX_TTL_S, Math.max(1, Math.floor(ttlS))) : TICKET_DEFAULT_TTL_S;
     const owner = ownerOf(principal, connection);
     const key = principalKeyOf(principal);
-    const local = principal.kind === "local";
+    const local = isLocalCli(principal);
     // `local` as a whole first, so a refused mint costs no connection's own token.
     if (local && !this.#peek(key, LOCAL_MINT_RATE)) throw ticketLimit("rateLimited");
     if (!this.#take(owner, MINT_RATE)) throw ticketLimit("rateLimited");

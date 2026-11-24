@@ -716,3 +716,280 @@ fn current(v: &serde_json::Value) -> serde_json::Value {
 fn current_state(v: &serde_json::Value) -> serde_json::Value {
     serde_json::json!({ "rev": v["rev"], "project": current(&v["project"]) })
 }
+
+/// A seeded rebuild of `n` commits from a folder snapshot at seq `seed` whose state is wrong
+/// (on the chain, so it seeds): the store at once, and the snapshot's state.
+fn lied_at(n: usize, seed: u64) -> (Env, Store) {
+    let e = env();
+    let mut a = e.create("a");
+    commits(&mut a, n);
+    let id = a.project_id().to_string();
+    let hash = tx_hash_at(a.db_path(), seed);
+    let at = {
+        let mut p = a.project_at(MAIN, seed).unwrap();
+        p.name = "Wrong".into();
+        p
+    };
+    a.close().unwrap();
+    write_snapshot(&e.dir, &id, seed, &hash, &at);
+    let s = e.open("lied");
+    assert_eq!(s.last_rebuild().unwrap().seeded_from_snapshot, Some(seed));
+    (e, s)
+}
+
+/// Whether the database holds a snapshot row of `main` at `seq`.
+fn snapshot_row(s: &Store, seq: u64) -> bool {
+    Connection::open(s.db_path())
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM snapshots WHERE branch = ?1 AND seq = ?2",
+            rusqlite::params![MAIN, seq as i64],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
+        > 0
+}
+
+fn seed_differs(s: &Store) -> Option<fin_store::Warning> {
+    s.status()
+        .warnings
+        .into_iter()
+        .find(|w| w.code == "SEED_DIFFERS")
+}
+
+/// #384: filling the diffs a seed skipped compares the seed with the replay, on a multiple
+/// of SNAPSHOT_EVERY or not, and a difference shows as `SEED_DIFFERS` (the row is kept).
+#[test]
+fn a_seed_that_differs_from_the_replay_is_reported_when_its_diffs_are_filled() {
+    for (n, seed) in [
+        (6, 4),
+        (
+            fin_store::SNAPSHOT_EVERY as usize + 2,
+            fin_store::SNAPSHOT_EVERY,
+        ),
+    ] {
+        let (_e, s) = lied_at(n, seed);
+        assert!(seed_differs(&s).is_none(), "nothing compared yet");
+        let _ = s.ops_since(MAIN, 0).unwrap();
+        let w =
+            seed_differs(&s).unwrap_or_else(|| panic!("seed {seed}: {:?}", s.status().warnings));
+        assert_eq!(w.details.unwrap()["seqs"][MAIN], seed, "seed {seed}");
+        assert!(
+            snapshot_row(&s, seed),
+            "a differing seed keeps its row (seed {seed})"
+        );
+    }
+}
+
+/// A seed that matches the replay reports nothing; its row goes off a multiple of
+/// SNAPSHOT_EVERY and stays on one (a periodic snapshot).
+#[test]
+fn a_matching_seed_reports_nothing() {
+    let every = fin_store::SNAPSHOT_EVERY;
+    for (n, seed, kept) in [(6, 4, false), (every as usize + 2, every, true)] {
+        let e = env();
+        let mut a = e.create("a");
+        commits(&mut a, n);
+        let id = a.project_id().to_string();
+        let hash = tx_hash_at(a.db_path(), seed);
+        let at = a.project_at(MAIN, seed).unwrap();
+        a.close().unwrap();
+        write_snapshot(&e.dir, &id, seed, &hash, &at);
+        let s = e.open("b");
+        let _ = s.ops_since(MAIN, 0).unwrap();
+        assert!(seed_differs(&s).is_none(), "{:?}", s.status().warnings);
+        assert_eq!(snapshot_row(&s, seed), kept, "seed {seed}");
+    }
+}
+
+/// A seeded rebuild's own verify does not claim a replay it did not run: the replay checks
+/// name the span it took from the seed.
+#[test]
+fn a_seeded_rebuilds_verify_names_the_unreplayed_span() {
+    let (_e, s) = lied_at(6, 4);
+    let v = &s.last_rebuild().unwrap().verify;
+    for name in ["replay_matches_live", "diffs_match"] {
+        let c = check(v, name);
+        assert_eq!(c.details["unreplayed"][MAIN], 4, "{name}: {c:?}");
+    }
+}
+
+/// #384 (option B): a seeded rebuild is replayed in the background, by ticks, with no read
+/// below the seed; a difference shows as `SEED_DIFFERS`, a match as nothing.
+#[test]
+fn ticks_replay_a_seeded_rebuild_without_a_read() {
+    let (e, mut s) = lied_at(6, 4);
+    assert!(seed_differs(&s).is_none(), "nothing compared yet");
+    e.poll(&mut s);
+    let w = seed_differs(&s).unwrap_or_else(|| panic!("{:?}", s.status().warnings));
+    assert_eq!(w.details.unwrap()["seqs"][MAIN], 4);
+}
+
+#[test]
+fn a_matching_seed_is_verified_by_ticks() {
+    let e = env();
+    let mut a = e.create("a");
+    commits(&mut a, 6);
+    let id = a.project_id().to_string();
+    let hash = tx_hash_at(a.db_path(), 4);
+    let at = a.project_at(MAIN, 4).unwrap();
+    a.close().unwrap();
+    write_snapshot(&e.dir, &id, 4, &hash, &at);
+    let mut s = e.open("b");
+    assert_eq!(s.last_rebuild().unwrap().seeded_from_snapshot, Some(4));
+    assert!(snapshot_row(&s, 4), "the seed's row, before the replay");
+    e.poll(&mut s);
+    assert!(
+        !snapshot_row(&s, 4),
+        "a matching seed's row goes once it is replayed"
+    );
+    assert!(seed_differs(&s).is_none(), "{:?}", s.status().warnings);
+    assert!(s.verify().ok);
+}
+
+/// Until the rebuild, a differing seed is served: its row stays (the history above it was
+/// built on it), so a rev keeps one state until the rebuild's new incarnation.
+#[test]
+fn a_differing_seed_is_served_until_the_rebuild() {
+    let (e, mut s) = lied_at(6, 4);
+    e.poll(&mut s);
+    assert!(seed_differs(&s).is_some());
+    assert!(snapshot_row(&s, 4));
+    assert_eq!(s.project_at(MAIN, 4).unwrap().name, "Wrong");
+    assert_eq!(s.project_at(MAIN, 6).unwrap().name, "Wrong");
+}
+
+/// A database found to differ from its seed is rebuilt from the log alone at the next open,
+/// once: the old one is kept as `replaced-*`, and the open after it rebuilds nothing.
+#[test]
+fn the_next_open_rebuilds_a_differing_seed_without_seeds() {
+    let (e, mut s) = lied_at(6, 4);
+    e.poll(&mut s);
+    assert!(seed_differs(&s).is_some());
+    s.close().unwrap();
+    let s = e.open("lied");
+    let r = s.last_rebuild().expect("rebuilt at open");
+    assert_eq!(r.reason, "seedDiffers");
+    assert_eq!(r.seeded_from_snapshot, None);
+    let kept = r.corrupt_copy.as_ref().expect("old database kept");
+    assert!(
+        kept.to_string_lossy().contains(".fdb.replaced-"),
+        "{kept:?}"
+    );
+    assert_eq!(s.head(MAIN), 6);
+    assert_eq!(
+        s.project_at(MAIN, 4).unwrap().name,
+        "Demo",
+        "the log's state"
+    );
+    assert_eq!(s.project_at(MAIN, 6).unwrap().name, "Demo");
+    assert!(seed_differs(&s).is_none(), "{:?}", s.status().warnings);
+    s.close().unwrap();
+    let s = e.open("lied");
+    assert!(s.last_rebuild().is_none(), "rebuilt once");
+}
+
+/// Another store holding the database: the open uses it as it is and keeps the warning; the
+/// next open rebuilds.
+#[test]
+fn a_busy_database_opens_as_it_is_and_keeps_the_warning() {
+    let (e, mut s) = lied_at(6, 4);
+    e.poll(&mut s);
+    let other = e.open("lied");
+    assert!(other.last_rebuild().is_none(), "in use: not rebuilt");
+    assert!(seed_differs(&other).is_some());
+    drop(other);
+    s.close().unwrap();
+    let s = e.open("lied");
+    assert_eq!(s.last_rebuild().unwrap().reason, "seedDiffers");
+}
+
+/// Unexported commits wait: the rebuild runs at an open once the folder holds them, so they
+/// are rebuilt from the log instead of going to quarantine.
+#[test]
+fn unexported_commits_delay_the_rebuild_until_they_are_exported() {
+    let (e, mut s) = lied_at(6, 4);
+    e.advance(11);
+    e.poll(&mut s);
+    assert!(seed_differs(&s).is_some());
+    commit(&mut s, "late", vec![asset("/m/late.mov")]);
+    drop(s);
+    let s = e.open("lied");
+    assert!(s.last_rebuild().is_none(), "an unexported record waits");
+    assert!(seed_differs(&s).is_some());
+    s.close().unwrap();
+    let s = e.open("lied");
+    let r = s.last_rebuild().expect("rebuilt once exported");
+    assert_eq!(r.reason, "seedDiffers");
+    assert_eq!(r.salvaged, 0, "{r:?}");
+    assert_eq!(s.head(MAIN), 7);
+}
+
+/// A manual rebuild of a database whose seed differed skips the folder's snapshots too.
+#[test]
+fn a_manual_rebuild_of_a_differing_seed_skips_seeds() {
+    let (e, mut s) = lied_at(6, 4);
+    e.poll(&mut s);
+    let r = s.rebuild().unwrap();
+    assert_eq!(r.seeded_from_snapshot, None);
+    assert_eq!(s.project_at(MAIN, 4).unwrap().name, "Demo");
+    assert!(seed_differs(&s).is_none());
+}
+
+/// A seed rebuild that fails is not retried at every open (each would pay a full build):
+/// the store opens on the old database, which says so; a manual rebuild is still possible.
+#[test]
+fn a_seed_rebuild_that_fails_is_not_retried_at_every_open() {
+    let (e, mut s) = lied_at(6, 4);
+    e.poll(&mut s);
+    s.close().unwrap();
+    fin_store::fail_next_rebuild_swap_for_test();
+    let s = e.open("lied");
+    assert!(s.last_rebuild().is_none());
+    let w = seed_differs(&s).expect("still warned");
+    assert_eq!(w.details.unwrap()["rebuildFailed"], "TEST_FAULT");
+    s.close().unwrap();
+    fin_store::fail_next_rebuild_swap_for_test();
+    let mut s = e.open("lied");
+    assert!(s.last_rebuild().is_none(), "not retried");
+    // No open used the armed fault: a manual rebuild meets it, then rebuilds unseeded.
+    assert!(s.rebuild().is_err());
+    let r = s.rebuild().unwrap();
+    assert_eq!(r.seeded_from_snapshot, None);
+}
+
+/// A folder still arriving (a segment the database exported is missing) only defers the seed
+/// rebuild: nothing is recorded, and the open after it arrives rebuilds.
+#[test]
+fn a_seed_rebuild_waiting_for_the_folder_is_tried_again() {
+    let (e, mut s) = lied_at(6, 4);
+    e.poll(&mut s);
+    s.close().unwrap();
+    let mut segs: Vec<PathBuf> = vec![];
+    let mut dirs = vec![e.dir.join(".finisher").join("segments")];
+    while let Some(d) = dirs.pop() {
+        for f in fs::read_dir(&d).unwrap().map(|f| f.unwrap().path()) {
+            if f.is_dir() {
+                dirs.push(f)
+            } else {
+                segs.push(f)
+            }
+        }
+    }
+    segs.sort();
+    let last = segs.pop().expect("a segment");
+    let aside = e.dir.join("aside.seg");
+    fs::rename(&last, &aside).unwrap();
+    let s = e.open("lied");
+    assert!(s.last_rebuild().is_none());
+    let w = seed_differs(&s).expect("still warned");
+    assert_eq!(
+        w.details.unwrap()["rebuild"],
+        "nextOpen",
+        "not recorded as failed"
+    );
+    s.close().unwrap();
+    fs::rename(&aside, &last).unwrap();
+    let s = e.open("lied");
+    assert_eq!(s.last_rebuild().expect("tried again").reason, "seedDiffers");
+}

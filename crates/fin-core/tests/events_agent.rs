@@ -1,5 +1,6 @@
-//! The agent kinds, version 1 (sub-project 7A Task 1; spec §12.2): versions, round trips,
-//! redaction, blobs, the agent name tables, provenance and the txId cap.
+//! The agent kinds (sub-project 7A Task 1; spec §12.2): versions, round trips, redaction,
+//! blobs, the agent name tables, provenance and the txId cap; `agent.toolCall` v2 in the
+//! neutral shape, v1 read as v2, and stored names outside the tables kept (#322 Task 6).
 
 use fin_core::events::class::{CONTENT, is_valid_name};
 use fin_core::events::names::{
@@ -46,16 +47,16 @@ fn session() -> AgentSession {
     AgentSession {
         session_id: id(SESSION),
         phase: SessionPhase::Started,
-        harness: Harness::Builtin,
+        harness: Harness::Builtin.into(),
         provider: AGENT_PROVIDERS.get("openrouter").unwrap(),
         model: AGENT_MODELS.get("claude-sonnet-5-5").unwrap(),
         model_hash: None,
-        weights: Weights::Closed,
+        weights: Weights::Closed.into(),
         sign_in: Some(SignIn::Key),
         role: AGENT_ROLES.get("editor").unwrap(),
         mode: AgentMode::Auto,
         parent: Some(id("01JC0000000000000000000009")),
-        trigger: SessionTrigger::Subagent,
+        trigger: SessionTrigger::Subagent.into(),
         reason: None,
         totals: None,
     }
@@ -67,11 +68,11 @@ fn turn() -> AgentTurn {
         run_id: id("01JC0000000000000000000007"),
         seq: 0,
         parent_turn_id: Some(id("01JC0000000000000000000004")),
-        harness: Harness::Builtin,
+        harness: Harness::Builtin.into(),
         provider: AGENT_PROVIDERS.get("openrouter").unwrap(),
         model: Name::OTHER,
         model_hash: Some(h('3')),
-        weights: Weights::Open,
+        weights: Weights::Open.into(),
         upstream: Some(AGENT_UPSTREAMS.get("mistral").unwrap()),
         upstream_hash: None,
         input_tokens: 9000,
@@ -101,11 +102,11 @@ fn turn() -> AgentTurn {
 
 fn provenance() -> Option<Provenance> {
     Some(Provenance {
-        harness: Harness::ClaudeCode,
+        harness: Harness::ClaudeCode.into(),
         provider: AGENT_PROVIDERS.get("anthropic").unwrap(),
         model: Name::OTHER,
         model_hash: Some(h('9')),
-        weights: Weights::Closed,
+        weights: Weights::Closed.into(),
     })
 }
 
@@ -113,8 +114,9 @@ fn tool_call() -> AgentToolCall {
     AgentToolCall {
         call_id: id("01JC0000000000000000000006"),
         turn_id: id("01JC0000000000000000000005"),
-        tool: AGENT_TOOLS.get("workspace").unwrap(),
-        command: None,
+        tool: AGENT_TOOLS.get("workspace").unwrap().into(),
+        commands: Vec::new(),
+        opaque: false,
         args_hash: h('a'),
         provenance: provenance(),
         args: blobbed(5),
@@ -140,7 +142,7 @@ fn approval() -> AgentApproval {
     AgentApproval {
         approval_id: id("01JC0000000000000000000008"),
         session_id: id(SESSION),
-        kind: ApprovalKind::Rule,
+        kind: ApprovalKind::Rule.into(),
         decision: ApprovalDecision::Expired,
         by: DecidedBy::Policy,
         latency_ms: 90_000,
@@ -160,15 +162,16 @@ fn agent_samples() -> Vec<AnyPayload> {
 }
 
 #[test]
-fn agent_kinds_are_version_1() {
-    for name in [
-        "agent.session",
-        "agent.turn",
-        "agent.toolCall",
-        "agent.toolResult",
-        "agent.approval",
+fn agent_kinds_are_at_their_versions() {
+    for (name, v) in [
+        ("agent.session", 1),
+        ("agent.turn", 1),
+        ("agent.toolCall", 2),
+        ("agent.toolResult", 1),
+        ("agent.approval", 1),
     ] {
-        let k = kind(name, 1).unwrap_or_else(|| panic!("{name} at 1"));
+        let k = kind(name, v).unwrap_or_else(|| panic!("{name} at {v}"));
+        assert!(kinds().iter().any(|c| std::ptr::eq(c, k)), "{name} at {v}");
         assert!(!k.reserved, "{name}");
         assert!(kind(name, 0).is_none(), "{name} still at 0");
         assert_eq!(k.sources, [Source::Agent], "{name}");
@@ -264,7 +267,7 @@ fn redact_drops_agent_content() {
     }
     let mut v = serde_json::to_value(AnyPayload::from(tool_call())).unwrap();
     redact(
-        kind("agent.toolCall", 1).unwrap(),
+        kind("agent.toolCall", 2).unwrap(),
         &mut v,
         Purposes::DIAGNOSTICS,
     );
@@ -319,15 +322,21 @@ fn roles_and_tools_tables_have_other() {
     assert!(AGENT_ROLES.get("editor").is_some() && AGENT_ROLES.get("critic").is_some());
     assert_eq!(AGENT_ROLES.get_or_other("plugin-role"), Name::OTHER);
     assert_eq!(AGENT_TOOLS.get_or_other("bash"), Name::OTHER);
-    // A value outside the table decodes as `other`.
+    // A value outside the table: a stored entry keeps it (`StoredName`, #322); the same
+    // payload deserialised anywhere else reads it as `other`.
     let mut v = serde_json::to_value(AnyPayload::from(tool_call())).unwrap();
     v["tool"] = json!("teleport");
-    v["command"] = json!("not.a.command");
-    let back = decode_payload(kind("agent.toolCall", 1).unwrap(), &v).unwrap();
-    let AnyPayload::AgentToolCall(c) = back else {
-        panic!("kind")
-    };
-    assert_eq!((c.tool, c.command), (Name::OTHER, Some(Name::OTHER)));
+    v["commands"] = json!(["not.a.command"]);
+    let c = stored_call(&v, 2);
+    assert_eq!(
+        (c.tool.as_str(), c.commands[0].as_str()),
+        ("teleport", "not.a.command")
+    );
+    let c: AgentToolCall = serde_json::from_value(v).unwrap();
+    assert_eq!(
+        (c.tool.as_str(), c.commands[0].as_str()),
+        ("other", "other")
+    );
     assert_eq!(CLI_COMMANDS.get("item.trim").unwrap().as_str(), "item.trim");
 }
 
@@ -441,4 +450,357 @@ fn catalogue_ids_in_agent_models() {
             "{id} is not in AGENT_MODELS"
         );
     }
+}
+
+// `agent.toolCall` v2 (#322 Task 6; agent spec §12.2, "Design (2026-11-23, #322)") -----------
+
+const CALL: &str = "01JC0000000000000000000006";
+const TURN: &str = "01JC0000000000000000000005";
+
+/// A stored v1 entry as 7A wrote it: `command` guessed from the argv, `args` the raw input.
+fn v1_call() -> Value {
+    json!({
+        "callId": CALL, "turnId": TURN, "tool": "fin", "command": "item.trim", "argsHash": h('a'),
+        "args": { "inline": { "argv": ["item", "trim", "c1"] } },
+    })
+}
+
+/// A stored v2 entry: a Claude Code `Bash` line running two `fin`s.
+fn v2_call() -> Value {
+    json!({
+        "callId": CALL, "turnId": TURN, "tool": "shell", "commands": ["clip.insert", "item.trim"],
+        "opaque": true, "argsHash": h('a'),
+        "args": { "inline": {
+            "commands": [
+                { "id": "clip.insert", "argv": ["clip", "insert", "--asset", "a1"] },
+                { "id": "item.trim", "argv": ["item", "trim", "c1"] },
+            ],
+            "raw": { "tool": "Bash", "input": { "command": "fin clip insert --asset a1 && fin item trim c1" } },
+        } },
+    })
+}
+
+/// A stored entry read back through the stored-entry deserialiser (`decode_payload`).
+fn stored_call(v: &Value, kv: u16) -> AgentToolCall {
+    match decode_payload(kind("agent.toolCall", kv).unwrap(), v) {
+        Ok(AnyPayload::AgentToolCall(c)) => *c,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn strs(names: &[StoredName]) -> Vec<&str> {
+    names.iter().map(StoredName::as_str).collect()
+}
+
+#[test]
+fn tool_call_v1_is_read_only() {
+    let v2 = kind("agent.toolCall", 2).unwrap();
+    let v1 = kind("agent.toolCall", 1).expect("v1 entries stay readable");
+    assert!(
+        !kinds().iter().any(|k| std::ptr::eq(k, v1)),
+        "v1 is not a current kind"
+    );
+    assert!(v1.training_only && !v1.reserved);
+    // Read as v2; never received.
+    assert!(std::ptr::eq(
+        decode_payload(v1, &v1_call()).unwrap().kind(),
+        v2
+    ));
+    assert_eq!(
+        validate_payload(v1, &v1_call(), &key, &ScrubCtx::default())
+            .unwrap_err()
+            .code,
+        "EVENT_KIND_UNKNOWN"
+    );
+    // A v1 line is still redacted and its blobs listed by its own schema.
+    let mut v = v1_call();
+    v["args"] = json!({ "blob": blob(5) });
+    assert_eq!(blob_refs(v1, &v), [blob(5)]);
+    redact(v1, &mut v, Purposes::DIAGNOSTICS);
+    assert!(v.get("args").is_none() && v.get("argsHash").is_some());
+}
+
+#[test]
+fn tool_call_v2_round_trips() {
+    let spec = kind("agent.toolCall", 2).unwrap();
+    let v = v2_call();
+    let p = decode_payload(spec, &v).unwrap();
+    assert_eq!(serde_json::to_value(&p).unwrap(), v);
+    let AnyPayload::AgentToolCall(c) = &p else {
+        panic!("kind")
+    };
+    assert_eq!(c.tool.as_str(), "shell");
+    assert_eq!(strs(&c.commands), ["clip.insert", "item.trim"]);
+    assert!(c.opaque && c.tool.is_known() && c.commands.iter().all(StoredName::is_known));
+    // No command, not opaque, no content: each is left out, never null or false.
+    let mut bare = v.clone();
+    for k in ["commands", "opaque", "args"] {
+        bare.as_object_mut().unwrap().remove(k);
+    }
+    let back = serde_json::to_value(decode_payload(spec, &bare).unwrap()).unwrap();
+    assert_eq!(back, bare);
+    // `command` is v1's: a v2 entry has none.
+    assert!((spec.schema)()["properties"].get("command").is_none());
+}
+
+#[test]
+fn a_v1_entry_reads_as_v2() {
+    let c = stored_call(&v1_call(), 1);
+    assert_eq!(
+        (c.tool.as_str(), strs(&c.commands)),
+        ("fin", vec!["item.trim"])
+    );
+    assert!(!c.opaque);
+    assert_eq!(c.args_hash, h('a'));
+    // Nothing is invented: the content stays the raw input it was.
+    assert_eq!(c.args, inline(json!({ "argv": ["item", "trim", "c1"] })));
+    let out = serde_json::to_value(AnyPayload::from(c)).unwrap();
+    assert!(out.get("command").is_none());
+    assert_eq!(out["commands"], json!(["item.trim"]));
+    // No command: no commands.
+    let mut none = v1_call();
+    none.as_object_mut().unwrap().remove("command");
+    assert!(stored_call(&none, 1).commands.is_empty());
+    // Hashed-only content stays so, and absent content stays absent.
+    let mut hashed = v1_call();
+    hashed["args"] = json!({ "blob": blob(5) });
+    assert_eq!(stored_call(&hashed, 1).args, blobbed(5));
+    hashed.as_object_mut().unwrap().remove("args");
+    assert_eq!(stored_call(&hashed, 1).args, None);
+    // A v1 name outside its table is kept too.
+    let mut future = v1_call();
+    future["tool"] = json!("futureTool");
+    future["command"] = json!("future.cmd");
+    let c = stored_call(&future, 1);
+    assert_eq!(
+        (c.tool.as_str(), strs(&c.commands)),
+        ("futureTool", vec!["future.cmd"])
+    );
+}
+
+#[test]
+fn stored_names_outside_the_tables_are_kept() {
+    let mut v = v2_call();
+    v["tool"] = json!("futureTool");
+    v["commands"] = json!(["future.cmd", "item.trim"]);
+    let c = stored_call(&v, 2);
+    assert_eq!(c.tool.as_str(), "futureTool");
+    assert!(!c.tool.is_known() && c.tool.name().is_none());
+    assert!(!c.commands[0].is_known() && c.commands[1].is_known());
+    assert_eq!(strs(&c.commands), ["future.cmd", "item.trim"]);
+    assert_eq!(serde_json::to_value(AnyPayload::from(c)).unwrap(), v);
+    // The other kind lists of §12.2: harness, weights, trigger, approval kind.
+    // (kind, a stored payload, the fields set to a value no table holds)
+    type Edit = (&'static str, Value, &'static [(&'static str, &'static str)]);
+    let edits: [Edit; 4] = [
+        (
+            "agent.session",
+            serde_json::to_value(AnyPayload::from(session())).unwrap(),
+            &[
+                ("harness", "futureHarness"),
+                ("weights", "partlyOpen"),
+                ("trigger", "schedule"),
+            ],
+        ),
+        (
+            "agent.turn",
+            serde_json::to_value(AnyPayload::from(turn())).unwrap(),
+            &[("harness", "futureHarness"), ("weights", "partlyOpen")],
+        ),
+        (
+            "agent.approval",
+            serde_json::to_value(AnyPayload::from(approval())).unwrap(),
+            &[("kind", "quota")],
+        ),
+        (
+            "agent.toolResult",
+            serde_json::to_value(AnyPayload::from(tool_result(1))).unwrap(),
+            &[],
+        ),
+    ];
+    for (name, mut v, fields) in edits {
+        for (f, value) in fields {
+            v[*f] = json!(value);
+        }
+        if v.get("provenance").is_some() {
+            v["provenance"]["harness"] = json!("futureHarness");
+            v["provenance"]["weights"] = json!("partlyOpen");
+        }
+        let back =
+            decode_payload(kind(name, 1).unwrap(), &v).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(serde_json::to_value(back).unwrap(), v, "{name}");
+    }
+    // Outside the stored-entry deserialiser a payload type reads them as `other`, as `Name`.
+    let direct: AgentToolCall = serde_json::from_value(v).unwrap();
+    assert_eq!(
+        (direct.tool.as_str(), strs(&direct.commands)),
+        ("other", vec!["other", "item.trim"])
+    );
+    assert_eq!(direct.tool.name(), Some(Name::OTHER));
+}
+
+#[test]
+fn a_stored_name_must_fit_the_name_pattern() {
+    let spec = kind("agent.toolCall", 2).unwrap();
+    let long = format!("f{}", "x".repeat(64));
+    for bad in [
+        long.as_str(),
+        "FutureTool",
+        "future tool",
+        "",
+        "fütur",
+        "9lives",
+    ] {
+        let mut v = v2_call();
+        v["tool"] = json!(bad);
+        assert_eq!(
+            decode_payload(spec, &v).unwrap_err().code,
+            "EVENT_INVALID",
+            "tool {bad:?}"
+        );
+        let mut v = v2_call();
+        v["commands"] = json!([bad]);
+        assert_eq!(
+            decode_payload(spec, &v).unwrap_err().code,
+            "EVENT_INVALID",
+            "command {bad:?}"
+        );
+        let mut s = serde_json::to_value(AnyPayload::from(session())).unwrap();
+        s["harness"] = json!(bad);
+        assert_eq!(
+            decode_payload(kind("agent.session", 1).unwrap(), &s)
+                .unwrap_err()
+                .code,
+            "EVENT_INVALID",
+            "harness {bad:?}"
+        );
+    }
+    // 64 bytes is the most.
+    let mut v = v2_call();
+    v["tool"] = json!(&long[..64]);
+    assert_eq!(stored_call(&v, 2).tool.as_str(), &long[..64]);
+    // At most 16 commands.
+    let mut v = v2_call();
+    v["commands"] = json!(vec!["item.trim"; MAX_TOOL_COMMANDS]);
+    assert_eq!(stored_call(&v, 2).commands.len(), 16);
+    v["commands"] = json!(vec!["item.trim"; MAX_TOOL_COMMANDS + 1]);
+    assert_eq!(decode_payload(spec, &v).unwrap_err().code, "EVENT_INVALID");
+}
+
+/// The tolerant read is the stored one only: a received payload of a kind holding a
+/// `StoredName` always goes through its wire form, whose names go through the tables.
+#[test]
+fn every_kind_holding_a_stored_name_is_a_wire_kind() {
+    let mut holding = Vec::new();
+    // The read-only versions too: one whose name were no wire kind would be decoded as stored
+    // on a received path (#322 review).
+    for k in kinds().iter().chain(LEGACY_KINDS) {
+        let schema = (k.schema)();
+        let refs = schema["$defs"].get("StoredName").is_some();
+        if refs {
+            assert!(
+                WIRE_KINDS.contains(&k.name),
+                "{} holds a StoredName",
+                k.name
+            );
+            holding.push((k.name, k.version));
+        }
+    }
+    assert_eq!(
+        holding,
+        [
+            ("agent.session", 1),
+            ("agent.turn", 1),
+            ("agent.toolCall", 2),
+            ("agent.toolResult", 1),
+            ("agent.approval", 1),
+            ("agent.toolCall", 1)
+        ]
+    );
+    let def = &(kind("agent.toolCall", 2).unwrap().schema)()["$defs"]["StoredName"];
+    assert_eq!(def["pattern"], json!(class::NAME_PATTERN));
+    assert_eq!(def["x-fin-class"], json!("meta"));
+}
+
+/// `Name`'s compile-fail doctests stay (run by `cargo test --doc`), and `StoredName` has its own.
+#[test]
+fn name_and_stored_name_keep_their_compile_fail_doctests() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/events/class.rs");
+    let class = std::fs::read_to_string(path).unwrap();
+    assert!(class.matches("```compile_fail").count() >= 8);
+    for case in [
+        "let n: fin_core::events::Name = serde_json::from_str(",
+        "let n: fin_core::events::StoredName = serde_json::from_str(",
+        "fin_core::events::StoredName::Unknown(",
+    ] {
+        assert!(class.contains(case), "{case}");
+    }
+}
+
+/// The serde names of a closed enum, from its schema (`enum`, or `oneOf` of `const`/`enum` when
+/// a variant has docs).
+fn enum_names(schema: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut take = |v: &Value| {
+        for n in v["enum"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(v.get("const"))
+        {
+            out.push(n.as_str().unwrap().to_string());
+        }
+    };
+    take(schema);
+    for v in schema["oneOf"].as_array().into_iter().flatten() {
+        take(v);
+    }
+    out
+}
+
+/// #322 review: each closed list of the wire forms and its `StoredName` table agree, so a new
+/// variant cannot be stored as `other` by `From<enum> for StoredName` unnoticed.
+#[test]
+fn closed_lists_and_their_tables_agree() {
+    fn check<T>(table: &names::NameTable)
+    where
+        T: schemars::JsonSchema + serde::de::DeserializeOwned + Into<StoredName>,
+    {
+        let schema = serde_json::to_value(schemars::schema_for!(T)).unwrap();
+        let mut want = enum_names(&schema);
+        assert!(!want.is_empty(), "{}: no names in {schema}", table.table);
+        for n in &want {
+            assert!(table.get(n).is_some(), "{} lacks {n:?}", table.table);
+            let value: T = serde_json::from_value(json!(n)).unwrap();
+            let stored: StoredName = value.into();
+            assert_eq!(stored.as_str(), n, "{}", table.table);
+            assert!(stored.is_known(), "{}", table.table);
+        }
+        let mut entries: Vec<String> = table.entries().iter().map(|e| e.to_string()).collect();
+        want.sort();
+        entries.sort();
+        assert_eq!(
+            entries, want,
+            "{} holds a name its enum has not",
+            table.table
+        );
+    }
+    check::<Harness>(&names::AGENT_HARNESSES);
+    check::<Weights>(&names::AGENT_WEIGHTS);
+    check::<SessionTrigger>(&names::AGENT_TRIGGERS);
+    check::<ApprovalKind>(&names::APPROVAL_KINDS);
+}
+
+/// #322 review: finisherd's cut of a journaled call's command ids is fin-core's cap.
+#[test]
+fn journal_commands_cap_matches_finisherd() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/finisherd/src/agent/tool-call.ts");
+    let text = std::fs::read_to_string(path).unwrap();
+    let line = text
+        .lines()
+        .find_map(|l| l.strip_prefix("export const JOURNAL_COMMANDS_MAX = "))
+        .expect("tool-call.ts exports JOURNAL_COMMANDS_MAX");
+    let n: usize = line.trim_end_matches(';').parse().unwrap();
+    assert_eq!(n, MAX_TOOL_COMMANDS);
 }

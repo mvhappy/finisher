@@ -36,7 +36,7 @@
 //   none is left open across one.
 import type { Attribution } from "@finisher/core-types";
 import { blake3Hex } from "@finisher/fin-node";
-import type { FinCommand, FinFlag, FinIndex } from "../builtin/fin-tool.ts";
+import { commandWords, type FinCommand, type FinFlag, type FinIndex } from "../builtin/fin-tool.ts";
 import { shellToolsOf } from "../permissions.ts";
 import type { RuntimeJournal } from "../runtime-deps.ts";
 import { finRuns } from "./shell-words.ts";
@@ -72,21 +72,17 @@ const findFlag = (flags: ReadonlyArray<FinFlag>, word: string): { flag: FinFlag;
 };
 
 /**
- * `argv` (the words after `fin`) as clap parses it, by the index: the command words with global
- * flags before or between them, then the command's flags by their value counts, `--` and the
- * positionals. Undefined where clap's reading cannot be known from the index (an unknown or
- * clustered flag, a word starting with `-` where a value goes, an open value count, a repeated
- * flag other than a list flag): no hash
- * is derived and the call is opaque.
+ * The command `argv` names by the index: the command, its words as written (an alias's are read as
+ * its command, arch D54), their positions (global flags and their values skipped) and where the
+ * command's own arguments start.
  */
-export function parsedArgs(argv: ReadonlyArray<string>, index: CommandIndex): ParsedArgs | undefined {
-  const byName = new Map(index.commands.map((c) => [c.name, c]));
-  const prefixes = new Set(index.commands.flatMap((c) => c.name.split(".").slice(0, -1).map((_, n, w) => w.slice(0, n + 1).join("."))));
-  // The command words (their positions), skipping the global flags and their values.
+export function commandAt(argv: ReadonlyArray<string>, index: CommandIndex): { command: FinCommand; words: string[]; wordAt: Set<number>; end: number } | undefined {
+  const { byName, prefixes } = commandWords(index.commands);
   const wordAt = new Set<number>();
   const words: string[] = [];
   let command: FinCommand | undefined;
   let end = 0;
+  let named = 0;
   for (let i = 0; i < argv.length; ) {
     const a = argv[i]!;
     if (a.startsWith("-") && a !== "-") {
@@ -104,11 +100,27 @@ export function parsedArgs(argv: ReadonlyArray<string>, index: CommandIndex): Pa
     if (known !== undefined) {
       command = known;
       end = i;
+      named = words.length;
     }
     if (!prefixes.has(name)) break;
   }
   if (command === undefined) return undefined;
   for (const i of [...wordAt]) if (i >= end) wordAt.delete(i);
+  return { command, words: words.slice(0, named), wordAt, end };
+}
+
+/**
+ * `argv` (the words after `fin`) as clap parses it, by the index: the command words with global
+ * flags before or between them, then the command's flags by their value counts, `--` and the
+ * positionals. Undefined where clap's reading cannot be known from the index (an unknown or
+ * clustered flag, a word starting with `-` where a value goes, an open value count, a repeated
+ * flag other than a list flag): no hash
+ * is derived and the call is opaque.
+ */
+export function parsedArgs(argv: ReadonlyArray<string>, index: CommandIndex): ParsedArgs | undefined {
+  const at = commandAt(argv, index);
+  if (at === undefined) return undefined;
+  const { command, wordAt, end } = at;
   const flags = new Map<string, string[]>();
   const positionals: string[] = [];
   for (let i = 0; i < argv.length; ) {

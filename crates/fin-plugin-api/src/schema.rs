@@ -66,6 +66,8 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<protocol::HookSession>();
     g.subschema_for::<protocol::HookProject>();
     g.subschema_for::<protocol::HookRequest>();
+    g.subschema_for::<protocol::PluginHookProject>();
+    g.subschema_for::<protocol::PluginHookRequest>();
     g.subschema_for::<protocol::HookReply>();
     g.subschema_for::<protocol::HookRun>();
     // 8C: analyzers, models, the `analyze` kind and the analysis host calls.

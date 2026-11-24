@@ -9,18 +9,19 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, wri
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { JobOwner, JobView } from "@finisher/contracts";
+import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import { SCOPES } from "@finisher/contracts";
 import type { Permission } from "@finisher/core-types";
-import { Engine, pluginHostFeatures } from "@finisher/fin-node";
+import { Engine, pluginHostFeatures, pluginRedactProject } from "@finisher/fin-node";
 import { Effect, Layer } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { type ControlStore, ControlStoreTag, openControlStore } from "../src/control/db.ts";
 import type { JobEngine } from "../src/jobs/engine.ts";
 import { JobEventSinkTag, memorySink } from "../src/jobs/events.ts";
 import type { CallCtx, KindSpec } from "../src/jobs/kinds.ts";
+import { finError } from "../src/errors.ts";
 import { buildJobEngine } from "../src/jobs/layer.ts";
-import { type CallDeps, PAGE_BYTES } from "../src/plugins/host/calls.ts";
+import { type CallDeps, PAGE_BYTES, storeRead } from "../src/plugins/host/calls.ts";
 import { mapPluginError, pluginProgram } from "../src/plugins/host/family.ts";
 import { bareKey, keyTmpDir, principalClass, sessionRoots } from "../src/plugins/host/keys.ts";
 import { LOG_PER_SECOND, makePluginLog, scrubLogText } from "../src/plugins/host/log.ts";
@@ -63,6 +64,8 @@ interface World {
   project: unknown;
   live: (owner: JobOwner) => Invoker | undefined;
   reads: number;
+  /** A read that fails with this error. */
+  fail?: FinError;
 }
 
 interface Rig {
@@ -122,10 +125,12 @@ async function rig(): Promise<Rig> {
     live: (o) => world.live(o),
     reach: { subtree: (_p, _root, _project, branch) => Effect.succeed(branch) },
     snapshot: () =>
-      Effect.sync(() => {
-        world.reads++;
-        return { rev: world.rev, project: world.project };
-      }),
+      world.fail !== undefined
+        ? Effect.fail(world.fail)
+        : Effect.sync(() => {
+            world.reads++;
+            return { rev: world.rev, project: world.project };
+          }),
   };
   host.serve(deps);
   const roots = sessionRoots(control);
@@ -201,15 +206,74 @@ describe("host calls", () => {
     expect(r.host.calls.pinnedJobs()).toBe(0);
   });
 
+  test("snapshot_redacts_host_paths: an absolute asset path reaches a plugin as its file name (#439)", async () => {
+    const r = await rig();
+    const asset = (id: string, path: string) => ({ id, kind: "media", path, fingerprint: "fp", duration: "600", video: { width: 1920, height: 1080, rate: "30" } });
+    const base = r.world.project as Record<string, unknown>;
+    r.world.project = {
+      ...base,
+      assets: {
+        a1: asset("a1", "/Users/someone/Movies/Secret Project/clip.mov"),
+        a2: asset("a2", "C:\\Users\\someone\\Hidden\\take.mov"),
+        a3: asset("a3", "media/rel.mov"),
+      },
+    };
+    const [snap, view] = await replies(r, [{ method: "project.snapshot" }, { method: "project.view", params: { budget: 4000 } }]);
+    expect(snap?.value).toMatchObject({ page: 0, pages: 1, rev: 7 });
+    const text = Buffer.from(String(snap?.value?.bytesB64), "base64").toString("utf8");
+    for (const part of ["/Users", "someone", "Secret", "Hidden", "C:"]) {
+      expect(text).not.toContain(part);
+      expect(String(view?.value?.text)).not.toContain(part);
+    }
+    // Only the absolute paths change: relative media is kept, everything else is the snapshot's.
+    const assets = (JSON.parse(text) as { assets: Record<string, { path: string }> }).assets;
+    expect(Object.values(assets).map((a) => a.path)).toEqual(["clip.mov", "take.mov", "media/rel.mov"]);
+    expect({ ...(JSON.parse(text) as object), assets: {} }).toEqual({ ...base, assets: {} });
+    expect(String(view?.value?.text)).toMatch(/timeline/i);
+    expect(r.world.reads).toBe(1);
+  });
+
+  test("host_errors_name_no_host_path: a read that fails names no folder to the plugin (#439)", async () => {
+    const r = await rig();
+    // A store error's words never reach the plugin, whatever the folder's spelling: its code
+    // and ids only (`opaque`).
+    for (const dir of ["/home/someone/Secret Project/p", "/Secret私用/Project", "/SecretProject", "C:SecretProject", "/;Secret"]) {
+      r.world.fail = finError("PROJECT_NOT_FOUND", `the folder ${dir} holds another project`, { projectId: "p1", dir, note: `at ${dir}` }, `open ${dir} again`);
+      const [snap, view] = await replies(r, [{ method: "project.snapshot" }, { method: "project.view" }]);
+      for (const x of [snap, view]) {
+        expect(x?.error?.code).toBe("PROJECT_NOT_FOUND");
+        expect(x?.error?.details).toMatchObject({ projectId: "p1" });
+        expect(JSON.stringify(x)).not.toContain("Secret");
+      }
+    }
+    // Free-form details (a migration's decode error under `reason`) go; literals stay.
+    r.world.fail = finError("INVALID_FORMAT", "x", { reason: "bad field at /;Secret/tx.json", projectId: "p1" });
+    const [bad] = await replies(r, [{ method: "project.snapshot" }]);
+    expect(bad?.error).toMatchObject({ code: "INVALID_FORMAT", details: { projectId: "p1" } });
+    expect(JSON.stringify(bad)).not.toContain("Secret");
+    r.world.fail = finError("ENGINE_BUSY", "busy", { operation: "rebuild", sinceMs: 1200, reason: "engineBusy", retryable: true });
+    const [busy] = await replies(r, [{ method: "project.snapshot" }]);
+    expect(busy?.error?.details).toEqual({ operation: "rebuild", sinceMs: 1200, reason: "engineBusy", retryable: true });
+    delete r.world.fail;
+    // A store read that throws (a session row that does not decode) or dies is `INTERNAL`, opaque.
+    for (const read of [() => { throw new SyntaxError("Unexpected token in /;Secret/row"); }, () => Effect.die(new Error("at /;Secret"))]) {
+      const e = await Effect.runPromise(Effect.flip(storeRead(read as () => Effect.Effect<never, FinError>)));
+      expect(e?.code).toBe("INTERNAL");
+      expect(JSON.stringify({ m: e?.message, d: e?.details })).not.toContain("Secret");
+    }
+  });
+
   test("snapshot_pages_share_rev: a commit between pages does not change them", async () => {
     const r = await rig();
-    r.world.project = { big: "x".repeat(2 * PAGE_BYTES + 10) };
-    const whole = Buffer.from(JSON.stringify(r.world.project), "utf8");
+    const real = r.world.project as Record<string, unknown>;
+    r.world.project = { ...real, name: "x".repeat(2 * PAGE_BYTES + 10) };
+    // What a plugin reads (#439): the redacted project, keys sorted, as `pluginRedactProject` writes it.
+    const whole = Buffer.from(pluginRedactProject(JSON.stringify(r.world.project)), "utf8");
     const submitted = r.command({ op: "calls", digest: true, pauseMs: 800, calls: [{ method: "project.snapshot", params: {} }, { method: "project.snapshot", params: { page: 1 } }, { method: "project.snapshot", params: { page: 2 } }] });
     for (let i = 0; i < 400 && r.host.calls.pinnedJobs() === 0; i++) await new Promise((x) => setTimeout(x, 25));
     // The branch moves on while the job reads.
     r.world.rev = 8;
-    r.world.project = { big: "changed" };
+    r.world.project = { ...real, name: "changed" };
     const done = await submitted;
     expect(done.state, JSON.stringify(done.error)).toBe("succeeded");
     const got = (done.result as { replies: Array<{ value: { sha256: string; length: number; rev: number; pages: number } }> }).replies;
@@ -400,6 +464,9 @@ describe("host calls", () => {
       expect(l.message).not.toContain(ID);
       expect(l.level).toBe("warning");
     }
+    // Every absolute form a plugin may not name (#439): drive-relative and one-part paths too.
+    expect(scrubLogText("linked C:private.mov, /private.mov and \\x.mov; kept a/b and 1:2")).toBe("linked <path>, <path> and <path>; kept a/b and 1:2");
+    expect(scrubLogText("source file:/private.mov, asset:/private.mov at /私用/Project")).toBe("source file:<path>, asset:<path> at <path>");
     // Capped at 4 KiB; the dropped ones are counted once the next window opens.
     expect(Buffer.byteLength(scrubLogText("é".repeat(5000)))).toBeLessThanOrEqual(4096);
     let now = 0;

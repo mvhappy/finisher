@@ -130,18 +130,18 @@ describe("the kind", () => {
   test("a planning refusal carries the codec row's guidance (spec §6.2)", () => {
     const linux = {
       codecs: [
-        { codec: "h264", profile: "high", bitDepth: 8, decode: "none", encode: "none", backends: [], guidance: [{ code: "laterBatch", batch: "6B-2", fix: "Linux decodes this codec from 6B-2" }, { code: "codecPlugin", fix: "the codec plugin exports H.264" }] },
+        { codec: "h264", profile: "high", bitDepth: 8, decode: "none", encode: "none", backends: [], guidance: [{ code: "codecPlugin", fix: "the codec plugin decodes H.264" }, { code: "codecPlugin", fix: "the codec plugin exports H.264" }] },
       ],
       encoders: [],
     };
     // Lines without a direction (an answer from before it) count for both.
     expect(codecGuidance(linux, "h264", "decode")).toEqual([
-      { code: "laterBatch", batch: "6B-2", fix: "Linux decodes this codec from 6B-2" },
+      { code: "codecPlugin", fix: "the codec plugin decodes H.264" },
       { code: "codecPlugin", fix: "the codec plugin exports H.264" },
     ]);
     const refused = { code: "CODEC_UNAVAILABLE", message: "no decoder", details: { codec: "h264", direction: "decode" } } as unknown as FinError;
     const e = withGuidance(refused, linux, "h264");
-    expect(e).toMatchObject({ code: "CODEC_UNAVAILABLE", details: { codec: "h264", direction: "decode", guidance: codecGuidance(linux, "h264", "decode") }, fix: "Linux decodes this codec from 6B-2" });
+    expect(e).toMatchObject({ code: "CODEC_UNAVAILABLE", details: { codec: "h264", direction: "decode", guidance: codecGuidance(linux, "h264", "decode") }, fix: "the codec plugin decodes H.264" });
     // Another code, an encode refusal or a row without guidance: unchanged.
     const encode = { ...refused, details: { codec: "h264", direction: "encode" } } as unknown as FinError;
     expect(withGuidance(encode, linux, "h264")).toBe(encode);
@@ -149,8 +149,8 @@ describe("the kind", () => {
   });
 
   test("a refusal takes its own direction's guidance (and lines about both)", () => {
-    // Linux H.264 as the probe reports it: a decode gap (6B-2) and an encode gap (the plugin).
-    const decodeLater = { code: "laterBatch", batch: "6B-2", direction: "decode", fix: "Linux decodes this codec from sub-project 6B-2" };
+    // Linux H.264 as the probe reports it (6B-2 Task 10): a decode gap and an encode gap, both the plugin's.
+    const decodeLater = { code: "codecPlugin", direction: "decode", fix: "Finisher has no built-in H.264 or HEVC decoder on Linux: the codec plugin decodes them" };
     const plugin = { code: "codecPlugin", direction: "encode", fix: "Linux has no OS H.264 encoder: the codec plugin exports H.264" };
     const both = { code: "mediaFeaturePack", fix: "add the Media Feature Pack" };
     const linux = {

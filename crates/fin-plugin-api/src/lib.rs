@@ -24,6 +24,7 @@ pub mod permission;
 pub mod protocol;
 pub mod risk;
 pub mod schema;
+pub mod stage_abi;
 /// The argument and slot schema subset, from its leaf crate (audit PLUG-8).
 pub use fin_schema_subset as schema_subset;
 pub mod validate;
@@ -43,7 +44,7 @@ pub use permission::{
 };
 pub use risk::{Risk, overall, risks};
 pub use schema_subset::{ArgProblem, SchemaSubset, validate_args};
-pub use validate::compat::{Incompatible, incompatible};
+pub use validate::compat::{Incompatible, PlatformExcluded, incompatible, platform_excluded};
 pub use validate::{
     ContentChecks, Invalid, MAX_MANIFEST_BYTES, PackageFiles, SourceClass, StructuralChecks,
     ValidateCtx, validate,

@@ -80,6 +80,8 @@ export interface RequestContext {
   readonly unconfined?: boolean | "cli";
   /** The instance's CLI home (`permissions.ts`'s `cliHome` rule, plan 7D Task 19). */
   readonly cliHome?: CliHomeRule | undefined;
+  /** The workspace the session sandbox captured at open (`permissions.ts`, #374). */
+  readonly workspace?: import("./session-workspace.ts").SessionWorkspace | undefined;
   /** The Finisher call the request asks about (`request.providerId`'s), when announced. */
   readonly callId?: string | undefined;
 }
@@ -231,7 +233,7 @@ export class ProviderRequests {
     // Finisher's policy for the session's harness, never the event's word (module docs).
     const cli = HARNESS_POLICY.has(ctx.session.harness);
     const policy = cli ? { finalAsk: true, ...(shellToolsOf(ctx.session.harness).has(tool) ? { nativeShell: true } : {}) } : {};
-    const decided = await run(this.#d.permissions.explain(ctx.session, { tool, input, ...(ctx.unconfined === true || ctx.unconfined === "cli" ? { unconfined: ctx.unconfined } : {}), ...(ctx.cliHome === undefined ? {} : { cliHome: ctx.cliHome }), ...policy }));
+    const decided = await run(this.#d.permissions.explain(ctx.session, { tool, input, ...(ctx.unconfined === true || ctx.unconfined === "cli" ? { unconfined: ctx.unconfined } : {}), ...(ctx.cliHome === undefined ? {} : { cliHome: ctx.cliHome }), ...(ctx.workspace === undefined ? {} : { workspace: ctx.workspace }), ...policy }));
     if (Exit.isFailure(decided)) return answer(false, { reason: "rulesUnreadable" });
     const x = decided.value;
     const why = { reason: x.reason, ...(x.rule === undefined ? {} : { rule: x.rule }), ...(x.layer === undefined ? {} : { layer: x.layer }) };

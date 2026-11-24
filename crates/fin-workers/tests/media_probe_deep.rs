@@ -169,7 +169,7 @@ fn h264_with_sei_reports_hdr_and_why_it_does_not_decode() {
     assert_eq!(r.hdr_source, Some(HdrSource::Sei));
     let light = r.hdr.and_then(|h| h.content_light).unwrap();
     assert_eq!((light.max_cll, light.max_fall), (1000, 400));
-    // No H.264 decoder on a software-only machine (Linux until 6B-2): the probe says so and
+    // No H.264 decoder on a software-only machine (Linux: the codec plugin only, 6B-2 OD1): the probe says so and
     // still succeeds; on macOS and Windows an OS decoder may take it once Task 8 probes it.
     if !r.decodable {
         let f = r.failure.unwrap();

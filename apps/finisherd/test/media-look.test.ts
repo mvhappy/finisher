@@ -210,15 +210,24 @@ describe("media.capabilities", () => {
     // No built-in HEVC encoder anywhere: the codec plugin's guidance.
     expect(c.codecs.find((v) => v.codec === "hevc")).toMatchObject({ encode: "none", guidance: expect.arrayContaining([expect.objectContaining({ code: "codecPlugin" })]) });
     if (process.platform === "linux") {
-      // Each line names its direction: decode waits for 6B-2, encode is the codec plugin's.
+      // Each line names its direction: Finisher has no H.264 decoder or encoder on Linux, so both
+      // are the codec plugin's (6B-2 Task 10, OD1).
       expect(c.codecs.find((v) => v.codec === "h264")).toMatchObject({
         decode: "none",
         encode: "none",
         guidance: [
-          { code: "laterBatch", batch: "6B-2", direction: "decode", fix: expect.any(String) },
+          { code: "codecPlugin", direction: "decode", fix: expect.stringContaining("codec plugin decodes them") },
           { code: "codecPlugin", direction: "encode", fix: expect.stringContaining("codec plugin exports H.264") },
         ],
       });
+      // VP9 decodes in software through libvpx (6B-2 Task 9).
+      const vp9 = c.codecs.find((v) => v.codec === "vp9");
+      expect(vp9).toMatchObject({
+        decode: "sw",
+        backends: [{ name: "libvpx", class: "software", direction: "decode", hw: false }],
+      });
+      // No guidance: the worker leaves an empty list off the wire.
+      expect(vp9).not.toHaveProperty("guidance");
       expect(c.encoders).toEqual([expect.objectContaining({ backend: "svt-av1", hw: false })]);
     }
     if (process.platform === "darwin") {
@@ -295,8 +304,8 @@ describe("media diagnostics (Task 14)", () => {
     expect(event).toMatchObject({
       codecs: expect.arrayContaining([expect.objectContaining({ codec: "av1", profile: "main", bitDepth: 10, decode: expect.stringMatching(/^(sw|hw)$/) })]),
       encoders: expect.arrayContaining([expect.objectContaining({ backend: "svt-av1", class: "software", codec: "av1" })]),
-      // AAC-LC: Linux's own (6C), AudioToolbox on macOS (6C Task 15); Windows waits for 6C Task 16.
-      audio: expect.arrayContaining([expect.objectContaining({ codec: "aac", decode: process.platform === "win32" ? "none" : "sw" })]),
+      // AAC-LC: Linux's own (6C), AudioToolbox on macOS (6C Task 15), Media Foundation on Windows (#492).
+      audio: expect.arrayContaining([expect.objectContaining({ codec: "aac", decode: "sw" })]),
     });
     const gpu = first.gpu;
     if (gpu != null) {

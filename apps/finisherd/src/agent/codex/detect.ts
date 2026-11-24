@@ -227,9 +227,10 @@ const accounts = new Map<string, { at: number; answer: Omit<Answer, "version"> }
 const flights = new Map<string, Promise<Exit.Exit<Answer, FinError>>>();
 
 /**
- * Forgets what detection has kept (tests). Nothing in the server needs it: `agents.codex` is
- * read at each call and not part of the cache, and a sign-in or out is a person's command in
- * another process (`provider signin|signout codex` only prints it), seen within `AUTH_TTL_MS`.
+ * Forgets what detection has kept: tests, and `agent.providers {fresh: true}` (#474, `rpc.ts`),
+ * which asks the CLIs again. Nothing else needs it: `agents.codex` is read at each call and not
+ * part of the cache, and a sign-in or out is a person's command in another process
+ * (`provider signin|signout codex` only prints it), seen within `AUTH_TTL_MS`.
  */
 export function invalidateCodexDetection(): void {
   generation++;

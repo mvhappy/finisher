@@ -1,6 +1,6 @@
 // `FinRpcs` handlers. Every failure reaches the client as `FinError { code, message, details, fix }`.
 import { randomBytes } from "node:crypto";
-import { type FinError, FinRpcs, isDryRunCommit, SERVER_FEATURES } from "@finisher/contracts";
+import { type FinError, FinRpcs, isAgentSession, isDevice, isDryRunCommit, SERVER_FEATURES } from "@finisher/contracts";
 import { Effect, Option, Stream } from "effect";
 import { SERVER_VERSION } from "./config.ts";
 import { HandshakeTag, revokeSelf } from "./auth/handshake.ts";
@@ -64,7 +64,7 @@ import { dropPayload, metaJson } from "./history.ts";
 import { LibraryServiceTag } from "./library/layer.ts";
 import { cataloguedAt } from "./library/reach.ts";
 import { libraryHandlers } from "./library/rpc.ts";
-import { pluginHandlers } from "./plugins/rpc.ts";
+import { askerOf, pluginHandlers } from "./plugins/rpc.ts";
 import { modelRpcsLive } from "./analysis/wiring.ts";
 import { commandHandlers, PluginCommandsTag } from "./plugins/host/command-rpc.ts";
 import { SvgChecksTag } from "./media/svg-check.ts";
@@ -133,7 +133,7 @@ export const HandlersLive = FinRpcs.toLayer(
     // `media.svgCheck`'s verdicts (6D Decision 13): served where the job engine runs media checks.
     const svgChecks = Option.getOrUndefined(yield* Effect.serviceOption(SvgChecksTag));
     const templateChecks = Option.getOrUndefined(yield* Effect.serviceOption(TemplateChecksTag)); // 6D Decision 17
-    const placing: PlaceDeps = { placements: agents.store.placements, ensure: registry.ensure, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), isSession: (p, s) => agents.store.get(s)?.projectId === p, now: agents.clock.now, lock: agents.store.placements.lock, log: (m) => void process.stderr.write(`finisherd: ${m}\n`) }; // 7G Task 10
+    const placing: PlaceDeps = { placements: agents.store.placements, ensure: registry.ensure, dirOf: (id) => registry.dirOf(id), indexedDirOf: (id) => registry.indexedDirOf(id), isSession: (p, s) => agents.store.get(s)?.projectId === p, now: agents.clock.now, lock: agents.store.placements.lock, log: (m) => void process.stderr.write(`finisherd: ${m}\n`) }; // 7G Task 10
     const admin: AdminDeps = {
       control: yield* ServerControlTag,
       audit,
@@ -225,7 +225,7 @@ export const HandlersLive = FinRpcs.toLayer(
     const agentAsk = agentAskPort(agentRuntime.approvals, agents.store, agentRuntime.approvalKey);
     /** An agent session's default branch, for `auth.whoami` (Decision 14a); none for any other principal. */
     const defaultBranchOf = (p: { readonly kind: string; readonly id: string }) => {
-      const s = p.kind === "agent" ? agents.store.get(p.id) : undefined;
+      const s = isAgentSession(p) ? agents.store.get(p.id) : undefined;
       return s === undefined ? {} : { defaultBranch: agents.store.state(s.id).defaultBranch };
     };
     /** The chained handlers, for a plugin command's commit as its invoker (set below). */
@@ -234,7 +234,7 @@ export const HandlersLive = FinRpcs.toLayer(
       service: pluginCommands,
       projects: registry,
       chained: () => chained,
-      sessionRootOf: (p) => (p.kind === "agent" ? agents.store.get(p.id)?.rootBranch : undefined),
+      sessionOf: (p) => agents.store.get(p.id),
       authorOf: (p) => hooks.authorOf?.(p),
       guard,
     });
@@ -286,7 +286,7 @@ export const HandlersLive = FinRpcs.toLayer(
       "auth.revokeSelf": (_, options) => {
         const self = principalOf(options);
         // A device revokes itself through the one device path (5B Decision 24); its own connection answers, then closes.
-        if (self.kind === "device") {
+        if (isDevice(self)) {
           return guard(
             "auth.revokeSelf",
             Effect.sync(() => {
@@ -411,7 +411,7 @@ export const HandlersLive = FinRpcs.toLayer(
       "asset.probe": ({ projectId, path, as, branch, place }, options) =>
         guard("asset.probe", assetProbe({ registry, projects, place: placing, ...(svgChecks === undefined ? {} : { svgChecks }), ...(templateChecks === undefined ? {} : { templateChecks }), ...(vetted === undefined ? {} : { vetted }) }, chainOf(options)?.principal, projectId, path, as, branch, place)),
       // The chain strips a client's `via` (backstop); the plugin host's commit (sp8b Task 9) adds its own or, dry, commits nothing. `dryRun`: the store's plan,
-      // no gate, vet or publishing. `expectRev` (7G) rides in the meta. No `workspace/` asset path (7G Task 10, plans too); a real commit marks `committedAt`.
+      // no gate, vet or publishing (a committed txId's is that commit, `deduped: true`, #617). `expectRev` (7G) rides in the meta. No `workspace/` asset path (7G Task 10, plans too); a real commit marks `committedAt`.
       "tx.commit": (payload, options) => {
         const [{ projectId, tx, generation, expectRev }, plan] = [payload, isDryRunCommit(payload)];
         const sent = txToCommit(tx, options, withoutVia);
@@ -525,9 +525,9 @@ export const HandlersLive = FinRpcs.toLayer(
         guard("fonts.fetch", Effect.andThen(req.pinned === undefined ? Effect.void : registry.ensure(req.pinned), fonts.fetch(req))),
       "fonts.plan": ({ projectId, branch, ops }) => guard("fonts.plan", registry.fontsPlan(projectId, branch, ops)),
       "diagnostics.status": () => guard("diagnostics.status", diagnostics.status()),
-      // Content only on explicit request (`content: true`, human-only); otherwise, and for a caller
+      // Content only on explicit request (`content: true`, a person present, #242); otherwise, and for a caller
       // that is not a person, it is removed (Decision 22; owner decision, review of Task 7 L4).
-      "diagnostics.export": (req, options) => guard("diagnostics.export", diagnostics.export(req, !principalOf(options).human || req.content !== true)),
+      "diagnostics.export": (req, options) => guard("diagnostics.export", diagnostics.export(req, !askerOf(options).present || req.content !== true)),
       "diagnostics.purge": ({ selector }, options) =>
         guard(
           "diagnostics.purge",
@@ -557,7 +557,7 @@ export const HandlersLive = FinRpcs.toLayer(
       ...libraryHandlers({ service: library, engine: jobEngine, guard }),
       // The job engine (5C-2): ownership and reach per job in `jobs/rpc.ts`.
       ...jobHandlers({ engine: jobEngine, guard }),
-      ...agentHandlers({ guard, store: agents.store, reach, agents: agentRuntime, principalOf, protect: { gate: reviews.gate, protectedBranches: reviews.chain.protectedBranches }, projects: { branches: projects.branches, snapshot: registry.snapshot, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id) }, now: agents.clock.now }),
+      ...agentHandlers({ guard, store: agents.store, reach, agents: agentRuntime, principalOf, protect: { gate: reviews.gate, protectedBranches: reviews.chain.protectedBranches }, projects: { branches: projects.branches, snapshot: registry.snapshot, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), rootOf: (id) => Effect.runPromise(registry.rootOf(id)) }, now: agents.clock.now }),
       ...rulesHandlers({ guard, store: agents.store, rules: agentRuntime.rules, ruleStore: agentRuntime.ruleStore, audit, clock: agents.clock, roles: agentRuntime.roles, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), principalOf }),
       ...hooksHandlers({ guard, hooks: agentRuntime.hooks, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id) }),
       ...savedPromptHandlers({ guard, runtime: agentRuntime.runtime, principalOf, hooks: agentRuntime.hooks, prompts: new SavedPrompts({ serverData: agentRuntime.rules.serverData, roles: agentRuntime.roles, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), trustOf: (id) => agentRuntime.ruleStore.trustOf(id) }) }),
@@ -591,7 +591,7 @@ export const HandlersLive = FinRpcs.toLayer(
       policies,
       agentAsk,
       // Copied or moved server data refuses devices until its owner decides (5B Decision 31).
-      refuse: (p) => (p.kind === "device" && environment.state() === "moved" ? envMoved() : undefined),
+      refuse: (p) => (isDevice(p) && environment.state() === "moved" ? envMoved() : undefined),
       pluginCommands: { writes: (p, name) => (pluginCommands === undefined ? Effect.succeed(undefined) : pluginCommands.registry.writes(p, name)) },
     });
     chained = served as unknown as typeof chained;

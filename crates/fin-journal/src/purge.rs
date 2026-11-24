@@ -206,8 +206,7 @@ impl Writer {
         // Nothing recorded before the purge is written after it (spec §21.1, #358): the open
         // stats window and the drops not yet reported go too; the process's drop total stays.
         self.windows = Default::default();
-        self.sh.drop_count.store(0, Relaxed);
-        self.sh.drop_bytes.store(0, Relaxed);
+        self.sh.take_drops();
         self.drops_since = self.now();
         if self.dir.exists() {
             files::sync_dir(&self.dir)?;

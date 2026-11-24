@@ -169,7 +169,7 @@ describe("DeviceStore", () => {
   test("the device principal is the owner (Decision 3)", () => {
     const { devices } = open();
     const d = devices.add(device(1));
-    expect(devices.principalOf(d)).toEqual({ kind: "device", id: d.id, scopes: [...SCOPES], projects: "*", branches: "*", human: true });
+    expect(devices.principalOf(d)).toEqual({ kind: "device", id: d.id, scopes: [...SCOPES], projects: "*", branches: "*", human: true, subject: "owner" });
     // The owner's view never carries the key.
     expect(Object.keys(devices.list()[0]!)).not.toContain("jwk");
   });

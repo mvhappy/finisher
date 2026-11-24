@@ -1,5 +1,8 @@
 // Analysis frame feeds of project assets (6B-2 plan Task 16, Decisions 14, 15 and 17; sub-project 6
 // spec §3.3, §7.2 `frames`): the `media.frames` RPC.
+// - **Refusals first** (#254): the request's own fields (`sample`, `maxSide`, `format`, `range`),
+//   of a bad shape or out of range, are `INVALID_REQUEST {field}` (`mediaFramesCheck`: the field's
+//   path in the request, a fix) before the snapshot, the original or the GPU is looked at.
 // - **The original only** (OD5, Decision 15): the asset's file (from the branch's snapshot) is
 //   probed for its codec, display size, frame count and duration; an offline original is
 //   `ORIGINALS_MISSING {asset}` (its path kept out of the error), and no proxy is ever read.
@@ -7,9 +10,12 @@
 //   (`FeedGpu`: an adapter without driver strings named by its backend, name and OS build). No
 //   GPU is `GPU_UNAVAILABLE {reason: noAdapter}`; an answer without `driverId` (from before it was
 //   recorded) is re-probed first (`reprobe`), and still none is `GPU_UNAVAILABLE {reason:
-//   driverUnknown}`. The key is `mediaFramesPlan`'s (fin-media's `plan_frames`): it carries the
-//   identity and the decoder class the report names first for the codec, so another GPU or driver
-//   is another entry.
+//   driverUnknown}`. The probe's answer stands in for the cached one while the cache names the
+//   same GPU (#254: the shared cache never replaces a final answer, so it is kept here); a failed
+//   or provisional probe is not kept, and one owner's concurrent requests share one probe. The
+//   key is `mediaFramesPlan`'s (fin-media's `plan_frames`): it carries the identity and the
+//   decoder class the report names first for the codec, so another GPU or driver is another
+//   entry.
 // - **A cache hit** answers at once (`serve` records that the entry serves the project and pins it
 //   while the project is open), with the entry's `feed.json` as its `FramesResult`; otherwise a job
 //   is submitted (dedupe: the key) at `normal` priority and, unless `wait: false`, waited for.
@@ -22,14 +28,15 @@
 import { stat } from "node:fs/promises";
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { FeedGpu, FramesParams, FramesPlan, FramesRange, FramesResult, FramesSample, GpuAdapter, MediaInfo, VideoCodec } from "@finisher/core-types";
-import { type MediaCache, mediaFeedGpu, mediaFramesPlan, probe as probeFile } from "@finisher/fin-node";
-import { Effect } from "effect";
+import { type MediaCache, mediaFeedGpu, mediaFramesCheck, mediaFramesPlan, probe as probeFile } from "@finisher/fin-node";
+import { Effect, Exit } from "effect";
 import { attempt, finError } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_CAPABILITIES } from "../jobs/kinds/media.capabilities.ts";
 import { MEDIA_FRAMES } from "../jobs/kinds/media.frames.ts";
 import { decodersOf } from "../jobs/kinds/media.proxy.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
+import { provisional } from "./caps.ts";
 import { checkFeedEntry } from "./frames-entry.ts";
 import { PROXY_WAIT_MS, scrubPath } from "./proxy.ts";
 import { assetFile } from "./roots.ts";
@@ -189,6 +196,34 @@ export function makeFramesService(deps: FramesServiceDeps): FramesService {
       return { branch, fingerprint: a.fingerprint, media, video };
     });
 
+  /** A re-probe's answer, standing in for the cached answer whose GPU (by content: the cache
+   * serves a new object each ask) named no driver, until the cache names another GPU (#254). */
+  let reprobed: { readonly stale: string; readonly report: unknown } | undefined;
+  /** The re-probes in flight, by owner and cached GPU: shared by one owner's requests that ask
+   * meanwhile (one `media.capabilities` job), as the engine dedupes only within an owner, so
+   * another owner's refusal (a plan-mode session's `MODE_FORBIDS`) or job never reaches them;
+   * each dropped once it ends. */
+  const probing = new Map<string, Promise<Exit.Exit<unknown, FinError>>>();
+  const reprobe = (owner: JobOwner, stale: string): Effect.Effect<unknown, FinError> =>
+    Effect.gen(function* () {
+      const key = JSON.stringify([owner.kind, owner.id, stale]);
+      let shared = probing.get(key);
+      if (shared === undefined) {
+        const mine = Effect.runPromiseExit(deps.reprobe(owner));
+        probing.set(key, mine);
+        void mine.then(() => {
+          if (probing.get(key) === mine) probing.delete(key);
+        });
+        shared = mine;
+      }
+      const pending = shared;
+      const exit = yield* Effect.promise(() => pending);
+      if (Exit.isFailure(exit)) return yield* Effect.failCause(exit.cause);
+      // A failed or provisional probe is not kept: the next request asks again.
+      if (!provisional(exit.value)) reprobed = { stale, report: exit.value };
+      return exit.value;
+    });
+
   /** The report's GPU as a feed identity, re-probed once when it has no driver identity. */
   const identity = (owner: JobOwner) =>
     Effect.gen(function* () {
@@ -197,7 +232,8 @@ export function makeFramesService(deps: FramesServiceDeps): FramesService {
       if (g === undefined) return yield* Effect.fail(finError("GPU_UNAVAILABLE", "this machine's media worker has no GPU adapter: frame feeds are computed on the GPU", { reason: "noAdapter" }, "check the GPU driver (fin doctor), then restart finisherd"));
       let feed = g.driverId == null ? null : yield* attempt(async () => mediaFeedGpu(g!));
       if (feed === null) {
-        report = yield* deps.reprobe(owner);
+        const stale = JSON.stringify(g);
+        report = reprobed?.stale === stale ? reprobed.report : yield* reprobe(owner, stale);
         g = gpuOf(report);
         feed = g?.driverId == null ? null : yield* attempt(async () => mediaFeedGpu(g!));
       }
@@ -207,6 +243,14 @@ export function makeFramesService(deps: FramesServiceDeps): FramesService {
 
   const request = (owner: JobOwner, req: FramesRequest): Effect.Effect<FramesAnswer, FinError> =>
     Effect.gen(function* () {
+      yield* attempt(async () =>
+        mediaFramesCheck({
+          sample: req.sample,
+          ...(req.maxSide === undefined ? {} : { maxSide: req.maxSide }),
+          ...(req.format === undefined ? {} : { format: req.format }),
+          ...(req.range === undefined ? {} : { range: req.range }),
+        }),
+      );
       const src = yield* original(req.projectId, req.asset, req.branch);
       const { report, feed } = yield* identity(owner);
       const cache = deps.cache();

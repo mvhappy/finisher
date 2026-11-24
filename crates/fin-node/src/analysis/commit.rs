@@ -12,7 +12,9 @@
 //!    `truncated` (nothing is mapped, so never a `SIGBUS`), a file that grew is `size`;
 //! 4. the copy's BLAKE3 must be the declared `contentBlake3`, and the copy is parsed with the
 //!    fin-core type of its kind (`deny_unknown_fields`) and validated ([`parse_content`]); a
-//!    pack's kind (#313) is checked only to be a JSON object;
+//!    pack's kind (#313) must be a JSON object and match the `artifactSchema` its analyzer
+//!    declares (#451), which the host passes as [`CommitArgs::schema`] (fin-node reads no
+//!    manifest) and fin-node compiles per commit;
 //! 5. the store writes it to `cache/analysis/.tmp-*`, renames it to `<kind>/<hex16>.json`
 //!    (`@<publisher>/<name>/<kind>/<hex16>.json` for a pack's kind) beside
 //!    its host-written `<hex16>.meta.json` ([`Meta`]) and inserts the index row (`store.rs`).
@@ -27,12 +29,22 @@
 //! - `truncated` is a short read during the copy; `size` a size other than the declared one,
 //!   over 64 MiB, or one that grew during the copy;
 //! - `schema` is a name that is not a plain name (`rule: file`), a listed file that is not there,
-//!   a declared hash that does not match (`rule: contentBlake3`), or content the fin-core type
-//!   refuses (`rule` from its validation).
+//!   a declared hash that does not match (`rule: contentBlake3`), content the fin-core type
+//!   refuses (`rule` from its validation), a pack kind's copy that is not a JSON object
+//!   (`rule: object`, checked first) or does not match its schema (`rule: artifactSchema`, with
+//!   `problems: [{path, reason}]`, at most [`MAX_SCHEMA_PROBLEMS`], each path cut to
+//!   [`MAX_PROBLEM_PATH`] bytes, and `truncated`; no message per problem, since it would carry the
+//!   plugin's values). A recommit of an existing ref is checked the same way, against the schema
+//!   passed with it, and never answers a cached copy outside that schema: a cached copy with
+//!   another BLAKE3 is read and checked, and one that fails refuses the commit
+//!   (`rule: artifactSchema, cached: true`) with nothing changed and the new copy not kept
+//!   (`store.rs`). A present `null` `schema` does not parse.
 //!
 //! The details carry `reason` (and `rule` or `cause` where named), never a path. A bad `out/`
-//! (not absolute, with `.` or `..`) is the host's own mistake, `INVALID_REQUEST`; a failure of the
-//! host's staging, rename or index is `CACHE_IO`.
+//! (not absolute, with `.` or `..`) is the host's own mistake, `INVALID_REQUEST`, as is a pack
+//! kind's commit without a schema, a built-in's with one, or a schema outside 8B's subset
+//! (`INVALID_REQUEST {reason: artifactSchema}`, in [`check_args`], before the file is touched); a
+//! failure of the host's staging, rename or index is `CACHE_IO`.
 
 // Job outputs and the cache's own files under server data, never a library path.
 #![allow(clippy::disallowed_methods)]
@@ -44,11 +56,17 @@ use fin_core::CoreError;
 use fin_core::analysis::{
     ArtifactKind, ArtifactRef, BuiltinArtifactKind, MAX_JSON_BYTES, Recipe, Transcript,
 };
+use fin_plugin_api::schema_subset::{CompiledArgs, SchemaSubset};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 /// The largest artifact file (Decision 2: 64 MiB of JSON).
 pub const MAX_ARTIFACT_BYTES: u64 = MAX_JSON_BYTES as u64;
+
+/// The most problems a refusal of a pack kind's copy lists (#451).
+pub const MAX_SCHEMA_PROBLEMS: usize = 16;
+/// The longest problem path a refusal carries, in bytes.
+pub const MAX_PROBLEM_PATH: usize = 256;
 
 /// The largest `<hex16>.meta.json` read at adoption.
 pub const META_CAP: u64 = 1 << 20;
@@ -69,6 +87,14 @@ pub struct CommitArgs {
     pub duration_ms: u64,
     #[serde(default)]
     pub projects: Vec<String>,
+    // The producing analyzer's `artifactSchema` (#451): required for a pack's kind, refused for a
+    // built-in (a plain comment, as the manifest's `params` has). Present means a schema: `null`
+    // does not parse.
+    #[serde(
+        default,
+        deserialize_with = "fin_plugin_api::schema_subset::present_schema"
+    )]
+    pub schema: Option<SchemaSubset>,
 }
 
 /// What a commit made (fin-core's wire value): the entry, and whether the ref was cached already.
@@ -230,34 +256,94 @@ pub fn read_output(
     Ok(buf)
 }
 
+/// The plugin's file name quoted, cut to 64 bytes (it may be any length when refused).
+fn brief_name(name: &str) -> String {
+    if name.len() <= 64 {
+        return format!("{name:?}");
+    }
+    let mut end = 64;
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{:?}…", &name[..end])
+}
+
+/// `path` cut to at most [`MAX_PROBLEM_PATH`] bytes, at a character boundary.
+fn cut_path(mut path: String) -> String {
+    if path.len() > MAX_PROBLEM_PATH {
+        let mut end = MAX_PROBLEM_PATH;
+        while !path.is_char_boundary(end) {
+            end -= 1;
+        }
+        path.truncate(end);
+    }
+    path
+}
+
 /// Parses and validates the **copy** with the fin-core type of `kind` (only `transcript` is made
 /// in 8C; the reserved kinds are refused before a job runs, so here they are `schema`). A pack's
-/// kind has no fin-core type (#451): its copy (at most `MAX_JSON_BYTES`, checked before it was
-/// read) must be a JSON object, `schema` (`rule: object`) otherwise.
-pub fn parse_content(kind: &ArtifactKind, bytes: &[u8], duration_ms: u64) -> Result<(), CoreError> {
+/// kind has no fin-core type: its copy (at most `MAX_JSON_BYTES`, checked before it was read)
+/// must be a JSON object, `schema` (`rule: object`) otherwise, and match `schema`, its analyzer's
+/// compiled `artifactSchema` (#451; `rule: artifactSchema` with the capped `problems`). A pack
+/// kind's `schema` is checked present by [`check_args`]; without one only the object is checked.
+pub fn parse_content(
+    kind: &ArtifactKind,
+    bytes: &[u8],
+    duration_ms: u64,
+    schema: Option<&CompiledArgs>,
+) -> Result<(), CoreError> {
     match kind.builtin() {
         Some(BuiltinArtifactKind::Transcript) => {
             Transcript::from_json(bytes, duration_ms).map(drop)
         }
         Some(_) => Err(invalid("schema", format!("no {kind} artifact is made yet"))),
         None => {
-            let object = bytes.len() <= MAX_JSON_BYTES
-                && serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(bytes)
-                    .is_ok();
-            if object {
-                Ok(())
+            let parsed = if bytes.len() <= MAX_JSON_BYTES {
+                serde_json::from_slice::<serde_json::Value>(bytes)
+                    .ok()
+                    .filter(serde_json::Value::is_object)
             } else {
+                None
+            };
+            let Some(value) = parsed else {
                 let mut e = invalid("schema", format!("a {kind} artifact is not a JSON object"));
                 e.details["rule"] = json!("object");
-                Err(e)
+                return Err(e);
+            };
+            let Some(schema) = schema else {
+                return Ok(());
+            };
+            let (problems, truncated) = schema.validate_capped(&value, MAX_SCHEMA_PROBLEMS);
+            if problems.is_empty() {
+                return Ok(());
             }
+            let n = problems.len();
+            let listed: Vec<_> = problems
+                .into_iter()
+                .map(|p| json!({ "path": cut_path(p.path), "reason": p.reason }))
+                .collect();
+            let mut e = invalid(
+                "schema",
+                format!(
+                    "a {kind} artifact does not match the schema its analyzer declares ({}{n} \
+                     problem{})",
+                    if truncated { "more than " } else { "" },
+                    if n == 1 && !truncated { "" } else { "s" }
+                ),
+            );
+            e.details["rule"] = json!("artifactSchema");
+            e.details["problems"] = json!(listed);
+            e.details["truncated"] = json!(truncated);
+            Err(e)
         }
     }
 }
 
 /// The host's own checks of a commit's arguments, before the plugin's file is touched: the
-/// recipe is well formed and makes `artifact` (the id is the host's, Decision 1).
-pub fn check_args(a: &CommitArgs) -> Result<(), CoreError> {
+/// recipe is well formed and makes `artifact` (the id is the host's, Decision 1), and a pack's
+/// kind comes with a schema inside 8B's subset, a built-in without one (#451); the compiled
+/// schema.
+pub fn check_args(a: &CommitArgs) -> Result<Option<CompiledArgs>, CoreError> {
     a.recipe.check()?;
     if a.recipe.artifact_ref(a.artifact.kind.clone()) != a.artifact {
         return Err(bad_request(
@@ -265,18 +351,43 @@ pub fn check_args(a: &CommitArgs) -> Result<(), CoreError> {
             format!("{} is not the id of the recipe given with it", a.artifact),
         ));
     }
-    Ok(())
+    let kind = &a.artifact.kind;
+    match (&a.schema, kind.pack().is_some()) {
+        (None, false) => Ok(None),
+        (None, true) => Err(bad_request(
+            "artifactSchema",
+            format!("a {kind} commit needs its analyzer's artifactSchema"),
+        )),
+        (Some(_), false) => Err(bad_request(
+            "artifactSchema",
+            format!("{kind} is built in: its commit takes no artifactSchema"),
+        )),
+        (Some(s), true) => CompiledArgs::new(s).map(Some).map_err(|e| {
+            bad_request(
+                "artifactSchema",
+                format!(
+                    "the {kind} artifactSchema is outside the subset at {:?}: {}",
+                    e.at, e.message
+                ),
+            )
+        }),
+    }
 }
 
-/// Every check of rule 1–4 on the plugin's output; the checked copy.
+/// Every check of rule 1–4 on the plugin's output, `schema` being what [`check_args`] compiled;
+/// the checked copy.
 pub fn checked_copy(
     a: &CommitArgs,
+    schema: Option<&CompiledArgs>,
     after_open: Option<Box<dyn FnMut() + Send>>,
 ) -> Result<Vec<u8>, CoreError> {
     if !plain_name(&a.file) {
         let mut e = invalid(
             "schema",
-            format!("{:?} is not a plain file name of this job's out/", a.file),
+            format!(
+                "{} is not a plain file name of this job's out/",
+                brief_name(&a.file)
+            ),
         );
         e.details["rule"] = json!("file");
         return Err(e);
@@ -291,6 +402,6 @@ pub fn checked_copy(
         e.details["rule"] = json!("contentBlake3");
         return Err(e);
     }
-    parse_content(&a.artifact.kind, &bytes, a.duration_ms)?;
+    parse_content(&a.artifact.kind, &bytes, a.duration_ms, schema)?;
     Ok(bytes)
 }

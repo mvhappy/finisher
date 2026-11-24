@@ -2,10 +2,13 @@
 //! `fin-plugin-api` type the generated schema comes from, and `project.view` renders the same
 //! screenplay as `fin view` (fin-core's `view`), offline (no font file states). Task 9 adds a
 //! command's argument check and the check of what a command returned (`plugin_outcome.rs`).
+//! #439 (leak 2): a plugin reads the project redacted (`pluginRedactProject`) and its
+//! transaction's asset locations are checked before it applies (`fin_core::plugin_paths`).
 
 // napi registers the export; a `cargo test` build has no caller.
 #![cfg_attr(test, allow(dead_code))]
 
+use fin_core::plugin_paths::{redact_for_plugin, redact_value};
 use fin_core::{CoreError, Project};
 use fin_plugin_api::protocol::HostMethod;
 use fin_plugin_api::protocol::calls::{decode_params, reserved_method};
@@ -53,6 +56,59 @@ pub fn decode_plugin_call(method: String, params_json: String) -> Result<String>
     )
 }
 
+/// `pluginRedactProject`: `projectJson` (a snapshot's project) as a plugin reads it, as JSON:
+/// each absolute asset path is its file name (#439, `fin_core::plugin_paths`). The host pins
+/// both: the real project for the commit, this one for `project.snapshot` and `project.view`.
+#[napi(catch_unwind)]
+pub fn plugin_redact_project(project_json: String) -> Result<String> {
+    guarded(
+        || {
+            let project = decode_project(&project_json)?;
+            // Through a `Value`: keys sorted, as the real snapshot's. Not byte-identical to the
+            // host's `JSON.stringify` (an integral float is `1.0` here, `1` there): it parses
+            // the same, and `pages` count these bytes.
+            let seen = serde_json::to_value(redact_for_plugin(&project)).map_err(|e| {
+                reject(CoreError::new(
+                    "INTERNAL",
+                    format!("cannot encode result: {e}"),
+                ))
+            })?;
+            encode(&seen)
+        },
+        || {},
+    )
+}
+
+/// `pluginRedactPaths`: `json` (a plugin-bound hook payload) with every string outside the
+/// project replaced by its file name (#511, `fin_core::plugin_paths::redact_value`), as JSON
+/// (keys sorted). `INVALID_REQUEST` when it is not JSON.
+#[napi(catch_unwind)]
+pub fn plugin_redact_paths(json: String) -> Result<String> {
+    guarded(
+        || {
+            let mut v: serde_json::Value = serde_json::from_str(&json).map_err(|e| {
+                reject(CoreError::new(
+                    "INVALID_REQUEST",
+                    format!("the payload is not JSON: {e}"),
+                ))
+            })?;
+            redact_value(&mut v);
+            encode(&v)
+        },
+        || {},
+    )
+}
+
+/// The snapshot's project, `INTERNAL` when it does not decode (the host made it).
+fn decode_project(project_json: &str) -> Result<Project> {
+    serde_json::from_str(project_json).map_err(|e| {
+        reject(CoreError::new(
+            "INTERNAL",
+            format!("the snapshot's project does not decode: {e}"),
+        ))
+    })
+}
+
 /// `pluginProjectView`: `{lines, elided, tokens}` of `projectJson` (a snapshot's project).
 #[napi(catch_unwind)]
 pub fn plugin_project_view(
@@ -62,12 +118,7 @@ pub fn plugin_project_view(
 ) -> Result<String> {
     guarded(
         || {
-            let project: Project = serde_json::from_str(&project_json).map_err(|e| {
-                reject(CoreError::new(
-                    "INTERNAL",
-                    format!("the snapshot's project does not decode: {e}"),
-                ))
-            })?;
+            let project = decode_project(&project_json)?;
             let budget = match budget {
                 None => None,
                 Some(b) if b.is_finite() && b >= 0.0 && b.fract() == 0.0 => Some(b as u64),

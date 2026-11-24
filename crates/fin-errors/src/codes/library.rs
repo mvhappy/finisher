@@ -1,0 +1,56 @@
+//! The library feature's error codes (#323): seeded from the old exit tables, with the comments
+//! they stood under there; details `Open` until typed (errors plan Task 4).
+
+use crate::Class::*;
+use crate::Entry;
+
+const F: &str = "library";
+
+pub const CODES: &[Entry] = &[
+    Entry::open(F, "ASSET_IN_USE", Validation),
+    Entry::open(F, "ASSET_NOT_FOUND", Validation),
+    Entry::open(F, "ASSET_UNREADABLE", Validation),
+    // Libraries (sub-project 5D Decision 51): a root that cannot be a library, one that
+    // overlaps another, a library or name the server does not know or already has, a file
+    // or a path the catalog cannot answer (`details.fileIds` for an ambiguous one), a search
+    // cursor that ran out or never was, a query the search refuses, a library that opens
+    // nothing, two names the volume folds into one key (a warning).
+    Entry::open(F, "LIBRARY_ROOT_INVALID", Validation),
+    Entry::open(F, "LIBRARY_OVERLAP", Validation),
+    Entry::open(F, "LIBRARY_NOT_FOUND", Validation),
+    Entry::open(F, "LIBRARY_NAME_TAKEN", Validation),
+    Entry::open(F, "FILE_NOT_FOUND", Validation),
+    Entry::open(F, "PATH_AMBIGUOUS", Validation),
+    Entry::open(F, "CURSOR_EXPIRED", Validation),
+    Entry::open(F, "CURSOR_INVALID", Validation),
+    Entry::open(F, "SEARCH_QUERY_INVALID", Validation),
+    Entry::open(F, "LIBRARY_METADATA_ONLY", Validation),
+    Entry::open(F, "NAME_COLLISION", Validation),
+    // Libraries (5D): a file whose data is not on this machine (a placeholder; `hydrate` is
+    // the owner's call) and one that differs from its catalogued row (rescan, then retry).
+    Entry::open(F, "FILE_CLOUD_ONLY", Conflict),
+    Entry::open(F, "FILE_CHANGED", Conflict),
+    // Libraries (5D Decision 51): a library offline or paused, a root that cannot be read, a
+    // catalog newer than this build or unusable, and the reasons and warnings a status shows
+    // (`library.status`): wait, or the owner acts, then retry.
+    Entry::open(F, "LIBRARY_OFFLINE", Unavailable),
+    Entry::open(F, "LIBRARY_PAUSED", Unavailable),
+    Entry::open(F, "LIBRARY_ROOT_UNREADABLE", Unavailable),
+    Entry::open(F, "CATALOG_TOO_NEW", Unavailable),
+    Entry::open(F, "CATALOG_UNAVAILABLE", Unavailable),
+    Entry::open(F, "CATALOG_NOT_OPEN", Unavailable),
+    Entry::open(F, "ROOT_UNMOUNTED", Unavailable),
+    Entry::open(F, "ROOT_VOLUME_CHANGED", Unavailable),
+    Entry::open(F, "ROOT_EMPTY_SUSPECT", Unavailable),
+    Entry::open(F, "ROOT_TIMEOUT", Unavailable),
+    Entry::open(F, "ROOT_UNREACHABLE", Unavailable),
+    Entry::open(F, "DIR_EMPTY_SUSPECT", Unavailable),
+    Entry::open(F, "WATCH_DEGRADED", Unavailable),
+    Entry::open(F, "WATCH_OVERFLOW", Unavailable),
+    Entry::open(F, "WATCH_ERROR", Unavailable),
+    Entry::open(F, "ENUMERATION_FALLBACK", Unavailable),
+    // 7G (reserved by Task 1): `asset.update` refused (`details.reason`: `kindChanged`,
+    // `fontPinned`, `tooShort`, `slotsMissing`, `sameContent`); a `fin guide` topic the server
+    // does not have (`details.topic`, `topics`).
+    Entry::open(F, "ASSET_UPDATE_INVALID", Validation),
+];

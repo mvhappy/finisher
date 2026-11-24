@@ -4,6 +4,7 @@
 // are Rust types (`@finisher/core-types`).
 import type { JobRights as GeneratedJobRights } from "@finisher/core-types";
 import { Schema } from "effect";
+import { isAgentSession } from "./principal-is.ts";
 
 export const PRIORITIES = ["interactive", "normal", "background"] as const;
 export const PrioritySchema = Schema.Literals(PRIORITIES);
@@ -61,7 +62,7 @@ export function isJobRights(v: unknown): v is GeneratedJobRights {
   const b = v.branch;
   if (b !== undefined && b !== null && !(isObj(b) && isStr(b.root) && typeof b.subtree === "boolean" && Object.keys(b).length === 2)) return false;
   // An agent session's rights always carry its branch reach: without it reads would be unbounded.
-  if (p.kind === "agent" && !isObj(b)) return false;
+  if (isAgentSession(p as { kind: string }) && !isObj(b)) return false;
   // The authority the job runs under: its rights hash and the class's policy generation.
   if (!isStr(v.rightsHash) || !RIGHTS_HASH.test(v.rightsHash)) return false;
   if (typeof v.generation !== "number" || !Number.isSafeInteger(v.generation) || v.generation < 0) return false;

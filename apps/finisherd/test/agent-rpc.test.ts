@@ -10,6 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Approval, CredentialFile, Node, Run, Session, WatchItem } from "@finisher/contracts";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { sandboxStatus } from "@finisher/fin-node";
+import { agentEnforced, sandboxEnv, unconfinedHost } from "./support/sandbox-env.ts";
 import type { FakeScript } from "../src/agent/fake.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
 import { addAsset, commit, confirmed, type Exit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
@@ -73,7 +75,20 @@ const start = (c: NdjsonClient, projectId: string, more: Record<string, unknown>
   c.call("agent.session.start", { projectId, harness: "fake", ...more });
 
 describe("agent session RPCs", () => {
+  test("with the agent row forced, a start answers no warning (twin, #425)", async ({ skip }) => {
+    sandboxEnv({ ready: "agent" });
+    agentEnforced(sandboxStatus(), "agent.session.start twin", skip);
+    await server.start();
+    const local = await server.local();
+    const projectId = await project(local);
+    const started = ok<{ session: Session; warnings?: { code: string }[] }>(await start(local, projectId, { prompt: "say hello" }));
+    expect(started.warnings ?? []).toEqual([]);
+    await until(local, started.session.id, "idle");
+  });
+
   test("start, prompt, steer, interrupt, resume, end, list, get, watch and delete", async () => {
+    // Pinned to an unconfined host: it reads the unsandboxed warning (its twin is above).
+    unconfinedHost();
     await server.start();
     const local = await server.local();
     const projectId = await project(local);
@@ -119,6 +134,31 @@ describe("agent session RPCs", () => {
     const owner = await server.console();
     expect(ok(await confirmed(owner, "agent.session.delete", { sessionId: id }))).toEqual({ deleted: true });
     expect(code(await local.call("agent.session.get", { sessionId: id }))).toBe("SESSION_NOT_FOUND");
+  });
+
+  test("rpc_passes_context_on_all_four", async () => {
+    unconfinedHost();
+    await server.start();
+    const local = await server.local();
+    const projectId = await project(local);
+    const ctx = (id: string) => ({ selection: [{ kind: "item", id }] });
+    const id = ok<{ session: Session }>(await start(local, projectId, { prompt: "say hello", context: ctx("c1") })).session.id;
+    await until(local, id, "idle");
+    ok(await local.call("agent.session.prompt", { sessionId: id, text: "keep going", context: ctx("c2") }));
+    await until(local, id, "running");
+    ok(await local.call("agent.session.steer", { sessionId: id, text: "faster", context: ctx("c3") }));
+    ok(await local.call("agent.session.interrupt", { sessionId: id }));
+    ok(await local.call("agent.session.resume", { sessionId: id, prompt: "again", context: ctx("c4") }));
+    await until(local, id, "idle");
+    ok(await local.call("agent.session.end", { sessionId: id }));
+    const { items } = await watchAll(local, { sessionId: id });
+    const said = items.flatMap((i) => (i.type === "nodeAdded" && i.node.kind === "userMessage" ? [i.node.payload] : []));
+    expect(said).toEqual([
+      { text: "say hello", clientContext: ctx("c1"), trigger: "prompt" },
+      { text: "keep going", clientContext: ctx("c2"), trigger: "prompt" },
+      { text: "faster", clientContext: ctx("c3"), trigger: "steer" },
+      { text: "again", clientContext: ctx("c4"), trigger: "prompt" },
+    ]);
   });
 
   test("the start codes: SESSION_NOT_FOUND, ROLE_UNKNOWN, MODE_INVALID, HARNESS_UNKNOWN, MODEL_UNKNOWN, PROVIDER_*", async () => {

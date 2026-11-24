@@ -107,6 +107,9 @@ pub enum OnInterrupt {
     Ignore,
     /// End the open turn's result, then exit (0; 130 for SIGINT).
     Exit,
+    /// Stop the running calls (their `user-rejected` results), then exit (0; 130 for SIGINT)
+    /// with no `result`: the exit-130 path (TODO(7D Task 0 Step 1): what 2.1.321 writes then).
+    ExitWithoutResult,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -133,6 +136,8 @@ pub struct Step {
     pub on_allow: Branch,
     pub on_deny: Branch,
     pub not_logged_in: bool,
+    /// The turn fails with this API status (`api_error_status` on its `result`), e.g. 429.
+    pub api_error_status: Option<u16>,
     pub cumulative_usage: Option<Usage>,
     /// One model call's usage as `stream_event` lines (`message_start` with the input side,
     /// `message_delta` with the output), added to the totals the next `result` reports.

@@ -101,6 +101,27 @@ function fakes(fake: FakeJob = {}) {
 }
 
 describe("the RPC on fakes", () => {
+  test("the plan's own refusals of a request field are INVALID_REQUEST {field}, as the RPC names it (#254)", () => {
+    const refusal = (over: Record<string, unknown>) => {
+      try {
+        mediaPreviewFramesPlan({ at: "0", planJson: planJson("0"), assets: { a1: "fp-a1" }, maxSide: 64, ...over } as never);
+      } catch (e) {
+        return toFinError(e);
+      }
+      return undefined;
+    };
+    for (const [over, field] of [
+      [{ maxSide: 0 }, "maxSide"],
+      [{ at: "-1" }, "at"],
+      [{ layers: ["x".repeat(129)] }, "layers"],
+    ] as const) {
+      const e = refusal(over);
+      expect(e).toMatchObject({ code: "INVALID_REQUEST", details: { field } });
+      expect(e?.message.startsWith(`media.previewFrames: ${field}: `)).toBe(true);
+      expect(e?.fix).toBeTruthy();
+    }
+  });
+
   test("at_most_8_times", async () => {
     const f = fakes();
     const nine = Array.from({ length: PREVIEW_MAX_TIMES + 1 }, (_, i) => `${i}/10`);

@@ -10,13 +10,15 @@ import { join } from "node:path";
 import type { Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import type { PathEnv } from "../src/agent/cli-paths.ts";
+import { hostEnv, type PathEnv } from "../src/agent/cli-paths.ts";
 import { manualClock } from "../src/agent/clock.ts";
 import { providerPermissions } from "../src/agent/permissions.ts";
-import { remember } from "../src/agent/remember.ts";
+import { exactlyRememberable, remember } from "../src/agent/remember.ts";
 import type { RuleSource } from "../src/agent/rules.ts";
+import { cardPath } from "./support/card-path.ts";
 import { PEOPLE } from "./support/runtime-doubles.ts";
 import { virtualFs } from "./support/virtual-fs.ts";
+import { DIR_LINK } from "./support/link-or-skip.ts";
 
 const rule = (id: string, effect: Rule["effect"], command: string): Rule => ({ id, effect, command, layer: "local", source: "test", createdAt: 0 });
 const source = (rules: Rule[]): RuleSource => ({ layers: () => ({ rules, projects: new Map() }) });
@@ -37,14 +39,14 @@ beforeAll(() => {
   home = join(root, "home");
   for (const d of [join(ws, "secret"), join(ws, "sub"), join(root, "dir", "deep"), join(root, "other"), join(home, "keys")]) mkdirSync(d, { recursive: true });
   for (const f of [join(ws, "secret", "a.txt"), join(ws, "notes.txt"), join(ws, ".env"), join(root, "dir", "x.txt"), join(root, "dir", "deep", "y.txt"), join(root, "other", "o.txt"), join(home, "keys", "k")]) writeFileSync(f, "x");
-  symlinkSync(join(root, "dir"), join(ws, "l"));
-  symlinkSync(join(root, "dir"), join(root, "alias"));
+  symlinkSync(join(root, "dir"), join(ws, "l"), DIR_LINK);
+  symlinkSync(join(root, "dir"), join(root, "alias"), DIR_LINK);
   proj2 = join(root, "proj2");
   realws = join(root, "realws");
   mkdirSync(join(proj2, "workspace"), { recursive: true });
   mkdirSync(join(realws, "sub"), { recursive: true });
-  symlinkSync(realws, join(proj2, "workspace", "S1"));
-  symlinkSync(join(root, "other"), join(realws, "link"));
+  symlinkSync(realws, join(proj2, "workspace", "S1"), DIR_LINK);
+  symlinkSync(join(root, "other"), join(realws, "link"), DIR_LINK);
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -197,7 +199,7 @@ describe("#284: a rule with no folder part meets every search in the workspace (
 
   test("its card names the search's root", async () => {
     const explain = Effect.runPromise(providerPermissions({ rules: source([rule("f", "deny", "tool:Read(password*)")]), dirOf: () => proj, home }).explain(session(), { tool: "Grep", input: { pattern: "x", path: "sub" } }));
-    expect(await explain).toMatchObject({ decision: "deny", rule: "f", command: `tool:Grep(${ws}/sub)` });
+    expect(await explain).toMatchObject({ decision: "deny", rule: "f", command: `tool:Grep(${cardPath(ws)}/sub)` });
   });
 
   test("a workspace reached through a link: a search rooted inside it meets the rule under either spelling", async () => {
@@ -291,6 +293,41 @@ describe("AGENT-5: write rules", () => {
     const rules = () => [rule("w", "deny", "tool:Edit(secret/*)")];
     expect(await decide(rules(), "Write", { file_path: `${ws}/./secret/a.txt` })).toBe("deny");
     expect(await decide(rules(), "MultiEdit", { file_path: "sub/../secret/a.txt" })).toBe("deny");
+  });
+});
+
+describe("#485: on Windows a file tool's card spells its path with `/`, so it can be remembered", () => {
+  const env = virtualFs("win32", { "C:\\data\\x": "file", "C:\\data\\y": "file", "C:\\p\\workspace\\S1\\n.txt": "file" });
+  /** The rules, the allows among `remembered` proven remembered in P1 (as `remember.ts` writes them). */
+  const withLifts = (rules: Rule[], remembered: readonly string[] = []): RuleSource => {
+    const allows = remembered.map((command, i): Rule => ({ id: `rem${i}`, effect: "allow", command, layer: "local", source: "approval:A", createdAt: 0 }));
+    return { layers: () => ({ rules: [...rules, ...allows], projects: new Map(), lifts: { remembered: new Map(allows.map((a) => [a, { projectId: "P1" }])), projectIds: ["P1"] } }) };
+  };
+  const explain = (rules: RuleSource, file_path: string, finalAsk = false) =>
+    Effect.runPromise(providerPermissions({ rules, dirOf: () => "C:\\p", home: "C:\\Users\\u", platform: env }).explain(session(), { tool: "Read", input: { file_path }, finalAsk }));
+  const ASK = [rule("d", "ask", "tool:Read(C:/data/*)")];
+  // Spellings of the same file: the virtual file system folds case, as Windows does.
+  const SAME = ["C:\\data\\x", "C:/data/x", "c:/DATA/x", "c:\\Data\\X"];
+
+  test("a path rule's card names `tool:Read(C:/data/x)`, which is exactly rememberable and lifts every spelling of that file only", async () => {
+    const card = await explain(withLifts(ASK), "C:\\data\\x");
+    expect(card).toMatchObject({ decision: "ask", reason: "rule", rule: "d", command: "tool:Read(C:/data/x)" });
+    expect(card).not.toHaveProperty("remember");
+    expect(exactlyRememberable(card.command)).toBe(true);
+    for (const file_path of SAME) expect(await explain(withLifts(ASK, [card.command]), file_path), file_path).toMatchObject({ decision: "allow", reason: "sandbox" });
+    // Another file asks, by its own name; the lift key never folds case (only the file system does).
+    expect(await explain(withLifts(ASK, [card.command]), "C:\\data\\y")).toMatchObject({ decision: "ask", rule: "d", command: "tool:Read(C:/data/y)" });
+    expect(await explain(withLifts(ASK, ["tool:Read(c:/DATA/x)"]), "C:\\data\\x")).toMatchObject({ decision: "ask", rule: "d" });
+  });
+
+  test("harness.ask and a bare ask name the same `/` spelling, and its remembered allow lifts them", async () => {
+    const harness = await explain(withLifts([]), "C:\\data\\x", true);
+    expect(harness).toMatchObject({ decision: "ask", reason: "harness", command: "tool:Read(C:/data/x)" });
+    expect(harness).not.toHaveProperty("remember");
+    for (const file_path of SAME) expect(await explain(withLifts([], [harness.command]), file_path, true), file_path).toMatchObject({ decision: "allow", reason: "remembered" });
+    const bare = [rule("bare", "ask", "tool:Read")];
+    expect(await explain(withLifts(bare), "c:/DATA/x")).toMatchObject({ decision: "ask", rule: "bare", command: "tool:Read(C:/data/x)" });
+    expect(await explain(withLifts(bare, ["tool:Read(C:/data/x)"]), "c:/DATA/x")).toMatchObject({ decision: "allow" });
   });
 });
 
@@ -401,7 +438,64 @@ describe("Batch M review: Windows, Codex patches, cards, cost", () => {
     if (process.env.FIN_STRICT_TIMING === "1") expect(median).toBeLessThan(20);
   });
 
-  test("a rule folder on a mount that never answers does not hold the decision: its lexical form is used", async () => {
+  describe("a Glob's probes cover every folder its walk reaches (#289 review r4, r5)", () => {
+    /**
+     * `base` with the mount `onMount` names never answering off the loop (`hung`) or answering
+     * (alive); every synchronous call on the mount is counted.
+     */
+    const mounted = (base: PathEnv, onMount: (p: string) => boolean, hung: boolean) => {
+      const calls = { sync: 0 };
+      const wrapped = Object.fromEntries(
+        Object.entries(base).map(([k, v]) => [k, typeof v !== "function" ? v : (...a: unknown[]) => (typeof a[0] === "string" && onMount(a[0]) && calls.sync++, (v as (...x: unknown[]) => unknown).apply(base, a))]),
+      ) as unknown as PathEnv;
+      const off = <T>(f: (p: string) => T) => (p: string) => (hung && onMount(p) ? new Promise<T>(() => {}) : Promise.resolve().then(() => f(p)));
+      const env: PathEnv = { ...wrapped, realpathAsync: off((p) => base.realpath(p)), lstatAsync: off((p) => base.lstat(p)) };
+      return { env, calls };
+    };
+    const under = (prefix: string, fold = false) => (p: string) => (fold ? p.toLowerCase().replaceAll("/", "\\") : p).startsWith(fold ? prefix.toLowerCase() : prefix);
+    const win = () => virtualFs("win32", { "Z:\\archive\\report.txt": "file", "C:\\base\\offline\\a.txt": "file", "C:\\p\\workspace\\S1\\n.txt": "file", "C:\\Data\\x": "file" });
+    type Case = { name: string; posix?: true; make: () => { fs: PathEnv; mount: (p: string) => boolean; input: Record<string, string>; rule: string; unrelated: string; dirOf: string; home: string } };
+    const W = { fs: win(), dirOf: "C:\\p", home: "C:\\Users\\u", unrelated: "tool:Read(C:\\Data\\*)" };
+    // POSIX names with a backslash or a colon need a real file system (the virtual one splits on backslashes).
+    const P = (dir: string) => {
+      const b = join(root, "probe-base");
+      for (const d of [join(b, "\\folder"), join(b, "Z:folder"), join(b, "z", "folder")]) mkdirSync(d, { recursive: true });
+      return { fs: hostEnv(), dirOf: proj, home, unrelated: `tool:Read(${root}/other/*)`, base: b, dir: join(b, dir) };
+    };
+    const cases: Case[] = [
+      { name: "win32 Z:\\archive\\report.* (a dotted last segment)", make: () => ({ ...W, mount: under("z:", true), input: { pattern: "Z:\\archive\\report.*" }, rule: "tool:Read(Z:\\archive\\*)" }) },
+      { name: "win32 Z:\\report.txt (a drive root)", make: () => ({ ...W, mount: under("z:", true), input: { pattern: "Z:\\report.txt" }, rule: "tool:Read(Z:\\*)" }) },
+      { name: "win32 /z/archive/*.txt (the CLI's drive mapping)", make: () => ({ ...W, mount: under("z:", true), input: { pattern: "/z/archive/*.txt" }, rule: "tool:Read(Z:\\archive\\*)" }) },
+      {
+        name: "win32 bad./../offline/*.txt under C:\\base",
+        make: () => ({ ...W, mount: under("c:\\base\\offline", true), input: { path: "C:\\base", pattern: "bad./../offline/*.txt" }, rule: "tool:Read(C:\\base\\offline\\*)" }),
+      },
+      { name: "posix \\folder/*.txt under a base", posix: true, make: () => { const c = P("\\folder"); return { ...c, mount: under(c.dir), input: { path: c.base, pattern: "\\folder/*.txt" }, rule: `tool:Read(${c.dir}/*)` }; } },
+      { name: "posix Z:folder/*.txt under a base", posix: true, make: () => { const c = P("Z:folder"); return { ...c, mount: under(c.dir), input: { path: c.base, pattern: "Z:folder/*.txt" }, rule: `tool:Read(${c.dir}/*)` }; } },
+      { name: "posix folder/ under a base (a trailing separator)", posix: true, make: () => { const c = P("z"); return { ...c, mount: under(c.dir), input: { path: c.dir, pattern: "folder/" }, rule: `tool:Read(${c.dir}/*)` }; } },
+    ];
+    type Made = ReturnType<Case["make"]>;
+    const decideOn = (c: Made, env: PathEnv, command: string) =>
+      Effect.runPromise(providerPermissions({ rules: source([rule("d", "deny", command)]), dirOf: () => c.dirOf, home: c.home, platform: env }).decideProviderRequest(session(), { tool: "Glob", input: c.input }));
+
+    for (const k of cases) {
+      test.skipIf(k.posix === true && process.platform === "win32")(k.name, async () => {
+        const c = k.make();
+        // Alive: the walk decides, by the rule: the matching one denies, an unrelated one allows.
+        const alive = mounted(c.fs, c.mount, false);
+        expect(await decideOn(c, alive.env, c.rule), "alive, matching").toBe("deny");
+        expect(await decideOn(c, alive.env, c.unrelated), "alive, unrelated").toBe("allow");
+        expect(alive.calls.sync, "the walk ran on the mount").toBeGreaterThan(0);
+        // Hung: the probe does not answer, so the request fails closed (even an unrelated rule
+        // denies) before any synchronous call on the mount.
+        const hung = mounted(c.fs, c.mount, true);
+        expect(await decideOn(c, hung.env, c.unrelated), "hung, unrelated").toBe("deny");
+        expect(hung.calls.sync, "no synchronous call on the hung mount").toBe(0);
+      });
+    }
+  });
+
+  test("a rule folder on a mount that never answers does not hold the decision, and its rule holds for every request (#289 review)", async () => {
     const base = virtualFs("linux", { "/mnt/off/x": "file", "/p/workspace/S1/n.txt": "file" });
     // The rule's folder never answers (a request path whose probe never answers fails closed
     // instead, `path-probe.ts`, `agent-lift-cost.test.ts`).
@@ -415,7 +509,8 @@ describe("Batch M review: Windows, Codex patches, cards, cost", () => {
     // The pending resolution is not waited for again.
     t0 = performance.now();
     expect(await run("/mnt//off/x")).toBe("deny");
-    expect(await run("/p/workspace/S1/n.txt")).toBe("allow");
+    // Its match is uncertain (the folder may be a link anywhere): it holds for a workspace file too.
+    expect(await run("/p/workspace/S1/n.txt")).toBe("deny");
     expect(performance.now() - t0).toBeLessThan(50);
   });
 });

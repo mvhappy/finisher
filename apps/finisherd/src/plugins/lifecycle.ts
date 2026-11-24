@@ -18,7 +18,7 @@
 // The Rust commit runs on fin-node's worker thread; holding a SQLite transaction open across
 // it would sweep unrelated writers on the connection into it, so the lock stands in for the
 // transaction's isolation between steps 2 and 4.
-import type { FinError, InstalledRow, PluginInstallRequest, PluginPlanRequest, RefreshApplied } from "@finisher/contracts";
+import { type FinError, type InstalledRow, type PluginInstallRequest, type PluginPlanRequest, type RefreshApplied, samePrincipal } from "@finisher/contracts";
 import type { InstallPlan, InstalledPlugin } from "@finisher/core-types";
 import { Effect, Semaphore } from "effect";
 import { ulid } from "../control/ulid.ts";
@@ -67,7 +67,7 @@ export interface LifecycleDeps extends PlanDeps {
 }
 
 /** Who installs the plugins that come with Finisher. */
-export const BUNDLED_BY: Asker = { kind: "system", id: "bundled", human: false };
+export const BUNDLED_BY: Asker = { kind: "system", id: "bundled", human: false, present: false };
 
 const notInstalled = (id: string) => finError("PLUGIN_NOT_INSTALLED", `${id} is not installed`, { id }, "Check the plugin's id in the list of installed plugins.");
 
@@ -77,6 +77,13 @@ export function makeLifecycle(deps: LifecycleDeps) {
   const locked = <A, E>(self: Effect.Effect<A, E>) => lock.withPermits(1)(deps.changed === undefined ? self : Effect.ensuring(self, deps.changed));
   /** A code plugin's processes stop (none run for content packs). */
   const stopCode = (id: string, opts?: Parameters<PluginHostHooks["stop"]>[1]) => (deps.host === undefined ? Effect.void : deps.host.stop(id, opts));
+  /**
+   * Set when the start sweep could not delete the plans a previous process stored (#580): the
+   * plans this process made since. Any other plan is refused at approval instead, so a failed
+   * sweep keeps its rule without blocking start, whatever the clock did across the restart.
+   */
+  let madeHere: Set<string> | undefined;
+  const stagedHere = (e: Effect.Effect<InstallPlan, FinError>) => Effect.tap(e, (p) => Effect.sync(() => madeHere?.add(p.planId)));
 
   /**
    * Revokes the versions of registry `id` a signed `disable` advisory names (any principal's
@@ -106,7 +113,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
       if (refused !== undefined) return yield* Effect.fail(refused);
       const registry = yield* registryFor(deps, req, installed);
       const revoked = yield* refreshForPlan(registry, by);
-      return { plan: yield* stagePlan(deps, req, by, registry), revoked };
+      return { plan: yield* stagedHere(stagePlan(deps, req, by, registry)), revoked };
     });
 
   /** Steps 1–4 of an approval (see the file comment); the caller holds the lock. */
@@ -119,12 +126,19 @@ export function makeLifecycle(deps: LifecycleDeps) {
         yield* Effect.ignore(attempt(() => native.discardPlan(row.id)));
         return yield* Effect.fail(finError("PLAN_EXPIRED", `plan ${row.id} expired`, { reason: "expired", expiresAt: row.expiresAt }, "Make a new plan."));
       }
-      if (!row.human || !by.human) {
+      if (madeHere !== undefined && !madeHere.has(row.id)) {
+        // Its slot of `TOO_MANY_PLANS` is freed too, as an expired plan's is.
+        tables.deletePlan(row.id);
+        yield* Effect.ignore(attempt(() => native.discardPlan(row.id)));
+        return yield* Effect.fail(finError("PLAN_EXPIRED", `plan ${row.id} was made before the server started`, { reason: "beforeStart" }, "Make a new plan."));
+      }
+      // The row's `human` is whether a person was present at the plan (`Asker.present`, #242).
+      if (!row.human || !by.present) {
         const who = row.human ? by.kind : row.byKind;
         return yield* Effect.fail(
           finError(
             "HUMAN_ONLY",
-            row.human ? `${by.kind} principals cannot install plugins` : `this plan was made by a ${row.byKind} principal; only a plan a person made installs`,
+            row.human ? `${by.kind} principals cannot install plugins` : `this plan was not made by a person present (a ${row.byKind} principal${row.byKind === "console" || row.byKind === "local" || row.byKind === "device" ? " from an agent's process or a peer that could not be cleared" : ""}); only a plan a person made installs`,
             { tag: "plugin.install", reason: row.human ? "approver" : "planMaker", principal: who, where: "console" },
             "Only you, the owner of this Finisher server, can install plugins, from a plan you made: use the Finisher app or the server's console. If a tool or an agent asked for this, check that you want it before you do it yourself.",
           ),
@@ -225,14 +239,14 @@ export function makeLifecycle(deps: LifecycleDeps) {
   const autoUpdate = (id: string, by: Asker): Effect.Effect<Installed[], never> =>
     Effect.gen(function* () {
       const out: Installed[] = [];
-      if (!by.human) return out;
+      if (!by.present) return out;
       // Only what was verified under the root `id` has now updates by itself (review M1).
       const rows = tables
         .installed()
         .filter((p) => p.registryId === id && p.source === "registry" && p.kind === "content" && p.autoUpdate && p.state !== "revoked")
         .filter((p) => tables.installedRootMatches(p.id));
       for (const p of rows) {
-        const staged = yield* Effect.option(stagePlan(deps, { id: p.id, update: true, registry: id }, by, id, true));
+        const staged = yield* Effect.option(stagedHere(stagePlan(deps, { id: p.id, update: true, registry: id }, by, id, true)));
         if (staged._tag === "None") continue;
         const plan = staged.value;
         if (!autoUpdatable(plan)) {
@@ -406,22 +420,42 @@ export function makeLifecycle(deps: LifecycleDeps) {
       }),
     /**
      * The maker of plan `planId` gives it up: its row and staged files go, and its slot of
-     * `TOO_MANY_PLANS` is free again (review M3). Only the principal who made it may; anyone
-     * else, and a plan that is gone, gets `PLAN_EXPIRED` alike.
+     * `TOO_MANY_PLANS` is free again (review M3). Only the principal who made it may, and a
+     * person's plan only a person present (the same key from an agent's process may not, #579);
+     * anyone else, and a plan that is gone, gets `PLAN_EXPIRED` alike.
      */
     discard: (planId: string, by: Asker): Effect.Effect<{ discarded: true }, FinError> =>
       Effect.gen(function* () {
         const row = tables.plan(planId);
-        if (row === undefined || row.byKind !== by.kind || row.byId !== by.id) {
+        if (row === undefined || !samePrincipal({ kind: row.byKind, id: row.byId }, by) || (row.human && !by.present)) {
           return yield* Effect.fail(finError("PLAN_EXPIRED", `no plan ${planId}: it expired, was used or was never made`, { reason: "missing" }, "Make a new plan."));
         }
         tables.deletePlan(row.id);
         yield* Effect.ignore(attempt(() => native.discardPlan(row.id)));
         return { discarded: true as const };
       }),
-    /** Deletes expired plans' rows and fin-registry's expired staging; returns how many. */
-    sweep: (): Effect.Effect<number, FinError> =>
-      Effect.map(attempt(() => native.sweep()), (n) => n + tables.deleteExpiredPlans(clock())),
+    /**
+     * Deletes expired plans' rows and fin-registry's expired staging; returns how many. At start
+     * (`atStart`) every plan goes with its staged files: one a previous process stored may have
+     * been recorded as a person's under an older build's rule (#242 review); a plan lives ten
+     * minutes, so a restart only asks for a new one. When the database refuses that delete,
+     * the sweep fails and those plans are refused at approval instead (#580).
+     */
+    sweep: ({ atStart = false }: { readonly atStart?: boolean } = {}): Effect.Effect<number, FinError> =>
+      Effect.gen(function* () {
+        let n = 0;
+        if (atStart) {
+          // A failure of the database is an error, not a defect: start goes on (`registries.ts`
+          // logs it) and plans stored before now are refused at approval (#580).
+          const ids = yield* Effect.try({ try: () => tables.deleteAllPlans(), catch: toFinError }).pipe(Effect.tapError(() => Effect.sync(() => (madeHere ??= new Set()))));
+          for (const id of ids) {
+            yield* Effect.ignore(attempt(() => native.discardPlan(id)));
+            n++;
+          }
+        }
+        n += yield* attempt(() => native.sweep());
+        return n + (yield* Effect.try({ try: () => tables.deleteExpiredPlans(clock()), catch: toFinError }));
+      }),
   };
 }
 

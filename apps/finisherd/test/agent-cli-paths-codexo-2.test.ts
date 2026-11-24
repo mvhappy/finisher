@@ -14,6 +14,7 @@ import { cliHomeRule, type CliHomeRule } from "../src/agent/cli-home-rule.ts";
 import { childEnv } from "../src/env.ts";
 import { cliEnv, resolveCliHome } from "../src/agent/cli-home-core.ts";
 import { cliHomeVerdict, hostEnv, type PathEnv } from "../src/agent/cli-paths.ts";
+import { withMountTable } from "./support/mount-table.ts";
 let root: string, home: string, ws: string, cred: string, rule: CliHomeRule;
 const HOST = process.platform;
 /** finisherd's home variable on this host. */
@@ -147,7 +148,7 @@ test("G3 enumeration is bounded: the scan pulls no more than the budget (review 
   expect(counts().listed).toBeLessThanOrEqual(50_001);
 });
 test("the search root is not scanned when no credential has an alias (the small credential dirs may be enumerated)", () => {
-  let scannedWs = false; const native = hostEnv();
+  let scannedWs = false; const native = withMountTable(hostEnv());
   const env = { ...native, readdir(p: string) { if (p === ws) scannedWs = true; return native.readdir(p); } };
   expect(verdict("Grep", { path: ws, pattern: dummy }, env)).toBe(false); expect(scannedWs).toBe(false);
 });

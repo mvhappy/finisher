@@ -77,6 +77,7 @@ export interface VettedRow {
 
 /** Who vetted, from the principal that probed and committed; `undefined`: nobody this record trusts. */
 export function vettedBy(p: Pick<Principal, "kind"> | undefined): VettedBy | undefined {
+  // kind-classifier: principal kind → who vetted
   switch (p?.kind) {
     case "agent":
     case "mcp":

@@ -90,7 +90,7 @@ describe("the run folder", () => {
     mkdirSync(join(root, "archive", "evals"), { recursive: true });
     expect(() => checkRunDir(root, join(root, "archive", "evals", "2026-11-19", "r"))).not.toThrow();
     mkdirSync(join(root, "elsewhere"));
-    symlinkSync(join(root, "elsewhere"), join(root, "archive", "out"));
+    symlinkSync(join(root, "elsewhere"), join(root, "archive", "out"), process.platform === "win32" ? "junction" : "dir");
     for (const bad of [join(root, "r"), join(root, "archive"), join(root, "archive", "..", "r"), join(root, "archive", "out", "r"), tmpdir()]) {
       expect(() => checkRunDir(root, bad), bad).toThrow(expect.objectContaining({ code: "EVAL_RUN_DIR" }));
     }

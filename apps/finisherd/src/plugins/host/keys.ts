@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import type { JobOwner, JobView } from "@finisher/contracts";
+import { isAgentSession, type JobOwner, type JobView } from "@finisher/contracts";
 import type { ControlStore } from "../../control/db.ts";
 import { finError } from "../../errors.ts";
 import { projectOfJob } from "../../jobs/kinds.ts";
@@ -31,9 +31,10 @@ export type RootSessionOf = (credentialId: string) => string | undefined;
  * process. A job's rights carry the same class (checked at submit, `pluginFamily.checkRights`).
  */
 export function principalClass(owner: JobOwner, rootSessionOf: RootSessionOf = () => undefined): string {
+  // kind-classifier: job owner → plugin process class
   if (PERSON_KINDS.has(owner.kind)) return "person";
   if (owner.kind === "system") return "system";
-  if (owner.kind === "agent") return `agent:${rootSessionOf(owner.id) ?? owner.id}`;
+  if (isAgentSession(owner)) return `agent:${rootSessionOf(owner.id) ?? owner.id}`;
   return `${owner.kind}:${owner.id}`;
 }
 
@@ -79,11 +80,48 @@ export function ensurePrivateDir(dir: string): void {
   if (process.platform !== "win32") chmodSync(dir, 0o700);
 }
 
+/**
+ * Windows reports a directory whose last handle is still closing (an exited process, a
+ * scanner) as EPERM, EBUSY or ENOTEMPTY for a moment: Node retries those (#497).
+ */
+const RM_RETRIES = { maxRetries: 5, retryDelay: 100 } as const;
+
 /** Empties `<serverData>/plugins/tmp/` at start: nothing a plugin left there reaches a new process. */
 export function sweepPluginTmp(serverData: string): void {
   const root = join(serverData, ...PLUGIN_TMP);
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, ...RM_RETRIES });
   ensurePrivateDir(root);
+}
+
+/** Retired keys' temp directories that could not be removed yet (#497). */
+const leftovers = new Set<string>();
+
+/**
+ * Removes a retired key's temp directory in one attempt (never blocking on retries); `false`
+ * when it stays (Windows: a process or a closing handle still holds it), and then it is a
+ * leftover until a later attempt removes it: {@link keyTmpReady} never hands it out (#497).
+ */
+export function removeKeyTmp(dir: string): boolean {
+  try {
+    rmSync(dir, { recursive: true, force: true });
+    leftovers.delete(dir);
+    return true;
+  } catch {
+    leftovers.add(dir);
+    return false;
+  }
+}
+
+/**
+ * Before a key's temp directory is handed to a process: a leftover of a retired process is
+ * removed first, and one that still cannot be removed refuses the start (retryable), so no
+ * process inherits what a retired one left (spec 8 §3.3, #497).
+ */
+export function keyTmpReady(dir: string): void {
+  if (leftovers.has(dir) && !removeKeyTmp(dir)) {
+    throw finError("PLUGIN_RUNTIME_UNAVAILABLE", "a retired process of this plugin still holds its temporary directory; try again shortly", { reason: "tmpInUse" });
+  }
+  ensurePrivateDir(dir);
 }
 
 /**

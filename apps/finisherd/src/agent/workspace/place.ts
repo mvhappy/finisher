@@ -27,7 +27,7 @@ import { basename, extname, isAbsolute, join, relative, resolve, sep } from "nod
 import { ASSETS_DIR, type AssetProbeAnswer, type FinError, type Probe, WORKSPACE_DIR } from "@finisher/contracts";
 import { assetPlace, assetStage } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { inside, opFilePath, opFiles } from "../../chain/resolve.ts";
+import { inside, opFilePath, opFiles, projectIdIn } from "../../chain/resolve.ts";
 import { projectRoots } from "../../media/roots.ts";
 import { attempt, finError } from "../../errors.ts";
 import { mkdirSafe } from "../../jobs/fsafe.ts";
@@ -42,8 +42,10 @@ export interface PlaceDeps {
   readonly placements: Pick<Placements, "record" | "committed">;
   /** Fails with `PROJECT_NOT_FOUND` unless the project is known, reopening it when it is not open (the registry's). */
   readonly ensure: (projectId: string) => Effect.Effect<void, FinError>;
-  /** The project's folder, once `ensure` has passed (the registry's, else the index's). */
+  /** The folder of the project while it is open here (the registry's). */
   readonly dirOf: (projectId: string) => string | undefined;
+  /** The folder the registry's index records for it, which counts only while it still names the project (`placeDir`). */
+  readonly indexedDirOf?: (projectId: string) => string | undefined;
   /** Whether `sessionId` (a folder under `workspace/`) is one of the project's agent sessions. */
   readonly isSession: (projectId: string, sessionId: string) => boolean;
   readonly now: () => number;
@@ -177,6 +179,18 @@ const unknownFolder = (projectId: string): FinError =>
   finError("PROJECT_NOT_FOUND", `the folder of project ${projectId} is not known here`, { projectId }, "open the project by its folder, then commit again");
 
 /**
+ * The project's folder, once `ensure` has passed: the open project's, else the index's while its
+ * `finisher.project.json` still names the project (#503: a folder since reused by another
+ * project, or emptied, is none), else `undefined`.
+ */
+export async function placeDir(deps: Pick<PlaceDeps, "dirOf" | "indexedDirOf">, projectId: string): Promise<string | undefined> {
+  const open = deps.dirOf(projectId);
+  if (open !== undefined) return open;
+  const indexed = deps.indexedDirOf?.(projectId);
+  return indexed !== undefined && (await projectIdIn(indexed)) === projectId ? indexed : undefined;
+}
+
+/**
  * `commit` (a client's `tx.commit` of `tx` for `projectId`) behind the workspace rule: an
  * `asset.add` or `asset.update` naming a file under `workspace/` is refused before anything is
  * sent; one naming a placement runs under the workspace lock and marks the placement committed
@@ -194,8 +208,7 @@ export function placingCommit<A, R>(deps: PlaceDeps, projectId: string, tx: unkn
   const files = opFiles((tx as { ops?: unknown } | null)?.ops);
   if (files.length === 0) return commit;
   const log = deps.log ?? (() => {});
-  return Effect.flatMap(deps.ensure(projectId), () => {
-    const dir = deps.dirOf(projectId);
+  return Effect.flatMap(Effect.andThen(deps.ensure(projectId), Effect.promise(() => placeDir(deps, projectId))), (dir) => {
     if (dir === undefined) return Effect.fail(unknownFolder(projectId));
     // A location under the project folder (arch D40); a library's or a linked folder's file is never a placement.
     const paths = files.flatMap((f) => opFilePath(f, projectRoots(dir)) ?? []);

@@ -9,7 +9,7 @@
 // check can run; records imported from another server are never gated.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import type { FinError, JobView, Principal } from "@finisher/contracts";
@@ -19,9 +19,12 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { exitCodeOf } from "../src/console/exit-codes.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
+import { finError } from "../src/errors.ts";
 import { assetProbe } from "../src/handlers-asset.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
 import { MEDIA_TEMPLATE_CHECK, mediaTemplateCheckKind, TEMPLATE_CHECK_RULES, TEMPLATE_CHECK_TIMEOUT_S, templateCheckTimeoutS } from "../src/jobs/kinds/media.templateCheck.ts";
+import { makeLookCheckQueue } from "../src/media/look-check-queue.ts";
+import type { CheckEngine } from "../src/media/svg-check.ts";
 import { makeTemplateChecks, type TemplateChecks, templateVerdictOf, writeLookTemplateChecks } from "../src/media/template-check.ts";
 import { LinkedFolders } from "../src/media/linked-folders.ts";
 import { VettedOriginals } from "../src/media/vetted.ts";
@@ -30,6 +33,7 @@ import { type CommitGate, type CommitReach, templateAdds, templateGate } from ".
 import type { CataloguedFile } from "../src/library/reach.ts";
 import { makeProjectRegistry, type ProjectRegistryShape, type RegistryOptions } from "../src/projects.ts";
 import { lottieTemplate, writeDotLottie } from "./support/dotlottie.ts";
+import { symlinkOrSkip } from "./support/link-or-skip.ts";
 import { templateTwins } from "./support/fingerprint-twins.ts";
 import { libraryExpect } from "./support/library-expect.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
@@ -67,14 +71,37 @@ const twins = (): [string, string] => {
 const fingerprintOf = async (path: string) => (JSON.parse(await fileProbe(path)) as { fingerprint: string }).fingerprint;
 
 /** A test engine whose media family runs `media.templateCheck`, and the server's checks over it. */
-async function setup(opts: { timeoutS?: number; serverData?: string; engine?: boolean; backoffMs?: number } = {}) {
+async function setup(opts: { timeoutS?: number; serverData?: string; engine?: boolean; backoffMs?: number; submitBarrier?: number } = {}) {
   const serverData = opts.serverData ?? mkdtempSync(join(work, "sd-"));
   let engine: TestEngine | undefined;
+  // `submitBarrier`: the checks' submits are held until that many have arrived, then reach the
+  // engine back to back (so checks that would race really overlap); the jobs they got, in order.
+  const submittedIds: string[] = [];
+  let arrived = 0;
+  let open!: () => void;
+  const barrier = new Promise<void>((r) => (open = r));
+  const engineOf = (): CheckEngine | undefined => {
+    const e = engine?.engine;
+    if (e === undefined || opts.submitBarrier === undefined) return e;
+    return {
+      submit: (owner, spec) =>
+        Effect.promise(() => {
+          arrived += 1;
+          if (arrived >= (opts.submitBarrier as number)) open();
+          return barrier;
+        }).pipe(
+          Effect.flatMap(() => e.submit(owner, spec)),
+          Effect.tap((j) => Effect.sync(() => void submittedIds.push(j.id))),
+        ),
+      wait: (ids, o) => e.wait(ids, o),
+      workers: () => e.workers(),
+    };
+  };
   // A look's reads of an original, counted: its in-place hashes and its staging probes.
   const reads = { hashes: 0, stages: 0 };
   const checks = makeTemplateChecks({
     serverData,
-    engine: () => engine?.engine,
+    engine: engineOf,
     ...(opts.backoffMs === undefined ? {} : { backoffMs: opts.backoffMs }),
     hash: (path) => {
       reads.hashes += 1;
@@ -103,7 +130,7 @@ async function setup(opts: { timeoutS?: number; serverData?: string; engine?: bo
   const deps = { registry: { ensure: () => Effect.void, snapshot: () => Effect.succeed({ rev: 1, project: {}, generation: { incarnation: "i", n: 0 } }) }, projects, templateChecks: checks };
   const probe = (path: string) => Effect.runPromise(assetProbe(deps, LOCAL, "p1", path));
   const fail = (path: string) => Effect.runPromise(Effect.flip(assetProbe(deps, LOCAL, "p1", path))) as Promise<FinError>;
-  return { engine, checks, serverData, probe, fail, submitted, reads };
+  return { engine, checks, serverData, probe, fail, submitted, reads, submittedIds };
 }
 
 /** The linked folder at `work` the templates outside a project are named below (arch D40), mapped by every registry here. */
@@ -605,7 +632,7 @@ describe("the commit gate", () => {
     const reach: CommitReach = { principal: restricted("agent", [projectId]), projects: { ...projects, dirOf: (id: string) => r.dirOf(id) } };
     const outside = write();
     const link = join(dir, "link.lottie");
-    symlinkSync(outside, link);
+    symlinkOrSkip(outside, link, false);
     const tx = await addTemplate(r, projectId, outside, "tx-1");
     const refusals: FinError[] = [];
     for (const path of [outside, join(work, "missing.lottie"), link, "link.lottie"]) {
@@ -681,4 +708,312 @@ describe("the commit gate", () => {
     expect(await assetsOf(follower, projectId)).toHaveLength(1);
     expect(calls).toEqual([]);
   }, 30_000);
+});
+
+/**
+ * A fake engine whose jobs end when the test says (`pass`, `fail`); a wait past its timeout is
+ * `WAIT_TIMEOUT` and leaves the job running. A job is unfinished from its submit until it ends
+ * (never when a waiter gives up). `pass` reads the input as the kind's `prepare` would
+ * (`staged`): a job whose input went away ends `JOB_INPUT_INVALID` instead (`inputLost`).
+ */
+function fakeEngine() {
+  type Job = { id: string; params: { fingerprint: string; blake3: string; asset?: string }; end: (v: JobView) => void; done: Promise<JobView>; ended: boolean };
+  const jobs: Job[] = [];
+  const peak = { active: 0 };
+  const inputLost: string[] = [];
+  let active = 0;
+  let staged: (blake3: string) => string | undefined = () => undefined;
+  /** Errors the engine answers instead: a refused submit, a wait that fails (not a timeout). */
+  const faults: { submit?: string; wait?: string } = {};
+  const calls = { submit: 0, wait: 0 };
+  const engine = {
+    submit: (_owner: unknown, spec: { params: Job["params"] }) =>
+      Effect.suspend(() => {
+        calls.submit += 1;
+        return faults.submit === undefined ? Effect.void : Effect.fail(finError(faults.submit, "refused"));
+      }).pipe(Effect.andThen(() => Effect.sync(() => {
+        let resolve!: (v: JobView) => void;
+        const done = new Promise<JobView>((r) => (resolve = r));
+        const job: Job = { id: `j${jobs.length + 1}`, params: spec.params, done, ended: false, end: () => {} };
+        job.end = (v) => {
+          if (job.ended) return;
+          job.ended = true;
+          active -= 1;
+          resolve(v);
+        };
+        jobs.push(job);
+        active += 1;
+        peak.active = Math.max(peak.active, active);
+        return { id: job.id } as JobView;
+      }))),
+    wait: (ids: readonly string[], opts: { timeoutMs: number }) => {
+      calls.wait += 1;
+      if (faults.wait !== undefined) return Effect.fail(finError(faults.wait, "the wait failed"));
+      const job = jobs.find((j) => j.id === ids[0]) as Job;
+      return Effect.promise(() => job.done).pipe(
+        Effect.map((v) => [v]),
+        Effect.timeoutOrElse({ duration: opts.timeoutMs, orElse: () => Effect.fail(finError("WAIT_TIMEOUT", "the wait ran out")) }),
+      );
+    },
+  };
+  const fail = (job: Job, code: string) => job.end({ id: job.id, state: "failed", error: { code, message: code, details: {} } } as unknown as JobView);
+  const pass = (job: Job) => {
+    if (staged(job.params.blake3) === undefined) {
+      inputLost.push(job.id);
+      return fail(job, "JOB_INPUT_INVALID");
+    }
+    job.end({ id: job.id, state: "succeeded", result: { blake3: job.params.blake3, frames: 1, millis: 1 } } as unknown as JobView);
+  };
+  const reads = (f: (blake3: string) => string | undefined) => {
+    staged = f;
+  };
+  return { engine: engine as unknown as CheckEngine, jobs, peak, inputLost, pass, fail, reads, faults, calls };
+}
+
+/** Polls `cond` until it holds (or fails the test after `ms`). */
+async function until(cond: () => boolean, ms = 10_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > end) throw new Error("timed out waiting");
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+/** The server's checks over a fake engine; the stage hook counts the stage files at each staging. */
+function fakeSetup(opts: { waitMs?: number; queueMax?: number; fingerprintOf?: (path: string) => string | undefined } = {}) {
+  const serverData = mkdtempSync(join(work, "sd-"));
+  const stageDir = join(serverData, "tmp", "template-check");
+  const fake = fakeEngine();
+  const stages = { calls: 0, peakFiles: 0 };
+  const checks = makeTemplateChecks({
+    serverData,
+    engine: () => fake.engine,
+    ...(opts.waitMs === undefined ? {} : { waitMs: opts.waitMs }),
+    ...(opts.queueMax === undefined ? {} : { queueMax: opts.queueMax }),
+    stage: async (path, stage) => {
+      stages.calls += 1;
+      const out = await fileProbe(path, stage);
+      stages.peakFiles = Math.max(stages.peakFiles, readdirSync(stageDir).length);
+      const fp = opts.fingerprintOf?.(path);
+      return fp === undefined ? out : JSON.stringify({ ...JSON.parse(out), fingerprint: fp });
+    },
+  });
+  fake.reads((blake3) => checks.staged(blake3));
+  return { ...fake, checks, stages };
+}
+
+describe("looks: one look-started check at a time (#253)", () => {
+  test("three templates through ensure: one stage file and one job at a time, all three listed", async () => {
+    const s = fakeSetup();
+    const paths = [write(lottieTemplate("q-a")), write(lottieTemplate("q-b")), write(lottieTemplate("q-c"))];
+    const fps = await Promise.all(paths.map(fingerprintOf));
+    expect(new Set(fps).size).toBe(3);
+    const ensures = paths.map((p, i) => s.checks.ensure(fps[i] as string, p));
+    for (let i = 0; i < 3; i += 1) {
+      await until(() => s.jobs.length > i);
+      // Room for the others to start too, if anything let them.
+      await new Promise((r) => setTimeout(r, 100));
+      expect(s.jobs).toHaveLength(i + 1);
+      s.pass(s.jobs[i] as (typeof s.jobs)[number]);
+    }
+    await Promise.all(ensures);
+    expect(s.peak.active).toBe(1);
+    expect(s.stages.peakFiles).toBe(1);
+    for (const fp of fps) expect(await s.checks.passing(fp)).toBeDefined();
+  }, 30_000);
+
+  test("a queued fingerprint is joined, not resubmitted, and not backed off when the head hangs", async () => {
+    const s = fakeSetup({ waitMs: 300 });
+    const [head, next] = [write(lottieTemplate("q-head")), write(lottieTemplate("q-next"))];
+    const [fh, fn] = [await fingerprintOf(head), await fingerprintOf(next)];
+    const ensures = [s.checks.ensure(fh, head), s.checks.ensure(fn, next)];
+    await until(() => s.jobs.length > 0);
+    // A second look meets the queued one: it joins it.
+    expect(s.checks.ensure(fn, next)).toBe(ensures[1]);
+    // The head hangs past its look's wait: the queued one waits, it does not start.
+    await new Promise((r) => setTimeout(r, 500));
+    expect(s.jobs).toHaveLength(1);
+    // The engine ends the head's job at the kind's timeout: a hang.
+    s.fail(s.jobs[0] as (typeof s.jobs)[number], "JOB_TIMEOUT");
+    await until(() => s.jobs.length > 1);
+    expect(s.jobs.map((j) => j.params.fingerprint)).toEqual([fh, fn]);
+    s.pass(s.jobs[1] as (typeof s.jobs)[number]);
+    await Promise.all(ensures);
+    expect((await s.checks.passing(fn))?.fingerprint).toBe(fn);
+    expect(await s.checks.passing(fh)).toBeUndefined();
+    // The head ran its own check and kept nothing: backed off. The queued one is listed, not held.
+    await s.checks.ensure(fh, head);
+    await s.checks.ensure(fn, next);
+    expect(s.jobs).toHaveLength(2);
+    expect(s.peak.active).toBe(1);
+  }, 30_000);
+
+  test("a look's wait running out while its job runs: the next check starts only after that job ends, no input lost, no back-off", async () => {
+    const s = fakeSetup({ waitMs: 200 });
+    const [first, second] = [write(lottieTemplate("q-slow")), write(lottieTemplate("q-after"))];
+    const [f1, f2] = [await fingerprintOf(first), await fingerprintOf(second)];
+    const ensures = [s.checks.ensure(f1, first), s.checks.ensure(f2, second)];
+    await until(() => s.jobs.length > 0);
+    // Several of the look's waits run out; the job is still running.
+    await new Promise((r) => setTimeout(r, 700));
+    expect(s.jobs).toHaveLength(1);
+    s.pass(s.jobs[0] as (typeof s.jobs)[number]);
+    await until(() => s.jobs.length > 1);
+    s.pass(s.jobs[1] as (typeof s.jobs)[number]);
+    await Promise.all(ensures);
+    expect(s.inputLost).toEqual([]);
+    expect(s.peak.active).toBe(1);
+    expect((await s.checks.passing(f1))?.fingerprint).toBe(f1);
+    expect((await s.checks.passing(f2))?.fingerprint).toBe(f2);
+    expect(s.stages.peakFiles).toBe(1);
+  }, 30_000);
+
+  test("a look's job that ended because its input went away backs nothing off", async () => {
+    const s = fakeSetup();
+    const path = write(lottieTemplate("q-lost"));
+    const fp = await fingerprintOf(path);
+    const ensured = s.checks.ensure(fp, path);
+    await until(() => s.jobs.length > 0);
+    // Both runs (the first and the one after a lost staging) end with the input gone.
+    s.fail(s.jobs[0] as (typeof s.jobs)[number], "JOB_INPUT_INVALID");
+    await until(() => s.jobs.length > 1);
+    s.fail(s.jobs[1] as (typeof s.jobs)[number], "JOB_INPUT_INVALID");
+    await ensured;
+    // Not held off: the next look checks it again.
+    const again = s.checks.ensure(fp, path);
+    await until(() => s.jobs.length > 2);
+    s.pass(s.jobs[2] as (typeof s.jobs)[number]);
+    await again;
+    expect((await s.checks.passing(fp))?.fingerprint).toBe(fp);
+  }, 30_000);
+
+  test("a submit refused with JOB_INPUT_INVALID (not a job's end) backs the fingerprint off", async () => {
+    const s = fakeSetup();
+    s.faults.submit = "JOB_INPUT_INVALID";
+    const path = write(lottieTemplate("q-refused"));
+    const fp = await fingerprintOf(path);
+    await s.checks.ensure(fp, path);
+    expect([s.calls.submit, s.stages.calls]).toEqual([1, 1]);
+    // Held off: the next look neither stages nor submits again.
+    await s.checks.ensure(fp, path);
+    expect([s.calls.submit, s.stages.calls]).toEqual([1, 1]);
+  }, 30_000);
+
+  test("a look with a zero wait asks again for its job's end at a floor, never in a spin", async () => {
+    const s = fakeSetup({ waitMs: 0 });
+    const path = write(lottieTemplate("q-zero"));
+    const fp = await fingerprintOf(path);
+    const ensured = s.checks.ensure(fp, path);
+    await until(() => s.jobs.length > 0);
+    await new Promise((r) => setTimeout(r, 300));
+    s.pass(s.jobs[0] as (typeof s.jobs)[number]);
+    await ensured;
+    // About one wait per 50 ms (a spin makes thousands).
+    expect(s.calls.wait).toBeLessThan(20);
+    expect((await s.checks.passing(fp))?.fingerprint).toBe(fp);
+  }, 30_000);
+
+  test("a look's wait that fails (not a timeout) lets the stage go and backs off", async () => {
+    const s = fakeSetup({ waitMs: 0 });
+    s.faults.wait = "JOB_NOT_FOUND";
+    const path = write(lottieTemplate("q-pruned"));
+    const fp = await fingerprintOf(path);
+    await s.checks.ensure(fp, path);
+    expect(s.jobs).toHaveLength(1);
+    expect(s.checks.staged(s.jobs[0]?.params.blake3 as string)).toBeUndefined();
+    await s.checks.ensure(fp, path);
+    expect([s.calls.submit, s.stages.calls]).toEqual([1, 1]);
+  }, 30_000);
+
+  test("two fingerprints over the same bytes: one job, both listed", async () => {
+    const [x, y] = [write(lottieTemplate("q-same")), write(lottieTemplate("q-same"))];
+    const s = fakeSetup({ fingerprintOf: (p) => (p === x ? "fp1:x" : p === y ? "fp1:y" : undefined) });
+    const ensures = [s.checks.ensure("fp1:x", x), s.checks.ensure("fp1:y", y)];
+    await until(() => s.jobs.length > 0);
+    await new Promise((r) => setTimeout(r, 100));
+    for (const j of s.jobs) s.pass(j);
+    await Promise.all(ensures);
+    expect(s.jobs).toHaveLength(1);
+    const blake3 = await stagedBlake3(x);
+    expect(await s.checks.passing("fp1:x")).toEqual({ fingerprint: "fp1:x", blake3 });
+    expect(await s.checks.passing("fp1:y")).toEqual({ fingerprint: "fp1:y", blake3 });
+  }, 30_000);
+
+  test("past the cap a look starts nothing and backs nothing off", async () => {
+    const s = fakeSetup({ queueMax: 2 });
+    const paths = [write(lottieTemplate("q-c1")), write(lottieTemplate("q-c2")), write(lottieTemplate("q-c3"))];
+    const fps = await Promise.all(paths.map(fingerprintOf));
+    const ensures = [s.checks.ensure(fps[0] as string, paths[0] as string), s.checks.ensure(fps[1] as string, paths[1] as string)];
+    await until(() => s.jobs.length > 0);
+    // The third finds the queue full: nothing read, nothing submitted, nothing joined.
+    await s.checks.ensure(fps[2] as string, paths[2] as string);
+    expect(s.stages.calls).toBe(1);
+    s.pass(s.jobs[0] as (typeof s.jobs)[number]);
+    await until(() => s.jobs.length > 1);
+    s.pass(s.jobs[1] as (typeof s.jobs)[number]);
+    await Promise.all(ensures);
+    expect(s.jobs).toHaveLength(2);
+    // Not backed off: the next look checks it.
+    const third = s.checks.ensure(fps[2] as string, paths[2] as string);
+    await until(() => s.jobs.length > 2);
+    s.pass(s.jobs[2] as (typeof s.jobs)[number]);
+    await third;
+    expect(await s.checks.passing(fps[2] as string)).toBeDefined();
+  }, 30_000);
+
+  test("a probe's or the gate's check never waits behind the looks' queue", async () => {
+    const s = fakeSetup();
+    const [look, probed] = [write(lottieTemplate("q-look")), write(lottieTemplate("q-probe"))];
+    const ensured = s.checks.ensure(await fingerprintOf(look), look);
+    await until(() => s.jobs.length > 0);
+    const stage = s.checks.stagePath() as string;
+    const fp = (JSON.parse(await fileProbe(probed, stage)) as { fingerprint: string }).fingerprint;
+    const checked = Effect.runPromise(s.checks.check(fp, stage, "$t"));
+    await until(() => s.jobs.length > 1);
+    s.pass(s.jobs[1] as (typeof s.jobs)[number]);
+    expect((await checked).blake3).toBe(await stagedBlake3(probed));
+    s.pass(s.jobs[0] as (typeof s.jobs)[number]);
+    await ensured;
+  }, 30_000);
+
+  test("a commit's check and a look's on the same bytes at once are one job (engine dedupe by BLAKE3)", async () => {
+    // Neither check submits until both have come to submit: no verdict of these bytes exists
+    // yet, so each really submits, the second while the first's job is live.
+    const s = await setup({ submitBarrier: 2 });
+    const r = await registry(join(work, `reg-${n++}`), { commitGate: (id, dir, tx, reach) => templateGate({ checks: s.checks })(id, dir, tx, reach) });
+    const { projectId } = await Effect.runPromise(r.create(join(work, `p${n++}`), "Demo", "30"));
+    const path = write(lottieTemplate("q-gate"));
+    const tx = await addTemplate(r, projectId, path, "tx-1");
+    await Promise.all([Effect.runPromise(r.commit(projectId, tx, undefined, undefined, AS_LOCAL)), s.checks.ensure(await fingerprintOf(path), path)]);
+    expect(s.submittedIds).toHaveLength(2);
+    expect(new Set(s.submittedIds).size).toBe(1);
+    expect(s.submitted()).toBe(1);
+    expect(await assetsOf(r, projectId)).toHaveLength(1);
+    expect((await s.checks.passing(await fingerprintOf(path)))?.blake3).toBe(await stagedBlake3(path));
+  }, 60_000);
+});
+
+describe("makeLookCheckQueue", () => {
+  test("one task at a time, in order; a failure lets the next run; past max nothing runs", async () => {
+    const q = makeLookCheckQueue(2);
+    const log: string[] = [];
+    let release!: () => void;
+    const first = q.offer(async () => {
+      log.push("a start");
+      await new Promise<void>((r) => (release = r));
+      log.push("a end");
+      throw new Error("a failed");
+    });
+    const second = q.offer(async () => void log.push("b"));
+    expect(q.offer(async () => void log.push("c"))).toBeUndefined();
+    expect(q.size).toBe(2);
+    await until(() => log.length > 0);
+    expect(log).toEqual(["a start"]);
+    release();
+    await expect(first).rejects.toThrow("a failed");
+    await second;
+    expect(log).toEqual(["a start", "a end", "b"]);
+    expect(q.size).toBe(0);
+    expect(await q.offer(async () => "d")).toBe("d");
+  });
 });

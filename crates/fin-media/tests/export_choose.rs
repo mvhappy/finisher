@@ -584,7 +584,7 @@ fn encoders_come_from_the_templates_profile_row() {
 fn encode_refusal_takes_encode_guidance_only() {
     use Direction::{Decode, Encode};
     let plugin = "Linux has no OS H.264 encoder: the codec plugin exports H.264";
-    let decode_later = "Linux decodes this codec from sub-project 6B-2";
+    let decode_later = "a later batch decodes this codec";
     let driver = "update the GPU driver";
     let caps = v2(
         vec![
@@ -595,7 +595,7 @@ fn encode_refusal_takes_encode_guidance_only() {
                 vec![
                     g(
                         GuidanceCode::LaterBatch,
-                        Some(Batch::B6b2),
+                        Some(Batch::B6g),
                         Some(Decode),
                         decode_later,
                     ),

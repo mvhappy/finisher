@@ -328,7 +328,8 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       for (const id of opened) void fileWork(id);
       opened.clear();
       // 6B-2 Task 16: frame feeds; a cached answer without a driver identity is probed again by a
-      // capability job of its own (the cache keeps its answer for the run).
+      // capability job of its own (the cache keeps its answer for the run; the frames service keeps
+      // the probe's).
       frames = makeFramesService({ registry: projects, engine, capabilities, reprobe: capabilityReprobe(engine), cache: () => mediaCache.cache });
       return { hashFill, legacyRelink, capabilities, proxies, ...(fontUrls === undefined ? {} : { fontUrls }), ...(assetUrls === undefined ? {} : { assetUrls }), thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }), previewFrames, frames, ...(vetted === undefined ? {} : { vetted }), ...(folders === undefined ? {} : { folders }), rootDirs };
     },

@@ -24,7 +24,7 @@ import { renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { BranchCreated, BranchView } from "@finisher/core-types";
 import type { BudgetSpec, CredentialFile, FinError, Mode, Principal, Scope, Session } from "@finisher/contracts";
-import { defaultScopes, HUMAN_ONLY } from "@finisher/contracts";
+import { defaultScopes, HUMAN_ONLY, isLocalCli } from "@finisher/contracts";
 import { createPrivateFile } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { Credentials } from "../auth/credentials.ts";
@@ -164,7 +164,7 @@ export class SessionCredentials {
       try: () => {
         // A session never holds more than its starter (but `local`, which holds every scope a
         // mode can have): a device or console starter's scopes bound its session's.
-        const scopes = by.kind === "local" ? MODE_SCOPES[s.mode] : MODE_SCOPES[s.mode].filter((x) => by.scopes.includes(x));
+        const scopes = isLocalCli(by) ? MODE_SCOPES[s.mode] : MODE_SCOPES[s.mode].filter((x) => by.scopes.includes(x));
         const { file } = this.#d.credentials.mintWithId(by, s.id, {
           kind: "agent",
           label: `agent session (${s.role})`,
@@ -279,7 +279,7 @@ export class SessionCredentials {
   reconcile(): number {
     let n = 0;
     for (const c of this.#d.credentials.list()) {
-      if (c.kind !== "agent" || c.absoluteExpiryAt !== undefined || !SESSION_LABEL.test(c.label)) continue;
+      if (c.kind !== "agent" || c.absoluteExpiryAt !== undefined || !SESSION_LABEL.test(c.label)) continue; // kind-check: a credential row
       const s = this.#d.store.get(c.id);
       if (s !== undefined && s.status !== "ended") continue;
       try {

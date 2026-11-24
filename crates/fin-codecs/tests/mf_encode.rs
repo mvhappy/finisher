@@ -42,6 +42,17 @@ fn skip(what: &str) {
     eprintln!("notice: {what}; skipped");
 }
 
+/// A listed hardware H.264 encoder MFT that does not open (AMD's on a hybrid host outside an
+/// interactive session, #493): the probe leaves it out, as designed, and the test accepts that
+/// with a notice; `FIN_REQUIRE_HW_ENCODER=1` (a reference host) makes it a failure.
+fn hw_encoder_did_not_open(what: &str) {
+    assert!(
+        std::env::var("FIN_REQUIRE_HW_ENCODER").as_deref() != Ok("1"),
+        "FIN_REQUIRE_HW_ENCODER=1 but {what}"
+    );
+    eprintln!("notice: {what}; accepted (FIN_REQUIRE_HW_ENCODER=1 fails instead)");
+}
+
 fn cfg(size: Size, gop: Gop, rc: RateControl, purpose: EncodePurpose) -> EncoderConfig {
     EncoderConfig {
         codec: VideoCodec::H264,
@@ -537,7 +548,17 @@ fn config_before_the_first_frame_on_every_adapter() {
             eprintln!("notice: adapter {luid:#x} has no hardware H.264 encoder MFT");
             continue;
         }
-        // Its hardware MFT is there, so it must open (no fallback to Microsoft's).
+        // Its hardware MFT is there, so it must open (no fallback to Microsoft's), unless it
+        // cannot open at all here, which the probe would leave out (#493).
+        let unopened = s.fell_back().iter().any(|n| {
+            n.from == "mf-hw" && n.to == "mf-ms" && n.reason == FallbackReason::OpenFailed
+        });
+        if unopened {
+            hw_encoder_did_not_open(&format!(
+                "adapter {luid:#x}'s hardware H.264 encoder MFT did not open"
+            ));
+            continue;
+        }
         assert_eq!(s.entry().name, "mf-hw", "{luid:#x}: {:?}", s.fell_back());
         let before = s.config().unwrap();
         let (packets, _) = encode(&mut s, &nv12_frames(size, 20));

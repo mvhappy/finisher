@@ -3,7 +3,7 @@
 // and the session environment (Task 12 and 8b fill them from the catalogue, the roles and the
 // `fin` map), the journal (Task 10's `AgentJournal`, `journal.ts`), the tool executors (8b's built-in tools; tests' fakes) and
 // pricing (the catalogue). The journal and pricing have defaults here.
-import type { AgentProvider, AgentSessionStartPayload, AgentWarning, Approval, BudgetSpec, CostBasis, FinError, Harness, Mode, Principal, Session, Usage, Weights } from "@finisher/contracts";
+import type { AgentProvider, AgentSessionStartPayload, AgentWarning, Approval, BudgetSpec, CostBasis, FinError, Harness, Mode, Principal, Session, ToolCallPayload, Usage, Weights } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import type { ProviderAdapter, ProviderRef } from "./adapter.ts";
 import type { AgentCore } from "./core.ts";
@@ -99,8 +99,11 @@ export interface RuntimeJournal {
    * which the turn's metadata takes (`agent/journal-content.ts` `captureMeta`).
    */
   capture(r: { session: Session; runId: string; request: unknown; response: unknown }): void;
-  /** A call announced; its turn is the run's last recorded one (its model call's `usage` came first). */
-  toolCall(r: { session: Session; runId: string; callId: string; providerId: string; tool: string; input: unknown }): void;
+  /**
+   * A call announced, as its node's neutral payload (`call`, #322); its turn is the run's last
+   * recorded one (its model call's `usage` came first).
+   */
+  toolCall(r: { session: Session; runId: string; callId: string; providerId: string; call: ToolCallPayload }): void;
   /**
    * A result; `synthetic` for one recovery or an interrupt wrote. `ambiguous`: txIds matched to
    * this call among others (a CLI shell's, `cli/attribution.ts`), listed beside its own.
@@ -276,6 +279,8 @@ export interface RuntimeDeps {
   readonly sessionEvents?: SessionEventTap;
   /** 6E Task 25: the sessions live outside an enforced sandbox (`media/vetted.ts`); none: not recorded. */
   readonly unconfined?: { seen(sessionId: string): void; ended(sessionId: string): void };
+  /** The model gateway (`secrets/gateway.ts`): told at a session's end for good, not at an interrupt (#399). */
+  readonly gateway?: { forget(sessionId: string): void };
   /** A test's pause after a child's open, before its spawn re-reads the parent (7B Task 6). */
   readonly afterChildOpened?: (childId: string) => Promise<void>;
   /** Where the engine reports what it could not do (an outbox effect, a late provider error). */

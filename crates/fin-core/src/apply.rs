@@ -119,15 +119,20 @@ pub fn apply_tx_env(
 /// as a client tx (internally when it holds an internal op), it errors as that apply would; a
 /// tx with no time-form op is returned as it is.
 pub fn canonicalize(frame: &Project, tx: &Tx) -> Result<Tx, CoreError> {
-    if !tx.ops.iter().any(keys::is_time_form) {
-        return Ok(tx.clone());
-    }
-    let mut ids = crate::ids::MemIds::after(frame);
     let mode = if tx.ops.iter().any(Op::is_internal) {
         ApplyMode::Internal
     } else {
         ApplyMode::Client
     };
+    canonicalize_mode(frame, tx, mode)
+}
+
+/// [`canonicalize`] in the mode the caller applied `tx` in.
+pub fn canonicalize_mode(frame: &Project, tx: &Tx, mode: ApplyMode) -> Result<Tx, CoreError> {
+    if !tx.ops.iter().any(keys::is_time_form) {
+        return Ok(tx.clone());
+    }
+    let mut ids = crate::ids::MemIds::after(frame);
     let mut run = Applier::new(frame, tx.schema_version, mode, ApplyEnv::default())?;
     run.reserve(&tx.ops);
     for (i, op) in tx.ops.iter().enumerate() {

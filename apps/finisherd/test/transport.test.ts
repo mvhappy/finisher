@@ -2,11 +2,15 @@ import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import { Cause, Effect, Exit, Option } from "effect";
+import * as NetAddress from "effect/net/NetAddress";
+import type * as Socket from "effect/socket/Socket";
+import { SocketServer } from "effect/socket/SocketServer";
 import { describe, expect, test } from "vitest";
 import { processInfo } from "@finisher/fin-node";
 import { ConnectionPeer, type Peer } from "../src/connections.ts";
-import { claimSocketPath, isPeerClose, makeLocalServer } from "../src/transport.ts";
+import { claimSocketPath, isPeerClose, makeLocalServer, withUnixPeer } from "../src/transport.ts";
 
 const socketError = (code: string) => ({ _tag: "SocketError", reason: { _tag: "SocketReadError", cause: { code } } });
 
@@ -98,5 +102,41 @@ describe.runIf(process.platform !== "win32")("the Unix socket's peer", () => {
       child?.kill();
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  /** The `ConnectionPeer` one accepted connection gets when its peer pid is read by `read`. */
+  async function peerVia(read: (fd: number) => number): Promise<Peer | undefined> {
+    const conn = { _handle: { fd: 7 } };
+    const fake = SocketServer.of({
+      address: NetAddress.unixPathAddress("fake.sock"),
+      run: (handler) => Effect.flatMap(Effect.provideService(handler({} as Socket.Socket), NodeSocket.NetSocket, conn as never), () => Effect.never) as never,
+    });
+    let seen!: (p: Peer | undefined) => void;
+    const got = new Promise<Peer | undefined>((r) => (seen = r));
+    return Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* Effect.forkScoped(withUnixPeer(fake, read).run(() => Effect.map(Effect.serviceOption(ConnectionPeer), (p) => seen(Option.getOrUndefined(p)))));
+          return yield* Effect.promise(() => got);
+        }),
+      ),
+    );
+  }
+
+  test("a peer in another PID namespace is marked, not dropped", async () => {
+    // #252: SO_PEERCRED reports pid 0 for a Linux peer whose pid is invisible from finisherd's
+    // PID namespace; fin-node refuses it as "no peer process". Either way the connection says so.
+    expect(await peerVia(() => 0)).toEqual({ otherNamespace: true });
+    const zero = () => {
+      throw new Error("the socket's peer cannot be read: the socket has no peer process");
+    };
+    expect(await peerVia(zero)).toEqual({ otherNamespace: true });
+    // A peer that cannot be read for another reason carries no peer at all (`noPeer`).
+    const broken = () => {
+      throw new Error("the socket's peer cannot be read: Bad file descriptor (os error 9)");
+    };
+    expect(await peerVia(broken)).toBeUndefined();
+    // A readable pid keeps its start, pinned at accept.
+    expect(await peerVia(() => process.pid)).toEqual({ pid: process.pid, start: processInfo(process.pid)!.start });
   });
 });

@@ -1,7 +1,8 @@
 //! Message catalogues (arch §17.1): `messages` names a directory of `<locale>.json` files,
 //! each a flat JSON object of message key → ICU message. `locales` includes `en`, and every
 //! key the manifest references (a model's `purpose`, a caption style's `title`, a command's
-//! `title` and its argument `description`s) is in the `en` catalogue.
+//! `title` and its argument `description`s, an analyzer's params' and artifact schema's
+//! `description`s) is in the `en` catalogue.
 
 use std::collections::BTreeMap;
 
@@ -47,6 +48,12 @@ fn referenced_keys(m: &Manifest) -> Vec<(String, String)> {
     for (i, a) in m.contributes.analyzers.iter().enumerate() {
         for (at, key) in a.params.descriptions() {
             v.push((format!("/contributes/analyzers/{i}/params{at}"), key));
+        }
+        for (at, key) in a.artifact_schema.iter().flat_map(|s| s.descriptions()) {
+            v.push((
+                format!("/contributes/analyzers/{i}/artifactSchema{at}"),
+                key,
+            ));
         }
     }
     v

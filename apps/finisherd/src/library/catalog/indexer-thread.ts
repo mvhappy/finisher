@@ -67,6 +67,7 @@ const watches = new Watches((event) => port.postMessage({ event }), {
   ...(data.watchQuietMs === undefined ? {} : { quietMs: data.watchQuietMs }),
   ...(data.watchMaxUserWatches === undefined ? {} : { maxUserWatches: () => data.watchMaxUserWatches }),
   known: knownPrefix,
+  live: liveDir,
 });
 
 let exts: LoadedExtensions;
@@ -436,6 +437,18 @@ function setEmptyRootOk(a: Record<string, unknown>): unknown {
   if (typeof a.on !== "boolean") throw new CatalogFailure("CATALOG_ARGS_INVALID", "invalid catalog arguments", { at: "on" });
   if (c.apply.diff.emptyRootOk !== a.on) setEmptyRootFlag(c, a.on);
   return { on: a.on };
+}
+
+/** Whether the catalog holds `parts` itself as a live directory: not `missing` or `excluded` (#206). */
+function liveDir(lib: string, parts: ReadonlyArray<Uint8Array>): boolean {
+  const c = catalogs.get(lib);
+  if (c === undefined || parts.length === 0) return false;
+  let row: { id: number; state: string } | undefined = { id: ROOT_DIR, state: "present" };
+  for (const p of parts) {
+    row = c.apply.st.dirGet.get(row.id, p) as { id: number; state: string } | undefined;
+    if (row === undefined) return false;
+  }
+  return row.state !== "missing" && row.state !== "excluded";
 }
 
 /** The deepest directory of `parts` the catalog knows, as base64 components (a watch hint's target). */

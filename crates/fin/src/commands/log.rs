@@ -195,6 +195,10 @@ fn record_doc(answer: &Value) -> Result<Value, CoreError> {
     Ok(json!({ "tx": tx }))
 }
 
+/// The declared outputs (arch D54, #325).
+#[path = "history_out.rs"]
+pub mod out;
+
 #[cfg(test)]
 mod tests {
     use super::*;

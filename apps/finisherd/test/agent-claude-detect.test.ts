@@ -32,6 +32,7 @@ import type { SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { readAgentSettings } from "../src/agent/settings.ts";
 import { runConsole } from "../src/console/main.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
+import { gitBashEnv } from "./support/git-bash-stub.ts";
 import { debugBin } from "./support/debug-bin.ts";
 
 // Every path finisherd's own code hands `node:fs` (first two arguments), for the store spy.
@@ -130,7 +131,8 @@ function installMarker(name: string): { dir: string; marker: string } {
   return { dir, marker };
 }
 
-const deps = (pathEnv: string, over: Partial<ClaudeDetectDeps> = {}): ClaudeDetectDeps => ({ sandbox: sandboxDeps(), settings: () => ({ enabled: true }), pathEnv, ...over });
+// On Windows a stand-in Git Bash, which `pathEnv` alone would leave missing (#486).
+const deps = (pathEnv: string, over: Partial<ClaudeDetectDeps> = {}): ClaudeDetectDeps => ({ sandbox: sandboxDeps(), settings: () => ({ enabled: true }), pathEnv, env: { ...process.env, ...gitBashEnv() }, ...over });
 
 async function failure(e: Effect.Effect<unknown, FinError>): Promise<FinError> {
   const exit = await Effect.runPromiseExit(e);

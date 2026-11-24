@@ -3,7 +3,7 @@
 // (`protected.ts`, filling the guard's `denyBranches`); sub-project 7 command rules and hooks. The outcome's
 // guard goes with every write into `fin-node`, which checks it again inside the store's write
 // transaction (Decision 17).
-import type { FinError, FinRpcTag, Principal, RpcRule, RuleLayer } from "@finisher/contracts";
+import { type FinError, type FinRpcTag, isCredential, type Principal, type RpcRule, type RuleFacts, type RuleLayer } from "@finisher/contracts";
 import type { WriteGuard } from "@finisher/core-types";
 import { Effect } from "effect";
 import { branchNotAllowed } from "./fixes.ts";
@@ -36,6 +36,8 @@ export interface PolicyInput {
   readonly projects: ChainProjects;
   /** Every project the call names, as stage 3 resolved them (`Resolved.projects`). */
   readonly projectIds?: ReadonlyArray<string>;
+  /** What stage 3 resolved (`Resolved.facts`): command rules read `kindBranchFields` (#534). */
+  readonly facts?: RuleFacts;
   /** The call's headers (`fin-actor-call`: the `FIN_CALL` a grant is consumed for). */
   readonly headers?: unknown;
   /** The reviews store's reads (5E): a project's protected branch ids; none, the default policy's. */
@@ -55,16 +57,14 @@ export function authorOf(p: Principal): string {
   return `${p.kind}:${p.id}`;
 }
 
-/** Principals that write for a credential (not a person, not `fin`): `agent`, `mcp`, and 5B's `device`, 8's `plugin`. */
-const CREDENTIAL_KINDS: ReadonlySet<string> = new Set(["agent", "mcp", "device", "plugin"]);
-
 /**
  * Whether the author of `p`'s new branches is always `authorOf(p)`, whatever the payload says
- * (review of Tasks 8–9, M1): every credential principal, branch-limited or not, so none can
+ * (review of Tasks 8–9, M1): every credential principal (`isCredential`: one that writes for a
+ * credential, not a person's `fin` or the console), branch-limited or not, so none can
  * plant a branch another agent's `own` would then reach.
  */
 export function stampsAuthor(p: Principal): boolean {
-  return CREDENTIAL_KINDS.has(p.kind);
+  return isCredential(p);
 }
 
 /**

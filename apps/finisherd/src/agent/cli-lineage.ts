@@ -11,9 +11,10 @@
 // recorded start time** (`processStart`, the orphan sweep's rule), or pid 1, or a parent that
 // started after its child (a recycled pid: the walk stops, no match), or a parent gone with its
 // child not re-parented. While any record lives, a peer the walk cannot clear (gone, a walk
-// that runs out) is refused as an agent's (`Unverified`, review of AM-Q6). On Linux, where a session's processes get a PID namespace of their own, a peer in that
-// namespace matches too (it catches a daemon re-parented out of the tree). The peer itself is
-// matched as well: a CLI process is its own descendant here.
+// that runs out) is refused as an agent's (`Unverified`, review of AM-Q6). On Linux,
+// where a session's processes get a PID namespace of their own, a peer in that namespace
+// matches too (it catches a daemon re-parented out of the tree). The peer itself is matched as
+// well: a CLI process is its own descendant here.
 //
 // Residuals (spec §7.3, plan risk R8): under `direct` a process that leaves the tree (`( cmd &
 // )`, `setsid` with a parent that exits, a double fork) is re-parented to init or the nearest
@@ -54,9 +55,13 @@ export interface LineageDeps {
  * Why a peer is not cleared while any session's record lives (review of AM-Q6): the process that
  * connected is gone, or is not the one the server accepted (`peerGone`: it may have handed its
  * socket on and exited); its walk ran out of steps or met a loop (`walkTooDeep`); a local
- * connection has no peer at all (`noPeer`, `connections.ts`). Each is refused as an agent's.
+ * connection has no peer at all (`noPeer`, `connections.ts`); a Linux peer whose pid is
+ * invisible from `finisherd`'s PID namespace, which the kernel reports as pid 0
+ * (`otherNamespace`; `transport.ts`, #252). Each is refused as an agent's. `noPeer` and
+ * `otherNamespace` are decided by `connections.ts` before any walk, so they refuse even with no
+ * session record at all; `peerGone` and `walkTooDeep` only while a record lives.
  */
-export type Unverified = "peerGone" | "walkTooDeep" | "noPeer";
+export type Unverified = "peerGone" | "walkTooDeep" | "noPeer" | "otherNamespace";
 
 /** A peer the walk cannot clear (`Unverified`). */
 export interface UnverifiedPeer {
@@ -70,6 +75,10 @@ export type AgentVerdict = AgentMatch | UnverifiedPeer;
  * The session whose CLI process `pid` descends from (or is), by one parent walk, while any
  * session's record lives. `pinned`: the peer's start when the server accepted its connection
  * (`deps.info`'s unit); `null` when none could be read then; `undefined` skips the check.
+ *
+ * `deps.records()` still lists a record whose process has died until the orphan sweep removes
+ * it, and such a record keeps a peer the walk cannot clear refused until then: deliberate, fail
+ * closed (a descendant can outlive its CLI; review of #252).
  */
 export function agentMatchOf(pid: number, deps: LineageDeps, pinned?: bigint | null): AgentVerdict | undefined {
   const records = deps.records().filter((r): r is AgentMatch => r.start !== null);
@@ -154,6 +163,8 @@ const link = (path: string): string | undefined => {
 export function lineageDeps(agentsRoot: string, platform: NodeJS.Platform = process.platform): LineageDeps {
   const deps: LineageDeps = {
     records: () => liveRecords(agentsRoot),
+    // Windows: each step takes a full Toolhelp snapshot (up to `MAX_WALK` per request); left to
+    // stream W1 (#252).
     info: (pid) => {
       const f = processInfo(pid);
       return f === null ? undefined : { ppid: f.ppid, start: BigInt(f.start) };

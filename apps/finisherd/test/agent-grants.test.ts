@@ -26,6 +26,7 @@ import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { finError } from "../src/errors.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
 import { addAsset, commit, confirmed, type Exit as WireExit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { symlinkOrSkip } from "./support/link-or-skip.ts";
 
 /** The asset the test project got, as minted (ids carry the device tag). */
 let asset = "";
@@ -306,7 +307,7 @@ describe("remember into finisher.rules.json", () => {
   test("a symlinked or directory finisher.rules.json (any non-regular file) is refused, untouched; a replace keeps the file's mode", () => {
     const target = join(dir, "elsewhere.json");
     writeFileSync(target, JSON.stringify({ rules: [] }));
-    symlinkSync(target, file());
+    symlinkOrSkip(target, file(), false);
     expect(() => remember(deps(), card("A", "checkpoint"), "deny", "project", PERSON)).toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ reason: "notRegular" }) }));
     expect(readFileSync(target, "utf8")).toBe(JSON.stringify({ rules: [] }));
     rmSync(file());

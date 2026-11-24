@@ -22,10 +22,11 @@
 //    store's `INVALID_OP {field: ops}` stays every other caller's rule), answering like a dry
 //    run, `{outcome: data, rev, ops: []}`: the revision the plugin saw, no `txId`.
 // 5. every outcome and refusal reaches `onRun` (the journal's `plugin.command`, Task 15).
-import { FinError, type JobView, type Principal } from "@finisher/contracts";
+import { FinError, isAgentSession, type JobView, type Principal } from "@finisher/contracts";
 import type { CommandRun, CommittedTx, PluginCommandRunRequest, PluginCommandRunResult } from "@finisher/core-types";
 import { pluginCommandOutcome } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
+import { branchNotAllowed, branchNotReadable } from "../../chain/fixes.ts";
 import { ulid } from "../../control/ulid.ts";
 import { finError } from "../../errors.ts";
 import type { JobEngine } from "../../jobs/api.ts";
@@ -34,7 +35,8 @@ import { type HostCalls, pinOf } from "./calls.ts";
 import { type CommandEntry, type CommandRegistry, parseCommandName } from "./commands.ts";
 import { principalClass } from "./keys.ts";
 import { scrubLogText } from "./log.ts";
-import { type Invoker, requirePermission } from "./rights.ts";
+import { checkBranch, type ReachDeps } from "./reach.ts";
+import { type Invoker, requirePermission, type SessionReach } from "./rights.ts";
 import type { JobRights, Permission } from "@finisher/core-types";
 
 /**
@@ -76,8 +78,10 @@ export type CommitAsInvoker = (projectId: string, tx: unknown, generation: unkno
 export interface CommandRunDeps {
   readonly registry: CommandRegistry;
   readonly host: {
-    rightsOf(invoker: Invoker, grants: ReadonlyArray<Permission>, sessionRoot?: string): JobRights;
+    rightsOf(invoker: Invoker, grants: ReadonlyArray<Permission>, sessionRoot?: SessionReach): JobRights;
     readonly calls: Pick<HostCalls, "hold">;
+    /** The branch reach of the host's calls (`checkBranch`); unset until the host serves them. */
+    reach?(): Pick<ReachDeps, "subtree"> | undefined;
   };
   readonly engine: Pick<JobEngine, "submit" | "wait" | "cancel">;
   readonly projects: {
@@ -85,8 +89,8 @@ export interface CommandRunDeps {
     snapshot(projectId: string, branch: string): Effect.Effect<{ readonly rev: number; readonly project: unknown; readonly generation?: unknown }, FinError>;
   };
   readonly commit: CommitAsInvoker;
-  /** An agent session's root branch (its rights' branch reach). */
-  readonly sessionRootOf?: (p: Principal) => string | undefined;
+  /** An agent session's reach (`sessionReach`): its rights' branch reach. */
+  readonly sessionRootOf?: (p: Principal) => SessionReach | undefined;
   /** The author the invoker's records carry (the chain stamps a credential's own anyway). */
   readonly authorOf: (p: Principal) => string;
   readonly onRun?: (e: CommandRunEvent) => void;
@@ -174,6 +178,16 @@ export function makeCommandRun(d: CommandRunDeps) {
         if (denied !== undefined) return yield* Effect.fail(denied);
       }
       const branch = yield* d.projects.resolveBranch(req.projectId, req.branch ?? "main");
+      // An agent's rights reach its session's subtree (a plan session's base alone, `subtree:
+      // false`, #21): another branch is refused before its snapshot is read, a job runs or the
+      // plugin learns its head (#532), by the check the plugin's own host reads make.
+      if (rights.branch != null || isAgentSession(rights.principal)) {
+        const reach = d.host.reach?.();
+        if (reach === undefined) return yield* Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not run plugin commands", {}));
+        yield* checkBranch(rights, req.projectId, branch, reach).pipe(
+          Effect.catchIf((e) => e.code === "BRANCH_NOT_ALLOWED", () => Effect.fail((e.info.writes ? branchNotAllowed : branchNotReadable)("plugin.command.run", req.branch ?? "main"))),
+        );
+      }
       const snap = yield* d.projects.snapshot(req.projectId, branch);
       const pin = pinOf(snap);
       return yield* Effect.acquireUseRelease(

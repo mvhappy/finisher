@@ -1,7 +1,8 @@
-//! `fin schema --registry`: every command's name, group, the RPC(s) it sends and the payload
-//! fields that identify it, from the one registry (plan 7B Decision 1, spec §7.2). The output
-//! is committed as `packages/contracts/registry.json` (drift-gated by `check-registry.mjs`) and
-//! read by the server, which names each incoming RPC back to its command.
+//! `fin schema --registry`: every command's id, name, aliases, tool name, group, the RPC(s) it
+//! sends and the payload fields that identify it, from the one registry (plan 7B Decision 1,
+//! spec §7.2). The output is committed as `packages/contracts/registry.json` (drift-gated by
+//! `check-registry.mjs`) and read by the server, which names each incoming RPC back to its
+//! command.
 
 use serde_json::{Value, json};
 
@@ -43,7 +44,7 @@ fn entry(c: &Command) -> Value {
     for a in crate::agent_paths::path_args(c.name) {
         kinds.insert(a.to_string(), json!("path"));
     }
-    json!({
+    let mut row = json!({
         "name": c.name,
         "group": c.group,
         "rpcs": rpcs,
@@ -52,7 +53,10 @@ fn entry(c: &Command) -> Value {
         "mutates": c.mutates,
         "composable": c.composable,
         "argKinds": kinds,
-    })
+    });
+    crate::commands::schema::identity(c, &mut row);
+    row["toolName"] = json!(c.tool_name());
+    row
 }
 
 /// The plugin commands' entry: a name pattern, `plugin:<id>/<command>` (`fin @<id>
@@ -61,6 +65,7 @@ fn entry(c: &Command) -> Value {
 fn plugin_entry() -> Value {
     json!({
         "name": PLUGIN_COMMAND,
+        "id": PLUGIN_COMMAND,
         "group": "plugin-command",
         "rpcs": PLUGIN_COMMAND_RPCS.iter().map(rpc).collect::<Vec<_>>(),
         "identity": ["projectId", "branch", "name", "args"],

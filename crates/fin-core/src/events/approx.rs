@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::class::{
     Blake3Hex, BlobHash, BlobRef, BranchId, Code, Content, Hashed, IdRef, KindName, Name, PathRef,
-    ProjectId, Scrubbed, SrcLoc, Ulid, Version,
+    ProjectId, Scrubbed, SrcLoc, StoredName, Ulid, Version,
 };
 
 /// An estimate of the serialised JSON size, in bytes.
@@ -73,7 +73,7 @@ macro_rules! approx_as_str {
 }
 approx_as_str!(
     Name, Code, Hashed, IdRef, BlobHash, ProjectId, BranchId, Version, SrcLoc, Scrubbed, Ulid,
-    KindName, Blake3Hex
+    KindName, Blake3Hex, StoredName
 );
 
 impl<T: ApproxBytes + ?Sized> ApproxBytes for &T {

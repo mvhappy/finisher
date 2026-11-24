@@ -18,6 +18,7 @@ import { runConsole } from "../src/console/main.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
 import { person } from "./support/person.ts";
 import { addAsset, commit, confirmed, type Exit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { DIR_LINK } from "./support/link-or-skip.ts";
 
 let tmp: string;
 let server: AgentServer;
@@ -286,12 +287,22 @@ describe("saved prompts", () => {
     mkdirSync(pd, { recursive: true });
     writeFileSync(join(pd, "ok.json"), JSON.stringify(prompt("ok")));
     writeFileSync(join(tmp, "real.json"), JSON.stringify(prompt("linked")));
-    symlinkSync(join(tmp, "real.json"), join(pd, "linked.json"));
+    // A file symlink on Windows needs SeCreateSymbolicLinkPrivilege (elevation or Developer Mode):
+    // without one the case checks everything but that file.
+    let fileLink = true;
+    try {
+      symlinkSync(join(tmp, "real.json"), join(pd, "linked.json"));
+    } catch (e) {
+      if (process.platform !== "win32" || (e as NodeJS.ErrnoException).code !== "EPERM") throw e;
+      fileLink = false;
+      console.warn("agent-saved-prompts.test: cannot create file symlinks here (non-elevated Windows); skipping the linked-file check");
+    }
     writeFileSync(join(pd, "huge.json"), JSON.stringify({ pad: "x".repeat(70_000) }));
     if (process.platform !== "win32") execFileSync("mkfifo", [join(pd, "fifo.json")]);
     const l = await list(local, projectId);
     const bad = (l.invalid ?? []).map((b) => b.source).sort();
-    expect(bad).toEqual(process.platform === "win32" ? ["prompts/huge.json", "prompts/linked.json"] : ["prompts/fifo.json", "prompts/huge.json", "prompts/linked.json"]);
+    const expected = process.platform === "win32" ? ["prompts/huge.json", "prompts/linked.json"] : ["prompts/fifo.json", "prompts/huge.json", "prompts/linked.json"];
+    expect(bad).toEqual(fileLink ? expected : expected.filter((b) => b !== "prompts/linked.json"));
     expect(JSON.stringify(l.invalid)).not.toContain(tmp);
     expect(l.ignored?.map((p) => p.name)).toEqual(["ok"]);
     // More than 64 files: nothing loads, and it is said.
@@ -303,7 +314,7 @@ describe("saved prompts", () => {
     rmSync(pd, { recursive: true });
     mkdirSync(join(tmp, "elsewhere"));
     writeFileSync(join(tmp, "elsewhere", "ok.json"), JSON.stringify(prompt("ok")));
-    symlinkSync(join(tmp, "elsewhere"), pd);
+    symlinkSync(join(tmp, "elsewhere"), pd, DIR_LINK);
     const linked = await list(local, projectId);
     expect(linked.ignored ?? []).toEqual([]);
     expect(linked.invalid).toEqual([expect.objectContaining({ source: "prompts/", reason: expect.stringContaining("link") })]);

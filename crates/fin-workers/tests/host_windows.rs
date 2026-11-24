@@ -426,13 +426,13 @@ fn concurrent_libuv_spawn_inherits_no_pipe() {
     let mut slow = Vec::new();
     let mut done = 0;
     while done < 200 && slow.len() < 5 {
-        let procs: Vec<ProcId> = (0..10)
+        let procs: Vec<(GroupId, ProcId)> = (0..10)
             .map(|_| {
                 let g = h.group();
-                h.worker(g)
+                (g, h.worker(g))
             })
             .collect();
-        for (i, &p) in procs.iter().enumerate() {
+        for (i, &(g, p)) in procs.iter().enumerate() {
             h.hello(p);
             let t0 = Instant::now();
             let exit = if i % 2 == 0 {
@@ -449,6 +449,10 @@ fn concurrent_libuv_spawn_inherits_no_pipe() {
             if took > Duration::from_millis(1500) {
                 slow.push((done, took, exit.reason));
             }
+            // Its group and leaf Jobs go once the exit is timed: up to 200 held to the host's
+            // teardown cost handles for nothing (#423, as #381 bounds Unix's).
+            h.group_empty(g);
+            h.host.close_group(g);
             done += 1;
         }
     }

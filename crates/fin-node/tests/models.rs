@@ -402,6 +402,9 @@ fn replacement_by_rename_detected() {
         .unwrap()
         .set_modified(mtime)
         .unwrap();
+    // Windows renames over no read-only file: the replacer clears the bit first (#499).
+    #[cfg(windows)]
+    store::set_writable(&file, true).unwrap();
     fs::rename(&swap, &file).unwrap();
     store::set_writable(&dir, false).unwrap();
     assert_ne!(
@@ -438,7 +441,7 @@ fn no_grant_writes_model_dir() {
     // The plugin profile built over them writes nothing under the store.
     let tmp = fx._tmp.path();
     let input = fin_sandbox::PluginInput {
-        store_dir: tmp.join("plugins/store/p"),
+        store_dir: tmp.join("plugins").join("store").join("p"),
         runtime: Vec::new(),
         system: Vec::new(),
         onnx_runtime: None,

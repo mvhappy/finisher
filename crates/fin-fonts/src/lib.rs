@@ -24,6 +24,7 @@ mod cache;
 mod catalog;
 #[cfg(feature = "fetch")]
 mod fetch;
+mod file_id;
 mod lock;
 mod merge;
 pub mod plan;

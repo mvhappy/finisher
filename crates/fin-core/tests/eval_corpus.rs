@@ -401,11 +401,11 @@ fn measured_caption_flag_matches_the_plans() {
 }
 
 /// The audio ranges test clipping: in every case with ranges over sounding items (a range
-/// over a silent timeline only checks the empty plan), some range starts or ends
-/// strictly inside a gain segment of the whole timeline's plan, and its plan has that
-/// segment cut at the range edge.
+/// over a silent timeline only checks the empty plan), some range starts or ends strictly
+/// inside a gain segment of the whole timeline's plan, and every range's plan keeps the whole
+/// plan's gain and pan segments that meet each item's span, uncut (audit RENDER-9).
 #[test]
-fn audio_ranges_cut_segments() {
+fn audio_ranges_keep_whole_segments() {
     let whole = |p: &Project, tl: &str| -> AudioPlan {
         eval_audio(p, tl, Rational::zero(), Rational::from_int(1_000_000)).unwrap()
     };
@@ -419,27 +419,28 @@ fn audio_ranges_cut_segments() {
         let mut cut = false;
         for &[from, to] in &case.audio {
             let plan = eval_audio(&project, &case.timeline, from, to).unwrap();
-            for item in &full.items {
-                let key = (&item.item, &item.track, &item.via);
-                let Some(part) = plan
-                    .items
-                    .iter()
+            for part in &plan.items {
+                let key = (&part.item, &part.track, &part.via);
+                let item = (full.items.iter())
                     .find(|i| (&i.item, &i.track, &i.via) == key)
-                else {
-                    continue;
-                };
-                for s in &item.gain {
-                    for edge in [from, to] {
-                        if s.from < edge && edge < s.to {
-                            let at = part.gain.iter().any(|g| g.from == edge || g.to == edge);
-                            assert!(at, "{id} {from}..{to}: {} not cut at {edge}", item.item);
-                            cut = true;
-                        }
-                    }
-                }
+                    .unwrap_or_else(|| panic!("{id} {from}..{to}: {} not in the whole", part.item));
+                let meets = |a: Rational, b: Rational| a < part.to && part.from < b;
+                let gain: Vec<_> = (item.gain.iter())
+                    .filter(|s| meets(s.from, s.to))
+                    .cloned()
+                    .collect();
+                let pan: Vec<_> = (item.pan.iter())
+                    .filter(|s| meets(s.from, s.to))
+                    .cloned()
+                    .collect();
+                let what = format!("{id} {from}..{to}: {}", part.item);
+                assert_eq!(part.gain, gain, "{what}: gain");
+                assert_eq!(part.pan, pan, "{what}: pan");
+                cut |=
+                    (item.gain.iter()).any(|s| [from, to].iter().any(|&e| s.from < e && e < s.to));
             }
         }
-        assert!(cut, "{id}: no audio range cuts a gain segment");
+        assert!(cut, "{id}: no audio range falls inside a gain segment");
     }
     assert!(cases_with_audio > 0);
 }
@@ -461,8 +462,10 @@ fn digest<'a>(rows: impl Iterator<Item = &'a Entry>, cases: &BTreeSet<String>) -
 /// The plan rows of every case without captions, as they were before plan 6D Task 7 grew the
 /// caption plan: those plans hold no caption, so their bytes must not move. Re-pinned by audit
 /// RENDER-3, whose `preRoll` moved the audio plans of ranges that clip an item's start (and
-/// those items' effect segments, now planned from the pre-roll); no frame plan moved.
-const NON_CAPTION_DIGEST: &str = "ca33f360108cecf94369592a816f8113da5d3a8f844fc98b90595e0b22bac978";
+/// those items' effect segments, now planned from the pre-roll); no frame plan moved. Re-pinned
+/// by audit RENDER-9, whose ranges keep the whole plan's gain and pan pieces where they cut an
+/// item's curves (the audio plans of such ranges only; no frame plan moved).
+const NON_CAPTION_DIGEST: &str = "a6daf9077727c7f399f7fc2dc8ad241ea4fcd68eaad2262b918c097df10e8aa8";
 
 /// The cases [`NON_CAPTION_DIGEST`] covers: every case without captions when it was taken.
 /// Cases added since are pinned by `corpus_plans_match_expected` and left out of it, as is
@@ -571,10 +574,10 @@ fn corpus_22_hash() {
 }
 
 /// The plan rows of cases 01 to 23 but [`MOVED_IN_6D_TASK_16`], as they were before plan 6D
-/// Task 4b added `frameBlend`. Re-pinned by audit RENDER-3 (audio plans only, as
+/// Task 4b added `frameBlend`. Re-pinned by audits RENDER-3 and RENDER-9 (audio plans only, as
 /// [`NON_CAPTION_DIGEST`]).
 const PRE_FRAME_BLEND_DIGEST: &str =
-    "1a7ee86dbc2dc4b1660e3e27849d4aeeba3f67c1da3d12cf794b851eda7f0ed1";
+    "c78bcb2158f30b7bee8a06709217c6adba2c2d69afd0972c960e998ac23dd627";
 
 /// The case whose plans plan 6D Task 16 moved on purpose (each mask's matte time,
 /// `MaskPlan.time`); the digests below leave it out and it stays pinned row by row.

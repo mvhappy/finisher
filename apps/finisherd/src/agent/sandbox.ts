@@ -32,9 +32,20 @@
 // the session's Seatbelt mark, which every descendant inherits. So a kill with `SIGKILL` of a
 // process under either launcher hangs it up (`SIGHUP`, which it never forwards) and falls back
 // to `SIGKILL` on its group after `REAP_GRACE_MS`; a `SIGKILL` would end the launcher before it
-// reaps. **Residual:** without the launcher (direct mode, where the profile is not ready on
-// this OS) a process that leaves its group outlives both, unconfined anyway. Windows closes it
-// with the launcher's job object (Task 9).
+// reaps. Without the launcher (direct mode, where the profile is not ready on this OS, and the
+// O5 CLI process) a process that leaves its group outlives both; so every sandbox's environment
+// carries a marker of its own (`FIN_SANDBOX_SCOPE`, random per opened sandbox, never per session),
+// which every process it starts inherits, Codex's own commands too (`shell_environment_policy.set`
+// is the sandbox's `env`), and on Linux the scope's close, after the group kills, kills by pid
+// every process still carrying it, in finisherd's own pid namespace only (`sandbox/marked-sweep.ts`,
+// issue #478; the marker is no secret
+// and grants nothing, see there). **Residual:** on macOS direct mode keeps the escape (`ps -E`
+// mixes argv into the environment; a structured read, `KERN_PROCARGS2` through fin-node, would
+// close it); a process that drops its environment (`env -i`, an `execve` with a new one) is
+// missed; a pid recycled in the instant between the synchronous re-check and the kill could be
+// hit (Node has no pidfd); a `finisherd` killed with `SIGKILL` never closes the scope (follow-up:
+// keep the marker beside `provider.pid` for `recoverAfterCrash`). Unconfined anyway. Windows
+// closes it with the launcher's job object (Task 9).
 // What the launcher itself reports, a failure to apply the policy (its line written back on
 // descriptor 3 before exit 78; a program's own exit 78 writes none), goes to `onViolation`
 // (`sandbox.violation`, spec §8.8). A seccomp kill (`SIGSYS`) is not attributed: without the
@@ -51,6 +62,7 @@
 // detection and the capability probe, under the same mode rules: a throwaway directory, no
 // project, no credential; the CLI's home for detection only (its spawn is the CLI's), never for
 // the probe. Non-spawning parts live in `sandbox-input.ts`.
+import { randomBytes } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -63,10 +75,12 @@ import { finError, toFinError } from "../errors.ts";
 import { grantTable, sessionOwner } from "../sandbox/broker.ts";
 import { resolveSandboxExecPath } from "../sandbox/exec.ts";
 import { killAll, startProcess } from "../sandbox/launch.ts";
+import { SCOPE_ENV, sweepMarked } from "../sandbox/marked-sweep.ts";
 import { currentSandboxStatus, profileWarning, type SandboxWarning } from "../sandbox/status.ts";
 import { type CliHome, cliEnv, cliHomeRule, ownHome, resolveCliHome, type Unconfinable } from "./cli-home.ts";
 import { unconfinedGuard } from "./cli-unconfined.ts";
-import { bothSpellings, refuseWritableInventory, serverWideRoots } from "./cli-overlap.ts";
+import { refuseWritableInventory, serverWideRoots } from "./cli-overlap.ts";
+import { pathWorker } from "./path-worker.ts";
 import { hostEnv as guardFs } from "./cli-paths.ts";
 import { assertSessionEnv, assertSpawnEnv, harnessExtra, hostEnv, sessionEnv } from "./sandbox-env.ts";
 import {
@@ -105,6 +119,8 @@ export {
 interface Prepared {
   readonly env: Record<string, string>;
   readonly workspace: string;
+  /** A session's workspace as configured, unresolved (`SessionSandbox.workspaceGiven`, #374); a host sandbox's has none. */
+  readonly workspaceGiven?: string;
   /** Where a process may start (at any depth). */
   readonly roots: readonly string[];
   readonly input: AgentInput;
@@ -173,7 +189,7 @@ export function openSessionSandbox(s: Session, harness: Harness, deps: SessionSa
           if (sid === null) throw finError("SANDBOX_UNAVAILABLE", "no SID for the project's container", { profile: "agent", os, need: "the project's container SID" });
           deps.allowPipe(sid);
         };
-        return { env, workspace, roots: [workspace, shared], input, beforeGrant };
+        return { env, workspace, workspaceGiven: join(dir, "workspace", s.id), roots: [workspace, shared], input, beforeGrant };
       },
     },
     deps,
@@ -305,6 +321,10 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
     await b.cleanup?.();
   };
   const parent = deps.parent ?? process.env;
+  // This sandbox's marker (module docs): its own, so a successor's processes are never swept.
+  const marker = randomBytes(16).toString("hex");
+  // Set once a process may start without the launcher: the close then sweeps the marker.
+  const unlaunched = { v: false };
   const open = Effect.tryPromise({
     try: async (): Promise<SessionSandbox> => {
       const status = (deps.status ?? currentSandboxStatus)();
@@ -318,7 +338,9 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       const mode: SandboxMode = unconfinable === "O10" ? "direct" : first;
       const cliDirect = unconfinable === "O5";
       const p = await b.prepare(mode, status.os);
-      const { env, workspace, input: base } = p;
+      const { workspace, input: base } = p;
+      const env = { ...p.env, [SCOPE_ENV]: marker };
+      unlaunched.v = mode === "direct" || cliDirect;
       if (mode === "launcher") {
         checkInput(base, status.os);
         p.beforeGrant?.();
@@ -341,12 +363,15 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       // this session's own roots and the server-wide ones (`cli-overlap.ts`), at the start (a clear
       // refusal) and at every check (`CliHomeRule.writable`). A host sandbox runs no agent: no check.
       // The server-wide roots are read afresh (the known projects, their sessions): review 7D codexo-14.
+      // As given: the guard spells them in its path worker (`path-job.ts`, #288), off the event loop.
       const writableNow = () =>
         built === undefined || home === undefined
           ? []
-          : bothSpellings([...p.roots, join(base.sessionDir, "tmp"), join(base.sessionDir, "provider"), ...built.write, ...serverWideRoots(deps.serverData, home, deps.projectDirs?.() ?? [], guardFs(platform), deps.sessionRoots?.())], guardFs(platform));
+          : [...p.roots, join(base.sessionDir, "tmp"), join(base.sessionDir, "provider"), ...built.write, ...serverWideRoots(deps.serverData, home, deps.projectDirs?.() ?? [], guardFs(platform), deps.sessionRoots?.())];
       if (built !== undefined && !b.host) refuseWritableInventory(built, writableNow(), b.harness, guardFs(platform));
       const rule = built === undefined || b.host ? built : { ...built, writableNow };
+      // The guard's path worker loads now, before the session's first file tool (#288).
+      if (rule !== undefined) void pathWorker().prewarm();
       return {
         env,
         status: status.agent,
@@ -354,6 +379,7 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
         ...(cliDirect ? { cliUnconfined: unconfinable } : {}),
         ...(warning === undefined ? {} : { warning }),
         workspace,
+        ...(p.workspaceGiven === undefined ? {} : { workspaceGiven: p.workspaceGiven }),
         ...(rule === undefined ? {} : { cliHome: rule }),
         spawn: (argv, opts) =>
           Effect.tryPromise({
@@ -417,6 +443,14 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
     Effect.promise(async () => {
       closed.v = true;
       await killAll(children, deps.killGraceMs ?? 5_000);
+      // What left its group without the launcher (module docs), on this host (`platform` may be
+      // a test's): Linux only.
+      if (unlaunched.v && process.platform === "linux") {
+        const swept = await sweepMarked(marker).catch(() => ({ outcome: "failed", killed: [] }));
+        // A sweep that skipped or ran out says so; one that found nothing, or swept all, is quiet.
+        // A fixed word, never an error's text (review r4 O2: nothing it carries reaches the log).
+        if (swept.outcome !== "none" && swept.outcome !== "swept") deps.log?.(`sandbox: the marked sweep of ${b.id} at close: ${swept.outcome} (${swept.killed.length} killed)`);
+      }
       await gone();
     }),
   );

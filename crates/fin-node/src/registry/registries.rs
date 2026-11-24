@@ -219,6 +219,7 @@ impl Registry {
             let host = HostCaps {
                 features: fin_plugin_api::host_features(),
                 host_api: fin_plugin_api::host_api(),
+                platform: super::host::platform(),
             };
             let mut out: Vec<Listing> = Vec::new();
             for id in ids(&inner, q.registry.as_deref()).map_err(tuf)? {

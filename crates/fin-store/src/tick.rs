@@ -25,6 +25,9 @@
 //! 6. compaction (`crate::compact`; holder only, writable and caught up), also under a test
 //!    lease.
 //!
+//! Every tick (poll or not) then runs one step of a seeded rebuild's background replay
+//! (`crate::diffs::step`, #384), after a failed step only on polls.
+//!
 //! Step 5's backup and step 6 can take seconds: with [`TickOptions`] off, the tick only notes
 //! them as due ([`Store::due_work`]) for the caller to run outside its tick.
 //!
@@ -278,6 +281,10 @@ impl Store {
         if self.follow_if_newer() {
             return Err(self.newer_takeover_refused());
         }
+        // A twin takes no lease until the next open renews its id (spec 4 §4.9.1).
+        if let Some(e) = self.shared_refusal() {
+            return Err(e);
+        }
         if !self.holding() {
             if !crate::reserved::dot_is_dir(&self.project_dir) {
                 return Err(CoreError::new(
@@ -371,7 +378,7 @@ impl Store {
     /// One acquisition attempt. Never creates `.finisher/`: a project folder that vanished
     /// must not come back empty.
     pub(crate) fn try_acquire(&mut self) -> bool {
-        if self.follow_if_newer() {
+        if self.follow_if_newer() || self.shared_refusal().is_some() {
             return false;
         }
         if !crate::reserved::dot_is_dir(&self.project_dir) {

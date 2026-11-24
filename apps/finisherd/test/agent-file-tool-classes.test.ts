@@ -9,8 +9,9 @@ import { CLI_HOME_TOOLS, SHELL_TOOLS, WRITE_TOOLS } from "../src/agent/permissio
 import { liftClass, NON_FILE_TOOLS, READ_TOOLS, SEARCH_TOOLS } from "../src/agent/path-rules.ts";
 
 describe("every asked or launched tool is classified (N-5)", () => {
-  test("Claude's --tools and the CLI-home guard's tools are each a file tool, an explicit non-file one or a shell", () => {
-    for (const tool of new Set([...CLI_TOOLS, SKILL_TOOL, ...CLI_HOME_TOOLS])) {
+  test("Claude's --tools, Codex's tools and the CLI-home guard's tools are each a file tool, an explicit non-file one or a shell", () => {
+    // Codex asks for `apply_patch` (a write) and `shell` (#289 nit).
+    for (const tool of new Set([...CLI_TOOLS, SKILL_TOOL, ...CLI_HOME_TOOLS, "apply_patch", "shell"])) {
       // A shell (Claude Code's `Bash` since 7D Task 20) is lifted by its command's text.
       if (SHELL_TOOLS.includes(tool)) {
         expect(liftClass(tool, WRITE_TOOLS), tool).toBe("text");

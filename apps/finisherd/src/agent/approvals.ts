@@ -72,7 +72,7 @@
 //   `budget` card is the runtime's own (`Runtime.approve` with its `add`).
 import { createHmac, randomBytes } from "node:crypto";
 import { join } from "node:path";
-import { type Approval, type ApprovalDecision, type Escalation, type FinError, FinRpcs, type FinRpcTag, type ListedRule, type Principal, type RememberScope, type RuleLayer, type Session } from "@finisher/contracts";
+import { type Approval, type ApprovalDecision, type Escalation, type FinError, FinRpcs, type FinRpcTag, isAgentSession, type ListedRule, type Principal, type RememberScope, type RuleLayer, type Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { authDir, readKeyFile, writeKeyFile } from "../auth/keys.ts";
 import type { AgentAsk } from "../chain/chain.ts";
@@ -129,6 +129,8 @@ export interface Subject {
   readonly escalation?: Escalation;
   /** `false`: no rule could lift this card, so no "remember" is offered and an answer with one is refused (module docs). */
   readonly remember?: false;
+  /** A built-in workspace card's `command` is relative to this root of the session's workspace (`builtin/workspace-names.ts`). */
+  readonly workspace?: "real" | "given";
 }
 
 export interface Asked {
@@ -474,7 +476,7 @@ export function agentAsk(approvals: Pick<Approvals, "ask">, sessions: AskSession
   return (input) =>
     Effect.gen(function* () {
       const { principal, ask } = input;
-      if (principal.kind !== "agent" || ask.command === undefined || ask.rule === undefined || ask.layer === undefined) return undefined;
+      if (!isAgentSession(principal) || ask.command === undefined || ask.rule === undefined || ask.layer === undefined) return undefined;
       const s = sessions.get(principal.id);
       if (s === undefined || sessions.activeRun(s.id) === null) return undefined;
       const { subject, hash } = yield* cardOf(input, { ...ask, command: ask.command, rule: ask.rule, layer: ask.layer }, key);
@@ -519,7 +521,7 @@ export type GrantPort = (input: PolicyInput, ask: Required<Pick<Ask, "command" |
 export function grantPort(approvals: Pick<AgentApprovals, "takeGrant" | "restoreGrant">, sessions: Pick<AskSessions, "get">, key: Buffer, afterConsume?: (sessionId: string, idem: string) => Promise<void>): GrantPort {
   return (input, ask) =>
     Effect.gen(function* () {
-      if (input.principal.kind !== "agent") return undefined;
+      if (!isAgentSession(input.principal)) return undefined;
       const s = sessions.get(input.principal.id);
       if (s === undefined) return undefined;
       const { hash } = yield* cardOf(input, ask, key);

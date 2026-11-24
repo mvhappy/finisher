@@ -268,6 +268,22 @@ describe("placingCommit", () => {
     expect([e.code, ran]).toEqual(["PROJECT_NOT_FOUND", false]);
   });
 
+  // #503: the index's folder (a project not open here) counts only while it still names the project.
+  test("an_indexed_folder_that_no_longer_names_the_project_fails_closed", async () => {
+    let ran = false;
+    const deps: PlaceDeps = { ...placing(), dirOf: () => undefined, indexedDirOf: () => projectDir };
+    const e = await Effect.runPromise(Effect.flip(placingCommit(deps, "p1", ops("assets/x.png"), Effect.sync(() => (ran = true)))));
+    expect([e.code, ran]).toEqual(["PROJECT_NOT_FOUND", false]);
+    writeFileSync(join(projectDir, "finisher.project.json"), JSON.stringify({ id: "p2", name: "n", schemaVersion: 1 }));
+    expect((await Effect.runPromise(Effect.flip(placingCommit(deps, "p1", ops("assets/x.png"), Effect.void)))).code).toBe("PROJECT_NOT_FOUND");
+    // Named, it is the folder: the workspace rule is checked there.
+    writeFileSync(join(projectDir, "finisher.project.json"), JSON.stringify({ id: "p1", name: "n", schemaVersion: 1 }));
+    const w = await Effect.runPromise(Effect.flip(placingCommit(deps, "p1", ops("workspace/s1/x.png"), Effect.void)));
+    expect((w.details as { reason?: string }).reason).toBe("workspaceAsset");
+    await Effect.runPromise(placingCommit(deps, "p1", ops("assets/x.png"), Effect.sync(() => (ran = true))));
+    expect(ran).toBe(true);
+  });
+
   test("the_folder_is_read_after_the_project_is_ensured", async () => {
     // A project not open here (a restart, an eviction): the registry knows its folder only once `ensure` reopened it.
     let open = false;

@@ -199,8 +199,9 @@ impl AnalysisCache {
     }
 
     /// Commits one artifact: `argsJson` is `{outDir, file, bytes, contentBlake3, artifact,
-    /// recipe, durationMs, projects?}`; resolves to `{entry, existed}` JSON. Call it only once
-    /// the job's process has exited (pl §3.5 rule 2).
+    /// recipe, durationMs, projects?, schema?}` (`schema`: the producing analyzer's
+    /// `artifactSchema`, required for a pack's kind, #451); resolves to `{entry, existed}` JSON.
+    /// Call it only once the job's process has exited (pl §3.5 rule 2).
     #[napi(catch_unwind, ts_return_type = "Promise<string>")]
     pub fn commit<'e>(&self, env: &'e Env, args_json: String) -> Result<Object<'e>> {
         self.run(env, move |c| {

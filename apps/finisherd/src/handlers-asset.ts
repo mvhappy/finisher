@@ -28,7 +28,7 @@ import { locationOf } from "./media/roots.ts";
 import type { ProbedFile, VettedOriginals } from "./media/vetted.ts";
 import { assetLimits, probeFor, probeLimit } from "./probe.ts";
 import { LOCAL } from "./principal.ts";
-import { type PlaceDeps, placeWorkspaceFile, workspaceTarget } from "./agent/workspace/place.ts";
+import { type PlaceDeps, placeDir, placeWorkspaceFile, workspaceTarget } from "./agent/workspace/place.ts";
 import type { ProjectRegistryShape } from "./projects.ts";
 
 /** What `asset.probe` needs: the registry (to open the project and read its pins) and the chain's view of projects. */
@@ -129,7 +129,7 @@ export function assetProbe(
     deps.registry.ensure(projectId),
     Effect.flatMap(requireAbsolute("path", path), (p) =>
       Effect.flatMap(Effect.promise(async () => {
-        const dir = place === true && deps.place !== undefined ? deps.place.dirOf(projectId) : undefined;
+        const dir = place === true && deps.place !== undefined ? await placeDir(deps.place, projectId) : undefined;
         return dir === undefined ? undefined : { dir, target: await workspaceTarget(dir, p) };
       }), (w): Effect.Effect<AssetProbeAnswer, FinError> => {
         if (w?.target !== undefined && deps.place !== undefined) {

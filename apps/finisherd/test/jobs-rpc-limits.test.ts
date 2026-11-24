@@ -117,7 +117,7 @@ describe("jobs RPC limits", () => {
 
   test("owners_are_limited_priority_is_a_persons_and_sizes_are_bounded", async () => {
     const t = await testEngine({ ownerLimit: 2 });
-    const { as } = rpc(t);
+    const { as, connections } = rpc(t);
     const a1 = as(agent("01agent1"));
     const local = as(LOCAL);
     const sleep = { kind: "test.sleep", params: { ms: 60_000 }, project: A };
@@ -136,6 +136,10 @@ describe("jobs RPC limits", () => {
     expect((await as(agent("01agent3")).ok("jobs.submit", { ...quick, project: A })).priority).toBe("normal");
     expect((await local.ok("jobs.submit", quick)).priority).toBe("normal");
     expect((await as(CONSOLE).ok("jobs.submit", quick)).priority).toBe("interactive");
+    // The owner's key from an agent session's process is no person present (#579): the default.
+    connections.useLineage({ match: (pid) => (pid === 400 ? { session: "S1", pid: 200, start: "t:20" } : undefined), lives: () => true });
+    expect((await as(CONSOLE, 400).ok("jobs.submit", quick)).priority).toBe("normal");
+    expect((await as(CONSOLE, 401).ok("jobs.submit", quick)).priority).toBe("interactive");
 
     const big = "x".repeat(JOB_PARAMS_MAX_BYTES);
     expect(err(await local.call("jobs.submit", { kind: "test.echo", params: { value: big } }))).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { max: JOB_PARAMS_MAX_BYTES } });

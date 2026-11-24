@@ -14,7 +14,7 @@ use fin_core::{
 };
 
 use super::*;
-use crate::backend::{FontPlan, Probed, Snapshot};
+use crate::backend::{FontPlan, Probed, ServerPlan, Snapshot};
 
 /// A project with a caption track `t3`; commits succeed at rev 2. Records the commits sent and
 /// how often `fonts.plan` was asked.
@@ -121,6 +121,10 @@ fn caption() -> Op {
 
 /// Plans one caption insert (pushed directly: `fin caption` commands arrive with Task 24).
 fn write_caption(backend: &Planning, globals: &Globals) -> Result<Value, CoreError> {
+    write_caption_on(backend, globals)
+}
+
+fn write_caption_on(backend: &dyn Backend, globals: &Globals) -> Result<Value, CoreError> {
     let mut b = Builder::new(backend, globals)?;
     b.inputs
         .push(json!({ "cmd": "caption.add", "args": { "text": "Hi" } }));
@@ -400,3 +404,6 @@ fn keyed_plan_error_looks_again() {
         assert_eq!(*backend.asked.borrow(), 2);
     }
 }
+
+#[path = "builder_keyed_tests.rs"]
+mod keyed;

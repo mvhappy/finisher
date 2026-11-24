@@ -44,8 +44,6 @@ pub use effects::{EffectDomain, effect_domain, effect_kinds};
 pub use item::slot_spec;
 pub(crate) use item::{MASK_CHOKE, generator_not_yet};
 pub use scopes::{get_marker, get_timeline, get_track, set_marker, set_timeline, set_track};
-#[cfg(test)]
-pub(crate) use style::SAFE_ZONES;
 pub use style::{get_style, set_style};
 
 /// One parameter: its path in its scope, type, whether keyframes may animate it, default, unit

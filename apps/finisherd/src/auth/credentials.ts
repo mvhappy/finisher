@@ -210,6 +210,7 @@ export class Credentials {
    * and never include a human-only one (`SCOPE_DENIED` naming them).
    */
   mint(by: Principal, req: MintRequest): { credential: Credential; file: CredentialFile } {
+    // person-check: behind the chain's human-only rule (auth.admin), which asks presence
     if (!by.human) throw humanOnly("auth.credential.mint", "auth.admin", by);
     return this.#mint(by, req, ulid(this.#clock()), "auth.credential.mint");
   }

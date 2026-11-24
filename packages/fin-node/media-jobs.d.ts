@@ -1,6 +1,6 @@
-// The media job calls of `Engine` (re-exported and merged into the class by `index.d.ts`): the
+// The media job calls of `Engine` (re-exported by `index.d.ts`, merged into the class by `engine.d.ts`): the
 // inputs `finisherd`'s media kinds prepare before a worker runs, and an export's pre-submit
-// facts. Types only; the calls are `Engine` methods in `index.js`.
+// facts. Types only; the calls are `Engine` methods in `engine.js`.
 //
 // Schema 9 (arch D40): a record names an asset's file by a root and a path below it. Each call
 // that reads originals takes `roots` first, the `Roots` JSON `{project, libraries: {id: dir},

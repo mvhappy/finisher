@@ -18,7 +18,7 @@
 // `PLUGIN_PROTOCOL {reason: badResult}`, one over the line cap `{reason: tooLarge, bytes}`; an
 // error line that does not fit (or serialise) is sent again with its message cut to 1 KiB and
 // no details, and failing that as a fixed `PLUGIN_PROTOCOL {reason: tooLarge, bytes}`.
-import type { CommandOut, CommandRun, HookReply, HookRequest, HookRun, HostMethod, JobError, Op, PluginContext, PluginStart, WorkerMsg } from "@finisher/core-types";
+import type { CommandOut, CommandRun, HookReply, HookRun, HostMethod, JobError, Op, PluginContext, PluginHookRequest as HookRequest, PluginStart, WorkerMsg } from "@finisher/core-types";
 import { EXIT_HOST_GONE, Envelope, type EnvelopeIo, type Incoming, LineTooLong } from "./envelope.ts";
 import { cancelledError, codes, fromJobError, type PluginError, protocolError, toPluginError } from "./errors.ts";
 import { Host } from "./host.ts";
@@ -46,7 +46,7 @@ export type CommandHandler = (args: any, host: Host) => CommandResult | Promise<
 /** What a hook handler returns: a `HookReply`, or nothing for `allow`. */
 export type HookResult = HookReply | undefined | void;
 
-/** A hook handler: `req` is the event's request; `block` refuses a blocking event's action. */
+/** A hook handler: `req` is the event's request (the project by id, no folder: #439); `block` refuses a blocking event's action. */
 export type HookHandler = (req: HookRequest, host: Host) => HookResult | Promise<HookResult>;
 
 export interface PluginDefinition {
@@ -240,7 +240,11 @@ export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyA
     const handler = Object.hasOwn(hooks, run.handler) ? hooks[run.handler] : undefined;
     if (handler === undefined) throw protocolError(`this plugin has no hook handler ${JSON.stringify(run.handler)}`, { reason: "unknownHook", handler: run.handler });
     const host = new Host(ctx, undefined, j.abort.signal, (m, p) => call(j, m, p), new JobFiles(roots, ctx.handles, start.files));
-    return void finish(j, { value: toHookOut(await handler(req, host)) });
+    // The project by id only, whatever the host sent: an older host's `project.dir` never
+    // reaches a handler (#439).
+    const { project, ...rest } = req as HookRequest & { project?: { id?: unknown } | null };
+    const own: HookRequest = { ...rest, ...(project === undefined || project === null ? {} : { project: { id: String(project.id) } }) };
+    return void finish(j, { value: toHookOut(await handler(own, host)) });
   }
 
   function onStart(start: PluginStart): void {

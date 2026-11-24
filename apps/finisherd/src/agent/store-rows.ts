@@ -1,7 +1,8 @@
 // Rows of the `agent` chain and their mapping to the contracts' records (plan 7A Decision 1).
 // Only `store.ts` and `store-tables.ts` use it.
-import type { AgentProvider, Approval, ApprovalKind, FinError, Node, NodeKind, Run, RunStatus, RunTrigger, Session, Usage } from "@finisher/contracts";
+import { type AgentProvider, type Approval, type ApprovalKind, EvalTag, type FinError, type KnownNodeKind, type Node, type Run, type RunStatus, type RunTrigger, type Session, type Usage } from "@finisher/contracts";
 import type { BudgetSpec, Harness, Mode, SessionStatus, Weights } from "@finisher/contracts";
+import { Schema } from "effect";
 import { finError } from "../errors.ts";
 import type { Carve } from "./carve.ts";
 import type { SessionEffect, SessionState } from "./session.ts";
@@ -26,8 +27,9 @@ export interface NewSession {
   readonly rootBranch?: string;
   readonly base: { readonly branch: string; readonly seq: number; readonly hash?: string };
   readonly parent?: string;
-  /** `savedPrompt`: started from a saved prompt (7B Task 10). */
-  readonly trigger?: "savedPrompt";
+  /** `savedPrompt`: started from a saved prompt (7B Task 10); `eval`: with an eval tag (7H Task 6). */
+  readonly trigger?: "savedPrompt" | "eval";
+  readonly eval?: EvalTag;
   /** A child's (7B Task 6): the top of its tree and its depth below it; a root names neither. */
   readonly rootSession?: string;
   readonly depth?: number;
@@ -44,7 +46,7 @@ export interface NewSession {
 export interface NewNode {
   readonly sessionId: string;
   readonly runId: string;
-  readonly kind: NodeKind;
+  readonly kind: KnownNodeKind;
   readonly providerId?: string;
   /** Required for `toolCall` and `toolResult`: the Finisher call id (`FIN_CALL`). */
   readonly callId?: string;
@@ -117,11 +119,13 @@ export interface SessionRow {
   tools: string | null;
   /** Agent 0012: the base head's hash (a critic on a branch under review, 7B Task 12). */
   baseHash: string | null;
+  /** Agent 0014: an eval session's tag (JSON). */
+  eval: string | null;
 }
 
 export const SESSION_COLUMNS =
   "id, projectId, harness, provider, model, weights, role, mode, rootBranch, baseBranch, baseSeq, parent, status, " +
-  "statusReason, runId, approvals, credentialId, providerRef, budget, usage, createdBy, createdAt, endedAt, title, rootSession, depth, trigger, tools, baseHash";
+  "statusReason, runId, approvals, credentialId, providerRef, budget, usage, createdBy, createdAt, endedAt, title, rootSession, depth, trigger, tools, baseHash, eval";
 
 export interface RunRow {
   id: string;
@@ -201,8 +205,24 @@ export function toSession(r: SessionRow): Session {
     createdAt: r.createdAt,
     ...opt("endedAt", r.endedAt),
     ...opt("title", r.title),
-    ...(r.trigger === "savedPrompt" ? { trigger: "savedPrompt" as const } : {}),
+    ...(r.trigger === "savedPrompt" || r.trigger === "eval" ? { trigger: r.trigger } : {}),
+    ...storedTag(r.eval),
   };
+}
+
+const decodeTag = Schema.decodeUnknownExit(EvalTag);
+
+/** A row's eval tag, checked: one that is not an `EvalTag` (a corrupt row) is left out, never thrown on each read. */
+function storedTag(json: string | null): { eval?: EvalTag } {
+  if (json === null) return {};
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch {
+    return {};
+  }
+  const got = decodeTag(raw, { onExcessProperty: "ignore" });
+  return got._tag === "Success" ? { eval: got.value } : {};
 }
 
 /** The state machine's view of a row. */
@@ -236,7 +256,7 @@ export function toNode(r: NodeRow): Node {
     runId: r.runId,
     sessionId: r.sessionId,
     seq: r.seq,
-    kind: r.kind as NodeKind,
+    kind: r.kind as KnownNodeKind,
     ...opt("providerId", r.providerId),
     ...opt("callId", r.callId),
     ...(r.payload === null ? {} : { payload: JSON.parse(r.payload) as unknown }),
@@ -344,7 +364,7 @@ export function sessionInsertArgs(s: NewSession, status: string, now: number): A
     s.id, s.projectId, s.harness, s.provider, s.model, s.weights, s.role, s.mode, s.rootBranch ?? null, s.base.branch, s.base.seq,
     s.parent ?? null, status, s.id, s.providerRef ?? null, JSON.stringify(s.budget), JSON.stringify(ZERO_USAGE), JSON.stringify(s.createdBy),
     now, s.title ?? null, s.rootSession ?? null, s.depth ?? 0, s.trigger ?? null, s.tools === undefined ? null : JSON.stringify(s.tools),
-    s.base.hash ?? null,
+    s.base.hash ?? null, s.eval === undefined ? null : JSON.stringify(s.eval),
   ];
 }
 
@@ -380,7 +400,7 @@ const HELD_BUDGET =
 
 /** Every statement `AgentStore` prepares, once, by name. */
 export const STORE_SQL: Readonly<Record<string, string>> = {
-  insertSession: `INSERT INTO sessions (${SESSION_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, '[]', ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`,
+  insertSession: `INSERT INTO sessions (${SESSION_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, '[]', ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
   session: `SELECT ${SESSION_COLUMNS} FROM sessions WHERE id = ?`,
   setState: "UPDATE sessions SET status = ?, statusReason = ?, runId = ?, approvals = ?, endedAt = COALESCE(endedAt, ?) WHERE id = ?",
   live: "SELECT id FROM sessions WHERE status IN ('starting', 'running', 'waitingApproval') ORDER BY id",

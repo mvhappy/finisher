@@ -3500,7 +3500,17 @@ impl Parser {
                     if frame_id_length > 16 {
                         return Err(format!("Invalid frame_id_length {}", frame_id_length));
                     }
-                    (1 << frame_id_length) + self.current_frame_id - self.prev_frame_id
+                    // Finisher patch (PATCHES.md 14): a previous id at or past
+                    // `(1 << frame_id_length) + current_frame_id` (one a sequence header with
+                    // longer ids allowed) took the difference below zero.
+                    ((1 << frame_id_length) + self.current_frame_id)
+                        .checked_sub(self.prev_frame_id)
+                        .ok_or_else(|| {
+                            format!(
+                                "Invalid frame_id: prev_frame_id = {}, current_frame_id = {}",
+                                self.prev_frame_id, self.current_frame_id
+                            )
+                        })?
                 };
 
                 if self.prev_frame_id == self.current_frame_id

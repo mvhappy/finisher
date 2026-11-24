@@ -31,8 +31,8 @@ use fin_core::events::{BranchId, Code, Ctx, Name, Source};
 use fin_core::{CommittedTx, CoreError, Link, Op, Tx};
 use fin_journal::Journal;
 use fin_store::{
-    BranchCreated, DropManyReport, Generation, HistoryResult, MergeReport, RecoverReport, Store,
-    StoreError, WriteOutcome,
+    BranchCreated, CommitAnswer, DropManyReport, Generation, HistoryResult, MergeReport,
+    RecoverReport, Store, StoreError, WriteOutcome,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -444,7 +444,7 @@ impl Attempt {
 /// `tx.commit` inside `with_store`: the commit under `meta`'s write guard
 /// ([`guard_of_meta`]; a malformed one is `INVALID_OP` before anything is logged or written),
 /// `after` (the font rescan) on success, the reply encoded, then the `log.commit` entry.
-/// Returns the `CommittedTx` JSON.
+/// Returns the [`CommitAnswer`] JSON: a plan answered from a committed txId is `deduped`.
 pub(crate) fn commit(
     s: &mut Store,
     j: &Journal,
@@ -472,9 +472,14 @@ pub(crate) fn commit(
             if !plan {
                 after(s, &c);
             }
-            let json = encode(&c)?;
+            let deduped = plan && note == Some(WriteOutcome::Deduped);
+            let answer = CommitAnswer {
+                committed: c,
+                deduped,
+            };
+            let json = encode(&answer)?;
             if let Some(a) = attempt {
-                a.committed(note, micros, c);
+                a.committed(note, micros, answer.committed);
             }
             Ok(json)
         }

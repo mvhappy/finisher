@@ -28,4 +28,5 @@ export {
   toCommandOut,
   toHookOut,
 } from "./runtime.ts";
-export type { HandleInfo, HookReply, HookRequest, PluginFile } from "@finisher/core-types";
+// `HookRequest` is the plugin protocol's request: the project by id, never its folder (#439).
+export type { HandleInfo, HookReply, PluginHookRequest as HookRequest, PluginFile } from "@finisher/core-types";

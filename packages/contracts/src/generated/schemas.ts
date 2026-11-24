@@ -121,6 +121,8 @@ export const ColourTagsSchema = Schema.Struct({
   transfer: TransferSchema,
 });
 export const colourTagsMatches: Same<typeof ColourTagsSchema.Type, T.ColourTags> = true;
+export const CommitAnswerSchema = opaque<T.CommitAnswer>();
+export const commitAnswerMatches: Same<typeof CommitAnswerSchema.Type, T.CommitAnswer> = true;
 export const CompactReportSchema = Schema.Struct({
   abandoned: Schema.mutable(Schema.Array(Schema.mutable(Schema.Tuple([Schema.String, Schema.String])))),
   deleted: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
@@ -284,7 +286,7 @@ export const hookHarnessMatches: Same<typeof HookHarnessSchema.Type, T.HookHarne
 export const HookModeSchema = Schema.Union([AgentModeSchema, Schema.String]);
 export const hookModeMatches: Same<typeof HookModeSchema.Type, T.HookMode> = true;
 export const HookProjectSchema = Schema.Struct({
-  dir: Schema.String,
+  dir: Schema.optionalKey(Schema.String),
   id: Schema.String,
 });
 export const hookProjectMatches: Same<typeof HookProjectSchema.Type, T.HookProject> = true;

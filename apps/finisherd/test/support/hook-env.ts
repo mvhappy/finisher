@@ -10,10 +10,16 @@ export const WINDOWS_HOOK_ENV = ["HOMEDRIVE", "HOMEPATH", "LOGONSERVER", "SYSTEM
 /** Their values: the home is the hook's private temp; nothing names the server's user. */
 export function expectWindowsHookEnv(env: Readonly<Record<string, string>>): void {
   expect(env.USERPROFILE).toBe(env.HOME);
-  expect(`${env.HOMEDRIVE}${env.HOMEPATH}`).toBe(env.HOME);
+  // Seen through a session (a hook's reported context), every host path is `<path>` (#496): a
+  // drive and its path are then scrubbed apart.
+  const scrubbed = env.HOME === "<path>";
+  const drive = (d: string | undefined) => /^[A-Za-z]:$/.test(d ?? "");
+  if (scrubbed) expect({ HOMEDRIVE: drive(env.HOMEDRIVE), HOMEPATH: env.HOMEPATH }).toEqual({ HOMEDRIVE: true, HOMEPATH: "<path>" });
+  else expect(`${env.HOMEDRIVE}${env.HOMEPATH}`).toBe(env.HOME);
   expect({ USERNAME: env.USERNAME, USERDOMAIN: env.USERDOMAIN, LOGONSERVER: env.LOGONSERVER }).toEqual({ USERNAME: "", USERDOMAIN: "", LOGONSERVER: "" });
   expect(env.WINDIR).toBe(env.SystemRoot);
-  expect(env.SYSTEMDRIVE).toBe(env.SystemRoot!.slice(0, 2));
+  if (scrubbed) expect({ SYSTEMDRIVE: drive(env.SYSTEMDRIVE), SystemRoot: env.SystemRoot }).toEqual({ SYSTEMDRIVE: true, SystemRoot: "<path>" });
+  else expect(env.SYSTEMDRIVE).toBe(env.SystemRoot!.slice(0, 2));
   const values = new Set(Object.values(env));
   for (const k of ["USERPROFILE", "USERNAME", "USERDOMAIN", "LOGONSERVER", "HOMEPATH"]) {
     const real = process.env[k];

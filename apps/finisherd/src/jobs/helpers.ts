@@ -174,7 +174,7 @@ export class Helpers {
         if (e.type === "hello") {
           const h = e.hello;
           // A helper's hello names no family and no worker kinds (9b review L4).
-          if (h.role !== "helper" || h.id !== p.spec.id || h.kind !== p.spec.kind || (h.family ?? "") !== "" || (h.kinds ?? []).length > 0) {
+          if (h.role !== "helper" || h.id !== p.spec.id || h.kind !== p.spec.kind || (h.family ?? "") !== "" || (h.kinds ?? []).length > 0) { // kind-check: a helper kind
             const what = h.family === undefined || h.family === "" ? "" : ` of family ${h.family}`;
             const err = helperFailed(p.spec, "WORKER_PROTOCOL_MISMATCH", `its hello names ${h.role} ${h.kind ?? "?"}:${h.id ?? "?"}${what}`);
             this.#failed(err);

@@ -55,7 +55,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     let todo = p.todo();
     match make(&p, &todo, ctx, warm) {
         Ok(v) => Ok(v),
-        // The content (or the adapter) is at fault: every item still to make fails with it.
+        // The content (or the adapter) is at fault before any item: every item fails with it.
         Err(Fail::Item(e)) => {
             for i in &todo {
                 ctx.begin(i);
@@ -187,7 +187,11 @@ fn make(
             Err(f) => return Err(f),
         }
     }
-    let complete = m.finish(warm)?;
+    // Every item is acknowledged: a failure now is the job's, never the items' again (#254).
+    let complete = m.finish(warm).map_err(|f| match f {
+        Fail::Item(e) => Fail::Job(e),
+        f => f,
+    })?;
     Ok(m.run(made, frames, complete))
 }
 

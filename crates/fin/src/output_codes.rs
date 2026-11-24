@@ -373,6 +373,8 @@ pub(super) const USAGE_CODES: &[&str] = &[
     // registry's root changed, `details.reason: rootChanged`): name one with `--registry`.
     "MANIFEST_TOO_LARGE",
     "REGISTRY_AMBIGUOUS",
+    // A command alias that has retired (arch D54): `{command, use}`, the fix the new words.
+    "COMMAND_RETIRED",
 ];
 
 /// Codes that mean "unavailable, in use, or try again later" (exit 5): no usable server, or
@@ -473,4 +475,6 @@ pub(super) const UNAVAILABLE_CODES: &[&str] = &[
     "TOKEN_RATE_LIMITED",
     // A branch policy change waits for the project's writes in flight (5E Decision 18): try again.
     "POLICY_BUSY",
+    // The WASM core's pending-op queue is full (arch D50, #321).
+    "PENDING_FULL",
 ];

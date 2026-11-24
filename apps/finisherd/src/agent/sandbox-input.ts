@@ -66,6 +66,12 @@ export interface SessionSandbox {
   /** `workspace/<sessionId>/`, the session's working directory (a host sandbox's own). */
   readonly workspace: string;
   /**
+   * `workspace` as configured (`<project>/workspace/<sessionId>`), never resolved: with
+   * `workspace`, the session workspace its requests are judged against (`session-workspace.ts`,
+   * #374). Absent on a host sandbox and a test's own: requests resolve the workspace per request.
+   */
+  readonly workspaceGiven?: string;
+  /**
    * The `cliHome` rule of this instance's CLI home (`permissions.ts`, spec §7.4): its roots,
    * resolved when the sandbox opened. Absent for a harness without one and for the probe.
    */
@@ -119,6 +125,8 @@ export interface SessionSandboxDeps {
   readonly parent?: NodeJS.ProcessEnv;
   /** How long a killed process group may take to go at scope close (default 5 s). */
   readonly killGraceMs?: number;
+  /** The server's log: a marked sweep at scope close that did not finish (`sandbox/marked-sweep.ts`). */
+  readonly log?: (message: string) => void;
   /** Windows: the server's ACL broker (plan 7C Task 10). */
   readonly acl?: AclBroker;
   /** Windows: admits a container SID on the server's pipe (`PipeServer.allow`). */
