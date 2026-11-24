@@ -26,7 +26,7 @@ import { FinError, type JobView, type Principal } from "@finisher/contracts";
 import type { CommandRun, CommittedTx, PluginCommandRunRequest, PluginCommandRunResult } from "@finisher/core-types";
 import { pluginCommandOutcome } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
-import { branchNotAllowed } from "../../chain/fixes.ts";
+import { branchNotAllowed, branchNotReadable } from "../../chain/fixes.ts";
 import { ulid } from "../../control/ulid.ts";
 import { finError } from "../../errors.ts";
 import type { JobEngine } from "../../jobs/api.ts";
@@ -185,7 +185,7 @@ export function makeCommandRun(d: CommandRunDeps) {
         const reach = d.host.reach?.();
         if (reach === undefined) return yield* Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not run plugin commands", {}));
         yield* checkBranch(rights, req.projectId, branch, reach).pipe(
-          Effect.catchIf((e) => e.code === "BRANCH_NOT_ALLOWED", () => Effect.fail(branchNotAllowed("plugin.command.run", req.branch ?? "main"))),
+          Effect.catchIf((e) => e.code === "BRANCH_NOT_ALLOWED", () => Effect.fail((e.info.writes ? branchNotAllowed : branchNotReadable)("plugin.command.run", req.branch ?? "main"))),
         );
       }
       const snap = yield* d.projects.snapshot(req.projectId, branch);

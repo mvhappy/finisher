@@ -126,10 +126,13 @@ describe("plugin commands on a server", () => {
     const record = ok<{ tx: { author: string } }>(await local.call("tx.get", { projectId, txId: mine.txId }));
     expect(stamped).toBe(record.tx.author);
     expect(stamped).toBe(`agent:editor:${opened.session.id}`);
-    const refused = code(await run(a, projectId, "plugin:@test/probe/edit", txOut(ops), { branch: "main" }));
-    expect(["BRANCH_NOT_ALLOWED", "PROJECT_NOT_FOUND"]).toContain(refused);
-    // A transaction with no ops is refused alike (spec 8 §24.4: only the write is skipped).
-    expect(code(await run(a, projectId, "plugin:@test/probe/edit", txOut([]), { branch: "main" }))).toBe(refused);
+    // Refused before its snapshot is read or a job runs (#532), a dry run and an empty transaction alike.
+    const jobs = await commandJobs(local);
+    for (const [out, more] of [[txOut(ops), {}], [txOut(ops), { dryRun: true }], [txOut([]), {}]] as const) {
+      const e = await run(a, projectId, "plugin:@test/probe/edit", out, { branch: "main", ...more });
+      expect(e.ok ? undefined : { code: e.error.code, tag: (e.error.details as { tag?: string }).tag }).toEqual({ code: "BRANCH_NOT_ALLOWED", tag: "plugin.command.run" });
+    }
+    expect(await commandJobs(local)).toEqual(jobs);
 
     // A rule that asks before `tx.commit`: the host's dry run is a dry run to the policy (no card),
     // the real commit asks a person.
@@ -182,11 +185,14 @@ describe("plugin commands on a server", () => {
     const read = '{"kind":"data","value":{"rev":$REV}}';
     // Its own branch: the command runs.
     expect(ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/look", read, { branch: root }, { read: true })).outcome).toBe("data");
-    // `main` (outside its subtree), named or by default: refused, and no plugin.command job is submitted.
+    // A branch inside its subtree (made from its root): the command runs there too.
+    const child = ok<{ branch: { id: string } }>(await local.call("branch.create", { projectId, txId: "b-child", author: "ann", name: "child", from: root })).branch;
+    expect(ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/look", read, { branch: child.id }, { read: true })).outcome).toBe("data");
+    // `main` (outside its subtree), named or by default: refused in read words, and no plugin.command job is submitted.
     const before = await commandJobs(local);
     for (const more of [{}, { branch: "main" }]) {
       const e = await run(a, projectId, "plugin:@test/probe/look", read, more, { read: true });
-      expect(e.ok ? undefined : { code: e.error.code, tag: (e.error.details as { tag?: string }).tag }).toEqual({ code: "BRANCH_NOT_ALLOWED", tag: "plugin.command.run" });
+      expect(e.ok ? undefined : { code: e.error.code, tag: (e.error.details as { tag?: string }).tag, read: e.error.message.includes("may not read") }).toEqual({ code: "BRANCH_NOT_ALLOWED", tag: "plugin.command.run", read: true });
     }
     expect(await commandJobs(local)).toEqual(before);
   });
