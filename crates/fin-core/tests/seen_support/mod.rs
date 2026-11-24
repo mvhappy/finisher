@@ -3,7 +3,7 @@
 #![allow(dead_code)]
 
 use crate::common::*;
-use fin_core::rebase::{Conflict, Judge, Since, Window, rewind, seen_conflicts};
+use fin_core::rebase::{Conflict, Judge, Since, Window, rewind};
 use fin_core::{
     ApplyMode, ChangeKind, CommittedTx, DeleteMode, Edge, EffectAdd, InsertMode, Interp, ItemBody,
     ItemDelete, ItemInsert, ItemTrim, KeyframeSet, MemIds, Op, ParamSet, ParamValue, Project,
@@ -17,8 +17,6 @@ pub struct Log {
     pub records: Vec<CommittedTx>,
     pub inverses: Vec<Vec<Op>>,
     pub ids: MemIds,
-    /// Migration: the diff judgment refuses where the state one passes (a known over-refusal).
-    pub old_over_refuses: Option<&'static str>,
 }
 
 /// The mode a tx is applied in: internal when an op is (an undo's `track.restore`).
@@ -37,7 +35,6 @@ impl Log {
             states: vec![p],
             records: Vec::new(),
             inverses: Vec::new(),
-            old_over_refuses: None,
         }
     }
 
@@ -74,21 +71,14 @@ impl Log {
         }
     }
 
-    /// Alice's `ops`, planned at `base`, judged with `seen` (by states, [`Log::judged`]).
+    /// Alice's `ops`, planned at `base`, judged with `seen` ([`Log::judged`]).
     pub fn judge(&self, seen: u64, base: u64, ops: Vec<Op>) -> Option<Vec<Conflict>> {
         let t = mine("alice", "tx-mine", base, ops);
         let frame = &self.states[base as usize];
         let own = apply_tx_mode(frame, &t, &mut MemIds::after(frame), mode_of(&t))
             .unwrap()
             .diff;
-        let w = self.window(seen, base);
-        let old = seen_conflicts(&t, &own, &w).unwrap().map(|c| c.into_vec());
-        let new = self.judged(&t, &own, &w).unwrap();
-        // Migration: the state judgment refuses at least what the diff one did.
-        if self.old_over_refuses.is_none() {
-            assert!(old.is_none() || new.is_some(), "old {old:?}, new none");
-        }
-        new
+        self.judged(&t, &own, &self.window(seen, base)).unwrap()
     }
 
     /// `t` (its diff at the base `own`) judged over `w` with [`Judge`], every state of the

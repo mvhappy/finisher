@@ -10,7 +10,7 @@ mod seen_support;
 use common::gen4c::{TEST_SANS, asset_pin, catalog_pin, font_asset, pin, sha};
 use common::moves::with_v2;
 use common::*;
-use fin_core::rebase::{reasons, remap_conflict, seen_conflicts, seen_entity_conflicts};
+use fin_core::rebase::{Judge, reasons, remap_conflict};
 use fin_core::{
     AssetKind, AssetMove, AssetUpdate, BinAdd, ChangeKind, Edge, FontFace, FontFile, FontFormat,
     FontRepin, FontUnpin, ItemSplit, KeyframeRemove, MarkerAdd, MemIds, Op, Project, Rational,
@@ -384,7 +384,8 @@ fn overflowing_position_is_an_error() {
     let own = apply_tx(frame, &mine, &mut MemIds::after(frame))
         .unwrap()
         .diff;
-    let got = seen_conflicts(&mine, &own, &log.window(0, 1));
+    let w = log.window(0, 1);
+    let got = Judge::new(&mine, &own, &w).map(|_| ());
     assert_eq!(got.unwrap_err().code, "TIME_OVERFLOW");
 }
 
@@ -528,7 +529,7 @@ fn failed_op_is_judged_by_what_it_names() {
             insert("$x", "t2", secs(0), "a1", secs(0), secs(5)),
         ],
     );
-    let all = seen_entity_conflicts(&t, 1, &log.window(0, 1))
+    let all = Judge::failed_op(&t, 1, &log.window(0, 1))
         .unwrap()
         .expect("a conflict")
         .into_vec();
@@ -542,8 +543,5 @@ fn failed_op_is_judged_by_what_it_names() {
         (1, reasons::REMOVED, Some("b1"))
     );
     // Seen the removal: nothing to judge.
-    assert_eq!(
-        seen_entity_conflicts(&t, 1, &log.window(1, 1)).unwrap(),
-        None
-    );
+    assert_eq!(Judge::failed_op(&t, 1, &log.window(1, 1)).unwrap(), None);
 }

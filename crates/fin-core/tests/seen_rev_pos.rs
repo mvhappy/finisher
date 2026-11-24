@@ -7,7 +7,7 @@ mod seen_support;
 
 use common::moves::{slide, with_v2};
 use common::*;
-use fin_core::rebase::{Conflict, reasons, remap_conflict, seen_conflicts};
+use fin_core::rebase::{Conflict, reasons, remap_conflict};
 use fin_core::{
     ApplyMode, ChangeKind, Edge, InsertMode, ItemMove, ItemSplit, MemIds, Op, Shift, TrackAdd,
     TrackKind, TrackMove, apply_tx, apply_tx_mode, rebase_tx,
@@ -268,7 +268,6 @@ fn end_moved_by_an_earlier_record_of_the_window_is_named() {
 #[test]
 fn lift_before_the_last_item_passes() {
     let mut log = Log::new(with_clips(&[10, 10]));
-    log.old_over_refuses = Some("a lift before the last item");
     log.commit("bob", "b1", vec![lift("c1")]);
     assert_eq!(log.judge(0, 1, vec![ins("$x", 20, 5)]), None);
 }
@@ -341,8 +340,7 @@ fn deleted_address_at_the_same_time_is_moved() {
 }
 
 /// An internal batch made only of client op variants (a literal-id `asset.add` and an
-/// insert) is replayed in the mode the store applied it in (`Window::mode`), not the one its
-/// ops suggest.
+/// insert) is read in the mode the store applied it in (`Window::mode`).
 #[test]
 fn window_mode_is_the_apply_mode() {
     let mut log = Log::new(with_clips(&[10]));
@@ -358,9 +356,8 @@ fn window_mode_is_the_apply_mode() {
         .unwrap()
         .diff;
     let mut w = log.window(0, 1);
-    assert!(seen_conflicts(&t, &own, &w).is_err());
     w.mode = Some(ApplyMode::Internal);
-    let all = seen_conflicts(&t, &own, &w).unwrap().unwrap().into_vec();
+    let all = log.judged(&t, &own, &w).unwrap().unwrap();
     assert_eq!(
         (all[0].op_index, all[0].reason.as_str()),
         (1, reasons::MOVED_SINCE_SEEN)
@@ -451,7 +448,6 @@ fn time_form_key_moved_after_the_base_is_refused() {
 #[test]
 fn mixed_appends_in_one_record_pass() {
     let mut log = Log::new(with_clips(&[10]));
-    log.old_over_refuses = Some("#582: mixed appends in one record");
     log.commit("bob", "b1", vec![ins("$y", 10, 5), overwrite("$z", 15, 5)]);
     assert_eq!(log.judge(0, 1, vec![ins("$x", 20, 5)]), None);
 }

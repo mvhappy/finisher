@@ -4,15 +4,20 @@
 //!
 //! - **Entities it writes** (changes, removes, puts back): existence, the container chain, the
 //!   entity's value and each ancestor's own fields ([`entity`]). An item's value holds its
-//!   absolute `start`, so a ripple that moved it shows; it holds its effects and keys, as an
-//!   effect's holds its own keys and its place. A track or timeline it changes or removes is
-//!   read by its own fields; one it puts back whole, with everything on it.
+//!   absolute `start`, so a ripple that moved it shows; it holds its effects, keys and the
+//!   transitions at its cuts, as an effect's holds its own keys and its place, a transition's
+//!   its cut and a font pin's its fallback place. A track or timeline it changes or removes is
+//!   read by its own fields; one it puts back whole, with everything on it. One it creates
+//!   under a literal id (a pin's key, a restore) is read as one it writes.
 //! - **Entities it uses**: existence only. One it follows (changes only while it exists): its
 //!   value while it exists, never its removal.
 //! - **Addresses**: a position `(track, p)` reads the item covering `p` (and where in it), the
-//!   items starting and ending at `p`, and the track's end when `p` is at or past it ([`at`]);
-//!   a list slot reads the list's members ([`list`]); a time-form keyframe op reads the key
-//!   at its time ([`key_at`], what `canonicalize_mode` resolves it to).
+//!   items starting and ending at `p`, the track's end when `p` is at or past it, and the items
+//!   an overwrite from it covers ([`at`], [`span`]); an op that places reads where its own
+//!   shifts start too (a linked move's other members). A list slot reads the list's members
+//!   ([`list`]); a time-form keyframe op reads the key at its time ([`key_at`], what
+//!   `canonicalize_mode` resolves it to). A trim, slide or caption merge reads the neighbours
+//!   of the items it writes ([`around`]), which its edit meets.
 //!
 //! Which addresses an op names is [`kinds`], an exhaustive `match` on [`Op`]: a new op says
 //! what it reads before it compiles. The readers are the ops' own (`Op::positions_mut`,
@@ -22,8 +27,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::model::{Item, Project, Timeline, Track};
-use crate::ops::Op;
 use crate::ops::util::{find_item, keys::is_time_form, tracks};
+use crate::ops::{DeleteMode, InsertMode, Op};
 use crate::time::Rational;
 
 /// How an op reads an entity it names.
@@ -92,8 +97,12 @@ pub(super) fn kinds(op: &Op) -> Kinds {
         | Op::KeyframeRestore { .. }
         | Op::CaptionSetWords { .. }
         | Op::MaskSet { .. } => NONE,
-        // A trim rolls, carves or stops at its neighbour; a slide moves its neighbours' edges.
-        Op::ItemTrim { .. } | Op::ClipTrim { .. } | Op::ItemSlide { .. } => NEIGHBOURS,
+        // A trim rolls, carves or stops at its neighbour; a slide moves its neighbours' edges;
+        // a merge needs the two captions to be neighbours.
+        Op::ItemTrim { .. }
+        | Op::ClipTrim { .. }
+        | Op::ItemSlide { .. }
+        | Op::CaptionMerge { .. } => NEIGHBOURS,
         Op::AssetAdd { .. }
         | Op::ItemDelete { .. }
         | Op::ItemSlip { .. }
@@ -126,7 +135,6 @@ pub(super) fn kinds(op: &Op) -> Kinds {
         | Op::FontRepin { .. }
         | Op::CaptionSetText { .. }
         | Op::CaptionSplit { .. }
-        | Op::CaptionMerge { .. }
         | Op::CaptionSetStyle { .. }
         | Op::MaskRemove { .. }
         | Op::ClipDelete { .. } => NONE,
@@ -165,6 +173,8 @@ pub(super) struct Plan {
     pub entities: Vec<(String, Role)>,
     /// Positions `(track, p)`, `p` in the frame of the state read next.
     pub positions: Vec<(String, Rational)>,
+    /// Per position, the length it covers without moving what lies there ([`span`]).
+    pub spans: Vec<Option<Rational>>,
     /// The list a slot is in.
     pub slot: Option<String>,
     /// Time-form keys, their time in the frame of the state read next.
@@ -191,6 +201,8 @@ pub(super) struct At {
     pub end: Option<String>,
     /// The track's end, when the position is at or past it.
     pub past_end: Option<Rational>,
+    /// The items the span from it covers (an overwrite's), with their extents.
+    pub covered: Vec<(String, Rational, Rational)>,
 }
 
 /// One op's reads in one state, in [`Plan`] order.
@@ -219,7 +231,8 @@ impl Reads {
             positions: if addresses {
                 plan.positions
                     .iter()
-                    .map(|(t, p)| at(project, t, *p))
+                    .zip(&plan.spans)
+                    .map(|((t, p), len)| at(project, t, *p, *len))
                     .collect()
             } else {
                 Vec::new()
@@ -363,7 +376,13 @@ pub(super) fn entity(project: &Project, id: &str, role: Role) -> Option<Entity> 
                 return Some(under(chain(), json!([i, cuts]), ancestors()));
             }
             if let Some(x) = t.transitions.iter().find(|x| x.id == id) {
-                return Some(under(chain(), to_value(x), ancestors()));
+                // Centred on its cut, which is absolute as an item's start.
+                let cut = t
+                    .items
+                    .iter()
+                    .find(|i| i.id == x.between[0])
+                    .and_then(|i| i.end().ok());
+                return Some(under(chain(), json!([x, cut]), ancestors()));
             }
         }
     }
@@ -417,8 +436,9 @@ pub(super) fn track<'a>(project: &'a Project, id: &str) -> Option<&'a Track> {
     tracks(project).find(|t| t.id == id)
 }
 
-/// What position `p` on `track` reads in `project`.
-pub(super) fn at(project: &Project, track_id: &str, p: Rational) -> At {
+/// What position `p` on `track` reads in `project`; `len`: the span from it an overwrite
+/// covers.
+pub(super) fn at(project: &Project, track_id: &str, p: Rational, len: Option<Rational>) -> At {
     let Some(t) = track(project, track_id) else {
         return At {
             track: false,
@@ -426,10 +446,12 @@ pub(super) fn at(project: &Project, track_id: &str, p: Rational) -> At {
             start: None,
             end: None,
             past_end: None,
+            covered: Vec::new(),
         };
     };
     let ends = |i: &Item| i.end().ok();
     let end = end_of(t);
+    let to = len.and_then(|l| p.checked_add(l).ok());
     At {
         track: true,
         inside: t
@@ -444,6 +466,29 @@ pub(super) fn at(project: &Project, track_id: &str, p: Rational) -> At {
             .find(|i| ends(i) == Some(p))
             .map(|i| i.id.clone()),
         past_end: (p >= end).then_some(end),
+        covered: to.map_or_else(Vec::new, |to| {
+            t.items
+                .iter()
+                .filter_map(|i| Some((i, ends(i)?)))
+                .filter(|(i, e)| i.start < to && p < *e)
+                .map(|(i, e)| (i.id.clone(), i.start, e))
+                .collect()
+        }),
+    }
+}
+
+/// The length an op's position covers without moving what lies there: an overwrite insert's
+/// or move's, a lift restore's. `None` for a ripple (what lies there moves on) and for an op
+/// with no position.
+pub(super) fn span(op: &Op, frame: &Project) -> Option<Rational> {
+    match op {
+        Op::ItemInsert(i) => (i.mode == InsertMode::Overwrite).then_some(i.duration),
+        Op::ItemMove(m) if m.mode == InsertMode::Overwrite => {
+            let (at, i) = find_item(frame, &m.item)?;
+            Some(at.get(frame).items[i].duration)
+        }
+        Op::ItemRestore(r) => (r.mode == DeleteMode::Lift).then_some(r.item.duration),
+        _ => None,
     }
 }
 

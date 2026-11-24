@@ -7,7 +7,6 @@ mod seen_support;
 
 use common::gen4c::{G, Shape, World, base4c, g_edit, shape};
 use common::*;
-use fin_core::rebase::seen_conflicts;
 use fin_core::{ApplyMode, Diff, MemIds, Project, Rational, apply_tx_mode};
 use proptest::prelude::*;
 use seen_support::*;
@@ -28,8 +27,8 @@ fn history(base: &Project, gs: &[G], authors: &[&str]) -> Log {
     log
 }
 
-/// `mine` realised at `base` by `author`, judged with `seen` by states: `None` expected,
-/// unless `any` (then only no error, and a refusal wherever the diff judgment refuses).
+/// `mine` realised at `base` by `author`, judged with `seen` (on states the rewind rebuilds
+/// exactly, `Log::judged`): `None` expected, unless `any` (then only no error).
 fn judged(
     log: &Log,
     author: &str,
@@ -52,41 +51,6 @@ fn judged(
     prop_assert!(got.is_ok(), "{got:?}");
     let got = got.unwrap();
     prop_assert!(any || got.is_none(), "{got:?}");
-    // Migration: the state judgment refuses at least what the diff one did, but for a
-    // record that left the state as it was (a parameter set to the value it had) or made the
-    // same edit as ours after the base (a pin of the same file at the same place), which the
-    // diff one refused.
-    let old = seen_conflicts(&t, &own.diff, &window).ok().flatten();
-    // Or the diff one's track-end rule refused a change of an item that was not the last on
-    // its track (`seen_end`'s documented limit: it refuses more, never less).
-    let no_op = old.as_ref().is_some_and(|o| {
-        let named = o.first().against_tx.as_deref();
-        let since: Option<fin_core::rebase::Since> = o
-            .first()
-            .details
-            .as_ref()
-            .and_then(|d| serde_json::from_value(d["since"].clone()).ok());
-        log.records
-            .iter()
-            .filter(|c| Some(c.tx.tx_id.as_str()) == named)
-            .all(|c| {
-                let prev = &log.states[c.rev as usize - 1];
-                log.states[c.rev as usize] == *prev
-                    || (c.rev > base && c.tx.ops == t.ops)
-                    || since.as_ref().is_some_and(|s| {
-                        !s.changes.is_empty() && s.changes.iter().all(|ch| not_last(prev, &ch.id))
-                    })
-            })
-    });
-    prop_assert!(
-        old.is_none() || got.is_some() || no_op,
-        "old {old:?}\nT {:?}\nrecords {:?}",
-        t.ops,
-        log.records
-            .iter()
-            .map(|c| (&c.tx.author, &c.tx.ops))
-            .collect::<Vec<_>>()
-    );
     Ok(())
 }
 
@@ -131,16 +95,6 @@ fn appended(log: &Log, rev: usize) -> bool {
     })
 }
 
-/// Whether item `id` is on a track of `p` with another item after it.
-fn not_last(p: &Project, id: &str) -> bool {
-    p.timelines.iter().flat_map(|tl| &tl.tracks).any(|t| {
-        t.items
-            .iter()
-            .position(|i| i.id == id)
-            .is_some_and(|k| k + 1 < t.items.len())
-    })
-}
-
 /// Our tx `t` applied at `p`, ids allocated after `ids_of`: its diff.
 fn diff_at(p: &Project, ids_of: &Project, t: &fin_core::Tx) -> Option<Diff> {
     apply_tx_mode(p, t, &mut MemIds::after(ids_of), ApplyMode::Client)
@@ -177,7 +131,7 @@ proptest! {
     }
 
     /// Any history of two authors is judged without an error, on states the rewind rebuilds
-    /// exactly, and refused wherever the diff judgment refused.
+    /// exactly.
     #[test]
     fn mixed_history_is_judged_without_error((s, gs, ours, a, b) in case()) {
         let log = history(&base4c(&s), &gs, &["bob", "alice"]);

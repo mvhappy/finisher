@@ -8,8 +8,9 @@
 //!   (`entity_conflict_in`, `overwrite_conflict`) name one (they label, never pass), else
 //!   `CHANGED_SINCE_SEEN`;
 //! - a position or time-form key → `MOVED_SINCE_SEEN` (`since.shifts`: the record's shifts on
-//!   the position's track; `since.changes`: its item changes there); a list slot → `SAME_PARAM`,
-//!   as the engine's slot rule.
+//!   the position's track; `since.changes`: its item changes there); the neighbours of an item
+//!   a trim, slide or merge writes → `CHANGED_SINCE_SEEN`; a list slot → `SAME_PARAM`, as the
+//!   engine's slot rule.
 //!
 //! Before the base, `(w, baseRev]`, everything is compared; after it, `(baseRev, head]`, the
 //! entities and the time-form keys only: positions there are the engine's and
@@ -38,7 +39,7 @@ use super::map::{Assoc, Unmapped};
 use super::seen::{Hit, Window, infer_mode, judged};
 use super::seen_entity::{label, removed_changes};
 use super::seen_pos::{back, exempt, follow, geometry, slot_changes};
-use super::seen_reads::{Plan, Reads, Role, kinds, time_key};
+use super::seen_reads::{Plan, Reads, Role, kinds, span, time_key};
 
 /// The seen-rev judgment of one write over its window (module docs).
 pub struct Judge<'a> {
@@ -89,14 +90,26 @@ impl<'a> Judge<'a> {
                 ..Plan::default()
             };
             if kind.positions {
-                for (t, p) in sent.positions_mut() {
+                // The positions it names, then where its own shifts start: a linked move
+                // places its group's other members on their tracks too.
+                let span = span(&tx.ops[k], window.base);
+                let named: Vec<(String, Rational, Option<Rational>)> = sent
+                    .positions_mut()
+                    .into_iter()
+                    .map(|(t, p)| (t, *p, span))
+                    .chain(d.shifts.iter().map(|s| (s.track.clone(), s.from, None)))
+                    .collect();
+                for (t, p, len) in named {
                     // A track our own transaction made: nobody else's record is on it.
-                    if t.contains('$') {
+                    if t.contains('$') || plan.positions.iter().any(|(u, q)| *u == t && *q == p) {
                         continue;
                     }
                     // Inside a range our own earlier op removed: no place on the branch.
-                    match mapping.map_from(n - k, &t, *p, Assoc::After) {
-                        Ok(at) => plan.positions.push((t, at)),
+                    match mapping.map_from(n - k, &t, p, Assoc::After) {
+                        Ok(at) => {
+                            plan.positions.push((t, at));
+                            plan.spans.push(len);
+                        }
                         Err(Unmapped::Deleted { .. }) => {}
                         Err(Unmapped::Overflow) => return Err(super::engine::overflow()),
                     }
@@ -254,14 +267,10 @@ impl<'a> Judge<'a> {
                     changed.push(id.clone());
                 }
             }
-            for e in [eb, ea].into_iter().flatten() {
-                chain.extend(
-                    e.chain
-                        .iter()
-                        .filter(|x| !chain.contains(x))
-                        .cloned()
-                        .collect::<Vec<_>>(),
-                );
+            for x in [eb, ea].into_iter().flatten().flat_map(|e| &e.chain) {
+                if !chain.contains(x) {
+                    chain.push(x.clone());
+                }
             }
         }
         if !removed.is_empty() {
