@@ -106,6 +106,7 @@ proptest! {
 // ---- the commutation oracle ----
 
 /// What one case of [`a_passed_write_commutes_with_the_window`] came to.
+#[derive(Debug)]
 enum Case {
     /// Nothing to judge (no record, no op of ours that applies).
     Skipped,
@@ -171,6 +172,17 @@ fn placed(op: &Op) -> Option<(String, Rational)> {
     }
 }
 
+/// Whether record `c` shifted `track` at or before `p` (a ripple of bob's under our place).
+/// The judge reads ours' position back through his shift, so it follows his ripple; applied
+/// at `from` unmapped, ours lands where the ripple then pushes it, and the sides differ on
+/// that track only.
+fn shifted_under(c: &fin_core::CommittedTx, track: &str, p: Rational) -> bool {
+    c.diff
+        .shifts
+        .iter()
+        .any(|s| s.track == track && s.from <= p)
+}
+
 /// Whether record `rev` only appended to `track` and `p` is at or past the end it made.
 fn appended_under(log: &Log, rev: usize, track: &str, p: Rational) -> bool {
     let find = |q: &Project| {
@@ -206,21 +218,23 @@ const ORACLE: &str = "a passed write does not commute with its window";
 
 /// What ours' footprint names (`fin_core::rebase::footprint`, per op): what it writes
 /// (removes, touches, puts back whole, makes under a literal id), what it only uses, and the
-/// tracks it is on. Placeholders (ours' new entities) left out.
+/// tracks it is on. Ours' new entities left out: placeholders, and the ids they were given
+/// (`own.bindings`), which may be an id a record of bob's freed before the base (the test's
+/// `MemIds::after(frame)` reuses one), a different entity.
 #[derive(Default)]
 struct Names {
     writes: Vec<String>,
-    removes: Vec<String>,
     uses: Vec<String>,
     tracks: Vec<String>,
 }
 
 impl Names {
-    fn of(t: &fin_core::Tx, diff: &fin_core::Diff) -> Names {
-        let diffs = fin_core::rebase::split_diff(&t.ops, diff).expect("ours' own diff splits");
+    fn of(t: &fin_core::Tx, own: &fin_core::Applied) -> Names {
+        let fresh = |x: &String| own.bindings.values().any(|b| b == x);
+        let diffs = fin_core::rebase::split_diff(&t.ops, &own.diff).expect("ours' own diff splits");
         let mut n = Names::default();
         let add = |v: &mut Vec<String>, x: &String| {
-            if !x.starts_with('$') && !v.contains(x) {
+            if !x.starts_with('$') && !fresh(x) && !v.contains(x) {
                 v.push(x.clone());
             }
         };
@@ -235,9 +249,6 @@ impl Names {
             for x in writes {
                 add(&mut n.writes, x);
             }
-            for x in &fp.removes {
-                add(&mut n.removes, x);
-            }
             for x in &fp.uses {
                 add(&mut n.uses, x);
             }
@@ -248,21 +259,45 @@ impl Names {
         n
     }
 
-    /// Whether change `ch` (of bob's) meets what ours writes: its entity, or its container
-    /// (its track, the item an effect `<item>/<fx>` is on) when ours keeps that container. In
-    /// one ours removes whole, a change of bob's to what is gone by the base loses nothing
-    /// (what is still there is ours' to remove, and named by id).
+    /// Whether change `ch` (of bob's) meets what ours writes: an entity ours' footprint
+    /// writes. Not by container (the track or item a change is in): a record of bob's that
+    /// fails after ours because ours took away an entity of his (in the way of ours' removal
+    /// or overwrite until he moved or removed it) also changes its neighbours, which ours
+    /// does not write (#608: four such false failures, and no mutation the container rule
+    /// caught).
     fn met(&self, ch: &fin_core::Change) -> bool {
-        let named = |x: &str| self.writes.iter().any(|w| w == x);
-        let kept = |x: &str| named(x) && !self.removes.iter().any(|r| r == x);
-        named(&ch.id)
-            || ch.track.as_deref().is_some_and(kept)
-            || ch.id.split_once('/').is_some_and(|(item, _)| kept(item))
+        self.writes.contains(&ch.id)
     }
 
     fn all(&self) -> impl Iterator<Item = &String> {
         self.writes.iter().chain(&self.uses).chain(&self.tracks)
     }
+}
+
+/// The items record `r` restores whole (`item.restore`) that are the same before and after
+/// it.
+fn put_back_as_was(log: &Log, r: usize) -> Vec<String> {
+    let item = |p: &Project, id: &str| {
+        p.timelines
+            .iter()
+            .flat_map(|tl| &tl.tracks)
+            .flat_map(|t| t.items.iter().map(move |i| (&t.id, i)))
+            .find(|(_, i)| i.id == id)
+            .map(|(t, i)| (t.clone(), i.clone()))
+    };
+    log.records[r]
+        .tx
+        .ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::ItemRestore(x) => Some(x.item.id.clone()),
+            _ => None,
+        })
+        .filter(|id| {
+            let was = item(&log.states[r], id);
+            was.is_some() && was == item(&log.states[r + 1], id)
+        })
+        .collect()
 }
 
 /// `p` without the entities `ids` (bob's creations of the window).
@@ -317,7 +352,7 @@ fn commutes(log: &Log, (seen, base): (usize, usize), ours: &[G]) -> Result<Case,
         return Ok(Case::Refused);
     }
     let sent = fin_core::canonicalize(frame, &t).unwrap();
-    let names = Names::of(&t, &own.diff);
+    let names = Names::of(&t, &own);
     let after = &log.records[base..];
     if !after.is_empty() {
         let Ok(rb) = rebase_tx(frame, head, &t, &log.records, &mut MemIds::after(head)) else {
@@ -390,9 +425,8 @@ fn commutes(log: &Log, (seen, base): (usize, usize), ours: &[G]) -> Result<Case,
     for &r in &replayed {
         let next = left.as_ref().and_then(|p| replay(p, &log.records[r]));
         // A record of bob's that no longer runs after ours, though it changed nothing ours
-        // writes (its footprint), nor anything on or in what ours keeps (a track, an item's
-        // effects): it depended on what ours takes away (a copy of a style ours removes, an
-        // item bob took off a track ours removes). Nothing of his is lost.
+        // writes (its footprint): it depended on what ours takes away (a copy of a style ours
+        // removes, an item bob took off a track ours removes). Nothing of his is lost.
         let theirs_met = log.records[r].diff.changes.iter().any(|ch| names.met(ch));
         if next.is_none() && !theirs_met {
             return Ok(Case::Depends);
@@ -402,13 +436,17 @@ fn commutes(log: &Log, (seen, base): (usize, usize), ours: &[G]) -> Result<Case,
     if left == right {
         return Ok(Case::Checked);
     }
-    // Bob's new entities, none on a track ours is on: a copy he made elsewhere.
+    // Bob's new entities, none on a track ours is on: a copy he made elsewhere. And the
+    // items a record of his put back whole as they were (a remove and restore in one record):
+    // replayed after ours, his snapshot overwrites what ours did to them, which in the real
+    // order comes after it.
     let made: Vec<String> = replayed
         .iter()
         .flat_map(|&r| &log.records[r].diff.changes)
         .filter(|ch| ch.change == fin_core::ChangeKind::Added)
         .filter(|ch| !ch.track.as_ref().is_some_and(|t| names.tracks.contains(t)))
         .map(|ch| ch.id.clone())
+        .chain(replayed.iter().flat_map(|&r| put_back_as_was(log, r)))
         .collect();
     if left.as_ref().map(|p| strip(p, &made)) == right.as_ref().map(|p| strip(p, &made)) {
         return Ok(Case::Copied);
@@ -416,6 +454,12 @@ fn commutes(log: &Log, (seen, base): (usize, usize), ours: &[G]) -> Result<Case,
     if !own.diff.shifts.is_empty() {
         return Ok(Case::Rippled);
     }
+    // Bob's copies are excused whatever else differs: the checks below compare without them
+    // (a copy of a style ours changes beside an append of ours after his).
+    let (left, right) = (
+        left.map(|p| strip(&p, &made)),
+        right.map(|p| strip(&p, &made)),
+    );
     // Both appended to one ordered list (a timeline, a track, an effect added with no index):
     // an append after an append, decided, in either order.
     // Ours and bob's records appended tracks or timelines: a default name counts the list
@@ -456,7 +500,7 @@ fn commutes(log: &Log, (seen, base): (usize, usize), ours: &[G]) -> Result<Case,
     let keep: Vec<List> = sent
         .ops
         .iter()
-        .filter_map(|op| indexed_list(frame, op))
+        .filter_map(|op| indexed_list(frame, &sent.ops, op))
         .collect();
     let renamed = |p: &Project| unordered(&blank(p), &keep);
     if sent.ops.iter().any(appends_to_a_list)
@@ -476,10 +520,9 @@ fn commutes(log: &Log, (seen, base): (usize, usize), ours: &[G]) -> Result<Case,
         return Ok(Case::Reindexed);
     }
     let excused = sent.ops.iter().filter_map(placed).any(|(track, p)| {
-        replayed
-            .iter()
-            .any(|&r| appended_under(log, r + 1, &track, p))
-            && only_on(left.as_ref(), right.as_ref(), &track)
+        replayed.iter().any(|&r| {
+            appended_under(log, r + 1, &track, p) || shifted_under(&log.records[r], &track, p)
+        }) && only_on(left.as_ref(), right.as_ref(), &track)
     });
     prop_assert!(
         excused,
@@ -530,21 +573,37 @@ enum List {
     FontFallback,
 }
 
-/// The list `op` places into at an absolute index ([`names_an_index`]), as `p` (the state it
-/// applies to) holds it. `None` for one in a list of ours' own new entity (a placeholder):
-/// no record of bob's is in it.
-fn indexed_list(p: &Project, op: &Op) -> Option<List> {
+/// The list `op` (one of `ops`, ours as sent) places into at an absolute index
+/// ([`names_an_index`]). A moved track's timeline is the one `p` (the state ours applies to)
+/// holds it on, or, for a track ours itself adds or puts back (a placeholder or an id not in
+/// `p`), the one that op of ours names. `None` only for a list of ours' own new timeline or
+/// item (a placeholder): no record of bob's is in it.
+fn indexed_list(p: &Project, ops: &[Op], op: &Op) -> Option<List> {
     let list = match op {
         Op::TrackAdd(a) => List::Tracks(a.index.and(Some(a.timeline.clone()))?),
         Op::EffectAdd(a) => List::Effects(a.at.and(Some(a.item.clone()))?),
         Op::FontPin(f) => f.fallback.and(Some(List::FontFallback))?,
-        Op::TrackMove(m) => List::Tracks(
-            p.timelines
+        Op::TrackMove(m) => {
+            let on_p = p
+                .timelines
                 .iter()
-                .find(|tl| tl.tracks.iter().any(|t| t.id == m.track))?
-                .id
-                .clone(),
-        ),
+                .find(|tl| tl.tracks.iter().any(|t| t.id == m.track))
+                .map(|tl| tl.id.clone());
+            let ours = || {
+                ops.iter().find_map(|o| match o {
+                    Op::TrackAdd(a) if a.id == m.track => Some(a.timeline.clone()),
+                    Op::TrackRestore(r) if r.track.id == m.track => Some(r.timeline.clone()),
+                    Op::TimelineRestore(r) if r.timeline.tracks.iter().any(|t| t.id == m.track) => {
+                        Some(r.timeline.id.clone())
+                    }
+                    _ => None,
+                })
+            };
+            List::Tracks(
+                on_p.or_else(ours)
+                    .expect("a moved track is on p or ours adds it"),
+            )
+        }
         Op::EffectMove(m) => List::Effects(m.item.clone()),
         Op::TrackRestore(r) => List::Tracks(r.timeline.clone()),
         Op::TimelineRestore(_) => List::Timelines,
@@ -658,6 +717,367 @@ fn tally(t: &std::cell::RefCell<Tally>, c: Case) {
         Case::Renamed => t.renamed += 1,
         Case::Skipped => {}
     }
+}
+
+/// The list a move of a track ours adds in the same write (a placeholder, not in the frame)
+/// places into is that track's timeline: compared in order, not excused as a reorder (#608).
+#[test]
+fn a_move_of_our_new_track_keeps_its_list_in_order() {
+    let frame = base4c(&Shape {
+        lens: vec![vec![12], vec![], vec![]],
+        linked: false,
+        transitions: false,
+        captions: 0,
+        effects: false,
+        pinned: false,
+    });
+    let ops = vec![
+        Op::TrackAdd(fin_core::TrackAdd {
+            id: "$t1".into(),
+            timeline: "tl1".into(),
+            kind: fin_core::TrackKind::Video,
+            index: None,
+            name: None,
+        }),
+        Op::TrackMove(fin_core::TrackMove {
+            track: "$t1".into(),
+            index: 0,
+        }),
+    ];
+    assert_eq!(indexed_list(&frame, &ops, &ops[0]), None);
+    assert_eq!(
+        indexed_list(&frame, &ops, &ops[1]),
+        Some(List::Tracks("tl1".into()))
+    );
+}
+
+/// A record of bob's that fails to replay after ours only because an item of his went with
+/// a track ours removed is excused, though it also changed a track ours only moves (#608).
+#[test]
+fn a_move_of_a_track_is_no_write_on_its_items() {
+    use G::*;
+    let s = Shape {
+        lens: vec![vec![12], vec![12], vec![]],
+        linked: true,
+        transitions: false,
+        captions: 0,
+        effects: false,
+        pinned: false,
+    };
+    let insert = Insert {
+        t: 0,
+        k: None,
+        off: 0,
+        len: 6,
+        overwrite: false,
+        kind: 0,
+    };
+    let gs = [
+        TrSet { t: 0, k: 0, n: 2 },
+        Delete {
+            t: 0,
+            k: 0,
+            lift: false,
+        },
+        insert.clone(),
+        Restore {
+            k: 0,
+            fresh: false,
+            lift: false,
+        },
+        Slip { t: 0, k: 0, n: -2 },
+        insert.clone(),
+        insert,
+    ];
+    let ours = [
+        Track {
+            what: 1,
+            k: 4,
+            x: 0,
+        },
+        Track {
+            what: 2,
+            k: 0,
+            x: 0,
+        },
+    ];
+    let log = mixed(
+        &base4c(&s),
+        &gs,
+        &[true, false, false, false],
+        &[false, false, true],
+    );
+    let base = log.records.len() - 1;
+    let got = commutes(&log, (0, base), &ours).unwrap();
+    assert!(matches!(got, Case::Depends), "{got:?}");
+}
+
+/// Ours' new item takes an id bob's record freed before the base (`c1`): a different entity,
+/// so bob's removal of his `c1`, which fails after ours only because ours removed its track,
+/// is excused (#608).
+#[test]
+fn an_id_ours_is_given_is_not_bobs_entity() {
+    use G::*;
+    let s = Shape {
+        lens: vec![vec![], vec![], vec![12]],
+        linked: false,
+        transitions: false,
+        captions: 0,
+        effects: false,
+        pinned: true,
+    };
+    let gs = [
+        Insert {
+            t: 0,
+            k: None,
+            off: 0,
+            len: 6,
+            overwrite: false,
+            kind: 2,
+        },
+        Remove {
+            t: 3,
+            k: 0,
+            lift: false,
+        },
+        StyleAdd { from: 0, v: 20 },
+    ];
+    let ours = [
+        Insert {
+            t: 0,
+            k: None,
+            off: 0,
+            len: 6,
+            overwrite: true,
+            kind: 0,
+        },
+        Track {
+            what: 1,
+            k: 3,
+            x: 2,
+        },
+    ];
+    let log = mixed(&base4c(&s), &gs, &[false], &[false]);
+    let got = commutes(&log, (0, log.records.len() - 1), &ours).unwrap();
+    assert!(matches!(got, Case::Depends), "{got:?}");
+}
+
+/// Bob moved his item off a track ours removes (`c2`, to `t2`, where ours unlinks its
+/// partner `c3`): applied first, ours removes it with the track, so his move fails. What his
+/// record depended on is what ours took away, not a write of ours on `t2` (#608).
+#[test]
+fn an_item_bob_moved_out_of_ours_way_is_no_meeting() {
+    use G::*;
+    let s = Shape {
+        lens: vec![vec![12, 12], vec![12], vec![]],
+        linked: true,
+        transitions: false,
+        captions: 0,
+        effects: false,
+        pinned: true,
+    };
+    let gs = [
+        Move {
+            t: 0,
+            k: 1,
+            to: 1,
+            at: None,
+            off: 0,
+            overwrite: false,
+        },
+        FontRepin { k: 0, c: 0 },
+    ];
+    let log = mixed(&base4c(&s), &gs, &[false], &[false]);
+    let ours = [Track {
+        what: 1,
+        k: 4,
+        x: 2,
+    }];
+    let got = commutes(&log, (0, log.records.len() - 1), &ours).unwrap();
+    assert!(matches!(got, Case::Depends), "{got:?}");
+}
+
+/// Bob deleted his caption where ours later overwrites (on `t3`): applied first, ours
+/// overwrites it, so his delete fails; his caption is not there to meet ours' insert (#608).
+#[test]
+fn a_caption_bob_deleted_from_ours_overwrite_is_no_meeting() {
+    use G::*;
+    let s = Shape {
+        lens: vec![vec![], vec![], vec![]],
+        linked: false,
+        transitions: false,
+        captions: 3,
+        effects: false,
+        pinned: false,
+    };
+    let take = Delete {
+        t: 2,
+        k: 1,
+        lift: false,
+    };
+    let gs = [
+        Delete {
+            t: 2,
+            k: 2,
+            lift: false,
+        },
+        take.clone(),
+        take,
+    ];
+    let log = mixed(
+        &base4c(&s),
+        &gs,
+        &[false, true, true],
+        &[false, false, true],
+    );
+    let ours = [Insert {
+        t: 2,
+        k: None,
+        off: 0,
+        len: 9,
+        overwrite: true,
+        kind: 0,
+    }];
+    let got = commutes(&log, (0, 3), &ours).unwrap();
+    assert!(matches!(got, Case::Depends), "{got:?}");
+}
+
+/// Bob copies a style ours changes and appends a timeline beside ours: each escape alone does
+/// not explain the sides (a copy, and the order of the appends), both together do (#608).
+#[test]
+fn a_copy_beside_an_append_is_excused() {
+    use G::*;
+    let s = Shape {
+        lens: vec![vec![], vec![], vec![]],
+        linked: false,
+        transitions: false,
+        captions: 0,
+        effects: false,
+        pinned: false,
+    };
+    let gs = [
+        Timeline { what: 0, k: 0 },
+        StyleAdd { from: 2, v: 20 },
+        Track {
+            what: 0,
+            k: 0,
+            x: 0,
+        },
+    ];
+    let ours = [
+        Timeline { what: 0, k: 0 },
+        StyleSet {
+            k: 2,
+            which: 2,
+            v: 20,
+        },
+    ];
+    let log = mixed(&base4c(&s), &gs, &[false], &[false]);
+    let got = commutes(&log, (0, log.records.len() - 1), &ours);
+    assert!(matches!(got, Ok(Case::Appended)), "{got:?}");
+}
+
+/// Bob's ripple trim of the caption before ours' overwrite moves ours' place with it: the
+/// sides differ on that track only, where his shift starts at or before ours (#608).
+#[test]
+fn a_ripple_under_our_place_is_excused() {
+    use G::*;
+    let s = Shape {
+        lens: vec![vec![], vec![], vec![]],
+        linked: false,
+        transitions: false,
+        captions: 2,
+        effects: false,
+        pinned: false,
+    };
+    let take = Delete {
+        t: 2,
+        k: 1,
+        lift: false,
+    };
+    let gs = [
+        Trim {
+            t: 2,
+            k: 1,
+            start: false,
+            n: 1,
+            mode: 0,
+        },
+        take.clone(),
+        take,
+    ];
+    let log = mixed(
+        &base4c(&s),
+        &gs,
+        &[false, true, true],
+        &[false, false, true],
+    );
+    let ours = [Insert {
+        t: 2,
+        k: None,
+        off: 0,
+        len: 8,
+        overwrite: true,
+        kind: 0,
+    }];
+    let got = commutes(&log, (0, 3), &ours);
+    assert!(matches!(got, Ok(Case::Appended)), "{got:?}");
+}
+
+/// Bob's record removes and restores an item as it was (beside a real change): replayed
+/// after ours' effect move on it, his snapshot undoes the move, which in the real order comes
+/// after it. The item is compared like his copies (#608).
+#[test]
+fn an_item_bob_put_back_as_it_was_is_excused() {
+    use G::*;
+    let s = Shape {
+        lens: vec![vec![12], vec![12, 12], vec![]],
+        linked: true,
+        transitions: false,
+        captions: 0,
+        effects: true,
+        pinned: false,
+    };
+    let gs = [
+        MoveLinked {
+            k: 1,
+            to: 3,
+            at: None,
+        },
+        KeyRemove { t: 1, k: 0, j: 0 },
+        Bin {
+            what: 0,
+            k: 0,
+            x: 0,
+        },
+        Insert {
+            t: 0,
+            k: None,
+            off: 0,
+            len: 6,
+            overwrite: false,
+            kind: 0,
+        },
+        Marker {
+            what: 0,
+            k: 0,
+            at: 0,
+        },
+    ];
+    let log = mixed(
+        &base4c(&s),
+        &gs,
+        &[false, false, true],
+        &[false, false, false, true],
+    );
+    let ours = [EffectMove {
+        t: 0,
+        k: 0,
+        e: 0,
+        to: 0,
+    }];
+    let got = commutes(&log, (0, log.records.len() - 1), &ours);
+    assert!(matches!(got, Ok(Case::Copied)), "{got:?}");
 }
 
 /// Runs the commutation property over mixed histories with `runner`.
