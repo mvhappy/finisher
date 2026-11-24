@@ -165,7 +165,7 @@ Finisher is a commercial, agent-first video editor for creators. It ships to ext
 | Segment store (`SegmentStore`, project-folder I/O) | The project folder on local disk, NAS or a synced folder (§6.7) | Object storage | Built (#326): `fin_store::folder::SegmentStore`; `LocalFolder` is the only implementation; `Store` holds `Arc<dyn SegmentStore>` (`OpenOptions::backends`), and a test-only in-memory folder passes the same suite (D55) |
 | Lease authority (`LeaseAuthority`) | The lease files in the project folder (§6.7) | The cloud's lease service | Designed, #326: `fin-store`'s lease module is concrete, and the store matches on the closed enums `StoreLease` and `Fence` (`export/policy.rs`); the trait comes as U2 stage 3's first batch (D55) |
 | Media blob store | Local disk, NAS, synced folders; media bytes over capability URLs | S3-compatible storage, signed URLs | Not built: library files are read through `fin-library`, whose `Source` trait abstracts listing a root only |
-| Job-input materialiser (worker placement) | Local workers reading local files | Remote GPU workers that fetch their inputs | Not built: `fin-jobhost`'s `Spawner` hook places processes under the sandbox on the local host only, and media manifests carry absolute paths (`fin_media::jobs::OriginalFile`). Designed, #327 (control-plane spec §6.4): jobs name their inputs, a binding written where the worker runs holds the host paths, `JobInputMaterialiser` in `finisherd` |
+| Job-input materialiser (worker placement) | Local workers reading local files | Remote GPU workers that fetch their inputs | Built (#327): `JobInputMaterialiser` in `finisherd` (`materialise`, `collect`, `release`), bound per worker family; `LocalJobInputMaterialiser` binds local files; media manifests name inputs, not paths (until #327 they carried absolute paths, `fin_media::jobs::OriginalFile`), and only the binding written where the worker runs holds host paths (control-plane spec §6.4). Placement is still local only: `fin-jobhost`'s `Spawner` hook places processes under the sandbox on this host |
 | `ModelGateway` | User keys, agent CLIs (bundled Codex, user-installed Claude Code) | The built-in loop on managed credits, with metering (D52) | Built (#324): the `ModelGateway` interface in `finisherd` (`status`, `client`, `forget`); `LocalModelGateway` behind it opens the pasted key per attempt (agent spec §10) |
 | Identity (subject and scopes) | Device pairing, single owner | Accounts, OAuth/SSO, orgs | Partly built: principals carry kind, id and scopes (5A); no `subject` (D53) |
 
@@ -290,7 +290,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 **Server on the NAS**
 - `finisherd` runs headless in Docker on a Linux NAS (Synology, TrueNAS, Unraid) or any server, with the NAS libraries mounted locally.
 - Agents and jobs run next to the media.
-- Hardware acceleration comes from the NAS GPU if one exists; otherwise jobs can be routed to a paired workstation's worker pool (later; `WorkerPool`, which D38 replaces with the job-input materialiser seam, §5).
+- Hardware acceleration comes from the NAS GPU if one exists; otherwise jobs can be routed to a paired workstation's worker pool (later; `WorkerPool`, which D38 replaces with the job-input materialiser seam, §5, built as `JobInputMaterialiser` in #327; whether the open core ships a second, remote materialiser is decided when sub-project 9 is planned).
 
 ### 6.8 Op-log maintenance, backup, recovery
 
