@@ -310,3 +310,7 @@ fn chain_extends(previous: &Previous, current: &str, stored: u64, epoch: u64) ->
 #[cfg(test)]
 #[path = "file_refs_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "file_refs_chain_tests.rs"]
+mod chain_tests;
