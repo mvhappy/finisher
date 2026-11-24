@@ -79,15 +79,36 @@ pub fn placed(op: &Op) -> Option<(String, Rational)> {
     }
 }
 
-/// Whether record `c` shifted `track` at or before `p` (a ripple of bob's under our place).
-/// The judge reads ours' position back through his shift, so it follows his ripple; applied
-/// at `from` unmapped, ours lands where the ripple then pushes it, and the sides differ on
-/// that track only.
-pub fn shifted_under(c: &fin_core::CommittedTx, track: &str, p: Rational) -> bool {
-    c.diff
-        .shifts
-        .iter()
-        .any(|s| s.track == track && s.from <= p)
+/// `t` with each place it names on a track (an insert's or move's) read back through the
+/// shifts of records `rs` there, the latest first: where it lands below them, so that his
+/// ripples, replayed after it, carry it where it is in the base (#635). The judge reads ours'
+/// position back through his shifts the same way, so an exact check, not an excuse for any
+/// difference on that track.
+pub fn unshifted(t: &fin_core::Tx, rs: &[&fin_core::CommittedTx]) -> fin_core::Tx {
+    use fin_core::rebase::{Assoc, StepMap};
+    let mut t = t.clone();
+    for op in &mut t.ops {
+        let (track, at) = match op {
+            Op::ItemInsert(i) => (&i.track, &mut i.at),
+            Op::ItemMove(m) => (&m.track, &mut m.at),
+            _ => continue,
+        };
+        for c in rs.iter().rev() {
+            for s in c.diff.shifts.iter().rev().filter(|s| s.track == *track) {
+                let inverse = fin_core::Shift {
+                    track: s.track.clone(),
+                    from: s.from.checked_add(s.by).unwrap(),
+                    by: s.by.checked_neg().unwrap(),
+                    op: s.op,
+                };
+                *at = StepMap::from_shifts(vec![inverse])
+                    .map(track, *at, Assoc::After)
+                    .unwrap()
+                    .pos;
+            }
+        }
+    }
+    t
 }
 
 /// Whether record `rev` only appended to `track` and `p` is at or past the end it made.
@@ -281,8 +302,8 @@ pub fn commutes(
         union.bins.extend(p.bins.clone());
         union.styles.extend(p.styles.clone());
     }
-    let apply_at = |p: &Project| {
-        apply_tx_mode(p, &sent, &mut MemIds::after(&union), mode)
+    let apply_at = |p: &Project, t: &fin_core::Tx| {
+        apply_tx_mode(p, t, &mut MemIds::after(&union), mode)
             .ok()
             .map(|a| a.project)
     };
@@ -315,8 +336,10 @@ pub fn commutes(
     if replayed.is_empty() {
         return Ok(Case::Skipped);
     }
-    let right = apply_at(frame);
-    let mut left = apply_at(&log.states[from]);
+    let right = apply_at(frame, &sent);
+    // Ours where its author placed it, read back below bob's ripples.
+    let theirs: Vec<_> = replayed.iter().map(|&r| &log.records[r]).collect();
+    let mut left = apply_at(&log.states[from], &unshifted(&sent, &theirs));
     // Ours applies only after bob's records (his removal of a style let our unpin of its
     // font run): his records enabled it, and it overwrites nothing of his. Not when one of
     // them made an entity ours names: ours would then write what another author created.
@@ -431,9 +454,10 @@ pub fn commutes(
         return Ok(Case::Reindexed);
     }
     let excused = sent.ops.iter().filter_map(placed).any(|(track, p)| {
-        replayed.iter().any(|&r| {
-            appended_under(log, r + 1, &track, p) || shifted_under(&log.records[r], &track, p)
-        }) && only_on(left.as_ref(), right.as_ref(), &track)
+        replayed
+            .iter()
+            .any(|&r| appended_under(log, r + 1, &track, p))
+            && only_on(left.as_ref(), right.as_ref(), &track)
     });
     prop_assert!(
         excused,

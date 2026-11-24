@@ -183,8 +183,9 @@ fn an_item_bob_moved_out_of_ours_way_is_no_meeting() {
     assert!(matches!(got, Case::Depends), "{got:?}");
 }
 
-/// Bob deleted his caption where ours later overwrites (on `t3`): applied first, ours
-/// overwrites it, so his delete fails; his caption is not there to meet ours' insert (#608).
+/// Bob deleted his caption where ours later overwrites (on `t3`). Applied first where it
+/// stood, ours overwrote it and his delete failed (#608, excused); read back through his
+/// ripple, ours lands below his caption and the sides commute (#635).
 #[test]
 fn a_caption_bob_deleted_from_ours_overwrite_is_no_meeting() {
     use G::*;
@@ -225,7 +226,7 @@ fn a_caption_bob_deleted_from_ours_overwrite_is_no_meeting() {
         kind: 0,
     }];
     let got = commutes(&log, (0, 3), &ours).unwrap();
-    assert!(matches!(got, Case::Depends), "{got:?}");
+    assert!(matches!(got, Case::Checked), "{got:?}");
 }
 
 /// Bob copies a style ours changes and appends a timeline beside ours: each escape alone does
@@ -263,10 +264,11 @@ fn a_copy_beside_an_append_is_excused() {
     assert!(matches!(got, Ok(Case::Appended)), "{got:?}");
 }
 
-/// Bob's ripple trim of the caption before ours' overwrite moves ours' place with it: the
-/// sides differ on that track only, where his shift starts at or before ours (#608).
+/// Bob's ripple trim of the caption before ours' overwrite moves ours' place with it (#608):
+/// read back through his shift, ours lands where his ripple then carries it, and the sides
+/// are equal, not excused as differing on that track only (#635).
 #[test]
-fn a_ripple_under_our_place_is_excused() {
+fn a_ripple_under_our_place_is_read_back() {
     use G::*;
     let s = Shape {
         lens: vec![vec![], vec![], vec![]],
@@ -307,7 +309,7 @@ fn a_ripple_under_our_place_is_excused() {
         kind: 0,
     }];
     let got = commutes(&log, (0, 3), &ours);
-    assert!(matches!(got, Ok(Case::Appended)), "{got:?}");
+    assert!(matches!(got, Ok(Case::Checked)), "{got:?}");
 }
 
 /// Bob's record removes and restores an item as it was (beside a real change): replayed
