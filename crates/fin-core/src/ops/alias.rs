@@ -132,6 +132,10 @@ pub fn normalize(mut tx: Tx) -> Result<Tx, CoreError> {
                     .params
                     .iter_mut()
                     .try_for_each(|(k, v)| normalize_value(&format!("effects.{}.{k}", a.id), v)),
+                Op::TransitionSet(t) => t
+                    .params
+                    .iter_mut()
+                    .try_for_each(|(k, v)| normalize_value(&format!("params.{k}"), v)),
                 Op::KeyframeSet(k) => normalize_value(&k.path, &mut k.value)
                     .and_then(|()| normalize_interp(&k.path, &mut k.interp)),
                 Op::StyleAdd(a) => a

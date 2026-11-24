@@ -271,14 +271,16 @@ fn client_params(
         .with_fix("drop the parameters a built-in kind does not take"))
 }
 
-/// The assets `params` name exist (structural), placeholders resolved.
+/// The values of `params` canonical (`-0.0` stored as `0.0`, as a restore stores it) and the
+/// assets they name existing (structural), placeholders resolved.
 fn resolve_param_assets(
     project: &Project,
     params: &BTreeMap<String, ParamValue>,
     bindings: &Bindings,
 ) -> Result<BTreeMap<String, ParamValue>, CoreError> {
     let mut out = params.clone();
-    for v in out.values_mut() {
+    for (k, v) in &mut out {
+        crate::ops::util::normalize_value(&format!("params.{k}"), v)?;
         if let Some(a) = v.asset_mut() {
             *a = bindings.resolve(a)?;
             asset(project, a)?;

@@ -29,8 +29,9 @@ use crate::model::timeline::TransitionKind;
 
 /// The most parameters a client's `transition.set` gives a transition (policy, until 8H).
 pub const MAX_TRANSITION_PARAMS: usize = 64;
-/// The most parameters a transition holds in any mode (structural).
-pub const MAX_TRANSITION_PARAMS_STRUCTURAL: usize = 256;
+/// The most parameters a transition holds in any mode (structural): the one cap of every
+/// kind-named entity's params (`ops::util::kind_params`).
+pub const MAX_TRANSITION_PARAMS_STRUCTURAL: usize = crate::ops::util::kind_params::MAX_KIND_PARAMS;
 
 /// A transition's kind (module docs); on the wire its string.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
