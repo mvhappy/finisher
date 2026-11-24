@@ -21,7 +21,7 @@ export function branchReads(
     evalAudio: (projectId, requested, timeline, from, to, rev) =>
       at<AudioPlan>(projectId, requested, (e, b) => e.evalAudio(b, timeline, from, to, rev)),
     fontsPlan: (projectId, requested, ops) => at<FontsPlan>(projectId, requested, (e, b) => e.fontsPlan(b, JSON.stringify(ops))),
-    // With the roots it resolved under, which its job's materialiser binds under (#654), as `onBranch` hands them.
+    // With the registry's roots at the prepare's call (as `onBranch` hands them), which its job's materialiser binds under (#654).
     prepareMediaJob: (projectId, requested, timeline, times, inputDir, fontCache, paramsJson) =>
       at<MediaJobPrepared>(projectId, requested, async (e, b, roots) => {
         // napi's `Option<String>` takes `undefined`, not `null`: an absent `paramsJson` is left out (6F Task 19).

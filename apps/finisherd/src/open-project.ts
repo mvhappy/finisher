@@ -32,7 +32,7 @@ export interface MediaJobPrepared {
   readonly rev: number;
   readonly planSamples: ReadonlyArray<{ readonly at: string; readonly blake3: string }>;
   readonly legacy?: Readonly<Record<string, string>>;
-  /** The `Roots` JSON the prepare resolved under (arch D40), for the materialiser (#327, #654). */
+  /** The registry's `Roots` JSON at the prepare's call (arch D40), for the materialiser (#327, #654). */
   readonly roots?: string;
 }
 
