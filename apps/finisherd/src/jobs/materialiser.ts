@@ -52,7 +52,7 @@ export interface LibraryFileFacts {
 /** A library file as `media.proxy` and `media.pcm` params name it (`ProxyLibraryFile`). */
 export interface LibraryFileParam {
   readonly library: string;
-  readonly input: string;
+  readonly input?: string;
   readonly root?: string | null;
   readonly rel: unknown;
   readonly expect: unknown;
@@ -67,7 +67,8 @@ export function withoutRoot<F extends LibraryFileParam>(file: F): Omit<F, "root"
 
 /** The request of a job about one library file: its input listed, its catalogue facts. */
 export function libraryRequest(file: LibraryFileParam, reads?: (root: string) => Promise<ReadonlyArray<string>>): MaterialiseRequest {
-  const input: JobInput = { name: file.input, kind: "dir", source: { type: "library", library: file.library, rel: file.rel } };
+  // A row queued before #327 names no input: its library's root is the one it means.
+  const input: JobInput = { name: file.input ?? `library:${file.library}`, kind: "dir", source: { type: "library", library: file.library, rel: file.rel } };
   const facts: LibraryFileFacts = { expect: file.expect, hydrate: file.hydrate === true, ...(file.root == null ? {} : { root: file.root }), ...(reads === undefined ? {} : { reads }) };
   return { inputs: { version: 1, inputs: [input] }, libraries: { [file.library]: facts } };
 }
@@ -253,6 +254,25 @@ export async function readBinding(inDir: string): Promise<BindingView> {
       return v?.type === "presentDir" ? v.dir : undefined;
     },
   };
+}
+
+/**
+ * Drops what the materialiser of `kind`'s family made for job `id` once its directory is gone
+ * (the job's end, or a restart's sweep). Never throws: a failure is logged.
+ */
+export async function releaseInputs(
+  kinds: { kind(name: string): { readonly family: string } | undefined; family(name: string): { readonly materialiser?: JobInputMaterialiser } | undefined },
+  kind: string | undefined,
+  id: string,
+  log: (level: "debug" | "warning" | "error", message: string) => void,
+): Promise<void> {
+  const m = kind === undefined ? undefined : kinds.family(kinds.kind(kind)?.family ?? "")?.materialiser;
+  if (m === undefined) return;
+  try {
+    await Effect.runPromise(m.release(id));
+  } catch (e) {
+    log("warning", `job ${id}: its inputs could not be released: ${toFinError(e).message}`);
+  }
 }
 
 /** The key the engine keeps a job's grants under, in its persisted `extra` (host-only). */

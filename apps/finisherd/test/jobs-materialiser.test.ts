@@ -9,6 +9,13 @@ import type { HostMsg, JobSpawnRequest } from "@finisher/core-types";
 import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { type JobInputMaterialiser, localJobInputMaterialiser, type Materialised, type MaterialiseJob, workerExtra } from "../src/jobs/materialiser.ts";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { mediaLookKind } from "../src/jobs/kinds/media.look.ts";
+import { mediaPcmKind } from "../src/jobs/kinds/media.pcm.ts";
+import { mediaProxyKind } from "../src/jobs/kinds/media.proxy.ts";
+import { mediaRenderKind, renderWorkerParams } from "../src/jobs/kinds/media.render.ts";
 import { FakeHost } from "./support/fake-host.ts";
 import { closeTestEngines, testEngine, until } from "./support/jobs.ts";
 
@@ -205,5 +212,45 @@ describe("the local materialiser", () => {
     // A library root the params carry (host-only) wins; the kind's roots JSON wins over `rootsOf`.
     await Effect.runPromise(m.materialise(job, { roots: JSON.stringify({ project: "/other", libraries: {}, folders: {} }), libraries: { L9: { root: "/libs/nine", expect: {}, hydrate: false } } }));
     expect(asked[1]!.body).toMatchObject({ roots: { project: "/other" }, libraries: { L9: { root: "/libs/nine" } } });
+  });
+});
+
+describe("the media kinds' projections", () => {
+  const library = { library: "L1", input: "library:L1", root: "/Volumes/Library", rel: { components: [] }, expect: { size: 1, mtimeNs: "1" }, hydrate: false };
+  const none = () => undefined;
+
+  test("a library proxy's and a library PCM's worker params carry no root", () => {
+    const proxy = mediaProxyKind({ serverData: "/sd", projects: { onBranch: () => Effect.die(0) } as never, cache: none, report: none });
+    const pcm = mediaPcmKind({ serverData: "/sd", projects: { onBranch: () => Effect.die(0) } as never, cache: none });
+    const p = { fingerprint: "fp", key: "k".repeat(64), file: library };
+    for (const k of [proxy, pcm] as Array<{ workerParams?: (p: never) => unknown }>) {
+      const worker = k.workerParams!(p as never) as { file: Record<string, unknown> };
+      expect(worker.file).toEqual({ library: "L1", input: "library:L1", rel: { components: [] }, expect: { size: 1, mtimeNs: "1" }, hydrate: false });
+      expect(strings(worker).filter((x) => x.startsWith("/"))).toEqual([]);
+    }
+  });
+
+  test("a look's and a render's worker params carry no destination", () => {
+    const look = mediaLookKind({ serverData: "/sd", projects: { prepareMediaJob: () => Effect.die(0), dirOf: none } });
+    const p = { timeline: "tl1", at: ["0"], outName: "look", outDir: "/Users/someone/elsewhere", projectId: "p", branch: "main" };
+    expect(strings(look.workerParams!(p as never))).not.toContain("/Users/someone/elsewhere");
+    const r = { projectId: "p", branch: "main", rev: 1, timeline: "tl1", from: "0", to: "1", out: "/Volumes/Out/x.mp4" };
+    expect(renderWorkerParams(r as never)).toEqual({ projectId: "p", branch: "main", rev: 1, timeline: "tl1", from: "0", to: "1" });
+  });
+
+  test("a render whose original is bound absent fails ORIGINALS_MISSING before its worker starts", async () => {
+    const sd = realpathSync(mkdtempSync(join(tmpdir(), "fin-materialise-")));
+    try {
+      mkdirSync(join(sd, "jobs", "01ABSENT"), { recursive: true });
+      const prepared = { rev: 1, planSamples: [], audioPlan: "0".repeat(64), legacy: {}, sizeCap: 1 << 20 };
+      const k = mediaRenderKind({ serverData: sd, projects: { onBranch: () => Effect.succeed(prepared), dirOf: none } as never });
+      const job = { id: "01ABSENT", params: { projectId: "p1", branch: "main", rev: 1, timeline: "tl1", from: "0", to: "1" } };
+      const materialise = () => Effect.succeed({ reads: [], absent: [{ input: "asset:a1", reason: "changed" }, { input: "fonts", reason: null }] });
+      const r = await Effect.runPromise(Effect.result(k.prepare!({ job, attempt: 1, open: () => Promise.reject(new Error("no")), materialise } as never)));
+      expect(r._tag).toBe("Failure");
+      expect((r as { failure: { code: string; details: unknown } }).failure).toMatchObject({ code: "ORIGINALS_MISSING", details: { assets: [{ asset: "a1", reason: "missing" }] } });
+    } finally {
+      rmSync(sd, { recursive: true, force: true });
+    }
   });
 });

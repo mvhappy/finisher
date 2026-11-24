@@ -5,9 +5,11 @@ Stack: one branch, one commit per task; only the top merges into sp4c-edit-bread
 
 Status:
 - Tasks 2–4 (fin-media types, fin-workers by name, fin-node materialiser): done.
-- Task 5 (finisherd seam, workerParams, grants host-only): done; independent review pending.
+- Task 5 (finisherd seam, workerParams, grants host-only): done; reviewed, findings fixed.
 
-Next step: review of the whole stack (home/sp4c-edit-breadth...arch-d38-inputs), fix findings.
+Next step: the lead merges the stack; Tasks 6–7 (un-ignore media_relocate, specs) after.
+Open (follow-up issue): seam tests for cancel-during-prepare release and crash between collect
+and onSucceeded; look/preview bind roots via rootsOf (others via onBranch).
 
 Blockers/questions: none. Do not merge into sp4c-edit-breadth (the lead merges).
 

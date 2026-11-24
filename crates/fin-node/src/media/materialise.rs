@@ -29,7 +29,8 @@
 //!   root with the catalogue's `Expect` for the file the job names.
 //!
 //! The grants (`reads`) are exactly the bound files, the font cache directory, each cache
-//! entry's files and each library root. A materialiser that moves an input off the machine
+//! entry's files (listed by its own checked `meta.json`, which must recompute its key) and each
+//! library root. A materialiser that moves an input off the machine
 //! must require `identity.contentHash` for asset, font and library inputs (D40); this one moves
 //! nothing.
 
@@ -39,7 +40,7 @@ use std::path::{Path, PathBuf};
 
 use fin_core::{AssetLocation, CoreError};
 use fin_library::types::Expect;
-use fin_media::cache::EntryMeta;
+use fin_media::cache::{EntryMeta, MAX_META_BYTES, META_FILE};
 use fin_media::jobs::{
     BINDING_FILE, Bound, BoundFile, CacheEntry, INPUTS_FILE, InputBinding, InputSource, JobInputs,
 };
@@ -190,26 +191,25 @@ fn is_dir(p: &Path) -> bool {
     std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir())
 }
 
-/// The files a worker reads from the cache entry at `dir`.
-#[allow(clippy::disallowed_methods)] // the cache's own `meta.json` (`scripts/clippy-allow.json`)
-fn entry_files(dir: &Path, entry: CacheEntry) -> Vec<PathBuf> {
-    match entry {
-        CacheEntry::Proxy => ["proxy.mp4", "table.bin", "meta.json"]
-            .map(|f| dir.join(f))
-            .to_vec(),
-        CacheEntry::Pcm48 => {
-            let meta = std::fs::read(dir.join("meta.json"))
-                .ok()
-                .and_then(|b| serde_json::from_slice::<EntryMeta>(&b).ok());
-            std::iter::once(dir.join("meta.json"))
-                .chain(
-                    meta.into_iter()
-                        .flat_map(|m| m.files)
-                        .map(|f| dir.join(f.name)),
-                )
-                .collect()
-        }
+/// The files a worker reads from the cache entry `key` at `dir`, or `None` when the entry is not
+/// one: its `meta.json` is read through the checked opener (no link, a regular file, capped),
+/// must pass `EntryMeta::check` (each listed name a plain file name) and recompute `key`.
+fn entry_files(dir: &Path, key: &str, entry: CacheEntry) -> Option<Vec<PathBuf>> {
+    use std::io::Read;
+    let file = fin_shm::checked_open(&dir.join(META_FILE), MAX_META_BYTES).ok()?;
+    let mut bytes = Vec::new();
+    file.take(MAX_META_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    let meta: EntryMeta = serde_json::from_slice(&bytes).ok()?;
+    if meta.check().ok()?.as_str() != key {
+        return None;
     }
+    let meta_file = dir.join(META_FILE);
+    Some(match entry {
+        CacheEntry::Proxy => vec![dir.join("proxy.mp4"), dir.join("table.bin"), meta_file],
+        CacheEntry::Pcm48 => std::iter::once(meta_file)
+            .chain(meta.files.iter().map(|f| dir.join(&f.name)))
+            .collect(),
+    })
 }
 
 fn path_str(p: &Path) -> String {
@@ -278,11 +278,15 @@ fn bind(
                 let k = fin_media::cache::CacheKey::parse(key).ok()?;
                 Some(root.join(k.shard()).join(k.as_str()))
             });
-            match dir.filter(|d| is_dir(d)) {
-                Some(d) => {
-                    reads.extend(entry_files(&d, *entry).iter().map(|p| path_str(p)));
+            let found = dir
+                .filter(|d| is_dir(d))
+                .and_then(|d| entry_files(&d, key, *entry).map(|files| (d, files)));
+            match found {
+                Some((d, files)) => {
+                    reads.extend(files.iter().map(|p| path_str(p)));
                     Bound::PresentDir { dir: path_str(&d) }
                 }
+                // Gone, or not the entry its key names (a corrupt or planted `meta.json`).
                 None => Bound::absent(None),
             }
         }

@@ -11,6 +11,7 @@ import { finError, toFinError } from "../errors.ts";
 import { Abandonment, cancelJob, failQueuedJob, pauseJobs, resumeJobs } from "./control.ts";
 import { runDispatched, type WarmLease } from "./attempt-flow.ts";
 import { removeJobDir, jobDirs } from "./files.ts";
+import { releaseInputs } from "./materialiser.ts";
 import { Holds } from "./holds.ts";
 import { type KindRegistry, type KindSpec, type PoolName, resolveOrFn } from "./kinds.ts";
 import { closeEngine, crashEngine, recover } from "./restart.ts";
@@ -370,12 +371,10 @@ export class Engine implements JobEngine {
     this.announce(view, stats);
     try {
       await removeJobDir(jobDirs(this.d.root, id).job);
-      // What the materialiser made for the job beyond its directory (#327; local: nothing).
-      const m = this.kinds.family(this.kinds.kind(view.kind)?.family ?? "")?.materialiser;
-      if (m !== undefined) await Effect.runPromise(m.release(id));
     } catch (e) {
       this.d.log("warning", `job ${id}: its directory could not be deleted: ${toFinError(e).message}`);
     }
+    await releaseInputs(this.kinds, view.kind, id, this.d.log);
   }
 
   /** A failed job's error as its family names it (`FamilySpec.mapError`, sp8b Task 4). */

@@ -216,15 +216,61 @@ fn a_font_whose_bytes_are_not_its_sha_is_absent() {
     );
 }
 
+/// A `pcm48` entry of `fingerprint` under `cache` listing `files` (written, empty), as the cache
+/// files it; its key.
+fn pcm_entry(cache: &Path, fingerprint: &str, files: &[&str]) -> String {
+    use fin_media::backend::VendorClass;
+    use fin_media::cache::{CacheKey, EntryFile};
+    use fin_media::jobs::{PcmLayout, PcmRecipe, pcm_key_input};
+    let input = pcm_key_input(
+        fingerprint,
+        PcmRecipe::Pcm48,
+        PcmLayout::Stereo,
+        VendorClass::Software,
+    );
+    let key = CacheKey::compute(&input).to_string();
+    let dir = cache.join(&key[..2]).join(&key);
+    fs::create_dir_all(&dir).unwrap();
+    let meta = EntryMeta {
+        key: key.clone(),
+        fingerprint: input.fingerprint.clone(),
+        recipe: input.recipe.clone(),
+        recipe_version: input.recipe_version,
+        params: input.params.clone(),
+        render_version: input.render_version,
+        decoder_class: input.decoder_class,
+        encoder: None,
+        files: files
+            .iter()
+            .map(|f| EntryFile {
+                name: (*f).into(),
+                bytes: 0,
+                blake3: blake3::hash(b"").to_hex().to_string(),
+            })
+            .collect(),
+        media: None,
+        tone_mapped: None,
+        created_at: 0,
+    };
+    fs::write(dir.join("meta.json"), serde_json::to_vec(&meta).unwrap()).unwrap();
+    if files.iter().all(|f| !f.contains('/')) {
+        for f in files {
+            fs::write(dir.join(f), b"").unwrap();
+        }
+    }
+    key
+}
+
 #[test]
 fn reads_are_exactly_the_bound_paths() {
     let (_tmp, base, roots) = tree();
     let fonts = base.join("server").join("fonts");
     fs::create_dir_all(&fonts).unwrap();
     let cache = base.join("cache");
-    let key = "ab".repeat(32);
+    let key = pcm_entry(&cache, "fp", &["chunk-000000.f32"]);
     let entry = cache.join(&key[..2]).join(&key);
-    fs::create_dir_all(&entry).unwrap();
+    // A `meta.json` that is not its key's (a planted one, naming a file outside the entry).
+    let planted = pcm_entry(&cache, "fp-other", &["../../../etc/passwd"]);
     let other = "cd".repeat(32);
     let list = JobInputs::new(vec![
         asset("p", &AssetLocation::project("sub/a.mov"), "fp2:x"),
@@ -240,7 +286,16 @@ fn reads_are_exactly_the_bound_paths() {
             kind: InputKind::Dir,
             source: InputSource::Cache {
                 key: key.clone(),
-                entry: CacheEntry::Proxy,
+                entry: CacheEntry::Pcm48,
+            },
+            identity: None,
+        },
+        JobInput {
+            name: InputName::cache(&"ef".repeat(32)).unwrap(),
+            kind: InputKind::Dir,
+            source: InputSource::Cache {
+                key: "ef".repeat(32),
+                entry: CacheEntry::Pcm48,
             },
             identity: None,
         },
@@ -267,7 +322,7 @@ fn reads_are_exactly_the_bound_paths() {
     let req = LocalRequest {
         roots: Some(roots),
         font_cache: Some(fonts.clone()),
-        cache_root: Some(cache),
+        cache_root: Some(cache.clone()),
         libraries: BTreeMap::from([(
             LIB.to_owned(),
             LibraryPlace {
@@ -283,14 +338,29 @@ fn reads_are_exactly_the_bound_paths() {
     let mut want = vec![
         s(base.join("project/sub/a.mov")),
         s(fonts),
-        s(entry.join("proxy.mp4")),
-        s(entry.join("table.bin")),
         s(entry.join("meta.json")),
+        s(entry.join("chunk-000000.f32")),
         s(base.join("lib")),
     ];
     want.sort();
     assert_eq!(b.reads, want);
     assert_eq!(absent(&b, &format!("cache:{other}")), None);
+    // A directory whose `meta.json` names another key is no entry: nothing of it is granted.
+    let ef = "ef".repeat(32);
+    let fake = cache.join(&ef[..2]).join(&ef);
+    fs::create_dir_all(&fake).unwrap();
+    fs::copy(
+        cache.join(&planted[..2]).join(&planted).join("meta.json"),
+        fake.join("meta.json"),
+    )
+    .unwrap();
+    let b = materialise_local(&list, &req);
+    assert_eq!(absent(&b, &format!("cache:{ef}")), None);
+    assert!(
+        b.reads.iter().all(|r| !r.contains("passwd")),
+        "{:?}",
+        b.reads
+    );
     assert_eq!(
         b.binding.inputs[&InputName::library(LIB).unwrap()],
         Bound::LibraryFile {
