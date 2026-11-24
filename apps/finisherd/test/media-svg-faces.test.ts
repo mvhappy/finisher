@@ -376,6 +376,9 @@ describe("verdicts by faces", () => {
   test("a drifted file backs off only itself: another file of the pass's bytes under the fingerprint is checked", async () => {
     const text = svg('<text font-family="Test Sans">g</text>');
     const [one, two] = [write(text), write(text)];
+    // One mtime (fp1 names it): two writes may straddle a clock tick.
+    const at = new Date(1_700_000_000_000);
+    for (const p of [one, two]) utimesSync(p, at, at);
     const fp = await fingerprintOf(one);
     expect(await fingerprintOf(two)).toBe(fp);
     const stage = async (from: string, to: string) => (copyFileSync(from, to), JSON.stringify({ kind: "svg", fingerprint: fp }));
