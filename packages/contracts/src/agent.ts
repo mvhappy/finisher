@@ -55,8 +55,17 @@ export const BudgetState = Schema.Struct({
 });
 export type BudgetState = typeof BudgetState.Type;
 
-/** An eval session's tag (plan 7H Decision 12): ids and the variant only, never text (`console`/`local` set it). */
-export const EvalTag = Schema.Struct({ runId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/)), taskId: Schema.String.check(Schema.isPattern(/^[a-z0-9-]{1,64}$/)), variant: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][\x21-\x7e]{0,127}$/)) });
+/**
+ * An eval session's tag (plan 7H Decision 12; `console`/`local` set it): three bounded tokens
+ * without whitespace or control characters, not identifiers only. `runId` and `taskId` are
+ * `packages/eval`'s ids; `variant` is `<harness>:<model>[+fin=<hash>]`, whose model is any id
+ * the planner takes (a local model's: up to 200 characters, not only ASCII), so ≤ 256.
+ */
+export const EvalTag = Schema.Struct({
+  runId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/)),
+  taskId: Schema.String.check(Schema.isPattern(/^[a-z0-9-]{1,64}$/)),
+  variant: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][^\s\u0000-\u001f]{0,255}$/)),
+});
 export type EvalTag = typeof EvalTag.Type;
 
 /** Who started a session: the principal, and the actor it acted for (a device, a person), if known. */

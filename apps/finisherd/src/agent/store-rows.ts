@@ -1,7 +1,8 @@
 // Rows of the `agent` chain and their mapping to the contracts' records (plan 7A Decision 1).
 // Only `store.ts` and `store-tables.ts` use it.
-import type { AgentProvider, Approval, ApprovalKind, EvalTag, FinError, Node, NodeKind, Run, RunStatus, RunTrigger, Session, Usage } from "@finisher/contracts";
+import { type AgentProvider, type Approval, type ApprovalKind, EvalTag, type FinError, type Node, type NodeKind, type Run, type RunStatus, type RunTrigger, type Session, type Usage } from "@finisher/contracts";
 import type { BudgetSpec, Harness, Mode, SessionStatus, Weights } from "@finisher/contracts";
+import { Schema } from "effect";
 import { finError } from "../errors.ts";
 import type { Carve } from "./carve.ts";
 import type { SessionEffect, SessionState } from "./session.ts";
@@ -205,8 +206,23 @@ export function toSession(r: SessionRow): Session {
     ...opt("endedAt", r.endedAt),
     ...opt("title", r.title),
     ...(r.trigger === "savedPrompt" || r.trigger === "eval" ? { trigger: r.trigger } : {}),
-    ...(r.eval === null ? {} : { eval: JSON.parse(r.eval) as EvalTag }),
+    ...storedTag(r.eval),
   };
+}
+
+const decodeTag = Schema.decodeUnknownExit(EvalTag);
+
+/** A row's eval tag, checked: one that is not an `EvalTag` (a corrupt row) is left out, never thrown on each read. */
+function storedTag(json: string | null): { eval?: EvalTag } {
+  if (json === null) return {};
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch {
+    return {};
+  }
+  const got = decodeTag(raw, { onExcessProperty: "ignore" });
+  return got._tag === "Success" ? { eval: got.value } : {};
 }
 
 /** The state machine's view of a row. */
