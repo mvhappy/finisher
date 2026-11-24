@@ -54,6 +54,9 @@ fn on(s: &mut Store, id: &str, branch: &str) {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops: vec![insert(0, &a1)],
     })
     .unwrap();
@@ -195,6 +198,9 @@ fn record(tx_id: &str, seq: u64, link: Link) -> Record {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops: vec![],
     };
     let mut r = Record::new_edit(
@@ -303,7 +309,9 @@ fn assert_matches_4c(store: &Store, expected: &serde_json::Value, what: &str) {
                 .unwrap(),
             "{what}: {branch} project"
         );
-        let stacks = store.undo_stacks(branch, "fixture").unwrap();
+        let stacks = store
+            .undo_stacks(branch, &fin_core::history::stack_key("fixture"))
+            .unwrap();
         assert_eq!(
             serde_json::to_value(&stacks).unwrap(),
             expected["stacks"][branch],
@@ -360,9 +368,9 @@ fn fixture_4c_opens_identically() {
     let v: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!((v, DB_VERSION), (11, 11));
-    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("11"));
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("11"));
+    assert_eq!((v, DB_VERSION), (12, 12));
+    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("12"));
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("12"));
     let rows: i64 = conn
         .query_row("SELECT COUNT(*) FROM drops", [], |r| r.get(0))
         .unwrap();

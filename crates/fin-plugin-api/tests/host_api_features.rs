@@ -188,6 +188,12 @@ fn the_host_announces_the_built_rows() {
             "call:net.read",
             "call:log",
             "model:asset.update",
+            "model:asset.location",
+            "model:asset.contentHash",
+            "model:asset.hash",
+            "model:item.generator",
+            "model:transition.params",
+            "model:transition.kind.qualified",
         ])
     );
 }

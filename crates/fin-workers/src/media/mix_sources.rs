@@ -17,19 +17,18 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use fin_audio::channels::Canonical;
 use fin_audio::{PcmSource, SourceLayout};
 use fin_core::CoreError;
 use fin_core::eval::AudioPlan;
-use fin_media::jobs::{OriginalFile, PcmLayout, PcmRecipe, RenderManifest};
+use fin_media::jobs::{PcmLayout, PcmRecipe, RenderManifest};
 use serde_json::{Value, json};
 
 use super::audio_src::{CachedSource, DecodedSource};
+use super::bound::{FileInput, Inputs};
 use super::diag::audio_codec_name;
-use super::open_cache::open_original_in;
 
 /// Which job the sources are for (module docs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,8 +94,7 @@ struct Pooled {
 struct Pool {
     asset: String,
     mode: Mode,
-    original: OriginalFile,
-    confine: Option<PathBuf>,
+    original: FileInput,
     layout: PcmLayout,
     decoders: Vec<Pooled>,
     counters: Rc<Counters>,
@@ -145,7 +143,9 @@ impl Pool {
         let i = match best {
             Some(i) => i,
             None => {
-                let file = open_original_in(&self.original, self.confine.as_deref())
+                let file = self
+                    .original
+                    .open()
                     .map_err(|r| originals_missing(self.mode, &self.asset, r.reason, r.message))?;
                 let src =
                     DecodedSource::open(file, PcmRecipe::Pcm48).map_err(|e| self.failed(e))?;
@@ -237,7 +237,7 @@ impl Drop for PooledSource {
 /// Opens the sources of the job's mixes (module docs), deciding each asset once.
 pub(super) struct Opener<'a> {
     pub(super) manifest: &'a RenderManifest,
-    pub(super) confine: Option<&'a Path>,
+    pub(super) inputs: &'a Inputs,
     pub(super) mode: Mode,
     pub(super) verdicts: BTreeMap<String, Verdict>,
     pub(super) counters: Rc<Counters>,
@@ -246,10 +246,10 @@ pub(super) struct Opener<'a> {
 }
 
 impl<'a> Opener<'a> {
-    pub(super) fn new(manifest: &'a RenderManifest, confine: Option<&'a Path>, mode: Mode) -> Self {
+    pub(super) fn new(manifest: &'a RenderManifest, inputs: &'a Inputs, mode: Mode) -> Self {
         Opener {
             manifest,
-            confine,
+            inputs,
             mode,
             verdicts: BTreeMap::new(),
             counters: Rc::default(),
@@ -266,7 +266,10 @@ impl<'a> Opener<'a> {
         let Some(entry) = self.manifest.pcm.get(asset) else {
             return false;
         };
-        let Ok(mut src) = CachedSource::open(Path::new(&entry.dir), &entry.key) else {
+        let Some(dir) = self.inputs.dir(&entry.input) else {
+            return false;
+        };
+        let Ok(mut src) = CachedSource::open(dir, &entry.key) else {
             return false;
         };
         let (per, frames) = (src.entry().layout.chunk_frames(), src.entry().frames);
@@ -281,10 +284,10 @@ impl<'a> Opener<'a> {
         true
     }
 
-    fn original(&self, asset: &str) -> Result<&OriginalFile, CoreError> {
+    fn original(&self, asset: &str) -> Result<&FileInput, CoreError> {
         self.manifest
             .asset(asset)
-            .and_then(|a| a.original.as_ref())
+            .and_then(|a| self.inputs.file(&a.input).ok())
             .ok_or_else(|| {
                 let reason = match self.manifest.asset(asset) {
                     Some(_) => "missing",
@@ -303,7 +306,8 @@ impl<'a> Opener<'a> {
     /// export answers the failure instead.
     fn decode_verdict(&mut self, asset: &str) -> Result<Verdict, CoreError> {
         let opened = self.original(asset).and_then(|o| {
-            let file = open_original_in(o, self.confine)
+            let file = o
+                .open()
                 .map_err(|r| originals_missing(self.mode, asset, r.reason, r.message))?;
             DecodedSource::open(file, PcmRecipe::Pcm48)
         });
@@ -355,7 +359,11 @@ impl<'a> Opener<'a> {
                     continue;
                 }
                 let entry = &self.manifest.pcm[&item.asset];
-                match CachedSource::open(Path::new(&entry.dir), &entry.key) {
+                let opened = match self.inputs.dir(&entry.input) {
+                    Some(dir) => CachedSource::open(dir, &entry.key),
+                    None => Err(CoreError::new("NOT_FOUND", "the entry is not bound")),
+                };
+                match opened {
                     Ok(src) => {
                         out.insert(item.asset.clone(), Box::new(src));
                         continue;
@@ -372,7 +380,6 @@ impl<'a> Opener<'a> {
                     asset: item.asset.clone(),
                     mode: self.mode,
                     original,
-                    confine: self.confine.map(Path::to_path_buf),
                     layout,
                     decoders: Vec::new(),
                     counters: self.counters.clone(),

@@ -1,17 +1,18 @@
 //! No absolute host path reaches a plugin (#439 leak 2, arch D46; plan Task 16): the redaction
 //! rule, the redacted project a plugin reads, the prepass over a plugin's transaction, and
-//! schema walks keeping `Asset.path` the only path the model holds and `asset.add`/
-//! `asset.update` the only ops that write one.
+//! schema walks keeping an asset's location the only path the model holds and `asset.add`/
+//! `asset.update` the only ops that write one. Since schema 9 (arch D40) only a `legacy`
+//! location's path can lead outside the project; these tests name their paths so.
 
 mod common;
 
 use common::{av_asset, project, secs, tx, with_clips};
-use fin_core::plugin_paths::{check_plugin_ops, host_absolute, redact_for_plugin, redacted_path};
+use fin_core::plugin_paths::{check_plugin_ops, outside_project, redact_for_plugin, redacted_path};
 use std::collections::BTreeMap;
 
 use fin_core::{
-    AssetUpdate, CaptionBlock, CaptionSource, InsertMode, ItemBody, ItemInsert, Mask, MemIds, Op,
-    Project, Track, TrackKind, Word, apply_internal, apply_tx,
+    AssetLocation, AssetUpdate, CaptionBlock, CaptionSource, InsertMode, ItemBody, ItemInsert,
+    Mask, MemIds, Op, Project, Track, TrackKind, Word, apply_internal, apply_tx,
 };
 use schemars::SchemaGenerator;
 use schemars::generate::SchemaSettings;
@@ -48,14 +49,41 @@ const ABSOLUTE: &[(&str, &str)] = &[
     ("https://nas.example#/%2Fhome", ""),
     // A one-letter scheme is a drive (`C://x` is `C:` and a rooted path).
     ("C://clip.mov", "clip.mov"),
+    // A name is never empty-but-for `.` or `..` (#439 follow-up).
+    ("/a/b/..", "b"),
+    ("/a/.", "a"),
+    ("/a/C:..", "a"),
+    ("/..", ""),
+    // A relative path whose `..` leaves the project is outside it too (owner, #439).
+    ("../x/a.mov", "a.mov"),
+    ("a/../../b.mov", "b.mov"),
+    ("..\\x\\c.mov", "c.mov"),
+    ("./../d.mov", "d.mov"),
+    ("..", ""),
+    ("../..", ""),
+    ("../a/..", "a"),
+    ("a\\../..\\b.mov", "b.mov"),
+    ("../a/", "a"),
+    ("./././..", ""),
+    ("a/./../../b", "b"),
+    ("../C:x.mov", "x.mov"),
+    ("..\\C:", ""),
+    ("../é/клип.mov", "клип.mov"),
 ];
 
-/// Kept as they are: project-relative media (`..` kept until the owner answers on #439).
+/// Kept as they are: media inside the project (a `..` that stays inside included; the check is
+/// lexical: nothing decoded, no link resolved).
 const RELATIVE: &[&str] = &[
     "media/a.mov",
     "a.mov",
     "media\\b.wav",
-    "../x/a.mov",
+    "a/../b.mov",
+    "a/..",
+    "..a/b.mov",
+    ".../b.mov",
+    "%2e%2e/b.mov",
+    "a/C:/../../x",
+    "a/b/../../c.mov",
     "./c.png",
     "clip:1.mov",
     "",
@@ -64,18 +92,20 @@ const RELATIVE: &[&str] = &[
 #[test]
 fn the_rule_redacts_absolute_paths_to_their_file_name() {
     for (path, name) in ABSOLUTE {
-        assert!(host_absolute(path), "{path:?} is absolute");
+        assert!(outside_project(path), "{path:?} is outside the project");
         assert_eq!(redacted_path(path), *name, "{path:?}");
-        // What a plugin reads is never absolute itself.
-        assert!(!host_absolute(&redacted_path(path)), "{path:?}");
+        // What a plugin reads is never outside the project itself, and reads the same again.
+        assert!(!outside_project(&redacted_path(path)), "{path:?}");
+        assert_eq!(redacted_path(&redacted_path(path)), *name, "{path:?}");
     }
     for path in RELATIVE {
-        assert!(!host_absolute(path), "{path:?} is relative");
+        assert!(!outside_project(path), "{path:?} is inside");
         assert_eq!(redacted_path(path), *path);
     }
 }
 
-/// A project with one asset at each of `paths`, by `$a0`, `$a1`, …; the assets' ids in order.
+/// A project with one asset at each of `paths` (`legacy` locations, which only an internal
+/// apply takes), by `$a0`, `$a1`, …; the assets' ids in order.
 fn with_assets(paths: &[&str]) -> (Project, Vec<String>) {
     let p = project();
     let ops: Vec<Op> = paths
@@ -83,7 +113,7 @@ fn with_assets(paths: &[&str]) -> (Project, Vec<String>) {
         .enumerate()
         .map(|(i, path)| add(&format!("$a{i}"), path))
         .collect();
-    let applied = apply_tx(&p, &tx(ops), &mut MemIds::after(&p)).unwrap();
+    let applied = apply_internal(&p, &tx(ops), &mut MemIds::after(&p)).unwrap();
     let ids = (0..paths.len())
         .map(|i| applied.bindings[&format!("$a{i}")].clone())
         .collect();
@@ -95,18 +125,18 @@ fn a_plugin_reads_file_names_for_absolute_paths() {
     let paths: Vec<&str> = ABSOLUTE
         .iter()
         .map(|(p, _)| *p)
-        .chain(["media/a.mov", "../x/a.mov"])
+        .chain(["media/a.mov", "a/../b.mov"])
         .collect();
     let (p, ids) = with_assets(&paths);
     let seen = redact_for_plugin(&p);
     for (i, id) in ids.iter().enumerate() {
         let want = ABSOLUTE.get(i).map_or(paths[i], |(_, name)| name);
-        assert_eq!(seen.assets[id].path, want, "{}", paths[i]);
+        assert_eq!(seen.assets[id].location.path, want, "{}", paths[i]);
     }
     // Only the paths change; the project as JSON holds no directory part of any of them.
     let mut back = seen.clone();
     for id in &ids {
-        back.assets.get_mut(id).unwrap().path = p.assets[id].path.clone();
+        back.assets.get_mut(id).unwrap().location = p.assets[id].location.clone();
     }
     assert_eq!(back, p);
     let text = serde_json::to_string(&seen).unwrap();
@@ -193,11 +223,16 @@ fn a_legacy_matte_naming_a_host_path_reads_as_its_file_name() {
     assert_eq!(mattes, ["matte.mov", "as7"]);
 }
 
-/// `asset.add` of a media asset `id` at `path`.
+/// `asset.add` of a media asset `id` at `path`, a `legacy` location (schema 8's path verbatim).
 fn add(id: &str, path: &str) -> Op {
+    add_at(id, AssetLocation::legacy(path))
+}
+
+/// `asset.add` of a media asset `id` at `location`.
+fn add_at(id: &str, location: AssetLocation) -> Op {
     let mut op = av_asset(id, secs(10));
     if let Op::AssetAdd(a) = &mut op {
-        a.path = path.into();
+        a.location = location;
     }
     op
 }
@@ -216,9 +251,14 @@ fn a_plugin_adds_media_by_a_relative_path_only() {
         absolute_path_error(&e, 1);
         // The path is never echoed, in the message, the details or the fix.
         let text = serde_json::to_string(&e).unwrap();
-        assert!(!text.contains(path), "{text}");
+        // (`..` and `../..` are in the fix's words.)
+        assert!(
+            matches!(*path, ".." | "../..") || !text.contains(path),
+            "{text}"
+        );
         let name = redacted_path(path);
-        assert!(name.is_empty() || !text.contains(&*name), "{text}");
+        // (A one-letter name is in any text.)
+        assert!(name.len() < 3 || !text.contains(&*name), "{text}");
     }
     for path in RELATIVE.iter().filter(|p| !p.is_empty()) {
         let mut ops = vec![add("$x", path)];
@@ -226,18 +266,37 @@ fn a_plugin_adds_media_by_a_relative_path_only() {
         check_plugin_ops(&p, &mut ops).unwrap();
         assert_eq!(ops, before);
     }
+    // Arch D40: the project's own root is inside; a library's or a linked folder's file is
+    // outside the project, though named by id.
+    let mut ops = vec![add_at("$x", AssetLocation::project("media/ok.mov"))];
+    check_plugin_ops(&p, &mut ops).unwrap();
+    let lib = "01jf0000000000000000000000";
+    for location in [
+        AssetLocation::library(lib, "a.mov"),
+        AssetLocation::folder(lib, "a.mov"),
+    ] {
+        let mut ops = vec![add_at("$x", location)];
+        absolute_path_error(&check_plugin_ops(&p, &mut ops).unwrap_err(), 0);
+    }
 }
 
-/// An `asset.update` of `id` to `path` with the asset's own probe fields and a new fingerprint.
+/// An `asset.update` of `id` to `path` (a `legacy` location) with the asset's own probe fields
+/// and a new fingerprint.
 fn update(id: &str, path: &str) -> Op {
+    update_at(id, AssetLocation::legacy(path))
+}
+
+/// An `asset.update` of `id` to `location`, as [`update`].
+fn update_at(id: &str, location: AssetLocation) -> Op {
     let Op::AssetAdd(a) = av_asset("$z", secs(10)) else {
         unreachable!()
     };
     Op::AssetUpdate(Box::new(AssetUpdate {
         id: id.into(),
         kind: a.kind,
-        path: path.into(),
+        location,
         fingerprint: "fp2".into(),
+        content_hash: None,
         duration: a.duration,
         video: a.video,
         audio: a.audio,
@@ -260,10 +319,11 @@ fn an_update_with_the_redacted_name_keeps_the_real_path() {
     let Op::AssetUpdate(u) = &ops[0] else {
         unreachable!()
     };
-    assert_eq!(u.path, real);
-    // The journal (the tx), the diff and the inverse hold the real path, never the name.
-    let applied = apply_tx(&p, &tx(ops.clone()), &mut MemIds::after(&p)).unwrap();
-    assert_eq!(applied.project.assets[abs].path, real);
+    assert_eq!(u.location, AssetLocation::legacy(real));
+    // The journal (the tx), the diff and the inverse hold the real path, never the name. (A
+    // client's apply then refuses the `legacy` location, `legacyRoot`: relink the asset first.)
+    let applied = apply_internal(&p, &tx(ops.clone()), &mut MemIds::after(&p)).unwrap();
+    assert_eq!(applied.project.assets[abs].location.path, real);
     let inverse = serde_json::to_string(&applied.inverse).unwrap();
     assert!(inverse.contains(real), "{inverse}");
     let diff = serde_json::to_string(&applied.diff).unwrap();
@@ -274,14 +334,16 @@ fn an_update_with_the_redacted_name_keeps_the_real_path() {
         &mut MemIds::after(&applied.project),
     )
     .unwrap();
-    assert_eq!(undone.project.assets[abs].path, real);
+    assert_eq!(undone.project.assets[abs].location.path, real);
 
     // Another absolute path is refused, at its index, without the path.
     for (path, _) in ABSOLUTE {
         let mut ops = vec![update(rel, "media/new.mov"), update(abs, path)];
         let e = check_plugin_ops(&p, &mut ops).unwrap_err();
         absolute_path_error(&e, 1);
-        assert!(!serde_json::to_string(&e).unwrap().contains(path));
+        assert!(
+            matches!(*path, ".." | "../..") || !serde_json::to_string(&e).unwrap().contains(path)
+        );
     }
     // A relative path is the plugin's to set; the name of another asset's path is just a
     // relative path; an asset the snapshot lacks (a placeholder) follows `asset.add`'s rule.
@@ -298,10 +360,31 @@ fn an_update_with_the_redacted_name_keeps_the_real_path() {
     let mut ops = vec![update("$new", "/x/n.mov")];
     absolute_path_error(&check_plugin_ops(&p, &mut ops).unwrap_err(), 0);
 
-    // `./clip.mov` relinks to the project's own `clip.mov`: never the real path (review S2).
+    // `./clip.mov` relinks to the project's own `clip.mov`: never the real path (review S2);
+    // so does a `project` location of the name (arch D40).
     let mut ops = vec![update(abs, "./clip.mov")];
     check_plugin_ops(&p, &mut ops).unwrap();
     assert_eq!(ops, vec![update(abs, "./clip.mov")]);
+    let own = AssetLocation::project("clip.mov");
+    let mut ops = vec![update_at(abs, own.clone())];
+    check_plugin_ops(&p, &mut ops).unwrap();
+    assert_eq!(ops, vec![update_at(abs, own)]);
+}
+
+#[test]
+fn an_update_keeps_a_library_location_it_read() {
+    // Arch D40: a library's location names no host path, so a plugin reads it as it is and may
+    // write it back unchanged; another library location is refused as `asset.add`'s.
+    let lib = "01jf0000000000000000000000";
+    let p = project();
+    let ops = vec![add_at("$a", AssetLocation::library(lib, "take.mov"))];
+    let applied = apply_tx(&p, &tx(ops), &mut MemIds::after(&p)).unwrap();
+    let (p, a) = (applied.project, applied.bindings["$a"].clone());
+    assert_eq!(redact_for_plugin(&p), p);
+    let mut ops = vec![update_at(&a, AssetLocation::library(lib, "take.mov"))];
+    check_plugin_ops(&p, &mut ops).unwrap();
+    let mut ops = vec![update_at(&a, AssetLocation::library(lib, "other.mov"))];
+    absolute_path_error(&check_plugin_ops(&p, &mut ops).unwrap_err(), 0);
 }
 
 #[test]
@@ -325,14 +408,19 @@ fn an_update_reads_the_snapshot_until_the_tx_moves_the_asset() {
 
 #[test]
 fn two_absolute_assets_of_one_file_name_each_keep_their_own_path() {
-    let (p, ids) = with_assets(&["/one/take.mov", "/two/take.mov"]);
-    let mut ops = vec![update(&ids[1], "take.mov"), update(&ids[0], "take.mov")];
+    let (p, ids) = with_assets(&["/one/take.mov", "/two/take.mov", "../three/take.mov"]);
+    let mut ops = vec![
+        update(&ids[1], "take.mov"),
+        update(&ids[0], "take.mov"),
+        update(&ids[2], "take.mov"),
+    ];
     check_plugin_ops(&p, &mut ops).unwrap();
     assert_eq!(
         ops,
         vec![
             update(&ids[1], "/two/take.mov"),
-            update(&ids[0], "/one/take.mov")
+            update(&ids[0], "/one/take.mov"),
+            update(&ids[2], "../three/take.mov")
         ]
     );
 }
@@ -400,10 +488,12 @@ fn asset_path_is_the_only_path_in_the_model() {
         "the model is walked"
     );
     // A new path-like field is redacted by `redact_for_plugin` before it joins this list:
-    // `Asset.path` and `CaptionSource.artifact` are; the `source` holders name no path (a
+    // an asset's `location` (its `legacy` path) and `CaptionSource.artifact` are; the `source` holders name no path (a
     // caption's `CaptionSource`, flattened into `Item`; a font pin's catalog or asset id).
     let model = [
-        ("Asset", "path"),
+        ("Asset", "location"),
+        ("AssetLocation", "path"),
+        ("AssetLocation", "root"),
         ("CaptionSource", "artifact"),
         ("FontPin", "source"),
         ("Item", "source"),
@@ -429,7 +519,12 @@ fn asset_add_and_update_are_the_only_ops_writing_a_file_path() {
     });
     // File paths, checked by `check_plugin_ops`; then the dotted paths of a model member
     // (`opacity`, `slots.title`, `fill.color`), which name no file.
-    let files = [("AssetAdd", "path"), ("AssetUpdate", "path")];
+    let files = [
+        ("AssetAdd", "location"),
+        ("AssetLocation", "path"),
+        ("AssetLocation", "root"),
+        ("AssetUpdate", "location"),
+    ];
     let members = [
         ("KeyframeRemove", "path"),
         ("KeyframeRestore", "path"),

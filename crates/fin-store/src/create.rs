@@ -39,12 +39,10 @@ use std::path::Path;
 use fin_core::{CoreError, Rational, new_project};
 use serde_json::json;
 
+use crate::folder::{FolderKey, SegmentStore};
 use crate::open::OpenOptions;
 use crate::project_file::{self as pf, Genesis, ProjectFile};
-use crate::{
-    Head, MAIN, PROJECT_FILE, Store, StoreError, copies, db, db_path, fsio, paths, server_identity,
-    storage_kind, unwritable,
-};
+use crate::{Head, MAIN, Store, StoreError, copies, db, db_path, fsio, server_identity};
 
 /// The project file's `createKey` for `key` and project `id`: `blake3:<hex>` of the id and the
 /// key under a derived key. The folder is shared and synced, so it holds no client's key
@@ -109,19 +107,22 @@ fn crash_point() -> Result<(), StoreError> {
     Ok(())
 }
 
-fn write_marker(project_dir: &Path, bytes: &[u8]) -> io::Result<()> {
+fn write_marker(folder: &dyn SegmentStore, bytes: &[u8]) -> io::Result<()> {
     #[cfg(any(test, feature = "test-hooks"))]
     if FAIL_MARKER.with(|f| f.replace(false)) {
         return Err(io::Error::other("injected project file failure"));
     }
-    fsio::write_once(project_dir, PROJECT_FILE, bytes)
+    folder.put_once(&FolderKey::project_file(), bytes)
 }
 
-fn exists_error(project_dir: &Path) -> StoreError {
-    let path = paths::project_file(project_dir);
+fn exists_error(folder: &dyn SegmentStore) -> StoreError {
+    let path = folder.describe(&FolderKey::project_file());
     CoreError::new(
         "PROJECT_EXISTS",
-        format!("{} already holds a project", project_dir.display()),
+        format!(
+            "{} already holds a project",
+            folder.describe(&FolderKey::root()).display()
+        ),
     )
     .with_details(json!({ "path": path.to_string_lossy() }))
     .with_fix("open the existing project, or choose another folder")
@@ -132,15 +133,15 @@ fn exists_error(project_dir: &Path) -> StoreError {
 struct Undo<'a> {
     db_dir: &'a Path,
     /// The project folder, when this create made it.
-    made_dir: Option<&'a Path>,
+    made_dir: Option<&'a dyn SegmentStore>,
 }
 
 impl Undo<'_> {
     fn run(&self) {
         // A fresh id's directory: everything in it is this create's.
         let _ = fs::remove_dir_all(self.db_dir);
-        if let Some(dir) = self.made_dir {
-            let _ = fs::remove_dir(dir); // only if still empty
+        if let Some(folder) = self.made_dir {
+            let _ = folder.remove_empty_root(); // only if still empty
         }
     }
 }
@@ -193,22 +194,27 @@ impl Store {
         };
         let id = ulid::Ulid::new().to_string().to_ascii_lowercase();
         let project = new_project(id.clone(), name.to_string(), rate)?;
+        let folder = opts.folder_for(project_dir)?;
+        let f = folder.as_ref();
         // Before anything is written: not into the project folder either (review #4).
         opts.check_local(db_path(server_data, &id).parent().unwrap_or(server_data))?;
-        if fs::symlink_metadata(paths::project_file(project_dir)).is_ok() {
-            return existing(server_data, project_dir, &genesis, idem, opts);
+        if f.stat(&FolderKey::project_file())
+            .is_ok_and(|m| m.is_some())
+        {
+            return existing(server_data, project_dir, f, &genesis, idem, opts);
         }
-        let made_dir = !project_dir.exists();
-        fs::create_dir_all(project_dir).map_err(unwritable(project_dir))?;
+        let made_dir = !f.is_dir(&FolderKey::root());
+        f.make_dir(&FolderKey::root())
+            .map_err(f.unwritable(&FolderKey::root()))?;
         let identity = server_identity(server_data)?;
         crate::orphans::sweep_once(server_data);
         let db_path = db_path(server_data, &id);
         let db_dir = db_path.parent().unwrap_or(server_data).to_path_buf();
         let undo = Undo {
             db_dir: &db_dir,
-            made_dir: made_dir.then_some(project_dir),
+            made_dir: made_dir.then_some(f),
         };
-        let (kind, warning) = storage_kind::resolve(project_dir, None, None);
+        let (kind, warning) = (f.kind(), None);
         // Held from before the marker until the store owns it: the orphan sweep never touches
         // a database whose lock it cannot take (`crate::orphans`).
         let mut db_lock = None;
@@ -228,20 +234,20 @@ impl Store {
         file.create_key = idem.map(|k| hash_create_key(&id, k));
         let mut bytes = serde_json::to_vec_pretty(&file)?;
         bytes.push(b'\n');
-        match write_marker(project_dir, &bytes) {
+        match write_marker(f, &bytes) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
                 drop(db_lock.take());
                 undo.run();
-                return existing(server_data, project_dir, &genesis, idem, opts);
+                return existing(server_data, project_dir, f, &genesis, idem, opts);
             }
             // The rename may have happened with only the directory fsync failing: then the
             // project file is ours and the create stands.
-            Err(_) if pf::read_project_file_once(project_dir).is_ok_and(|f| f.id == id) => {}
+            Err(_) if pf::read_once_in(f).is_ok_and(|f| f.id == id) => {}
             Err(e) => {
                 drop(db_lock.take());
                 undo.run();
-                return Err(unwritable(&paths::project_file(project_dir))(e));
+                return Err(f.unwritable(&FolderKey::project_file())(e));
             }
         }
         crate::orphans::unmark(&db_dir);
@@ -250,19 +256,13 @@ impl Store {
             std::thread::sleep(d);
         }
         let conn = db::connect(&db_path, false)?;
-        let heads = HashMap::from([(
-            MAIN.to_string(),
-            Head {
-                rev: 0,
-                tip: None,
-                project,
-            },
-        )]);
+        let heads = HashMap::from([(MAIN.to_string(), Head::made(project))]);
         let mut store = Store::new(
             conn,
             id,
             db_path,
             project_dir,
+            folder.clone(),
             identity,
             heads,
             (kind, warning),
@@ -301,18 +301,19 @@ fn build(
 fn existing(
     server_data: &Path,
     project_dir: &Path,
+    folder: &dyn SegmentStore,
     genesis: &Genesis,
     idem: Option<&str>,
     opts: OpenOptions,
 ) -> Result<Store, StoreError> {
     let Some(key) = idem else {
-        return Err(exists_error(project_dir));
+        return Err(exists_error(folder));
     };
-    let Ok(file) = pf::read_project_file_once(project_dir) else {
-        return Err(exists_error(project_dir));
+    let Ok(file) = pf::read_once_in(folder) else {
+        return Err(exists_error(folder));
     };
     if file.create_key.as_deref() != Some(hash_create_key(&file.id, key).as_str()) {
-        return Err(exists_error(project_dir));
+        return Err(exists_error(folder));
     }
     if file.genesis.as_ref() != Some(genesis) {
         return Err(CoreError::new(

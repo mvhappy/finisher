@@ -390,3 +390,45 @@ fn server_scrub_names_the_machine() {
         "{text}"
     );
 }
+
+/// No entry stamped under a new consent is written before its `consent.changed` (#521): a
+/// producer that records while the change is under way, and a flush meanwhile, cannot put a
+/// new-rev line ahead of it.
+#[test]
+fn nothing_stamped_under_a_new_consent_precedes_consent_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = clock();
+    let (j, _) = Journal::open_with_settings(&events(&dir), Some(&json!({})), env(&[]), opts(&c));
+    j.record(Source::FinNode, None, commit(1));
+    let f = j.faults().unwrap();
+    f.park_next_consent();
+    let j = &j;
+    std::thread::scope(|s| {
+        let change = s.spawn(|| j.apply_settings(Some(&json!({"training": "on"}))));
+        assert!(f.wait_consent_parked(std::time::Duration::from_secs(5)));
+        j.record(Source::FinNode, None, commit(2));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let flush = s.spawn(move || tx.send(j.flush()).unwrap());
+        // A flush may finish while the change is parked, or wait for it: either way the order
+        // on disk must hold.
+        let _ = rx.recv_timeout(std::time::Duration::from_millis(300));
+        f.release_consent();
+        change.join().unwrap();
+        flush.join().unwrap();
+    });
+    j.record(Source::FinNode, None, commit(3));
+    let all = read_all(j);
+    let changed = all
+        .iter()
+        .position(|e| e.kind.as_str() == "consent.changed")
+        .expect("consent.changed");
+    let rev = all[changed].payload["rev"].as_u64().unwrap();
+    for e in &all[..changed] {
+        assert!(
+            e.consent.rev < rev,
+            "{} at rev {} before consent.changed {rev}",
+            e.kind.as_str(),
+            e.consent.rev
+        );
+    }
+}

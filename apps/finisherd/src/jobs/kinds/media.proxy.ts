@@ -34,6 +34,7 @@ import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec, PoolName } from "../kinds.ts";
 import { mediaCombine, mediaJournal } from "./media.journal.ts";
+import { bindInputs, withoutRoot, INPUT_FILES, libraryRequest } from "../materialiser.ts";
 
 export const MEDIA_PROXY = "media.proxy";
 
@@ -260,10 +261,6 @@ export const unnameableError = (): FinError =>
     "rename the file (or a folder above it) to a UTF-8 name; the library picks the new name up",
   );
 
-function readsOf(extra: unknown): ReadonlyArray<string> {
-  const reads = (extra as { reads?: unknown } | null | undefined)?.reads;
-  return Array.isArray(reads) ? reads.filter((r): r is string => typeof r === "string") : [];
-}
 
 /**
  * The item's error, which fails the job, or `undefined` for its `ProxyResult`. A worker's error
@@ -300,29 +297,34 @@ export function mediaProxyKind(deps: ProxyKindDeps): KindSpec<ProxyParams, unkno
     dedupe: proxyDedupe,
     rememberPoison: true,
     memory: (p) => mediaBatchMemory(p.display ?? undefined),
-    files: (p) => [...(p.asset == null ? [] : [{ name: "in/manifest.json", mode: "read" as const }]), { name: "out/", mode: "write" as const }],
+    files: (p) => [...(p.asset == null ? [] : [{ name: "in/manifest.json", mode: "read" as const }]), ...INPUT_FILES, { name: "out/", mode: "write" as const }],
+    // A library file's root is the host's (the materialiser binds it): never the worker's (#327).
+    workerParams: (p) => (p.file == null ? p : { ...p, file: withoutRoot(p.file) }),
     prepare: (ctx) =>
       Effect.gen(function* () {
         const p = ctx.job.params;
         if (p.file != null) {
           if (unnameable(p.file.rel) && (deps.workerConfined ?? workerConfined)()) return yield* Effect.fail(unnameableError());
-          const reads = yield* Effect.promise(() => libraryFileReads(p.file!));
-          return { extra: { reads, ...avoidExtra(deps.report()) } };
+          // The grant is the file alone, never its library's root (6B-1 Task 18).
+          const file = p.file;
+          yield* bindInputs(ctx, libraryRequest(file, (root) => libraryFileReads({ root, rel: file.rel })));
+          return { extra: { ...avoidExtra(deps.report()) } };
         }
         if (p.projectId == null) return yield* Effect.fail(invalid("projectId", "required for an asset"));
         if (p.asset == null) return yield* Effect.fail(invalid("asset", "required"));
         const dirs = jobDirs(root, ctx.job.id);
         yield* Effect.tryPromise({ try: () => mkdirSafe(dirs.job, "in"), catch: toFinError });
-        const done = yield* deps.projects.onBranch<{ rev: number; fingerprint: string; sources: ReadonlyArray<string> }>(p.projectId, p.branch ?? "main", (engine, branch) =>
-          engine.prepareAssetJob(branch, p.asset!, join(dirs.job, "in")),
+        // The roots the prepare resolved under, for the materialiser (#327).
+        let roots: string | undefined;
+        const done = yield* deps.projects.onBranch<{ rev: number; fingerprint: string; legacy: Readonly<Record<string, string>> }>(p.projectId, p.branch ?? "main", (engine, branch, r) =>
+          ((roots = r), engine.prepareAssetJob(branch, p.asset!, join(dirs.job, "in"))),
         );
         if (done.fingerprint !== p.fingerprint) {
           return yield* Effect.fail(finError("ASSET_CHANGED", `asset ${p.asset} changed since the proxy was asked for`, { asset: p.asset, reason: "fingerprint" }, "ask for the proxy again"));
         }
-        const reads = yield* Effect.promise(() => canonical(done.sources));
-        return { extra: { rev: done.rev, reads, ...avoidExtra(deps.report()) } };
+        yield* bindInputs(ctx, { projectId: p.projectId, ...(roots === undefined ? {} : { roots }), legacy: done.legacy });
+        return { extra: { rev: done.rev, ...avoidExtra(deps.report()) } };
       }),
-    reads: readsOf,
     onSucceeded: (ctx) =>
       Effect.gen(function* () {
         const p = ctx.job.params;

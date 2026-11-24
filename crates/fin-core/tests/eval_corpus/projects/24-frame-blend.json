@@ -11,7 +11,7 @@
   "project": {
     "id": "p1",
     "name": "Corpus",
-    "schemaVersion": 8,
+    "schemaVersion": 9,
     "rate": "30",
     "timelines": [
       {
@@ -134,7 +134,12 @@
       "a1": {
         "id": "a1",
         "kind": "media",
-        "path": "a1.bin",
+        "location": {
+          "root": {
+            "kind": "legacy"
+          },
+          "path": "a1.bin"
+        },
         "fingerprint": "fp-a1",
         "duration": "600",
         "video": {
@@ -146,7 +151,12 @@
       "a2": {
         "id": "a2",
         "kind": "image",
-        "path": "a2.bin",
+        "location": {
+          "root": {
+            "kind": "legacy"
+          },
+          "path": "a2.bin"
+        },
         "fingerprint": "fp-a2",
         "image": {
           "width": 800,

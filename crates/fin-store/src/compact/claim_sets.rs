@@ -9,17 +9,27 @@
 //!
 //! A claim file is deleted only when the set holds the same claim (device, `n`, tag and
 //! nonce), and an older set only when every claim it holds is in the newest set.
+//!
+//! A set that has failed to decode for a full grace period is retired (#522, owner decision
+//! 2026-11-23): a fresh set of every readable claim is written, then the corrupt one is
+//! renamed to `set-<ulid>.json.corrupt`, which no reader lists. Until then a first claim
+//! fails on it (`claims::list_strict`). Devices whose claims were only in it claim again,
+//! and a tag reused that way falls to the collision rule (`DEVICE_TAG_COLLISION`).
 
 use std::time::Instant;
 
 use super::planned::Planned;
 use super::{Step, state};
 use crate::devices::claims::{self, Claim, ClaimSet};
+use crate::folder::{FolderKey, ReadHow, SegmentStore};
 use crate::names::ClaimSetName;
-use crate::{StoreAccess, StoreError, fsio};
+use crate::{StoreAccess, StoreError};
 
 /// `devices/` is folded once it holds more files than this.
 pub const FOLD_ABOVE: usize = 64;
+
+/// What a retired corrupt set's name gains.
+const CORRUPT_SUFFIX: &str = ".corrupt";
 
 /// One claim-set step (module docs). `None` when the store is gone.
 pub(super) fn run<A: StoreAccess>(
@@ -28,17 +38,21 @@ pub(super) fn run<A: StoreAccess>(
     now: Instant,
     deleted: &mut u32,
 ) -> Result<Option<Step<()>>, StoreError> {
-    let project_dir = with!(access, |s| s.project_dir.clone());
-    let dir = claims::dir(&project_dir);
-    let listing = match claims::list(&project_dir) {
+    let folder = with!(access, |s| s.folder.clone());
+    let folder = folder.as_ref();
+    let dir = FolderKey::devices();
+    let listing = match claims::list(folder) {
         Ok(l) => l,
         Err(e) => return Ok(Some(Step::Wait(format!("cannot list devices: {e}")))),
     };
     let all: Vec<Claim> = listing.claims.values().cloned().collect();
+    if let Some(step) = retire_corrupt(access, planned, now, folder, &listing.sets, &all)? {
+        return Ok(Some(step));
+    }
     let newest = listing.sets.last().cloned();
     let newest_claims: Vec<Claim> = newest
         .as_ref()
-        .and_then(|n| std::fs::read(dir.join(n.to_string())).ok())
+        .and_then(|n| folder.read(&claims::key_of(n), ReadHow::Plain).ok())
         .and_then(|b| serde_json::from_slice::<ClaimSet>(&b).ok())
         .map(|s| s.claims)
         .unwrap_or_default();
@@ -46,7 +60,7 @@ pub(super) fn run<A: StoreAccess>(
     let file_claims: Vec<(String, Option<Claim>)> = listing
         .files
         .iter()
-        .map(|n| (n.to_string(), claims::read_by_name(&project_dir, n)))
+        .map(|n| (n.to_string(), claims::read_by_name(folder, n)))
         .collect();
     let uncovered = file_claims
         .iter()
@@ -57,7 +71,7 @@ pub(super) fn run<A: StoreAccess>(
         }
         let name = ClaimSetName::new();
         let bytes = serde_json::to_vec(&ClaimSet { claims: all })?;
-        if let Err(e) = fsio::write_once(&dir, &name.to_string(), &bytes) {
+        if let Err(e) = folder.put_once(&claims::key_of(&name), &bytes) {
             return Ok(Some(Step::Wait(format!("cannot write {name}: {e}"))));
         }
         // Its grace period starts at the next run that sees it.
@@ -87,7 +101,8 @@ pub(super) fn run<A: StoreAccess>(
         .map(|(n, _)| n)
         .collect();
     for old in &listing.sets[..listing.sets.len() - 1] {
-        let held = std::fs::read(dir.join(old.to_string()))
+        let held = folder
+            .read(&claims::key_of(old), ReadHow::Plain)
             .ok()
             .and_then(|b| serde_json::from_slice::<ClaimSet>(&b).ok());
         if held.is_some_and(|set| set.claims.iter().all(covered)) {
@@ -98,9 +113,9 @@ pub(super) fn run<A: StoreAccess>(
         if let super::Fence::Lost(why) = planned.check(0) {
             return Ok(Some(Step::Stopped(why)));
         }
-        let path = dir.join(&name);
+        let key = claims::key_of(&name);
         let gone = with!(access, |s| super::finish::delete_now(
-            s, planned, 0, &dir, &path, false
+            s, planned, 0, &dir, &key, false
         ))?;
         match gone {
             Ok(true) => *deleted += 1,
@@ -108,7 +123,70 @@ pub(super) fn run<A: StoreAccess>(
             Err(step) => return Ok(Some(step)),
         }
     }
-    if let Err(e) = fsio::sync_dir(&dir) {
+    if let Err(e) = folder.sync_dir(&dir) {
+        return Ok(Some(Step::Wait(format!("cannot sync devices: {e}"))));
+    }
+    Ok(Some(Step::Done(())))
+}
+
+/// Retires the sets that have failed to decode for a full grace period (module docs): `None`
+/// to go on with the fold, or the step that ends this run.
+fn retire_corrupt<A: StoreAccess>(
+    access: &mut A,
+    planned: &Planned,
+    now: Instant,
+    folder: &dyn SegmentStore,
+    sets: &[ClaimSetName],
+    all: &[Claim],
+) -> Result<Option<Step<()>>, StoreError> {
+    // Only a set read whole that does not decode counts; one that cannot be read may be fine.
+    let corrupt: Vec<String> = sets
+        .iter()
+        .map(ToString::to_string)
+        .filter(|n| {
+            folder
+                .read(&claims::key_of(n), ReadHow::Plain)
+                .is_ok_and(|b| serde_json::from_slice::<ClaimSet>(&b).is_err())
+        })
+        .collect();
+    let grace = with!(access, |s| state::grace_of(s, None));
+    let due: Vec<String> = with!(access, |s| {
+        let seen = &mut s.compact.corrupt_sets;
+        seen.retain(|n, _| corrupt.contains(n));
+        for n in &corrupt {
+            seen.entry(n.clone()).or_insert(now);
+        }
+        seen.iter()
+            .filter(|(_, at)| now.saturating_duration_since(**at) >= grace)
+            .map(|(n, _)| n.clone())
+            .collect()
+    });
+    if due.is_empty() {
+        return Ok(None);
+    }
+    if let super::Fence::Lost(why) = planned.check(0) {
+        return Ok(Some(Step::Stopped(why)));
+    }
+    let name = ClaimSetName::new();
+    let bytes = serde_json::to_vec(&ClaimSet {
+        claims: all.to_vec(),
+    })?;
+    if let Err(e) = folder.put_once(&claims::key_of(&name), &bytes) {
+        return Ok(Some(Step::Wait(format!("cannot write {name}: {e}"))));
+    }
+    for n in due {
+        if let super::Fence::Lost(why) = planned.check(0) {
+            return Ok(Some(Step::Stopped(why)));
+        }
+        let to = claims::key_of(&format!("{n}{CORRUPT_SUFFIX}"));
+        match folder.rename_noreplace(&claims::key_of(&n), &to) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Ok(Some(Step::Wait(format!("cannot retire {n}: {e}")))),
+        }
+        with!(access, |s| s.compact.corrupt_sets.remove(&n));
+    }
+    if let Err(e) = folder.sync_dir(&FolderKey::devices()) {
         return Ok(Some(Step::Wait(format!("cannot sync devices: {e}"))));
     }
     Ok(Some(Step::Done(())))

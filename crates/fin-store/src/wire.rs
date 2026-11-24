@@ -12,7 +12,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{ProjectStatus, StoreEvent};
+use crate::{ProjectStatus, ServedTx, StoreEvent};
 
 /// One engine event (`Engine.onEvent`), tagged by `type`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -22,9 +22,14 @@ use crate::{ProjectStatus, StoreEvent};
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Tx carries optional schema 9 members (seenRev, stack, subject); these values are built once and moved, so boxing buys nothing"
+)]
 pub enum EngineEvent {
-    /// A record imported from the folder.
-    Applied { tx: CommittedTx },
+    /// A record imported from the folder, as the follow stream serves it ([`ServedTx`]: a
+    /// newer record's stored JSON, arch D39).
+    Applied { tx: ServedTx },
     /// The status changed: [`ProjectStatusView`] (without `busy`).
     Status {
         #[schemars(with = "ProjectStatusView")]
@@ -85,6 +90,19 @@ impl EngineEvent {
             StoreEvent::Collect(collect) => EngineEvent::Collect { collect: *collect },
         }
     }
+}
+
+/// `tx.commit`'s answer as fin-node serves it: the [`CommittedTx`], and on a plan (`dryRun:
+/// true`) whose txId is already committed `deduped: true`: the answer is that commit, not a
+/// plan (the store notes [`crate::WriteOutcome::Deduped`]; spec 4 §4.9.7 question 10, #617).
+/// Absent otherwise, so a commit's answer is the bare `CommittedTx`.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitAnswer {
+    #[serde(flatten)]
+    pub committed: CommittedTx,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deduped: bool,
 }
 
 /// A project's status as fin-node serves it (`status()`, `takeover()` and the `status` event:
@@ -271,7 +289,9 @@ pub struct MergeReport {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HistoryLog {
     pub head: u64,
-    pub records: Vec<CommittedTx>,
+    // As the log serves them ([`ServedTx`]: a newer record's stored JSON, arch D39); the
+    // schema is `CommittedTx`'s.
+    pub records: Vec<ServedTx>,
 }
 
 /// A branch head as a review plan saw it: the branch id, its head seq and the `txHash` of the

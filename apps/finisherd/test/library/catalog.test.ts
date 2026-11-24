@@ -60,10 +60,11 @@ test("core_and_extension_migrations_apply_once_per_catalog", async () => {
     expect(rows).toEqual([
       { chain: "core", n: 1 },
       { chain: "core", n: 2 },
+      { chain: "core", n: 3 },
       { chain: "notes", n: 1 },
     ]);
     const meta = peek(path, (db) => Object.fromEntries((db.prepare("SELECT key, value FROM meta").all() as Array<{ key: string; value: string }>).map((r) => [r.key, r.value])));
-    expect(meta).toMatchObject({ libraryId: lib, "formatVersion.core": "2", "minReaderVersion.core": "1", "formatVersion.notes": "1" });
+    expect(meta).toMatchObject({ libraryId: lib, "formatVersion.core": "3", "minReaderVersion.core": "3", "formatVersion.notes": "1" });
     if (process.platform !== "win32") expect(readFileSync(path).length).toBeGreaterThan(0);
   }
 });
@@ -177,24 +178,24 @@ describe("batch files", () => {
       c.indexer.applyProbed(
         lib,
         ids.map((fileId, i) => ({
-          fileId, size: (i + 1) * 10, mtimeNs: "1700000000000000000", fp: `fp1:${i}`, probeVersion: 1, state: "present",
-          kind: "media", durationMs: 1000, probe: { kind: "media", fingerprint: `fp1:${i}`, size: (i + 1) * 10, media: { duration: "1" } },
+          fileId, size: (i + 1) * 10, mtimeNs: "1700000000000000000", fp: `fp2:${i}`, probeVersion: 1, state: "present",
+          kind: "media", durationMs: 1000, probe: { kind: "media", fingerprint: `fp2:${i}`, size: (i + 1) * 10, media: { duration: "1" } },
         })),
       ),
     );
-    expect(probed).toEqual({ updated: 2, stale: 0, moved: [], probed: ids.map((fileId, i) => ({ fileId, fp: `fp1:${i}` })) });
+    expect(probed).toEqual({ updated: 2, stale: 0, moved: [], probed: ids.map((fileId, i) => ({ fileId, fp: `fp2:${i}` })) });
     const second = { seq: 2, entries: [entry([], "a.mov", { size: 11 }), entry([], "b.mov", { size: 20 })], dirsDone: [done([], 2)] };
     expect(await run(c.indexer.applyBatchFile(lib, writeBatch(s.outDir, [second]), applied(2)))).toMatchObject({ changed: 1, seen: 1 });
     const rows = (await run(c.reader.files(lib, { limit: 10 }))).files;
     expect(rows.map((f) => [f.nameNfc, f.fp, f.kind, f.probeVersion])).toEqual([
       ["a.mov", null, null, null],
-      ["b.mov", "fp1:1", "media", 1],
+      ["b.mov", "fp2:1", "media", 1],
     ]);
-    expect(rows[1]?.probe).toEqual({ kind: "media", fingerprint: "fp1:1", size: 20, media: { duration: "1" } });
+    expect(rows[1]?.probe).toEqual({ kind: "media", fingerprint: "fp2:1", size: 20, media: { duration: "1" } });
     // A probe of the old size lands nowhere.
-    const late = await run(c.indexer.applyProbed(lib, [{ fileId: ids[0]!, size: 10, mtimeNs: "1700000000000000000", fp: "fp1:old", probeVersion: 1, state: "present" }]));
+    const late = await run(c.indexer.applyProbed(lib, [{ fileId: ids[0]!, size: 10, mtimeNs: "1700000000000000000", fp: "fp2:old", probeVersion: 1, state: "present" }]));
     expect(late).toEqual({ updated: 0, stale: 1, moved: [], probed: [] });
-    expect((await run(c.reader.lookup(lib, { fingerprints: ["fp1:1", "fp1:old"] }))).matches.map((m) => m.key)).toEqual(["fp1:1"]);
+    expect((await run(c.reader.lookup(lib, { fingerprints: ["fp2:1", "fp2:old"] }))).matches.map((m) => m.key)).toEqual(["fp2:1"]);
   });
 
   test("batch_file_read_and_validated_in_indexer", async () => {
@@ -274,14 +275,14 @@ test("transactions_capped_at_2000_rows", async () => {
 });
 
 test("probes are stored deflated without the row's own fields, and read back whole", () => {
-  const row = { fp: "fp1:ab", size: 42, kind: "media" };
-  const p = { kind: "media", fingerprint: "fp1:ab", size: 42, media: { container: "mp4", duration: "1001/30" } };
+  const row = { fp: "fp2:ab", size: 42, kind: "media" };
+  const p = { kind: "media", fingerprint: "fp2:ab", size: 42, media: { container: "mp4", duration: "1001/30" } };
   const enc = encodeProbe(p, row)!;
   expect(enc[0]).toBe(1);
   expect(enc.length).toBeLessThan(JSON.stringify(p).length);
   expect(decodeProbe(enc, row)).toEqual(p);
   // Fields that differ from the row are kept as they were.
-  const odd = { kind: "image", fingerprint: "fp1:zz", size: 7 };
+  const odd = { kind: "image", fingerprint: "fp2:zz", size: 7 };
   expect(decodeProbe(encodeProbe(odd, row), row)).toEqual(odd);
   expect(encodeProbe(null, row)).toBeNull();
   expect(decodeProbe(null, row)).toBeNull();
@@ -363,9 +364,9 @@ test("stages, scans and pending", async () => {
   const all = await run(c.indexer.pending(lib, { stage: "probe", probeVersion: 1, exts: null, limit: 10 }));
   expect(all.files).toHaveLength(3);
   const f = probe.files[0]!;
-  await run(c.indexer.applyProbed(lib, [{ fileId: f.fileId, size: f.size, mtimeNs: f.mtimeNs, fp: "fp1:a", probeVersion: 1, state: "present" }]));
-  expect((await run(c.indexer.pending(lib, { stage: "proxy540", version: "v1", limit: 10 }))).files.map((p) => p.fp)).toEqual(["fp1:a"]);
-  await run(c.indexer.stagesSet(lib, [{ fp: "fp1:a", stage: "proxy540", version: "v1", state: "done", at: 5 }]));
+  await run(c.indexer.applyProbed(lib, [{ fileId: f.fileId, size: f.size, mtimeNs: f.mtimeNs, fp: "fp2:a", probeVersion: 1, state: "present" }]));
+  expect((await run(c.indexer.pending(lib, { stage: "proxy540", version: "v1", limit: 10 }))).files.map((p) => p.fp)).toEqual(["fp2:a"]);
+  await run(c.indexer.stagesSet(lib, [{ fp: "fp2:a", stage: "proxy540", version: "v1", state: "done", at: 5 }]));
   expect((await run(c.indexer.pending(lib, { stage: "proxy540", version: "v1", limit: 10 }))).files).toEqual([]);
   expect((await run(c.indexer.pending(lib, { stage: "proxy540", version: "v2", limit: 10 }))).files).toHaveLength(1);
   expect(await run(c.reader.stageCounts(lib))).toEqual({ stages: [{ stage: "proxy540", version: "v1", state: "done", n: 1 }] });

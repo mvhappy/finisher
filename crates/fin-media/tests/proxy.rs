@@ -137,14 +137,26 @@ fn params_name_one_source_and_a_key() {
     assert_eq!(p.tier, S);
     p.check().unwrap();
     let mut both = p.clone();
-    both.file = Some(ProxyLibraryFile {
+    let file = ProxyLibraryFile {
         library: "l1".into(),
-        root: "/r".into(),
+        input: fin_media::jobs::InputName::library("l1").unwrap(),
+        root: None,
         rel: json!({ "components": [] }),
         expect: json!({ "size": 1, "mtimeNs": "1" }),
         hydrate: false,
-    });
+    };
+    both.file = Some(file.clone());
     assert_eq!(both.check().unwrap_err().code, "JOB_PARAMS_INVALID");
+    // A library file names its own library's root, `library:<library>`.
+    let mut lib = p.clone();
+    lib.asset = None;
+    lib.file = Some(file.clone());
+    lib.check().unwrap();
+    lib.file = Some(ProxyLibraryFile {
+        input: fin_media::jobs::InputName::library("l2").unwrap(),
+        ..file
+    });
+    assert_eq!(lib.check().unwrap_err().details["field"], "file.input");
     let mut none = p.clone();
     none.asset = None;
     assert_eq!(none.check().unwrap_err().code, "JOB_PARAMS_INVALID");

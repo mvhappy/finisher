@@ -22,6 +22,7 @@ import { Effect } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import type { BoundEvent, CallGate, Capabilities, ProviderAdapter } from "./adapter.ts";
 import { Budget, type Crossings, DEFAULT_BUDGET, type Reading } from "./budget.ts";
+import { joinSaid, type Said } from "./client-context.ts";
 import type { Clock, Ids } from "./clock.ts";
 import type { AgentCore } from "./core.ts";
 import { credentialPath } from "./credentials.ts";
@@ -422,12 +423,13 @@ export abstract class RuntimeEngine {
       return;
     }
     const callId = this.ids.ulid();
-    // The call is announced (its node and id stored) before anything runs it.
-    const { inserted } = await this.append({ sessionId, runId, kind: "toolCall", providerId: e.providerId, callId, payload: { tool: e.tool, input: e.input } });
+    const s = this.session(sessionId);
+    // The call is announced (its node and id stored) before anything runs it, in the neutral form (#322).
+    const neutral = this.store.toolCalls.neutral(s.harness, e.tool, e.input);
+    const { inserted } = await this.append({ sessionId, runId, kind: "toolCall", providerId: e.providerId, callId, payload: neutral });
     if (!inserted) return;
     live.calls.set(e.providerId, { callId, runId });
-    const s = this.session(sessionId);
-    this.record("a tool call", () => this.journal.toolCall({ session: s, runId, callId, providerId: e.providerId, tool: e.tool, input: e.input }));
+    this.record("a tool call", () => this.journal.toolCall({ session: s, runId, callId, providerId: e.providerId, call: neutral }));
     const exec = this.deps.tools?.[s.harness];
     if (exec === undefined) return; // the provider runs its own tools (a CLI)
     const cap = this.budget(s).canTool();
@@ -545,7 +547,7 @@ export abstract class RuntimeEngine {
     live.runId = null;
     await this.apply(live.sessionId, { kind: "runEnded", runId, stop });
     if (live.held.length > 0 && this.lives.get(live.sessionId) === live && this.session(live.sessionId).status === "idle") {
-      await this.promptIn(live.sessionId, live.held.splice(0).join("\n\n"), "steer");
+      await this.promptIn(live.sessionId, joinSaid(live.held.splice(0)), "steer");
     }
   }
 
@@ -571,5 +573,5 @@ export abstract class RuntimeEngine {
   }
 
   /** Starts a run in the session's queue (the caller holds it). */
-  protected abstract promptIn(sessionId: string, text: string, trigger: "prompt" | "steer", attachments?: ReadonlyArray<unknown>): Promise<Run>;
+  protected abstract promptIn(sessionId: string, said: Said, trigger: "prompt" | "steer", attachments?: ReadonlyArray<unknown>): Promise<Run>;
 }

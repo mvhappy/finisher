@@ -1,7 +1,8 @@
-//! Whether this host can run a package by its host API (arch D39, #300) and by its platforms
-//! (#481): the one check behind the validator's `PLUGIN_HOST_API {range, host, missing?}` and
-//! `PLUGIN_PLATFORM {platforms, platform}`, and registry search's `Listing.incompatible` (#428)
-//! and `Listing.platformExcluded`, so the two never disagree.
+//! Whether this host can run a package by its host API (arch D39, #300), by its platforms
+//! (#481) and by a node plugin's Node range (#535): the one check behind the validator's
+//! `PLUGIN_HOST_API {range, host, missing?}`, `PLUGIN_PLATFORM {platforms, platform}` and
+//! `PLUGIN_NODE_VERSION {range, node}`, and registry search's `Listing.incompatible` (#428),
+//! `Listing.platformExcluded` and `Listing.nodeExcluded`, so the two never disagree.
 
 use std::collections::BTreeSet;
 
@@ -124,5 +125,36 @@ pub fn platform_excluded(
     Some(PlatformExcluded {
         platforms: sorted,
         platform: host,
+    })
+}
+
+/// Why this host's Node would refuse a node plugin: exactly `PLUGIN_NODE_VERSION`'s details.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeExcluded {
+    /// The plugin's Node range (`runtime.node`), as `VersionReq` prints it.
+    pub range: String,
+    /// The Node this host runs plugins on.
+    pub node: String,
+}
+
+impl NodeExcluded {
+    /// `PLUGIN_NODE_VERSION`'s message.
+    pub fn message(&self) -> String {
+        format!(
+            "the plugin needs Node {}; this host runs {}",
+            self.range, self.node
+        )
+    }
+}
+
+/// Why a host running plugins on Node `host` would refuse a plugin whose runtime needs Node
+/// `range`, or `None` when it would not: a plugin that is not a node plugin (`range` is `None`)
+/// and a host whose Node is unknown (`None`) refuse nothing.
+pub fn node_excluded(range: Option<&VersionReq>, host: Option<&Version>) -> Option<NodeExcluded> {
+    let (range, host) = (range?, host?);
+    (!range.matches(host)).then(|| NodeExcluded {
+        range: range.to_string(),
+        node: host.to_string(),
     })
 }

@@ -66,6 +66,7 @@ async function setup(engineOpts: Partial<JobEngineOptions> = {}): Promise<Setup>
             catch: toFinError,
           }),
     dirOf: (projectId: string) => (projectId === p.engine.projectId ? p.dir : undefined),
+    rootsOf: (projectId: string) => (projectId === p.engine.projectId ? p.roots : undefined),
   };
   const t = await testEngine({ serverData, register: (r) => registerMediaKinds(r, { serverData, projects }), ...engineOpts });
   const deps: MediaRpcDeps = {

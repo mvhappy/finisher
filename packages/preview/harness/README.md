@@ -5,3 +5,39 @@ page, its runner and the rows land with 6F Task 20. Browser rows skip with a not
 API is missing; `FIN_REQUIRE_BROWSER_GPU=1` and `FIN_REQUIRE_HW_DECODE=1` make them fail.
 
 Playwright and its browsers are test tooling, never shipped. Test data is generated in code.
+
+## The client-path run (#317, arch D49)
+
+`specs/client-path.spec.ts` is the headless run of the real client path: a page that uses only
+the shipped pieces (`rpc/ws-client.ts`, `PreviewSession`, the wasm `Session`) connects over a
+ticketed WebSocket, creates a project without a folder and opens it by id, follows it
+(`ops.subscribe` and `patches.subscribe`), commits three edits of its own while `fin` makes a
+fourth, checks its state hash against a fresh snapshot and its frame plans against
+`media.previewFrames`, and survives a dropped socket (`fin undo` and one more `fin` edit made
+while it is away, one more after it is back). The steps are `gate-steps.json`'s, run in its
+order; the spec fails unless every one ran. Nothing in it skips: a step that cannot run fails.
+Stage 2 (a drawn frame) comes with 6F Task 16.
+
+- The page side is `client-path.ts` (`window.__harness.clientPath`, loaded on its first call);
+  the fixture project is `project.ts` (a video track and a generated clip, by RPC as `fin`
+  talks); `fixtures.ts` gives the server a project root of the run's own and runs `fin`.
+- It needs the wasm and preview builds (`pnpm --filter @finisher/preview build`), `fin` and
+  fin-node with its media worker built (`cargo build --release -p fin`,
+  `pnpm --filter @finisher/fin-node build`) and a GPU adapter for the frame job (SwiftShader or
+  lavapipe on Linux). The run uses the release `fin` of `CARGO_TARGET_DIR` (else `target/`)
+  only, never a debug build. The clip is made by `fin-codecs`' `make_fixture`, run with
+  `cargo run --release`: build it first (`cargo build --release -p fin-codecs --features testing
+  --example make_fixture`), as a cold build can outlast the test's 420 s.
+- Run it: `pnpm --filter @finisher/preview harness client-path` (Chromium and both Electron
+  shells; add `--project chromium` for one). With a `--` before the filter, pnpm hands it to
+  Playwright after its own `--` and every spec runs.
+- Folders: the run's project root goes under `FIN_PREVIEW_TARGET` (else the OS temp dir); the
+  server data gets a short temp folder of its own, as its socket (`run/fin.sock`) must fit
+  `sun_path` (103 bytes on macOS). A `TMPDIR` too deep even for that fails with a hint.
+- Hosts (#593): macOS and Windows run the Chromium and Electron rows; the open-codecs Electron
+  row skips off Linux until 6F Tasks 24–25. On Windows the server data's temp folder inherits
+  its parent's access: a TEMP that grants another account or an AppContainer capability (some
+  sandboxing tools add such entries) makes finisherd refuse it (`SERVER_DATA_UNSAFE`), as it
+  would its own server data; point TEMP at a folder only you can open. The run's folders are
+  removed with retries: a stopped server's files can stay locked for a moment. The checkout
+  needs its submodules (`git submodule update --init --depth 1`) for the release `fin`.

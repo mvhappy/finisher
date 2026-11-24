@@ -52,7 +52,8 @@ impl NameTable {
     }
 }
 
-/// `fin` commands by registry name (dotted, as `fin`'s registry names them), plus the
+/// `fin` commands by registry id (arch D54: the first shipped name, dotted; equal to the name
+/// until a command is renamed after the first public release), plus the
 /// `fin diagnostics` commands of Task D6 and the `fin plugin|registry` commands of 8A Task 12c
 /// (`plugin.commands`: 8B Task 10; `fin @<id> <command>` itself is no registry command: `other`).
 pub static CLI_COMMANDS: NameTable = NameTable::new(
@@ -70,8 +71,10 @@ pub static CLI_COMMANDS: NameTable = NameTable::new(
         "approval.ls",
         "approval.wait",
         "asset.add",
+        "asset.hash",
         "asset.ls",
         "asset.move",
+        "asset.relink",
         "asset.remove",
         "asset.reprobe",
         "asset.update",
@@ -175,6 +178,7 @@ pub static CLI_COMMANDS: NameTable = NameTable::new(
         "project.acknowledge",
         "project.compact",
         "project.create",
+        "project.list",
         "project.open",
         "project.rebuild",
         "project.recover",
@@ -319,6 +323,8 @@ pub static CLI_FLAGS: NameTable = NameTable::new(
         "offset",
         "originals",
         "out",
+        "output",
+        "outputs",
         "overwrite",
         "parent",
         "path",
@@ -377,6 +383,7 @@ pub static CLI_FLAGS: NameTable = NameTable::new(
         "tx",
         "undo",
         "up-to",
+        "wait",
         "weight",
         "with-items",
         "word",
@@ -421,7 +428,13 @@ pub static OP_KINDS: NameTable = NameTable::new("OP_KINDS", crate::ops::Op::NAME
 pub use super::names_details::DETAIL_KEYS;
 
 pub use super::agent_names::{
-    AGENT_MODELS, AGENT_PROVIDERS, AGENT_ROLES, AGENT_TOOLS, AGENT_UPSTREAMS, agent_upstream,
+    AGENT_HARNESSES, AGENT_MODELS, AGENT_PROVIDERS, AGENT_ROLES, AGENT_TOOLS, AGENT_TRIGGERS,
+    AGENT_UPSTREAMS, AGENT_WEIGHTS, APPROVAL_KINDS, MAX_TOOL_COMMANDS, agent_upstream,
+    cli_commands_capped,
+};
+pub(crate) use super::agent_names::{
+    stored_agent_tool, stored_approval_kind, stored_cli_commands, stored_harness, stored_trigger,
+    stored_weights,
 };
 pub use super::names_rpc::RPC_METHODS;
 
@@ -444,6 +457,10 @@ pub static TABLES: &[&NameTable] = &[
     &AGENT_ROLES,
     &AGENT_TOOLS,
     &AGENT_UPSTREAMS,
+    &AGENT_HARNESSES,
+    &AGENT_WEIGHTS,
+    &AGENT_TRIGGERS,
+    &APPROVAL_KINDS,
     &super::names_jobs::JOB_KINDS,
     &super::names_jobs::WORKER_FAMILIES,
     &super::names_jobs::SIGNALS,

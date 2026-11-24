@@ -19,7 +19,6 @@ use fin_compositor::{LayerIssue, Lut3d};
 use fin_core::AssetKind;
 use serde_json::{Value, json};
 
-use super::open_cache::open_original_in;
 use super::pictures::Ctx;
 
 /// The largest `.cube` read: a 65³ table at 3 × 20 characters a row is about 16 MiB.
@@ -69,14 +68,14 @@ pub(super) fn lut(s: &mut State, ctx: &Ctx<'_>, asset: &str) -> Parsed {
     if a.kind != AssetKind::Lut {
         return Err(invalid(json!({ "reason": "notALut" })));
     }
-    let o = a.original.as_ref().ok_or_else(missing)?;
-    if o.size > MAX_LUT_BYTES {
+    let o = ctx.inputs.file(&a.input).map_err(|_| missing())?;
+    if o.facts.size > MAX_LUT_BYTES {
         return Err(invalid(
             json!({ "reason": "tooLarge", "maxBytes": MAX_LUT_BYTES }),
         ));
     }
     // Opened every time, so a file gone or changed since it was cached is not used.
-    let file = open_original_in(o, ctx.confine).map_err(|r| {
+    let file = o.open().map_err(|r| {
         invalid(json!({ "reason": "missing", "open": r.reason, "message": r.message }))
     })?;
     if let Some(hit) = s.get(&a.fingerprint) {
@@ -110,20 +109,20 @@ mod tests {
     use fin_core::model::Resolution;
     use fin_media::Size;
     use fin_media::jobs::{
-        LayerReads, MANIFEST_VERSION, ManifestAsset, OriginalFile, RenderManifest,
+        BoundFile, InputName, LayerReads, MANIFEST_VERSION, ManifestAsset, RenderManifest,
     };
 
     use super::*;
     use crate::media::fonts::Fonts;
 
     /// Writes `bytes` to `path` and returns the file's facts, from the handle written.
-    fn write(path: &Path, bytes: &[u8]) -> OriginalFile {
+    fn write(path: &Path, bytes: &[u8]) -> BoundFile {
         let mut f = std::fs::File::create(path).unwrap();
         f.write_all(bytes).unwrap();
         f.sync_all().unwrap();
         let m = f.metadata().unwrap();
         let ns = m.modified().unwrap().duration_since(UNIX_EPOCH).unwrap();
-        OriginalFile {
+        BoundFile {
             path: path.to_str().unwrap().into(),
             size: m.len(),
             mtime_ns: ns.as_nanos().to_string(),
@@ -131,21 +130,30 @@ mod tests {
         }
     }
 
-    fn asset(id: &str, kind: AssetKind, fp: &str, original: Option<OriginalFile>) -> ManifestAsset {
-        ManifestAsset {
+    fn asset(
+        id: &str,
+        kind: AssetKind,
+        fp: &str,
+        original: Option<BoundFile>,
+    ) -> (ManifestAsset, Option<BoundFile>) {
+        let a = ManifestAsset {
             asset: id.into(),
             kind,
             fingerprint: fp.into(),
-            original,
+            input: InputName::asset(id).unwrap(),
             proxies: Vec::new(),
-            refused: None,
-        }
+        };
+        (a, original)
     }
 
-    fn with_ctx<T>(assets: Vec<ManifestAsset>, f: impl FnOnce(&Ctx<'_>) -> T) -> T {
+    fn with_ctx<T>(
+        assets: Vec<(ManifestAsset, Option<BoundFile>)>,
+        f: impl FnOnce(&Ctx<'_>) -> T,
+    ) -> T {
+        let inputs = crate::media::bound::inputs_for(&assets);
         let manifest = RenderManifest {
             version: MANIFEST_VERSION,
-            assets,
+            assets: assets.into_iter().map(|(a, _)| a).collect(),
             fonts: Default::default(),
             pcm: Default::default(),
         };
@@ -157,7 +165,7 @@ mod tests {
         let template_checks = Default::default();
         let ctx = Ctx {
             manifest: &manifest,
-            confine: None,
+            inputs: &inputs,
             fonts: &fonts,
             project: &project,
             reads: LayerReads::ProxyFirst,
@@ -222,7 +230,7 @@ mod tests {
             &dir.path().join("big.cube"),
             &vec![b'#'; MAX_LUT_BYTES as usize + 1],
         );
-        let huge = OriginalFile {
+        let huge = BoundFile {
             size: MAX_LUT_BYTES + 1,
             ..bad.clone()
         };

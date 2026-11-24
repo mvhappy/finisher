@@ -17,6 +17,7 @@ mod table;
 mod webm;
 
 use std::io::{Read, Seek, SeekFrom};
+use std::sync::Arc;
 
 use fin_core::{CoreError, Rational};
 use fin_media::{
@@ -161,7 +162,8 @@ pub struct Demuxer<R: Read + Seek> {
     r: R,
     limits: Limits,
     info: MediaInfo,
-    video: Option<VideoTrack>,
+    /// Shared, not copied, with a decoder session that reads it ([`Demuxer::video_arc`], #627).
+    video: Option<Arc<VideoTrack>>,
     audio: Option<AudioTrack>,
 }
 
@@ -178,7 +180,7 @@ impl<R: Read + Seek> Demuxer<R> {
             r,
             limits: *limits,
             info,
-            video,
+            video: video.map(Arc::new),
             audio,
         })
     }
@@ -188,6 +190,13 @@ impl<R: Read + Seek> Demuxer<R> {
     }
 
     pub fn video(&self) -> Option<&VideoTrack> {
+        self.video.as_deref()
+    }
+
+    /// The video track as the demuxer holds it: a caller that keeps the track beside the
+    /// demuxer (a decoder session, `fin-codecs`' `FrameReader`) clones the `Arc`, not the
+    /// sample table (#627).
+    pub fn video_arc(&self) -> Option<&Arc<VideoTrack>> {
         self.video.as_ref()
     }
 

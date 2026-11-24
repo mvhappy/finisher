@@ -21,7 +21,7 @@ use fin_media::backend::VendorClass;
 use fin_media::cache::{EntryMeta, META_FILE};
 use fin_media::colour::{ChromaSiting, Matrix, Primaries, Range, Transfer};
 use fin_media::jobs::{
-    MANIFEST_VERSION, ManifestAsset, ManifestFonts, ManifestProxy, OriginalFile, ProxyCodec,
+    Bound, InputName, MANIFEST_VERSION, ManifestAsset, ManifestFonts, ManifestProxy, ProxyCodec,
     ProxyParams, ProxyResult, ProxyTier, RenderManifest, StripIndex, ThumbItem, ThumbsMode,
     ThumbsParams, ThumbsRun, proxy_key, thumbs_key,
 };
@@ -29,7 +29,7 @@ use fin_media::testing::{Rect, read_id_rgba, read_id_y};
 use fin_media::{ColourTags, Rotation, SampleTable, Size, frame_at};
 use media_support::{av1_decoder, gpu_or_skip, hdr_mapping, read_png, read_png_typed, worker_env};
 use serde_json::{Value, json};
-use support::{End, Ev, Job, Proc, Run, expect_of, no_calls, spawn_with};
+use support::{End, Ev, Job, Proc, Run, binding, bound_file, no_calls, spawn_with, write_manifest};
 
 const FP: &str = "fp";
 
@@ -43,16 +43,6 @@ const PQ: ColourTags = ColourTags {
 
 fn r(n: i64, d: i64) -> Rational {
     Rational::new(n, d).unwrap()
-}
-
-fn original(p: &Path) -> OriginalFile {
-    let e = serde_json::to_value(expect_of(p)).unwrap();
-    OriginalFile {
-        path: p.to_str().unwrap().into(),
-        size: e["size"].as_u64().unwrap(),
-        mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
-        file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
-    }
 }
 
 struct Clip {
@@ -90,18 +80,21 @@ fn job_with(fp: &str, path: Option<&Path>, proxy: Option<&Filed>) -> Job {
             asset: "a1".into(),
             kind: fin_core::AssetKind::Media,
             fingerprint: fp.into(),
-            original: path.map(original),
+            input: InputName::asset("a1").unwrap(),
             proxies: proxy.map(|f| vec![f.listed.clone()]).unwrap_or_default(),
-            refused: None,
         }],
         fonts: ManifestFonts::default(),
         pcm: Default::default(),
     };
-    std::fs::write(
-        job.path("in/manifest.json"),
-        serde_json::to_vec(&m).unwrap(),
-    )
-    .unwrap();
+    let mut b = binding([(
+        InputName::asset("a1").unwrap(),
+        path.map_or(Bound::absent(None), bound_file),
+    )]);
+    if let Some(f) = proxy {
+        b.inputs
+            .insert(f.listed.input.clone(), support::bound_dir(&f.dir));
+    }
+    write_manifest(&job, &m, &b);
     job
 }
 
@@ -410,7 +403,8 @@ fn crash_keeps_done_items() {
     }
     let c = clip(&spec(12, Size::new(320, 180)));
     // The test hook kills the worker after it acknowledged its second item.
-    let fp = "test-crash-after-2-fp";
+    // `CrashAfter(2)` (`src/media/fp_faults.rs`).
+    let fp = "fp2:7e57fa1706020000000000000000000000000000000000000000000000000000";
     let times: Vec<_> = (0..5).map(|i| r(i, 10)).collect();
     let p = params(fp, times_mode(times, 320));
     let job = job_for(fp, Some(&c.path));
@@ -456,6 +450,55 @@ fn crash_keeps_done_items() {
         m.bytes().unwrap(),
         m.files.iter().map(|f| f.bytes).sum::<u64>()
     );
+}
+
+/// An entry that fails its check once every item is acknowledged (#596): the items keep their
+/// one report each, and the refusal is the job's. This pins the outcome, not `run`'s
+/// `Fail::Item → Fail::Job` mapping after `finish`: unlike frames' (#254, `MEDIA_CORRUPT`),
+/// thumbs' `finish` has no item-class error today (`exists` and the entry files fail as the
+/// job's already), so the mapping is defensive until one is added.
+#[test]
+fn a_failed_finish_fails_the_job_not_the_acknowledged_items() {
+    if !gpu_or_skip("a_failed_finish_fails_the_job_not_the_acknowledged_items") {
+        return;
+    }
+    let c = clip(&spec(12, Size::new(320, 180)));
+    // `CrashAfter(2)` (`src/media/fp_faults.rs`), as `crash_keeps_done_items`.
+    let fp = "fp2:7e57fa1706020000000000000000000000000000000000000000000000000000";
+    let times: Vec<_> = (0..4).map(|i| r(i, 10)).collect();
+    let p = params(fp, times_mode(times, 320));
+    let job = job_for(fp, Some(&c.path));
+    let first = go(&job, &p);
+    assert!(matches!(first.end, End::Died(_)), "{:?}", first.end);
+    // `t0.png`, kept from the first attempt, is now a link: the finish refuses to open it.
+    let dir = entry(&job, &p.key);
+    std::fs::remove_file(dir.join("t0.png")).unwrap();
+    link(&dir.join("t1.png"), &dir.join("t0.png"));
+    let mut retry = p.clone();
+    retry.only = Some(vec!["2".into(), "3".into()]);
+    let second = go(&job, &retry);
+    let got: Vec<_> = items(&second).into_iter().map(|(i, _)| i).collect();
+    assert_eq!(got, ["2", "3"], "{:?}", second.events);
+    assert_eq!(failed(&second), [], "acknowledged items reported again");
+    match &second.end {
+        End::Error(e) => assert_eq!(
+            (e.code.as_str(), e.details["reason"].as_str()),
+            ("SHM_REFUSED", Some("link")),
+            "{e:?}"
+        ),
+        other => panic!("the job fails: {other:?}"),
+    }
+    assert!(!dir.join(META_FILE).exists());
+}
+
+#[cfg(unix)]
+fn link(target: &Path, at: &Path) {
+    std::os::unix::fs::symlink(target, at).unwrap();
+}
+
+#[cfg(windows)]
+fn link(target: &Path, at: &Path) {
+    std::os::windows::fs::symlink_file(target, at).unwrap();
 }
 
 /// Makes the `1080` proxy of `spec` and returns its job (the entry is `out/<key>/`).
@@ -526,7 +569,7 @@ fn file_proxy(job: &Job, key: &str) -> Filed {
     let listed = ManifestProxy {
         tier: ProxyTier::Preview,
         key: key.into(),
-        dir: dir.to_str().unwrap().into(),
+        input: InputName::cache(key).unwrap(),
         codec: ProxyCodec::Av1,
     };
     Filed {

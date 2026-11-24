@@ -44,6 +44,8 @@
 
 mod file;
 
+pub(crate) use file::file_identity;
+
 use std::collections::HashMap;
 use std::fs;
 use std::io;
@@ -52,6 +54,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use crate::conflict_names::Provider;
+use crate::folder::{FolderKey, LocalFolder, Meta, SegmentStore, What};
 use crate::names::{ManifestName, SegmentName, SnapName};
 use crate::segment::{self, Segment};
 use crate::snapfile::SnapHeader;
@@ -198,7 +201,7 @@ impl Scanner {
     /// directory that cannot be listed, or a reserved directory that is a link, fails the
     /// scan. Entries are ordered by directory, then name.
     pub fn scan(&mut self, project_dir: &Path) -> io::Result<Vec<Entry>> {
-        self.walk(project_dir, false)
+        self.walk(&LocalFolder::open(project_dir.to_path_buf()), false)
     }
 
     /// [`Scanner::scan`] of a folder on `kind`, as import and follow need it: fresh. Where the
@@ -206,92 +209,107 @@ impl Scanner {
     /// `segments/` and each `segments/<branch>/` are refreshed ([`refresh_listing`]) right
     /// before they are listed.
     pub fn scan_for(&mut self, project_dir: &Path, kind: StorageKind) -> io::Result<Vec<Entry>> {
-        self.walk(project_dir, crate::storage_kind::slow_dir_cache(kind))
+        self.scan_folder_for(&LocalFolder::open(project_dir.to_path_buf()), kind)
+    }
+
+    /// [`Scanner::scan`] of `folder`'s `.finisher/` (entry paths are its
+    /// [`SegmentStore::describe`]).
+    pub fn scan_folder(&mut self, folder: &dyn SegmentStore) -> io::Result<Vec<Entry>> {
+        self.walk(folder, false)
+    }
+
+    /// [`Scanner::scan_for`] of `folder`.
+    pub fn scan_folder_for(
+        &mut self,
+        folder: &dyn SegmentStore,
+        kind: StorageKind,
+    ) -> io::Result<Vec<Entry>> {
+        self.walk(folder, crate::storage_kind::slow_dir_cache(kind))
     }
 
     /// The scan, refreshing the segment listings first when `refresh`.
-    fn walk(&mut self, project_dir: &Path, refresh: bool) -> io::Result<Vec<Entry>> {
+    fn walk(&mut self, folder: &dyn SegmentStore, refresh: bool) -> io::Result<Vec<Entry>> {
         let mut w = Walk {
             old: std::mem::take(&mut self.cache),
             new: HashMap::new(),
             out: Vec::new(),
         };
-        let base = project_dir.join(".finisher");
+        let base = FolderKey::dot();
         let mut listed = vec![base.clone()];
-        for (path, meta) in list(&base)? {
-            if !meta.is_dir() {
-                file::entry(&mut w, &path, &meta, Place::Root);
+        for it in list(folder, &base)? {
+            if it.meta.what != What::Dir {
+                file::entry(&mut w, folder, &it, Place::Root);
             }
         }
-        for (sub, is_seg) in [("segments", true), ("snapshots", false)] {
+        for (sub, is_seg) in [
+            (FolderKey::segments_root(), true),
+            (FolderKey::snapshots_root(), false),
+        ] {
             let refresh = refresh && is_seg;
-            listed.push(base.join(sub));
+            listed.push(sub.clone());
             if refresh {
                 // The probe is a write: never through a link.
-                crate::reserved::no_links(&base.join(sub))?;
-                refresh_listing(&base.join(sub));
+                folder.validate(std::slice::from_ref(&sub))?;
+                folder.refresh_listing(&sub);
             }
-            for (path, meta) in list(&base.join(sub))? {
-                if !meta.is_dir() {
-                    file::entry(&mut w, &path, &meta, Place::Loose);
+            for it in list(folder, &sub)? {
+                if it.meta.what != What::Dir {
+                    file::entry(&mut w, folder, &it, Place::Loose);
                     continue;
                 }
-                let Some(branch) = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .filter(|b| valid_branch(b))
+                // A name that is not a key (not UTF-8: its listed name is lossy) is neither a
+                // branch nor a copy of one.
+                let name = it.key.as_ref().and_then(FolderKey::name);
+                let Some((branch, dir)) = name.filter(|b| valid_branch(b)).zip(it.key.clone())
                 else {
                     // A sync client's copy of a branch directory (`main (conflicted copy)`)
                     // is a conflict copy; it is not entered.
-                    let conflict_copy = path
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .and_then(crate::conflict_names::classify_branch_dir);
+                    let conflict_copy = name.and_then(crate::conflict_names::classify_branch_dir);
                     w.out.push(Entry::Foreign {
-                        path: path.clone(),
+                        path: it.path.clone(),
                         conflict_copy,
                         content: None,
                     });
                     // A conflicted segments directory is entered, one level, so the
-                    // records of its segments reach quarantine like any conflict copy's.
-                    if let Some(p) = conflict_copy.filter(|_| is_seg) {
-                        file::conflicted_dir(&mut w, &path, p);
+                    // records of its segments reach quarantine like any conflict copy's
+                    // (one whose name is not a key cannot be: its files stay unread).
+                    if let Some((p, dir)) = conflict_copy.filter(|_| is_seg).zip(it.key.as_ref()) {
+                        file::conflicted_dir(&mut w, folder, dir, &it.path, p);
                     }
                     continue;
                 };
-                listed.push(path.clone());
+                listed.push(dir.clone());
                 if refresh {
-                    crate::reserved::no_links(&path)?;
-                    refresh_listing(&path);
+                    folder.validate(std::slice::from_ref(&dir))?;
+                    folder.refresh_listing(&dir);
                 }
-                for (p, m) in list(&path)? {
-                    if !m.is_dir() {
+                for f in list(folder, &dir)? {
+                    if f.meta.what != What::Dir {
                         let place = if is_seg {
                             Place::Seg(branch)
                         } else {
                             Place::Snap(branch)
                         };
-                        file::entry(&mut w, &p, &m, place);
+                        file::entry(&mut w, folder, &f, place);
                     }
                 }
             }
         }
-        listed.push(base.join("compaction"));
-        for (path, meta) in list(&base.join("compaction"))? {
-            if meta.is_dir() {
+        let compaction = FolderKey::compaction();
+        listed.push(compaction.clone());
+        for it in list(folder, &compaction)? {
+            if it.meta.what == What::Dir {
                 w.out.push(Entry::Foreign {
-                    path,
+                    path: it.path,
                     conflict_copy: None,
                     content: None,
                 });
             } else {
-                file::entry(&mut w, &path, &meta, Place::Compaction);
+                file::entry(&mut w, folder, &it, Place::Compaction);
             }
         }
         // A link swapped in while the files were read: nothing read through it is used.
-        for dir in &listed {
-            crate::reserved::no_links(dir)?;
-        }
+        folder.validate(&listed)?;
         self.cache = w.new;
         Ok(w.out)
     }
@@ -327,14 +345,24 @@ pub(crate) fn valid_branch(b: &str) -> bool {
     b == "main" || fin_core::branch::id_number(b).is_some()
 }
 
-/// The directory's entries with their `DirEntry::metadata()` (symlinks are not followed),
-/// sorted by path. A missing directory is empty; an entry that vanishes mid-listing (a
-/// writer's temp file renamed) is skipped. `dir` or a directory above it up to `.finisher`
-/// that is a link, before or after the listing, is an error ([`crate::reserved::no_links`]).
-fn list(dir: &Path) -> io::Result<Vec<(PathBuf, fs::Metadata)>> {
-    crate::reserved::no_links(dir)?;
-    let rd = match fs::read_dir(dir) {
-        Ok(rd) => rd,
+/// One listed entry the scan classifies.
+pub(super) struct Item {
+    /// Where it is ([`SegmentStore::describe`]; for a name that is not a key, the
+    /// directory's path joined with the name as listed).
+    pub(super) path: PathBuf,
+    pub(super) key: Option<FolderKey>,
+    pub(super) meta: Meta,
+}
+
+/// `dir`'s entries with their metadata (links not followed), sorted by name. A missing
+/// directory (or a file) is empty; an entry that vanishes mid-listing (a writer's temp file
+/// renamed) is skipped; any other entry error, then a failure of the listing itself, fails.
+/// `dir` or a directory above it up to `.finisher` that is a link, before or after the
+/// listing, is an error ([`SegmentStore::validate`]).
+fn list(folder: &dyn SegmentStore, dir: &FolderKey) -> io::Result<Vec<Item>> {
+    folder.validate(std::slice::from_ref(dir))?;
+    let listing = match folder.list(dir) {
+        Ok(l) => l,
         Err(e)
             if matches!(
                 e.kind(),
@@ -345,21 +373,31 @@ fn list(dir: &Path) -> io::Result<Vec<(PathBuf, fs::Metadata)>> {
         }
         Err(e) => return Err(e),
     };
+    let base = folder.describe(dir);
     let mut v = Vec::new();
-    for e in rd {
-        let e = e?;
+    for l in listing.entries {
+        let path = l
+            .key
+            .as_ref()
+            .map_or_else(|| base.join(&l.name), |k| folder.describe(k));
         #[cfg(any(test, feature = "test-hooks"))]
-        if is_hidden(&e.path()) {
+        if is_hidden(&path) {
             continue;
         }
-        match e.metadata() {
-            Ok(m) => v.push((e.path(), m)),
+        match l.meta {
+            Ok(meta) => v.push(Item {
+                path,
+                key: l.key,
+                meta,
+            }),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(e),
         }
     }
-    crate::reserved::no_links(dir)?;
-    v.sort_by(|a, b| a.0.cmp(&b.0));
+    if let Some(e) = listing.cut_short {
+        return Err(e);
+    }
+    folder.validate(std::slice::from_ref(dir))?;
     Ok(v)
 }
 
@@ -389,7 +427,7 @@ fn keep_probe() -> bool {
     false
 }
 
-fn hooked_placeholder(path: &Path) -> bool {
+pub(crate) fn hooked_placeholder(path: &Path) -> bool {
     #[cfg(any(test, feature = "test-hooks"))]
     return HOOKED.with(|h| h.borrow().iter().any(|p| p == path));
     #[cfg(not(any(test, feature = "test-hooks")))]
@@ -425,16 +463,16 @@ fn hooked_pending_deletion(path: &Path) -> bool {
 
 /// `(len, mtime)` of a file the scan could not use (damaged, incomplete or locked), read
 /// again after the scan to tell whether it changes; `(0, None)` when even a stat fails, as on
-/// Windows for a file pending deletion (`crate::verify::DamageSeen::observe`).
-pub(crate) fn stat_now(path: &Path) -> (u64, Option<SystemTime>) {
+/// Windows for a file pending deletion (`crate::verify::DamageSeen::observe`). `path` is a
+/// scan entry's (`folder.describe` of its key).
+pub(crate) fn stat_now(folder: &dyn SegmentStore, path: &Path) -> (u64, Option<SystemTime>) {
     if hooked_pending_deletion(path) {
         return (0, None);
     }
-    let m = fs::metadata(path).ok();
-    (
-        m.as_ref().map_or(0, fs::Metadata::len),
-        m.and_then(|m| m.modified().ok()),
-    )
+    let m = folder
+        .key_at(path)
+        .and_then(|k| folder.stat(&k).ok().flatten());
+    (m.as_ref().map_or(0, |m| m.len), m.and_then(|m| m.modified))
 }
 
 /// Test hook: on this thread, scans read `path` as momentarily locked (a transient error, as

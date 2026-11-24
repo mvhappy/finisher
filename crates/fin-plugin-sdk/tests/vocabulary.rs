@@ -113,7 +113,8 @@ fn project() -> Value {
     let mut v = serde_json::to_value(&p).unwrap();
     for id in ["a1", "a2"] {
         v["assets"][id] = json!({
-            "id": id, "kind": "media", "path": format!("media/{id}.mp4"),
+            "id": id, "kind": "media",
+            "location": { "root": { "kind": "project" }, "path": format!("media/{id}.mp4") },
             "fingerprint": format!("fp-{id}"),
         });
     }

@@ -5,7 +5,10 @@
 //    paths of the same root: `/Volumes/<share>/Media` ↔ `\\<server>\media` ↔ `/mnt/media`),
 //    mapped below the root and looked up by `relKey` (NFC, case-folded on a case-insensitive
 //    root); several live rows → `PATH_AMBIGUOUS`;
-// 2. a **fingerprint**, then 3. a **full hash**, across this server's libraries.
+// 2. a **fingerprint**, then 3. a **full hash**, across this server's libraries. The
+//    fingerprint is an asset record's (arch D40, plan arch-schema9 Task 12): an `fp2:` is
+//    looked up as the catalog's `fp`, a `blake3:` as a full hash (`match: "hash"`); an `fp1:`
+//    (a `legacy` asset's, relinked by full hash or by conversion) or another tag finds nothing;
 //
 // A path whose only row is missing is answered only when neither the fingerprint nor the hash
 // finds a live file. `cloudOnly` rows are answered (6 refuses them at export with
@@ -36,6 +39,8 @@ export interface LocateRef {
   readonly fingerprint?: string;
   readonly fullHash?: string;
 }
+
+const FULL_HASH = /^blake3:[0-9a-f]{64}$/;
 
 const invalidPath = (why: string): FinError => new FinError({ code: "INVALID_PATH", message: `the path is not usable: ${why}`, details: {} });
 
@@ -144,8 +149,11 @@ export async function locate(d: LocateDeps, ref: LocateRef): Promise<Located | u
       if (found.missing !== undefined) fallback = toLocated(hit.lib, found.missing, hit.match);
     }
   }
-  if (ref.fingerprint !== undefined) {
+  if (typeof ref.fingerprint === "string" && ref.fingerprint.startsWith("fp2:")) {
     const r = await byContent(d, { fingerprints: [ref.fingerprint] }, "fingerprint");
+    if (r !== undefined) return r;
+  } else if (typeof ref.fingerprint === "string" && FULL_HASH.test(ref.fingerprint)) {
+    const r = await byContent(d, { hashes: [ref.fingerprint] }, "hash");
     if (r !== undefined) return r;
   }
   if (ref.fullHash !== undefined) {

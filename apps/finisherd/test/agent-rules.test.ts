@@ -10,16 +10,17 @@ import { RuleCommand, ruleOf } from "@finisher/contracts";
 import { Effect, Schema } from "effect";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { builtinTools } from "../src/agent/builtin/tools.ts";
-import { commandsOf } from "../src/agent/command-of.ts";
+import { commandNaming, commandsOf } from "../src/agent/command-of.ts";
 import { globMatch } from "../src/agent/glob.ts";
 import { BUNDLED_ROLES } from "../src/agent/roles.ts";
-import { commandRules, NOTHING_RESOLVED, type Resolved, type RuleSource, RuleSet } from "../src/agent/rules.ts";
+import { commandRules, harnessLift, NOTHING_RESOLVED, type Resolved, type RuleSource, RuleSet } from "../src/agent/rules.ts";
 import { settingsRules } from "../src/agent/trust.ts";
 import type { PolicyInput } from "../src/chain/policy.ts";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { childEnv } from "../src/env.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
 import { addAsset, commit, confirmed, type Exit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { ALIAS_REGISTRY, aliasTx } from "./support/alias-registry.ts";
 import { debugBin } from "./support/debug-bin.ts";
 
 // --- Units --------------------------------------------------------------------------------
@@ -348,6 +349,56 @@ describe("the policy", () => {
     expect(asked).toEqual([]);
   });
 
+  test("branch_fields_are_read (#533): a review request is held on its source and its into, main when it omits it", async () => {
+    const asked: string[] = [];
+    const counting: ChainProjects = { ...PROJECTS, resolveBranch: (p, ref) => (asked.push(ref), PROJECTS.resolveBranch(p, ref)) };
+    const run = (rules: readonly Rule[], payload: Record<string, unknown>) =>
+      Effect.runPromise(commandRules(source(rules), { get: (id) => (id === SESSION.id ? SESSION : undefined) })({ ...policyInput("review.request", payload), projects: counting }));
+    const onMain = [rule("user", "deny", "rpc:review.request", { branch: "main" })];
+    const req = { projectId: "01P", title: "t" };
+    // `into` omitted is `main` (the handler's default), named or as the source.
+    expect(await run(onMain, { ...req, source: "br1" })).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    expect(await run(onMain, { ...req, source: "br1", into: "main" })).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    expect(await run(onMain, { ...req, source: "main", into: "br2" })).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    expect(await run(onMain, { ...req, source: "br1", into: "br2" })).toBeUndefined();
+    // Any reference holds on the source.
+    expect(await run([rule("user", "deny", "rpc:review.request", { branch: "review" })], { ...req, source: "br2", into: "br1" })).toMatchObject({ deny: {} });
+    // A rule that cannot decide the call resolves nothing (#342).
+    asked.length = 0;
+    expect(await run([rule("user", "deny", "checkpoint", { branch: "main" })], { ...req, source: "br1" })).toBeUndefined();
+    expect(await run([rule("user", "allow", "**", { branch: "main" })], { ...req, source: "br1" })).toBeUndefined();
+    expect(asked).toEqual([]);
+  });
+
+  test("kind_branch_fields_are_read (#534): a submitted job is held on its params' branch, its kind's default when it omits it", async () => {
+    const asked: string[] = [];
+    const counting: ChainProjects = { ...PROJECTS, resolveBranch: (p, ref) => (asked.push(ref), PROJECTS.resolveBranch(p, ref)) };
+    const withDefault = [{ field: "branch", default: "main" as const }];
+    const run = (rules: readonly Rule[], payload: Record<string, unknown>, kindBranchFields?: readonly { field: string; default?: "main" }[]) =>
+      Effect.runPromise(
+        commandRules(source(rules), { get: (id) => (id === SESSION.id ? SESSION : undefined) })({ ...policyInput("jobs.submit", payload), projects: counting, ...(kindBranchFields === undefined ? {} : { facts: { kindBranchFields } }) }),
+      );
+    const onMain = [rule("user", "deny", "rpc:jobs.submit", { branch: "main" })];
+    const job = { kind: "test.kind", project: "01P" };
+    expect(await run(onMain, { ...job, params: { branch: "main" } }, withDefault)).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    // The kind's default, as its handler reads it.
+    expect(await run(onMain, { ...job, params: {} }, withDefault)).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    expect(await run(onMain, { ...job, params: { branch: "br1" } }, withDefault)).toBeUndefined();
+    // A non-string value is the default too, as the handler's `?? "main"` reads `null`.
+    expect(await run(onMain, { ...job, params: { branch: null } }, withDefault)).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    // No default without the job's project; a required field with no default holds only when named.
+    expect(await run(onMain, { kind: "test.kind", params: {} }, withDefault)).toBeUndefined();
+    expect(await run(onMain, { ...job, params: {} }, [{ field: "branch" }])).toBeUndefined();
+    expect(await run(onMain, { ...job, params: { branch: "main" } }, [{ field: "branch" }])).toMatchObject({ deny: {} });
+    // A kind that declares none (or no kind facts at all) reads no branch.
+    expect(await run(onMain, { ...job, params: { branch: "main" } }, [])).toBeUndefined();
+    expect(await run(onMain, { ...job, params: { branch: "main" } })).toBeUndefined();
+    // A rule that cannot decide the call resolves nothing (#342).
+    asked.length = 0;
+    expect(await run([rule("user", "deny", "checkpoint", { branch: "main" })], { ...job, params: { branch: "main" } }, withDefault)).toBeUndefined();
+    expect(asked).toEqual([]);
+  });
+
   test("closed_project_sizes_from_the_index (#342 review): a relative add's size is read from the indexed folder while it names the project", async () => {
     const dir = mkdtempSync(join(tmpdir(), "finisher-rules-closed-"));
     onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
@@ -432,6 +483,66 @@ const denied = (e: Exit) => (e.ok ? undefined : { code: e.error.code, rule: (e.e
 const FIN = debugBin("fin");
 /** CI (`FIN_REQUIRE_SERVER=1`, as `fin`'s own server tests): a missing `fin` fails instead of skipping. */
 const REQUIRE_FIN = process.env.FIN_REQUIRE_SERVER === "1";
+
+// Arch D54 (#325): a renamed command's old names, over a synthetic registry (`item.insert` was
+// `clip.put`, live, and `clip.place`, retired; `item.place` shares its RPC). Tightening never
+// lapses through an old name; loosening ends when the alias retires.
+describe("command aliases", () => {
+  const naming = commandNaming(ALIAS_REGISTRY);
+  const put = aliasTx({ op: "item.insert", asset: "a1" });
+  const candidates = naming.candidatesOf("tx.commit", put);
+  const remembered = (rules: readonly Rule[], allows: readonly Rule[]) =>
+    new RuleSet([...rules, ...allows], { remembered: new Map(allows.map((r) => [r, { projectId: "01P" }])), projectIds: ["01P"] }, naming).decide(candidates, SESSION, NOTHING_RESOLVED);
+  const policy = (rules: readonly Rule[]) =>
+    Effect.runPromise(commandRules(source(rules), { get: (id) => (id === SESSION.id ? SESSION : undefined) }, { naming })(policyInput("tx.commit", { ...put, projectId: "01P" })));
+
+  test("deny_and_ask_hold_through_every_old_name: the refusal names the current command and the spelling it matched", async () => {
+    expect(await policy([rule("user", "deny", "clip.place")])).toMatchObject({ deny: { code: "RULE_DENIED", details: { command: "item.insert", matchedAs: "clip.place", rule: "user.deny.clip.place" } } });
+    expect(await policy([rule("user", "deny", "clip.*")])).toMatchObject({ deny: { details: { command: "item.insert", matchedAs: "clip.put" } } });
+    const current = await policy([rule("user", "deny", "item.insert")]);
+    expect(current).toMatchObject({ deny: { details: { command: "item.insert" } } });
+    expect((current as { deny: { details: object } }).deny.details).not.toHaveProperty("matchedAs");
+    // An ask's card names the current command too.
+    expect(await policy([rule("user", "ask", "clip.place")])).toMatchObject({ ask: { command: "item.insert", rule: "user.ask.clip.place" } });
+  });
+
+  test("a_remembered_allow_resolves_its_own_spelling: a live alias lifts its own command, never a sibling of its RPC", () => {
+    const allowPut = rule("local", "allow", "clip.put");
+    // `item.*` asks of both commands: the alias lifts `item.insert`'s, `item.place`'s stands.
+    expect(remembered([rule("user", "ask", "item.*")], [allowPut])).toMatchObject({ effect: "ask", command: "item.place" });
+    expect(remembered([rule("user", "ask", "item.insert")], [allowPut]).effect).toBe("allow");
+    // The current name lifts an ask raised through an old spelling.
+    expect(remembered([rule("user", "ask", "clip.*")], [rule("local", "allow", "item.insert")]).effect).toBe("allow");
+    // A deny is never lifted; a managed ask is never lifted.
+    expect(remembered([rule("user", "deny", "clip.place")], [allowPut]).effect).toBe("deny");
+    expect(remembered([rule("managed", "ask", "item.insert")], [allowPut]).effect).toBe("ask");
+  });
+
+  test("a_remembered_allow_of_a_retired_name_lifts_nothing: the card says so", async () => {
+    const allowPlace = rule("local", "allow", "clip.place");
+    expect(remembered([rule("user", "ask", "item.insert")], [allowPlace])).toMatchObject({ effect: "ask", command: "item.insert", retiredRemembered: "clip.place" });
+    const outcome = await Effect.runPromise(
+      commandRules(
+        { layers: () => ({ rules: [rule("user", "ask", "item.insert"), allowPlace], lifts: { remembered: new Map([[allowPlace, { projectId: "01P" }]]), projectIds: ["01P"] }, projects: new Map() }) },
+        { get: (id) => (id === SESSION.id ? SESSION : undefined) },
+        { naming },
+      )(policyInput("tx.commit", { ...put, projectId: "01P" })),
+    );
+    expect(outcome).toMatchObject({ ask: { command: "item.insert" } });
+    expect((outcome as { ask: { reason: string } }).ask.reason).toMatch(/clip\.place.*retired.*item\.insert/);
+  });
+
+  test("exact_targets_that_are_no_registry_spelling_compare_by_string", () => {
+    // `rpc:` and `tool:` names, and a harness call's input, are matched as they are written.
+    expect(remembered([rule("user", "ask", "rpc:tx.commit")], [rule("local", "allow", "rpc:tx.commit")]).effect).toBe("allow");
+    expect(remembered([rule("user", "ask", "rpc:tx.commit")], [rule("local", "allow", "rpc:tx.*")]).effect).toBe("ask");
+    const allowLs = rule("local", "allow", "tool:Bash(ls)");
+    const lifts = { remembered: new Map([[allowLs, { projectId: SESSION.projectId }]]), projectIds: [SESSION.projectId] };
+    expect(new RuleSet([rule("user", "ask", "tool:Bash"), allowLs], lifts, naming).decide(["tool:Bash", "tool:Bash(ls)"], SESSION, NOTHING_RESOLVED, "tool:Bash(ls)").effect).toBe("allow");
+    expect(harnessLift("tool:Bash(ls)", SESSION, [allowLs], lifts)).toBe(allowLs);
+    expect(harnessLift("tool:Bash(ls -a)", SESSION, [allowLs], lifts)).toBeUndefined();
+  });
+});
 
 describe("rules on a server", () => {
   test.skipIf((!existsSync(FIN) && !REQUIRE_FIN) || process.platform === "win32")("rule_holds_over_any_transport: fin, a raw RPC client with the agent credential and the built-in tool", async () => {

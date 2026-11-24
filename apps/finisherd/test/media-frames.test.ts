@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
-import type { EntryMeta, FeedGpu, FramesParams, FramesPlan, GpuAdapter } from "@finisher/core-types";
+import { type EntryMeta, type FeedGpu, type FramesParams, type FramesPlan, type GpuAdapter, SCHEMA_VERSION } from "@finisher/core-types";
 import { Engine, mediaFeedGpu, mediaFramesPlan, validateJobParams } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
@@ -19,7 +19,7 @@ import { mediaCapabilities } from "../src/media/caps.ts";
 import { checkFeedEntry, decodeFeedIndex } from "../src/media/frames-entry.ts";
 import { type FramesServiceDeps, capabilityReprobe, makeFramesService } from "../src/media/frames.ts";
 import { closeTestEngines, testEngine } from "./support/jobs.ts";
-import { inProject, makeAv1Fixture } from "./support/media.ts";
+import { fakeFp2, inProject, makeAv1Fixture, projectLocation, testRoots } from "./support/media.ts";
 import { closeCaches, openCache } from "./support/media-caches.ts";
 
 const GPU_REQUIRED = process.env.FIN_REQUIRE_GPU === "1";
@@ -83,6 +83,25 @@ const MEDIA_INFO = {
 
 const REPORT = (gpu: unknown = ADAPTER) => ({ gpu, codecs: [{ codec: "av1", bitDepth: 8, backends: [{ name: "dav1d", direction: "decode", hw: false }] }] });
 
+/**
+ * A capability answer that lets the fake re-probe end only once `n` requests have asked for it
+ * (#596): a request asks right before it joins or starts the re-probe, with no wait between, so
+ * every request is in before any probe ends, however slow the machine.
+ */
+function gate(n: number, report: unknown) {
+  let asked = 0;
+  let open!: () => void;
+  const opened = new Promise<void>((r) => (open = r));
+  return {
+    capabilities: () =>
+      Effect.sync(() => {
+        if (++asked === n) open();
+        return report;
+      }),
+    in: opened,
+  };
+}
+
 /** A service over fakes: one project `p1` with video asset `a1` (fingerprint `fp`), the report `report`, jobs answered by `answer`. */
 function fakes(opts: { report?: unknown; reprobed?: unknown; answer?: (params: FramesParams, n: number) => Partial<JobView>; wait?: (id: string) => Partial<JobView> | "timeout"; hits?: Set<string> } = {}) {
   const dir = mkdtempSync(join(work, "fake-"));
@@ -96,7 +115,7 @@ function fakes(opts: { report?: unknown; reprobed?: unknown; answer?: (params: F
       resolveBranch: (_: string, b: string) => Effect.succeed(b),
       // `p2` holds a video asset of its own, `b1`, which `p1` cannot reach.
       snapshot: (projectId: string) =>
-        Effect.succeed({ rev: 1, project: { assets: { [projectId === "p2" ? "b1" : "a1"]: { kind: "media", path: "clip.mp4", fingerprint: "fp", video: { width: 160, height: 90 } } } }, generation: { incarnation: "i", n: 1 } }),
+        Effect.succeed({ rev: 1, project: { assets: { [projectId === "p2" ? "b1" : "a1"]: { kind: "media", location: projectLocation("clip.mp4"), fingerprint: "fp", video: { width: 160, height: 90 } } } }, generation: { incarnation: "i", n: 1 } }),
       dirOf: () => dir,
     } as never,
     engine: {
@@ -156,7 +175,7 @@ describe("the kind", () => {
     expect(k.dedupe!(params())).toBe(framesDedupe(params()));
     expect(k.dedupe!(params())).toBe(JSON.stringify([MEDIA_FRAMES, params().key]));
     const files = k.files as (p: FramesParams) => ReadonlyArray<{ name: string }>;
-    expect(files(params()).map((f) => f.name)).toEqual(["in/manifest.json", "out/"]);
+    expect(files(params()).map((f) => f.name)).toEqual(["in/manifest.json", "in/inputs.json", "in/inputs.local.json", "out/"]);
   });
 
   test("params are fin-media's FramesParams: sizes, counts, chunks and the key are checked", () => {
@@ -166,6 +185,95 @@ describe("the kind", () => {
     expect(validateJobParams(MEDIA_FRAMES, 1, { ...params(), chunks: 2 })).toMatchObject({ ok: false });
     expect(validateJobParams(MEDIA_FRAMES, 1, { ...params(), only: ["9"] })).toMatchObject({ ok: false });
     expect(validateJobParams(MEDIA_FRAMES, 1, { ...params(), proxy: "x" })).toMatchObject({ ok: false });
+  });
+});
+
+describe("request refusals", () => {
+  const RATE = { rate: { fps: "10" } } as const;
+  const CASES: ReadonlyArray<[Record<string, unknown>, string]> = [
+    // Range.
+    [{ maxSide: 1 }, "maxSide"],
+    [{ sample: { stride: { everyFrames: 0 } } }, "sample.stride.everyFrames"],
+    [{ sample: { times: { times: [] } } }, "sample.times.times"],
+    [{ sample: { times: { times: ["-1/5"] } } }, "sample.times.times"],
+    [{ sample: { rate: { fps: "0" } } }, "sample.rate.fps"],
+    [{ range: { start: "0", end: "1" } }, "range"],
+    [{ sample: RATE, range: { start: "1", end: "1" } }, "range"],
+    // Shape.
+    [{ maxSide: 70000 }, "maxSide"],
+    [{ maxSide: 64.5 }, "maxSide"],
+    [{ maxSide: "64" }, "maxSide"],
+    [{ format: "rgba8" }, "format"],
+    [{ sample: "x" }, "sample"],
+    [{ sample: {} }, "sample"],
+    [{ sample: { stride: { everyFrames: 1 }, rate: { fps: "1" } } }, "sample"],
+    [{ sample: { stride: 2 } }, "sample.stride"],
+    [{ sample: { stride: { everyFrames: 1, extra: 1 } } }, "sample.stride"],
+    [{ sample: { stride: { everyFrames: -1 } } }, "sample.stride.everyFrames"],
+    [{ sample: { stride: { everyFrames: 2.5 } } }, "sample.stride.everyFrames"],
+    [{ sample: { times: { times: ["abc"] } } }, "sample.times.times"],
+    [{ sample: { times: { times: "0" } } }, "sample.times.times"],
+    [{ sample: { times: { times: ["+1"] } } }, "sample.times.times"],
+    [{ sample: { rate: { fps: 10 } } }, "sample.rate.fps"],
+    [{ sample: { rate: { fps: "2/4" } } }, "sample.rate.fps"],
+    [{ sample: RATE, range: "0-1" }, "range"],
+    [{ sample: RATE, range: { start: "x", end: "1" } }, "range.start"],
+    [{ sample: RATE, range: { start: "0" } }, "range.end"],
+  ];
+
+  test("a request field the plan refuses, shape or range, is INVALID_REQUEST {field} as the RPC names it, and submits nothing (#254)", async () => {
+    const f = fakes();
+    for (const [over, field] of CASES) {
+      const e = await fail(f.service.request(OWNER, { ...REQ, ...over } as never));
+      expect(e, JSON.stringify(over)).toMatchObject({ code: "INVALID_REQUEST", details: { field } });
+      expect(e.message.startsWith(`media.frames: ${field}: `), e.message).toBe(true);
+      expect(e.message).not.toContain("params.");
+      expect(e.fix).toBeTruthy();
+    }
+    expect(f.submitted).toEqual([]);
+  });
+
+  test("a bad request field is refused before anything is read or probed: never ORIGINALS_MISSING, never a capability job (#254)", async () => {
+    const { driverId: _, ...old } = ADAPTER;
+    const f = fakes({ report: REPORT(old) });
+    const reads: string[] = [];
+    const count = <A>(what: string, e: A): A => {
+      reads.push(what);
+      return e;
+    };
+    const service = makeFramesService({
+      ...f.deps,
+      registry: { ...f.deps.registry, ensure: (id: string) => count("ensure", f.deps.registry.ensure(id)), snapshot: (id: string, b: string) => count("snapshot", f.deps.registry.snapshot(id, b)) } as never,
+      capabilities: (o) => count("capabilities", f.deps.capabilities(o)),
+      reprobe: (o) => count("reprobe", f.deps.reprobe(o)),
+      probe: (p) => count("probe", f.deps.probe!(p)),
+    });
+    // The original is offline too: the bad field answers first.
+    rmSync(join(f.dir, "clip.mp4"));
+    for (const [over, field] of CASES) {
+      expect(await fail(service.request(OWNER, { ...REQ, ...over } as never))).toMatchObject({ code: "INVALID_REQUEST", details: { field } });
+    }
+    expect(reads).toEqual([]);
+    expect(await fail(service.request(OWNER, REQ))).toMatchObject({ code: "ORIGINALS_MISSING" });
+  });
+
+  test("the plan itself refuses the request's fields as INVALID_REQUEST {field}, and only those: a host-filled field stays JOB_PARAMS_INVALID (#254)", () => {
+    const gpu = mediaFeedGpu(ADAPTER)!;
+    const base = { fingerprint: "fp", sample: STRIDE, gpu, sourceCodec: "av1", decoders: ["dav1d"], display: { width: 160, height: 90 }, sourceFrames: 12, duration: "2/5" };
+    const thrown = (req: unknown): FinError => {
+      try {
+        mediaFramesPlan(req as never);
+      } catch (e) {
+        return toFinError(e);
+      }
+      throw new Error("planned");
+    };
+    for (const [over, field] of CASES) {
+      expect(thrown({ ...base, ...over }), JSON.stringify(over)).toMatchObject({ code: "INVALID_REQUEST", details: { field } });
+    }
+    const e = thrown({ ...base, gpu: { ...gpu, driverId: "x" } });
+    expect(e).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "gpu.driverId" } });
+    expect(thrown({ ...base, gpu: { ...gpu, backend: "" } })).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "gpu.backend" } });
   });
 });
 
@@ -223,6 +331,129 @@ describe("the GPU identity", () => {
     const g = fakes({ report: REPORT(old), reprobed: REPORT(old) });
     expect(await fail(g.service.request(OWNER, REQ))).toMatchObject({ code: "GPU_UNAVAILABLE", details: { reason: "driverUnknown" } });
     expect(g.submitted).toHaveLength(0);
+  });
+
+  test("a re-probe's answer stands in for the cached one it replaced: the next request probes no more", async () => {
+    const { driverId: _, ...old } = ADAPTER;
+    // The cache serves a new object each ask (`annotate`), as here.
+    const copies = (f: ReturnType<typeof fakes>, report: () => unknown) => makeFramesService({ ...f.deps, capabilities: () => Effect.succeed(structuredClone(report())) });
+    const cached: unknown = REPORT(old);
+    const f = fakes();
+    const svc = copies(f, () => cached);
+    await run(svc.request(OWNER, REQ));
+    await run(svc.request(OWNER, { ...REQ, maxSide: 48 }));
+    expect(f.reprobes()).toBe(1);
+    expect(f.submitted.map((p) => p.gpu.driverId)).toEqual(["0123456789abcdef", "0123456789abcdef"]);
+    // A probe that names no driver either is not asked again for that answer: driverUnknown at once.
+    const g = fakes({ reprobed: REPORT(old) });
+    let gCached: unknown = REPORT(old);
+    const gSvc = copies(g, () => gCached);
+    await fail(gSvc.request(OWNER, REQ));
+    expect(await fail(gSvc.request(OWNER, REQ))).toMatchObject({ code: "GPU_UNAVAILABLE", details: { reason: "driverUnknown" } });
+    expect(g.reprobes()).toBe(1);
+    // A cached answer without a driver that names another GPU sets the kept probe aside: probed again.
+    gCached = REPORT({ ...old, name: "another adapter" });
+    await fail(gSvc.request(OWNER, REQ));
+    expect(g.reprobes()).toBe(2);
+  });
+
+  test("a cached answer naming another GPU sets the kept re-probe aside: its own identity, or a probe of its own", async () => {
+    const { driverId: _, ...old } = ADAPTER;
+    const probed = ["1111111111111111", "2222222222222222"];
+    let reprobes = 0;
+    let cached: unknown = REPORT(old);
+    const f = fakes();
+    const svc = makeFramesService({
+      ...f.deps,
+      capabilities: () => Effect.succeed(structuredClone(cached)),
+      reprobe: () => Effect.succeed(REPORT({ ...ADAPTER, driverId: probed[reprobes++] })),
+    });
+    await run(svc.request(OWNER, REQ));
+    // Another GPU, with a driver: the cache's own identity, not the kept probe's.
+    cached = REPORT({ ...ADAPTER, name: "another adapter", driverId: "fedcba9876543210" });
+    await run(svc.request(OWNER, REQ));
+    // Another GPU without a driver: probed again, and that probe's identity keys.
+    cached = REPORT({ ...old, name: "a third adapter" });
+    await run(svc.request(OWNER, REQ));
+    await run(svc.request(OWNER, { ...REQ, maxSide: 48 }));
+    expect(reprobes).toBe(2);
+    expect(f.submitted.map((p) => p.gpu.driverId)).toEqual(["1111111111111111", "fedcba9876543210", "2222222222222222", "2222222222222222"]);
+  });
+
+  test("a provisional re-probe is not kept: it serves its request and the next one probes again", async () => {
+    const { driverId: _, ...old } = ADAPTER;
+    const f = fakes({ report: REPORT(old), reprobed: { ...REPORT(), provisional: true } });
+    await run(f.service.request(OWNER, REQ));
+    await run(f.service.request(OWNER, REQ));
+    expect(f.reprobes()).toBe(2);
+    expect(f.submitted.map((p) => p.gpu.driverId)).toEqual(["0123456789abcdef", "0123456789abcdef"]);
+  });
+
+  test("concurrent requests share one re-probe", async () => {
+    const { driverId: _, ...old } = ADAPTER;
+    let reprobes = 0;
+    const f = fakes({ report: REPORT(old) });
+    const three = gate(3, REPORT(old));
+    const svc = makeFramesService({
+      ...f.deps,
+      capabilities: three.capabilities,
+      reprobe: () =>
+        Effect.promise(async () => {
+          reprobes++;
+          await three.in;
+          return REPORT();
+        }),
+    });
+    await Promise.all([run(svc.request(OWNER, REQ)), run(svc.request(OWNER, { ...REQ, maxSide: 48 })), run(svc.request(OWNER, { ...REQ, maxSide: 32 }))]);
+    expect(reprobes).toBe(1);
+    expect(f.submitted).toHaveLength(3);
+    // A failed shared probe fails each waiter and is not kept.
+    let n = 0;
+    const g = fakes({ report: REPORT(old) });
+    const two = gate(2, REPORT(old));
+    const failing = makeFramesService({
+      ...g.deps,
+      capabilities: two.capabilities,
+      reprobe: () => Effect.promise(() => two.in).pipe(Effect.andThen(() => (++n === 1 ? Effect.fail(finError("WAIT_TIMEOUT", "still running", { job: "c1" })) : Effect.succeed(REPORT())))),
+    });
+    const both = await Promise.all([fail(failing.request(OWNER, REQ)), fail(failing.request(OWNER, { ...REQ, maxSide: 48 }))]);
+    expect(both.map((e) => e.code)).toEqual(["WAIT_TIMEOUT", "WAIT_TIMEOUT"]);
+    await run(failing.request(OWNER, REQ));
+    expect(n).toBe(2);
+  });
+
+  test("a re-probe is shared only within its owner: another owner's refusal never reaches it", async () => {
+    const { driverId: _, ...old } = ADAPTER;
+    const owners: string[] = [];
+    const f = fakes({ report: REPORT(old) });
+    const both = gate(2, REPORT(old));
+    const svc = makeFramesService({
+      ...f.deps,
+      capabilities: both.capabilities,
+      reprobe: (owner) =>
+        Effect.promise(() => both.in).pipe(
+          Effect.andThen(() => {
+            owners.push(`${owner.kind}:${owner.id}`);
+            return owner.kind === "agent" ? Effect.fail(finError("MODE_FORBIDS", "plan mode", { mode: "plan" })) : Effect.succeed(REPORT());
+          }),
+        ),
+    });
+    const agent = { kind: "agent", id: "s1" } as const;
+    const [a, b] = await Promise.all([fail(svc.request(agent, REQ)), run(svc.request(OWNER, { ...REQ, maxSide: 48 }))]);
+    expect(a).toMatchObject({ code: "MODE_FORBIDS" });
+    expect(b).toBeDefined();
+    expect(owners.sort()).toEqual(["agent:s1", "local:local"]);
+  });
+
+  test("a failed re-probe is not kept: the next request probes again", async () => {
+    const { driverId: _, ...old } = ADAPTER;
+    let n = 0;
+    const f = fakes({ report: REPORT(old) });
+    const deps = { ...f.deps, reprobe: () => (++n === 1 ? Effect.fail(finError("WAIT_TIMEOUT", "still running", { job: "c1" })) : Effect.succeed(REPORT())) };
+    const service = makeFramesService(deps);
+    expect(await fail(service.request(OWNER, REQ))).toMatchObject({ code: "WAIT_TIMEOUT" });
+    await run(service.request(OWNER, REQ));
+    expect(n).toBe(2);
   });
 
   test("no GPU refuses with GPU_UNAVAILABLE", async () => {
@@ -519,7 +750,7 @@ describe("reach and the entry", () => {
   });
 });
 
-const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
+const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
 
 /** A real engine with the media kinds, the cache and the frames service over one project with asset `a1` on the clip (`asset`: its id as minted, with the device tag). */
 async function setup() {
@@ -529,13 +760,13 @@ async function setup() {
   const engine = await Engine.create(serverData, dir, "Frames", "30");
   engines.push(engine);
   const a1 = inProject(dir, media);
-  const added = JSON.parse(await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", path: a1, duration: "2/5", video: { width: 160, height: 90, rate: "30" }, fingerprint: "fp-a1" }]))) as { bindings: Record<string, string> };
+  const added = JSON.parse(await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", location: projectLocation(a1), duration: "2/5", video: { width: 160, height: 90, rate: "30" }, fingerprint: fakeFp2("a1") }]))) as { bindings: Record<string, string> };
   const asset = added.bindings["$a1"]!;
   const cache = await openCache(serverData);
   let caps: ReturnType<typeof mediaCapabilities> | undefined;
   const projects = {
-    onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string) => Promise<string>) =>
-      projectId !== engine.projectId ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(engine, branch)) as A, catch: toFinError }),
+    onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string, roots: string) => Promise<string>) =>
+      projectId !== engine.projectId ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(engine, branch, JSON.stringify(testRoots(dir)))) as A, catch: toFinError }),
     prepareMediaJob: () => Effect.die("unused"),
     dirOf: (projectId: string) => (projectId === engine.projectId ? dir : undefined),
   };
@@ -569,7 +800,7 @@ describe("the job and the RPC", () => {
     expect(a).toMatchObject({ state: "ready", result: { width: 64, height: 36, chunks: 1, decoder: { backend: expect.any(String) } } });
     expect(a.job).toBeDefined();
     const meta = (await cache.lookup(a.key)) as EntryMeta;
-    expect(meta).toMatchObject({ recipe: "frames", fingerprint: "fp-a1" });
+    expect(meta).toMatchObject({ recipe: "frames", fingerprint: fakeFp2("a1") });
     expect(meta.files.map((f) => f.name).sort()).toEqual(["feed.json", "frames-0.bin", "index.bin"]);
     expect(await cache.projectsOf(a.key)).toEqual([pid]);
     // Asked again: from the cache, no job.

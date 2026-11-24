@@ -111,16 +111,17 @@ describe("scopes", () => {
   });
 
   test("human_only_matrix_for_add_remove_aliases_and_admin_fields", async () => {
-    const calls: Array<[string, object]> = [["library.add", {}], ["library.remove", {}], ["library.set", { aliases: ["/mnt/x"] }], ["library.set", { hydrate: true }], ["library.set", { bandwidthMiBs: 5 }], ["library.set", { acceptVolume: true }], ["library.set", { acceptUnmounted: { dir: "mount" } }], ["library.set", { acceptEmptyRoot: true }]];
+    // `media.folder.map` (arch D40) is gated as `library.add` is.
+    const calls: Array<[string, object]> = [["library.add", {}], ["library.remove", {}], ["media.folder.map", {}], ["library.set", { aliases: ["/mnt/x"] }], ["library.set", { hydrate: true }], ["library.set", { bandwidthMiBs: 5 }], ["library.set", { acceptVolume: true }], ["library.set", { acceptUnmounted: { dir: "mount" } }], ["library.set", { acceptEmptyRoot: true }]];
     for (const [tag, extra] of calls) {
       for (const p of [LOCAL, credential("agent", [...SCOPES]), credential("mcp", [...SCOPES])]) {
-        const h = chainHarness(p);
+        const h = chainHarness(p, [...TAGS, "media.folder.map"]);
         expect(await h.call(tag, extra), `${tag} ${JSON.stringify(extra)} × ${p.kind}`).toBe("HUMAN_ONLY");
         expect(h.seen).toEqual([]);
         expect(h.audited.map((a) => [a.kind, a.code, a.details?.rpc])).toEqual([["auth.denied", "HUMAN_ONLY", tag]]);
       }
       // Only the console passes, with the connection's challenge code, once.
-      const owner = chainHarness(CONSOLE);
+      const owner = chainHarness(CONSOLE, [...TAGS, "media.folder.map"]);
       expect(await owner.call(tag, extra), tag).toBe("CONFIRMATION_REQUIRED");
       expect(await owner.call(tag, extra, owner.challenge()), tag).toBeUndefined();
       expect(owner.seen).toEqual([tag]);
@@ -153,7 +154,7 @@ describe("scopes", () => {
 
   test("exit_codes_mapped", () => {
     const want: Record<string, number> = {
-      LIBRARY_ROOT_INVALID: 3, LIBRARY_OVERLAP: 3, LIBRARY_NOT_FOUND: 3, LIBRARY_NAME_TAKEN: 3, FILE_NOT_FOUND: 3, INVALID_PATH: 3,
+      LIBRARY_ROOT_INVALID: 3, LIBRARY_OVERLAP: 3, LIBRARY_NOT_FOUND: 3, LIBRARY_NAME_TAKEN: 3, LIBRARY_ID_TAKEN: 3, FILE_NOT_FOUND: 3, INVALID_PATH: 3,
       PATH_AMBIGUOUS: 3, CURSOR_EXPIRED: 3, CURSOR_INVALID: 3, SEARCH_QUERY_INVALID: 3, LIBRARY_METADATA_ONLY: 3, NAME_COLLISION: 3,
       FILE_CLOUD_ONLY: 4, FILE_CHANGED: 4,
       LIBRARY_OFFLINE: 5, LIBRARY_PAUSED: 5, LIBRARY_ROOT_UNREADABLE: 5, CATALOG_TOO_NEW: 5, ROOT_EMPTY_SUSPECT: 5, DIR_EMPTY_SUSPECT: 5,
@@ -266,7 +267,7 @@ describe("handlers", () => {
     expect((await h.fail("library.status", { id }, blind)).code).toBe("LIBRARY_NOT_FOUND");
     expect((await h.call<{ libraries: unknown[] }>("library.list", {}, blind)).libraries).toEqual([]);
     expect((await h.call<{ hits: unknown[] }>("library.search", { query: "interview" }, blind)).hits).toEqual([]);
-    expect((await h.call<{ matches: unknown[] }>("library.lookup", { fingerprints: ["fp1:00"] }, blind)).matches).toEqual([]);
+    expect((await h.call<{ matches: unknown[] }>("library.lookup", { fingerprints: ["fp2:00"] }, blind)).matches).toEqual([]);
   });
 
   test("status_warns_about_flagged_directories", { timeout: 90_000 }, async () => {

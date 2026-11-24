@@ -7,7 +7,11 @@
 //!   nested item) is soloed, only soloed ones sound. Mute and solo apply per timeline: a nested
 //!   timeline's own flags decide among its tracks.
 //! - Clip items sound over their extent with transitions (`[cut − d/2, cut + d/2)` extends A
-//!   and starts B early); other kinds on audio tracks are silent in 4C.
+//!   and starts B early); other kinds on audio tracks are silent in 4C. Under a transition of a
+//!   kind this build does not draw (a pack's, arch D47; one on an audio track comes only from
+//!   replay or an internal apply) a clip or a nested item sounds to the cut, its window's
+//!   midpoint, as a picture cuts there: that side has no crossfade (its fades apply as at a
+//!   plain cut).
 //! - Gain is the track gain plus the item's `audio.gain` (keyframed in dB; only number
 //!   keyframes count), times the item's shapes: `fadeIn` over the item's first `fadeIn`,
 //!   `fadeOut` over its last `fadeOut`, and a crossfade's `crossOut`/`crossIn` over its window
@@ -21,7 +25,10 @@
 //!   A missing timeline is silent; a cycle is `NESTED_CYCLE`, and more than
 //!   [`super::MAX_NESTED_LAYERS`] nested items in all `NESTED_TOO_LARGE`.
 //! - Gain segments break at gain keyframes, fade ends and transition edges; pan segments at
-//!   pan keyframes; both are clipped to `[from, to)`.
+//!   pan keyframes. They are the pieces of the item's whole evaluation (over its extent, within
+//!   the enclosing nested items' extents) that meet `[from, to)`, uncut by the range (audit
+//!   RENDER-9): the first may start before the item's `from` and the last end after its `to`,
+//!   so the mixer measures each piece from the samples the full mix does.
 //! - Each clip's enabled audio effects come with it ([`super::audio_effects`]); a nested
 //!   item's are shifted with its gain and pan. A container's own effects (a nested item's) are
 //!   not in the plan: effects run per clip, and compressing a sum is not compressing its
@@ -34,6 +41,8 @@
 //! - Each track is indexed once ([`TrackIndex`]) and only the items that can meet the range
 //!   are visited.
 
+use std::collections::BTreeSet;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -44,12 +53,13 @@ use crate::eval::audio_effects::{AudioEffectPlan, effects_of};
 use crate::eval::audio_nested::Outer;
 use crate::eval::audio_preroll::{PreRoll, pre_roll};
 use crate::eval::frame::{nested_cycle, nested_too_large};
+use crate::eval::range::RangeTransition;
 use crate::eval::segments::{NumberCurve, breakpoints};
 use crate::eval::source::clip_time;
 use crate::eval::transition::{TrackIndex, Window, extent};
 use crate::eval::{MAX_NESTING, check_audio, timeline_of};
 use crate::model::{
-    AudioParams, Curve, Interp, Item, ItemBody, Project, Timeline, Track, TrackKind,
+    AudioParams, Curve, Interp, Item, ItemBody, ParamValue, Project, Timeline, Track, TrackKind,
 };
 use crate::time::Rational;
 
@@ -64,10 +74,13 @@ pub struct AudioPlan {
 }
 
 /// One item's part of the range: it plays `asset` from `sourceFrom` at `speed` over the
-/// timeline span `[from, to)`. `gain` and `pan` cover that span without gaps, in order. An
+/// timeline span `[from, to)`. `gain` and `pan` cover that span without gaps, in order, with
+/// the pieces of the item's whole evaluation: where the range clips the item, the first may
+/// start before `from` and the last end after `to` (read them only within the span). An
 /// item of a nested timeline lists the nested items it sounds through in `via`, outermost
 /// first (its `item` and `track` are its own, on the nested timeline). `effects` are its
-/// enabled effects with their numbers as segments over the same span.
+/// enabled effects with their numbers as segments over `[from, to)`, or over
+/// `[preRoll.from, to)` when the item has a pre-roll; those are cut at the span's edges.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioItem {
@@ -171,6 +184,26 @@ pub fn eval_audio(
     from: Rational,
     to: Rational,
 ) -> Result<AudioPlan, CoreError> {
+    Ok(sounded(project, timeline, from, to)?.0)
+}
+
+/// What [`sounded`] finds beside the plan: of each audio-track transition whose window meets
+/// the range on a track that sounds (`eval::range`'s inputs; the mixer reads no transition
+/// param yet), the assets its params name and, for a kind this build does not mix (a pack's,
+/// arch D47), the transition itself, once, in the order met.
+#[derive(Default)]
+pub(crate) struct Sounded {
+    pub assets: BTreeSet<String>,
+    pub transitions: Vec<RangeTransition>,
+}
+
+/// [`eval_audio`], with what its audio-track transitions bring ([`Sounded`]).
+pub(crate) fn sounded(
+    project: &Project,
+    timeline: &str,
+    from: Rational,
+    to: Rational,
+) -> Result<(AudioPlan, Sounded), CoreError> {
     if from >= to {
         return Err(
             CoreError::new("INVALID_RANGE", "the audio range must end after it starts")
@@ -183,6 +216,7 @@ pub fn eval_audio(
         project,
         stack: Vec::new(),
         nested: 0,
+        found: Sounded::default(),
     };
     let items = mix.items(tl, from, to, None)?;
     let plan = AudioPlan {
@@ -192,7 +226,7 @@ pub fn eval_audio(
         items,
     };
     check_audio(&plan)?;
-    Ok(plan)
+    Ok((plan, mix.found))
 }
 
 /// One evaluation's walk through nested timelines.
@@ -202,6 +236,8 @@ struct Mix<'a> {
     stack: Vec<&'a str>,
     /// Nested items sounded so far ([`MAX_NESTED_LAYERS`]).
     nested: usize,
+    /// What the sounding audio-track transitions bring ([`Sounded`]).
+    found: Sounded,
 }
 
 fn is_nested(item: &Item) -> bool {
@@ -209,15 +245,16 @@ fn is_nested(item: &Item) -> bool {
 }
 
 impl<'a> Mix<'a> {
-    /// The items of `tl` sounding in `[from, to)`, in track then time order. `floor` is where
-    /// the enclosing nested items let `tl` start sounding (`None` at the top): an item's origin
-    /// is its extent start, or `floor` when that is later.
+    /// The items of `tl` sounding in `[from, to)`, in track then time order. `outer` is the
+    /// span the enclosing nested items let `tl` sound in (`None` at the top): an item's origin
+    /// is its extent start, or the span's start when that is later, and its curves' pieces lie
+    /// within its extent and that span.
     fn items(
         &mut self,
         tl: &'a Timeline,
         from: Rational,
         to: Rational,
-        floor: Option<Rational>,
+        outer: Option<Outside>,
     ) -> Result<Vec<AudioItem>, CoreError> {
         if self.stack.contains(&tl.id.as_str()) || self.stack.len() >= MAX_NESTING {
             return Err(nested_cycle(&self.stack, &tl.id));
@@ -234,11 +271,22 @@ impl<'a> Mix<'a> {
             for i in index.candidates(from, to, false) {
                 let item = &track.items[i];
                 let (into, out) = index.roles(i);
+                if track.kind == TrackKind::Audio {
+                    let start = outer.map_or(from, |o| from.max(o.lo));
+                    let meets = |w: &&Window| w.start < to && start < w.end;
+                    for w in [into, out].into_iter().flatten().filter(meets) {
+                        self.found_window(track, w);
+                    }
+                }
+                // Under a transition this build does not mix (a pack's) the sound cuts at the
+                // window's midpoint, as the picture does: no window, no crossfade side.
+                let mixed = |w: &&Window| w.kind.builtin().is_some();
+                let (into, out) = (into.filter(mixed), out.filter(mixed));
                 if is_nested(item) {
-                    let span = Span { from, to, floor };
+                    let span = Span { from, to, outer };
                     self.nested(track, item, into, out, span, &mut items)?;
                 } else if track.kind == TrackKind::Audio
-                    && let Some(a) = audio_item(track, into, out, item, from, to, floor)?
+                    && let Some(a) = audio_item(track, into, out, item, from, to, outer)?
                 {
                     items.push(a);
                 }
@@ -246,6 +294,25 @@ impl<'a> Mix<'a> {
         }
         self.stack.pop();
         Ok(items)
+    }
+
+    /// Audio-track transition window `w` of `track`, meeting the range: the assets its params
+    /// name, and the transition itself once when this build does not mix its kind.
+    fn found_window(&mut self, track: &Track, w: &Window) {
+        let named = w.params.values().filter_map(ParamValue::asset);
+        self.found.assets.extend(named.map(str::to_string));
+        let listed = self.found.transitions.iter().any(|t| t.id == w.id);
+        if w.kind.builtin().is_some() || listed {
+            return;
+        }
+        self.found.transitions.push(RangeTransition {
+            id: w.id.clone(),
+            kind: w.kind.clone(),
+            between: [
+                track.items[w.out].id.clone(),
+                track.items[w.into].id.clone(),
+            ],
+        });
     }
 
     /// The audio of nested item `item` (on `track`) over its extent within `[span.from,
@@ -259,7 +326,7 @@ impl<'a> Mix<'a> {
         span: Span,
         items: &mut Vec<AudioItem>,
     ) -> Result<(), CoreError> {
-        let Span { from, to, floor } = span;
+        let Span { from, to, outer } = span;
         let ItemBody::Nested {
             timeline,
             source_in,
@@ -284,9 +351,14 @@ impl<'a> Mix<'a> {
         let own = Outer::new(track, item, into, out)?;
         let inner_from = a.checked_sub(offset)?;
         let inner_to = b.checked_sub(offset)?;
-        // The full evaluation sounds the contents from the nested item's own first instant.
-        let inner_floor = floor.map_or(start, |f| start.max(f)).checked_sub(offset)?;
-        for mut x in self.items(inner, inner_from, inner_to, Some(inner_floor))? {
+        // The full evaluation sounds the contents over the nested item's own extent (within
+        // the enclosing ones').
+        let (lo, hi) = outer.map_or((start, end), |o| (start.max(o.lo), end.min(o.hi)));
+        let inner_outer = Outside {
+            lo: lo.checked_sub(offset)?,
+            hi: hi.checked_sub(offset)?,
+        };
+        for mut x in self.items(inner, inner_from, inner_to, Some(inner_outer))? {
             x.from = x.from.checked_add(offset)?;
             x.to = x.to.checked_add(offset)?;
             if let Some(p) = &mut x.pre_roll {
@@ -316,12 +388,34 @@ impl<'a> Mix<'a> {
     }
 }
 
-/// A range of a timeline and the floor its items' origins cannot be before ([`Mix::items`]).
+/// A range of a timeline and the span its enclosing nested items sound in ([`Mix::items`]).
 #[derive(Clone, Copy)]
 struct Span {
     from: Rational,
     to: Rational,
-    floor: Option<Rational>,
+    outer: Option<Outside>,
+}
+
+/// The span `[lo, hi)` the enclosing nested items let a timeline sound in, in its own time.
+#[derive(Clone, Copy)]
+struct Outside {
+    lo: Rational,
+    hi: Rational,
+}
+
+/// The pieces `[p, q)` of `[lo, hi)` cut at `cuts` that meet `[a, b)`, in order.
+fn pieces_meeting(
+    lo: Rational,
+    hi: Rational,
+    a: Rational,
+    b: Rational,
+    cuts: impl IntoIterator<Item = Rational>,
+) -> Vec<(Rational, Rational)> {
+    breakpoints(lo, hi, cuts)
+        .windows(2)
+        .map(|w| (w[0], w[1]))
+        .filter(|&(p, q)| p < b && a < q)
+        .collect()
 }
 
 /// A shape's window on the timeline.
@@ -339,7 +433,7 @@ fn audio_item(
     item: &Item,
     from: Rational,
     to: Rational,
-    floor: Option<Rational>,
+    outer: Option<Outside>,
 ) -> Result<Option<AudioItem>, CoreError> {
     let ItemBody::Clip {
         asset,
@@ -354,7 +448,8 @@ fn audio_item(
     if a >= b {
         return Ok(None);
     }
-    let origin = floor.map_or(start, |f| start.max(f));
+    // The item's span in its whole evaluation: its curves are cut there, not at the range.
+    let (origin, stop) = outer.map_or((start, end), |o| (start.max(o.lo), end.min(o.hi)));
     let pre = pre_roll(origin, a, *source_in, *speed, item.start)?;
     let params = item.common.audio.clone().unwrap_or_default();
     let shapes = shape_windows(&params, item, into, out)?;
@@ -368,10 +463,9 @@ fn audio_item(
     let pan = NumberCurve::new(kfs("audio.pan"), params.pan, item.start)?;
 
     let edges = shapes.iter().flat_map(|s| [s.start, s.end]);
-    let cuts = breakpoints(a, b, gain.cuts().iter().copied().chain(edges));
+    let cuts = gain.cuts().iter().copied().chain(edges);
     let mut gain_segments = Vec::new();
-    for w in cuts.windows(2) {
-        let (p, q) = (w[0], w[1]);
+    for (p, q) in pieces_meeting(origin, stop, a, b, cuts) {
         let piece = gain.piece(p, q);
         gain_segments.push(GainSegment {
             from: p,
@@ -383,14 +477,14 @@ fn audio_item(
             add: Vec::new(),
         });
     }
-    let cuts = breakpoints(a, b, pan.cuts().iter().copied());
-    let pan_segments = cuts
-        .windows(2)
-        .map(|w| {
-            let piece = pan.piece(w[0], w[1]);
+    let cuts = pan.cuts().iter().copied();
+    let pan_segments = pieces_meeting(origin, stop, a, b, cuts)
+        .into_iter()
+        .map(|(p, q)| {
+            let piece = pan.piece(p, q);
             PanSegment {
-                from: w[0],
-                to: w[1],
+                from: p,
+                to: q,
                 pan: piece.v,
                 interp: piece.interp,
                 u: piece.u,

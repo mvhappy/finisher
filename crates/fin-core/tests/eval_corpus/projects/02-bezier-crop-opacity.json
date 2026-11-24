@@ -15,7 +15,7 @@
   "project": {
     "id": "p1",
     "name": "Corpus",
-    "schemaVersion": 8,
+    "schemaVersion": 9,
     "rate": "30",
     "timelines": [
       {
@@ -224,7 +224,12 @@
       "a1": {
         "id": "a1",
         "kind": "media",
-        "path": "a1.bin",
+        "location": {
+          "root": {
+            "kind": "legacy"
+          },
+          "path": "a1.bin"
+        },
         "fingerprint": "fp-a1",
         "duration": "600",
         "video": {
@@ -240,7 +245,12 @@
       "a2": {
         "id": "a2",
         "kind": "image",
-        "path": "a2.bin",
+        "location": {
+          "root": {
+            "kind": "legacy"
+          },
+          "path": "a2.bin"
+        },
         "fingerprint": "fp-a2",
         "image": {
           "width": 800,
@@ -250,7 +260,12 @@
       "a3": {
         "id": "a3",
         "kind": "lottieTemplate",
-        "path": "a3.bin",
+        "location": {
+          "root": {
+            "kind": "legacy"
+          },
+          "path": "a3.bin"
+        },
         "fingerprint": "fp-a3",
         "duration": "3",
         "lottie": {
@@ -281,7 +296,12 @@
       "a4": {
         "id": "a4",
         "kind": "media",
-        "path": "a4.bin",
+        "location": {
+          "root": {
+            "kind": "legacy"
+          },
+          "path": "a4.bin"
+        },
         "fingerprint": "fp-a4",
         "duration": "300",
         "audio": {
@@ -292,7 +312,12 @@
       "a5": {
         "id": "a5",
         "kind": "lut",
-        "path": "a5.bin",
+        "location": {
+          "root": {
+            "kind": "legacy"
+          },
+          "path": "a5.bin"
+        },
         "fingerprint": "fp-a5",
         "lut": {
           "size": 33
@@ -301,7 +326,12 @@
       "a6": {
         "id": "a6",
         "kind": "svg",
-        "path": "a6.bin",
+        "location": {
+          "root": {
+            "kind": "legacy"
+          },
+          "path": "a6.bin"
+        },
         "fingerprint": "fp-a6",
         "image": {
           "width": 512,
@@ -311,7 +341,12 @@
       "a7": {
         "id": "a7",
         "kind": "media",
-        "path": "a7.bin",
+        "location": {
+          "root": {
+            "kind": "legacy"
+          },
+          "path": "a7.bin"
+        },
         "fingerprint": "fp-a7",
         "duration": "1200",
         "video": {

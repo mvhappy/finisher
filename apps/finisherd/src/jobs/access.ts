@@ -4,7 +4,7 @@
 // names (or it names `"*"`); a library job needs `library.read` (5D Decision 47: no per-library
 // lists in v1). Anything else is answered exactly as an unknown id (`JOB_NOT_FOUND`), so a caller
 // learns nothing of jobs it cannot see.
-import type { FinError, JobOwner, JobState, JobView, Principal } from "@finisher/contracts";
+import { type FinError, isConsole, isDevice, isLocalCli, type JobOwner, type JobState, type JobView, type Principal, samePrincipal } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import type { JobQuery } from "./store.ts";
 
@@ -16,11 +16,10 @@ export const ownerOf = (p: Principal): JobOwner => ({ kind: p.kind, id: p.id });
  * owner's `local` and in-process `system`. Every other owner (agents, MCP, plugins) holds at
  * most `EngineDeps.ownerLimit` unfinished jobs, so none can fill the global queue alone.
  */
-const UNLIMITED_OWNERS: ReadonlySet<string> = new Set(["local", "console", "device", "system"]);
-export const ownerLimited = (o: JobOwner): boolean => !UNLIMITED_OWNERS.has(o.kind);
+export const ownerLimited = (o: JobOwner): boolean => !(isLocalCli(o) || isConsole(o) || isDevice(o) || o.kind === "system");
 export const ownerKey = (o: JobOwner): string => `${o.kind}:${o.id}`;
 
-const owns = (p: Principal, job: Pick<JobView, "owner">): boolean => job.owner.kind === p.kind && job.owner.id === p.id;
+const owns = (p: Principal, job: Pick<JobView, "owner">): boolean => samePrincipal(job.owner, p);
 
 /** Whether the job's project and library are in the principal's reach. */
 export function inReach(p: Principal, job: Pick<JobView, "project" | "library">): boolean {
@@ -52,10 +51,14 @@ export function seer(p: Principal): (job: Pick<JobView, "owner" | "project" | "l
  * Whose `job` is to `p`, for the chain's `job` resolver: `none` when unknown or not visible. A
  * job the plugin host submitted for its owner (`via`: a guard hook's, a plugin command's) is not
  * a non-human owner's to cancel, pause or resume (`other`: `jobs.control`), so an agent session,
- * which holds `jobs.submit` since 7G Task 13, still cannot cancel its own guard.
+ * which holds `jobs.submit` since 7G Task 13, cannot cancel its own guard without `jobs.control`.
  */
 export function relationOf(p: Principal, job: JobView | undefined): "own" | "other" | "none" {
   if (job === undefined || !canSee(p, job)) return "none";
+  // Whose job it is, not a refusal: as `other` it needs `jobs.control`, and that scope is enough.
+  // No person-present rule here: a person present is asked only for genuinely risky actions,
+  // and controlling a guard job is not one (owner decision, #625).
+  // person-check: ownership of a guard job, not a presence check (#625)
   return owns(p, job) && (p.human || job.via === undefined) ? "own" : "other";
 }
 

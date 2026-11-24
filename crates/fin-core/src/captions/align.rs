@@ -17,7 +17,9 @@ fn weight(text: &str) -> i64 {
         .max(1)
 }
 
-/// The grid shared-out word boundaries are rounded to: 1/1000 s.
+/// The grid shared-out word boundaries are rounded to: 1/1000 s. Part of `caption.setText`'s
+/// alignment algorithm, so of the op's meaning (frozen under D5 like any op's code), not a
+/// table value.
 pub const GRID: i64 = 1000;
 
 /// `x` rounded to the nearest multiple of 1/[`GRID`] (halves up).

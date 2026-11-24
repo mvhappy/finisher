@@ -149,7 +149,7 @@ fn audio_track() -> Op {
 fn sources(p: &Project) -> BTreeMap<String, Stereo> {
     (p.assets.values())
         .filter(|a| a.audio.is_some())
-        .map(|a| (a.id.clone(), decoded_audio(Path::new(&a.path))))
+        .map(|a| (a.id.clone(), decoded_audio(Path::new(&a.location.path))))
         .collect()
 }
 

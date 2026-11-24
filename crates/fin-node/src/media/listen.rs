@@ -2,18 +2,19 @@
 //! thread, snapshots a branch head, samples the audio plan of every 10 s window of the range
 //! (`fin_media::jobs::listen_plan_samples`, the worker's own computation) and writes
 //! `snapshot.json`, `manifest.json` (the assets the range's audio plan references, once each in id
-//! order) and, when given the job's params, `params.json` with the samples filled. Resolves to
-//! `{rev, planSamples, sources}` as `prepareMediaJob` does. The kind then lists the `pcm48`
-//! entries the cache holds for those assets (`MediaCache.attachPcm`).
+//! order), `inputs.json` and, when given the job's params, `params.json` with the samples
+//! filled. Resolves to `{rev, planSamples, legacy}` as `prepareMediaJob` does. The kind then
+//! lists the `pcm48` entries the cache holds for those assets (`MediaCache.attachPcm`) and
+//! binds the inputs (`materialiseMediaInputs`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use fin_core::eval::eval_audio;
 use fin_core::view::timeline_end;
 use fin_core::{CoreError, Project, Rational};
 use fin_media::jobs::{
-    JobSnapshot, ListenParams, MANIFEST_VERSION, MAX_PCM_SECONDS, ManifestAsset, ManifestFonts,
+    JobInputs, JobSnapshot, ListenParams, MANIFEST_VERSION, MAX_PCM_SECONDS, ManifestFonts,
     PlanSample, RenderManifest, listen_plan_samples,
 };
 use napi::bindgen_prelude::*;
@@ -30,8 +31,8 @@ use crate::{encode, reject};
 struct Prepared {
     rev: u64,
     plan_samples: Vec<PlanSample>,
-    /// The originals the manifest names, for the worker's grants.
-    sources: Vec<String>,
+    /// The stored strings of the `legacy` assets, for the materialiser.
+    legacy: BTreeMap<String, String>,
 }
 
 struct Request {
@@ -116,30 +117,18 @@ fn prepare(store: &Shared, req: Request) -> Result<String> {
             Ok::<_, Error>(p)
         })
         .transpose()?;
-    let (rev, project, project_dir) = with_store(store, |s| {
-        let (rev, project) = s.snapshot(&req.branch).map_err(reject)?;
-        Ok((rev, project, s.project_dir().to_path_buf()))
-    })?;
+    let (rev, project) = with_store(store, |s| s.snapshot(&req.branch).map_err(reject))?;
     check_range(&project, &req.timeline, from, to, rev, req.rev)?;
     let plan = eval_audio(&project, &req.timeline, from, to).map_err(reject)?;
     let samples = listen_plan_samples(&project, &req.timeline, from, to).map_err(reject)?;
     let ids: BTreeSet<&str> = plan.items.iter().map(|i| i.asset.as_str()).collect();
-    let assets: Vec<ManifestAsset> = ids
-        .into_iter()
-        .filter_map(|id| {
-            let a = project.assets.get(id)?;
-            let (original, refused) =
-                inputs::manifest_original(&project_dir, &a.path, &a.fingerprint);
-            Some(ManifestAsset {
-                asset: id.to_string(),
-                kind: a.kind,
-                fingerprint: a.fingerprint.clone(),
-                original,
-                proxies: Vec::new(),
-                refused,
-            })
-        })
-        .collect();
+    let (mut assets, mut list, mut legacy) = (Vec::new(), Vec::new(), BTreeMap::new());
+    for a in ids.into_iter().filter_map(|id| project.assets.get(id)) {
+        let (m, input, stored) = inputs::asset_input(a).map_err(reject)?;
+        assets.push(m);
+        list.push(input);
+        legacy.extend(stored.map(|s| (a.id.clone(), s)));
+    }
     let manifest = RenderManifest {
         version: MANIFEST_VERSION,
         assets,
@@ -147,41 +136,27 @@ fn prepare(store: &Shared, req: Request) -> Result<String> {
         pcm: Default::default(),
     };
     let dir = &req.input_dir;
-    inputs::write_json(
-        dir,
-        "snapshot.json",
-        &JobSnapshot {
-            branch: req.branch.clone(),
-            rev,
-            project,
-        },
-    )
-    .map_err(reject)?;
+    let snapshot = JobSnapshot::for_worker(req.branch.clone(), rev, project);
+    inputs::write_json(dir, "snapshot.json", &snapshot).map_err(reject)?;
     inputs::write_json(dir, "manifest.json", &manifest).map_err(reject)?;
+    inputs::write_json(dir, "inputs.json", &JobInputs::new(list)).map_err(reject)?;
     if let Some(mut p) = params {
         p.plan_samples = samples.clone();
         inputs::write_json(dir, "params.json", &p).map_err(reject)?;
     }
-    let mut sources: Vec<String> = manifest
-        .assets
-        .iter()
-        .filter_map(|a| a.original.as_ref().map(|o| o.path.clone()))
-        .collect();
-    sources.sort();
-    sources.dedup();
     encode(&Prepared {
         rev,
         plan_samples: samples,
-        sources,
+        legacy,
     })
 }
 
 #[napi]
 impl Engine {
-    /// Writes `snapshot.json`, `manifest.json` and (with `paramsJson`, the job's `ListenParams`)
-    /// `params.json` into `inputDir` (the job's `in/`, which must exist) for a `media.listen` of
-    /// `[from, to)` (rational seconds) of `timeline` on `branch`, and resolves to `{rev,
-    /// planSamples, sources}` JSON. Rejects `INVALID_RANGE` for a range past the timeline's end
+    /// Writes `snapshot.json`, `manifest.json`, `inputs.json` and (with `paramsJson`, the job's
+    /// `ListenParams`) `params.json` into `inputDir` (the job's `in/`, which must exist) for a
+    /// `media.listen` of `[from, to)` (rational seconds) of `timeline` on `branch`, and resolves
+    /// to `{rev, planSamples, legacy}` JSON. Rejects `INVALID_RANGE` for a range past the timeline's end
     /// or longer than a day, `NOT_FOUND` for an unknown timeline, `CONFLICT` for one gone from a
     /// head past `rev` (the rev the caller read).
     #[napi(catch_unwind, ts_return_type = "Promise<string>")]

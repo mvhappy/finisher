@@ -15,6 +15,23 @@ export const AgentModeSchema = Schema.Literals(["plan", "draft", "auto"]);
 export const agentModeMatches: Same<typeof AgentModeSchema.Type, T.AgentMode> = true;
 export const AssetKindSchema = Schema.Literals(["media", "image", "svg", "lottieTemplate", "font", "lut", "matte"]);
 export const assetKindMatches: Same<typeof AssetKindSchema.Type, T.AssetKind> = true;
+export const AssetRootSchema = Schema.Union([Schema.Struct({
+  kind: Schema.Literal("project"),
+}), Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literal("library"),
+}), Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literal("folder"),
+}), Schema.Struct({
+  kind: Schema.Literal("legacy"),
+})], { mode: "oneOf" });
+export const assetRootMatches: Same<typeof AssetRootSchema.Type, T.AssetRoot> = true;
+export const AssetLocationSchema = Schema.Struct({
+  path: Schema.String,
+  root: AssetRootSchema,
+});
+export const assetLocationMatches: Same<typeof AssetLocationSchema.Type, T.AssetLocation> = true;
 export const AudioCodecSchema = Schema.Union([Schema.Literals(["aac", "opus", "mp3", "flac", "alac", "pcm", "ac3", "eac3"]), Schema.Literal("vorbis"), Schema.Literal("other")], { mode: "oneOf" });
 export const audioCodecMatches: Same<typeof AudioCodecSchema.Type, T.AudioCodec> = true;
 export const AudioInfoSchema = Schema.Struct({
@@ -104,6 +121,8 @@ export const ColourTagsSchema = Schema.Struct({
   transfer: TransferSchema,
 });
 export const colourTagsMatches: Same<typeof ColourTagsSchema.Type, T.ColourTags> = true;
+export const CommitAnswerSchema = opaque<T.CommitAnswer>();
+export const commitAnswerMatches: Same<typeof CommitAnswerSchema.Type, T.CommitAnswer> = true;
 export const CompactReportSchema = Schema.Struct({
   abandoned: Schema.mutable(Schema.Array(Schema.mutable(Schema.Tuple([Schema.String, Schema.String])))),
   deleted: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
@@ -405,6 +424,7 @@ export const VideoInfoSchema = Schema.Struct({
 export const videoInfoMatches: Same<typeof VideoInfoSchema.Type, T.VideoInfo> = true;
 export const ProbeSchema = Schema.Struct({
   audio: Schema.optionalKey(AudioInfoSchema),
+  contentHash: Schema.optionalKey(Schema.String),
   duration: Schema.optionalKey(RationalSchema),
   fingerprint: Schema.String,
   font: Schema.optionalKey(FontFileSchema),

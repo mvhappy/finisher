@@ -14,6 +14,10 @@
 //!   copies) arrives with its model id raw, as on a session.
 //! - **`bodyBlake3`** (the agent-trace store's turns) is the one hash stored unkeyed: it is
 //!   content, beside the body it hashes, so it tells a reader nothing the body does not.
+//! - **Kind lists** stay closed here (#322 Task 6): `harness`, `weights`, `trigger` and the
+//!   approval `kind` are the closed enums, a tool call's `tool` and `commands` go through their
+//!   tables (`other` for a value outside them), so a writer stores only names this build knows;
+//!   the stored forms' `StoredName`s keep a newer build's value only when an entry is read back.
 
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -21,11 +25,11 @@ use super::class::{Blake3Hex, Code, Content, Hashed, IdRef, Name, RawId, ScrubCt
 use super::names::{self, AGENT_MODELS};
 use super::payloads::Body;
 use super::payloads::agent::{
-    AgentApproval, AgentMode, AgentSession, AgentToolCall, AgentToolResult, AgentTurn,
-    ApprovalDecision, ApprovalKind, Attribution, Capture, CostBasis, DecidedBy, Harness,
-    MAX_TOOL_TX_IDS, Provenance, SessionPhase, SessionTotals, SessionTrigger, SignIn, StopReason,
-    TurnPurpose, Weights,
+    AgentApproval, AgentMode, AgentSession, AgentToolResult, AgentTurn, ApprovalDecision,
+    ApprovalKind, Attribution, Capture, CostBasis, DecidedBy, Harness, MAX_TOOL_TX_IDS, Provenance,
+    SessionPhase, SessionTotals, SessionTrigger, SignIn, StopReason, TurnPurpose, Weights,
 };
+use super::payloads::agent_call::AgentToolCall;
 use super::wire::WireForm;
 
 type Key<'a> = &'a dyn Fn(&[u8]) -> [u8; 16];
@@ -71,11 +75,11 @@ impl ProvenanceIn {
     fn into_stored(self, key: Key<'_>) -> Provenance {
         let (model, model_hash) = model_of(&self.model, key);
         Provenance {
-            harness: self.harness,
+            harness: self.harness.into(),
             provider: self.provider,
             model,
             model_hash,
-            weights: self.weights,
+            weights: self.weights.into(),
         }
     }
 }
@@ -114,16 +118,16 @@ impl WireForm for AgentSessionIn {
         AgentSession {
             session_id: self.session_id,
             phase: self.phase,
-            harness: self.harness,
+            harness: self.harness.into(),
             provider: self.provider,
             model,
             model_hash,
-            weights: self.weights,
+            weights: self.weights.into(),
             sign_in: self.sign_in,
             role: self.role,
             mode: self.mode,
             parent: self.parent,
-            trigger: self.trigger,
+            trigger: self.trigger.into(),
             reason: self.reason,
             totals: self.totals,
         }
@@ -191,11 +195,11 @@ impl WireForm for AgentTurnIn {
             run_id: self.run_id,
             seq: self.seq,
             parent_turn_id: self.parent_turn_id,
-            harness: self.harness,
+            harness: self.harness.into(),
             provider: self.provider,
             model,
             model_hash,
-            weights: self.weights,
+            weights: self.weights.into(),
             upstream,
             upstream_hash,
             input_tokens: self.input_tokens,
@@ -222,7 +226,8 @@ impl WireForm for AgentTurnIn {
     }
 }
 
-/// `agent.toolCall` as `finisherd` sends it: `argsHash` unkeyed.
+/// `agent.toolCall` (v2) as `finisherd` sends it: `argsHash` unkeyed; `tool` and `commands`
+/// through their tables (at most `MAX_TOOL_COMMANDS` commands).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentToolCallIn {
@@ -232,10 +237,12 @@ pub struct AgentToolCallIn {
     pub tool: Name,
     #[serde(
         default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "names::cli_command_opt"
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "names::cli_commands_capped"
     )]
-    pub command: Option<Name>,
+    pub commands: Vec<Name>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opaque: bool,
     pub args_hash: Blake3Hex,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provenance: Option<ProvenanceIn>,
@@ -250,8 +257,9 @@ impl WireForm for AgentToolCallIn {
         AgentToolCall {
             call_id: self.call_id,
             turn_id: self.turn_id,
-            tool: self.tool,
-            command: self.command,
+            tool: self.tool.into(),
+            commands: self.commands.into_iter().map(Into::into).collect(),
+            opaque: self.opaque,
             args_hash: keyed(&self.args_hash, key),
             provenance: self.provenance.map(|p| p.into_stored(key)),
             args: self.args,
@@ -342,7 +350,7 @@ impl WireForm for AgentApprovalIn {
         AgentApproval {
             approval_id: self.approval_id,
             session_id: self.session_id,
-            kind: self.kind,
+            kind: self.kind.into(),
             decision: self.decision,
             by: self.by,
             latency_ms: self.latency_ms,

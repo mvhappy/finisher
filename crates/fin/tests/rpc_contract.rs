@@ -198,7 +198,7 @@ fn rpc(c: &mut Conn, project_id: &str, tag: &str, payload: Value) {
 }
 
 fn tx(id: &str, base: u64, ops: Value) -> Value {
-    json!({ "txId": id, "author": "test", "branch": "main", "baseRev": base, "schemaVersion": 2, "ops": ops })
+    json!({ "txId": id, "author": "test", "branch": "main", "baseRev": base, "schemaVersion": fin_core::SCHEMA_VERSION, "ops": ops })
 }
 
 #[test]
@@ -333,6 +333,15 @@ fn replay_fonts(server: &Server, subst: &[(String, String)]) {
     assert_eq!(
         look["exit"]["cause"][0]["error"]["code"], "INVALID_RANGE",
         "{look}"
+    );
+    // Arch D40 (plan arch-schema9 Tasks 11 and 15): a1 is not `legacy` (nothing to relink); a99
+    // is no asset (nothing to hash).
+    let relink = Conn::open(server, subst).replay("asset-relink");
+    assert_eq!(relink["exit"]["value"]["unchanged"], true, "{relink}");
+    let hash = Conn::open(server, subst).replay("asset-hash-unknown");
+    assert_eq!(
+        hash["exit"]["cause"][0]["error"]["code"], "ASSET_NOT_FOUND",
+        "{hash}"
     );
     let catalog = Conn::open(server, subst).replay_to("fonts-catalog", REPORT_KEYS);
     assert!(
@@ -596,8 +605,10 @@ fn replay_subscribe(server: &Server, subst: &[(String, String)], project_id: &st
         c.send(&requests[1]);
         if revs.contains(&3) && !committed_live {
             let mut writer = Conn::open(server, subst);
-            let asset = json!({ "op": "asset.add", "id": "$b", "path": "/media/a.mov", "duration": "600",
-                "video": { "width": 1920, "height": 1080, "rate": "30" }, "audio": null, "fingerprint": "fp" });
+            let asset = json!({ "op": "asset.add", "id": "$b",
+                "location": { "root": { "kind": "project" }, "path": "media/a.mov" }, "duration": "600",
+                "video": { "width": 1920, "height": 1080, "rate": "30" }, "audio": null,
+                "fingerprint": format!("fp2:{}", "0".repeat(64)) });
             commit(&mut writer, "1", project_id, tx("tx-4", 3, json!([asset])));
             committed_live = true;
         }

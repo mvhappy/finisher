@@ -5,8 +5,11 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
-use super::{Cached, Entry, ForeignContent, NotArrivedWhy, Place, SEGMENT_CAP, SNAPSHOT_CAP, Walk};
+use super::{
+    Cached, Entry, ForeignContent, Item, NotArrivedWhy, Place, SEGMENT_CAP, SNAPSHOT_CAP, Walk,
+};
 use crate::conflict_names::{Provider, classify, is_lease_name};
+use crate::folder::{FolderKey, Meta, ReadHow, SegmentStore, What};
 use crate::fsio;
 use crate::names::{self, ManifestName, SegmentName, SnapName};
 use crate::segment::{self, SegError};
@@ -19,12 +22,12 @@ enum Read {
     Bytes(Vec<u8>),
 }
 
-fn read(path: &Path) -> Read {
+fn read(folder: &dyn SegmentStore, key: &FolderKey, path: &Path) -> Read {
     super::note_read();
     if super::hooked_locked(path) {
         return Read::Transient;
     }
-    match fsio::read_uncached(path) {
+    match folder.read(key, ReadHow::Uncached) {
         Ok(b) => Read::Bytes(b),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Read::Gone,
         Err(e) if fsio::is_transient(&e) => Read::Transient,
@@ -48,8 +51,11 @@ fn is_sync_temp(name: &str) -> bool {
     name.ends_with(".tmp") && (name.starts_with(".syncthing.") || name.starts_with("~syncthing~"))
 }
 
-/// Classifies `path` and pushes its entry (or none, for litter and vanished files).
-pub(super) fn entry(w: &mut Walk, path: &Path, meta: &fs::Metadata, place: Place) {
+/// Classifies `it` and pushes its entry (or none, for litter and vanished files). A file
+/// whose name is not a key (not UTF-8, or holding a `\\`) is never read: foreign, its name
+/// still classified.
+pub(super) fn entry(w: &mut Walk, folder: &dyn SegmentStore, it: &Item, place: Place) {
+    let (path, meta) = (it.path.as_path(), &it.meta);
     let foreign = |w: &mut Walk| {
         w.out.push(Entry::Foreign {
             path: path.to_path_buf(),
@@ -74,40 +80,65 @@ pub(super) fn entry(w: &mut Walk, path: &Path, meta: &fs::Metadata, place: Place
     }
     // A symlink, FIFO, socket or device is never opened: a link could leave the project, a
     // FIFO would block forever.
-    if !meta.is_file() {
+    if meta.what != What::File {
         return foreign(w);
     }
     // Legacy iCloud stub `.<name>.icloud`; then real placeholders, from the directory
-    // entry's metadata (on Windows `fs::metadata` would open the file).
-    if (name.starts_with('.') && name.ends_with(".icloud"))
-        || super::hooked_placeholder(path)
-        || fsio::is_placeholder(path, meta)
-    {
+    // entry's metadata (`Meta::placeholder`: on Windows `fs::metadata` would open the file).
+    if (name.starts_with('.') && name.ends_with(".icloud")) || meta.placeholder {
         return not_arrived(w, NotArrivedWhy::Placeholder);
     }
+    let f = File {
+        folder,
+        key: it.key.as_ref(),
+        path,
+        name,
+        meta,
+    };
     match place {
         Place::Root => {
             if !is_lease_name(name) {
                 let decode = name.contains(".fseg") || name.contains(".fsnap");
-                foreign_file(w, path, name, meta, decode, None);
+                foreign_file(w, &f, decode, None);
             }
         }
-        Place::Loose => foreign_file(w, path, name, meta, true, None),
-        Place::Conflicted(p) => foreign_file(w, path, name, meta, true, Some(p)),
+        Place::Loose => foreign_file(w, &f, true, None),
+        Place::Conflicted(p) => foreign_file(w, &f, true, Some(p)),
         Place::Seg(branch) if SegmentName::parse(name).is_some() => {
-            canonical(w, path, name, branch, true, meta);
+            canonical(w, &f, branch, true);
         }
         Place::Snap(branch) if SnapName::parse(name).is_some() => {
-            canonical(w, path, name, branch, false, meta);
+            canonical(w, &f, branch, false);
         }
-        Place::Seg(_) | Place::Snap(_) => foreign_file(w, path, name, meta, true, None),
+        Place::Seg(_) | Place::Snap(_) => foreign_file(w, &f, true, None),
         Place::Compaction => match ManifestName::parse(name) {
             Some(name) => w.out.push(Entry::Manifest {
                 path: path.to_path_buf(),
                 name,
             }),
-            None => foreign_file(w, path, name, meta, false, None),
+            None => foreign_file(w, &f, false, None),
         },
+    }
+}
+
+/// A listed regular file being classified.
+struct File<'a> {
+    folder: &'a dyn SegmentStore,
+    /// `None` for a name that is not a key: never read.
+    key: Option<&'a FolderKey>,
+    path: &'a Path,
+    name: &'a str,
+    meta: &'a Meta,
+}
+
+impl File<'_> {
+    /// The file's identity for the cache: the listing's where it carries one, else asked
+    /// ([`SegmentStore::identity`]; Windows opens the file, as `file_identity` does).
+    fn identity(&self) -> Option<(u64, u128)> {
+        self.meta.identity.or_else(|| {
+            self.key
+                .and_then(|k| self.folder.identity(k).ok().flatten())
+        })
     }
 }
 
@@ -120,25 +151,19 @@ fn unreadable(w: &mut Walk, path: &Path, e: &io::Error) {
 
 /// A foreign file (`copy_of`: the provider whose copy of a branch directory holds it). One
 /// that decodes as a verified Finisher file is cached like a segment (module docs).
-fn foreign_file(
-    w: &mut Walk,
-    path: &Path,
-    name: &str,
-    meta: &fs::Metadata,
-    decode: bool,
-    copy_of: Option<Provider>,
-) {
-    let decode = decode && meta.len() <= SEGMENT_CAP;
-    if decode
+fn foreign_file(w: &mut Walk, f: &File, decode: bool, copy_of: Option<Provider>) {
+    let (path, name, meta) = (f.path, f.name, f.meta);
+    let key = f.key.filter(|_| decode && meta.len <= SEGMENT_CAP);
+    if key.is_some()
         && let Some(c) = w.old.remove(path)
-        && c.hit(path, meta)
+        && c.hit(f)
     {
         w.out.push(c.entry.clone());
         w.new.insert(path.to_path_buf(), c);
         return;
     }
-    let content = if decode {
-        match read(path) {
+    let content = if let Some(key) = key {
+        match read(f.folder, key, path) {
             Read::Bytes(b) => decode_any(&b),
             Read::Gone => return,
             Read::Transient => None,
@@ -164,13 +189,13 @@ fn foreign_file(
         conflict_copy,
         content,
     };
-    if verified && let Ok(modified) = meta.modified() {
+    if verified && let Some(modified) = meta.modified {
         w.new.insert(
             path.to_path_buf(),
             Cached {
-                len: meta.len(),
+                len: meta.len,
                 modified,
-                id: file_identity(path, meta),
+                id: f.identity(),
                 entry: e.clone(),
             },
         );
@@ -212,25 +237,32 @@ fn decode_any(bytes: &[u8]) -> Option<ForeignContent> {
 }
 
 /// A file with a canonical name in its branch directory.
-fn canonical(w: &mut Walk, path: &Path, name: &str, branch: &str, seg: bool, meta: &fs::Metadata) {
-    let modified = meta.modified().ok();
+fn canonical(w: &mut Walk, f: &File, branch: &str, seg: bool) {
+    let (path, name, meta) = (f.path, f.name, f.meta);
+    let modified = meta.modified;
     let damaged = |reason: String| Entry::Damaged {
         path: path.to_path_buf(),
         reason,
-        len: meta.len(),
+        len: meta.len,
         modified,
     };
-    if meta.len() > if seg { SEGMENT_CAP } else { SNAPSHOT_CAP } {
+    if meta.len > if seg { SEGMENT_CAP } else { SNAPSHOT_CAP } {
         return w.out.push(damaged("too large".into()));
     }
     if let Some(c) = w.old.remove(path)
-        && c.hit(path, meta)
+        && c.hit(f)
     {
         w.out.push(c.entry.clone());
         w.new.insert(path.to_path_buf(), c);
         return;
     }
-    let bytes = match read(path) {
+    // A canonical name is always a key.
+    let Some(key) = f.key else {
+        return w
+            .out
+            .push(damaged("the name is not a project-folder key".into()));
+    };
+    let bytes = match read(f.folder, key, path) {
         Read::Bytes(b) => b,
         Read::Gone => return,
         Read::Transient => {
@@ -306,9 +338,9 @@ fn canonical(w: &mut Walk, path: &Path, name: &str, branch: &str, seg: bool, met
         w.new.insert(
             path.to_path_buf(),
             Cached {
-                len: meta.len(),
+                len: meta.len,
                 modified,
-                id: file_identity(path, meta),
+                id: f.identity(),
                 entry: e.clone(),
             },
         );
@@ -317,12 +349,11 @@ fn canonical(w: &mut Walk, path: &Path, name: &str, branch: &str, seg: bool, met
 }
 
 impl Cached {
-    /// The cached entry, if `meta` (this listing's) still describes the cached file at
-    /// `path`.
-    fn hit(&self, path: &Path, meta: &fs::Metadata) -> bool {
-        self.len == meta.len()
-            && meta.modified().is_ok_and(|m| m == self.modified)
-            && self.id == file_identity(path, meta)
+    /// The cached entry, if `f`'s metadata (this listing's) still describes the cached file.
+    fn hit(&self, f: &File) -> bool {
+        self.len == f.meta.len
+            && f.meta.modified.is_some_and(|m| m == self.modified)
+            && self.id == f.identity()
     }
 }
 
@@ -330,7 +361,7 @@ impl Cached {
 /// call); on Windows the volume serial number and file id
 /// (`crate::identity::file_identity`; the listing carries no file id, and a creation time
 /// survives NTFS tunnelling and `ReplaceFile`). `None`: unknown, which matches only `None`.
-fn file_identity(path: &Path, meta: &fs::Metadata) -> Option<(u64, u128)> {
+pub(crate) fn file_identity(path: &Path, meta: &fs::Metadata) -> Option<(u64, u128)> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -354,18 +385,24 @@ fn file_identity(path: &Path, meta: &fs::Metadata) -> Option<(u64, u128)> {
 /// A copy that cannot be listed, or is a link before or after its files are read, adds
 /// nothing beyond its own entry: nothing is read through a link, and an odd copy never fails
 /// the scan (the project is read-only `CONFLICT_COPY` either way).
-pub(super) fn conflicted_dir(w: &mut Walk, dir: &Path, p: Provider) {
-    let Ok(files) = super::list(dir) else {
+pub(super) fn conflicted_dir(
+    w: &mut Walk,
+    folder: &dyn SegmentStore,
+    dir: &FolderKey,
+    dir_path: &Path,
+    p: Provider,
+) {
+    let Ok(files) = super::list(folder, dir) else {
         return;
     };
     let before = w.out.len();
-    for (path, meta) in files {
-        if !meta.is_dir() {
-            entry(w, &path, &meta, Place::Conflicted(p));
+    for it in files {
+        if it.meta.what != What::Dir {
+            entry(w, folder, &it, Place::Conflicted(p));
         }
     }
-    if crate::reserved::no_links(dir).is_err() {
+    if folder.validate(std::slice::from_ref(dir)).is_err() {
         w.out.truncate(before);
-        w.new.retain(|k, _| !k.starts_with(dir));
+        w.new.retain(|k, _| !k.starts_with(dir_path));
     }
 }

@@ -5,7 +5,9 @@
 //! `super::cleanup` removes it).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::{Path, PathBuf};
+#[cfg(any(test, feature = "test-hooks"))]
+use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use schemars::JsonSchema;
@@ -16,8 +18,9 @@ use super::CompactFail;
 use super::grace;
 use super::manifest::{self, Manifest};
 use super::planned::Planned;
+use crate::folder::{FolderKey, SegmentStore, What};
 use crate::names::ManifestName;
-use crate::{Store, StoreError, db, fsio};
+use crate::{Store, StoreError, db};
 
 const ABANDONED_KEY: &str = "compactionAbandoned";
 
@@ -135,6 +138,8 @@ pub(crate) struct CompactState {
     pub(super) last_error: Option<String>,
     /// The newest claim set and since when it has been seen (`super::claim_sets`).
     pub(super) claim_set: Option<(String, Instant)>,
+    /// Claim sets that do not decode, by name, and since when (`super::claim_sets`, #522).
+    pub(super) corrupt_sets: BTreeMap<String, Instant>,
     /// Test hook: a grace period replacing [`grace`].
     pub(crate) grace: Option<Duration>,
     #[cfg(any(test, feature = "test-hooks"))]
@@ -167,27 +172,41 @@ pub(super) fn grace_of(store: &Store, m: Option<&Manifest>) -> Duration {
 }
 
 /// The regular, downloaded files directly in `dir`.
-pub(super) fn present_files(dir: &Path) -> HashSet<String> {
+pub(super) fn present_files(folder: &dyn SegmentStore, dir: &FolderKey) -> HashSet<String> {
     // Nothing is present through a link (`crate::reserved`).
-    if crate::reserved::no_links(dir).is_err() {
+    if folder.validate(std::slice::from_ref(dir)).is_err() {
         return HashSet::new();
     }
-    std::fs::read_dir(dir)
+    let Ok(listed) = folder.list(dir) else {
+        return HashSet::new();
+    };
+    listed
+        .entries
         .into_iter()
-        .flatten()
-        .flatten()
         .filter(|e| {
-            e.metadata()
-                .is_ok_and(|m| m.is_file() && !fsio::is_placeholder(&e.path(), &m))
+            e.meta
+                .as_ref()
+                .is_ok_and(|m| m.what == What::File && !m.placeholder)
         })
-        .filter_map(|e| e.file_name().into_string().ok())
+        .filter_map(|e| Some(e.key?.name()?.to_owned()))
         .collect()
+}
+
+/// `present_files` of `branch`'s `segments/` and `snapshots/` directories.
+fn present_in(folder: &dyn SegmentStore, branch: &str) -> (HashSet<String>, HashSet<String>) {
+    let present = |dir: Result<FolderKey, _>| {
+        dir.map_or_else(|_| HashSet::new(), |d| present_files(folder, &d))
+    };
+    (
+        present(FolderKey::segments(branch)),
+        present(FolderKey::snapshots(branch)),
+    )
 }
 
 /// What noting the manifests needs from the store ([`ObservePlan::new`]); the folder reads
 /// ([`ObservePlan::read`]) run without it, and [`observe`] applies them with it.
 pub(super) struct ObservePlan {
-    dot: PathBuf,
+    folder: Arc<dyn SegmentStore>,
     /// The manifests read already, each with the branch whose packs and snapshot are still
     /// to be seen present (`None`: nothing to look for).
     known: HashMap<ManifestName, Option<String>>,
@@ -226,7 +245,7 @@ impl ObservePlan {
             })
             .collect();
         ObservePlan {
-            dot: store.project_dir.join(".finisher"),
+            folder: store.folder.clone(),
             known,
         }
     }
@@ -234,12 +253,16 @@ impl ObservePlan {
     /// Lists `compaction/`, reads the manifests not read before and lists the directories
     /// of those whose packs and snapshot are still to be seen (folder I/O, without the store).
     pub(super) fn read(self) -> ObserveRead {
-        let dir = self.dot.join("compaction");
-        let names = match manifest::list(&dir) {
+        let folder = self.folder.as_ref();
+        let dir = FolderKey::compaction();
+        let names = match manifest::list(folder) {
             Ok(n) => n,
             Err(e) => {
                 return ObserveRead {
-                    names: Err(format!("cannot list {}: {e}", dir.display())),
+                    names: Err(format!(
+                        "cannot list {}: {e}",
+                        folder.describe(&dir).display()
+                    )),
                     manifests: HashMap::new(),
                     present: HashMap::new(),
                 };
@@ -251,7 +274,10 @@ impl ObservePlan {
             match self.known.get(name) {
                 Some(look) => branches.extend(look.clone()),
                 None => {
-                    let r = manifest::read(&dir.join(name.to_string()));
+                    let r = match dir.child(&name.to_string()) {
+                        Ok(key) => manifest::read(folder, &key),
+                        Err(e) => manifest::Read::Unreadable(e.to_string()),
+                    };
                     // Never a directory outside `segments/` (an invalid branch is abandoned).
                     if let manifest::Read::Ok(m) = &r
                         && crate::scan::valid_branch(&m.branch)
@@ -265,9 +291,8 @@ impl ObservePlan {
         let present = branches
             .into_iter()
             .map(|b| {
-                let segs = present_files(&self.dot.join("segments").join(&b));
-                let snaps = present_files(&self.dot.join("snapshots").join(&b));
-                (b, (segs, snaps))
+                let present = present_in(folder, &b);
+                (b, present)
             })
             .collect();
         ObserveRead {

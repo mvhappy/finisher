@@ -12,7 +12,7 @@ use crate::eval::caption_animate::animate;
 use crate::eval::caption_paint::caption_paint;
 use crate::eval::plan::{CaptionPlan, Unmeasured, UnmeasuredReason, WordPlan};
 use crate::layout::TextMeasurer;
-use crate::model::{CaptionBlock, CaptionStyle, Item, Project, Resolution};
+use crate::model::{CaptionBlock, Item, Project, Resolution};
 use crate::time::Rational;
 
 /// The caption's shown words ([`shown_words`]: item-relative times clamped to
@@ -46,7 +46,10 @@ pub(crate) fn caption_plan(
     };
     // A bad override makes paint fall back to the default style (harmless: such a caption is
     // unmeasured and not drawn).
-    let style = resolve_style(project, block).unwrap_or_else(|_| CaptionStyle::default());
+    // An unresolvable style renders the frozen v1 default (arch D48).
+    let style = resolve_style(project, block)
+        .unwrap_or_else(|_| crate::captions::frozen_v1::default_style());
+    // Layout units are 26.6 fixed point (1/64 px); no layout has no height.
     let height = layout.as_ref().map_or(0.0, |l| f64::from(l.height) / 64.0);
     let paint = caption_paint(&style, resolution, height);
     animate(&mut words, &style, &paint, local)?;

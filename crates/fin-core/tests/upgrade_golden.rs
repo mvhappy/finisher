@@ -5,10 +5,48 @@ mod common;
 
 use common::*;
 use fin_core::{
-    Diff, Edge, MemIds, Op, Project, Rational, apply_internal, new_project, upcast_diff,
-    upcast_snapshot,
+    Diff, Edge, MemIds, Op, Project, Rational, SCHEMA_VERSION, apply_internal, new_project,
+    upcast_diff, upcast_snapshot,
 };
 use serde_json::{Value, json};
+
+/// An expectation written in the shape of schema 8 or older, as the frozen step to 9 leaves it
+/// (arch D40; its own goldens are `upgrade_golden_v8.rs`): each asset's `path` a `legacy`
+/// location, verbatim.
+fn v9_snapshot(mut v: Value) -> Value {
+    if let Some(Value::Object(assets)) = v.get_mut("assets") {
+        assets.values_mut().for_each(v9_file);
+    }
+    v
+}
+
+/// [`v9_snapshot`] for a record: each `asset.add` and `asset.update` in its op lists.
+fn v9_record(mut v: Value) -> Value {
+    for at in ["/intent/ops", "/resolved", "/inverse"] {
+        if let Some(Value::Array(ops)) = v.pointer_mut(at) {
+            ops.iter_mut().for_each(v9_op);
+        }
+    }
+    v
+}
+
+/// [`v9_snapshot`] for one op.
+fn v9_op(op: &mut Value) {
+    if matches!(op["op"].as_str(), Some("asset.add" | "asset.update")) {
+        v9_file(op);
+    }
+}
+
+fn v9_file(v: &mut Value) {
+    if let Some(map) = v.as_object_mut()
+        && let Some(path) = map.remove("path")
+    {
+        map.insert(
+            "location".into(),
+            json!({ "root": { "kind": "legacy" }, "path": path }),
+        );
+    }
+}
 
 /// One v1 op of each kind, as 4B stored them (`intent.ops`), and the v1 diff their tx stored:
 /// one change per op, one shift per clip op.
@@ -239,6 +277,8 @@ fn downcast(op: &Op) -> Value {
     match m["op"].as_str().unwrap() {
         "asset.add" => {
             m.remove("kind");
+            let location = m.remove("location").unwrap();
+            m.insert("path".into(), location["path"].clone());
         }
         "item.insert" => {
             m.insert("op".into(), json!("clip.insert"));
@@ -328,15 +368,25 @@ fn v1_shape_of_a_fresh_diff_upcasts_back() {
     let bindings = serde_json::to_value(&client.bindings).unwrap();
     let resolved = fin_core::resolve_ops(&ops, &client.bindings).unwrap();
     let record = v1_record(v1(&ops), v1(&resolved), v1(&client.inverse), bindings);
-    // The record step gives back the v2 ops exactly.
+    // The record step gives back the v2 ops exactly, the asset's file a `legacy` location
+    // since the step to 9 (arch D40).
     let up = fin_core::upcast_record(record).unwrap();
+    let legacy = |ops: &[Op]| -> Vec<Op> {
+        let mut ops = ops.to_vec();
+        for op in &mut ops {
+            if let Op::AssetAdd(a) = op {
+                a.location = fin_core::AssetLocation::legacy(a.location.path.clone());
+            }
+        }
+        ops
+    };
     assert_eq!(
         (
             up.intent.ops.clone(),
             up.resolved.clone(),
             up.inverse.clone()
         ),
-        (ops.clone(), resolved, client.inverse.clone())
+        (legacy(&ops), legacy(&resolved), client.inverse.clone())
     );
     // Replaying it records what the diff step gives its v1 diff.
     let replay = fin_core::apply_committed(&p, &up.intent, &up.bindings).unwrap();
@@ -427,7 +477,8 @@ fn upcast_v1_record_golden_per_op() {
             json!({ "op": "asset.remove", "id": "a1" }),
         ),
     ];
-    for (v1, v2) in cases {
+    for (v1, mut v2) in cases {
+        v9_op(&mut v2);
         let record = v1_record(
             vec![v1.clone()],
             vec![v1.clone()],
@@ -452,7 +503,10 @@ fn upcast_v1_record_golden_per_op() {
             json!([inverse]),
             "{v1}"
         );
-        assert_eq!((up.schema_version, up.intent.schema_version), (8, 8));
+        assert_eq!(
+            (up.schema_version, up.intent.schema_version),
+            (SCHEMA_VERSION, SCHEMA_VERSION)
+        );
     }
 }
 
@@ -522,7 +576,8 @@ fn golden(name: &str) -> Value {
 fn upcast_v1_snapshot_golden() {
     let got = upcast_snapshot(golden("snapshot_v1.json")).unwrap();
     let mut current = golden("snapshot_v2.json");
-    current["schemaVersion"] = json!(8);
+    current["schemaVersion"] = json!(SCHEMA_VERSION);
+    current = v9_snapshot(current);
     let want: Project = serde_json::from_value(current.clone()).unwrap();
     assert_eq!(got, want);
     assert_eq!(serde_json::to_value(&got).unwrap(), current);
@@ -563,7 +618,7 @@ fn upcast_v2_snapshot_labels_keys_in_document_order() {
             }
         }
     }
-    assert_eq!(stripped, v2);
+    assert_eq!(stripped, v9_snapshot(v2.clone()));
     let ids: Vec<String> = got
         .timelines
         .iter()
@@ -604,7 +659,10 @@ fn upcast_v2_record_refuses_keyframes() {
     let plain = json!([{ "op": "marker.add", "id": "$m", "timeline": "tl1", "at": "1",
                          "label": "x" }]);
     let up = fin_core::upcast_record(v2(plain.clone())).unwrap();
-    assert_eq!((up.schema_version, up.intent.schema_version), (8, 8));
+    assert_eq!(
+        (up.schema_version, up.intent.schema_version),
+        (SCHEMA_VERSION, SCHEMA_VERSION)
+    );
     assert_eq!(serde_json::to_value(&up.intent.ops).unwrap(), plain);
     let keyed = json!([{ "op": "keyframe.set", "item": "c1", "path": "opacity", "at": "1",
                          "value": 0.5, "interp": { "type": "linear" } }]);
@@ -733,12 +791,13 @@ fn upcast_v3_snapshot_is_identity() {
             v3["schemaVersion"].clone(),
             current["schemaVersion"].clone()
         ),
-        (json!(3), json!(8))
+        (json!(3), json!(SCHEMA_VERSION))
     );
     let got = upcast_snapshot(v3.clone()).unwrap();
     assert_eq!(serde_json::to_value(&got).unwrap(), current);
     let mut relabelled = v3;
-    relabelled["schemaVersion"] = json!(8);
+    relabelled["schemaVersion"] = json!(SCHEMA_VERSION);
+    relabelled = v9_snapshot(relabelled);
     assert_eq!(relabelled, current, "only the version differs");
     let items: Vec<_> = got
         .timelines
@@ -780,10 +839,14 @@ fn upcast_v3_record_is_identity() {
     r["intent"]["ops"] = ops.clone();
     r["resolved"] = ops;
     let up = fin_core::upcast_record(r.clone()).unwrap();
-    assert_eq!((up.schema_version, up.intent.schema_version), (8, 8));
+    assert_eq!(
+        (up.schema_version, up.intent.schema_version),
+        (SCHEMA_VERSION, SCHEMA_VERSION)
+    );
     let mut want = r;
-    want["schemaVersion"] = json!(8);
-    want["intent"]["schemaVersion"] = json!(8);
+    want["schemaVersion"] = json!(SCHEMA_VERSION);
+    want["intent"]["schemaVersion"] = json!(SCHEMA_VERSION);
+    want = v9_record(want);
     let got = serde_json::to_value(&up).unwrap();
     for key in [
         "intent",
@@ -809,7 +872,8 @@ fn upcast_v4_snapshot_golden() {
     assert_eq!(v4["schemaVersion"], 4);
     let got = upcast_snapshot(v4.clone()).unwrap();
     let mut current = v4;
-    current["schemaVersion"] = json!(8);
+    current["schemaVersion"] = json!(SCHEMA_VERSION);
+    current = v9_snapshot(current);
     assert_eq!(serde_json::to_value(&got).unwrap(), current);
     let videos: Vec<_> = got
         .assets
@@ -854,10 +918,14 @@ fn upcast_v4_record_is_identity() {
     r["intent"]["ops"] = ops.clone();
     r["resolved"] = ops;
     let up = fin_core::upcast_record(r.clone()).unwrap();
-    assert_eq!((up.schema_version, up.intent.schema_version), (8, 8));
+    assert_eq!(
+        (up.schema_version, up.intent.schema_version),
+        (SCHEMA_VERSION, SCHEMA_VERSION)
+    );
     let mut want = r;
-    want["schemaVersion"] = json!(8);
-    want["intent"]["schemaVersion"] = json!(8);
+    want["schemaVersion"] = json!(SCHEMA_VERSION);
+    want["intent"]["schemaVersion"] = json!(SCHEMA_VERSION);
+    want = v9_record(want);
     let got = serde_json::to_value(&up).unwrap();
     for key in ["intent", "resolved", "inverse", "bindings", "txId", "seq"] {
         assert_eq!(got[key], want[key], "{key}");
@@ -930,7 +998,8 @@ fn upgrade_identity_step() {
     v5["assets"]["a1"]["video"]["pixelAspect"] = json!("1");
     let got = upcast_snapshot(v5.clone()).unwrap();
     let mut current = v5;
-    current["schemaVersion"] = json!(8);
+    current["schemaVersion"] = json!(SCHEMA_VERSION);
+    current = v9_snapshot(current);
     assert_eq!(serde_json::to_value(&got).unwrap(), current);
     assert!(got.assets["a1"].video.as_ref().unwrap().rotation.is_some());
 
@@ -948,10 +1017,14 @@ fn upgrade_identity_step() {
     r["intent"]["ops"] = ops.clone();
     r["resolved"] = ops;
     let up = fin_core::upcast_record(r.clone()).unwrap();
-    assert_eq!((up.schema_version, up.intent.schema_version), (8, 8));
+    assert_eq!(
+        (up.schema_version, up.intent.schema_version),
+        (SCHEMA_VERSION, SCHEMA_VERSION)
+    );
     let mut want = r;
-    want["schemaVersion"] = json!(8);
-    want["intent"]["schemaVersion"] = json!(8);
+    want["schemaVersion"] = json!(SCHEMA_VERSION);
+    want["intent"]["schemaVersion"] = json!(SCHEMA_VERSION);
+    want = v9_record(want);
     let got = serde_json::to_value(&up).unwrap();
     for key in ["intent", "resolved", "inverse", "bindings", "txId", "seq"] {
         assert_eq!(got[key], want[key], "{key}");
@@ -973,7 +1046,8 @@ fn upgrade_identity_step_v6() {
     items[0]["mask"] = json!({ "matte": "ar1", "feather": 4.0 });
     let got = upcast_snapshot(v6.clone()).unwrap();
     let mut current = v6;
-    current["schemaVersion"] = json!(8);
+    current["schemaVersion"] = json!(SCHEMA_VERSION);
+    current = v9_snapshot(current);
     assert_eq!(serde_json::to_value(&got).unwrap(), current);
     let masked = &got.timelines[0].tracks[0].items[0];
     assert_eq!(masked.common.mask.as_ref().unwrap().matte, "ar1");
@@ -989,10 +1063,14 @@ fn upgrade_identity_step_v6() {
     r["intent"]["ops"] = ops.clone();
     r["resolved"] = ops;
     let up = fin_core::upcast_record(r.clone()).unwrap();
-    assert_eq!((up.schema_version, up.intent.schema_version), (8, 8));
+    assert_eq!(
+        (up.schema_version, up.intent.schema_version),
+        (SCHEMA_VERSION, SCHEMA_VERSION)
+    );
     let mut want = r;
-    want["schemaVersion"] = json!(8);
-    want["intent"]["schemaVersion"] = json!(8);
+    want["schemaVersion"] = json!(SCHEMA_VERSION);
+    want["intent"]["schemaVersion"] = json!(SCHEMA_VERSION);
+    want = v9_record(want);
     let got = serde_json::to_value(&up).unwrap();
     for key in ["intent", "resolved", "inverse", "bindings", "txId", "seq"] {
         assert_eq!(got[key], want[key], "{key}");
@@ -1098,7 +1176,8 @@ fn upgrade_identity_step_v7() {
     v7["schemaVersion"] = json!(7);
     let got = upcast_snapshot(v7.clone()).unwrap();
     let mut current = v7;
-    current["schemaVersion"] = json!(8);
+    current["schemaVersion"] = json!(SCHEMA_VERSION);
+    current = v9_snapshot(current);
     assert_eq!(serde_json::to_value(&got).unwrap(), current);
 
     let ops = json!([
@@ -1112,10 +1191,14 @@ fn upgrade_identity_step_v7() {
     r["intent"]["ops"] = ops.clone();
     r["resolved"] = ops;
     let up = fin_core::upcast_record(r.clone()).unwrap();
-    assert_eq!((up.schema_version, up.intent.schema_version), (8, 8));
+    assert_eq!(
+        (up.schema_version, up.intent.schema_version),
+        (SCHEMA_VERSION, SCHEMA_VERSION)
+    );
     let mut want = r;
-    want["schemaVersion"] = json!(8);
-    want["intent"]["schemaVersion"] = json!(8);
+    want["schemaVersion"] = json!(SCHEMA_VERSION);
+    want["intent"]["schemaVersion"] = json!(SCHEMA_VERSION);
+    want = v9_record(want);
     let got = serde_json::to_value(&up).unwrap();
     for key in ["intent", "resolved", "inverse", "bindings", "txId", "seq"] {
         assert_eq!(got[key], want[key], "{key}");

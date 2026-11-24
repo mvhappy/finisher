@@ -28,7 +28,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::db::{find_tx, meta, set_meta};
+use crate::db::{find_served, meta, set_meta};
 use crate::{StoreError, TxStatus};
 
 /// How many rewinds per branch `meta` keeps.
@@ -319,7 +319,7 @@ pub(crate) fn check(
 /// What became of `tx_id`: committed (on the resolved chain), set aside in quarantine (the
 /// newest such row: `SUPERSEDED`, `DIVERGED_TAIL`, `STALE_EPOCH`, …), or unknown.
 pub(crate) fn tx_status(conn: &Connection, tx_id: &str) -> Result<TxStatus, StoreError> {
-    if let Some(c) = find_tx(conn, tx_id)? {
+    if let Some(c) = find_served(conn, tx_id)? {
         return Ok(TxStatus::Committed(c));
     }
     let row: Option<(String, String, String)> = conn

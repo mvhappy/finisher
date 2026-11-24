@@ -11,7 +11,7 @@
 // - `prepare` (every attempt: its encoder plan follows that attempt's pools) makes `in/` and asks
 //   the project's engine for the inputs at the rev preflight checked (`Engine.prepareRenderJob`: the facts re-checked, originals only, the plan samples,
 //   the audio plan, the commit's size cap). The worker reads exactly the originals and font files
-//   it returned (`reads`), never a cache entry, never the destination.
+//   the materialiser bound (#327), never a cache entry, never the destination (`workerParams`).
 // - `onSucceeded` (after the worker exited; at least once, rerun after a server stop) commits the
 //   worker's `out/<outName>` to the destination (Decision 16): a destination already holding the
 //   reported file (size and BLAKE3) answers the report at once and removes a leftover output (the
@@ -43,6 +43,7 @@ import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec, MemoryRule, PoolName } from "../kinds.ts";
 import { mediaJournal, mediaObject } from "./media.journal.ts";
+import { bindInputs, INPUT_FILES } from "../materialiser.ts";
 
 export const MEDIA_RENDER = "media.render";
 
@@ -128,8 +129,23 @@ interface RenderExtra {
   readonly planSamples: unknown;
   readonly audioPlan: string;
   readonly rev: number;
-  readonly reads: ReadonlyArray<string>;
   readonly sizeCap: number;
+}
+
+/** A render's params as its worker gets them: no destination (`out`, the host's: #327). */
+export function renderWorkerParams(p: RenderParams): Omit<RenderParams, "out"> {
+  const { out: _out, ...rest } = p;
+  return rest;
+}
+
+/** `ORIGINALS_MISSING` as the prepare answers it (`render_inputs.rs`). */
+function originalsMissing(assets: ReadonlyArray<{ asset: string; reason: string }>): FinError {
+  return finError(
+    "ORIGINALS_MISSING",
+    `${assets.length} original(s) the export needs cannot be read`,
+    { assets },
+    "put the originals back where the project expects them (a proxy never stands in for an original in an export), then run `fin render` again",
+  );
 }
 
 function extraOf(extra: unknown): RenderExtra {
@@ -138,18 +154,6 @@ function extraOf(extra: unknown): RenderExtra {
   return e as RenderExtra;
 }
 
-async function canonical(paths: ReadonlyArray<string>): Promise<string[]> {
-  const out = new Set<string>();
-  for (const p of paths) {
-    if (!isAbsolute(p)) continue;
-    try {
-      out.add(await realpath(p));
-    } catch {
-      // Missing: not granted (the worker fails ORIGINALS_MISSING opening it).
-    }
-  }
-  return [...out].sort();
-}
 
 const HEX = /^[0-9a-f]{64}$/;
 
@@ -229,9 +233,12 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
     files: [
       { name: "in/snapshot.json", mode: "read" },
       { name: "in/manifest.json", mode: "read" },
+      ...INPUT_FILES,
       { name: "out/", mode: "write" },
     ],
     dedupe: renderDedupe,
+    // The destination is the host's (`onSucceeded` commits there): never the worker's (#327).
+    workerParams: renderWorkerParams,
     journal: mediaJournal,
     hookTimeoutS: renderHookTimeoutS,
     // Every attempt plans by its own pools (`ctx.resources`): a retry or a restart re-resolves
@@ -246,26 +253,28 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
         const inDir = join(dirs.job, "in");
         yield* Effect.tryPromise({ try: () => mkdirSafe(dirs.job, "in"), catch: toFinError });
         const caps = deps.report?.();
-        const done = yield* deps.projects.onBranch<{ rev: number; planSamples: unknown; audioPlan: string; sources: ReadonlyArray<string>; sizeCap: number; qualified?: unknown; software?: unknown }>(p.projectId, p.branch, (engine, branch) =>
-          engine.prepareRenderJob(branch, p.rev, p.timeline, String(p.from), String(p.to), inDir, {
+        // The roots the prepare resolved under, for the materialiser (#327).
+        let roots: string | undefined;
+        const done = yield* deps.projects.onBranch<{ rev: number; planSamples: unknown; audioPlan: string; legacy: Readonly<Record<string, string>>; sizeCap: number; qualified?: unknown; software?: unknown }>(p.projectId, p.branch, (engine, branch, r) =>
+          ((roots = r), engine).prepareRenderJob(r, branch, p.rev, p.timeline, String(p.from), String(p.to), inDir, {
             fontCache: join(deps.serverData, "fonts"),
-            paramsJson: JSON.stringify(p),
+            paramsJson: JSON.stringify(renderWorkerParams(p)),
             capsJson: caps === undefined ? null : JSON.stringify(caps),
             // The pools came from an earlier answer: without an `hwenc` slot the plan keeps no hardware encoder (6E Task 31).
             hardware: ctx.resources?.includes("hwenc") === true,
           }),
         ).pipe(Effect.mapError((e) => (deps.checking === undefined ? e : explainChecking(e, deps.checking))));
-        const reads = yield* Effect.promise(() => canonical(done.sources));
-        const extra: RenderExtra = { planSamples: done.planSamples, audioPlan: done.audioPlan, rev: done.rev, reads, sizeCap: done.sizeCap };
+        // The originals and font files, bound (no font cache: an export draws no caption yet). An
+        // original not there fails here, never in the worker (the local prepare refused it already).
+        const bound = yield* bindInputs(ctx, { projectId: p.projectId, ...(roots === undefined ? {} : { roots }), legacy: done.legacy });
+        const gone = bound.absent.filter((a) => a.input.startsWith("asset:")).map((a) => ({ asset: a.input.slice("asset:".length), reason: "missing" }));
+        if (gone.length > 0) return yield* Effect.fail(originalsMissing(gone));
+        const extra: RenderExtra = { planSamples: done.planSamples, audioPlan: done.audioPlan, rev: done.rev, sizeCap: done.sizeCap };
         // What the capability report left out, which the worker must not open (6B-1 Task 8), and
         // the hardware encoders the chooser took as qualified, the only ones it may open, and the
         // ones it took as software by the answer's row (6E Task 31).
         return { extra: { ...extra, ...avoidExtra(caps), qualified: done.qualified ?? [], ...(done.software === undefined ? {} : { software: done.software }) } };
       }),
-    reads: (extra) => {
-      const reads = (extra as { reads?: unknown } | null | undefined)?.reads;
-      return Array.isArray(reads) ? reads.filter((r): r is string => typeof r === "string") : [];
-    },
     onSucceeded: (ctx) =>
       Effect.gen(function* () {
         const p = ctx.job.params;

@@ -34,6 +34,7 @@ fn hello_lists_the_library_kinds() {
             "library.scan",
             "library.probe",
             "library.hash",
+            "media.hash",
             "test.stage"
         ]
     );

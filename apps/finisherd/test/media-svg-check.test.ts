@@ -9,7 +9,7 @@
 // answers `SVG_UNCHECKED`. A look lists only passing verdicts in `in/svg-checks.json` and starts
 // checks for the SVGs it meets without one.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { constants, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, JobView, Principal } from "@finisher/contracts";
@@ -22,11 +22,13 @@ import { exitCodeOf } from "../src/console/exit-codes.ts";
 import { finError } from "../src/errors.ts";
 import { assetProbe } from "../src/handlers-asset.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
-import { MEDIA_SVG_CHECK, mediaSvgCheckKind, SVG_CHECK_MEMORY, SVG_CHECK_TIMEOUT_S } from "../src/jobs/kinds/media.svgCheck.ts";
+import { FONT_COPY_FLAGS, MEDIA_SVG_CHECK, mediaSvgCheckKind, SVG_CHECK_MEMORY, SVG_CHECK_TIMEOUT_S } from "../src/jobs/kinds/media.svgCheck.ts";
 import { hostMemoryRule, type MemoryRule } from "../src/jobs/kinds.ts";
-import { makeSvgChecks, memoryPolicy, SAMPLED_KEEP_PEAK_BYTES, type SvgChecks, verdictOf, writeLookSvgChecks } from "../src/media/svg-check.ts";
+import { makeSvgChecks, type SvgChecks, writeLookSvgChecks } from "../src/media/svg-check.ts";
+import { memoryPolicy, SAMPLED_KEEP_PEAK_BYTES, verdictOf } from "../src/media/svg-check-verdict.ts";
 import { svgTwins } from "./support/fingerprint-twins.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
+import { writeBoundManifest } from "./support/bound-manifest.ts";
 
 let work: string;
 beforeAll(() => {
@@ -90,9 +92,9 @@ describe("the kind", () => {
       defaultPriority: "normal",
       timeoutS: 10,
       maxAttempts: 1,
-      files: [{ name: "in/svg.svg", mode: "read" }],
       memory: { fixedMiB: 512, sampledMiB: 1024 },
     });
+    expect(typeof k.files === "function" && k.files({ fingerprint: "fp1:a", blake3: "b".repeat(64) })).toEqual([{ name: "in/svg.svg", mode: "read" }]);
     expect(SVG_CHECK_TIMEOUT_S).toBe(10);
     expect(SVG_CHECK_MEMORY).toEqual({ fixedMiB: 512, sampledMiB: 1024 });
     // The kernel's limit where it has one; else the sampler's backstop, above the worst accepted mapping.
@@ -108,6 +110,13 @@ describe("the kind", () => {
     expect(validateJobParams(MEDIA_SVG_CHECK, 2, { fingerprint: "fp1:a", blake3, path: "/etc/passwd" })).toMatchObject({ ok: false });
     // v1 is gone (no shim).
     expect(validateJobParams(MEDIA_SVG_CHECK, 1, { fingerprint: "fp1:a" })).toMatchObject({ ok: false });
+  });
+
+  test("the font copy's open is read-only, never waits on a FIFO and never takes a terminal (#600)", () => {
+    // As fin-probe's `open.rs` for a user-supplied path: a tty swapped in never becomes the
+    // daemon's controlling terminal. (Windows defines none of these flags.)
+    for (const flag of [constants.O_NONBLOCK, constants.O_NOCTTY]) if (flag !== undefined) expect(FONT_COPY_FLAGS & flag).toBe(flag);
+    expect(FONT_COPY_FLAGS & (constants.O_WRONLY | constants.O_RDWR)).toBe(0);
   });
 
   test("SVG_UNCHECKED is exit 5 (unavailable), the verdicts exit 3", () => {
@@ -336,10 +345,10 @@ describe("a look's svg-checks.json", () => {
     const inDir = mkdtempSync(join(work, "in-"));
     mkdirSync(inDir, { recursive: true });
     const asset = (id: string, kind: string, fingerprint: string) => ({ asset: id, kind, fingerprint, original: { path: `/p/${id}`, size: 1, mtimeNs: "0" }, proxies: [] });
-    writeFileSync(join(inDir, "manifest.json"), JSON.stringify({ version: 1, assets: [asset("a1", "svg", "fp-pass"), asset("a2", "svg", "fp-new"), asset("a3", "media", "fp-clip"), asset("a4", "svg", "fp-pass")], fonts: {}, pcm: [] }));
+    writeBoundManifest(inDir, { assets: [asset("a1", "svg", "fp-pass"), asset("a2", "svg", "fp-new"), asset("a3", "media", "fp-clip"), asset("a4", "svg", "fp-pass")], fonts: {} });
     const ensured: string[] = [];
-    const checks: Pick<SvgChecks, "passing" | "ensure"> = {
-      passing: async (fp) => (fp === "fp-pass" ? { fingerprint: fp, blake3: "b".repeat(64), raster: { width: 4096, height: 4096 } } : undefined),
+    const checks: Pick<SvgChecks, "lookPass" | "ensure"> = {
+      lookPass: async (fp) => (fp === "fp-pass" ? { checked: { fingerprint: fp, blake3: "b".repeat(64), raster: { width: 4096, height: 4096 } } } : undefined),
       ensure: async (fp, path) => (ensured.push(`${fp} ${path}`), { kind: "verdict" as const }),
     };
     await writeLookSvgChecks(inDir, checks);
@@ -500,7 +509,7 @@ describe("fingerprint twins in looks (svg-check-index)", () => {
   const listed = async (checks: SvgChecks, fingerprint: string, original: string) => {
     const inDir = mkdtempSync(join(work, "in-"));
     const asset = { asset: "a1", kind: "svg", fingerprint, original: { path: original, size: 1, mtimeNs: "0" }, proxies: [] };
-    writeFileSync(join(inDir, "manifest.json"), JSON.stringify({ version: 1, assets: [asset], fonts: {}, pcm: [] }));
+    writeBoundManifest(inDir, { assets: [asset], fonts: {} });
     await writeLookSvgChecks(inDir, checks);
     return (JSON.parse(readFileSync(join(inDir, "svg-checks.json"), "utf8")) as SvgChecksFile).checks.map((c) => c.blake3);
   };

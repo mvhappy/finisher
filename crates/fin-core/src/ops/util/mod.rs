@@ -6,6 +6,7 @@ use crate::error::CoreError;
 use crate::ops::Op;
 
 mod alone;
+pub(crate) mod asset_file;
 mod caption;
 mod carve;
 mod check;
@@ -14,6 +15,7 @@ pub(crate) mod contents;
 pub(crate) mod fades;
 mod group;
 pub(crate) mod keys;
+pub(crate) mod kind_params;
 mod limits;
 pub(crate) mod lists;
 mod lock;

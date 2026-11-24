@@ -12,5 +12,8 @@ import { agent0010 } from "./0010.ts";
 import { agent0011 } from "./0011.ts";
 import { agent0012 } from "./0012.ts";
 import { agent0013 } from "./0013.ts";
+import { agent0014 } from "./0014.ts";
+import { agent0015 } from "./0015.ts";
+import { agent0016 } from "./0016.ts";
 
-export const AGENT_MIGRATIONS = [agent0001, agent0002, agent0003, agent0004, agent0005, agent0006, agent0007, agent0008, agent0009, agent0010, agent0011, agent0012, agent0013] as const;
+export const AGENT_MIGRATIONS = [agent0001, agent0002, agent0003, agent0004, agent0005, agent0006, agent0007, agent0008, agent0009, agent0010, agent0011, agent0012, agent0013, agent0014, agent0015, agent0016] as const;

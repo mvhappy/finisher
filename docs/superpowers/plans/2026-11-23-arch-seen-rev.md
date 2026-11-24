@@ -246,6 +246,33 @@ It uses `split_diff`, `footprint`, `committed_footprints` and `StepMap::from_dif
   `cargo clippy -p fin-core --all-targets -- -D warnings`.
 - [ ] 2.5 Commit `feat(core): the seen-rev judgment over a write's footprint (D41, #303)`.
 
+**As built (2026-11-24, `arch-303-seen-fixes`).** Four review rounds found silent overwrites
+in the diff-based `seen_conflicts`; it is replaced by a state judgment. `rebase::Judge`
+(`seen_judge.rs`, `seen_reads.rs`): `Judge::new(tx, own, &window)`, then
+`step(rec, before, after)` for each record of the window from the head down, then `finish()`
+(`INVALID_FORMAT` unless every record was stepped; `step` checks the rewound state at the base
+against `window.base`). `rebase::rewind(tx_id, head, inverses, f)` rebuilds the states with each
+record's inverse (Replay mode, `SEEN_TOO_OLD` when one fails); `judge_rewinding` combines them.
+`Judge::failed_op(tx, k, &window)` replaces `seen_entity_conflicts`. Per op, `seen_reads::kinds`
+(an exhaustive `match` on `Op`) says what it reads: the entities of its footprint (written:
+value, containers, ancestors' own fields; used: existence; copied: value), positions (items
+at and around them, the track end, an overwrite's span, where its own shifts start), its list
+slot, its items' neighbours. Item-relative values (keys, split offsets) need no read of their
+own: the written item's value holds what moves them. Before the base everything is compared;
+after it the entities only (positions are the engine's and `remap_conflict`'s: a raced append
+is refused there, decided). Same-author records are never compared; positions follow their
+shifts, and an append before the base exempts a position at or past its end. `seen_end.rs`
+and the walk, anchor and offset rules are deleted. A followed entity is hit unless it was
+removed (one made since is a conflict); a put-back reads the link groups its items come back
+into; a linked move reads every member's leg (its landing and, overwriting, its span, in the
+op's frame). Properties `a_passed_write_commutes_with_the_window` and
+`a_put_back_hides_no_earlier_record` check that a passed write commutes with the window's
+other-author records before the base (alice's runs that left the state as they found it are
+transparent); each escape (an append on the appended track only, a ripple of ours, a list
+reindexed by an absolute index, default names, a record of bob's that depended on what ours
+removes) is counted, and `the_oracle_catches_dropped_entity_hits` checks the oracle fails with
+the judge's entity hits dropped (`rebase::canary_drop_entity_hits`). Masks are not generated.
+
 ## Task 3: `Store::commit` refuses a write whose footprint changed since `seenRev` (#303)
 
 **Problem.** `plan` (`crates/fin-store/src/commit.rs:176-238`) rebases a stale tx over
@@ -272,8 +299,13 @@ serialises `CoreError.details` whole: check, no change expected).
    judgment runs on that diff, and only then the rebase. A tx that does not apply at its base
    keeps today's path (`failed_at_base`). A dry run (`plan_commit_expecting`) judges too.
 5. *Window size.* A resumed session may hold a cursor thousands of records old, read under the
-   write lock. **Decided:** more than `SEEN_WINDOW_MAX = 4096` records in the window refuses
+   write lock. **Decided:** more than `SEEN_WINDOW_MAX = 1024` records in the window refuses
    with `CONFLICT {reason: SEEN_TOO_OLD}` (no `againstTx`), fix "read the branch again".
+   *Owner decision (2026-11-24, #609):* 1024, not 4096. `fin_core::rebase::SEEN_WINDOW_MAX`
+   is the constant; `judge_rewinding` refuses a longer window itself, before judging or
+   rewinding (the store's check on the rev distance, below, still comes first). The rewind
+   copies the head twice, not once per record, and counts ids only when an inverse takes one:
+   ~15 ms for 1024 records on 2000 items over 20 tracks (release; was ~0.45 s).
 6. *Every conflict names its author.* **Decided:** the store adds `details.since {rev, author}`
    to any `Conflict` that has an `against_tx` (the rebase's too), from the record it already
    holds; D41's "names the other author" then holds whichever rule refused.
@@ -850,6 +882,8 @@ never move the session's read cursor.
    read returns its rev; the reads that show project state move the cursor".
 
 ## Owner questions
+
+**Decided (owner, 2026-11-23; D1 questions 1, 6–8):** 1. Option 1: `Tx.seenRev` rides the breaking 8 → 9 step (Task 1 on one rider branch with the subject plan's Task 6, stacked on `arch-d40-schema9` before its Task 8). 2. Option 1, the entity rule. 3. Option 1: a person's `fin` is checked too, through the cursor in `fin-config.json` and `--seen-rev`. 4. Option 1: an approval covers the ops as the card showed them; a retry is refused, not remapped.
 
 1. **Which schema step carries `seenRev`?**
    1. Ride schema 9: land Task 1 on the schema-9 stack, merged with the 8 → 9 step as one

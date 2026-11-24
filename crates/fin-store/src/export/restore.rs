@@ -30,20 +30,19 @@
 //! Status lists what was re-written in `SEGMENTS_MISSING` for [`SHOWN_FOR`].
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::prepare::Prep;
-use super::{Fence, Row, segments_root};
+use super::{Fence, Row};
 use crate::db::{to_i64, to_u64};
+use crate::folder::{FolderKey, ReadHow, SegmentStore};
 use crate::import::ReadOnlyReason;
-use crate::reserved::no_links;
 use crate::segment::Replaced;
 use crate::tick::StoreAccess;
-use crate::{Store, StoreError, fsio, history};
+use crate::{Store, StoreError, history};
 
 /// How long a re-written segment stays listed in `SEGMENTS_MISSING`.
 pub(crate) const SHOWN_FOR: Duration = Duration::from_secs(24 * 3600);
@@ -72,7 +71,8 @@ enum Found {
 
 /// One segment to write again.
 struct Job {
-    dir: PathBuf,
+    folder: Arc<dyn SegmentStore>,
+    dir: FolderKey,
     name: String,
     bytes: Vec<u8>,
 }
@@ -87,12 +87,19 @@ pub(super) fn restore_with<A: StoreAccess>(
     let Some(planned) = access.with(|s| plan(s, now)) else {
         return Ok(None);
     };
-    let Some((fence, jobs)) = planned? else {
+    let Some((fence, twin, jobs)) = planned? else {
         return Ok(Some(()));
+    };
+    #[cfg(any(test, feature = "test-hooks"))]
+    let Some(hooks) = access.with(|s| s.phase.hooks.clone()) else {
+        return Ok(None);
     };
     let mut done = vec![];
     for job in jobs {
-        if fence.check().is_err() {
+        #[cfg(any(test, feature = "test-hooks"))]
+        hooks.at(crate::tick::hooks::TickPoint::RestoreWrite);
+        // The fence: the lease, and no twin marked since (#523).
+        if fence.check().is_err() || twin.marked() {
             break;
         }
         if write(&job) {
@@ -109,7 +116,10 @@ pub(super) fn restore_with<A: StoreAccess>(
 
 /// Under the lock: the segments to write, with the fence to write them behind; `None` when
 /// there is nothing to do or this store may not write.
-fn plan(store: &mut Store, now: Instant) -> Result<Option<(Fence, Vec<Job>)>, StoreError> {
+fn plan(
+    store: &mut Store,
+    now: Instant,
+) -> Result<Option<(Fence, crate::devices::TwinMark, Vec<Job>)>, StoreError> {
     let writable = matches!(store.read_only(), None | Some(ReadOnlyReason::CatchingUp));
     if !writable || !store.holding() {
         return Ok(None);
@@ -143,7 +153,7 @@ fn plan(store: &mut Store, now: Instant) -> Result<Option<(Fence, Vec<Job>)>, St
             }
         }
     }
-    Ok((!jobs.is_empty()).then(|| (store.export.lease.fence(), jobs)))
+    Ok((!jobs.is_empty()).then(|| (store.export.lease.fence(), store.twin_mark(), jobs)))
 }
 
 /// A lost file as the database knows it: its own `segments` row, or, for an original a
@@ -256,7 +266,8 @@ fn reproduce(store: &Store, hash: &str) -> Result<Found, StoreError> {
                 && name == l.name
             {
                 return Ok(Found::Job(Job {
-                    dir: segments_root(&store.project_dir).join(&l.branch),
+                    folder: store.folder.clone(),
+                    dir: FolderKey::segments(&l.branch)?,
                     name,
                     bytes,
                 }));
@@ -328,18 +339,25 @@ fn predecessors(
 /// Writes `job` once (never replacing), never through a link, and reads it back: whether the
 /// folder now holds exactly its bytes. `.finisher/segments` itself is never created.
 fn write(job: &Job) -> bool {
-    let root = job.dir.parent().map(PathBuf::from).unwrap_or_default();
-    if !root.is_dir() {
+    let folder = job.folder.as_ref();
+    let dirs = std::slice::from_ref(&job.dir);
+    if !folder.is_dir(&FolderKey::segments_root()) {
         return false;
     }
-    let made = no_links(&job.dir)
-        .and_then(|()| fs::create_dir_all(&job.dir))
-        .and_then(|()| no_links(&job.dir));
+    let made = folder
+        .validate(dirs)
+        .and_then(|()| folder.make_dir(&job.dir))
+        .and_then(|()| folder.validate(dirs));
     if made.is_err() {
         return false;
     }
+    let Ok(key) = job.dir.child(&job.name) else {
+        return false;
+    };
     // `AlreadyExists` (it arrived meanwhile) and a failed directory fsync both end in the
     // read-back.
-    let _ = fsio::write_once(&job.dir, &job.name, &job.bytes);
-    fsio::read_uncached(&job.dir.join(&job.name)).is_ok_and(|b| b == job.bytes)
+    let _ = folder.put_once(&key, &job.bytes);
+    folder
+        .read(&key, ReadHow::Uncached)
+        .is_ok_and(|b| b == job.bytes)
 }

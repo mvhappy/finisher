@@ -282,3 +282,135 @@ impl JsonSchema for Name {
         })
     }
 }
+
+/// A name in a stored payload's kind list (`agent.toolCall`'s tool and command ids, an agent
+/// entry's harness, weights, trigger and approval kind; arch D51, D39; agent spec §12.2): a
+/// table's [`Name`], or a name a newer build wrote that this build's table lacks, kept so a
+/// reader does not lose the entry's value. The unknown form matches [`NAME_PATTERN`] (at most 64
+/// bytes) and is built **only** while the stored-entry deserialiser
+/// ([`super::kinds::decode_payload`]) runs: anywhere else a value outside the table reads as
+/// `other`, as a [`Name`] field does, and a writer's wire form keeps [`Name`], so nothing a user
+/// typed becomes one. There is no public constructor but `From<Name>` and no `Deserialize`.
+///
+/// ```compile_fail
+/// let n: fin_core::events::StoredName = serde_json::from_str("\"futureTool\"").unwrap();
+/// ```
+///
+/// ```compile_fail
+/// let n = fin_core::events::StoredName::Unknown("futureTool".into());
+/// ```
+///
+/// ```compile_fail
+/// let n = fin_core::events::StoredName::from(String::from("futureTool"));
+/// ```
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct StoredName(Stored);
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Stored {
+    Known(Name),
+    Unknown(Box<str>),
+}
+
+impl StoredName {
+    /// The table's name, if this build's table holds it.
+    pub fn name(&self) -> Option<Name> {
+        match &self.0 {
+            Stored::Known(n) => Some(*n),
+            Stored::Unknown(_) => None,
+        }
+    }
+
+    pub fn is_known(&self) -> bool {
+        matches!(self.0, Stored::Known(_))
+    }
+
+    pub fn as_str(&self) -> &str {
+        match &self.0 {
+            Stored::Known(n) => n.as_str(),
+            Stored::Unknown(s) => s,
+        }
+    }
+
+    /// `raw` read from a stored payload with `table`: its name, else (inside the stored read)
+    /// the raw value if it matches [`NAME_PATTERN`] or an error, else (outside it) `other`.
+    pub(crate) fn read(raw: &str, table: &super::names::NameTable) -> Result<StoredName, String> {
+        if let Some(n) = table.get(raw) {
+            return Ok(StoredName(Stored::Known(n)));
+        }
+        if raw == Name::OTHER.as_str() || !in_stored_read() {
+            return Ok(StoredName(Stored::Known(Name::OTHER)));
+        }
+        if !is_valid_name(raw) {
+            return Err(format!(
+                "{raw:?} is not a {} name (it must match {NAME_PATTERN})",
+                table.table
+            ));
+        }
+        Ok(StoredName(Stored::Unknown(raw.into())))
+    }
+}
+
+impl From<Name> for StoredName {
+    fn from(n: Name) -> StoredName {
+        StoredName(Stored::Known(n))
+    }
+}
+
+impl fmt::Debug for StoredName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.0 {
+            Stored::Known(n) => write!(f, "StoredName({:?})", n.as_str()),
+            Stored::Unknown(s) => write!(f, "StoredName(unknown {s:?})"),
+        }
+    }
+}
+
+impl fmt::Display for StoredName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl Serialize for StoredName {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
+impl JsonSchema for StoredName {
+    fn schema_name() -> Cow<'static, str> {
+        "StoredName".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "string",
+            "pattern": NAME_PATTERN,
+            "x-fin-class": META,
+            "description": "A name from a static table (fin-core events::names), or one a newer build wrote that this build's table lacks (kept when a stored entry is read; arch D51, D39)."
+        })
+    }
+}
+
+thread_local! {
+    /// Set while [`stored_read`] runs on this thread.
+    static STORED_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn in_stored_read() -> bool {
+    STORED_READ.with(std::cell::Cell::get)
+}
+
+/// Runs `f` as the stored-entry read (the one caller is [`super::kinds::decode_payload`]):
+/// inside it a [`StoredName`] keeps a name outside its table.
+pub(super) fn stored_read<T>(f: impl FnOnce() -> T) -> T {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            STORED_READ.with(|c| c.set(self.0));
+        }
+    }
+    let _reset = Reset(STORED_READ.with(|c| c.replace(true)));
+    f()
+}

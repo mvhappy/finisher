@@ -75,6 +75,18 @@ pub fn call(
     }
 }
 
+/// `tag` with `req` (its `projectId` set here) on its own connection, asking the server to wait
+/// for its answer at most fin's wait (`wait: true`, `timeoutMs`): a call whose server-side wait
+/// needs no access to the job it waits for (`asset.hash`, arch D40 review B2). Past the wait
+/// the server answers `WAIT_TIMEOUT {jobs, timeoutMs}` and the job runs on.
+pub fn waiting(backend: &dyn Backend, tag: &str, mut req: Value) -> Result<Value, CoreError> {
+    req["projectId"] = json!(backend.project_id()?);
+    let wait = budget::wait_default();
+    req["wait"] = json!(true);
+    req["timeoutMs"] = json!(u64::try_from(wait.as_millis()).unwrap_or(u64::MAX).max(1));
+    long(tag, req, wait + budget::slack())
+}
+
 /// One call on its own connection, read for at most `timeout` (a spent wait asks nothing).
 fn long(tag: &str, payload: Value, timeout: Duration) -> Result<Value, CoreError> {
     if timeout.is_zero() {

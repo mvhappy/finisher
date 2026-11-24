@@ -3,13 +3,14 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { defaultScopes, type FinError, HUMAN_ONLY, type Principal, type Probe, type Scope, SCOPES, WRITE_RPCS } from "@finisher/contracts";
+import { isAbsolute, join } from "node:path";
+import { defaultScopes, type FinError, HUMAN_ONLY, type Principal, type Probe, type Scope, SCOPES, TARGET_RPCS, WRITE_RPCS } from "@finisher/contracts";
 import { probe } from "@finisher/fin-node";
+import { type FinRpcTag, mayCall, PrincipalKind, RPC_SCOPES, type RuleFacts, ruleOf } from "@finisher/contracts";
 import { Effect, Exit, Stream } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { unauthenticated } from "../src/auth/handshake.ts";
-import { checkScopes, ticketRefused } from "../src/chain/authorize.ts";
+import { authorize, checkScopes, ticketRefused } from "../src/chain/authorize.ts";
 import { type ChainDeps, chainOf, type PolicyRule, withChain, writeGuardOf } from "../src/chain/chain.ts";
 import { confirmationRequired, issueChallenge } from "../src/auth/challenges.ts";
 import { approvalRequired, branchNotAllowed, consentUiOnly, humanOnlyFixes, pathNotAllowed, scopeDenied } from "../src/chain/fixes.ts";
@@ -87,7 +88,7 @@ function harness(principal: Principal, more: Partial<ChainDeps> = {}, real: Reco
     },
   };
   // Every writing RPC, and a read by id, record what reaches them too.
-  for (const t of [...WRITE_RPCS, "snapshot.get", "project.acknowledgeRewind", "diagnostics.consent", "diagnostics.purge", "diagnostics.project", "diagnostics.export", "agent.approval.answer", "agent.session.delete", "agent.session.start", "agent.session.prompt", "agent.session.resume", "agent.session.list", "agent.self", "agent.self.try"]) handlers[t] ??= unary(t);
+  for (const t of [...WRITE_RPCS, ...TARGET_RPCS, "snapshot.get", "diagnostics.consent", "diagnostics.purge", "diagnostics.project", "diagnostics.export", "agent.approval.answer", "agent.session.delete", "agent.session.start", "agent.session.prompt", "agent.session.resume", "agent.session.list", "agent.self", "agent.self.try"]) handlers[t] ??= unary(t);
   Object.assign(handlers, real);
   const audit = { append: (e: AuditInput) => audited.push(e) } as unknown as Audit;
   const chained = withChain(handlers, { connections, projects, audit, reviews, ...more }) as unknown as Record<string, (p: unknown, o: unknown) => unknown>;
@@ -234,6 +235,37 @@ describe("the chain", () => {
     expect(code(await harness(agent({ scopes: MINT })).call("agent.session.list", {}))).toBe("SCOPE_DENIED");
   });
 
+  test("a rule predicate's refusal keeps its body: one rule of each RuleWho (arch D53, #309)", async () => {
+    open = new Set([A]);
+    const device: Principal = { kind: "device", id: "d1", scopes: SCOPES, projects: "*", branches: "*", human: true };
+    const driver = "Agent sessions are started and driven by a person, from the Finisher app or the console.";
+    const own = "This call is for a running agent session's own credential only.";
+    const CASES = [
+      // sessionDrivers
+      { tag: "agent.session.delete", payload: { sessionId: "s" }, p: agent({ scopes: [...MINT, "agent.admin"] }), allowed: ["local", "console", "device"], fix: driver },
+      // childDrivers
+      { tag: "agent.session.prompt", payload: { sessionId: "s", text: "go" }, p: mcp(), allowed: ["local", "console", "device", "agent"], fix: own },
+      // sessionOwn
+      { tag: "agent.self", payload: {}, p: LOCAL, allowed: ["agent"], fix: own },
+      // people
+      { tag: "agent.rules.remove", payload: { id: "01eeeeeeeeeeeeeeeeeeeeeeee" }, p: LOCAL, allowed: ["console", "device"], fix: driver },
+      // consoleOnly
+      { tag: "agent.account.confirm", payload: { harness: "claudeCode" }, p: device, allowed: ["console"], fix: driver },
+    ] as const;
+    for (const c of CASES) {
+      let reached = false;
+      const h = harness(c.p, {}, { [c.tag]: () => Effect.sync(() => (reached = true)) });
+      const e = error(await h.call(c.tag, c.payload));
+      expect({ code: e.code, message: e.message, details: e.details, fix: e.fix }, c.tag).toEqual({
+        code: "SCOPE_DENIED",
+        message: `${c.tag} is not available to a ${c.p.kind} principal`,
+        details: { tag: c.tag, scopes: [], principal: c.p.kind, allowed: c.allowed, reason: "principalKind" },
+        fix: c.fix,
+      });
+      expect(reached, c.tag).toBe(false);
+    }
+  });
+
   test("all_listed_scopes_are_required", async () => {
     open = new Set();
     // Loading a project needs project.read and project.write: holding one is not enough.
@@ -286,7 +318,8 @@ describe("the chain", () => {
   // this same `tx.commit`).
   test("commit_asset_add_outside_roots_is_path_not_allowed", async () => {
     open = new Set([A]);
-    const add = (path: string) => ({ op: "asset.add", id: "$a", kind: "image", path, fingerprint: "fp1:x", image: { width: 1, height: 1 } });
+    // Arch D40: a relative path below the project folder; an absolute one as schema 8's string (the chain resolves both).
+    const add = (path: string) => ({ op: "asset.add", id: "$a", kind: "image", location: { root: { kind: isAbsolute(path) ? "legacy" : "project" }, path }, fingerprint: "fp1:x", image: { width: 1, height: 1 } });
     const tx = (...ops: object[]) => ({ projectId: A, tx: { txId: "t1", branch: "mine", author: "a", ops } });
     const h = harness(agent());
     expect(error(await h.call("tx.commit", tx(add(join(tmp, "outside.png")))))).toMatchObject({ code: "PATH_NOT_ALLOWED", details: { path: join(tmp, "outside.png") } });
@@ -297,7 +330,7 @@ describe("the chain", () => {
     expect(h.seen).toEqual([]);
     // Inside the project, absolute or relative to its folder: committed, with the paths as sent.
     expect(code(await h.call("tx.commit", tx(add(join(dirA, "clip.png")), add("clip.png"), add("workspace/later.png"))))).toBeUndefined();
-    expect((h.seen[0]!.payload as { tx: { ops: Array<{ path: string }> } }).tx.ops.map((o) => o.path)).toEqual([join(dirA, "clip.png"), "clip.png", "workspace/later.png"]);
+    expect((h.seen[0]!.payload as { tx: { ops: Array<{ location: { path: string } }> } }).tx.ops.map((o) => o.location.path)).toEqual([join(dirA, "clip.png"), "clip.png", "workspace/later.png"]);
     // Another project of the principal's is not this commit's folder.
     expect(code(await harness(agent({ projects: [A, B] })).call("tx.commit", tx(add(join(dirB, "workspace", "x.png")))))).toBe("PATH_NOT_ALLOWED");
     // Unrestricted principals add files from where they are.
@@ -393,6 +426,20 @@ describe("the chain", () => {
     const local = harness(LOCAL);
     await local.call("tx.commit", commit("main"));
     expect(chainOf(local.seen[0]!.options)?.guard).toEqual({ denyBranches: [] });
+  });
+
+  test("review_request_into_main_is_not_limited (#533): its branch fields are for where.branch only", async () => {
+    const real = { "review.request": (payload: unknown) => Effect.succeed({ ok: true, payload }) };
+    const req = (into?: string) => ({ projectId: A, source: "mine", title: "t", ...(into === undefined ? {} : { into }) });
+    // A branch-limited agent asks for review into `main`, explicit or by default.
+    const limited = harness(agent({ branches: ["own"] }), {}, real);
+    expect(code(await limited.call("review.request", req("main")))).toBeUndefined();
+    expect(code(await limited.call("review.request", req()))).toBeUndefined();
+    // An agent without `branch.protected` asks for review into a protected `main`.
+    expect(MINT).not.toContain("branch.protected");
+    const h = harness(agent(), {}, real);
+    expect(code(await h.call("review.request", req("main")))).toBeUndefined();
+    expect(code(await h.call("review.request", req()))).toBeUndefined();
   });
 
   test("history_drop_into_a_protected_branch_needs_review_decide (5E Task 5 review, S2)", async () => {
@@ -636,7 +683,7 @@ describe("review of Task 5", () => {
     const h = harness(agent(), {}, real);
     const probed = async (path: string) => h.call("asset.probe", { projectId: A, path });
     const ok = await probed(join(dirA, "workspace", "ok.svg"));
-    expect(Exit.isSuccess(ok) && (ok.value as Probe).fingerprint).toMatch(/^fp1:/);
+    expect(Exit.isSuccess(ok) && (ok.value as Probe).fingerprint).toMatch(/^fp2:/);
     // Dangling: the chain passes it (inside the project), the open refuses it.
     const dangling = await probed(link);
     expect(error(dangling)).toMatchObject({ code: "PATH_NOT_ALLOWED", details: { path: link } });
@@ -648,11 +695,11 @@ describe("review of Task 5", () => {
     };
     const swapped = await probed(link);
     expect(error(swapped).code).toBe("PATH_NOT_ALLOWED");
-    expect(JSON.stringify(error(swapped))).not.toContain("fp1:");
+    expect(JSON.stringify(error(swapped))).not.toContain("fp2:");
     expect(JSON.stringify(error(swapped))).not.toContain(secret);
     // What the swap would have read with a plain probe.
     const secretFp = (JSON.parse(await probe(link)) as Probe).fingerprint;
-    expect(secretFp).toMatch(/^fp1:/);
+    expect(secretFp).toMatch(/^fp2:/);
     // Unrestricted principals keep the plain probe, which follows a symlink (to the secret's
     // bytes: its fingerprint; an SVG's size comes from `media.svgCheck`, not the probe, 6D Task 14).
     swap = () => {};
@@ -901,5 +948,68 @@ describe("agent processes", () => {
     let asked = 0;
     ticketRefused(agent(), () => (asked++, { session: "S1" }));
     expect(asked).toBe(0);
+  });
+});
+
+/**
+ * A payload per tag whose rule has `deviceOnly` that the rule names device-only. A new
+ * `deviceOnly` rule fails `mayCall_agrees_with_the_chain` until it is given one here.
+ */
+const DEVICE_ONLY_PAYLOADS: Partial<Record<FinRpcTag, ReadonlyArray<Record<string, unknown>>>> = {
+  "diagnostics.consent": [{ purpose: "training", value: "on" }],
+};
+
+describe("mayCall (arch D53, #309)", () => {
+  test("mayCall_agrees_with_the_chain", async () => {
+    // The real stage 2 (`authorize`) over every tag × kind × `human` × scope set, with nothing to
+    // resolve but each resolved fact a rule reads (no paths, every project): `mayCall` answers
+    // as the chain does, and cannot ignore what was resolved.
+    const resolvedOf = (payload: unknown, facts: RuleFacts) => ({ payload, projects: [], paths: [], probePaths: [], facts });
+    const FACTS: ReadonlyArray<RuleFacts> = [
+      {},
+      { attached: true },
+      { reopens: true },
+      { kindScopes: ["project.write"] },
+      { job: "own" },
+      { job: "other" },
+      { protectedTarget: true },
+      { protectedTarget: false },
+      { commandWrites: true },
+    ];
+    const principals: Principal[] = PrincipalKind.literals.flatMap((kind) =>
+      [true, false].flatMap((human) => [
+        { kind, id: `${kind}-all`, scopes: [...SCOPES], projects: "*" as const, branches: "*" as const, human },
+        { kind, id: `${kind}-default`, scopes: defaultScopes(kind), projects: "*" as const, branches: "*" as const, human },
+      ]),
+    );
+    const tags = Object.keys(RPC_SCOPES) as FinRpcTag[];
+    const deviceOnly = tags.filter((t) => ruleOf(t).deviceOnly !== undefined);
+    expect(deviceOnly.length).toBeGreaterThan(0);
+    for (const tag of deviceOnly) {
+      const named = DEVICE_ONLY_PAYLOADS[tag] ?? [];
+      expect(named.length, `${tag} has a device-only payload`).toBeGreaterThan(0);
+      for (const p of named) expect(ruleOf(tag).deviceOnly?.(p as never), `${tag} ${JSON.stringify(p)}`).toBe(true);
+    }
+    const counts = { accepted: 0, refused: 0, deviceOnlyRefused: 0 };
+    for (const tag of tags) {
+      const payloads = [{}, SAMPLE_PAYLOADS[tag], ...(DEVICE_ONLY_PAYLOADS[tag] ?? [])];
+      for (const p of principals) {
+        for (const payload of payloads) {
+          for (const facts of FACTS) {
+            const exit = await Effect.runPromiseExit(authorize(tag, p, payload, resolvedOf(payload, facts), projects));
+            const chain = Exit.isSuccess(exit);
+            const at = `${tag} × ${p.id} human=${p.human} ${JSON.stringify(payload)} ${JSON.stringify(facts)}`;
+            // A refusal is a stage-2 answer, never a defect.
+            if (!chain) expect(code(exit), at).toMatch(/^(SCOPE_DENIED|HUMAN_ONLY|CONSENT_UI_ONLY)$/);
+            expect(mayCall(p, tag, payload, facts), at).toBe(chain);
+            counts[chain ? "accepted" : "refused"] += 1;
+            if (code(exit) === "CONSENT_UI_ONLY") counts.deviceOnlyRefused += 1;
+          }
+        }
+      }
+    }
+    expect(counts.accepted).toBeGreaterThan(0);
+    expect(counts.refused).toBeGreaterThan(0);
+    expect(counts.deviceOnlyRefused).toBeGreaterThan(0);
   });
 });

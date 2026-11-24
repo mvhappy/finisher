@@ -2,17 +2,20 @@
 //! `recovered-<server8>-<YYYYMMDD-HHMMSS>`.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use rusqlite::Connection;
 
 use super::groups::Row;
+use crate::folder::{FolderKey, ReadHow, SegmentStore};
 use crate::{StoreError, db};
 
 /// The writer of each row's record, for names (Decision 27).
 pub(crate) struct Writers {
     ours: String,
-    project_dir: PathBuf,
+    /// The project folder's files (`Store::folder`).
+    files: Arc<dyn SegmentStore>,
     folder: HashMap<String, String>,
 }
 
@@ -21,7 +24,7 @@ impl Writers {
     pub(super) fn new(
         conn: &Connection,
         ours: &str,
-        project_dir: &Path,
+        files: Arc<dyn SegmentStore>,
     ) -> Result<Writers, StoreError> {
         let folder_rows = conn
             .prepare_cached(
@@ -30,7 +33,8 @@ impl Writers {
             .exists([])?;
         let mut folder = HashMap::new();
         if folder_rows {
-            for e in crate::scan::scan(project_dir).unwrap_or_default() {
+            let scanned = crate::scan::Scanner::new().scan_folder(files.as_ref());
+            for e in scanned.unwrap_or_default() {
                 if let crate::scan::Entry::Segment { seg, .. } = e {
                     for b in &seg.records {
                         folder.insert(db::hash_bytes(b), seg.header.writer_id.clone());
@@ -40,7 +44,7 @@ impl Writers {
         }
         Ok(Writers {
             ours: ours.to_string(),
-            project_dir: project_dir.to_path_buf(),
+            files,
             folder,
         })
     }
@@ -50,12 +54,16 @@ impl Writers {
             "local" | "salvage" => Some(self.ours.clone()),
             "foreign" => {
                 let path = PathBuf::from(&row.detail);
-                let path = if path.is_absolute() {
-                    path
+                // Relative: a file of the project folder's (quarantine keeps it so); absolute:
+                // a file `recover --import` read from a directory the user named.
+                let bytes = if path.is_absolute() {
+                    std::fs::read(path).ok()?
                 } else {
-                    self.project_dir.join(path)
+                    let files = self.files.as_ref();
+                    let key = files.key_at(&files.describe(&FolderKey::root()).join(path))?;
+                    files.read(&key, ReadHow::Plain).ok()?
                 };
-                let seg = crate::segment::decode(&std::fs::read(path).ok()?).ok()?;
+                let seg = crate::segment::decode(&bytes).ok()?;
                 seg.records
                     .iter()
                     .any(|b| db::hash_bytes(b) == row.hash)

@@ -28,8 +28,21 @@ use crate::tx::{Applied, Diff, Tx};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApplyMode {
     Client,
+    /// [`ApplyMode::Client`] for an edit stored at model schema 8 or earlier that a merge or
+    /// pick re-runs (`history::rerun::rerun_mode`): the client's policy, except that its asset
+    /// ops may name a schema-8 file (a `legacy` location, an `fp1:` fingerprint), as replay
+    /// accepts it. Refusing those is a rule on new input, which such a record is not.
+    ClientSchema8,
     Internal,
     Replay,
+}
+
+impl ApplyMode {
+    /// Whether the apply is a client's ([`ApplyMode::Client`] or
+    /// [`ApplyMode::ClientSchema8`]): client ops only, placeholders for new ids.
+    pub fn is_client(self) -> bool {
+        matches!(self, ApplyMode::Client | ApplyMode::ClientSchema8)
+    }
 }
 
 /// What an apply may use beyond the project (plan 4C Task 20), passed explicitly (no global
@@ -92,9 +105,23 @@ pub fn apply_tx_env(
     mode: ApplyMode,
     env: ApplyEnv<'_>,
 ) -> Result<Applied, CoreError> {
-    let mut run = Applier::new(project, tx.schema_version, mode, env)?;
-    run.reserve(&tx.ops);
-    for (i, op) in tx.ops.iter().enumerate() {
+    apply_owned(project.clone(), tx.schema_version, &tx.ops, ids, mode, env)
+}
+
+/// [`apply_tx_env`] of `ops` on `project` itself, which the caller gives up: no copy is made,
+/// and on error it is dropped with whatever the ops before the failing one did (the seen-rev
+/// rewind, `rebase::rewind`, steps thousands of records without copying the project for each).
+pub(crate) fn apply_owned(
+    project: Project,
+    schema_version: u32,
+    ops: &[Op],
+    ids: &mut dyn IdAlloc,
+    mode: ApplyMode,
+    env: ApplyEnv<'_>,
+) -> Result<Applied, CoreError> {
+    let mut run = Applier::owned(project, schema_version, mode, env)?;
+    run.reserve(ops);
+    for (i, op) in ops.iter().enumerate() {
         run.op(i, op, ids)?;
     }
     run.finish()
@@ -106,15 +133,20 @@ pub fn apply_tx_env(
 /// as a client tx (internally when it holds an internal op), it errors as that apply would; a
 /// tx with no time-form op is returned as it is.
 pub fn canonicalize(frame: &Project, tx: &Tx) -> Result<Tx, CoreError> {
-    if !tx.ops.iter().any(keys::is_time_form) {
-        return Ok(tx.clone());
-    }
-    let mut ids = crate::ids::MemIds::after(frame);
     let mode = if tx.ops.iter().any(Op::is_internal) {
         ApplyMode::Internal
     } else {
         ApplyMode::Client
     };
+    canonicalize_mode(frame, tx, mode)
+}
+
+/// [`canonicalize`] in the mode the caller applied `tx` in.
+pub fn canonicalize_mode(frame: &Project, tx: &Tx, mode: ApplyMode) -> Result<Tx, CoreError> {
+    if !tx.ops.iter().any(keys::is_time_form) {
+        return Ok(tx.clone());
+    }
+    let mut ids = crate::ids::MemIds::after(frame);
     let mut run = Applier::new(frame, tx.schema_version, mode, ApplyEnv::default())?;
     run.reserve(&tx.ops);
     for (i, op) in tx.ops.iter().enumerate() {
@@ -153,6 +185,16 @@ impl<'e> Applier<'e> {
         mode: ApplyMode,
         env: ApplyEnv<'e>,
     ) -> Result<Applier<'e>, CoreError> {
+        Applier::owned(project.clone(), schema_version, mode, env)
+    }
+
+    /// [`Applier::new`] on `project` itself (no copy).
+    fn owned(
+        project: Project,
+        schema_version: u32,
+        mode: ApplyMode,
+        env: ApplyEnv<'e>,
+    ) -> Result<Applier<'e>, CoreError> {
         if schema_version != SCHEMA_VERSION {
             return Err(CoreError::new(
                 "SCHEMA_VERSION",
@@ -163,10 +205,10 @@ impl<'e> Applier<'e> {
         }
         let measures = env.measurer.is_some() && mode != ApplyMode::Replay;
         Ok(Applier {
-            before: measures.then(|| LayoutInputs::of(project)),
+            before: measures.then(|| LayoutInputs::of(&project)),
             restores: BTreeSet::new(),
             ran: Vec::new(),
-            project: project.clone(),
+            project,
             bindings: Bindings::new(mode),
             diff: Diff::default(),
             inverses: Vec::new(),
@@ -198,7 +240,7 @@ impl<'e> Applier<'e> {
         if is_restore(op) {
             self.restores.insert(op_index(index));
         }
-        let applied = if self.mode == ApplyMode::Client && op.is_internal() {
+        let applied = if self.mode.is_client() && op.is_internal() {
             Err(CoreError::new(
                 "INVALID_OP",
                 format!("{} is internal and cannot be sent by clients", op.name()),
@@ -210,12 +252,12 @@ impl<'e> Applier<'e> {
                  transition.set, transition.remove, track.add, track.remove, track.move, \
                  track.set, timeline.add, timeline.set, timeline.remove, marker.add, \
                  marker.set, marker.remove, bin.add, bin.move, bin.remove, asset.move, \
-                 asset.remove, asset.reprobe, asset.update, param.set, effect.add, effect.remove, \
+                 asset.remove, asset.reprobe, asset.update, asset.hash, param.set, effect.add, effect.remove, \
                  effect.move, keyframe.set, keyframe.remove, style.add, style.set, style.remove, font.pin, \
                  font.unpin, font.repin, caption.setText, caption.split, caption.merge, \
                  caption.setStyle, mask.set or mask.remove",
             ))
-        } else if self.mode != ApplyMode::Client && op.is_alias() {
+        } else if !self.mode.is_client() && op.is_alias() {
             Err(CoreError::new(
                 "INVALID_OP",
                 format!("{} is a client alias; history holds item ops", op.name()),
@@ -249,6 +291,22 @@ impl<'e> Applier<'e> {
         self.inverses.push(applied);
         self.ran.push(op.clone());
         Ok(self.own_diff(changes_before, before))
+    }
+
+    /// [`Applier::op`], or nothing at all: an op that fails leaves the applier as it was
+    /// (the tolerant replay of a newer record skips it, arch D39). Whether it applied.
+    pub(crate) fn try_op(&mut self, index: usize, op: &Op, ids: &mut dyn IdAlloc) -> bool {
+        let saved = (
+            self.project.clone(),
+            self.bindings.clone(),
+            self.diff.clone(),
+            self.restores.clone(),
+        );
+        if self.op(index, op, ids).is_ok() {
+            return true;
+        }
+        (self.project, self.bindings, self.diff, self.restores) = saved;
+        false
     }
 
     /// Reserves every placeholder `ops` (the whole transaction) names, so a key placeholder the

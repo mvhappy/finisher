@@ -39,7 +39,7 @@ pub(crate) fn clip_range(item: &Item) -> Result<Option<(Rational, Rational)>, Co
 }
 
 /// The asset an item shows and the time to read from it: a clip's source time, an image's 0,
-/// a graphic's template time ([`template_time`]). Other kinds have none.
+/// a graphic's template time ([`template_time`]). Other kinds (a generator too) have none.
 pub(crate) fn source_of(item: &Item, local: Rational) -> Result<Option<SourceRef>, CoreError> {
     let r = |asset: &String, time| {
         Some(SourceRef {
@@ -59,6 +59,9 @@ pub(crate) fn source_of(item: &Item, local: Rational) -> Result<Option<SourceRef
         ItemBody::Graphic {
             asset, source_in, ..
         } => r(asset, template_time(*source_in, local)?),
-        ItemBody::Caption { .. } | ItemBody::Adjustment {} | ItemBody::Nested { .. } => None,
+        ItemBody::Caption { .. }
+        | ItemBody::Adjustment {}
+        | ItemBody::Nested { .. }
+        | ItemBody::Generator { .. } => None,
     })
 }

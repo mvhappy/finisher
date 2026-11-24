@@ -1,13 +1,13 @@
 // `FinRpcs` handlers. Every failure reaches the client as `FinError { code, message, details, fix }`.
 import { randomBytes } from "node:crypto";
-import { type FinError, FinRpcs, isDryRunCommit, SERVER_FEATURES } from "@finisher/contracts";
+import { type FinError, FinRpcs, isAgentSession, isDevice, isDryRunCommit, SERVER_FEATURES } from "@finisher/contracts";
 import { Effect, Option, Stream } from "effect";
 import { SERVER_VERSION } from "./config.ts";
 import { HandshakeTag, revokeSelf } from "./auth/handshake.ts";
 import { TicketsTag } from "./auth/tickets.ts";
 import { CredentialsTag } from "./auth/credentials.ts";
 import { KEY_BYTES } from "./auth/crypto.ts";
-import { revokeCredential } from "./auth/revoke.ts";
+import { revokeCredential, rotateMaster } from "./auth/revoke.ts";
 import { deviceHandlers } from "./auth/device-rpc.ts";
 import { PairingTag } from "./auth/pairing.ts";
 import { DeviceAccessTag } from "./net/remote-wiring.ts";
@@ -39,7 +39,8 @@ import { rulesHandlers } from "./agent/rules-rpc.ts";
 import { SavedPrompts } from "./agent/saved-prompts.ts";
 import { savedPromptHandlers } from "./agent/saved-prompts-rpc.ts";
 import { AgentRuntimeTag } from "./agent/wiring.ts";
-import { agentBranchLimitsExcept, whoamiAuthor } from "./chain/policy.ts";
+import { agentBranchLimitsExcept, stampedAuthor, whoamiAuthor } from "./chain/policy.ts";
+import { branchSeenHandlers, seedFirstWrite } from "./branch-seen.ts";
 import { protectedBranches } from "./chain/protected.ts";
 import { Fonts } from "./fonts.ts";
 import { hooksHandlers } from "./hooks/rpc.ts";
@@ -48,6 +49,7 @@ import { chainJobs, jobHandlers } from "./jobs/rpc.ts";
 import { MediaCacheTag } from "./media/cache.ts";
 import { CapTokensTag, mediaUrl } from "./media/cap-tokens.ts";
 import { previewHandlers } from "./media/preview-rpc.ts";
+import { assetFileHandlers } from "./media/asset-file-rpc.ts";
 import { mediaCapabilities } from "./media/caps.ts";
 import { listen as mediaListen } from "./media/listen.ts";
 import { cacheProxyOf, render as mediaRender } from "./media/render.ts";
@@ -63,7 +65,7 @@ import { dropPayload, metaJson } from "./history.ts";
 import { LibraryServiceTag } from "./library/layer.ts";
 import { cataloguedAt } from "./library/reach.ts";
 import { libraryHandlers } from "./library/rpc.ts";
-import { pluginHandlers } from "./plugins/rpc.ts";
+import { askerOf, pluginHandlers } from "./plugins/rpc.ts";
 import { modelRpcsLive } from "./analysis/wiring.ts";
 import { commandHandlers, PluginCommandsTag } from "./plugins/host/command-rpc.ts";
 import { SvgChecksTag } from "./media/svg-check.ts";
@@ -132,7 +134,7 @@ export const HandlersLive = FinRpcs.toLayer(
     // `media.svgCheck`'s verdicts (6D Decision 13): served where the job engine runs media checks.
     const svgChecks = Option.getOrUndefined(yield* Effect.serviceOption(SvgChecksTag));
     const templateChecks = Option.getOrUndefined(yield* Effect.serviceOption(TemplateChecksTag)); // 6D Decision 17
-    const placing: PlaceDeps = { placements: agents.store.placements, ensure: registry.ensure, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), isSession: (p, s) => agents.store.get(s)?.projectId === p, now: agents.clock.now, lock: agents.store.placements.lock, log: (m) => void process.stderr.write(`finisherd: ${m}\n`) }; // 7G Task 10
+    const placing: PlaceDeps = { placements: agents.store.placements, ensure: registry.ensure, dirOf: (id) => registry.dirOf(id), indexedDirOf: (id) => registry.indexedDirOf(id), isSession: (p, s) => agents.store.get(s)?.projectId === p, now: agents.clock.now, lock: agents.store.placements.lock, log: (m) => void process.stderr.write(`finisherd: ${m}\n`) }; // 7G Task 10
     const admin: AdminDeps = {
       control: yield* ServerControlTag,
       audit,
@@ -199,6 +201,7 @@ export const HandlersLive = FinRpcs.toLayer(
       branches: (projectId: string) => Effect.map(registry.branches(projectId, true), (r) => r.branches),
       // 5D Decision 47: reach to a library file is a catalogued row, never a path prefix.
       libraryFile: (path: string) => cataloguedAt(library, path),
+      ...(mediaProxy?.rootDirs === undefined ? {} : { assetRoots: mediaProxy.rootDirs }), // arch D40: where a commit's locations lead
       // 5B Decision 32: a device's roots, read live (`settings.write` changes them).
       allowedRoots: () =>
         Effect.sync(() => [
@@ -223,7 +226,7 @@ export const HandlersLive = FinRpcs.toLayer(
     const agentAsk = agentAskPort(agentRuntime.approvals, agents.store, agentRuntime.approvalKey);
     /** An agent session's default branch, for `auth.whoami` (Decision 14a); none for any other principal. */
     const defaultBranchOf = (p: { readonly kind: string; readonly id: string }) => {
-      const s = p.kind === "agent" ? agents.store.get(p.id) : undefined;
+      const s = isAgentSession(p) ? agents.store.get(p.id) : undefined;
       return s === undefined ? {} : { defaultBranch: agents.store.state(s.id).defaultBranch };
     };
     /** The chained handlers, for a plugin command's commit as its invoker (set below). */
@@ -232,8 +235,9 @@ export const HandlersLive = FinRpcs.toLayer(
       service: pluginCommands,
       projects: registry,
       chained: () => chained,
-      sessionRootOf: (p) => (p.kind === "agent" ? agents.store.get(p.id)?.rootBranch : undefined),
+      sessionOf: (p) => agents.store.get(p.id),
       authorOf: (p) => hooks.authorOf?.(p),
+      cursorOf: (a, p, b) => agents.store.cursors.get(a, p, b), // arch D41: an agent's command commits under the cursor read at invoke
       guard,
     });
     const served = withChain(FinRpcs.of({
@@ -284,7 +288,7 @@ export const HandlersLive = FinRpcs.toLayer(
       "auth.revokeSelf": (_, options) => {
         const self = principalOf(options);
         // A device revokes itself through the one device path (5B Decision 24); its own connection answers, then closes.
-        if (self.kind === "device") {
+        if (isDevice(self)) {
           return guard(
             "auth.revokeSelf",
             Effect.sync(() => {
@@ -362,31 +366,7 @@ export const HandlersLive = FinRpcs.toLayer(
         ),
       // A new `credential.master` (review of Tasks 8–9, M3): every credential ends with it.
       "auth.credential.rotateMaster": (_, options) =>
-        guard(
-          "auth.credential.rotateMaster",
-          Effect.try({
-            try: () => {
-              const by = principalOf(options);
-              let ended = 0;
-              for (const ref of credentials.rotateMaster(randomBytes(KEY_BYTES))) {
-                try {
-                  if (revokeCredential(ownerRevoke, ref, { rpc: "auth.credential.rotateMaster", reason: "owner" }).revoked) ended++;
-                } catch (e) {
-                  // The new master already stops it from proving; its connections end at their next request.
-                  process.stderr.write(`finisherd: warning: cannot end credential ${ref.id}: ${String(e)}\n`);
-                }
-              }
-              audit.append({
-                kind: "credential.rotateMaster",
-                principal: { kind: by.kind, id: by.id },
-                outcome: "ok",
-                details: { count: ended, transport: connections.transport },
-              });
-              return { ended };
-            },
-            catch: toFinError,
-          }),
-        ),
+        guard("auth.credential.rotateMaster", Effect.try({ try: () => rotateMaster({ ...ownerRevoke, rotate: () => credentials.rotateMaster(randomBytes(KEY_BYTES)) }, principalOf(options), connections.transport), catch: toFinError })),
       // Paths are absolute and normalised, or `INVALID_PATH` (5A Decision 35), counted in rpc.stats.
       "project.create": ({ dir, name, rate, idemKey }) =>
         guard("project.create", createProject(admin.control.serverData, { dir, name, rate, idemKey }, registry.create)), // without `dir`: in the server's project folder (#318)
@@ -409,12 +389,12 @@ export const HandlersLive = FinRpcs.toLayer(
       "asset.probe": ({ projectId, path, as, branch, place }, options) =>
         guard("asset.probe", assetProbe({ registry, projects, place: placing, ...(svgChecks === undefined ? {} : { svgChecks }), ...(templateChecks === undefined ? {} : { templateChecks }), ...(vetted === undefined ? {} : { vetted }) }, chainOf(options)?.principal, projectId, path, as, branch, place)),
       // The chain strips a client's `via` (backstop); the plugin host's commit (sp8b Task 9) adds its own or, dry, commits nothing. `dryRun`: the store's plan,
-      // no gate, vet or publishing. `expectRev` (7G) rides in the meta. No `workspace/` asset path (7G Task 10, plans too); a real commit marks `committedAt`.
+      // no gate, vet or publishing (a committed txId's is that commit, `deduped: true`, #617). `expectRev` (7G) rides in the meta. No `workspace/` asset path (7G Task 10, plans too); a real commit marks `committedAt`.
       "tx.commit": (payload, options) => {
         const [{ projectId, tx, generation, expectRev }, plan] = [payload, isDryRunCommit(payload)];
         const sent = txToCommit(tx, options, withoutVia);
-        const vet = (c: CommittedTx) => (plan ? Effect.void : (vetted?.committed(projectId, chainOf(options)?.principal, c, projects.dirOf(projectId)) ?? Effect.void));
-        return guard("tx.commit", withMeta(options, (m) => ("dryRun" in sent ? Effect.succeed(sent as never) : Effect.tap(placingCommit(placing, projectId, sent.tx, registry.commit(projectId, sent.tx, generation, expectRev === undefined ? m : { ...m, expectRev }, { principal: chainOf(options)?.principal, projects }, plan), { plan }), vet))));
+        const vet = (c: CommittedTx) => (plan ? Effect.void : (vetted?.committed(projectId, chainOf(options)?.principal, c) ?? Effect.void));
+        return guard("tx.commit", withMeta(options, (m) => ("dryRun" in sent ? Effect.succeed(sent as never) : Effect.tap(placingCommit(placing, projectId, sent.tx, registry.commit(projectId, sent.tx, generation, expectRev === undefined ? m : { ...m, expectRev }, { principal: chainOf(options)?.principal, projects }, plan), { plan }), (c) => Effect.andThen(vet(c), seedFirstWrite(agents.store.cursors, options, plan))))));
       },
       "snapshot.get": ({ projectId, branch }) => guard("snapshot.get", registry.snapshot(projectId, branch)),
       // Errors (unknown project, bad range) travel in the stream's error channel.
@@ -475,6 +455,7 @@ export const HandlersLive = FinRpcs.toLayer(
         guard("project.acknowledgeSalvage", withCredential(options, (meta) => Effect.map(registry.acknowledgeSalvage(projectId, copy, meta), (acknowledged) => ({ acknowledged })))),
       "tx.get": ({ projectId, txId }) => guard("tx.get", registry.txGet(projectId, txId)),
       "history.log": ({ projectId, branch, before, limit }) => guard("history.log", registry.historyLog(projectId, branch, before, limit)),
+      ...branchSeenHandlers({ guard, principalOf, authorOf: (p) => stampedAuthor(p, hooks), cursors: agents.store.cursors, resolveBranch: registry.resolveBranch, summary: (projectId, b, from, upTo, reader) => registry.on(projectId, (e) => e.branchSeen(b, from, upTo, reader)) }), // arch D41 (#303)
       "eval.frame": ({ projectId, branch, timeline, at, rev }) =>
         guard("eval.frame", registry.evalFrame(projectId, branch ?? "main", timeline, at, rev)),
       "eval.audio": ({ projectId, branch, timeline, from, to, rev }) =>
@@ -493,6 +474,8 @@ export const HandlersLive = FinRpcs.toLayer(
       "media.proxy.status": (req, options) => guard("media.proxy.status", proxiesOf((p) => p.status(ownerOf(options), req))),
       // 6B-1 Task 15 thumbnails; 6F's preview frames, SVG verdicts and font URLs (`media/preview-rpc.ts`).
       ...previewHandlers({ guard, media: mediaProxy, registry, svgChecks, ownerOf, principalOf }),
+      // Arch D40: `asset.hash`, `asset.relink` and `media.folder.map` (`media/asset-file-rpc.ts`).
+      ...assetFileHandlers({ guard, media: mediaProxy, registry, ownerOf }),
       // 6C Task 18: an asset's pcm48 or pcm16m feed.
       "media.pcm": (req, options) =>
         guard("media.pcm", mediaProxy?.pcm === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "PCM feeds are not served here", { feature: "mediaPcm" })) : mediaProxy.pcm.request(ownerOf(options), req)),
@@ -521,9 +504,9 @@ export const HandlersLive = FinRpcs.toLayer(
         guard("fonts.fetch", Effect.andThen(req.pinned === undefined ? Effect.void : registry.ensure(req.pinned), fonts.fetch(req))),
       "fonts.plan": ({ projectId, branch, ops }) => guard("fonts.plan", registry.fontsPlan(projectId, branch, ops)),
       "diagnostics.status": () => guard("diagnostics.status", diagnostics.status()),
-      // Content only on explicit request (`content: true`, human-only); otherwise, and for a caller
+      // Content only on explicit request (`content: true`, a person present, #242); otherwise, and for a caller
       // that is not a person, it is removed (Decision 22; owner decision, review of Task 7 L4).
-      "diagnostics.export": (req, options) => guard("diagnostics.export", diagnostics.export(req, !principalOf(options).human || req.content !== true)),
+      "diagnostics.export": (req, options) => guard("diagnostics.export", diagnostics.export(req, !askerOf(options).present || req.content !== true)),
       "diagnostics.purge": ({ selector }, options) =>
         guard(
           "diagnostics.purge",
@@ -553,7 +536,7 @@ export const HandlersLive = FinRpcs.toLayer(
       ...libraryHandlers({ service: library, engine: jobEngine, guard }),
       // The job engine (5C-2): ownership and reach per job in `jobs/rpc.ts`.
       ...jobHandlers({ engine: jobEngine, guard }),
-      ...agentHandlers({ guard, store: agents.store, reach, agents: agentRuntime, principalOf, protect: { gate: reviews.gate, protectedBranches: reviews.chain.protectedBranches }, projects: { branches: projects.branches, snapshot: registry.snapshot, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id) }, now: agents.clock.now }),
+      ...agentHandlers({ guard, store: agents.store, reach, agents: agentRuntime, principalOf, protect: { gate: reviews.gate, protectedBranches: reviews.chain.protectedBranches }, projects: { branches: projects.branches, snapshot: registry.snapshot, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), rootOf: (id) => Effect.runPromise(registry.rootOf(id)) }, now: agents.clock.now }),
       ...rulesHandlers({ guard, store: agents.store, rules: agentRuntime.rules, ruleStore: agentRuntime.ruleStore, audit, clock: agents.clock, roles: agentRuntime.roles, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), principalOf }),
       ...hooksHandlers({ guard, hooks: agentRuntime.hooks, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id) }),
       ...savedPromptHandlers({ guard, runtime: agentRuntime.runtime, principalOf, hooks: agentRuntime.hooks, prompts: new SavedPrompts({ serverData: agentRuntime.rules.serverData, roles: agentRuntime.roles, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), trustOf: (id) => agentRuntime.ruleStore.trustOf(id) }) }),
@@ -587,7 +570,8 @@ export const HandlersLive = FinRpcs.toLayer(
       policies,
       agentAsk,
       // Copied or moved server data refuses devices until its owner decides (5B Decision 31).
-      refuse: (p) => (p.kind === "device" && environment.state() === "moved" ? envMoved() : undefined),
+      refuse: (p) => (isDevice(p) && environment.state() === "moved" ? envMoved() : undefined),
+      seen: { cursorOf: (a, p, b) => agents.store.cursors.get(a, p, b), resolveBranch: registry.resolveBranch }, // arch D41: an agent write's `seenRev`
       pluginCommands: { writes: (p, name) => (pluginCommands === undefined ? Effect.succeed(undefined) : pluginCommands.registry.writes(p, name)) },
     });
     chained = served as unknown as typeof chained;

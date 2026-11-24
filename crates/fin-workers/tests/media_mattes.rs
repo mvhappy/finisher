@@ -20,14 +20,14 @@ use fin_compositor::{LayerIssue, MattePicture, Picture, PictureProvider, SourceF
 use fin_container::Limits;
 use fin_core::eval::{Layer, MaskPlan};
 use fin_core::{
-    AssetAdd, AssetKind, Mask, MaskSet, MemIds, Rational, SCHEMA_VERSION, Tx, VideoInfo, apply_tx,
+    AssetAdd, AssetKind, Mask, MaskSet, MemIds, Rational, SCHEMA_VERSION, Tx, VideoInfo,
+    apply_internal,
 };
 use fin_jobs::HostMsg;
-use fin_media::jobs::{LookResult, ManifestAsset, OriginalFile, RenderManifest};
+use fin_media::jobs::{InputName, LookResult, ManifestAsset, RenderManifest};
 use fin_media::{Size, frame_at};
 use media_support::{Fixture, OUT, gpu_or_skip, r, read_png, worker_env};
-use serde_json::Value;
-use support::{Job, Proc, expect_of, no_calls, spawn_with};
+use support::{Job, Proc, bound_file, no_calls, spawn_with};
 
 const MATTE: Size = Size::new(160, 96);
 
@@ -63,7 +63,7 @@ impl MatteFixture {
                 kind: AssetKind::Matte,
                 ..AssetAdd::media(
                     "$m",
-                    matte.to_str().unwrap(),
+                    fin_core::AssetLocation::legacy(matte.to_str().unwrap()),
                     r("64/30"),
                     Some(VideoInfo {
                         width: MATTE.width,
@@ -98,9 +98,12 @@ impl MatteFixture {
             schema_version: SCHEMA_VERSION,
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
             ops,
         };
-        fx.project = apply_tx(&fx.project, &tx, &mut MemIds::after(&fx.project))
+        fx.project = apply_internal(&fx.project, &tx, &mut MemIds::after(&fx.project))
             .unwrap()
             .project;
         let matte_id = fx
@@ -120,19 +123,16 @@ impl MatteFixture {
 
     fn manifest(&self) -> RenderManifest {
         let mut m = self.fx.manifest();
-        let e = serde_json::to_value(expect_of(&self.matte)).unwrap();
+        self.fx.bind(
+            InputName::asset(&self.matte_id).unwrap(),
+            bound_file(&self.matte),
+        );
         m.assets.push(ManifestAsset {
             asset: self.matte_id.clone(),
             kind: AssetKind::Matte,
             fingerprint: "fp-matte".into(),
-            original: Some(OriginalFile {
-                path: self.matte.to_str().unwrap().into(),
-                size: e["size"].as_u64().unwrap(),
-                mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
-                file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
-            }),
+            input: InputName::asset(&self.matte_id).unwrap(),
             proxies: Vec::new(),
-            refused: None,
         });
         m
     }

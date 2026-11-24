@@ -4,6 +4,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SCHEMA_VERSION } from "@finisher/core-types";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { Engine, type FinNodeError } from "../index.js";
 import { Tag } from "./tagged.ts";
@@ -29,17 +30,17 @@ function keep(e: Engine): Engine {
 }
 
 function tx(txId: string, branch: string, baseRev: number, ops: unknown[]): string {
-  return JSON.stringify({ txId, author: "test", branch, baseRev, schemaVersion: 2, ops });
+  return JSON.stringify({ txId, author: "test", branch, baseRev, schemaVersion: SCHEMA_VERSION, ops });
 }
 
 const addAsset = {
   op: "asset.add",
   id: "$a",
-  path: "/media/a.mov",
+  location: { root: { kind: "project" }, path: "media/a.mov" },
   duration: "600",
   video: { width: 1920, height: 1080, rate: "30" },
   audio: null,
-  fingerprint: "fp",
+  fingerprint: `fp2:${"f".repeat(64)}`,
 };
 
 /** The asset `project()` minted (`a1_<tag>`) and the project's device tag (spec 4 §4.9.1). */
@@ -278,7 +279,7 @@ describe("history", () => {
     await e.commit(tx("t-c2", "main", 2, [insert(5)]));
     await e.commit(tx("t-c3", "main", 3, [insert(10)]));
     const by = (author: string, txId: string, baseRev: number, ops: unknown[]) =>
-      e.commit(JSON.stringify({ txId, author, branch: "main", baseRev, schemaVersion: 2, ops }));
+      e.commit(JSON.stringify({ txId, author, branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops }));
     await by("alice", "a1", 4, [{ op: "clip.delete", clip: tag.id("c2") }]);
     await by("bob", "b1", 5, [{ op: "clip.delete", clip: tag.id("c1") }]);
     await by("bob", "b2", 6, [{ op: "clip.delete", clip: tag.id("c3") }]);

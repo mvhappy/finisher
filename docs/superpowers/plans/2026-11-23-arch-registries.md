@@ -460,7 +460,7 @@ Each review brief: the diff, the pin test and the statement "runtime behaviour i
 
 | Task | Creates | Edits |
 |---|---|---|
-| 1 | `scripts/regen.mjs`, `scripts/regen.test.mjs` | `package.json`; `AGENTS.md` only after owner question 2 |
+| 1 | `scripts/regen.mjs`, `scripts/regen.test.mjs` | `package.json`; `AGENTS.md` (owner question 2: yes) |
 | 2 | `scripts/gen-registries.mjs`, `scripts/registries/rpc-methods.mjs`, `scripts/check-registries.mjs`, their tests, `crates/fin-core/src/events/names_rpc_gen.rs` | `crates/fin-core/src/events/names_rpc.rs`, `crates/fin-core/tests/events.rs`, `scripts/gates.mjs`, `scripts/regen.mjs`, `.gitattributes` (all seven lines, once) |
 | 3 | `packages/contracts/src/rpc/{rule,media,device,review,models}.ts`, `packages/contracts/src/generated/rpc-index.ts`, `scripts/registries/contract-rpcs.mjs` and test, a pin that lives only inside the PR | `packages/contracts/src/{rpc,scopes,diagnostics,index,media-rpcs,scopes-media,device-rpcs,review-rpcs,analysis-models}.ts`, `index.test.ts`, `scopes.test.ts`, `.gitattributes` |
 | 4 | `packages/contracts/src/rpc/<feature>.ts` | `packages/contracts/src/{rpc,scopes,diagnostics}.ts`, the generated index |
@@ -498,12 +498,12 @@ Checked on 2026-11-23 with `git diff --name-only home/sp4c-edit-breadth...home/<
 
 ## Dependencies
 
-- **Can start now (draft; merge per owner question 1):** Tasks 1, 2, 3, 4a, 5, 9, 10. None waits for schema 9 or 6F; Task 6 alone waits for a 7G branch (below).
+- **Can start now (owner question 1 answered 1: Batches A and B merge as they are ready):** Tasks 1, 2, 3, 4a, 5, 9, 10. None waits for schema 9 or 6F; Task 6 alone waits for a 7G branch (below).
 - Task 4 needs Task 3; each drain PR waits for the streams in its row.
 - Task 6 needs Task 3 (so handler features line up with contract features) and Task 5 (the pin uses the payloads). It starts only after `sp7g-f21-plan-reach` has merged (the one live 7G branch, two commits ahead on 2026-11-23; it edits `apps/finisherd/src/handlers.ts` and `plugins/host/command-rpc.ts`); its `agent` move also waits for 7H and 7E-2 to be between merges.
 - Task 7 needs Task 2; waits for the open L3 branches. Task 8 needs nothing but lands after Task 7 to keep media review in one batch.
 - D51 and D54 need Batch A merged (the generator, the gate, the staged order). Each may start its own Task 1 before that with a hand-written module list (`codes/mod.rs`, `registry.rs`); the hand-written list is replaced by the generated index in that plan's own PR after Batch A, never kept beside it.
-- **Drafting versus merging.** Every task may be drafted on its branch now. Nothing merges to the integration branch before owner question 1 is answered; `AGENTS.md` is not edited before question 2, and `--lock` stays off before question 3.
+- **Drafting versus merging.** Every task may be drafted on its branch now. All three owner questions are answered (below): tasks merge as they are ready, the moves of Tasks 4, 6 and 7 one feature at a time between that feature's stream merges; `AGENTS.md` gains both rules with Tasks 1 and 2; `--lock` is built as the opt-in of Task 1.
 
 ## Spec corrections
 
@@ -513,6 +513,8 @@ Checked on 2026-11-23 with `git diff --name-only home/sp4c-edit-breadth...home/<
 4. Issue #230 says "`.gitattributes` has no `merge=` rules. Fix: … `merge=union` for append-only lists." No hand-written list in the tree is safe for union (see "Design"); the fix as built applies union to generated mirrors only. Proposed: a comment on the issue with that finding when Task 2 lands.
 
 ## Owner questions
+
+**Decided (owner, 2026-11-23; D1 questions 3–5):** 1. Timing: option 1, Batches A and B merge now, the per-feature moves between stream merges. 2. `AGENTS.md`: option 1, both rules added when Tasks 1 and 2 land. 3. `Cargo.lock`: option 1, the opt-in `--lock` with its run-time check.
 
 1. **Timing.** Issue #230 says "Do it last, when the streams are quiet"; this effort ranks it first because it taxes every parallel stream. The measurement shows the open branches touch almost none of these files today.
    1. Merge Batches A and B now (tooling, the contract index for already-split features, the drains with no waiting stream); run the moves of Tasks 4, 6 and 7 feature by feature between each stream's merges.

@@ -281,8 +281,10 @@ mod tests {
         let asset = fin_core::Asset {
             id: "a1".into(),
             kind: fin_core::AssetKind::Image,
-            path: real.into(),
-            fingerprint: "fp".into(),
+            // Since schema 9 only a `legacy` location can name a host path (arch D40).
+            location: fin_core::AssetLocation::legacy(real),
+            fingerprint: "fp1:0".into(),
+            content_hash: None,
             bin: None,
             duration: None,
             video: None,
@@ -302,8 +304,8 @@ mod tests {
             !text.contains("Secret") && text.contains("\"clip.png\""),
             "{text}"
         );
-        assert_eq!(s.seen.assets["a1"].path, "clip.png");
+        assert_eq!(s.seen.assets["a1"].location.path, "clip.png");
         // The judge applies to the real project.
-        assert_eq!(s.project.assets["a1"].path, real);
+        assert_eq!(s.project.assets["a1"].location.path, real);
     }
 }

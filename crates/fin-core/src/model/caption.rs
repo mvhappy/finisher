@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::layout::{Align, TextStyle};
+use crate::layout::TextStyle;
 use crate::model::item::ParamValue;
 use crate::time::Rational;
 
@@ -47,14 +47,15 @@ pub struct CaptionSource {
     pub word_range: [u32; 2],
 }
 
-/// A caption style: a built-in preset (`preset:<name>`, `fin_core::captions::presets`) or a
-/// project style (`st<n>`, made by `style.add`). Lengths are px at the timeline resolution.
+/// A caption style: a built-in preset (`preset:<name>`, its frozen v1 values in
+/// `fin_core::captions::frozen_v1`) or a project style (`st<n>`, made by `style.add`). Lengths
+/// are px at the timeline resolution.
 ///
 /// - `text` names the face (**family, weight, italic**: it resolves to a font pin, Decision
 ///   29) and how lines are set;
 /// - `stroke`, `background` and `highlight` (the spoken word's colour) are optional;
-/// - `position` places the block inside the safe zone `safeZone` (a name from
-///   `fin_core::captions::safe_zones`);
+/// - `position` places the block inside the safe zone `safeZone` (a v1 name, read from
+///   `fin_core::captions::frozen_v1::zones`);
 /// - `maxChars` (per line), `maxLines`, `gap` (a pause at least this long starts a new block;
 ///   0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`);
 /// - `animation` (schema 7) is the words' animation preset; absent is `none`.
@@ -88,49 +89,32 @@ pub struct CaptionStyle {
 }
 
 impl Default for CaptionStyle {
-    /// The base of a `style.add` without `from` (and what a reset returns to): Inter Bold
-    /// 64 px, centred, white, at the bottom of the generic 9:16 safe zone, two lines of up to
-    /// 32 characters, a new block after a pause of 1/2 s.
+    /// The base of a `style.add` without `from` and what a reset returns to: the frozen v1
+    /// default style ([`crate::captions::frozen_v1::default_style`], arch D48), never the
+    /// catalogue's.
     fn default() -> Self {
-        CaptionStyle {
-            id: String::new(),
-            name: String::new(),
-            text: TextStyle {
-                family: "Inter".into(),
-                weight: 700,
-                italic: false,
-                size: 64.0,
-                line_height: 1.2,
-                letter_spacing: 0.0,
-                align: Align::Center,
-            },
-            color: "#ffffff".into(),
-            stroke: None,
-            background: None,
-            highlight: None,
-            position: CaptionPosition::default(),
-            safe_zone: "generic-9x16".into(),
-            max_chars: 32,
-            max_lines: 2,
-            gap: Rational::new(1, 2).unwrap_or_default(),
-            max_duration: None,
-            animation: None,
-        }
+        crate::captions::frozen_v1::default_style()
     }
 }
 
 /// How a caption's words animate (schema 7, plan 6D Decision 19): `none`, `pop` (the spoken
 /// word bumps in scale), `karaoke` (spoken words take the highlight), `fade` (each word fades
 /// in as it is spoken) or `slideUp` (the block rises in). A style stores `none` as absent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum CaptionAnimation {
-    #[default]
     None,
     Pop,
     Karaoke,
     Fade,
     SlideUp,
+}
+
+impl Default for CaptionAnimation {
+    /// The frozen v1 fallback ([`crate::captions::frozen_v1::animation_default`], arch D48).
+    fn default() -> Self {
+        crate::captions::frozen_v1::animation_default()
+    }
 }
 
 /// An outline around the glyphs. A stroke equal to the default (width 0) is no stroke.
@@ -142,11 +126,9 @@ pub struct Stroke {
 }
 
 impl Default for Stroke {
+    /// The frozen v1 stroke ([`crate::captions::frozen_v1::stroke_default`], arch D48).
     fn default() -> Self {
-        Stroke {
-            color: "#000000".into(),
-            width: 0.0,
-        }
+        crate::captions::frozen_v1::stroke_default()
     }
 }
 
@@ -160,12 +142,9 @@ pub struct CaptionBox {
 }
 
 impl Default for CaptionBox {
+    /// The frozen v1 box ([`crate::captions::frozen_v1::box_default`], arch D48).
     fn default() -> Self {
-        CaptionBox {
-            color: "#00000000".into(),
-            padding: 0.0,
-            radius: 0.0,
-        }
+        crate::captions::frozen_v1::box_default()
     }
 }
 

@@ -33,6 +33,7 @@ import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec } from "../kinds.ts";
 import { mediaCombine, mediaJournal } from "./media.journal.ts";
 import { outcomeOf } from "./media.proxy.ts";
+import { bindInputs, INPUT_FILES } from "../materialiser.ts";
 
 export const MEDIA_THUMBS = "media.thumbs";
 
@@ -64,23 +65,7 @@ export function thumbsDedupe(p: ThumbsParams): string {
 const invalid = (field: string, why: string): FinError =>
   finError("JOB_PARAMS_INVALID", `params.${field}: ${why}`, { field }, "ask for thumbnails through media.thumbs or fin media thumbs");
 
-async function canonical(paths: ReadonlyArray<string>): Promise<string[]> {
-  const out: string[] = [];
-  for (const p of paths) {
-    if (!isAbsolute(p)) continue;
-    try {
-      out.push(await realpath(p));
-    } catch {
-      // Missing or unreadable: not granted (the worker reports it).
-    }
-  }
-  return out.sort();
-}
 
-function readsOf(extra: unknown): ReadonlyArray<string> {
-  const reads = (extra as { reads?: unknown } | null | undefined)?.reads;
-  return Array.isArray(reads) ? reads.filter((r): r is string => typeof r === "string") : [];
-}
 
 /** `media.thumbs` v1. */
 export function mediaThumbsKind(deps: ThumbsKindDeps): KindSpec<ThumbsParams, unknown> {
@@ -104,6 +89,7 @@ export function mediaThumbsKind(deps: ThumbsKindDeps): KindSpec<ThumbsParams, un
     memory: (p) => mediaBatchMemory(p.display ?? undefined),
     files: () => [
       { name: "in/manifest.json", mode: "read" as const },
+      ...INPUT_FILES,
       { name: "out/", mode: "write" as const },
     ],
     prepare: (ctx) =>
@@ -112,19 +98,20 @@ export function mediaThumbsKind(deps: ThumbsKindDeps): KindSpec<ThumbsParams, un
         if (p.projectId == null) return yield* Effect.fail(invalid("projectId", "required"));
         const dirs = jobDirs(root, ctx.job.id);
         yield* Effect.tryPromise({ try: () => mkdirSafe(dirs.job, "in"), catch: toFinError });
-        const done = yield* deps.projects.onBranch<{ rev: number; fingerprint: string; sources: ReadonlyArray<string> }>(p.projectId, p.branch ?? "main", (engine, branch) =>
-          engine.prepareAssetJob(branch, p.asset, join(dirs.job, "in")),
+        // The roots the prepare resolved under, for the materialiser (#327).
+        let roots: string | undefined;
+        const done = yield* deps.projects.onBranch<{ rev: number; fingerprint: string; legacy: Readonly<Record<string, string>> }>(p.projectId, p.branch ?? "main", (engine, branch, r) =>
+          ((roots = r), engine.prepareAssetJob(branch, p.asset, join(dirs.job, "in"))),
         );
         if (done.fingerprint !== p.fingerprint) {
           return yield* Effect.fail(finError("ASSET_CHANGED", `asset ${p.asset} changed since the thumbnails were asked for`, { asset: p.asset, reason: "fingerprint" }, "ask again"));
         }
         const projectId = p.projectId;
         const cache = deps.cache();
-        const proxyFiles = cache === undefined ? [] : yield* Effect.tryPromise({ try: () => cache.attachProxies(join(dirs.job, "in"), `job:${ctx.job.id}`, [projectId]), catch: toFinError });
-        const reads = yield* Effect.promise(() => canonical([...done.sources, ...proxyFiles]));
-        return { extra: { rev: done.rev, reads, ...avoidExtra(deps.report?.()) } };
+        if (cache !== undefined) yield* Effect.tryPromise({ try: () => cache.attachProxies(join(dirs.job, "in"), `job:${ctx.job.id}`, [projectId]), catch: toFinError });
+        yield* bindInputs(ctx, { projectId, ...(roots === undefined ? {} : { roots }), legacy: done.legacy, ...(cache?.root === undefined ? {} : { cacheRoot: cache.root }) });
+        return { extra: { rev: done.rev, ...avoidExtra(deps.report?.()) } };
       }),
-    reads: readsOf,
     onSucceeded: (ctx) =>
       Effect.gen(function* () {
         const p = ctx.job.params;

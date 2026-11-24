@@ -99,6 +99,7 @@ fn custom_metadata_round_trips() {
         yanked: false,
         bytes_unpacked: u.files.values().map(|f| f.size).sum(),
         requires: None,
+        node: None,
     };
     assert_eq!(t.package().unwrap(), want);
     assert_eq!(

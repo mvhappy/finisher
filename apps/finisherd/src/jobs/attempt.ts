@@ -12,6 +12,7 @@ import { lifetimeSeconds, type WorkerExitEvent } from "./events.ts";
 import { type JobDirs, mappedPath } from "./files.ts";
 import { Helpers } from "./helpers.ts";
 import { ItemGate, type ItemRefusal, outcomeBytes } from "./item-gate.ts";
+import { workerExtra } from "./materialiser.ts";
 import { type ExitVerdict, type JobHostExitInfo, refusedBySandbox } from "./host.ts";
 import { exitPluginId, familyStderr, type FamilySpec, type ItemOutcome, type KindSpec } from "./kinds.ts";
 import type { RunControl, StopReason } from "./run-control.ts";
@@ -191,9 +192,15 @@ export abstract class AttemptBase {
     } else this.kill("cancel");
   }
 
-  /** Writes the `start` and arms the job's stall and timeout timers. */
+  /**
+   * Writes the `start` and arms the job's stall and timeout timers. The worker gets the
+   * kind's projection of the params (`workerParams`) and the `extra` without its grants (#327):
+   * no host path beyond the job directory, cold, warm or after a warm-to-cold fallback alike.
+   */
   protected sendStart(memoryBytes: number | undefined, helpers: HelperGrant[]): void {
-    const { env, row, kind, dirs, files, params, extra } = this.a;
+    const { env, row, kind, dirs, files } = this.a;
+    const params = kind.workerParams === undefined ? this.a.params : kind.workerParams(this.a.params as never);
+    const extra = workerExtra(this.a.extra);
     if (this.proc === undefined) return;
     this.started = true;
     this.#diagnostics = env.diagnostics();

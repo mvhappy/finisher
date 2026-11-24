@@ -5,6 +5,7 @@
 
 use crate::commands::{agent, approval, job, plugin, project};
 use crate::registry::{Command, schema_of};
+use crate::registry_output::{Output, output_of};
 
 const fn cmd(
     name: &'static str,
@@ -22,6 +23,9 @@ const fn cmd(
         mutates: false,
         composable: false,
         schema,
+        id: None,
+        aliases: &[],
+        output: Output::Untyped,
     }
 }
 
@@ -40,233 +44,329 @@ const fn act(
 }
 
 pub const PLUGIN_COMMANDS: &[Command] = &[
-    cmd(
-        "plugin.search",
-        "plugin",
-        "[<text>] [--kind content|code] [--registry <r>]",
-        "plugins the added registries list",
-        || schema_of::<plugin::SearchArgs>("plugin.search"),
-    ),
-    cmd(
-        "plugin.info",
-        "plugin",
-        "<id>",
-        "what each registry signs about a plugin, and its installed row",
-        || schema_of::<plugin::IdArgs>("plugin.info"),
-    ),
-    cmd(
-        "plugin.ls",
-        "plugin",
-        "",
-        "installed plugins, bundled ones, problems; REGISTRY_STALE warnings",
-        || schema_of::<project::NoArgs>("plugin.ls"),
-    ),
-    act(
-        "plugin.suggest",
-        "plugin",
-        "<id> --reason <text>",
-        "suggest a plugin to the owner for this project (never an approval)",
-        || schema_of::<plugin::SuggestArgs>("plugin.suggest"),
-    ),
-    act(
-        "plugin.install",
-        "plugin",
-        "<id>[@<v>] [--registry <r>]",
-        "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
-        || schema_of::<plugin::InstallArgs>("plugin.install"),
-    ),
-    act(
-        "plugin.update",
-        "plugin",
-        "<id>[@<v>] [--registry <r>]",
-        "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
-        || schema_of::<plugin::InstallArgs>("plugin.update"),
-    ),
-    act(
-        "plugin.rm",
-        "plugin",
-        "<id> [--purge-data]",
-        "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
-        || schema_of::<plugin::RmArgs>("plugin.rm"),
-    ),
-    act(
-        "plugin.enable",
-        "plugin",
-        "<id>",
-        "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
-        || schema_of::<plugin::IdArgs>("plugin.enable"),
-    ),
-    act(
-        "plugin.disable",
-        "plugin",
-        "<id>",
-        "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
-        || schema_of::<plugin::IdArgs>("plugin.disable"),
-    ),
-    cmd(
-        "plugin.commands",
-        "plugin",
-        "[<id>]",
-        "plugin commands you can run: fin <id> <command> --<arg> <v>…; fin help <id> is one plugin's",
-        || schema_of::<plugin::CommandsArgs>("plugin.commands"),
-    ),
-    cmd(
-        "registry.ls",
-        "registry",
-        "",
-        "the added plugin registries and their state",
-        || schema_of::<project::NoArgs>("registry.ls"),
-    ),
-    cmd(
-        "registry.status",
-        "registry",
-        "<id>",
-        "one registry: trusted versions, expiry, staleness, last refresh",
-        || schema_of::<plugin::RegistryIdArgs>("registry.status"),
-    ),
-    act(
-        "registry.refresh",
-        "registry",
-        "[<id>]",
-        "refresh one registry or all (installs nothing for fin)",
-        || schema_of::<plugin::RefreshArgs>("registry.refresh"),
-    ),
-    act(
-        "registry.add",
-        "registry",
-        "<id> --dir <path> (--root <file>|--root-sha256 <hex>)",
-        "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
-        || schema_of::<plugin::AddArgs>("registry.add"),
-    ),
-    act(
-        "registry.rm",
-        "registry",
-        "<id>",
-        "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
-        || schema_of::<plugin::RegistryIdArgs>("registry.rm"),
-    ),
-    act(
-        "registry.forget",
-        "registry",
-        "--root <sha256>",
-        "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
-        || schema_of::<plugin::ForgetArgs>("registry.forget"),
-    ),
+    Command {
+        output: output_of::<plugin::out::SearchOutput>(),
+        ..cmd(
+            "plugin.search",
+            "plugin",
+            "[<text>] [--kind content|code] [--registry <r>]",
+            "plugins the added registries list",
+            || schema_of::<plugin::SearchArgs>("plugin.search"),
+        )
+    },
+    Command {
+        output: output_of::<plugin::out::InfoOutput>(),
+        ..cmd(
+            "plugin.info",
+            "plugin",
+            "<id>",
+            "what each registry signs about a plugin, and its installed row",
+            || schema_of::<plugin::IdArgs>("plugin.info"),
+        )
+    },
+    Command {
+        output: output_of::<plugin::out::LsOutput>(),
+        ..cmd(
+            "plugin.ls",
+            "plugin",
+            "",
+            "installed plugins, bundled ones, problems; REGISTRY_STALE warnings",
+            || schema_of::<project::NoArgs>("plugin.ls"),
+        )
+    },
+    Command {
+        output: output_of::<plugin::out::SuggestOutput>(),
+        ..act(
+            "plugin.suggest",
+            "plugin",
+            "<id> --reason <text>",
+            "suggest a plugin to the owner for this project (never an approval)",
+            || schema_of::<plugin::SuggestArgs>("plugin.suggest"),
+        )
+    },
+    Command {
+        output: output_of::<plugin::out::InstallOutput>(),
+        ..act(
+            "plugin.install",
+            "plugin",
+            "<id>[@<v>] [--registry <r>]",
+            "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
+            || schema_of::<plugin::InstallArgs>("plugin.install"),
+        )
+    },
+    Command {
+        output: output_of::<plugin::out::InstallOutput>(),
+        ..act(
+            "plugin.update",
+            "plugin",
+            "<id>[@<v>] [--registry <r>]",
+            "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
+            || schema_of::<plugin::InstallArgs>("plugin.update"),
+        )
+    },
+    Command {
+        output: output_of::<plugin::out::RemoveOutput>(),
+        ..act(
+            "plugin.rm",
+            "plugin",
+            "<id> [--purge-data]",
+            "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
+            || schema_of::<plugin::RmArgs>("plugin.rm"),
+        )
+    },
+    Command {
+        output: output_of::<plugin::out::StateOutput>(),
+        ..act(
+            "plugin.enable",
+            "plugin",
+            "<id>",
+            "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
+            || schema_of::<plugin::IdArgs>("plugin.enable"),
+        )
+    },
+    Command {
+        output: output_of::<plugin::out::StateOutput>(),
+        ..act(
+            "plugin.disable",
+            "plugin",
+            "<id>",
+            "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
+            || schema_of::<plugin::IdArgs>("plugin.disable"),
+        )
+    },
+    Command {
+        output: output_of::<plugin::out::CommandsOutput>(),
+        ..cmd(
+            "plugin.commands",
+            "plugin",
+            "[<id>]",
+            "plugin commands you can run: fin <id> <command> --<arg> <v>…; fin help <id> is one plugin's",
+            || schema_of::<plugin::CommandsArgs>("plugin.commands"),
+        )
+    },
+    Command {
+        output: output_of::<plugin::out::RegistryLsOutput>(),
+        ..cmd(
+            "registry.ls",
+            "registry",
+            "",
+            "the added plugin registries and their state",
+            || schema_of::<project::NoArgs>("registry.ls"),
+        )
+    },
+    Command {
+        output: output_of::<plugin::out::RegistryEntry>(),
+        ..cmd(
+            "registry.status",
+            "registry",
+            "<id>",
+            "one registry: trusted versions, expiry, staleness, last refresh",
+            || schema_of::<plugin::RegistryIdArgs>("registry.status"),
+        )
+    },
+    Command {
+        output: output_of::<plugin::out::RefreshOutput>(),
+        ..act(
+            "registry.refresh",
+            "registry",
+            "[<id>]",
+            "refresh one registry or all (installs nothing for fin)",
+            || schema_of::<plugin::RefreshArgs>("registry.refresh"),
+        )
+    },
+    Command {
+        output: output_of::<plugin::out::RegistryEntry>(),
+        ..act(
+            "registry.add",
+            "registry",
+            "<id> --dir <path> (--root <file>|--root-sha256 <hex>)",
+            "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
+            || schema_of::<plugin::AddArgs>("registry.add"),
+        )
+    },
+    Command {
+        output: output_of::<plugin::out::RemoveOutput>(),
+        ..act(
+            "registry.rm",
+            "registry",
+            "<id>",
+            "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
+            || schema_of::<plugin::RegistryIdArgs>("registry.rm"),
+        )
+    },
+    Command {
+        output: output_of::<plugin::out::ForgetOutput>(),
+        ..act(
+            "registry.forget",
+            "registry",
+            "--root <sha256>",
+            "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
+            || schema_of::<plugin::ForgetArgs>("registry.forget"),
+        )
+    },
 ];
 
 pub const JOB_COMMANDS: &[Command] = &[
-    cmd(
-        "job.ls",
-        "job",
-        "[--state <s>]… [--kind <k>] [--mine] [--limit <n>] [--cursor <c>]",
-        "the jobs this principal sees (its own; every owner's with jobs.control), newest first",
-        || schema_of::<job::LsArgs>("job.ls"),
-    ),
-    cmd(
-        "job.show",
-        "job",
-        "<id>",
-        "one job's view (another owner's or out of reach: JOB_NOT_FOUND)",
-        || schema_of::<job::IdArgs>("job.show"),
-    ),
-    act(
-        "job.cancel",
-        "job",
-        "<id>",
-        "cancel a job; its view once the run ended",
-        || schema_of::<job::IdArgs>("job.cancel"),
-    ),
-    act(
-        "job.pause",
-        "job",
-        "(<id>|--all)",
-        "pause a job, or dispatch and every job (--all: jobs.control)",
-        || schema_of::<job::TargetArgs>("job.pause"),
-    ),
-    act(
-        "job.resume",
-        "job",
-        "(<id>|--all)",
-        "resume a paused job, or every job and dispatch (--all)",
-        || schema_of::<job::TargetArgs>("job.resume"),
-    ),
-    cmd(
-        "wait",
-        "job",
-        "<id>… [--any] [--timeout <s>]",
-        "wait for jobs: exit 0 succeeded, 4 JOB_FAILED, 5 WAIT_TIMEOUT",
-        || schema_of::<job::WaitArgs>("wait"),
-    ),
+    Command {
+        output: output_of::<job::out::LsOutput>(),
+        ..cmd(
+            "job.ls",
+            "job",
+            "[--state <s>]… [--kind <k>] [--mine] [--limit <n>] [--cursor <c>]",
+            "the jobs this principal sees (its own; every owner's with jobs.control), newest first",
+            || schema_of::<job::LsArgs>("job.ls"),
+        )
+    },
+    Command {
+        output: output_of::<job::out::JobView>(),
+        ..cmd(
+            "job.show",
+            "job",
+            "<id>",
+            "one job's view (another owner's or out of reach: JOB_NOT_FOUND)",
+            || schema_of::<job::IdArgs>("job.show"),
+        )
+    },
+    Command {
+        output: output_of::<job::out::JobView>(),
+        ..act(
+            "job.cancel",
+            "job",
+            "<id>",
+            "cancel a job; its view once the run ended",
+            || schema_of::<job::IdArgs>("job.cancel"),
+        )
+    },
+    Command {
+        output: output_of::<job::out::TargetOutput>(),
+        ..act(
+            "job.pause",
+            "job",
+            "(<id>|--all)",
+            "pause a job, or dispatch and every job (--all: jobs.control)",
+            || schema_of::<job::TargetArgs>("job.pause"),
+        )
+    },
+    Command {
+        output: output_of::<job::out::TargetOutput>(),
+        ..act(
+            "job.resume",
+            "job",
+            "(<id>|--all)",
+            "resume a paused job, or every job and dispatch (--all)",
+            || schema_of::<job::TargetArgs>("job.resume"),
+        )
+    },
+    Command {
+        output: output_of::<job::out::WaitOutput>(),
+        ..cmd(
+            "wait",
+            "job",
+            "<id>… [--any] [--timeout <s>]",
+            "wait for jobs: exit 0 succeeded, 4 JOB_FAILED, 5 WAIT_TIMEOUT",
+            || schema_of::<job::WaitArgs>("wait"),
+        )
+    },
 ];
 
 pub const APPROVAL_COMMANDS: &[Command] = &[
-    cmd(
-        "approval.wait",
-        "approval",
-        "<id> [--timeout <s>]",
-        "wait <=90 s for a person's answer: exit 0 allowed, 7 APPROVAL_DENIED, 8 still pending",
-        || schema_of::<approval::WaitArgs>("approval.wait"),
-    ),
-    cmd(
-        "approval.ls",
-        "approval",
-        "[--status open|answered|expired] [--session <id>]",
-        "this session's approvals, newest first",
-        || schema_of::<approval::LsArgs>("approval.ls"),
-    ),
+    Command {
+        output: output_of::<agent::out::ApprovalWaitOutput>(),
+        ..cmd(
+            "approval.wait",
+            "approval",
+            "<id> [--timeout <s>]",
+            "wait <=90 s for a person's answer: exit 0 allowed, 7 APPROVAL_DENIED, 8 still pending",
+            || schema_of::<approval::WaitArgs>("approval.wait"),
+        )
+    },
+    Command {
+        output: output_of::<agent::out::ApprovalLsOutput>(),
+        ..cmd(
+            "approval.ls",
+            "approval",
+            "[--status open|answered|expired] [--session <id>]",
+            "this session's approvals, newest first",
+            || schema_of::<approval::LsArgs>("approval.ls"),
+        )
+    },
 ];
 
 pub const AGENT_COMMANDS: &[Command] = &[
-    act(
-        "agent.spawn",
-        "agent",
-        "--role <r> --brief <text|@file> [--mode <m>] [--budget <tokens|usd>] [--model <m>] [--co-writer]",
-        "start a child session on a child branch of yours, or with --co-writer on your own branch: {session, branch} at once",
-        || schema_of::<agent::SpawnArgs>("agent.spawn"),
-    ),
-    cmd(
-        "agent.wait",
-        "agent",
-        "<id>... [--any] [--timeout <s>]",
-        "wait <=90 s for children to be done: status, branch, summary; exit 5 WAIT_TIMEOUT, repeat",
-        || schema_of::<agent::WaitArgs>("agent.wait"),
-    ),
-    cmd("agent.ls", "agent", "", "your children", || {
-        schema_of::<agent::LsArgs>("agent.ls")
-    }),
-    act(
-        "agent.send",
-        "agent",
-        "<id> <text>",
-        "prompt an idle child, steer a running one",
-        || schema_of::<agent::SendArgs>("agent.send"),
-    ),
-    act(
-        "agent.stop",
-        "agent",
-        "<id>",
-        "end a child (its branch stays: fin merge <branch> into yours)",
-        || schema_of::<agent::StopArgs>("agent.stop"),
-    ),
-    act(
-        "agent.rollback",
-        "agent",
-        "<id> --to-run <seq>",
-        "undo a child's runs after <seq>, all or nothing (CONFLICT: nothing changed)",
-        || schema_of::<agent::RollbackArgs>("agent.rollback"),
-    ),
-    act(
-        "agent.resume",
-        "agent",
-        "<id> [text...] [--resend-returned]",
-        "resume a child you interrupted, with text or the steers it handed back (else ask a person)",
-        || schema_of::<agent::ResumeArgs>("agent.resume"),
-    ),
-    act(
-        "agent.interrupt",
-        "agent",
-        "<id>",
-        "interrupt a child (its branch stays; you may resume it: fin agent resume)",
-        || schema_of::<agent::InterruptArgs>("agent.interrupt"),
-    ),
+    Command {
+        output: output_of::<agent::out::SpawnOutput>(),
+        ..act(
+            "agent.spawn",
+            "agent",
+            "--role <r> --brief <text|@file> [--mode <m>] [--budget <tokens|usd>] [--model <m>] [--co-writer]",
+            "start a child session on a child branch of yours, or with --co-writer on your own branch: {session, branch} at once",
+            || schema_of::<agent::SpawnArgs>("agent.spawn"),
+        )
+    },
+    Command {
+        output: output_of::<agent::out::WaitOutput>(),
+        ..cmd(
+            "agent.wait",
+            "agent",
+            "<id>... [--any] [--timeout <s>]",
+            "wait <=90 s for children to be done: status, branch, summary; exit 5 WAIT_TIMEOUT, repeat",
+            || schema_of::<agent::WaitArgs>("agent.wait"),
+        )
+    },
+    Command {
+        output: output_of::<agent::out::LsOutput>(),
+        ..cmd("agent.ls", "agent", "", "your children", || {
+            schema_of::<agent::LsArgs>("agent.ls")
+        })
+    },
+    Command {
+        output: output_of::<agent::out::SendOutput>(),
+        ..act(
+            "agent.send",
+            "agent",
+            "<id> <text>",
+            "prompt an idle child, steer a running one",
+            || schema_of::<agent::SendArgs>("agent.send"),
+        )
+    },
+    Command {
+        output: output_of::<agent::out::SessionBrief>(),
+        ..act(
+            "agent.stop",
+            "agent",
+            "<id>",
+            "end a child (its branch stays: fin merge <branch> into yours)",
+            || schema_of::<agent::StopArgs>("agent.stop"),
+        )
+    },
+    Command {
+        output: output_of::<agent::out::RollbackOutput>(),
+        ..act(
+            "agent.rollback",
+            "agent",
+            "<id> --to-run <seq>",
+            "undo a child's runs after <seq>, all or nothing (CONFLICT: nothing changed)",
+            || schema_of::<agent::RollbackArgs>("agent.rollback"),
+        )
+    },
+    Command {
+        output: output_of::<agent::out::ResumeOutput>(),
+        ..act(
+            "agent.resume",
+            "agent",
+            "<id> [text...] [--resend-returned]",
+            "resume a child you interrupted, with text or the steers it handed back (else ask a person)",
+            || schema_of::<agent::ResumeArgs>("agent.resume"),
+        )
+    },
+    Command {
+        output: output_of::<agent::out::SessionBrief>(),
+        ..act(
+            "agent.interrupt",
+            "agent",
+            "<id>",
+            "interrupt a child (its branch stays; you may resume it: fin agent resume)",
+            || schema_of::<agent::InterruptArgs>("agent.interrupt"),
+        )
+    },
 ];

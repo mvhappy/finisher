@@ -75,7 +75,7 @@
 //   `unreadable` layers.
 import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { type FinError, HOOK_CLASSES, HOOK_LIMITS, type HookEvent, type HookLayer, type Session } from "@finisher/contracts";
+import { type FinError, HOOK_CLASSES, HOOK_LIMITS, type HookEvent, type HookLayer, isAgentSession, type Session } from "@finisher/contracts";
 import type { HookRequest, HookSession, PluginHookRequest } from "@finisher/core-types";
 import { Effect } from "effect";
 import { RACY_MS } from "../agent/file-cache.ts";
@@ -371,7 +371,7 @@ class Engine implements HookEngineImpl {
     if (all === undefined) return [];
     const commands = event === "PreCommand" || event === "PostCommand";
     return all.filter((h) => {
-      if (commands && at.principal.kind !== "agent" && h.spec?.principals !== "all") return false;
+      if (commands && !isAgentSession(at.principal) && h.spec?.principals !== "all") return false;
       const match = h.spec?.match;
       return match === undefined || (at.names ?? []).some((n) => globMatch(match, n));
     });

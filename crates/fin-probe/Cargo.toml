@@ -38,9 +38,16 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
 
-# The final path of a probed file's handle (`GetFinalPathNameByHandleW`).
+# The final path of a probed file's handle (`GetFinalPathNameByHandleW`); a name created
+# relative to an open folder handle (`NtCreateFile`, #396).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61", features = [
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+] }
 
 [dev-dependencies]
 # `tests/media.rs`: rotated, VFR and edited files from the muxer's test knobs.

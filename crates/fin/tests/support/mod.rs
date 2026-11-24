@@ -3,7 +3,8 @@
 //! `Server::start()` spawns `node apps/finisherd/src/main.ts --server-data <tmp>` and waits for
 //! `finisherd.json`. When Node 24+, `pnpm install` or the fin-node binary is missing it returns
 //! `None` (after printing why) — but never silently: each test binary also has
-//! `server_tests_ran_or_explicitly_skipped`, which fails in that case unless
+//! `server_tests_ran_or_explicitly_skipped`, which fails in that case (or when the test-hooks
+//! binary is missing) with one message naming the build to run (`SETUP_COMMAND`), unless
 //! `FIN_SKIP_SERVER_TESTS=1` says the skip is intended. With `FIN_REQUIRE_SERVER=1` (CI) every
 //! server test panics instead of skipping. The server is killed when the guard drops,
 //! including when a test panics.
@@ -14,6 +15,7 @@ pub mod agent_host;
 pub mod auth;
 pub mod console;
 pub mod fontserver;
+pub mod registry;
 pub mod scripted;
 pub mod settings;
 
@@ -62,7 +64,13 @@ pub fn real_tempdir() -> (TempDir, PathBuf) {
     (dir, real)
 }
 
-fn why_unavailable(root: &Path) -> Option<String> {
+/// The one command that builds what the server tests need, run from the repository root: cargo
+/// cannot run it from inside its own tests (each test binary would start it, while cargo holds its
+/// lock on the target dir), so a missing build fails with this command instead (#507).
+pub const SETUP_COMMAND: &str = "pnpm install && pnpm --filter @finisher/fin-node build && pnpm --filter @finisher/fin-node build:test";
+
+/// Why this machine's Node cannot run finisherd, if it cannot.
+fn node_problem() -> Option<String> {
     let version = match Command::new("node").arg("--version").output() {
         Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).trim().to_string(),
         _ => return Some("`node` is not on PATH (source .superpowers/env.sh)".into()),
@@ -73,25 +81,73 @@ fn why_unavailable(root: &Path) -> Option<String> {
         .next()
         .and_then(|m| m.parse().ok())
         .unwrap_or(0);
-    if major < 24 {
-        return Some(format!(
-            "finisherd needs Node 24+, found {version} (source .superpowers/env.sh)"
-        ));
-    }
-    if !root.join("apps/finisherd/node_modules").is_dir() {
-        return Some("apps/finisherd/node_modules is missing (run `pnpm install`)".into());
-    }
-    let binary = std::fs::read_dir(root.join("packages/fin-node"))
+    (major < 24)
+        .then(|| format!("finisherd needs Node 24+, found {version} (source .superpowers/env.sh)"))
+}
+
+/// Whether `dir` holds a napi `.node` binary.
+fn has_node_binary(dir: &Path) -> bool {
+    std::fs::read_dir(dir)
         .map(|entries| {
             entries
                 .flatten()
                 .any(|e| e.file_name().to_string_lossy().ends_with(".node"))
         })
-        .unwrap_or(false);
-    if !binary {
-        return Some("no fin-node binary (run `pnpm --filter @finisher/fin-node build`)".into());
+        .unwrap_or(false)
+}
+
+/// What finisherd itself needs and `root` lacks: its packages and the fin-node binary.
+fn missing_server_builds(root: &Path) -> Vec<String> {
+    let mut missing = Vec::new();
+    if !root.join("apps/finisherd/node_modules").is_dir() {
+        missing.push("apps/finisherd/node_modules is missing".to_string());
     }
-    None
+    if !has_node_binary(&root.join("packages/fin-node")) {
+        missing.push("no fin-node binary in packages/fin-node".to_string());
+    }
+    missing
+}
+
+/// Every build the server tests need that `root` lacks: finisherd's, and the test-hooks fin-node
+/// binary in `packages/fin-node/test/native` that the font, alias, plugin and agent tests load.
+pub fn missing_builds(root: &Path) -> Vec<String> {
+    let mut missing = missing_server_builds(root);
+    if !has_node_binary(&root.join("packages/fin-node/test/native")) {
+        missing.push("no test-hooks fin-node binary in packages/fin-node/test/native".to_string());
+    }
+    missing
+}
+
+/// The one setup failure for `missing`: each gap and the command that fills them all.
+pub fn setup_failure(missing: &[String]) -> String {
+    format!(
+        "fin's server tests cannot run: {}. Build the JS side once from the repository root: `{SETUP_COMMAND}`; or set {SKIP_ENV}=1 to skip them on purpose",
+        missing.join("; ")
+    )
+}
+
+/// The setup failure for a Node problem and the missing builds: the build command only when a
+/// build is missing (it does not fix the Node version).
+pub fn server_failure(node: Option<String>, builds: &[String]) -> Option<String> {
+    match (node, builds.is_empty()) {
+        (None, true) => None,
+        (Some(node), true) => Some(format!(
+            "fin's server tests cannot run: {node}; or set {SKIP_ENV}=1 to skip them on purpose"
+        )),
+        (node, false) => Some(setup_failure(
+            &node
+                .into_iter()
+                .chain(builds.iter().cloned())
+                .collect::<Vec<_>>(),
+        )),
+    }
+}
+
+fn why_unavailable(root: &Path) -> Option<String> {
+    node_problem().or_else(|| {
+        let missing = missing_server_builds(root);
+        (!missing.is_empty()).then(|| format!("{} (run `{SETUP_COMMAND}`)", missing.join("; ")))
+    })
 }
 
 /// Set (to `1`) in CI: a missing Node or fin-node binary fails every server test.
@@ -104,18 +160,17 @@ fn env_on(name: &str) -> bool {
 }
 
 /// The body of each test binary's `server_tests_ran_or_explicitly_skipped`: passes when the
-/// server tests can run, or when `FIN_SKIP_SERVER_TESTS=1` asks to skip them.
+/// server tests can run (the test-hooks binary included, so none of them skips silently), or
+/// when `FIN_SKIP_SERVER_TESTS=1` asks to skip them.
 pub fn server_tests_ran_or_explicitly_skipped() {
-    let Some(reason) = why_unavailable(&repo_root()) else {
+    let Some(failure) = server_failure(node_problem(), &missing_builds(&repo_root())) else {
         return;
     };
     if env_on(SKIP_ENV) && !env_on(REQUIRE_ENV) {
-        eprintln!("SKIPPED fin server tests ({SKIP_ENV}=1): {reason}");
+        eprintln!("SKIPPED ({SKIP_ENV}=1) {failure}");
         return;
     }
-    panic!(
-        "fin's server tests cannot run: {reason}. Fix that, or set {SKIP_ENV}=1 to skip them on purpose"
-    );
+    panic!("{failure}");
 }
 
 /// A running finisherd with its own server-data directory.
@@ -307,6 +362,10 @@ pub fn fin_cmd(sd: &Path, cwd: &Path, args: &[&str]) -> Command {
         .env_remove("FIN_CREDENTIAL")
         .env_remove("FIN_PROJECT_DIR")
         .env_remove("FIN_TEST_AUTH_GATE")
+        .env_remove("FIN_TEST_ALIASES")
+        // Every success document is checked against the command's declared output (arch D54).
+        .env("FIN_TEST_CHECK_OUTPUT", "1")
+        .env_remove("FIN_TEST_OUTPUT_FIXTURE")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

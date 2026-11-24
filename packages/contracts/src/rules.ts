@@ -6,6 +6,7 @@
 import { Schema } from "effect";
 import { Mode } from "./agent-events.ts";
 import { ChallengeField } from "./auth.ts";
+import { CommandRenameFields } from "./command-rename.ts";
 
 const Count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
 
@@ -89,6 +90,7 @@ export const ListedRule = Schema.Struct({
   remembered: Schema.optionalKey(Schema.Literal(true)),
   /** A stored row standing as a deny of everything, and why (`whereInvalid`: it names a condition that is not one now, 7G Task 13). */
   refused: Schema.optionalKey(Schema.Literal("whereInvalid")),
+  ...CommandRenameFields,
 });
 export type ListedRule = typeof ListedRule.Type;
 

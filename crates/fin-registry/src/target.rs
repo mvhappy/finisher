@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use fin_plugin_api::{FeatureId, Manifest, Permission, Platform};
+use fin_plugin_api::{FeatureId, Manifest, Permission, Platform, PluginKind, Runtime};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -39,6 +39,16 @@ pub struct TargetCustom {
         skip_serializing_if = "Option::is_none"
     )]
     pub requires: Option<Vec<FeatureId>>,
+    /// A node plugin's Node range (the manifest's `runtime.node`) as `VersionReq` prints it, as
+    /// `hostApi` is; absent for any other runtime (#535). Search marks from it a range this
+    /// host's Node misses; the plan checks it against the manifest. Present means a string: a
+    /// signed `null` does not parse.
+    #[serde(
+        default,
+        deserialize_with = "present_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub node: Option<String>,
 }
 
 impl TargetCustom {
@@ -56,23 +66,31 @@ impl TargetCustom {
     }
 
     /// The metadata in a target's `custom` map, when it is valid package metadata: it parses
-    /// (a `requires` key holding a list), `hostApi` is a semver range, and `requires`, when present,
-    /// holds ids in the grammar, sorted and once each (#428). Search, `info` and the fetch read
-    /// it through this.
+    /// (a `requires` key holding a list, a `node` key a string), `hostApi` is a semver range,
+    /// `requires`, when present, holds ids in the grammar, sorted and once each (#428), and
+    /// `node`, when present, is a semver range on a code package (#535; a content pack has no
+    /// runtime, and a code package whose runtime is not node is the plan's `metadataMismatch`,
+    /// since the custom does not say its runtime). Search, `info` and the fetch read it through
+    /// this.
     pub fn from_map(m: &serde_json::Map<String, serde_json::Value>) -> Option<TargetCustom> {
         let c: TargetCustom = serde_json::from_value(serde_json::Value::Object(m.clone())).ok()?;
         let requires_ok = c
             .requires
             .as_deref()
             .is_none_or(|r| r.iter().all(FeatureId::is_valid) && r.windows(2).all(|w| w[0] < w[1]));
-        (requires_ok && semver::VersionReq::parse(&c.host_api).is_ok()).then_some(c)
+        let node_ok = c
+            .node
+            .as_deref()
+            .is_none_or(|n| c.kind == PluginKind::Code && semver::VersionReq::parse(n).is_ok());
+        (requires_ok && node_ok && semver::VersionReq::parse(&c.host_api).is_ok()).then_some(c)
     }
 
     /// The metadata in a target's `custom` map when it only parses (the shape, not the values):
     /// what picks the version an install fetches, so a malformed newest version is fetched and
     /// refused `REGISTRY_INVALID {reason: custom}` rather than skipped (review of #428).
-    /// A `requires` that is not a list of strings (`null`, a number, a list of numbers) is
-    /// read as absent here, so the version stays eligible and its fetch says why.
+    /// A `requires` that is not a list of strings (`null`, a number, a list of numbers), and a
+    /// `node` that is not a string (#535), are read as absent here, so the version stays
+    /// eligible and its fetch says why.
     pub fn parse_map(m: &serde_json::Map<String, serde_json::Value>) -> Option<TargetCustom> {
         let mut m = m.clone();
         if m.get("requires").is_some_and(|r| {
@@ -80,6 +98,9 @@ impl TargetCustom {
                 .is_some_and(|a| a.iter().all(serde_json::Value::is_string))
         }) {
             m.remove("requires");
+        }
+        if m.get("node").is_some_and(|n| !n.is_string()) {
+            m.remove("node");
         }
         serde_json::from_value(serde_json::Value::Object(m)).ok()
     }
@@ -90,6 +111,11 @@ fn present_list<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Option<Vec<FeatureId>>, D::Error> {
     Vec::<FeatureId>::deserialize(d).map(Some)
+}
+
+/// `node` when the key is there: a string, never `null` (absent is "not a node plugin").
+fn present_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
 }
 
 /// A target fetched by the TUF client, whose bytes matched its signed length and hashes.
@@ -138,6 +164,15 @@ pub fn custom_for(manifest: &Manifest, manifest_bytes: &[u8], bytes_unpacked: u6
         yanked: false,
         bytes_unpacked,
         requires: signed_requires(manifest),
+        node: node_range(manifest).map(ToString::to_string),
+    }
+}
+
+/// The manifest's Node range when its runtime is node, what a publisher signs as `node` (#535).
+pub fn node_range(manifest: &Manifest) -> Option<&semver::VersionReq> {
+    match &manifest.runtime {
+        Some(Runtime::Node { node, .. }) => Some(node),
+        _ => None,
     }
 }
 

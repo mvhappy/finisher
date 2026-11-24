@@ -5,7 +5,8 @@ import { FinRpcs } from "@finisher/contracts";
 import { REGISTRY, RegistrySchema, type RegistryCommand, type RegistryMatch, type RegistryRpc } from "@finisher/contracts/registry";
 import { Schema } from "effect";
 import { describe, expect, test } from "vitest";
-import { commandOf, commandOfArgv, commandsOf, RPC_ONLY } from "../src/agent/command-of.ts";
+import { commandNaming, commandOf, commandOfArgv, commandsOf, RPC_ONLY } from "../src/agent/command-of.ts";
+import { ALIAS_REGISTRY, aliasTx } from "./support/alias-registry.ts";
 
 const tags = [...FinRpcs.requests.keys()];
 const rpcOnly: ReadonlySet<string> = RPC_ONLY;
@@ -232,5 +233,51 @@ describe("the journal's argv naming", () => {
     expect(commandOfArgv({ argv: ["item", "trim", "c1", "x"] })).toBe("item.trim");
     expect(commandOfArgv({ argv: ["branch", "ls", "--all"] })).toBe("branch.ls");
     expect(commandOfArgv({ argv: [] })).toBeUndefined();
+  });
+});
+
+// Arch D54 (#325): a renamed command's old names, over a synthetic registry (the real one has
+// none before the first public release).
+describe("command aliases", () => {
+  const naming = commandNaming(ALIAS_REGISTRY);
+  const put = aliasTx({ op: "item.insert", asset: "a1" });
+
+  test("candidates_tie_each_spelling_to_its_own_command", () => {
+    expect(naming.candidatesOf("tx.commit", put)).toEqual([
+      { command: "item.insert", spelling: "item.insert", via: "current" },
+      { command: "item.insert", spelling: "clip.put", via: "alias" },
+      { command: "item.insert", spelling: "clip.place", via: "retired" },
+      { command: "item.place", spelling: "item.place", via: "current" },
+      { spelling: "rpc:tx.commit", via: "rpc" },
+    ]);
+    // A server-named and a host-named call: the plugin's name has no registry command.
+    expect(naming.candidatesOf("media.render", {})[0]).toEqual({ command: "render", spelling: "render", via: "current" });
+    expect(naming.candidatesOf("tx.commit", put, { via: { plugin: "@acme/tools@1.0.0", command: "tidy" } })[0]).toEqual({ spelling: "plugin:@acme/tools/tidy", via: "server" });
+  });
+
+  test("commands_of_lists_aliases_after_the_current_name_and_before_rpc", () => {
+    expect(naming.commandsOf("tx.commit", put)).toEqual(["item.insert", "clip.put", "clip.place", "item.place", "rpc:tx.commit"]);
+    expect(naming.commandsOf("tx.commit", aliasTx({ op: "item.insert" }, { op: "x.y" }))).toEqual(["item.insert", "clip.put", "clip.place", "item.place", "batch", "rpc:tx.commit"]);
+    // A plugin command keeps the name the host gives it, whatever its transaction holds.
+    expect(naming.commandsOf("tx.commit", put, { via: { plugin: "@acme/tools@1.0.0", command: "tidy" } })[0]).toBe("plugin:@acme/tools/tidy");
+    expect(naming.commandsOf("plugin.command.run", { name: "plugin:@acme/tools/tidy" })).toEqual(["plugin:@acme/tools/tidy", "rpc:plugin.command.run"]);
+    // The exported registry has no alias: the names are unchanged.
+    expect(commandsOf("tx.commit", aliasTx({ op: "item.split", item: "c1" }))).toEqual(["item.split", "rpc:tx.commit"]);
+  });
+
+  test("the_journal_names_a_fin_call_by_its_command_id", () => {
+    expect(naming.commandOfArgv({ argv: ["item", "insert", "--asset", "a1"] })).toBe("clip.place");
+    expect(naming.commandOfArgv({ argv: ["clip", "put", "--asset", "a1"] })).toBe("clip.place");
+    expect(naming.commandOfArgv({ argv: ["clip", "place"] })).toBe("clip.place");
+    expect(naming.commandOfArgv({ argv: ["render", "out.mp4"] })).toBe("render");
+    // Not a registry spelling: the words as given (the journal maps them to `other`).
+    expect(naming.commandOfArgv({ argv: ["nothing", "here"] })).toBe("nothing.here");
+  });
+
+  test("a_rule_pattern_reports_old_names", () => {
+    expect(naming.renameOf("clip.put")).toEqual({ renamed: { to: "item.insert", state: "live" }, oldNamesOnly: true });
+    expect(naming.renameOf("clip.place")).toEqual({ renamed: { to: "item.insert", state: "retired" }, oldNamesOnly: true });
+    expect(naming.renameOf("clip.*")).toEqual({ oldNamesOnly: true });
+    for (const pattern of ["item.*", "item.insert", "**", "rpc:tx.commit", "tool:Bash", "plugin:@acme/*"]) expect(naming.renameOf(pattern), pattern).toEqual({});
   });
 });

@@ -2,9 +2,9 @@
 //! directory, adopting or encoding, the write and its read-back. [`super::plan_step`] plans it
 //! under the store lock and [`super::apply_step`] applies the [`Outcome`] under it again.
 
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use fin_core::CoreError;
 use serde_json::json;
@@ -12,19 +12,23 @@ use serde_json::json;
 use super::policy::Fence;
 use super::prepare::{Prep, adoptable};
 use super::{Attempt, MAX_FAILED_READS, READBACK_DELAY, READBACK_RETRIES, Row};
-use crate::reserved::{is_linked, no_links};
-use crate::{StoreError, fsio, segment};
+use crate::folder::{FolderKey, ReadHow, SegmentStore};
+use crate::reserved::is_linked;
+use crate::{StoreError, segment};
 
 /// A planned step: the next unexported rows of `branch` and what writing them needs.
 pub(super) struct StepIo {
     pub(super) branch: String,
     pub(super) rows: Vec<Row>,
     pub(super) prev: Option<String>,
-    pub(super) dir: PathBuf,
+    pub(super) folder: Arc<dyn SegmentStore>,
+    pub(super) dir: FolderKey,
     /// The attempt of a failed write to retry with the same bytes.
     pub(super) retry: Option<Attempt>,
     pub(super) prep: Prep,
     pub(super) fence: Fence,
+    /// Checked with the fence: a twin marked by another project of the id stops the step.
+    pub(super) twin: crate::devices::TwinMark,
     #[cfg(any(test, feature = "test-hooks"))]
     pub(super) fail_at: Option<super::FailPoint>,
     #[cfg(any(test, feature = "test-hooks"))]
@@ -64,13 +68,19 @@ impl StepIo {
         let Ok(lease_epoch) = self.fence.check() else {
             return (Outcome::Stopped { keep: self.retry }, false);
         };
+        if self.twin.marked() {
+            return (Outcome::Stopped { keep: self.retry }, false);
+        }
         // Never through a link (`crate::reserved`): checked before `create_dir_all`, which
         // would follow one, and after it.
-        let made = no_links(&self.dir)
-            .and_then(|()| fs::create_dir_all(&self.dir))
-            .and_then(|()| no_links(&self.dir));
+        let folder = self.folder.as_ref();
+        let dirs = std::slice::from_ref(&self.dir);
+        let made = folder
+            .validate(dirs)
+            .and_then(|()| folder.make_dir(&self.dir))
+            .and_then(|()| folder.validate(dirs));
         if let Err(e) = made {
-            let error = folder_error(&self.dir, &self.branch, &e);
+            let error = folder_error(&folder.describe(&self.dir), &self.branch, &e);
             return (
                 Outcome::Failed {
                     error,
@@ -84,7 +94,8 @@ impl StepIo {
             None => {
                 let prev = self.prev.as_deref();
                 let id = &self.prep.project_id;
-                if let Some(found) = adoptable(id, &self.branch, &self.dir, &self.rows, prev) {
+                let dir = &self.dir;
+                if let Some(found) = adoptable(folder, id, &self.branch, dir, &self.rows, prev) {
                     return (Outcome::Adopted(found), false);
                 }
                 let prev = self.prev.clone();
@@ -102,27 +113,35 @@ impl StepIo {
 
     /// Writes `a` and verifies it by read-back.
     fn write(&self, a: Attempt) -> Outcome {
+        let folder = self.folder.as_ref();
         let dir = &self.dir;
+        let dirs = std::slice::from_ref(dir);
         #[cfg(any(test, feature = "test-hooks"))]
         if self.fail_at == Some(super::FailPoint::AfterTempWrite) {
-            let _ = fs::write(dir.join(crate::names::temp_name()), &a.bytes);
+            if let Ok(tmp) = dir.child(&crate::names::temp_name()) {
+                let _ = folder.put_once(&tmp, &a.bytes);
+            }
             return Outcome::Fault { keep: a };
         }
         #[cfg(any(test, feature = "test-hooks"))]
         self.hooks.at(crate::tick::hooks::TickPoint::ExportWrite);
-        // The fence, right before the write.
-        if !self.fence.check().is_ok_and(|e| a.epoch <= e) {
+        // The fence, right before the write: the lease, and no twin marked since (#523).
+        if !self.fence.check().is_ok_and(|e| a.epoch <= e) || self.twin.marked() {
             return Outcome::Stopped { keep: Some(a) };
         }
-        if let Err(e) = no_links(dir) {
-            return self.failed(dir, &e, a);
+        if let Err(e) = folder.validate(dirs) {
+            return self.failed(&folder.describe(dir), &e, a);
         }
-        let written = fsio::write_once(dir, &a.name, &a.bytes);
+        let key = match dir.child(&a.name) {
+            Ok(k) => k,
+            Err(e) => return self.failed(&folder.describe(dir), &io::Error::from(e), a),
+        };
+        let written = folder.put_once(&key, &a.bytes);
         #[cfg(any(test, feature = "test-hooks"))]
         if self.fail_at == Some(super::FailPoint::AfterRename) {
             return Outcome::Fault { keep: a };
         }
-        let target = dir.join(&a.name);
+        let target = folder.describe(&key);
         // Absent after a write that did not plainly fail: SMB may not show a fresh rename yet.
         let plain_failure = written.as_ref().is_err_and(|e| {
             !matches!(
@@ -137,7 +156,7 @@ impl StepIo {
             .map_or_else(|e| e.kind() == io::ErrorKind::AlreadyExists, |()| true);
         let retries = if plain_failure { 0 } else { READBACK_RETRIES };
         let mut a = a;
-        match read_back(&target, &a.hash, retries) {
+        match read_back(folder, &key, &a.hash, retries) {
             ReadBack::Ours => {}
             ReadBack::Other(why) => {
                 return Outcome::Collision {
@@ -168,8 +187,8 @@ impl StepIo {
             }
         }
         // A link swapped in during the write: what was read back may lie outside the project.
-        if let Err(e) = no_links(dir) {
-            return self.failed(dir, &e, a);
+        if let Err(e) = folder.validate(dirs) {
+            return self.failed(&folder.describe(dir), &e, a);
         }
         #[cfg(any(test, feature = "test-hooks"))]
         if self.fail_at == Some(super::FailPoint::BeforeMarkExported) {
@@ -194,11 +213,11 @@ enum ReadBack {
     Missing(io::Error),
 }
 
-/// Reads `path` back uncached; `NotFound` is retried `retries` times.
-fn read_back(path: &Path, hash: &str, retries: u32) -> ReadBack {
+/// Reads `key` back uncached; `NotFound` is retried `retries` times.
+fn read_back(folder: &dyn SegmentStore, key: &FolderKey, hash: &str, retries: u32) -> ReadBack {
     let mut left = retries;
     let bytes = loop {
-        match fsio::read_uncached(path) {
+        match folder.read(key, ReadHow::Uncached) {
             Ok(b) => break b,
             Err(e) if e.kind() == io::ErrorKind::NotFound && left > 0 => {
                 left -= 1;

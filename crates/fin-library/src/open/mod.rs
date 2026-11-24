@@ -26,6 +26,10 @@
 //! dataless policy off ([`crate::process`]) a read of an evicted file fails `EDEADLK` instead
 //! of downloading; on Linux no in-kernel placeholder exists to race.
 
+mod absolute;
+
+pub use absolute::{AbsoluteOpenError, open_absolute, split_absolute};
+
 use std::fs::File;
 use std::io;
 use std::path::Path;

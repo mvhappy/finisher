@@ -5,8 +5,8 @@
 //! entry. A source that cannot be read is kept as its issue. At most [`MAX_OPEN`] entries, the
 //! least recently used out first.
 //!
-//! **Reuse re-checks the file** (plan 6A Task 11-12 review M4): the path is opened again through
-//! the no-follow opener, which checks it against the manifest's size, mtime and id, and the
+//! **Reuse re-checks the file** (plan 6A Task 11-12 review M4): the input is opened again through
+//! the no-follow opener, which checks it against the binding's size, mtime and id, and the
 //! handle it gives must be the file the entry holds (device and inode); otherwise the entry is
 //! dropped and the source opened afresh. A file replaced or rewritten between two jobs of one
 //! worker is therefore never read through the old handle.
@@ -17,20 +17,18 @@
 //! `MEDIA_MEMORY` limit (half the RAM, at most 6 GiB, `apps/finisherd/src/jobs/kinds/media.look.ts`)
 //! holds with room for the GPU's staging, the PNG encoder and the decoders' frames in flight.
 //!
-//! Originals open through `fin-library`'s no-follow opener ([`open_original`]): the file's
-//! directory is the root, the file name the one component below it, and the open is refused
-//! when the file's size, mtime or id differ from the manifest's.
+//! Originals open by name through the job's [`Inputs`] (`bound.rs`, #327): `fin-library`'s
+//! no-follow opener, refused when the file's size, mtime or id differ from the binding's.
 
 use std::fs::File;
-use std::path::{Path, PathBuf};
 
 use fin_codecs::{DecodeThreads, FrameReader, ProbeResult};
 use fin_compositor::LayerIssue;
 use fin_container::Limits;
-use fin_library::{Expect, OpenError, RawRel};
-use fin_media::jobs::{LOOK_MAX_SIDE, ManifestAsset, ManifestProxy, OriginalFile};
+use fin_media::jobs::{LOOK_MAX_SIDE, ManifestAsset, ManifestProxy};
 use serde_json::{Value, json};
 
+use super::bound::{FileInput, Inputs};
 use super::proxy_source::{self, ProxySide, Refusal};
 
 /// Sources kept open.
@@ -50,80 +48,27 @@ pub struct OpenRefusal {
     pub message: String,
 }
 
-/// Opens `o` read-only through the no-follow opener, checked against its recorded facts.
-/// The path may be absolute anywhere and its parent directories may be links: only the file
-/// itself is opened no-follow (review L3; the manifest is the host's, not the worker's).
-pub fn open_original(o: &OriginalFile) -> Result<File, OpenRefusal> {
-    open_original_in(o, None)
-}
-
-/// [`open_original`], and with `confine` only below that directory (no `..`): `--replay`'s
-/// guard against a bug report's manifest naming files elsewhere on the machine.
-pub fn open_original_in(o: &OriginalFile, confine: Option<&Path>) -> Result<File, OpenRefusal> {
-    let refuse = |reason, message: String| OpenRefusal { reason, message };
-    let path = Path::new(&o.path);
-    if let Some(root) = confine
-        && (!path.starts_with(root)
-            || path
-                .components()
-                .any(|c| c == std::path::Component::ParentDir))
-    {
-        return Err(refuse(
-            "outsideReplay",
-            format!("{} is outside the replay directory", o.path),
-        ));
-    }
-    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
-        return Err(refuse("notAbsolute", format!("{} names no file", o.path)));
-    };
-    if !path.is_absolute() {
-        return Err(refuse("notAbsolute", format!("{} is not absolute", o.path)));
-    }
-    let name = name
-        .to_str()
-        .ok_or_else(|| refuse("badName", format!("{} is not UTF-8", o.path)))?;
-    let rel = RawRel::new(vec![name.as_bytes().to_vec()])
-        .map_err(|e| refuse("badName", format!("{}: {e}", o.path)))?;
-    let mut wire = json!({ "size": o.size, "mtimeNs": o.mtime_ns });
-    if let Some(id) = &o.file_id {
-        wire["fileId"] = json!(id);
-    }
-    let expect: Expect = serde_json::from_value(wire)
-        .map_err(|e| refuse("badManifest", format!("{}: {e}", o.path)))?;
-    fin_library::open_for_read(dir, &rel, &expect, false).map_err(|e| {
-        let reason = match &e {
-            OpenError::CloudOnly => "cloudOnly",
-            OpenError::Changed => "changed",
-            OpenError::NotFound => "notFound",
-            OpenError::Escapes => "escapes",
-            OpenError::NameSurrogate => "link",
-            OpenError::Io(_) => "io",
-        };
-        refuse(reason, e.to_string())
-    })
-}
-
 /// What to do about an original the host refused as `changed`: its content is not the model's.
 pub const CHANGED_FIX: &str =
     "the file changed since it was added: re-add the asset, or restore the file";
 
-/// Why `a` has no original in its manifest, as `ORIGINALS_MISSING` says it: the message and the
-/// details (`{asset, reason, fix?}`). The reason is the host's refusal (`link`, `escapes`,
-/// `changed`, `cloudOnly`, `io`: 6E Task 7b), else `notFound`; `changed` carries the way back in
-/// `fix`, which finisherd lifts to the error's.
-pub fn absent(a: &ManifestAsset) -> (String, Value) {
-    match a.refused.as_deref() {
+/// Why `asset` has no original here, as `ORIGINALS_MISSING` says it: the message and the
+/// details (`{asset, reason, fix?}`). The reason is the binding's (the host's refusal: `link`,
+/// `escapes`, `changed`, `cloudOnly`, `io`: 6E Task 7b), else `notFound`; `changed` carries the
+/// way back in `fix`, which finisherd lifts to the error's.
+pub fn absent(asset: &str, why: Option<&str>) -> (String, Value) {
+    match why {
         Some("changed") => (
-            format!("asset {}'s file changed since it was added", a.asset),
-            json!({ "asset": a.asset, "reason": "changed", "fix": CHANGED_FIX }),
+            format!("asset {asset}'s file changed since it was added"),
+            json!({ "asset": asset, "reason": "changed", "fix": CHANGED_FIX }),
         ),
         Some(why) => (
-            format!("asset {}'s file may not be read ({why})", a.asset),
-            json!({ "asset": a.asset, "reason": why }),
+            format!("asset {asset}'s file may not be read ({why})"),
+            json!({ "asset": asset, "reason": why }),
         ),
         None => (
-            format!("asset {}'s file is not on this machine", a.asset),
-            json!({ "asset": a.asset, "reason": "notFound" }),
+            format!("asset {asset}'s file is not on this machine"),
+            json!({ "asset": asset, "reason": "notFound" }),
         ),
     }
 }
@@ -150,11 +95,11 @@ enum Key {
         file_id: Option<String>,
     },
     /// A proxy cache entry (plan 6B-1 Task 16): its key says everything, the directory is where
-    /// this machine keeps it.
+    /// the job's binding places it.
     Proxy {
         fingerprint: String,
         key: String,
-        dir: String,
+        dir: std::path::PathBuf,
     },
 }
 
@@ -177,17 +122,18 @@ fn same_file(a: &File, b: &File) -> bool {
     fin_library::same_file(a, b)
 }
 
-/// Whether the path `o` names still opens, under the manifest's checks, to the file `held`.
-fn still_there(o: &OriginalFile, held: &File, confine: Option<&Path>) -> bool {
-    open_original_in(o, confine).is_ok_and(|now| same_file(&now, held))
+/// Whether `o` still opens, under the binding's checks, to the file `held`.
+fn still_there(o: &FileInput, held: &File) -> bool {
+    o.open().is_ok_and(|now| same_file(&now, held))
 }
 
 #[derive(Default)]
 pub struct OpenCache {
     /// Most recently used last.
     entries: Vec<(Key, Entry)>,
-    /// `--replay`: originals open only below this directory.
-    confine: Option<PathBuf>,
+    /// The running job's inputs (`MediaFamily::run` clears them before each job, so a job never
+    /// reaches another's by name).
+    inputs: Inputs,
 }
 
 /// What [`OpenCache::get`] did.
@@ -200,14 +146,14 @@ pub enum Got {
 }
 
 impl OpenCache {
-    /// Originals open only below `root` from now on (`None`: anywhere).
-    pub fn confine(&mut self, root: Option<PathBuf>) {
-        self.confine = root;
+    /// The running job's inputs from now on.
+    pub fn set_inputs(&mut self, inputs: Inputs) {
+        self.inputs = inputs;
     }
 
-    /// The directory originals are confined to (`--replay`), if any.
-    pub fn confined(&self) -> Option<&Path> {
-        self.confine.as_deref()
+    /// The running job's inputs.
+    pub fn inputs(&self) -> &Inputs {
+        &self.inputs
     }
 
     /// Moves the entry `key` to the most recently used end when it is there and `valid`, drops
@@ -232,28 +178,28 @@ impl OpenCache {
         self.entries.push((key, entry));
     }
 
-    /// The entry of `asset` (its `original` present), opened now if it is not open.
+    /// The entry of `asset`, whose original is bound as `o`, opened now if it is not open.
     pub fn get(
         &mut self,
         asset: &ManifestAsset,
-        o: &OriginalFile,
+        o: &FileInput,
         caps: &ProbeResult,
     ) -> (&mut Entry, Got) {
+        let f = &o.facts;
         let key = Key::Original {
             fingerprint: asset.fingerprint.clone(),
-            path: o.path.clone(),
-            size: o.size,
-            mtime_ns: o.mtime_ns.clone(),
-            file_id: o.file_id.clone(),
+            path: f.path.clone(),
+            size: f.size,
+            mtime_ns: f.mtime_ns.clone(),
+            file_id: f.file_id.clone(),
         };
-        let confine = self.confine.clone();
         let reused = self.reuse(&key, |e| match e {
-            Entry::Open(open) => still_there(o, &open.held, confine.as_deref()),
+            Entry::Open(open) => still_there(o, &open.held),
             Entry::Failed(_) => true,
         });
         let got = if reused { Got::Reused } else { Got::Opened };
         if !reused {
-            let entry = open(&asset.asset, o, caps, self.confine.as_deref());
+            let entry = open(&asset.asset, o, caps);
             self.push(key, entry);
         }
         self.enforce_budget(FRAME_BUDGET);
@@ -261,7 +207,8 @@ impl OpenCache {
         (entry, got)
     }
 
-    /// The open proxy entry `p` of `asset`, opened now if it is not open. A proxy that cannot be
+    /// The open proxy entry `p` of `asset`, bound at `dir`, opened now if it is not open. A
+    /// proxy that cannot be
     /// used is a [`Refusal`] and no entry (the layer reads the original; a later job asks
     /// again, as the entry may be back). The entry just returned is the most recently used one:
     /// [`last_proxy`](Self::last_proxy) reaches it again.
@@ -269,26 +216,23 @@ impl OpenCache {
         &mut self,
         asset: &ManifestAsset,
         p: &ManifestProxy,
+        dir: &std::path::Path,
         caps: &ProbeResult,
     ) -> Result<Got, Refusal> {
-        // Under `--replay` a manifest's cache directory is another machine's.
-        if self.confine.is_some() {
-            return Err(Refusal::Missing);
-        }
         let key = Key::Proxy {
             fingerprint: asset.fingerprint.clone(),
             key: p.key.clone(),
-            dir: p.dir.clone(),
+            dir: dir.to_path_buf(),
         };
         let reused = self.reuse(&key, |e| match e {
             Entry::Open(open) => open
                 .proxy
                 .as_ref()
-                .is_some_and(|side| proxy_source::still_there(p, side)),
+                .is_some_and(|side| proxy_source::still_there(dir, side)),
             Entry::Failed(_) => false,
         });
         if !reused {
-            let o = proxy_source::open(p, &asset.fingerprint, caps)?;
+            let o = proxy_source::open(dir, p, &asset.fingerprint, caps)?;
             self.push(
                 key,
                 Entry::Open(Box::new(Opened {
@@ -362,8 +306,8 @@ fn transient(issue: &LayerIssue) -> bool {
     issue.code == "ORIGINALS_MISSING" || issue.code == "IO_ERROR"
 }
 
-fn open(asset: &str, o: &OriginalFile, caps: &ProbeResult, confine: Option<&Path>) -> Entry {
-    let file = match open_original_in(o, confine) {
+fn open(asset: &str, o: &FileInput, caps: &ProbeResult) -> Entry {
+    let file = match o.open() {
         Ok(f) => f,
         Err(r) => return Entry::Failed(missing(asset, r.reason, Some(&r.message))),
     };
@@ -404,185 +348,5 @@ fn open(asset: &str, o: &OriginalFile, caps: &ProbeResult, confine: Option<&Path
 
 #[cfg(test)]
 #[allow(clippy::disallowed_methods)] // tests write fixtures and stat files by path
-mod tests {
-    use super::*;
-    use fin_codecs::fixture::{ClipSpec, pattern_clip};
-    use fin_core::AssetKind;
-    use std::time::UNIX_EPOCH;
-
-    struct Clip {
-        _dir: tempfile::TempDir,
-        path: PathBuf,
-    }
-
-    fn clip(frames: u32) -> Clip {
-        let dir = tempfile::tempdir().unwrap();
-        let path = std::fs::canonicalize(dir.path()).unwrap().join("a.mp4");
-        let spec = ClipSpec {
-            frames,
-            keyint: 8,
-            ..ClipSpec::default()
-        };
-        std::fs::write(&path, pattern_clip(&spec).unwrap()).unwrap();
-        Clip { _dir: dir, path }
-    }
-
-    fn facts(path: &Path) -> OriginalFile {
-        let m = std::fs::metadata(path).unwrap();
-        let ns = m.modified().unwrap().duration_since(UNIX_EPOCH).unwrap();
-        OriginalFile {
-            path: path.to_str().unwrap().into(),
-            size: m.len(),
-            mtime_ns: ns.as_nanos().to_string(),
-            file_id: None,
-        }
-    }
-
-    fn asset(o: &OriginalFile) -> ManifestAsset {
-        ManifestAsset {
-            asset: "a1".into(),
-            kind: AssetKind::Media,
-            fingerprint: "fp".into(),
-            original: Some(o.clone()),
-            proxies: Vec::new(),
-            refused: None,
-        }
-    }
-
-    fn get(cache: &mut OpenCache, o: &OriginalFile) -> (Got, bool) {
-        let (entry, got) = cache.get(&asset(o), o, &fin_codecs::ProbeResult::software_only());
-        (got, matches!(entry, Entry::Open(_)))
-    }
-
-    /// Decodes frames `0..n` of the entry for `o`.
-    fn decode(cache: &mut OpenCache, o: &OriginalFile, n: usize) {
-        let (entry, _) = cache.get(&asset(o), o, &fin_codecs::ProbeResult::software_only());
-        let Entry::Open(open) = entry else {
-            panic!("not open")
-        };
-        for i in 0..n {
-            open.reader.frame(i).unwrap();
-        }
-    }
-
-    /// Review M4: the file id is part of the key.
-    #[test]
-    fn the_file_id_is_part_of_the_key() {
-        let c = clip(8);
-        let mut cache = OpenCache::default();
-        let mut o = facts(&c.path);
-        assert_eq!(get(&mut cache, &o), (Got::Opened, true));
-        assert_eq!(get(&mut cache, &o).0, Got::Reused);
-        // A different id is another file as far as the manifest says (the opener, which checks
-        // the id against the file, will refuse it: the entry is its own, not the old one).
-        o.file_id = Some("AAAAAAAAAAA=".into());
-        assert_eq!(get(&mut cache, &o).0, Got::Opened);
-        assert_eq!(cache.entries.len(), 2);
-    }
-
-    /// Review M4: a file swapped for another of the same size and mtime is not read through
-    /// the old handle.
-    #[test]
-    fn a_swapped_source_of_the_same_size_and_mtime_is_opened_afresh() {
-        let c = clip(8);
-        let mut cache = OpenCache::default();
-        let o = facts(&c.path);
-        assert_eq!(get(&mut cache, &o), (Got::Opened, true));
-        assert_eq!(get(&mut cache, &o).0, Got::Reused);
-        // Another file with the same bytes length and mtime renamed over the path.
-        let other = c.path.with_file_name("b.mp4");
-        std::fs::copy(&c.path, &other).unwrap();
-        let mtime = std::fs::metadata(&c.path).unwrap().modified().unwrap();
-        std::fs::File::options()
-            .write(true)
-            .open(&other)
-            .unwrap()
-            .set_modified(mtime)
-            .unwrap();
-        std::fs::rename(&other, &c.path).unwrap();
-        assert_eq!(facts(&c.path), o, "the manifest cannot tell them apart");
-        let (got, open) = get(&mut cache, &o);
-        assert_eq!(
-            (got, open),
-            (Got::Opened, true),
-            "a new handle, a new reader"
-        );
-        assert_eq!(cache.entries.len(), 1);
-        assert_eq!(get(&mut cache, &o).0, Got::Reused);
-    }
-
-    /// Review M4: a file rewritten in place (its mtime moves) or removed is not reused.
-    #[test]
-    fn a_rewritten_or_removed_source_is_not_reused() {
-        let c = clip(8);
-        let mut cache = OpenCache::default();
-        let o = facts(&c.path);
-        assert_eq!(get(&mut cache, &o).0, Got::Opened);
-        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
-        std::fs::File::options()
-            .write(true)
-            .open(&c.path)
-            .unwrap()
-            .set_modified(later)
-            .unwrap();
-        let (got, open) = get(&mut cache, &o);
-        assert_eq!(
-            (got, open),
-            (Got::Opened, false),
-            "changed: ORIGINALS_MISSING"
-        );
-        let Some((_, Entry::Failed(issue))) = cache.entries.last() else {
-            panic!("a failed entry")
-        };
-        assert_eq!(issue.code, "ORIGINALS_MISSING");
-        assert_eq!(issue.details["reason"], "changed");
-    }
-
-    /// Review M2: the frames all entries keep fit one budget, least recently used first.
-    #[test]
-    fn decoded_frames_of_all_sources_fit_one_budget() {
-        let (a, b) = (clip(8), clip(8));
-        let (oa, ob) = (facts(&a.path), facts(&b.path));
-        let mut cache = OpenCache::default();
-        decode(&mut cache, &oa, 6);
-        let one = cache.cached_bytes();
-        assert!(one > 0);
-        decode(&mut cache, &ob, 6);
-        assert!(cache.cached_bytes() >= 2 * one - 1);
-        // A budget of one source's frames: the older source's go first.
-        cache.enforce_budget(one + 1);
-        assert!(cache.cached_bytes() <= one + 1, "{}", cache.cached_bytes());
-        let (_, Entry::Open(oldest)) = &cache.entries[0] else {
-            panic!("open")
-        };
-        assert_eq!(
-            oldest.reader.cached_bytes(),
-            0,
-            "the least recently used went first"
-        );
-        let (_, Entry::Open(newest)) = &cache.entries[1] else {
-            panic!("open")
-        };
-        assert!(newest.reader.cached_bytes() > 0);
-        // A frame that was dropped is decoded again, not lost.
-        decode(&mut cache, &oa, 3);
-    }
-
-    /// Review M2: the worker's decoder refuses a picture over its own pixel limit.
-    #[test]
-    fn the_worker_refuses_pictures_over_its_pixel_limit() {
-        assert_eq!(WORKER_MAX_PIXELS, 8192 * 8192);
-        let c = clip(4);
-        let file = File::open(&c.path).unwrap();
-        // A limit below the clip's 320×180 makes the decoder fail at the first picture.
-        let mut reader = FrameReader::open_with_limit(
-            file,
-            &Limits::default(),
-            &ProbeResult::software_only(),
-            DecodeThreads::default(),
-            100 * 100,
-        )
-        .unwrap();
-        assert_eq!(reader.frame(0).unwrap_err().code, "DECODE_FAILED");
-    }
-}
+#[path = "open_cache_tests.rs"]
+mod tests;

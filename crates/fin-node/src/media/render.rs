@@ -13,7 +13,7 @@ use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use serde_json::json;
 
-use super::{facts, render_inputs};
+use super::{facts, render_inputs, roots};
 use crate::engine::{Engine, Shared, State, lock, with_store};
 use crate::{encode, guarded, reject};
 
@@ -36,6 +36,7 @@ pub struct PrepareRenderOptions {
 
 pub struct PrepareRenderTask {
     store: Shared,
+    roots: String,
     branch: String,
     rev: f64,
     timeline: String,
@@ -88,6 +89,7 @@ impl PrepareRenderTask {
         );
         let at = rev(self.rev).map_err(reject)?;
         let p = params(&self.params_json).map_err(reject)?;
+        let roots = roots::parse(&self.roots).map_err(reject)?;
         // The arguments against the params before the store is read: a wrong rev is
         // `JOB_PARAMS_INVALID {field: rev}`, never a read of another state.
         render_inputs::agrees(&p, &self.branch, at, &self.timeline, from, to).map_err(reject)?;
@@ -105,7 +107,7 @@ impl PrepareRenderTask {
         let read = guarded(
             || {
                 with_store(&self.store, |s| {
-                    facts::read(s, &self.branch, Some(at)).map_err(reject)
+                    facts::read(s, &self.branch, Some(at), roots).map_err(reject)
                 })
             },
             || {
@@ -121,7 +123,7 @@ impl PrepareRenderTask {
             &read,
             &p,
             &self.input_dir,
-            self.font_cache.as_deref(),
+            self.font_cache.is_some(),
             caps.as_ref(),
             Some(&*measurer),
             self.hardware,
@@ -149,10 +151,14 @@ impl Engine {
     /// Writes `snapshot.json` (the branch at `rev`, the rev preflight checked), `manifest.json`
     /// (every asset `[from, to)` of `timeline` reaches, originals only, no proxy) and
     /// `params.json` (`options.paramsJson`, the job's `RenderParams`, with `planSamples` and
-    /// `audioPlan` filled) into `inputDir` (the job's `in/`, which must exist), after reading the
+    /// `audioPlan` filled) into `inputDir` (the job's `in/`, which must exist), the originals found
+    /// under `roots` (the `Roots` JSON, `media/roots.ts` `rootsOf`), after reading the
     /// facts again at `rev`, running the preflight over them and checking them against
-    /// `params.factsDigest`. Resolves to `{rev, planSamples, audioPlan, sources, sizeCap, qualified}` JSON. Rejects
-    /// `JOB_PARAMS_INVALID {field}` (an argument that is not the params'), `REV_UNAVAILABLE`, the
+    /// `params.factsDigest`. Resolves to `{rev, planSamples, audioPlan, legacy, sizeCap, qualified}` JSON. Rejects
+    /// `JOB_PARAMS_INVALID {field}` (an argument that is not the params': the `media.render` kind's
+    /// own params check, which derives the arguments from the job's params; the `fin render` RPC
+    /// builds those params from the preflight's facts, `apps/finisherd/src/media/render.ts`, so no
+    /// request field reaches here, #595), `REV_UNAVAILABLE`, the
     /// preflight's first refusal (`EXPORT_TEMPLATE_UNSUPPORTED`, `ORIGINALS_MISSING`,
     /// `ASSET_CHANGED`, `CODEC_UNAVAILABLE`, `CAPTIONS_UNMEASURED`, …), `PLAN_MISMATCH {reason:
     /// hash}` when the facts moved otherwise, `INVALID_RANGE`, `INVALID_TIME`, `INVALID_REQUEST`,
@@ -161,6 +167,7 @@ impl Engine {
     #[allow(clippy::too_many_arguments)]
     pub fn prepare_render_job(
         &self,
+        roots: String,
         branch: String,
         rev: f64,
         timeline: String,
@@ -171,6 +178,7 @@ impl Engine {
     ) -> AsyncTask<PrepareRenderTask> {
         AsyncTask::new(PrepareRenderTask {
             store: self.inner.clone(),
+            roots,
             branch,
             rev,
             timeline,

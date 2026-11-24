@@ -75,9 +75,10 @@ pub fn base(lens: &[Vec<i64>], linked: bool, trs: bool) -> Project {
                         id: format!("$tr{t}_{i}"),
                         track: TRACKS[t].into(),
                         between: [format!("$c{t}_{}", i - 1), format!("$c{t}_{i}")],
-                        kind: kind_of(TRACKS[t]),
+                        kind: kind_of(TRACKS[t]).into(),
                         duration: frames(4),
                         curve: Curve::Linear,
+                        params: Default::default(),
                     }
                     .into(),
                 );
@@ -661,9 +662,10 @@ impl Realiser {
                     id: name.clone(),
                     track: track.to_string(),
                     between: [reference(a), reference(b)],
-                    kind: kind_of(track),
+                    kind: kind_of(track).into(),
                     duration: frames(3),
                     curve: Curve::Linear,
+                    params: Default::default(),
                 }
                 .into()
             }
@@ -684,9 +686,10 @@ impl Realiser {
                         reference(&self.key_of(&x.between[0])),
                         reference(&self.key_of(&x.between[1])),
                     ],
-                    kind: x.kind,
+                    kind: x.kind.clone(),
                     duration: frames(*n),
                     curve: Curve::EqualPower,
+                    params: Default::default(),
                 }
                 .into()
             }

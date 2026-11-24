@@ -37,6 +37,7 @@
 //! time outside the original's frames is recorded in [`Sources::out_of_range`] whether the
 //! layer draws one frame or a pair.
 
+use std::path::Path;
 use std::time::Instant;
 
 use fin_codecs::{DecodedFrame, ProbeResult};
@@ -50,7 +51,7 @@ use fin_media::jobs::{
 use fin_media::{ChromaSiting, ColourTags, Matrix, Primaries, Transfer, VideoCodec};
 use serde_json::json;
 
-use super::open_cache::{Entry, Got, OpenCache, absent, missing, open_original_in};
+use super::open_cache::{Entry, Got, OpenCache, absent, missing};
 use super::pairs::{Pick, decode};
 use super::proxy_source::{LOOK_TIER, Refusal};
 
@@ -169,15 +170,12 @@ impl<'a> Sources<'a> {
         // the model's) is never stood in for: what a proxy of it holds is that file's too. One
         // the host could not reach because it is not local (`cloudOnly`) is merely gone: its
         // proxy may stand in (owner answer 4).
-        match asset.refused.as_deref() {
-            Some("cloudOnly") => return Original::Gone,
-            Some(_) => return Original::Changed,
-            None => {}
-        }
-        let Some(o) = &asset.original else {
-            return Original::Gone;
+        let o = match self.cache.inputs().file(&asset.input) {
+            Ok(o) => o,
+            Err(Some("cloudOnly") | None) => return Original::Gone,
+            Err(Some(_)) => return Original::Changed,
         };
-        match open_original_in(o, self.cache.confined()) {
+        match o.open() {
             Ok(_) => Original::There,
             Err(r) if matches!(r.reason, "notFound" | "cloudOnly") => Original::Gone,
             Err(_) => Original::Changed,
@@ -212,7 +210,10 @@ impl<'a> Sources<'a> {
             }
             None
         };
-        match self.cache.get_proxy(asset, p, self.caps) {
+        let Some(dir) = self.cache.inputs().dir(&p.input).map(Path::to_path_buf) else {
+            return refused(self, Refusal::Missing);
+        };
+        match self.cache.get_proxy(asset, p, &dir, self.caps) {
             Ok(Got::Opened) => self.opened += 1,
             Ok(Got::Reused) => self.reused += 1,
             Err(r) => return refused(self, r),
@@ -296,21 +297,19 @@ impl<'a> Sources<'a> {
                 return self.proxy_frames(&l.item, pick);
             }
         }
-        let original = asset
-            .original
-            .as_ref()
-            .ok_or_else(|| match &asset.refused {
-                Some(_) => {
-                    let (message, mut details) = absent(asset);
-                    details["message"] = json!(message);
-                    LayerIssue {
-                        code: "ORIGINALS_MISSING".into(),
-                        details,
-                    }
-                }
-                None => missing(&s.asset, "missing", None),
-            })?;
-        let (entry, got) = self.cache.get(asset, original, self.caps);
+        let original = match self.cache.inputs().file(&asset.input) {
+            Ok(o) => o.clone(),
+            Err(Some(why)) => {
+                let (message, mut details) = absent(&asset.asset, Some(why));
+                details["message"] = json!(message);
+                return Err(LayerIssue {
+                    code: "ORIGINALS_MISSING".into(),
+                    details,
+                });
+            }
+            Err(None) => return Err(missing(&s.asset, "missing", None)),
+        };
+        let (entry, got) = self.cache.get(asset, &original, self.caps);
         match got {
             Got::Opened => self.opened += 1,
             Got::Reused => self.reused += 1,

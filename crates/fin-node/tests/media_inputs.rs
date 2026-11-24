@@ -1,5 +1,10 @@
 //! The pure parts of a media job's inputs (`src/media/inputs.rs`). The crate is a napi `cdylib`
 //! with nothing to link natively, so this includes the napi-free module, as `meta.rs` does.
+//!
+//! Schema 8's stored paths are the cases of a `legacy` location (plan arch-schema9 step 9.1: a
+//! `legacy` asset resolves exactly as its schema-8 fixture did): the helpers below hand them over
+//! as `AssetLocation::legacy` under the project folder alone. `media_inputs_roots.rs` holds the
+//! cases of the other roots.
 
 #![allow(dead_code)]
 // Tests build and inspect temporary trees by path; none is a library reader.
@@ -7,16 +12,22 @@
 
 #[path = "../src/media/inputs.rs"]
 mod inputs;
+mod inputs_view;
 #[path = "../src/media/locate.rs"]
 mod locate;
+#[path = "../src/media/materialise.rs"]
+mod materialise;
+#[path = "../src/media/roots.rs"]
+mod roots;
 
 mod tests {
 
     use super::inputs::*;
-    use fin_core::Rational;
+    use super::roots::Roots;
     use fin_core::eval::{EffectPlan, FramePlan, GraphicPlan, Layer, PlanValue};
     use fin_core::eval::{PlanCrop, PlanTransform, SourceRef};
     use fin_core::model::BlendMode;
+    use fin_core::{AssetLocation, Rational};
     use serde_json::json;
     use std::collections::BTreeMap;
     use std::fs;
@@ -47,6 +58,47 @@ mod tests {
             nested: None,
             children: None,
         }
+    }
+
+    use super::inputs_view::{Manifest, source_files, view};
+
+    /// [`super::materialise::original_here`] of schema 8's stored path (a `legacy` location),
+    /// as `(file, refusal)`.
+    fn manifest_original(
+        dir: &std::path::Path,
+        stored: &str,
+        fingerprint: &str,
+    ) -> (Option<fin_media::jobs::BoundFile>, Option<String>) {
+        let roots = Roots::project_only(dir);
+        let loc = AssetLocation::legacy(stored);
+        match super::materialise::original_here(&roots, &loc, fingerprint) {
+            Ok(f) => (Some(f), None),
+            Err(why) => (None, why.map(str::to_owned)),
+        }
+    }
+
+    /// [`super::inputs::build_manifest`], bound with the project folder alone mapped.
+    fn build_manifest(
+        p: &fin_core::Project,
+        dir: &std::path::Path,
+        plans: &[FramePlan],
+        font_cache: Option<&std::path::Path>,
+    ) -> Manifest {
+        let built = super::inputs::build_manifest(p, plans, font_cache.is_some()).unwrap();
+        view(&built, &Roots::project_only(dir), font_cache)
+    }
+
+    /// [`super::inputs::build_manifest_for`], bound with the project folder alone mapped.
+    fn build_manifest_for(
+        p: &fin_core::Project,
+        dir: &std::path::Path,
+        assets: &std::collections::BTreeSet<String>,
+        fonts: &std::collections::BTreeSet<String>,
+        font_cache: Option<&std::path::Path>,
+    ) -> Manifest {
+        let built =
+            super::inputs::build_manifest_for(p, assets, fonts, font_cache.is_some()).unwrap();
+        view(&built, &Roots::project_only(dir), font_cache)
     }
 
     fn plan(layers: Vec<Layer>) -> FramePlan {
@@ -120,7 +172,8 @@ mod tests {
         }
         let asset = |id: &str, kind: &str| -> fin_core::Asset {
             serde_json::from_value(json!({
-                "id": id, "kind": kind, "path": format!("{id}.mp4"), "fingerprint": format!("fp-{id}"),
+                "id": id, "kind": kind, "location": { "root": { "kind": "legacy" }, "path": format!("{id}.mp4") },
+                "fingerprint": format!("fp-{id}"),
                 "duration": "1", "video": { "width": 16, "height": 9, "rate": "30" }
             }))
             .unwrap()
@@ -212,8 +265,9 @@ mod tests {
         fin_core::Asset {
             id: id.into(),
             kind: fin_core::AssetKind::Font,
-            path: path.into(),
+            location: AssetLocation::legacy(path),
             fingerprint: format!("fp1:{id}"),
+            content_hash: None,
             bin: None,
             duration: None,
             video: None,
@@ -353,19 +407,19 @@ mod tests {
     }
 
     /// `(asset, granted, refused)` of each asset a manifest lists.
-    fn verdicts(m: &fin_media::jobs::RenderManifest) -> Vec<(String, bool, Option<String>)> {
+    fn verdicts(m: &Manifest) -> Vec<(String, bool, Option<String>)> {
         m.assets
             .iter()
             .map(|a| (a.asset.clone(), a.original.is_some(), a.refused.clone()))
             .collect()
     }
 
-    fn look(p: &fin_core::Project, dir: &std::path::Path) -> fin_media::jobs::RenderManifest {
+    fn look(p: &fin_core::Project, dir: &std::path::Path) -> Manifest {
         let layers = p.assets.keys().map(|id| layer(Some(id))).collect();
         build_manifest(p, dir, &[plan(layers)], None)
     }
 
-    fn render(p: &fin_core::Project, dir: &std::path::Path) -> fin_media::jobs::RenderManifest {
+    fn render(p: &fin_core::Project, dir: &std::path::Path) -> Manifest {
         let ids = p.assets.keys().cloned().collect();
         let fonts = p
             .assets

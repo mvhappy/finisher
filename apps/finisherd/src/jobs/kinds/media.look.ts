@@ -46,6 +46,7 @@ import { type ProxyKindDeps, mediaProxyKind } from "./media.proxy.ts";
 import { mediaFramesKind } from "./media.frames.ts";
 import { mediaThumbsKind } from "./media.thumbs.ts";
 import { mediaWaveformKind } from "./media.waveform.ts";
+import { bindInputs, INPUT_FILES, type JobInputMaterialiser, localJobInputMaterialiser } from "../materialiser.ts";
 
 export const MEDIA_FAMILY = "media";
 export const MEDIA_LOOK = "media.look";
@@ -73,19 +74,21 @@ export interface MediaKindDeps {
   /** `<server-data>`: the jobs root and the font cache are below it. */
   readonly serverData: string;
   /** The project registry's reads: the engine call and the folder a project lives in. */
-  readonly projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf"> & Partial<Pick<ProjectRegistryShape, "onBranch" | "snapshot" | "commit" | "txGet" | "branches" | "ensure" | "resolveBranch">>;
+  readonly projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf"> & Partial<Pick<ProjectRegistryShape, "onBranch" | "snapshot" | "commit" | "txGet" | "branches" | "ensure" | "resolveBranch" | "rootsOf">>;
   /** The durable auth store `media.matteEncode` checks its caller's credential against. */
   readonly credentials?: MatteKindDeps["credentials"];
   /** `<server-data>/jobs` (default: `join(serverData, "jobs")`, which `ensureJobsRoot` makes). */
   readonly jobsRoot?: string;
   /** The libraries' roots (5D; every library in v1): what a confined warm media worker may read beside its project's `sources/`. */
   readonly libraryRoots?: () => ReadonlyArray<string>;
+  /** How the family's jobs get their inputs (#327); absent: the local materialiser. */
+  readonly materialiser?: JobInputMaterialiser;
   /** `media.proxy`'s cache and capability report (6B-1 Task 14); absent: the kind is not registered. */
   readonly proxy?: Pick<ProxyKindDeps, "cache" | "report"> & { readonly checking?: (codec: string) => ReadonlyArray<string> };
   /** The GPU shader cache media workers read (spec 6 §26.7 answer 8); absent: none, and no `media.shaderCache`. */
   readonly shaderCache?: ShaderCache;
   /** `media.svgCheck`'s verdicts (6D Decision 13); absent: no `media.svgCheck`, and a look draws no SVG. */
-  readonly svgChecks?: Pick<SvgChecks, "staged" | "passing" | "ensure">;
+  readonly svgChecks?: Pick<SvgChecks, "staged" | "font" | "lookPass" | "ensure">;
   /** Tests shorten `media.svgCheck`'s limits. */
   readonly svgCheckLimits?: Pick<SvgCheckKindDeps, "timeoutS" | "memory">;
   /** `media.templateCheck`'s verdicts (6D Decisions 17, 27 and 29); absent: no `media.templateCheck`, and a look loads no template. */
@@ -201,11 +204,18 @@ export function retireClosedLooks(engine: Pick<JobEngine, "retireWarm">, looked:
 }
 
 /** The `media` family (`fin-workers media`; `--warm` is appended by the engine). */
-export function registerMediaFamily(registry: KindRegistry, deps?: Pick<MediaKindDeps, "projects" | "libraryRoots" | "serverData" | "shaderCache">): void {
+export function registerMediaFamily(registry: KindRegistry, deps?: Pick<MediaKindDeps, "projects" | "libraryRoots" | "serverData" | "shaderCache" | "materialiser" | "proxy">): void {
   const shaders = deps?.shaderCache;
+  // The local materialiser unless the server binds another (a cell's, #327). The kinds hand it
+  // what they hold (the roots their prepare resolved under, the caches); these are fallbacks.
+  const rootsOf = deps?.projects.rootsOf;
+  const materialiser =
+    deps?.materialiser ??
+    localJobInputMaterialiser({ ...(rootsOf === undefined ? {} : { rootsOf }), ...(deps?.proxy === undefined ? {} : { cache: deps.proxy.cache }) });
   registry.registerFamily({
     family: MEDIA_FAMILY,
     profile: "worker",
+    materialiser,
     ...(deps === undefined ? {} : { warmReads: (job: JobView) => mediaWarmReads(deps, job) }),
     // The shared shader cache's files and Mesa's variables (spec 6 §26.7 answer 8).
     ...(shaders === undefined ? {} : { spawnExtras: (tmp: string) => shaders.spawn(tmp) }),
@@ -239,6 +249,7 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
     files: [
       { name: "in/snapshot.json", mode: "read" },
       { name: "in/manifest.json", mode: "read" },
+      ...INPUT_FILES,
       { name: "in/svg-checks.json", mode: "read" },
       { name: "in/template-checks.json", mode: "read" },
       { name: "out/", mode: "write" },
@@ -253,7 +264,8 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
         const dirs = jobDirs(root, ctx.job.id);
         yield* Effect.tryPromise({ try: () => mkdirSafe(dirs.job, "in"), catch: toFinError });
         deps.looked?.note(p.projectId);
-        const { planSamples: _, ...request } = p;
+        // `in/params.json` is the worker's params: no destination (#327).
+        const { planSamples: _, ...request } = lookWorkerParams(p);
         const done = yield* deps.projects.prepareMediaJob(
           p.projectId,
           p.branch,
@@ -263,24 +275,35 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
           join(deps.serverData, "fonts"),
           JSON.stringify(request),
         );
-        // The SVGs a look may draw: those with a passing `media.svgCheck` (6D Decision 13).
+        // The proxies the cache holds for the manifest's assets (6B-1 Task 16), pinned for this
+        // job's life (released when it ends: `releaseLookPins`) and serving the project (a hit:
+        // it reaches them and pins them while open). A look of originals lists none; a cache that
+        // is down lists none.
+        const projectId = p.projectId;
+        const cache = p.originals === true ? undefined : deps.proxy?.cache();
+        if (cache !== undefined) yield* Effect.tryPromise({ try: () => cache.attachProxies(join(dirs.job, "in"), `job:${ctx.job.id}`, [projectId]), catch: toFinError });
+        // The originals, font files, proxies and the font cache, bound where they are and granted
+        // to the worker per file (plan 7C Task 7; #327).
+        const rootsJson = deps.projects.rootsOf?.(projectId);
+        yield* bindInputs(ctx, {
+          projectId,
+          ...(rootsJson === undefined ? {} : { roots: JSON.stringify(rootsJson) }),
+          legacy: done.legacy ?? {},
+          fontCache: join(deps.serverData, "fonts"),
+          ...(cache?.root === undefined ? {} : { cacheRoot: cache.root }),
+        });
+        // Read through the binding, the SVGs a look may draw: those with a passing
+        // `media.svgCheck` (6D Decision 13), each with the pass for the faces its project pins when
+        // one is kept (#275).
         yield* Effect.tryPromise({ try: () => writeLookSvgChecks(join(dirs.job, "in"), deps.svgChecks), catch: toFinError });
         // The templates it may load: those with a passing `media.templateCheck` of their bytes.
         yield* Effect.tryPromise({ try: () => writeLookTemplateChecks(join(dirs.job, "in"), deps.templateChecks), catch: toFinError });
-        // The proxies the cache holds for the manifest's assets (6B-1 Task 16), pinned for this
-        // job's life (released when it ends: `releaseLookPins`) and serving the project (a hit:
-        // it reaches them and pins them while open), and the files the worker reads from them.
-        // A look of originals lists none; a cache that is down lists none.
-        const projectId = p.projectId;
-        const cache = p.originals === true ? undefined : deps.proxy?.cache();
-        const proxyFiles = cache === undefined ? [] : yield* Effect.tryPromise({ try: () => cache.attachProxies(join(dirs.job, "in"), `job:${ctx.job.id}`, [projectId]), catch: toFinError });
-        const reads = yield* Effect.promise(() => canonicalReads([...(done.sources ?? []), ...proxyFiles, join(deps.serverData, "fonts")]));
         // What the capability report left out, which the worker must not open (6B-1 Task 8
         // review round 2): for originals and proxies alike.
-        return { extra: { planSamples: done.planSamples, rev: done.rev, reads, ...avoidExtra(deps.proxy?.report()) } };
+        return { extra: { planSamples: done.planSamples, rev: done.rev, ...avoidExtra(deps.proxy?.report()) } };
       }),
-    // The sources and the font cache, granted to the worker per file (plan 7C Task 7).
-    reads: readsOf,
+    // The destination is the host's (`onSucceeded` moves the frames there): never the worker's.
+    workerParams: lookWorkerParams,
     onSucceeded: (ctx) =>
       Effect.tryPromise({
         try: async (): Promise<LookResult> => {
@@ -326,26 +349,13 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
   };
 }
 
+/** A look's params as its worker gets them: no destination (`outDir`, the host's: #327). */
+export function lookWorkerParams(p: LookJobParams): Omit<LookJobParams, "outDir"> {
+  const { outDir: _outDir, ...rest } = p;
+  return rest;
+}
+
 /** The plan hashes `prepare` computed, in `at` order (`extra.planSamples`). */
-/** Each existing path resolved (a missing one is left out: the worker reports it missing). */
-async function canonicalReads(paths: ReadonlyArray<string>): Promise<string[]> {
-  const out = new Set<string>();
-  for (const p of paths) {
-    if (!isAbsolute(p)) continue;
-    try {
-      out.add(await realpath(p));
-    } catch {
-      // Missing or unreadable: not granted.
-    }
-  }
-  return [...out].sort();
-}
-
-function readsOf(extra: unknown): ReadonlyArray<string> {
-  const reads = (extra as { reads?: unknown } | null | undefined)?.reads;
-  return Array.isArray(reads) ? reads.filter((r): r is string => typeof r === "string") : [];
-}
-
 function planSamplesOf(extra: unknown): ReadonlyArray<string> {
   const samples = (extra as { planSamples?: ReadonlyArray<{ blake3?: unknown }> } | null | undefined)?.planSamples;
   if (!Array.isArray(samples)) throw finError("JOB_FAILED", "the job lost the plan samples its prepare computed", {});
@@ -366,7 +376,7 @@ export function registerMediaKinds(registry: KindRegistry, deps: MediaKindDeps):
   registry.registerKind(mediaCapabilitiesKind());
   registry.registerKind(mediaEncoderQualityKind());
   if (deps.shaderCache !== undefined) registry.registerKind(mediaShaderCacheKind(deps.shaderCache, deps.jobsRoot ?? join(deps.serverData, "jobs")));
-  if (deps.svgChecks !== undefined) registry.registerKind(mediaSvgCheckKind({ staged: deps.svgChecks.staged, ...deps.svgCheckLimits }));
+  if (deps.svgChecks !== undefined) registry.registerKind(mediaSvgCheckKind({ staged: deps.svgChecks.staged, font: deps.svgChecks.font, ...deps.svgCheckLimits }));
   if (deps.templateChecks !== undefined) registry.registerKind(mediaTemplateCheckKind({ staged: deps.templateChecks.staged, ...deps.templateCheckLimits }));
   const { onBranch } = deps.projects;
   const report = deps.proxy === undefined ? {} : { report: deps.proxy.report };

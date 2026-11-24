@@ -220,6 +220,7 @@ fn snap_header() -> SnapHeader {
         seq: 1200,
         tx_hash: format!("blake3:{}", "9f".repeat(32)),
         model_schema_version: fin_core::SCHEMA_VERSION,
+        min_model_schema_version: None,
         writer_id: "01JBZ8K3X4Y5Z6A7B8C9D0E1F3".into(),
         epoch: 3,
         genesis_hash: format!("blake3:{}", "0".repeat(64)),
@@ -238,8 +239,25 @@ fn snapshot_roundtrip_flip_and_truncate() {
     let text = std::str::from_utf8(&bytes).unwrap();
     assert!(text.starts_with("{\"magic\":\"finisher-snapshot\","));
     assert_eq!(text.lines().count(), 3);
+    // Arch D39: the floor is omitted while it equals the model version.
+    assert!(!text.contains("minModelSchemaVersion"), "{text}");
     let snap = snapfile::decode(&bytes).unwrap();
     assert_eq!((&snap.header, &snap.hash), (&snap_header(), &hash));
+    let floored = SnapHeader {
+        min_model_schema_version: Some(fin_core::SCHEMA_VERSION - 1),
+        ..snap_header()
+    };
+    let (with_floor, _) = snapfile::encode(&floored, &project);
+    let text_floor = std::str::from_utf8(&with_floor).unwrap();
+    assert!(
+        text_floor.contains(&format!(
+            "\"modelSchemaVersion\":{},\"minModelSchemaVersion\":{}",
+            fin_core::SCHEMA_VERSION,
+            fin_core::SCHEMA_VERSION - 1
+        )),
+        "{text_floor}"
+    );
+    assert_eq!(snapfile::decode(&with_floor).unwrap().header, floored);
     assert_eq!(snap.body, serde_json::to_vec(&project).unwrap());
     let back = fin_core::upcast_snapshot(serde_json::from_slice(&snap.body).unwrap()).unwrap();
     assert_eq!(back, project);

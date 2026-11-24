@@ -18,6 +18,12 @@ pub(super) const MEDIA_VALIDATION_CODES: &[&str] = &[
     // An asset's content changed between a request and the job that serves it (6B-1 Task 11:
     // `media.probeDeep`'s fingerprint check).
     "ASSET_CHANGED",
+    // A location naming a library or linked folder this server has no folder for (arch D40,
+    // plan arch-schema9 Task 7): offline until mapped under that id, or relinked by fingerprint.
+    "ASSET_ROOT_UNMAPPED",
+    // The gate before an asset leaves this machine (arch D40, plan arch-schema9 Task 11): a bundle
+    // export or a cloud upload of assets whose whole hash is not recorded yet (`details.assets`).
+    "ASSET_HASH_MISSING",
     // A look's or export's destination is not writable or lies inside `.finisher/` or
     // `assets/` (spec §17): the request names it.
     "EXPORT_DESTINATION",
@@ -51,9 +57,10 @@ pub(super) const MEDIA_UNAVAILABLE_CODES: &[&str] = &[
     // (6B-1 plan Decision 20): `details.backend`, `details.adapter` (numeric ids or null).
     "ENCODER_HUNG",
     // A hardware decoder (D3D11VA) stopped answering twice in one job, or with no other decoder
-    // left (6B-2 plan Decision 9): `details.backend`, `details.adapter`. A removed device is
-    // `GPU_UNAVAILABLE {reason: deviceRemoved}` from the decoder, which its session handles as
-    // a hang.
+    // left (6B-2 plan Decision 9): `details.backend`, `details.adapter`. A removed device
+    // (`GPU_UNAVAILABLE {reason: deviceRemoved}`) or a GPU that never finished the backend's own
+    // wait (`GPU_UNAVAILABLE {reason: stalled, stalledMs}`) from the decoder is handled by its
+    // session as a hang.
     "DECODER_HUNG",
     // The media cache could not take or keep an entry (6B-1 plan Decision 12): its volume is
     // full (`details.reason: full`, `freeBytes`, `neededBytes`; the job fails without a retry),

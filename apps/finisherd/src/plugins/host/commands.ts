@@ -6,7 +6,7 @@
 // version). Developer plugins (`source: dev`, Task 11) are never listed to, nor run by, an
 // `agent` or `mcp` principal (Decision 19). `digest` = BLAKE3 of the list's canonical JSON,
 // so `fin` caches it per server.
-import type { FinError, Principal } from "@finisher/contracts";
+import { actsForAgent, type FinError, type Principal } from "@finisher/contracts";
 import type { CommandContribution, Permission, PluginCommandInfo, PluginCommandList, ValidationReport } from "@finisher/core-types";
 import { blake3Hex, PluginCommandArgs, validateManifest } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -45,7 +45,7 @@ export function parseCommandName(name: string): { readonly id: string; readonly 
 
 /** Whether `principal` may see and run `row`'s commands (no developer plugin for agents or MCP). */
 function visible(principal: Pick<Principal, "kind">, row: InstalledFull): boolean {
-  return row.source !== "dev" || (principal.kind !== "agent" && principal.kind !== "mcp");
+  return row.source !== "dev" || !actsForAgent(principal);
 }
 
 export function commandNotFound(name: string): FinError {

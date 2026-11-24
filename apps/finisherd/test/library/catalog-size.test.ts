@@ -66,7 +66,7 @@ function batches(): ScanBatch[] {
 /** A probe as fin-probe answers for a typical camera MP4. */
 const probe = (i: number) => ({
   kind: "media",
-  fingerprint: `fp1:${i.toString(16).padStart(32, "0")}`,
+  fingerprint: `fp2:${i.toString(16).padStart(32, "0")}`,
   size: 1_000_000 + i,
   media: {
     container: "mp4",

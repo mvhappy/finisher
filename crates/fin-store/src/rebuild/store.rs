@@ -21,9 +21,10 @@ pub fn rebuild_project(
     server_data: &Path,
     project_dir: &Path,
 ) -> Result<RebuildReport, StoreError> {
-    let file = crate::project_file::read_project_file(project_dir)?;
-    let db_path = db_path(server_data, &file.id);
     let opts = OpenOptions::default();
+    let folder = opts.folder_for(project_dir)?;
+    let file = crate::project_file::read_in(folder.as_ref())?;
+    let db_path = db_path(server_data, &file.id);
     opts.check_local(db_path.parent().unwrap_or(server_data))?;
     let identity = server_identity(server_data)?;
     let kind = storage_kind::resolve(
@@ -35,6 +36,7 @@ pub fn rebuild_project(
     let plan = Plan {
         db_path: &db_path,
         project_dir,
+        folder: &folder,
         file: &file,
         identity: &identity,
         kind,
@@ -73,7 +75,7 @@ impl Store {
         }
         let now = self.ctl.now();
         export::export_pending(self, now, true)?;
-        let file = crate::project_file::read_project_file(&self.project_dir)?;
+        let file = crate::project_file::read_in(self.folder.as_ref())?;
         let dir = self
             .db_path
             .parent()
@@ -96,9 +98,11 @@ impl Store {
         };
         let opts = OpenOptions::default();
         let (db_path, project_dir) = (self.db_path.clone(), self.project_dir.clone());
+        let folder = self.folder.clone();
         let plan = Plan {
             db_path: &db_path,
             project_dir: &project_dir,
+            folder: &folder,
             file: &file,
             identity: &identity,
             kind: self.storage_kind(),

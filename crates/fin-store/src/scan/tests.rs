@@ -26,7 +26,12 @@ fn a_refreshing_scan_touches_segments_and_each_branch_and_leaves_nothing() {
     let tmp = layout();
     let plain = Scanner::new().scan(tmp.path()).unwrap();
     let before = refreshes();
-    let fresh = Scanner::new().walk(tmp.path(), true).unwrap();
+    let fresh = Scanner::new()
+        .walk(
+            &crate::folder::LocalFolder::open(tmp.path().to_path_buf()),
+            true,
+        )
+        .unwrap();
     // `segments/` (branch discovery) and `segments/main`; not snapshots or compaction.
     assert_eq!(refreshes() - before, 2);
     assert_eq!(fresh, plain);
@@ -68,7 +73,10 @@ fn a_refresh_that_cannot_write_is_harmless() {
         let main = tmp.path().join(".finisher").join("segments").join("main");
         let plain = Scanner::new().scan(tmp.path()).unwrap();
         fs::set_permissions(&main, fs::Permissions::from_mode(0o555)).unwrap();
-        let fresh = Scanner::new().walk(tmp.path(), true);
+        let fresh = Scanner::new().walk(
+            &crate::folder::LocalFolder::open(tmp.path().to_path_buf()),
+            true,
+        );
         fs::set_permissions(&main, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(fresh.unwrap(), plain);
         assert_eq!(temps_left(tmp.path()), 0);
@@ -86,7 +94,10 @@ fn a_refreshing_scan_never_probes_through_a_linked_segments_dir() {
     std::os::unix::fs::symlink(&moved, &segs).unwrap();
     keep_refresh_probes_for_test(true);
     let before = refreshes();
-    let r = Scanner::new().walk(tmp.path(), true);
+    let r = Scanner::new().walk(
+        &crate::folder::LocalFolder::open(tmp.path().to_path_buf()),
+        true,
+    );
     keep_refresh_probes_for_test(false);
     assert!(r.is_err_and(|e| crate::reserved::is_linked(&e)));
     assert_eq!(refreshes(), before);

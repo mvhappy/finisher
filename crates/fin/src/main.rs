@@ -34,9 +34,12 @@ mod private_windows;
 mod probed;
 mod registry;
 mod registry_agent;
+mod registry_alias;
+mod registry_core;
 mod registry_edit;
 mod registry_inspect;
 mod registry_library;
+mod registry_output;
 mod registry_plugins;
 mod registry_rpcs;
 mod registry_rpcs_edit;
@@ -201,6 +204,12 @@ pub(crate) enum Cmd {
         /// `packages/contracts/registry.json`).
         #[arg(long)]
         registry: bool,
+        /// `fin schema <cmd> --output`: the schema of the command's answer (arch D54).
+        #[arg(long)]
+        output: bool,
+        /// Every declared output (committed as `packages/contracts/fin-outputs.json`).
+        #[arg(long)]
+        outputs: bool,
     },
 }
 
@@ -272,8 +281,12 @@ pub(crate) fn clap_usage(err: &clap::Error) -> CoreError {
     output::usage(message, details, fix)
 }
 
-/// The parsed command line and the registry name of its command.
-fn parse_named(args: Vec<OsString>) -> Result<(Cli, Option<String>), CoreError> {
+/// The parsed command line, the registry name of its command as clap's subcommand chain gives
+/// it (what the flag guard and `FIN_CALL` key on: `fin schema param` is `schema`), and the
+/// registry row it runs (what the output check names it by: `schema.param`, #571).
+type Named = (Cli, Option<String>, Option<String>);
+
+fn parse_named(args: Vec<OsString>) -> Result<Named, CoreError> {
     let mut cmd = configure(Cli::command());
     let matches = cmd
         .try_get_matches_from_mut(&args)
@@ -281,15 +294,16 @@ fn parse_named(args: Vec<OsString>) -> Result<(Cli, Option<String>), CoreError> 
     diag::note_matches(&cmd, &matches);
     let cli = Cli::from_arg_matches(&matches).map_err(|e| clap_usage(&e))?;
     let name = agent_env::command_name(&matches);
+    let row = diag::command_row(&cmd, &matches);
     // Under an agent credential, file arguments are confined before anything opens them (14c).
     agent_paths::check_project(cli.globals.project.as_deref())?;
     agent_paths::check_matches(&matches, name.as_deref(), cli.globals.project.as_deref())?;
-    Ok((cli, name))
+    Ok((cli, name, row))
 }
 
 #[cfg(test)]
 fn parse(args: Vec<OsString>) -> Result<Cli, CoreError> {
-    parse_named(args).map(|(cli, _)| cli)
+    parse_named(args).map(|(cli, ..)| cli)
 }
 
 fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
@@ -300,14 +314,22 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         let backend = backend::select(inv.project.as_deref())?;
         return commands::plugin_cmd::run(backend.as_ref(), &inv);
     }
+    // The output check's own fixtures (test-hooks only, arch D54).
+    if let Some(answer) = registry_output::fixture::run() {
+        return answer;
+    }
+    // A command alias's words become the current command's before anything reads them (D54).
+    let args = registry_alias::rewrite(args)?;
     // `--help` (or `-h`) anywhere before `--`: the help of the command or group it follows
     // (CLI-8), never a USAGE error.
     if let Some(help) = help_for(&args) {
         return help;
     }
-    let (mut cli, name) = parse_named(args)?;
+    let (mut cli, name, row) = parse_named(args)?;
     // `--dry-run` and `--idem-key` only where the command honours them (D3, CLI-1).
     flag_guard::check(&cli.globals, name.as_deref())?;
+    // What the command's own row declares it answers, checked in tests (arch D54).
+    output::begin(row.as_deref())?;
     agent_env::apply(&mut cli.globals, name.as_deref())?;
     follow::set(&cli.globals);
     let g = &cli.globals;
@@ -329,15 +351,33 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
             scope,
             path,
             registry,
+            output: out,
+            outputs,
         }) => match command.as_slice() {
-            [] if registry && scope.is_none() && path.is_none() => {
+            [] if outputs && !registry && !out && scope.is_none() && path.is_none() => {
+                Ok(registry_output::outputs())
+            }
+            _ if outputs => Err(output::usage(
+                "--outputs takes no command, --output, --registry, --scope or --path",
+                json!({ "command": command }),
+                "run fin schema --outputs alone",
+            )),
+            [] if registry && !out && scope.is_none() && path.is_none() => {
                 Ok(commands::schema_registry::registry())
             }
             _ if registry => Err(output::usage(
-                "--registry takes no command, --scope or --path",
+                "--registry takes no command, --output, --scope or --path",
                 json!({ "command": command }),
                 "run fin schema --registry alone",
             )),
+            _ if out && (command.is_empty() || scope.is_some() || path.is_some()) => {
+                Err(output::usage(
+                    "--output takes one command and nothing else",
+                    json!({ "command": command }),
+                    "run fin schema <cmd> --output, e.g. fin schema status --output",
+                ))
+            }
+            _ if out => commands::schema::output(&command),
             [p] if p == "param" => commands::schema::params(scope.as_deref(), path.as_deref()),
             [c] if c == "commands" && scope.is_none() && path.is_none() => {
                 Ok(commands::schema::index(&configure(Cli::command())))
@@ -355,6 +395,7 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
             commands::project::create(backend()?.as_ref(), g, &a)
         }
         Some(Cmd::Project(ProjectCmd::Open(a))) => commands::project::open(backend()?.as_ref(), &a),
+        Some(Cmd::Project(ProjectCmd::List(_))) => commands::project::list(backend()?.as_ref()),
         Some(Cmd::Project(cmd)) => commands::project::storage(backend()?.as_ref(), g, &cmd),
         Some(Cmd::Asset(AssetCmd::Ls(a))) => commands::inspect::assets(backend()?.as_ref(), g, &a),
         Some(Cmd::Track(TrackCmd::Ls(a))) => commands::inspect::tracks(backend()?.as_ref(), g, &a),
@@ -364,6 +405,10 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         }
         Some(Cmd::Asset(AssetCmd::Reprobe(a))) => {
             commands::asset::reprobe(backend()?.as_ref(), g, &a)
+        }
+        Some(Cmd::Asset(AssetCmd::Hash(a))) => commands::asset::hash(backend()?.as_ref(), g, &a),
+        Some(Cmd::Asset(AssetCmd::Relink(a))) => {
+            commands::asset::relink(backend()?.as_ref(), g, &a)
         }
         Some(Cmd::Style(StyleCmd::Ls)) => commands::style::ls(backend()?.as_ref(), g),
         Some(Cmd::Eval(c)) => commands::eval::run(backend()?.as_ref(), g, &c),

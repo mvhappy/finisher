@@ -171,6 +171,8 @@ impl<'a> Ctx<'a> {
         }
         match &item.body {
             ItemBody::Clip { .. } | ItemBody::Image { .. } => {}
+            // A frame-sized picture with no source of its own (8H draws it): nothing to fit.
+            ItemBody::Generator { .. } => layer.fit = Fit::Contain,
             // Neither has a picture to fit: `fit` is reset (and left out of the plan's bytes).
             // An adjustment layer is mixed by opacity, never blended (6D Decision 10).
             ItemBody::Adjustment {} => {
@@ -229,6 +231,7 @@ pub(crate) fn kind_of(body: &ItemBody) -> ItemKind {
         ItemBody::Image { .. } => ItemKind::Image,
         ItemBody::Adjustment {} => ItemKind::Adjustment,
         ItemBody::Nested { .. } => ItemKind::Nested,
+        ItemBody::Generator { .. } => ItemKind::Generator,
     }
 }
 

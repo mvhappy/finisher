@@ -114,6 +114,23 @@ pub const EDIT_ROWS: &[Row] = &[
         ],
         &["projectId", "branch", "asset"]
     ),
+    // Arch D40: the server records what it read (`asset.hash`, `asset.update`) as its own author.
+    row!(
+        "asset.hash",
+        &[RpcUse {
+            method: "asset.hash",
+            matches: &[]
+        }],
+        &["projectId", "branch", "asset"]
+    ),
+    row!(
+        "asset.relink",
+        &[RpcUse {
+            method: "asset.relink",
+            matches: &[]
+        }],
+        &["projectId", "branch", "asset"]
+    ),
     row!("param.set", op!("param.set"), TX),
     row!("keyframe.set", op!("keyframe.set"), TX),
     row!("keyframe.remove", op!("keyframe.remove"), TX),

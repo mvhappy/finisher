@@ -3,7 +3,9 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::model::{AssetKind, AudioInfo, FontFile, ImageInfo, LottieInfo, LutInfo, VideoInfo};
+use crate::model::{
+    AssetKind, AssetLocation, AudioInfo, FontFile, ImageInfo, LottieInfo, LutInfo, VideoInfo,
+};
 use crate::ops::bin_add::BinAdd;
 use crate::ops::bin_move::BinMove;
 use crate::ops::bin_remove::BinRemove;
@@ -30,7 +32,8 @@ use crate::ops::track_move::TrackMove;
 use crate::ops::track_remove::TrackRemove;
 use crate::ops::track_restore::TrackRestore;
 use crate::ops::track_set::TrackSet;
-use crate::ops::{asset_move::AssetMove, asset_reprobe::AssetReprobe, asset_update::AssetUpdate};
+use crate::ops::{asset_hash::AssetHash, asset_move::AssetMove};
+use crate::ops::{asset_reprobe::AssetReprobe, asset_update::AssetUpdate};
 use crate::ops::{caption_merge::CaptionMerge, caption_set_style::CaptionSetStyle};
 use crate::ops::{caption_set_text::CaptionSetText, caption_set_words::CaptionSetWords};
 use crate::ops::{font_pin::FontPinOp, font_repin::FontRepin, font_unpin::FontUnpin};
@@ -132,10 +135,13 @@ pub enum Op {
     /// Replaces a media asset's video and audio with a fresh probe's (schema 5).
     #[serde(rename = "asset.reprobe")]
     AssetReprobe(Box<AssetReprobe>),
-    /// Replaces an asset's file in place: same id, new path, fingerprint and probe fields
+    /// Replaces an asset's file in place: same id, new location, fingerprint and probe fields
     /// (schema 8).
     #[serde(rename = "asset.update")]
     AssetUpdate(Box<AssetUpdate>),
+    /// Sets an asset's whole-file hash, for the file its fingerprint names (schema 9).
+    #[serde(rename = "asset.hash")]
+    AssetHash(AssetHash),
     /// Internal (inverse of `track.remove`): puts a whole track back.
     #[serde(rename = "track.restore")]
     TrackRestore(Box<TrackRestore>),
@@ -244,7 +250,8 @@ pub enum Op {
 /// `asset.add`: what probing found, by kind (plan 4C Task 7). Each kind carries its own
 /// fields and none of the others': `media` a positive `duration` and its `video`/`audio`
 /// streams; `image` and `svg` an `image`; `lottieTemplate` a positive `duration` and `lottie`;
-/// `font` a `font` (with its whole-file SHA-256); `lut` a `lut`.
+/// `font` a `font` (with its whole-file SHA-256); `lut` a `lut`. The file is named by
+/// `location`, `fingerprint` and, when hashed at probe, `contentHash` (schema 9, arch D40).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AssetAdd {
@@ -252,8 +259,15 @@ pub struct AssetAdd {
     /// `media` when absent: a sub-project 4B (schema 1) `asset.add` names no kind.
     #[serde(default = "media")]
     pub kind: AssetKind,
-    pub path: String,
+    // No doc comment: a `$ref` with a sibling `description` is inlined.
+    pub location: AssetLocation,
+    /// From a client `fp2:` or `blake3:` and 64 lowercase hex; `fp1:` from replay and
+    /// internal applies only.
     pub fingerprint: String,
+    /// The whole file's BLAKE3, `blake3:` and 64 lowercase hex.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub content_hash: Option<String>,
     // Length in seconds (media, animated templates).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Rational")]
@@ -289,7 +303,7 @@ impl AssetAdd {
     /// A media asset with the given streams and nothing else.
     pub fn media(
         id: impl Into<String>,
-        path: impl Into<String>,
+        location: AssetLocation,
         duration: Rational,
         video: Option<VideoInfo>,
         audio: Option<AudioInfo>,
@@ -298,8 +312,9 @@ impl AssetAdd {
         AssetAdd {
             id: id.into(),
             kind: AssetKind::Media,
-            path: path.into(),
+            location,
             fingerprint: fingerprint.into(),
+            content_hash: None,
             duration: Some(duration),
             video,
             audio,

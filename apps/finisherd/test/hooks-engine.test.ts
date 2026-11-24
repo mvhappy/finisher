@@ -14,12 +14,14 @@ import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AuditInput } from "../src/control/audit.ts";
 import type { ProjectTrust } from "../src/agent/rule-store.ts";
-import { HookConfig } from "../src/hooks/config.ts";
+import { type ConfiguredHook, HookConfig, listedHook } from "../src/hooks/config.ts";
 import { stripRoots } from "../src/plugins/scrub.ts";
 import { buildHooks } from "../src/hooks/wiring.ts";
 import { type HookAt, hookBlockedError, type HookNotice, type HookOutcome, makeHookEngine, type HookEngineDeps, type HookEngineImpl } from "../src/hooks/engine.ts";
 import type { HookRun } from "../src/hooks/process.ts";
+import { commandNaming } from "../src/agent/command-of.ts";
 import { AgentServer } from "./support/agent-server.ts";
+import { ALIAS_REGISTRY, aliasTx } from "./support/alias-registry.ts";
 import { ok } from "./support/ndjson-client.ts";
 
 const FAKE = join(import.meta.dirname, "fixtures", "hooks", "fake-hook.mjs");
@@ -215,6 +217,26 @@ describe("filters (Decisions 6, 15)", () => {
     expect((await fire(e, "PreCommand", at({ names: ["rpc:tx.commit", "item.trim"] }))).blocked?.hook).toBe("no-trim");
     // No names: a hook with a match does not run.
     expect(await fire(e, "PreCommand", at())).toEqual({ ran: 0 });
+  });
+
+  test("match_on_an_old_name: a hook written for a renamed command's old name, live or retired, still runs (arch D54)", async () => {
+    const f = fixture();
+    user(f, [hook("no-place", "PreCommand", block("no places"), { match: "clip.place" }), hook("no-put", "PreCommand", block("no puts"), { match: "clip.*" })]);
+    const e = engine(f);
+    // The names `hooks/chain.ts` gives the call: the current one first, then its aliases.
+    const names = commandNaming(ALIAS_REGISTRY).commandsOf("tx.commit", aliasTx({ op: "item.insert" }));
+    expect(names[0]).toBe("item.insert");
+    expect((await fire(e, "PreCommand", at({ names }))).blocked?.hook).toBe("no-place");
+  });
+
+  test("listed_match_reports_old_names: a command hook's match on a renamed command's old name is marked (arch D54)", () => {
+    const naming = commandNaming(ALIAS_REGISTRY);
+    const h = (event: HookEvent, match: string) => ({ layer: "user", source: "settings.json", id: "h", event, spec: { id: "h", event, run: ["x"], match } }) as unknown as ConfiguredHook;
+    expect(listedHook(h("PreCommand", "clip.place"), true, naming)).toMatchObject({ match: "clip.place", renamed: { to: "item.insert", state: "retired" }, oldNamesOnly: true });
+    expect(listedHook(h("PostCommand", "clip.*"), true, naming)).toMatchObject({ oldNamesOnly: true });
+    expect(listedHook(h("PostCommand", "item.*"), true, naming)).not.toHaveProperty("oldNamesOnly");
+    // Other events' matches name no command (a job kind, a status).
+    expect(listedHook(h("JobDone", "clip.put"), true, naming)).not.toHaveProperty("renamed");
   });
 
   test("principals_agent_by_default: a person's call runs only principals: all", async () => {

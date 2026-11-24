@@ -307,8 +307,9 @@ mod tests {
             Asset {
                 id: "a1".into(),
                 kind: AssetKind::Media,
-                path: "/m.mp4".into(),
+                location: fin_core::AssetLocation::legacy("/m.mp4"),
                 fingerprint: "x".into(),
+                content_hash: None,
                 bin: None,
                 duration: Some(r("60")),
                 video: None,

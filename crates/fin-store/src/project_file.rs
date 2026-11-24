@@ -4,7 +4,8 @@
 //! ([`Store::open`](crate::Store::open); never into an old layout).
 //!
 //! Fields:
-//! - `id`, `name`, `schemaVersion` (sub-project 2): a file at a newer schema version opens
+//! - `id`, `name`, `schemaVersion` (sub-project 2), `minSchemaVersion` (arch D39, absent
+//!   while it equals `schemaVersion`): a file whose floor is above this code's model opens
 //!   read-only (`NEWER_FORMAT`), like a newer `minReaderVersion`;
 //! - `formatVersion`, `minReaderVersion` ([`FORMAT_VERSION`], [`MIN_READER_VERSION`]): a file
 //!   whose `minReaderVersion` is above ours opens read-only (`NEWER_FORMAT`); one whose
@@ -34,7 +35,6 @@
 //! denied while another process replaces the file, `EINTR`/`EAGAIN`/`EBUSY`/`ESTALE`) are
 //! retried for the same 15 s.
 
-use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -43,9 +43,9 @@ use fin_core::{CoreError, Rational, SCHEMA_VERSION};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::paths::{self, PROJECT_FILE, project_file};
-use crate::storage_kind::StorageKind;
-use crate::{StoreError, unwritable};
+use crate::StoreError;
+use crate::folder::{FolderKey, LocalFolder, PublishError, ReadHow, RootProbes, SegmentStore};
+use crate::paths::PROJECT_FILE;
 
 /// The project file's format revision written by this code (2: U2 stage 1, device tags and
 /// `.finisher/devices/`; spec §4.9.5). A folder below it opens read-only `OLD_LAYOUT`…
@@ -119,6 +119,11 @@ pub struct ProjectFile {
     pub id: String,
     pub name: String,
     pub schema_version: u32,
+    /// The oldest model schema that reads this project (arch D39): absent while it equals
+    /// `schemaVersion` (`fin_core::upgrade::floor_for`), so a file written up to the first
+    /// additive step keeps its bytes. [`Self::is_newer`] compares it, not `schemaVersion`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_schema_version: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format_version: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -154,6 +159,7 @@ impl ProjectFile {
             id: id.to_string(),
             name: genesis.name.clone(),
             schema_version: SCHEMA_VERSION,
+            min_schema_version: fin_core::upgrade::floor_for(SCHEMA_VERSION),
             format_version: Some(FORMAT_VERSION),
             min_reader_version: Some(MIN_READER_VERSION),
             storage: Some(storage),
@@ -165,11 +171,13 @@ impl ProjectFile {
         }
     }
 
-    /// Written by a newer Finisher that this one cannot fully read: a `minReaderVersion`
-    /// above our format version, or a `schemaVersion` above ours. Either opens read-only
-    /// (`NEWER_FORMAT`).
+    /// Written by a newer Finisher that this one cannot read: a `minReaderVersion` above our
+    /// format version, or a model floor (`minSchemaVersion`, absent: `schemaVersion`) above
+    /// ours. Either opens read-only (`NEWER_FORMAT`). A newer model whose floor this code
+    /// meets is an additive step: the project opens, and its records are read tolerantly
+    /// (arch D39).
     pub fn is_newer(&self) -> bool {
-        self.schema_version > SCHEMA_VERSION
+        self.min_schema_version.unwrap_or(self.schema_version) > SCHEMA_VERSION
             || self.min_reader_version.is_some_and(|v| v > FORMAT_VERSION)
     }
 
@@ -207,65 +215,10 @@ pub fn network_for_test(window: Option<Duration>) {
     NETWORK.with(|n| n.set(window));
 }
 
-/// How long a project folder that does not show its project file is retried as a network
-/// share's, and whether its listings are refreshed first (module docs). Judged by the folder,
-/// or by its parent when the folder itself is what the cache hides. A folder whose parent
-/// does not exist either is not retried: a typo higher up in the path fails at once.
-fn network_retry(project_dir: &Path) -> (Duration, bool) {
-    let abs = std::path::absolute(project_dir).unwrap_or_else(|_| project_dir.to_path_buf());
-    let Some(existing) = [Some(abs.as_path()), abs.parent()]
-        .into_iter()
-        .flatten()
-        .find(|a| a.is_dir())
-    else {
-        return (Duration::ZERO, false);
-    };
-    #[cfg(any(test, feature = "test-hooks"))]
-    if let Some(w) = NETWORK.with(std::cell::Cell::get) {
-        return (w, true);
-    }
-    match crate::storage_kind::detect(existing, None) {
-        k @ StorageKind::Network => (NETWORK_RETRY, crate::storage_kind::slow_dir_cache(k)),
-        _ => (Duration::ZERO, false),
-    }
-}
-
-/// Drops the client's cached listings that could hide a new project folder: its parent's
-/// and its own. Probes that could not be removed go to `left`.
-fn refresh_listings(project_dir: &Path, left: &mut Leftovers) {
-    left.sweep();
-    if let Some(parent) = project_dir.parent().filter(|p| !p.as_os_str().is_empty()) {
-        left.0.extend(crate::scan::refresh_listing(parent));
-    }
-    if project_dir.is_dir() {
-        left.0.extend(crate::scan::refresh_listing(project_dir));
-    }
-}
-
-/// Refresh probes that could not be removed: removed again on the next attempt and when the
-/// read ends; one still there then is reported on stderr. It has a temp name, which every
-/// Finisher reader skips, but it sits in the user's folder, where nothing sweeps it.
-#[derive(Default)]
-struct Leftovers(Vec<std::path::PathBuf>);
-
-impl Leftovers {
-    fn sweep(&mut self) {
-        self.0.retain(|p| {
-            fs::remove_file(p).is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound)
-        });
-    }
-}
-
-impl Drop for Leftovers {
-    fn drop(&mut self) {
-        self.sweep();
-        for p in &self.0 {
-            eprintln!(
-                "finisher: could not remove the listing-refresh probe {}; delete it by hand",
-                p.display()
-            );
-        }
-    }
+/// The test hook of [`network_for_test`] on this thread (`folder::LocalFolder`).
+#[cfg(any(test, feature = "test-hooks"))]
+pub(crate) fn network_hook() -> Option<Duration> {
+    NETWORK.with(std::cell::Cell::get)
 }
 
 fn retry_window() -> Duration {
@@ -277,16 +230,33 @@ fn retry_window() -> Duration {
 
 /// Reads and checks `<project_dir>/finisher.project.json` (module docs for the retry).
 pub fn read_project_file(project_dir: &Path) -> Result<ProjectFile, StoreError> {
-    read(project_dir, retry_window())
+    read(
+        &LocalFolder::open(project_dir.to_path_buf()),
+        retry_window(),
+    )
+}
+
+/// [`read_project_file`] of `folder`.
+pub(crate) fn read_in(folder: &dyn SegmentStore) -> Result<ProjectFile, StoreError> {
+    read(folder, retry_window())
 }
 
 /// [`read_project_file`] without the retry.
 pub(crate) fn read_project_file_once(project_dir: &Path) -> Result<ProjectFile, StoreError> {
-    read(project_dir, Duration::ZERO)
+    read(
+        &LocalFolder::open(project_dir.to_path_buf()),
+        Duration::ZERO,
+    )
 }
 
-fn read(project_dir: &Path, retry: Duration) -> Result<ProjectFile, StoreError> {
-    let path = project_file(project_dir);
+/// [`read_in`] without the retry.
+pub(crate) fn read_once_in(folder: &dyn SegmentStore) -> Result<ProjectFile, StoreError> {
+    read(folder, Duration::ZERO)
+}
+
+fn read(folder: &dyn SegmentStore, retry: Duration) -> Result<ProjectFile, StoreError> {
+    let key = FolderKey::project_file();
+    let path = folder.describe(&key);
     let invalid = |why: String| {
         CoreError::new(
             "PROJECT_INVALID",
@@ -297,22 +267,21 @@ fn read(project_dir: &Path, retry: Duration) -> Result<ProjectFile, StoreError> 
     let started = Instant::now();
     let mut network: Option<(Duration, bool)> = None;
     let mut refreshed: Option<Instant> = None;
-    let mut left = Leftovers::default();
+    let mut left = RootProbes::default();
     let bytes = loop {
         // The once-only read (each poll's reread, under the store's mutex) never waits out a
         // placeholder's download: a failed reread changes nothing.
-        let read = || fs::read(&path);
-        let got = if retry.is_zero() {
-            read()
+        let how = if retry.is_zero() {
+            ReadHow::Plain
         } else {
-            crate::fsio::hydrating(&path, read)
+            ReadHow::Hydrating
         };
-        match got {
+        match folder.read(&key, how) {
             Ok(b) => break b,
             Err(e)
                 if started.elapsed() < retry
                     && ((e.kind() == std::io::ErrorKind::NotFound
-                        && project_dir.join(".finisher").is_dir())
+                        && folder.is_dir(&FolderKey::dot()))
                         || crate::fsio::is_transient(&e)) =>
             {
                 std::thread::sleep(RETRY_EVERY);
@@ -321,12 +290,12 @@ fn read(project_dir: &Path, retry: Duration) -> Result<ProjectFile, StoreError> 
                 if e.kind() == std::io::ErrorKind::NotFound
                     && !retry.is_zero()
                     && started.elapsed()
-                        < network.get_or_insert_with(|| network_retry(project_dir)).0 =>
+                        < network.get_or_insert_with(|| folder.missing_file_retry()).0 =>
             {
                 if network.is_some_and(|n| n.1)
                     && refreshed.is_none_or(|t| t.elapsed() >= REFRESH_EVERY)
                 {
-                    refresh_listings(project_dir, &mut left);
+                    folder.refresh_root(&mut left);
                     refreshed = Some(Instant::now());
                     continue;
                 }
@@ -335,7 +304,10 @@ fn read(project_dir: &Path, retry: Duration) -> Result<ProjectFile, StoreError> 
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 return Err(CoreError::new(
                     "PROJECT_NOT_FOUND",
-                    format!("no {PROJECT_FILE} in {}", project_dir.display()),
+                    format!(
+                        "no {PROJECT_FILE} in {}",
+                        folder.describe(&FolderKey::root()).display()
+                    ),
                 )
                 .with_details(json!({ "path": path.to_string_lossy() }))
                 .with_fix(
@@ -365,12 +337,22 @@ fn read(project_dir: &Path, retry: Duration) -> Result<ProjectFile, StoreError> 
     Ok(file)
 }
 
-/// Writes `file` to `<project_dir>/finisher.project.json`, temp-then-rename.
-pub(crate) fn write(project_dir: &Path, file: &ProjectFile) -> Result<(), StoreError> {
-    let path = project_file(project_dir);
+/// The project file's bytes as [`write`] and `collect.rs` write them.
+pub(crate) fn encode(file: &ProjectFile) -> Result<Vec<u8>, StoreError> {
     let mut bytes = serde_json::to_vec_pretty(file)?;
     bytes.push(b'\n');
-    paths::write_atomic(&path, &bytes).map_err(unwritable(&path))
+    Ok(bytes)
+}
+
+/// Writes `file` to `finisher.project.json`, temp-then-rename.
+pub(crate) fn write(folder: &dyn SegmentStore, file: &ProjectFile) -> Result<(), StoreError> {
+    let key = FolderKey::project_file();
+    let bytes = encode(file)?;
+    match folder.publish_replacing(&key, &bytes, &mut || Ok(())) {
+        Ok(()) => Ok(()),
+        Err(PublishError::Io(e)) => Err(folder.unwritable(&key)(e)),
+        Err(PublishError::Refused(e)) => Err(e.into()),
+    }
 }
 
 /// The genesis of a sub-project 2 project, from its database's rev-0 snapshot: only if
@@ -388,6 +370,11 @@ pub(crate) fn genesis_from(id: &str, rev0: &fin_core::Project) -> Option<Genesis
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+
+    fn local(dir: &Path) -> LocalFolder {
+        LocalFolder::new(dir.to_path_buf(), crate::storage_kind::StorageKind::Local)
+    }
 
     #[test]
     fn unknown_fields_survive_a_rewrite() {
@@ -427,7 +414,7 @@ mod tests {
             move || {
                 std::thread::sleep(Duration::from_millis(400));
                 fs::create_dir(&dir).unwrap();
-                write(&dir, &file).unwrap();
+                write(&local(&dir), &file).unwrap();
             }
         });
         let t = Instant::now();
@@ -471,7 +458,7 @@ mod tests {
             rate: Rational::from_int(30),
         };
         write(
-            tmp.path(),
+            &local(tmp.path()),
             &ProjectFile::new("01jbcdefghjkmnpqrstvwxyz00", genesis, "local".into()),
         )
         .unwrap();
@@ -512,13 +499,13 @@ mod tests {
         let mut file = ProjectFile::new("01jbcdefghjkmnpqrstvwxyz00", genesis, "local".into());
         for v in 1..=SCHEMA_VERSION + 1 {
             file.schema_version = v;
-            write(tmp.path(), &file).unwrap();
+            write(&local(tmp.path()), &file).unwrap();
             let read = read_project_file_once(tmp.path()).unwrap();
             assert_eq!(read.schema_version, v);
             assert_eq!(read.is_newer(), v > SCHEMA_VERSION, "{v}");
         }
         file.schema_version = 0;
-        write(tmp.path(), &file).unwrap();
+        write(&local(tmp.path()), &file).unwrap();
         match read_project_file_once(tmp.path()) {
             Err(StoreError::Core(e)) => assert_eq!(e.code, "SCHEMA_VERSION"),
             other => panic!("{other:?}"),

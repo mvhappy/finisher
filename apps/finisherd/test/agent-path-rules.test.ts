@@ -4,7 +4,7 @@
 // LS) rooted at or inside the rule's folder (never above it); a rule with no folder part
 // (`password*`, `**/.env`) meets every search in the workspace (owner, 2026-11-19, #284). A
 // remembered deny is a rule like any other.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Rule, Session } from "@finisher/contracts";
@@ -13,8 +13,9 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { hostEnv, type PathEnv } from "../src/agent/cli-paths.ts";
 import { manualClock } from "../src/agent/clock.ts";
 import { providerPermissions } from "../src/agent/permissions.ts";
-import { remember } from "../src/agent/remember.ts";
+import { exactlyRememberable, remember } from "../src/agent/remember.ts";
 import type { RuleSource } from "../src/agent/rules.ts";
+import { cardPath } from "./support/card-path.ts";
 import { PEOPLE } from "./support/runtime-doubles.ts";
 import { virtualFs } from "./support/virtual-fs.ts";
 import { DIR_LINK } from "./support/link-or-skip.ts";
@@ -198,7 +199,7 @@ describe("#284: a rule with no folder part meets every search in the workspace (
 
   test("its card names the search's root", async () => {
     const explain = Effect.runPromise(providerPermissions({ rules: source([rule("f", "deny", "tool:Read(password*)")]), dirOf: () => proj, home }).explain(session(), { tool: "Grep", input: { pattern: "x", path: "sub" } }));
-    expect(await explain).toMatchObject({ decision: "deny", rule: "f", command: `tool:Grep(${ws}/sub)` });
+    expect(await explain).toMatchObject({ decision: "deny", rule: "f", command: `tool:Grep(${cardPath(ws)}/sub)` });
   });
 
   test("a workspace reached through a link: a search rooted inside it meets the rule under either spelling", async () => {
@@ -292,6 +293,41 @@ describe("AGENT-5: write rules", () => {
     const rules = () => [rule("w", "deny", "tool:Edit(secret/*)")];
     expect(await decide(rules(), "Write", { file_path: `${ws}/./secret/a.txt` })).toBe("deny");
     expect(await decide(rules(), "MultiEdit", { file_path: "sub/../secret/a.txt" })).toBe("deny");
+  });
+});
+
+describe("#485: on Windows a file tool's card spells its path with `/`, so it can be remembered", () => {
+  const env = virtualFs("win32", { "C:\\data\\x": "file", "C:\\data\\y": "file", "C:\\p\\workspace\\S1\\n.txt": "file" });
+  /** The rules, the allows among `remembered` proven remembered in P1 (as `remember.ts` writes them). */
+  const withLifts = (rules: Rule[], remembered: readonly string[] = []): RuleSource => {
+    const allows = remembered.map((command, i): Rule => ({ id: `rem${i}`, effect: "allow", command, layer: "local", source: "approval:A", createdAt: 0 }));
+    return { layers: () => ({ rules: [...rules, ...allows], projects: new Map(), lifts: { remembered: new Map(allows.map((a) => [a, { projectId: "P1" }])), projectIds: ["P1"] } }) };
+  };
+  const explain = (rules: RuleSource, file_path: string, finalAsk = false) =>
+    Effect.runPromise(providerPermissions({ rules, dirOf: () => "C:\\p", home: "C:\\Users\\u", platform: env }).explain(session(), { tool: "Read", input: { file_path }, finalAsk }));
+  const ASK = [rule("d", "ask", "tool:Read(C:/data/*)")];
+  // Spellings of the same file: the virtual file system folds case, as Windows does.
+  const SAME = ["C:\\data\\x", "C:/data/x", "c:/DATA/x", "c:\\Data\\X"];
+
+  test("a path rule's card names `tool:Read(C:/data/x)`, which is exactly rememberable and lifts every spelling of that file only", async () => {
+    const card = await explain(withLifts(ASK), "C:\\data\\x");
+    expect(card).toMatchObject({ decision: "ask", reason: "rule", rule: "d", command: "tool:Read(C:/data/x)" });
+    expect(card).not.toHaveProperty("remember");
+    expect(exactlyRememberable(card.command)).toBe(true);
+    for (const file_path of SAME) expect(await explain(withLifts(ASK, [card.command]), file_path), file_path).toMatchObject({ decision: "allow", reason: "sandbox" });
+    // Another file asks, by its own name; the lift key never folds case (only the file system does).
+    expect(await explain(withLifts(ASK, [card.command]), "C:\\data\\y")).toMatchObject({ decision: "ask", rule: "d", command: "tool:Read(C:/data/y)" });
+    expect(await explain(withLifts(ASK, ["tool:Read(c:/DATA/x)"]), "C:\\data\\x")).toMatchObject({ decision: "ask", rule: "d" });
+  });
+
+  test("harness.ask and a bare ask name the same `/` spelling, and its remembered allow lifts them", async () => {
+    const harness = await explain(withLifts([]), "C:\\data\\x", true);
+    expect(harness).toMatchObject({ decision: "ask", reason: "harness", command: "tool:Read(C:/data/x)" });
+    expect(harness).not.toHaveProperty("remember");
+    for (const file_path of SAME) expect(await explain(withLifts([], [harness.command]), file_path, true), file_path).toMatchObject({ decision: "allow", reason: "remembered" });
+    const bare = [rule("bare", "ask", "tool:Read")];
+    expect(await explain(withLifts(bare), "c:/DATA/x")).toMatchObject({ decision: "ask", rule: "bare", command: "tool:Read(C:/data/x)" });
+    expect(await explain(withLifts(bare, ["tool:Read(C:/data/x)"]), "c:/DATA/x")).toMatchObject({ decision: "allow" });
   });
 });
 
@@ -476,5 +512,22 @@ describe("Batch M review: Windows, Codex patches, cards, cost", () => {
     // Its match is uncertain (the folder may be a link anywhere): it holds for a workspace file too.
     expect(await run("/p/workspace/S1/n.txt")).toBe("deny");
     expect(performance.now() - t0).toBeLessThan(50);
+  });
+});
+
+describe("#589: path rules match names, not identities (a stated residual, spec 7 §7.4)", () => {
+  test("a hard link to a denied file under another name is another path: the rule does not hold for it", async () => {
+    // Pinned on purpose: closing this residual (an identity check for user rules) must change it.
+    const dir = join(root, "hard");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "a.key"), "secret");
+    try {
+      linkSync(join(dir, "a.key"), join(dir, "h.txt"));
+    } catch {
+      return; // a temp dir whose file system makes no hard links (exFAT, some network mounts)
+    }
+    const rules = [rule("keys", "deny", `tool:Read(${root}/hard/*.key)`)];
+    expect(await decide(rules, "Read", { file_path: `${dir}/a.key` })).toBe("deny");
+    expect(await decide(rules, "Read", { file_path: `${dir}/h.txt` })).toBe("allow");
   });
 });

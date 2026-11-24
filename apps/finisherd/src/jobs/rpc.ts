@@ -24,7 +24,7 @@ import { Effect, Exit, type Scope as EffectScope, Stream } from "effect";
 import { chainOf } from "../chain/chain.ts";
 import type { ChainJobs } from "../chain/resolve.ts";
 import { finError, toFinError } from "../errors.ts";
-import { ANONYMOUS } from "../principal.ts";
+import { ANONYMOUS, personPresent } from "../principal.ts";
 import { canSee, jobNotFound, listQuery, ownerOf, relationOf } from "./access.ts";
 import type { JobEngine } from "./api.ts";
 import { watchJobs } from "./watch.ts";
@@ -67,6 +67,10 @@ export function chainJobs(engine: JobEngine): ChainJobs {
       const k = engine.kinds.kind(kind);
       // A kind's scopes are names of `SCOPES`; one that is not is held by no principal (fail closed).
       return k?.rpc === true ? (k.scopes as ReadonlyArray<Scope>) : undefined;
+    },
+    kindBranchFields: (kind) => {
+      const k = engine.kinds.kind(kind);
+      return k?.rpc === true ? (k.branchFields ?? []) : undefined;
     },
   };
 }
@@ -148,8 +152,10 @@ export function jobHandlers({ engine, guard, slots = new CallSlots() }: JobRpcDe
           const p = principalOf(options);
           const refused = submitRefusal(p, req);
           if (refused !== undefined) return Effect.fail(refused);
-          // `interactive` jumps the queue: a person's only; anyone else gets the kind's default (M4).
-          const priority = req.priority === "interactive" && !p.human ? undefined : req.priority;
+          // `interactive` jumps the queue: a person present's only (not the owner's key from an
+          // agent's process, #579); anyone else gets the kind's default (M4).
+          const origin = chainOf(options)?.origin;
+          const priority = req.priority === "interactive" && !(origin !== undefined && personPresent(p, origin)) ? undefined : req.priority;
           // Never a `via` (only the plugin host sets one, and it admits a session's job past its mode).
           return engine.submit(ownerOf(p), {
             kind: req.kind,

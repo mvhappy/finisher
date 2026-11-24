@@ -4,8 +4,10 @@
 //! recorded once never reads as `other` later. A model id or an upstream the tables do not
 //! know is recorded as a keyed hash by the wire forms (`wire_agent.rs`), never as `other` alone.
 
-use super::class::Name;
-use super::names::NameTable;
+use serde::{Deserialize, Deserializer};
+
+use super::class::{Name, StoredName};
+use super::names::{CLI_COMMANDS, NameTable};
 
 /// Agent providers (`agent.*`): the built-in agent's (`openrouter`, or `local` for a
 /// user-run OpenAI-compatible server), the CLI harnesses' (`anthropic`, `openai`), and the
@@ -268,3 +270,84 @@ pub static AGENT_TOOLS: NameTable = NameTable::new(
         "other",
     ],
 );
+
+// The closed enums of the agent wire forms as name tables (#322 Task 6): a stored entry's
+// `harness`, `weights`, `trigger` and approval `kind` are `StoredName`s read through these, so a
+// value a newer build wrote is kept (agent spec §12.2, D51). Each holds its enum's serde names.
+
+/// `Harness`.
+pub static AGENT_HARNESSES: NameTable = NameTable::new(
+    "AGENT_HARNESSES",
+    &["builtin", "claudeCode", "codex", "fake", "plugin"],
+);
+
+/// `Weights`.
+pub static AGENT_WEIGHTS: NameTable =
+    NameTable::new("AGENT_WEIGHTS", &["open", "closed", "unknown"]);
+
+/// `SessionTrigger`.
+pub static AGENT_TRIGGERS: NameTable = NameTable::new(
+    "AGENT_TRIGGERS",
+    &["user", "savedPrompt", "subagent", "hook", "eval"],
+);
+
+/// `ApprovalKind`.
+pub static APPROVAL_KINDS: NameTable =
+    NameTable::new("APPROVAL_KINDS", &["rule", "budget", "provider", "plugin"]);
+
+// `deserialize_with` helpers of a stored payload's `StoredName` fields (#322 Task 6): a name the
+// table holds, else, inside the stored-entry read only, the value kept (pattern-checked), else
+// `other` ([`StoredName`]'s docs). Crate-private: only fin-core's payload types read through them.
+
+/// The most `fin` commands one `agent.toolCall` lists (its `commands`).
+pub const MAX_TOOL_COMMANDS: usize = 16;
+
+fn stored<'de, D: Deserializer<'de>>(d: D, t: &NameTable) -> Result<StoredName, D::Error> {
+    StoredName::read(&String::deserialize(d)?, t).map_err(serde::de::Error::custom)
+}
+
+macro_rules! stored_fns {
+    ($($f:ident => $table:ident),* $(,)?) => {$(
+        pub(crate) fn $f<'de, D: Deserializer<'de>>(d: D) -> Result<StoredName, D::Error> {
+            stored(d, &$table)
+        }
+    )*};
+}
+
+stored_fns!(
+    stored_agent_tool => AGENT_TOOLS,
+    stored_harness => AGENT_HARNESSES,
+    stored_weights => AGENT_WEIGHTS,
+    stored_trigger => AGENT_TRIGGERS,
+    stored_approval_kind => APPROVAL_KINDS,
+);
+
+/// `agent.toolCall`'s `commands`: command ids through `CLI_COMMANDS`, at most
+/// [`MAX_TOOL_COMMANDS`].
+pub(crate) fn stored_cli_commands<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<StoredName>, D::Error> {
+    let raw = Vec::<String>::deserialize(d)?;
+    if raw.len() > MAX_TOOL_COMMANDS {
+        return Err(serde::de::Error::custom(format!(
+            "commands holds {} ids, at most {MAX_TOOL_COMMANDS}",
+            raw.len()
+        )));
+    }
+    raw.iter()
+        .map(|s| StoredName::read(s, &CLI_COMMANDS).map_err(serde::de::Error::custom))
+        .collect()
+}
+
+/// A wire form's `commands`: command ids through `CLI_COMMANDS` (any other is `other`), at most
+/// [`MAX_TOOL_COMMANDS`].
+pub fn cli_commands_capped<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Name>, D::Error> {
+    let raw = Vec::<String>::deserialize(d)?;
+    if raw.len() > MAX_TOOL_COMMANDS {
+        return Err(serde::de::Error::custom(format!(
+            "commands holds {} ids, at most {MAX_TOOL_COMMANDS}",
+            raw.len()
+        )));
+    }
+    Ok(raw.iter().map(|s| CLI_COMMANDS.get_or_other(s)).collect())
+}

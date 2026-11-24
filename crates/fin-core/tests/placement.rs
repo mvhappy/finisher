@@ -47,7 +47,7 @@ fn undo_follows_its_moved_left_neighbour() {
     log.commit(
         "main",
         "b1",
-        "bob",
+        BOB,
         vec![move_to("c1", "t1", secs(30), InsertMode::Ripple)],
     );
     log.undo("main", "alice", "u1").unwrap();
@@ -67,7 +67,7 @@ fn undo_follows_its_moved_left_neighbour() {
         (c.neighbour.as_str(), c.change, c.tx_id.as_str()),
         ("c1", Change::Moved, "b1")
     );
-    assert_eq!(c.author.as_deref(), Some("bob"));
+    assert_eq!(c.author.as_deref(), Some(BOB));
     assert_well_formed(&head);
 }
 
@@ -81,10 +81,10 @@ fn undo_goes_before_its_right_neighbour_when_the_left_is_gone() {
     log.commit(
         "main",
         "b1",
-        "bob",
+        BOB,
         vec![move_to("c3", "t1", secs(30), InsertMode::Ripple)],
     );
-    log.commit("main", "b2", "bob", vec![delete("c1")]);
+    log.commit("main", "b2", BOB, vec![delete("c1")]);
     log.undo("main", "alice", "u1").unwrap();
     assert_eq!(order(&log.state("main")), ["c4", "c2", "c3"]);
     let p = one(&log.placements);
@@ -102,6 +102,9 @@ fn undo_goes_before_its_right_neighbour_when_the_left_is_gone() {
     assert_eq!(causes, [("c1", Change::Removed, "b2")]);
 }
 
+/// A second agent session, apart from [`BOB`] and from the owner (arch D44).
+const CAROL: &str = "agent:editor:carol";
+
 /// The item that preceded it is gone, the follower too: one person's undo goes back at the old
 /// time, snapped to the nearest boundary (relocated), with both causes.
 fn both_gone(when_lost: WhenLost) -> (MemLog, Result<(), fin_core::CoreError>) {
@@ -114,11 +117,11 @@ fn both_gone(when_lost: WhenLost) -> (MemLog, Result<(), fin_core::CoreError>) {
     log.commit(
         "main",
         "b1",
-        "bob",
+        BOB,
         vec![move_to("c4", "t1", secs(0), InsertMode::Ripple)],
     );
-    log.commit("main", "b2", "bob", vec![delete("c1")]);
-    log.commit("main", "b3", "carol", vec![delete("c3")]);
+    log.commit("main", "b2", BOB, vec![delete("c1")]);
+    log.commit("main", "b3", CAROL, vec![delete("c3")]);
     let r = log.undo("main", "alice", "u1").map(|_| ());
     (log, r)
 }
@@ -152,8 +155,8 @@ fn both_neighbours_gone_snaps_for_a_person() {
     assert_eq!(
         causes,
         [
-            ("c1", Change::Removed, "b2", Some("bob")),
-            ("c3", Change::Removed, "b3", Some("carol")),
+            ("c1", Change::Removed, "b2", Some(BOB)),
+            ("c3", Change::Removed, "b3", Some(CAROL)),
         ]
     );
     assert_well_formed(&head);
@@ -166,7 +169,7 @@ fn snap_takes_the_nearest_boundary() {
     // c1 [0,10) c2 [10,20) c3 [20,30) → alice deletes c2: c1 c3 [10,20).
     log.commit("main", "e1", "alice", vec![delete("c2")]);
     // bob lifts c1 and c3 (no shifts: the old time stays 10), then overwrites x [4,17).
-    log.commit("main", "b1", "bob", vec![lift("c1"), lift("c3")]);
+    log.commit("main", "b1", BOB, vec![lift("c1"), lift("c3")]);
     let x: Op = fin_core::ItemInsert {
         id: "$x".into(),
         track: "t1".into(),
@@ -180,7 +183,7 @@ fn snap_takes_the_nearest_boundary() {
         },
     }
     .into();
-    log.commit("main", "b2", "bob", vec![x]);
+    log.commit("main", "b2", BOB, vec![x]);
     log.undo("main", "alice", "u1").unwrap();
     let head = log.state("main");
     // 10 is inside x [4,17): 4 is nearer than 17.
@@ -232,7 +235,7 @@ fn track_gone_is_a_conflict_for_everyone() {
             with_items: true,
         }
         .into();
-        log.commit("main", "b1", "bob", vec![rm]);
+        log.commit("main", "b1", BOB, vec![rm]);
         let e = log.undo("main", "alice", "u1").unwrap_err();
         assert_eq!(e.code, "CONFLICT", "{when_lost:?}: {e:?}");
         assert_ne!(e.details["reason"], reasons::NEIGHBOURS_GONE);
@@ -254,7 +257,7 @@ fn asset_gone_is_a_conflict_for_everyone() {
         let mut log = MemLog::new(a.project);
         log.when_lost = when_lost;
         log.commit("main", "e1", "alice", vec![delete(&x)]);
-        log.commit("main", "b1", "bob", vec![Op::AssetRemove { id: b }]);
+        log.commit("main", "b1", BOB, vec![Op::AssetRemove { id: b }]);
         let e = log.undo("main", "alice", "u1").unwrap_err();
         assert_eq!(e.code, "CONFLICT", "{when_lost:?}: {e:?}");
         assert_eq!(e.details["reason"], reasons::REMOVED, "{e:?}");
@@ -278,7 +281,7 @@ fn undo_of_ripple_move_follows_its_moved_left_neighbour() {
     log.commit(
         "main",
         "b1",
-        "bob",
+        BOB,
         vec![move_to("c1", "t1", secs(20), InsertMode::Ripple)],
     );
     log.undo("main", "alice", "u1").unwrap();
@@ -299,7 +302,7 @@ fn redo_and_undo_again_land_where_the_undo_did() {
     log.commit(
         "main",
         "b1",
-        "bob",
+        BOB,
         vec![move_to("c1", "t1", secs(30), InsertMode::Ripple)],
     );
     let before = log.state("main");
@@ -332,7 +335,7 @@ fn picked_move_goes_after_its_left_neighbour_on_the_target() {
     log.commit(
         "main",
         "b1",
-        "bob",
+        BOB,
         vec![move_to("c2", "t1", secs(30), InsertMode::Ripple)],
     );
     log.pick(&e.record.tx_id, "main", "alice", "p1")
@@ -342,7 +345,7 @@ fn picked_move_goes_after_its_left_neighbour_on_the_target() {
     let p = one(&log.placements);
     assert_eq!((p.tx_id.as_str(), p.outcome), ("p1", Outcome::Relocated));
     assert_eq!(p.causes[0].neighbour, "c2");
-    assert_eq!(p.causes[0].author.as_deref(), Some("bob"));
+    assert_eq!(p.causes[0].author.as_deref(), Some(BOB));
     assert_well_formed(&log.state("main"));
 }
 
@@ -385,7 +388,7 @@ fn copied_insert_keeps_the_start_rule() {
     log.commit(
         "main",
         "b1",
-        "bob",
+        BOB,
         vec![move_to("c2", "t1", secs(30), InsertMode::Ripple)],
     );
     let plan = log.merge("br", "main", "alice", "m1", false).unwrap();
@@ -414,7 +417,7 @@ fn copied_move_of_its_own_insert_names_the_real_item() {
     log.commit(
         "main",
         "b1",
-        "bob",
+        BOB,
         vec![move_to("c1", "t1", secs(40), InsertMode::Ripple)],
     );
     let plan = log.merge("br", "main", "alice", "m1", false).unwrap();
@@ -438,15 +441,12 @@ fn undo_to_refusal_names_its_op_and_authors() {
     let cp = log.checkpoint("main", "k1", "alice", "start");
     log.commit("main", "e1", "alice", vec![delete("c2")]);
     log.commit("main", "e2", "alice", vec![delete("c5")]);
-    log.commit("main", "b1", "bob", vec![delete("c1"), delete("c3")]);
+    log.commit("main", "b1", BOB, vec![delete("c1"), delete("c3")]);
     let e = log.undo_to("main", "alice", cp, "u1").unwrap_err();
     let c = &e.details["conflicts"][0];
     assert_eq!(c["reason"], reasons::NEIGHBOURS_GONE, "{e:?}");
     assert_eq!(c["opIndex"], c["details"]["placement"]["opIndex"], "{c}");
-    assert_eq!(
-        c["details"]["placement"]["causes"][0]["author"], "bob",
-        "{c}"
-    );
+    assert_eq!(c["details"]["placement"]["causes"][0]["author"], BOB, "{c}");
 }
 
 /// Core review, finding 5: a left neighbour moved to another track is `moved`, not `removed`.
@@ -457,7 +457,7 @@ fn neighbour_moved_to_another_track_is_moved() {
     log.commit(
         "main",
         "b1",
-        "bob",
+        BOB,
         vec![move_to("c1", "t3", secs(0), InsertMode::Ripple)],
     );
     log.undo("main", "alice", "u1").unwrap();

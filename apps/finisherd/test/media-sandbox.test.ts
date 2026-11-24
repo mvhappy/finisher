@@ -3,7 +3,7 @@
 // media` (the test-hooks `FIN_TEST_SANDBOX_READY=worker` makes the profile ready, as 7C Task 16
 // will by default). Each kind runs under the profile and is granted only its job's files:
 // `media.look` (warm, its project's roots) and `media.capabilities` say `sandbox: landlock`;
-// `media.proxy`, `media.thumbs` and `media.probeDeep` read their source file; a library file's
+// `media.proxy`, `media.thumbs`, `media.probeDeep` and `media.frames` read their source file; a library file's
 // proxy reads that file, not its library's root; a look listing a proxy runs cold with the entry's
 // files (Task 18's decision). Where Landlock is disabled (7C's test hook) jobs run and the
 // server warns (`SANDBOX_DISABLED {profile: worker}`); where the profile cannot be applied the job
@@ -23,6 +23,7 @@ import type { KindRegistry, KindSpec } from "../src/jobs/kinds.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
 import { MEDIA_PROXY, libraryFileReads, mediaProxyKind, unnameable } from "../src/jobs/kinds/media.proxy.ts";
 import { mediaCapabilities } from "../src/media/caps.ts";
+import { makeFramesService } from "../src/media/frames.ts";
 import { makeProxyService } from "../src/media/proxy.ts";
 import { proxy540Stage } from "../src/media/stages.ts";
 import type { StageFile } from "../src/library/api.ts";
@@ -30,7 +31,7 @@ import type { ProjectRegistryShape } from "../src/projects.ts";
 import { currentSandboxStatus, sandboxWarnings } from "../src/sandbox/status.ts";
 import { recordingHost } from "./support/fake-host.ts";
 import { closeTestEngines, testEngine } from "./support/jobs.ts";
-import { lookProject, makeAv1Fixture } from "./support/media.ts";
+import { fakeFp2, lookProject, makeAv1Fixture } from "./support/media.ts";
 import { libraryExpect } from "./support/library-expect.ts";
 import { closeCaches, openCache } from "./support/media-caches.ts";
 
@@ -94,11 +95,12 @@ async function setup(opts: { status?: "disabled"; proxyReads?: (extra: unknown) 
   let caps: ReturnType<typeof mediaCapabilities> | undefined;
   const run = <A>(f: () => Promise<string>) => Effect.tryPromise({ try: async () => JSON.parse(await f()) as A, catch: toFinError });
   const unknown = () => Effect.fail(toFinError(new Error("unknown project")));
-  const projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf" | "onBranch"> = {
-    onBranch: (id, branch, f) => (id === pid ? run(() => f(p.engine, branch)) : unknown()),
+  const projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf" | "onBranch" | "rootsOf"> = {
+    onBranch: (id, branch, f) => (id === pid ? run(() => f(p.engine, branch, JSON.stringify(p.roots))) : unknown()),
     prepareMediaJob: (id, branch, timeline, at, inputDir, fontCache, paramsJson) =>
       id === pid ? run(() => p.engine.prepareMediaJob(branch, timeline, [...at], inputDir, { fontCache: fontCache ?? null, paramsJson: paramsJson ?? null })) : unknown(),
     dirOf: (id) => (id === pid ? dir : undefined),
+    rootsOf: (id) => (id === pid ? p.roots : undefined),
   };
   const reqs: JobSpawnRequest[] = [];
   const deps = { serverData, projects, proxy: { cache: () => cache, report: () => caps?.current() } };
@@ -115,10 +117,11 @@ async function setup(opts: { status?: "disabled"; proxyReads?: (extra: unknown) 
     dirOf: projects.dirOf,
   };
   const proxies = makeProxyService({ registry, engine: t.engine, capabilities: caps, cache: () => cache });
+  const frames = makeFramesService({ registry, engine: t.engine, capabilities: caps, reprobe: caps, cache: () => cache });
   const lookParams: LookParams = { timeline: "tl1", at: ["0", "1/10"] as never, size: { width: 80, height: 45 }, outName: "look", projectId: pid, branch: "main", rev: 1 };
   /** The spawn of a cold job (its `cwd` is the job's directory). */
   const spawnOf = (v: JobView) => reqs.find((r) => basename(r.cwd) === v.id);
-  return { t, reqs, cache, proxies, serverData, dir, clip, pid, lookParams, spawnOf, asset: p.ids.a1 };
+  return { t, reqs, cache, proxies, frames, serverData, dir, clip, pid, lookParams, spawnOf, asset: p.ids.a1 };
 }
 
 /** Whether the profile is enforced here; else skip (or fail under `FIN_REQUIRE_LANDLOCK=1`). */
@@ -159,7 +162,7 @@ function libraryFile(s: Awaited<ReturnType<typeof setup>>): { params: ProxyParam
     display: "shots/clip.mp4",
     expect: libraryExpect(file),
     hydrate: false,
-    fp: "fp-lib",
+    fp: fakeFp2("lib"),
     size: Number(st.size),
     kind: "media",
     probe: { media: { video: { codec: "av1", display: { width: 160, height: 90 } } } },
@@ -190,16 +193,36 @@ describe.runIf(LINUX)("media workers under the worker profile", () => {
     const proxyJob = s.reqs.find((r) => (r.grants ?? []).some((g) => g.path === join(r.cwd, "in", "manifest.json")) && readsOf(r).includes(s.clip));
     expect(readsOf(proxyJob).sort()).toEqual([join(proxyJob!.cwd, "in", "manifest.json"), s.clip].sort());
     // Thumbnails and the deep probe: the same.
-    const planned = mediaThumbsPlan({ fingerprint: "fp-a1", mode: { thumbs: { times: ["0", "1/10"], maxSide: 64 } }, sourceCodec: "av1", decoders: ["dav1d"] });
-    const thumbs: ThumbsParams = { fingerprint: "fp-a1", asset: s.asset, mode: planned.mode, decoderClass: planned.decoderClass, key: planned.key, projectId: s.pid, branch: "main" };
+    const planned = mediaThumbsPlan({ fingerprint: fakeFp2("a1"), mode: { thumbs: { times: ["0", "1/10"], maxSide: 64 } }, sourceCodec: "av1", decoders: ["dav1d"] });
+    const thumbs: ThumbsParams = { fingerprint: fakeFp2("a1"), asset: s.asset, mode: planned.mode, decoderClass: planned.decoderClass, key: planned.key, projectId: s.pid, branch: "main" };
     const th = await s.t.runJob("media.thumbs", thumbs, project);
     if (!ok(th, "media.thumbs")) return;
     expect(readsOf(s.spawnOf(th))).toEqual([join(job(th), "in", "manifest.json"), s.clip]);
-    const deep = await s.t.runJob("media.probeDeep", { asset: s.asset, fingerprint: "fp-a1", projectId: s.pid, branch: "main" }, project);
+    const deep = await s.t.runJob("media.probeDeep", { asset: s.asset, fingerprint: fakeFp2("a1"), projectId: s.pid, branch: "main" }, project);
     expect(deep.state, JSON.stringify(deep.error)).toBe("succeeded");
     expect(readsOf(s.spawnOf(deep))).toEqual([join(job(deep), "in", "manifest.json"), s.clip]);
     // Every spawn under the profile.
     for (const r of s.reqs) expect(r.profile).toBe("worker");
+  }, 300_000);
+
+  // #254: the grants are `media.frames`' own (`prepare`'s `extra.reads` through `KindSpec.reads`
+  // to the spawner), not a test's; `crates/fin-workers/tests/media_frames.rs` proves the worker
+  // refuses a source it was not granted.
+  test("media_frames_reads_its_original_through_the_kind_s_reads", async () => {
+    const name = "media_frames_reads_its_original_through_the_kind_s_reads";
+    const s = await setup();
+    if (!enforced(s, name)) return;
+    const asked = await Effect.runPromise(Effect.result(s.frames.request(OWNER, { projectId: s.pid, asset: s.asset, sample: { stride: { everyFrames: 1 } }, maxSide: 64 })));
+    // Only a host without an adapter skips: `adapterChanged` or `driverUnknown` fails the test.
+    if (asked._tag === "Failure" && asked.failure.code === "GPU_UNAVAILABLE" && (asked.failure.details as { reason?: unknown } | undefined)?.reason === "noAdapter" && !GPU_REQUIRED) {
+      console.warn(`${name}: no GPU adapter here; set FIN_REQUIRE_GPU=1 to fail instead`);
+      return;
+    }
+    if (asked._tag === "Failure") throw asked.failure;
+    expect(asked.success).toMatchObject({ state: "ready", result: { frames: 12 } });
+    const spawn = s.reqs.find((r) => basename(r.cwd) === asked.success.job);
+    expect(spawn?.profile).toBe("worker");
+    expect(readsOf(spawn)).toEqual([join(spawn!.cwd, "in", "manifest.json"), s.clip]);
   }, 300_000);
 
   test("a_library_file_s_proxy_reads_that_file_not_its_library", async () => {
@@ -293,11 +316,19 @@ describe.skipIf(process.platform === "win32")("libraryFileReads", () => {
 
 describe("a library file whose name is not UTF-8", () => {
   const b64 = (s: string | Buffer) => Buffer.from(s).toString("base64");
-  const file = { root: "/lib", rel: { components: [b64("a"), b64(Buffer.from([0x63, 0xe9, 0x2e, 0x6d, 0x70, 0x34]))] } };
+  const file = { library: "l", input: "library:l", root: "/lib", rel: { components: [b64("a"), b64(Buffer.from([0x63, 0xe9, 0x2e, 0x6d, 0x70, 0x34]))] }, expect: {} };
   const kind = (confined: boolean) =>
     mediaProxyKind({ serverData: work, projects: { onBranch: () => Effect.die("unused") } as never, cache: () => undefined, report: () => undefined, workerConfined: () => confined });
   const prepare = (confined: boolean) =>
-    Effect.runPromise(Effect.result(kind(confined).prepare!({ job: { params: { file, fingerprint: "fp", key: "k" } } } as never) as Effect.Effect<unknown, FinError>));
+    Effect.runPromise(
+      Effect.result(
+        kind(confined).prepare!({
+          job: { params: { file, fingerprint: "fp", key: "k" } },
+          // The engine's materialiser (#327): binds the library's root; grants nothing here (a name the host cannot spell).
+          materialise: () => Effect.succeed({ reads: [], absent: [] }),
+        } as never) as Effect.Effect<unknown, FinError>,
+      ),
+    );
 
   test("fails up front with INVALID_PATH and rename guidance when the worker is confined", async () => {
     expect(unnameable(file.rel)).toBe(true);
@@ -312,6 +343,6 @@ describe("a library file whose name is not UTF-8", () => {
   test("runs unconfined, where the worker opens the raw name itself", async () => {
     const r = (await prepare(false)) as { _tag: string; success?: unknown };
     expect(r._tag).toBe("Success");
-    expect(r.success).toEqual({ extra: { reads: [] } });
+    expect(r.success).toEqual({ extra: {} });
   });
 });

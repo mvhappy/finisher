@@ -23,6 +23,20 @@ use integration_support::*;
 use rusqlite::{Connection, params};
 use tagged_recover::{a0, diverged, diverged_with, id_of, twin, winner};
 
+/// An undo by `test` on main.
+fn undo_req(tx_id: &str) -> HistoryReq {
+    HistoryReq {
+        tx_id: tx_id.into(),
+        author: "test".into(),
+        stack: None,
+        branch: MAIN.into(),
+        dry_run: false,
+        args_hash: None,
+        to: None,
+        after_seq: None,
+    }
+}
+
 fn on(s: &mut Store, id: &str, branch: &str, ops: Vec<Op>) -> CommittedTx {
     let base = s.head(branch);
     s.commit(Tx {
@@ -33,6 +47,9 @@ fn on(s: &mut Store, id: &str, branch: &str, ops: Vec<Op>) -> CommittedTx {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     })
     .unwrap()
@@ -322,16 +339,7 @@ fn restore_of_a_clip_deleted_before_the_fork_is_no_collision() {
         |_| {},
         winner,
     );
-    a.undo(HistoryReq {
-        tx_id: "x1".into(),
-        author: "test".into(),
-        branch: MAIN.into(),
-        dry_run: false,
-        args_hash: None,
-        to: None,
-        after_seq: None,
-    })
-    .unwrap();
+    a.undo(undo_req("x1")).unwrap();
     a.set_test_lease(1, false);
     e.poll(&mut a);
     assert_eq!(quarantine(&a), [("x1".into(), "DIVERGED_TAIL".into())]);
@@ -366,6 +374,9 @@ fn craft(
         ops: ops.clone(),
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
     };
     let bindings: std::collections::BTreeMap<String, String> = bindings
         .iter()
@@ -895,8 +906,12 @@ fn import_dir_reads_moved_segments_into_quarantine() {
     let r = create_all(&mut f, "rec");
     assert_eq!(r.created.len(), 1);
     let (_, p) = f.snapshot(&r.created[0].id).unwrap();
-    let paths: Vec<&str> = p.assets.values().map(|a| a.path.as_str()).collect();
-    assert_eq!(paths, ["/m/x.mov"], "the branch holds C's side");
+    let paths: Vec<&str> = p
+        .assets
+        .values()
+        .map(|a| a.location.path.as_str())
+        .collect();
+    assert_eq!(paths, ["m/x.mov"], "the branch holds C's side");
     // Neither D's a1 nor C's own is reused: the copy binds fresh ids.
     assert!(
         !p.assets.contains_key(&d_a1) && !p.assets.contains_key(&c_a1),
@@ -941,16 +956,7 @@ fn undo_in_the_tail_names_the_fresh_id() {
     let Split { mut a, .. } = diverged(&e, |a| {
         on(a, "x1", MAIN, vec![insert(0, &a0(a))]);
         on(a, "x2", MAIN, vec![insert(1, &a0(a))]);
-        a.undo(HistoryReq {
-            tx_id: "x3".into(),
-            author: "test".into(),
-            branch: MAIN.into(),
-            dry_run: false,
-            args_hash: None,
-            to: None,
-            after_seq: None,
-        })
-        .unwrap();
+        a.undo(undo_req("x3")).unwrap();
     });
     assert_eq!(quarantine(&a).len(), 3);
     let r = create_all(&mut a, "rec");

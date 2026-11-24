@@ -28,7 +28,7 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { type FileHandle, open } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
@@ -36,6 +36,7 @@ import type { Principal } from "../principal.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { type CapTokens, reaches } from "./cap-tokens.ts";
 import { type AssetReason, CHUNK, identOf, makeFontStage, MAX_FONT_FILE_BYTES } from "./font-stage.ts";
+import { assetPath, type Roots, rootsOfProject } from "./roots.ts";
 
 export { MAX_FONT_FILE_BYTES } from "./font-stage.ts";
 
@@ -65,7 +66,7 @@ export interface FontUrls extends FontUrlService {
 }
 
 export interface FontUrlsDeps {
-  readonly registry: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf">;
+  readonly registry: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "rootsOf">;
   readonly tokens: CapTokens;
   /** The server's font cache (`<server-data>/fonts`). */
   readonly fontsDir: string;
@@ -112,13 +113,10 @@ function pinsOf(project: unknown, sha256: string): PinOf[] {
     });
 }
 
-/** The file of `asset` in the project JSON `project`, resolved as natively; `undefined` when there is none. */
-function assetFileOf(project: unknown, asset: string, dir: string | undefined): string | undefined {
+/** The file of `asset` in the project JSON `project`, its location resolved under `roots` as natively (arch D40); `undefined` when there is none. */
+function assetFileOf(project: unknown, asset: string, roots: Roots | undefined): string | undefined {
   const assets = isObj(project) && isObj(project.assets) ? project.assets : {};
-  const a = Object.hasOwn(assets, asset) ? assets[asset] : undefined;
-  if (!isObj(a) || typeof a.path !== "string") return undefined;
-  if (isAbsolute(a.path)) return a.path;
-  return dir === undefined ? undefined : join(dir, a.path);
+  return assetPath(Object.hasOwn(assets, asset) ? assets[asset] : undefined, roots);
 }
 
 export function makeFontUrls(deps: FontUrlsDeps): FontUrls {
@@ -201,10 +199,10 @@ export function makeFontUrls(deps: FontUrlsDeps): FontUrls {
       const fromAssets = pins.filter((p): p is Required<PinOf> => p.asset !== undefined);
       if (fromAssets.length === 0) return yield* Effect.fail(notFetched(pins[0]!.key, sha256, cached === undefined ? "notFetched" : "hashMismatch", req.projectId));
       // Then the file of each asset the face was pinned from: the first refusal is the answer.
-      const dir = deps.registry.dirOf(req.projectId);
+      const roots = rootsOfProject(deps.registry, req.projectId);
       let refused: { pin: Required<PinOf>; reason: AssetReason } | undefined;
       for (const pin of fromAssets) {
-        const path = assetFileOf(snap.project, pin.asset, dir);
+        const path = assetFileOf(snap.project, pin.asset, roots);
         if (path === undefined) {
           log(`fonts.url: font ${pin.key}'s asset ${pin.asset} has no file in project ${req.projectId}: notFound`);
           refused ??= { pin, reason: "notFound" };

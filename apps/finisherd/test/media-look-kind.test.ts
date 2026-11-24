@@ -17,6 +17,8 @@ import { finalName, lookDedupe, lookDestination, MEDIA_MEMORY, LookedProjects, M
 import type { ProjectRegistryShape } from "../src/projects.ts";
 import { closeTestEngines, type TestEngine, testEngine, until } from "./support/jobs.ts";
 import { type LookProject, lookProject, makeAv1Fixture } from "./support/media.ts";
+import { localJobInputMaterialiser, type MaterialiseRequest } from "../src/jobs/materialiser.ts";
+import { materialiseMediaInputs } from "@finisher/fin-node";
 
 const GPU_REQUIRED = process.env.FIN_REQUIRE_GPU === "1";
 let work: string;
@@ -43,7 +45,7 @@ const fail = (e: unknown): never => {
 };
 
 /** The registry reads the kind needs, over one project's engine. */
-function projectsOf(p: LookProject): Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf"> {
+function projectsOf(p: LookProject): Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf" | "rootsOf"> {
   return {
     prepareMediaJob: (projectId, branch, timeline, at, inputDir, fontCache, paramsJson) =>
       projectId !== p.engine.projectId
@@ -53,6 +55,7 @@ function projectsOf(p: LookProject): Pick<ProjectRegistryShape, "prepareMediaJob
             catch: toFinError,
           }),
     dirOf: (projectId) => (projectId === p.engine.projectId ? p.dir : undefined),
+    rootsOf: (projectId) => (projectId === p.engine.projectId ? p.roots : undefined),
   };
 }
 
@@ -114,6 +117,8 @@ describe("the kind", () => {
       files: [
         { name: "in/snapshot.json", mode: "read" },
         { name: "in/manifest.json", mode: "read" },
+        { name: "in/inputs.json", mode: "read" },
+        { name: "in/inputs.local.json", mode: "read" },
         { name: "in/svg-checks.json", mode: "read" },
         { name: "in/template-checks.json", mode: "read" },
         { name: "out/", mode: "write" },
@@ -154,13 +159,22 @@ describe("the kind", () => {
     const k = mediaLookKind({
       serverData: sd,
       jobsRoot,
-      projects: { prepareMediaJob: () => Effect.succeed({ rev: 3, planSamples: [], sources: [link, join(dirname(src), "gone.mp4"), "relative.mp4"] }), dirOf: () => undefined },
+      projects: { prepareMediaJob: () => Effect.succeed({ rev: 3, planSamples: [], legacy: { a1: "/stored/a1.mp4" } }), dirOf: () => undefined },
     });
-    const params = { timeline: "tl1", at: ["0"], outName: "look", projectId: "p", branch: "main" };
-    const out = (await Effect.runPromise(k.prepare!({ job: { id: "j1", params }, attempt: 1, open: () => fail(0) } as never) as Effect.Effect<{ extra: unknown }, FinError>)).extra;
-    expect(out).toMatchObject({ rev: 3, reads: [src, join(sd, "fonts")].sort() });
-    expect(k.reads!(out, params as never)).toEqual([src, join(sd, "fonts")].sort());
-    expect(k.reads!(undefined, params as never)).toEqual([]);
+    const params = { timeline: "tl1", at: ["0"], outName: "look", outDir: "shots", projectId: "p", branch: "main" };
+    // The kind binds through the materialiser (#327): what it asks, and the grants it answers,
+    // which the engine keeps (never the kind's extra).
+    const asked: MaterialiseRequest[] = [];
+    const materialise = (r: MaterialiseRequest) => Effect.sync(() => (asked.push(r), { reads: [src], absent: [] }));
+    const out = (await Effect.runPromise(k.prepare!({ job: { id: "j1", params }, attempt: 1, open: () => fail(0), materialise } as never) as Effect.Effect<{ extra: unknown }, FinError>)).extra;
+    expect(out).toEqual({ rev: 3, planSamples: [] });
+    expect(asked).toEqual([{ projectId: "p", legacy: { a1: "/stored/a1.mp4" }, fontCache: join(sd, "fonts") }]);
+    // The worker's params: no destination.
+    expect(k.workerParams!(params as never)).toEqual({ timeline: "tl1", at: ["0"], outName: "look", projectId: "p", branch: "main" });
+    // The local materialiser's grants: resolved, a missing or relative path left out.
+    const local = localJobInputMaterialiser({ bind: async () => JSON.stringify({ reads: [link, join(dirname(src), "gone.mp4"), "relative.mp4"], absent: [] }) });
+    const job = { id: "j1", kind: "media.look", family: "media", inDir: join(jobsRoot, "j1", "in"), placement: "local" as const };
+    expect((await Effect.runPromise(local.materialise(job, {}))).reads).toEqual([src]);
   });
 
   test("its params are the generated LookParams", () => {
@@ -531,6 +545,8 @@ describe("replay", () => {
     const done = JSON.parse(await s.p.engine.prepareMediaJob("main", "tl1", ["0", "3/5"], join(jobDir, "in"), { fontCache: join(s.serverData, "fonts"), paramsJson: JSON.stringify(params) })) as {
       planSamples: { at: string; blake3: string }[];
     };
+    // The host's binding of its inputs (#327), which `--originals-anywhere` trusts.
+    await materialiseMediaInputs(join(jobDir, "in"), JSON.stringify({ roots: s.p.roots, fontCache: join(s.serverData, "fonts") }));
     const run = spawnSync(workersBinaryPath(), ["media", "--replay", jobDir, "--originals-anywhere"], { env: { ...passEnv(["VK_ICD_FILENAMES", "VK_DRIVER_FILES", "VK_ADD_DRIVER_FILES"], process.env), ...replayGpu() }, encoding: "utf8" });
     const answer = JSON.parse(run.stdout) as { result?: LookResult; error?: { code: string } };
     if (answer.error?.code === "GPU_UNAVAILABLE" && !GPU_REQUIRED) return;

@@ -231,6 +231,9 @@ impl Judge<'_> {
                 plugin: self.plugin.name(),
                 command: command.into(),
             })),
+            seen_rev: None,
+            stack: None,
+            subject: None,
         };
         match apply_tx(project, &tx, &mut MemIds::after(project)) {
             Ok(_) => None,
@@ -340,7 +343,7 @@ mod tests {
 
     #[test]
     fn an_absolute_asset_path_is_tx_invalid_without_the_path() {
-        // As the host (#439 leak 2): a plugin adds media by a project-relative path only.
+        // As the host (#439 leak 2): a plugin adds media by a path inside the project only.
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/broken");
         let manifest: fin_plugin_api::Manifest =
             serde_json::from_slice(&std::fs::read(dir.join("finisher-plugin.json")).unwrap())
@@ -355,10 +358,15 @@ mod tests {
             plugin: &plugin,
             snapshot: &snapshot,
         };
-        let add = |path: &str| {
-            json!({ "op": "asset.add", "id": "$a", "kind": "image", "path": path,
-                "fingerprint": "fp", "image": { "width": 4, "height": 4 } })
+        // Schema 9 (arch D40): only a `legacy` location's path can leave the project; a plugin
+        // adds below the project's own folder.
+        let add_at = |root: &str, path: &str| {
+            json!({ "op": "asset.add", "id": "$a", "kind": "image",
+                "location": { "root": { "kind": root }, "path": path },
+                "fingerprint": format!("fp2:{}", "0".repeat(64)),
+                "image": { "width": 4, "height": 4 } })
         };
+        let add = |path: &str| add_at("legacy", path);
         let run = |ops: Value| JobRun {
             ended: Ended::Result(json!({ "kind": "tx", "ops": ops })),
             ms: 1,
@@ -383,13 +391,27 @@ mod tests {
             json!({ "reason": "absolutePath", "op": 0 })
         );
         assert!(!serde_json::to_string(&out).unwrap().contains("secret"));
+        // A relative path that escapes the project too (owner decision, #439).
         let mut out = Vec::new();
         judge.run(
             "add",
             true,
             10,
             "warm",
-            &run(json!([add("media/a.png")])),
+            &run(json!([add("../secret/a.png")])),
+            &mut out,
+        );
+        assert_eq!(
+            out[0].details["problems"][0]["details"],
+            json!({ "reason": "absolutePath", "op": 0 })
+        );
+        let mut out = Vec::new();
+        judge.run(
+            "add",
+            true,
+            10,
+            "warm",
+            &run(json!([add_at("project", "media/a.png")])),
             &mut out,
         );
         assert!(out.iter().all(|f| f.check != "ops"), "{out:?}");

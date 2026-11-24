@@ -312,11 +312,12 @@ pub fn decode(decoder: &Arc<dyn DecoderBackend>, mp4: &[u8]) -> Decoded {
 /// [`decode`] on the calling thread: `Ok(hw)` when a frame came out, else the error.
 fn decode_here(decoder: &Arc<dyn DecoderBackend>, mp4: &[u8]) -> Result<bool, CoreError> {
     let mut d = Demuxer::open(Cursor::new(mp4), &Limits::default())?;
-    let track = d
-        .video()
-        .cloned()
-        .ok_or_else(|| CoreError::new("MEDIA_CORRUPT", "the fixture has no video"))?;
-    let mut dec = decoder.open(&DecoderConfig::new(&track))?;
+    // The demuxer's own track, shared rather than copied (#627): `read_sample` borrows `d`.
+    let track = Arc::clone(
+        d.video_arc()
+            .ok_or_else(|| CoreError::new("MEDIA_CORRUPT", "the fixture has no video"))?,
+    );
+    let mut dec = decoder.open(&DecoderConfig::shared(&track))?;
     let mut buf = Vec::new();
     let mut first = None;
     for i in 0..track.sample_count() {

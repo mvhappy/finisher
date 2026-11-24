@@ -1,7 +1,7 @@
 // The chain's refusals (spec §3.5, §4.4, §4.6). Every fix addresses the person reading it, in
 // words: no command line, no backticks (a fix handed to an injected agent must not be a
 // runnable instruction). Human-only refusals say where the person can do it (`details.where`).
-import type { FinError, Principal, Scope } from "@finisher/contracts";
+import { type FinError, type Principal, RULE_WHO, type RuleWho, type Scope } from "@finisher/contracts";
 import type { AgentOrigin } from "../connections.ts";
 import { finError } from "../errors.ts";
 
@@ -65,10 +65,11 @@ export function scopeDenied(tag: string, missing: ReadonlyArray<Scope>, principa
 
 /**
  * `SCOPE_DENIED` (reason `principalKind`) for a call only some kinds of principal may make
- * (`RpcRule.kinds`), whatever scopes the caller holds: a session's own state is its credential's,
- * and in 7A people start and drive sessions.
+ * (`RpcRule.only`, arch D53), whatever scopes the caller holds: a session's own state is its
+ * credential's, and in 7A people start and drive sessions. `allowed` lists the predicate's kinds.
  */
-export function wrongKind(tag: string, principal: Principal, allowed: ReadonlyArray<string>): FinError {
+export function wrongKind(tag: string, principal: Principal, who: RuleWho): FinError {
+  const allowed = RULE_WHO[who].kinds;
   return finError(
     "SCOPE_DENIED",
     `${tag} is not available to a ${principal.kind} principal`,
@@ -102,12 +103,20 @@ export function outOfReach(projectId: string | undefined): FinError {
   );
 }
 
-export function pathNotAllowed(tag: string, path: string): FinError {
+/**
+ * `PATH_NOT_ALLOWED` for a path outside the caller's folders, named as sent (#503: never where a
+ * link leads). `linked`: the path is inside one of them by name, but a link on the way leads out
+ * (#620): said so, without naming where. `agent`: an agent session is also told to copy the file
+ * itself into its workspace, as the workspace-link refusal tells it.
+ */
+export function pathNotAllowed(tag: string, path: string, o: { readonly linked?: boolean; readonly agent?: boolean } = {}): FinError {
+  const copy = o.agent === true ? " To use the file, copy the file itself into the session's workspace and use that copy." : "";
   return finError(
     "PATH_NOT_ALLOWED",
-    `${tag}: ${path} is outside the folders this credential may use`,
-    { tag, path },
-    "This credential may only use the folders of its own projects. Use a file inside one of them, or ask the owner of this Finisher server for wider access.",
+    o.linked === true ? `${tag}: ${path} leads outside the folders this credential may use: a link on the way leads outside` : `${tag}: ${path} is outside the folders this credential may use`,
+    o.linked === true ? { tag, path, reason: "linkOutside" } : { tag, path },
+    (o.linked === true ? "This credential may only use the folders of its own projects, reached without a link that leads out of them." : "This credential may only use the folders of its own projects.") +
+      (copy === "" ? " Use a file inside one of them, or ask the owner of this Finisher server for wider access." : `${copy} Or ask the owner of this Finisher server for wider access.`),
   );
 }
 
@@ -117,6 +126,16 @@ export function branchNotAllowed(tag: string, branch: string): FinError {
     `${tag}: this credential may not write to branch ${branch}`,
     { tag, branch },
     "This credential may only write to the branches it was given. Write to one of those, or ask the owner of this Finisher server for a credential that covers this branch.",
+  );
+}
+
+/** A read of a branch outside the credential's reach (an agent session's subtree, #532). */
+export function branchNotReadable(tag: string, branch: string): FinError {
+  return finError(
+    "BRANCH_NOT_ALLOWED",
+    `${tag}: this credential may not read branch ${branch}`,
+    { tag, branch },
+    "This credential may only read the branches it was given. Use one of those, or ask the owner of this Finisher server for a credential that covers this branch.",
   );
 }
 
@@ -183,4 +202,20 @@ export function projectIdUnknown(projectId: string): FinError {
 /** `project.open {projectId}` whose recorded folder now holds another project, or none (#318); no path is named. */
 export function projectIdMoved(projectId: string): FinError {
   return finError("PROJECT_NOT_FOUND", `project ${projectId} is no longer in the folder recorded for it`, { projectId, reason: "changed" }, BY_ID_FIX);
+}
+
+/**
+ * `INVALID_REQUEST {field: author, reason: reservedAuthor}` (arch D44, design point 6): a person's
+ * principal, whose author is not stamped (`local`, `console`), sent an author of a kind the
+ * server keeps for non-persons (`agent:`, `mcp:`, `plugin:`, `policy:`, `system:`). Such an
+ * author is its own undo stack, so a label must not reach a session's stack.
+ */
+export function reservedAuthor(tag: string, author: string, principal: Principal): FinError {
+  return finError(
+    "INVALID_REQUEST",
+    `${tag}: a ${principal.kind} principal cannot write as ${author}: that kind of author is kept for agents, tools and the server`,
+    { field: "author", reason: "reservedAuthor", author, principal: principal.kind },
+    "Your edits are recorded under your own name; choose an author name that does not start with agent, mcp, plugin, policy or system and a colon. " +
+      "A program that needs its own undo history runs under an agent or MCP credential.",
+  );
 }

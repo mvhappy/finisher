@@ -53,7 +53,7 @@ describe("an SVG probe is a sniff", () => {
     // The size comes from the check, never from fin-node.
     expect(p.image).toBeUndefined();
     expect(p.size).toBe(bytes.length);
-    expect(p.fingerprint).toMatch(/^fp1:/);
+    expect(p.fingerprint).toMatch(/^fp2:/);
     expect(readFileSync(stage).equals(bytes)).toBe(true);
     // The old pre-pass took 1.3–50 s and up to 4 GB here; a sniff and a copy take milliseconds.
     expect(ms).toBeLessThan(500);

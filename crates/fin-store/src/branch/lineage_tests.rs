@@ -21,6 +21,9 @@ fn tx(id: &str, branch: &str, base_rev: u64, ops: Vec<Op>) -> Tx {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     }
 }
@@ -28,7 +31,7 @@ fn tx(id: &str, branch: &str, base_rev: u64, ops: Vec<Op>) -> Tx {
 fn asset() -> Op {
     fin_core::AssetAdd::media(
         "$a",
-        "/media/a.mov",
+        fin_core::AssetLocation::project("media/a.mov"),
         secs(60),
         Some(VideoInfo {
             width: 1920,
@@ -39,7 +42,7 @@ fn asset() -> Op {
             pixel_aspect: None,
         }),
         None,
-        "fp",
+        "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
     )
     .into()
 }
@@ -376,10 +379,10 @@ fn parent_short_of_the_fork_is_db_error() {
 }
 
 /// `(rev, tx.branch)` of `records`.
-fn revs(records: &[CommittedTx]) -> Vec<(u64, String)> {
+fn revs<T: std::borrow::Borrow<CommittedTx>>(records: &[T]) -> Vec<(u64, String)> {
     records
         .iter()
-        .map(|c| (c.rev, c.tx.branch.clone()))
+        .map(|c| (c.borrow().rev, c.borrow().tx.branch.clone()))
         .collect()
 }
 
@@ -534,4 +537,64 @@ fn a_paged_fill_reads_past_a_gap() {
     let whole = fill(u64::MAX);
     assert!(whole.iter().all(|(_, d)| d != "null"), "{whole:?}");
     assert_eq!(fill(3), whole);
+}
+
+/// #384: the background replay ([`crate::diffs::step`]) goes one `SNAPSHOT_EVERY` interval
+/// at a time, resuming from the last snapshot it wrote, and ends exactly where one `fill`
+/// does; a read below the seed (`fill`) finishes a half-stepped replay.
+#[test]
+fn steps_resume_from_the_last_replayed_snapshot_and_equal_one_fill() {
+    use crate::diffs::Step;
+    let rows = |c: &Connection, sql: &str| -> Vec<(i64, String)> {
+        let mut st = c.prepare(sql).unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let diffs = "SELECT seq, diff FROM txs WHERE branch = 'main' ORDER BY seq";
+    let snaps = "SELECT seq, json FROM snapshots WHERE branch = 'main' ORDER BY seq";
+    for (n, seed, steps) in [(430, 417, 3), (430, 400, 2), (30, 17, 1)] {
+        let (_tmp, mut s) = store();
+        main_with(&mut s, n);
+        let want = (rows(&s.conn, diffs), rows(&s.conn, snaps));
+        let seeded = |s: &Store| {
+            let at_seed = state_at(&s.conn, MAIN, seed).unwrap();
+            s.conn
+                .execute_batch(&format!(
+                    "UPDATE txs SET diff = 'null' WHERE branch = 'main' AND seq <= {seed};
+                     DELETE FROM snapshots WHERE branch = 'main' AND seq > 0 AND seq <= {seed};"
+                ))
+                .unwrap();
+            db::insert_snapshot(&s.conn, MAIN, seed, &at_seed).unwrap();
+            crate::diffs::set_pending(&s.conn, MAIN, seed).unwrap();
+        };
+        seeded(&s);
+        let mut taken = 0;
+        loop {
+            taken += 1;
+            match crate::diffs::step(&s.conn, MAIN).unwrap() {
+                Step::More => assert!(crate::diffs::pending(&s.conn, MAIN).unwrap().is_some()),
+                Step::Done => break,
+            }
+        }
+        assert_eq!(taken, steps, "seed {seed}");
+        assert_eq!(crate::diffs::pending(&s.conn, MAIN).unwrap(), None);
+        assert_eq!(
+            (rows(&s.conn, diffs), rows(&s.conn, snaps)),
+            want,
+            "seed {seed}"
+        );
+        if steps > 1 {
+            seeded(&s);
+            assert_eq!(crate::diffs::step(&s.conn, MAIN).unwrap(), Step::More);
+            crate::diffs::fill(&s.conn, MAIN).unwrap();
+            assert_eq!(crate::diffs::pending(&s.conn, MAIN).unwrap(), None);
+            assert_eq!(
+                (rows(&s.conn, diffs), rows(&s.conn, snaps)),
+                want,
+                "seed {seed}"
+            );
+        }
+    }
 }

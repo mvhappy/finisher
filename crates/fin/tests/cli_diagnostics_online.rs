@@ -849,6 +849,11 @@ fn journal_unavailable_exit_5() {
     server.restart();
     let r = fin(&sd, &root, &["diagnostics", "show"]);
     assert_error(&r, 5, "JOURNAL_UNAVAILABLE");
+    // The writer's own reason reaches the CLI, and picks its fix (#590).
+    let err = &r.json["error"];
+    assert_eq!(err["details"]["reason"], "JOURNAL_UNWRITABLE", "{err}");
+    let fix = err["fix"].as_str().unwrap_or_default();
+    assert!(fix.starts_with("make <server-data>/events"), "{err}");
     // `settings.json` that does not parse is never overwritten by a consent change.
     std::fs::remove_file(sd.join("events")).unwrap();
     server.stop();

@@ -238,10 +238,10 @@ describe("filters", () => {
       { path: "clip_d.jpg", size: 200 }, { path: "clip_e.mov", size: 100 }, { path: "clip_f.mov", size: 100 },
     ];
     await scan(c, lib, files);
-    await probe(c, lib, "clip_a.mov", { kind: "media", durationMs: 1000, width: 1920, height: 1080, fp: "fp1:a" });
-    await probe(c, lib, "clip_b.mov", { kind: "media", durationMs: 5000, width: 3840, height: 2160, fp: "fp1:b" });
-    await probe(c, lib, "clip_c.wav", { kind: "audio", durationMs: 3000, fp: "fp1:c" });
-    await probe(c, lib, "clip_d.jpg", { kind: "image", width: 1000, height: 1000, fp: "fp1:d" });
+    await probe(c, lib, "clip_a.mov", { kind: "media", durationMs: 1000, width: 1920, height: 1080, fp: "fp2:a" });
+    await probe(c, lib, "clip_b.mov", { kind: "media", durationMs: 5000, width: 3840, height: 2160, fp: "fp2:b" });
+    await probe(c, lib, "clip_c.wav", { kind: "audio", durationMs: 3000, fp: "fp2:c" });
+    await probe(c, lib, "clip_d.jpg", { kind: "image", width: 1000, height: 1000, fp: "fp2:d" });
     await probe(c, lib, "clip_f.mov", { state: "probeFailed" });
     now = 2000;
     const withG = [...files, { path: "clip_g.mov", size: 7000 }];
@@ -503,36 +503,41 @@ describe("lookup", () => {
     const a = await open(c, ["Shoot/clip_a.mov", "Shoot/clip_b.mov", "copy of a.mov"]);
     const b = await open(c, ["backup/clip_a.mov", "gone.mov"]);
     const hashes = Array.from({ length: 3 }, (_, i) => `blake3:${String(i + 1).repeat(64)}`);
-    const fa = await probe(c, a, "Shoot/clip_a.mov", { fp: "fp1:a" });
-    const fb = await probe(c, a, "Shoot/clip_b.mov", { fp: "fp1:b" });
-    await probe(c, a, "copy of a.mov", { fp: "fp1:a" });
-    const ba = await probe(c, b, "backup/clip_a.mov", { fp: "fp1:a" });
-    await probe(c, b, "gone.mov", { fp: "fp1:gone" });
+    const fa = await probe(c, a, "Shoot/clip_a.mov", { fp: "fp2:a" });
+    const fb = await probe(c, a, "Shoot/clip_b.mov", { fp: "fp2:b" });
+    await probe(c, a, "copy of a.mov", { fp: "fp2:a" });
+    const ba = await probe(c, b, "backup/clip_a.mov", { fp: "fp2:a" });
+    await probe(c, b, "gone.mov", { fp: "fp2:gone" });
     for (const [lib, relKey, id, h] of [[a, "Shoot/clip_a.mov", fa, hashes[0]!], [a, "Shoot/clip_b.mov", fb, hashes[1]!], [b, "backup/clip_a.mov", ba, hashes[0]!]] as const) {
       const row = await run(c.reader.resolve(lib, relKey));
       await run(c.indexer.applyHashes(lib, [{ fileId: id, size: row.size, mtimeNs: row.mtimeNs, fullHash: h }]));
     }
     const l = (req: Omit<Parameters<typeof lookupLibraries>[1], "libraries">, libs = [a, b]) => run(lookupLibraries(c.reader, { libraries: libs, ...req }));
-    const r1 = await l({ fingerprints: ["fp1:b", "fp1:a", "fp1:none"] });
+    const r1 = await l({ fingerprints: ["fp2:b", "fp2:a", "fp2:none"] });
     expect(r1.pending).toBeUndefined();
     expect(r1.matches.map((m) => [m.key, m.library === a ? "a" : "b", m.display])).toEqual([
-      ["fp1:b", "a", "Shoot/clip_b.mov"],
-      ["fp1:a", "a", "copy of a.mov"],
-      ["fp1:a", "a", "Shoot/clip_a.mov"],
-      ["fp1:a", "b", "backup/clip_a.mov"],
+      ["fp2:b", "a", "Shoot/clip_b.mov"],
+      ["fp2:a", "a", "copy of a.mov"],
+      ["fp2:a", "a", "Shoot/clip_a.mov"],
+      ["fp2:a", "b", "backup/clip_a.mov"],
     ]);
-    expect(r1.matches[0]).toEqual({ key: "fp1:b", library: a, fileId: fb, relKey: "Shoot/clip_b.mov", display: "Shoot/clip_b.mov", state: "present" });
+    expect(r1.matches[0]).toEqual({ key: "fp2:b", library: a, fileId: fb, relKey: "Shoot/clip_b.mov", display: "Shoot/clip_b.mov", state: "present" });
     const r2 = await l({ hashes: [hashes[0]!, hashes[2]!] });
     expect(r2.matches.map((m) => [m.key, m.fileId])).toEqual([[hashes[0], fa], [hashes[0], ba]]);
     expect((await l({ hashes: [hashes[0]!] }, [b])).matches.map((m) => m.library)).toEqual([b]);
+    // An asset's `blake3:` fingerprint (arch D40) finds the full hash; an `fp1` (a `legacy` asset's) finds nothing, even on a row that still holds one.
+    expect((await l({ fingerprints: [hashes[1]!] })).matches.map((m) => [m.key, m.fileId])).toEqual([[hashes[1], fb]]);
+    await probe(c, b, "gone.mov", { fp: "fp1:old" });
+    expect((await l({ fingerprints: ["fp1:old", "fp1:a"] })).matches).toEqual([]);
+    await probe(c, b, "gone.mov", { fp: "fp2:gone" });
     // A file that went missing is still answered, with its state.
     await scan(c, b, ["backup/clip_a.mov"]);
-    expect((await l({ fingerprints: ["fp1:gone"] })).matches.map((m) => m.state)).toEqual(["missing"]);
+    expect((await l({ fingerprints: ["fp2:gone"] })).matches.map((m) => m.state)).toEqual(["missing"]);
     // Requests are checked.
-    for (const bad of [{}, { fingerprints: ["x"], hashes: [hashes[0]!] }, { fingerprints: [] }, { hashes: ["blake3:abc"] }, { hashes: [hashes[0]!.toUpperCase()] }, { fingerprints: Array.from({ length: 1001 }, (_, i) => `fp1:${i}`) }]) {
+    for (const bad of [{}, { fingerprints: ["x"], hashes: [hashes[0]!] }, { fingerprints: [] }, { hashes: ["blake3:abc"] }, { hashes: [hashes[0]!.toUpperCase()] }, { fingerprints: Array.from({ length: 1001 }, (_, i) => `fp2:${i}`) }]) {
       expect(await failCode(lookupLibraries(c.reader, { libraries: [a], ...bad }))).toBe("INVALID_REQUEST");
     }
-    expect((await l({ fingerprints: Array.from({ length: 1000 }, (_, i) => `fp1:${i}`) })).matches).toEqual([]);
+    expect((await l({ fingerprints: Array.from({ length: 1000 }, (_, i) => `fp2:${i}`) })).matches).toEqual([]);
   });
 
   test("hash_candidates_submit_one_job", async () => {
@@ -540,7 +545,7 @@ describe("lookup", () => {
     const a = await open(c, [{ path: "x1.mov", size: 500 }, { path: "x2.mov", size: 500 }, { path: "x3.mov", size: 500 }, { path: "x4.mov", size: 500 }, { path: "y.mov", size: 600 }]);
     const b = await open(c, [{ path: "z.mov", size: 500 }, { path: "w.mov", size: 700 }]);
     const h = `blake3:${"a".repeat(64)}`;
-    const x3 = await probe(c, a, "x3.mov", { fp: "fp1:x" });
+    const x3 = await probe(c, a, "x3.mov", { fp: "fp2:x" });
     await run(c.indexer.applyHashes(a, [{ fileId: x3, size: 500, mtimeNs: "1700000000000000000", fullHash: h }]));
     const ids = async (lib: string, ...rels: string[]) => Promise.all(rels.map((r) => run(c.reader.resolve(lib, r)).then((x) => x.id)));
     // x4 is gone: a missing row is not hashed.
@@ -566,7 +571,7 @@ describe("lookup", () => {
     expect(calls).toHaveLength(1);
     // Fingerprints work the same way.
     calls.length = 0;
-    const byFp = await run(lookupLibraries(c.reader, { libraries: [a, b], fingerprints: ["fp1:x"], hashCandidates: true }, submit));
+    const byFp = await run(lookupLibraries(c.reader, { libraries: [a, b], fingerprints: ["fp2:x"], hashCandidates: true }, submit));
     expect(byFp.matches.map((m) => m.fileId)).toEqual([x3]);
     expect(calls.map(([lib]) => lib)).toEqual([a, b]);
     // No match, no sizes, no job.

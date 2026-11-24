@@ -352,6 +352,42 @@ fn nested_crossfade_shapes_both_sides() {
     }
 }
 
+/// Arch D47 review: under a transition of a kind this build does not draw (a pack's, or another
+/// bare name) the picture cuts, so the nested items' audio cuts too: each side sounds to the
+/// cut exactly, unshaped, instead of crossfading over the window.
+#[test]
+fn nested_audio_cuts_under_a_pack_transition() {
+    for kind in ["@acme/fx:wipe", "swirl"] {
+        let mut v = track(
+            "t1",
+            TrackKind::Video,
+            vec![
+                nested("n1", secs(0), secs(4), "tl2", secs(0)),
+                nested("n2", secs(4), secs(4), "tl2", secs(10)),
+            ],
+        );
+        let mut t = crossfade("tr1", "n1", "n2", secs(2), Curve::Linear);
+        t.kind = fin_core::TransitionKindName::parse(kind).unwrap();
+        v.transitions.push(t);
+        let p = project_with(vec![
+            timeline("tl1", vec![v]),
+            leaf("tl2", long_clip(), 0.0),
+        ]);
+        let items = plan(&p, "0", "8").items;
+        assert_eq!(items.len(), 2, "{kind}: {items:?}");
+        let (a, b) = (&items[0], &items[1]);
+        assert_eq!(
+            (a.from, a.to, b.from, b.to),
+            (secs(0), secs(4), secs(4), secs(8)),
+            "{kind}"
+        );
+        for t in times(0.0, 8.0, 320) {
+            let x = if t < 4.0 { a } else { b };
+            close(shape_at(x, t), 1.0, &format!("{kind} at {t}"));
+        }
+    }
+}
+
 /// Nested in nested: each level's gain composes (three keyframed curves exactly summed) and the
 /// outer level's fade shapes the innermost clip.
 #[test]
@@ -441,7 +477,10 @@ fn nested_fade_offsets_source_in_and_mid_item_range() {
     let (f, x) = (&full.items[0], &part.items[0]);
     assert_eq!((f.from, f.to, f.source_from), (secs(2), secs(8), secs(3)));
     assert_eq!((x.from, x.to, x.source_from), (r("5/2"), secs(8), r("7/2")));
-    assert_eq!(edges(x), ["5/2", "3", "7", "8"].map(r));
+    // The range keeps the full plan's pieces, the first from the nested item's start (audit
+    // RENDER-9).
+    assert_eq!(edges(x), ["2", "3", "7", "8"].map(r));
+    assert_eq!(x.gain, f.gain);
     for t in times(2.5, 8.0, 110) {
         let fade_in = ((t - 1.0) / 2.0).min(1.0);
         let fade_out = if t < 7.0 { 1.0 } else { 1.0 - (t - 7.0) / 2.0 };

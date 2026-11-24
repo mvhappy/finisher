@@ -208,6 +208,9 @@ fn collide(above: bool) {
         schema_version: fin_core::SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops: vec![asset("/m/b.mov")],
     };
     let planned = a.plan_commit_at_generation(plan("x2"), None).unwrap();
@@ -547,6 +550,103 @@ fn a_device_with_its_claim_file_ignores_a_corrupt_set() {
     assert_eq!(c.bindings["$a"], format!("a2_{}", tag(&a, 0)));
 }
 
+/// A claim set that has failed to decode for a full grace period is retired (#522, owner
+/// decision 2026-11-23): compaction writes a fresh set of every readable claim, then renames
+/// the corrupt one to `set-<ulid>.json.corrupt`, so first claims work again. A set that
+/// decodes again before the period ends is kept.
+#[test]
+fn a_corrupt_set_is_retired_after_a_grace_period() {
+    let e = env();
+    let mut a = e.create("a");
+    let other = Claim {
+        device: other_hash(&me(&a), true),
+        n: 0,
+        tag: "zzzz".into(),
+        nonce: "o".into(),
+    };
+    let readable = plant_set(&e.dir, std::slice::from_ref(&other), None);
+    let bad = plant_set(&e.dir, &[], Some(b"{\"claims\": [tor"));
+    let bad_name = bad.file_name().unwrap().to_string_lossy().into_owned();
+    a.set_compaction_grace_for_test(std::time::Duration::from_secs(5));
+    a.compact(false).unwrap();
+    e.advance(3);
+    // Repaired inside the period: its clock starts again when it is corrupt again.
+    fs::write(&bad, b"{\"claims\": []}").unwrap();
+    a.compact(false).unwrap();
+    fs::write(&bad, b"{\"claims\": [tor").unwrap();
+    a.compact(false).unwrap();
+    e.advance(3);
+    a.compact(false).unwrap();
+    assert!(
+        bad.exists(),
+        "kept before a full period: {:?}",
+        claim_files(&e.dir)
+    );
+    let err = try_commit(&mut a, "x1", vec![asset("/m/a.mov")]).unwrap_err();
+    assert_eq!(err.code, "IO_ERROR", "{err:?}");
+    e.advance(3);
+    a.compact(false).unwrap();
+    let files = claim_files(&e.dir);
+    assert!(!bad.exists(), "{files:?}");
+    assert!(files.contains(&format!("{bad_name}.corrupt")), "{files:?}");
+    // The fresh set is the newest and holds every readable claim.
+    let sets: Vec<&String> = files
+        .iter()
+        .filter(|n| n.starts_with("set-") && n.ends_with(".json"))
+        .collect();
+    assert_eq!(sets.len(), 2, "{files:?}");
+    let newest = sets.iter().max().unwrap();
+    assert_ne!(**newest, readable.file_name().unwrap().to_string_lossy());
+    let fresh: fin_store::devices::ClaimSet =
+        serde_json::from_slice(&fs::read(devices(&e.dir).join(newest)).unwrap()).unwrap();
+    assert_eq!(fresh.claims, vec![other]);
+    let c = commit(&mut a, "x1", vec![asset("/m/a.mov")]);
+    assert_eq!(c.bindings["$a"], format!("a1_{}", tag(&a, 0)));
+    // Later runs leave the retired file alone.
+    e.advance(6);
+    a.compact(false).unwrap();
+    a.compact(false).unwrap();
+    assert!(claim_files(&e.dir).contains(&format!("{bad_name}.corrupt")));
+}
+
+/// The trade the retirement makes (#522): a device whose claim was only in the retired set
+/// is unknown, so its tag can be claimed again; when it comes back, the collision rule moves
+/// one of the two and both see `DEVICE_TAG_COLLISION`.
+#[test]
+fn a_tag_only_in_a_retired_set_falls_to_the_collision_rule() {
+    let e = env();
+    let mut a = e.create("a");
+    plant_set(&e.dir, &[], Some(b"not json"));
+    a.set_compaction_grace_for_test(std::time::Duration::from_secs(5));
+    a.compact(false).unwrap();
+    e.advance(6);
+    a.compact(false).unwrap();
+    // The returning device held `a`'s first tag in the retired set.
+    let t = tag(&a, 0);
+    let c = commit(&mut a, "x1", vec![asset("/m/a.mov")]);
+    assert_eq!(c.bindings["$a"], format!("a1_{t}"));
+    plant(
+        &e.dir,
+        &Claim {
+            device: other_hash(&me(&a), true),
+            n: 0,
+            tag: t,
+            nonce: "back".into(),
+        },
+    );
+    a.close().unwrap();
+    let mut a = e.open("a");
+    commit(&mut a, "x2", vec![asset("/m/b.mov")]);
+    assert!(
+        a.status()
+            .warnings
+            .iter()
+            .any(|w| w.code == "DEVICE_TAG_COLLISION"),
+        "{:?}",
+        a.status().warnings
+    );
+}
+
 /// A recovery listing plans without claiming: on a device that has written nothing it works
 /// and leaves `devices/` empty.
 #[test]
@@ -583,6 +683,9 @@ fn a_stale_commit_naming_a_bare_id_gets_the_hint() {
             schema_version: fin_core::SCHEMA_VERSION,
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
             ops: vec![insert(0, "a1")],
         })
         .unwrap_err(),
@@ -636,6 +739,9 @@ fn a_planned_commit_names_the_ids_the_commit_mints() {
         schema_version: fin_core::SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops: vec![asset("/m/a.mov")],
     };
     let planned = a.plan_commit_at_generation(tx("p1"), None).unwrap();
@@ -652,4 +758,50 @@ fn a_planned_commit_names_the_ids_the_commit_mints() {
     assert_eq!(planned.bindings, made.bindings);
     assert_eq!(planned.diff, made.diff);
     assert_eq!(made.bindings["$a"], format!("a1_{}", tag(&a, 0)));
+}
+
+/// The plan of a txId already committed answers that commit, noted `Deduped` (fin-node marks
+/// the answer `deduped: true` from the note, #617); a fresh plan is noted `Planned`.
+#[test]
+fn a_plan_of_a_committed_tx_id_is_noted_deduped() {
+    let e = env();
+    let mut a = e.create("a");
+    let tx = |id: &str| fin_core::Tx {
+        tx_id: id.into(),
+        author: "test".into(),
+        branch: fin_store::MAIN.into(),
+        base_rev: 0,
+        schema_version: fin_core::SCHEMA_VERSION,
+        args_hash: None,
+        via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
+        ops: vec![asset("/m/a.mov")],
+    };
+    let _ = a.plan_commit_at_generation(tx("p1"), None).unwrap();
+    assert_eq!(
+        a.take_write_outcome(),
+        Some(fin_store::WriteOutcome::Planned)
+    );
+    let made = a.commit(tx("p1")).unwrap();
+    let _ = a.take_write_outcome();
+    let again = a.plan_commit_at_generation(tx("p1"), None).unwrap();
+    assert_eq!(
+        a.take_write_outcome(),
+        Some(fin_store::WriteOutcome::Deduped)
+    );
+    assert_eq!(again.rev, made.rev);
+    assert_eq!(again.bindings, made.bindings);
+    // The answer fin-node sends: the commit's fields, `deduped` only when true.
+    let answer = |committed, deduped| {
+        serde_json::to_value(fin_store::CommitAnswer { committed, deduped }).unwrap()
+    };
+    let marked = answer(again, true);
+    assert_eq!(marked["deduped"], true);
+    assert_eq!(marked["rev"], made.rev);
+    assert_eq!(marked["tx"]["txId"], "p1");
+    let plain = answer(made.clone(), false);
+    assert!(plain.get("deduped").is_none(), "{plain}");
+    assert_eq!(plain, serde_json::to_value(&made).unwrap());
 }

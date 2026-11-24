@@ -1,5 +1,6 @@
-//! The agent kinds, version 1 (sub-project 7 §12.2; D-plan Decisions 3, 4, 20, 28):
-//! `agent.session`, `agent.turn`, `agent.toolCall`, `agent.toolResult` and `agent.approval`.
+//! The agent kinds (sub-project 7 §12.2; D-plan Decisions 3, 4, 20, 28): `agent.session`,
+//! `agent.turn`, `agent.toolResult` and `agent.approval` (version 1) and `agent.toolCall`
+//! (version 2, `agent_call.rs`).
 //! The reserved v0 `agent.editVerdict` is retired: 5E's `review.verdict` is the single source
 //! of verdicts (§12.5).
 //!
@@ -13,15 +14,18 @@
 //!
 //! These are the stored forms. `finisherd` sends the wire forms of `wire_agent.rs`: raw model
 //! ids and upstream names, which become a table name or a keyed hash, and unkeyed BLAKE3
-//! hashes, which are keyed.
+//! hashes, which are keyed. The kind lists of §12.2 (`harness`, `weights`, `trigger`, approval
+//! `kind`; a tool call's `tool` and `commands`) are [`StoredName`]s in the stored forms: a value
+//! a newer build wrote is kept when an entry is read back (arch D51, D39), while the wire forms
+//! keep the closed enums and tables, so a writer never stores one this build does not know.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::Body;
 use crate::events::approx::approx_struct;
-use crate::events::class::{Blake3Hex, Code, Content, Hashed, IdRef, Name};
-use crate::events::names;
+use crate::events::class::{Blake3Hex, Code, Content, Hashed, IdRef, Name, StoredName};
+use crate::events::names::{self, NameTable};
 
 /// The most txIds one `agent.toolResult` lists.
 pub const MAX_TOOL_TX_IDS: usize = 64;
@@ -89,7 +93,8 @@ pub enum SignIn {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Provenance {
-    pub harness: Harness,
+    #[serde(deserialize_with = "names::stored_harness")]
+    pub harness: StoredName,
     #[serde(deserialize_with = "names::agent_provider")]
     pub provider: Name,
     #[serde(deserialize_with = "names::agent_model")]
@@ -98,7 +103,8 @@ pub struct Provenance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Hashed")]
     pub model_hash: Option<Hashed>,
-    pub weights: Weights,
+    #[serde(deserialize_with = "names::stored_weights")]
+    pub weights: StoredName,
 }
 approx_struct!(Provenance {
     harness,
@@ -114,7 +120,8 @@ approx_struct!(Provenance {
 pub struct AgentSession {
     pub session_id: IdRef,
     pub phase: SessionPhase,
-    pub harness: Harness,
+    #[serde(deserialize_with = "names::stored_harness")]
+    pub harness: StoredName,
     #[serde(deserialize_with = "names::agent_provider")]
     pub provider: Name,
     #[serde(deserialize_with = "names::agent_model")]
@@ -123,7 +130,8 @@ pub struct AgentSession {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Hashed")]
     pub model_hash: Option<Hashed>,
-    pub weights: Weights,
+    #[serde(deserialize_with = "names::stored_weights")]
+    pub weights: StoredName,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "SignIn")]
     pub sign_in: Option<SignIn>,
@@ -133,7 +141,8 @@ pub struct AgentSession {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "IdRef")]
     pub parent: Option<IdRef>,
-    pub trigger: SessionTrigger,
+    #[serde(deserialize_with = "names::stored_trigger")]
+    pub trigger: StoredName,
     // Why the session was interrupted or ended (an error code).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Code")]
@@ -238,7 +247,8 @@ pub struct AgentTurn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "IdRef")]
     pub parent_turn_id: Option<IdRef>,
-    pub harness: Harness,
+    #[serde(deserialize_with = "names::stored_harness")]
+    pub harness: StoredName,
     #[serde(deserialize_with = "names::agent_provider")]
     pub provider: Name,
     #[serde(deserialize_with = "names::agent_model")]
@@ -247,7 +257,8 @@ pub struct AgentTurn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Hashed")]
     pub model_hash: Option<Hashed>,
-    pub weights: Weights,
+    #[serde(deserialize_with = "names::stored_weights")]
+    pub weights: StoredName,
     // The provider OpenRouter routed the call to (`AGENT_UPSTREAMS`); one the table lacks is
     // `upstreamHash` instead.
     #[serde(
@@ -342,41 +353,6 @@ approx_struct!(AgentTurn {
     output,
     system,
     tools,
-});
-
-/// `agent.toolCall`: the agent called a tool. `callId` is the `FIN_CALL` its `fin` run
-/// carries; `command` names the `fin` command when the tool ran `fin`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentToolCall {
-    pub call_id: IdRef,
-    pub turn_id: IdRef,
-    #[serde(deserialize_with = "names::agent_tool")]
-    pub tool: Name,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "names::cli_command_opt"
-    )]
-    #[schemars(with = "Name")]
-    pub command: Option<Name>,
-    pub args_hash: Hashed,
-    // The session's provenance (the agent-trace store's copy).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Provenance")]
-    pub provenance: Option<Provenance>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Content<Body>", extend("x-fin-content" = "toolArgs"))]
-    pub args: Option<Content<Body>>,
-}
-approx_struct!(AgentToolCall {
-    call_id,
-    turn_id,
-    tool,
-    command,
-    args_hash,
-    provenance,
-    args
 });
 
 /// How a tool result's txIds were joined to its call (§12.3).
@@ -476,7 +452,8 @@ pub enum DecidedBy {
 pub struct AgentApproval {
     pub approval_id: IdRef,
     pub session_id: IdRef,
-    pub kind: ApprovalKind,
+    #[serde(deserialize_with = "names::stored_approval_kind")]
+    pub kind: StoredName,
     pub decision: ApprovalDecision,
     pub by: DecidedBy,
     pub latency_ms: u64,
@@ -498,3 +475,30 @@ approx_struct!(AgentApproval {
     provenance,
     subject
 });
+
+/// The [`StoredName`] of a closed enum's value: its serde name, through its table.
+fn listed<T: Serialize>(value: T, table: &NameTable) -> StoredName {
+    let raw = serde_json::to_value(value).ok();
+    let name = raw
+        .as_ref()
+        .and_then(|v| v.as_str())
+        .and_then(|s| table.get(s));
+    name.unwrap_or(Name::OTHER).into()
+}
+
+macro_rules! listed_from {
+    ($($ty:ident => $table:ident),* $(,)?) => {$(
+        impl From<$ty> for StoredName {
+            fn from(value: $ty) -> StoredName {
+                listed(value, &names::$table)
+            }
+        }
+    )*};
+}
+
+listed_from!(
+    Harness => AGENT_HARNESSES,
+    Weights => AGENT_WEIGHTS,
+    SessionTrigger => AGENT_TRIGGERS,
+    ApprovalKind => APPROVAL_KINDS,
+);

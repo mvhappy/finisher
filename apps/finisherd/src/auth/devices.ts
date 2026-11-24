@@ -11,7 +11,7 @@
 // - Ending one (`markEnded`) happens in memory first, then `persist` writes it (retried), so a
 //   busy store never holds a revocation back (5A's L2; the revoke path is `revoke.ts`).
 import type { Device, DeviceEndReason, DeviceJwk, Platform, Principal, RouteKind } from "@finisher/contracts";
-import { DEVICE_END_REASONS, MAX_LIVE_DEVICES, nameProblem, PLATFORMS, ROUTE_KINDS, SCOPES } from "@finisher/contracts";
+import { DEVICE_END_REASONS, MAX_LIVE_DEVICES, nameProblem, OWNER_SUBJECT, PLATFORMS, ROUTE_KINDS, SCOPES } from "@finisher/contracts";
 import type { StatementSync } from "node:sqlite";
 import type { Audit } from "../control/audit.ts";
 import type { ControlStore } from "../control/db.ts";
@@ -351,8 +351,11 @@ export class DeviceStore {
     this.#retry = undefined;
   }
 
-  /** The owner on this device (Decision 3): every scope, project and branch; a person. */
+  /**
+   * The owner on this device (Decision 3): every scope, project and branch; a person, the owner's
+   * subject (arch D53: pairing has no account to choose from, so a device can be no one else's).
+   */
   principalOf(d: Pick<Device, "id">): Principal {
-    return { kind: "device", id: d.id, scopes: [...SCOPES], projects: "*", branches: "*", human: true };
+    return { kind: "device", id: d.id, scopes: [...SCOPES], projects: "*", branches: "*", human: true, subject: OWNER_SUBJECT };
   }
 }

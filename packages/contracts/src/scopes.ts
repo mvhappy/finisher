@@ -5,7 +5,7 @@
 // `scope-checks.ts`.
 import { Schema } from "effect";
 import type { Rpc, RpcGroup } from "effect/rpc";
-import type { PrincipalKind } from "./auth.ts";
+import type { RuleWho } from "./principal-is.ts";
 import type { FinRpcs } from "./rpc.ts";
 import { MODEL_RULES } from "./analysis-models.ts";
 import { AGENT_RPC_SCOPES } from "./scopes-agent.ts";
@@ -81,13 +81,16 @@ export type FinRpcTag = RpcGroup.Rpcs<typeof FinRpcs>["_tag"];
  *   file absolute or relative to the project's folder, checked as `outDir` and passed as sent;
  * - `libraryRoot` / `registryPaths`: `library.add`'s root, `registry.add`'s folder and root
  *   file: canonical, checked against a device's roots, never rewritten;
+ * - `folderRoot`: `media.folder.map`'s root, checked as `libraryRoot` and, when absolute, handed
+ *   to the handler as that canonical folder (it writes what was checked);
  * - `branch`: the payload's branch references (a name, an id or `name#id`), as ids through
  *   the store, when a policy reads them (5A: the write targets of `agent`/`mcp` principals
  *   with branch limits; 5E: protected branches);
  * - `jobProject`: the payload's `project` (a job's, 5C-2), checked for reach; unlike `project` it
  *   opens nothing, so it adds no reopen rule;
- * - `jobKind`: the payload's `kind` as that kind's own scopes (`RuleFacts.kindScopes`), for a
- *   kind clients may submit;
+ * - `jobKind`: the payload's `kind` as that kind's own scopes (`RuleFacts.kindScopes`) and the
+ *   params fields naming its branch (`RuleFacts.kindBranchFields`, #534), for a kind clients may
+ *   submit;
  * - `job`: the payload's `job` as whose it is to the caller (`RuleFacts.job`);
  * - `review` (5E): the payload's `itemId` as the item's project (reach), `source` and `target`
  *   branch ids (added to the resolved payload, so `writes: ["target"]` finds them); an unknown
@@ -95,9 +98,19 @@ export type FinRpcTag = RpcGroup.Rpcs<typeof FinRpcs>["_tag"];
  *   `protectedNeeds` also gets `RuleFacts.protectedTarget` from the project's policy;
  * - `pluginCommand`: `plugin.command.run`'s `name` as whether it writes (`RuleFacts.commandWrites`).
  */
-export type ResolverName = "project" | "openDir" | "createDir" | "probePath" | "importDir" | "outDir" | "outFile" | "libraryRoot" | "registryPaths" | "txPaths" | "branch" | "jobProject" | "jobKind" | "job" | "review" | "pluginCommand";
+export type ResolverName = "project" | "openDir" | "createDir" | "probePath" | "importDir" | "outDir" | "outFile" | "libraryRoot" | "folderRoot" | "registryPaths" | "txPaths" | "branch" | "jobProject" | "jobKind" | "job" | "review" | "pluginCommand";
 
-/** Resolved facts an escalation may read. */
+/**
+ * A payload field naming a branch the call acts on, read for command rules' `where.branch` only
+ * (#533, #534): never limited by the policy stage as `writes`/`targets` are. `default`: the
+ * branch the handler reads when the field is absent (set exactly on the optional fields).
+ */
+export interface BranchField {
+  readonly field: string;
+  readonly default?: "main";
+}
+
+/** Resolved facts an escalation (and the policy stage) may read. */
 export interface RuleFacts {
   /** `project.open`: the folder's project is already open on this server (attaching). */
   readonly attached?: boolean;
@@ -124,6 +137,11 @@ export interface RuleFacts {
    * that resolves to no command (the handler answers `PLUGIN_NOT_FOUND`).
    */
   readonly commandWrites?: boolean;
+  /**
+   * `jobs.submit`: the submitted kind's `KindSpec.branchFields` (fields of `params`), for a kind
+   * clients may submit (#534); command rules read them for `where.branch`.
+   */
+  readonly kindBranchFields?: ReadonlyArray<BranchField>;
 }
 
 /** Acting on one job: one's own (or one the caller cannot see) takes `jobs.submit`, another's `jobs.control`. */
@@ -159,6 +177,13 @@ export interface RuleOf<T extends FinRpcTag> {
    */
   readonly branchDefault?: "main";
   /**
+   * Payload fields naming a branch the call acts on without writing it (#533: `review.request`'s
+   * `source` and `into`), read for command rules' `where.branch` only: the policy stage's branch
+   * limits never see them (unlike `writes`/`targets`). A field's `default` is the handler's when
+   * it is absent, set exactly on the optional fields (`scopes.test.ts`).
+   */
+  readonly branchFields?: ReadonlyArray<BranchField>;
+  /**
    * The scope that takes the place of `branch.protected` for a write into a protected branch
    * (5E Decision 16): `review.decide` for `history.drop` and the calls that decide a review.
    */
@@ -186,13 +211,13 @@ export interface RuleOf<T extends FinRpcTag> {
    */
   readonly unconfirmedIf?: (payload: PayloadOf<T>) => "readOnly" | "service" | undefined;
   /**
-   * The principal kinds that may call it, whatever scopes they hold; any other kind is
-   * `SCOPE_DENIED` (reason `principalKind`), before the human-only check. `agent.self` is the
-   * calling session's own, so only an `agent` credential has one; in 7A the session-driving
-   * calls are a person's, so an `agent` credential cannot hold them (7B opens them to a parent
-   * for its own children).
+   * Who may call it, whatever scopes they hold (arch D53: a named rule predicate, `RULE_WHO`);
+   * any other principal is `SCOPE_DENIED` (reason `principalKind`, the predicate's kinds in
+   * `allowed`), before the human-only check. `agent.self` is the calling session's own, so only
+   * an `agent` credential has one; in 7A the session-driving calls are a person's, so an
+   * `agent` credential cannot hold them (7B opens them to a parent for its own children).
    */
-  readonly kinds?: ReadonlyArray<PrincipalKind>;
+  readonly only?: RuleWho;
   /**
    * True for a payload only a `device` may send (the app's onboarding question: training on).
    * Every other principal is `CONSENT_UI_ONLY`, before the human-only check (Decision 21).
@@ -214,11 +239,12 @@ export interface RpcRule {
   readonly writes?: ReadonlyArray<string>;
   readonly targets?: ReadonlyArray<string>;
   readonly branchDefault?: "main";
+  readonly branchFields?: ReadonlyArray<BranchField>;
   readonly protectedNeeds?: Scope;
   readonly author?: string;
   readonly unconfirmed?: "readOnly" | "service";
   readonly unconfirmedIf?: (payload: never) => "readOnly" | "service" | undefined;
-  readonly kinds?: ReadonlyArray<PrincipalKind>;
+  readonly only?: RuleWho;
   readonly deviceOnly?: (payload: never) => boolean;
   readonly allProjects?: (payload: never) => boolean;
 }
@@ -301,6 +327,7 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   "project.events": { scopes: ["project.read"], resolve: PROJECT },
   "tx.get": { scopes: ["project.read"], resolve: PROJECT },
   "history.log": { scopes: ["project.read"], resolve: BRANCH },
+  "branch.seen": { scopes: ["project.read"], resolve: BRANCH }, "branch.seen.ack": { scopes: ["project.read"], resolve: BRANCH }, // arch D41 (#303)
   "eval.frame": { branchDefault: "main", scopes: ["project.read"], resolve: BRANCH },
   "eval.audio": { branchDefault: "main", scopes: ["project.read"], resolve: BRANCH },
   "fonts.catalog": { scopes: ["server.read"] },
@@ -318,6 +345,12 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
     writes: ["branch"],
     escalate: (p) => (p.deep === true ? (["jobs.submit"] as const) : []),
   },
+  // Arch D40 (plan arch-schema9 Tasks 11 and 15): the server hashes or re-roots an asset's file
+  // and commits the result as its own system author (no write guard of the caller's), on the
+  // branch the caller names: checked as a target (protected branches, branch limits, a
+  // session's reach), as `asset.reprobe`'s write is.
+  "asset.hash": { scopes: ["project.write"], resolve: BRANCH, targets: ["branch"] },
+  "asset.relink": { scopes: ["project.write"], resolve: BRANCH, targets: ["branch"] },
   // The job engine (5C-2, spec §6.7). None writes through the store's guard (no `writes`); none of
   // the job scopes is human-only, but a kind's own scopes join `jobs.submit` and may be (then the
   // confirmation applies by default). Ownership and reach are the handler's (`jobs/access.ts`).
@@ -437,7 +470,7 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   // `review.write` (an agent holds it); deciding, merging and closing are `review.decide` and
   // write the item's target (`drop`, `merge` or `branchSet` records) through the guard, so agent
   // branch limits and protected branches see it like any write's. The policy is human-only.
-  "review.request": { scopes: ["review.write"], resolve: BRANCH },
+  "review.request": { scopes: ["review.write"], resolve: BRANCH, branchFields: [{ field: "source" }, { field: "into", default: "main" }] },
   "review.comment": { scopes: ["review.write"], resolve: REVIEW },
   "review.refresh": { scopes: ["review.write"], resolve: REVIEW },
   "review.list": { scopes: ["project.read"], resolve: PROJECT },

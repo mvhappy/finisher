@@ -13,7 +13,8 @@
 //   training is on (only a person turns it on) and the project records: the same entries with
 //   their content fields (`messagesDelta`, `output`, `system`, `tools`, `bodyBlake3`; `args`;
 //   `output`; `subject`), large ones as blobs (`journal-content.ts`). Diagnostics entries never
-//   carry content.
+//   carry content. An eval session (`trigger: eval`, a child of one too: it inherits the tag)
+//   records nothing there at all (plan 7H Decision 12).
 // - **Provenance in the trace store too** (Task 10 review B1): it holds every `agent.session`
 //   phase and every turn (a stream turn, or one whose blobs were refused, without content), and
 //   its calls, results and approvals carry the session's `provenance`. Content is never there
@@ -33,16 +34,20 @@
 //   appear twice. Duplicates are harmless by construction: readers key `agent.toolResult` by
 //   `callId` and `agent.approval` by `approvalId` (first wins), and collapse an `agent.session`
 //   that repeats the previous entry of its session (same phase and reason).
-import type { Approval, Session, Usage } from "@finisher/contracts";
+// - **Tool calls (#322, `agent.toolCall` v2):** named from the call's node, its provider-neutral
+//   payload (`tool-call.ts` `journalOf`): `tool` is its kind, `commands` its command ids (the
+//   wire's tables scrub a name this build lacks to `other`), `opaque` a shell line not read
+//   statically; `argsHash` is still the hash of the raw input, so joins with v1 entries hold.
+import type { Approval, ApprovalKind, Harness, Session, ToolCallPayload, Usage, Weights } from "@finisher/contracts";
 import { FIN_ERROR_CODES } from "../console/exit-codes.ts";
-import type { AgentApproval, AgentSession, AgentToolCall, AgentToolResult, AgentTurn, Attribution, Body, SessionTotals } from "@finisher/core-types";
+import type { AgentApproval, AgentSession, AgentToolCall, AgentToolResult, AgentTurn, Attribution, Body, SessionTotals, SessionTrigger } from "@finisher/core-types";
 import type { Journal } from "@finisher/fin-node";
-import { commandOfArgv } from "./command-of.ts";
 import type { Clock, Ids } from "./clock.ts";
 import { blobOf, bodyOf, type CaptureMeta, captureMeta, hashOf, splitRequest } from "./journal-content.ts";
 import type { RuntimeJournal } from "./runtime-deps.ts";
 import type { JournalPhase } from "./session.ts";
 import type { AgentStore } from "./store.ts";
+import { journalOf } from "./tool-call.ts";
 
 /** What the journal uses of a fin-node `Journal` (the diagnostics journal or the trace store). */
 export type JournalSink = Pick<Journal, "enabled" | "training" | "record" | "recordsProject" | "attachBlob">;
@@ -59,11 +64,18 @@ export interface AgentJournalDeps {
 
 // The wire forms finisherd sends (fin-core `wire_agent.rs`): raw model ids and upstreams,
 // unkeyed `blake3:` hashes and raw txIds, which the journal names, hashes and keys.
-type TurnIn = Omit<AgentTurn, "modelHash" | "upstreamHash">;
-type SessionIn = Omit<AgentSession, "modelHash">;
+// The stored types' kind lists are open (`StoredName`, #322); what this writer sends is closed,
+// the wire forms' enums, so a value no build knows fails to compile here.
+type Lists = { readonly harness: Harness; readonly weights: Weights };
+export type TurnMeta = Omit<AgentTurn, "modelHash" | "upstreamHash" | keyof Lists> & Lists;
+export type SessionMeta = Omit<AgentSession, "modelHash" | keyof Lists | "trigger"> & Lists & { readonly trigger: SessionTrigger };
+export type ApprovalMeta = Omit<AgentApproval, "subject" | "kind" | "provenance"> & { readonly kind: ApprovalKind };
 
 const SOURCE = "agent";
 const KV = 1;
+/** A kind's payload version when it is not `KV`: `agent.toolCall` v2 is the neutral shape (#322). */
+const KVS: Readonly<Record<string, number>> = { "agent.toolCall": 2 };
+const kvOf = (kind: string) => KVS[kind] ?? KV;
 const MAX_TX_IDS = 64;
 const REMEMBERED = 4096;
 const PROJECT_ID = /^[0-9a-hjkmnp-tv-z]{26}$/;
@@ -85,9 +97,6 @@ export function resultCodeOf(code: unknown): string | undefined {
   const c = typeof code === "string" ? codeOf(code) : undefined;
   return c !== undefined && FIN_ERROR_CODES.has(c) ? c : "OTHER";
 }
-
-/** A tool's `AGENT_TOOLS` name (the built-in `workspace_*` tools are `workspace`). */
-export const toolOf = (tool: string) => (tool.startsWith("workspace_") ? "workspace" : tool);
 
 /** A bounded map: the oldest key goes when it is full. */
 class Recent<K, V> extends Map<K, V> {
@@ -155,12 +164,13 @@ export class AgentJournal implements RuntimeJournal {
   #emit(kind: string, s: Session, meta: object, opts: { content?: () => object | undefined; call?: string; stamp?: boolean } = {}): boolean {
     const ctx = this.#ctx(s, opts.call);
     const d = this.#d.diagnostics;
-    if (d.enabled && d.recordsProject(s.projectId)) this.#guard(`a ${kind} entry`, () => d.record(kind, KV, ctx, JSON.stringify(meta), SOURCE));
+    if (d.enabled && d.recordsProject(s.projectId)) this.#guard(`a ${kind} entry`, () => d.record(kind, kvOf(kind), ctx, JSON.stringify(meta), SOURCE));
     const t = this.#d.traces;
-    if (!t.training || !t.recordsProject(s.projectId)) return false;
+    // An eval session, and its children (which carry its tag), never feed training (7H Decision 12).
+    if (!t.training || s.trigger === "eval" || !t.recordsProject(s.projectId)) return false;
     const c = opts.content?.();
     const entry = { ...meta, ...(opts.stamp === true ? { provenance: this.#provenance(s) } : {}), ...c };
-    t.record(kind, KV, ctx, JSON.stringify(entry), SOURCE);
+    t.record(kind, kvOf(kind), ctx, JSON.stringify(entry), SOURCE);
     return c !== undefined;
   }
 
@@ -202,7 +212,7 @@ export class AgentJournal implements RuntimeJournal {
       this.#expired(s);
       const code = codeOf(reason);
       const totals = phase === "ended" && session !== undefined ? this.#totals(session) : undefined;
-      const meta: SessionIn = {
+      const meta: SessionMeta = {
         sessionId: s.id,
         phase,
         ...this.#provenance(s),
@@ -269,7 +279,7 @@ export class AgentJournal implements RuntimeJournal {
       run.previousTurnId = undefined;
       const u = r.usage;
       const basis = u.costBasis ?? "unknown";
-      const meta: TurnIn = {
+      const meta: TurnMeta = {
         turnId,
         runId: r.runId,
         seq: run.seq,
@@ -309,24 +319,26 @@ export class AgentJournal implements RuntimeJournal {
     });
   }
 
-  toolCall(r: { session: Session; runId: string; callId: string; providerId: string; tool: string; input: unknown }): void {
+  toolCall(r: { session: Session; runId: string; callId: string; providerId: string; call: ToolCallPayload }): void {
     this.#guard("a tool call", () => {
       if (!this.#on()) return;
       const s = this.#remember(r.session);
       const run = this.#run(r.runId, s.id);
       const turnId = run.lastTurnId ?? (run.nextTurnId ??= this.#d.ids.ulid());
       this.#calls.set(r.callId, { turnId, at: this.#d.clock.now() });
-      const command = r.tool === "fin" ? commandOfArgv(r.input) : undefined;
+      // v2 (#322): the node's neutral part names the call; `argsHash` stays the raw input's.
+      const j = journalOf(r.call);
       const meta: AgentToolCall = {
         callId: r.callId,
         turnId,
-        tool: toolOf(r.tool),
-        ...(command === undefined ? {} : { command }),
-        argsHash: hashOf(JSON.stringify(r.input ?? null)),
+        tool: j.tool,
+        ...(j.commands.length === 0 ? {} : { commands: j.commands }),
+        ...(j.opaque ? { opaque: true } : {}),
+        argsHash: hashOf(j.rawText),
       };
       this.#emit("agent.toolCall", s, meta, {
         content: () => {
-          const args = bodyOf(this.#d.traces, r.input);
+          const args = bodyOf(this.#d.traces, j.content);
           return args === undefined ? undefined : { args: args.body };
         },
         call: r.callId,
@@ -386,7 +398,7 @@ export class AgentJournal implements RuntimeJournal {
     this.#done.set(key, true);
     const expired = a.status === "expired";
     const end = a.answeredAt ?? Math.min(this.#d.clock.now(), a.expiresAt);
-    const meta: Omit<AgentApproval, "subject"> = {
+    const meta: ApprovalMeta = {
       approvalId: a.id,
       sessionId: s.id,
       kind: a.kind,

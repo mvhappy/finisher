@@ -22,6 +22,9 @@ pub enum TickPoint {
     CompactWrite,
     /// In phase 2, checked already, before a replaced segment's fence and delete.
     CompactDelete,
+    /// In an export, with a vanished segment reproduced, before its fence and re-write
+    /// (`export::restore`).
+    RestoreWrite,
 }
 
 #[derive(Debug, Default)]

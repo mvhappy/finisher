@@ -23,6 +23,7 @@ pub(crate) fn check_value(
     if let Some(a) = value.asset_mut() {
         *a = bindings.resolve(a)?;
     }
+    // Enum values and bounds: the model's contract, not a frozen table (`frozen_v1`, the boundary).
     params::check_shape(spec, path, value)?;
     if let (ParamType::AssetRef { kinds }, Some(id)) = (&spec.ty, value.asset()) {
         let a = asset(project, id)?;

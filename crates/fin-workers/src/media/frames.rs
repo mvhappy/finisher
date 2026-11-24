@@ -55,7 +55,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     let todo = p.todo();
     match make(&p, &todo, ctx, warm) {
         Ok(v) => Ok(v),
-        // The content (or the adapter) is at fault: every item still to make fails with it.
+        // The content (or the adapter) is at fault before any item: every item fails with it.
         Err(Fail::Item(e)) => {
             for i in &todo {
                 ctx.begin(i);
@@ -187,7 +187,11 @@ fn make(
             Err(f) => return Err(f),
         }
     }
-    let complete = m.finish(warm)?;
+    // Every item is acknowledged: a failure now is the job's, never the items' again (#254).
+    let complete = m.finish(warm).map_err(|f| match f {
+        Fail::Item(e) => Fail::Job(e),
+        f => f,
+    })?;
     Ok(m.run(made, frames, complete))
 }
 
@@ -365,11 +369,11 @@ impl Maker<'_> {
     }
 }
 
-/// Test builds only: a fingerprint starting `test-crash-` aborts the worker when it opens the
-/// source (the engine's isolation then poisons the item).
+/// Test builds only: a fingerprint naming `Crash` (`fp_faults`) aborts the worker when it opens
+/// the source (the engine's isolation then poisons the item).
 #[cfg(feature = "test-hooks")]
 fn test_crash(fp: &str) {
-    if fp.starts_with("test-crash-") && !fp.starts_with("test-crash-after-") {
+    if super::fp_faults::fault_of(fp) == Some(super::fp_faults::FpFault::Crash) {
         std::process::abort();
     }
 }
@@ -377,15 +381,13 @@ fn test_crash(fp: &str) {
 #[cfg(not(feature = "test-hooks"))]
 fn test_crash(_: &str) {}
 
-/// Test builds only: `test-crash-after-<n>-…` aborts the worker once `n` items of a run that
-/// makes every item are acknowledged (what a retry must not repeat).
+/// Test builds only: `CrashAfter(n)` (`fp_faults`) aborts the worker once `n` items of a run
+/// that makes every item are acknowledged (what a retry must not repeat).
 #[cfg(feature = "test-hooks")]
 fn test_crash_after(fp: &str, first_run: bool, made: u32) {
-    let n = fp
-        .strip_prefix("test-crash-after-")
-        .and_then(|r| r.split('-').next())
-        .and_then(|n| n.parse::<u32>().ok());
-    if first_run && n == Some(made) {
+    if first_run
+        && super::fp_faults::fault_of(fp) == Some(super::fp_faults::FpFault::CrashAfter(made))
+    {
         std::process::abort();
     }
 }

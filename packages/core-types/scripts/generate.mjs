@@ -22,7 +22,8 @@ const out = i === -1 ? pkg : resolve(process.argv[i + 1]);
  * and the definitions passed through unvalidated: `CommittedTx` (the record, its `Tx`, ops and
  * diff: ~100 fin-core model definitions that fin-core has validated on commit; the contracts
  * never decode one) stays `Schema.Unknown`, typed as the generated `CommittedTx`, and so does
- * `PatchRecord` (#320: `patches.subscribe`'s element, the model's values fin-core produced).
+ * `PatchRecord` (#320: `patches.subscribe`'s element, the model's values fin-core produced), and
+ * `CommitAnswer` (`tx.commit`'s: a `CommittedTx` with `deduped` on a plan of a committed txId, #617).
  */
 const ROOTS = [
   "ProjectStatus",
@@ -38,14 +39,18 @@ const ROOTS = [
   "MergeReport",
   "RecoverReport",
   "Probe",
+  // Arch D40: where `asset.probe` found the file (its answer's `location`, `contracts/workspace.ts`).
+  "AssetLocation",
   // 7F: the hook protocol (the contracts' `HookEvent` is this generated schema).
   "HookEvent",
   "HookReply",
   "HookRequest",
   // #320: `patches.subscribe`'s element (opaque, below).
   "PatchRecord",
+  // #617: `tx.commit`'s answer (opaque, below).
+  "CommitAnswer",
 ];
-const OPAQUE = ["CommittedTx", "PatchRecord"];
+const OPAQUE = ["CommittedTx", "PatchRecord", "CommitAnswer"];
 
 const cargo = spawnSync("cargo", ["run", "-q", "-p", "fin-store", "--example", "export_schema"], {
   cwd: repo,

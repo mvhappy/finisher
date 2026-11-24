@@ -21,8 +21,13 @@ fn key(data: &[u8]) -> [u8; 16] {
     full.as_bytes()[..16].try_into().unwrap()
 }
 
+/// The kind's current version (the registry's, not a read-only older one).
+fn current(kind_name: &str) -> &'static KindSpec {
+    kinds().iter().find(|k| k.name == kind_name).unwrap()
+}
+
 fn received(kind_name: &str, v: Value) -> AnyPayload {
-    let spec = kind(kind_name, 1).unwrap();
+    let spec = current(kind_name);
     validate_payload(spec, &v, &key, &ScrubCtx::default())
         .unwrap_or_else(|e| panic!("{kind_name}: {e:?}"))
 }
@@ -170,12 +175,18 @@ fn tool_calls_key_args_hash_and_results_key_raw_tx_ids() {
         "agent.toolCall",
         json!({
             "callId": "01JC0000000000000000000006", "turnId": "01JC0000000000000000000005",
-            "tool": "fin", "command": "item.trim", "argsHash": B3,
+            "tool": "fin", "commands": ["item.trim"], "argsHash": B3,
         }),
     ) else {
         panic!("kind")
     };
     assert_eq!(c.args_hash, keyed(B3));
+    assert_eq!(
+        c.commands,
+        [StoredName::from(
+            names::CLI_COMMANDS.get("item.trim").unwrap()
+        )]
+    );
     let AnyPayload::AgentToolResult(r) = received(
         "agent.toolResult",
         json!({
@@ -336,3 +347,71 @@ fn codex_model_ids_are_named() {
         );
     }
 }
+
+/// #322 Task 6: the wire form keeps `Name` through the tables, so a writer still scrubs a value
+/// outside them to `other` (D34); only a stored entry read back keeps one (`events_agent.rs`).
+#[test]
+fn tool_call_v2_on_the_wire_scrubs_names_to_other() {
+    let wire = json!({
+        "callId": "01JC0000000000000000000006", "turnId": "01JC0000000000000000000005",
+        "tool": "futureTool", "commands": ["future.cmd", "item.trim"], "opaque": true,
+        "argsHash": B3,
+    });
+    let p = received("agent.toolCall", wire.clone());
+    assert!(std::ptr::eq(p.kind(), kind("agent.toolCall", 2).unwrap()));
+    let AnyPayload::AgentToolCall(c) = &p else {
+        panic!("kind")
+    };
+    assert_eq!(c.tool.name(), Some(Name::OTHER));
+    let ids: Vec<&str> = c.commands.iter().map(StoredName::as_str).collect();
+    assert_eq!(ids, ["other", "item.trim"]);
+    assert!(c.opaque);
+    let stored = serde_json::to_value(&p).unwrap();
+    assert!(!stored.to_string().contains("future"), "{stored}");
+    // What was written reads back the same through the stored-entry deserialiser.
+    assert_eq!(decode_payload(p.kind(), &stored).unwrap(), p);
+    // At most 16 commands on the wire too.
+    let mut over = wire.clone();
+    over["commands"] = json!(vec!["item.trim"; 17]);
+    assert_eq!(
+        validate_payload(current("agent.toolCall"), &over, &key, &ScrubCtx::default())
+            .unwrap_err()
+            .code,
+        "EVENT_INVALID"
+    );
+    // The other kind lists stay closed on the wire: an unknown harness is refused there.
+    let mut s = session_in("claude-opus-5-5");
+    s["harness"] = json!("futureHarness");
+    assert_eq!(
+        validate_payload(current("agent.session"), &s, &key, &ScrubCtx::default())
+            .unwrap_err()
+            .code,
+        "EVENT_INVALID"
+    );
+}
+
+/// #322 Task 6: `argsHash` is the same keyed hash of the same unkeyed hash at v2 as at v1, so a
+/// join over v1 and v2 entries holds (finisherd's side pins the unkeyed hash of one raw input,
+/// `agent-journal.test.ts`).
+#[test]
+fn args_hash_is_keyed_as_before() {
+    let AnyPayload::AgentToolCall(c) = received(
+        "agent.toolCall",
+        json!({ "callId": "01JC0000000000000000000006", "turnId": "01JC0000000000000000000005",
+            "tool": "fin", "commands": ["item.trim"], "argsHash": B3 }),
+    ) else {
+        panic!("kind")
+    };
+    assert_eq!(c.args_hash.as_str(), ARGS_HASH_V1);
+    let v1 = json!({ "callId": "01JC0000000000000000000006", "turnId": "01JC0000000000000000000005",
+        "tool": "fin", "command": "item.trim", "argsHash": ARGS_HASH_V1 });
+    let AnyPayload::AgentToolCall(old) =
+        decode_payload(kind("agent.toolCall", 1).unwrap(), &v1).unwrap()
+    else {
+        panic!("kind")
+    };
+    assert_eq!(old.args_hash, c.args_hash);
+}
+
+/// The stored `argsHash` of `B3` under the test key, as the v1 wire form stored it.
+const ARGS_HASH_V1: &str = "k1:be4665a7bbf3bcb38d889eb1c4c76f97";

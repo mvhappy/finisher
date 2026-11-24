@@ -2,6 +2,7 @@
 import type { AudioPlan, FontCatalog, FontsPlan, FontsStatus, FramePlan } from "@finisher/core-types";
 import { Schema } from "effect";
 import { ChallengeField } from "./auth.ts";
+import { AssetLocationSchema } from "./generated/schemas.ts";
 
 /**
  * Plan 4C Decisions 40–43: evaluation runs on the server. `branch` defaults to `main` (an id,
@@ -105,6 +106,52 @@ export const AssetReprobePayload = Schema.Struct({
  */
 export const AssetReprobeSuccess = Schema.Unknown;
 /**
+ * Arch D40 (plan arch-schema9 Task 11): `asset.hash` asks the server to hash asset `asset`'s file
+ * whole now (a `media.hash` job; its hash is committed as `asset.hash` by the system author).
+ * `wait`: the call waits for the hash to be recorded (at most `timeoutMs`, default 60 s, at most
+ * 600 s; past it `WAIT_TIMEOUT {jobs, timeoutMs}`, the job running on) and answers it, or the
+ * job's or the recording's error; no `jobs.*` scope or ownership of the server's job is needed.
+ */
+export const AssetHashPayload = Schema.Struct({
+  projectId: Schema.String,
+  asset: Schema.String,
+  branch: Schema.String,
+  wait: Schema.optional(Schema.Boolean),
+  timeoutMs: Schema.optional(Schema.Number),
+});
+export type AssetHashRequest = typeof AssetHashPayload.Type;
+/**
+ * `{asset, contentHash, unchanged: true}` when the record already holds the hash; `{asset, job}`
+ * without `wait` (the job hashing it); `{asset, contentHash, job?}` once the hash was recorded
+ * (waited for, or from a read this server already made of the same file).
+ */
+export const AssetHashSuccess = Schema.Struct({
+  asset: Schema.String,
+  contentHash: Schema.optional(Schema.String),
+  unchanged: Schema.optional(Schema.Literal(true)),
+  job: Schema.optional(Schema.String),
+});
+export type AssetHashResult = typeof AssetHashSuccess.Type;
+/**
+ * Arch D40 (plan arch-schema9 Task 15): `asset.relink` converts a `legacy` asset (schema 8's
+ * path) to a root by the server's rule, committing one `asset.update` by the system author.
+ */
+export const AssetRelinkPayload = Schema.Struct({ projectId: Schema.String, asset: Schema.String, branch: Schema.String });
+/**
+ * `{asset, relinked: true, location, fingerprint, rev, txId}`, or `{asset, unchanged: true}` for
+ * an asset that is not `legacy` (also one another relink converted meanwhile).
+ */
+export const AssetRelinkSuccess = Schema.Struct({
+  asset: Schema.String,
+  relinked: Schema.optional(Schema.Literal(true)),
+  unchanged: Schema.optional(Schema.Literal(true)),
+  location: Schema.optional(AssetLocationSchema),
+  fingerprint: Schema.optional(Schema.String),
+  rev: Schema.optional(Schema.Number),
+  txId: Schema.optional(Schema.String),
+});
+export type AssetRelinkResult = typeof AssetRelinkSuccess.Type;
+/**
  * 6D Task 17: `media.matte.encode` makes a `matte` asset for video asset `source`: a matte
  * producer's alpha frames (test-hooks builds: `media.testMatteProducer`; sub-project 8's plugins
  * later), encoded by `media.matteEncode` at the source's sample table and committed as one
@@ -192,6 +239,8 @@ export const MediaProxyStatusSuccess = Schema.Unknown;
  * tile per second `tileHeight` px tall, 90 by default), as one media cache entry. Exactly one of
  * `at` and `strip`. A cache hit answers at once; otherwise a `media.thumbs` job is submitted and,
  * unless `wait: false`, waited for (up to 10 minutes). `branch` defaults to `main`.
+ * `at` times are canonical rationals (`1/2`, `3`: not `2/4`, `+1` or `3/1`); another spelling
+ * is `INVALID_REQUEST {field: at}`.
  */
 export const MediaThumbsPayload = Schema.Struct({
   projectId: Schema.String,
@@ -280,8 +329,10 @@ export const FontsUrlPayload = Schema.Struct({ projectId: Schema.String, sha256:
  *   it drew; a client's raster is at most this on each axis). Other bytes behind a fingerprint a
  *   check passed are not passed: they answer `checking` while their own check runs;
  * - `fail` with `code`: a failed check of these bytes (`SVG_UNSAFE`, `SVG_INVALID`; a failure is
- *   only ever the bytes' own), or `ASSET_CHANGED` when the file's fingerprint moved or a check's
- *   answer is about other bytes (the file changed while it was staged): probe the asset again;
+ *   only ever the bytes' own), or `ASSET_CHANGED` when the file's fingerprint moved, a check's
+ *   pass is of other bytes (the file changed while it was staged) or the file was no longer a
+ *   regular one when its bytes were to be staged: probe the asset again (a
+ *   check's failure of other bytes answers `checking`: these bytes' own check starts);
  * - `checking`: no verdict of these bytes yet; a check of the current file was started (the
  *   server's own job): ask again;
  * - a check that ended without a verdict is the error `SVG_UNCHECKED {fingerprint, reason, cause?,
@@ -298,3 +349,19 @@ export const MediaSvgVerdictSuccess = Schema.Struct({
   raster: Schema.optional(Schema.Struct({ width: Schema.Number, height: Schema.Number })),
   code: Schema.optional(Schema.String),
 });
+
+/**
+ * `media.folder.map` (arch D40, plan arch-schema9 Task 7): maps a linked folder, by the id the
+ * records name it with, to a folder on this server, or moves a known one there (every asset
+ * under it follows). The id is a ULID in either case, kept lower-case; the root an existing
+ * folder, stored canonical. A linked folder is not scanned or indexed and grants nothing.
+ * `library.admin` (human-only), the root checked as `library.add`'s.
+ */
+export const MediaFolderMapPayload = Schema.Struct({
+  id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
+  root: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096)),
+  challenge: ChallengeField,
+});
+export type MediaFolderMapRequest = typeof MediaFolderMapPayload.Type;
+export const MediaFolderMapSuccess = Schema.Struct({ folder: Schema.Struct({ id: Schema.String, root: Schema.String }) });
+export type MediaFolderMapResult = typeof MediaFolderMapSuccess.Type;

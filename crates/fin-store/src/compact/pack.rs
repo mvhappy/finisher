@@ -5,6 +5,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use rusqlite::params;
 
@@ -14,6 +15,7 @@ use super::view::{self, View, seg_name};
 use super::{Fence, Step, fsio_write, hit};
 use crate::chain::SegRef;
 use crate::db::to_i64;
+use crate::folder::{FolderKey, ReadHow, SegmentStore};
 use crate::names::{ManifestName, SegmentName, SnapName, hash12};
 use crate::segment::{self, Header, Replaced};
 use crate::snapfile::{self, SnapHeader};
@@ -32,7 +34,11 @@ pub(super) struct PackPlan {
 /// The snapshot at the branch head in the folder.
 enum SnapPlan {
     /// A verified snapshot at that seq and `txHash` is there already.
-    Existing { name: String, path: PathBuf },
+    Existing {
+        name: String,
+        key: FolderKey,
+        path: PathBuf,
+    },
     /// To write: the state at `seq` (its record `tx_hash`), read with the store.
     New { seq: u64, tx_hash: String },
 }
@@ -41,7 +47,7 @@ enum SnapPlan {
 /// database's genesis hash, and the packs' and the manifest's `projectId`, `writerId` and
 /// `kind`.
 pub(super) struct Ctx {
-    dot: PathBuf,
+    folder: Arc<dyn SegmentStore>,
     genesis: String,
     project_id: String,
     writer_id: String,
@@ -51,7 +57,7 @@ pub(super) struct Ctx {
 impl Ctx {
     pub(super) fn new(store: &Store) -> Result<Ctx, StoreError> {
         Ok(Ctx {
-            dot: store.project_dir.join(".finisher"),
+            folder: store.folder.clone(),
             genesis: crate::project_file::db_genesis_hash(&store.conn)?,
             project_id: store.project_id.clone(),
             writer_id: store.server_id.clone(),
@@ -287,6 +293,7 @@ fn snapshot_plan(ctx: &Ctx, v: &View, seq: u64, tx_hash: &str) -> SnapPlan {
     }) {
         Some(s) => SnapPlan::Existing {
             name: s.name.to_string(),
+            key: s.key.clone(),
             path: s.path.clone(),
         },
         None => SnapPlan::New {
@@ -313,6 +320,7 @@ fn snapshot_new(
         seq,
         tx_hash,
         model_schema_version: project.schema_version,
+        min_model_schema_version: fin_core::upgrade::floor_for(project.schema_version),
         writer_id: ctx.writer_id.clone(),
         epoch: lease_epoch,
         genesis_hash: ctx.genesis.clone(),
@@ -325,12 +333,18 @@ fn snapshot_new(
     Some((name.to_string(), bytes, hash))
 }
 
-/// Reads and decodes the snapshot at `path` (folder I/O, without the store).
-pub(super) fn read_snapshot(path: &Path) -> Result<snapfile::Snapshot, String> {
-    let bytes = crate::reserved::no_links(path.parent().unwrap_or(path))
-        .and_then(|()| crate::fsio::read_uncached(path))
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    snapfile::decode(&bytes).map_err(|e| format!("{}: {e}", path.display()))
+/// Reads and decodes the snapshot `key` (folder I/O, without the store), its directory
+/// validated first.
+pub(super) fn read_snapshot(
+    folder: &dyn SegmentStore,
+    key: &FolderKey,
+) -> Result<snapfile::Snapshot, String> {
+    let dir = key.parent().unwrap_or_else(FolderKey::root);
+    let bytes = folder
+        .validate(std::slice::from_ref(&dir))
+        .and_then(|()| folder.read(key, ReadHow::Uncached))
+        .map_err(|e| format!("{}: {e}", folder.describe(key).display()))?;
+    snapfile::decode(&bytes).map_err(|e| format!("{}: {e}", folder.describe(key).display()))
 }
 
 /// Whether `snap` (read from `path`, [`read_snapshot`]) holds the database's state at its
@@ -341,12 +355,16 @@ pub(super) fn snapshot_matches(
     path: &Path,
     snap: &snapfile::Snapshot,
 ) -> Result<Result<(), String>, StoreError> {
-    let ours = view::state_at(store, branch, snap.header.seq)?;
-    let theirs = serde_json::from_slice(&snap.body)
-        .ok()
-        .and_then(|v| fin_core::upcast_snapshot(v).ok());
     let at = crate::db::hash_at(&store.conn, branch, snap.header.seq)?;
-    if theirs.as_ref() != Some(&ours) || at.as_deref() != Some(snap.header.tx_hash.as_str()) {
+    let on_chain = at.as_deref() == Some(snap.header.tx_hash.as_str());
+    // A snapshot of a newer model holds what this Finisher may not read: skew, never damage
+    // (arch D39). On the chain it is the newer writer's, and is kept as it is.
+    if snap.header.model_schema_version > fin_core::SCHEMA_VERSION && on_chain {
+        return Ok(Ok(()));
+    }
+    let ours = view::state_at(store, branch, snap.header.seq)?;
+    let theirs = snapfile::body_value(snap).and_then(|v| fin_core::upcast_snapshot(v).ok());
+    if theirs.as_ref() != Some(&ours) || !on_chain {
         return Ok(Err(format!(
             "{} does not hold the state at seq {}",
             path.display(),
@@ -396,15 +414,17 @@ pub(super) fn write<A: StoreAccess>(
     plan: Plan,
     now_ms: i64,
 ) -> Result<Option<Step<(ManifestName, Manifest)>>, StoreError> {
-    let dot = plan.ctx.dot.clone();
+    let folder = plan.ctx.folder.clone();
+    let folder = folder.as_ref();
+    let to_wait = |e: crate::folder::KeyError| Ok(Some(Step::Wait(e.to_string())));
     let mut lease_epoch = match planned.check(0) {
         Fence::Held(e) => e,
         Fence::Lost(why) => return Ok(Some(Step::Stopped(why))),
     };
     let snapshot = match plan.snapshot {
         None => None,
-        Some(SnapPlan::Existing { name, path }) => {
-            let read = read_snapshot(&path);
+        Some(SnapPlan::Existing { name, key, path }) => {
+            let read = read_snapshot(folder, &key);
             let ok = with!(access, |s| -> Result<Result<(), Step<_>>, StoreError> {
                 if !planned.fresh(s) {
                     return Ok(Err(Step::Overtaken));
@@ -420,22 +440,32 @@ pub(super) fn write<A: StoreAccess>(
             Some(name)
         }
         Some(SnapPlan::New { seq, tx_hash }) => {
-            let project = with!(access, |s| -> Result<Option<_>, StoreError> {
+            let project = with!(access, |s| -> Result<Option<Option<_>>, StoreError> {
                 if !planned.fresh(s) {
                     return Ok(None);
                 }
-                view::state_at(s, branch, seq).map(Some)
+                // No `.fsnap` of a partial state (arch D39, `crate::partial`): the state at
+                // `seq`, which may rest on another basis than the head's.
+                if crate::partial::mark_at(&s.conn, branch, seq)?.is_some_and(|m| m.covers(seq)) {
+                    return Ok(Some(None));
+                }
+                view::state_at(s, branch, seq).map(|p| Some(Some(p)))
             })?;
             let Some(project) = project else {
                 return Ok(Some(Step::Overtaken));
             };
             // Encoded and hashed without the store; none above the cap.
-            match snapshot_new(&plan.ctx, branch, (seq, tx_hash), &project, lease_epoch) {
+            let new = project
+                .and_then(|p| snapshot_new(&plan.ctx, branch, (seq, tx_hash), &p, lease_epoch));
+            match new {
                 None => None,
                 Some((name, bytes, hash)) => {
-                    let dir = dot.join("snapshots").join(branch);
+                    let dir = match FolderKey::snapshots(branch) {
+                        Ok(d) => d,
+                        Err(e) => return to_wait(e),
+                    };
                     let check = |b: &[u8]| snapfile::decode(b).is_ok_and(|s| s.hash == hash);
-                    if let Err(why) = fsio_write(&dir, &name, &bytes, &check) {
+                    if let Err(why) = fsio_write(folder, &dir, &name, &bytes, &check) {
                         return Ok(Some(Step::Wait(why)));
                     }
                     Some(name)
@@ -450,9 +480,12 @@ pub(super) fn write<A: StoreAccess>(
             Fence::Held(e) => e,
             Fence::Lost(why) => return Ok(Some(Step::Stopped(why))),
         };
-        let dir = dot.join("segments").join(branch);
+        let dir = match FolderKey::segments(branch) {
+            Ok(d) => d,
+            Err(e) => return to_wait(e),
+        };
         let check = |b: &[u8]| segment::decode(b).is_ok_and(|s| s.hash == p.hash);
-        if let Err(why) = fsio_write(&dir, &p.name, &p.bytes, &check) {
+        if let Err(why) = fsio_write(folder, &dir, &p.name, &p.bytes, &check) {
             return Ok(Some(Step::Wait(why)));
         }
         if let Err(step) = with!(access, |s| record(s, planned, branch, p))? {
@@ -482,7 +515,8 @@ pub(super) fn write<A: StoreAccess>(
     let name = ManifestName::new();
     let bytes = m.encode();
     let check = |b: &[u8]| b == bytes.as_slice();
-    if let Err(why) = fsio_write(&dot.join("compaction"), &name.to_string(), &bytes, &check) {
+    let dir = FolderKey::compaction();
+    if let Err(why) = fsio_write(folder, &dir, &name.to_string(), &bytes, &check) {
         return Ok(Some(Step::Wait(why)));
     }
     with!(access, |s| hit(s, super::CompactFail::AfterManifest))?;

@@ -34,12 +34,12 @@ pub mod wire_agent;
 pub use class::{
     Blake3Hex, BlobHash, BlobRef, BranchId, Code, Content, ContentKind, Hashed, IdRef, KindName,
     MAX_RAW_ID, Name, NeedsHash, PathRef, PathRoot, ProjectId, RawId, ScrubCtx, Scrubbed, SrcLoc,
-    Ulid, Version,
+    StoredName, Ulid, Version,
 };
 pub use intent::{IntentTx, MAX_INTENT_ENTRY_BYTES, TxIntent};
 pub use kinds::{
-    AnyPayload, EventPayload, KindSpec, WIRE_KINDS, decode_payload, kind, kinds, require_kind,
-    validate_payload,
+    AnyPayload, EventPayload, KindSpec, LEGACY_KINDS, WIRE_KINDS, decode_payload, kind, kinds,
+    require_kind, validate_payload,
 };
 pub use redact::{ContentPath, Seg, blob_refs, content_paths, redact};
 pub use wire::{CliCommandIn, ErrorPanicIn, WireForm};

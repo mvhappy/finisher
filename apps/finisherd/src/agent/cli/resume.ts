@@ -20,6 +20,7 @@
 // pending tool call's state on resume); modelled by fake-claude as `onResumeDangling: leave`
 // (default) or `reask` (a `can_use_tool` with the same `tool_use_id` at the first turn).
 import type { Node } from "@finisher/contracts";
+import { rawOf } from "../tool-call.ts";
 
 /** A call that ended with the runtime's synthetic result, by the provider's id. */
 export interface InterruptedCall {
@@ -48,7 +49,7 @@ export function resumeState(nodes: readonly Node[]): ResumeState {
     const p = n.payload;
     if (n.kind === "toolCall" && n.providerId !== undefined) {
       known.add(n.providerId);
-      const tool = isObject(p) && typeof p.tool === "string" ? p.tool : "tool";
+      const tool = rawOf(p)?.tool ?? "tool";
       if (n.callId !== undefined) calls.set(n.callId, { providerId: n.providerId, tool });
     } else if (n.kind === "toolResult" && n.callId !== undefined) {
       const call = calls.get(n.callId);

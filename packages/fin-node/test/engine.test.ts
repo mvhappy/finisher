@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SCHEMA_VERSION } from "@finisher/core-types";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { Engine, type FinNodeError, probe, testHooks } from "../index.js";
 import { minted, Tag } from "./tagged.ts";
@@ -23,17 +24,17 @@ afterEach(async () => {
 });
 
 function tx(txId: string, baseRev: number, ops: unknown[]): string {
-  return JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
+  return JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
 }
 
 const addAsset = {
   op: "asset.add",
   id: "$a",
-  path: "/media/a.mov",
+  location: { root: { kind: "project" }, path: "media/a.mov" },
   duration: "600",
   video: { width: 1920, height: 1080, rate: "30" },
   audio: null,
-  fingerprint: "fp",
+  fingerprint: `fp2:${"f".repeat(64)}`,
 };
 
 /** `asset`: the whole id `addAsset` was minted as (`a1_<tag>`, spec 4 §4.9.1). */
@@ -220,7 +221,7 @@ describe("probe", () => {
     testHooks!.writeFixtureMp4(file, { seconds: 2, fps: 25, audio: true, sampleRate: 48000 });
     const p = JSON.parse(await probe(file));
     engine = await Engine.create(serverData, projectDir, "Demo", "25");
-    const withMedia = { op: "asset.add", id: "$a", path: file, fingerprint: p.fingerprint, kind: p.kind, duration: p.duration, video: p.video, audio: p.audio, media: p.media };
+    const withMedia = { op: "asset.add", id: "$a", location: { root: { kind: "project" }, path: "clip.mp4" }, fingerprint: p.fingerprint, kind: p.kind, duration: p.duration, video: p.video, audio: p.audio, media: p.media };
     const refused = await rejection(engine.commit(tx("tx-media", 0, [withMedia])));
     expect(refused.code).toBe("INVALID_OP");
     expect(refused.details.path).toBe("/ops/0/media");
@@ -240,7 +241,7 @@ describe("probe", () => {
       const file = join(tmp, `fixture.${kind}`);
       testHooks!.writeFixture(kind, file);
       const p = JSON.parse(await probe(file));
-      expect(p.fingerprint).toMatch(/^fp1:/);
+      expect(p.fingerprint).toMatch(/^fp2:/);
       expect(p.size).toBeGreaterThan(0);
       return p;
     };

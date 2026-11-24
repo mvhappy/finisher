@@ -11,7 +11,9 @@ import { afterEach, describe, expect, test } from "vitest";
 import type { CallGate, ProviderSession, SessionSpec } from "../src/agent/adapter.ts";
 import { BuiltinAdapter, type BuiltinDeps, LOOP_LIMITS, uniqueIds } from "../src/agent/builtin/loop.ts";
 import { fixedGateway } from "../src/secrets/gateway.ts";
-import { boundOutput, historyFromNodes } from "../src/agent/builtin/loop-history.ts";
+import { boundOutput, historyFromNodes, INTERRUPTED_RESULT } from "../src/agent/builtin/loop-history.ts";
+import { SYNTHETIC_RESULT } from "../src/agent/store-rows.ts";
+import { contextOf, neutralOf, readToolCall } from "../src/agent/tool-call.ts";
 import { HOOK_CONTEXT_NOTE } from "../src/agent/hook-context.ts";
 import { type ModelClient, type ModelResult, type ModelStreamEvent, openrouterClient } from "../src/agent/builtin/compat.ts";
 import { FinIndex } from "../src/agent/builtin/fin-tool.ts";
@@ -384,6 +386,66 @@ describe("built-in loop", () => {
       },
       { role: "tool", toolCallId: "c1", content: '{"exit":0}' },
       { role: "tool", toolCallId: "c2", content: '{"ok":false,"code":"SESSION_INTERRUPTED","synthetic":true}' },
+    ]);
+  });
+
+  test("history_over_v1_and_v2_tool_calls_is_the_same_request (#322): rebuilt from raw only", () => {
+    let seq = 0;
+    const n = (kind: Node["kind"], payload: unknown, providerId?: string): Node => ({ id: `n${++seq}`, runId: "R", sessionId: "S", seq, kind, payload, createdAt: 0, ...(providerId === undefined ? {} : { providerId }) });
+    const inputs = [{ argv: ["view"] }, { argv: ["text", "set", "g1", "--text", "é \u2028 \"q\""], stdin: "a\nb" }, { path: "x.txt" }];
+    const tools = ["fin", "fin", "workspace_read"];
+    const history = (call: (tool: string, input: unknown) => unknown) =>
+      historyFromNodes([
+        n("userMessage", { text: "go", trigger: "prompt" }),
+        ...inputs.map((input, i) => n("toolCall", call(tools[i]!, input), `c${i}`)),
+        ...inputs.map((_, i) => n("toolResult", { ok: true, output: { exit: 0 } }, `c${i}`)),
+      ], LOOP_LIMITS);
+    const v1 = history((tool, input) => ({ tool, input }));
+    const v2 = history((tool, input) => neutralOf(tool, input, contextOf("builtin")));
+    expect(JSON.stringify(v2)).toBe(JSON.stringify(v1));
+    // Pinned before the change: the stored input serialised again.
+    expect((v1[1] as unknown as { toolCalls: unknown[] }).toolCalls).toEqual([
+      { id: "c0", name: "fin", arguments: '{"argv":["view"]}' },
+      { id: "c1", name: "fin", arguments: '{"argv":["text","set","g1","--text","é \u2028 \\"q\\""],"stdin":"a\\nb"}' },
+      { id: "c2", name: "workspace_read", arguments: '{"path":"x.txt"}' },
+    ]);
+  });
+
+  test("history_over_odd_v1_tool_calls_is_the_same_request (#322 review): no tool name, a long one", () => {
+    let seq = 0;
+    const n = (kind: Node["kind"], payload: unknown, providerId?: string): Node => ({ id: `n${++seq}`, runId: "R", sessionId: "S", seq, kind, payload, createdAt: 0, ...(providerId === undefined ? {} : { providerId }) });
+    const long = "t".repeat(300);
+    const stored = [
+      n("userMessage", { text: "go", trigger: "prompt" }),
+      n("toolCall", { input: { argv: ["undo"] } }, "c0"),
+      n("toolCall", { tool: long, input: { a: 1 } }, "c1"),
+    ];
+    const v1 = historyFromNodes(stored, LOOP_LIMITS);
+    // What `allNodes` hands the loop: each call read as v2.
+    const read = historyFromNodes(stored.map((x) => (x.kind === "toolCall" ? { ...x, payload: readToolCall(x, undefined, contextOf("builtin")) } : x)), LOOP_LIMITS);
+    expect(JSON.stringify(read)).toBe(JSON.stringify(v1));
+    // Pinned before the change.
+    expect((v1[1] as unknown as { toolCalls: unknown[] }).toolCalls).toEqual([
+      { id: "c0", name: "fin", arguments: '{"argv":["undo"]}' },
+      { id: "c1", name: long, arguments: '{"a":1}' },
+    ]);
+  });
+
+  test("history_rebuilds_a_recovered_result_as_the_live_one (#373): recovery's payload reads as INTERRUPTED_RESULT", () => {
+    let seq = 0;
+    const n = (kind: Node["kind"], payload: unknown, providerId?: string): Node => ({ id: `n${++seq}`, runId: "R", sessionId: "S", seq, kind, payload, createdAt: 0, ...(providerId === undefined ? {} : { providerId }) });
+    const h = historyFromNodes([
+      n("userMessage", { text: "go", trigger: "prompt" }),
+      n("usage", { input: 1 }),
+      n("toolCall", { tool: "fin", input: { argv: ["view"] } }, "c1"),
+      n("toolCall", { tool: "fin", input: { argv: ["item", "trim"] } }, "c2"),
+      // What recovery writes (`AgentStore` closing the run's open calls), with and without a reason.
+      n("toolResult", JSON.parse(JSON.stringify(SYNTHETIC_RESULT("restart"))), "c1"),
+      n("toolResult", JSON.parse(JSON.stringify(SYNTHETIC_RESULT(null))), "c2"),
+    ], LOOP_LIMITS);
+    expect(h.filter((m) => m.role === "tool")).toEqual([
+      { role: "tool", toolCallId: "c1", content: INTERRUPTED_RESULT },
+      { role: "tool", toolCallId: "c2", content: INTERRUPTED_RESULT },
     ]);
   });
 

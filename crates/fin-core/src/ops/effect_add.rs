@@ -3,9 +3,11 @@
 //! project-wide effect counter; the effect is addressed as `(item, effect)` (`<item>/<fx>`,
 //! Decision 10), since a split copies effects with their ids.
 //!
-//! An `at` past the end is structural (`INVALID_RANGE`); an unknown kind is policy
-//! (`PARAM_UNKNOWN`); for a known kind each param must be one of its (structural) with a value
-//! of its shape (structural) and range (policy). `enabled` is not a param: added effects are
+//! An `at` past the end is structural (`INVALID_RANGE`); an unknown kind is client policy
+//! (`PARAM_UNKNOWN {reason: notYet}`; internal applies and replay take it within the bounds of
+//! [`crate::ops::util::kind_params`]: at most 256 params, names, finite floats, existing
+//! assets); for a known kind each param must be one of its (structural) with a value of its
+//! shape (structural) and range (policy). `enabled` is not a param: added effects are
 //! enabled (`param.set effects.<fx>.enabled` turns one off). The change is the effect's
 //! `added`, plus the item's `effects` order when `at` is given; the inverse is `effect.remove`.
 //! A registry kind's domain must match the item's track (plan 6C Decision 13): a visual effect
@@ -24,10 +26,10 @@ use serde_json::json;
 use crate::error::CoreError;
 use crate::ids::{IdAlloc, IdKind};
 use crate::model::{Effect, ParamValue, Project};
+use crate::ops::util::kind_params::{self, MAX_KIND_PARAMS};
 use crate::ops::util::param_check::{about_item, check_value};
 use crate::ops::util::{
-    OpDiff, check_effect_domains, check_unlocked, invalid_range, item_index, normalize_value,
-    wrong_op,
+    OpDiff, check_effect_domains, check_unlocked, invalid_range, item_index, wrong_op,
 };
 use crate::ops::{Bindings, EffectRemove, Op};
 use crate::params::{self, ScopeOf};
@@ -72,7 +74,9 @@ fn checked_params(
     bindings: &Bindings,
 ) -> Result<BTreeMap<String, ParamValue>, CoreError> {
     let known = params::effect_kinds().contains(&a.kind.as_str());
-    if !known && bindings.policy() {
+    // An unknown (pack) kind has no spec until 8H: refused from a client only, so replay and
+    // internal applies (undo, merge copies, a later schema's records) keep it.
+    if !known && bindings.policy() && !bindings.internal() {
         params::find(&ScopeOf::Effect { kind: &a.kind }, "")?;
     }
     let mut out = BTreeMap::new();
@@ -91,12 +95,15 @@ fn checked_params(
             let spec = params::find(&ScopeOf::Effect { kind: &a.kind }, k)?;
             check_value(project, spec, &path, &mut v, bindings)?;
         } else {
-            normalize_value(&path, &mut v)?;
-            if let Some(x) = v.asset_mut() {
-                *x = bindings.resolve(x)?;
-            }
+            // No spec: the structural bounds of `kind_params` only.
+            kind_params::check_param_name(&path, k)?;
+            kind_params::check_value(project, bindings, &path, &mut v)?;
         }
         out.insert(k.clone(), v);
+    }
+    if !known {
+        let owner = format!("effect {}", a.id);
+        kind_params::check_param_count(&owner, EFFECTS, out.len(), MAX_KIND_PARAMS)?;
     }
     Ok(out)
 }
@@ -137,16 +144,19 @@ pub(crate) fn apply(
     )?;
     let params = checked_params(project, a, bindings).map_err(|e| about_item(e, &item))?;
     let fx = bindings.create(project, &a.id, IdKind::Effect, ids)?;
+    let effect = Effect {
+        id: fx.clone(),
+        kind: a.kind.clone(),
+        enabled: true,
+        params,
+    };
+    if kind_params::pack_kind(&a.kind) {
+        // Names the item already keyframes under the effect's prefix count too.
+        let held = &ti.get(project).items[ci].common.keyframes;
+        kind_params::check_new_effect(&effect, held).map_err(|e| about_item(e, &item))?;
+    }
     let track = ti.get_mut(project);
-    track.items[ci].common.effects.insert(
-        index,
-        Effect {
-            id: fx.clone(),
-            kind: a.kind.clone(),
-            enabled: true,
-            params,
-        },
-    );
+    track.items[ci].common.effects.insert(index, effect);
     let track_id = track.id.clone();
     diff.record_on(
         &track_id,

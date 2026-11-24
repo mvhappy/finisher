@@ -1,7 +1,8 @@
 // The RPC handlers of plugin commands (sp8b Task 9): `plugin.commands` and `plugin.command.run`,
 // served once the plugin host runs (`PluginCommandsTag`; without it both answer
 // `PLUGIN_RUNTIME_UNAVAILABLE`). The commit goes through the chain's `tx.commit` (`commitVia`).
-import type { FinError, Principal } from "@finisher/contracts";
+import { actsForAgent, type FinError, isAgentSession, type Principal, type Session } from "@finisher/contracts";
+import type { Cursor } from "../../agent/read-cursors.ts";
 import type { PluginCommandRunRequest } from "@finisher/core-types";
 import { Context, Effect } from "effect";
 import { chainOf } from "../../chain/chain.ts";
@@ -16,10 +17,11 @@ import { pluginCommandKind } from "../../jobs/kinds/plugin.command.ts";
 import type { PluginTables } from "../tables.ts";
 import { withHostCommit } from "./commit-channel.ts";
 import type { PluginHost } from "./processes.ts";
+import { sessionReach } from "./rights.ts";
 
 export interface PluginCommandsService {
   readonly registry: CommandRegistry;
-  readonly host: Pick<PluginHost, "rightsOf" | "calls">;
+  readonly host: Pick<PluginHost, "rightsOf" | "calls" | "reach">;
   readonly engine: Pick<JobEngine, "submit" | "wait" | "cancel">;
   /** The journal's `plugin.command` (Task 15). */
   readonly onRun?: (e: CommandRunEvent) => void;
@@ -36,8 +38,11 @@ export interface CommandHandlerDeps {
   readonly projects: Pick<ProjectRegistryShape, "resolveBranch" | "snapshot">;
   /** The chained handlers (`withChain`'s result), read when a run commits. */
   readonly chained: () => Record<string, Handler>;
-  readonly sessionRootOf?: (p: Principal) => string | undefined;
+  /** An `agent` principal's session: its rights' branch reach (`sessionReach`, Gitea #21). */
+  readonly sessionOf?: (p: Principal) => Session | undefined;
   readonly authorOf?: (p: Principal) => string | undefined;
+  /** The read cursors (arch D41): an `agent` or `mcp` invoker's is pinned when its command is invoked. */
+  readonly cursorOf?: (author: string, projectId: string, branch: string) => Cursor | undefined;
   readonly guard: <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 }
 
@@ -61,8 +66,12 @@ export function commandHandlers(d: CommandHandlerDeps) {
       engine: s.engine,
       projects: d.projects,
       commit,
-      ...(d.sessionRootOf === undefined ? {} : { sessionRootOf: d.sessionRootOf }),
+      ...(d.sessionOf === undefined ? {} : { sessionRootOf: (p: Principal) => (isAgentSession(p) ? sessionReach(d.sessionOf?.(p)) : undefined) }),
       authorOf: (p) => stampedAuthor(p, d) ?? authorOf(p),
+      seenOf: (p, projectId, branch) => {
+        const author = actsForAgent(p) && d.cursorOf !== undefined ? stampedAuthor(p, d) : undefined;
+        return author === undefined ? undefined : { branch, cursor: d.cursorOf!(author, projectId, branch) };
+      },
       ...(s.onRun === undefined ? {} : { onRun: s.onRun }),
     });
   };

@@ -4,8 +4,9 @@
 //! ([`Planned`]); the store appends it through its one write path. Nothing here does I/O, so
 //! the planners run in memory in the property tests and build for WASM.
 //!
-//! - [`undo`]: the per-author undo and redo stacks derived from a branch's own records
-//!   ([`derive_stacks`]), and the `undo` / `redo` planners.
+//! - [`undo`]: the undo and redo stacks derived from a branch's own records
+//!   ([`derive_stacks`]), and the `undo` / `redo` planners; [`mod@stack_key`]: whose stack
+//!   a record is on ([`StackKey`]: the owner's, or one agent's).
 //! - [`checkpoint`]: `undo --to <checkpoint>` ([`plan_undo_to`]), one undo record for every
 //!   unit after a checkpoint.
 //! - [`merge`] and [`candidates`]: the merge planner ([`plan_merge`]) and which source records
@@ -27,7 +28,10 @@ pub mod merge;
 pub mod merged;
 pub mod origin;
 pub mod pick;
+mod rerun;
 pub mod review;
+mod same_file;
+pub mod stack_key;
 pub mod undo;
 pub mod work;
 
@@ -36,7 +40,7 @@ use std::collections::HashSet;
 use crate::apply::ApplyEnv;
 use crate::error::CoreError;
 use crate::layout::TextMeasurer;
-use crate::model::Project;
+use crate::model::{Project, SCHEMA_VERSION};
 use crate::record::{Link, Record, RecordKind};
 use crate::tx::{Applied, CommittedTx, Diff, Tx};
 
@@ -49,6 +53,7 @@ pub use merged::{left_to_merge, lineage_in};
 pub use origin::{Roots, root, root_of, target_roots};
 pub use pick::{plan_cherry_pick, plan_revert};
 pub use review::{EntryStatus, ReviewEntry};
+pub use stack_key::{RESERVED_AUTHOR_KINDS, StackKey, is_reserved_author, stack_key};
 pub use undo::{StackRec, Stacks, UnitEntry, UnitSource, derive_stacks, plan_redo, plan_undo};
 
 /// One stored record with its place in the log and its diff (the store's `txs` row).
@@ -146,6 +151,95 @@ pub trait LogView {
     fn when_lost(&self) -> crate::rebase::placement::WhenLost {
         crate::rebase::placement::WhenLost::Snap
     }
+    /// Whether `rec` is a record of a newer model this reader read only in part (arch D39:
+    /// its tolerant read or replay left something out). `false` by default: a log of this
+    /// code's own records.
+    fn partial(&self, rec: &LogRec) -> Result<bool, CoreError> {
+        let _ = rec;
+        Ok(false)
+    }
+}
+
+/// The intent of `rec` as a copy (merge, cherry-pick) re-runs it, under `tx_id`. A newer
+/// record this reader understood in full is copied at this version (the step was additive:
+/// the same value means the same at both); one it read only in part is `NEWER_FORMAT`
+/// `{class: "additive"}`, since a copy would drop what it does not know (arch D39), and so is
+/// one whose re-run this build's policy refuses for want of a spec ([`newer_refusal`]). The copy
+/// is a planned record: what the source's author read, the stack it acted on and who wrote it
+/// are the source's, not the copy's, so `seenRev`, `stack` and `subject` are dropped (#303).
+pub(crate) fn copied_intent(log: &dyn LogView, rec: &LogRec, tx_id: &str) -> Result<Tx, CoreError> {
+    let r = &rec.record;
+    if r.schema_version > SCHEMA_VERSION && log.partial(rec)? {
+        return Err(cannot_copy(rec, "reads it only in part"));
+    }
+    Ok(Tx {
+        tx_id: tx_id.to_string(),
+        schema_version: r.intent.schema_version.min(SCHEMA_VERSION),
+        seen_rev: None,
+        stack: None,
+        subject: None,
+        ..r.intent.clone()
+    })
+}
+
+/// `NEWER_FORMAT {class: "additive"}`: this code cannot copy `rec`, a newer model's record,
+/// because it `why` (arch D39): an "update needed", not damage or a conflict.
+fn cannot_copy(rec: &LogRec, why: &str) -> CoreError {
+    let r = &rec.record;
+    CoreError::new(
+        "NEWER_FORMAT",
+        format!(
+            "record {} was written by Finisher model {}; this Finisher (model \
+             {SCHEMA_VERSION}) {why} and cannot copy it",
+            r.tx_id, r.schema_version
+        ),
+    )
+    .with_details(serde_json::json!({
+        "kind": "record", "txId": r.tx_id, "branch": rec.branch, "class": "additive",
+        "sinceSeq": rec.seq, "schemaVersion": r.schema_version, "supported": SCHEMA_VERSION,
+    }))
+    .with_fix("update Finisher to copy this change")
+}
+
+/// A copy of `rec` that re-ran into `c`: `NEWER_FORMAT {class: "additive"}` when `rec` is a
+/// newer model's record and `c` a client-policy refusal of what this build has no spec for
+/// yet (`details.reason: notYet`: a generator param's `INVALID_OP`, a pack effect's or its
+/// param's `PARAM_UNKNOWN`). The newer writer accepted it; a copy re-runs an edit as a client's
+/// (`rerun::rerun_mode`), so this reader would refuse what an updated one copies (#314).
+pub(crate) fn newer_refusal(rec: &LogRec, c: &crate::rebase::Conflict) -> Option<CoreError> {
+    newer_policy(rec, &c.reason, c.details.as_deref())
+}
+
+/// [`newer_refusal`] of an error raised before the re-run: reading the source frame
+/// ([`source_frame`]) re-runs the record there in the copy's mode.
+/// Any other error is returned as it is.
+fn newer_error(rec: &LogRec, e: CoreError) -> CoreError {
+    newer_policy(rec, &e.code, Some(&e.details)).unwrap_or(e)
+}
+
+/// The mapping of [`newer_refusal`]: a refusal `code` with `details` of a copy of `rec`. Only a
+/// refusal for want of a spec (`reason: notYet`: `INVALID_OP` and `TRACK_KIND_MISMATCH` of a
+/// generator, `PARAM_UNKNOWN` of a pack effect) is what an update may accept. Any other
+/// refusal, a `PARAM_UNKNOWN` for an effect or a mask the target no longer has among them, is
+/// the conflict it is at any schema.
+fn newer_policy(
+    rec: &LogRec,
+    code: &str,
+    details: Option<&serde_json::Value>,
+) -> Option<CoreError> {
+    if rec.record.schema_version <= SCHEMA_VERSION || !not_yet(details) {
+        return None;
+    }
+    let why = match code {
+        "PARAM_UNKNOWN" => "has no spec for what it sets",
+        _ => "cannot apply it yet",
+    };
+    Some(cannot_copy(rec, why))
+}
+
+/// Whether refusal `details` say the refusal is for want of a spec (`reason: notYet`).
+fn not_yet(details: Option<&serde_json::Value>) -> bool {
+    details.is_some_and(|d| d.get("reason").and_then(|r| r.as_str()) == Some("notYet"))
 }
 
 /// Who wrote the records a plan names as causes: `recs` (the records the plan read: their
@@ -202,10 +296,12 @@ impl<'a, I: IntoIterator<Item = &'a Tx> + Clone> Authors<'a, I> {
     }
 }
 
-/// The env a planner re-runs with at the head: the log's measurer.
 /// What a copy's planner reads in the source's frame right before `rec`: the places of its
 /// index ops (`rebase::places`) and the anchors of its positions (`rebase::anchors`); none
-/// (and no frame read) when no op names either.
+/// (and no frame read) when no op names either. The frame is the log's
+/// ([`LogView::state_at`]), as a judgement of the record reads it: a store's walks forward
+/// through a merge's candidates, restarting at a snapshot it passes, so the frame does not
+/// depend on which records were read before it.
 pub(crate) fn source_frame(
     log: &dyn LogView,
     rec: &LogRec,
@@ -220,56 +316,7 @@ pub(crate) fn source_frame(
         return Ok(FrameReads::default());
     }
     let frame = log.state_at(&rec.branch, rec.seq.saturating_sub(1))?;
-    FrameReads::read(&frame, tx, mode)
-}
-
-/// [`source_frame`] along one source branch, record after record (a merge's candidates): the
-/// frame right before a record is the previous record's frame with that record replayed, so a
-/// merge reads a frame from the log once per run of consecutive records, not once per
-/// candidate (each `state_at` replays from the nearest snapshot).
-#[derive(Default)]
-pub(crate) struct SourceFrames {
-    /// The last frame read: the state right before record `seq` of `branch`.
-    last: Option<(String, u64, crate::model::Project)>,
-}
-
-impl SourceFrames {
-    /// [`source_frame`] of `rec`, whose predecessor on its branch is `prev` (when the caller
-    /// knows it).
-    pub(crate) fn reads(
-        &mut self,
-        log: &dyn LogView,
-        rec: &LogRec,
-        prev: Option<&LogRec>,
-        tx: &crate::tx::Tx,
-        mode: crate::apply::ApplyMode,
-    ) -> Result<FrameReads, CoreError> {
-        let needed = crate::rebase::places::any(&tx.ops) || crate::rebase::anchors::any(&tx.ops);
-        let follows = |p: &LogRec| p.branch == rec.branch && p.seq + 1 == rec.seq;
-        // The frame carried from the previous record, when it is that record's own; a record
-        // that does not replay (it would fail the log's own read too) falls back to the log.
-        let carried = match (self.last.take(), prev) {
-            (Some((b, s, f)), Some(p)) if follows(p) && b == p.branch && s == p.seq => {
-                crate::replay::apply_committed(&f, &p.record.intent, &p.record.bindings)
-                    .ok()
-                    .map(|a| a.project)
-            }
-            _ => None,
-        };
-        // A record that reads nothing still carries the frame along (one replay), so the run
-        // goes on through it.
-        if !needed {
-            self.last = carried.map(|f| (rec.branch.clone(), rec.seq, f));
-            return Ok(FrameReads::default());
-        }
-        let frame = match carried {
-            Some(f) => f,
-            None => log.state_at(&rec.branch, rec.seq.saturating_sub(1))?,
-        };
-        let reads = FrameReads::read(&frame, tx, mode)?;
-        self.last = Some((rec.branch.clone(), rec.seq, frame));
-        Ok(reads)
-    }
+    FrameReads::read(&frame, tx, mode).map_err(|e| newer_error(rec, e))
 }
 
 /// The places and anchors of a tx's ops, read in their own frame ([`source_frame`]).
@@ -293,6 +340,7 @@ impl FrameReads {
     }
 }
 
+/// The env a planner re-runs with at the head: the log's measurer.
 pub(crate) fn env_of(log: &dyn LogView) -> ApplyEnv<'_> {
     ApplyEnv::measuring(log.measurer())
 }
@@ -327,4 +375,23 @@ pub struct Planned {
     /// One per item the record puts back with a ripple restore or move
     /// (`rebase::placement`), in op order; empty for other ops.
     pub placements: Vec<crate::rebase::placement::Placement>,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    /// Only a refusal for want of a spec waits for an update: an item with no effect or no
+    /// mask (`PARAM_UNKNOWN` without `reason: notYet`) is a conflict at any schema.
+    #[test]
+    fn only_not_yet_refusals_wait_for_an_update() {
+        assert!(super::not_yet(Some(
+            &json!({ "reason": "notYet", "path": "params.x" })
+        )));
+        assert!(!super::not_yet(Some(
+            &json!({ "path": "mask.feather", "item": "c1", "alternatives": [] })
+        )));
+        assert!(!super::not_yet(Some(&json!({ "reason": "removed" }))));
+        assert!(!super::not_yet(None));
+    }
 }
