@@ -876,7 +876,8 @@ fn pack_kind_is_refused_from_a_client_until_pins() {
         assert_eq!(e.details["reason"], "notYet", "{kind}");
         assert_eq!(e.details["kind"], kind);
     }
-    // On an audio track a pack kind does not fit, whatever 8H brings.
+    // On an audio track a pack kind is refused from a client as not yet (before the
+    // track-kind rule; which tracks a pack's kind fits is its pack's to say, 8H).
     let a = apply(
         &p,
         vec![
@@ -891,7 +892,11 @@ fn pack_kind_is_refused_from_a_client_until_pins() {
     }))
     .unwrap();
     let e = try_apply(&a, vec![on_audio]).unwrap_err();
-    assert_eq!(e.code, "TRACK_KIND_MISMATCH", "{e:?}");
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"]),
+        ("INVALID_OP", &serde_json::json!("notYet")),
+        "{e:?}"
+    );
 }
 
 #[test]

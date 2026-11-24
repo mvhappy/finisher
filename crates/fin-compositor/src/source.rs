@@ -260,7 +260,8 @@ impl<'a> Level<'a> {
 /// (its picture is still fetched and its skips reported; a group's children are walked for
 /// theirs). Layers this build cannot draw (other kinds) are `LAYER_UNAVAILABLE` (`reason:
 /// notYet`), as is each side of a transition of a kind it does not draw (with `transition` and
-/// `transitionKind`; drawn as a cut at the midpoint); a layer without a source (a group
+/// `transitionKind`; drawn as a cut at the midpoint; a side that does not show reports no
+/// part of itself, [`settle`]); a layer without a source (a group
 /// without children) is `noSource`; a group past [`MAX_DEPTH`] timelines is `NESTED_CYCLE`,
 /// and one past the frame's group budget ([`crate::group::Budget`], checked before anything is
 /// allocated) `MEDIA_LIMIT {limit: groupMemory}`; the provider's issues keep their codes;

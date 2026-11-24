@@ -56,7 +56,10 @@ fn client_transition_policy_is_not_yet_and_comes_first() {
         (&audio, set_on("t2", "@acme/fx:wipe", json!({}))),
         (&clips(), set_on("t1", "@acme/fx:wipe", json!({}))),
         // Params on a built-in, or past the client cap.
-        (&clips(), set_on("t1", "dissolve", json!({ "softness": 0.5 }))),
+        (
+            &clips(),
+            set_on("t1", "dissolve", json!({ "softness": 0.5 })),
+        ),
         (&clips(), set_on("t1", "dissolve", many.clone())),
     ] {
         not_yet(&try_apply(p, vec![op.clone()]).unwrap_err());
@@ -135,7 +138,12 @@ fn an_undo_restoring_a_track_with_a_pack_transition_applies_in_full() {
     }
     .into();
     log.append_link("main", "tx-rm", "ann", Link::Edit, vec![rm]);
-    assert!(log.state("main").timelines[0].tracks.iter().all(|t| t.id != "t1"));
+    assert!(
+        log.state("main").timelines[0]
+            .tracks
+            .iter()
+            .all(|t| t.id != "t1")
+    );
     log.undo("main", "ann", "tx-u").unwrap();
     assert_eq!(log.state("main"), placed);
 }

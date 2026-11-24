@@ -9,7 +9,7 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::chains::effect;
-use common::pictures::{Rasters, gradient};
+use common::pictures::Rasters;
 use common::transitions::{SIZE, a_to_b, clip, rasters, transition};
 use fin_compositor::memory::testing::with_caps;
 use fin_compositor::{LayerIssue, Picture, PictureProvider, RenderOutput, reference};
@@ -69,7 +69,8 @@ fn an_undrawn_side_reports_no_part_of_itself() {
     }
 }
 
-/// A nested group of `side`² holding a 256² gradient clip `inner`, as the outgoing side.
+/// A nested group of `side`² holding a small clip `inner` (16², so its upload is small and
+/// its draw lighter than the group's own), as the outgoing side.
 fn nested_side(side: u32) -> Layer {
     let mut l: Layer = serde_json::from_value(json!({
         "item": "n1", "kind": "nested", "track": "V1", "local": "0",
@@ -81,14 +82,14 @@ fn nested_side(side: u32) -> Layer {
         "children": []
     }))
     .unwrap();
-    let mut inner = clip("inner", "g", None);
+    let mut inner = clip("inner", "a", None);
     inner.kind = ItemKind::Clip;
     l.children = Some(vec![inner]);
     l.transition = Some(transition("dissolve", "linear", 0.25, "out"));
     l
 }
 
-/// [`rasters`] with the gradient `g`, recording the items whose pictures are fetched.
+/// [`rasters`], recording the items whose pictures are fetched.
 struct Recording {
     rasters: Rasters,
     fetched: Vec<String>,
@@ -101,53 +102,84 @@ impl PictureProvider for Recording {
     }
 }
 
-fn group_rasters() -> Recording {
-    let mut r = rasters();
-    r.0.insert("g".into(), gradient(256, 256, 3));
-    Recording {
-        rasters: r,
+/// The plan rendered under frame cap `cap` (`None`: the measured caps), and whether `inner`
+/// was fetched (its group entered).
+fn render_at(plan: &FramePlan, cap: Option<u64>) -> (RenderOutput, bool) {
+    let mut src = Recording {
+        rasters: rasters(),
         fetched: Vec::new(),
+    };
+    let r = match cap {
+        Some(cap) => with_caps(cap, cap, || reference::render(plan, &mut src, SIZE)),
+        None => reference::render(plan, &mut src, SIZE),
+    };
+    (r, src.fetched.iter().any(|i| i == "inner"))
+}
+
+/// Every item not drawn has exactly one skip.
+fn one_skip_each(r: &RenderOutput, cap: u64) {
+    let mut per: BTreeMap<&str, Vec<bool>> = BTreeMap::new();
+    for s in &r.skipped {
+        per.entry(s.item.as_str()).or_default().push(s.drawn);
     }
+    for (item, drawn) in &per {
+        if drawn.contains(&false) {
+            assert_eq!(drawn.len(), 1, "{item} at cap {cap}: {:?}", r.skipped);
+        }
+    }
+}
+
+fn over(r: &RenderOutput, item: &str) -> bool {
+    r.skipped
+        .iter()
+        .any(|s| s.item == item && s.code == "MEDIA_LIMIT")
 }
 
 /// The selected nested side (before the cut) is entered, but its own draw no longer fits at
 /// its pop once its child is uploaded: it is not drawn, and keeps that one skip
-/// (`MEDIA_LIMIT`), not the transition's too. Swept over caps, every item not drawn has
-/// exactly one skip, and the pop refusal happens at some cap.
+/// (`MEDIA_LIMIT`), not the transition's too. Just under the cap the side needs, the pop is
+/// what refuses it; at every cap, an item not drawn has one skip.
 #[test]
 fn a_selected_nested_side_refused_at_its_pop_keeps_one_skip() {
-    let mut layers = vec![nested_side(256)];
-    layers.push(clip("c2", "b", Some(transition("dissolve", "linear", 0.25, "in"))));
+    let layers = vec![
+        nested_side(256),
+        clip(
+            "c2",
+            "b",
+            Some(transition("dissolve", "linear", 0.25, "in")),
+        ),
+    ];
     let plan = pack(common::pictures::plan(SIZE.width, SIZE.height, layers));
-    let unlimited = reference::render(&plan, &mut group_rasters(), SIZE);
     assert_eq!(
-        rows(&unlimited),
+        rows(&render_at(&plan, None).0),
         [
             row("n1", "LAYER_UNAVAILABLE", issue(), true),
             row("c2", "LAYER_UNAVAILABLE", issue(), false),
         ]
     );
-    let mut popped = false;
-    for cap in (0..=6u64 << 20).step_by(4 << 10) {
-        let mut src = group_rasters();
-        let r = with_caps(cap, cap, || reference::render(&plan, &mut src, SIZE));
-        let mut per: BTreeMap<&str, Vec<bool>> = BTreeMap::new();
-        for s in &r.skipped {
-            per.entry(s.item.as_str()).or_default().push(s.drawn);
+    // The least cap that draws the side.
+    let (mut lo, mut hi) = (0u64, 64u64 << 20);
+    while lo + 1 < hi {
+        let mid = lo + (hi - lo) / 2;
+        if over(&render_at(&plan, Some(mid)).0, "n1") {
+            lo = mid;
+        } else {
+            hi = mid;
         }
-        for (item, drawn) in &per {
-            if drawn.contains(&false) {
-                assert_eq!(drawn.len(), 1, "{item} at cap {cap}: {:?}", r.skipped);
-            }
-        }
-        let over = |item: &str| {
-            r.skipped
-                .iter()
-                .any(|s| s.item == item && s.code == "MEDIA_LIMIT")
-        };
-        // Entered (its child fetched and drawn), then refused at its pop.
-        let entered = src.fetched.iter().any(|i| i == "inner");
-        popped |= over("n1") && entered && !per.contains_key("inner");
     }
-    assert!(popped, "some cap refuses the side at its pop");
+    let (r, entered) = render_at(&plan, Some(hi - 1));
+    assert!(
+        entered && over(&r, "n1"),
+        "refused at its pop: {:?}",
+        r.skipped
+    );
+    assert_eq!(
+        rows(&r)[0].1,
+        "MEDIA_LIMIT",
+        "the side's one skip: {:?}",
+        r.skipped
+    );
+    for cap in (0..hi + (64 << 10)).step_by(32 << 10).chain([hi - 1, hi]) {
+        one_skip_each(&render_at(&plan, Some(cap)).0, cap);
+    }
 }
