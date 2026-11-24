@@ -36,6 +36,7 @@ export const RULES: RulesFor<typeof RPCS> = {
   // The typed confirmations (Decision 30); the handler serves the human principals only
   // (`console` and, since 5B, `device`).
   "console.challenge": { scopes: ["auth.admin"], unconfirmed: "readOnly" },
+  // 5A Task 8: the owner's audit log.
   "auth.audit.list": { scopes: ["auth.admin"], unconfirmed: "readOnly" },
   "auth.audit.purge": { scopes: ["auth.admin"] },
   // 5A Task 9: minting and revoking are the owner's, with a challenge code; listing reads only.
