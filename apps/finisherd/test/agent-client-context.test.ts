@@ -388,7 +388,7 @@ describe("storedSteers", () => {
     const ctx: ClientContext = { selection: [{ kind: "item", id: "c1" }] };
     expect(storedSteers({ steers: {} })).toEqual([]);
     expect(storedSteers(undefined)).toEqual([]);
-    expect(storedSteers({ steers: [null, 3, { text: 4 }, { text: "retry", clientContext: null }, { text: "keep", clientContext: ctx }] })).toEqual([
+    expect(storedSteers({ steers: [null, 3, { text: 4 }, { text: "" }, { text: "retry", clientContext: null }, { text: "keep", clientContext: ctx }] })).toEqual([
       { text: "retry" },
       { text: "keep", context: ctx },
     ]);

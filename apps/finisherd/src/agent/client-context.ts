@@ -102,6 +102,6 @@ export function storedSteers(steerReturned: unknown): Said[] {
   const steers = (steerReturned as { steers?: unknown } | null)?.steers;
   if (!Array.isArray(steers)) return [];
   return steers.flatMap((x: { text?: unknown; clientContext?: unknown } | null) =>
-    typeof x === "object" && x !== null && typeof x.text === "string" ? [said(x.text, isClientContext(x.clientContext) ? x.clientContext : undefined)] : [],
+    typeof x === "object" && x !== null && typeof x.text === "string" && x.text !== "" ? [said(x.text, isClientContext(x.clientContext) ? x.clientContext : undefined)] : [],
   );
 }
