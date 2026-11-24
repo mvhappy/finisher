@@ -238,6 +238,8 @@ export class Runtime extends RuntimeEngine {
       const pre = parent === undefined && req.prompt !== undefined ? await this.deps.hooks?.startPrompt(req.projectId, by, req.prompt) : undefined;
       // A critic on a branch under review works on a child branch of it (7B Decision 26, `review-link.ts`).
       const under = child === undefined && plan.role === CRITIC_ROLE && req.base !== undefined ? await exitOf(this.core.reviewLink.criticUnder(req.projectId, req.base)) : undefined;
+      // An eval session's child is an eval session of the same tag (Decision 12; spec 7 §14 as built).
+      const tag = req.eval ?? parent?.eval;
       const link = this.core.reviewLink;
       const ops = registryBranchOps(this.deps.registry, meta, {
         archived: (p, b) => link.archived(p, b, principalRef(by)),
@@ -264,7 +266,7 @@ export class Runtime extends RuntimeEngine {
             ...(under === undefined ? {} : { under }),
             ...(req.title === undefined ? {} : { title: req.title }),
             ...(trigger === undefined ? {} : { trigger }),
-            ...(req.eval === undefined ? {} : { trigger: "eval" as const, eval: { runId: req.eval.runId, taskId: req.eval.taskId, variant: req.eval.variant } }),
+            ...(tag === undefined ? {} : { trigger: "eval" as const, eval: { runId: tag.runId, taskId: tag.taskId, variant: tag.variant } }),
             ...(plan.tools === undefined ? {} : { tools: plan.tools }),
           },
           by,
