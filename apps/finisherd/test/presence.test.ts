@@ -3,32 +3,8 @@
 import type { PresenceItem, PresenceSender, PresenceState } from "@finisher/contracts";
 import { PRESENCE_SENDERS_MAX, PRESENCE_TTL_MS, PRESENCE_UPDATES_PER_S } from "@finisher/contracts";
 import { beforeEach, describe, expect, test } from "vitest";
-import { PresenceHub, type PresenceTimers } from "../src/presence.ts";
-
-/** A clock whose timers fire only when the test moves time. */
-class FakeTimers implements PresenceTimers {
-  t = 1_000;
-  #next = 1;
-  readonly #timers = new Map<number, { at: number; f: () => void }>();
-  now = () => this.t;
-  set = (f: () => void, ms: number) => {
-    const id = this.#next++;
-    this.#timers.set(id, { at: this.t + ms, f });
-    return id;
-  };
-  clear = (h: unknown) => void this.#timers.delete(h as number);
-  advance(ms: number) {
-    const end = this.t + ms;
-    for (;;) {
-      const due = [...this.#timers.entries()].filter(([, v]) => v.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
-      if (due === undefined) break;
-      this.#timers.delete(due[0]);
-      this.t = due[1].at;
-      due[1].f();
-    }
-    this.t = end;
-  }
-}
+import { PresenceHub } from "../src/presence.ts";
+import { FakeTimers } from "./support/presence-timers.ts";
 
 const person = (id = "local"): PresenceSender => ({ kind: "local", id, subject: "owner" });
 const at = { generation: { incarnation: "i1", n: 0 }, rev: 3 };
