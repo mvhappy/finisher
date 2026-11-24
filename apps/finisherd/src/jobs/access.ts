@@ -51,7 +51,7 @@ export function seer(p: Principal): (job: Pick<JobView, "owner" | "project" | "l
  * Whose `job` is to `p`, for the chain's `job` resolver: `none` when unknown or not visible. A
  * job the plugin host submitted for its owner (`via`: a guard hook's, a plugin command's) is not
  * a non-human owner's to cancel, pause or resume (`other`: `jobs.control`), so an agent session,
- * which holds `jobs.submit` since 7G Task 13, still cannot cancel its own guard.
+ * which holds `jobs.submit` since 7G Task 13, cannot cancel its own guard without `jobs.control`.
  */
 export function relationOf(p: Principal, job: JobView | undefined): "own" | "other" | "none" {
   if (job === undefined || !canSee(p, job)) return "none";
