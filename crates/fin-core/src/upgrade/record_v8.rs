@@ -13,7 +13,9 @@
 //! A record labelled v8 that holds an `asset.hash`, or an asset op that already carries
 //! `location` or `contentHash`, was never written by a v8 Finisher (damage, or a v9 record
 //! mislabelled): `INVALID_FORMAT`, as `record_v7` does for v8 shapes. So is an intent that holds
-//! a member new in 9 (`seenRev`, `stack`, `subject`: the riders of D1 Q1, owner 2026-11-23).
+//! a member new in 9 (`seenRev`, `stack`, `subject`: the riders of D1 Q1, owner 2026-11-23), and
+//! an op that holds, at any depth, a member arch D47 added in 9 ([`d47_member`]: a generator
+//! item, or a transition with `params` or a kind other than `crossfade` and `dissolve`).
 
 use serde_json::{Value, json};
 
@@ -35,7 +37,7 @@ pub(crate) fn run(mut v: Value) -> Result<Value, CoreError> {
     {
         return Err(CoreError::new(
             "INVALID_FORMAT",
-            "a schema 8 record holds a shape new in 9 (asset.hash, an asset location, seenRev, stack or subject)",
+            "a schema 8 record holds a shape new in 9 (asset.hash, an asset location, seenRev, stack, subject, a generator item or a transition kind or params)",
         )
         .with_details(json!({
             "kind": "record",
@@ -53,11 +55,32 @@ pub(crate) fn run(mut v: Value) -> Result<Value, CoreError> {
 
 /// Whether `op` is a v9-only shape.
 fn holds_v9(op: &Value) -> bool {
-    match op.get("op").and_then(Value::as_str) {
-        Some("asset.hash") => true,
-        Some("asset.add" | "asset.update") => {
-            op.get("location").is_some() || op.get("contentHash").is_some()
+    d47_member(op)
+        || match op.get("op").and_then(Value::as_str) {
+            Some("asset.hash") => true,
+            Some("asset.add" | "asset.update") => {
+                op.get("location").is_some() || op.get("contentHash").is_some()
+            }
+            _ => false,
         }
+}
+
+/// Whether `v` holds, at any depth, a member arch D47 added in 9 (#314): a generator item (an
+/// object with `kind: "generator"` and a `generator` key: an item, or an `item.insert`'s
+/// flattened body), or a transition (an object with `between`: a track's, or a
+/// `transition.set`'s) with `params` or a kind other than `crossfade` and `dissolve`. At 8 no
+/// other object has `between`, and no item kind is `generator`. Shared with `snapshot_v8`.
+pub(super) fn d47_member(v: &Value) -> bool {
+    match v {
+        Value::Object(map) => {
+            let kind = map.get("kind").and_then(Value::as_str);
+            let generator = kind == Some("generator") && map.contains_key("generator");
+            let transition = map.contains_key("between")
+                && (map.contains_key("params")
+                    || !matches!(kind, Some("crossfade" | "dissolve")));
+            generator || transition || map.values().any(d47_member)
+        }
+        Value::Array(list) => list.iter().any(d47_member),
         _ => false,
     }
 }

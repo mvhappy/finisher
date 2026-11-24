@@ -242,7 +242,7 @@ fn reader_at_9_keeps_a_track_restore_holding_an_unknown_pack_kind() {
     assert!(matches!(read.resolved[0], Op::TrackRestore(_)));
     let (a, skipped) =
         fin_core::apply_committed_tolerant(&gone, &read.intent, &read.bindings, &[]).unwrap();
-    assert_eq!(skipped, 0, "no skipped op");
+    assert!(skipped.is_empty(), "no skipped op");
     assert_eq!(items_on(&a.project, &track), items_on(&before, &track));
     let t = &a.project.timelines[0].tracks.last().unwrap().transitions[0];
     assert_eq!(t.kind.as_str(), "@future/pack:ripple");
@@ -257,9 +257,8 @@ fn reader_at_9_keeps_a_track_restore_holding_an_unknown_pack_kind() {
 }
 
 /// What a schema-8 value with a transition new in 9 is: damage (`INVALID_FORMAT`), not a shape to
-/// upcast. Needs the schema 9 stream's `record_v8`/`snapshot_v8` refusal (A1's step files).
+/// upcast (`record_v8`, `snapshot_v8`): a kind other than `crossfade` or `dissolve`, or `params`.
 #[test]
-#[ignore = "needs the schema 9 stream's record_v8/snapshot_v8 refusal of a 9-only transition"]
 fn a_schema_8_value_holding_a_pack_transition_is_invalid_format() {
     let tr = json!({ "id": "tr1", "between": ["c1", "c2"], "kind": "@acme/fx:wipe",
                      "duration": "1" });
@@ -276,6 +275,44 @@ fn a_schema_8_value_holding_a_pack_transition_is_invalid_format() {
     }]);
     let e = fin_core::upcast_snapshot(with_params).unwrap_err();
     assert_eq!(e.code, "INVALID_FORMAT");
+    // A schema-8 record: a `transition.set` with a pack kind or with params, and a
+    // `track.restore` embedding a pack transition.
+    let set = |kind: &str, params: Option<Value>| {
+        let mut op = json!({ "op": "transition.set", "id": "$tr", "track": "t1",
+                             "between": ["c1", "c2"], "kind": kind, "duration": "1" });
+        if let Some(p) = params {
+            op["params"] = p;
+        }
+        op
+    };
+    let mut track = serde_json::to_value(project()).unwrap()["timelines"][0]["tracks"][0].clone();
+    track["transitions"] = json!([tr]);
+    let restore = json!({ "op": "track.restore", "track": track, "timeline": "tl1", "index": 0 });
+    for op in [
+        set("@acme/fx:wipe", None),
+        set("crossfade", Some(json!({ "x": 1.0 }))),
+        restore,
+    ] {
+        let rec = json!({
+            "txId": "tx-1", "seq": 1, "kind": "edit", "schemaVersion": 8, "author": "ann",
+            "committedAt": 0,
+            "intent": { "txId": "tx-1", "author": "ann", "branch": "main", "baseRev": 0,
+                        "schemaVersion": 8, "ops": [op.clone()] },
+            "resolved": [op], "inverse": [], "bindings": {}
+        });
+        let e = fin_core::upcast_record(rec).unwrap_err();
+        assert_eq!(e.code, "INVALID_FORMAT", "{e:?}");
+    }
+    // A schema-8 built-in without params is still upcast.
+    let op = set("dissolve", None);
+    let rec = json!({
+        "txId": "tx-1", "seq": 1, "kind": "edit", "schemaVersion": 8, "author": "ann",
+        "committedAt": 0,
+        "intent": { "txId": "tx-1", "author": "ann", "branch": "main", "baseRev": 0,
+                    "schemaVersion": 8, "ops": [op.clone()] },
+        "resolved": [op], "inverse": [], "bindings": {}
+    });
+    assert_eq!(fin_core::upcast_record(rec).unwrap().schema_version, 9);
 }
 
 /// Design G: later records (schema 10, floor 9) holding shapes the wide grammar and
@@ -317,7 +354,7 @@ fn reader_at_9_keeps_later_track_restores_of_wide_kinds_and_builtin_params() {
         assert_eq!(partial, None, "{kind}: read in full");
         let (a, skipped) =
             fin_core::apply_committed_tolerant(&gone, &read.intent, &read.bindings, &[]).unwrap();
-        assert_eq!(skipped, 0, "{kind}: no op skipped");
+        assert!(skipped.is_empty(), "{kind}: no op skipped");
         assert_eq!(items_on(&a.project, &track), items_on(&before, &track));
         let t = &a.project.timelines[0].tracks.last().unwrap().transitions[0];
         assert_eq!(t.kind.as_str(), kind);
@@ -397,7 +434,7 @@ fn reader_at_9_keeps_a_later_timeline_restore_holding_an_unknown_pack_kind() {
     assert!(matches!(read.resolved[0], Op::TimelineRestore(_)));
     let (a, skipped) =
         fin_core::apply_committed_tolerant(&gone, &read.intent, &read.bindings, &[]).unwrap();
-    assert_eq!(skipped, 0, "no skipped op");
+    assert!(skipped.is_empty(), "no skipped op");
     assert_eq!(items_on(&a.project, &track), items_on(&before, &track));
     let t = &a.project.timelines[1].tracks[0].transitions[0];
     assert_eq!(t.kind.as_str(), "@future/pack:ripple");

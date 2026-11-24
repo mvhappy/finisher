@@ -200,10 +200,10 @@ fn a_committed_undo_of_a_track_removal_holding_a_generator_is_breaking_for_8() {
 }
 
 /// Schema 9 plan test 8.7: no value at 8 holds the member, so a schema-8 record or snapshot
-/// that carries a generator item is damage (`INVALID_FORMAT`), not a shape to upcast. Needs
-/// `record_v8` and `snapshot_v8` to refuse the shape (A1's step files).
+/// that carries a generator item is damage (`INVALID_FORMAT`), not a shape to upcast
+/// (`record_v8`, `snapshot_v8`). The record holds it embedded (`item.restore`) and flattened
+/// (`item.insert`).
 #[test]
-#[ignore = "needs the schema 9 stream's record_v8/snapshot_v8 refusal of a generator item"]
 fn a_schema_8_value_holding_a_generator_is_invalid_format() {
     let item = json!({ "id": "gen1", "start": "0", "duration": "2", "kind": "generator",
                        "generator": "noise" });
@@ -217,6 +217,13 @@ fn a_schema_8_value_holding_a_generator_is_invalid_format() {
     let op = json!({ "op": "item.restore", "item": item, "track": "t1", "mode": "lift" });
     rec["intent"]["ops"] = json!([op.clone()]);
     rec["resolved"] = json!([op]);
+    let e = fin_core::upcast_record(rec.clone()).unwrap_err();
+    assert_eq!(e.code, "INVALID_FORMAT");
+    let insert = json!({ "op": "item.insert", "id": "$g", "track": "t1", "at": "0",
+                         "duration": "2", "mode": "ripple", "kind": "generator",
+                         "generator": "noise" });
+    rec["intent"]["ops"] = json!([insert.clone()]);
+    rec["resolved"] = json!([insert]);
     let e = fin_core::upcast_record(rec).unwrap_err();
     assert_eq!(e.code, "INVALID_FORMAT");
     let mut snap = serde_json::to_value(project()).unwrap();
@@ -224,16 +231,6 @@ fn a_schema_8_value_holding_a_generator_is_invalid_format() {
     snap["timelines"][0]["tracks"][0]["items"] = json!([item]);
     let e = fin_core::upcast_snapshot(snap).unwrap_err();
     assert_eq!(e.code, "INVALID_FORMAT");
-}
-
-/// Plan arch-schema9 test 8.5 runs the record runner itself with target 8
-/// (`upgrade::upcast(v, RECORD_STEPS, 8, "record")`); that runner is `pub(crate)`, so this
-/// file mirrors its refusal with the public `newer_format` ([`reader_at_8`]). The pinned
-/// runner case belongs beside test 8.5 in `upgrade/mod.rs` (the schema 9 stream's file).
-#[test]
-#[ignore = "upgrade::upcast with a target is pub(crate); the case belongs beside test 8.5"]
-fn the_pinned_schema_8_runner_refuses_a_generator_record() {
-    panic!("run upgrade::upcast(record, RECORD_STEPS, 8, \"record\") on a generator record");
 }
 
 // Schema-10 records a later release writes with floor 9 (arch D39's tolerant read): the wide
@@ -256,7 +253,7 @@ fn replays_whole(base: &fin_core::Project, v: Value) -> fin_core::Applied {
     assert_eq!(partial, None, "{}: read in full", read.tx_id);
     let (applied, skipped) =
         fin_core::apply_committed_tolerant(base, &read.intent, &read.bindings, &[]).unwrap();
-    assert_eq!(skipped, 0, "{}: no op skipped", read.tx_id);
+    assert!(skipped.is_empty(), "{}: no op skipped", read.tx_id);
     applied
 }
 

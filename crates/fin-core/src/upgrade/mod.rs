@@ -446,6 +446,38 @@ mod tests {
         );
     }
 
+    /// Plan arch-schema9 Task 8.5 for the D47 riders (#314): a schema-9 record holding a
+    /// generator `item.insert` or a pack `transition.set` with params, met by a schema-8 reader
+    /// (the runner with target 8), is `NEWER_FORMAT` `class: "breaking"`, never a partial read.
+    #[test]
+    fn a_schema_8_reader_refuses_generator_and_pack_transition_records_as_breaking() {
+        for op in [
+            json!({ "op": "item.insert", "id": "$g", "track": "t1", "at": "0", "duration": "2",
+                    "mode": "ripple", "kind": "generator", "generator": "noise" }),
+            json!({ "op": "transition.set", "id": "$tr", "track": "t1", "between": ["c1", "c2"],
+                    "kind": "@acme/fx:wipe", "duration": "1", "params": { "angle": 45.0 } }),
+        ] {
+            let mut v = golden_v0();
+            v["schemaVersion"] = json!(SCHEMA_VERSION);
+            v["author"] = json!("fixture");
+            v["committedAt"] = json!(1_700_000_000_000_i64);
+            v["intent"]["schemaVersion"] = json!(SCHEMA_VERSION);
+            v["intent"]["ops"] = json!([op.clone()]);
+            v["resolved"] = json!([op]);
+            v.as_object_mut().unwrap().remove("actor");
+            upcast_record(v.clone()).unwrap();
+            let e = upcast(v, RECORD_STEPS, 8, "record").unwrap_err();
+            assert_eq!(
+                (e.code.as_str(), &e.details),
+                (
+                    "NEWER_FORMAT",
+                    &json!({ "kind": "record", "schemaVersion": 9, "minSchemaVersion": 9,
+                             "supported": 8, "class": "breaking" })
+                )
+            );
+        }
+    }
+
     #[test]
     fn a_missing_step_is_refused() {
         let e = upcast(golden_v0(), &STEPS[..1], 2, "record").unwrap_err();
