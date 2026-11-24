@@ -22,6 +22,10 @@
 //    store's `INVALID_OP {field: ops}` stays every other caller's rule), answering like a dry
 //    run, `{outcome: data, rev, ops: []}`: the revision the plugin saw, no `txId`.
 // 5. every outcome and refusal reaches `onRun` (the journal's `plugin.command`, Task 15).
+// The invoker's read cursor (arch D41, #303) is read once, beside the snapshot pin (`seenOf`),
+// and travels with the commit in the host's options (`HostCommit.seen`): the chain stamps the
+// commit's `seenRev` from it. An `agent` or `mcp` invoker's `req.seenRev` is ignored; any other
+// invoker's goes into the transaction as sent, once the store takes the field.
 import { FinError, isAgentSession, type JobView, type Principal } from "@finisher/contracts";
 import type { CommandRun, CommittedTx, PluginCommandRunRequest, PluginCommandRunResult } from "@finisher/core-types";
 import { pluginCommandOutcome } from "@finisher/fin-node";
@@ -32,6 +36,8 @@ import { finError } from "../../errors.ts";
 import type { JobEngine } from "../../jobs/api.ts";
 import { COMMAND_KIND } from "../../jobs/kinds/plugin.command.ts";
 import { type HostCalls, pinOf } from "./calls.ts";
+import type { HostCommit } from "./commit-channel.ts";
+import { STORE_TAKES_SEEN_REV } from "../../chain/seen.ts";
 import { type CommandEntry, type CommandRegistry, parseCommandName } from "./commands.ts";
 import { principalClass } from "./keys.ts";
 import { scrubLogText } from "./log.ts";
@@ -73,7 +79,7 @@ export function opCounts(ops: ReadonlyArray<unknown>): Record<string, number> {
 }
 
 /** A commit through the chain as the live invoker (`handlers.ts`); a dry run commits nothing. */
-export type CommitAsInvoker = (projectId: string, tx: unknown, generation: unknown, opts: { readonly via: { readonly plugin: string; readonly command: string }; readonly dryRun: boolean; readonly empty?: boolean }) => Effect.Effect<CommittedTx | { readonly dryRun: true }, FinError>;
+export type CommitAsInvoker = (projectId: string, tx: unknown, generation: unknown, opts: { readonly via: { readonly plugin: string; readonly command: string }; readonly dryRun: boolean; readonly empty?: boolean; readonly seen?: NonNullable<HostCommit["seen"]> }) => Effect.Effect<CommittedTx | { readonly dryRun: true }, FinError>;
 
 export interface CommandRunDeps {
   readonly registry: CommandRegistry;
@@ -93,6 +99,8 @@ export interface CommandRunDeps {
   readonly sessionRootOf?: (p: Principal) => SessionReach | undefined;
   /** The author the invoker's records carry (the chain stamps a credential's own anyway). */
   readonly authorOf: (p: Principal) => string;
+  /** An `agent` or `mcp` invoker's read cursor on a branch id, read at invoke; `undefined` for any other invoker. */
+  readonly seenOf?: (p: Principal, projectId: string, branch: string) => HostCommit["seen"];
   readonly onRun?: (e: CommandRunEvent) => void;
   readonly clock?: () => number;
 }
@@ -190,6 +198,7 @@ export function makeCommandRun(d: CommandRunDeps) {
       }
       const snap = yield* d.projects.snapshot(req.projectId, branch);
       const pin = pinOf(snap);
+      const seenAt = d.seenOf?.(principal, req.projectId, branch);
       return yield* Effect.acquireUseRelease(
         Effect.sync(() => d.host.calls.hold(req.projectId, branch, pin)),
         (held) => Effect.gen(function* () {
@@ -211,7 +220,9 @@ export function makeCommandRun(d: CommandRunDeps) {
           // Nothing to commit: checked as the commit it would be, never written (no record, event
           // or audit row of one).
           const empty = ops.length === 0;
-          const committed = yield* d.commit(req.projectId, checkedOut.tx, pin.generation, { via, dryRun, ...(empty ? { empty } : {}) }).pipe(
+          // A person's `seenRev` is the transaction's own; a kept invoker's is stamped by the chain.
+          const sent = seenAt === undefined && req.seenRev != null && STORE_TAKES_SEEN_REV ? { ...checkedOut.tx, seenRev: req.seenRev } : checkedOut.tx;
+          const committed = yield* d.commit(req.projectId, sent, pin.generation, { via, dryRun, ...(empty ? { empty } : {}), ...(seenAt === undefined ? {} : { seen: seenAt }) }).pipe(
             Effect.map((c) => ({ c }) as const),
             Effect.catchIf(
               (x) => x.code === "CONFLICT",

@@ -5,6 +5,8 @@
 // process can set. A client's request is decoded from the wire and can carry no symbol, and the
 // chain still strips any `via` from the payload (`client-via.ts`).
 
+import type { Cursor } from "../../agent/read-cursors.ts";
+
 /** The channel's key on a handler call's options (the chain's `optionsOf` copies it). */
 export const HOST_COMMIT: unique symbol = Symbol("finisherd.pluginHostCommit");
 
@@ -18,6 +20,13 @@ export interface HostCommit {
    * would refuse it `INVALID_OP {field: ops}`; the answer is a dry run's, `{dryRun: true}`.
    */
   readonly empty?: boolean;
+  /**
+   * The invoker's read cursor as the host read it when the command was invoked, beside its
+   * snapshot pin (arch D41, #303): the chain stamps the commit's `seenRev` from it instead of
+   * reading the table again, so a read the agent makes while the plugin runs does not widen
+   * what the command was invoked under. Set for an `agent` or `mcp` invoker only.
+   */
+  readonly seen?: { readonly branch: string; readonly cursor: Cursor | undefined };
 }
 
 /** The plugin host's commit options of a `tx.commit` call, if it is one. */

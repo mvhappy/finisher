@@ -253,4 +253,20 @@ describe("plugin commands on a server", () => {
     expect(JSON.stringify(got)).not.toMatch(/@test|probe|nope/);
     expect(refused.payload["command"]).not.toEqual(commit.payload["command"]);
   });
+
+  test("an agent's command commits under the cursor read at invoke (arch D41, #303): its first write seeds the cursor at the pin, a person's command keeps none", async () => {
+    const { local, projectId } = await setUp();
+    const opened = await open(server.core, local, projectId);
+    const root = opened.session.rootBranch!;
+    const a = await server.agent(opened.credentialPath);
+    const author = `agent:editor:${opened.session.id}`;
+    const pin = ok<{ rev: number }>(await a.call("snapshot.get", { projectId, branch: root })).rev;
+    expect(server.core.store.cursors.get(author, projectId, root)).toBeUndefined();
+    // The payload's `seenRev` is not an agent's to choose: ignored, and the write is blind.
+    ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/edit", txOut([insert(5, 5, asset)]), { branch: root, seenRev: pin + 50 }));
+    expect(server.core.store.cursors.get(author, projectId, root)?.rev).toBe(pin);
+    // A person's command is taken with the `seenRev` it sent, and the agent's cursor stays.
+    expect(ok<PluginCommandRunResult>(await run(local, projectId, "plugin:@test/probe/edit", txOut([insert(10, 5, asset)]), { seenRev: 1 })).outcome).toBe("accepted");
+    expect(server.core.store.cursors.ofAuthor(author)).toEqual([expect.objectContaining({ projectId, branch: root, rev: pin })]);
+  });
 });
