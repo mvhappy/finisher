@@ -56,8 +56,9 @@ export function rootStripper(roots: readonly string[]): (text: string) => string
  * `<path>` up to its closer on the line, spaces and all (`open(/x/My Project/a.mov)`, #531),
  * one level of brackets inside it too (`Trip (2024)`); an opener without its closer is left to
  * the whitespace rules. A JSON-escaped quote (`\\"`) closes only a run it opened, so JSON text
- * escaped once or twice stays JSON (residual: a string value that itself starts with a bracket
- * and a path, `{"a":"{/x","n":1}`, and text escaped three times). Linear: a bracket's run stops at the next opener of its kind. Over-removes: for
+ * escaped once or twice stays JSON (residual: a string value that contains an opener and a path
+ * with no closer inside it, `{"a":"see {/x","n":1}`, runs on to a later closer; and text escaped
+ * three times). Linear: a bracket's run stops at the next opener of its kind. Over-removes: for
  * logs, not for what a plugin reads.
  */
 export function stripDelimitedPaths(text: string): string {
@@ -65,20 +66,22 @@ export function stripDelimitedPaths(text: string): string {
 }
 
 // A `\\` that escapes a quote (`\\"` in JSON text) starts no path.
+// A closer followed by more of a path (`[C:\\x]\\name`) ends no run: the patterns take it.
+const GLUED = String.raw`(?![\\/\w])`;
 const PATH_START = String.raw`(?:file:/|[A-Za-z]:[\\/]|\/|\\(?!["']))`;
 const bracketed = (o: string, c: string): string => {
   const [eo, ec] = [escapeRe(o), escapeRe(c)];
   const plain = `[^${eo}${ec}\\n]`;
-  return `${eo}${PATH_START}(?:${plain}|${eo}${plain}*${ec})*${ec}`;
+  return `${eo}${PATH_START}(?:${plain}|${eo}${plain}*${ec})*${ec}${GLUED}`;
 };
 // A lone `\\` is followed by neither the quote nor another `\\` (a run of them pairs one way only:
 // linear), and the opening quote is not an escaped one (`\\"` is the JSON alternative's).
-const quoted = (q: string): string => `(?<!\\\\)${q}${PATH_START}(?:[^${q}\\\\\\n]|\\\\\\\\|\\\\(?![${q}\\\\]))*${q}`;
+const quoted = (q: string): string => `(?<!\\\\)${q}${PATH_START}(?:[^${q}\\\\\\n]|\\\\\\\\|\\\\(?![${q}\\\\]))*${q}${GLUED}`;
 const DELIMITED = new RegExp(
   [
     // JSON-escaped quotes first: `\"…\"`, whose run may hold `\\` pairs.
     // Inside it every `\\` of the text comes as a pair, the start's too.
-    String.raw`\\"(?:file:/|[A-Za-z]:(?:\\\\|/)|/|\\\\)(?:[^"\\\n]|\\\\)*\\"`,
+    String.raw`\\"(?:file:/|[A-Za-z]:(?:\\\\|/)|/|\\\\)(?:[^"\\\n]|\\\\)*\\"${GLUED}`,
     bracketed("(", ")"),
     bracketed("<", ">"),
     bracketed("[", "]"),

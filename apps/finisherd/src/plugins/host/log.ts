@@ -31,21 +31,32 @@ const bothForms = (dir: string): string[] => {
   }
 };
 
-let logRoots: string[] = [...bothForms(homedir()), ...bothForms(tmpdir())];
-let stripLogRoots = rootStripper(logRoots);
+const baseRoots = [...bothForms(homedir()), ...bothForms(tmpdir())];
+/** Added roots, counted: a host that closes takes out only what no other host still adds. */
+const added = new Map<string, number>();
+let stripLogRoots = rootStripper(baseRoots);
+const recompile = (): void => {
+  stripLogRoots = rootStripper([...baseRoots, ...added.keys()]);
+};
 
 /**
  * Adds folders no log line names (the server's data folder), beside the home and the temp
  * folder; answers a function that takes them out again (a host that stops, a test).
  */
 export function addLogRoots(dirs: readonly string[]): () => void {
-  const more = [...new Set(dirs.flatMap(bothForms))].filter((d) => !logRoots.includes(d));
-  if (more.length === 0) return () => {};
-  logRoots = [...logRoots, ...more];
-  stripLogRoots = rootStripper(logRoots);
+  const mine = [...new Set(dirs.flatMap(bothForms))].filter((d) => !baseRoots.includes(d));
+  for (const d of mine) added.set(d, (added.get(d) ?? 0) + 1);
+  if (mine.length > 0) recompile();
+  let done = false;
   return () => {
-    logRoots = logRoots.filter((d) => !more.includes(d));
-    stripLogRoots = rootStripper(logRoots);
+    if (done) return;
+    done = true;
+    for (const d of mine) {
+      const n = (added.get(d) ?? 1) - 1;
+      if (n <= 0) added.delete(d);
+      else added.set(d, n);
+    }
+    if (mine.length > 0) recompile();
   };
 }
 

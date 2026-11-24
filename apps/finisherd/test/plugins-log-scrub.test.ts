@@ -37,6 +37,8 @@ describe("plugin log scrub (#531)", () => {
 
   test("an unclosed opener falls back to the whitespace rule", () => {
     expect(scrubLogText("open(/x/My Project/a.mov")).toBe("open(<path> Project/a.mov");
+    // A closer followed by more of a path ends no run: the patterns take it all.
+    expect(scrubLogText("[C:\\x]\\SECRET and note (C:\\a)\\Jane")).toBe("[<path> and note (<path>");
     // Residual (spec §3.6): a path that does not start right after its opener.
     expect(scrubLogText("open(path=/x/My Project/a.mov)")).toBe("open(path=<path> Project/a.mov)");
   });
@@ -53,6 +55,13 @@ describe("plugin log scrub (#531)", () => {
     } finally {
       remove();
     }
+    expect(scrubLogText(`${data}/x`)).toBe("<path> Data/x");
+    // Counted: one host's close keeps a root another host still adds.
+    const a = addLogRoots([data]);
+    const b = addLogRoots([data]);
+    a();
+    expect(scrubLogText(`${data}/x`)).toBe("<path>");
+    b();
     expect(scrubLogText(`${data}/x`)).toBe("<path> Data/x");
   });
 
@@ -75,6 +84,7 @@ describe("plugin log scrub (#531)", () => {
       stripDelimitedPaths(unit.repeat(Math.ceil(65536 / unit.length)));
       // One opener, then a long run of the rest (a truncated JSON-escaped Windows path).
       stripDelimitedPaths(unit.slice(0, 2) + unit.slice(1).repeat(Math.ceil(65536 / unit.length)));
+      scrubLogText(unit.repeat(Math.ceil(8192 / unit.length)));
       expect(performance.now() - t0, unit).toBeLessThan(500);
     }
   });
