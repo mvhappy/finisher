@@ -6,8 +6,8 @@
 //! - `mediaCacheOpen(serverData, capBytes?)` opens it (the index, then the adoption at start)
 //!   and resolves to a `MediaCache`; `openReport()` says what the adoption did.
 //! - `lookup(key)` (touches the last use), `serve(key, projects)` (a consumer's hit: the
-//!   projects it serves, pinned for the open ones), `commit(jobOutDir, key, projects)` (rename,
-//!   then insert; `commit.rs`), `pin`/`unpin(key, holder)`, `release(holder)`,
+//!   projects it serves, pinned for the open ones), `commit(jobOutDir, key, projects)` (index
+//!   synced, rename, then insert; `commit.rs`), `pin`/`unpin(key, holder)`, `release(holder)`,
 //!   `pinProject`/`unpinProject(projectId)`, `entriesFor(fingerprint)`, `projectsOf(key)`,
 //!   `status()`, `gc(targetBytes?)`, `setCap(capBytes?)`, `entryDir(key)`, and
 //!   `readFile(key, file, offset, len)` (an entry's listed file for HTTP; `read.rs`).

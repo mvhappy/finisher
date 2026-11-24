@@ -1,7 +1,8 @@
 //! The analysis cache when its files cannot be read (#510): only a file that is gone (`NotFound`,
 //! a folder on its path that is no folder, or not a regular file) is missing, and its row goes;
 //! any other failure (a kind folder that lost search permission) is `CACHE_IO` from commit, get,
-//! find and the open, and nothing changes: the row, its projects and pins stay.
+//! find and the open, and nothing changes: the row, its projects and pins stay. A pair without
+//! a row that cannot be read is kept with a warning, never deleted (#538).
 
 #![allow(dead_code)]
 #![allow(clippy::disallowed_methods)]
@@ -116,4 +117,124 @@ fn a_kind_folder_that_is_a_link_loop_is_gone() {
     let (_cache, adopted) = fx.open(None);
     assert_eq!((adopted.dropped, adopted.deleted), (1, 1));
     assert!(fs::symlink_metadata(&dir).is_err());
+}
+
+/// Removes the index, as a damaged one replaced at open does: every pair is then row-less.
+fn lose_index(fx: &Fx) {
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = fs::remove_file(fx.root().join(format!("index.db{suffix}")));
+    }
+}
+
+#[cfg(unix)]
+fn running_as_root() -> bool {
+    // SAFETY: no arguments, no side effects.
+    unsafe { libc::geteuid() == 0 }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_row_less_artifact_it_cannot_read_is_kept_with_a_warning() {
+    // #538: only a file that is gone or fails a content check is deleted; an unreadable one
+    // (mode 000, wrongly owned, `EMFILE`, `EIO`) is kept and adopted once it can be read.
+    if running_as_root() {
+        eprintln!("skipped: this user reads past a file's mode (root)");
+        return;
+    }
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    cache
+        .commit(&fx.job("j1", &r, &transcript_bytes(3)))
+        .unwrap();
+    drop(cache);
+    lose_index(&fx);
+    let artifact = r.artifact_ref(BuiltinArtifactKind::Transcript);
+    let id = artifact.to_string();
+    let dir = fx.root().join("transcript");
+    let file = dir.join(format!("{}.json", artifact.hex16));
+    let meta = dir.join(format!("{}.meta.json", artifact.hex16));
+    let locked = Mode::set(&file, 0o000);
+    let (mut cache, adopted) = fx.open(None);
+    assert_eq!((adopted.adopted, adopted.deleted), (0, 0), "{adopted:?}");
+    assert_eq!(adopted.warnings.len(), 1, "{adopted:?}");
+    assert!(adopted.warnings[0].contains(&id), "{adopted:?}");
+    assert!(
+        !adopted.warnings[0].contains(fx.root().to_str().unwrap()),
+        "{adopted:?}"
+    );
+    assert!(fs::symlink_metadata(&file).is_ok() && meta.exists());
+    assert!(cache.get(&id, None).unwrap().is_none());
+    drop(cache);
+    drop(locked);
+    lose_index(&fx);
+    let (mut cache, adopted) = fx.open(None);
+    assert_eq!((adopted.adopted, adopted.deleted), (1, 0), "{adopted:?}");
+    assert!(adopted.warnings.is_empty(), "{adopted:?}");
+    assert_eq!(cache.get(&id, None).unwrap().unwrap().fingerprint, "fp:1");
+}
+
+#[test]
+fn a_row_less_pair_that_is_gone_or_fails_its_checks_is_deleted() {
+    // A corrupt meta, a missing artifact and a BLAKE3 mismatch (same size) are deleted (#538).
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let bytes = transcript_bytes(3);
+    let refs: Vec<_> = (1..=4)
+        .map(|n| {
+            let r = recipe("fp:1", n);
+            cache.commit(&fx.job(&format!("j{n}"), &r, &bytes)).unwrap();
+            r.artifact_ref(BuiltinArtifactKind::Transcript)
+        })
+        .collect();
+    drop(cache);
+    lose_index(&fx);
+    let dir = fx.root().join("transcript");
+    let file = |i: usize| dir.join(format!("{}.json", refs[i].hex16));
+    let meta = |i: usize| dir.join(format!("{}.meta.json", refs[i].hex16));
+    fs::write(meta(0), b"{\"artifact\":").unwrap();
+    fs::remove_file(file(1)).unwrap();
+    let mut flipped = bytes.clone();
+    let last = flipped.len() - 2;
+    flipped[last] = if flipped[last] == b' ' { b'\n' } else { b' ' };
+    fs::write(file(2), &flipped).unwrap();
+    let (mut cache, adopted) = fx.open(None);
+    assert_eq!((adopted.adopted, adopted.deleted), (1, 3), "{adopted:?}");
+    assert!(adopted.warnings.is_empty(), "{adopted:?}");
+    for (i, r) in refs.iter().enumerate().take(3) {
+        assert!(!file(i).exists() && !meta(i).exists(), "pair {i}");
+        assert!(cache.get(&r.to_string(), None).unwrap().is_none());
+    }
+    assert!(cache.get(&refs[3].to_string(), None).unwrap().is_some());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_kind_folder_linked_to_an_unreadable_folder_is_gone() {
+    // #538 (comment of 2026-11-23): the kind name is checked without following it, so a link
+    // to a folder this user cannot search is gone, not `CACHE_IO`; its target is not touched.
+    if running_as_root() {
+        eprintln!("skipped: this user reads past a folder's mode (root)");
+        return;
+    }
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    cache
+        .commit(&fx.job("j1", &r, &transcript_bytes(3)))
+        .unwrap();
+    drop(cache);
+    let dir = fx.root().join("transcript");
+    let target = fx.jobs.join("elsewhere");
+    fs::rename(&dir, &target).unwrap();
+    std::os::unix::fs::symlink(&target, &dir).unwrap();
+    let locked = Mode::set(&target, 0o000);
+    let (mut cache, adopted) = fx.open(None);
+    assert_eq!((adopted.dropped, adopted.deleted), (1, 1), "{adopted:?}");
+    assert!(fs::symlink_metadata(&dir).is_err());
+    let id = r.artifact_ref(BuiltinArtifactKind::Transcript);
+    assert!(cache.get(&id.to_string(), None).unwrap().is_none());
+    drop(locked);
+    assert!(target.join(format!("{}.json", id.hex16)).exists());
+    assert!(target.join(format!("{}.meta.json", id.hex16)).exists());
 }
