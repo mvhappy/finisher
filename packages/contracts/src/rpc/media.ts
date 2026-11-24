@@ -1,15 +1,17 @@
-// The media feature (#230): `media.*` with `asset.reprobe|hash|relink` and `fonts.url`, which media
-// serves: their RPCs, their rules and their streams. Payloads are in `media.ts` (6C's audio ones in
-// `audio.ts`, 6E's render in `render.ts`, 6B-2's frames in `media-frames.ts`).
+// The media feature (#230): `media.*` with `asset.probe|reprobe|hash|relink`, `eval.*` and
+// `fonts.*`, which media serves: their RPCs, their rules and their streams. Payloads are in
+// `media.ts` (`asset.probe`'s in `workspace.ts`, 6C's audio ones in `audio.ts`, 6E's render in
+// `render.ts`, 6B-2's frames in `media-frames.ts`).
 import { Rpc } from "effect/rpc";
 import { Schema } from "effect";
 import type { ResolverName, RulesFor } from "./rule.ts";
 import { MediaListenPayload, MediaListenSuccess, MediaPcmPayload, MediaPcmSuccess, MediaWaveformPayload, MediaWaveformSuccess } from "../audio.ts";
 import { FinError } from "../errors.ts";
+import { AssetProbePayload, AssetProbeSuccess } from "../workspace.ts";
 import { MediaFramesPayload, MediaFramesSuccess } from "../media-frames.ts";
 import { MediaRenderPayload, MediaRenderSuccess, MediaTemplatesPayload, MediaTemplatesSuccess } from "../render.ts";
 import { AssetReprobePayload, AssetReprobeSuccess, MediaCacheGcPayload, MediaCacheGcSuccess, MediaCacheStatusSuccess, MediaCapabilitiesSuccess, MediaLookPayload, MediaLookSuccess, MediaMatteEncodePayload, MediaMatteEncodeSuccess, MediaPreviewFramesPayload, MediaPreviewFramesSuccess, MediaProbeDeepPayload, MediaProbeDeepSuccess, MediaProxyPayload, MediaProxyStatusPayload, MediaProxyStatusSuccess, MediaProxySuccess, MediaThumbsPayload, MediaThumbsSuccess, MediaUrlPayload, MediaUrlSuccess } from "../media.ts";
-import { AssetHashPayload, AssetHashSuccess, AssetRelinkPayload, AssetRelinkSuccess, FontsUrlPayload, MediaFolderMapPayload, MediaFolderMapSuccess, MediaSvgVerdictPayload, MediaSvgVerdictSuccess } from "../media.ts";
+import { AssetHashPayload, AssetHashSuccess, AssetRelinkPayload, AssetRelinkSuccess, AudioPlanSchema, EvalAudioPayload, EvalFramePayload, FontCatalogSchema, FontStatusSchema, FontsFetchPayload, FontsPlanPayload, FontsPlanSchema, FontsUrlPayload, FramePlanSchema, MediaFolderMapPayload, MediaFolderMapSuccess, MediaSvgVerdictPayload, MediaSvgVerdictSuccess } from "../media.ts";
 
 export const RPCS = [
   /** Plan 6A Task 13: looks at a timeline, and what this machine's media worker can do. */
@@ -55,8 +57,21 @@ export const RPCS = [
   Rpc.make("fonts.url", { payload: FontsUrlPayload, success: MediaUrlSuccess, error: FinError }),
   /** Arch D40 (plan arch-schema9 Task 7): the owner maps a linked folder's id to a folder on this server, or moves it. */
   Rpc.make("media.folder.map", { payload: MediaFolderMapPayload, success: MediaFolderMapSuccess, error: FinError }),
+  Rpc.make("asset.probe", {
+    payload: AssetProbePayload,
+    success: AssetProbeSuccess,
+    error: FinError,
+  }),
+  /** Plan 4C Task 22: evaluation and fonts. Edits keep going through `tx.commit`. */
+  Rpc.make("eval.frame", { payload: EvalFramePayload, success: FramePlanSchema, error: FinError }),
+  Rpc.make("eval.audio", { payload: EvalAudioPayload, success: AudioPlanSchema, error: FinError }),
+  Rpc.make("fonts.catalog", { payload: Schema.Struct({}), success: FontCatalogSchema, error: FinError }),
+  Rpc.make("fonts.status", { payload: Schema.Struct({}), success: FontStatusSchema, error: FinError }),
+  Rpc.make("fonts.fetch", { payload: FontsFetchPayload, success: FontStatusSchema, error: FinError }),
+  Rpc.make("fonts.plan", { payload: FontsPlanPayload, success: FontsPlanSchema, error: FinError }),
 ] as const;
 
+const PROJECT: ReadonlyArray<ResolverName> = ["project"];
 const BRANCH: ReadonlyArray<ResolverName> = ["project", "branch"];
 
 export const RULES: RulesFor<typeof RPCS> = {
@@ -123,6 +138,14 @@ export const RULES: RulesFor<typeof RPCS> = {
   // session's reach), as `asset.reprobe`'s write is.
   "asset.hash": { scopes: ["project.write"], resolve: BRANCH, targets: ["branch"] },
   "asset.relink": { scopes: ["project.write"], resolve: BRANCH, targets: ["branch"] },
+  // Protocol 2: the probe is for `projectId`; an agent or MCP principal probes only inside its folder.
+  "asset.probe": { branchDefault: "main", scopes: ["project.write"], resolve: ["project", "branch", "probePath"] },
+  "eval.frame": { branchDefault: "main", scopes: ["project.read"], resolve: BRANCH },
+  "eval.audio": { branchDefault: "main", scopes: ["project.read"], resolve: BRANCH },
+  "fonts.catalog": { scopes: ["server.read"] },
+  "fonts.status": { scopes: ["server.read"] },
+  "fonts.fetch": { scopes: ["fonts.fetch"], resolve: PROJECT },
+  "fonts.plan": { scopes: ["project.read"], resolve: BRANCH },
 };
 
 export const STREAMS: ReadonlyArray<(typeof RPCS)[number]["_tag"]> = [];

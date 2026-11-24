@@ -355,7 +355,7 @@ mod landlock {
     use fin_sandbox::WorkerInput;
     use fin_sandbox::linux::landlock::{Support, query};
     use fin_sandbox::spawner::grants::worker_input;
-    use serde_json::json;
+    use serde_json::{Value, json};
     use support::{End, Run};
 
     use super::*;
@@ -396,6 +396,9 @@ mod landlock {
         let mut grants = vec![
             g(job.path("in/manifest.json"), FileMode::Read),
             g(job.path("in/snapshot.json"), FileMode::Read),
+            // The job's inputs (#327).
+            g(job.path(fin_media::jobs::INPUTS_FILE), FileMode::Read),
+            g(job.path(fin_media::jobs::BINDING_FILE), FileMode::Read),
             g(job.out(), FileMode::ReadWrite),
             g(job.path("tmp"), FileMode::ReadWrite),
         ];
@@ -445,7 +448,12 @@ mod landlock {
         let srv = std::fs::canonicalize(d.path()).unwrap();
         let job = server_job(&srv);
         let plain = fx.fx.job(Some(&fx.manifest()));
-        for f in ["in/snapshot.json", "in/manifest.json"] {
+        for f in [
+            "in/snapshot.json",
+            "in/manifest.json",
+            fin_media::jobs::INPUTS_FILE,
+            fin_media::jobs::BINDING_FILE,
+        ] {
             std::fs::copy(plain.path(f), job.path(f)).unwrap();
         }
         let reads = vec![std::fs::canonicalize(&fx.fx.av1).unwrap(), fx.png.clone()];

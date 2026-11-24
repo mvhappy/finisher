@@ -18,8 +18,9 @@ use crate::output::usage;
 use crate::registry;
 
 /// Non-write commands that honour `--dry-run` themselves: `fin render` sends it on and answers
-/// the server's preflight (nothing fired); `fin branch default` shows the default it would set.
-pub const PLANS_DRY_RUN: &[&str] = &["render", "branch.default"];
+/// the server's preflight (nothing fired); `fin branch default` shows the default it would set;
+/// `fin workspace gc` lists what it would delete (plan 7G Decision 2).
+pub const PLANS_DRY_RUN: &[&str] = &["render", "branch.default", "workspace.gc"];
 
 /// Project writes whose server RPC takes no idempotency key (`review.request|refresh|comment|
 /// decide|close`: only `review.merge` carries one, as its `idemKey`), so a key would go unheard

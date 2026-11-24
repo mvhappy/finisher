@@ -190,4 +190,7 @@ pub(super) const RPC_METHOD_NAMES: &[&str] = &[
     "training.closedTargets.set",
     "tx.commit",
     "tx.get",
+    "workspace.gc",
+    "workspace.list",
+    "workspace.watch",
 ];

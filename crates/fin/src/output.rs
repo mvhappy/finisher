@@ -12,13 +12,6 @@ use crate::registry_output::Output;
 pub const OK: i32 = 0;
 pub const USAGE: i32 = Class::Usage.exit();
 pub const VALIDATION: i32 = Class::Validation.exit();
-pub const CONFLICT: i32 = Class::Conflict.exit();
-pub const UNAVAILABLE: i32 = Class::Unavailable.exit();
-pub const INTERNAL: i32 = Class::Internal.exit();
-/// "This needs a different principal, usually a person" (spec §3.5): an agent must not retry.
-pub const DENIED: i32 = Class::Denied.exit();
-/// "A person has been asked; wait, then repeat" (sub-project 7 §7.3, §15): never a denial.
-pub const PENDING: i32 = Class::Pending.exit();
 
 /// The one place error codes become exit codes: the code's class in the error catalogue
 /// (`fin-errors`, arch D51); a code it does not list is internal.

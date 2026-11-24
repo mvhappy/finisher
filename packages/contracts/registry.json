@@ -3292,6 +3292,43 @@
     {
       "argKinds": {},
       "composable": false,
+      "group": "workspace",
+      "id": "workspace.ls",
+      "identity": [
+        "projectId"
+      ],
+      "mutates": false,
+      "name": "workspace.ls",
+      "rpcs": [
+        {
+          "method": "workspace.list"
+        }
+      ],
+      "toolName": "workspace_ls",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "workspace",
+      "id": "workspace.gc",
+      "identity": [
+        "projectId",
+        "list"
+      ],
+      "mutates": true,
+      "name": "workspace.gc",
+      "rpcs": [
+        {
+          "method": "workspace.gc"
+        }
+      ],
+      "toolName": "workspace_gc",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
       "group": "session",
       "id": "context",
       "identity": [],

@@ -4,7 +4,8 @@
 // under the same stem) is one row: its `at` moves to the latest placing, so `workspace gc`'s 24 h
 // for a never-committed copy counts from the last time anyone was about to commit it.
 // `committedAt` is set once, by the commit handler, when a commit naming the copy lands, and
-// never cleared: undo, history and revert may need any file a commit ever named.
+// never cleared: undo, history and revert may need any file a commit ever named. `workspace gc`
+// (Task 11) removes the row of a never-committed placement it deleted.
 import type { StatementSync } from "node:sqlite";
 import type { ControlStore } from "../../control/db.ts";
 import { WorkspaceLock } from "./lock.ts";
@@ -36,6 +37,7 @@ const SQL = {
   get: "SELECT projectId, path, blake3, sessionId, at, committedAt FROM asset_placements WHERE projectId = ? AND path = ?",
   committed: "UPDATE asset_placements SET committedAt = ? WHERE projectId = ? AND path = ? AND committedAt IS NULL",
   list: "SELECT projectId, path, blake3, sessionId, at, committedAt FROM asset_placements WHERE projectId = ? ORDER BY path",
+  forget: "DELETE FROM asset_placements WHERE projectId = ? AND path = ? AND committedAt IS NULL",
 } as const;
 
 const toPlacement = (r: Row): Placement => ({
@@ -76,6 +78,11 @@ export class Placements {
   /** The project's placements, by path. */
   list(projectId: string): Placement[] {
     return (this.#q.list.all(projectId) as unknown as Row[]).map(toPlacement);
+  }
+
+  /** A never-committed placement `workspace gc` deleted (7G Task 11): its row goes; a committed one's never does. */
+  forget(projectId: string, path: string): void {
+    this.#q.forget.run(projectId, path);
   }
 
   /** A commit naming `paths` landed at `at`: each placement among them not yet committed is now; how many were. */

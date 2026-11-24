@@ -65,6 +65,7 @@ pub mod transition;
 pub mod try_cmd;
 pub mod view;
 pub mod whoami;
+pub mod workspace;
 
 pub use builder::Builder;
 use builder::with_detail;

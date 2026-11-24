@@ -10,7 +10,8 @@ import { actorFor, type CallMeta } from "../diagnostics.ts";
 import { toFinError } from "../errors.ts";
 import type { HookConfig } from "../hooks/config.ts";
 import type { Runtime } from "./runtime.ts";
-import { expand, type SavedPrompts } from "./saved-prompts.ts";
+import { expand, SavedPrompts } from "./saved-prompts.ts";
+import type { HandlerCtx } from "../handler-ctx.ts";
 
 type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 type Options = { readonly headers: unknown; readonly client: { readonly id: number } };
@@ -69,3 +70,9 @@ export function savedPromptHandlers(deps: SavedPromptRpcDeps) {
       })),
   };
 }
+
+/** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
+export const rpcHandlers = (ctx: HandlerCtx) => {
+  const { agentRuntime, registry } = ctx;
+  return savedPromptHandlers({ guard: ctx.guard, runtime: agentRuntime.runtime, principalOf: ctx.principalOf, hooks: agentRuntime.hooks, prompts: new SavedPrompts({ serverData: agentRuntime.rules.serverData, roles: agentRuntime.roles, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), trustOf: (id) => agentRuntime.ruleStore.trustOf(id) }) });
+};

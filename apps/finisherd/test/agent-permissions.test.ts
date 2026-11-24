@@ -4,7 +4,7 @@
 // whose answer goes back through `respond`, each decision an `approval` node with `by`; a
 // built-in `fin` call that meets `APPROVAL_PENDING` waits on the card (`waitingApproval`) and
 // the model gets the outcome as the tool result.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,12 +22,16 @@ import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { FakeAdapter, type FakeScript } from "../src/agent/fake.ts";
 import { insideWorkspace, providerPermissions, TOOL_TEXT_MAX, toolNames } from "../src/agent/permissions.ts";
 import { ProviderRequests } from "../src/agent/provider-requests.ts";
+import { DENIED, LATE, type PathAnswer } from "../src/agent/path-job.ts";
+import type { PathWorker } from "../src/agent/path-worker.ts";
 import { remember } from "../src/agent/remember.ts";
 import type { RuleSource } from "../src/agent/rules.ts";
 import { cataloguePricing, type ToolCall, type ToolExecutor, type ToolOutcome } from "../src/agent/runtime-deps.ts";
 import { AgentStore } from "../src/agent/store.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { makeRuntime, META, PEOPLE } from "./support/runtime-doubles.ts";
+import { cardPath } from "./support/card-path.ts";
+import { DIR_LINK } from "./support/link-or-skip.ts";
 
 const KEY = Buffer.alloc(32, 3);
 const PERSON: Principal = { kind: "console", id: "owner", scopes: [], projects: "*", branches: "*", human: true };
@@ -101,6 +105,28 @@ describe("decideProviderRequest", () => {
     expect(insideWorkspace("/w/S1", "/w/S1")).toBe(true);
     expect(insideWorkspace("/w/S1", "/w/S10/x")).toBe(false);
     expect(insideWorkspace("/w/S1", "a/../../x")).toBe(false);
+  });
+});
+
+describe("the path worker: a deadline is late, a failure is its own deny (#589 review I2)", () => {
+  const S = { id: "S1", projectId: "P1", mode: "plan", role: "editor" } as unknown as Session;
+  const write = { tool: "Write", input: { file_path: "notes.md", content: "x" } };
+  const withWorker = (answer: PathAnswer) => providerPermissions({ rules: source([]), dirOf: () => "/p", platform: "linux", paths: { run: async () => answer, prewarm: async () => true } as unknown as PathWorker });
+
+  test("past its deadline (LATE): the write check fails closed and the decision says what was late", async () => {
+    expect(await Effect.runPromise(withWorker(LATE).explain(S, write))).toMatchObject({ decision: "deny", reason: "mode", late: { what: "pathWorker" } });
+  });
+
+  test("a worker that failed (DENIED): the same deny, never reported late", async () => {
+    const x = await Effect.runPromise(withWorker(DENIED).explain(S, write));
+    expect(x).toMatchObject({ decision: "deny", reason: "mode" });
+    expect(x).not.toHaveProperty("late");
+  });
+
+  test("an answer in time: no deny, nothing late", async () => {
+    const x = await Effect.runPromise(withWorker({ inside: true }).explain(S, write));
+    expect(x).toMatchObject({ decision: "allow" });
+    expect(x).not.toHaveProperty("late");
   });
 });
 
@@ -226,6 +252,55 @@ describe("provider requests in the runtime", () => {
       expect.objectContaining({ requestId: "r1", decision: "deny", by: "user" }),
       expect.objectContaining({ requestId: "r2", decision: "deny", by: "policy", reason: "expired" }),
     ]);
+  });
+});
+
+describe("a provider request is decided again after its card's allow (#589 gap 3)", () => {
+  const finish = { emit: [{ type: "turnCompleted", stopReason: "endTurn" }] };
+
+  test("a deny rule added while the card waits wins: the provider hears the rule's deny", async () => {
+    const adapter = FakeAdapter([{ turns: [[...request("r1", "WebFetch", { url: "https://a.example" }), finish]] }]);
+    const rules = [rule("fetch", "ask", "tool:WebFetch")];
+    const h = routed(adapter, rules);
+    await h.runtime.boot();
+    const { session: s } = await Effect.runPromise(h.runtime.start({ projectId: "P1", prompt: "go" }, PEOPLE, META));
+    await until(() => store.approvals(s.id).length === 1, "the card");
+    rules.push(rule("nofetch", "deny", "tool:WebFetch"));
+    await Effect.runPromise(h.approvals.answer(store.approvals(s.id)[0]!.id, "allow", PERSON));
+    await until(() => store.get(s.id)!.status === "idle", "idle");
+    expect(adapter.log.answers.map((a) => [a.id, a.answer])).toEqual([["r1", { kind: "approval", allow: false, message: expect.stringContaining("nofetch") }]]);
+    expect(approvalNodes(s.id).filter((n) => n.requestId !== undefined)).toEqual([expect.objectContaining({ requestId: "r1", decision: "deny", by: "policy", reason: "rule", rule: "nofetch", answeredBy: "console:owner" })]);
+  });
+
+  test("a link retargeted while the card waits: denied targetMoved, saying the call may be retried; the same file is allowed", async () => {
+    const base = realpathSync.native(dir);
+    for (const d of ["docs", "keys"]) {
+      mkdirSync(join(base, d));
+      writeFileSync(join(base, d, "x.txt"), d);
+    }
+    symlinkSync(join(base, "docs"), join(base, "l"), DIR_LINK);
+    const read = (id: string) => request(id, "Read", { file_path: join(base, "l", "x.txt") });
+    const adapter = FakeAdapter([{ turns: [[...read("r1"), ...read("r2"), finish]] }]);
+    const h = routed(adapter, [rule("txt", "ask", "tool:Read(*.txt)")]);
+    await h.runtime.boot();
+    const { session: s } = await Effect.runPromise(h.runtime.start({ projectId: "P1", prompt: "go" }, PEOPLE, META));
+    await until(() => store.approvals(s.id).length === 1, "the card");
+    expect(store.approvals(s.id)[0]!.subject).toMatchObject({ command: `tool:Read(${cardPath(join(base, "docs", "x.txt"))})` });
+    unlinkSync(join(base, "l"));
+    symlinkSync(join(base, "keys"), join(base, "l"), DIR_LINK);
+    await Effect.runPromise(h.approvals.answer(store.approvals(s.id)[0]!.id, "allow", PERSON));
+    // The next request asks about the file the link reaches now; allowed, it is decided the same again.
+    await until(() => store.approvals(s.id).length === 2, "the second card");
+    const second = store.approvals(s.id).find((a) => a.status === "open")!;
+    expect(second.subject).toMatchObject({ command: `tool:Read(${cardPath(join(base, "keys", "x.txt"))})` });
+    await Effect.runPromise(h.approvals.answer(second.id, "allow", PERSON));
+    await until(() => store.get(s.id)!.status === "idle", "idle");
+    const answers = adapter.log.answers.map((a) => [a.id, a.answer]);
+    expect(answers).toEqual([
+      ["r1", { kind: "approval", allow: false, message: expect.stringMatching(/another file.*Retry/) }],
+      ["r2", { kind: "approval", allow: true }],
+    ]);
+    expect(approvalNodes(s.id).filter((n) => n.requestId === "r1")).toEqual([expect.objectContaining({ decision: "deny", by: "policy", reason: "targetMoved" })]);
   });
 });
 

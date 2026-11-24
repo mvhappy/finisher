@@ -15,9 +15,10 @@
 //   CLI home opens (`prewarm`).
 // - **The queue holds at most `QUEUE_MAX` jobs**: a job asked when it is full is denied at once. A
 //   job whose caller gives up (its `signal`: a decision interrupted with its turn) leaves the queue.
-// - **Fail closed at either bound**: the job is answered `DENIED` (the guard's `unresolvable`, the
-//   write outside). One that was running marks its worker stuck: it is told to `terminate()` (not
-//   awaited: a thread in a syscall that never returns cannot stop) and a fresh one loads at once.
+// - **Fail closed at either bound**: the job is answered `LATE` (the guard's `unresolvable`, the
+//   write outside, as `DENIED`, which a failure answers: `permissions.ts` tells them apart, review
+//   I2). One that was running marks its worker stuck: it is told to `terminate()` (not awaited: a
+//   thread in a syscall that never returns cannot stop) and a fresh one loads at once.
 //   A slow but alive home is denied rather than allowed slowly. A worker that fails or exits
 //   denies its job; one that has not loaded within `START_MS` counts as stuck too, denies what
 //   waits for it, and is terminated (the next job starts another, bounded the same way).
@@ -38,7 +39,7 @@
 import { Worker } from "node:worker_threads";
 import type { PathEnv } from "./cli-kernel.ts";
 import { stuckSource } from "./exit-guard.ts";
-import { DENIED, type PathAnswer, type PathJob, runPathJob } from "./path-job.ts";
+import { DENIED, LATE, type PathAnswer, type PathJob, runPathJob } from "./path-job.ts";
 
 /**
  * How long a path job may run in the worker (ms), from when it is sent; its wait is bounded apart
@@ -156,7 +157,8 @@ export class PathWorker {
    */
   run(job: PathJob, platform?: NodeJS.Platform | PathEnv, signal?: AbortSignal): Promise<PathAnswer> {
     if (typeof platform === "object") return Promise.resolve(runPathJob(job, platform));
-    if (signal?.aborted === true || this.#queue.length >= this.#queueMax) return Promise.resolve(DENIED);
+    if (signal?.aborted === true) return Promise.resolve(DENIED);
+    if (this.#queue.length >= this.#queueMax) return Promise.resolve(LATE);
     return new Promise((resolve) => {
       const asked = this.#now();
       const a: Asked = { job, resolve, asked, deadline: asked + this.#queueMs, loading: false, done: false };
@@ -187,7 +189,7 @@ export class PathWorker {
     const now = this.#now();
     for (const a of this.#queue.filter((x) => !x.loading && now >= x.deadline)) {
       this.#queue.splice(this.#queue.indexOf(a), 1);
-      this.#answer(a, DENIED);
+      this.#answer(a, LATE);
     }
     if (this.#warm) return;
     for (const a of this.#queue) {
@@ -216,8 +218,8 @@ export class PathWorker {
     a.resolve(answer);
   }
 
-  #denyQueue(): void {
-    for (const a of this.#queue.splice(0)) this.#answer(a, DENIED);
+  #denyQueue(answer: PathAnswer): void {
+    for (const a of this.#queue.splice(0)) this.#answer(a, answer);
   }
 
   /** `a`'s deadline timer: running, its worker is stuck; still waiting, it is denied. */
@@ -226,7 +228,7 @@ export class PathWorker {
     if (a === this.#current) return this.#abandon(this.#thread!, true);
     const i = this.#queue.indexOf(a);
     if (i >= 0) this.#queue.splice(i, 1);
-    this.#answer(a, DENIED);
+    this.#answer(a, LATE);
   }
 
   #spawn(): Thread {
@@ -261,7 +263,7 @@ export class PathWorker {
       if (c === undefined || m.id !== c.id) return;
       this.#current = undefined;
       // Past its deadline the answer is refused, whether or not the timer has run yet.
-      this.#answer(c, this.#now() > c.deadline ? DENIED : (m.answer ?? DENIED));
+      this.#answer(c, this.#now() > c.deadline ? LATE : (m.answer ?? DENIED));
       this.#pump();
     });
     w.on("error", (e) => {
@@ -285,7 +287,7 @@ export class PathWorker {
       this.#current = undefined;
       if (c !== undefined) this.#answer(c, DENIED);
       // One that never loaded denies what waits for it (no restart loop); the next job tries again.
-      if (!t.ready) this.#denyQueue();
+      if (!t.ready) this.#denyQueue(DENIED);
     }
     this.#pump();
   }
@@ -299,8 +301,8 @@ export class PathWorker {
     t.settle(false);
     const c = this.#current;
     this.#current = undefined;
-    if (c !== undefined) this.#answer(c, DENIED);
-    if (!running) this.#denyQueue();
+    if (c !== undefined) this.#answer(c, LATE);
+    if (!running) this.#denyQueue(LATE);
     void t.w.terminate().catch(() => undefined);
     // `terminate()` holds the loop while the thread has not stopped: let go of it again.
     t.w.unref();
@@ -311,19 +313,19 @@ export class PathWorker {
 
   #pump(): void {
     if (this.#current !== undefined) return;
-    if (this.#stuck.size >= this.#stuckMax) return this.#denyQueue();
+    if (this.#stuck.size >= this.#stuckMax) return this.#denyQueue(LATE);
     if (this.#queue.length === 0) return;
     let t: Thread;
     try {
       t = this.#spawn();
     } catch {
-      return this.#denyQueue();
+      return this.#denyQueue(DENIED);
     }
     if (!t.ready) return this.#loading(t);
     const a = this.#queue.shift()!;
     const now = this.#now();
     if (now >= a.deadline) {
-      this.#answer(a, DENIED);
+      this.#answer(a, LATE);
       return this.#pump();
     }
     // Sent: its run bound counts from now (module docs).
