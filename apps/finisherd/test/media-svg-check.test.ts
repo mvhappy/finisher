@@ -24,7 +24,8 @@ import { assetProbe } from "../src/handlers-asset.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
 import { MEDIA_SVG_CHECK, mediaSvgCheckKind, SVG_CHECK_MEMORY, SVG_CHECK_TIMEOUT_S } from "../src/jobs/kinds/media.svgCheck.ts";
 import { hostMemoryRule, type MemoryRule } from "../src/jobs/kinds.ts";
-import { makeSvgChecks, memoryPolicy, SAMPLED_KEEP_PEAK_BYTES, type SvgChecks, verdictOf, writeLookSvgChecks } from "../src/media/svg-check.ts";
+import { makeSvgChecks, type SvgChecks, writeLookSvgChecks } from "../src/media/svg-check.ts";
+import { memoryPolicy, SAMPLED_KEEP_PEAK_BYTES, verdictOf } from "../src/media/svg-check-verdict.ts";
 import { svgTwins } from "./support/fingerprint-twins.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
 

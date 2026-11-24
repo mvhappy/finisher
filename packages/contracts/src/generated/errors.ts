@@ -377,7 +377,7 @@ export type ErrorCode = keyof typeof ERROR_CLASS;
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "PendingFullWhat".
  */
-export type PendingFullWhat = "transactions" | "bytes";
+export type PendingFullWhat = "transactions" | "bytes" | "records";
 
 /**
  * Each code's details, by code (an untyped code's are any object).
@@ -1470,7 +1470,8 @@ export interface CommandRetired {
 /**
  * `PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of
  * pending transactions would pass a bound (`fin-wasm` `core::pending`: 64 transactions, 1 MiB
- * of op JSON). It drains as the server answers: propose again then.
+ * of op JSON). It drains as the server answers: propose again then. Also why a queued tx is
+ * dropped behind a sent one held past 4,096 records (#586).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "PendingFull".
@@ -1485,9 +1486,10 @@ export interface PendingFull {
    */
   limit: number;
   /**
-   * What is counted: `transactions`, or `bytes` of op JSON as proposed.
+   * What is counted: `transactions`, `bytes` of op JSON as proposed, or `records` applied
+   * since the frame of a held queue.
    */
-  what: "transactions" | "bytes";
+  what: "transactions" | "bytes" | "records";
 }
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
@@ -1500,7 +1502,7 @@ export const CommandRetiredSchema = Schema.Struct({
   use: Schema.String,
 });
 export const commandRetiredMatches: Same<typeof CommandRetiredSchema.Type, CommandRetired> = true;
-export const PendingFullWhatSchema = Schema.Literals(["transactions", "bytes"]);
+export const PendingFullWhatSchema = Schema.Literals(["transactions", "bytes", "records"]);
 export const pendingFullWhatMatches: Same<typeof PendingFullWhatSchema.Type, PendingFullWhat> = true;
 export const PendingFullSchema = Schema.Struct({
   have: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),

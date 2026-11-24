@@ -28,7 +28,7 @@
 //   got 7 passes and 1 refusal). **On macOS a pass can depend on sampling:** with no address-space
 //   limit there, a file whose brief peak the sampler misses passes, so a pass is kept only when
 //   the worker's own high-water mark (`peakRssBytes`) is at most half the sampler's limit
-//   (`media/svg-check.ts` `SAMPLED_KEEP_PEAK_BYTES`; second review of 455bb558, B); validation
+//   (`media/svg-check-verdict.ts` `SAMPLED_KEEP_PEAK_BYTES`; second review of 455bb558, B); validation
 //   owed: a counting allocator in check mode would make it exact. The verdict key
 //   names the host's memory policy, so no verdict crosses hosts or policies. One attempt: a crash
 //   is the verdict, not a reason to retry.
