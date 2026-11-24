@@ -4,7 +4,7 @@
 // The lift needs the server's own record of the remember (`agent_remembered`): a rule that only
 // claims `approval:<id>` (a file, a hand-added rule) lifts nothing. A project remember writes
 // `finisher.remembered.json` (#678), which applies with any trust row of the project.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Approval, ListedRule, Principal, Session } from "@finisher/contracts";
@@ -376,15 +376,35 @@ describe("removing a project remembered rule (#678 review)", () => {
     expect(server.agents.ruleStore.proves({ ...rule, createdAt: 0 }, projectId)).toBe(false);
   });
 
-  test("a remembered file this server cannot read whole drops no record", async () => {
+  test("a remembered file this server cannot read whole drops no record: a newer version, invalid JSON, a link", async () => {
     const { owner, projectId, projectDir, a, root } = await setUp({ projectDir: projectFolder([]) });
     await trust(owner, projectId);
     await rememberAllow(owner, a, projectId, root, "project");
     const bytes = readFileSync(remembered(projectDir));
-    writeFileSync(remembered(projectDir), JSON.stringify({ version: 2, rules: [] }));
-    expect(code(await checkpoint(a, projectId, root, "newer"))).toBe("APPROVAL_PENDING");
-    writeFileSync(remembered(projectDir), bytes);
-    expect(code(await checkpoint(a, projectId, root, "again"))).toBeUndefined();
+    const target = join(dir, "elsewhere.json");
+    writeFileSync(target, JSON.stringify({ version: 1, rules: [] }));
+    const cases: Array<[string, () => void]> = [
+      ["newer", () => writeFileSync(remembered(projectDir), JSON.stringify({ version: 2, rules: [] }))],
+      ["invalid", () => writeFileSync(remembered(projectDir), "{ not json")],
+    ];
+    if (process.platform !== "win32") cases.push(["link", () => symlinkSync(target, remembered(projectDir))]);
+    for (const [name, make] of cases) {
+      rmSync(remembered(projectDir), { force: true });
+      make();
+      expect(code(await checkpoint(a, projectId, root, `${name}1`)), name).toBe("APPROVAL_PENDING");
+      rmSync(remembered(projectDir), { force: true });
+      writeFileSync(remembered(projectDir), bytes);
+      expect(code(await checkpoint(a, projectId, root, `${name}2`)), name).toBeUndefined();
+    }
+  });
+
+  test("rm without a project of a rules-file remembered allow is refused with the hint (inRulesFile)", async () => {
+    const { owner, projectId, projectDir } = await setUp({ ask: false, projectDir: projectFolder([]) });
+    const legacy = { id: "01LEGACY0000000000000000000", effect: "allow", command: "export" };
+    writeFileSync(join(projectDir, "finisher.rules.json"), JSON.stringify({ rules: [legacy] }));
+    server.agents.ruleStore.remembered({ ruleId: legacy.id, layer: "project", projectId, effect: "allow", command: "export", approvalId: "01APPROVAL", createdAt: 1 });
+    const e = await confirmed(owner, "agent.rules.remove", { id: legacy.id });
+    expect(e.ok ? undefined : [e.error.code, (e.error.details as { reason?: string }).reason]).toEqual(["INVALID_REQUEST", "inRulesFile"]);
   });
 
   test("agent.rules.remove takes a remembered allow out of the remembered file with its record; a deny by its project", async () => {
@@ -599,17 +619,31 @@ describe("the remembered file across servers (#678)", () => {
     const deps = { dirOf: () => proj, ruleStore: A.ruleStore };
     expect(() => removeRemembered(deps, P, legacy.id)).toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ reason: "inRulesFile" }) }));
     expect(A.decide("export")).toBe("allow");
-    // A remembered allow, with the file a newer server's: refused, its record kept.
+    // A remembered allow, with a file this server cannot read whole (a newer version, a link): the
+    // file is left alone, the record is forgotten all the same (the revocation sticks).
     A.ask("checkpoint");
-    const rule = A.remember("checkpoint", "allow");
-    const bytes = readFileSync(rememberedFile());
-    writeFileSync(rememberedFile(), JSON.stringify({ version: 2, rules: [] }));
-    expect(() => removeRemembered(deps, P, rule.id)).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "unknownVersion" }) }));
-    writeFileSync(rememberedFile(), bytes);
-    expect(A.decide("checkpoint")).toBe("allow");
+    const target = join(base, "elsewhere.json");
+    const broken: Array<() => void> = [() => writeFileSync(rememberedFile(), JSON.stringify({ version: 2, rules: [] }))];
+    if (process.platform !== "win32") broken.push(() => symlinkSync(target, rememberedFile()));
+    for (const make of broken) {
+      const rule = A.remember("checkpoint", "allow");
+      const bytes = readFileSync(rememberedFile());
+      writeFileSync(target, bytes);
+      rmSync(rememberedFile());
+      make();
+      const shown = readFileSync(rememberedFile());
+      expect(removeRemembered(deps, P, rule.id)).toEqual({ removed: false, forgotten: true });
+      expect(readFileSync(rememberedFile()).equals(shown)).toBe(true);
+      rmSync(rememberedFile());
+      writeFileSync(rememberedFile(), bytes);
+      expect(A.decide("checkpoint")).toBe("ask");
+      rmSync(rememberedFile());
+    }
     // Unknown anywhere: nothing removed, nothing forgotten.
-    expect(removeRemembered(deps, P, "01NOPE")).toBe(false);
-    expect(removeRemembered(deps, P, rule.id)).toBe(true);
+    expect(removeRemembered(deps, P, "01NOPE")).toEqual({ removed: false });
+    const rule = A.remember("checkpoint", "allow");
+    expect(A.decide("checkpoint")).toBe("allow");
+    expect(removeRemembered(deps, P, rule.id)).toEqual({ removed: true });
     expect(A.decide("checkpoint")).toBe("ask");
   });
 

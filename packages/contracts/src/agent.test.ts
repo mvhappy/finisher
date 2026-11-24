@@ -20,7 +20,7 @@ import {
   WATCH_ITEM_TYPES,
   WatchItem,
 } from "./agent.ts";
-import { AgentRulesListSuccess, AgentRulesLocalizePayload, AgentRulesLocalizeSuccess, AgentRulesRemovePayload, ListedRule } from "./rules.ts";
+import { AgentRulesListSuccess, AgentRulesLocalizePayload, AgentRulesLocalizeSuccess, AgentRulesRemovePayload, AgentRulesRemoveSuccess, ListedRule } from "./rules.ts";
 import { AgentSavedPromptRunPayload, SavedPrompt } from "./saved-prompts.ts";
 import { ProviderKey } from "./agent-admin.ts";
 import { defaultScopes, PrincipalKind } from "./auth.ts";
@@ -415,6 +415,9 @@ describe("host-path rules and agent.rules.localize (#672)", () => {
     expect(remove({ id: "r1" })._tag).toBe("Success");
     expect(remove({ id: "r1", projectId: "p", challenge: "ABC123" })._tag).toBe("Success");
     expect(remove({ id: "r1", projectId: 3 })._tag).toBe("Failure");
+    const removed = Schema.decodeUnknownExit(AgentRulesRemoveSuccess);
+    expect(removed({ removed: false, forgotten: true })._tag).toBe("Success");
+    expect(removed({ removed: true })._tag).toBe("Success");
     const payload = Schema.decodeUnknownExit(AgentRulesLocalizePayload);
     expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: `sha256:${"0".repeat(64)}`, challenge: "ABC123" })._tag).toBe("Success");
     expect(payload({ projectId: "p", expectedRememberedHash: "abc" })._tag).toBe("Failure");
