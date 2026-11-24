@@ -344,7 +344,7 @@ describe("eval sessions (plan 7H Task 6)", () => {
       j.session(ss.id, ss, "started", null);
       j.capture({ session: ss, runId: run, request: sent, response: { chunks: [{ choices: [{ delta: { content: "ok" } }] }], stopReason: "endTurn", latencyMs: 5 } });
       j.turn({ session: ss, runId: run, usage: usage() });
-      j.toolCall({ session: ss, runId: run, callId: call, providerId: "p1", tool: "fin", input: { argv: ["view"] } });
+      j.toolCall({ session: ss, runId: run, callId: call, providerId: "p1", call: neutralOf("fin", { argv: ["view"] }, contextOf("builtin")) });
       j.toolResult({ sessionId: ss.id, runId: run, callId: call, ok: true, output: { stdout: "ok" }, synthetic: false });
       j.approval({ session: ss, approval: { ...approval, id: `01JA000000000000000000000${n + 2}`, sessionId: ss.id } as never });
       j.session(ss.id, ss, "ended", null);
