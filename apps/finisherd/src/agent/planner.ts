@@ -83,6 +83,7 @@ export function sessionPlanner(deps: PlannerDeps): SessionPlanner {
       // The plan's provider, decided once: the plan below and a child's check both use it.
       const provider = harness === "claudeCode" ? "anthropic" : harness === "codex" ? "openai" : harness === "fake" || (req.provider ?? (parent?.provider === "local" ? "local" : "openrouter")) === "local" ? "local" : "openrouter";
       // A child's reach first: whether another harness is installed is no business of an agent's child.
+      // person-check: the planner does not see the caller's origin yet (#624)
       if (parent !== undefined && by.human !== true) childReach(parent, harness, provider);
       if (!deps.harnesses().has(harness)) harnessUnknown(harness);
       const budget = budgetFor(role, req.budget);

@@ -9,10 +9,12 @@ import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { type BranchField, type FinError, isDevice, type Principal, type RpcRule, type RuleFacts, type Scope, WORKSPACE_DIR } from "@finisher/contracts";
 import { readBeneath } from "@finisher/fin-node";
 import { Effect } from "effect";
+import type { AgentOrigin } from "../connections.ts";
 import { finError } from "../errors.ts";
 import type { CataloguedFile } from "../library/reach.ts";
 import { resolveThroughLinks } from "../fs-links.ts";
 import { requireAbsolute, requireAbsoluteOpt } from "../paths.ts";
+import { personPresent } from "../principal.ts";
 
 export { libraryReach } from "../library/reach.ts";
 
@@ -49,8 +51,11 @@ export interface ChainProjects {
 
 /** What the chain needs from the job engine (5C-2 Decision 4): it reads, never changes. */
 export interface ChainJobs {
-  /** Whose job `id` is to `principal`: `none` when unknown or not visible to it (`jobs/access.ts`). */
-  relation(principal: Principal, id: string): "own" | "other" | "none";
+  /**
+   * Whose job `id` is to `principal`: `none` when unknown or not visible to it (`jobs/access.ts`).
+   * `present` (asked lazily) is whether a person is present (`personPresent`, #579).
+   */
+  relation(principal: Principal, id: string, present: () => boolean): "own" | "other" | "none";
   /** The scopes of `kind` when clients may submit it (`KindSpec.rpc`), else `undefined`. */
   kindScopes(kind: string): ReadonlyArray<Scope> | undefined;
   /** The `params` fields naming the branch of a `kind` clients may submit (`KindSpec.branchFields`, #534), else `undefined`. */
@@ -190,6 +195,8 @@ export function resolve(
   deps: ChainProjects,
   job?: {
     readonly principal: Principal;
+    /** Where the caller's peer process comes from (`authorize.ts` `AgentProcess`), for `present`. */
+    readonly origin?: (() => AgentOrigin | undefined) | undefined;
     readonly jobs?: ChainJobs | undefined;
     readonly reviews?: ChainReviews | undefined;
     readonly pluginCommands?: ChainPluginCommands | undefined;
@@ -248,7 +255,7 @@ export function resolve(
     }
     if (want.has("job")) {
       const id = field(payload, "job");
-      const rel = typeof id === "string" && job !== undefined && job.jobs !== undefined ? job.jobs.relation(job.principal, id) : "none";
+      const rel = typeof id === "string" && job !== undefined && job.jobs !== undefined ? job.jobs.relation(job.principal, id, () => job.origin !== undefined && personPresent(job.principal, job.origin)) : "none";
       facts = { ...facts, job: rel };
     }
     // A review item: its project is checked for reach, and its branches join the payload (5E

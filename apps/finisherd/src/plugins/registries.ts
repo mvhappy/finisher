@@ -121,6 +121,7 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
     Effect.map(attemptJson<RegistryStatus>(() => native.registryStatus(id)), (s) => entryOf(s, row(s.id)));
 
   const refreshOne = (id: string, by: Asker): Effect.Effect<RefreshResult> =>
+    // person-check: display: whether the report names registry paths (#579)
     Effect.matchEffect(attemptJson<{ status: RegistryStatus; report: RefreshReport }>(() => native.registryRefresh(id, by.human)), {
       onFailure: (error) =>
         Effect.sync(() => {

@@ -66,6 +66,7 @@ export const askerOf = (options: object): Asker => {
 };
 
 /** Whether `by` may see where a registry lives, or where an error happened: a person. */
+// person-check: display: where a registry lives is shown to the owner's key (#579)
 export const seesPaths = (by: Asker): boolean => by.human;
 
 function withoutPath<T extends { readonly path?: string }>(e: T): Omit<T, "path"> {

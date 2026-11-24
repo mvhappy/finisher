@@ -6,7 +6,7 @@ import { Duration, Effect, Fiber, Stream } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { agentWarnings } from "../src/agent/warnings.ts";
 import type { Audit } from "../src/control/audit.ts";
-import { canSee } from "../src/jobs/access.ts";
+import { canSee, relationOf } from "../src/jobs/access.ts";
 import { watchJobs } from "../src/jobs/watch.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
 import { currentSandboxStatus, sandboxWarnings } from "../src/sandbox/status.ts";
@@ -75,6 +75,26 @@ describe("jobs RPCs", () => {
     expect(code(await local.call("jobs.wait", { ids: [inB.id], timeoutMs: 50 }))).toBe("WAIT_TIMEOUT");
     await local.ok("jobs.cancel", { job: inB.id });
   }, 60_000);
+
+  /** #579: a job the plugin host submitted for a person is a person present's alone to control. */
+  test("a_guard_job_is_own_only_for_a_person_present", () => {
+    const job = (owner: { kind: string; id: string }, via?: string) => ({ id: "j", owner, via, project: A }) as unknown as JobView;
+    const s1 = agent("01agent1");
+    // A job of its own without `via`: own, whoever asks and present or not.
+    for (const p of [CONSOLE, s1, LOCAL]) expect(relationOf(p, job(p), () => false)).toBe("own");
+    // A guard job (`via`): a person present's own; the owner's key from an agent's process, an
+    // agent session and `local` hold it as `other` (`jobs.control`), as the default does.
+    expect(relationOf(CONSOLE, job(CONSOLE, "plugin:x"), () => true)).toBe("own");
+    expect(relationOf(CONSOLE, job(CONSOLE, "plugin:x"), () => false)).toBe("other");
+    expect(relationOf(CONSOLE, job(CONSOLE, "plugin:x"))).toBe("other");
+    // (`present` is the chain's `personPresent`: false for a principal that is no person.)
+    expect(relationOf(s1, job(s1, "plugin:x"), () => false)).toBe("other");
+    expect(relationOf(LOCAL, job(LOCAL, "plugin:x"), () => false)).toBe("other");
+    // Presence is asked only for a guard job the caller owns.
+    let asked = 0;
+    relationOf(CONSOLE, job(CONSOLE), () => (asked++, true));
+    expect(asked).toBe(0);
+  });
 
   test("pause_and_resume_one_job_and_all", async () => {
     const t = await testEngine();

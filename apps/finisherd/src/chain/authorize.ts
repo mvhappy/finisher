@@ -51,6 +51,7 @@ export type AgentProcess = () => AgentOrigin | undefined;
  * whose connection's peer process an agent session started (AM-16), whatever key it proved.
  */
 function humanRefusal(tag: string, scope: Scope, principal: Principal, agentProcess: AgentProcess | undefined): FinError | undefined {
+  // person-check: not a person's principal at all; presence is asked next
   if (!principal.human) return humanOnly(tag, scope, principal);
   const origin = agentProcess?.();
   return personPresent(principal, () => origin) ? undefined : agentProcessRefusal(tag, scope, principal, origin!);
@@ -159,6 +160,7 @@ export function authorize(
  * Every other principal's tickets carry its own principal and are unaffected.
  */
 export function ticketRefused(principal: Principal, agentProcess?: AgentProcess): FinError | undefined {
+  // person-check: not a person's principal: its own tickets; presence is asked next
   if (!principal.human) return undefined;
   const origin = agentProcess?.();
   return personPresent(principal, () => origin) ? undefined : agentProcessRefusal("auth.ticket", undefined, principal, origin!);

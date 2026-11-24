@@ -90,6 +90,7 @@ export function confirmationRequired(tag: string, reason: ChallengeRefusal, wher
 
 /** Whether `kind` may ask for a code (`console.challenge`): the human principals, `console` and `device` (5B Decision 22). */
 export function mayChallenge(principal: { readonly kind: string; readonly human: boolean }): boolean {
+  // person-check: a code only confirms a human-only call, which the chain refuses a person not present first
   return principal.human && (isConsole(principal) || isDevice(principal));
 }
 

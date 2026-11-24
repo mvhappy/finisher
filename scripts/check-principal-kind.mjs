@@ -12,6 +12,12 @@
 //   `live`), or the list is written inline with a principal kind in it;
 // - identity pairs: `a.kind !== b.kind` where either side is named so, or the line compares the
 //   same two objects' `id` as well (the shape of `samePrincipal`).
+// Whether a person is present is asked too (#242, #579): a read of a principal's `human` alone
+// (`p.human`, `by.human`, named as above) is refused as `PRINCIPAL_HUMAN <path>:<line>: <text>`,
+// for a person's key from an agent's process is `human` as well; ask `personPresent` (the
+// chain's origin) instead. A copy into a field (`human: p.human`) is not a read. A rule that
+// rightly reads `human` alone (a display rule, a check behind the chain's human-only rule)
+// carries `// person-check: <reason>` on its line or the line above.
 // A classifier (a total mapping from kind to another vocabulary) is a named function of its own
 // and carries `// kind-classifier: <what it maps to>` on its `switch` or `if`, or on the line
 // above. A line of another union sharing a member name ends `// kind-check: <reason>`.
@@ -50,6 +56,8 @@ const INLINE_LIST = new RegExp(String.raw`\[[^\]]*["'](?:${K})["'][^\]]*\]\s*\.i
 const PAIR = new RegExp(String.raw`${OBJ}\.kind\s*[!=]==\s*${OBJ}\.kind\b`, "g");
 const COMMENT = /^\s*(?:\/\/|\/\*|\*)/;
 const CHECK_MARK = /\/\/\s*kind-check:\s*\S/;
+const HUMAN = /([\w$]+(?:\??\.[\w$]+)*?)\??\.human\b/g;
+const PERSON_MARK = /\/\/\s*person-check:\s*\S/;
 const CLASSIFIER_MARK = /\/\/\s*kind-classifier:\s*\S/;
 
 /** Whether `name`'s last member is how a principal is named. */
@@ -113,6 +121,11 @@ function aliasRead(line, aliases) {
   });
 }
 
+/** Whether `line` reads a principal's `human` alone (not a copy into a `human:` field). */
+function humanRead(line) {
+  return [...line.matchAll(HUMAN)].some((m) => principalNamed(m[1]) && !/\bhuman\s*:\s*$/.test(line.slice(0, m.index)));
+}
+
 /** The findings in one file's text. */
 export function findings(path, text) {
   const lines = text.split("\n");
@@ -120,6 +133,9 @@ export function findings(path, text) {
   const aliases = [];
   lines.forEach((line, n) => {
     if (COMMENT.test(line)) return;
+    if (humanRead(line) && !PERSON_MARK.test(line) && !(n > 0 && /^\s*\/\/\s*person-check:\s*\S/.test(lines[n - 1]))) {
+      out.push(`PRINCIPAL_HUMAN ${path}:${n + 1}: ${line.trim().slice(0, 120)}`);
+    }
     aliases.push(...kindAliases(line));
     const read =
       LITERAL.some((re) => re.test(line)) ||
@@ -140,6 +156,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = rootArg();
   const violations = [];
   for (const path of walk(root)) if (checked(path)) violations.push(...findings(path, readFileSync(join(root, path), "utf8")));
-  if (violations.length) console.log("Ask through a predicate of packages/contracts/src/principal-is.ts, or mark a classifier (`// kind-classifier: …`) or another union (`// kind-check: <reason>`).");
+  if (violations.length) console.log("Ask through a predicate of packages/contracts/src/principal-is.ts (a person present: personPresent), or mark a classifier (`// kind-classifier: …`), another union (`// kind-check: <reason>`) or a rule that reads `human` alone (`// person-check: <reason>`).");
   report(violations);
 }
