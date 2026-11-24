@@ -49,6 +49,7 @@ import type { ChainHooks } from "./hooks.ts";
 import { approvalRequired, outOfReach } from "./fixes.ts";
 import { type Ask, branchLimited, DEFAULT_POLICIES, type PolicyInput, type PolicyRule, runPolicies, stampedAuthor } from "./policy.ts";
 import { type ChainJobs, type ChainPluginCommands, type ChainProjects, type ChainReviews, resolve } from "./resolve.ts";
+import { type SeenDeps, type SeenStamp, stampSeen } from "./seen.ts";
 import type { PolicyGate } from "../reviews/gate.ts";
 
 export type { Ask, Outcome, PolicyRule } from "./policy.ts";
@@ -168,6 +169,8 @@ export interface ChainDeps {
    * server data is moved, `ENV_MOVED`); `undefined` lets it through.
    */
   readonly refuse?: (p: Principal) => FinError | undefined;
+  /** The read cursors an `agent` or `mcp` write's `seenRev` is stamped from (arch D41, `seen.ts`); none: no stamp. */
+  readonly seen?: SeenDeps;
 }
 
 /** What a handler sees in its options beside Effect's: the policy stage's guard and what was resolved. */
@@ -179,13 +182,15 @@ export interface ChainOptions {
   readonly openedProject?: string;
   /** Where the connection's peer process comes from, asked once per request (`personPresent`, #242). */
   readonly origin?: AgentProcess;
+  /** `tx.commit` of an `agent` or `mcp` principal: the `seenRev` stamped and its generation (arch D41, `seen.ts`). */
+  readonly seen?: SeenStamp;
 }
 
 /** The chain's options of a handler call; `undefined` outside the chain (a write then refuses). */
 export function chainOf(options: object): ChainOptions | undefined {
   const o = options as Partial<ChainOptions>;
   if (o.guard === undefined || o.principal === undefined) return undefined;
-  return { guard: o.guard, principal: o.principal, facts: o.facts ?? {}, ...(o.openedProject === undefined ? {} : { openedProject: o.openedProject }), ...(o.origin === undefined ? {} : { origin: o.origin }) };
+  return { guard: o.guard, principal: o.principal, facts: o.facts ?? {}, ...(o.openedProject === undefined ? {} : { openedProject: o.openedProject }), ...(o.origin === undefined ? {} : { origin: o.origin }), ...(o.seen === undefined ? {} : { seen: o.seen }) };
 }
 
 type Handler = (payload: unknown, options: { readonly client: { readonly id: number }; readonly [k: string]: unknown }) => unknown;
@@ -310,9 +315,11 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
       // Decision 14d: its records too, so `FIN_AUTHOR` cannot speak for someone else).
       const author = stampedAuthor(principal, hooks);
       const stamped = author === undefined ? resolved.payload : stampAuthor(tag, rule, resolved.payload, author);
+      // And the `seenRev` the server keeps for that author on the branch (arch D41, `seen.ts`).
+      const seen = deps.seen === undefined || tag !== "tx.commit" ? undefined : yield* stampSeen(deps.seen, principal, author, stamped);
       const credential = credentialOf(principal);
       const guard: WriteGuard = credential === undefined ? outcome.guard : { ...outcome.guard, credential };
-      return { payload: stamped, guard, principal, facts: resolved.facts, openedProject: resolved.openedProject, projects: resolved.projects, undo: outcome.undo, origin };
+      return { payload: seen?.payload ?? stamped, guard, principal, facts: resolved.facts, openedProject: resolved.openedProject, projects: resolved.projects, undo: outcome.undo, origin, seen: seen?.seen };
     });
     return Effect.tapError(stages, deny(tag, principal, deps.connections.transport));
   };
@@ -336,6 +343,7 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
     facts: c.facts,
     ...(c.openedProject === undefined ? {} : { openedProject: c.openedProject }),
     origin: c.origin,
+    ...(c.seen === undefined ? {} : { seen: c.seen }),
   });
   /** A refusal counted in `rpc.stats` (streams too: only their refusals, review M5). */
   const counted = (tag: FinRpcTag, payload: unknown, clientId: number, headers: unknown, host?: HostCommit) =>

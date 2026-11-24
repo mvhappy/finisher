@@ -316,7 +316,7 @@ A closed vocabulary in `@finisher/contracts` (`scopes.ts`). **`RPC_SCOPES`** (De
 |---|---|---|
 | `public` | `server.hello`, `auth.prove` | — |
 | `server.read` | `auth.ticket`, `auth.whoami`, `auth.revokeSelf`, `env.describe`, `fonts.catalog`, `fonts.status`, `server.status` | — |
-| `project.read` | `project.list` (filtered by reach, #318), `snapshot.get`, `ops.subscribe`, `project.events`, `project.status`, `project.verify`, `tx.get`, `branch.list`, `eval.*`, `fonts.plan`, **`project.open` of a project already open here** (attaching); 5E `review.list/get` | — |
+| `project.read` | `project.list` (filtered by reach, #318), `snapshot.get`, `ops.subscribe`, `project.events`, `project.status`, `project.verify`, `tx.get`, `branch.list`, `eval.*`, `fonts.plan`, **`project.open` of a project already open here** (attaching); 5E `review.list/get`; `branch.seen` and `branch.seen.ack` (arch D41, #303: read cursors, resolved like `snapshot.get`; sub-project 7 §5.5) | — |
 | `project.create` | `project.create` | — |
 | `project.write` | **`project.open` that loads a project** (it may take the lease; also serving a project that is not open, `RuleFacts.reopens`), `asset.probe {projectId, path}`, `tx.commit`, `branch.create`, `branch.set`, `history.*`, `project.acknowledge*` | — |
 | `project.admin` | `project.rebuild`, `project.compact`, `project.recover`, `project.takeover` | — |

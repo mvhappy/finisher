@@ -64,6 +64,25 @@ export interface RevokeReport {
 
 const CREDENTIAL_ID = /^[0-9A-Za-z]{26}$/;
 
+/**
+ * `auth.credential.rotateMaster` (review of Tasks 8–9, M3): `rotate` makes a new
+ * `credential.master`, then every credential it ended goes the one revoke path; one audit row
+ * with the count. A credential that cannot be ended is warned about: the new master already stops
+ * it from proving, and its connections end at their next request.
+ */
+export function rotateMaster(deps: RevokeDeps & { readonly rotate: () => ReadonlyArray<RevocableRef> }, by: Principal, transport: Transport): { readonly ended: number } {
+  let ended = 0;
+  for (const ref of deps.rotate()) {
+    try {
+      if (revokeCredential(deps, ref, { rpc: "auth.credential.rotateMaster", reason: "owner" }).revoked) ended++;
+    } catch (e) {
+      process.stderr.write(`finisherd: warning: cannot end credential ${ref.id}: ${String(e)}\n`);
+    }
+  }
+  deps.audit.append({ kind: "credential.rotateMaster", principal: { kind: by.kind, id: by.id }, outcome: "ok", details: { count: ended, transport } });
+  return { ended };
+}
+
 export function credentialRevoked(): FinError {
   return finError(
     "CREDENTIAL_REVOKED",

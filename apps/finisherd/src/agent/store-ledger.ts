@@ -25,12 +25,13 @@ export async function purgeTxRows(cs: ControlStore, of: { readonly projectId: st
   return Effect.runPromise(cs.deleteInBatches(`DELETE FROM session_txs WHERE txId IN (SELECT txId FROM session_txs WHERE ${column} = ? LIMIT ?)`, [value]));
 }
 
-/** A session's product state; its `session_txs` rows stay (`purgeTxRows`). */
+/** A session's product state, its author's read cursors (agent 0016) too; its `session_txs` rows stay (`purgeTxRows`). */
 export async function removeSessionRows(cs: ControlStore, sessionId: string): Promise<void> {
   await Effect.runPromise(cs.deleteInBatches("DELETE FROM nodes WHERE id IN (SELECT id FROM nodes WHERE sessionId = ? LIMIT ?)", [sessionId]));
   cs.tx(() => {
     const db = cs.db;
     db.prepare("DELETE FROM nodes WHERE sessionId = ?").run(sessionId);
+    db.prepare("DELETE FROM read_cursors WHERE author IN (SELECT 'agent:' || role || ':' || id FROM sessions WHERE id = ?)").run(sessionId);
     for (const t of ["runs", "approvals", "budgets", "budget_carves", "session_state", "agent_rules", "agent_remembered"]) db.prepare(`DELETE FROM ${t} WHERE sessionId = ?`).run(sessionId);
     db.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
   });

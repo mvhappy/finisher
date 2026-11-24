@@ -1,0 +1,148 @@
+// Read cursors (agent 0016; arch D41, #303; plan `2026-11-23-arch-seen-rev.md` Task 4): for each
+// `agent` and `mcp` author (the stamped one), project and branch id, the rev the author last read
+// there and the generation it read it at. The chain stamps an agent write's `tx.seenRev` from it
+// (`chain/seen.ts`); the store judges the write over what other authors did since.
+//
+// A cursor never moves on a bare rev. `branch.seen` issues a receipt for the interval it listed
+// (`Receipts`: an HMAC binding author, project, branch id, generation, `from` and `through`), and
+// only its ack moves the cursor, to `through`, when the receipt's generation is the branch's now
+// and `from <= cursor < through`: every other author's record in `(cursor, through]` was in a
+// delivered list. With no row at that generation the ack seeds one. The only other writer is the
+// first committed write of an author on a branch (`seed`: its base, the stamp it was judged at).
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import type { StatementSync } from "node:sqlite";
+import type { ControlStore } from "../control/db.ts";
+
+export interface Generation {
+  readonly incarnation: string;
+  readonly n: number;
+}
+
+/** A kept cursor: the rev read and the generation it was read at. */
+export interface Cursor {
+  readonly rev: number;
+  readonly generation: Generation;
+}
+
+/** What a receipt binds: `from` and `through` of one delivered interval, for one author and branch. */
+export interface ReceiptBody {
+  readonly author: string;
+  readonly projectId: string;
+  readonly branch: string;
+  readonly generation: Generation;
+  readonly from: number;
+  readonly through: number;
+}
+
+export const sameGeneration = (a: Generation, b: Generation): boolean => a.incarnation === b.incarnation && a.n === b.n;
+
+/**
+ * The server's receipts: `<body>.<mac>`, both base64url, the MAC an HMAC-SHA256 of the body under
+ * a key made at start. A receipt from before a restart opens as nothing (its ack moves nothing,
+ * which only makes a later write's window longer).
+ */
+export class Receipts {
+  readonly #key: Buffer;
+
+  constructor(key: Buffer = randomBytes(32)) {
+    this.#key = key;
+  }
+
+  #mac(body: string): Buffer {
+    return createHmac("sha256", this.#key).update(body).digest();
+  }
+
+  issue(r: ReceiptBody): string {
+    const body = Buffer.from(JSON.stringify([1, r.author, r.projectId, r.branch, r.generation.incarnation, r.generation.n, r.from, r.through])).toString("base64url");
+    return `${body}.${this.#mac(body).toString("base64url")}`;
+  }
+
+  /** The receipt's body, or `undefined` when the server did not issue it (or not since its start). */
+  open(receipt: string): ReceiptBody | undefined {
+    const [body, mac, extra] = receipt.split(".");
+    if (body === undefined || mac === undefined || extra !== undefined) return undefined;
+    const got = Buffer.from(mac, "base64url");
+    const want = this.#mac(body);
+    if (got.length !== want.length || !timingSafeEqual(got, want)) return undefined;
+    const v = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as [1, string, string, string, string, number, number, number];
+    return { author: v[1], projectId: v[2], branch: v[3], generation: { incarnation: v[4], n: v[5] }, from: v[6], through: v[7] };
+  }
+}
+
+/** One key per server process: both transports' handlers issue and open receipts with it. */
+export const SERVER_RECEIPTS = new Receipts();
+
+interface Row {
+  rev: number;
+  incarnation: string;
+  generation: number;
+}
+
+const SQL = {
+  get: "SELECT rev, incarnation, generation FROM read_cursors WHERE author = ? AND projectId = ? AND branch = ?",
+  put:
+    "INSERT INTO read_cursors (author, projectId, branch, rev, incarnation, generation, at) VALUES (?, ?, ?, ?, ?, ?, ?) " +
+    "ON CONFLICT (author, projectId, branch) DO UPDATE SET rev = excluded.rev, incarnation = excluded.incarnation, generation = excluded.generation, at = excluded.at",
+  seed: "INSERT INTO read_cursors (author, projectId, branch, rev, incarnation, generation, at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+  ofAuthor: "SELECT projectId, branch, rev, incarnation, generation FROM read_cursors WHERE author = ? ORDER BY projectId, branch",
+} as const;
+
+export class ReadCursors {
+  readonly #cs: ControlStore;
+  readonly #now: () => number;
+  #s: Record<keyof typeof SQL, StatementSync> | undefined;
+
+  constructor(cs: ControlStore, now: () => number = Date.now) {
+    this.#cs = cs;
+    this.#now = now;
+  }
+
+  // Prepared on first use: the agent chain's migrations have run by then.
+  get #sql(): Record<keyof typeof SQL, StatementSync> {
+    this.#s ??= Object.fromEntries(Object.entries(SQL).map(([k, q]) => [k, this.#cs.db.prepare(q)])) as Record<keyof typeof SQL, StatementSync>;
+    return this.#s;
+  }
+
+  /** The author's cursor on a branch id of a project, at whatever generation it was read. */
+  get(author: string, projectId: string, branch: string): Cursor | undefined {
+    const r = this.#sql.get.get(author, projectId, branch) as unknown as Row | undefined;
+    return r === undefined ? undefined : { rev: Number(r.rev), generation: { incarnation: r.incarnation, n: Number(r.generation) } };
+  }
+
+  /** Every cursor of an author (tests and the admin view). */
+  ofAuthor(author: string): ReadonlyArray<Cursor & { readonly projectId: string; readonly branch: string }> {
+    return (this.#sql.ofAuthor.all(author) as unknown as Array<Row & { projectId: string; branch: string }>).map((r) => ({
+      projectId: r.projectId,
+      branch: r.branch,
+      rev: Number(r.rev),
+      generation: { incarnation: r.incarnation, n: Number(r.generation) },
+    }));
+  }
+
+  /**
+   * The first committed write of an author on a branch with no cursor: the row starts at the
+   * write's stamp (its base) and generation. A row written meanwhile (an ack) is kept.
+   */
+  seed(author: string, projectId: string, branch: string, at: Cursor): void {
+    this.#sql.seed.run(author, projectId, branch, at.rev, at.generation.incarnation, at.generation.n, this.#now());
+  }
+
+  /**
+   * The ack of an opened receipt at the branch's generation `now` (module docs): moves the cursor
+   * to `through`, or seeds it there when there is no row at the receipt's generation; otherwise
+   * nothing moves. Answers whether it moved and the cursor after (none when there is no row at
+   * the current generation).
+   */
+  ack(r: ReceiptBody, now: Generation): { readonly moved: boolean; readonly rev?: number } {
+    return this.#cs.tx(() => {
+      const row = this.get(r.author, r.projectId, r.branch);
+      const current = row !== undefined && sameGeneration(row.generation, now) ? row.rev : undefined;
+      const unchanged = current === undefined ? { moved: false } : { moved: false, rev: current };
+      if (!sameGeneration(r.generation, now)) return unchanged;
+      // A row at the receipt's generation moves only from inside the delivered interval.
+      if (row !== undefined && sameGeneration(row.generation, r.generation) && !(r.from <= row.rev && row.rev < r.through)) return unchanged;
+      this.#sql.put.run(r.author, r.projectId, r.branch, r.through, r.generation.incarnation, r.generation.n, this.#now());
+      return { moved: true, rev: r.through };
+    });
+  }
+}

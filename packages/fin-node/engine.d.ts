@@ -138,6 +138,14 @@ export declare class Engine {
    * at most 10,000: `truncated`). A read: writes nothing, works on a follower (plan 5E Decision 7).
    */
   reviewPlan(reqJson: string): Promise<string>;
+  /**
+   * `branch.seen`'s summary (arch D41, #303): the records of authors other than `reader` on
+   * `branch` with `from < rev <= upTo`, oldest first, at most 20 (each with at most 16 entity
+   * ids and their total), the rest counted in `more`; `through` is `upTo` (at most the head) when
+   * none is left out, else the last listed rev. Resolves to `{head, generation, through, others,
+   * more}` JSON, read together. A read: works on a follower.
+   */
+  branchSeen(branch: string, from: number, upTo: number, reader: string): Promise<string>;
   /** `HistoryReq` JSON (`to`: undo back to a checkpoint); resolves to the `HistoryResult` JSON. */
   undo(reqJson: string, metaJson?: string): Promise<string>;
   /** `HistoryReq` JSON; resolves to the `HistoryResult` JSON. */
