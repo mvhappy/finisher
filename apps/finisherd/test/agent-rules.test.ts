@@ -349,6 +349,56 @@ describe("the policy", () => {
     expect(asked).toEqual([]);
   });
 
+  test("branch_fields_are_read (#533): a review request is held on its source and its into, main when it omits it", async () => {
+    const asked: string[] = [];
+    const counting: ChainProjects = { ...PROJECTS, resolveBranch: (p, ref) => (asked.push(ref), PROJECTS.resolveBranch(p, ref)) };
+    const run = (rules: readonly Rule[], payload: Record<string, unknown>) =>
+      Effect.runPromise(commandRules(source(rules), { get: (id) => (id === SESSION.id ? SESSION : undefined) })({ ...policyInput("review.request", payload), projects: counting }));
+    const onMain = [rule("user", "deny", "rpc:review.request", { branch: "main" })];
+    const req = { projectId: "01P", title: "t" };
+    // `into` omitted is `main` (the handler's default), named or as the source.
+    expect(await run(onMain, { ...req, source: "br1" })).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    expect(await run(onMain, { ...req, source: "br1", into: "main" })).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    expect(await run(onMain, { ...req, source: "main", into: "br2" })).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    expect(await run(onMain, { ...req, source: "br1", into: "br2" })).toBeUndefined();
+    // Any reference holds on the source.
+    expect(await run([rule("user", "deny", "rpc:review.request", { branch: "review" })], { ...req, source: "br2", into: "br1" })).toMatchObject({ deny: {} });
+    // A rule that cannot decide the call resolves nothing (#342).
+    asked.length = 0;
+    expect(await run([rule("user", "deny", "checkpoint", { branch: "main" })], { ...req, source: "br1" })).toBeUndefined();
+    expect(await run([rule("user", "allow", "**", { branch: "main" })], { ...req, source: "br1" })).toBeUndefined();
+    expect(asked).toEqual([]);
+  });
+
+  test("kind_branch_fields_are_read (#534): a submitted job is held on its params' branch, its kind's default when it omits it", async () => {
+    const asked: string[] = [];
+    const counting: ChainProjects = { ...PROJECTS, resolveBranch: (p, ref) => (asked.push(ref), PROJECTS.resolveBranch(p, ref)) };
+    const withDefault = [{ field: "branch", default: "main" as const }];
+    const run = (rules: readonly Rule[], payload: Record<string, unknown>, kindBranchFields?: readonly { field: string; default?: "main" }[]) =>
+      Effect.runPromise(
+        commandRules(source(rules), { get: (id) => (id === SESSION.id ? SESSION : undefined) })({ ...policyInput("jobs.submit", payload), projects: counting, ...(kindBranchFields === undefined ? {} : { facts: { kindBranchFields } }) }),
+      );
+    const onMain = [rule("user", "deny", "rpc:jobs.submit", { branch: "main" })];
+    const job = { kind: "test.kind", project: "01P" };
+    expect(await run(onMain, { ...job, params: { branch: "main" } }, withDefault)).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    // The kind's default, as its handler reads it.
+    expect(await run(onMain, { ...job, params: {} }, withDefault)).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    expect(await run(onMain, { ...job, params: { branch: "br1" } }, withDefault)).toBeUndefined();
+    // A non-string value is the default too, as the handler's `?? "main"` reads `null`.
+    expect(await run(onMain, { ...job, params: { branch: null } }, withDefault)).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    // No default without the job's project; a required field with no default holds only when named.
+    expect(await run(onMain, { kind: "test.kind", params: {} }, withDefault)).toBeUndefined();
+    expect(await run(onMain, { ...job, params: {} }, [{ field: "branch" }])).toBeUndefined();
+    expect(await run(onMain, { ...job, params: { branch: "main" } }, [{ field: "branch" }])).toMatchObject({ deny: {} });
+    // A kind that declares none (or no kind facts at all) reads no branch.
+    expect(await run(onMain, { ...job, params: { branch: "main" } }, [])).toBeUndefined();
+    expect(await run(onMain, { ...job, params: { branch: "main" } })).toBeUndefined();
+    // A rule that cannot decide the call resolves nothing (#342).
+    asked.length = 0;
+    expect(await run([rule("user", "deny", "checkpoint", { branch: "main" })], { ...job, params: { branch: "main" } }, withDefault)).toBeUndefined();
+    expect(asked).toEqual([]);
+  });
+
   test("closed_project_sizes_from_the_index (#342 review): a relative add's size is read from the indexed folder while it names the project", async () => {
     const dir = mkdtempSync(join(tmpdir(), "finisher-rules-closed-"));
     onTestFinished(() => rmSync(dir, { recursive: true, force: true }));

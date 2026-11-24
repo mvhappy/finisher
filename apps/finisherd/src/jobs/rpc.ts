@@ -68,6 +68,10 @@ export function chainJobs(engine: JobEngine): ChainJobs {
       // A kind's scopes are names of `SCOPES`; one that is not is held by no principal (fail closed).
       return k?.rpc === true ? (k.scopes as ReadonlyArray<Scope>) : undefined;
     },
+    kindBranchFields: (kind) => {
+      const k = engine.kinds.kind(kind);
+      return k?.rpc === true ? (k.branchFields ?? []) : undefined;
+    },
   };
 }
 

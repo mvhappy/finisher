@@ -7,7 +7,7 @@
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
-import { type FinError, isDevice, type Principal, type RpcRule, type RuleFacts, type Scope, WORKSPACE_DIR } from "@finisher/contracts";
+import { type BranchField, type FinError, isDevice, type Principal, type RpcRule, type RuleFacts, type Scope, WORKSPACE_DIR } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import type { CataloguedFile } from "../library/reach.ts";
@@ -53,6 +53,8 @@ export interface ChainJobs {
   relation(principal: Principal, id: string): "own" | "other" | "none";
   /** The scopes of `kind` when clients may submit it (`KindSpec.rpc`), else `undefined`. */
   kindScopes(kind: string): ReadonlyArray<Scope> | undefined;
+  /** The `params` fields naming the branch of a `kind` clients may submit (`KindSpec.branchFields`, #534), else `undefined`. */
+  kindBranchFields(kind: string): ReadonlyArray<BranchField> | undefined;
 }
 
 /** What the chain needs from the reviews store (5E Decisions 16–17, 23): it reads, never changes. */
@@ -229,6 +231,8 @@ export function resolve(
       const kind = field(payload, "kind");
       const scopes = typeof kind === "string" ? job?.jobs?.kindScopes(kind) : undefined;
       if (scopes !== undefined) facts = { ...facts, kindScopes: scopes };
+      const branchFields = typeof kind === "string" ? job?.jobs?.kindBranchFields(kind) : undefined;
+      if (branchFields !== undefined) facts = { ...facts, kindBranchFields: branchFields };
     }
     // A writing command needs `project.write`: a rule without the commands' view would let
     // every run through on `project.read` alone, a wiring defect, never an open rule.
