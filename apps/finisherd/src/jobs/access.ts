@@ -55,9 +55,10 @@ export function seer(p: Principal): (job: Pick<JobView, "owner" | "project" | "l
  */
 export function relationOf(p: Principal, job: JobView | undefined): "own" | "other" | "none" {
   if (job === undefined || !canSee(p, job)) return "none";
-  // Whose job it is, not a refusal: as `other` it needs `jobs.control`, which the console and
-  // devices hold anyway; whether guard jobs need a person present is #625's decision.
-  // person-check: ownership of a guard job (#625)
+  // Whose job it is, not a refusal: as `other` it needs `jobs.control`, and that scope is enough.
+  // No person-present rule here: a person present is asked only for genuinely risky actions,
+  // and controlling a guard job is not one (owner decision, #625).
+  // person-check: ownership of a guard job, not a presence check (#625)
   return owns(p, job) && (p.human || job.via === undefined) ? "own" : "other";
 }
 
