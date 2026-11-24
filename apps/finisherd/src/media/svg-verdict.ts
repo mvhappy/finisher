@@ -27,12 +27,12 @@
 // whose newest stamp was older than [`SVG_STAMP_GRANULARITY_MS`] when its read started (git's racy
 // index rule, #277): a same-size rewrite in the stamp's own tick (FAT's 2 s, exFAT's 10 ms, a kernel
 // tick) keeps the identity, so a file changed that lately is hashed again on each poll; any later
-// rewrite moves the stamp. The clock is this host's: a network file system whose server's clock
-// runs behind by about the granularity or more can still keep a racy hash. The identity must also
-// have been seen unchanged for more than the granularity on the monotonic clock (#600), so a step of
-// the wall clock (NTP) settles no racy file; a stamp ahead of the wall clock (`touch -d`, an
-// extracted archive, a file server ahead) is settled by that observation alone, not hashed on every
-// poll until its date. Identities seen and not yet settled are bounded ([`SVG_OBSERVATIONS_KEPT`],
+// rewrite moves the stamp. The identity must also have been seen unchanged for more than the
+// granularity on the monotonic clock (#600), so a step of the wall clock (NTP), or a file server's
+// clock running behind this host's, settles no racy file (the wall-clock rule is kept beside it as
+// belt and braces); a stamp ahead of the wall clock (`touch -d`, an extracted archive, a file server
+// ahead) is settled by that observation alone, not hashed on every poll until its date. So a file is
+// read and hashed twice before its hash is kept (again after its hash leaves the cache). Identities seen and not yet settled are bounded ([`SVG_OBSERVATIONS_KEPT`],
 // oldest out first: one pushed out is only seen afresh). A stale stat a network file system's
 // attribute cache returns (`acregmin`/`actimeo`) after another client's rewrite is not seen. Files are read
 // and hashed one at a time (concurrent polls of one file share one read), each read at most

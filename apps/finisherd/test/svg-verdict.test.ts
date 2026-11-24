@@ -552,13 +552,14 @@ describe("media.svgVerdict", () => {
     // The swap runs after the read's own lstat (the second: the first is the poll's cache lookup).
     let swapIn: () => void = () => {};
     let stats = 0;
+    let swaps = 0;
     const hooked: SvgVerdictDeps = {
       ...deps,
       fs: {
         stat: async (p: string) => {
           const st = lstatSync(p, { bigint: true });
           if (!st.isFile()) throw Object.assign(new Error("not a regular file"), { code: "ENOTREG" });
-          if (++stats === 2) swapIn();
+          if (++stats === 2) (swapIn(), swaps++);
           return st;
         },
       },
@@ -570,6 +571,8 @@ describe("media.svgVerdict", () => {
         renameSync(`${path}.link`, path);
       };
       expect(reasonOf(await err(hooked, "sw"))).toEqual(["ORIGINALS_MISSING", "io"]);
+      // The swap ran, between the read's lstat and its open (a moved stat order would skip it).
+      expect(swaps).toBe(1);
       rmSync(path);
       writeFileSync(path, svg("#0d0d0d"));
       stats = 0;
@@ -578,6 +581,7 @@ describe("media.svgVerdict", () => {
         renameSync(`${path}.new`, path);
       };
       expect(reasonOf(await err(hooked, "sw"))).toEqual(["ORIGINALS_MISSING", "io"]);
+      expect(swaps).toBe(2);
       expect(digested).toEqual([]);
     } finally {
       rmSync(outside, { recursive: true, force: true });
