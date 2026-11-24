@@ -11,20 +11,28 @@
 //   most 256 MiB.
 // - **Writes** are temp-then-rename in the target's folder (arch §6.7), so a reader never sees
 //   half a file; `create` refuses an existing file, `append` rewrites the whole file.
-// - **The file the rules decided on** (`WorkspaceLimits.opened`, #589 gap 3; spec agent §7.4):
-//   a call the path rules resolved runs on that file or not at all. A read opens first, then
-//   compares the open file's identity (`dev:ino`, bigint; on Windows the volume serial and file
-//   index Node reports) with the decided path's; a write compares, right before its rename, its
-//   folder's identity and its name with the decided path's (Node has no `renameat`, so a folder
-//   swapped between that check and the rename stays a residual); a listing compares its folder's
-//   identity before reading it (Node lists a folder by path, not by handle). A mismatch, an
-//   identity that cannot be read or one of 0 is `CONFLICT {reason: targetChanged}`: retry, and
-//   the call is decided again on the file as it is now.
+// - **What the rules decided on** (`WorkspaceLimits.opened`, #589 gap 3, review B1; spec agent
+//   §7.4): a call the path rules resolved runs on that entry or not at all. The decision took the
+//   real path and, as it spelled it, the entry's own identity and its nearest existing folder's
+//   (`path-identity.ts`: `lstat`, so a link is never followed). The tool's own resolved path must
+//   be that real path (compared as the OS folds names, `foldFor`); then a read opens the file and
+//   compares the open handle's identity (`dev:ino` as bigint; on Windows the volume serial and the
+//   file index Node reports) with the decided one, so a link or a hard link put there after the
+//   decision is refused, never read; an append reads the old content through such a handle too;
+//   a write, right before its rename, requires its folder's real path to be the decided one's and
+//   the decided anchor folder to be still there by its identity, no link; a listing requires its
+//   folder to be the decided entry by identity (`lstat`). A mismatch, an identity the decision
+//   could not take, or one of 0 or all ones, is `CONFLICT {reason: targetChanged}`: retry, and the
+//   call is decided again on the entry as it is now. *Residual:* Node has no `renameat` and no
+//   listing by handle, so a folder swapped between that last check and a write's rename, or a
+//   listing's read, is not seen.
 import { randomBytes } from "node:crypto";
 import type { BigIntStats } from "node:fs";
 import { chmod, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { finError } from "../../errors.ts";
+import { foldFor } from "../cli-kernel.ts";
+import { type Decided, identity } from "../path-identity.ts";
 import type { ToolOutcome } from "../runtime-deps.ts";
 import { pathFree } from "./path-free.ts";
 
@@ -42,8 +50,8 @@ export interface WorkspaceLimits {
   readonly workspaceMax?: number;
   /** Compare paths case-insensitively (default: on Windows and macOS). */
   readonly fold?: boolean;
-  /** The real path the rules decided on (module docs): the call runs on that file or is refused. */
-  readonly opened?: string;
+  /** What the rules decided on (module docs, `path-identity.ts`): the call runs on that entry or is refused. */
+  readonly opened?: Decided;
 }
 
 const notAllowed = (path: string, reason: string) =>
@@ -70,13 +78,38 @@ const folds = (l: WorkspaceLimits) => l.fold ?? (process.platform === "win32" ||
 const changed = (rel: string) =>
   finError("CONFLICT", `${rel || "."} changed while this call was decided: it is not the file the rules decided on`, { path: rel, reason: "targetChanged" }, "retry this call: it is decided again on the file as it is now");
 
-/** A file's identity (module docs), or undefined when it cannot be compared (0: no identity). */
-const idOf = (st: BigIntStats | undefined) => (st === undefined || st.ino === 0n ? undefined : `${st.dev}:${st.ino}`);
+/** Whether two real paths name one entry as the OS compares names (`foldFor`). */
+const samePath = (a: string, b: string) => foldFor(process.platform)(a) === foldFor(process.platform)(b);
 
-/** Throws `CONFLICT {reason: targetChanged}` unless `have` is the file at `decided` (module docs). */
-async function sameAs(decided: string, have: BigIntStats, rel: string): Promise<void> {
-  const want = idOf(await stat(decided, { bigint: true }).catch(() => undefined));
-  if (want === undefined || want !== idOf(have)) throw changed(rel);
+/** Throws `targetChanged` unless the tool's resolved path is the decided one (module docs). */
+function atDecided(real: string, l: WorkspaceLimits, rel: string): void {
+  if (l.opened !== undefined && !samePath(real, l.opened.path)) throw changed(rel);
+}
+
+/** Throws `targetChanged` unless `st` is the decided entry by its identity (module docs). */
+function isDecided(st: BigIntStats, l: WorkspaceLimits, rel: string): void {
+  if (l.opened !== undefined && (l.opened.id === undefined || identity(st) !== l.opened.id)) throw changed(rel);
+}
+
+/** The old content of an appended file, through a handle held to the decided file (module docs). */
+async function oldContent(real: string, l: WorkspaceLimits, rel: string): Promise<Buffer> {
+  const fh = await open(real, "r");
+  try {
+    isDecided(await fh.stat({ bigint: true }), l, rel);
+    return await fh.readFile();
+  } finally {
+    await fh.close();
+  }
+}
+
+/** Throws `targetChanged` unless the write's folder is the decided one and its anchor is still there, no link (module docs). */
+async function inDecidedFolder(parent: string, real: string, l: WorkspaceLimits, rel: string): Promise<void> {
+  const o = l.opened;
+  if (o === undefined) return;
+  if (!samePath(join(parent, basename(real)), o.path) || o.anchor === undefined) throw changed(rel);
+  const a = await lstat(o.anchor.path, { bigint: true }).catch(() => undefined);
+  if (a === undefined || a.isSymbolicLink() || !a.isDirectory() || identity(a) !== o.anchor.id) throw changed(rel);
+  if (!samePath(await realpath(o.anchor.path).catch(() => ""), o.anchor.path)) throw changed(rel);
 }
 
 function inside(real: string, root: string, on: boolean): boolean {
@@ -141,10 +174,11 @@ async function read(args: Record<string, unknown>, root: string, l: WorkspaceLim
   const st = await stat(real).catch(() => undefined);
   if (st === undefined) throw finError("NOT_FOUND", `${rel}: no such file in the workspace`, { path: rel });
   if (!st.isFile()) throw finError("USAGE", `${rel} is not a file`, { path: rel });
+  atDecided(real, l, rel);
   const fh = await open(real, "r");
   try {
     // Opened first, then held to the file the rules decided on (module docs).
-    if (l.opened !== undefined) await sameAs(l.opened, await fh.stat({ bigint: true }), rel);
+    isDecided(await fh.stat({ bigint: true }), l, rel);
     const buf = Buffer.alloc(Math.max(0, Math.min(limit, st.size - offset)));
     const { bytesRead } = await fh.read(buf, 0, buf.length, offset);
     const end = offset + bytesRead;
@@ -157,6 +191,7 @@ async function read(args: Record<string, unknown>, root: string, l: WorkspaceLim
 async function write(args: Record<string, unknown>, root: string, l: WorkspaceLimits): Promise<ToolOutcome> {
   const { real, root: realRoot, rel } = await confine(args.path, root, l);
   if (rel === "") throw finError("USAGE", "path names the workspace itself", {});
+  atDecided(real, l, rel);
   const content = str(args.content, "content");
   const mode = args.mode ?? "create";
   if (mode !== "create" && mode !== "overwrite" && mode !== "append") throw finError("USAGE", "mode must be create, overwrite or append", { mode });
@@ -164,7 +199,7 @@ async function write(args: Record<string, unknown>, root: string, l: WorkspaceLi
   if (existing?.isDirectory()) throw finError("USAGE", `${rel} is a folder`, { path: rel });
   if (mode === "create" && existing !== undefined) throw finError("ALREADY_EXISTS", `${rel} already exists`, { path: rel }, "write it with mode overwrite or append");
   const before = existing?.isFile() ? existing.size : 0;
-  const bytes = mode === "append" && existing?.isFile() ? Buffer.concat([await readFile(real), Buffer.from(content, "utf8")]) : Buffer.from(content, "utf8");
+  const bytes = mode === "append" && existing?.isFile() ? Buffer.concat([l.opened === undefined ? await readFile(real) : await oldContent(real, l, rel), Buffer.from(content, "utf8")]) : Buffer.from(content, "utf8");
   const fileMax = l.fileMax ?? FILE_MAX;
   if (bytes.length > fileMax) throw finError("FILE_TOO_LARGE", `${rel} would be ${bytes.length} bytes; a workspace file is at most ${fileMax}`, { path: rel, size: bytes.length, limit: fileMax });
   const wsMax = l.workspaceMax ?? WORKSPACE_MAX;
@@ -177,11 +212,7 @@ async function write(args: Record<string, unknown>, root: string, l: WorkspaceLi
   const parent = await realpath(dirname(real));
   if (!inside(parent, realRoot, folds(l))) throw notAllowed(rel, "outside");
   // The folder and name the rules decided on (module docs): a rename lands by name in its folder.
-  if (l.opened !== undefined) {
-    const name = (p: string) => fold(basename(p).normalize("NFC"), folds(l));
-    if (name(l.opened) !== name(real)) throw changed(rel);
-    await sameAs(dirname(l.opened), await stat(parent, { bigint: true }), rel);
-  }
+  await inDecidedFolder(parent, real, l, rel);
   const tmp = join(parent, `.${randomBytes(6).toString("hex")}.tmp`);
   try {
     await writeFile(tmp, bytes, { flag: "wx", mode: 0o600 });
@@ -228,7 +259,10 @@ async function list(args: Record<string, unknown>, root: string, l: WorkspaceLim
   const st = await stat(real).catch(() => undefined);
   if (st === undefined) throw finError("NOT_FOUND", `${rel || "."}: no such folder in the workspace`, { path: rel });
   if (!st.isDirectory()) throw finError("USAGE", `${rel} is not a folder`, { path: rel });
-  if (l.opened !== undefined) await sameAs(l.opened, await stat(real, { bigint: true }), rel);
+  if (l.opened !== undefined) {
+    atDecided(real, l, rel);
+    isDecided(await lstat(real, { bigint: true }), l, rel);
+  }
   const all = await readdir(real, { withFileTypes: true });
   const entries = [];
   for (const e of all.slice(0, LIST_MAX)) {

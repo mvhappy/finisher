@@ -36,7 +36,8 @@
 // - **Fail closed:** a request whose path does not normalise (`spell` refuses it, no path where
 //   one is needed, an unknown workspace, past `TARGETS_HARD_MAX` targets) meets every path rule
 //   of its family that holds; its card names the request's text (`tool:<Tool>(<text>)`), never
-//   the bare tool.
+//   the bare tool. Such a deny, or one held for a rule folder that never answered, is `unsure`
+//   and yields to a deny that matched (`permissions.ts` reports it `late`, review I2).
 // - **Lifts:** a remembered allow lifts a path rule's `ask` as `RuleSet` lifts a text rule's: a
 //   proven remembered allow of exactly the card's command, for the session's project; never a
 //   `deny`, never a managed ask. The card and the lift key name the path the kernel resolves the
@@ -86,7 +87,10 @@ import type { Rule, Session } from "@finisher/contracts";
 import { cliResolve, globRoot, globRootText, guarded, patchPaths, refusedUnread, type Spelled, spell } from "./cli-paths.ts";
 import { envOf, type PathEnv, ruleFoldFor } from "./cli-kernel.ts";
 import { globMatch } from "./glob.ts";
-import { answered, kernelPathAsync } from "./path-probe.ts";
+import { answered } from "./path-probe.ts";
+import { type Decided, decidedOf, type Late } from "./path-identity.ts";
+import { resolveFolders } from "./path-folders.ts";
+export { RESOLVE_TTL_MS, RESOLVE_WAIT_MS } from "./path-folders.ts";
 import { givenOf, workspaceCwd, type WorkspaceOf } from "./session-workspace.ts";
 import { type FileTargets, holds, type Lifts, NOTHING_RESOLVED, RuleSet } from "./rules.ts";
 
@@ -111,11 +115,7 @@ export const MAX_TARGETS = 16;
 export const TARGETS_HARD_MAX = 1024;
 /** The write tools' path fields, in order (`permissions.ts` `WRITE_TOOLS`). */
 const WRITE_FIELDS = ["file_path", "notebook_path", "path"] as const;
-/** How long a rule folder's resolution is reused (module docs, "Cost"). */
-export const RESOLVE_TTL_MS = 5_000;
-/** How long a decision waits for a rule folder's resolution, from when it started. */
-export const RESOLVE_WAIT_MS = 100;
-/** The folders remembered per file system; the oldest settled one goes first past it. */
+/** The rule texts' splits remembered per file system; the oldest goes first past it. */
 const RESOLVE_MAX = 4_096;
 
 /** What a path rule needs of the request's context. */
@@ -136,6 +136,8 @@ export interface PathRuleContext {
   readonly text: string;
   /** What the layers' proven remembered allows may lift (`RuleSet`): an ask whose card's command one names exactly. */
   readonly lifts?: Lifts;
+  /** Take what each target resolved to as it is spelled (`path-identity.ts`; the built-in tools, #589). */
+  readonly bind?: boolean;
 }
 
 /** The path rule a request meets. */
@@ -150,6 +152,8 @@ export interface PathRuleHit {
   readonly command: string;
   /** An ask no remembered allow can lift (module docs, "Lifts"): its card offers no remember. */
   readonly remember?: false;
+  /** Held only because a path or the rule's folder did not normalise or answer (module docs, "Fail closed", "Cost"). */
+  readonly unsure?: true;
 }
 
 const field = (input: unknown, key: string): unknown => (input !== null && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>)[key] : undefined);
@@ -258,68 +262,6 @@ function patternCached(l: Lexical, real: string | null | undefined, env: PathEnv
   const pattern = patternOf(l, real, env, fold);
   patterns.set(l, { real, pattern });
   return pattern;
-}
-
-/** One rule folder's resolution (module docs, "Cost"). */
-interface Resolution {
-  /** The last answer (null: it does not resolve), undefined before the first. */
-  value: string | null | undefined;
-  /** When `value` was answered. */
-  at: number;
-  /** The resolution in flight, and when it started. */
-  pending: Promise<void> | undefined;
-  startedAt: number;
-}
-const resolutions = new WeakMap<PathEnv, Map<string, Resolution>>();
-
-/** Each folder's kernel view, as far as it is known within its wait (module docs, "Cost"). */
-async function resolveFolders(folders: ReadonlySet<string>, env: PathEnv): Promise<ReadonlyMap<string, string | null | undefined>> {
-  let cache = resolutions.get(env);
-  if (cache === undefined) resolutions.set(env, (cache = new Map()));
-  const now = Date.now();
-  const waits: Promise<void>[] = [];
-  let deadline = now;
-  for (const f of folders) {
-    let r = cache.get(f);
-    if (r === undefined) {
-      if (cache.size >= RESOLVE_MAX) {
-        for (const [k, v] of cache) {
-          if (v.pending === undefined) {
-            cache.delete(k);
-            break;
-          }
-        }
-      }
-      cache.set(f, (r = { value: undefined, at: 0, pending: undefined, startedAt: 0 }));
-    }
-    const entry = r;
-    // Never a second ask while one is pending (a dead mount would pile them up in the pool).
-    if (entry.pending === undefined && (entry.value === undefined || now - entry.at >= RESOLVE_TTL_MS)) {
-      entry.startedAt = now;
-      entry.pending = kernelPathAsync(f, env).then(
-        (v) => {
-          entry.value = v;
-          entry.at = Date.now();
-          entry.pending = undefined;
-        },
-        () => {
-          entry.value = null;
-          entry.at = Date.now();
-          entry.pending = undefined;
-        },
-      );
-    }
-    if (entry.pending !== undefined && entry.startedAt + RESOLVE_WAIT_MS > now) {
-      waits.push(entry.pending);
-      deadline = Math.max(deadline, entry.startedAt + RESOLVE_WAIT_MS);
-    }
-  }
-  if (waits.length > 0) {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([Promise.all(waits), new Promise<void>((done) => (timer = setTimeout(done, deadline - now)))]);
-    clearTimeout(timer);
-  }
-  return new Map([...folders].map((f) => [f, cache.get(f)?.value]));
 }
 
 /** The paths a request names (each a list of its spellings), whether it searches, and whether it is capped (never lifted); null: one does not normalise. */
@@ -447,8 +389,8 @@ export class RequestPaths {
   readonly #ctx: PathRuleContext;
   readonly #big: boolean;
   #resolved: Promise<{ readonly spelled: Spelling; readonly cwd: string | undefined; readonly resolved: boolean }> | undefined;
-  #spelled: Spelling | undefined;
-  #late = false;
+  #decided: readonly Decided[] | undefined;
+  #late: Late | undefined;
 
   constructor(tool: string, input: unknown, ctx: PathRuleContext, big: boolean) {
     this.class = liftClass(tool, ctx.writeTools);
@@ -460,26 +402,26 @@ export class RequestPaths {
 
   /** The request's spellings and the workspace's real path (null: one does not normalise, or is not resolved). */
   spelling(): Promise<{ readonly spelled: Spelling; readonly cwd: string | undefined; readonly resolved: boolean }> {
-    return (this.#resolved ??= this.#resolve().then((r) => ((this.#spelled = r.spelled), r)));
+    return (this.#resolved ??= this.#resolve());
   }
 
   /**
-   * What this decision resolved each target to (the first view's real path), once it did;
-   * undefined when nothing needed them or one did not normalise (`builtin/workspace-rules.ts`
-   * holds the call to that file).
+   * What this decision resolved each target to (`path-identity.ts`), taken as it was spelled for a
+   * request that binds (`PathRuleContext.bind`, at most `MAX_TARGETS`); undefined when nothing
+   * needed them or one did not normalise (`builtin/workspace-rules.ts` holds the call to it).
    */
-  opened(): readonly string[] | undefined {
-    return this.#spelled?.targets.map((views) => views[0]!.real);
+  opened(): readonly Decided[] | undefined {
+    return this.#decided;
   }
 
-  /** Whether a path or a rule's folder did not answer within its wait, so the rules failed closed (module docs, "Cost"). */
-  get late(): boolean {
+  /** What did not answer within its wait, so the rules failed closed (module docs, "Cost"); undefined: nothing. */
+  get late(): Late | undefined {
     return this.#late;
   }
 
-  /** A rule folder that never answered (`pathRuleHit`). */
-  markLate(): void {
-    this.#late = true;
+  /** Rule `rule`'s folder never answered (`pathRuleHit`). */
+  markLate(rule: string, folder: string): void {
+    this.#late ??= { what: "ruleFolder", rule, folder };
   }
 
   async #resolve(): Promise<{ readonly spelled: Spelling; readonly cwd: string | undefined; readonly resolved: boolean }> {
@@ -489,11 +431,13 @@ export class RequestPaths {
     const raw = rawOf(this.#tool, this.#input);
     if (workspace === undefined || raw === null || raw.targets > TARGETS_HARD_MAX) return none;
     if (!(await answered(probesOf(raw.raw, raw.pattern, workspace, this.#ctx.requestHome, env), env))) {
-      this.#late = true;
+      this.#late = { what: "path" };
       return none;
     }
     const { cwd, resolved } = cwdOf(this.#ctx, env);
     const spelled = spellingOf(this.#tool, this.#input, this.#ctx, env, cwd);
+    // Right as spelled, so the tool is held to what the rules then saw (`path-identity.ts`).
+    if (this.#ctx.bind === true && spelled !== null && spelled.targets.length <= MAX_TARGETS) this.#decided = spelled.targets.map((views) => decidedOf(views[0]!.real, env));
     return { spelled: spelled !== null && this.#capped(raw) ? { ...spelled, capped: true } : spelled, cwd, resolved };
   }
 
@@ -547,12 +491,15 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
   const lexical = spelled === null ? [] : applicable.map((r) => lexicalCached(split(r.command)!.path, cwd, ctx.home, env, given));
   const real = await resolveFolders(new Set(lexical.flatMap((l) => (l.folder === undefined ? [] : [l.folder]))), env);
   let ask: PathRuleHit | undefined;
+  // A deny held only for want of an answer yields to one that matched (review I2): returned last.
+  let unsureDeny: PathRuleHit | undefined;
   for (const [i, r] of applicable.entries()) {
     // The card's command: the first hit target no remembered allow lifts (else the first hit).
     let command: string | undefined;
     let lifted: boolean;
     // A search, a capped request, or a hit no remembered allow can lift (module docs, "Lifts", "The cap"): its card offers no remember.
     let never = spelled === null || spelled.search || spelled.capped === true;
+    const unsure = spelled === null || (lexical[i]!.folder !== undefined && real.get(lexical[i]!.folder!) === undefined);
     if (spelled === null) {
       // A path that does not normalise has no resolved file to remember: never lifted.
       command = `tool:${tool}(${ctx.text})`;
@@ -563,7 +510,7 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
       command = `tool:${tool}(${first === undefined ? ctx.text : targetOf(first, env).path})`;
       lifted = false;
       never = true;
-      paths.markLate();
+      paths.markLate(r.id, lexical[i]!.folder!);
     } else {
       const l = lexical[i]!;
       const p = patternCached(l, l.folder === undefined ? undefined : real.get(l.folder), env, fold);
@@ -582,8 +529,9 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
       }
     }
     if (command === undefined) continue;
-    if (r.effect === "deny") return { effect: "deny", rule: r, command };
-    if (ask === undefined && !lifted) ask = { effect: "ask", rule: r, command, ...(never ? { remember: false as const } : {}) };
+    if (r.effect === "deny" && !unsure) return { effect: "deny", rule: r, command };
+    if (r.effect === "deny") unsureDeny ??= { effect: "deny", rule: r, command, unsure: true };
+    else if (ask === undefined && !lifted) ask = { effect: "ask", rule: r, command, ...(never ? { remember: false as const } : {}) };
   }
-  return ask;
+  return unsureDeny ?? ask;
 }

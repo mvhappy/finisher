@@ -108,7 +108,8 @@ import { type CliHomeRule, ruleFor } from "./cli-home-rule.ts";
 import type { PathEnv } from "./cli-kernel.ts";
 import { patchPaths } from "./cli-paths.ts";
 import { globMatch } from "./glob.ts";
-import { DENIED, guardJob, type PathAnswer, type PathJob, writeJob } from "./path-job.ts";
+import { guardJob, LATE, type PathAnswer, type PathJob, writeJob } from "./path-job.ts";
+import type { Decided, Late } from "./path-identity.ts";
 import { pathRuleHit, RequestPaths } from "./path-rules.ts";
 import { pathWorker, type PathWorker } from "./path-worker.ts";
 import { exactlyRememberable } from "./remember.ts";
@@ -168,6 +169,8 @@ export interface ProviderRequest {
   readonly finalAsk?: boolean;
   /** The CLI's own shell (`shellToolsOf`): `unconfined: "cli"` reads as unconfined (module docs; set by the runtime). */
   readonly nativeShell?: boolean;
+  /** Take what each target resolved to as the rules spell it (`Explained.opened`; the built-in workspace tools). */
+  readonly bind?: boolean;
 }
 
 /** A decision and why: the rule and layer that decided, or the mode. */
@@ -182,16 +185,20 @@ export interface Explained {
   readonly folder?: string;
   /** An ask no remembered allow can lift (a search, a path that does not normalise or walks elsewhere): its card offers no remember. */
   readonly remember?: false;
-  /** What the decision resolved each target to, when it resolved them (`RequestPaths.opened`): the built-in tools open exactly that file. */
-  readonly opened?: readonly string[];
-  /** A path, a rule folder or the path worker did not answer in time, so the decision failed closed (`builtin/workspace-rules.ts`, a decision taken again after a card). */
-  readonly late?: true;
+  /** What the decision resolved each target to, for a request that binds (`RequestPaths.opened`): the built-in tools open exactly that. */
+  readonly opened?: readonly Decided[];
+  /**
+   * What did not answer in time, when the decision failed closed for it (`builtin/workspace-rules.ts`,
+   * a decision taken again after a card); never on a deny a rule or check gave on its own.
+   */
+  readonly late?: Late;
 }
 
-/** What one decision learnt beside its answer (`Explained.opened`, `late`). */
+/** What one decision learnt beside its answer (`Explained.opened`, `late`); `certain`: a deny that waited on nothing. */
 interface Facts {
   paths?: RequestPaths;
-  late: boolean;
+  late?: Late;
+  certain?: boolean;
 }
 
 const field = (input: unknown, key: string): unknown => (input !== null && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>)[key] : undefined);
@@ -285,6 +292,7 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
         requestHome: req.cliHome?.home ?? d.home ?? homedir(),
         platform: d.platform ?? process.platform,
         writeTools: WRITE_TOOLS,
+        ...(req.bind === true ? { bind: true } : {}),
         text,
         ...(layered.lifts === undefined ? {} : { lifts: layered.lifts }),
       };
@@ -298,12 +306,16 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       const set = new RuleSet(big ? naming(layered.rules, req.tool) : layered.rules, layered.lifts);
       let o = set.decide(names, s, NOTHING_RESOLVED, specific, paths.class === "text" ? undefined : null);
       const command = o.command ?? names[0]!;
-      if (o.effect === "deny") return { decision: "deny", reason: "rule", rule: o.rule.id, layer: o.layer, command } satisfies Explained;
+      if (o.effect === "deny") {
+        facts.certain = true;
+        return { decision: "deny", reason: "rule", rule: o.rule.id, layer: o.layer, command } satisfies Explained;
+      }
       // A file tool's path rules, matched on its normalised path (`path-rules.ts`, AGENT-5).
       const p = yield* Effect.tryPromise({
         try: () => pathRuleHit(layered.rules, s, req.tool, pathCtx, paths),
         catch: (e) => finError("INTERNAL", `path rules cannot be decided: ${String(e)}`),
       });
+      facts.certain = p?.effect === "deny" && p.unsure !== true;
       if (p?.effect === "deny") return { decision: "deny", reason: "rule", rule: p.rule.id, layer: p.rule.layer, command: p.command } satisfies Explained;
       const unconfined = req.unconfined === true || req.unconfined === "cli";
       const guarded = req.cliHome !== undefined && CLI_HOME_TOOLS.has(req.tool);
@@ -336,8 +348,9 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
         };
         // An interrupted decision (its turn ended) takes its job out of the queue (`signal`, #576 review).
         answer = yield* Effect.promise((signal) => (d.paths ?? pathWorker()).run(job, d.platform, signal));
-        // A job the worker could not answer (a deadline, a dead worker) is `DENIED` itself.
-        if (answer === DENIED) facts.late = true;
+        // A job past a bound is `LATE` itself (a failure is `DENIED`: its own deny, never late).
+        if (answer === LATE) facts.late = { what: "pathWorker" };
+        facts.certain = answer !== LATE;
       }
       if (guarded) {
         const verdict = answer.verdict ?? "unresolvable";
@@ -373,11 +386,12 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
   // The decision, with what it resolved and whether it failed closed for want of time (`Explained`).
   const explain = (s: Session, req: ProviderRequest) =>
     Effect.gen(function* () {
-      const facts: Facts = { late: false };
+      const facts: Facts = {};
       const x: Explained = yield* decide(s, req, facts);
       const opened = facts.paths?.opened();
-      const late = facts.late || facts.paths?.late === true;
-      return { ...x, ...(opened === undefined ? {} : { opened }), ...(late ? { late: true as const } : {}) } satisfies Explained;
+      // A deny that waited on nothing late (a matching rule, a check answered in time) stands as it is.
+      const late = x.decision === "deny" && facts.certain === true ? undefined : (facts.late ?? facts.paths?.late);
+      return { ...x, ...(opened === undefined ? {} : { opened }), ...(late === undefined ? {} : { late }) } satisfies Explained;
     });
   return {
     explain,

@@ -22,6 +22,8 @@ import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { FakeAdapter, type FakeScript } from "../src/agent/fake.ts";
 import { insideWorkspace, providerPermissions, TOOL_TEXT_MAX, toolNames } from "../src/agent/permissions.ts";
 import { ProviderRequests } from "../src/agent/provider-requests.ts";
+import { DENIED, LATE, type PathAnswer } from "../src/agent/path-job.ts";
+import type { PathWorker } from "../src/agent/path-worker.ts";
 import { remember } from "../src/agent/remember.ts";
 import type { RuleSource } from "../src/agent/rules.ts";
 import { cataloguePricing, type ToolCall, type ToolExecutor, type ToolOutcome } from "../src/agent/runtime-deps.ts";
@@ -103,6 +105,28 @@ describe("decideProviderRequest", () => {
     expect(insideWorkspace("/w/S1", "/w/S1")).toBe(true);
     expect(insideWorkspace("/w/S1", "/w/S10/x")).toBe(false);
     expect(insideWorkspace("/w/S1", "a/../../x")).toBe(false);
+  });
+});
+
+describe("the path worker: a deadline is late, a failure is its own deny (#589 review I2)", () => {
+  const S = { id: "S1", projectId: "P1", mode: "plan", role: "editor" } as unknown as Session;
+  const write = { tool: "Write", input: { file_path: "notes.md", content: "x" } };
+  const withWorker = (answer: PathAnswer) => providerPermissions({ rules: source([]), dirOf: () => "/p", platform: "linux", paths: { run: async () => answer, prewarm: async () => true } as unknown as PathWorker });
+
+  test("past its deadline (LATE): the write check fails closed and the decision says what was late", async () => {
+    expect(await Effect.runPromise(withWorker(LATE).explain(S, write))).toMatchObject({ decision: "deny", reason: "mode", late: { what: "pathWorker" } });
+  });
+
+  test("a worker that failed (DENIED): the same deny, never reported late", async () => {
+    const x = await Effect.runPromise(withWorker(DENIED).explain(S, write));
+    expect(x).toMatchObject({ decision: "deny", reason: "mode" });
+    expect(x).not.toHaveProperty("late");
+  });
+
+  test("an answer in time: no deny, nothing late", async () => {
+    const x = await Effect.runPromise(withWorker({ inside: true }).explain(S, write));
+    expect(x).toMatchObject({ decision: "allow" });
+    expect(x).not.toHaveProperty("late");
   });
 });
 

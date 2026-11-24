@@ -75,8 +75,8 @@ export interface ToolCall {
   readonly input: unknown;
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
-  /** A built-in workspace tool's: the real path the rules decided on, the file it must open (`builtin/workspace-rules.ts`). */
-  readonly opened?: string;
+  /** A built-in workspace tool's: what the rules decided on, the entry it must open (`builtin/workspace-rules.ts`, `path-identity.ts`). */
+  readonly opened?: import("./path-identity.ts").Decided;
 }
 
 export interface ToolOutcome {

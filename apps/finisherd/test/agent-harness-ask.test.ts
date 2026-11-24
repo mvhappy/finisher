@@ -139,8 +139,7 @@ describe("harness.ask (AM-2)", () => {
   });
 
   test("cli_request_with_no_rule_asks: a codex request no rule names asks under harness.ask, on its most specific name", async () => {
-    // `opened`: what the decision resolved the path to (`Explained.opened`, #589 gap 3).
-    expect(await explain(READ)).toEqual({ ...HARNESS_ASK, command: NAME, opened: [expect.any(String)] });
+    expect(await explain(READ)).toEqual({ ...HARNESS_ASK, command: NAME });
     expect(await explain(cli("WebFetch", null))).toMatchObject({ ...HARNESS_ASK, command: "tool:WebFetch" });
     // Every mode, the policy's allow included.
     for (const mode of ["plan", "draft", "auto"] as const) expect(await explain(READ, session({ mode })), mode).toMatchObject(HARNESS_ASK);
@@ -164,7 +163,7 @@ describe("harness.ask (AM-2)", () => {
   test("remembered_allow_lifts_harness_ask: a proven projectLocal allow of exactly the name", async () => {
     const r = remembered(NAME);
     // N2: the audit names the remembered rule that lifted it, never the sandbox.
-    expect(await explain(READ)).toEqual({ decision: "allow", reason: "remembered", rule: r.id, layer: "local", command: NAME, opened: [expect.any(String)] });
+    expect(await explain(READ)).toEqual({ decision: "allow", reason: "remembered", rule: r.id, layer: "local", command: NAME });
   });
 
   test("harness_ask_bound_to_session_project: the session project's remembered allow lifts it, whatever projects the layering names", async () => {

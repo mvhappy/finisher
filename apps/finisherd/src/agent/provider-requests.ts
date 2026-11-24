@@ -148,7 +148,7 @@ export function denyMessage(why: { readonly reason: string; readonly rule?: stri
     case "targetMoved":
       return "A person allowed this call, but its path now leads to another file than the one they were asked about (a link moved). Retry the call to ask about the file it reaches now.";
     case "decisionLate":
-      return "A person allowed this call, but Finisher could not resolve its path in time when it decided it again. Retry the call.";
+      return "A person allowed this call, but Finisher could not resolve its path or a rule's folder in time when it decided it again (a slow or hung mount). Retry the call; while that stays slow, an allowed card cannot run it.";
     case "user":
       return "A person denied this call.";
     default:
@@ -182,7 +182,11 @@ async function deniedAgain(p: Pending): Promise<{ readonly reason: string; reado
   const decided = await p.decide();
   if (Exit.isFailure(decided)) return { reason: "rulesUnreadable" };
   const x = decided.value;
-  if (x.late === true && x.decision !== "allow") return { reason: "decisionLate" };
+  if (x.late !== undefined && x.decision !== "allow") {
+    // The person's log names what was late (a mount to fix); the model's message does not.
+    p.ctx.log("agent runtime: an allowed request could not be decided again in time", { ...x.late, tool: p.tool });
+    return { reason: "decisionLate" };
+  }
   if (x.decision === "deny") return { reason: x.reason, ...(x.rule === undefined ? {} : { rule: x.rule }), ...(x.layer === undefined ? {} : { layer: x.layer }), ...(x.folder === undefined ? {} : { folder: x.folder }) };
   if (x.decision === "ask" && x.command !== p.command) return { reason: "targetMoved" };
   return undefined;
