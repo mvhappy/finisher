@@ -76,7 +76,7 @@ import { grantTable, sessionOwner } from "../sandbox/broker.ts";
 import { resolveSandboxExecPath } from "../sandbox/exec.ts";
 import { killAll, startProcess } from "../sandbox/launch.ts";
 import { SCOPE_ENV, sweepMarked } from "../sandbox/marked-sweep.ts";
-import { forgetMarker, recordMarker, sweepDone } from "./scope-marker.ts";
+import { forgetMarker, MAX_MARKERS, recordMarker, sweepDone } from "./scope-marker.ts";
 import { currentSandboxStatus, profileWarning, type SandboxWarning } from "../sandbox/status.ts";
 import { type CliHome, cliEnv, cliHomeRule, ownHome, resolveCliHome, type Unconfinable } from "./cli-home.ts";
 import { unconfinedGuard } from "./cli-unconfined.ts";
@@ -350,8 +350,9 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       unlaunched.v = mode === "direct" || cliDirect;
       // Before any process: a crash then leaves the marker for the next start's sweep (issue #526).
       if (unlaunched.v && (process.platform === "linux" || process.platform === "darwin")) {
-        recordMarker(base.sessionDir, marker);
+        const evicted = recordMarker(base.sessionDir, marker);
         recorded = base.sessionDir;
+        if (evicted > 0) deps.log?.(`sandbox: ${b.id} held ${MAX_MARKERS} sandbox markers; the oldest was dropped unswept`);
       }
       if (mode === "launcher") {
         checkInput(base, status.os);
@@ -458,7 +459,7 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       // What left its group without the launcher (module docs), on this host (`platform` may be
       // a test's): Linux and macOS.
       if (unlaunched.v && (process.platform === "linux" || process.platform === "darwin")) {
-        const swept = await sweepMarked(marker).catch(() => ({ outcome: "failed" as const, killed: [] }));
+        const swept = await (deps.markedSweep ?? sweepMarked)(marker).catch(() => ({ outcome: "failed" as const, killed: [] }));
         // A sweep that skipped or ran out says so; one that found nothing, or swept all, is quiet.
         // A fixed word, never an error's text (review r4 O2: nothing it carries reaches the log).
         if (swept.outcome !== "none" && swept.outcome !== "swept") deps.log?.(`sandbox: the marked sweep of ${b.id} at close: ${swept.outcome} (${swept.killed.length} killed)`);

@@ -5,7 +5,7 @@
 // a garbled, oversized or linked file sweeps nothing unrelated.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Session } from "@finisher/contracts";
@@ -16,7 +16,7 @@ import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { FakeAdapter } from "../src/agent/fake.ts";
 import { openSessionSandbox, type SessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { ensureHostDirs, sweepHostSandboxes } from "../src/agent/session-dirs.ts";
-import { forgetMarker, MAX_BYTES, readMarkers, recordMarker, SCOPE_FILE, type ScopeSweepDeps, sweepScopeMarkers } from "../src/agent/scope-marker.ts";
+import { forgetMarker, MAX_BYTES, MAX_MARKERS, readMarkers, recordMarker, SCOPE_FILE, type ScopeSweepDeps, sweepScopeMarkers } from "../src/agent/scope-marker.ts";
 import { AgentStore } from "../src/agent/store.ts";
 import { openControlStore } from "../src/control/db.ts";
 import { procIsOurs, SCOPE_ENV, scanMarked } from "../src/sandbox/marked-sweep.ts";
@@ -125,6 +125,38 @@ describe("the scope marker file", () => {
     // No agents directory at all: nothing.
     expect(await sweepScopeMarkers(join(tmp, "none"), { sweep: s.sweep })).toEqual([]);
   });
+
+  // Not as root (it opens anything) nor on Windows (no modes): a file this user cannot open stands
+  // in for a transient failure (EMFILE, EIO).
+  test.runIf(process.platform !== "win32" && process.getuid?.() !== 0)("a file that cannot be opened is kept whole: never rewritten without its other markers", async () => {
+    const [a, b, c] = [marker(), marker(), marker()];
+    const dir = sessionDir();
+    recordMarker(dir, a);
+    recordMarker(dir, b);
+    // (The tmp tree is removed after the test whatever this file's mode: its directory is ours.)
+    chmodSync(fileIn(dir), 0o000);
+    expect(() => readMarkers(dir)).toThrow(/^the sandbox marker file cannot be read \(EACCES\)$/);
+    // The record fails (the sandbox's open then fails); the drop and the sweep leave the file.
+    expect(() => recordMarker(dir, c)).toThrow(/cannot be read/);
+    forgetMarker(dir, a);
+    const s = spy(() => "none");
+    expect(await sweepScopeMarkers(join(tmp, "data", "agents"), { sweep: s.sweep })).toEqual([{ dir: SESSION_ID, outcome: "failed", killed: [] }]);
+    expect(s.asked).toEqual([]);
+    chmodSync(fileIn(dir), 0o600);
+    expect(readMarkers(dir)).toEqual([a, b]);
+  });
+
+  test("a full file evicts its oldest marker for a new one", () => {
+    const dir = sessionDir();
+    const all = Array.from({ length: MAX_MARKERS }, marker);
+    for (const m of all) expect(recordMarker(dir, m)).toBe(0);
+    const fresh = marker();
+    expect(recordMarker(dir, fresh)).toBe(1);
+    expect(readMarkers(dir)).toEqual([...all.slice(1), fresh]);
+    // One already there is moved last, nothing evicted.
+    expect(recordMarker(dir, all[5]!)).toBe(0);
+    expect(readMarkers(dir)).toHaveLength(MAX_MARKERS);
+  });
 });
 
 const withAgent = (agent: SandboxStatus["agent"]): (() => SandboxStatus) => () => ({ ...sandboxStatus(), agent });
@@ -139,10 +171,10 @@ function deps(): SessionSandboxDeps {
 }
 const session = { id: SESSION_ID, projectId: "01P0000000000000000000000A", harness: "fake", mode: "draft" } as unknown as Session;
 
-/** A direct-mode session sandbox, open in a scope of its own. */
-async function openBox(): Promise<{ box: SessionSandbox; close: () => Promise<void> }> {
+/** A direct-mode session sandbox, open in a scope of its own (`extra` over the test's deps). */
+async function openBox(extra: Partial<SessionSandboxDeps> = {}): Promise<{ box: SessionSandbox; close: () => Promise<void> }> {
   const scope = await Effect.runPromise(Scope.make());
-  const box = await Effect.runPromise(Scope.provide(scope)(openSessionSandbox(session, "fake", deps())) as Effect.Effect<SessionSandbox>);
+  const box = await Effect.runPromise(Scope.provide(scope)(openSessionSandbox(session, "fake", { ...deps(), ...extra })) as Effect.Effect<SessionSandbox>);
   return { box, close: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
 }
 
@@ -208,6 +240,49 @@ describe.runIf(RECORDS)("the sandbox records its marker", () => {
       await close();
     }
     expect(existsSync(fileIn(dir))).toBe(false);
+  });
+
+  test("a close whose sweep did not finish keeps the marker for the next start", async () => {
+    const dir = join(tmp, "data", "agents", SESSION_ID);
+    for (const outcome of ["incomplete:deadline", "throw"] as const) {
+      const s = spy(() => outcome);
+      const { box, close } = await openBox({ markedSweep: s.sweep });
+      const m = box.env[SCOPE_ENV]!;
+      await close();
+      expect(s.asked, outcome).toEqual([m]);
+      expect(readMarkers(dir), outcome).toEqual([m]);
+      forgetMarker(dir, m);
+    }
+  });
+
+  test("an open that fails after the record drops the marker", async () => {
+    const dir = join(tmp, "data", "agents", SESSION_ID);
+    const seen: Array<string[] | undefined> = [];
+    // A CLI home (the fake's, test hooks) makes the open build its guard after the record: it fails there.
+    const parent = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: join(tmp, "home"), LANG: "C.UTF-8", FIN_FAKE_HOME: join(tmp, "home", ".fake") };
+    const agentDenyRead = (() => {
+      seen.push(readMarkers(dir));
+      throw new Error("no deny list");
+    }) as unknown as NonNullable<SessionSandboxDeps["agentDenyRead"]>;
+    await expect(openBox({ parent, agentDenyRead })).rejects.toThrow();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toHaveLength(1);
+    expect(existsSync(fileIn(dir))).toBe(false);
+  });
+
+  test("a full file's oldest marker is evicted and logged, the open goes on", async () => {
+    const dir = sessionDir();
+    const all = Array.from({ length: MAX_MARKERS }, marker);
+    for (const m of all) recordMarker(dir, m);
+    const log: string[] = [];
+    const { box, close } = await openBox({ log: (l) => void log.push(l) });
+    try {
+      expect(readMarkers(dir)).toEqual([...all.slice(1), box.env[SCOPE_ENV]]);
+      expect(log).toEqual([`sandbox: ${SESSION_ID} held ${MAX_MARKERS} sandbox markers; the oldest was dropped unswept`]);
+    } finally {
+      await close();
+    }
+    expect(readMarkers(dir)).toEqual(all.slice(1));
   });
 });
 
