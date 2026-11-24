@@ -107,9 +107,12 @@ impl<'a> Judge<'a> {
             let kind = kinds(&sent);
             let mut found = entities(&fp, &created, kind.copies);
             // A put-back item comes back into its link group: the group is read too, by its
-            // value (a group already listed is upgraded, as `entities` merges roles).
+            // value; none our transaction made, as `entities`. A group already listed is
+            // upgraded, as `entities` merges roles. No footprint lists a group today (a
+            // restore's names what its items use, never their group), so the upgrade has no
+            // reachable case to test; it keeps the read whole if one ever does.
             for g in groups(&tx.ops[k]) {
-                if g.contains('$') {
+                if g.contains('$') || created.contains(&g) {
                     continue;
                 }
                 match found.iter_mut().find(|(x, _)| *x == g) {

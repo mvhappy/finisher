@@ -451,12 +451,15 @@ fn commutes(log: &Log, (seen, base): (usize, usize), ours: &[G]) -> Result<Case,
     if left.as_ref().map(blank) == right.as_ref().map(blank) {
         return Ok(Case::Renamed);
     }
-    let renamed = |p: &Project| unordered(&blank(p));
-    // List order is excused only when ours places nothing at an index: else its own place
-    // in the list is what differs.
-    let ours_places = sent.ops.iter().any(names_an_index);
-    if !ours_places
-        && sent.ops.iter().any(appends_to_a_list)
+    // List order is excused only in the lists ours places nothing into at an index: in one
+    // it does, its own place in the list is what differs, so that list is compared in order.
+    let keep: Vec<List> = sent
+        .ops
+        .iter()
+        .filter_map(|op| indexed_list(frame, op))
+        .collect();
+    let renamed = |p: &Project| unordered(&blank(p), &keep);
+    if sent.ops.iter().any(appends_to_a_list)
         && left.as_ref().map(renamed) == right.as_ref().map(renamed)
     {
         return Ok(Case::Appended);
@@ -469,7 +472,7 @@ fn commutes(log: &Log, (seen, base): (usize, usize), ours: &[G]) -> Result<Case,
         .iter()
         .flat_map(|&r| &log.records[r].tx.ops)
         .any(names_an_index);
-    if same_members && indexed && !ours_places {
+    if same_members && indexed {
         return Ok(Case::Reindexed);
     }
     let excused = sent.ops.iter().filter_map(placed).any(|(track, p)| {
@@ -516,15 +519,62 @@ fn names_an_index(op: &Op) -> bool {
     }
 }
 
-/// `p` with its ordered lists (timelines, tracks, effects) sorted by id.
-fn unordered(p: &Project) -> Project {
+/// An ordered list of the project.
+#[derive(Debug, PartialEq)]
+enum List {
+    Timelines,
+    /// A timeline's tracks.
+    Tracks(String),
+    /// An item's effects.
+    Effects(String),
+    FontFallback,
+}
+
+/// The list `op` places into at an absolute index ([`names_an_index`]), as `p` (the state it
+/// applies to) holds it. `None` for one in a list of ours' own new entity (a placeholder):
+/// no record of bob's is in it.
+fn indexed_list(p: &Project, op: &Op) -> Option<List> {
+    let list = match op {
+        Op::TrackAdd(a) => List::Tracks(a.index.and(Some(a.timeline.clone()))?),
+        Op::EffectAdd(a) => List::Effects(a.at.and(Some(a.item.clone()))?),
+        Op::FontPin(f) => f.fallback.and(Some(List::FontFallback))?,
+        Op::TrackMove(m) => List::Tracks(
+            p.timelines
+                .iter()
+                .find(|tl| tl.tracks.iter().any(|t| t.id == m.track))?
+                .id
+                .clone(),
+        ),
+        Op::EffectMove(m) => List::Effects(m.item.clone()),
+        Op::TrackRestore(r) => List::Tracks(r.timeline.clone()),
+        Op::TimelineRestore(_) => List::Timelines,
+        Op::EffectRestore(r) => List::Effects(r.item.clone()),
+        _ => return None,
+    };
+    match &list {
+        List::Tracks(x) | List::Effects(x) if x.starts_with('$') => None,
+        _ => Some(list),
+    }
+}
+
+/// `p` with its ordered lists (timelines, tracks, effects, the font fallback) sorted by id,
+/// except those in `keep`.
+fn unordered(p: &Project, keep: &[List]) -> Project {
     let mut p = p.clone();
-    p.fonts.fallback.sort();
-    p.timelines.sort_by(|a, b| a.id.cmp(&b.id));
+    if !keep.contains(&List::FontFallback) {
+        p.fonts.fallback.sort();
+    }
+    if !keep.contains(&List::Timelines) {
+        p.timelines.sort_by(|a, b| a.id.cmp(&b.id));
+    }
     for tl in &mut p.timelines {
-        tl.tracks.sort_by(|a, b| a.id.cmp(&b.id));
+        if !keep.contains(&List::Tracks(tl.id.clone())) {
+            tl.tracks.sort_by(|a, b| a.id.cmp(&b.id));
+        }
         for i in tl.tracks.iter_mut().flat_map(|t| &mut t.items) {
-            i.common.effects.sort_by(|a, b| a.id.cmp(&b.id));
+            if !keep.contains(&List::Effects(i.id.clone())) {
+                i.common.effects.sort_by(|a, b| a.id.cmp(&b.id));
+            }
         }
     }
     p
