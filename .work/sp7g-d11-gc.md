@@ -5,19 +5,21 @@
 exactly it handle-relative under the workspace lock; #502's three gc bullets covered.
 
 ## Status
-- Implemented with tests; mutants recorded in the plan's Task 11 *As built* note.
+- Implemented; design-judge/reviewer findings 1-12, 14, 15 fixed with tests (plan Task 11 notes).
 
 ## Next step
-- Review, then merge into sp4c-edit-breadth; run `rtk pnpm e2e` there.
+- Re-review, then merge into sp4c-edit-breadth; run `rtk pnpm e2e` there.
 
 ## Blockers/questions
-- Design lines under Task 11 (list on the card via payload, `ended` final, ages, in-memory lists) for a judge.
+- Design lines under Task 11 for a judge (list on the card via payload, `ended` final, no lock in resume,
+  person's gc only lists, ages, in-memory per-project lists, existence check scope).
+- Review 13 deferred: handle-relative scan (listing walks by path with lstat).
 - Windows `gc_reparse_point_not_followed` not run (compile-checked only, windows-gnu target).
 - #502 notes left: lock held through a 2 GiB stage; library file hydrated before its size check.
 
 ## Last verification
-- 2026-11-24: cargo test fin-probe 128, fin-node 318, fin-core 1414, fin 747+ (FIN_REQUIRE_SERVER=1;
-  only failure cli_jobs_online server_status_reports_job_caps: env, sandboxed=true here, untouched code);
-  vitest 20 files 393 tests; tsc contracts/fin-node/finisherd; clippy -D warnings clean (fin, fin-node with
-  --features fin-store/test-hooks: fin-store lease/record.rs unused `path` is pre-existing); fmt ok;
-  gates 53/54: the disallowed_methods clippy fails on pre-existing fin-workers test compile errors.
+- 2026-11-24 (after review): fin-probe 130, fin-node 318, fin 750 (FIN_REQUIRE_SERVER=1; only
+  cli_jobs_online server_status_reports_job_caps fails: env, sandboxed=true here, untouched code);
+  vitest 23 files 470; tsc contracts/fin-node/finisherd; clippy -D warnings clean (fin-node/fin with
+  --features fin-store/test-hooks; fin-store lease/record.rs unused `path` is pre-existing), windows-gnu
+  check+clippy fin-probe; fmt ok; gates 53/54 (disallowed_methods clippy: pre-existing fin-workers test errors).

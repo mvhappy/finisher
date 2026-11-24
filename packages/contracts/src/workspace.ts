@@ -105,21 +105,26 @@ export type WorkspaceListSuccess = typeof WorkspaceListSuccess.Type;
  * that list). A dry run may send `hash` alone to see a list again.
  */
 export const GcListSchema = Schema.Struct({
-  hash: Schema.String,
-  count: Schema.optional(Schema.Number),
-  bytes: Schema.optional(Schema.Number),
-  paths: Schema.optional(Schema.Array(Schema.String)),
+  hash: Schema.String.check(Schema.isMaxLength(80)),
+  count: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  bytes: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  paths: Schema.optional(Schema.Array(Schema.String.check(Schema.isMaxLength(4096))).check(Schema.isMaxLength(GC_LIST_PATHS))),
 });
 export type GcList = typeof GcListSchema.Type;
 
-/** Why a listed file was not deleted (Decision 13, "Races"). */
-export const GcSkipReason = Schema.Literals(["changed", "resumed", "committed", "busy"]);
+/**
+ * Why a listed file was not deleted (Decision 13, "Races"): `changed` (the file, its placement
+ * row or a folder on its way changed), `resumed`, `committed`, `busy` (Windows: held open), and
+ * `failed` (an I/O error removing it: that file only, the others still go).
+ */
+export const GcSkipReason = Schema.Literals(["changed", "resumed", "committed", "busy", "failed"]);
 export type GcSkipReason = typeof GcSkipReason.Type;
 
 /**
  * `workspace.gc`: `dryRun` lists (and keeps the list for a while); a deletion names the list it
- * deletes (`list`, as a dry run answered it). `session`: only that ended session's files and its
- * never-committed placements; `olderMs` raises every rule's age, never lowers it.
+ * deletes (`list`, as a dry run answered it), and only it: the list carries its own scope, so
+ * `fin` and the console send `{projectId, list}`. `session`: only that ended session's files and
+ * its never-committed placements; `olderMs` raises every rule's age, never lowers it.
  */
 export const WorkspaceGcPayload = Schema.Struct({
   projectId: Schema.String,

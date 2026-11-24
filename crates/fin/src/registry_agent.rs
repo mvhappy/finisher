@@ -59,8 +59,8 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
     Command {
         name: "workspace.gc",
         group: "workspace",
-        args: "[--session <id>] [--older <dur>] [--list <hash>]",
-        summary: "delete what no edit needs (ended sessions' drafts, old looks, unused copies); a person approves the list",
+        args: "[--session <id>] [--older <n>d|h|m] [--list <hash>]",
+        summary: "delete what no edit needs (ended sessions' drafts, old looks, unused copies); a person sees and approves the list",
         write: false,
         mutates: true,
         composable: false,

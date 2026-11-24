@@ -5,8 +5,10 @@
 //!   session's own folder and `shared/` by default (a person's whole workspace), each file with
 //!   its size, modification time, session and `registered` (its content is placed and used on
 //!   the project's main branch or the caller's).
-//! - `gc [--session <id>] [--older <dur>]` lists first (`workspace.gc {dryRun}`), then asks the
-//!   server to delete exactly that list. From an agent the role's `default.workspace-gc` rule
+//! - `gc [--session <id>] [--older <n>d|h|m]` lists first (`workspace.gc {dryRun}`). A person
+//!   (or a credential with no session) only sees the list, with the fix `fin workspace gc --list
+//!   <hash>`, which deletes exactly that list. An agent session asks the server to delete it at
+//!   once (`{list}` alone: the list carries its scope); the role's `default.workspace-gc` rule
 //!   asks a person: the card shows the list (count, bytes, the first 50 paths and its hash) and
 //!   the answer is `APPROVAL_PENDING` (exit 8). Once a person approves, `fin workspace gc --list
 //!   <hash>` deletes that very list (a file added since stays; one changed since is
@@ -62,7 +64,7 @@ pub struct GcArgs {
     #[arg(long, value_name = "id")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
-    /// Only files older than this (7d, 12h, 30m, 90s, 1:30): raises each rule's age, never lowers it.
+    /// Only files older than this (7d, 12h or 30m): raises each rule's age, never lowers it.
     #[arg(long, value_name = "dur")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub older: Option<String>,
@@ -72,24 +74,32 @@ pub struct GcArgs {
     pub list: Option<String>,
 }
 
-/// `--older` in ms: `<n>d`, `<n>h` or `<n>m`, else the time grammar (`90s`, `1:30`).
+/// `--older` in ms: `<n>d`, `<n>h` or `<n>m` (the console's grammar too); anything else is `USAGE`.
 pub fn older_ms(text: &str) -> Result<u64, CoreError> {
     let t = text.trim();
     let unit = match t.chars().last() {
-        Some('d') => Some(86_400_000.0),
-        Some('h') => Some(3_600_000.0),
-        Some('m') => Some(60_000.0),
-        _ => None,
+        Some('d') => 86_400_000.0,
+        Some('h') => 3_600_000.0,
+        Some('m') => 60_000.0,
+        _ => f64::NAN,
     };
-    if let Some(unit) = unit
-        && let Ok(n) = t[..t.len() - 1].parse::<f64>()
-        && n.is_finite()
-        && n >= 0.0
-        && n * unit <= 9.0e15
+    let n = t[..t.len().saturating_sub(1)]
+        .parse::<f64>()
+        .unwrap_or(f64::NAN);
+    let ms = n * unit;
+    if !(t[..t.len().saturating_sub(1)]
+        .bytes()
+        .all(|b| b.is_ascii_digit() || b == b'.')
+        && ms.is_finite()
+        && (0.0..=9.0e15).contains(&ms))
     {
-        return Ok((n * unit).round() as u64);
+        return Err(usage(
+            format!("--older {t:?} is not a duration with its unit"),
+            json!({ "flag": "older", "value": t }),
+            "use days, hours or minutes: --older 7d, --older 12h, --older 30m",
+        ));
     }
-    crate::durations::duration_ms("--older", t)
+    Ok(ms.round() as u64)
 }
 
 fn offline(op: &str) -> CoreError {
@@ -140,20 +150,20 @@ fn gc(backend: &dyn Backend, g: &Globals, a: &GcArgs) -> Result<Value, CoreError
     if backend.dry_run_only() {
         return Err(offline("workspace.gc"));
     }
-    let mut p = Map::new();
-    if let Some(s) = &a.session {
-        p.insert("session".into(), json!(s));
-    }
-    if let Some(ms) = older {
-        p.insert("olderMs".into(), json!(ms));
-    }
-    // The list: kept by its hash (`--list`), or made now.
-    let mut listing = p.clone();
+    // The list: kept by its hash (`--list`), or made now with the scope asked for.
+    let mut listing = Map::new();
     listing.insert("dryRun".into(), json!(true));
     if let Some(h) = &a.list {
         listing.insert("list".into(), json!({ "hash": h }));
+    } else {
+        if let Some(s) = &a.session {
+            listing.insert("session".into(), json!(s));
+        }
+        if let Some(ms) = older {
+            listing.insert("olderMs".into(), json!(ms));
+        }
     }
-    let listed = backend.project_call("workspace.gc", Value::Object(listing))?;
+    let mut listed = backend.project_call("workspace.gc", Value::Object(listing))?;
     if g.dry_run || listed["list"]["count"].as_u64() == Some(0) {
         return Ok(listed);
     }
@@ -161,15 +171,25 @@ fn gc(backend: &dyn Backend, g: &Globals, a: &GcArgs) -> Result<Value, CoreError
         .as_str()
         .unwrap_or_default()
         .to_string();
-    p.insert("list".into(), listed["list"].clone());
+    let again = format!("fin workspace gc --list {hash}");
+    // A person (and a credential with no session, so no role rule to ask) sees the list before
+    // anything is deleted: without `--list` it only lists (7G Task 11 review 10).
+    if a.list.is_none() && crate::agent_session::session_state(backend)?.is_none() {
+        listed["fix"] = json!(format!(
+            "look at the list, then run {again} to delete exactly it"
+        ));
+        return Ok(listed);
+    }
+    // The deletion names only the list, which carries its scope (review 6): the repeat after
+    // an approval is the same request as the card's.
     backend
-        .project_call("workspace.gc", Value::Object(p))
+        .project_call("workspace.gc", json!({ "list": listed["list"].clone() }))
         .map_err(|e| {
             if e.code != "APPROVAL_PENDING" {
                 return e;
             }
             let fix = format!(
-                "a person answers the card; once approved, run fin workspace gc --list {hash} to delete exactly that list"
+                "a person answers the card; once approved, run {again} to delete exactly that list"
             );
             e.with_fix(fix)
         })
@@ -184,14 +204,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn older_takes_days_hours_minutes_and_the_time_grammar() {
+    fn older_takes_days_hours_or_minutes_only() {
         assert_eq!(older_ms("7d").unwrap(), 7 * 86_400_000);
         assert_eq!(older_ms("12h").unwrap(), 12 * 3_600_000);
         assert_eq!(older_ms("30m").unwrap(), 30 * 60_000);
-        assert_eq!(older_ms("90s").unwrap(), 90_000);
-        assert_eq!(older_ms("1:30").unwrap(), 90_000);
         assert_eq!(older_ms("1.5d").unwrap(), 36 * 3_600_000);
-        assert_eq!(older_ms("soon").unwrap_err().code, "USAGE");
-        assert_eq!(older_ms("-1d").unwrap_err().code, "USAGE");
+        for bad in ["90s", "1:30", "7", "soon", "-1d", "d", "1e3d"] {
+            assert_eq!(older_ms(bad).unwrap_err().code, "USAGE", "{bad}");
+        }
     }
 }

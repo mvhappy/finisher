@@ -1,55 +1,64 @@
 // `workspace.gc` (`fin workspace gc`, `finisherd workspace gc`; plan 7G Task 11, Decision 13,
 // OD5; Gitea #502).
 //
-// **Candidates** (each rule's age raised, never lowered, by `olderMs`):
+// **Candidates** (each rule's age raised, never lowered, by `olderMs`; no file any commit on any
+// branch named, in `workspace/` or `assets/`, is ever one):
 // - `session`: the files of an **ended** session's folder `workspace/<s>/` that are not
 //   registered (no committed placement has their BLAKE3);
 // - `shared`: `workspace/shared/look/` and `workspace/shared/qa/` files older than 7 days;
 // - `placement`: placements under `assets/` that **no commit ever named** (no `committedAt`, and
 //   no `asset.add`/`asset.update` of any commit on any branch names the path: the commit lands
-//   before the mark, #502), placed 24 h ago or more; and `assets/` files no placement row and no
-//   commit names that look like a placed copy (`<stem>-<16 hex>[.<ext>]`, a row write that
-//   failed, #502), 24 h old;
+//   before the mark, #502), placed 24 h ago or more; and `assets/` files with no placement row
+//   that are a placed copy by name and content (`<stem>-<16 hex>[.<ext>]`, the hex the start
+//   of the file's BLAKE3: a row write that failed, #502), 24 h old;
 // - `staging`: `.finisher/tmp/place/` leftovers (an interrupted placing's native copy may
 //   write one after its cleanup, #502), an hour old.
-// Never: `workspace/shared/exports/` or any other `shared/` folder, a live session's folder, a
-// file any commit named, anything outside `workspace/`, `assets/` and the staging folder. With
-// `session`: that ended session's files and its own never-committed placements only.
+// Never: `workspace/shared/exports/` or any other `shared/` folder, a live session's folder (not
+// even read), anything outside `workspace/`, `assets/` and the staging folder. With `session`:
+// that ended session's files and its own never-committed placements only. Each tree is read
+// whole (up to `GC_SCAN_MAX`) and the candidates are capped after filtering, so a large set of
+// non-candidates never hides the ones past it.
 //
 // **The list.** A dry run lists the candidates (at most `WORKSPACE_LIST_MAX`, `more` past it)
-// and keeps the list for `LIST_TTL_MS` under its hash (SHA-256 of the project and each file's
-// kind, path and identity), answering `{hash, count, bytes, paths: the first 50}`. A deletion
-// sends that list back whole: it is what an agent's card shows (the `default.workspace-gc`
-// rule asks; the card's arguments, and so the grant, are the list), and the server deletes
-// exactly the kept list after checking the summary sent is the one it made (`listMismatch`
-// otherwise, `listExpired` once it is gone), never a fresh listing: a file added since stays.
+// and keeps the list per project for `LIST_TTL_MS` since it was made or last read, under its hash
+// (SHA-256 of the project and each file's kind, path, identity and placement row time),
+// answering `{hash, count, bytes, paths: the first 50}`. A deletion sends that list back whole and
+// nothing else (the list carries its scope): it is what an agent's card shows (the
+// `default.workspace-gc` rule asks; the card's arguments, and so the grant, are the list). The
+// list is checked at stage 4 (`gcListRefusal`, before any rule: `listRequired`, `listExpired`,
+// `listMismatch`), so a card only ever shows a list the server made, and again here; the server
+// deletes exactly the kept list, never a fresh listing: a file added since stays.
 //
-// **Races.** Deletion holds the project's workspace lock (placing, the commit handler's
-// placement marks and `agent.session.resume` take it too) and checks each file again under it:
-// its session still ended (`resumed`), its placement still never committed by any record
-// (`committed`), and fin-node's `workspaceRemove` removes it relative to its folder's handle
-// only while it is the regular file listed (`changed`; `busy` on Windows for a file another
-// process holds open). A folder swapped for a link meanwhile deletes nothing outside it. A
-// removed placement's row goes. One audit row per deletion: count, bytes, skipped (no paths).
+// **Races.** Deletion holds the project's workspace lock (placing and the commit handler's
+// placement marks and existence check take it too) and checks each file again under it: its
+// session still ended (`resumed`), no commit named it since (`committed`), its placement row as
+// listed (`changed`: placed again, or a row new for a row-less copy), and fin-node's
+// `workspaceRemove` removes it relative to its folder's handle only while it is the regular file
+// listed, inode change time included (`changed`; `busy` on Windows for a file another process
+// holds open; `failed` for any other I/O error, that file only). A folder swapped for a link
+// meanwhile deletes nothing outside it. A removed placement's row goes. One audit row per
+// deletion: count, bytes, skipped (no paths).
 import { createHash } from "node:crypto";
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
 import { GC_LIST_PATHS, type GcList, type GcSkipReason, type Principal, WORKSPACE_DIR, WORKSPACE_LIST_MAX, type WorkspaceGcPayload, type WorkspaceGcSuccess } from "@finisher/contracts";
 import { type TreeFile, type TreeIdentity, workspaceRemove, workspaceScan } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { FinError } from "@finisher/contracts";
 import { attempt, finError } from "../../errors.ts";
 import type { TrustedRoot } from "../../project-root.ts";
-import { callerSession, checkSession, mtimeMs, placementsAt, rootFor, sessionOf, type WorkspaceDeps } from "./list.ts";
-import { STAGING_DIR } from "./place.ts";
+import { callerSession, checkSession, mtimeMs, placementsAt, rootFor, type WorkspaceDeps } from "./list.ts";
+import { PLACED_NAME, STAGING_DIR } from "./place.ts";
 
 const HOUR = 3_600_000;
 /** Each rule's age (module docs). */
 export const GC_AGES = { session: 0, shared: 7 * 24 * HOUR, placement: 24 * HOUR, staging: HOUR } as const;
 /** How long a listed gc may be deleted: a card's 30 minutes and a margin for the repeat. */
 export const LIST_TTL_MS = 35 * 60_000;
-/** Kept lists at most (oldest dropped). */
+/** Kept lists per project at most (its oldest dropped; another project's never). */
 const LISTS_MAX = 64;
-/** What a placed copy is named (`place.ts`, fin-node's `assetPlace`): `<stem>-<blake3:16>[.<ext>]`. */
-const PLACED_NAME = /^[A-Za-z0-9._-]{1,64}-[0-9a-f]{16}(?:\.[A-Za-z0-9]{1,16})?$/;
+/** The most files one gc reads from a tree: candidates are picked from all of them, then capped (review 5). */
+export const GC_SCAN_MAX = 1_000_000;
 /** The `shared/` folders gc may clear. */
 const SHARED_GC = new Set(["look", "qa"]);
 
@@ -59,6 +68,8 @@ export interface GcEntry {
   readonly kind: GcKind;
   readonly id: TreeIdentity;
   readonly session?: string;
+  /** A placement's row `at` when listed; `null`: the copy had no row (review 2). */
+  readonly rowAt?: number | null;
 }
 
 /** A list as the server made it: every field set. */
@@ -74,31 +85,41 @@ export interface Listing {
   readonly list: FullList;
   readonly entries: readonly GcEntry[];
   readonly more: boolean;
-  readonly at: number;
+  /** When it was made, or last read (a hash-only dry run, a deletion's check: review 12). */
+  at: number;
 }
 
-/** The lists dry runs made, by hash, for `LIST_TTL_MS` (in memory: a restart lists again). */
+/**
+ * The lists dry runs made, per project and by hash, for `LIST_TTL_MS` since they were made or
+ * last read (in memory: a restart lists again). Each project keeps at most `LISTS_MAX`, so one
+ * project's dry runs never evict another's approved list.
+ */
 export class GcLists {
-  readonly #lists = new Map<string, Listing>();
+  readonly #byProject = new Map<string, Map<string, Listing>>();
 
   put(l: Listing): void {
-    this.#lists.delete(l.list.hash);
-    this.#lists.set(l.list.hash, l);
-    while (this.#lists.size > LISTS_MAX) this.#lists.delete(this.#lists.keys().next().value as string);
+    let lists = this.#byProject.get(l.projectId);
+    if (lists === undefined) this.#byProject.set(l.projectId, (lists = new Map()));
+    lists.delete(l.list.hash);
+    lists.set(l.list.hash, l);
+    while (lists.size > LISTS_MAX) lists.delete(lists.keys().next().value as string);
   }
 
+  /** The kept list, its time refreshed; `undefined` once expired. */
   get(hash: string, projectId: string, now: number): Listing | undefined {
-    const l = this.#lists.get(hash);
-    if (l === undefined || l.projectId !== projectId) return undefined;
+    const lists = this.#byProject.get(projectId);
+    const l = lists?.get(hash);
+    if (l === undefined) return undefined;
     if (now - l.at > LIST_TTL_MS) {
-      this.#lists.delete(hash);
+      lists!.delete(hash);
       return undefined;
     }
+    l.at = now;
     return l;
   }
 
-  drop(hash: string): void {
-    this.#lists.delete(hash);
+  drop(projectId: string, hash: string): void {
+    this.#byProject.get(projectId)?.delete(hash);
   }
 }
 
@@ -114,11 +135,17 @@ const scanOf = (root: TrustedRoot, dir: string, sizes: readonly number[], max: n
 /** The hash of a list: what it holds, file by file (module docs). */
 function hashOf(projectId: string, entries: readonly GcEntry[]): string {
   const h = createHash("sha256").update(`fin/workspace-gc/v1\n${projectId}\n`);
-  for (const e of entries) h.update(`${e.kind}\0${e.id.path}\0${e.id.dev}\0${e.id.ino}\0${e.id.size}\0${e.id.mtimeNs}\n`);
+  for (const e of entries) h.update(`${e.kind}\0${e.id.path}\0${e.id.dev}\0${e.id.ino}\0${e.id.size}\0${e.id.mtimeNs}\0${e.id.ctimeNs}\0${e.rowAt ?? ""}\n`);
   return `sha256:${h.digest("hex")}`;
 }
 
-const identity = (f: TreeFile): TreeIdentity => ({ path: f.path, dev: f.dev, ino: f.ino, size: f.size, mtimeNs: f.mtimeNs });
+const identity = (f: TreeFile): TreeIdentity => ({ path: f.path, dev: f.dev, ino: f.ino, size: f.size, mtimeNs: f.mtimeNs, ctimeNs: f.ctimeNs });
+
+/** The folders directly under `workspace/` (no link): names only, each scanned beneath the root. */
+async function workspaceFolders(root: TrustedRoot): Promise<string[]> {
+  const entries = await readdir(join(root.real, WORKSPACE_DIR), { withFileTypes: true }).catch(() => []);
+  return entries.filter((e) => e.isDirectory()).map((e) => e.name).sort();
+}
 
 /** The candidates of the project now (module docs), sorted by path. */
 export function candidates(deps: WorkspaceDeps, root: TrustedRoot, req: GcRequest): Effect.Effect<{ entries: GcEntry[]; more: boolean }, FinError> {
@@ -138,36 +165,46 @@ export function candidates(deps: WorkspaceDeps, root: TrustedRoot, req: GcReques
     const named = new Set(placements.filter((p) => isCommitted(p.path)).map((p) => p.path));
     const { hashes, sizes } = yield* attempt(() => placementsAt(root, placements, named));
     const out: GcEntry[] = [];
-    // Enough for one list past the cap, from each tree.
-    const max = WORKSPACE_LIST_MAX + 1;
-    const ws = yield* scanOf(root, only === undefined ? WORKSPACE_DIR : `${WORKSPACE_DIR}/${only}`, sizes, max);
-    for (const f of ws.files) {
-      const parts = f.path.split("/");
-      if (parts[1] === "shared") {
-        if (only === undefined && parts.length > 3 && SHARED_GC.has(parts[2]!) && old("shared", mtimeMs(f))) out.push({ kind: "shared", id: identity(f) });
-        continue;
-      }
-      const session = sessionOf(f.path);
-      const s = session === undefined ? undefined : deps.session(session);
+    let truncated = false;
+    const scan = (dir: string, hash: readonly number[] = []) =>
+      Effect.tap(scanOf(root, dir, hash, deps.scanMax ?? GC_SCAN_MAX), (r) => Effect.sync(() => void (truncated ||= r.truncated)));
+    // Only the trees that may hold candidates are read (a live session's never), each whole.
+    const folders = only === undefined ? yield* Effect.promise(() => workspaceFolders(root)) : [only];
+    for (const name of folders) {
+      const s = name === "shared" ? undefined : deps.session(name);
       if (s === undefined || s.projectId !== req.projectId || s.status !== "ended") continue;
-      if (f.blake3 !== undefined && hashes.has(f.blake3)) continue;
-      if (old("session", mtimeMs(f))) out.push({ kind: "session", id: identity(f), session: s.id });
-    }
-    const assets = yield* scanOf(root, "assets", [], max);
-    for (const f of assets.files) {
-      const parts = f.path.split("/");
-      if (parts.length !== 2 || isCommitted(f.path)) continue;
-      const row = deps.placements.get(req.projectId, f.path);
-      if (row !== undefined ? (only === undefined || row.sessionId === only) && old("placement", row.at) : only === undefined && PLACED_NAME.test(parts[1]!) && old("placement", mtimeMs(f))) {
-        out.push({ kind: "placement", id: identity(f) });
+      for (const f of (yield* scan(`${WORKSPACE_DIR}/${name}`, sizes)).files) {
+        if (committed.has(f.path) || (f.blake3 !== undefined && hashes.has(f.blake3))) continue;
+        if (old("session", mtimeMs(f))) out.push({ kind: "session", id: identity(f), session: s.id });
       }
     }
     if (only === undefined) {
-      const staged = yield* scanOf(root, STAGING_DIR, [], max);
-      for (const f of staged.files) if (old("staging", mtimeMs(f))) out.push({ kind: "staging", id: identity(f) });
+      for (const sub of SHARED_GC) {
+        for (const f of (yield* scan(`${WORKSPACE_DIR}/shared/${sub}`)).files) {
+          if (!committed.has(f.path) && old("shared", mtimeMs(f))) out.push({ kind: "shared", id: identity(f) });
+        }
+      }
+    }
+    const assets = (yield* scan("assets")).files.filter((f) => f.path.split("/").length === 2 && !isCommitted(f.path));
+    // A copy with no row counts only when its name's hash is its content's (review 8).
+    const rowless = assets.filter((f) => only === undefined && deps.placements.get(req.projectId, f.path) === undefined && PLACED_NAME.test(f.path.slice(7)) && old("placement", mtimeMs(f)));
+    const hashed = rowless.length === 0 ? [] : (yield* scan("assets", [...new Set(rowless.map((f) => f.size))])).files;
+    for (const f of assets) {
+      const row = deps.placements.get(req.projectId, f.path);
+      if (row !== undefined) {
+        if ((only === undefined || row.sessionId === only) && old("placement", row.at)) out.push({ kind: "placement", id: identity(f), rowAt: row.at });
+        continue;
+      }
+      if (!rowless.includes(f)) continue;
+      const h = hashed.find((x) => x.path === f.path && x.ino === f.ino)?.blake3;
+      const hex = PLACED_NAME.exec(f.path.slice(7))?.[1];
+      if (h !== undefined && hex !== undefined && h.startsWith(hex)) out.push({ kind: "placement", id: identity(f), rowAt: null });
+    }
+    if (only === undefined) {
+      for (const f of (yield* scan(STAGING_DIR)).files) if (old("staging", mtimeMs(f))) out.push({ kind: "staging", id: identity(f) });
     }
     out.sort((a, b) => (a.id.path < b.id.path ? -1 : a.id.path > b.id.path ? 1 : 0));
-    return { entries: out.slice(0, WORKSPACE_LIST_MAX), more: out.length > WORKSPACE_LIST_MAX || ws.truncated || assets.truncated };
+    return { entries: out.slice(0, WORKSPACE_LIST_MAX), more: out.length > WORKSPACE_LIST_MAX || truncated };
   });
 }
 
@@ -216,12 +253,16 @@ function deleteList(deps: GcDeps, p: Principal, root: TrustedRoot, l: Listing): 
       const skipped: Array<{ path: string; reason: GcSkipReason }> = [];
       const go: GcEntry[] = [];
       for (const e of l.entries) {
+        const row = e.kind === "placement" ? deps.placements.get(l.projectId, e.id.path) : undefined;
         const reason: GcSkipReason | undefined =
           e.kind === "session" && deps.session(e.session!)?.status !== "ended"
             ? "resumed"
-            : e.kind === "placement" && (committed.has(e.id.path) || deps.placements.get(l.projectId, e.id.path)?.committedAt !== undefined)
+            : committed.has(e.id.path) || row?.committedAt !== undefined
               ? "committed"
-              : undefined;
+              : // Placed again since the listing (its `at` moved), or a row new for a row-less copy (review 2).
+                e.kind === "placement" && (row?.at ?? null) !== e.rowAt
+                ? "changed"
+                : undefined;
         if (reason === undefined) go.push(e);
         else skipped.push({ path: e.id.path, reason });
       }
@@ -234,9 +275,9 @@ function deleteList(deps: GcDeps, p: Principal, root: TrustedRoot, l: Listing): 
           deleted.push(e.id.path);
           bytes += e.id.size;
           if (e.kind === "placement") deps.placements.forget(l.projectId, e.id.path);
-        } else skipped.push({ path: e.id.path, reason: r === "busy" ? "busy" : "changed" });
+        } else skipped.push({ path: e.id.path, reason: r === "busy" || r === "failed" ? r : "changed" });
       });
-      deps.lists.drop(l.list.hash);
+      deps.lists.drop(l.projectId, l.list.hash);
       deps.audited?.(p, { projectId: l.projectId, count: deleted.length, bytes, skipped: skipped.length });
       skipped.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
       return answer(l, deleted, skipped, bytes, false);
@@ -244,22 +285,32 @@ function deleteList(deps: GcDeps, p: Principal, root: TrustedRoot, l: Listing): 
   );
 }
 
+/**
+ * The refusal of a gc whose list is not one the server made and still keeps (review 7): the
+ * chain asks it at stage 4, before any rule, so a card only ever shows a server-made list; the
+ * handler asks again. A dry run naming an unkept hash is `listExpired` too.
+ */
+export function gcListRefusal(deps: Pick<GcDeps, "lists" | "now">, req: GcRequest): FinError | undefined {
+  if (req.dryRun === true) return req.list !== undefined && deps.lists.get(req.list.hash, req.projectId, deps.now()) === undefined ? expired(req.list.hash) : undefined;
+  if (req.list === undefined) return needsList();
+  const l = deps.lists.get(req.list.hash, req.projectId, deps.now());
+  if (l === undefined) return expired(req.list.hash);
+  return sameSummary(req.list, l.list) ? undefined : mismatch(req.list.hash);
+}
+
 /** `workspace.gc` for `p` (module docs). */
 export function workspaceGc(deps: GcDeps, p: Principal, req: GcRequest): Effect.Effect<WorkspaceGcSuccess, FinError> {
   return Effect.gen(function* () {
     yield* attempt(async () => callerSession(deps, p, req.projectId));
     const root = yield* attempt(() => rootFor(deps, req.projectId));
+    const refused = gcListRefusal(deps, req);
+    if (refused !== undefined) return yield* Effect.fail(refused);
     if (req.dryRun === true) {
       // A hash alone shows a kept list again; anything else lists anew.
       const kept = req.list === undefined ? undefined : deps.lists.get(req.list.hash, req.projectId, deps.now());
-      if (req.list !== undefined && kept === undefined) return yield* Effect.fail(expired(req.list.hash));
       const l = kept ?? (yield* listNow(deps, root, req));
       return answer(l, l.entries.map((e) => e.id.path), [], l.list.bytes, true);
     }
-    if (req.list === undefined) return yield* Effect.fail(needsList());
-    const l = deps.lists.get(req.list.hash, req.projectId, deps.now());
-    if (l === undefined) return yield* Effect.fail(expired(req.list.hash));
-    if (!sameSummary(req.list, l.list)) return yield* Effect.fail(mismatch(req.list.hash));
-    return yield* deleteList(deps, p, root, l);
+    return yield* deleteList(deps, p, root, deps.lists.get(req.list!.hash, req.projectId, deps.now())!);
   });
 }

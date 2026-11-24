@@ -13,6 +13,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { AgentStore } from "../src/agent/store.ts";
 import { GC_AGES, type GcDeps, GcLists, type GcRequest, LIST_TTL_MS, workspaceGc } from "../src/agent/workspace/gc.ts";
+import { committedPaths } from "../src/agent/workspace/history.ts";
 import { workspaceList } from "../src/agent/workspace/list.ts";
 import { type PlaceDeps, placingCommit, placeWorkspaceFile, STAGING_DIR, workspaceTarget } from "../src/agent/workspace/place.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
@@ -22,6 +23,8 @@ import { DIR_LINK, linkOrSkip } from "./support/link-or-skip.ts";
 
 const P = "01PROJECT00000000000000000P";
 const DAY = 24 * 3_600_000;
+/** The name a placed copy of the bytes `e5` carries. */
+const E5 = blake3Hex(Buffer.from("e5")).slice(0, 16);
 
 let work: string;
 let dir: string;
@@ -119,8 +122,10 @@ describe("what gc lists", () => {
     placed("assets/d-4444444444444444.png", { ageMs: 30 * DAY });
     store.placements.committed(P, ["assets/d-4444444444444444.png"], now);
     // No row (#502): a placed copy's name, old enough; a user's own file is never one.
-    write("assets/e-5555555555555555.png", "e5", 25 * 3_600_000);
+    write(`assets/e-${E5}.png`, "e5", 25 * 3_600_000);
     write("assets/my logo.png", "mine", 30 * DAY);
+    // A user's own file named like a copy, but not of its content (review 8): never listed.
+    write("assets/foo-0123456789abcdef.png", "foo", 30 * DAY);
     write("assets/sub/f-6666666666666666.png", "f6", 30 * DAY);
     write(`${STAGING_DIR}/0123abcd`, "s", 2 * 3_600_000);
     write(`${STAGING_DIR}/fresh`, "s", 60_000);
@@ -129,7 +134,7 @@ describe("what gc lists", () => {
     expect(l.deleted).toEqual([
       ".finisher/tmp/place/0123abcd",
       "assets/a-1111111111111111.png",
-      "assets/e-5555555555555555.png",
+      `assets/e-${E5}.png`,
       "workspace/S1/draft.png",
       "workspace/S1/sub/b.txt",
       "workspace/shared/look/old.png",
@@ -298,6 +303,89 @@ describe("what gc deletes", () => {
     await Effect.runPromise(Fiber.join(held));
     expect((await placing).placed?.path).toMatch(/^assets\/logo-[0-9a-f]{16}\.png$/);
   });
+});
+
+describe("review fixes", () => {
+  test("a_commit_after_gc_deleted_its_placement_is_refused (review 1: gc first, then the commit)", async () => {
+    placed("assets/p-1111111111111111.png", { ageMs: 2 * DAY });
+    expect((await listThenDelete()).done.deleted).toEqual(["assets/p-1111111111111111.png"]);
+    let ran = false;
+    const placeDeps: PlaceDeps = { placements: store.placements, ensure: () => Effect.void, dirOf: () => dir, isSession: () => false, now: () => now, lock: store.placements.lock };
+    const tx = { ops: [{ op: "asset.add", id: "$a", location: { root: { kind: "project" }, path: "assets/p-1111111111111111.png" } }] };
+    const e = await Effect.runPromise(Effect.flip(placingCommit(placeDeps, P, tx, Effect.sync(() => void (ran = true)))));
+    expect([e.code, (e.details as { reason?: string }).reason]).toEqual(["ASSET_NOT_FOUND", "placementGone"]);
+    expect(ran).toBe(false);
+  });
+
+  test("a_placing_since_the_listing_is_changed (review 2): a row refreshed, or a row new for a row-less copy", async () => {
+    placed("assets/p-1111111111111111.png", { ageMs: 2 * DAY });
+    write(`assets/e-${E5}.png`, "e5", 2 * DAY);
+    const l = await dry();
+    expect(l.deleted).toEqual([`assets/e-${E5}.png`, "assets/p-1111111111111111.png"]);
+    // The same bytes placed again (its `at` moves), and a row written for the row-less copy.
+    store.placements.record({ projectId: P, path: "assets/p-1111111111111111.png", blake3: blake3Hex(Buffer.from("assets/p-1111111111111111.png")), at: now });
+    store.placements.record({ projectId: P, path: `assets/e-${E5}.png`, blake3: blake3Hex(Buffer.from("e5")), at: now });
+    const r = await gc({ list: l.list });
+    expect(r.deleted).toEqual([]);
+    expect(r.skipped).toEqual([
+      { path: `assets/e-${E5}.png`, reason: "changed" },
+      { path: "assets/p-1111111111111111.png", reason: "changed" },
+    ]);
+  });
+
+  test("a_workspace_file_a_commit_named_is_never_a_candidate (review 3)", async () => {
+    session("S1", "ended");
+    write("workspace/S1/named.png", "n");
+    write("workspace/S1/later.png", "l");
+    write("workspace/shared/look/named.png", "o", 8 * DAY);
+    committed.add("workspace/S1/named.png");
+    committed.add("workspace/shared/look/named.png");
+    const l = await dry();
+    expect(l.deleted).toEqual(["workspace/S1/later.png"]);
+    // Named by a commit after the listing: kept.
+    committed.add("workspace/S1/later.png");
+    expect((await gc({ list: l.list })).skipped).toEqual([{ path: "workspace/S1/later.png", reason: "committed" }]);
+  });
+
+  test("candidates_past_many_non_candidates_are_reached (review 5)", async () => {
+    session("S0", "running");
+    session("S1", "ended");
+    for (let i = 0; i < 4_100; i++) {
+      write(`workspace/S0/f${i}.png`, "x");
+      const p = `assets/a${i}-0000000000000000.png`;
+      write(p, "y", 30 * DAY);
+      committed.add(p);
+    }
+    write("workspace/S1/z.png", "z");
+    placed("assets/z-1111111111111111.png", { ageMs: 2 * DAY });
+    const l = await dry();
+    expect(l.deleted).toEqual(["assets/z-1111111111111111.png", "workspace/S1/z.png"]);
+    expect(l.more).toBeUndefined();
+  });
+
+  test("kept lists are per project and a read keeps one alive (review 12)", async () => {
+    session("S1", "ended");
+    write("workspace/S1/a.png", "a");
+    const l = await dry();
+    // Another project's dry runs do not evict this one's.
+    for (let i = 0; i < 100; i++) {
+      deps.lists.put({ projectId: "01OTHER0000000000000000000", list: { hash: `sha256:${i}`, count: 0, bytes: 0, paths: [] }, entries: [], more: false, at: now });
+    }
+    // A read 30 minutes on refreshes it: 30 more minutes later it is still kept.
+    now += 30 * 60_000;
+    expect((await dry({ list: { hash: l.list.hash } })).list).toEqual(l.list);
+    now += 30 * 60_000;
+    expect((await gc({ list: l.list })).deleted).toEqual(["workspace/S1/a.png"]);
+  });
+});
+
+test("committed_paths_follow_a_link_on_the_way (review 15): a commit naming a copy through a link names the copy", async () => {
+  write("assets/x-1111111111111111.png", "x");
+  linkOrSkip(join(dir, "assets"), join(dir, "media/linked"), true);
+  const ops = [{ op: "asset.add", id: "$a", location: { root: { kind: "project" }, path: "media/linked/x-1111111111111111.png" } }];
+  const src = { branches: () => Effect.succeed([{ id: "main" }]), snapshot: () => Effect.die("unused"), opsSince: () => Effect.succeed([{ tx: { ops } }]) };
+  const got = await run(committedPaths(src, P, dir));
+  expect([...got].sort()).toEqual(["assets/x-1111111111111111.png", "media/linked/x-1111111111111111.png"]);
 });
 
 describe("workspace ls", () => {

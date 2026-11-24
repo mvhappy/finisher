@@ -73,8 +73,13 @@ export function committedPaths(src: HistorySource, projectId: string, dir: strin
       for (const r of yield* src.opsSince(projectId, b.id, 0)) {
         for (const f of opFiles(r.tx?.ops)) {
           const abs = opFilePath(f, roots);
-          const rel = abs === undefined ? undefined : relativeIn(forms, abs);
-          if (rel !== undefined) out.add(rel);
+          if (abs === undefined) continue;
+          // As written, and where it leads now (a link on the way: review 15, as `classify` reads it).
+          const real = yield* Effect.promise(() => realpath(abs).catch(() => undefined));
+          for (const p of real === undefined || real === abs ? [abs] : [abs, real]) {
+            const rel = relativeIn(forms, p);
+            if (rel !== undefined) out.add(rel);
+          }
         }
       }
     }

@@ -38,6 +38,8 @@ export interface WorkspaceDeps {
   /** Every project-folder file any commit on any branch named (`history.ts`). */
   readonly committedPaths: (projectId: string) => Effect.Effect<Set<string>, FinError>;
   readonly now: () => number;
+  /** The most files a gc reads from one tree (`GC_SCAN_MAX`; tests lower it). */
+  readonly scanMax?: number;
   /** A gc that deleted: its counts for the audit log (never a path). */
   readonly audited?: (p: Principal, e: { readonly projectId: string; readonly count: number; readonly bytes: number; readonly skipped: number }) => void;
 }

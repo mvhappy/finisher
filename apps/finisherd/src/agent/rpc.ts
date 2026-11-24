@@ -143,8 +143,7 @@ export function agentHandlers(deps: AgentRpcDeps) {
     "agent.session.interrupt": ({ sessionId }: { sessionId: string }, options: Options) =>
       onSession("agent.session.interrupt", options, sessionId, (s, p) => Effect.map(runtime.interrupt(s.id, p), (session) => ({ session }))),
     "agent.session.resume": ({ sessionId, prompt, resendReturned, context }: { sessionId: string; prompt?: string; resendReturned?: boolean; context?: ClientContext }, options: Options) =>
-      // Under the project's workspace lock (7G Task 11): a gc deleting an ended session's files checks it is still ended under the same lock.
-      onSession("agent.session.resume", options, sessionId, (s, p) => store.placements.lock.with(s.projectId, runtime.resume(s.id, p, prompt, resendReturned === true, context))),
+      onSession("agent.session.resume", options, sessionId, (s, p) => runtime.resume(s.id, p, prompt, resendReturned === true, context)),
     "agent.session.end": ({ sessionId }: { sessionId: string }, options: Options) =>
       onSession("agent.session.end", options, sessionId, (s, p) => Effect.map(runtime.end(s.id, p), (session) => ({ session }))),
     // 7B Decision 23: the guard is the session's reach (its subtree less its live children's) with the caller's credential.

@@ -158,7 +158,7 @@ These change something (each needs an interactive terminal and your confirmation
   provider account confirm claudeCode      new Claude Code sessions run on the account it is signed in to now
   training closed-targets pendingCounsel|cleared|excluded
   cache gc [--to <GiB>]                    evict unpinned media cache entries down to the cap or lower
-  workspace gc --project <dir|id> [--session <id>] [--older <days>]
+  workspace gc --project <dir|id> [--session <id>] [--older <n>d|h|m]
                                            delete what no edit needs: ended sessions' drafts, old looks,
                                            copies no commit ever named (shows the list first)
   models rm <model>...                     delete models' files (refused while a stage or a job uses one)

@@ -41680,7 +41680,8 @@
             "changed",
             "resumed",
             "committed",
-            "busy"
+            "busy",
+            "failed"
           ],
           "type": "string"
         },
@@ -41737,6 +41738,14 @@
           "default": null,
           "type": [
             "boolean",
+            "null"
+          ]
+        },
+        "fix": {
+          "default": null,
+          "description": "`fin`'s own: a person's listing names the command that deletes it.",
+          "type": [
+            "string",
             "null"
           ]
         },

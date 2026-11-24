@@ -39,7 +39,7 @@ import type { Placements } from "./placements.ts";
 export const STAGING_DIR = ".finisher/tmp/place";
 
 export interface PlaceDeps {
-  readonly placements: Pick<Placements, "record" | "committed">;
+  readonly placements: Pick<Placements, "record" | "committed"> & { readonly get?: Placements["get"] };
   /** Fails with `PROJECT_NOT_FOUND` unless the project is known, reopening it when it is not open (the registry's). */
   readonly ensure: (projectId: string) => Effect.Effect<void, FinError>;
   /** The folder of the project while it is open here (the registry's). */
@@ -175,6 +175,24 @@ async function classify(dir: string, paths: readonly string[]): Promise<{ worksp
   return { placed: [...placed] };
 }
 
+/** What a placed copy is named (`assetPlace`): `<stem>-<blake3:16>[.<ext>]`. */
+export const PLACED_NAME = /^[A-Za-z0-9._-]{1,64}-([0-9a-f]{16})(?:\.[A-Za-z0-9]{1,16})?$/;
+
+/** The first of `paths` that is a placed copy (a row names it, or its name is a copy's) with no file now. */
+async function missingCopy(deps: Pick<PlaceDeps, "placements">, projectId: string, dir: string, paths: readonly string[]): Promise<string | undefined> {
+  for (const p of paths) {
+    const copy = deps.placements.get?.(projectId, p) !== undefined || PLACED_NAME.test(p.slice(ASSETS_DIR.length + 1));
+    if (!copy) continue;
+    const st = await lstat(join(dir, p)).catch(() => undefined);
+    if (st?.isFile() !== true) return p;
+  }
+  return undefined;
+}
+
+/** `ASSET_NOT_FOUND {reason: placementGone}`: a commit naming a placed copy `workspace gc` deleted. */
+const placementGone = (path: string): FinError =>
+  finError("ASSET_NOT_FOUND", `${path} is no longer in assets/ (workspace gc deleted a copy no commit had named)`, { path, reason: "placementGone" }, "fin asset add <the workspace file> again (it is placed anew), then commit");
+
 const unknownFolder = (projectId: string): FinError =>
   finError("PROJECT_NOT_FOUND", `the folder of project ${projectId} is not known here`, { projectId }, "open the project by its folder, then commit again");
 
@@ -222,7 +240,10 @@ export function placingCommit<A, R>(deps: PlaceDeps, projectId: string, tx: unkn
           log(`workspace: a placement's committedAt was not set: ${e instanceof Error ? e.message : String(e)}`);
         }
       });
-      return deps.lock.with(projectId, Effect.tap(commit, () => mark));
+      // Under the lock, a placed copy gc deleted (gc first, then this commit) is refused before
+      // anything is sent: no asset may land on a file that is gone (7G Task 11 review 1).
+      const gone = Effect.flatMap(Effect.promise(() => missingCopy(deps, projectId, dir, placed)), (p) => (p === undefined ? Effect.void : Effect.fail(placementGone(p))));
+      return deps.lock.with(projectId, Effect.andThen(gone, Effect.tap(commit, () => mark)));
     });
   });
 }

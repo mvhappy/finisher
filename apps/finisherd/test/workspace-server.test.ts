@@ -87,16 +87,19 @@ describe("workspace gc from an agent", () => {
     expect(JSON.stringify(audit.entries)).not.toContain("workspace/");
   });
 
-  test("an approval of one list deletes no other: a card's list sent with another summary is refused", async () => {
-    const { a } = await sessions();
-    const owner = await server.console();
+  test("a_card_only_shows_a_server_made_list (review 7): a forged, unknown or missing list is refused before any card", async () => {
+    const { live, a } = await sessions();
     const listed = ok<WorkspaceGcSuccess>(await a.call("workspace.gc", { projectId, dryRun: true }));
     const forged = { ...listed.list, count: 1, paths: listed.list.paths!.slice(0, 1) };
-    const asked = await a.call("workspace.gc", { projectId, list: forged });
-    expect(code(asked)).toBe("APPROVAL_PENDING");
-    ok(await confirmed(owner, "agent.approval.answer", { id: String(details(asked)!.approval), decision: "allow" }));
-    const refused = await a.call("workspace.gc", { projectId, list: forged });
-    expect([code(refused), details(refused)?.reason]).toEqual(["INVALID_REQUEST", "listMismatch"]);
+    for (const [list, reason] of [[forged, "listMismatch"], [{ ...listed.list, hash: "sha256:00" }, "listExpired"], [undefined, "listRequired"]] as const) {
+      const e = await a.call("workspace.gc", { projectId, ...(list === undefined ? {} : { list }) });
+      expect([code(e), details(e)?.reason], reason).toEqual(["INVALID_REQUEST", reason]);
+    }
+    expect(server.core.store.approvals(live.id)).toEqual([]);
+    // The list's shape is bounded: at most 50 paths.
+    const long = await a.call("workspace.gc", { projectId, list: { ...listed.list, paths: Array.from({ length: 51 }, (_, i) => `p${i}`) } });
+    expect(code(long)).toBe("INVALID_REQUEST");
+    expect(server.core.store.approvals(live.id)).toEqual([]);
     expect(listed.deleted.every((p) => existsSync(join(dir, p)))).toBe(true);
   });
 
@@ -167,5 +170,10 @@ describe("finisherd workspace gc", () => {
     const quiet = person();
     expect((await run(args, quiet)).out).toContain("Nothing to delete.");
     expect(quiet.asked).toEqual([]);
+    // `--older` takes the fin grammar, `<n>d|h|m` (review 11); a bare number is refused.
+    const bare = await run([...args, "--older", "7"], person());
+    expect([bare.exit, bare.err.includes("--older takes a duration")]).toEqual([2, true]);
+    const aged = await run([...args, "--older", "36h"], person());
+    expect(aged.out, aged.err).toContain("Nothing to delete.");
   });
 });

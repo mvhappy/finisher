@@ -37,6 +37,9 @@ resolved! {
         pub dry_run: Option<bool>,
         #[serde(default)]
         pub more: Option<bool>,
+        /// `fin`'s own: a person's listing names the command that deletes it.
+        #[serde(default)]
+        pub fix: Option<String>,
     }
 
     /// A gc list as its card shows it.
@@ -65,4 +68,5 @@ pub enum SkipReason {
     Resumed,
     Committed,
     Busy,
+    Failed,
 }

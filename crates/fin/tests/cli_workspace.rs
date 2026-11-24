@@ -16,7 +16,15 @@ use support::{assert_error, ok};
 fn write(dir: &Path, rel: &str, text: &str) {
     let p = dir.join(rel);
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-    std::fs::write(p, text).unwrap();
+    std::fs::write(&p, text).unwrap();
+    // Two minutes old: `--older 1m` keeps it a candidate.
+    let then = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
+    std::fs::File::options()
+        .write(true)
+        .open(&p)
+        .unwrap()
+        .set_modified(then)
+        .unwrap();
 }
 
 /// An ended session with two drafts.
@@ -146,4 +154,63 @@ fn workspace_commands_not_keyed() {
     // A person lists the whole workspace; `--older` takes days.
     let person = ok(host.fin(&dir, &["workspace", "gc", "--dry-run", "--older", "7d"]));
     assert_eq!(person["list"]["count"], 0, "{person}");
+}
+
+/// Review 6: the deletion names only the list, so after `--older` (or `--session`) the
+/// repeat `fin workspace gc --list <hash>` is the card's request and the approval holds.
+#[test]
+fn gc_repeat_after_older_matches_the_card() {
+    let Some(host) = AgentHost::start("gc_repeat_after_older_matches_the_card") else {
+        return;
+    };
+    let (dir, project) = host.project();
+    let s = host.open_running(&project, "draft");
+    let ws = host.workspace(&dir, &s);
+    let gone = ended(&host, &dir, &project);
+    let asked = host.agent(&s, &ws, &["workspace", "gc", "--older", "1m"]);
+    assert_error(&asked, 8, "APPROVAL_PENDING");
+    let card = asked.json["error"]["details"]["approval"].as_str().unwrap();
+    let fix = asked.json["error"]["fix"].as_str().unwrap();
+    let hash = fix
+        .split("--list ")
+        .nth(1)
+        .unwrap()
+        .split(' ')
+        .next()
+        .unwrap();
+    host.answer(card, "allow");
+    let done = ok(host.agent(&s, &ws, &["workspace", "gc", "--list", hash]));
+    assert_eq!(paths(&done, "deleted").len(), 2, "{done}");
+    assert!(!dir.join(format!("workspace/{}/a.png", gone.id)).exists());
+}
+
+/// Review 10: a person's `fin workspace gc` only lists, naming the command that deletes that
+/// list; `--list` deletes it. Review 11: `--older` takes `<n>d|h|m` only.
+#[test]
+fn gc_by_a_person_lists_first() {
+    let Some(host) = AgentHost::start("gc_by_a_person_lists_first") else {
+        return;
+    };
+    let (dir, project) = host.project();
+    let gone = ended(&host, &dir, &project);
+    let listed = ok(host.fin(&dir, &["workspace", "gc"]));
+    assert_eq!(listed["list"]["count"], 2, "{listed}");
+    let hash = listed["list"]["hash"].as_str().unwrap();
+    assert!(
+        listed["fix"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("fin workspace gc --list {hash}")),
+        "{listed}"
+    );
+    assert!(dir.join(format!("workspace/{}/a.png", gone.id)).exists());
+    let done = ok(host.fin(&dir, &["workspace", "gc", "--list", hash]));
+    assert_eq!(paths(&done, "deleted").len(), 2, "{done}");
+    for bad in ["7", "90s", "1:30"] {
+        assert_error(
+            &host.fin(&dir, &["workspace", "gc", "--older", bad]),
+            2,
+            "USAGE",
+        );
+    }
 }
