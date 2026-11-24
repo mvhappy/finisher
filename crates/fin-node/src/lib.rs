@@ -94,6 +94,7 @@ mod test_hooks;
 #[cfg(feature = "test-hooks")]
 mod test_registry;
 mod tls;
+mod tx_input;
 mod vault;
 mod worker;
 
