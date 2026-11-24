@@ -6,6 +6,7 @@ use fin_core::CoreError;
 
 use super::super::{Globals, lookup};
 use super::Builder;
+use crate::output::{USAGE, VALIDATION, exit_code};
 
 impl Builder<'_> {
     /// `CONFLICT {reason: headMoved, expected, head, txId, branch}` (exit 4, the store's own
@@ -13,7 +14,7 @@ impl Builder<'_> {
     /// a key that already committed answers its commit instead. A dry run compares with `!=`
     /// (it predicts the commit's refusal from the snapshot); a commit refuses here only a head
     /// past `expected` (revs only grow), and leaves a snapshot behind it (a lagging read) to
-    /// the server's `expectRev`.
+    /// the server's `expectRev`, unless an edit fails against it ([`Builder::refuse_behind`]).
     pub(crate) fn expect_head(
         &mut self,
         globals: &Globals,
@@ -36,6 +37,37 @@ impl Builder<'_> {
                 _ => {}
             }
         }
+        Err(self.head_moved(globals, expected))
+    }
+
+    /// Notes a commit whose snapshot is behind `expected` (a lagging read, another server's
+    /// rev, a typo): an edit that fails against it locally is then answered `headMoved`
+    /// ([`Builder::moved_or`]). Nothing for a snapshot at or past `expected`, or for a dry run
+    /// (refused before planning).
+    pub(crate) fn refuse_behind(&mut self, globals: &Globals, expected: Option<u64>) {
+        let dry = globals.dry_run || self.backend.dry_run_only();
+        self.behind = expected.filter(|e| !dry && *e > self.base.rev);
+    }
+
+    /// `e`, an edit's failure in local planning before anything is sent: against a snapshot
+    /// behind `expect.rev` ([`Builder::refuse_behind`]) a usage or validation error is
+    /// `headMoved`, as a dry run answers before planning, since the edit failed against a state
+    /// older than the spec's (#477). A server's answer to a commit sent with `expectRev` is not
+    /// passed here: the server took that rev, so its rejection is the edit's own.
+    pub(crate) fn moved_or(&self, globals: &Globals, e: CoreError) -> CoreError {
+        match self.behind {
+            Some(expected)
+                if e.details.get("line").is_some()
+                    && matches!(exit_code(&e.code), USAGE | VALIDATION) =>
+            {
+                self.head_moved(globals, expected)
+            }
+            _ => e,
+        }
+    }
+
+    /// `CONFLICT {reason: headMoved, expected, head, txId, branch}` for the snapshot's head.
+    fn head_moved(&self, globals: &Globals, expected: u64) -> CoreError {
         let mut tx = self.tx(Vec::new());
         tx.tx_id = (globals.idem_key.clone()).unwrap_or_else(|| ulid::Ulid::new().to_string());
         // The store names the branch by id; the reference resolves to it when it can.
@@ -45,6 +77,6 @@ impl Builder<'_> {
         {
             tx.branch = id;
         }
-        Err(fin_store::head_moved(&tx, expected, head))
+        fin_store::head_moved(&tx, expected, self.base.rev)
     }
 }
