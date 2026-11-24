@@ -90,6 +90,16 @@ export interface Resolved {
   readonly openDir?: string;
   /** By id (#318): the recorded folder, shown in a refusal instead of `openDir` (where a link in its place leads). */
   readonly openDirShown?: string;
+  /**
+   * #503: each of `paths` as the caller sent it, shown in a refusal instead of the canonical path
+   * (where a link on the way leads, which a caller out of reach must not learn).
+   */
+  readonly shown?: ReadonlyMap<string, string>;
+  /**
+   * A refusal the authoriser returns once every scope and every path is in reach (#503): the
+   * workspace-link refusal names the link's target, which only a caller reaching it may see.
+   */
+  readonly afterReach?: FinError;
 }
 
 const field = (payload: unknown, path: string): unknown =>
@@ -125,23 +135,21 @@ const canonical = (p: string): Effect.Effect<string> => Effect.promise(() => can
  * link the file the link names while `fin` records the workspace path it sent, which the commit
  * refuses (`workspaceAsset`, whose fix is to add the same path again): a loop.
  */
-function workspaceLinkOut(deps: ChainProjects, projectId: string, sent: string, real: string): Effect.Effect<void, FinError> {
+function workspaceLinkOut(deps: ChainProjects, projectId: string, sent: string, real: string): Effect.Effect<FinError | undefined> {
   return Effect.gen(function* () {
     const dir = deps.dirOf(projectId) ?? (yield* indexedProjectDir(deps, projectId));
-    if (dir === undefined) return;
+    if (dir === undefined) return undefined;
     const realWs = yield* canonical(join(dir, WORKSPACE_DIR));
-    if (inside(real, realWs)) return;
+    if (inside(real, realWs)) return undefined;
     // Named in the workspace: as sent (a link on the way below it), or once the folders above the file are followed.
     const forms = [join(dir, WORKSPACE_DIR), join(yield* canonical(dir), WORKSPACE_DIR)];
     const above = join(yield* canonical(dirname(sent)), basename(sent));
-    if (![sent, above].some((p) => forms.concat(realWs).some((f) => p !== f && inside(p, f)))) return;
-    return yield* Effect.fail(
-      finError(
-        "PATH_NOT_ALLOWED",
-        `${sent} is a link in the agent workspace to a file outside it, which cannot be placed`,
-        { tag: "asset.probe", path: sent, reason: "workspaceLink" },
-        `copy the file itself into the workspace, or add the file the link names: fin asset add ${real}`,
-      ),
+    if (![sent, above].some((p) => forms.concat(realWs).some((f) => p !== f && inside(p, f)))) return undefined;
+    return finError(
+      "PATH_NOT_ALLOWED",
+      `${sent} is a link in the agent workspace to a file outside it, which cannot be placed`,
+      { tag: "asset.probe", path: sent, reason: "workspaceLink" },
+      `copy the file itself into the workspace, or add the file the link names: fin asset add ${real}`,
     );
   });
 }
@@ -206,6 +214,13 @@ export function resolve(
     let openedProject: string | undefined;
     let openDir: string | undefined;
     let openDirShown: string | undefined;
+    let afterReach: FinError | undefined;
+    const shown = new Map<string, string>();
+    /** A checked path, canonical, and the form a refusal shows (the first one sent, #503). */
+    const check = (real: string, sent: string) => {
+      paths.push(real);
+      if (!shown.has(real)) shown.set(real, sent);
+    };
     if (want.has("project")) {
       for (const k of ["projectId", "pinned"]) {
         const v = field(payload, k);
@@ -288,8 +303,9 @@ export function resolve(
     }
     // Without `dir` (#318) the handler places the project in the server's project folder: no path named, none checked.
     if (want.has("createDir") && out.dir !== undefined) {
-      const dir = yield* Effect.flatMap(requireAbsolute("dir", String(out.dir)), canonical);
-      paths.push(dir);
+      const sent = yield* requireAbsolute("dir", String(out.dir));
+      const dir = yield* canonical(sent);
+      check(dir, sent);
       out = { ...out, dir };
     }
     let pathsIn: string | undefined;
@@ -297,14 +313,16 @@ export function resolve(
       const sent = yield* requireAbsolute("path", String(out.path));
       const path = yield* canonical(sent);
       // Only for a caller with the rule's scopes and the project in reach (#503), as `openDir`:
-      // this stage runs before the scope check, and the refusal names where the link leads.
+      // this stage runs before the scope check. The refusal names where the link leads, so the
+      // authoriser returns it only once the path (canonical) is in reach too: a device has
+      // `projects: "*"` but only the allowed roots.
       const pid = out.projectId;
       const p = job?.principal;
       const reaches = p !== undefined && rule.scopes.every((s) => p.scopes.includes(s)) && (p.projects === "*" || (typeof pid === "string" && p.projects.includes(pid)));
       if (out.place === true && typeof pid === "string" && reaches) {
-        yield* workspaceLinkOut(deps, pid, sent, path);
+        afterReach = yield* workspaceLinkOut(deps, pid, sent, path);
       }
-      paths.push(path);
+      check(path, sent);
       probePaths.push(path);
       out = { ...out, path };
       // Protocol 2: the probe is for this project, so only its folder counts as a root.
@@ -314,7 +332,7 @@ export function resolve(
       const dir = yield* requireAbsoluteOpt("importDir", out.importDir as string | undefined);
       if (dir !== undefined) {
         const real = yield* canonical(dir);
-        paths.push(real);
+        check(real, dir);
         out = { ...out, importDir: real };
       }
     }
@@ -324,7 +342,7 @@ export function resolve(
       const dir = yield* requireAbsoluteOpt("out", out.out as string | undefined);
       if (dir !== undefined) {
         const real = yield* canonical(dir);
-        paths.push(real);
+        check(real, dir);
         out = { ...out, out: real };
         if (typeof out.projectId === "string") pathsIn = out.projectId;
       }
@@ -345,7 +363,7 @@ export function resolve(
         const target = isAbsolute(file) ? file : join(dir as string, file);
         // A loop or too many links: the writer could not write there either; refused, never guessed.
         const real = yield* Effect.tryPromise({ try: () => resolveThroughLinks(target), catch: () => finError("INVALID_PATH", "out cannot be resolved: a loop or too many links", { field: "out", path: file }, "name a folder of the project") });
-        paths.push(real);
+        check(real, file);
         if (pid !== undefined) pathsIn = pid;
       }
     }
@@ -366,7 +384,7 @@ export function resolve(
         for (const path of added) {
           const abs = isAbsolute(path) ? path : dir === undefined ? undefined : join(dir, path);
           const real = abs === undefined ? path : yield* canonical(abs);
-          paths.push(real);
+          check(real, path);
           probePaths.push(real);
         }
         if (pid !== undefined) pathsIn = pid;
@@ -374,7 +392,7 @@ export function resolve(
     }
     // `library.add`'s root is checked, never rewritten: the library canonicalises it natively
     // (a network share's form). A relative one stays as given: it is inside no root.
-    const checkOnly = (p: unknown) => (typeof p !== "string" ? Effect.void : Effect.map(isAbsolute(p) ? canonical(p) : Effect.succeed(p), (c) => void paths.push(c)));
+    const checkOnly = (p: unknown) => (typeof p !== "string" ? Effect.void : Effect.map(isAbsolute(p) ? canonical(p) : Effect.succeed(p), (c) => check(c, p)));
     if (want.has("libraryRoot")) yield* checkOnly(out.root);
     // `registry.add`'s folder and root file: checked the same way (review of Task 11).
     if (want.has("registryPaths")) {
@@ -412,6 +430,8 @@ export function resolve(
       ...(pathsIn === undefined ? {} : { pathsIn }),
       ...(openDir === undefined ? {} : { openDir }),
       ...(openDirShown === undefined ? {} : { openDirShown }),
+      ...(shown.size === 0 ? {} : { shown }),
+      ...(afterReach === undefined ? {} : { afterReach }),
     };
   });
 }

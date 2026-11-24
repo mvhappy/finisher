@@ -21,6 +21,8 @@ const A = "01aaaaaaaaaaaaaaaaaaaaaaaa";
 const MINT: Scope[] = ["server.read", "project.read", "project.write", "jobs.read", "jobs.submit", "library.read", "library.scan"];
 const agent = (): Principal => ({ kind: "agent", id: "01agent000000000000000000a", scopes: MINT, projects: [A], branches: "*", human: false });
 const mcp = (): Principal => ({ ...agent(), kind: "mcp", id: "01mcp00000000000000000000a" });
+// A paired device: every project, but only the server's allowed roots (5B Decision 32): here the project's folder.
+const device = (): Principal => ({ kind: "device", id: "01device0000000000000000a", scopes: MINT, projects: "*", branches: "*", human: true });
 
 let tmp: string;
 let dirA: string;
@@ -41,6 +43,7 @@ const projects: ChainProjects = {
       { id: "br6", createdBy: "mcp:01mcp00000000000000000000a" },
     ]),
   // One catalogued file in a library whose root the project does not reference (5D Decision 47).
+  allowedRoots: () => Effect.succeed([dirA]),
   libraryFile: (path) => Effect.succeed(path === catalogued ? ({ library: "lib1", root: join(tmp, "catalogue") } as CataloguedFile) : undefined),
 };
 
@@ -133,8 +136,11 @@ describe("an asset path outside a principal's roots (6E Task 24)", () => {
     if (!linked) return ctx.skip();
     branch = "br5";
     const h = harness(agent());
-    // `keys/` is inside the project by name only: the path is checked canonical.
-    expect(failure(await h.call("tx.commit", commit(add("keys/id_rsa"))))).toMatchObject({ code: "PATH_NOT_ALLOWED", details: { path: outside } });
+    // `keys/` is inside the project by name only: the path is checked canonical, and refused as
+    // sent, never as where the link leads (#503).
+    const e = failure(await h.call("tx.commit", commit(add("keys/id_rsa"))));
+    expect(e).toMatchObject({ code: "PATH_NOT_ALLOWED", details: { path: "keys/id_rsa" } });
+    expect(JSON.stringify(e)).not.toContain(outside);
     expect(failure(await h.call("tx.commit", commit(add(join(dirA, "keys", "id_rsa"))))))?.toMatchObject({ code: "PATH_NOT_ALLOWED" });
     expect(h.seen).toEqual([]);
   });
@@ -172,7 +178,9 @@ describe("a workspace link leading out of the workspace (7G Task 10)", () => {
       for (const p of [ws("out.png"), ws("in-project.mp4"), ws("d", "id_rsa")]) {
         const e = failure(await h.call("asset.probe", place(p)));
         const d = e?.details as { path?: string; reason?: string } | undefined;
-        expect([e?.code, d?.path, d?.reason], `${principal.kind} ${p}`).toEqual(["PATH_NOT_ALLOWED", p, "workspaceLink"]);
+        // #503: a target outside the agent's roots is the plain reach refusal, named as sent.
+        const reason = principal.kind === "agent" && p !== ws("in-project.mp4") ? undefined : "workspaceLink";
+        expect([e?.code, d?.path, d?.reason], `${principal.kind} ${p}`).toEqual(["PATH_NOT_ALLOWED", p, reason]);
       }
       expect(h.seen, principal.kind).toEqual([]);
       // A link that stays in the workspace is placed from the file it names.
@@ -192,5 +200,25 @@ describe("a workspace link leading out of the workspace (7G Task 10)", () => {
     expect(e?.code).toBe("SCOPE_DENIED");
     expect(JSON.stringify(e)).not.toContain(outside);
     expect(h.seen).toEqual([]);
+  });
+
+  // #503 (review B1): reach is checked on the canonical path before the workspace-link refusal,
+  // and a target out of reach is refused as sent. A device has `projects: "*"`, so the project
+  // gate alone let it through to a refusal naming where the link leads.
+  test("workspace_link_out_of_a_devices_roots_never_names_the_target", async () => {
+    for (const principal of [device(), agent()]) {
+      const h = harness(principal);
+      for (const p of [ws("out.png"), ws("d", "id_rsa")]) {
+        for (const payload of [place(p), probe(p)]) {
+          const e = failure(await h.call("asset.probe", payload));
+          expect(e, `${principal.kind} ${p}`).toMatchObject({ code: "PATH_NOT_ALLOWED", details: { tag: "asset.probe", path: p } });
+          expect(JSON.stringify(e), `${principal.kind} ${p}`).not.toContain(join(tmp, "home"));
+        }
+      }
+      expect(h.seen, principal.kind).toEqual([]);
+    }
+    // In reach, the device still gets the workspace-link refusal.
+    const e = failure(await harness(device()).call("asset.probe", place(ws("in-project.mp4"))));
+    expect((e?.details as { reason?: string } | undefined)?.reason).toBe("workspaceLink");
   });
 });
