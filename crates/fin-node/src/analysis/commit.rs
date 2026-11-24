@@ -57,6 +57,8 @@ use fin_core::analysis::{
     ArtifactKind, ArtifactRef, BuiltinArtifactKind, MAX_JSON_BYTES, Recipe, Transcript,
 };
 use fin_plugin_api::schema_subset::{CompiledArgs, SchemaSubset};
+
+use super::index::cache_io;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -404,4 +406,52 @@ pub fn checked_copy(
     }
     parse_content(&a.artifact.kind, &bytes, a.duration_ms, schema)?;
     Ok(bytes)
+}
+
+/// Makes `kind`'s directory under the cache `root` one segment at a time and answers it; a
+/// segment that is there but not a real directory (a link, a junction, a file) refuses the
+/// commit, `CACHE_IO`, rather than placing files through it (#616): `create_dir_all` and the
+/// renames would follow it, and the adoption leaves a pack kind's `@<publisher>`/`<name>` links
+/// alone, so files written there would never be counted, evicted or adopted.
+pub fn make_kind_dir(root: &Path, kind: &ArtifactKind) -> Result<PathBuf, CoreError> {
+    let refuse = |dir: &Path, why: String| {
+        cache_io("io", format!("cannot place an artifact under {}: {why}", dir.display()))
+    };
+    let mut dir = root.to_path_buf();
+    for segment in kind.dir_segments() {
+        dir.push(&*segment);
+        match std::fs::symlink_metadata(&dir) {
+            Ok(m) if m.is_dir() => continue,
+            Ok(_) => return Err(refuse(&dir, "a kind folder is a link or a file".into())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(refuse(&dir, e.to_string())),
+        }
+        match std::fs::create_dir(&dir) {
+            Ok(()) => {}
+            // Made meanwhile: checked again, not followed.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+                    return Err(refuse(&dir, "a kind folder is a link or a file".into()));
+                }
+            }
+            Err(e) => return Err(refuse(&dir, e.to_string())),
+        }
+    }
+    Ok(dir)
+}
+
+/// Removes what `meta` (not followed) says is not a directory: a file or a link. On Windows a
+/// link to a directory (a directory symlink or a junction) is removed with `remove_dir`, which
+/// `remove_file` refuses (#616).
+pub fn remove_link_or_file(path: &Path, meta: &std::fs::Metadata) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTypeExt;
+        if meta.file_type().is_symlink_dir() {
+            return std::fs::remove_dir(path);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = meta;
+    std::fs::remove_file(path)
 }
