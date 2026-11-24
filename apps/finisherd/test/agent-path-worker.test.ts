@@ -360,6 +360,29 @@ describe.skipIf(HOST === "win32")("the path worker (#288)", () => {
     expect(JSON.stringify(seen.job)).not.toContain(SECRET);
   });
 
+  test("the real thread entry on the real platform answers a request, nothing stuck (#576)", async () => {
+    const r = await rule();
+    // The default entry (`path-worker-thread.ts`) and bounds; only its start bound widened for a busy host.
+    const paths = new PathWorker({ startMs: 20_000 });
+    clients.push(paths);
+    const perms = providerPermissions({ rules: source, dirOf: () => undefined, platform: HOST, paths });
+    expect(await paths.prewarm()).toBe(true);
+    expect(await Effect.runPromise(perms.explain(session, ordinary(r)))).toMatchObject({ decision: "allow", reason: "sandbox" });
+    // And judged by the guard, not by a bound: a read into the home is denied by name.
+    expect(await Effect.runPromise(perms.explain(session, read(r, { file_path: join(home, ".claude", "settings.json") })))).toMatchObject({ decision: "deny", rule: "cliHome" });
+    expect(paths.stuck).toBe(0);
+  });
+
+  test("the thread's job loads no effect and no @finisher/contracts, which slowed its start (#576)", () => {
+    // Every module `path-job.ts` (the thread's one import besides node's) resolves, by a resolve hook in a child node.
+    const hook = `data:text/javascript,${encodeURIComponent(`import { registerHooks } from "node:module"; import { writeSync } from "node:fs"; registerHooks({ resolve(s, c, next) { const r = next(s, c); writeSync(1, r.url + "\\n"); return r; } });`)}`;
+    const job = new URL("../src/agent/path-job.ts", import.meta.url).href;
+    const out = execFileSync(process.execPath, ["--import", hook, "--input-type=module", "-e", `await import(${JSON.stringify(job)});`], { encoding: "utf8" });
+    const loaded = out.split("\n").filter((u) => u.startsWith("file:"));
+    expect(loaded.length).toBeGreaterThan(3);
+    expect(loaded.filter((u) => /node_modules|\/packages\/|\/src\/errors\.ts$/.test(u))).toEqual([]);
+  });
+
   /** Runs `lines` (an ES module) in a child node, which exits when it has nothing left to do. */
   async function child(name: string, lines: readonly string[]) {
     const file = join(tmp, `${name}.mjs`);
