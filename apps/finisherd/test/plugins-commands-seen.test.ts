@@ -205,11 +205,25 @@ describe("plugin commands carry the invoker's seenRev", () => {
     expect(hostCommitOf({ seen: { branch: r.main, cursor: { rev: 99, generation: g } } })).toBeUndefined();
     // A client's own `tx.commit` naming one anywhere in its payload is stamped from the table.
     const head = await r.head();
-    // (The store judges it from rev 1, so it may be refused; the stamp is what this checks.)
+    // The store judges it from rev 1: the base clip `t-base` put at 0 s is in its window, and an
+    // insert at 0 s moves it, so the write is refused naming that record (the agent never read it).
     const sent = await r.call("tx.commit", { projectId: r.projectId, generation: g, seen: { branch: r.main, cursor: { rev: head } }, tx: { ...tx("t-client", head, [insert(0, 1, r.ids["$a"])]), seenRev: head } });
-    expect(errorOf(sent)?.code ?? "CONFLICT").toBe("CONFLICT");
+    expect(errorOf(sent)).toMatchObject({ code: "CONFLICT", details: { seen: { seenRev: 1, baseRev: head, head } } });
+    expect((errorOf(sent)!.details as { conflicts: Array<{ details: { since: unknown } }> }).conflicts[0]!.details.since).toMatchObject({ rev: head, author: "test" });
+    expect(await r.head()).toBe(head);
     expect(seenOf(r)).toMatchObject({ seenRev: 1, first: false });
     expect(last(r).payload.tx.seenRev).toBe(1);
     expect(hostCommitOf(last(r).options)).toBeUndefined();
   });
+
+  test("a cursor of a rewound line is the RPC's HISTORY_REWOUND, not an outcome", async () => {
+    // Only a CONFLICT is `outcome: conflict` (#634 review); a rewound cursor says "read again".
+    const r = await rig();
+    r.as(MCP);
+    const head = await r.head();
+    r.cursors.seed(AUTHOR, r.projectId, r.main, { rev: head, generation: { incarnation: "rewound", n: 0 } });
+    expect(errorOf(await r.edit())).toMatchObject({ code: "HISTORY_REWOUND", details: { seenRev: head } });
+    expect(await r.head()).toBe(head);
+  });
 });
+

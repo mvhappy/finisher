@@ -269,4 +269,26 @@ describe("plugin commands on a server", () => {
     expect(ok<PluginCommandRunResult>(await run(local, projectId, "plugin:@test/probe/edit", txOut([insert(10, 5, asset)]), { seenRev: 1 })).outcome).toBe("accepted");
     expect(server.core.store.cursors.ofAuthor(author)).toEqual([expect.objectContaining({ projectId, branch: root, rev: pin })]);
   });
+
+  test("an agent's dry run is planned and judged by the store through the real handler (#634): a change since its cursor is a conflict with details, nothing committed", async () => {
+    const { local, projectId } = await setUp();
+    const opened = await open(server.core, local, projectId);
+    const root = opened.session.rootBranch!;
+    const a = await server.agent(opened.credentialPath);
+    const author = `agent:editor:${opened.session.id}`;
+    const snap = ok<{ rev: number; generation: { incarnation: string; n: number } }>(await a.call("snapshot.get", { projectId, branch: root }));
+    server.core.store.cursors.seed(author, projectId, root, { rev: snap.rev, generation: snap.generation });
+    // A person puts a clip where the command will, after the agent's read.
+    ok(await commit(local, projectId, { ...tx("01T00000000000000000000003", snap.rev, [insert(5, 2, asset)]), branch: root }));
+    const dry = ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/edit", txOut([insert(5, 5, asset)]), { branch: root, dryRun: true }));
+    expect(dry).toMatchObject({ outcome: "conflict", rev: snap.rev + 1, details: { seen: { seenRev: snap.rev, head: snap.rev + 1 } } });
+    const since = (dry.details as { conflicts: Array<{ details: { since: { author: string } } }> }).conflicts[0]!.details.since;
+    expect(since.author).toBe("test");
+    const headOf = async () => ok<{ branches: Array<{ id: string; head: number }> }>(await local.call("branch.list", { projectId, all: true })).branches.find((b) => b.id === root)!.head;
+    expect(await headOf()).toBe(snap.rev + 1);
+    expect(server.core.store.cursors.get(author, projectId, root)?.rev).toBe(snap.rev);
+    // A dry run that plans clean (a person's, unjudged) is data, and the handler planned it: nothing committed.
+    expect(ok<PluginCommandRunResult>(await run(local, projectId, "plugin:@test/probe/edit", txOut([insert(20, 1, asset)]), { branch: root, dryRun: true }))).toMatchObject({ outcome: "data", dryRun: true, rev: snap.rev + 1 });
+    expect(await headOf()).toBe(snap.rev + 1);
+  });
 });

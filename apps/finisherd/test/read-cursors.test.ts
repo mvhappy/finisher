@@ -10,7 +10,7 @@ import { Engine } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
-import { forgetEndedCredentials, ReadCursors, Receipts } from "../src/agent/read-cursors.ts";
+import { cursorsFollowCredentials, forgetEndedCredentials, ReadCursors, Receipts } from "../src/agent/read-cursors.ts";
 import type { CredentialChange } from "../src/auth/credentials.ts";
 import { AgentStore, type NewSession } from "../src/agent/store.ts";
 import { branchSeenHandlers, type SeenSummary } from "../src/branch-seen.ts";
@@ -268,6 +268,24 @@ describe("read cursors", () => {
     emit({ kind: "agent", id: "hand1", change: "ended" });
     emit({ kind: "mcp", id: "m2", change: "minted" });
     expect(["mcp:m1", "agent:hand1", "mcp:m2", "agent:editor:hand1"].map((a) => cursors.get(a, P, "main") !== undefined)).toEqual([false, false, true, true]);
+    off();
+    expect(listeners.size).toBe(0);
+  });
+
+  test("cursors_of_credentials_ended_while_down_are_purged_at_start", async () => {
+    // #634 review: a credential that expired or was revoked while the server was down never
+    // fires `ended`; at start every credential author (`<kind>:<id>`) with no live credential
+    // loses its rows. A session's author (`agent:<role>:<session>`) is its session's to purge.
+    const g = await generation();
+    const authors = ["mcp:live", "mcp:gone", "agent:gone", "agent:editor:sess", "local:local"];
+    for (const author of authors) cursors.seed(author, P, "main", { rev: 1, generation: g });
+    const listeners = new Set<(c: CredentialChange) => void>();
+    const live = new Set(["mcp:live"]);
+    const off = cursorsFollowCredentials(control, { onChange: (f) => (listeners.add(f), () => void listeners.delete(f)), isLive: (p) => live.has(`${p.kind}:${p.id}`) });
+    expect(authors.map((a) => cursors.get(a, P, "main") !== undefined)).toEqual([true, false, false, true, true]);
+    // And it follows ends from then on.
+    listeners.forEach((f) => f({ kind: "mcp", id: "live", change: "ended" }));
+    expect(cursors.get("mcp:live", P, "main")).toBeUndefined();
     off();
     expect(listeners.size).toBe(0);
   });

@@ -66,8 +66,6 @@ function harness(stamps = true) {
 }
 
 const authorOf = (p: Principal) => `${p.kind}:${p.id}`;
-/** The `seenRev` the store gets for a kept principal's stamp (schema 9 takes the field; #634). */
-const inTx = (rev: number) => rev;
 const seenOf = (options: Record<string, unknown>) => options.seen as Record<string, unknown> | undefined;
 
 describe("the seen-rev stamp", () => {
@@ -77,7 +75,7 @@ describe("the seen-rev stamp", () => {
       cursors.seed(authorOf(p), P, BRANCH_ID, { rev: 3, generation: G });
       const { exit, last } = await commit(client, {});
       expect(Exit.isSuccess(exit)).toBe(true);
-      expect(last.payload.tx.seenRev).toBe(inTx(3));
+      expect(last.payload.tx.seenRev).toBe(3);
       expect(seenOf(last.options)).toEqual({ author: authorOf(p), projectId: P, branch: BRANCH_ID, seenRev: 3, seenGeneration: G, first: false });
     }
   });
@@ -85,16 +83,16 @@ describe("the seen-rev stamp", () => {
   test("client_sent_seen_rev_is_replaced", async () => {
     const { commit } = harness();
     cursors.seed(authorOf(AGENT), P, BRANCH_ID, { rev: 3, generation: G });
-    expect((await commit(1, { seenRev: 99 })).last.payload.tx.seenRev).toBe(inTx(3));
+    expect((await commit(1, { seenRev: 99 })).last.payload.tx.seenRev).toBe(3);
     // With no cursor too: the stamp is the base, never the client's value.
-    expect((await commit(2, { seenRev: 99 })).last.payload.tx.seenRev).toBe(inTx(7));
+    expect((await commit(2, { seenRev: 99 })).last.payload.tx.seenRev).toBe(7);
   });
 
   test("first_write_is_stamped_with_its_base_and_seeds_the_row", async () => {
     const { commit } = harness();
     const { exit, last } = await commit(1, {});
     expect(Exit.isSuccess(exit)).toBe(true);
-    expect(last.payload.tx.seenRev).toBe(inTx(7));
+    expect(last.payload.tx.seenRev).toBe(7);
     expect(seenOf(last.options)).toMatchObject({ seenRev: 7, seenGeneration: G, first: true });
     expect(cursors.get(authorOf(AGENT), P, BRANCH_ID)).toEqual({ rev: 7, generation: G });
     // The next write is stamped from the row.
@@ -116,7 +114,7 @@ describe("the seen-rev stamp", () => {
     const { commit } = harness();
     cursors.seed(authorOf(AGENT), P, BRANCH_ID, { rev: 4, generation: G });
     const { last } = await commit(1, { seenRev: 1 }, { dryRun: true });
-    expect(last.payload.tx.seenRev).toBe(inTx(4));
+    expect(last.payload.tx.seenRev).toBe(4);
     expect(seenOf(last.options)).toMatchObject({ seenRev: 4, first: false });
   });
 
@@ -159,5 +157,17 @@ describe("the seen-rev stamp", () => {
     const exit = await Effect.runPromiseExit(seedFirstWrite(cursors, options, false, Effect.fail(finError("INTERNAL", "vet failed"))));
     expect(Exit.isFailure(exit)).toBe(true);
     expect(cursors.get(authorOf(AGENT), P, BRANCH_ID)).toEqual({ rev: 7, generation: G });
+  });
+
+  test("a_payload_the_stamp_cannot_read_still_loses_a_kept_principals_seen_rev", async () => {
+    // #634 review: `stampSeen` answers nothing for a tx without a branch reference (the store
+    // refuses it); the chain still drops the `seenRev` an agent sent (`seen.ts`'s promise).
+    const { commit } = harness();
+    for (const client of [1, 2]) {
+      const { last } = await commit(client, { branch: undefined, seenRev: 99 });
+      expect("seenRev" in last.payload.tx).toBe(false);
+      expect(seenOf(last.options)).toBeUndefined();
+    }
+    expect((await commit(3, { branch: undefined, seenRev: 5 })).last.payload.tx.seenRev).toBe(5);
   });
 });

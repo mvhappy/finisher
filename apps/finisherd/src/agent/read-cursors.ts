@@ -12,12 +12,14 @@
 //
 // Rows go with their author (#634): a session's with its other state (`store-ledger.ts`), an
 // `mcp` credential's and a hand-minted `agent` one's (author `<kind>:<id>`) when the credential
-// ends (`forgetEndedCredentials`). Projects and branches are never deleted through the server, so
+// ends (`forgetEndedCredentials`), and at start when it is no longer live, ended or expired while
+// the server was down (`cursorsFollowCredentials`, wired before the first expiry sweep). Projects and branches are never deleted through the server, so
 // a row of a folder removed by hand stays (a few bytes; read by nothing). The receipt key is per
 // process: an ack after a restart moves nothing (the author reads again; a longer window only
 // refuses more).
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { StatementSync } from "node:sqlite";
+import { Effect } from "effect";
 import type { CredentialChange } from "../auth/credentials.ts";
 import type { ControlStore } from "../control/db.ts";
 
@@ -94,6 +96,7 @@ const SQL = {
   seed: "INSERT INTO read_cursors (author, projectId, branch, rev, incarnation, generation, at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
   ofAuthor: "SELECT projectId, branch, rev, incarnation, generation FROM read_cursors WHERE author = ? ORDER BY projectId, branch",
   forget: "DELETE FROM read_cursors WHERE author = ?",
+  authors: "SELECT DISTINCT author FROM read_cursors",
 } as const;
 
 export class ReadCursors {
@@ -126,6 +129,11 @@ export class ReadCursors {
       rev: Number(r.rev),
       generation: { incarnation: r.incarnation, n: Number(r.generation) },
     }));
+  }
+
+  /** Every author with a cursor. */
+  authors(): ReadonlyArray<string> {
+    return (this.#sql.authors.all() as Array<{ author: string }>).map((r) => r.author);
   }
 
   /** Deletes every cursor of an author (its credential ended). */
@@ -172,3 +180,25 @@ export function forgetEndedCredentials(source: { onChange(f: (c: CredentialChang
     if (c.change === "ended") cursors.forget(`${c.kind}:${c.id}`);
   });
 }
+
+/**
+ * At start, before the first expiry sweep: deletes the cursors of every credential author
+ * (`agent:<id>`, `mcp:<id>`) whose credential is not live (ended or expired while the server was
+ * down: no `ended` fires for it), then follows `forgetEndedCredentials`. Answers the unsubscribe.
+ */
+export function cursorsFollowCredentials(
+  cs: ControlStore,
+  credentials: Parameters<typeof forgetEndedCredentials>[0] & { isLive(p: { readonly kind: string; readonly id: string }): boolean },
+): () => void {
+  const cursors = new ReadCursors(cs);
+  const off = forgetEndedCredentials(credentials, cursors);
+  for (const author of cursors.authors()) {
+    const m = /^(agent|mcp):([^:]+)$/.exec(author);
+    if (m !== null && !credentials.isLive({ kind: m[1]!, id: m[2]! })) cursors.forget(author);
+  }
+  return off;
+}
+
+/** `cursorsFollowCredentials` for the server's scope: unsubscribed when the scope closes. */
+export const followCredentialsScoped = (cs: ControlStore, credentials: Parameters<typeof cursorsFollowCredentials>[1]) =>
+  Effect.acquireRelease(Effect.sync(() => cursorsFollowCredentials(cs, credentials)), (off) => Effect.sync(off));

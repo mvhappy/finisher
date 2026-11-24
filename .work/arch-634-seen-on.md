@@ -5,10 +5,11 @@ Seen-rev read cursors judged end to end in the server (#634 items 1–5, 7–11,
 scan cap). Branch 2 (`arch-350-approval-exact`, plan Task 6) stacks on this one.
 
 ## Status
-- Built and verified; awaiting review and landing.
+- Built; review minors fixed. B1 ruled: add the own-records rule (Task 4 point 8, `seenThrough`).
+- Lands after Task 7 (fin reads move the cursor); order 7, #634, 6, 8. Do not merge before.
 
 ## Next step
-- Review; on landing, file the open items below as issues.
+- Own-records rule, test-first (store `seenThrough`, server moves the cursor); plan edits.
 
 ## Blockers/questions
 - Overlaps (owner said proceed, disjoint lines only): `handlers.ts` and contracts

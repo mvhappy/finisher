@@ -332,7 +332,7 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
       const seen: { readonly payload: unknown; readonly seen?: SeenStamp } | undefined = tag !== "tx.commit" ? undefined : deps.seen === undefined ? { payload: dropSeenRev(principal, stamped) } : yield* stampSeen(deps.seen, principal, author, stamped, host?.seen);
       const credential = credentialOf(principal);
       const guard: WriteGuard = credential === undefined ? outcome.guard : { ...outcome.guard, credential };
-      return { payload: seen?.payload ?? stamped, guard, principal, facts: resolved.facts, openedProject: resolved.openedProject, projects: resolved.projects, undo: outcome.undo, origin, seen: seen?.seen };
+      return { payload: seen?.payload ?? (tag === "tx.commit" ? dropSeenRev(principal, stamped) : stamped), guard, principal, facts: resolved.facts, openedProject: resolved.openedProject, projects: resolved.projects, undo: outcome.undo, origin, seen: seen?.seen };
     });
     return Effect.tapError(stages, deny(tag, principal, deps.connections.transport));
   };

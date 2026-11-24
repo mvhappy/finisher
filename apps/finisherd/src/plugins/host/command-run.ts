@@ -230,6 +230,7 @@ export function makeCommandRun(d: CommandRunDeps) {
           const seenOpts = seenAt !== undefined ? { seen: seenAt } : own && pin.generation !== undefined ? { seenGeneration: pin.generation as Generation } : {};
           const committed = yield* d.commit(req.projectId, sent, pin.generation, { via, dryRun, ...(empty ? { empty } : {}), ...seenOpts }).pipe(
             Effect.map((c) => ({ c }) as const),
+            // Only a CONFLICT is an outcome; HISTORY_REWOUND (a cursor of a rewound line) stays the RPC's error (#634).
             Effect.catchIf(
               (x) => x.code === "CONFLICT",
               (x) => Effect.succeed({ conflict: x } as const),

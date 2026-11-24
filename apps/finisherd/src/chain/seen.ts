@@ -51,8 +51,9 @@ export function dropSeenRev(principal: Principal, payload: unknown): unknown {
 /**
  * `payload` (a `tx.commit`'s, its author stamped) with the server's `tx.seenRev` for a kept
  * principal, and the stamp; `undefined` for any other principal or a payload with no tx to stamp
- * (the store refuses it). A client's `seenRev` is dropped even when no stamp can be made (a blind
- * write without a base or a generation, which the store refuses). `pinned`: the plugin host's
+ * (the store refuses it; the chain then drops a kept principal's `seenRev` itself, `dropSeenRev`).
+ * A client's `seenRev` is dropped even when no stamp can be made (a blind write without a base or
+ * a generation, which the store refuses). `pinned`: the plugin host's
  * cursor for its command's commit.
  */
 export function stampSeen(

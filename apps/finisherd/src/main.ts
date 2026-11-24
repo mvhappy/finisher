@@ -35,7 +35,7 @@ import { checkMoved } from "./env/moved.ts";
 import { CAPABILITIES } from "./handlers.ts";
 // Registers the `agent` control chain before the store opens (7A-2 Task 3b; 6b wires the runtime).
 import { AgentStore } from "./agent/store.ts";
-import { forgetEndedCredentials } from "./agent/read-cursors.ts";
+import { followCredentialsScoped } from "./agent/read-cursors.ts";
 import { systemClock, systemIds } from "./agent/clock.ts";
 import { type AgentCore, AgentCoreTag } from "./agent/core.ts";
 import { journalVerdicts, OutcomeTracker } from "./agent/outcomes.ts";
@@ -305,6 +305,8 @@ export const serve = ({
         revoke: (ref: { kind: "agent" | "mcp"; id: string }) => credentials.markEnded(ref, "expired"),
         persist: () => credentials.persist(),
       };
+      // arch D41 (#634): the read cursors of `mcp` and hand-minted `agent` credentials not live now go, then each one's as it ends.
+      yield* followCredentialsScoped(Context.get(control, ControlStoreTag), credentials);
       yield* sweepEvery(revokeDeps, () => credentials.expired(), credentialOptions?.sweepMs ?? 60_000);
       // 5B: routes, the environment, pairing, DPoP, device tokens and their HTTP routes.
       const { routes, environment, pairing, access } = yield* wireRemoteAccess({
@@ -353,9 +355,6 @@ export const serve = ({
       const agentClock = credentialOptions?.clock === undefined ? systemClock : { now: credentialOptions.clock };
       const agentIds = systemIds(agentClock);
       const agentStore = new AgentStore(Context.get(control, ControlStoreTag), serverData, agentClock, agentIds);
-      // arch D41 (#634): an ended `mcp` or hand-minted `agent` credential's read cursors go with it.
-      const offCursors = forgetEndedCredentials(credentials, agentStore.cursors);
-      yield* Effect.addFinalizer(() => Effect.sync(offCursors));
       const sessionCredentials = new SessionCredentials({ store: agentStore, credentials, revoke: { ...revokeDeps, revoke: (ref) => credentials.markEnded(ref, "owner") } });
       sessionCredentials.drain();
       engine.admit(agentJobPolicy(agentStore)); // 7G Task 13: a plan session's jobs only read
