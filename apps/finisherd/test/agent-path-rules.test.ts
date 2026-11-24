@@ -4,7 +4,7 @@
 // LS) rooted at or inside the rule's folder (never above it); a rule with no folder part
 // (`password*`, `**/.env`) meets every search in the workspace (owner, 2026-11-19, #284). A
 // remembered deny is a rule like any other.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Rule, Session } from "@finisher/contracts";
@@ -512,5 +512,18 @@ describe("Batch M review: Windows, Codex patches, cards, cost", () => {
     // Its match is uncertain (the folder may be a link anywhere): it holds for a workspace file too.
     expect(await run("/p/workspace/S1/n.txt")).toBe("deny");
     expect(performance.now() - t0).toBeLessThan(50);
+  });
+});
+
+describe("#589: path rules match names, not identities (a stated residual, spec 7 §7.4)", () => {
+  test("a hard link to a denied file under another name is another path: the rule does not hold for it", async () => {
+    // Pinned on purpose: closing this residual (an identity check for user rules) must change it.
+    const dir = join(root, "hard");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "a.key"), "secret");
+    linkSync(join(dir, "a.key"), join(dir, "h.txt"));
+    const rules = [rule("keys", "deny", `tool:Read(${root}/hard/*.key)`)];
+    expect(await decide(rules, "Read", { file_path: `${dir}/a.key` })).toBe("deny");
+    expect(await decide(rules, "Read", { file_path: `${dir}/h.txt` })).toBe("allow");
   });
 });
