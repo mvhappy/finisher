@@ -165,7 +165,7 @@ Finisher is a commercial, agent-first video editor for creators. It ships to ext
 | Segment store (`SegmentStore`, project-folder I/O) | The project folder on local disk, NAS or a synced folder (§6.7) | Object storage | Built (#326): `fin_store::folder::SegmentStore`; `LocalFolder` is the only implementation; `Store` holds `Arc<dyn SegmentStore>` (`OpenOptions::backends`), and a test-only in-memory folder passes the same suite (D55) |
 | Lease authority (`LeaseAuthority`) | The lease files in the project folder (§6.7) | The cloud's lease service | Designed, #326: `fin-store`'s lease module is concrete, and the store matches on the closed enums `StoreLease` and `Fence` (`export/policy.rs`); the trait comes as U2 stage 3's first batch (D55) |
 | Media blob store | Local disk, NAS, synced folders; media bytes over capability URLs | S3-compatible storage, signed URLs | Not built: library files are read through `fin-library`, whose `Source` trait abstracts listing a root only |
-| Job-input materialiser (worker placement) | Local workers reading local files | Remote GPU workers that fetch their inputs | Not built: `fin-jobhost`'s `Spawner` hook places processes under the sandbox on the local host only, and media manifests carry absolute paths (`fin_media::jobs::OriginalFile`). Designed, #327 (control-plane spec §6.4): jobs name their inputs, a binding written where the worker runs holds the host paths, `JobInputMaterialiser` in `finisherd` |
+| Job-input materialiser (worker placement) | Local workers reading local files | Remote GPU workers that fetch their inputs | Built (#327): `JobInputMaterialiser` in `finisherd` (`materialise`, `collect`, `release`), bound per worker family; the local materialiser (`localJobInputMaterialiser`) binds local files; media manifests name inputs, not paths (until #327 they carried absolute paths, `fin_media::jobs::OriginalFile`), and only the binding written where the worker runs holds host paths (control-plane spec §6.4). Placement is still local only: `fin-jobhost`'s `Spawner` hook places processes under the sandbox on this host |
 | `ModelGateway` | User keys, agent CLIs (bundled Codex, user-installed Claude Code) | The built-in loop on managed credits, with metering (D52) | Built (#324): the `ModelGateway` interface in `finisherd` (`status`, `client`, `forget`); `LocalModelGateway` behind it opens the pasted key per attempt (agent spec §10) |
 | Identity (subject and scopes) | Device pairing, single owner | Accounts, OAuth/SSO, orgs | Partly built: principals carry kind, id and scopes (5A); no `subject` (D53) |
 
@@ -290,7 +290,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 **Server on the NAS**
 - `finisherd` runs headless in Docker on a Linux NAS (Synology, TrueNAS, Unraid) or any server, with the NAS libraries mounted locally.
 - Agents and jobs run next to the media.
-- Hardware acceleration comes from the NAS GPU if one exists; otherwise jobs can be routed to a paired workstation's worker pool (later; `WorkerPool`, which D38 replaces with the job-input materialiser seam, §5).
+- Hardware acceleration comes from the NAS GPU if one exists; otherwise jobs can be routed to a paired workstation's worker pool (later; `WorkerPool`, which D38 replaces with the job-input materialiser seam, §5, built as `JobInputMaterialiser` in #327; whether the open core ships a second, remote materialiser is decided when sub-project 9 is planned).
 
 ### 6.8 Op-log maintenance, backup, recovery
 
@@ -323,6 +323,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 
 - **TypeScript (Effect 4)** owns gateway, contracts, auth, environments, agent runtime, jobs, library indexer, plugin host, hooks, review workflow, broadcast and settings. It has its own SQLite for non-edit state, on local disk.
 - **Model types are generated** into `@finisher/core-types`, and CI fails on drift.
+- **Design (2026-11-23, #230): a registry is a directory of feature modules and a generated index.** (1) One file per feature, named for the first segment of the names it registers (or a named sub-feature past the file-size limit). (2) Fixed export names per registry, `const` data only and no side effects at load, so the generator never parses bodies. (3) Exhaustiveness is checked inside the feature module by its own types. (4) Order is declared (`ORDER`, steps of 10, ties broken by feature name) where it is observable, else the index sorts by feature name. (5) The index is generated and committed by `scripts/gen-registries.mjs` from file names and text only; nobody edits it. (6) A flat list another language needs is a second generated file (a sorted, one-entry-per-line mirror) derived from the assembled registry, never hand-kept; the first is `fin-core`'s `RPC_METHODS` (`names_rpc_gen.rs`, from the contract's `FinRpcs`). (7) A new entry edits exactly one feature module per layer. Emitters are `scripts/registries/<name>.mjs`, discovered by listing; only unordered generated mirrors and indexes (and two append-only ledgers under their own history checks) carry `merge=union`.
 - **Decided (owner, 2026-11-19; D45):** the public plugin API is a curated, named re-export of `fin-core` types, never a wildcard, with a gate that fails when the public set changes without a recorded host-API feature (D39) or major; there is no second copy of the model. Not built: `fin-plugin-sdk` re-exports the whole `fin_core` crate.
 - **Boundary rules:**
   - TS touches project data only through `fin-node`. Small payloads go in, compact diffs come out.
@@ -934,7 +935,8 @@ Also reserved: `ui.action` (9) and `review.verdict` (10).
 
 - Actions pinned to commit SHAs.
 - Matrix: macOS arm64 (no Intel Macs), Windows x64, Linux x64 (arm64 where available).
-- **Gates:** build, tests, licence gate, cloud import-graph guard, file-size lint, generated-types drift, event-loop lint, performance and A/V budgets, sandbox escape tests.
+- **Gates:** build, tests, licence gate, cloud import-graph guard, file-size lint, generated-types drift, event-loop lint, performance and A/V budgets, sandbox escape tests, command-registry drift, registry-index drift.
+  - Registry-index drift (2026-11-23, #230): `scripts/check-registries.mjs` regenerates every registry index and mirror into a temp copy, index stage then mirror stage, and fails on any difference (`REGISTRIES_DRIFT`).
   - Design (2026-11-23, #230): generated files are regenerated, never merged by hand; `pnpm regen` runs every generator in order (source indexes, exporters, mirrors, then a fixpoint check), and `pnpm regen --merge` does so inside a conflicted merge and stages the generated set.
 - **Artifacts:** napi prebuilds (or the sidecar fallback), WASM build, signed and notarised release artifacts.
 
