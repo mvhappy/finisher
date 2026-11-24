@@ -955,7 +955,11 @@ fn exercised_invocations_pass_their_check() {
                 continue;
             }
         };
-        if *id == "look" && run.json["error"]["code"] == "GPU_UNAVAILABLE" && !gpu_required() {
+        if *id == "look"
+            && run.code != 0
+            && run.json["error"]["code"] == "GPU_UNAVAILABLE"
+            && !gpu_required()
+        {
             eprintln!("SKIPPED look: no GPU adapter here (set FIN_REQUIRE_GPU=1 to fail)");
             continue;
         }
