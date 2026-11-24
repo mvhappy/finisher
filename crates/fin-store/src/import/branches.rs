@@ -105,7 +105,8 @@ fn born(
         "DELETE FROM snapshots WHERE branch = ?1 AND seq = ?2",
         params![id, to_i64(fork_seq)?],
     )?;
-    let partial = crate::partial::mark(txn, parent)?.filter(|m| m.covers(fork_seq));
+    // The parent's state at the fork, not at its head: the head may rest on another basis.
+    let partial = crate::partial::mark_at(txn, parent, fork_seq)?.filter(|m| m.covers(fork_seq));
     db::insert_snapshot_marked(txn, id, fork_seq, state, partial)?;
     crate::history::retire_rewinds(txn, id)?;
     if !ctx.born.iter().any(|b| b == id) {

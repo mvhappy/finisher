@@ -429,8 +429,9 @@ pub(super) fn write<A: StoreAccess>(
                 if !planned.fresh(s) {
                     return Ok(None);
                 }
-                // No `.fsnap` of a partial state (arch D39, `crate::partial`).
-                if crate::partial::mark(&s.conn, branch)?.is_some_and(|m| m.covers(seq)) {
+                // No `.fsnap` of a partial state (arch D39, `crate::partial`): the state at
+                // `seq`, which may rest on another basis than the head's.
+                if crate::partial::mark_at(&s.conn, branch, seq)?.is_some_and(|m| m.covers(seq)) {
                     return Ok(Some(None));
                 }
                 view::state_at(s, branch, seq).map(|p| Some(Some(p)))

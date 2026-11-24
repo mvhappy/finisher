@@ -16,6 +16,7 @@ use rusqlite::{Connection, params};
 
 use crate::StoreError;
 use crate::db::{self, SNAPSHOT_EVERY, to_i64};
+use crate::partial::{Mark, earliest};
 
 /// The `txs.diff` of a row whose diff is not computed yet (JSON `null`, never a diff).
 pub(crate) const NOT_STORED: &str = "null";
@@ -55,25 +56,35 @@ pub(crate) fn fill_paged(conn: &Connection, branch: &str, page: u64) -> Result<(
     conn.execute_batch("SAVEPOINT fill_diffs")?;
     let run = || -> Result<(), StoreError> {
         // A branch's own rows start after its fork, from the parent's state there.
-        let start = crate::branch::lineage::lineage(conn, branch)?
-            .first()
-            .map_or(0, |s| s.after);
-        let mut project = match db::snapshot_at(conn, branch, start)? {
-            Some(p) => p,
-            None if start > 0 => crate::branch::lineage::state_at(conn, branch, start)?,
+        let segs = crate::branch::lineage::lineage(conn, branch)?;
+        let start = segs.first().map_or(0, |s| s.after);
+        // No snapshot of a partial state (arch D39, `crate::partial`): the mark of the state
+        // this replay builds, from its start (the fork snapshot's, or the parent's state's
+        // there, and the newer records below it whose read left something out) and each row
+        // replayed on it. Not the head's: the head may rest on another snapshot.
+        let (mut project, mut partial) = match db::pick_snapshot(conn, branch, start, start)?.0 {
+            Some(p) => (p.project, p.mark),
+            None if start > 0 => {
+                let built = crate::branch::lineage::build(conn, &segs, start, true)?;
+                (built.project, built.mark)
+            }
             None => return Err(crate::branch_not_found(branch).into()),
         };
+        partial = earliest(
+            partial,
+            crate::branch::lineage::read_mark(conn, &segs, 0, start)?,
+        );
         let mut update = conn
             .prepare("UPDATE txs SET diff = ?3 WHERE branch = ?1 AND seq = ?2 AND diff = 'null'")?;
-        // No snapshot of a partial state (arch D39, `crate::partial`).
-        let partial = crate::partial::mark(conn, branch)?;
         let mut after = start;
         while after < through {
             let last = after.saturating_add(page).min(through);
             // A page may be empty (a gap in seqs): the next one is read all the same.
             let rows = db::record_rows_in(conn, branch, after, Some(last))?;
             for row in &rows {
-                let applied = db::replay_row(&project, branch, row)?;
+                let r = db::replay_row_parts(&project, branch, row)?;
+                partial = earliest(partial, r.left().map(Mark::from));
+                let applied = r.applied;
                 update.execute(params![
                     branch,
                     to_i64(row.0)?,

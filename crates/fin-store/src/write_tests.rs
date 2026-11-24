@@ -449,9 +449,12 @@ fn the_mark_of_an_ordinary_branch_builds_nothing() {
     let a1 = tg(&s, "a1");
     s.commit(tx("m3", 2, vec![insert(&a1, "$x", 5, 1)]))
         .unwrap();
-    let before = crate::partial::scans();
-    assert_eq!(crate::partial::mark(&s.conn, MAIN).unwrap(), None);
+    let (before, replays) = (crate::partial::scans(), crate::db::replays_for_test());
+    for seq in [1, 3] {
+        assert_eq!(crate::partial::mark_at(&s.conn, MAIN, seq).unwrap(), None);
+    }
     assert_eq!(crate::partial::scans(), before, "no head built");
+    assert_eq!(crate::db::replays_for_test(), replays, "no state built");
     let plan: Vec<String> = s
         .conn
         .prepare(&format!(

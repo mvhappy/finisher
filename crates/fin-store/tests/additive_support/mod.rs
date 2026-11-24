@@ -498,3 +498,74 @@ pub fn diff_json(s: &Store, branch: &str, seq: u64) -> Value {
         .unwrap();
     serde_json::from_str(&d).unwrap()
 }
+
+/// A newer record on `branch` at `seq` after `parent` (one model version up, this reader's
+/// floor) holding exactly `ops`, with `inverse` and no bindings.
+pub fn newer_with(
+    branch: &str,
+    seq: u64,
+    parent: &str,
+    ops: Vec<Value>,
+    inverse: Vec<Value>,
+) -> Vec<u8> {
+    let mut v: Value =
+        serde_json::from_slice(&record_on(branch, seq, parent, true, false)).unwrap();
+    v["intent"]["ops"] = json!(ops);
+    v["resolved"] = json!(ops);
+    v["inverse"] = json!(inverse);
+    v["bindings"] = json!({});
+    serde_json::to_vec(&v).unwrap()
+}
+
+/// Inserts the record `bytes` as a row of `branch` in the database at `db`, through a
+/// connection of its own (exported, an empty diff).
+pub fn insert_row(db: &std::path::Path, branch: &str, bytes: &[u8]) {
+    let v: Value = serde_json::from_slice(bytes).unwrap();
+    Connection::open(db)
+        .unwrap()
+        .execute(
+            "INSERT INTO txs (seq, branch, tx_id, kind, record_bytes, tx_hash, parent_hash, epoch,
+                              exported, diff, schema_version, author, committed_at)
+             VALUES (?1, ?2, ?3, 'edit', ?4, ?5, ?6, 0, 1, ?7, ?8, ?9, ?10)",
+            params![
+                v["seq"].as_i64().unwrap(),
+                branch,
+                v["txId"].as_str().unwrap(),
+                bytes,
+                hash(bytes),
+                v["parentHash"].as_str(),
+                json!({ "changes": [], "shifts": [] }).to_string(),
+                v["schemaVersion"].as_i64().unwrap(),
+                v["author"].as_str().unwrap(),
+                v["committedAt"].as_i64().unwrap(),
+            ],
+        )
+        .unwrap();
+}
+
+pub fn tx_hash(db: &std::path::Path, branch: &str, seq: u64) -> String {
+    Connection::open(db)
+        .unwrap()
+        .query_row(
+            "SELECT tx_hash FROM txs WHERE branch = ?1 AND seq = ?2",
+            params![branch, seq as i64],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+/// The marker `at2` holds and `at1` does not.
+pub fn added(at1: &Project, at2: &Project) -> String {
+    let before = markers(at1);
+    markers(at2)
+        .into_iter()
+        .find(|m| !before.contains(m))
+        .unwrap()
+}
+
+/// A fork snapshot of `at1` marked `partialSince` seq 2 at `version`.
+pub fn fork_seed(at1: &Project, version: u32) -> Value {
+    let mut v = serde_json::to_value(at1).unwrap();
+    v["partialSince"] = json!({ "seq": 2, "schemaVersion": version });
+    v
+}

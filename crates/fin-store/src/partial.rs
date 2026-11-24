@@ -23,13 +23,18 @@
 //! not apply), and from any newer record of the lineage whose read left something out. So a
 //! head and its mark always come from the same snapshot basis (`crate::basis`); a cached head
 //! keeps both while that basis holds.
+//!
+//! A state below the head has a mark of its own ([`mark_at`]), from the basis of that seq: the
+//! head may rest on a newer snapshot read in full while a lower seq rests on an older one read
+//! in part. So output derived from the state at a seq (a fork snapshot, a `.fsnap`) asks the
+//! mark of that seq, never the head's.
 
 use fin_core::upgrade::Partial;
 use fin_core::{CoreError, SCHEMA_VERSION};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::json;
 
-use crate::db::to_i64;
+use crate::branch::lineage::LineageSeg;
 use crate::{Store, StoreError, refresh};
 
 /// Where a branch became partial, and the version of the value that made it so.
@@ -110,50 +115,52 @@ pub(crate) fn superseded(row: &serde_json::Value) -> bool {
     row.get(PARTIAL_KEY).is_some() && marked(row, 0).is_none()
 }
 
-/// The partial mark of `branch` at its head (module docs), as a cold read of it builds it.
-/// A branch with nothing newer to read ([`plain`]) has none, and builds nothing.
-pub(crate) fn mark(conn: &Connection, branch: &str) -> Result<Option<Mark>, StoreError> {
-    if plain(conn, branch)? {
+/// The partial mark of `branch`'s state after `seq`, as a cold read of that seq builds it
+/// (`crate::branch::lineage::build`, with the newer records through `seq` whose read left
+/// something out). Not the head's mark (`crate::heads::Head::partial`): the head may rest on a newer snapshot read in
+/// full while the state at a lower seq is built from an older basis read in part (a fork
+/// snapshot marked [`PARTIAL_KEY`], a newer snapshot that dropped something, a skipped op),
+/// so a fork, a `.fsnap` or any other state-derived output at `seq` asks this. A branch with
+/// nothing newer to read through `seq` has none, and builds nothing.
+pub(crate) fn mark_at(
+    conn: &Connection,
+    branch: &str,
+    seq: u64,
+) -> Result<Option<Mark>, StoreError> {
+    let segs = crate::branch::lineage::lineage(conn, branch)?;
+    if plain(conn, &segs, seq)? {
         return Ok(None);
     }
-    Ok(crate::heads::build(conn, branch, None)?.partial)
+    let built = crate::branch::lineage::build(conn, &segs, seq, false)?;
+    let read = crate::branch::lineage::read_mark(conn, &segs, 0, seq)?;
+    Ok(earliest(read, built.mark))
 }
 
-/// Whether a cold read of `branch`'s head reads nothing above this model version, so it
-/// cannot be partial: no record of its lineage is newer (a probe of `txs_newer` per lineage
-/// branch, no row read when there is none), and the snapshot its state starts from (the
-/// newest row at or below the head of the first lineage branch that has one) is at or below
-/// this version and not marked [`PARTIAL_KEY`] (one row's JSON read). `false` says only that
-/// the head has to be built to know.
-pub(crate) fn plain(conn: &Connection, branch: &str) -> Result<bool, StoreError> {
+/// Whether a cold read of the lineage `segs` at `upto` reads nothing above this model
+/// version, so it cannot be partial: no record of its lineage at or below `upto` is newer (a
+/// probe of `txs_newer` per lineage branch, no row read when there is none), and the snapshot
+/// its state starts from (the newest row at or below `upto` of the first lineage branch that
+/// has one) is at or below this version and not marked [`PARTIAL_KEY`]. `false` says only
+/// that the state has to be built to know.
+fn plain(conn: &Connection, segs: &[LineageSeg], upto: u64) -> Result<bool, StoreError> {
     let version = i64::from(SCHEMA_VERSION);
-    let segs = crate::branch::lineage::lineage(conn, branch)?;
-    for seg in &segs {
-        let newer: bool = conn.prepare_cached(NEWER_PROBE)?.query_row(
-            params![
-                seg.branch,
-                to_i64(seg.after)?,
-                seg.through.map_or(Ok(i64::MAX), to_i64)?,
-                version
-            ],
-            |r| r.get(0),
-        )?;
+    let range = |seg: &LineageSeg| -> Option<(i64, i64)> {
+        let hi = seg.through.map_or(upto, |t| t.min(upto));
+        let to = |v: u64| i64::try_from(v).unwrap_or(i64::MAX);
+        (hi >= seg.after).then(|| (to(seg.after), to(hi)))
+    };
+    for (after, hi, seg) in segs.iter().filter_map(|s| range(s).map(|(a, h)| (a, h, s))) {
+        let newer: bool = conn
+            .prepare_cached(NEWER_PROBE)?
+            .query_row(params![seg.branch, after, hi, version], |r| r.get(0))?;
         if newer {
             return Ok(false);
         }
     }
-    for seg in &segs {
+    for (after, hi, seg) in segs.iter().filter_map(|s| range(s).map(|(a, h)| (a, h, s))) {
         let start: Option<bool> = conn
             .prepare_cached(START_PROBE)?
-            .query_row(
-                params![
-                    seg.branch,
-                    to_i64(seg.after)?,
-                    seg.through.map_or(Ok(i64::MAX), to_i64)?,
-                    version
-                ],
-                |r| r.get(0),
-            )
+            .query_row(params![seg.branch, after, hi, version], |r| r.get(0))
             .optional()?;
         if let Some(plain) = start {
             return Ok(plain);
