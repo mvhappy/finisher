@@ -40,9 +40,17 @@ pub(super) fn run<A: StoreAccess>(
     m: &Manifest,
     deleted: &mut u32,
 ) -> Result<Option<Step<()>>, StoreError> {
-    let (vplan, folder) = with!(access, |s| -> Result<_, StoreError> {
-        Ok((view::plan(s, &m.branch)?, s.folder.clone()))
-    })?;
+    // Nothing checked against a state that rests on a seed not yet compared or found to
+    // differ (#577): wait.
+    let (vplan, folder) = match with!(access, |s| -> Result<_, StoreError> {
+        if crate::diffs::rests_on_seed(&s.conn, &m.branch)? {
+            return Ok(None);
+        }
+        Ok(Some((view::plan(s, &m.branch)?, s.folder.clone())))
+    })? {
+        Some(p) => p,
+        None => return Ok(Some(Step::Wait(crate::diffs::SEED_WAIT.into()))),
+    };
     let dir = FolderKey::compaction();
     // Without the store: the fence (a manifest written at an epoch above ours: someone holds
     // a newer lease), the manifest again, the branch afresh, the snapshot it names.

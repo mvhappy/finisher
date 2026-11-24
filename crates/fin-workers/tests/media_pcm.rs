@@ -31,7 +31,7 @@ use media_support::worker_env;
 use serde_json::{Value, json};
 use support::{
     End, Job, Proc, Run, bind_library, binding, bound_file, expect_of, no_calls, rel, spawn_with,
-    write_manifest,
+    write_inputs, write_manifest,
 };
 
 /// A WAV written into a fresh (canonical) directory.
@@ -429,6 +429,43 @@ fn library_file_through_the_catalogue() {
         outcome(&run(&job, &worker), "fp").unwrap_err(),
         "FILE_CHANGED"
     );
+}
+
+/// A library bound absent is `FILE_NOT_FOUND {library, reason}`: `unmapped` (no folder for it
+/// here) with the way back in `fix`; no reason is `notFound`, with none (#674).
+#[test]
+fn an_absent_library_file_says_why() {
+    let p = PcmParams {
+        asset: None,
+        file: Some(ProxyLibraryFile {
+            library: "l1".into(),
+            input: InputName::library("l1").unwrap(),
+            root: None,
+            rel: serde_json::to_value(rel(&["sound.wav"])).unwrap(),
+            expect: None,
+            hydrate: false,
+        }),
+        ..params("fp", PcmRecipe::Pcm16m, PcmLayout::Mono)
+    };
+    let input = p.file.as_ref().unwrap().input.clone();
+    for why in [Some("unmapped"), None] {
+        let job = Job::new();
+        write_inputs(&job, None, &binding([(input.clone(), Bound::absent(why))]));
+        let run = run(&job, &p);
+        assert_eq!(outcome(&run, "fp").unwrap_err(), "FILE_NOT_FOUND");
+        let e = &run.item_errors[0].1;
+        assert_eq!(e.details["library"], "l1");
+        assert_eq!(e.details["reason"], why.unwrap_or("notFound"));
+        match why {
+            Some(_) => assert!(
+                e.details["fix"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("map the library")
+            ),
+            None => assert_eq!(e.details.get("fix"), None, "{}", e.details),
+        }
+    }
 }
 
 #[test]
