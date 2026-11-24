@@ -19808,7 +19808,7 @@
           "type": "integer"
         },
         "fingerprint": {
-          "description": "`fp1`, whenever the file could be read that far, even if the probe failed.",
+          "description": "`fp2`, whenever the file could be read that far, even if the probe failed.",
           "type": [
             "string",
             "null"

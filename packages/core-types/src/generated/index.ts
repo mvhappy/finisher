@@ -10305,7 +10305,7 @@ export interface ProbeOutcome {
   code?: string | null;
   file: number;
   /**
-   * `fp1`, whenever the file could be read that far, even if the probe failed.
+   * `fp2`, whenever the file could be read that far, even if the probe failed.
    */
   fingerprint?: string | null;
   probe?: Probe | null;
