@@ -36,6 +36,8 @@
 //! - Each track is indexed once ([`TrackIndex`]) and only the items that can meet the range
 //!   are visited.
 
+use std::collections::BTreeSet;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -51,7 +53,7 @@ use crate::eval::source::clip_time;
 use crate::eval::transition::{TrackIndex, Window, extent};
 use crate::eval::{MAX_NESTING, check_audio, timeline_of};
 use crate::model::{
-    AudioParams, Curve, Interp, Item, ItemBody, Project, Timeline, Track, TrackKind,
+    AudioParams, Curve, Interp, Item, ItemBody, ParamValue, Project, Timeline, Track, TrackKind,
 };
 use crate::time::Rational;
 
@@ -173,6 +175,18 @@ pub fn eval_audio(
     from: Rational,
     to: Rational,
 ) -> Result<AudioPlan, CoreError> {
+    Ok(sounded(project, timeline, from, to)?.0)
+}
+
+/// [`eval_audio`], with the assets the params of the audio-track transitions it sounds name
+/// (arch D47): each such transition whose window meets the range on a track that sounds
+/// (`eval::range`'s inputs; the mixer reads no transition param yet).
+pub(crate) fn sounded(
+    project: &Project,
+    timeline: &str,
+    from: Rational,
+    to: Rational,
+) -> Result<(AudioPlan, BTreeSet<String>), CoreError> {
     if from >= to {
         return Err(
             CoreError::new("INVALID_RANGE", "the audio range must end after it starts")
@@ -185,6 +199,7 @@ pub fn eval_audio(
         project,
         stack: Vec::new(),
         nested: 0,
+        assets: BTreeSet::new(),
     };
     let items = mix.items(tl, from, to, None)?;
     let plan = AudioPlan {
@@ -194,7 +209,7 @@ pub fn eval_audio(
         items,
     };
     check_audio(&plan)?;
-    Ok(plan)
+    Ok((plan, mix.assets))
 }
 
 /// One evaluation's walk through nested timelines.
@@ -204,6 +219,8 @@ struct Mix<'a> {
     stack: Vec<&'a str>,
     /// Nested items sounded so far ([`MAX_NESTED_LAYERS`]).
     nested: usize,
+    /// The assets sounding audio-track transitions' params name ([`sounded`]).
+    assets: BTreeSet<String>,
 }
 
 fn is_nested(item: &Item) -> bool {
@@ -236,6 +253,14 @@ impl<'a> Mix<'a> {
             for i in index.candidates(from, to, false) {
                 let item = &track.items[i];
                 let (into, out) = index.roles(i);
+                if track.kind == TrackKind::Audio {
+                    let start = floor.map_or(from, |f| from.max(f));
+                    let meets = |w: &&Window| w.start < to && start < w.end;
+                    for w in [into, out].into_iter().flatten().filter(meets) {
+                        let named = w.params.values().filter_map(ParamValue::asset);
+                        self.assets.extend(named.map(str::to_string));
+                    }
+                }
                 if is_nested(item) {
                     // Under a transition this build does not draw (a pack's) the picture cuts,
                     // so the nested audio cuts too: no window, no crossfade side.

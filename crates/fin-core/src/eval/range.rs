@@ -15,7 +15,8 @@
 //!   inside it are all it takes); the mask's matte when the matte names an asset of the
 //!   project (6D Task 4 adds `AssetKind::Matte`; before it a matte may be an artifact).
 //! - A drawn track's transition whose window meets the range brings the assets its params
-//!   name (arch D47): in `assets`, not in an item's row.
+//!   name (arch D47): in `assets`, not in an item's row. So does a sounding audio track's
+//!   (the audio evaluator's range, mute and solo rules, through nested timelines).
 //! - A caption block brings the faces its request names (`fonts`, sha256s) and is measured
 //!   once with `m` (its request does not depend on the time); one that does not measure is in
 //!   `unmeasured` with the reason and keys `eval_frame` would give (`noMeasurer` with no `m`).
@@ -38,7 +39,7 @@ use serde_json::json;
 
 use crate::captions::{caption_request, measure_caption};
 use crate::error::CoreError;
-use crate::eval::audio::{AudioPlan, eval_audio};
+use crate::eval::audio::{AudioPlan, sounded};
 use crate::eval::frame::{MAX_NESTING, kind_of, nested_cycle};
 use crate::eval::plan::{ItemKind, PlanValue, Unmeasured, UnmeasuredReason};
 use crate::eval::resolve::Resolver;
@@ -126,7 +127,9 @@ pub fn references(
         refs: RangeRefs::default(),
     };
     w.walk(tl, from, to)?;
-    w.sounded(&eval_audio(p, timeline, from, to)?);
+    let (plan, transition_assets) = sounded(p, timeline, from, to)?;
+    w.sounded(&plan);
+    w.refs.assets.extend(transition_assets);
     Ok(w.refs)
 }
 

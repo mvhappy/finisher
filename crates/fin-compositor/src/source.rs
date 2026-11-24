@@ -209,6 +209,8 @@ struct Opened<'a> {
     /// draw's intermediates.
     held: u64,
     pop: u64,
+    /// Its side of a transition and where its own skips start ([`settle`], at its pop).
+    side: (bool, usize),
 }
 
 /// One level of the walk's explicit stack: a timeline's layers (the plan's, or a group's
@@ -323,6 +325,7 @@ fn levels<'a, E>(
             };
             let parent = stack.last().expect("a group has a parent level");
             st.nesting.nest(parent.frame, parent.out);
+            let mut shown = g.side.0;
             if let (true, Some(onto)) = (done.drawing, g.step.onto) {
                 // Its children's uploads may have taken the room its draw had at its push.
                 let onto = match st.ledger.take(0, g.pop) {
@@ -330,11 +333,14 @@ fn levels<'a, E>(
                     Err(bytes) => {
                         let cap = st.ledger.cap();
                         st.skips.push(over_memory(g.layer, bytes, cap));
+                        shown = false;
                         None
                     }
                 };
                 draw(Draw::Pop(g.layer, &g.group, &g.chain, onto))?;
             }
+            // Its draw outcome is known only now: its skips settle here.
+            settle(g.layer, (shown, g.side.1), st);
             st.budget.give(g.group.size, g.charged);
             st.ledger.free(g.held);
             if let (true, Some(c)) = (parent.drawing, g.step.close) {
@@ -349,7 +355,7 @@ fn levels<'a, E>(
             level.out,
         );
         level.next += 1;
-        // The layer's own skips start here: a transition skip is pushed only when it has none.
+        // The layer's own skips start here; they settle once its draw outcome is known.
         let before = st.skips.len();
         let side = (drawing && step.onto.is_some(), before);
         if step.open && drawing {
@@ -366,8 +372,7 @@ fn levels<'a, E>(
                 frame,
                 out: at,
             };
-            let entered = enter(l, at_level, plan, out, st);
-            transition_skipped(l, side, st);
+            let entered = enter(l, at_level, plan, out, side, st);
             if let Some(next) = entered {
                 let opened = next.group.as_ref().expect("a group level");
                 if next.drawing {
@@ -378,6 +383,7 @@ fn levels<'a, E>(
                 // Its close comes after its children.
                 continue;
             }
+            settle(l, side, st);
         } else {
             let at_level = At {
                 step,
@@ -388,7 +394,7 @@ fn levels<'a, E>(
                 out: at,
             };
             layer(l, at_level, st, draw)?;
-            transition_skipped(l, side, st);
+            settle(l, side, st);
         }
         if let (true, Some(c)) = (drawing, step.close) {
             close(stack, c, draw)?;
@@ -397,24 +403,35 @@ fn levels<'a, E>(
     Ok(())
 }
 
-/// A side of a transition of a kind this build does not draw (arch D47, #314: a pack's, until
-/// 8H): `LAYER_UNAVAILABLE {reason: notYet, transition, transitionKind}`, `drawn` when the
-/// side shows (the cut at the midpoint, [`crate::transition`]). Pushed after the layer's walk,
-/// and only when the layer has a placement and the walk gave it no `drawn: false` skip of its
-/// own (skips from index `before` on): a layer not drawn keeps exactly one skip, its reason.
-fn transition_skipped(l: &Layer, (drawn, before): (bool, usize), st: &mut State<'_>) {
-    let Some(t) = &l.transition else {
+/// Settles layer `l`'s skips (those from index `before` on; a group's children's are left as
+/// they are) once its draw outcome is known: `shown` when its step draws it. A layer not
+/// drawn for its own reason keeps exactly one skip, that reason (the first; its parts are
+/// dropped). A side of a transition of a kind this build does not draw (arch D47, #314: a
+/// pack's, until 8H) gets `LAYER_UNAVAILABLE {reason: notYet, transition, transitionKind}`,
+/// `drawn` when the side shows (the cut at the midpoint, [`crate::transition`]); a side that
+/// does not show reports no part of itself. A layer that lands nowhere has no skip.
+fn settle(l: &Layer, (shown, before): (bool, usize), st: &mut State<'_>) {
+    let tail: Vec<Skipped> = st.skips.drain(before..).collect();
+    let failed = tail.iter().any(|s| s.item == l.item && !s.drawn);
+    let pack = l
+        .transition
+        .as_ref()
+        .filter(|t| t.kind.builtin().is_none() && !never_placed(l));
+    let parts = !failed && (shown || pack.is_none());
+    let mut whole = false;
+    for s in tail {
+        let keep = s.item != l.item || if s.drawn { parts } else { !whole };
+        whole |= s.item == l.item && !s.drawn;
+        if keep {
+            st.skips.push(s);
+        }
+    }
+    let Some(t) = pack.filter(|_| !failed) else {
         return;
     };
-    let own = st.skips[before..]
-        .iter()
-        .any(|s| !s.drawn && s.item == l.item);
-    if t.kind.builtin().is_some() || own || never_placed(l) {
-        return;
-    }
     let details = json!({ "reason": "notYet", "transition": t.id, "transitionKind": t.kind });
     st.skips.push(Skipped {
-        drawn,
+        drawn: shown,
         ..skipped(l, "LAYER_UNAVAILABLE", details)
     });
 }

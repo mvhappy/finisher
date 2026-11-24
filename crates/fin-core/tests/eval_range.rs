@@ -442,6 +442,37 @@ fn references_include_transition_param_assets() {
     );
 }
 
+/// An audio track's crossfade is not drawn but sounds: the assets its params name are the
+/// range's while its window meets it (the audio evaluator's range, mute and solo rules), and
+/// not outside the window or on a track that does not sound.
+#[test]
+fn references_include_audio_transition_param_assets() {
+    let mut p = project_with(Vec::new());
+    media(&mut p, "a4");
+    let clips = vec![
+        Item::clip("c1", "a4", secs(0), secs(5), secs(10)),
+        Item::clip("c2", "a4", secs(10), secs(5), secs(10)),
+    ];
+    let mut au = track("au1", TrackKind::Audio, clips);
+    let mut t = crossfade("tr1", "c1", "c2", secs(2), fin_core::Curve::Linear);
+    t.params.insert("asset".into(), asset_value("a2"));
+    au.transitions = vec![t];
+    p.timelines = vec![timeline("tl1", vec![au])];
+    assert_eq!(ids(&refs(&p, secs(0), secs(20)).assets), ["a2", "a4"]);
+    assert_eq!(ids(&refs(&p, r("19/2"), secs(10)).assets), ["a2", "a4"]);
+    assert_eq!(ids(&refs(&p, secs(0), secs(9)).assets), ["a4"]);
+    assert_eq!(ids(&refs(&p, secs(11), secs(20)).assets), ["a4"]);
+    // A muted track, or one another track's solo silences, does not sound.
+    let mut muted = p.clone();
+    muted.timelines[0].tracks[0].mute = true;
+    assert!(refs(&muted, secs(0), secs(20)).assets.is_empty());
+    let mut soloed = p.clone();
+    let mut other = track("au2", TrackKind::Audio, Vec::new());
+    other.solo = true;
+    soloed.timelines[0].tracks.push(other);
+    assert!(refs(&soloed, secs(0), secs(20)).assets.is_empty());
+}
+
 #[test]
 fn references_collect_mask_matte() {
     let mut p = project_with(Vec::new());

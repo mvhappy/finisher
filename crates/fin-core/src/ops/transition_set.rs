@@ -10,12 +10,14 @@
 //! Structural: the items are on the track and touch (`NOT_ADJACENT`), the duration is
 //! positive, and the parameters (schema 9, arch D47) keep [`params_error`]'s bounds (at most
 //! [`MAX_TRANSITION_PARAMS_STRUCTURAL`], name bounds, finite floats; an asset a value names
-//! exists). Policy: the lock; the kind fits the track (`dissolve` or a pack's kind on video,
-//! `crossfade` on audio; `TRACK_KIND_MISMATCH`); from a client, a built-in kind (`INVALID_OP
-//! {reason: "notYet"}` for any other until 8H pins packs: there is no spec to check `params`
-//! against) with no parameters, and at most [`MAX_TRANSITION_PARAMS`] (`INVALID_OP`, path
-//! `params`); internal applies and replay take parameters on a built-in, which draws as the
-//! built-in and ignores them; the duration is at least one frame
+//! exists). Policy: the lock; from a client, a built-in kind (`INVALID_OP {reason:
+//! "notYet"}` for any other until 8H pins packs: there is no spec to check `params` against)
+//! with no parameters, and at most [`MAX_TRANSITION_PARAMS`] (`INVALID_OP {reason:
+//! "notYet"}`, path `params`), judged before the track's kind; a built-in kind fits the track
+//! (`dissolve` on video, `crossfade` on audio; `TRACK_KIND_MISMATCH`), while a pack's kind is
+//! the client's rule alone (internal applies and replay take one on any track); internal
+//! applies and replay take parameters on a built-in, which draws as the built-in and ignores
+//! them; the duration is at least one frame
 //! and at most the shorter item; and each clip has the handles a centred transition reads (`TRANSITION_NO_HANDLES`:
 //! a clip's source past the cut, `duration / 2 × speed` on each side). A restore, and an
 //! internal update (an undo's), checks only the lock and one per cut: it puts back what an
@@ -176,12 +178,17 @@ fn policy(
     if !fits {
         return Ok(());
     }
-    check_kind(track, &s.kind)?;
+    // A client's kind and params first (`notYet`: a later step may lift either), then the
+    // track's kind. Which tracks a pack's kind fits is its pack's to say (8H): replay and
+    // internal applies (a redo, a merge's internal copy) take one on any track.
     if !bindings.internal() {
         if s.kind.builtin().is_none() {
             return Err(not_yet(&s.kind));
         }
         client_params(&s.kind, &s.params)?;
+    }
+    if s.kind.builtin().is_some() {
+        check_kind(track, &s.kind)?;
     }
     let frame = frame_of(project, ti)?;
     let (ia, ib) = (&track.items[a], &track.items[b]);
@@ -249,7 +256,7 @@ pub(crate) fn params_error(params: &BTreeMap<String, ParamValue>) -> Option<Core
 }
 
 /// A client's parameters (policy, until 8H pins packs): none for a built-in kind, at most
-/// [`MAX_TRANSITION_PARAMS`] (`INVALID_OP`, path `params`).
+/// [`MAX_TRANSITION_PARAMS`] (`INVALID_OP {reason: notYet}`, path `params`).
 fn client_params(
     kind: &TransitionKindName,
     params: &BTreeMap<String, ParamValue>,
@@ -266,7 +273,8 @@ fn client_params(
     };
     Err(CoreError::new("INVALID_OP", why)
         .with_details(json!({
-            "path": "params", "kind": kind, "count": params.len(), "max": MAX_TRANSITION_PARAMS
+            "reason": "notYet", "path": "params", "kind": kind, "count": params.len(),
+            "max": MAX_TRANSITION_PARAMS
         }))
         .with_fix("drop the parameters a built-in kind does not take"))
 }
