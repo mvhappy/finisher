@@ -59,6 +59,7 @@ mod acquire;
 pub mod claim;
 pub mod clock;
 mod fence;
+mod folder;
 mod handle;
 mod heartbeat;
 #[cfg(any(test, feature = "test-hooks"))]
@@ -252,6 +253,8 @@ pub struct Lease {
 
 pub(crate) struct Inner {
     dir: PathBuf,
+    /// The folder `dir` reached at the acquisition, which a release goes through (#629).
+    acquired: Option<folder::Acquired>,
     key: registry::Key,
     epoch: u64,
     previous: Previous,
@@ -288,6 +291,10 @@ struct Status {
     doubts: u64,
     failed: u64,
     fail_next: u32,
+    /// The lease was lost to a fence that read `dir` while it no longer reached the folder
+    /// acquired ([`Inner::fence_lost`]): what it saw there is not about this lease's record,
+    /// which a release may still mark (`release`).
+    moved: bool,
 }
 
 impl Lease {
@@ -318,6 +325,7 @@ impl Lease {
         registry::started(&key, &record);
         let inner = Arc::new(Inner {
             dir: dir.to_path_buf(),
+            acquired: folder::Acquired::open(dir),
             key,
             epoch: record.epoch,
             previous,
@@ -335,6 +343,7 @@ impl Lease {
                 doubts: 0,
                 failed: 0,
                 fail_next: 0,
+                moved: false,
             }),
             stop: Mutex::new(false),
             wake: Condvar::new(),
@@ -536,7 +545,7 @@ impl Inner {
         self.hang.at(HangPoint::CheckAfterVerify);
         match looked.and_then(|server_now| self.no_newer_claim(server_now)) {
             Ok(()) => {}
-            Err(Fence::Lost(reason)) => return Err(self.set_lost(reason)),
+            Err(Fence::Lost(reason)) => return Err(self.fence_lost(reason)),
             // This write is refused; the lease stands (the next check looks again).
             Err(Fence::Unsure(reason)) => {
                 self.doubt();
@@ -558,7 +567,13 @@ impl Inner {
 
     /// Marks the lease lost (the first reason stays) and returns why it is lost.
     fn set_lost(&self, reason: String) -> LeaseLost {
+        self.set_lost_as(reason, false)
+    }
+
+    /// [`Inner::set_lost`], noting `moved` if this loss is the first ([`Status::moved`]).
+    fn set_lost_as(&self, reason: String, moved: bool) -> LeaseLost {
         let mut s = lock(&self.status);
+        s.moved |= s.lost.is_none() && moved;
         self.lose(&mut s, reason);
         LeaseLost {
             transient: false,
@@ -566,8 +581,9 @@ impl Inner {
         }
     }
 
-    /// A lost lease never writes again (every write re-checks `lost`), so this process may
-    /// re-acquire at once even if its heartbeat thread is still stuck in I/O.
+    /// A lost lease never writes again (every write re-checks `lost`), except the release,
+    /// after a fresh fence in the folder acquired (`release`), so this process may re-acquire
+    /// at once even if its heartbeat thread is still stuck in I/O.
     fn lose(&self, s: &mut Status, reason: String) {
         if s.lost.is_none() {
             s.lost = Some(reason);

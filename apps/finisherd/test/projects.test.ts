@@ -1,5 +1,5 @@
 // In-process ProjectRegistry tests (fin-node `test-hooks` build via vitest.config.ts).
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
@@ -300,9 +300,9 @@ describe("ProjectRegistry", () => {
   // #626: the root recorded is the folder the engine opened. A folder replaced (or removed)
   // after the engine opened it, before the root is taken, fails the open once the engine has
   // closed: nothing registered, no root. A retry at once, the original back at the path, opens
-  // writable. (The lease is per folder, `.finisher/lease.json`, reached by path: the failed
-  // engine's release finds another folder's record there and leaves its own as held, which this
-  // server retakes at once and another server only once stale, as for any folder moved while open.)
+  // writable. The lease is per folder (`.finisher/lease.json`): the failed engine's close
+  // releases the record of the folder it opened, wherever that went, and never the record of
+  // the folder now at the path (#629; through the folder's handle on Linux and macOS).
   const swapOnce = (at: string, swap: () => void) => {
     let armed = true;
     return async (d: string) => {
@@ -317,12 +317,21 @@ describe("ProjectRegistry", () => {
     return engine.projectId;
   };
   const ino = (dir: string) => statSync(dir, { bigint: true }).ino;
+  /** The body of `dir`'s `.finisher/lease.json`, `undefined` when it has none. */
+  const lease = (dir: string): { serverId: string; epoch: number; released?: boolean } | undefined => {
+    const file = join(dir, ".finisher", "lease.json");
+    if (!existsSync(file)) return undefined;
+    const text = readFileSync(file, "utf8");
+    return JSON.parse(text.slice(0, text.indexOf("\n")));
+  };
+  const releasedThroughHandle = process.platform === "linux" || process.platform === "darwin";
 
   test("a project folder replaced while it opens fails the open and records no root; a retry opens writable", async () => {
     const [dir, copy, original] = [join(tmp, "p"), join(tmp, "copy"), join(tmp, "original")];
     const projectId = await closedProject(dir);
     cpSync(dir, copy, { recursive: true }); // The same project id in another folder.
     const originalIno = ino(dir);
+    const copied = lease(copy);
     const r = await registry({
       openedForTest: swapOnce(dir, () => {
         renameSync(dir, original);
@@ -331,6 +340,8 @@ describe("ProjectRegistry", () => {
     });
     const failed = await failure(r.open(dir));
     expect(failed).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { dir, projectId, reason: "changed" } });
+    expect(lease(dir)).toEqual(copied); // The copy's record is not the failed engine's to release.
+    expect(lease(original)).toMatchObject({ epoch: copied!.epoch + 1, released: releasedThroughHandle || undefined });
     expect(r.isOpen(projectId)).toBe(false);
     expect(r.engineOf(projectId)).toBeUndefined();
     renameSync(dir, copy);
@@ -346,6 +357,7 @@ describe("ProjectRegistry", () => {
     const r = await registry({ openedForTest: swapOnce(dir, () => renameSync(dir, away)) });
     expect(await failure(r.open(dir))).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { dir, projectId, reason: "changed" } });
     expect(r.isOpen(projectId)).toBe(false);
+    expect(lease(away)?.released).toBe(releasedThroughHandle || undefined);
     renameSync(away, dir);
     expect((await run(r.open(dir))).projectId).toBe(projectId);
     await run(r.commit(projectId, tx("tx-0", 0, [addAsset("$a0")])));
@@ -368,6 +380,8 @@ describe("ProjectRegistry", () => {
     });
     expect(await failure(r.create(dir, "Demo", "30"))).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { dir, reason: "changed" } });
     expect(r.knownDirs()).not.toContain(dir);
+    expect(lease(join(tmp, "created"))?.released).toBe(releasedThroughHandle || undefined);
+    expect(lease(dir)).toBeUndefined();
   });
 
   test("a moved project whose new folder is replaced while it reopens is left closed there, its streams ended", async () => {
@@ -385,6 +399,12 @@ describe("ProjectRegistry", () => {
     renameSync(from, to);
     expect(await failure(r.open(to))).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { dir: to, projectId, reason: "changed" } });
     expect(await Effect.runPromise(Fiber.join(ops))).toMatchObject({ code: "ENGINE_CLOSED", details: { reason: "closed" } });
+    // Its commit never reached a folder (the move came first), so neither close released: a
+    // close with records unexported keeps the lease (spec 4 §3.5). The record is the failed
+    // engine's, left held where the folder went, and nothing was made at the path.
+    expect(lease(aside)).toMatchObject({ epoch: 2 });
+    expect(lease(aside)?.released).toBeUndefined();
+    expect(lease(to)).toBeUndefined();
     expect(r.engineOf(projectId)).toBeUndefined();
     expect([r.isOpen(projectId), r.dirOf(projectId)]).toEqual([true, to]);
     rmSync(to, { recursive: true });

@@ -7,7 +7,8 @@
 //! - **Is the record in the folder one this process wrote (our server id and an epoch our
 //!   lease claimed), and has that lease stopped (lost or dropped)?** Then nobody else has
 //!   written since (claims make the epoch ours alone) and nothing of ours writes it any more
-//!   (every heartbeat write re-checks `lost` and `stop` first), so re-acquiring needs no
+//!   (every heartbeat write re-checks `lost` and `stop` first; the one exception, the
+//!   release, writes only after a fresh fence in the folder acquired), so re-acquiring needs no
 //!   wait for staleness: after `LEASE_LOST` (self-fence, the folder vanishing and
 //!   returning) or after a `Store` closed, even while that lease's thread is still stuck in
 //!   I/O. It still takes a fresh epoch through a claim, so a takeover by another server
