@@ -187,19 +187,22 @@ mod windows_tests {
 mod no_sync_tests {
     use super::{NO_SYNC, without_sync};
 
+    fn off() -> bool {
+        NO_SYNC.with(std::cell::Cell::get)
+    }
+
     #[test]
     fn without_sync_is_this_threads_and_restored() {
-        let off = |()| NO_SYNC.with(std::cell::Cell::get);
-        assert!(!off(()));
+        assert!(!off());
         without_sync(|| {
-            assert!(off(()));
+            assert!(off());
             // Another thread keeps syncing.
-            assert!(!std::thread::spawn(|| NO_SYNC.with(std::cell::Cell::get)).join().unwrap());
-            without_sync(|| assert!(off(())));
-            assert!(off(()), "a nested call restores what it found");
+            assert!(!std::thread::spawn(off).join().unwrap());
+            without_sync(|| assert!(off()));
+            assert!(off(), "a nested call restores what it found");
         });
-        assert!(!off(()));
+        assert!(!off());
         let _ = std::panic::catch_unwind(|| without_sync(|| panic!("restored on unwind")));
-        assert!(!off(()));
+        assert!(!off());
     }
 }
