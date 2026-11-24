@@ -1,6 +1,6 @@
 // The run's folders and the `fin` the client-path run calls (#317), kept apart from the Playwright
 // fixtures so the unit tests can check them without a browser.
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -22,20 +22,25 @@ const maxSocketPathBytes = (platform: NodeJS.Platform): number => (platform === 
  * not (#593: macOS allows 103 bytes). The paths are canonical (`realpath`), as the server
  * canonicalises a project's folder (`project-place.ts`): a temp dir behind a link (macOS `/var`
  * → `/private/var`, a Windows 8.3 short TEMP) would otherwise never compare equal to what the
- * server reports. The caller removes `root` and `serverData`.
+ * server reports. The native realpath, as the server's (`fs/promises` `realpath`): only it
+ * expands 8.3 names. The caller removes `root` and `serverData`; a throw here leaves neither.
  */
 export function makeRunRoot(base: string, shortBase = tmpdir(), platform = process.platform): RunRoot {
-  const serverData = realpathSync(mkdtempSync(join(shortBase, "fin-sd-")));
-  const socket = join(serverData, "run", "fin.sock");
-  if (platform !== "win32" && Buffer.byteLength(socket) > maxSocketPathBytes(platform)) {
-    rmSync(serverData, { recursive: true, force: true });
-    throw new Error(`the server's socket ${socket} is ${Buffer.byteLength(socket)} bytes; this OS allows ${maxSocketPathBytes(platform)}: set TMPDIR to a shorter folder`);
+  const serverData = realpathSync.native(mkdtempSync(join(shortBase, "fin-sd-")));
+  let root: string | undefined;
+  try {
+    const socket = join(serverData, "run", "fin.sock");
+    if (platform !== "win32" && Buffer.byteLength(socket) > maxSocketPathBytes(platform)) {
+      throw new Error(`the server's socket ${socket} is ${Buffer.byteLength(socket)} bytes; this OS allows ${maxSocketPathBytes(platform)}: set TMPDIR to a shorter folder`);
+    }
+    root = realpathSync.native(mkdtempSync(join(base, "fin-harness-")));
+    const projectRoot = join(root, "projects");
+    mkdirSync(projectRoot);
+    return { root, serverData, projectRoot };
+  } catch (e) {
+    for (const d of [serverData, root]) if (d !== undefined) rmSync(d, { recursive: true, force: true });
+    throw e;
   }
-  chmodSync(serverData, 0o700);
-  const root = realpathSync(mkdtempSync(join(base, "fin-harness-")));
-  const projectRoot = join(root, "projects");
-  mkdirSync(projectRoot);
-  return { root, serverData, projectRoot };
 }
 
 /** The command that builds the `fin` the run uses (`finBinary`): the profile CI builds too. */

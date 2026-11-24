@@ -58,9 +58,9 @@ async function startHarness(): Promise<Started> {
   if (!existsSync(join(dist, "harness.js"))) throw new Error(`${dist}/harness.js is missing: run \`pnpm --filter @finisher/preview build\` (it builds the harness page too)`);
   if (!existsSync(join(dist, "wasm", "fin_wasm_bg.wasm"))) throw new Error(`${dist}/wasm is missing: run \`pnpm --filter @finisher/preview build\` (Task 3's wasm builds)`);
   const { root, serverData, projectRoot } = makeRunRoot(process.env.FIN_PREVIEW_TARGET ?? tmpdir());
-  // The server's settings: its first (only) project root is the run's own folder.
-  writeFileSync(join(serverData, "settings.json"), JSON.stringify({ server: { projectRoots: [projectRoot] } }));
   try {
+    // The server's settings: its first (only) project root is the run's own folder.
+    writeFileSync(join(serverData, "settings.json"), JSON.stringify({ server: { projectRoots: [projectRoot] } }));
     return await launchServer(root, serverData, projectRoot);
   } catch (e) {
     for (const d of [root, serverData]) rmSync(d, { recursive: true, force: true });
