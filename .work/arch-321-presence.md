@@ -2,15 +2,19 @@
 
 Goal: D50 plan Task 7 (#321) with the Q18 amendment: presence contract, hub, RPCs; spec notes.
 
-Status: contract (`presence.ts`, `rpc/presence.ts`), hub, handlers, Connections.onClose, tests in.
-Spec 7.3 and hello fixture pending.
+Status: built and pushed (contract, hub, handlers, Connections.onClose, tests, spec 7.3,
+hello fixture capabilities). Not merged.
 
-Next step: spec text (control-plane §9/§4/§11, arch §6.6/§17); hello fixture; gates.
+Next step: owner/coordinator review; then rerun on a quiet host: the server-spawning suites
+(reviews-auto-merge "every RPC tag on a real server", protocol, plugins-lifecycle, library/rpc).
 
 Blockers/questions:
-- The native fin-node build cannot finish on this host under load: local test runs use a scratch
-  vitest config without globalSetup and another worktree's test-hooks binary.
-- Real-server (ws-client) tests not written: RPC tests go through the real chain in-process.
+- This host (load 30-50) cannot build fin-node: local runs used a scratch vitest config without
+  globalSetup and another worktree's test-hooks binary; server-spawning tests time out.
+- hello fixture edited (two names added), not re-captured: it also lacks branch.seen(.ack)
+  and workspace.list/gc from earlier branches; re-capture needs a native server.
+- Real-server ws-client presence tests not written (RPC tests use the real chain in-process).
 
-Last verification: vitest presence (contracts, hub, rpc), scopes, contracts package: pass
-(except agent-command-of every_rpc_is_named_or_rpc_only: pre-existing #657).
+Last verification: vitest presence contracts/hub/rpc, scopes, contracts pkg, protected, chain,
+challenges-device, plugins-scopes: pass except agent-command-of (pre-existing #657);
+cargo test -p fin-core --test events 38 passed; finisherd tsc clean.
