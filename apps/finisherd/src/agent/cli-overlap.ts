@@ -5,7 +5,7 @@
 // per-process link there and lock every reader of the shared home out, or toggle another session's
 // start. So the rule holds for **every potential source, by every place its walk passes**:
 // - at a session's start (`refuseWritableInventory`), an early, clear refusal naming the folder;
-// - at every check (`overlapOf`, from `cli-paths.ts`), before any `incomplete`: `inventoryWritable`;
+// - at every check (`overlapOf`, `cli-overlap-core.ts`, from `cli-paths.ts`), before any `incomplete`: `inventoryWritable`;
 // - server-wide (`serverWideOverlap`, on `agent.providers`): a source in **any** Finisher session's
 //   workspace (every project the server knows, `workspaceRoots`, read at each check: review 7D
 //   codexo-14; a `workspace` below a `finisher.project.json` only adds), the server's session
@@ -20,91 +20,12 @@ import { finError } from "../errors.ts";
 import { resolveCliHome } from "./cli-home-core.ts";
 import { type CliHome, cliHomeRule, type CliHomeRule, ruleFor } from "./cli-home-rule.ts";
 import { pathForPlatform } from "./platform-path.ts";
-import { foldOf, type Inventory, inventory } from "./cli-inventory.ts";
+import { inventory } from "./cli-inventory.ts";
 import { oneCheck } from "./cli-kernel.ts";
-import { hostEnv, type PathEnv, within } from "./cli-paths.ts";
+import { hostEnv, type PathEnv } from "./cli-paths.ts";
+import { bothSpellings, type Overlap, overlapOf } from "./cli-overlap-core.ts";
 
-/** The project file that marks a Finisher project folder (`fin-sandbox` `PROJECT_STATE`). */
-const PROJECT_FILE = "finisher.project.json";
-
-/** Where a source overlaps a writable area: the source as named, and the place its walk passed. */
-export interface Overlap {
-  readonly folder: string;
-  readonly at: string;
-}
-
-/**
- * The first source of `inv` that lies in one of `writable` (by any place its walk passes; a source
- * whose subtree counts also when it holds one), or, `structural`, in any Finisher project's
- * `workspace/`; else undefined. Places are compared as the platform compares names (`within`).
- */
-export function overlapOf(inv: Inventory, writable: readonly string[], env: PathEnv, structural = false): Overlap | undefined {
-  const projectAt = new Map<string, boolean>();
-  const isProject = (dir: string) => {
-    let v = projectAt.get(dir);
-    if (v === undefined) {
-      try {
-        v = env.fileId(env.path.join(dir, PROJECT_FILE))?.isFile === true;
-      } catch {
-        v = false;
-      }
-      projectAt.set(dir, v);
-    }
-    return v;
-  };
-  const fold = foldOf(env.platform);
-  /** `p` lies below a `workspace` folder whose parent is a Finisher project (folded as the platform folds: review 7D codexo-14 S2). A supplement only: the authoritative roots are `writable`. */
-  const inSomeWorkspace = (p: string) => {
-    for (let cur = p, up = env.path.dirname(cur); up !== cur; cur = up, up = env.path.dirname(cur)) {
-      if (fold(env.path.basename(cur)) === "workspace" && isProject(up)) return true;
-    }
-    return false;
-  };
-  // Every folder the walk entered counts like a source, by its real place (review 7D codexo-14 S1:
-  // a whole source's descendants), so a writable root below a whole source is seen too.
-  const all = [...inv.sources, ...inv.walked.map((f) => ({ path: f.dir, passes: [f.real], whole: f.whole }))];
-  // `within` by set lookups (each place's ancestors against the roots; a landing place against the
-  // roots' ancestors), so the cost grows with path depth, not with sources x roots (codexo-14 PC run).
-  const key = (x: string) => env.path.resolve(fold(x));
-  const upFrom = function* (x: string) {
-    for (let cur = key(x), up = env.path.dirname(cur); ; cur = up, up = env.path.dirname(cur)) {
-      yield cur;
-      if (up === cur) return;
-    }
-  };
-  const roots = new Set(writable.map(key));
-  const aboveRoots = new Set(writable.flatMap((w) => [...upFrom(w)]));
-  const inRoot = (at: string) => {
-    for (const a of upFrom(at)) if (roots.has(a)) return true;
-    return false;
-  };
-  for (const s of all) {
-    for (const at of s.passes) {
-      if (inRoot(at)) return { folder: s.path, at };
-      if (structural && inSomeWorkspace(at)) return { folder: s.path, at };
-    }
-    // A source whose subtree counts must not hold a writable root either: by where it lands (the
-    // walk's last place), not by the ancestors on its way.
-    const end = s.passes[s.passes.length - 1];
-    if (s.whole && end !== undefined && aboveRoots.has(key(end))) {
-      const w = writable.find((x) => within(x, end, env));
-      if (w !== undefined) return { folder: s.path, at: w };
-    }
-  }
-  return undefined;
-}
-
-/** The writable roots as given and as resolved. */
-export function bothSpellings(writable: readonly string[], env: PathEnv): string[] {
-  const real = (p: string) => {
-    try {
-      return env.realpath(p);
-    } catch {
-      return p;
-    }
-  };
-  return [...new Set(writable.flatMap((w) => [w, real(w)]))];
-}
+export { bothSpellings, type Overlap, overlapOf } from "./cli-overlap-core.ts";
 
 /** The first overlap of `rule`'s sources (both scopes) with `writable` and, structurally, any session's workspace. */
 export function ruleOverlap(rule: CliHomeRule, writable: readonly string[], host: PathEnv = hostEnv(), structural = true): Overlap | undefined {
