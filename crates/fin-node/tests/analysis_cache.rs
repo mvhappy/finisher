@@ -687,9 +687,30 @@ fn a_commit_never_writes_through_a_kind_folder_link() {
     for job in &jobs {
         let e = cache.commit(job).unwrap_err();
         assert_eq!(e.code, "CACHE_IO", "{e:?}");
-        assert!(cache.get(&job.artifact.to_string(), None).unwrap().is_none());
+        assert!(
+            cache
+                .get(&job.artifact.to_string(), None)
+                .unwrap()
+                .is_none()
+        );
     }
     assert!(names_in(&away).is_empty(), "{:?}", names_in(&away));
+    // Nothing staged is left behind.
+    let staged = |root: &std::path::Path| {
+        names_in(root)
+            .into_iter()
+            .filter(|n| n.starts_with(".tmp-"))
+            .collect::<Vec<_>>()
+    };
+    assert!(staged(&fx.root()).is_empty(), "{:?}", staged(&fx.root()));
+    // A dangling link is refused alike.
+    std::os::unix::fs::symlink(fx.jobs.join("nowhere"), fx.root().join("@dangle")).unwrap();
+    let dangle = ArtifactKind::parse("@dangle/vision:faces").unwrap();
+    let e = cache
+        .commit(&pack_job(&fx, "j5", &dangle, &r, br#"{"faces":[]}"#))
+        .unwrap_err();
+    assert_eq!(e.code, "CACHE_IO", "{e:?}");
+    assert!(!fx.jobs.join("nowhere").exists());
     // A file where a kind folder goes is refused alike.
     fs::remove_file(&links[0]).unwrap();
     fs::write(&links[0], b"x").unwrap();

@@ -415,7 +415,14 @@ pub fn checked_copy(
 /// alone, so files written there would never be counted, evicted or adopted.
 pub fn make_kind_dir(root: &Path, kind: &ArtifactKind) -> Result<PathBuf, CoreError> {
     let refuse = |dir: &Path, why: String| {
-        cache_io("io", format!("cannot place an artifact under {}: {why}", dir.display()))
+        cache_io(
+            "io",
+            format!("cannot place an artifact under {}: {why}", dir.display()),
+        )
+        .with_fix(format!(
+            "replace {} with a real folder (or remove it), then retry",
+            dir.display()
+        ))
     };
     let mut dir = root.to_path_buf();
     for segment in kind.dir_segments() {
