@@ -19,8 +19,6 @@ import {
   RebuildReportSchema,
   VerifyReportSchema,
 } from "./generated/schemas.ts";
-import { DEVICE_RPCS } from "./device-rpcs.ts";
-import { REVIEW_RPCS } from "./review-rpcs.ts";
 import { AssetProbePayload, AssetProbeSuccess } from "./workspace.ts";
 import {
   AudioPlanSchema,
@@ -33,9 +31,8 @@ import {
   FontsPlanSchema,
   FramePlanSchema,
 } from "./media.ts";
-import { MEDIA_RPCS } from "./media-rpcs.ts";
 import { BRANCH_SEEN_RPCS } from "./branch-seen.ts";
-import { MODEL_RPCS } from "./analysis-models.ts";
+import { FEATURE_RPCS } from "./generated/rpc-index.ts";
 import {
   AgentApprovalAnswerPayload,
   AgentApprovalAnswerSuccess,
@@ -100,31 +97,7 @@ import {
   TrainingClosedTargetsSetPayload,
   TrainingClosedTargetsSuccess,
 } from "./agent-admin.ts";
-import {
-  AuthProvePayload,
-  AuthProveSuccess,
-  AuthTicketPayload,
-  AuthTicketSuccess,
-  AuthWhoamiSuccess,
-  AuditListPayload,
-  AuditListSuccess,
-  AuditPurgePayload,
-  AuditPurgeSuccess,
-  ChallengeField,
-  ConsoleChallengeSuccess,
-  ServerHelloPayload, ServerHelloSuccess,
-  ServerStatusSuccess, ServerStopPayload, ServerStopSuccess,
-} from "./auth.ts";
-import {
-  CredentialListPayload,
-  CredentialListSuccess,
-  CredentialMintPayload,
-  CredentialMintSuccess,
-  CredentialRevokePayload,
-  CredentialRevokeSuccess,
-  CredentialRotateMasterPayload,
-  CredentialRotateMasterSuccess,
-} from "./credentials.ts";
+import { ChallengeField } from "./auth.ts";
 import { FinError } from "./errors.ts";
 import {
   JobIdPayload,
@@ -201,20 +174,6 @@ import {
   LibraryWatchEventSchema,
   LibraryWatchPayload,
 } from "./library.ts";
-import {
-  DiagnosticsConsentPayload,
-  DiagnosticsConsentSuccess,
-  DiagnosticsExportPayload,
-  DiagnosticsExportSuccess,
-  DiagnosticsProjectPayload,
-  DiagnosticsProjectSuccess,
-  DiagnosticsPurgePayload,
-  DiagnosticsPurgeSuccess,
-  DiagnosticsRecordPayload,
-  DiagnosticsRecordSuccess,
-  DiagnosticsStatusPayload,
-  DiagnosticsStatusSuccess,
-} from "./diagnostics.ts";
 
 /**
  * Envelope types generated from the Rust types they carry (`@finisher/core-types`). The Effect
@@ -388,29 +347,8 @@ export const OpsSubscribePayload = Schema.Struct({
 });
 
 
-export const FinRpcs = RpcGroup.make(
-  Rpc.make("server.hello", {
-    payload: ServerHelloPayload,
-    success: ServerHelloSuccess,
-    error: FinError,
-  }),
-  // The handshake's second half (5A Decision 9): binds the hello's credential to the connection.
-  Rpc.make("auth.prove", { payload: AuthProvePayload, success: AuthProveSuccess, error: FinError }),
-  // 5A Task 6: one-time WebSocket tickets, the caller's principal, a credential revoking itself.
-  Rpc.make("auth.ticket", { payload: AuthTicketPayload, success: AuthTicketSuccess, error: FinError }),
-  Rpc.make("auth.whoami", { payload: Schema.Struct({}), success: AuthWhoamiSuccess, error: FinError }),
-  Rpc.make("auth.revokeSelf", { payload: Schema.Struct({}), success: Schema.Struct({}), error: FinError }),
-  Rpc.make("console.challenge", { payload: Schema.Struct({}), success: ConsoleChallengeSuccess, error: FinError }),
-  // 5A Task 8: the server's own state and graceful stop; the owner's audit log.
-  Rpc.make("server.status", { payload: Schema.Struct({}), success: ServerStatusSuccess, error: FinError }),
-  Rpc.make("server.stop", { payload: ServerStopPayload, success: ServerStopSuccess, error: FinError }),
-  Rpc.make("auth.audit.list", { payload: AuditListPayload, success: AuditListSuccess, error: FinError }),
-  Rpc.make("auth.audit.purge", { payload: AuditPurgePayload, success: AuditPurgeSuccess, error: FinError }),
-  // 5A Task 9: the owner's agent and MCP credentials.
-  Rpc.make("auth.credential.mint", { payload: CredentialMintPayload, success: CredentialMintSuccess, error: FinError }),
-  Rpc.make("auth.credential.list", { payload: CredentialListPayload, success: CredentialListSuccess, error: FinError }),
-  Rpc.make("auth.credential.revoke", { payload: CredentialRevokePayload, success: CredentialRevokeSuccess, error: FinError }),
-  Rpc.make("auth.credential.rotateMaster", { payload: CredentialRotateMasterPayload, success: CredentialRotateMasterSuccess, error: FinError }),
+/** The RPCs still defined here, until each feature moves to `rpc/<feature>.ts` (#230 Task 4). */
+export const INLINE_RPCS = [
   Rpc.make("project.create", { payload: ProjectCreatePayload, success: ProjectRefSuccess, error: FinError }),
   Rpc.make("project.open", { payload: ProjectOpenPayload, success: ProjectRefSuccess, error: FinError }),
   Rpc.make("project.list", { payload: ProjectListPayload, success: ProjectListSuccess, error: FinError }),
@@ -495,7 +433,6 @@ export const FinRpcs = RpcGroup.make(
   Rpc.make("fonts.status", { payload: Schema.Struct({}), success: FontStatusSchema, error: FinError }),
   Rpc.make("fonts.fetch", { payload: FontsFetchPayload, success: FontStatusSchema, error: FinError }),
   Rpc.make("fonts.plan", { payload: FontsPlanPayload, success: FontsPlanSchema, error: FinError }),
-  ...MEDIA_RPCS, // `media.look`, `media.capabilities` (6A), `media.cache.*`, `media.probeDeep` (6B-1; `media-rpcs.ts`)
   // 5C-2: the job engine (spec §6.7). Others' jobs and jobs out of reach are `JOB_NOT_FOUND`.
   Rpc.make("jobs.submit", { payload: JobsSubmitPayload, success: JobViewSchema, error: FinError }),
   Rpc.make("jobs.get", { payload: JobIdPayload, success: JobViewSchema, error: FinError }),
@@ -506,13 +443,6 @@ export const FinRpcs = RpcGroup.make(
   Rpc.make("jobs.pause", { payload: JobsTargetPayload, success: JobsTargetSuccess, error: FinError }),
   Rpc.make("jobs.resume", { payload: JobsTargetPayload, success: JobsTargetSuccess, error: FinError }),
   Rpc.make("jobs.workers", { payload: Schema.Struct({}), success: JobsWorkersSuccess, error: FinError }),
-  // Scope `diagnostics` (plan D, Decision 32).
-  Rpc.make("diagnostics.status", { payload: DiagnosticsStatusPayload, success: DiagnosticsStatusSuccess, error: FinError }),
-  Rpc.make("diagnostics.export", { payload: DiagnosticsExportPayload, success: DiagnosticsExportSuccess, error: FinError }),
-  Rpc.make("diagnostics.purge", { payload: DiagnosticsPurgePayload, success: DiagnosticsPurgeSuccess, error: FinError }),
-  Rpc.make("diagnostics.project", { payload: DiagnosticsProjectPayload, success: DiagnosticsProjectSuccess, error: FinError }),
-  Rpc.make("diagnostics.consent", { payload: DiagnosticsConsentPayload, success: DiagnosticsConsentSuccess, error: FinError }),
-  Rpc.make("diagnostics.record", { payload: DiagnosticsRecordPayload, success: DiagnosticsRecordSuccess, error: FinError }),
   // Plugins and registries (sub-project 8A Tasks 9a and 9b): the registries and what they
   // offer, then plans, approvals and the lifecycle.
   Rpc.make("registry.list", { payload: Schema.Struct({}), success: RegistryListSuccess, error: FinError }),
@@ -587,7 +517,7 @@ export const FinRpcs = RpcGroup.make(
   Rpc.make("agent.account.confirm", { payload: AgentAccountConfirmPayload, success: AgentAccountConfirmSuccess, error: FinError }),
   Rpc.make("training.closedTargets.get", { payload: Schema.Struct({}), success: TrainingClosedTargetsSuccess, error: FinError }),
   Rpc.make("training.closedTargets.set", { payload: TrainingClosedTargetsSetPayload, success: TrainingClosedTargetsSuccess, error: FinError }),
-  ...DEVICE_RPCS, // 5B: pairing, devices, the environment and settings writes (`device-rpcs.ts`)
-  ...REVIEW_RPCS, // 5E: the review workflow, its policy and `history.drop` (`review-rpcs.ts`)
-  ...MODEL_RPCS, // 8C: the model manager (`analysis-models.ts`)
-);
+] as const;
+
+/** Every RPC: the inline ones and the contract's feature modules' (`rpc/<feature>.ts`, #230). */
+export const FinRpcs = RpcGroup.make(...INLINE_RPCS, ...FEATURE_RPCS);

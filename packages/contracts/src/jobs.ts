@@ -158,7 +158,7 @@ export type JobView = typeof JobViewSchema.Type;
 
 /**
  * The job engine's error codes and their `fin` exit class (5C-1 plan, Decision 41; the classes
- * live in `crates/fin/src/output.rs`): 3 the request (`JOBHOST_STATE`: a job host call on a
+ * are the error catalogue's, `crates/fin-errors`, and `jobs.test.ts` pins them): 3 the request (`JOBHOST_STATE`: a job host call on a
  * group or host the caller should know is gone), 4 a job that did not succeed and the
  * result codes it carries, 5 unavailable for now (`WATCH_LAGGING`: a `jobs.watch` reader fell
  * `WATCH_BUFFER` events behind; list again, then watch again. `TOO_MANY_WATCHES`: the principal

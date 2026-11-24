@@ -20,7 +20,7 @@ import type { ChainProjects } from "../src/chain/resolve.ts";
 import { Connections } from "../src/connections.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { childEnv } from "../src/env.ts";
-import { exitCodeOf } from "../src/console/exit-codes.ts";
+import { exitCodeOf } from "@finisher/contracts/errors";
 import { LOCAL } from "../src/principal.ts";
 import { identityBox } from "../src/secrets/box.ts";
 import { LocalModelGateway } from "../src/secrets/gateway.ts";

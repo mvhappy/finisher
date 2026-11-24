@@ -34,6 +34,8 @@ import { withOutcomes } from "./agent/outcomes.ts";
 import { agentChainHooks, BranchReach, PathReach } from "./agent/reach.ts";
 import { withReviewLink } from "./agent/review-link.ts";
 import { agentHandlers } from "./agent/rpc.ts";
+import { workspaceDeps, workspaceHandlers } from "./agent/workspace/rpc.ts";
+import { type GcRequest, gcListRefusal } from "./agent/workspace/gc.ts";
 import { commandRules, renderMinutes } from "./agent/rules.ts";
 import { rulesHandlers } from "./agent/rules-rpc.ts";
 import { SavedPrompts } from "./agent/saved-prompts.ts";
@@ -215,7 +217,8 @@ export const HandlersLive = FinRpcs.toLayer(
     const reach = new BranchReach(agents.store, agents.lineage, projects);
     // Then the outcome tracker (Task 11), once the session's own rows are written.
     // Then the review link (7B Task 11): a session's `review.request` is recorded and `branchReady` emitted.
-    const tracked = withOutcomes(agentChainHooks({ reach, paths: new PathReach(agents.store, projects), sessions: agents.store, clock: agents.clock.now, attribution: agentRuntime.attribution }), agents.outcomes, projects);
+    const workspace = workspaceDeps({ registry, store: agents.store, now: agents.clock.now, audit, transport: connections.transport }); // 7G Task 11
+    const tracked = withOutcomes(agentChainHooks({ reach, paths: new PathReach(agents.store, projects), sessions: agents.store, clock: agents.clock.now, attribution: agentRuntime.attribution, gcList: (tag, payload) => (tag === "workspace.gc" ? gcListRefusal(workspace, payload as GcRequest) : undefined) }), agents.outcomes, projects);
     // Then `PostCommand` and `PostMerge` (7F Task 7), queued off the call's path.
     const hooks = agentRuntime.hookWiring.wrapAfter(withReviewLink(tracked, agents.reviewLink, reach));
     // Then command rules (7B Task 2), for agent principals only; a person's allow is a one-time grant (Task 5).
@@ -537,6 +540,7 @@ export const HandlersLive = FinRpcs.toLayer(
       // The job engine (5C-2): ownership and reach per job in `jobs/rpc.ts`.
       ...jobHandlers({ engine: jobEngine, guard }),
       ...agentHandlers({ guard, store: agents.store, reach, agents: agentRuntime, principalOf, protect: { gate: reviews.gate, protectedBranches: reviews.chain.protectedBranches }, projects: { branches: projects.branches, snapshot: registry.snapshot, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), rootOf: (id) => Effect.runPromise(registry.rootOf(id)) }, now: agents.clock.now }),
+      ...workspaceHandlers({ guard, principalOf, workspace }), // 7G Task 11
       ...rulesHandlers({ guard, store: agents.store, rules: agentRuntime.rules, ruleStore: agentRuntime.ruleStore, audit, clock: agents.clock, roles: agentRuntime.roles, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), principalOf }),
       ...hooksHandlers({ guard, hooks: agentRuntime.hooks, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id) }),
       ...savedPromptHandlers({ guard, runtime: agentRuntime.runtime, principalOf, hooks: agentRuntime.hooks, prompts: new SavedPrompts({ serverData: agentRuntime.rules.serverData, roles: agentRuntime.roles, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), trustOf: (id) => agentRuntime.ruleStore.trustOf(id) }) }),

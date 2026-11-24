@@ -3,7 +3,7 @@
 // as `fin` does.
 import type { AuditEntry } from "@finisher/contracts";
 import { consoleError, type Failure } from "./client.ts";
-import { exitCodeOf } from "./exit-codes.ts";
+import { exitCodeOf } from "@finisher/contracts/errors";
 import { safe } from "./safe.ts";
 
 /** Where the console writes: stdout for answers, stderr for errors. */
@@ -38,6 +38,8 @@ const VALUED = new Set([
   "dir", "root", "root-sha256", "registry", "store",
   // The media cache (6B-1 Task 13).
   "to",
+  // `workspace gc` (7G Task 11).
+  "older",
   // Agent sessions (7A Task 12).
   "model", "role", "mode", "base", "title", "prompt", "prompt-file", "budget-usd", "budget-tokens", "provider", "harness", "status", "add",
   // Command rules (7B Task 2).

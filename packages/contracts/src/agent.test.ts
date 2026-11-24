@@ -26,7 +26,7 @@ import { defaultScopes, PrincipalKind } from "./auth.ts";
 import { RULE_WHO, type RuleWho } from "./principal-is.ts";
 import { MINT_DEFAULT_SCOPES } from "./credentials.ts";
 import { HistoryUndoPayload } from "./history.ts";
-import { STREAM_RPCS } from "./diagnostics.ts";
+import { STREAM_RPCS } from "./stream-rpcs.ts";
 import { FinRpcs } from "./rpc.ts";
 import { needsConfirmation, requiredScopes, ruleOf, WRITE_RPCS } from "./scope-checks.ts";
 import { HUMAN_ONLY, SCOPES } from "./scopes.ts";

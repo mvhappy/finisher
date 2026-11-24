@@ -73,24 +73,21 @@ describe("bundled roles", () => {
   });
 
   it("bundled_role_rules_name_current_commands (arch D54)", () => {
-    // `workspace.gc` comes with 7G Task 11: allowed while no command has the name, and the test
-    // fails once it is a command, so the exception is dropped then.
-    const PENDING = new Set(["workspace.gc"]);
     /** The exact command names of `commands` that are not a current registry name, and why. */
     const stale = (commands: readonly string[], registry?: Registry) =>
       commands
         .filter((c) => !c.includes("*") && !/^(?:tool|rpc|plugin):/.test(c))
         .flatMap((c) => {
           const r = resolveCommand(c, registry);
-          if (r.kind === "current") return PENDING.has(c) ? [`${c}: now a command, drop the exception`] : [];
-          if (r.kind === "unknown") return PENDING.has(c) ? [] : [`${c}: no such command`];
+          if (r.kind === "current") return [];
+          if (r.kind === "unknown") return [`${c}: no such command`];
           return [`${c}: an old name of ${r.command.name}`];
         });
     const commands = [...BUNDLED_ROLES.values()].flatMap((r) => r.rules.map((rule) => rule.command));
     expect(commands).toContain("workspace.gc");
     expect(stale(commands)).toEqual([]);
     // The check itself, over a registry where `clip.put` and `clip.place` are old names.
-    expect(stale(["clip.put", "clip.place", "item.insert", "clip.*", "rpc:tx.commit", "workspace.gc"], ALIAS_REGISTRY)).toEqual(["clip.put: an old name of item.insert", "clip.place: an old name of item.insert"]);
+    expect(stale(["clip.put", "clip.place", "item.insert", "clip.*", "rpc:tx.commit", "no.such"], ALIAS_REGISTRY)).toEqual(["clip.put: an old name of item.insert", "clip.place: an old name of item.insert", "no.such: no such command"]);
   });
 
   it("spawn_roles_are_known_names", () => {

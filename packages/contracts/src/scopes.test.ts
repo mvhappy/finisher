@@ -1,9 +1,9 @@
 import { expect, test } from "vitest";
 import { defaultScopes, type Principal, PrincipalKind, PrincipalSchema } from "./auth.ts";
 import { Schema } from "effect";
-import { DEVICE_RPCS } from "./device-rpcs.ts";
-import { STREAM_RPCS } from "./diagnostics.ts";
-import { REVIEW_RPCS } from "./review-rpcs.ts";
+import { RPCS as DEVICE_RPCS } from "./rpc/device.ts";
+import { STREAM_RPCS } from "./stream-rpcs.ts";
+import { RPCS as REVIEW_RPCS } from "./rpc/review.ts";
 import { FinRpcs } from "./rpc.ts";
 import { RULE_WHO } from "./principal-is.ts";
 import { mayCall, needsConfirmation, requiredScopes, ruleOf, TARGET_RPCS, WRITE_RPCS } from "./scope-checks.ts";
@@ -327,7 +327,7 @@ test("review_rpcs_have_rules (5E Decision 23, spec §8.6)", () => {
   const needs = (Object.keys(RPC_SCOPES) as Array<keyof typeof RPC_SCOPES>).filter((t) => ruleOf(t).protectedNeeds !== undefined).sort();
   expect(needs).toEqual(["history.drop", "review.close", "review.decide", "review.merge"]);
   expect(STREAM_RPCS.filter((t) => t.startsWith("review."))).toEqual(["review.watch"]);
-  // `REVIEW_RPCS` carries `history.drop` too (moved there so `rpc.ts` stays within its size limit).
+  // The review feature module carries `history.drop` too (`rpc/review.ts`).
   expect(REVIEW_RPCS.map((r) => r._tag).sort()).toEqual([...Object.keys(RPC_SCOPES).filter((t) => t.startsWith("review.")), "history.drop"].sort());
 });
 

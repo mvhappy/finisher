@@ -20,7 +20,7 @@ import { type ApprovedDevPlugin, type DevPlugin, DevRefusal, devDataDir, devUnco
 import type { SandboxWarning } from "../sandbox/status.ts";
 import { ConsoleError, consoleError } from "./client.ts";
 import { ask, proceed, requireTty, typeName } from "./confirm.ts";
-import { exitCodeOf } from "./exit-codes.ts";
+import { exitCodeOf } from "@finisher/contracts/errors";
 import { permissionText } from "./plugin-render.ts";
 import { type Prompt, ttyPrompt } from "./prompt.ts";
 import { safe } from "./safe.ts";

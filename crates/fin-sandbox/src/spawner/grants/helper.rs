@@ -190,9 +190,10 @@ mod tests {
                 },
                 "{job}"
             );
-            // The profile: its tmp and write files written, its read files read, nothing else
-            // of the job; server data denied; one process.
-            let p = crate::profile::worker(&i).unwrap();
+            // The profile (Landlock's: macOS refuses a helper, `profile/worker.rs`, #632): its tmp
+            // and write files written, its read files read, nothing else of the job; server data
+            // denied; one process.
+            let p = crate::profile::for_os::worker(crate::policy::Os::Linux, &i).unwrap();
             assert_eq!(
                 p.write,
                 [
@@ -206,7 +207,7 @@ mod tests {
             assert_eq!(p.limits.processes, Some(1));
             // No files at all: its tmp only.
             let bare = worker_input(&req(job, "h1", vec![]), sd).unwrap();
-            assert!(crate::profile::worker(&bare).is_ok());
+            assert!(crate::profile::for_os::worker(crate::policy::Os::Linux, &bare).is_ok());
         }
     }
 
