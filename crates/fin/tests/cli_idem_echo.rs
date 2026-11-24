@@ -449,7 +449,7 @@ fn keyed_style_zone_retry_echoes_the_committed_area() {
     let t = T(&server, &dir, &tag);
     let added = t.run(&["style", "add", "--name", "Mine"]);
     let st = added["bindings"]["$style"].as_str().unwrap().to_string();
-    let first = t.retried(&[
+    let args = [
         "--idem-key",
         "zone-key",
         "style",
@@ -457,7 +457,16 @@ fn keyed_style_zone_retry_echoes_the_committed_area() {
         &st,
         "safeZone",
         "tiktok",
-    ]);
-    assert_eq!(first["resolved"]["safeArea"]["zone"], "tiktok", "{first}");
-    assert_eq!(first["resolved"]["safeArea"]["width"], 720, "{first}");
+    ];
+    let mut first = t.run(&args);
+    let rev = t.rev();
+    let again = t.run(&args);
+    assert_eq!(t.rev(), rev, "a retry commits nothing");
+    assert_eq!(again["resolved"]["safeArea"]["zone"], "tiktok", "{again}");
+    assert_eq!(again["resolved"]["safeArea"]["width"], 720, "{again}");
+    // The retry echoes the commit but for `fonts`: a keyed retry of any font-planning write
+    // plans no pins and leaves `resolved.fonts` out (`builder_fonts::plan_fonts`; `style set
+    // … text.size` alike), so it is not compared here.
+    first["resolved"].as_object_mut().unwrap().remove("fonts");
+    assert_eq!(again, first, "a retry echoes the commit");
 }
