@@ -22,7 +22,8 @@ export interface HarnessOptions {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "../../..");
-const packageDist = resolve(here, "../dist");
+/** The package's own build, served at `/harness/` unless a row names another folder. */
+export const PACKAGE_DIST = resolve(here, "../dist");
 
 export interface RunningHarness {
   readonly origin: string;
@@ -66,7 +67,7 @@ export interface Started extends RunningHarness {
 }
 
 export async function startHarness(o: StartOptions = {}): Promise<Started> {
-  const dist = o.dist ?? packageDist;
+  const dist = o.dist ?? PACKAGE_DIST;
   if (!existsSync(join(dist, "harness.js"))) throw new Error(`${dist}/harness.js is missing: run \`pnpm --filter @finisher/preview build\` (it builds the harness page too)`);
   if (!existsSync(join(dist, "wasm", "fin_wasm_bg.wasm"))) throw new Error(`${dist}/wasm is missing: run \`pnpm --filter @finisher/preview build\` (Task 3's wasm builds)`);
   const { root, serverData, projectRoot } = makeRunRoot(process.env.FIN_PREVIEW_TARGET ?? tmpdir());

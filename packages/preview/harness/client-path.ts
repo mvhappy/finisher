@@ -10,15 +10,24 @@
 //
 // Compiled by the harness build next to `dist/`'s own modules: `./rpc/…` and `./session/…` are
 // `src/`'s (one virtual directory, `rootDirs`), the wasm glue is `dist/wasm/` (loaded by URL).
+//
+// The skew rows (#317, `specs/skew.spec.ts`) drive the same page: `subscribe` can take the
+// session and wasm modules from another folder of the served directory (`n-1/`, the pinned
+// previous client's production modules, `skew.ts`), `commitGuarded` writes through
+// `session/write.ts`, `send` makes a raw `tx.commit`, and `probe` reports what the client
+// ended with.
 import type { CommittedTx, PatchRecord } from "@finisher/core-types";
 import { connect, type WebSocketConstructor, type WebSocketLike, type WireClient } from "./rpc/ws-client.ts";
 import type { SnapshotGetResult } from "./session/rpc.ts";
 import { PreviewSession, type SessionEvent, type SessionHandle } from "./session/snapshot.ts";
+import { commitGuarded, type WritableHandle } from "./session/write.ts";
 
 /** What the run uses of the wasm `Session` (`fin-wasm` bindings). */
 export interface WasmSession extends SessionHandle {
   stateHash(): string;
   frameHash(timeline: string, t: string): string;
+  /** This tree's build has it; the pinned previous one may not. */
+  writable?(): void;
   free(): void;
 }
 interface WasmGlue {
@@ -68,6 +77,8 @@ export interface Seen {
 export interface CommitReport extends Seen {
   readonly rev: number;
   readonly bindings: Readonly<Record<string, string>>;
+  /** The schema version the server stored the record's tx at (the guarded commit reports it). */
+  readonly schemaVersion?: number;
 }
 
 export interface StateReport {
@@ -92,11 +103,50 @@ export interface CloseReport {
   readonly skipped: number;
 }
 
+/** A coded error as the page saw it. */
+export interface Failure {
+  readonly code: string;
+  readonly message: string;
+  readonly details?: unknown;
+}
+
+/** What the client ended with (the skew rows). */
+export interface ProbeReport {
+  /** The session's events by type. */
+  readonly events: { readonly snapshot: number; readonly applied: number; readonly error: number };
+  readonly last?: SessionEvent | undefined;
+  /** The session's final error, if it stopped. */
+  readonly error?: Failure | undefined;
+  /** The page's last failed step, with its code. */
+  readonly failure?: (Failure & { readonly step: string }) | undefined;
+  /** `snapshot.get` calls the session made. */
+  readonly snapshotGets: number;
+  /** `tx.commit` request frames written to the socket so far. */
+  readonly txCommitFrames: number;
+  /** The current handle's rev, when it has one. */
+  readonly rev?: number | undefined;
+  /** The current handle's `writable()` (absent from a build without it). */
+  readonly writable?: { readonly ok: true } | { readonly ok: false; readonly error: Failure } | undefined;
+  /** Frames drawn: the drawn halves arrive with Task 3 (6F Tasks 9, 13, 16); 0 until then. */
+  readonly framesDrawn: number;
+}
+
+/** A raw `tx.commit`'s answer: the record, or the coded refusal. */
+export type SendReport = { readonly record: CommittedTx } | { readonly error: Failure };
+
 export interface ClientPath {
-  connect(url: string): Promise<ConnectReport>;
-  open(name: string): Promise<OpenReport>;
-  subscribe(projectId: string): Promise<SubscribeReport>;
+  /** `protocol`: the versions offered (default the client's whole range). */
+  connect(url: string, o?: { protocol?: { min: number; max: number } }): Promise<ConnectReport>;
+  /** Creates a project named `name` and opens it; `projectId` opens that one instead. */
+  open(name: string, o?: { projectId?: string }): Promise<OpenReport>;
+  /** `modules`: the folder (relative to the page, `n-1/`) whose session and wasm modules to run; default this tree's. */
+  subscribe(projectId: string, o?: { modules?: string }): Promise<SubscribeReport>;
   commit(ops: readonly unknown[]): Promise<CommitReport>;
+  /** `commitGuarded` at `schemaVersion` (the client's own): refused before sending when the copy may not write. */
+  commitGuarded(ops: readonly unknown[], schemaVersion: number): Promise<CommitReport>;
+  /** A raw `tx.commit` of `ops` at `schemaVersion` against `baseRev` and `generation`. */
+  send(tx: { ops: readonly unknown[]; schemaVersion: number; baseRev: number; generation: Generation }): Promise<SendReport>;
+  probe(): Promise<ProbeReport>;
   /** Waits for the record at `rev` (another writer's) to be applied (and its patch, unless `patches: false`). */
   follow(rev: number, o?: { patches?: boolean }): Promise<Partial<Seen> & Pick<Seen, "applied">>;
   state(): Promise<StateReport>;
@@ -128,6 +178,7 @@ const WASM_GLUE: string = "./wasm/fin_wasm.js";
 
 interface Run {
   client: WireClient;
+  snapshotGets: number;
   /** Every socket the client opened, with the subprotocols it offered. */
   sockets: Array<{ ws: WebSocketLike; offered: readonly string[] }>;
   projectId?: string;
@@ -147,6 +198,23 @@ const patches: PatchRecord[] = [];
 const errors: string[] = [];
 let run: Run | undefined;
 let held: { promise: Promise<void>; release(): void } | undefined;
+/** `tx.commit` request frames written by any socket of the page. */
+let txCommitFrames = 0;
+let failure: (Failure & { step: string }) | undefined;
+
+/** Counts the `tx.commit` requests among the frames of `data` (one JSON document a line). */
+function countFrames(data: unknown): void {
+  if (typeof data !== "string") return;
+  for (const line of data.split("\n")) {
+    if (line.trim() === "") continue;
+    try {
+      const f = JSON.parse(line) as { _tag?: unknown; tag?: unknown };
+      if (f._tag === "Request" && f.tag === "tx.commit") txCommitFrames++;
+    } catch {
+      // not a frame of ours
+    }
+  }
+}
 
 addEventListener("error", (e) => errors.push(`error: ${e.message}`));
 addEventListener("unhandledrejection", (e) => errors.push(`unhandledrejection: ${describe(e.reason)}`));
@@ -182,24 +250,36 @@ async function ticket(): Promise<string> {
   return mint();
 }
 
-async function loadWasm(): Promise<WasmGlue> {
-  const glue = (await import(new URL(WASM_GLUE, import.meta.url).href)) as WasmGlue;
-  await glue.default({ module_or_path: new URL("./wasm/fin_wasm_bg.wasm", import.meta.url) });
+async function loadWasm(base = "./"): Promise<WasmGlue> {
+  const glue = (await import(new URL(`${base}${WASM_GLUE.slice(2)}`, import.meta.url).href)) as WasmGlue;
+  await glue.default({ module_or_path: new URL(`${base}wasm/fin_wasm_bg.wasm`, import.meta.url) });
   return glue;
 }
 
-async function connectStep(url: string): Promise<ConnectReport> {
+/** The session class and wasm glue of `base` (`n-1/`: the pinned previous client's), or this tree's. */
+async function modulesOf(base: string | undefined): Promise<{ Preview: typeof PreviewSession; wasm: WasmGlue }> {
+  if (base === undefined) return { Preview: PreviewSession, wasm: await loadWasm() };
+  const session = (await import(new URL(`${base}session/snapshot.js`, import.meta.url).href)) as { PreviewSession: typeof PreviewSession };
+  return { Preview: session.PreviewSession, wasm: await loadWasm(base) };
+}
+
+async function connectStep(url: string, o?: { protocol?: { min: number; max: number } }): Promise<ConnectReport> {
   if (run !== undefined) throw new Error("connect runs once");
   const sockets: Run["sockets"] = [];
-  // The browser's own WebSocket, each one kept so that `dropSocket` can close the live one.
+  // The browser's own WebSocket, each one kept so that `dropSocket` can close the live one, and
+  // its `tx.commit` requests counted.
   const Tracked = class extends WebSocket {
     constructor(u: string, protocols: string[]) {
       super(u, protocols);
       sockets.push({ ws: this, offered: [...protocols] });
     }
+    override send(data: string): void {
+      countFrames(data);
+      super.send(data);
+    }
   } as unknown as WebSocketConstructor;
-  const client = connect({ url, ticket, WebSocket: Tracked, callTimeoutMs: CALL_TIMEOUT_MS });
-  run = { client, sockets, dropped: false };
+  const client = connect({ url, ticket, WebSocket: Tracked, callTimeoutMs: CALL_TIMEOUT_MS, ...(o?.protocol === undefined ? {} : { protocol: o.protocol }) });
+  run = { client, sockets, dropped: false, snapshotGets: 0 };
   const hello = await client.serverHello({});
   const picked = client.stats().protocol;
   // The `finisher.v<n>` versions offered (the ticket is the other subprotocol).
@@ -216,10 +296,12 @@ async function connectStep(url: string): Promise<ConnectReport> {
   };
 }
 
-async function openStep(name: string): Promise<OpenReport> {
+async function openStep(name: string, o?: { projectId?: string }): Promise<OpenReport> {
   const { client } = need(run, "connection");
-  const created = await client.projectCreate({ name, rate: "30" });
-  const opened = await client.projectOpen({ projectId: created.projectId });
+  const made = o?.projectId === undefined ? await client.projectCreate({ name, rate: "30" }) : undefined;
+  const opened = await client.projectOpen({ projectId: made?.projectId ?? o!.projectId! });
+  // An existing project's report names it as opened.
+  const created = made ?? opened;
   const { projects } = await client.projectList({});
   const entry = projects.find((p) => p.projectId === created.projectId);
   need(run, "connection").projectId = opened.projectId;
@@ -230,19 +312,21 @@ async function openStep(name: string): Promise<OpenReport> {
   };
 }
 
-async function subscribeStep(projectId: string): Promise<SubscribeReport> {
+async function subscribeStep(projectId: string, o?: { modules?: string }): Promise<SubscribeReport> {
   const r = need(run, "connection");
   if (r.projectId !== projectId) throw new Error(`the page opened ${r.projectId ?? "no project"}, not ${projectId}`);
-  const wasm = (r.wasm ??= await loadWasm());
+  const { Preview, wasm } = await modulesOf(o?.modules);
+  r.wasm = wasm;
   const rpc = {
     snapshotGet: async (p: Parameters<WireClient["snapshotGet"]>[0]) => {
+      r.snapshotGets++;
       const snap = await r.client.snapshotGet(p);
       r.last = snap;
       return snap;
     },
     opsSubscribe: (p: Parameters<WireClient["opsSubscribe"]>[0], signal: AbortSignal) => r.client.opsSubscribe(p, signal),
   };
-  const session = PreviewSession.start({ rpc, projectId, branch: BRANCH, fromSnapshot: (json, rev, generation) => wasm.Session.fromSnapshot(json, rev, generation) });
+  const session = Preview.start({ rpc, projectId, branch: BRANCH, fromSnapshot: (json, rev, generation) => wasm.Session.fromSnapshot(json, rev, generation) });
   session.on((e) => events.push(e));
   r.session = session;
   await session.ready;
@@ -286,6 +370,63 @@ async function commitStep(ops: readonly unknown[]): Promise<CommitReport> {
   const record: CommittedTx = await r.client.txCommit({ projectId: need(r.projectId, "project"), tx, generation });
   const s = (await seen(record.rev, true)) as Seen;
   return { rev: record.rev, bindings: { ...record.bindings }, ...s };
+}
+
+async function guardedStep(ops: readonly unknown[], schemaVersion: number): Promise<CommitReport> {
+  const r = need(run, "connection");
+  const session = need(r.session, "session") as PreviewSession<WasmSession & WritableHandle>;
+  const tx = { txId: crypto.randomUUID(), author: "client-path", branch: BRANCH, baseRev: session.current().rev, schemaVersion, ops };
+  const record: CommittedTx = await commitGuarded(session, r.client, { projectId: need(r.projectId, "project"), tx: tx as never });
+  const s = (await seen(record.rev, false)) as Seen;
+  return { rev: record.rev, bindings: { ...record.bindings }, schemaVersion: record.tx.schemaVersion, ...s };
+}
+
+const failureOf = (e: unknown): Failure => {
+  const c = e as { code?: unknown; message?: unknown; details?: unknown } | null;
+  if (typeof c?.code === "string") return { code: c.code, message: String(c.message ?? ""), details: c.details };
+  return { code: "", message: describe(e) };
+};
+
+async function sendStep(o: { ops: readonly unknown[]; schemaVersion: number; baseRev: number; generation: Generation }): Promise<SendReport> {
+  const r = need(run, "connection");
+  const tx = { txId: crypto.randomUUID(), author: "client-path", branch: BRANCH, baseRev: o.baseRev, schemaVersion: o.schemaVersion, ops: o.ops };
+  try {
+    return { record: await r.client.txCommit({ projectId: need(r.projectId, "project"), tx: tx as never, generation: o.generation }) };
+  } catch (e) {
+    return { error: failureOf(e) };
+  }
+}
+
+async function probeStep(): Promise<ProbeReport> {
+  const r = run;
+  const count = (type: SessionEvent["type"]) => events.filter((e) => e.type === type).length;
+  const final = events.findLast((e) => e.type === "error");
+  let handle: WasmSession | undefined;
+  try {
+    handle = r?.session?.current();
+  } catch {
+    handle = undefined;
+  }
+  let writable: ProbeReport["writable"];
+  if (typeof handle?.writable === "function") {
+    try {
+      handle.writable();
+      writable = { ok: true };
+    } catch (e) {
+      writable = { ok: false, error: failureOf(e) };
+    }
+  }
+  return {
+    events: { snapshot: count("snapshot"), applied: count("applied"), error: count("error") },
+    last: events.at(-1),
+    error: final?.type === "error" ? failureOf(final.error) : undefined,
+    failure,
+    snapshotGets: r?.snapshotGets ?? 0,
+    txCommitFrames,
+    rev: handle?.rev,
+    writable,
+    framesDrawn: 0,
+  };
 }
 
 async function stateStep(): Promise<StateReport> {
@@ -333,7 +474,14 @@ async function closeStep(): Promise<CloseReport> {
   const { skipped } = r.client.stats();
   r.client.close();
   run = undefined;
-  return { errors: errorsNow(), skipped };
+  const out = { errors: errorsNow(), skipped };
+  // The next connection starts a new run: its events and errors are its own.
+  events.length = 0;
+  patches.length = 0;
+  errors.length = 0;
+  txCommitFrames = 0;
+  failure = undefined;
+  return out;
 }
 
 /**
@@ -347,6 +495,7 @@ function readable<T extends object>(fns: T): T {
       try {
         return await fn(...args);
       } catch (e) {
+        failure = { step: name, ...failureOf(e) };
         if (e instanceof Error) throw e;
         throw new Error(`${name}: ${describe(e)} ${JSON.stringify((e as { details?: unknown } | null)?.details ?? {})}`);
       }
@@ -360,6 +509,9 @@ export const clientPath: ClientPath = readable({
   open: openStep,
   subscribe: subscribeStep,
   commit: commitStep,
+  commitGuarded: guardedStep,
+  send: sendStep,
+  probe: probeStep,
   follow: (rev: number, o?: { patches?: boolean }) => seen(rev, o?.patches !== false),
   state: stateStep,
   frames: framesStep,

@@ -1,0 +1,11 @@
+{
+  "note": "The edits the skew rows write, keyed by model schema version (#317, arch D49). `plain`: an edit that uses nothing new in that version, in that version's edit shape. `new`: the first edit that uses what the version added; null when its step added nothing a row writes. `{timeline}` is the project's first timeline. When the real last step is additive, its plan sets `new` of that version to a real new-feature edit: row S1 then covers both.",
+  "bySchema": {
+    "8": { "plain": [{ "op": "marker.add", "id": "$m", "timeline": "{timeline}", "at": "0", "label": "from model 8" }], "new": null },
+    "9": { "plain": [{ "op": "marker.add", "id": "$m", "timeline": "{timeline}", "at": "1/30", "label": "from model 9" }], "new": null },
+    "10": {
+      "plain": [{ "op": "marker.add", "id": "$m", "timeline": "{timeline}", "at": "1/15", "label": "from model 10" }],
+      "new": [{ "op": "skew.probe", "value": "seen" }]
+    }
+  }
+}

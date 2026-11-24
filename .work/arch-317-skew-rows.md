@@ -5,13 +5,15 @@ Rows S1-S4 (`harness/specs/skew.spec.ts`), `skew.ts`, `skew-writer.ts`, `skew-ed
 `commitGuarded` (`src/session/write.ts`), `Session::writable()` (fin-wasm), `startHarness({dist, binaryDir})`, `probe()`.
 
 ## Status
-- Fixture options landed (`startHarness`, `openHarness`).
+- All built. S1, S3, S4 pass on the three shells; S2 rows are `test.fail` while the wire lacks the floor.
 
 ## Next step
-- fin-wasm writable() and the tolerant client read; commitGuarded; rows.
+- Coordinator: file the server-side floor issue (below); lift S2's `test.fail` once it lands.
 
 ## Blockers/questions
-- The wire carries no reader floor (snapshot.get project, ops.subscribe items): S2 cannot run additive.
+- `snapshot.get`'s project and `ops.subscribe` items carry no reader floor: an older client reads an additive server's data as breaking (S2 blocked).
+- S2 asserts the server stores an older client's tx at its own version (plan); `ops/alias.rs` re-stamps it to SCHEMA_VERSION. Owner/plan to settle.
+- S3's refusal comes from tx.commit's version check, not the client-op step (`upcast_client_tx` is used for plugins only).
 
 ## Last verification
-- tsc -p packages/preview/tsconfig.harness.json: clean.
+- playwright specs/skew, 3 shells: 18 passed (6 expected failures: S2); cargo test -p fin-wasm ok; clippy fin-wasm clean.
