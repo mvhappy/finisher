@@ -209,6 +209,10 @@ export function makeFramesService(deps: FramesServiceDeps): FramesService {
       const key = JSON.stringify([owner.kind, owner.id, stale]);
       let shared = probing.get(key);
       if (shared === undefined) {
+        // Run detached, as the requests share it: neither a requester's interrupt nor the
+        // server's shutdown interrupts it, and it ends with its job (`media.capabilities`, bounded
+        // by its wait). Harmless while `deps.reprobe` needs no services of the caller's scope;
+        // one that does must be run in the service's own scope instead (#596).
         const mine = Effect.runPromiseExit(deps.reprobe(owner));
         probing.set(key, mine);
         void mine.then(() => {
