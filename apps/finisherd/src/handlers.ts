@@ -390,11 +390,13 @@ export const HandlersLive = FinRpcs.toLayer(
         guard("asset.probe", assetProbe({ registry, projects, place: placing, ...(svgChecks === undefined ? {} : { svgChecks }), ...(templateChecks === undefined ? {} : { templateChecks }), ...(vetted === undefined ? {} : { vetted }) }, chainOf(options)?.principal, projectId, path, as, branch, place)),
       // The chain strips a client's `via` (backstop); the plugin host's commit (sp8b Task 9) adds its own or, dry, commits nothing. `dryRun`: the store's plan,
       // no gate, vet or publishing (a committed txId's is that commit, `deduped: true`, #617). `expectRev` (7G) rides in the meta. No `workspace/` asset path (7G Task 10, plans too); a real commit marks `committedAt`.
+      // The meta carries the `seenGeneration` of the tx's `seenRev` (arch D41, #634); a first write's cursor is seeded before the vet.
       "tx.commit": (payload, options) => {
-        const [{ projectId, tx, generation, expectRev }, plan] = [payload, isDryRunCommit(payload)];
+        const { projectId, tx, generation, expectRev } = payload;
         const sent = txToCommit(tx, options, withoutVia);
+        const plan = isDryRunCommit(payload) || ("plan" in sent && sent.plan);
         const vet = (c: CommittedTx) => (plan ? Effect.void : (vetted?.committed(projectId, chainOf(options)?.principal, c) ?? Effect.void));
-        return guard("tx.commit", withMeta(options, (m) => ("dryRun" in sent ? Effect.succeed(sent as never) : Effect.tap(placingCommit(placing, projectId, sent.tx, registry.commit(projectId, sent.tx, generation, expectRev === undefined ? m : { ...m, expectRev }, { principal: chainOf(options)?.principal, projects }, plan), { plan }), (c) => Effect.andThen(vet(c), seedFirstWrite(agents.store.cursors, options, plan))))));
+        return guard("tx.commit", withMeta(options, (m) => ("dryRun" in sent ? Effect.succeed(sent as never) : Effect.tap(placingCommit(placing, projectId, sent.tx, registry.commit(projectId, sent.tx, generation, { ...m, ...sent.meta, ...(expectRev === undefined ? {} : { expectRev }) }, { principal: chainOf(options)?.principal, projects }, plan), { plan }), (c) => seedFirstWrite(agents.store.cursors, options, plan, vet(c))))));
       },
       "snapshot.get": ({ projectId, branch }) => guard("snapshot.get", registry.snapshot(projectId, branch)),
       // Errors (unknown project, bad range) travel in the stream's error channel.

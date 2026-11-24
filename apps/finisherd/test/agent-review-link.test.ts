@@ -29,7 +29,7 @@ import { childEnv } from "../src/env.ts";
 import { finError, toFinError } from "../src/errors.ts";
 import { entries } from "./support/agent-journal.ts";
 import { AgentServer, code, rpcBranchOps } from "./support/agent-server.ts";
-import { addAsset, commit, confirmed, type Exit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, commitAtHead, confirmed, type Exit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 import { debugBin } from "./support/debug-bin.ts";
 
 const FIN = debugBin("fin");
@@ -108,7 +108,7 @@ const branch = async (c: NdjsonClient, projectId: string, idOf: string) => (awai
 /** A commit on `on` as `c`; its txId. */
 async function edit(c: NdjsonClient, projectId: string, on: string, at = 0): Promise<string> {
   const txId = id();
-  ok(await commit(c, projectId, { ...tx(txId, 1, [insert(at, 1, asset)]), branch: on }));
+  ok(await commitAtHead(c, projectId, { ...tx(txId, 1, [insert(at, 1, asset)]), branch: on }));
   return txId;
 }
 

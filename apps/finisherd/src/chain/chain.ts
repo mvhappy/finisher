@@ -49,7 +49,7 @@ import type { ChainHooks } from "./hooks.ts";
 import { approvalRequired, outOfReach, reservedAuthor } from "./fixes.ts";
 import { type Ask, branchLimited, DEFAULT_POLICIES, type PolicyInput, type PolicyRule, runPolicies, stampedAuthor } from "./policy.ts";
 import { type ChainJobs, type ChainPluginCommands, type ChainProjects, type ChainReviews, resolve } from "./resolve.ts";
-import { type SeenDeps, type SeenStamp, stampSeen } from "./seen.ts";
+import { dropSeenRev, type SeenDeps, type SeenStamp, stampSeen } from "./seen.ts";
 import type { PolicyGate } from "../reviews/gate.ts";
 
 export type { Ask, Outcome, PolicyRule } from "./policy.ts";
@@ -327,8 +327,9 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
       // Decision 14d: its records too, so `FIN_AUTHOR` cannot speak for someone else).
       const author = stampedAuthor(principal, hooks);
       const stamped = author === undefined ? resolved.payload : stampAuthor(tag, rule, resolved.payload, author);
-      // And the `seenRev` the server keeps for that author on the branch (arch D41, `seen.ts`).
-      const seen = deps.seen === undefined || tag !== "tx.commit" ? undefined : yield* stampSeen(deps.seen, principal, author, stamped, host?.seen);
+      // And the `seenRev` the server keeps for that author on the branch (arch D41, `seen.ts`);
+      // without cursors, none of a kept principal's own (fail closed, #634).
+      const seen: { readonly payload: unknown; readonly seen?: SeenStamp } | undefined = tag !== "tx.commit" ? undefined : deps.seen === undefined ? { payload: dropSeenRev(principal, stamped) } : yield* stampSeen(deps.seen, principal, author, stamped, host?.seen);
       const credential = credentialOf(principal);
       const guard: WriteGuard = credential === undefined ? outcome.guard : { ...outcome.guard, credential };
       return { payload: seen?.payload ?? stamped, guard, principal, facts: resolved.facts, openedProject: resolved.openedProject, projects: resolved.projects, undo: outcome.undo, origin, seen: seen?.seen };

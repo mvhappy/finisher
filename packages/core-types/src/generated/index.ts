@@ -11931,6 +11931,12 @@ export interface PluginCommandRunResult {
    */
   data?: unknown;
   /**
+   * A conflict's `CONFLICT` details as fin-store gave them (arch D41, #634): `seen` for a write
+   * judged from its `seenRev`, `conflicts` each naming the record that refused it (`since`),
+   * so `fin plugin run` names the other author as an edit's refusal does.
+   */
+  details?: unknown;
+  /**
    * A dry run: nothing was committed.
    */
   dryRun?: boolean;

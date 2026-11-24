@@ -13,7 +13,6 @@ import { manualClock, systemIds } from "../src/agent/clock.ts";
 import type { ReadCursors } from "../src/agent/read-cursors.ts";
 import { AgentStore } from "../src/agent/store.ts";
 import { seedFirstWrite } from "../src/branch-seen.ts";
-import { STORE_TAKES_SEEN_REV } from "../src/chain/seen.ts";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { finError } from "../src/errors.ts";
@@ -45,10 +44,14 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** A chain whose `tx.commit` records what reached it, refuses txId `refused`, and seeds as the real handler does. */
-function harness() {
+/**
+ * A chain whose `tx.commit` records what reached it, refuses txId `refused`, and seeds as the real
+ * handler does. `stamps: false`: a chain built without read cursors (`deps.seen` unset).
+ */
+function harness(stamps = true) {
   const reached: Array<{ payload: { tx: Record<string, unknown> }; options: Record<string, unknown> }> = [];
-  const h = chainHarness({ 1: AGENT, 2: MCP, 3: LOCAL }, { projects, seen: { cursorOf: (a, p, b) => cursors.get(a, p, b), resolveBranch: projects.resolveBranch } }, () => ({
+  const seen = stamps ? { seen: { cursorOf: (a: string, p: string, b: string) => cursors.get(a, p, b), resolveBranch: projects.resolveBranch } } : {};
+  const h = chainHarness({ 1: AGENT, 2: MCP, 3: LOCAL }, { projects, ...seen }, () => ({
     "tx.commit": (payload: { tx: Record<string, unknown> }, options: Record<string, unknown>) => {
       reached.push({ payload, options });
       const answer = payload.tx.txId === "refused" ? Effect.fail(finError("CONFLICT", "refused")) : Effect.succeed({ ok: true });
@@ -63,8 +66,8 @@ function harness() {
 }
 
 const authorOf = (p: Principal) => `${p.kind}:${p.id}`;
-/** The `seenRev` the store gets for a kept principal's stamp: none until it takes the field (schema 9). */
-const inTx = (rev: number) => (STORE_TAKES_SEEN_REV ? rev : undefined);
+/** The `seenRev` the store gets for a kept principal's stamp (schema 9 takes the field; #634). */
+const inTx = (rev: number) => rev;
 const seenOf = (options: Record<string, unknown>) => options.seen as Record<string, unknown> | undefined;
 
 describe("the seen-rev stamp", () => {
@@ -126,14 +129,35 @@ describe("the seen-rev stamp", () => {
     expect(cursors.get(authorOf(AGENT), P, BRANCH_ID)).toBeUndefined();
   });
 
-  test("stale_generation_is_history_rewound", async () => {
+  test("stale_generation_rides_with_the_stamp", async () => {
     // A row read before a rewind: the stamp carries its own generation, so the store, comparing
-    // it with the branch's under its write lock (Task 3), refuses `HISTORY_REWOUND`; the chain
-    // never swaps in the commit's generation.
+    // it with the branch's under its write lock (Task 3), refuses `HISTORY_REWOUND` (asserted end
+    // to end in `agent-session-seen.test.ts`); the chain never swaps in the commit's generation.
     const { commit } = harness();
     const before = { incarnation: "inc", n: 3 };
     cursors.seed(authorOf(AGENT), P, BRANCH_ID, { rev: 3, generation: before });
     const { last } = await commit(1, {});
     expect(seenOf(last.options)).toMatchObject({ seenRev: 3, seenGeneration: before, first: false });
+  });
+
+  test("without_read_cursors_a_kept_principals_seen_rev_is_dropped", async () => {
+    // Fail closed (#634 item 8): a chain with no cursors stamps nothing, and never passes on the
+    // `seenRev` an agent chose; a person's stays its own.
+    const { commit } = harness(false);
+    for (const client of [1, 2]) {
+      const { last } = await commit(client, { seenRev: 99 });
+      expect("seenRev" in last.payload.tx).toBe(false);
+      expect(seenOf(last.options)).toBeUndefined();
+    }
+    expect((await commit(3, { seenRev: 5 })).last.payload.tx.seenRev).toBe(5);
+  });
+
+  test("a_first_write_seeds_even_when_what_follows_the_commit_fails", async () => {
+    // #634 item 7: the handler seeds before it vets the commit, so a vet failure after the
+    // commit cannot leave the author's next write blind again.
+    const options = { guard: { denyBranches: [] }, principal: AGENT, seen: { author: authorOf(AGENT), projectId: P, branch: BRANCH_ID, seenRev: 7, seenGeneration: G, first: true } };
+    const exit = await Effect.runPromiseExit(seedFirstWrite(cursors, options, false, Effect.fail(finError("INTERNAL", "vet failed"))));
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(cursors.get(authorOf(AGENT), P, BRANCH_ID)).toEqual({ rev: 7, generation: G });
   });
 });

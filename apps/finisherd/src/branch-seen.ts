@@ -88,10 +88,15 @@ export function branchSeenHandlers(deps: BranchSeenDeps) {
 /**
  * After a committed (not planned) write whose stamp was an author's first on the branch: its
  * cursor starts at that stamp (`ReadCursors.seed`). Nothing for a dry run or another write.
+ * `then` (the handler's vetting of the commit) runs after the seed, so its failure cannot leave
+ * the author's next write blind again (#634).
  */
-export const seedFirstWrite = (cursors: Pick<ReadCursors, "seed">, options: object, plan: boolean) =>
-  Effect.sync(() => {
-    const s = chainOf(options)?.seen;
-    if (plan || s === undefined || !s.first) return;
-    cursors.seed(s.author, s.projectId, s.branch, { rev: s.seenRev, generation: s.seenGeneration });
-  });
+export const seedFirstWrite = <E = never>(cursors: Pick<ReadCursors, "seed">, options: object, plan: boolean, then: Effect.Effect<void, E> = Effect.void as Effect.Effect<void, E>) =>
+  Effect.andThen(
+    Effect.sync(() => {
+      const s = chainOf(options)?.seen;
+      if (plan || s === undefined || !s.first) return;
+      cursors.seed(s.author, s.projectId, s.branch, { rev: s.seenRev, generation: s.seenGeneration });
+    }),
+    then,
+  );

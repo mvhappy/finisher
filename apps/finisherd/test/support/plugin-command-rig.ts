@@ -149,7 +149,10 @@ export async function commandRig(opts: CommandRigOptions): Promise<CommandRig> {
       const sent = txToCommit(t, options, withoutVia);
       commits.push({ payload: payload as never, options: options as Record<string, unknown> });
       const seed = (plan: boolean) => (cursors === undefined ? Effect.void : seedFirstWrite(cursors, options, plan));
-      return Effect.flatMap(writeGuardOf(options), (guard): Effect.Effect<unknown, FinError> => ("dryRun" in sent ? Effect.succeed(sent) : Effect.tap(projects.commit(p, sent.tx, generation, { ...actorFor(chainOf(options)!.principal, {}), guard }), () => seed(false))));
+      // As `handlers.ts`: the host's dry run is planned by the store; the meta carries `seenGeneration`.
+      return Effect.flatMap(writeGuardOf(options), (guard): Effect.Effect<unknown, FinError> =>
+        "dryRun" in sent ? Effect.succeed(sent) : Effect.tap(projects.commit(p, sent.tx, generation, { ...actorFor(chainOf(options)!.principal, {}), guard, ...sent.meta }, undefined, sent.plan), () => seed(sent.plan)),
+      );
     },
     "plugin.commands": commands["plugin.commands"] as Handler,
     "plugin.command.run": commands["plugin.command.run"] as Handler,

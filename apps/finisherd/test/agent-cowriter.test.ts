@@ -17,7 +17,7 @@ import { sessionAuthor } from "../src/agent/reach.ts";
 import type { ToolCall, ToolOutcome } from "../src/agent/runtime-deps.ts";
 import { controlDbPath } from "../src/control/db.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
-import { addAsset, commit, confirmed, type Exit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, commitAtHead, confirmed, type Exit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
 let tmp: string;
 let serverData: string;
@@ -125,10 +125,10 @@ const branchOf = async (c: NdjsonClient, projectId: string, branch: string) => (
 /** A commit on `branch` as `c`; its txId. */
 async function edit(c: NdjsonClient, projectId: string, branch: string, at = 0): Promise<string> {
   const txId = id();
-  ok(await commit(c, projectId, { ...tx(txId, 1, [insert(at, 1, asset)]), branch }));
+  ok(await commitAtHead(c, projectId, { ...tx(txId, 1, [insert(at, 1, asset)]), branch }));
   return txId;
 }
-const write = (c: NdjsonClient, projectId: string, branch: string, at = 0) => commit(c, projectId, { ...tx(id(), 1, [insert(at, 1, asset)]), branch });
+const write = (c: NdjsonClient, projectId: string, branch: string, at = 0) => commitAtHead(c, projectId, { ...tx(id(), 1, [insert(at, 1, asset)]), branch });
 const details = (e: Exit) => (e.ok ? undefined : (e.error.details as Record<string, unknown>));
 const authorOf = async (c: NdjsonClient, projectId: string, txId: string) => ok<{ tx: { author: string } }>(await c.call("tx.get", { projectId, txId })).tx.author;
 

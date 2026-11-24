@@ -1,16 +1,12 @@
 // Read cursors end to end (arch D41, #303; plan `2026-11-23-arch-seen-rev.md` Task 4): two
 // co-writer sessions on one root, against a real server and `control.db` (sessions on the
 // scripted `fake` harness, a test-hooks build run with `FIN_TEST_HOOKS=1`). A reads, B trims the
-// clip, A is told B's record when it reads again and its re-planned retry commits.
-//
-// The store's refusal of A's stale trim (`CONFLICT` naming B) needs `Tx.seenRev` in the record
-// (schema 9) and the store's judgment (Task 3): until both land the tx goes to the store without
-// the stamp (`STORE_TAKES_SEEN_REV`), so that half is a `todo` here, and this file checks the
-// server's half of the contract.
+// clip, A's trim planned before it is `CONFLICT` naming B (the store's judgment, Task 3), A is
+// told B's record when it reads again and its re-planned retry commits (#634: switched on).
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { BranchSeenResult, Session } from "@finisher/contracts";
+import { type BranchSeenResult, type Session, TX_SEEN_REV_CAPABILITY } from "@finisher/contracts";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { credentialPath } from "../src/agent/credentials.ts";
 import type { FakeScript } from "../src/agent/fake.ts";
@@ -96,7 +92,15 @@ describe("read cursors end to end", () => {
     expect(cursorOf(w.a.session)?.rev).toBe(readAt);
     // B trims the clip.
     ok(await commit(w.b.client, projectId, { ...tx(id(), readAt, [trim(clip, "-1")]), branch: root }));
-    // (Task 3, schema 9: A's trim planned at `readAt` is CONFLICT naming B; not judged yet.)
+    // A's trim planned at `readAt` is refused: B changed the clip since A read it.
+    const stale = await commit(w.a.client, projectId, { ...tx(id(), readAt, [trim(clip, "-1/2")]), branch: root });
+    expect(stale.ok).toBe(false);
+    const refusal = stale.ok ? undefined : (stale.error as { code: string; details: { seen?: Record<string, unknown>; conflicts?: Array<{ details?: { since?: { author?: string; rev?: number } } }> } });
+    expect(refusal?.code).toBe("CONFLICT");
+    expect(refusal?.details.seen).toMatchObject({ seenRev: readAt, baseRev: readAt, head: readAt + 1 });
+    expect(refusal?.details.conflicts?.[0]?.details?.since).toMatchObject({ rev: readAt + 1, author: sessionAuthor(w.b.session) });
+    // A refusal moves nothing.
+    expect(cursorOf(w.a.session)?.rev).toBe(readAt);
     // A reads again: B's record is named, and only the ack moves A's cursor.
     const again = await seen(w.a.client, projectId, root);
     expect(again.from).toBe(readAt);
@@ -112,5 +116,15 @@ describe("read cursors end to end", () => {
     expect(theirs.ok ? undefined : theirs.error.code).toBe("INVALID_REQUEST");
   });
 
-  test.todo("A's trim planned before B's is CONFLICT naming B (needs Tx.seenRev, schema 9, and the store's judgment, Task 3)");
+  test("a cursor read before a rewind is HISTORY_REWOUND at the store, and server.hello announces tx.seenRev", async () => {
+    const w = await writers();
+    const { projectId, root } = w;
+    const hello = ok<{ capabilities: string[] }>(await w.local.call("server.hello", {}));
+    expect(hello.capabilities).toContain(TX_SEEN_REV_CAPABILITY);
+    const base = await headOf(w.a.client, projectId, root);
+    // A row from another line of history (same rev number, another generation).
+    server.core.store.cursors.seed(sessionAuthor(w.a.session), projectId, root, { rev: base, generation: { incarnation: "rewound", n: 0 } });
+    const r = await commit(w.a.client, projectId, { ...tx(id(), base, [{ op: "clip.insert", id: "$c", track: "t1", at: "0", asset: w.asset, sourceIn: "0", duration: "4" }]), branch: root });
+    expect(r.ok ? undefined : r.error).toMatchObject({ code: "HISTORY_REWOUND", details: { seenRev: base } });
+  });
 });

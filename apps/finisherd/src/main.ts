@@ -35,6 +35,7 @@ import { checkMoved } from "./env/moved.ts";
 import { CAPABILITIES } from "./handlers.ts";
 // Registers the `agent` control chain before the store opens (7A-2 Task 3b; 6b wires the runtime).
 import { AgentStore } from "./agent/store.ts";
+import { forgetEndedCredentials } from "./agent/read-cursors.ts";
 import { systemClock, systemIds } from "./agent/clock.ts";
 import { type AgentCore, AgentCoreTag } from "./agent/core.ts";
 import { journalVerdicts, OutcomeTracker } from "./agent/outcomes.ts";
@@ -352,6 +353,9 @@ export const serve = ({
       const agentClock = credentialOptions?.clock === undefined ? systemClock : { now: credentialOptions.clock };
       const agentIds = systemIds(agentClock);
       const agentStore = new AgentStore(Context.get(control, ControlStoreTag), serverData, agentClock, agentIds);
+      // arch D41 (#634): an ended `mcp` or hand-minted `agent` credential's read cursors go with it.
+      const offCursors = forgetEndedCredentials(credentials, agentStore.cursors);
+      yield* Effect.addFinalizer(() => Effect.sync(offCursors));
       const sessionCredentials = new SessionCredentials({ store: agentStore, credentials, revoke: { ...revokeDeps, revoke: (ref) => credentials.markEnded(ref, "owner") } });
       sessionCredentials.drain();
       engine.admit(agentJobPolicy(agentStore)); // 7G Task 13: a plan session's jobs only read

@@ -15,8 +15,10 @@
 //    author: the invoker}`, checked by fin-core against the held snapshot
 //    (`PLUGIN_TX_INVALID {problems}`), then committed through the chain's `tx.commit` as the
 //    live invoker (`commit`, wired in `handlers.ts`): its scopes, branch limits, write guard
-//    and author apply as to any commit of the invoker's. `dryRun` takes the same path and
-//    commits nothing. fin-core's `CONFLICT` is the outcome `conflict`. A transaction with no
+//    and author apply as to any commit of the invoker's. `dryRun` takes the same path and the
+//    store plans it (judged as the commit would be), committing nothing. fin-core's `CONFLICT`
+//    is the outcome `conflict`, with its details (`seen`, `conflicts` naming each `since`
+//    record; arch D41, #634). A transaction with no
 //    ops is a no-op (owner decision, spec 8 §24.4): it passes `tx.commit`'s every check as a
 //    commit would (refused or asked alike) and is never written (`HostCommit.empty`; the
 //    store's `INVALID_OP {field: ops}` stays every other caller's rule), answering like a dry
@@ -25,7 +27,8 @@
 // The invoker's read cursor (arch D41, #303) is read once, beside the snapshot pin (`seenOf`),
 // and travels with the commit in the host's options (`HostCommit.seen`): the chain stamps the
 // commit's `seenRev` from it. An `agent` or `mcp` invoker's `req.seenRev` is ignored; any other
-// invoker's goes into the transaction as sent, once the store takes the field.
+// invoker's goes into the transaction as sent, judged at the pinned snapshot's generation
+// (`HostCommit.seenGeneration`: the payload carries none; `fin` sends a cursor of that one).
 import { FinError, isAgentSession, type JobView, type Principal } from "@finisher/contracts";
 import type { CommandRun, CommittedTx, PluginCommandRunRequest, PluginCommandRunResult } from "@finisher/core-types";
 import { pluginCommandOutcome } from "@finisher/fin-node";
@@ -36,8 +39,8 @@ import { finError } from "../../errors.ts";
 import type { JobEngine } from "../../jobs/api.ts";
 import { COMMAND_KIND } from "../../jobs/kinds/plugin.command.ts";
 import { type HostCalls, pinOf } from "./calls.ts";
+import type { Generation } from "../../agent/read-cursors.ts";
 import type { HostCommit } from "./commit-channel.ts";
-import { STORE_TAKES_SEEN_REV } from "../../chain/seen.ts";
 import { type CommandEntry, type CommandRegistry, parseCommandName } from "./commands.ts";
 import { principalClass } from "./keys.ts";
 import { scrubLogText } from "./log.ts";
@@ -220,18 +223,25 @@ export function makeCommandRun(d: CommandRunDeps) {
           // Nothing to commit: checked as the commit it would be, never written (no record, event
           // or audit row of one).
           const empty = ops.length === 0;
-          // A person's `seenRev` is the transaction's own; a kept invoker's is stamped by the chain.
-          const sent = seenAt === undefined && req.seenRev != null && STORE_TAKES_SEEN_REV ? { ...checkedOut.tx, seenRev: req.seenRev } : checkedOut.tx;
-          const committed = yield* d.commit(req.projectId, sent, pin.generation, { via, dryRun, ...(empty ? { empty } : {}), ...(seenAt === undefined ? {} : { seen: seenAt }) }).pipe(
+          // A person's `seenRev` is the transaction's own, read at the pin's generation; a kept
+          // invoker's is stamped by the chain.
+          const own = seenAt === undefined && req.seenRev != null;
+          const sent = own ? { ...checkedOut.tx, seenRev: req.seenRev } : checkedOut.tx;
+          const seenOpts = seenAt !== undefined ? { seen: seenAt } : own && pin.generation !== undefined ? { seenGeneration: pin.generation as Generation } : {};
+          const committed = yield* d.commit(req.projectId, sent, pin.generation, { via, dryRun, ...(empty ? { empty } : {}), ...seenOpts }).pipe(
             Effect.map((c) => ({ c }) as const),
             Effect.catchIf(
               (x) => x.code === "CONFLICT",
               (x) => Effect.succeed({ conflict: x } as const),
             ),
           );
-          if ("conflict" in committed) return { outcome: "conflict", rev: pin.rev, ops } satisfies PluginCommandRunResult;
+          if ("conflict" in committed) {
+            const details = committed.conflict.details;
+            return { outcome: "conflict", rev: pin.rev, ops, ...(details === undefined || details === null ? {} : { details }) } satisfies PluginCommandRunResult;
+          }
           const c = committed.c;
-          if ("dryRun" in c) return { outcome: "data", ...(dryRun ? { dryRun: true } : {}), rev: pin.rev, ops } satisfies PluginCommandRunResult;
+          // A dry run's plan (or an empty transaction's `{dryRun: true}`): nothing was committed.
+          if (dryRun || "dryRun" in c) return { outcome: "data", ...(dryRun ? { dryRun: true } : {}), rev: pin.rev, ops } satisfies PluginCommandRunResult;
           seen = { ...seen, txId: c.tx.txId };
           return { outcome: c.rev === pin.rev + 1 ? "accepted" : "rebased", txId: c.tx.txId, rev: c.rev } satisfies PluginCommandRunResult;
         }),

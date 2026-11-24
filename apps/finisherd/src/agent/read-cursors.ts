@@ -9,8 +9,16 @@
 // and `from <= cursor < through`: every other author's record in `(cursor, through]` was in a
 // delivered list. With no row at that generation the ack seeds one. The only other writer is the
 // first committed write of an author on a branch (`seed`: its base, the stamp it was judged at).
+//
+// Rows go with their author (#634): a session's with its other state (`store-ledger.ts`), an
+// `mcp` credential's and a hand-minted `agent` one's (author `<kind>:<id>`) when the credential
+// ends (`forgetEndedCredentials`). Projects and branches are never deleted through the server, so
+// a row of a folder removed by hand stays (a few bytes; read by nothing). The receipt key is per
+// process: an ack after a restart moves nothing (the author reads again; a longer window only
+// refuses more).
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { StatementSync } from "node:sqlite";
+import type { CredentialChange } from "../auth/credentials.ts";
 import type { ControlStore } from "../control/db.ts";
 
 export interface Generation {
@@ -85,6 +93,7 @@ const SQL = {
     "ON CONFLICT (author, projectId, branch) DO UPDATE SET rev = excluded.rev, incarnation = excluded.incarnation, generation = excluded.generation, at = excluded.at",
   seed: "INSERT INTO read_cursors (author, projectId, branch, rev, incarnation, generation, at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
   ofAuthor: "SELECT projectId, branch, rev, incarnation, generation FROM read_cursors WHERE author = ? ORDER BY projectId, branch",
+  forget: "DELETE FROM read_cursors WHERE author = ?",
 } as const;
 
 export class ReadCursors {
@@ -119,6 +128,11 @@ export class ReadCursors {
     }));
   }
 
+  /** Deletes every cursor of an author (its credential ended). */
+  forget(author: string): void {
+    this.#sql.forget.run(author);
+  }
+
   /**
    * The first committed write of an author on a branch with no cursor: the row starts at the
    * write's stamp (its base) and generation. A row written meanwhile (an ack) is kept.
@@ -145,4 +159,16 @@ export class ReadCursors {
       return { moved: true, rev: r.through };
     });
   }
+}
+
+/**
+ * Deletes an `mcp` or a hand-minted `agent` credential's cursors when it ends (revoked by its
+ * owner or itself, or expired): its author is `<kind>:<id>`. A session's author is
+ * `agent:<role>:<session>`, so its rows stay until its session's state is purged. Answers the
+ * unsubscribe.
+ */
+export function forgetEndedCredentials(source: { onChange(f: (c: CredentialChange) => void): () => void }, cursors: Pick<ReadCursors, "forget">): () => void {
+  return source.onChange((c) => {
+    if (c.change === "ended") cursors.forget(`${c.kind}:${c.id}`);
+  });
 }

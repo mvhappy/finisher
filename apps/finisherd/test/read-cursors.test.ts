@@ -10,7 +10,8 @@ import { Engine } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
-import { ReadCursors, Receipts } from "../src/agent/read-cursors.ts";
+import { forgetEndedCredentials, ReadCursors, Receipts } from "../src/agent/read-cursors.ts";
+import type { CredentialChange } from "../src/auth/credentials.ts";
 import { AgentStore, type NewSession } from "../src/agent/store.ts";
 import { branchSeenHandlers, type SeenSummary } from "../src/branch-seen.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
@@ -232,5 +233,42 @@ describe("read cursors", () => {
     await store.delete(s.id);
     expect(store.cursors.get(`agent:editor:${s.id}`, P, "main")).toBeUndefined();
     expect(store.cursors.get("agent:editor:other", P, "main")).toBeDefined();
+  });
+
+  test("summary_on_a_fork_lists_ancestor_records_below_the_fork", async () => {
+    const r0 = await head();
+    await commitBy("agent:editor:sB", "agent:editor:sB");
+    await engine.branchCreate(JSON.stringify({ txId: "bf", author: "x", name: "other", from: "main" }));
+    const other = JSON.parse(await engine.resolveBranch("other")) as string;
+    const snap = JSON.parse(await engine.snapshot("other")) as { rev: number; generation: { incarnation: string; n: number } };
+    // A's cursor on the fork, below its fork point: B's records on main are what it skipped.
+    cursors.seed("agent:editor:sA", P, other, { rev: r0, generation: snap.generation });
+    const r = await ok(handlers()["branch.seen"]({ projectId: P, branch: "other", upTo: snap.rev }, { p: A }));
+    expect(r).toMatchObject({ kept: true, from: r0, through: snap.rev });
+    expect(r.others.filter((o) => o.author === "agent:editor:sB").map((o) => o.rev)).toEqual([r0 + 1, r0 + 2]);
+    expect(await ack(A, r.receipt, "other")).toEqual({ moved: true, rev: snap.rev });
+  });
+
+  test("receipt_acked_under_another_project_is_refused", async () => {
+    await commitBy("agent:editor:sB");
+    const r = await seen(A, await head());
+    expect(await refusal(handlers()["branch.seen.ack"]({ projectId: "P2", branch: "main", receipt: r.receipt }, { p: A }))).toMatchObject({ code: "INVALID_REQUEST", details: { field: "receipt" } });
+    expect(cursorOf(A)).toBeUndefined();
+  });
+
+  test("cursors_of_an_ended_credential_are_deleted", async () => {
+    // #634 item 9: an `mcp` credential's and a hand-minted `agent` one's rows (author
+    // `<kind>:<id>`) go when the credential ends; a session's are its session's (above).
+    const g = await generation();
+    for (const author of ["mcp:m1", "agent:hand1", "mcp:m2", "agent:editor:hand1"]) cursors.seed(author, P, "main", { rev: 1, generation: g });
+    const listeners = new Set<(c: CredentialChange) => void>();
+    const off = forgetEndedCredentials({ onChange: (f) => (listeners.add(f), () => void listeners.delete(f)) }, cursors);
+    const emit = (c: CredentialChange) => listeners.forEach((f) => f(c));
+    emit({ kind: "mcp", id: "m1", change: "ended" });
+    emit({ kind: "agent", id: "hand1", change: "ended" });
+    emit({ kind: "mcp", id: "m2", change: "minted" });
+    expect(["mcp:m1", "agent:hand1", "mcp:m2", "agent:editor:hand1"].map((a) => cursors.get(a, P, "main") !== undefined)).toEqual([false, false, true, true]);
+    off();
+    expect(listeners.size).toBe(0);
   });
 });
