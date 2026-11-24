@@ -18,8 +18,8 @@ exactly it handle-relative under the workspace lock; #502's three gc bullets cov
 - #502 notes left: lock held through a 2 GiB stage; library file hydrated before its size check.
 
 ## Last verification
-- 2026-11-24 (after re-review): fin-probe 131, fin-node 318, fin 750 (FIN_REQUIRE_SERVER=1; only
-  cli_jobs_online server_status_reports_job_caps fails: env, sandboxed=true here, untouched code);
-  vitest 21 files 445; tsc contracts/fin-node/finisherd; clippy -D warnings clean (fin-node/fin with
-  --features fin-store/test-hooks; fin-store lease/record.rs unused `path` is pre-existing), windows-gnu
-  check+clippy fin-probe; fmt ok; gates 53/54 (disallowed_methods clippy: pre-existing fin-workers test errors).
+- 2026-11-24 after merging sp4c-edit-breadth (0dddd920d): fin-probe 131, fin-node 319, fin-core 1414,
+  fin 751 (FIN_REQUIRE_SERVER=1; rpc_contract captured_frames_replay fails: integration's CONFLICT
+  frame gained details.since, untouched here); vitest 19 files 371; tsc x3; fmt ok; gates 54/55
+  (disallowed_methods: pre-existing fin-workers test errors); clippy fin with fin-store/test-hooks
+  fails on integration's unused exit constants in crates/fin/src/output.rs (unchanged from integration).
