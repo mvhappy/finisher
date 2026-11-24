@@ -9,13 +9,14 @@ exporting `rpcHandlers(ctx)`. Not `project` (tx.commit stays inline), not Step 6
 - auth: done (`auth/rpc.ts`).
 - server: done (`server-rpc.ts`; RPC_TAGS/CAPABILITIES re-exported by handlers.ts).
 - history: done (`history-rpc.ts`); `history.drop` stays inline (contracts `rpc/review.ts`).
-- media, diagnostics: open.
+- media: done (`media/rpc.ts`).
+- diagnostics: open.
 
 ## Next step
-- Move the inline media/asset/eval/fonts tags into `media/rpc.ts`.
+- Move `diagnostics.*` into `diagnostics-rpc.ts`.
 
 ## Blockers/questions
 - none
 
 ## Last verification
-- history: typecheck, regen, pin/assembly/chain/protocol/history/history-drop/reviews-conflicts/tx-idem-branch pass.
+- media: typecheck, regen, pin/assembly/chain/protocol, media-*/asset-*/fonts/eval suites pass except #655 (macOS: media-look ×4, media-vetted ×1).

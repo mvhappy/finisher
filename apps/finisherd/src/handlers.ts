@@ -6,25 +6,15 @@ import { chainOf, withChain } from "./chain/chain.ts";
 import { byIdAnswer, createProject, openTarget } from "./project-list.ts";
 import { patchStream } from "./patch-stream.ts";
 import { withoutVia } from "./chain/client-via.ts";
-import { finError, toFinError } from "./errors.ts";
+import { toFinError } from "./errors.ts";
 import { placingCommit } from "./agent/workspace/place.ts";
 import { seedFirstWrite } from "./branch-seen.ts";
 import { chainJobs } from "./jobs/rpc.ts";
-import { mediaUrl } from "./media/cap-tokens.ts";
-import { listen as mediaListen } from "./media/listen.ts";
-import { cacheProxyOf, render as mediaRender } from "./media/render.ts";
-import { templates as mediaTemplates } from "./media/templates.ts";
-import { look as mediaLook } from "./media/look.ts";
-import { probeDeep } from "./media/probe-deep.ts";
-import { reprobe } from "./media/reprobe.ts";
-import { matteEncode } from "./media/matte.ts";
-import { testHooks } from "@finisher/fin-node";
 import { requireAbsoluteOpt } from "./paths.ts";
 import { dropPayload, metaJson } from "./history.ts";
 import { askerOf } from "./plugins/rpc.ts";
 import { txToCommit } from "./plugins/host/commit-channel.ts";
 import type { CommittedTx } from "@finisher/core-types";
-import { assetProbe } from "./handlers-asset.ts";
 import { assembleHandlers, type HandlerCtx, handlersOf, makeHandlerCtx } from "./handler-ctx.ts";
 import { HANDLER_MODULES } from "./generated/handlers-index.ts";
 
@@ -37,7 +27,7 @@ const purgeReason = (selector: unknown): string =>
 
 /** The handlers still written here, over one transport's context (#230 Task 6 moves them into feature modules). */
 export const inlineHandlers = (ctx: HandlerCtx) => {
-  const { registry, fonts, diagnostics, connections, engine, agents, mediaCache, capTokens, svgChecks, templateChecks, placing, admin, principalOf, guard, withMeta, withCredential, auditAs, mediaDeps, mediaProxy, vetted, capabilitiesOf, proxiesOf, ownerOf, projects, hooks, plugins, agentRuntime } = ctx;
+  const { registry, diagnostics, connections, engine, agents, placing, admin, principalOf, guard, withMeta, withCredential, auditAs, vetted, projects } = ctx;
   return handlersOf({
     // Paths are absolute and normalised, or `INVALID_PATH` (5A Decision 35), counted in rpc.stats.
     "project.create": ({ dir, name, rate, idemKey }) =>
@@ -56,10 +46,6 @@ export const inlineHandlers = (ctx: HandlerCtx) => {
           Effect.tap(() => Effect.ignore(engine.warm("media"))),
         ),
       ),
-    // Protocol 2, beneath the project's folder for a principal with roots, `as: "matte"`, an
-    // SVG checked in `media.svgCheck`'s throwaway worker and its unpinned fonts refused (`handlers-asset.ts`).
-    "asset.probe": ({ projectId, path, as, branch, place }, options) =>
-      guard("asset.probe", assetProbe({ registry, projects, place: placing, ...(svgChecks === undefined ? {} : { svgChecks }), ...(templateChecks === undefined ? {} : { templateChecks }), ...(vetted === undefined ? {} : { vetted }) }, chainOf(options)?.principal, projectId, path, as, branch, place)),
     // The chain strips a client's `via` (backstop); the plugin host's commit (sp8b Task 9) adds its own or, dry, commits nothing. `dryRun`: the store's plan,
     // no gate, vet or publishing (a committed txId's is that commit, `deduped: true`, #617). `expectRev` (7G) rides in the meta. No `workspace/` asset path (7G Task 10, plans too); a real commit marks `committedAt`.
     "tx.commit": (payload, options) => {
@@ -109,49 +95,6 @@ export const inlineHandlers = (ctx: HandlerCtx) => {
     "project.acknowledgeSalvage": ({ projectId, copy }, options) =>
       guard("project.acknowledgeSalvage", withCredential(options, (meta) => Effect.map(registry.acknowledgeSalvage(projectId, copy, meta), (acknowledged) => ({ acknowledged })))),
     "tx.get": ({ projectId, txId }) => guard("tx.get", registry.txGet(projectId, txId)),
-    "eval.frame": ({ projectId, branch, timeline, at, rev }) =>
-      guard("eval.frame", registry.evalFrame(projectId, branch ?? "main", timeline, at, rev)),
-    "eval.audio": ({ projectId, branch, timeline, from, to, rev }) =>
-      guard("eval.audio", registry.evalAudio(projectId, branch ?? "main", timeline, from, to, rev)),
-    "media.look": (req, options) => guard("media.look", mediaLook({ ...mediaDeps, capabilities: capabilitiesOf }, ownerOf(options), req)),
-    // 6E Task 30: `requalify` (`fin media caps --requalify`) checks the hardware encoders' export quality again.
-    "media.capabilities": (req, options) => guard("media.capabilities", req.requalify === true ? capabilitiesOf.requalify(ownerOf(options)) : capabilitiesOf(ownerOf(options))),
-    // The media cache (6B-1 Task 13): its state, and an eviction down to the cap or `toGiB`.
-    "media.cache.status": () => guard("media.cache.status", mediaCache.status()),
-    "media.cache.gc": ({ toGiB }) => guard("media.cache.gc", mediaCache.gc(toGiB)),
-    // 6B-1 Task 17: a capability URL, with reach over the entry's projects (the chain checked `project.read`).
-    "media.url": (req, options) => guard("media.url", mediaUrl({ cache: mediaCache, tokens: capTokens, assets: mediaProxy?.assetUrls }, principalOf(options), req)),
-    "media.probeDeep": (req, options) => guard("media.probeDeep", probeDeep({ ...mediaDeps, capabilities: capabilitiesOf }, ownerOf(options), req)),
-    // 6B-1 Task 14: a proxy of a project asset, and the state of its tiers.
-    "media.proxy": (req, options) => guard("media.proxy", proxiesOf((p) => p.request(ownerOf(options), req))),
-    "media.proxy.status": (req, options) => guard("media.proxy.status", proxiesOf((p) => p.status(ownerOf(options), req))),
-    // 6C Task 18: an asset's pcm48 or pcm16m feed.
-    "media.pcm": (req, options) =>
-      guard("media.pcm", mediaProxy?.pcm === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "PCM feeds are not served here", { feature: "mediaPcm" })) : mediaProxy.pcm.request(ownerOf(options), req)),
-    // 6C Task 19: an asset's waveform peaks.
-    "media.waveform": (req, options) =>
-      guard("media.waveform", mediaProxy?.wave === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "waveforms are not served here", { feature: "mediaWaveform" })) : mediaProxy.wave.request(ownerOf(options), req)),
-    // 6C Task 21: `fin listen`'s measurements of a range.
-    "media.listen": (req, options) => guard("media.listen", mediaListen(mediaDeps, ownerOf(options), req)),
-    // 6E Task 14: an export, after its preflight and `PreRender`; server data holds its commit record.
-    "media.render": (req, options) =>
-      guard("media.render", admin.control.serverData === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "exports need the server's data folder", { feature: "mediaRender" })) : mediaRender({ serverData: admin.control.serverData, registry, engine, caps: () => mediaProxy?.capabilities.current(), checking: (codec) => mediaProxy?.capabilities.checking(codec) ?? [], packs: plugins.content.templateByRef, proxyOf: cacheProxyOf(() => mediaCache.cache), hooks: { engine: agentRuntime.hookWiring.engine, notices: agentRuntime.hookWiring.notices, sessions: agents.store } }, { owner: ownerOf(options), principal: principalOf(options) }, req)),
-    // 6E Task 15: `fin render --list-templates`.
-    "media.templates": (req) => guard("media.templates", mediaTemplates({ caps: () => mediaProxy?.capabilities.current(), packs: plugins.content.templates }, req)),
-    // 6D Task 17: a matte asset for a video asset (a producer, then `media.matteEncode`).
-    "media.matte.encode": (req, options) =>
-      guard("media.matte.encode", withMeta(options, (m) => matteEncode({ ...mediaDeps, stagings: mediaProxy?.mattes }, ownerOf(options), m, req, testHooks !== undefined))),
-    "asset.reprobe": (req, options) =>
-      guard(
-        "asset.reprobe",
-        withMeta(options, (m) => reprobe({ ...mediaDeps, registry, capabilities: capabilitiesOf, projects }, chainOf(options)?.principal, ownerOf(options), m, req)),
-      ),
-    "fonts.catalog": () => guard("fonts.catalog", fonts.catalog()),
-    "fonts.status": () => guard("fonts.status", fonts.status()),
-    // `pinned` needs the project open (its pins are the engine's): opened on demand.
-    "fonts.fetch": (req) =>
-      guard("fonts.fetch", Effect.andThen(req.pinned === undefined ? Effect.void : registry.ensure(req.pinned), fonts.fetch(req))),
-    "fonts.plan": ({ projectId, branch, ops }) => guard("fonts.plan", registry.fontsPlan(projectId, branch, ops)),
     "diagnostics.status": () => guard("diagnostics.status", diagnostics.status()),
     // Content only on explicit request (`content: true`, a person present, #242); otherwise, and for a caller
     // that is not a person, it is removed (Decision 22; owner decision, review of Task 7 L4).
