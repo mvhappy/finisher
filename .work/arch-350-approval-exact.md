@@ -15,4 +15,4 @@ base is refused, not remapped (owner decision: option 1). Stacked on `arch-634-s
 - None. Overlap: sub-project 7 spec also changed by `wip/sp7e2-am0` (other sections).
 
 ## Last verification
-- `agent-grants` + `agent-approvals`: 48 passed on the rebased branch; typecheck clean.
+- Rebased on `20d52c50d` (merged with Task 7a): `agent-grants` + `agent-approvals` 48 passed; typecheck clean.
