@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::capability::{self, INTERNET_CLIENT, TOOLCHAIN, capability_sid};
+use super::capability::{self, INTERNET_CLIENT, NO_NETWORK, TOOLCHAIN, capability_sid};
 use crate::inputs::{AgentInput, HookInput, PluginInput, WorkerInput, WorkerScope};
 use crate::launch::LaunchRequest;
 use crate::policy::{Net, SandboxPolicy};
@@ -38,6 +38,15 @@ impl Capability {
             sid: INTERNET_CLIENT.into(),
         }
     }
+}
+
+/// `caps`, plus [`NO_NETWORK`] when they hold no `internetClient` (#441): the WFP filter then
+/// blocks every outbound connection, so an open port of the host looks like a closed one.
+fn networked(mut caps: Vec<Capability>) -> Vec<Capability> {
+    if !caps.iter().any(|c| c.sid == INTERNET_CLIENT) {
+        caps.push(Capability::named(NO_NETWORK.into()));
+    }
+    caps
 }
 
 /// A process's AppContainer identity.
@@ -70,9 +79,9 @@ impl ContainerPlan {
     /// toolchain's, a project view's or a well-known one.
     pub fn owner(&self) -> Option<&Capability> {
         self.capabilities.iter().find(|c| {
-            c.name
-                .as_deref()
-                .is_some_and(|n| n != TOOLCHAIN && !n.starts_with("finisher-pv-"))
+            c.name.as_deref().is_some_and(|n| {
+                n != TOOLCHAIN && n != NO_NETWORK && !n.starts_with("finisher-pv-")
+            })
         })
     }
 
@@ -109,7 +118,7 @@ pub fn agent(i: &AgentInput, policy: &SandboxPolicy) -> Result<ContainerPlan, St
     }
     Ok(ContainerPlan {
         container: capability::project_container(&i.project_dir),
-        capabilities: caps,
+        capabilities: networked(caps),
         local_app_data: Some(i.session_dir.join(AGENT_APPDATA)),
     })
 }
@@ -134,7 +143,7 @@ pub fn hook(i: &HookInput) -> Result<ContainerPlan, String> {
             || capability::SERVER_HOOKS_CONTAINER.to_owned(),
             capability::project_container,
         ),
-        capabilities,
+        capabilities: networked(capabilities),
         local_app_data: Some(i.tmp.join(APPDATA)),
     })
 }
@@ -161,7 +170,7 @@ pub fn worker(i: &WorkerInput, family: &str) -> Result<ContainerPlan, String> {
     };
     Ok(ContainerPlan {
         container: capability::worker_container(family)?,
-        capabilities: vec![Capability::named(cap)],
+        capabilities: networked(vec![Capability::named(cap)]),
         local_app_data: Some(i.tmp.join(APPDATA)),
     })
 }
@@ -174,10 +183,10 @@ pub fn plugin(i: &PluginInput) -> Result<ContainerPlan, String> {
             &i.store_dir,
             i.plugin_data.as_ref().map(|d| (d.dir.as_path(), d.write)),
         ),
-        capabilities: vec![
+        capabilities: networked(vec![
             Capability::named(TOOLCHAIN.into()),
             Capability::named(capability::call(last(&i.call_dir)?)?),
-        ],
+        ]),
         local_app_data: Some(i.tmp.join(APPDATA)),
     })
 }
@@ -261,5 +270,23 @@ mod tests {
         );
         assert_eq!(own(&hook(&h).unwrap()), capability::hook(&h.tmp));
         assert_eq!(own(&plugin(&p).unwrap()), "finisher-call-c1");
+        // #441: every plan without internetClient carries the no-network capability, the
+        // agent with open egress does not.
+        let blocked = |c: &ContainerPlan| {
+            c.capabilities
+                .iter()
+                .any(|x| x.name.as_deref() == Some(NO_NETWORK))
+        };
+        assert!(!blocked(
+            &agent(&i, &policy(Net::Open { loopback: vec![] })).unwrap()
+        ));
+        assert!(blocked(&agent(&i, &policy(Net::None)).unwrap()));
+        assert!(blocked(&hook(&h).unwrap()));
+        assert!(blocked(&plugin(&p).unwrap()));
+        assert_eq!(
+            capability_sid(NO_NETWORK),
+            capability_sid("FINISHER-NO-NETWORK"),
+            "the SID is the name's, case-insensitively"
+        );
     }
 }
