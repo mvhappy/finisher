@@ -417,6 +417,8 @@ export function makePluginHost(d: PluginHostDeps) {
     serve(deps: CallDeps): void {
       callDeps = deps;
     },
+    /** The branch reach the host's calls check (`serve`'s), for a check before a job starts (#532). */
+    reach: (): CallDeps["reach"] | undefined => callDeps?.reach,
     /** The host calls (tests). */
     calls,
     /** The egress broker: its per-plugin counters feed `plugin.stats` (Task 15). */
