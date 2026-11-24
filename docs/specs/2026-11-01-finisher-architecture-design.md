@@ -343,7 +343,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 - **Subagents** run on child branches. The UI shows the tree.
   - *Superseded in part (owner decision 2026-11-19, D42):* a parent can add a child as a co-writer of its own branch instead of forking (§6.5); review, rollback, budgets and auto-merge gates stay per author. A forked child branch stays the default for independent variants. Until it is built, every child gets its own branch.
   - *Superseded (owner decision 2026-11-19, D43):* once D42 is built, provider-native subagents (the CLIs' own) are allowed; they run under the parent session's credential and budget and are attributed to the parent. A Finisher session remains the way to get a separate author, budget, role and rollback. Until then the Claude Code adapter disallows the CLI's native subagent tools.
-- **Decided (owner, 2026-11-19; D51):** a stored tool call has a provider-neutral shape (the Finisher command name and arguments) with the provider's raw form kept alongside, and node kind lists tolerate new values. Not built.
+- **Decided (owner, 2026-11-19; D51):** a stored tool call has a provider-neutral shape (the Finisher command name and arguments) with the provider's raw form kept alongside, and node kind lists tolerate new values. **Design (2026-11-23, #322), as built:** a `toolCall` node is v2, `{v: 2, kind, commands: [{id, name, argv, args?}], opaque?, more?, raw: {tool, input?}}` (D54 ids, at most 2 KiB besides `raw`); old v1 rows are upcast at read, never rewritten; results carry v2 only and their kind lists are open, requests' closed (agent spec §3.2). The journal's `agent.toolCall` in the same shape is still to come (#322, Task 6).
 
 ### 8.2 Providers
 
