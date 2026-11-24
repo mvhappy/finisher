@@ -6,17 +6,14 @@ inline handlers out of `inlineHandlers` (`apps/finisherd/src/handlers.ts`) into 
 exporting `rpcHandlers(ctx)`. Not `project` (tx.commit stays inline), not Step 6+; the pin stays.
 
 ## Status
-- auth: done (`auth/rpc.ts`).
-- server: done (`server-rpc.ts`; RPC_TAGS/CAPABILITIES re-exported by handlers.ts).
-- history: done (`history-rpc.ts`); `history.drop` stays inline (contracts `rpc/review.ts`).
-- media: done (`media/rpc.ts`).
-- diagnostics: open.
+- auth, server, history, media, diagnostics: moved (`auth/rpc.ts`, `server-rpc.ts`, `history-rpc.ts`, `media/rpc.ts`, `diagnostics-rpc.ts`).
+- Inline still: the `project` feature and `history.drop` (contracts `rpc/review.ts`).
 
 ## Next step
-- Move `diagnostics.*` into `diagnostics-rpc.ts`.
+- Review and merge into sp4c-edit-breadth; then the `project` move and Step 6 (delete the pin).
 
 ## Blockers/questions
 - none
 
 ## Last verification
-- media: typecheck, regen, pin/assembly/chain/protocol, media-*/asset-*/fonts/eval suites pass except #655 (macOS: media-look ×4, media-vetted ×1).
+- diagnostics: typecheck, regen, pin/assembly/chain/protocol/diagnostics* pass.
