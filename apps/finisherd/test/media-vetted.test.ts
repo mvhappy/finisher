@@ -186,6 +186,54 @@ describe("the pending linked folder (arch-schema9 Task 7.2)", () => {
     expect(vetted.ledger.pending()).toEqual([f]);
   });
 
+  test("a_reservation_outlives_its_minter_while_a_probe_that_reused_it_is_in_flight", async () => {
+    // Review of batch 2, polish b: holds are counted. A minted F (one hold); B reused it (a
+    // second); A noted nothing and released: B still holds F, so C reuses it, not a new id.
+    const shoot = join(work, "shoot2");
+    mkdirSync(shoot, { recursive: true });
+    const f = { id: "01jf00000000000000000000fa", root: shoot };
+    vetted.ledger.reserve(f);
+    vetted.ledger.reserve(f);
+    vetted.ledger.release(f.id);
+    expect(vetted.ledger.pending()).toEqual([f]);
+    const c = await Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, png(join(shoot, "c.png")), FP_OTHER));
+    expect(c?.root).toEqual({ kind: "folder", id: f.id, path: "c.png", pending: f });
+    // B done: C's entry holds F now.
+    vetted.ledger.release(f.id);
+    expect(vetted.ledger.pending()).toEqual([f]);
+    // Through `noteProbe`: probes at once below a new folder, one noting nothing, share one id.
+    const fresh = join(work, "shoot3");
+    mkdirSync(join(fresh, "sub"), { recursive: true });
+    const [none, d] = await Promise.all([
+      Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, join(fresh, "sub"), FP_OTHER)),
+      Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, png(join(fresh, "d.png")), FP_OTHER)),
+    ]);
+    expect(none).toBeUndefined();
+    const e = await Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, png(join(fresh, "e.png")), FP_OTHER));
+    expect((e?.root as { id?: string }).id).toBe((d?.root as { id?: string }).id);
+  });
+
+  test("a_dry_run_refuses_a_pending_folder_whose_root_another_id_holds", async () => {
+    // Review of batch 2, polish a: the commit's `register` answers `{taken}` for it, so the dry
+    // run refuses it too, and registers nothing.
+    const shoot = join(work, "held");
+    mkdirSync(shoot, { recursive: true });
+    folders.register({ id: FOLDER_ELSEWHERE, root: shoot }, CONSOLE);
+    const pending = { id: "01jf00000000000000000000fb", root: shoot };
+    vetted.ledger.reserve(pending);
+    const p = JSON.parse(await probe(png(join(shoot, "x.png")))) as Probe;
+    const location = { root: { kind: "folder" as const, id: pending.id }, path: "x.png" };
+    const dry = await Effect.runPromise(Effect.flip(vetted.checkFolders({ ops: [add(p, "$a", location)] })));
+    expect(dry).toMatchObject({ code: "ASSET_ROOT_UNMAPPED", details: { asset: "$a", root: location.root } });
+    expect((await refused(CONSOLE, [add(p, "$a", location)])).code).toBe("ASSET_ROOT_UNMAPPED");
+    expect(folders.list().map((f) => f.id)).toEqual([FOLDER_ELSEWHERE]);
+    // A pending folder at a free root passes the dry run, and stays unregistered.
+    const free = { id: "01jf00000000000000000000fc", root: join(work, "free") };
+    vetted.ledger.reserve(free);
+    await Effect.runPromise(vetted.checkFolders({ ops: [add(p, "$a", { root: { kind: "folder", id: free.id }, path: "x.png" })] }));
+    expect(folders.list().map((f) => f.id)).toEqual([FOLDER_ELSEWHERE]);
+  });
+
   test("a_probe_that_notes_nothing_answers_no_location", async () => {
     // Review of batch 2, B2 (c): not a regular file, so no entry: no pending id is handed out.
     const folder = join(work, "desk", "sub");

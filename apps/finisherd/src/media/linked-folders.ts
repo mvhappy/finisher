@@ -135,11 +135,16 @@ export class LinkedFolders {
    * another id holds is refused (`{taken: <that id>}`) and nothing is written.
    */
   register(f: PendingFolder, by: FolderActor): RegisterResult {
-    if (this.get(f.id) !== undefined) return "known";
-    const rootKey = folderKeyOf(f.root);
-    const holder = this.#byKey.get(rootKey) as { id: string } | undefined;
-    if (holder !== undefined) return { taken: holder.id };
+    const would = this.wouldRegister(f);
+    if (would !== "added") return would;
     return this.#add(f, by) ? "added" : "known";
+  }
+
+  /** What `register` would do now, writing nothing (a dry run's check: review of batch 2, polish a). */
+  wouldRegister(f: PendingFolder): RegisterResult {
+    if (this.get(f.id) !== undefined) return "known";
+    const holder = this.#byKey.get(folderKeyOf(f.root)) as { id: string } | undefined;
+    return holder === undefined ? "added" : { taken: holder.id };
   }
 
   #add(f: PendingFolder, by: FolderActor): boolean {

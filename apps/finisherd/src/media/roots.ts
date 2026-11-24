@@ -124,7 +124,17 @@ export function locationGrammarError(loc: unknown, asset?: string): FinError | u
   }
   const reason = locationPathProblem(l.path);
   if (reason === undefined) return undefined;
-  return finError("INVALID_OP", `invalid asset location: location.path (${reason})`, { ...at, field: "location.path", reason }, "add the file again: its probe names a location the grammar accepts");
+  return finError("INVALID_OP", `invalid asset location: location.path (${reason})`, { ...at, field: "location.path", reason }, locationPathFix(reason));
+}
+
+/** The names no location may hold: fixed by renaming (`fin-core`'s `invalid`, same text). */
+const RENAME_REASONS: ReadonlySet<string> = new Set(["colon", "windowsChar", "trailingDotOrSpace", "reservedName"]);
+
+/** The fix of a path refusal, per reason, as `fin-core`'s (`asset_location.rs` `invalid`). */
+export function locationPathFix(reason: string): string {
+  return RENAME_REASONS.has(reason)
+    ? "rename the file or folder: a name may not hold `:`, `<`, `>`, `\"`, `|`, `?` or `*`, end in `.` or a space, or be a Windows device name (CON, PRN, AUX, NUL, CONIN$, CONOUT$, COM0-9, LPT0-9)"
+    : "give a path relative to the root, its components joined by `/`, without `.`, `..`, `\\` or control characters";
 }
 
 /** The file of an asset's model JSON `a` under `roots` (its `location`), `undefined` when it leads nowhere or `roots` is unknown. */

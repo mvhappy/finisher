@@ -13,7 +13,7 @@ import { CONTROL_CHAINS } from "../src/control/migrations.ts";
 import { isUlid } from "../src/control/ulid.ts";
 import { Registry } from "../src/library/registry.ts";
 import { LinkedFolders, mediaFolderMap } from "../src/media/linked-folders.ts";
-import { assetFile, assetPath, chooseRoot, liveSources, locationOf, locationPath, locationPathProblem, projectRoots, type RootDirs, type Roots, type RootSources, rootsOf } from "../src/media/roots.ts";
+import { assetFile, assetPath, chooseRoot, liveSources, locationOf, locationPath, locationPathFix, locationPathProblem, projectRoots, type RootDirs, type Roots, type RootSources, rootsOf } from "../src/media/roots.ts";
 import { holdLibraries, libraryIdsOf, type OpenProject, pushRoots, rootsFor } from "../src/open-project.ts";
 
 const WIN = process.platform === "win32";
@@ -303,7 +303,11 @@ describe("consumers of a location (Task 9)", () => {
     for (const [root, path, reason] of [[{ kind: "project" }, "../x.mov", "dotComponent"], [{ kind: "folder", id: "01jf0000000000000000000001" }, "CON.mov", "reservedName"], [{ kind: "library", id: "01jd00000000000000000000zz" }, "ab:c", "colon"]] as const) {
       const e = await Effect.runPromise(Effect.flip(assetFile(source, "P", "a1", { location: { root, path } })));
       expect(e, path).toMatchObject({ code: "INVALID_OP", details: { asset: "a1", field: "location.path", reason } });
+      // The fix per reason, as fin-core's (`asset_location.rs` `invalid`): a name to rename, or a path to give.
+      expect(e.fix, path).toMatch(reason === "dotComponent" ? /^give a path relative to the root/ : /^rename the file or folder: a name may not hold/);
     }
+    for (const reason of ["colon", "windowsChar", "trailingDotOrSpace", "reservedName"]) expect(locationPathFix(reason)).toMatch(/^rename the file or folder/);
+    for (const reason of ["empty", "absolute", "backslash", "control", "tooLong"]) expect(locationPathFix(reason)).toMatch(/^give a path relative to the root, its components joined by `\/`, without `.`, `..`, `\\` or control characters$/);
   });
 
   test("hold_libraries_holds_the_named_library", async () => {

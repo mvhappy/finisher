@@ -15,8 +15,9 @@
 //   `linked-folders.ts`, for any principal: a folder grants nothing); an entry that expires or
 //   is never consumed drops its pending id, and a commit naming an id no entry holds and no row
 //   maps is refused (`ASSET_ROOT_UNMAPPED`: probe the file again). Choosing and minting is one
-//   synchronous step against the ledger as it is then, and a minted folder is reserved at once,
-//   so probes at once in one new folder share its id (review of batch 2, B1).
+//   synchronous step against the ledger as it is then, and the pending folder chosen is reserved
+//   at once, so probes at once in one new folder share its id (review of batch 2, B1); each probe
+//   holding it counts, so none drops it under another still in flight.
 //   The file and each root that may hold it are read as they are spelled now (`liveSources`);
 //   a file whose real path has no UTF-8 spelling gets no root (its string names a sibling).
 //   Without the server's roots nothing is noted (a probe answers no location).
@@ -117,8 +118,8 @@ export interface ProbedFile {
 /** `asset.probe`'s recent probes, consumed by the commit that adds what was probed. */
 export class ProbeLedger {
   readonly #entries = new Map<string, Probed>();
-  /** Folders minted for a probe that has not noted its entry yet (`reserve`), by id. */
-  readonly #reserved = new Map<string, { readonly folder: PendingFolder; readonly at: number }>();
+  /** Folders probes in flight chose and hold (`reserve`), by id, with how many hold each. */
+  readonly #reserved = new Map<string, { readonly folder: PendingFolder; at: number; holds: number }>();
   readonly clock: () => number;
   readonly ttlMs: number;
   readonly max: number;
@@ -138,8 +139,6 @@ export class ProbeLedger {
     const key = ProbeLedger.key(projectId, locationOf(file.root), fingerprint, principalKey(principal));
     this.#entries.delete(key);
     this.#entries.set(key, { key, fileId, at: this.clock(), path: file.path, root: file.root });
-    // The entry holds its folder from now on.
-    if (file.root.kind === "folder" && file.root.pending !== undefined) this.#reserved.delete(file.root.pending.id);
     for (const k of this.#entries.keys()) {
       if (this.#entries.size <= this.max) break;
       this.#entries.delete(k);
@@ -170,17 +169,27 @@ export class ProbeLedger {
   }
 
   /**
-   * A folder minted for a probe that has yet to note its entry: pending from now (in the same
-   * tick as the mint, so a concurrent probe below it reuses it: review of batch 2, B1) until the
-   * entry takes it over, `release` drops it or it expires.
+   * A pending folder a probe in flight chose (minted, or reused from another probe's): pending
+   * from now (in the same tick as the mint, so a concurrent probe below it reuses it: review of
+   * batch 2, B1) while any probe holds it, each until its `release` (after its entry, if any,
+   * took the folder over), or until it expires. Counted (polish b): a minter that notes nothing
+   * cannot drop it under a probe that reused it and is still in flight.
    */
   reserve(folder: PendingFolder): void {
-    this.#reserved.set(folder.id, { folder, at: this.clock() });
+    const r = this.#reserved.get(folder.id);
+    if (r === undefined) this.#reserved.set(folder.id, { folder, at: this.clock(), holds: 1 });
+    else {
+      r.holds += 1;
+      r.at = this.clock();
+    }
   }
 
-  /** The probe noted nothing: its reservation goes (an entry that took the folder over keeps it). */
+  /** A probe that held `id` is done: the reservation goes with its last holder (an entry that took the folder over keeps it). */
   release(id: string): void {
-    this.#reserved.delete(id);
+    const r = this.#reserved.get(id);
+    if (r === undefined) return;
+    r.holds -= 1;
+    if (r.holds <= 0) this.#reserved.delete(id);
   }
 
   get size(): number {
@@ -302,23 +311,24 @@ export class VettedOriginals {
       try: async () => {
         const chosen = await this.#rootOf(projectId, path);
         if (chosen === undefined) return undefined;
-        const { file, minted } = chosen;
-        const fileId = await fileIdOf(path);
-        if (fileId !== undefined) {
+        const { file } = chosen;
+        // This probe holds its pending folder (`#rootOf` reserved it) until it is done.
+        const held = file.root.kind === "folder" ? file.root.pending?.id : undefined;
+        try {
+          const fileId = await fileIdOf(path);
+          if (fileId === undefined) return undefined;
           this.ledger.note(projectId, file, fingerprint, principal, fileId);
           return file;
+        } finally {
+          if (held !== undefined) this.ledger.release(held);
         }
-        // Only the probe that minted the folder drops its reservation: one that reused another
-        // probe's must leave it to that probe (re-review of batch 2, fix 2).
-        if (minted && file.root.kind === "folder" && file.root.pending !== undefined) this.ledger.release(file.root.pending.id);
-        return undefined;
       },
       catch: toFinError,
     });
   }
 
-  /** The file's root (module docs); `minted`: this call minted and reserved its pending folder. */
-  async #rootOf(projectId: string, path: string): Promise<{ readonly file: ProbedFile; readonly minted: boolean } | undefined> {
+  /** The file's root (module docs); a pending folder chosen (minted or reused) is reserved for this probe, which releases it. */
+  async #rootOf(projectId: string, path: string): Promise<{ readonly file: ProbedFile } | undefined> {
     const known = this.#roots?.(projectId);
     const folders = this.#folders;
     if (known === undefined || folders === undefined) return undefined;
@@ -343,11 +353,9 @@ export class VettedOriginals {
     const seen = new Set([...before, ...listed].map((f) => f.id));
     const isFresh = (f: { readonly id: string }): boolean => !seen.has(f.id);
     const now = { ...sources, folders: [...sources.folders, ...folders.list().filter(isFresh)], pending: [...(sources.pending ?? []), ...this.ledger.pending().filter(isFresh)] };
-    let minted: string | undefined;
-    const root = chooseRoot(file, now, () => (minted = ulid()));
-    const mine = root.kind === "folder" && root.pending !== undefined && root.pending.id === minted;
-    if (mine && root.pending !== undefined) this.ledger.reserve(root.pending);
-    return { file: { path: file, root }, minted: mine };
+    const root = chooseRoot(file, now, () => ulid());
+    if (root.kind === "folder" && root.pending !== undefined) this.ledger.reserve(root.pending);
+    return { file: { path: file, root } };
   }
 
   /**
@@ -399,8 +407,9 @@ export class VettedOriginals {
           const id = root?.kind === "folder" ? (root as { id?: unknown }).id : undefined;
           if (typeof id !== "string" || locationGrammarError(location) !== undefined || folders.get(id) !== undefined) continue;
           const pending = this.ledger.pendingFolder(id);
-          // A dry run (`by` unset) leaves a live pending folder for the commit to register.
-          const done = pending === undefined ? undefined : by === undefined ? "known" : folders.register(pending, by);
+          // A dry run (`by` unset) leaves a live pending folder for the commit to register, and
+          // refuses one whose root another id holds now, as the commit's `register` would.
+          const done = pending === undefined ? undefined : by === undefined ? folders.wouldRegister(pending) : folders.register(pending, by);
           if (done === "added" || done === "known") continue;
           const asset = field(op, "id");
           throw finError("ASSET_ROOT_UNMAPPED", `the linked folder ${id} is not known to this server`, { ...(typeof asset === "string" ? { asset } : {}), root }, "probe the file again");
