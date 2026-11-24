@@ -18,7 +18,7 @@ import { mediaVersions, stagedBlake3, validateJobParams } from "@finisher/fin-no
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import type { ChainProjects } from "../src/chain/resolve.ts";
-import { exitCodeOf } from "../src/console/exit-codes.ts";
+import { exitCodeOf } from "@finisher/contracts/errors";
 import { finError } from "../src/errors.ts";
 import { assetProbe } from "../src/handlers-asset.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";

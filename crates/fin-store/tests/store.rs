@@ -451,6 +451,8 @@ fn conflict_details_list_conflicts() {
             "reason": "SAME_EDGE",
             "againstTx": "tx-trim",
             "fix": "the same edit was made since; read the project at the current head and decide",
+            // The record it names, with its author (arch D41, #303).
+            "details": { "since": { "rev": 3, "author": "test" } },
         }])
     );
     assert_eq!(s.head(MAIN), 3);

@@ -4,7 +4,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { exitCodeOf } from "../../src/console/exit-codes.ts";
+import { exitCodeOf } from "@finisher/contracts/errors";
 import {
   defaultScopes,
   type FinError,

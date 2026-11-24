@@ -115,6 +115,29 @@
         "records"
       ],
       "type": "string"
+    },
+    "RevGap": {
+      "additionalProperties": false,
+      "description": "`REV_GAP` (`fin-wasm` `core::session`): a subscribed item is not the session's next revision,\nso nothing was applied. The client reads the branch again (`snapshot.get`) and subscribes from\nits rev; `packages/preview` does that by itself.",
+      "properties": {
+        "got": {
+          "description": "The item's rev.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "have": {
+          "description": "The session's rev.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "have",
+        "got"
+      ],
+      "type": "object"
     }
   },
   "codes": [
@@ -2470,6 +2493,14 @@
         "type": "object"
       },
       "feature": "review"
+    },
+    {
+      "class": "conflict",
+      "code": "REV_GAP",
+      "details": {
+        "$ref": "#/$defs/RevGap"
+      },
+      "feature": "core"
     },
     {
       "class": "validation",

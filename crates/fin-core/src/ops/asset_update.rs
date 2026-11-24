@@ -80,7 +80,7 @@ use crate::rebase::Footprint;
 use crate::time::Rational;
 use crate::tx::{Diff, EntityKind};
 
-/// The refusal code (`crates/fin/src/output_codes_agent.rs`, exit 3).
+/// The refusal code (`fin-errors`, validation: exit 3).
 const CODE: &str = "ASSET_UPDATE_INVALID";
 /// The keyframe path prefix of a graphic's slots.
 const SLOTS: &str = "slots.";

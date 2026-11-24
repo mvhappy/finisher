@@ -1,17 +1,26 @@
-// The error catalogue's helpers (arch D51, #323) over the generated `errors.ts`: no behaviour
-// change, so every code of the console's old tables exits as before.
+// The error catalogue's helpers (arch D51, #323) over the generated `errors.ts`: every code of
+// fin-errors' ledger (`tests/data/classes.txt`, append-only) has that class here.
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import { exitCodeOf as oldExitCodeOf, FIN_ERROR_CODES } from "../../../apps/finisherd/src/console/exit-codes.ts";
 import catalogue from "../errors.json" with { type: "json" };
 import { classOf, ERROR_CLASS, EXIT, exitCodeOf, isKnownCode } from "./error-catalogue.ts";
 
 describe("error catalogue", () => {
-  test("exitCodeOf equals the old console table for every old code", () => {
-    for (const code of FIN_ERROR_CODES) expect(exitCodeOf(code), code).toBe(oldExitCodeOf(code));
+  const ledger = readFileSync(new URL("../../../crates/fin-errors/tests/data/classes.txt", import.meta.url), "utf8")
+    .split("\n")
+    .filter((l) => l !== "")
+    .map((l) => l.split("\t") as [string, string]);
+
+  test("every ledger code has its ledger class, and exits with it", () => {
+    expect(ledger.length).toBeGreaterThan(300);
+    for (const [code, cls] of ledger) {
+      expect(classOf(code), code).toBe(cls);
+      expect(exitCodeOf(code), code).toBe(EXIT[cls as keyof typeof EXIT]);
+    }
   });
 
-  test("the catalogue holds exactly the old codes", () => {
-    expect(Object.keys(ERROR_CLASS).sort()).toEqual([...FIN_ERROR_CODES].sort());
+  test("the catalogue holds exactly the ledger's codes", () => {
+    expect(Object.keys(ERROR_CLASS).sort()).toEqual(ledger.map(([c]) => c).sort());
   });
 
   test("an unknown code is internal (exit 6) and not known; so is an Object.prototype name", () => {
