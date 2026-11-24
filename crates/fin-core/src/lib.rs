@@ -1,5 +1,9 @@
 //! Finisher edit domain: model, operations, evaluation, branches.
 
+// The two synthetic steps (#317) are one version each: a build is at most one step newer.
+#[cfg(all(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+compile_error!("the features `test-skew-additive` and `test-skew-breaking` exclude each other");
+
 pub mod analysis;
 pub mod apply;
 pub mod branch;

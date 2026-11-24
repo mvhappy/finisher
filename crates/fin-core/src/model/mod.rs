@@ -57,7 +57,12 @@ pub use transition_kind::{
 /// place of its `path`, the sampled `fp2` fingerprint, `contentHash` and `asset.hash` (arch
 /// D40; a breaking step, arch D39), the `generator` item kind, and a transition's open `kind`
 /// name and `params` (arch D47, #314).
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 pub const SCHEMA_VERSION: u32 = 9;
+/// Version of the serialized model and op format: under the test-only skew features (#317),
+/// one synthetic step past the real 9 (`skew.probe` and `skewProbe`, [`SkewProbe`]).
+#[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+pub const SCHEMA_VERSION: u32 = 10;
 
 /// The oldest model schema that reads every value this code writes (arch D39): one above the
 /// last breaking step of the upgrade tables.
@@ -91,6 +96,20 @@ pub struct Project {
     pub styles: BTreeMap<String, CaptionStyle>,
     #[serde(default, skip_serializing_if = "Fonts::is_empty")]
     pub fonts: Fonts,
+    /// The synthetic step's member (test-only, #317), absent at its default.
+    #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skew_probe: Option<SkewProbe>,
+}
+
+/// The value of [`Project::skew_probe`] (test-only, #317): `skew.probe` writes it; nothing
+/// writes `other` by default.
+#[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum SkewProbe {
+    Seen,
+    Other,
 }
 
 impl Project {
@@ -153,6 +172,8 @@ pub fn new_project(id: String, name: String, rate: Rational) -> Result<Project, 
         assets: BTreeMap::new(),
         styles: BTreeMap::new(),
         fonts: Fonts::default(),
+        #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+        skew_probe: None,
     })
 }
 

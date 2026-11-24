@@ -57,9 +57,10 @@ pub fn step_class(from: u32) -> Option<StepClass> {
         .map(|s| s.class)
 }
 
-/// The step of an additive version (module docs): the value as it is. No step is additive yet.
+/// The step of an additive version (module docs): the value as it is. No real step is additive
+/// yet; the test-only synthetic one is (#317).
 #[cfg_attr(
-    not(test),
+    not(any(test, feature = "test-skew-additive", feature = "test-skew-breaking")),
     expect(dead_code, reason = "the run of every additive step; none yet")
 )]
 pub(crate) fn identity(v: Value) -> Result<Value, CoreError> {
@@ -74,6 +75,18 @@ const fn breaking(from: u32, run: fn(Value) -> Result<Value, CoreError>) -> Step
     }
 }
 
+/// The synthetic step 9 → 10 of the test-only skew builds (#317, arch D49): values at 9 are
+/// values at 10 (`skewProbe` is new and optional), so both classes run the identity; the
+/// additive one keeps the floor, the breaking one raises it to 10. One row of each table.
+#[cfg(feature = "test-skew-additive")]
+const SKEW: Step = Step {
+    from: 9,
+    class: StepClass::Additive,
+    run: identity,
+};
+#[cfg(feature = "test-skew-breaking")]
+const SKEW: Step = breaking(9, identity);
+
 pub(crate) const RECORD_STEPS: &[Step] = &[
     breaking(1, record_v1::run),
     breaking(2, record_v2::run),
@@ -83,6 +96,8 @@ pub(crate) const RECORD_STEPS: &[Step] = &[
     breaking(6, record_v6::run),
     breaking(7, record_v7::run),
     breaking(8, record_v8::run),
+    #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+    SKEW,
 ];
 
 pub(crate) const SNAPSHOT_STEPS: &[Step] = &[
@@ -94,6 +109,8 @@ pub(crate) const SNAPSHOT_STEPS: &[Step] = &[
     breaking(6, snapshot_v6::run),
     breaking(7, snapshot_v7::run),
     breaking(8, snapshot_v8::run),
+    #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+    SKEW,
 ];
 
 /// The schema versions `n` whose step to `n + 1` is an identity for a *client* transaction:
@@ -104,8 +121,18 @@ pub(crate) const SNAPSHOT_STEPS: &[Step] = &[
 /// schema-8 `asset.add` no longer decodes, and the client-op step from 8
 /// ([`super::client_ops`]) refuses it. A bump adds its `from` here, or leaves it out when the
 /// step changes what a client tx means (then such a tx is `SCHEMA_VERSION` unless a client-op
-/// step reads it, as is any version above the current one).
-pub(crate) const CLIENT_TX_IDENTITY_FROM: &[u32] = &[2, 3, 4, 5, 6, 7];
+/// step reads it, as is any version above the current one). The test-only additive skew step
+/// 9 → 10 (#317) is one; the breaking one has a client-op step instead.
+pub(crate) const CLIENT_TX_IDENTITY_FROM: &[u32] = &[
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    #[cfg(feature = "test-skew-additive")]
+    9,
+];
 
 /// The oldest model schema that reads every value this code writes: one above the last
 /// breaking step (1 when there is none). A writer stamps it as the floor beside the version.
@@ -166,6 +193,7 @@ mod tests {
 
     /// 1 → 2 through 7 → 8 shipped breaking, and 8 → 9 is breaking too, so a reader needs
     /// schema 9.
+    #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
     #[test]
     fn min_reader_schema_is_one_above_the_last_breaking_step() {
         assert!(RECORD_STEPS.iter().all(|s| s.class == StepClass::Breaking));
@@ -184,5 +212,64 @@ mod tests {
             },
         ];
         assert_eq!(min_reader(&synthetic), 2);
+    }
+
+    /// `test-skew-additive` (#317, arch D49): the build is one synthetic step newer, 9 → 10,
+    /// additive in both tables and for client txs, so the floor stays 9.
+    #[cfg(feature = "test-skew-additive")]
+    #[test]
+    fn skew_row_is_additive_and_floor_stays() {
+        assert_eq!(SCHEMA_VERSION, 10);
+        for steps in [RECORD_STEPS, SNAPSHOT_STEPS] {
+            let last = steps.last().expect("a row");
+            assert_eq!((last.from, last.class), (9, StepClass::Additive));
+            assert!(std::ptr::fn_addr_eq(last.run, identity as fn(Value) -> _));
+        }
+        assert_eq!(step_class(9), Some(StepClass::Additive));
+        assert!(CLIENT_TX_IDENTITY_FROM.contains(&9));
+        assert_eq!(MIN_READER_SCHEMA, 9);
+    }
+
+    /// The synthetic op writes the new optional member and nothing else: a project without it
+    /// serializes as before (no `skewProbe` key), and after a `skew.probe` the JSON differs by
+    /// that key alone.
+    #[cfg(feature = "test-skew-additive")]
+    #[test]
+    fn skew_probe_writes_only_its_member() {
+        use serde_json::json;
+
+        use crate::ids::MemIds;
+        use crate::model::{SkewProbe, new_project};
+        use crate::time::Rational;
+
+        let p = new_project("p".into(), "P".into(), Rational::from_int(30)).unwrap();
+        let before = serde_json::to_value(&p).unwrap();
+        assert!(before.get("skewProbe").is_none(), "absent at its default");
+        let tx: crate::tx::Tx = serde_json::from_value(json!({
+            "txId": "t", "author": "a", "branch": "main", "baseRev": 0,
+            "schemaVersion": SCHEMA_VERSION, "ops": [{ "op": "skew.probe", "value": "seen" }],
+        }))
+        .unwrap();
+        let applied = crate::apply_tx(&p, &tx, &mut MemIds::after(&p)).unwrap();
+        assert_eq!(applied.project.skew_probe, Some(SkewProbe::Seen));
+        let mut after = serde_json::to_value(&applied.project).unwrap();
+        assert_eq!(after["skewProbe"], json!("seen"));
+        after.as_object_mut().unwrap().remove("skewProbe");
+        assert_eq!(after, before);
+    }
+
+    /// `test-skew-breaking`: the same synthetic step 9 → 10, breaking, so the floor is 10 and
+    /// a client tx at 9 is no identity (the client-op step refuses it).
+    #[cfg(feature = "test-skew-breaking")]
+    #[test]
+    fn skew_row_raises_floor() {
+        assert_eq!(SCHEMA_VERSION, 10);
+        for steps in [RECORD_STEPS, SNAPSHOT_STEPS] {
+            let last = steps.last().expect("a row");
+            assert_eq!((last.from, last.class), (9, StepClass::Breaking));
+        }
+        assert_eq!(step_class(9), Some(StepClass::Breaking));
+        assert!(!CLIENT_TX_IDENTITY_FROM.contains(&9));
+        assert_eq!(MIN_READER_SCHEMA, 10);
     }
 }

@@ -1,3 +1,9 @@
+// Some tests here pin the real schema's bytes and are off in the test-only skew builds (#317),
+// which leaves their helpers unused there.
+#![cfg_attr(
+    any(feature = "test-skew-additive", feature = "test-skew-breaking"),
+    allow(unused_imports, dead_code)
+)]
 use std::collections::BTreeMap;
 
 use fin_core::{
@@ -16,6 +22,7 @@ fn r(s: &str) -> Rational {
     s.parse().unwrap()
 }
 
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn new_project_has_default_timeline_and_tracks() {
     let p = new_project("p1".into(), "Demo".into(), rate()).unwrap();
@@ -56,6 +63,7 @@ fn new_project_has_default_timeline_and_tracks() {
 
 /// A rev-0 project encodes to exactly these bytes: no bins, styles or fonts, no track flags,
 /// no markers (plan 4C Decision 11).
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn defaults_are_omitted() {
     let p = new_project("p1".into(), "Demo".into(), rate()).unwrap();
@@ -74,6 +82,7 @@ fn defaults_are_omitted() {
     );
 }
 
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn project_json_round_trips_byte_identically() {
     let mut p = new_project("p1".into(), "Demo".into(), rate()).unwrap();

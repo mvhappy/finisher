@@ -5,6 +5,12 @@
 //! track. At 9 every reader decodes any well-formed kind name: committed undos of a track and a
 //! timeline removal holding a pack transition rebuild everything, and a reader at 9 given a later
 //! record that holds an unknown pack kind inside a restore applies it in full.
+// Some tests here pin the real schema's bytes and are off in the test-only skew builds (#317),
+// which leaves their helpers unused there.
+#![cfg_attr(
+    any(feature = "test-skew-additive", feature = "test-skew-breaking"),
+    allow(unused_imports, dead_code)
+)]
 
 mod common;
 
@@ -209,6 +215,7 @@ fn timeline_with_a_pack_transition_removed_then_restored() {
 /// The skew: a later, additive record (`schemaVersion` 10, floor 9) whose `track.restore`
 /// holds a pack kind this reader has never seen is read with no op skipped, and replays the
 /// whole track. A schema-8 reader refuses the 9 record as breaking.
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn reader_at_9_keeps_a_track_restore_holding_an_unknown_pack_kind() {
     let (mut log, track) = with_second_video_track();
@@ -258,6 +265,7 @@ fn reader_at_9_keeps_a_track_restore_holding_an_unknown_pack_kind() {
 
 /// What a schema-8 value with a transition new in 9 is: damage (`INVALID_FORMAT`), not a shape to
 /// upcast (`record_v8`, `snapshot_v8`): a kind other than `crossfade` or `dissolve`, or `params`.
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn a_schema_8_value_holding_a_pack_transition_is_invalid_format() {
     let tr = json!({ "id": "tr1", "between": ["c1", "c2"], "kind": "@acme/fx:wipe",

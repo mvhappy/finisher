@@ -27,10 +27,30 @@ pub(crate) struct ClientOpStep {
 }
 
 /// The steps that are not identities for client ops.
-const CLIENT_OP_STEPS: &[ClientOpStep] = &[ClientOpStep {
-    from: 8,
-    run: super::client_ops_v8::run,
-}];
+const CLIENT_OP_STEPS: &[ClientOpStep] = &[
+    ClientOpStep {
+        from: 8,
+        run: super::client_ops_v8::run,
+    },
+    #[cfg(feature = "test-skew-breaking")]
+    ClientOpStep {
+        from: 9,
+        run: skew_breaking,
+    },
+];
+
+/// The client-op step of the test-only breaking skew step 9 → 10 (#317, arch D49): it refuses
+/// every tx from below it, so an older client's write is refused by the step, as a real
+/// breaking step that cannot carry ops up would, not by a constant.
+#[cfg(feature = "test-skew-breaking")]
+fn skew_breaking(_ops: Value) -> Result<Value, CoreError> {
+    Err(CoreError::new(
+        "SCHEMA_VERSION",
+        "ops of model schema 9 cannot be read at the synthetic schema 10 (a breaking step)",
+    )
+    .with_details(json!({ "expected": 10, "actual": 9, "reason": "skewBreaking" }))
+    .with_fix("update the client to model schema 10"))
+}
 
 /// Whether client ops at schema `from` can be brought to `SCHEMA_VERSION` (the current one
 /// included; a newer one never).
@@ -190,6 +210,8 @@ mod tests {
     /// A client tx at an older schema the table reads is brought up before it decodes and
     /// stamped; the current one and one without `schemaVersion` are left; schema 1 and a newer
     /// one are refused, `tx` untouched (#311).
+    // Upcasts to the current schema, which the breaking skew step (#317) refuses.
+    #[cfg(not(feature = "test-skew-breaking"))]
     #[test]
     fn a_client_tx_is_upcast_in_place() {
         let ops =
@@ -242,6 +264,8 @@ mod tests {
     }
 
     /// The field check runs on the upcast ops: a typo key in an older-schema op is still refused.
+    // Upcasts to the current schema, which the breaking skew step (#317) refuses.
+    #[cfg(not(feature = "test-skew-breaking"))]
     #[test]
     fn a_typo_in_an_older_schema_op_is_still_refused() {
         let mut tx = json!({ "schemaVersion": 2,
@@ -254,6 +278,7 @@ mod tests {
     /// The window: the current schema and every older one from 2 read (through the
     /// identities and the 8 → 9 step); schema 1 and a newer one do not. `client_tx_upgrades`
     /// (the identity-only rule `fin` and the WASM client keep until sub-project 9) stops at 8.
+    #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
     #[test]
     fn the_window_reaches_back_to_2() {
         assert!(client_ops_readable(SCHEMA_VERSION));
@@ -268,6 +293,7 @@ mod tests {
 
     /// Plan arch-schema9 Task 8.2: schema-8 ops without asset ops come out unchanged (and a
     /// tx stamped 9); ops stamped 2 reach 9 through the identities and the step.
+    #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
     #[test]
     fn schema_8_ops_without_assets_come_out_unchanged() {
         assert_eq!(SCHEMA_VERSION, 9);
@@ -322,6 +348,8 @@ mod tests {
     /// Review of arch-schema9 Task 8 (S1): no schema-8 client could write an `asset.hash` (new
     /// in 9), so a tx stamped 8 or below that holds one is refused by the step as
     /// `SCHEMA_VERSION`, naming the op and the tx's own stamp; the tx is left as it was.
+    // Upcasts to the current schema, which the breaking skew step (#317) refuses.
+    #[cfg(not(feature = "test-skew-breaking"))]
     #[test]
     fn a_schema_8_asset_hash_is_refused() {
         let hash = json!({ "op": "asset.hash", "id": "a1",
@@ -348,5 +376,50 @@ mod tests {
         // At 9 it is an ordinary op.
         let ops = json!([hash]);
         assert_eq!(upcast_client_ops(9, ops.clone()).unwrap(), ops);
+    }
+
+    /// `test-skew-additive` (#317): the synthetic step 9 → 10 is an identity for client txs,
+    /// so a tx an older (schema 9) client sends is upcast and stamped 10, its ops unchanged.
+    #[cfg(feature = "test-skew-additive")]
+    #[test]
+    fn skew_additive_accepts_older_client_tx() {
+        assert_eq!(SCHEMA_VERSION, 10);
+        let ops = json!([{ "op": "marker.add", "timeline": "t1", "id": "$m", "at": "1" }]);
+        for from in [2, 9] {
+            let mut tx = json!({ "kind": "tx", "schemaVersion": from, "ops": ops });
+            upcast_client_tx(&mut tx).unwrap();
+            assert_eq!(
+                (&tx["schemaVersion"], &tx["ops"]),
+                (&json!(10), &ops),
+                "{from}"
+            );
+        }
+        assert!(super::super::client_tx_upgrades(9));
+    }
+
+    /// `test-skew-breaking` (#317): the synthetic step 9 → 10 is a client-op step that refuses
+    /// every tx from below it, naming both versions (the tx's own stamp in `actual`); the tx is
+    /// left as it was.
+    #[cfg(feature = "test-skew-breaking")]
+    #[test]
+    fn skew_breaking_refuses_older_client_tx() {
+        assert_eq!(SCHEMA_VERSION, 10);
+        let ops = json!([{ "op": "marker.add", "timeline": "t1", "id": "$m", "at": "1" }]);
+        for from in [2, 8, 9] {
+            let mut tx = json!({ "kind": "tx", "schemaVersion": from, "ops": ops });
+            let e = upcast_client_tx(&mut tx).unwrap_err();
+            assert_eq!(
+                (e.code.as_str(), &e.details),
+                (
+                    "SCHEMA_VERSION",
+                    &json!({ "expected": 10, "actual": from, "reason": "skewBreaking" })
+                ),
+                "{from}"
+            );
+            assert_eq!(tx["schemaVersion"], json!(from), "left as it was");
+        }
+        assert!(!super::super::client_tx_upgrades(9));
+        let mut current = json!({ "schemaVersion": 10, "ops": ops });
+        upcast_client_tx(&mut current).unwrap();
     }
 }

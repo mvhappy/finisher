@@ -1,5 +1,11 @@
 //! `fin_core::normalize` (plan 4C Decision 6): the `clip.*` client aliases become `item.*` ops
 //! at the commit entry, and a schema-1 client tx of schema-1 op kinds is upgraded.
+// Some tests here pin the real schema's bytes and are off in the test-only skew builds (#317),
+// which leaves their helpers unused there.
+#![cfg_attr(
+    any(feature = "test-skew-additive", feature = "test-skew-breaking"),
+    allow(unused_imports, dead_code)
+)]
 
 mod common;
 
@@ -191,6 +197,7 @@ fn normalize_makes_insert_values_canonical() {
 /// identity for client txs. Since 8 → 9 (arch D40) none is: a tx at 2 to 8 is left at its
 /// schema and the apply refuses it `SCHEMA_VERSION` naming both, until `fin` and the WASM
 /// client adopt `upcast_client_tx` (sub-project 9). Newer and unknown versions likewise.
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn client_tx_at_an_older_schema_is_refused_by_the_apply() {
     let p = with_clips(&[5, 5]);

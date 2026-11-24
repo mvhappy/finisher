@@ -71,6 +71,8 @@ mod marker_set;
 mod mask_remove;
 mod mask_set;
 mod param_set;
+#[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+mod skew_probe;
 mod style_add;
 mod style_remove;
 mod style_set;
@@ -117,6 +119,8 @@ pub use keyframe_set::KeyframeSet;
 pub use mask_remove::MaskRemove;
 pub use mask_set::MaskSet;
 pub use param_set::ParamSet;
+#[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+pub use skew_probe::SkewProbeOp;
 pub use timeline_add::TimelineAdd;
 pub use timeline_remove::TimelineRemove;
 pub use timeline_restore::TimelineRestore;

@@ -916,6 +916,9 @@ fn every_op_has_a_footprint() {
                 f.touches == mask_touches(&s.item) && f.uses == [s.mask.matte.clone()]
             }
             Op::MaskRemove(r) => f.touches == mask_touches(&r.item) && f.uses.is_empty(),
+            // The test-only synthetic op (#317) is in no table of this file.
+            #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+            Op::SkewProbe(_) => unreachable!("skew.probe is not listed here"),
         };
         assert!(want, "{}: {f:?}", op.name());
         assert!(

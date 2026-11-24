@@ -199,6 +199,8 @@ mod tests {
     /// A schema bump decides whether its step is an identity for client txs: the table names
     /// every step from 2 up to 7, and 8 → 9 is left out on purpose (a client-op step reads it,
     /// plan arch-schema9 Task 8 point 6); a new step fails here until it is decided.
+    /// The test-only skew step (#317) is decided by its own tests in [`super::steps`].
+    #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
     #[test]
     fn client_identity_table_decides_every_step() {
         assert_eq!(CLIENT_TX_IDENTITY_FROM, &[2, 3, 4, 5, 6, 7]);
@@ -429,14 +431,13 @@ mod tests {
               "contentHash": format!("blake3:{}", "b".repeat(64)) }
         ]);
         let mut v = golden_v0();
-        v["schemaVersion"] = json!(SCHEMA_VERSION);
+        v["schemaVersion"] = json!(9);
         v["author"] = json!("fixture");
         v["committedAt"] = json!(1_700_000_000_000_i64);
-        v["intent"]["schemaVersion"] = json!(SCHEMA_VERSION);
+        v["intent"]["schemaVersion"] = json!(9);
         v["intent"]["ops"] = ops.clone();
         v["resolved"] = ops;
         v.as_object_mut().unwrap().remove("actor");
-        assert_eq!(SCHEMA_VERSION, 9);
         let record = upcast_record(v.clone()).unwrap();
         assert_eq!(record.resolved[1].name(), "asset.hash");
         let e = upcast(v, RECORD_STEPS, 8, "record").unwrap_err();
@@ -460,10 +461,10 @@ mod tests {
                     "kind": "@acme/fx:wipe", "duration": "1", "params": { "angle": 45.0 } }),
         ] {
             let mut v = golden_v0();
-            v["schemaVersion"] = json!(SCHEMA_VERSION);
+            v["schemaVersion"] = json!(9);
             v["author"] = json!("fixture");
             v["committedAt"] = json!(1_700_000_000_000_i64);
-            v["intent"]["schemaVersion"] = json!(SCHEMA_VERSION);
+            v["intent"]["schemaVersion"] = json!(9);
             v["intent"]["ops"] = json!([op.clone()]);
             v["resolved"] = json!([op]);
             v.as_object_mut().unwrap().remove("actor");

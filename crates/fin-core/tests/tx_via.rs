@@ -1,6 +1,12 @@
 //! `Tx.via` (plan 8B Task 3, spec §3.8): optional and absent by default, with no upcaster. A
 //! record without it keeps its bytes and hash; apply and replay ignore it. Rebase, pick,
 //! export and import carrying it are `fin-store`'s `tests/tx_via.rs`.
+// Some tests here pin the real schema's bytes and are off in the test-only skew builds (#317),
+// which leaves their helpers unused there.
+#![cfg_attr(
+    any(feature = "test-skew-additive", feature = "test-skew-breaking"),
+    allow(unused_imports, dead_code)
+)]
 
 mod common;
 
@@ -50,6 +56,7 @@ fn record(intent: Tx) -> Record {
     )
 }
 
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn via_absent_is_unchanged_bytes() {
     let t = tx(vec![av_asset("$a", secs(60))]);
